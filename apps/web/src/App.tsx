@@ -18,6 +18,11 @@ import { WORLD_CELL_SIZE } from '@vibes/protocol';
 import { SynthAudio } from './game/audio/SynthAudio';
 import { GameView } from './game/GameView';
 import { persistArrivalSave, readArrivalSave } from './game/persistence';
+import {
+  SCENIC_TOUR_SHOTS,
+  getScenicTourShot,
+  type ScenicTourExitReason,
+} from './game/render/scenicTour';
 import type { RenderMetrics } from './game/render/ThreeRenderer';
 import type { AuthorityTransport } from './game/session/AuthorityTransport';
 import { LocalWorkerTransport } from './game/session/LocalWorkerTransport';
@@ -139,8 +144,10 @@ export function App(): React.JSX.Element {
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [diagnostics, setDiagnostics] = useState(false);
-  // Session-only presentation state: never persisted, so every load starts with the HUD visible.
+  // Session-only presentation state: never persisted, so every load starts with the HUD visible and no tour active.
   const [hudHidden, setHudHidden] = useState(false);
+  const [scenicTourActive, setScenicTourActive] = useState(false);
+  const [scenicShotIndex, setScenicShotIndex] = useState(0);
   const [settings, setSettings] = useState<PlayerSettings>(readPlayerSettings);
   const [objective, setObjective] = useState<ObjectiveSnapshot>(DEFAULT_OBJECTIVE);
   const [position, setPosition] = useState<PlayerPosition>({
@@ -176,6 +183,8 @@ export function App(): React.JSX.Element {
   const resetPendingRef = useRef(false);
   const audioRef = useRef<SynthAudio | null>(null);
   const pauseResumeButtonRef = useRef<HTMLButtonElement>(null);
+  const scenicNextButtonRef = useRef<HTMLButtonElement>(null);
+  const scenicExitButtonRef = useRef<HTMLButtonElement>(null);
   const fatalRetryButtonRef = useRef<HTMLButtonElement>(null);
   const compassRef = useRef<HTMLDivElement>(null);
   const pendingCompassBearingRef = useRef<number | null>(null);
@@ -190,6 +199,9 @@ export function App(): React.JSX.Element {
   const journeyTimeMs =
     completedJourneyTimeRef.current ?? Math.round((tick / simulationTickRateRef.current) * 1_000);
   const collectedShardCount = objective.collectedEchoShards.length;
+  const tourOpen = started && paused && scenicTourActive && fatalError === null;
+  const pauseMenuOpen = started && paused && !scenicTourActive && fatalError === null;
+  const activeScenicShot = getScenicTourShot(scenicShotIndex).shot;
   const cleanView = hudHidden && started && !paused && fatalError === null;
   const prompt = interactionPrompt(started, paused, fatalError, objective, position);
 
@@ -285,10 +297,75 @@ export function App(): React.JSX.Element {
     };
   }, [status]);
 
+  const startScenicTour = useCallback((): void => {
+    if (!started || !paused || fatalError !== null) return;
+    setHudHidden(false);
+    setScenicShotIndex(0);
+    setScenicTourActive(true);
+    const firstShot = SCENIC_TOUR_SHOTS[0];
+    showAnnouncement(
+      settings.reducedMotion
+        ? `Scenic tour started. View 1 of ${String(SCENIC_TOUR_SHOTS.length)}: ${firstShot.label}.`
+        : 'Scenic tour started. Press Escape or Exit tour to return to pause.',
+    );
+  }, [fatalError, paused, settings.reducedMotion, showAnnouncement, started]);
+
+  const endScenicTour = useCallback(
+    (reason: ScenicTourExitReason): void => {
+      setScenicTourActive((active) => {
+        if (!active) return false;
+        switch (reason) {
+          case 'completed':
+            showAnnouncement('Scenic tour complete. Returned to pause.');
+            break;
+          case 'focus-loss':
+            showAnnouncement('Scenic tour paused. Returned to pause menu.');
+            break;
+          case 'interrupted':
+            showAnnouncement('Display interrupted. Returned to pause.');
+            break;
+          default:
+            showAnnouncement('Scenic tour ended. Returned to pause.');
+            break;
+        }
+        return false;
+      });
+      setScenicShotIndex(0);
+    },
+    [showAnnouncement],
+  );
+
+  const handleNextScenicView = useCallback((): void => {
+    if (!scenicTourActive) return;
+    const nextIndex = scenicShotIndex + 1;
+    const nextShot = SCENIC_TOUR_SHOTS[nextIndex];
+    if (nextShot === undefined) {
+      endScenicTour('completed');
+      return;
+    }
+    setScenicShotIndex(nextIndex);
+    showAnnouncement(
+      `View ${String(nextIndex + 1)} of ${String(SCENIC_TOUR_SHOTS.length)}: ${nextShot.label}.`,
+    );
+  }, [endScenicTour, scenicShotIndex, scenicTourActive, showAnnouncement]);
+
+  useEffect(() => {
+    if (pauseMenuOpen) {
+      pauseResumeButtonRef.current?.focus();
+    }
+  }, [pauseMenuOpen]);
+
+  useEffect(() => {
+    if (!tourOpen) return;
+    const target = settings.reducedMotion
+      ? (scenicNextButtonRef.current ?? scenicExitButtonRef.current)
+      : scenicExitButtonRef.current;
+    target?.focus();
+  }, [settings.reducedMotion, tourOpen]);
+
   useEffect(() => {
     if (!paused) return;
 
-    pauseResumeButtonRef.current?.focus();
     return () => {
       document.querySelector<HTMLCanvasElement>("[data-testid='game-canvas']")?.focus();
     };
@@ -314,7 +391,12 @@ export function App(): React.JSX.Element {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.code === 'Enter' && !started && status === 'World ready') {
         beginJourney();
-      } else if (event.code === 'Escape' && started) {
+      } else if (event.code === 'Escape' && started && !event.repeat && fatalError === null) {
+        if (scenicTourActive) {
+          event.preventDefault();
+          endScenicTour('user');
+          return;
+        }
         if (hudHidden) {
           setHudHidden(false);
           showAnnouncement('HUD shown.');
@@ -349,8 +431,8 @@ export function App(): React.JSX.Element {
         });
       } else if (event.code === 'F3') {
         event.preventDefault();
-        // Diagnostics are part of the HUD; ignore F3 in clean view so it cannot flip invisibly.
-        if (!hudHidden) setDiagnostics((value) => !value);
+        // Diagnostics are part of the HUD; ignore F3 in clean view or scenic tour so it cannot flip invisibly.
+        if (!hudHidden && !scenicTourActive) setDiagnostics((value) => !value);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -360,9 +442,11 @@ export function App(): React.JSX.Element {
   }, [
     beginJourney,
     celebrationOpen,
+    endScenicTour,
     fatalError,
     hudHidden,
     paused,
+    scenicTourActive,
     showAnnouncement,
     started,
     status,
@@ -518,8 +602,14 @@ export function App(): React.JSX.Element {
   const handleError = useCallback(
     (error: SimulationError): void => {
       if (error.recoverable) {
+        if (scenicTourActive) {
+          setScenicTourActive(false);
+          setScenicShotIndex(0);
+        }
         showAnnouncement(`The world recovered from an input problem: ${error.message}`);
       } else {
+        setScenicTourActive(false);
+        setScenicShotIndex(0);
         setStarted(false);
         setPaused(false);
         setHudHidden(false);
@@ -527,7 +617,7 @@ export function App(): React.JSX.Element {
         setStatus('World unavailable');
       }
     },
-    [showAnnouncement],
+    [scenicTourActive, showAnnouncement],
   );
 
   const handlePauseRequest = useCallback((): void => {
@@ -539,6 +629,8 @@ export function App(): React.JSX.Element {
     resetPendingRef.current = true;
     setResetSequence((value) => value + 1);
     setObjective(DEFAULT_OBJECTIVE);
+    setScenicTourActive(false);
+    setScenicShotIndex(0);
     setPaused(false);
     setCelebrationOpen(false);
     setStarted(true);
@@ -556,10 +648,13 @@ export function App(): React.JSX.Element {
       className="game-shell"
       aria-label="Vibes game"
       data-hud={cleanView ? 'hidden' : 'visible'}
+      data-scenic-tour={tourOpen ? 'active' : 'inactive'}
     >
       <GameView
         active={started}
         paused={paused}
+        scenicTourActive={tourOpen}
+        scenicShotIndex={scenicShotIndex}
         reducedMotion={settings.reducedMotion}
         cameraSensitivity={settings.cameraSensitivity}
         resetSequence={resetSequence}
@@ -570,6 +665,8 @@ export function App(): React.JSX.Element {
         onError={handleError}
         onMetrics={setMetrics}
         onPauseRequest={handlePauseRequest}
+        onScenicShotChange={setScenicShotIndex}
+        onScenicTourEnd={endScenicTour}
         onCompassBearingChange={handleCompassBearingChange}
       />
 
@@ -746,7 +843,40 @@ export function App(): React.JSX.Element {
         </section>
       ) : null}
 
-      {paused ? (
+      {tourOpen ? (
+        <section className="scenic-tour-bar" role="region" aria-label="Scenic tour controls">
+          <div className="scenic-tour-meta">
+            <span className="scenic-tour-eyebrow">
+              SCENIC TOUR · {scenicShotIndex + 1} / {SCENIC_TOUR_SHOTS.length}
+            </span>
+            <strong className="scenic-tour-title">{activeScenicShot.label}</strong>
+          </div>
+          <div className="scenic-tour-actions">
+            {settings.reducedMotion ? (
+              <button
+                ref={scenicNextButtonRef}
+                className="scenic-tour-button scenic-tour-next"
+                type="button"
+                onClick={handleNextScenicView}
+              >
+                Next view
+              </button>
+            ) : null}
+            <button
+              ref={scenicExitButtonRef}
+              className="scenic-tour-button scenic-tour-exit"
+              type="button"
+              onClick={() => {
+                endScenicTour('user');
+              }}
+            >
+              Exit tour <kbd>Esc</kbd>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {pauseMenuOpen ? (
         <section
           className="pause-panel"
           role="dialog"
@@ -829,6 +959,9 @@ export function App(): React.JSX.Element {
               }}
             />
           </label>
+          <button className="text-button" type="button" onClick={startScenicTour}>
+            Watch scenery
+          </button>
           <button
             className="text-button"
             type="button"

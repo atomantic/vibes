@@ -22,6 +22,7 @@ export default defineConfig({
         'apps/web/src/game/input/KeyboardInput.ts',
         'apps/web/src/game/persistence.ts',
         'apps/web/src/game/render/avatarAnimation.ts',
+        'apps/web/src/game/render/scenicTour.ts',
         'apps/web/src/game/render/shardVisibility.ts',
       ],
       exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts', '**/src/index.ts', '**/src/types.ts'],

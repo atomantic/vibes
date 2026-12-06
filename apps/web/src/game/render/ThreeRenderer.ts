@@ -74,6 +74,7 @@ import { WORLD_CELL_SIZE, type ObjectiveSnapshot, type SimulationSnapshot } from
 
 import { selectAvatarAnimation, type AvatarAnimationState } from './avatarAnimation';
 import type { RobotAvatar } from './RobotAvatar';
+import type { ScenicCameraPose } from './scenicTour';
 import {
   addStylizedWaterRipple,
   createDistanceTierEnvironment,
@@ -104,6 +105,13 @@ export interface AvatarDiagnostics {
   readonly animation: AvatarAnimationState;
   readonly activeClip: string | null;
   readonly clips: readonly string[];
+}
+
+export interface CameraDiagnostics {
+  readonly mode: 'gameplay' | 'scenic';
+  readonly aspect: number;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly gameplayPosition: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 const COLOR = {
@@ -228,7 +236,9 @@ export class ThreeRenderer {
   readonly canvas: HTMLCanvasElement;
   readonly #renderer: WebGLRenderer;
   readonly #scene = new Scene();
-  readonly #camera = new PerspectiveCamera(68, 1, 0.1, 700);
+  readonly #camera = new PerspectiveCamera(BASE_FIELD_OF_VIEW_DEGREES, 1, 0.1, 700);
+  readonly #scenicCamera = new PerspectiveCamera(BASE_FIELD_OF_VIEW_DEGREES, 1, 0.1, 700);
+  #activeCamera: PerspectiveCamera = this.#camera;
   readonly #avatar = new Group();
   readonly #proceduralAvatar = new Group();
   readonly #avatarTarget = new Vector3(
@@ -413,6 +423,23 @@ export class ThreeRenderer {
     };
   }
 
+  get cameraDiagnostics(): CameraDiagnostics {
+    return {
+      mode: this.#activeCamera === this.#scenicCamera ? 'scenic' : 'gameplay',
+      aspect: this.#activeCamera.aspect,
+      position: {
+        x: this.#activeCamera.position.x,
+        y: this.#activeCamera.position.y,
+        z: this.#activeCamera.position.z,
+      },
+      gameplayPosition: {
+        x: this.#camera.position.x,
+        y: this.#camera.position.y,
+        z: this.#camera.position.z,
+      },
+    };
+  }
+
   setSnapshot(snapshot: SimulationSnapshot): void {
     const player = snapshot.entities[0];
     if (player !== undefined) {
@@ -474,23 +501,8 @@ export class ThreeRenderer {
     elapsedSeconds: number,
     camera: Readonly<{ yaw: number; pitch: number }>,
     reducedMotion: boolean,
+    scenicPose: ScenicCameraPose | null = null,
   ): void {
-    const smoothing = 1 - Math.exp(-deltaSeconds * 13);
-    this.#avatar.position.lerp(this.#avatarTarget, smoothing);
-    this.#avatar.rotation.y = lerpAngle(this.#avatar.rotation.y, this.#playerYaw, smoothing);
-    const horizontalSpeed = Math.hypot(this.#playerVelocity.x, this.#playerVelocity.z);
-    this.#avatarAnimation = selectAvatarAnimation(
-      this.#playerGrounded,
-      horizontalSpeed,
-      this.#avatarAnimation,
-    );
-    this.#robotAvatar?.update(this.#avatarAnimation, horizontalSpeed, deltaSeconds);
-    this.#avatar.rotation.z = MathUtils.lerp(
-      this.#avatar.rotation.z,
-      this.#avatarLoadStatus === 'ready' ? 0 : Math.min(horizontalSpeed * 0.012, 0.09),
-      smoothing,
-    );
-
     const motionScale = reducedMotion ? 0.2 : 1;
     this.#loomRings.forEach((ring, index) => {
       const direction = index % 2 === 0 ? 1 : -1;
@@ -520,6 +532,47 @@ export class ThreeRenderer {
     this.#waterTime.value = elapsedSeconds * motionScale;
     this.#animateDust(elapsedSeconds, motionScale);
 
+    if (scenicPose !== null) {
+      this.#scenicCamera.position.set(
+        scenicPose.position.x,
+        scenicPose.position.y,
+        scenicPose.position.z,
+      );
+      if (Math.abs(this.#scenicCamera.fov - scenicPose.fov) > 0.01) {
+        this.#scenicCamera.fov = scenicPose.fov;
+        this.#scenicCamera.updateProjectionMatrix();
+      }
+      this.#scenicCamera.lookAt(scenicPose.lookAt.x, scenicPose.lookAt.y, scenicPose.lookAt.z);
+      this.#activeCamera = this.#scenicCamera;
+      this.#waterState.cameraXZ.value.set(
+        this.#scenicCamera.position.x,
+        this.#scenicCamera.position.z,
+      );
+      for (const environment of this.#environmentLods) {
+        environment.update(this.#scenicCamera.position);
+      }
+      this.#environmentLod = summarizeEnvironmentLod(this.#environmentLods);
+      this.#renderer.render(this.#scene, this.#scenicCamera);
+      this.#recordMetrics(deltaSeconds);
+      return;
+    }
+
+    const smoothing = 1 - Math.exp(-deltaSeconds * 13);
+    this.#avatar.position.lerp(this.#avatarTarget, smoothing);
+    this.#avatar.rotation.y = lerpAngle(this.#avatar.rotation.y, this.#playerYaw, smoothing);
+    const horizontalSpeed = Math.hypot(this.#playerVelocity.x, this.#playerVelocity.z);
+    this.#avatarAnimation = selectAvatarAnimation(
+      this.#playerGrounded,
+      horizontalSpeed,
+      this.#avatarAnimation,
+    );
+    this.#robotAvatar?.update(this.#avatarAnimation, horizontalSpeed, deltaSeconds);
+    this.#avatar.rotation.z = MathUtils.lerp(
+      this.#avatar.rotation.z,
+      this.#avatarLoadStatus === 'ready' ? 0 : Math.min(horizontalSpeed * 0.012, 0.09),
+      smoothing,
+    );
+
     this.#cameraTarget.copy(this.#avatar.position).add(new Vector3(0, 0.85, 0));
     const horizontalDistance = 6.2 * Math.cos(camera.pitch);
     this.#cameraDesired.set(
@@ -529,6 +582,7 @@ export class ThreeRenderer {
     );
     this.#camera.position.lerp(this.#cameraDesired, 1 - Math.exp(-deltaSeconds * 9));
     this.#camera.lookAt(this.#cameraTarget);
+    this.#activeCamera = this.#camera;
     this.#waterState.cameraXZ.value.set(this.#camera.position.x, this.#camera.position.z);
     for (const environment of this.#environmentLods) environment.update(this.#camera.position);
     this.#environmentLod = summarizeEnvironmentLod(this.#environmentLods);
@@ -1582,8 +1636,11 @@ export class ThreeRenderer {
   readonly #resize = (): void => {
     const width = Math.max(1, this.#container.clientWidth);
     const height = Math.max(1, this.#container.clientHeight);
-    this.#camera.aspect = width / height;
+    const aspect = width / height;
+    this.#camera.aspect = aspect;
     this.#camera.updateProjectionMatrix();
+    this.#scenicCamera.aspect = aspect;
+    this.#scenicCamera.updateProjectionMatrix();
     this.#renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     this.#renderer.setSize(width, height, false);
   };

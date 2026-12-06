@@ -17,6 +17,14 @@ interface VibesTestHook {
   contextLost: boolean;
   paused: boolean;
   avatar: import('./game/render/ThreeRenderer').AvatarDiagnostics;
+  renderCamera: import('./game/render/ThreeRenderer').CameraDiagnostics;
+  scenicTour: {
+    active: boolean;
+    shotIndex: number;
+    shotCount: number;
+    shotId: string | null;
+    elapsedSeconds: number;
+  };
 }
 
 interface Window {

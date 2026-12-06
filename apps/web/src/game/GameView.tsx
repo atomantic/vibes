@@ -10,6 +10,14 @@ import {
 
 import { KeyboardInput } from './input/KeyboardInput';
 import { readArrivalSave } from './persistence';
+import {
+  SCENIC_TOUR_SHOTS,
+  getScenicShotStaticPose,
+  getScenicTourShot,
+  sampleScenicTour,
+  type ScenicCameraPose,
+  type ScenicTourExitReason,
+} from './render/scenicTour';
 import type { RenderMetrics, ThreeRenderer as ThreeRendererInstance } from './render/ThreeRenderer';
 import type { AuthorityTransport } from './session/AuthorityTransport';
 
@@ -19,6 +27,8 @@ const TEST_HOOKS_ENABLED = import.meta.env.MODE === 'e2e';
 export interface GameViewProps {
   readonly active: boolean;
   readonly paused: boolean;
+  readonly scenicTourActive: boolean;
+  readonly scenicShotIndex: number;
   readonly reducedMotion: boolean;
   readonly cameraSensitivity: number;
   readonly resetSequence: number;
@@ -29,12 +39,16 @@ export interface GameViewProps {
   readonly onError: (error: SimulationError) => void;
   readonly onMetrics: (metrics: RenderMetrics) => void;
   readonly onPauseRequest: () => void;
+  readonly onScenicShotChange: (shotIndex: number) => void;
+  readonly onScenicTourEnd: (reason: ScenicTourExitReason) => void;
   readonly onCompassBearingChange: (bearingDegrees: number | null) => void;
 }
 
 export function GameView({
   active,
   paused,
+  scenicTourActive,
+  scenicShotIndex,
   reducedMotion,
   cameraSensitivity,
   resetSequence,
@@ -45,6 +59,8 @@ export function GameView({
   onError,
   onMetrics,
   onPauseRequest,
+  onScenicShotChange,
+  onScenicTourEnd,
   onCompassBearingChange,
 }: GameViewProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -55,6 +71,8 @@ export function GameView({
   const currentProps = useRef({
     active,
     paused,
+    scenicTourActive,
+    scenicShotIndex,
     reducedMotion,
     cameraSensitivity,
     createTransport,
@@ -64,11 +82,15 @@ export function GameView({
     onError,
     onMetrics,
     onPauseRequest,
+    onScenicShotChange,
+    onScenicTourEnd,
     onCompassBearingChange,
   });
   currentProps.current = {
     active,
     paused,
+    scenicTourActive,
+    scenicShotIndex,
     reducedMotion,
     cameraSensitivity,
     createTransport,
@@ -78,6 +100,8 @@ export function GameView({
     onError,
     onMetrics,
     onPauseRequest,
+    onScenicShotChange,
+    onScenicTourEnd,
     onCompassBearingChange,
   };
 
@@ -103,13 +127,20 @@ export function GameView({
     let animationFrame = 0;
     let previousMetrics: RenderMetrics | null = null;
     let hadPointerLock = false;
+    let wasScenicTourActive = false;
+    let scenicTourCompleted = false;
+    let scenicElapsedSeconds = 0;
+    let reportedScenicShotIndex = -1;
     let cancelled = false;
     let cleanedUp = false;
 
-    const reportInitializationFailure = (error: unknown): void => {
+    const reportFailure = (
+      code: 'initialization-failed' | 'simulation-failed',
+      error: unknown,
+    ): void => {
       currentProps.current.onError({
         type: 'simulation-error',
-        code: 'initialization-failed',
+        code,
         message: error instanceof Error ? error.message : String(error),
         recoverable: false,
       });
@@ -117,7 +148,15 @@ export function GameView({
 
     const suspendForFocusLoss = (): void => {
       const props = currentProps.current;
-      if (!props.active || props.paused || input === null || transport === null) return;
+      if (!props.active || input === null || transport === null) return;
+
+      if (props.scenicTourActive) {
+        input.setEnabled(false);
+        transport.setPaused(true);
+        props.onScenicTourEnd('focus-loss');
+        return;
+      }
+      if (props.paused) return;
 
       input.setEnabled(false);
       transport.setPaused(true);
@@ -127,12 +166,28 @@ export function GameView({
     const onPointerLockChange = (): void => {
       if (renderer !== null && document.pointerLockElement === renderer.canvas) {
         hadPointerLock = true;
-      } else if (hadPointerLock) {
-        suspendForFocusLoss();
+        return;
       }
+      if (!hadPointerLock) return;
+      hadPointerLock = false;
+
+      const props = currentProps.current;
+      // Releasing pointer lock pauses active play, but must never race scenic tour entry or interrupt an already-paused session.
+      if (!props.active || props.paused || props.scenicTourActive) return;
+      if (input === null || transport === null) return;
+
+      input.setEnabled(false);
+      transport.setPaused(true);
+      props.onPauseRequest();
     };
     const onVisibilityChange = (): void => {
       if (document.visibilityState === 'hidden') suspendForFocusLoss();
+    };
+    const onCanvasContextLost = (): void => {
+      const props = currentProps.current;
+      if (props.scenicTourActive) {
+        props.onScenicTourEnd('interrupted');
+      }
     };
 
     const renderFrame = (time: number): void => {
@@ -142,10 +197,11 @@ export function GameView({
       previousTime = time;
       elapsedSeconds += deltaSeconds;
       const props = currentProps.current;
+      const simulationPaused = !props.active || props.paused || props.scenicTourActive;
       input.setSensitivityMultiplier(props.cameraSensitivity);
-      input.setEnabled(props.active && !props.paused);
+      input.setEnabled(!simulationPaused);
 
-      if (props.active && !props.paused) {
+      if (!simulationPaused) {
         inputAccumulator += deltaSeconds;
         while (inputAccumulator >= INPUT_INTERVAL_SECONDS) {
           const intendedTick = (latestSnapshot?.tick ?? 0) + 1;
@@ -159,8 +215,56 @@ export function GameView({
         inputAccumulator = 0;
       }
 
+      if (props.scenicTourActive && !wasScenicTourActive) {
+        wasScenicTourActive = true;
+        scenicTourCompleted = false;
+        scenicElapsedSeconds = 0;
+        reportedScenicShotIndex = props.scenicShotIndex;
+        input.setEnabled(false);
+        transport.setPaused(true);
+      } else if (!props.scenicTourActive && wasScenicTourActive) {
+        wasScenicTourActive = false;
+        scenicTourCompleted = false;
+        scenicElapsedSeconds = 0;
+        reportedScenicShotIndex = -1;
+      }
+
+      let scenicPose: ScenicCameraPose | null = null;
+      let activeShotIndex = 0;
+      let activeShotId: string | null = null;
+      if (props.scenicTourActive && !scenicTourCompleted) {
+        if (props.reducedMotion) {
+          const current = getScenicTourShot(props.scenicShotIndex);
+          activeShotIndex = current.index;
+          activeShotId = current.shot.id;
+          scenicPose = getScenicShotStaticPose(current.index);
+        } else {
+          const sample = sampleScenicTour(scenicElapsedSeconds);
+          if (sample.completed) {
+            scenicTourCompleted = true;
+            props.onScenicTourEnd('completed');
+          } else {
+            scenicPose = sample.pose;
+            activeShotIndex = sample.shotIndex;
+            activeShotId = sample.shot.id;
+            if (sample.shotIndex !== reportedScenicShotIndex) {
+              reportedScenicShotIndex = sample.shotIndex;
+              props.onScenicShotChange(sample.shotIndex);
+            }
+            scenicElapsedSeconds += deltaSeconds;
+          }
+        }
+      }
+
       const camera = input.camera;
-      renderer.render(deltaSeconds, elapsedSeconds, camera, props.reducedMotion);
+      try {
+        renderer.render(deltaSeconds, elapsedSeconds, camera, props.reducedMotion, scenicPose);
+      } catch (error) {
+        cleanup();
+        reportFailure('simulation-failed', error);
+        return;
+      }
+
       if (TEST_HOOKS_ENABLED) {
         const hook = window.__VIBES_TEST__;
         if (hook !== undefined) {
@@ -169,6 +273,14 @@ export function GameView({
           hook.contextLost = renderer.contextLost;
           hook.paused = props.paused;
           hook.avatar = renderer.avatarDiagnostics;
+          hook.renderCamera = renderer.cameraDiagnostics;
+          hook.scenicTour = {
+            active: scenicPose !== null,
+            shotIndex: activeShotIndex,
+            shotCount: SCENIC_TOUR_SHOTS.length,
+            shotId: activeShotId,
+            elapsedSeconds: scenicElapsedSeconds,
+          };
         }
       }
 
@@ -191,6 +303,7 @@ export function GameView({
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', suspendForFocusLoss);
+      renderer?.canvas.removeEventListener('webglcontextlost', onCanvasContextLost);
       input?.detach();
       transport?.dispose();
       renderer?.dispose();
@@ -212,7 +325,11 @@ export function GameView({
 
         input.attach(renderer.canvas);
         input.setSensitivityMultiplier(currentProps.current.cameraSensitivity);
-        input.setEnabled(currentProps.current.active && !currentProps.current.paused);
+        input.setEnabled(
+          currentProps.current.active &&
+            !currentProps.current.paused &&
+            !currentProps.current.scenicTourActive,
+        );
         transportRef.current = transport;
         inputRef.current = input;
 
@@ -231,10 +348,19 @@ export function GameView({
             contextLost: false,
             paused: currentProps.current.paused,
             avatar: renderer.avatarDiagnostics,
+            renderCamera: renderer.cameraDiagnostics,
+            scenicTour: {
+              active: false,
+              shotIndex: 0,
+              shotCount: SCENIC_TOUR_SHOTS.length,
+              shotId: null,
+              elapsedSeconds: 0,
+            },
           };
           window.__VIBES_TEST__ = testHook;
         }
 
+        renderer.canvas.addEventListener('webglcontextlost', onCanvasContextLost);
         document.addEventListener('pointerlockchange', onPointerLockChange);
         document.addEventListener('visibilitychange', onVisibilityChange);
         window.addEventListener('blur', suspendForFocusLoss);
@@ -284,7 +410,11 @@ export function GameView({
             const save = readArrivalSave();
             if (save === undefined) transport.resetWorld();
             else transport.loadSave(save);
-            transport.setPaused(!currentProps.current.active || currentProps.current.paused);
+            transport.setPaused(
+              !currentProps.current.active ||
+                currentProps.current.paused ||
+                currentProps.current.scenicTourActive,
+            );
             if (TEST_HOOKS_ENABLED) {
               const hook = window.__VIBES_TEST__;
               if (hook !== undefined) hook.ready = true;
@@ -294,14 +424,14 @@ export function GameView({
           .catch((error: unknown) => {
             if (cancelled) return;
             cleanup();
-            reportInitializationFailure(error);
+            reportFailure('initialization-failed', error);
           });
 
         animationFrame = window.requestAnimationFrame(renderFrame);
       } catch (error) {
         if (cancelled) return;
         cleanup();
-        reportInitializationFailure(error);
+        reportFailure('initialization-failed', error);
       }
     };
 
@@ -311,13 +441,14 @@ export function GameView({
   }, []);
 
   useEffect(() => {
-    transportRef.current?.setPaused(!active || paused);
-    inputRef.current?.setEnabled(active && !paused);
+    const simulationPaused = !active || paused || scenicTourActive;
+    transportRef.current?.setPaused(simulationPaused);
+    inputRef.current?.setEnabled(!simulationPaused);
     if (TEST_HOOKS_ENABLED) {
       const hook = window.__VIBES_TEST__;
       if (hook !== undefined) hook.paused = paused;
     }
-  }, [active, paused]);
+  }, [active, paused, scenicTourActive]);
 
   useEffect(() => {
     if (resetSequenceRef.current === resetSequence) return;
