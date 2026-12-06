@@ -148,7 +148,28 @@ test('preserves state, gameplay camera, mute setting, and input isolation across
       .__VIBES_TEST__;
     hook?.setCamera?.(-0.65, -0.32);
   });
-  await waitForFrames(page, 2);
+  // Wait for the gameplay camera's exponential follow lerp to settle regardless of browser FPS.
+  await page.waitForFunction(() => {
+    const globals = globalThis as typeof globalThis & {
+      __VIBES_TEST__?: VibesTestHook;
+      __VIBES_SETTLE_CAM__?: { x: number; y: number; z: number; frames: number };
+    };
+    const hook = globals.__VIBES_TEST__;
+    if (hook === undefined) return false;
+    const current = hook.renderCamera.gameplayPosition;
+    const previous = globals.__VIBES_SETTLE_CAM__;
+    if (previous !== undefined && hook.frames > previous.frames) {
+      const moved = Math.hypot(
+        current.x - previous.x,
+        current.y - previous.y,
+        current.z - previous.z,
+      );
+      globals.__VIBES_SETTLE_CAM__ = { ...current, frames: hook.frames };
+      return moved < 0.002;
+    }
+    globals.__VIBES_SETTLE_CAM__ = { ...current, frames: hook.frames };
+    return false;
+  });
   await page.keyboard.press('KeyM');
   await expect(page.locator('.announcement')).toHaveText('Sound muted.');
 
