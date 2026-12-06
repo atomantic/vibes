@@ -872,7 +872,8 @@ kbd {
   .pause-panel,
   .celebration-card,
   .diagnostics,
-  .world-status {
+  .world-status,
+  .scenic-tour-bar {
     border: 2px solid CanvasText;
     background: Canvas;
     color: CanvasText;
@@ -884,15 +885,98 @@ kbd {
     filter: none;
   }
 
-  .primary-button {
+  .primary-button,
+  .scenic-tour-button {
     border: 2px solid ButtonText;
     background: ButtonFace;
     color: ButtonText;
   }
 }
 
-/* Clean view: hides decorative HUD for screenshots while live regions stay available to assistive tech. */
-.game-shell[data-hud='hidden']
+.scenic-tour-bar {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  width: min(540px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 5px 18px 5px 18px;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(120%);
+  box-shadow: 0 18px 54px rgba(1, 10, 14, 0.56);
+  transform: translateX(-50%);
+}
+
+.scenic-tour-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.scenic-tour-eyebrow {
+  color: var(--resonance);
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.scenic-tour-title {
+  color: var(--ink);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.scenic-tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.scenic-tour-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid rgba(139, 255, 232, 0.44);
+  border-radius: 3px 12px 3px 12px;
+  background: rgba(15, 58, 64, 0.86);
+  color: #f5fff9;
+  font-size: 0.75rem;
+  font-weight: 720;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    filter 140ms ease;
+}
+
+.scenic-tour-button:hover {
+  border-color: var(--resonance);
+  filter: brightness(1.12);
+}
+
+.scenic-tour-exit {
+  border-color: rgba(240, 127, 109, 0.45);
+  background: rgba(34, 29, 34, 0.84);
+}
+
+.scenic-tour-exit:hover {
+  border-color: var(--coral);
+}
+
+/* Clean view and scenic tour hide ordinary gameplay overlays while keeping live regions available to assistive tech. */
+.game-shell:is([data-hud='hidden'], [data-scenic-tour='active'])
   :is(
     .brand-lockup,
     .objective-card,
@@ -906,7 +990,8 @@ kbd {
   display: none;
 }
 
-.game-shell[data-hud='hidden'] :is(.world-status, .announcement, .save-status) {
+.game-shell:is([data-hud='hidden'], [data-scenic-tour='active'])
+  :is(.world-status, .announcement, .save-status) {
   position: absolute;
   inset: auto;
   width: 1px;
