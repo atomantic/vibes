@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, keyBlockedByTarget } from './util.js';
+import { ObstacleIndex } from './obstacleIndex.js';
 
 const TWO_PI = Math.PI * 2;
 const BODY_HEIGHT = 1.8, BODY_RADIUS = 0.35;
@@ -16,6 +17,7 @@ const ADS_FOV = 14; // degrees removed at full zoom; adsZoom also drives the vis
 
 export class Controls {
   static _tmp = new THREE.Vector3();
+  static _shoveSlots = [];
 
   constructor(camera, canvas, { allowed, obstacles, start, gaze, cinematic, spaceAt = 300, outsideCenter = null }) {
     this.camera = camera;
@@ -536,7 +538,12 @@ export class Controls {
 
   static inRegion(s, x, z, m = 0) {
     if (s.all) return true;
-    [x, z] = Controls.toLocal(s, x, z);
+    if (s.frame) {
+      const v = Controls._tmp.set(x, 0, z);
+      s.frame.worldToLocal(v);
+      x = v.x;
+      z = v.z;
+    }
     if (s.rIn !== undefined) { const d = Math.hypot(x - s.x, z - s.z); return d >= s.rIn - m && d <= s.rOut + m; }
     if (s.r !== undefined) return s.r + m >= 0 && (x - s.x) ** 2 + (z - s.z) ** 2 <= (s.r + m) ** 2;
     return x >= s.x0 - m && x <= s.x1 + m && z >= s.z0 - m && z <= s.z1 + m;
@@ -555,7 +562,13 @@ export class Controls {
     for (const s of this.confined ?? this.allowed) {
       if (vehicle && (s.frame || (s.indoor && !s.vehicleFloor))) continue;
       if (!Controls.inRegion(s, x, z)) continue;
-      const [lx, lz] = Controls.toLocal(s, x, z);
+      let lx = x, lz = z;
+      if (s.frame && typeof s.y === 'function') {
+        const v = Controls._tmp.set(x, 0, z);
+        s.frame.worldToLocal(v);
+        lx = v.x;
+        lz = v.z;
+      }
       const base = s.frame ? s.frame.position.y : 0;
       let h = base + (typeof s.y === 'function' ? s.y(lx, lz) : (s.y || 0));
       if (vehicle) {
@@ -584,7 +597,13 @@ export class Controls {
       if (vehicle && (s.frame || s.indoor)) continue;
       if (!Controls.inRegion(s, x, z)) continue;
       if (!checkHeight) return s;
-      const [lx, lz] = Controls.toLocal(s, x, z);
+      let lx = x, lz = z;
+      if (s.frame && typeof s.y === 'function') {
+        const v = Controls._tmp.set(x, 0, z);
+        s.frame.worldToLocal(v);
+        lx = v.x;
+        lz = v.z;
+      }
       const base = s.frame ? s.frame.position.y : 0;
       const h = base + (typeof s.y === 'function' ? s.y(lx, lz) : (s.y || 0));
       if (h <= y + STEP && h > bestH) {
@@ -605,7 +624,19 @@ export class Controls {
     if (o.active === false) return null;
     if (o.except && Controls.inRegion(o.except, x, z)) return null;
     if (!Controls.inRegion(o, x, z, margin)) return null;
-    const span = o.span ? o.span(...Controls.toLocal(o, x, z), margin) : o;
+    let span;
+    if (o.span) {
+      let lx = x, lz = z;
+      if (o.frame) {
+        const v = Controls._tmp.set(x, 0, z);
+        o.frame.worldToLocal(v);
+        lx = v.x;
+        lz = v.z;
+      }
+      span = o.span(lx, lz, margin);
+    } else {
+      span = o;
+    }
     if (!span || !o.frame) return span;
     const base = o.frame.position.y;
     return { y0: base + (span.y0 ?? -Infinity), y1: base + (span.y1 ?? Infinity) };
@@ -619,35 +650,50 @@ export class Controls {
     return span && y < (span.y1 ?? Infinity) && y + height > (span.y0 ?? -Infinity) + 1e-6;
   }
 
+  _getObstacleIndex() {
+    const list = this.obstacles;
+    if (!list) return null;
+    if (!this._obstacleIndex || this._obstacleIndex.source !== list || this._obstacleIndex.length !== list.length) {
+      this._obstacleIndex = new ObstacleIndex(list);
+    }
+    return this._obstacleIndex;
+  }
+
   // Catch a descent on the highest obstacle under the feet. Only exterior
   // surfaces allow a step up. Mesa and low scenery have their own terrain rules.
   _supportAt(x, z, y, floor) {
-    let obstacle, top = floor;
-    for (const o of this.obstacles) {
-      if (o.active === false || o.vehicleOnly || o.low || o.mesa) continue;
+    const index = this._getObstacleIndex();
+    if (!index) return undefined;
+    let obstacle, top = floor, bestSlot = Infinity;
+    index.forEachNear(x, z, BODY_RADIUS, floor, y + STEP, (o, slot) => {
+      if (o.active === false || o.vehicleOnly || o.low || o.mesa) return;
       const limit = o.zone ? y + STEP : y;
       const base = o.frame?.position.y ?? 0;
-      if (base + o.y1 <= top || base + o.y0 > limit || (!o.span && base + o.y1 > limit)) continue;
+      if ((obstacle === undefined ? base + o.y1 <= top : base + o.y1 < top)
+        || base + o.y0 > limit || (!o.span && base + o.y1 > limit)) return;
       const span = Controls._spanAt(o, x, z, BODY_RADIUS);
-      if (span && span.y1 > top && span.y1 <= limit) {
+      if (span && span.y1 <= limit && (span.y1 > top || (obstacle !== undefined && span.y1 === top && slot < bestSlot))) {
         obstacle = o;
         top = span.y1;
+        bestSlot = slot;
       }
-    }
+    });
     return obstacle && { top, obstacle };
   }
 
   // A new hull can surround a stationary walker or an old save. Resolve
   // stacked plates in any draw order. Stop at the first gap with headroom.
   clearanceHeight(x, y, z) {
+    const index = this._getObstacleIndex();
+    if (!index) return y;
     let top = y, previous;
     do {
       previous = top;
-      for (const o of this.obstacles) {
-        if (o.zone !== 'outdoors' || o.vehicleOnly || o.wildlife) continue;
-        if (!Controls._intersects(o, x, top, z, BODY_RADIUS, BODY_HEIGHT)) continue;
+      index.forEachNear(x, z, BODY_RADIUS, top, top + BODY_HEIGHT, (o) => {
+        if (o.zone !== 'outdoors' || o.vehicleOnly || o.wildlife) return;
+        if (!Controls._intersects(o, x, top, z, BODY_RADIUS, BODY_HEIGHT)) return;
         top = Controls._spanAt(o, x, z, BODY_RADIUS).y1;
-      }
+      });
     } while (top > previous);
     return top;
   }
@@ -711,14 +757,16 @@ export class Controls {
 
   // Sweep the whole ascent, including a fast grapple or jump under a thin wing.
   _ceiling(from, to) {
+    const index = this._getObstacleIndex();
+    if (!index) return to;
     const { x, z } = this.pos;
-    for (const o of this.obstacles) {
-      if (o.vehicleOnly || o.low || o.mesa) continue;
+    index.forEachNear(x, z, BODY_RADIUS, from - 1e-6, to, (o) => {
+      if (o.vehicleOnly || o.low || o.mesa) return;
       const base = o.frame?.position.y ?? 0;
-      if (base + o.y0 >= to || base + o.y1 < from) continue;
+      if (base + o.y0 >= to || base + o.y1 < from) return;
       const span = Controls._spanAt(o, x, z, BODY_RADIUS);
       if (span && span.y0 >= from - 1e-6 && span.y0 < to) to = span.y0;
-    }
+    });
     return to;
   }
 
@@ -726,26 +774,28 @@ export class Controls {
   free(x, z, margin = 1.5, skipFrame = null) {
     const floor = this.floorAt(x, z, { vehicle: true });
     if (floor === null) return false;
-    for (const o of this.obstacles) {
-      if (o.frame && o.frame === skipFrame) continue;
-      if (Controls._intersects(o, x, floor, z, margin, 3.0)) return false;
-    }
-    return true;
+    const index = this._getObstacleIndex();
+    if (!index) return true;
+    return !index.forEachNear(x, z, margin, floor, floor + 3.0, (o) => {
+      if (o.frame && o.frame === skipFrame) return false;
+      return Boolean(Controls._intersects(o, x, floor, z, margin, 3.0));
+    });
   }
 
   // True when a walker standing on the floor at (x, y, z) clears every on-foot obstacle.
   canStandAt(x, y, z, ignoreLow = false) {
-    for (const o of this.obstacles) {
-      if (o.vehicleOnly) continue;
-      if (ignoreLow && o.low) continue;
-      if (!Controls._intersects(o, x, y, z, BODY_RADIUS, BODY_HEIGHT)) continue;
+    const index = this._getObstacleIndex();
+    if (!index) return true;
+    return !index.forEachNear(x, z, BODY_RADIUS, y, y + BODY_HEIGHT, (o) => {
+      if (o.vehicleOnly) return false;
+      if (ignoreLow && o.low) return false;
+      if (!Controls._intersects(o, x, y, z, BODY_RADIUS, BODY_HEIGHT)) return false;
       // On foot the rock itself is solid (see floorAt), not the circle round it.
-      if (o.mesa && this.mesaTop && this.mesaTop(x, z) !== undefined) continue;
+      if (o.mesa && this.mesaTop && this.mesaTop(x, z) !== undefined) return false;
       // Crystals, boulders and landmarks can be flown over.
-      if (this.jetFlight && o.low && y > (this.floorAt(x, z, { near: y }) ?? y) + 9) continue;
-      return false;
-    }
-    return true;
+      if (this.jetFlight && o.low && y > (this.floorAt(x, z, { near: y }) ?? y) + 9) return false;
+      return true;
+    });
   }
 
   _free(x, z) {
@@ -759,7 +809,20 @@ export class Controls {
 
   // Coming down beside or on top of something solid slides the walker off it.
   _shove() {
-    for (const o of this.obstacles) {
+    const index = this._getObstacleIndex();
+    if (!index) return;
+    const slots = Controls._shoveSlots;
+    slots.length = 0;
+    const py = this.pos.y;
+    index.forEachNear(this.pos.x, this.pos.z, 1.5, py, py + BODY_HEIGHT, (o, slot) => {
+      if (!o.low || py >= o.y1 || py + BODY_HEIGHT <= o.y0) return;
+      slots.push(slot);
+    });
+    if (slots.length === 0) return;
+    if (slots.length > 1) slots.sort((a, b) => a - b);
+    const list = this.obstacles;
+    for (let i = 0; i < slots.length; i++) {
+      const o = list[slots[i]];
       if (!o.low || this.pos.y >= o.y1 || this.pos.y + BODY_HEIGHT <= o.y0) continue;
       const dx = this.pos.x - o.x, dz = this.pos.z - o.z, d = Math.hypot(dx, dz), room = o.r + 0.4;
       if (d >= room || this.pos.y > (this.floorAt(o.x, o.z, { near: this.pos.y }) ?? this.pos.y) + 9) continue;
@@ -767,6 +830,7 @@ export class Controls {
       const x = this.pos.x + (k ? dx * k : step), z = this.pos.z + dz * k;
       if (this.canStandAt(x, this.pos.y, z, true)) this.pos.set(x, this.pos.y, z);
     }
+    slots.length = 0;
   }
 
   jump() { if (!this.frozen) this.jumpQueued = true; }
@@ -1143,6 +1207,7 @@ export class Controls {
         const wantUp = overShoulder ? (wantAds ? 0.34 : 0.54) : wantAds ? 0.14 : 0.34;
         const pivotY = this.pos.y + 1.56 + this.eyeOffset * 0.65;
         // Spring-arm obstacle & indoor region check so the 3rd-person camera never clips walls!
+        const index = this._getObstacleIndex();
         let safeFrac = 1;
         const steps = 8;
         for (let i = 1; i <= steps; i++) {
@@ -1150,12 +1215,11 @@ export class Controls {
           const tx = fpX + (-fx * wantDist + rx * wantSide) * frac;
           const ty = pivotY + (-fy * wantDist + wantUp) * frac;
           const tz = fpZ + (-fz * wantDist + rz * wantSide) * frac;
-          let blocked = false;
-          for (const o of this.obstacles) {
-            if (o.vehicleOnly) continue;
-            if (o.mesa && this.mesaTop && (this.mesaTop(tx, tz) ?? -Infinity) <= ty - 0.35) continue;
-            if (Controls._intersects(o, tx, ty - 0.25, tz, 0.28, 0.5)) { blocked = true; break; }
-          }
+          let blocked = index ? index.forEachNear(tx, tz, 0.28, ty - 0.25, ty + 0.25, (o) => {
+            if (o.vehicleOnly) return false;
+            if (o.mesa && this.mesaTop && (this.mesaTop(tx, tz) ?? -Infinity) <= ty - 0.35) return false;
+            return Boolean(Controls._intersects(o, tx, ty - 0.25, tz, 0.28, 0.5));
+          }) : false;
           if (!blocked && indoors) {
             const regAt = this.regionAt(tx, tz, this.pos.y);
             if (!regAt || Math.abs((this.floorAt(tx, tz, { near: this.pos.y }) ?? this.pos.y) - this.pos.y) > 1.2) blocked = true;
