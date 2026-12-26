@@ -294,6 +294,7 @@ export class UI {
     this.flightBoostWrap = this.flightGauge?.querySelector('.fg-boost') ?? null;
     this.flightBoostFill = this.$('flightBoostFill');
     this.flightShieldWrap = this.$('flightShieldWrap');
+    this.flightShieldLabel = this.flightShieldWrap?.querySelector('b') ?? null;
     this.flightShieldFill = this.$('flightShieldFill');
     this.flightSpeed = this.$('flightSpeed');
     this.flightAlt = this.$('flightAlt');
@@ -539,6 +540,31 @@ export class UI {
       new ResizeObserver(() => { this._feedEnd = feed.getBoundingClientRect().bottom; }).observe(feed);
     }
     this._feedEnd = 0;
+    this._promptHalfW = 0;
+    this._fg = {};
+    this._ck = {};
+    this._flightLockTransform = '';
+    this._flightLockRaider = null;
+    this._flightLockTag = '';
+    this._compassPool = [];
+    if (typeof ResizeObserver !== 'undefined') {
+      const boxWidth = (entry) => entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0;
+      if (this.interactPrompt) {
+        this._promptRO = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const w = boxWidth(entry);
+            if (w > 0) this._promptHalfW = w / 2;
+          }
+        });
+        this._promptRO.observe(this.interactPrompt);
+      }
+      this._navMarkerRO = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = boxWidth(entry);
+          if (w > 0) entry.target._halfW = w / 2;
+        }
+      });
+    }
     // the notch, whichever side it is on
     const insets = () => {
       const css = getComputedStyle(document.documentElement);
@@ -962,26 +988,44 @@ export class UI {
     const hide = !state;
     if (this.flightGauge.hidden !== hide) this.flightGauge.hidden = hide;
     if (hide) return;
+    const fg = this._fg ??= {};
     const fuel = Math.max(0, Math.min(1, state.fuel ?? 0));
-    if (this.flightBoostFill) this.flightBoostFill.style.transform = `scaleX(${fuel.toFixed(3)})`;
-    if (this.flightBoostWrap) {
-      this.flightBoostWrap.classList.toggle('hot', Boolean(state.hot));
-      this.flightBoostWrap.classList.toggle('low', Boolean(state.low));
+    const fuelTransform = `scaleX(${fuel.toFixed(3)})`;
+    if (this.flightBoostFill && fg.fuelTransform !== fuelTransform) {
+      this.flightBoostFill.style.transform = fuelTransform;
+      fg.fuelTransform = fuelTransform;
     }
-    if (this.flightSpeed) this.flightSpeed.textContent = `${Math.round(state.speed ?? 0)} m/s`;
+    if (this.flightBoostWrap) {
+      const hot = Boolean(state.hot);
+      if (fg.hot !== hot) { this.flightBoostWrap.classList.toggle('hot', hot); fg.hot = hot; }
+      const low = Boolean(state.low);
+      if (fg.low !== low) { this.flightBoostWrap.classList.toggle('low', low); fg.low = low; }
+    }
+    if (this.flightSpeed) {
+      const speedText = `${Math.round(state.speed ?? 0)} m/s`;
+      if (fg.speedText !== speedText) { this.flightSpeed.textContent = speedText; fg.speedText = speedText; }
+    }
     if (this.flightAlt) {
-      this.flightAlt.hidden = Boolean(state.offworld);
-      this.flightAlt.textContent = `ALT ${Math.max(0, Math.round(state.altitude ?? 0))} m`;
+      const altHidden = Boolean(state.offworld);
+      if (this.flightAlt.hidden !== altHidden) this.flightAlt.hidden = altHidden;
+      if (!altHidden) {
+        const altText = `ALT ${Math.max(0, Math.round(state.altitude ?? 0))} m`;
+        if (fg.altText !== altText) { this.flightAlt.textContent = altText; fg.altText = altText; }
+      }
     }
     if (this.flightWeapon) {
-      this.flightWeapon.textContent = state.weapon === 'beam'
+      const weaponText = state.weapon === 'beam'
         ? (state.beamOverheated ? 'PHASE BEAM · COOLING' : 'PHASE BEAM · +50% ORE')
         : 'PULSE CANNON';
+      if (fg.weaponText !== weaponText) { this.flightWeapon.textContent = weaponText; fg.weaponText = weaponText; }
     }
     if (this.flightRegime) {
-      this.flightRegime.textContent = state.regime || 'ATMO';
-      this.flightRegime.classList.toggle('orbit', Boolean(state.orbit && !state.dockReady));
-      this.flightRegime.classList.toggle('dock', Boolean(state.dockReady));
+      const regimeText = state.regime || 'ATMO';
+      if (fg.regimeText !== regimeText) { this.flightRegime.textContent = regimeText; fg.regimeText = regimeText; }
+      const isOrbit = Boolean(state.orbit && !state.dockReady);
+      if (fg.isOrbit !== isOrbit) { this.flightRegime.classList.toggle('orbit', isOrbit); fg.isOrbit = isOrbit; }
+      const isDock = Boolean(state.dockReady);
+      if (fg.isDock !== isDock) { this.flightRegime.classList.toggle('dock', isDock); fg.isDock = isDock; }
     }
     if (this.flightShieldWrap) {
       const sh = Math.max(0, Math.min(1, state.shield ?? 1));
@@ -990,10 +1034,23 @@ export class UI {
       if (this.flightShieldWrap.hidden === showShield) this.flightShieldWrap.hidden = !showShield;
       if (showShield) {
         const displayVal = sh > 0.01 ? sh : hull;
-        if (this.flightShieldFill) this.flightShieldFill.style.transform = `scaleX(${displayVal.toFixed(3)})`;
-        this.flightShieldWrap.classList.toggle('low', sh < 0.35 || hull < 0.995);
-        const lbl = this.flightShieldWrap.querySelector('b');
-        if (lbl) lbl.textContent = sh > 0.01 ? 'SHIELD' : `HULL ${Math.round(hull * 100)}%`;
+        const shieldTransform = `scaleX(${displayVal.toFixed(3)})`;
+        if (this.flightShieldFill && fg.shieldTransform !== shieldTransform) {
+          this.flightShieldFill.style.transform = shieldTransform;
+          fg.shieldTransform = shieldTransform;
+        }
+        const shieldLow = sh < 0.35 || hull < 0.995;
+        if (fg.shieldLow !== shieldLow) {
+          this.flightShieldWrap.classList.toggle('low', shieldLow);
+          fg.shieldLow = shieldLow;
+        }
+        if (this.flightShieldLabel) {
+          const shieldLabel = sh > 0.01 ? 'SHIELD' : `HULL ${Math.round(hull * 100)}%`;
+          if (fg.shieldLabel !== shieldLabel) {
+            this.flightShieldLabel.textContent = shieldLabel;
+            fg.shieldLabel = shieldLabel;
+          }
+        }
       }
     }
     if (this.flightTarget) {
@@ -1001,9 +1058,12 @@ export class UI {
       const show = Boolean(tgt);
       if (this.flightTarget.hidden === show) this.flightTarget.hidden = !show;
       if (show) {
-        this.flightTarget.textContent = `${tgt.name.toUpperCase()} · ${Math.round(tgt.dist)} m (${Math.max(0, Math.ceil(tgt.hp))}/${tgt.maxHp})`;
-        this.flightTarget.classList.toggle('crystal', Boolean(tgt.isCrystal));
-        this.flightTarget.classList.toggle('raider', Boolean(tgt.isRaider));
+        const targetText = `${tgt.name.toUpperCase()} · ${Math.round(tgt.dist)} m (${Math.max(0, Math.ceil(tgt.hp))}/${tgt.maxHp})`;
+        if (fg.targetText !== targetText) { this.flightTarget.textContent = targetText; fg.targetText = targetText; }
+        const isCrystal = Boolean(tgt.isCrystal);
+        if (fg.isCrystal !== isCrystal) { this.flightTarget.classList.toggle('crystal', isCrystal); fg.isCrystal = isCrystal; }
+        const isRaider = Boolean(tgt.isRaider);
+        if (fg.isRaider !== isRaider) { this.flightTarget.classList.toggle('raider', isRaider); fg.isRaider = isRaider; }
       }
     }
   }
@@ -1014,12 +1074,22 @@ export class UI {
     const hide = !lock;
     if (this.flightLock.hidden !== hide) this.flightLock.hidden = hide;
     if (hide) return;
-    this.flightLock.style.left = `${lock.x.toFixed(1)}px`;
-    this.flightLock.style.top = `${lock.y.toFixed(1)}px`;
-    this.flightLock.classList.toggle('raider', Boolean(lock.isRaider));
+    const transform = `translate3d(${lock.x.toFixed(1)}px, ${lock.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    if (this._flightLockTransform !== transform) {
+      this.flightLock.style.transform = transform;
+      this._flightLockTransform = transform;
+    }
+    const isRaider = Boolean(lock.isRaider);
+    if (this._flightLockRaider !== isRaider) {
+      this.flightLock.classList.toggle('raider', isRaider);
+      this._flightLockRaider = isRaider;
+    }
     if (this.flightLockTag) {
-      const label = `${lock.isRaider ? 'LOCK · ' : ''}${lock.name.toUpperCase()} · ${Math.round(lock.dist)}m (${Math.max(0, Math.ceil(lock.hp))}/${lock.maxHp})`;
-      if (this.flightLockTag.textContent !== label) this.flightLockTag.textContent = label;
+      const label = `${isRaider ? 'LOCK · ' : ''}${lock.name.toUpperCase()} · ${Math.round(lock.dist)}m (${Math.max(0, Math.ceil(lock.hp))}/${lock.maxHp})`;
+      if (this._flightLockTag !== label) {
+        this.flightLockTag.textContent = label;
+        this._flightLockTag = label;
+      }
     }
   }
 
@@ -1506,8 +1576,11 @@ export class UI {
     const root = this.navMarkers || (this.navMarkers = document.getElementById('navMarkers'));
     if (!root) return;
     this._navEls ??= new Map();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const [left, right] = this._sides || [0, 0];
+    const top = this.isTouch && vh > vw ? Math.max(104, this._feedEnd + 26) : 104;
     const seen = new Set(), prompt = this.interactPrompt, placed = [];
-    if (prompt && !prompt.hidden) placed.push({ x: window.innerWidth / 2, y: window.innerHeight / 2 + 32, half: prompt.offsetWidth / 2 });
+    if (prompt && !prompt.hidden) placed.push({ x: vw / 2, y: vh / 2 + 32, half: this._promptHalfW || 90 });
     for (const m of markers) {
       seen.add(m.id);
       let el = this._navEls.get(m.id);
@@ -1516,24 +1589,25 @@ export class UI {
         el.innerHTML = '<div class="nm-icon"></div><div class="nm-label"></div>';
         root.appendChild(el);
         this._navEls.set(m.id, el);
+        this._navMarkerRO?.observe(el);
       }
       const cls = `nav-marker ${m.kind || 'poi'}${m.edge ? ' edge' : ''}${m.pinged ? ' pinged' : ''}`;
       if (el.className !== cls) el.className = cls;
       const icon = el.firstChild;
       const iconCls = m.edge ? 'nm-icon nm-arrow' : 'nm-icon nm-diamond';
       if (icon.className !== iconCls) icon.className = iconCls;
-      icon.style.transform = m.edge ? `rotate(${m.angle}rad)` : '';
-      el.hidden = false;
-      if (el.lastChild.textContent !== m.label) {
-        el.lastChild.textContent = m.label;
-        el._halfW = el.offsetWidth / 2;
+      const iconTransform = m.edge ? `rotate(${m.angle}rad)` : '';
+      if (el._iconTransform !== iconTransform) {
+        icon.style.transform = iconTransform;
+        el._iconTransform = iconTransform;
       }
+      if (el.hidden) el.hidden = false;
+      if (el.lastChild.textContent !== m.label) el.lastChild.textContent = m.label;
       // keep the whole label on screen, clear of the top bar/compass and the bottom hint bar;
       // on touch, arrows also stay between the captions and the buttons
-      const vw = window.innerWidth, vh = window.innerHeight, half = el._halfW || 60, band = m.edge && this.isTouch;
-      const [left, right] = this._sides, buttons = band && vh <= 520 ? 92 : 0; // a phone on its side has them all the way up
+      const half = el._halfW || 60, band = m.edge && this.isTouch;
+      const buttons = band && vh <= 520 ? 92 : 0; // a phone on its side has them all the way up
       const x = Math.min(Math.max(m.x, half + 8 + left), vw - half - 8 - right - buttons);
-      const top = this.isTouch && vh > vw ? Math.max(104, this._feedEnd + 26) : 104;
       let y = Math.min(Math.max(m.y, band ? Math.max(vh * 0.36, top) : top), band ? vh * 0.58 : vh - 100);
       if (m.kind === 'guide' && !m.edge) y = Math.max(y - 46, top); // over the thing, not on it
       // one label above the other, rather than both in a heap
@@ -1541,9 +1615,13 @@ export class UI {
       el._side = under ? el._side || (y < under.y ? -1 : 1) : 0;
       if (under) y = under.y + el._side * 42;
       placed.push({ id: m.id, edge: m.edge, x, y, half });
-      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -12px)`;
+      const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -12px)`;
+      if (el._transform !== transform) {
+        el.style.transform = transform;
+        el._transform = transform;
+      }
     }
-    for (const [id, el] of this._navEls) if (!seen.has(id)) el.hidden = true;
+    for (const [id, el] of this._navEls) if (!seen.has(id) && !el.hidden) el.hidden = true;
     this._placed = placed;
   }
 
@@ -1595,9 +1673,28 @@ export class UI {
       }
       placed.push(it);
     }
-    this.compassTrack.innerHTML = placed
-      .map((p) => `<span class="compass-item ${p.cls}" style="left:${p.pct.toFixed(1)}%">${p.text}</span>`)
-      .join('');
+    const pool = this._compassPool ??= [];
+    for (let i = 0; i < placed.length; i++) {
+      const p = placed[i];
+      const cls = `compass-item ${p.cls}`;
+      const left = `${p.pct.toFixed(1)}%`;
+      const text = p.text;
+      let slot = pool[i];
+      if (!slot) {
+        const el = document.createElement('span');
+        this.compassTrack.appendChild(el);
+        slot = { el, cls: '', left: '', text: '', hidden: false };
+        pool.push(slot);
+      }
+      if (slot.hidden) { slot.el.hidden = false; slot.hidden = false; }
+      if (slot.cls !== cls) { slot.el.className = cls; slot.cls = cls; }
+      if (slot.left !== left) { slot.el.style.left = left; slot.left = left; }
+      if (slot.text !== text) { slot.el.textContent = text; slot.text = text; }
+    }
+    for (let i = placed.length; i < pool.length; i++) {
+      const slot = pool[i];
+      if (!slot.hidden) { slot.el.hidden = true; slot.hidden = true; }
+    }
   }
 
   renderCodex(codex, waypoints = [], onPin = null, missionState = null) {
@@ -2072,18 +2169,35 @@ export class UI {
 
   setCockpitHud(data) {
     if (!this.cockpitHud) return;
-    const show = Boolean(data);
-    this.cockpitHud.hidden = !show;
-    if (!show) return;
+    const hide = !data;
+    if (this.cockpitHud.hidden !== hide) this.cockpitHud.hidden = hide;
+    if (hide) return;
+    const ck = this._ck ??= {};
     if (this.ckHorizon) {
       const deg = ((data.roll || 0) * 180) / Math.PI;
       const py = Math.max(-90, Math.min(90, (data.pitch || 0) * 120));
-      this.ckHorizon.style.transform = `translateY(${py.toFixed(1)}px) rotate(${(-deg).toFixed(1)}deg)`;
+      const transform = `translateY(${py.toFixed(1)}px) rotate(${(-deg).toFixed(1)}deg)`;
+      if (ck.horizon !== transform) {
+        this.ckHorizon.style.transform = transform;
+        ck.horizon = transform;
+      }
     }
-    if (this.ckSpeed) this.ckSpeed.textContent = `${Math.round(data.speed || 0)} m/s`;
-    if (this.ckAlt) this.ckAlt.textContent = `ALT ${Math.round(data.alt || 0)} m`;
-    if (this.ckWeapon) this.ckWeapon.textContent = data.weapon === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON';
-    if (this.ckFuel) this.ckFuel.textContent = `PULSE ${Math.round((data.fuel ?? 1) * 100)}%`;
+    if (this.ckSpeed) {
+      const text = `${Math.round(data.speed || 0)} m/s`;
+      if (ck.speed !== text) { this.ckSpeed.textContent = text; ck.speed = text; }
+    }
+    if (this.ckAlt) {
+      const text = `ALT ${Math.round(data.alt || 0)} m`;
+      if (ck.alt !== text) { this.ckAlt.textContent = text; ck.alt = text; }
+    }
+    if (this.ckWeapon) {
+      const text = data.weapon === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON';
+      if (ck.weapon !== text) { this.ckWeapon.textContent = text; ck.weapon = text; }
+    }
+    if (this.ckFuel) {
+      const text = `PULSE ${Math.round((data.fuel ?? 1) * 100)}%`;
+      if (ck.fuel !== text) { this.ckFuel.textContent = text; ck.fuel = text; }
+    }
   }
 
   updatePadProfileUI(profile = 'xbox') {

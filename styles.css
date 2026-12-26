@@ -98,6 +98,7 @@ body.photo-mode .fps {
   position: absolute; top: 50%; transform: translate(-50%, -50%);
   font-size: 10px; letter-spacing: 0.1em; white-space: nowrap; color: var(--muted);
 }
+.compass-item[hidden] { display: none; }
 .compass-item.cardinal { color: var(--text); font-weight: 700; }
 .compass-item.poi { color: var(--cyan); font-weight: 700; }
 .compass-item.crystal { color: var(--pink); font-weight: 700; }
@@ -1737,6 +1738,7 @@ body.cinema :is(.brand, .top-actions > :not(#pauseBtn), .mission-card, .goal-bar
 .flight-lock {
   position: fixed; left: 0; top: 0; z-index: 6; pointer-events: none;
   transform: translate(-50%, -50%); display: grid; place-items: center;
+  will-change: transform;
 }
 .flight-lock[hidden] { display: none; }
 .fl-bracket {
