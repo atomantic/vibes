@@ -3779,12 +3779,20 @@ function finalizeStartup() {
   registerServiceWorker();
 }
 
-// Offline play: once the world has loaded, hand the worker the list of files it took.
+// Offline play: once the world has rendered its first frame, hand the worker
+// the list of files it took during idle time so startup stays uncontended.
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || params.get('nosw') === '1' || params.get('debug') === '1') return;
   navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then((reg) => {
-    const urls = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map((e) => e.name)];
-    reg.active?.postMessage({ precache: [...new Set(urls.filter((u) => u.startsWith(location.origin)))] });
+    const sendPrecache = () => {
+      const urls = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map((e) => e.name)];
+      reg.active?.postMessage({ precache: [...new Set(urls.filter((u) => u.startsWith(location.origin)))] });
+    };
+    const scheduleIdle = () => {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(sendPrecache, { timeout: 2000 });
+      else setTimeout(sendPrecache, 200);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(scheduleIdle));
   }).catch(() => { /* offline support is optional */ });
 }
 
