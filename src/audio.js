@@ -41,6 +41,19 @@ export const ZONE_ACOUSTICS = {
   concourse: { dims: [14, 4.6, 8], absorption: 0.14 },
 };
 
+const ZONE_SEEDS = new Map();
+let nextZoneSeedIdx = 1;
+function assignZoneSeed(zone) {
+  let seed = ZONE_SEEDS.get(zone);
+  if (seed === undefined) {
+    seed = 1000 + nextZoneSeedIdx * 37;
+    nextZoneSeedIdx++;
+    ZONE_SEEDS.set(zone, seed);
+  }
+  return seed;
+}
+for (const zone of Object.keys(ZONE_ACOUSTICS)) assignZoneSeed(zone);
+
 export const FOOTSTEP_SURFACES = ['deck', 'grate', 'hull', 'dust', 'pad'];
 const FOOTSTEP_VARIANTS = 7;
 const DEFAULT_SAMPLE_RATE = 48000;
@@ -372,10 +385,12 @@ export class Sound {
     this._nodes = null;
     this._voices = new Map(); // id -> live lazy ambient voice (see ambientVoices.js)
     this._bedCounts = { oscillators: 0, panners: 0 }; // static beds built at unlock
-    this._prepared = null;
     this._ambientSend = null;
-    this._reverbZones = null;
+    this._reverbPool = null;
+    this._activeReverbZone = null;
+    this._irBuffers = new Map();
     this._footsteps = null;
+    this._footstepWarmupScheduled = false;
     this._lastFootVariant = {};
     this.crystalHum = null; // { freq, gain, scanned, dist } from the last update()
     // { gain, fade, active } (sky) or { gain, dist, active, ... } (landmark)
@@ -394,39 +409,27 @@ export class Sound {
   }
 
   // Register additional room zones (e.g. Shearwater compartments from ZONES)
-  // so their ambient hum and Sabine reverb IRs are synthesized during prepare().
+  // so their ambient hum and deterministic Sabine reverb seeds are ready on demand.
   registerZones(zones = []) {
     for (const z of zones) {
       if (!z?.id) continue;
       if (!(z.id in STATION_ZONES)) {
         STATION_ZONES[z.id] = { freq: 290, buzz: 0.009, level: 0.48 };
       }
-      if (z.acoustics && !(z.id in ZONE_ACOUSTICS)) {
+      if (z.acoustics && !Object.hasOwn(ZONE_ACOUSTICS, z.id)) {
         ZONE_ACOUSTICS[z.id] = z.acoustics;
+      }
+      if (Object.hasOwn(ZONE_ACOUSTICS, z.id)) {
+        assignZoneSeed(z.id);
       }
     }
   }
 
-  // Synthesize zone IRs and footstep PCM banks ahead of AudioContext unlock
-  // so loading handles the CPU work with zero autoplay side effects.
+  // Lightweight metadata step kept for backwards compatibility; room IRs and
+  // footstep banks are synthesized lazily at AudioContext.sampleRate on demand.
   prepare(sampleRate = DEFAULT_SAMPLE_RATE) {
-    if (this._prepared && this._prepared.sampleRate === sampleRate) return this._prepared;
-    const irs = {};
-    let idx = 1;
-    for (const [zone, acoustics] of Object.entries(ZONE_ACOUSTICS)) {
-      irs[zone] = generateZoneIR(acoustics, sampleRate, 1000 + idx * 37);
-      idx++;
-    }
-    const footsteps = {};
-    for (const surface of FOOTSTEP_SURFACES) {
-      footsteps[surface] = { step: [], land: [] };
-      for (let v = 0; v < FOOTSTEP_VARIANTS; v++) {
-        footsteps[surface].step.push(generateFootstepSample(surface, 'step', v, sampleRate));
-        footsteps[surface].land.push(generateFootstepSample(surface, 'land', v, sampleRate));
-      }
-    }
-    this._prepared = { sampleRate, irs, footsteps };
-    return this._prepared;
+    for (const zone of Object.keys(ZONE_ACOUSTICS)) assignZoneSeed(zone);
+    return { sampleRate };
   }
 
   _fail(err) {
@@ -463,17 +466,18 @@ export class Sound {
       this.mix = { music: ctx.createGain(), effects: ctx.createGain(), ambience: ctx.createGain() };
       for (const bus of Object.values(this.mix)) bus.connect(master);
       this.soundscape = new Soundscape(ctx, this.mix);
-      const prepared = this.prepare(ctx.sampleRate);
       this._noise = {
         white: makeNoiseBuffer(ctx, 4, 'white', 505),
         pink: makeNoiseBuffer(ctx, 4, 'pink', 909),
       };
-      this._footsteps = this._uploadFootsteps(ctx, prepared.footsteps);
-      this._nodes = countCreated(ctx, this._bedCounts, () => this._buildGraph(ctx, master, this._noise, prepared.irs));
+      this._irBuffers.clear();
+      this._footsteps = Object.create(null);
+      this._nodes = countCreated(ctx, this._bedCounts, () => this._buildGraph(ctx, master, this._noise));
       for (const [channel, bus] of Object.entries(this.mix)) {
         bus.gain.value = channel === 'music' && !this.musicEnabled ? 0 : this.levels[channel + 'Level'];
       }
       this._ambientSend.gain.value = this.levels.ambienceLevel;
+      this._scheduleFootstepWarmup();
       return true;
     } catch (err) {
       this._fail(err);
@@ -481,22 +485,56 @@ export class Sound {
     }
   }
 
-  _uploadFootsteps(ctx, rawFootsteps) {
-    const bank = {};
-    for (const surface of FOOTSTEP_SURFACES) {
-      bank[surface] = { step: [], land: [] };
+  _getZoneIRBuffer(zone) {
+    if (!this.ctx || !Object.hasOwn(ZONE_ACOUSTICS, zone)) return null;
+    let buf = this._irBuffers.get(zone);
+    if (buf) return buf;
+    const sr = this.ctx.sampleRate;
+    const ir = generateZoneIR(ZONE_ACOUSTICS[zone], sr, assignZoneSeed(zone));
+    buf = this.ctx.createBuffer(2, ir.left.length, sr);
+    buf.getChannelData(0).set(ir.left);
+    buf.getChannelData(1).set(ir.right);
+    this._irBuffers.set(zone, buf);
+    return buf;
+  }
+
+  _getFootstepBank(surface) {
+    if (!this.ctx || !this._footsteps) return null;
+    const key = FOOTSTEP_SURFACES.includes(surface) ? surface : 'deck';
+    let bank = this._footsteps[key];
+    if (bank) return bank;
+    const ctx = this.ctx;
+    const sr = ctx.sampleRate;
+    bank = { step: [], land: [] };
+    for (let v = 0; v < FOOTSTEP_VARIANTS; v++) {
       for (const kind of ['step', 'land']) {
-        for (const pcm of rawFootsteps[surface][kind]) {
-          const buf = ctx.createBuffer(1, pcm.length, ctx.sampleRate);
-          buf.getChannelData(0).set(pcm);
-          bank[surface][kind].push(buf);
-        }
+        const pcm = generateFootstepSample(key, kind, v, sr);
+        const buf = ctx.createBuffer(1, pcm.length, sr);
+        buf.getChannelData(0).set(pcm);
+        bank[kind].push(buf);
       }
     }
+    this._footsteps[key] = bank;
     return bank;
   }
 
-  _buildGraph(ctx, master, noise, rawIRs) {
+  _scheduleFootstepWarmup() {
+    if (this._footstepWarmupScheduled || typeof requestIdleCallback !== 'function') return;
+    this._footstepWarmupScheduled = true;
+    let idx = 0;
+    const warmNext = () => {
+      if (this.disabled || !this.ctx || this.ctx.state === 'closed') return;
+      while (idx < FOOTSTEP_SURFACES.length && this._footsteps?.[FOOTSTEP_SURFACES[idx]]) {
+        idx++;
+      }
+      if (idx >= FOOTSTEP_SURFACES.length) return;
+      this._getFootstepBank(FOOTSTEP_SURFACES[idx++]);
+      if (idx < FOOTSTEP_SURFACES.length) requestIdleCallback(warmNext);
+    };
+    requestIdleCallback(warmNext);
+  }
+
+  _buildGraph(ctx, master, noise) {
     // --- Station room tone (bay / hallway / pod / airlock)
     const stationBus = ctx.createGain();
     stationBus.gain.value = 0;
@@ -762,32 +800,28 @@ export class Sound {
     suitLfo.connect(suitLfoGain).connect(suitFilter.frequency);
     suitLfo.start();
 
-    // --- Per-zone convolution reverb (footsteps, doors, one-shots only; ambient beds stay dry)
+    // --- 2-slot A/B convolution reverb pool (footsteps, doors, one-shots only; ambient beds stay dry)
     const reverbSend = ctx.createGain();
     // The effects send follows its fader. Only spatial ambient voices
     // use the separate wet input, at the same level as their dry bus.
     this.mix.effects.connect(reverbSend);
     this._ambientSend = ctx.createGain();
     this._ambientSend.connect(reverbSend);
-    const reverbZones = {};
-    for (const [zone, ir] of Object.entries(rawIRs)) {
-      const irBuf = ctx.createBuffer(2, ir.left.length, ctx.sampleRate);
-      irBuf.getChannelData(0).set(ir.left);
-      irBuf.getChannelData(1).set(ir.right);
-
+    const reverbPool = [];
+    for (let i = 0; i < 2; i++) {
       const send = ctx.createGain();
       send.gain.value = 0;
       const conv = ctx.createConvolver();
       // Equivalent to ConvolverNode({ disableNormalization: true }): preserve our equal-energy IR scaling.
       conv.normalize = false;
-      conv.buffer = irBuf;
 
       reverbSend.connect(send);
       send.connect(conv);
       conv.connect(master);
-      reverbZones[zone] = { send, conv, mix: 0 };
+      reverbPool.push({ zone: null, send, conv, mix: 0 });
     }
-    this._reverbZones = reverbZones;
+    this._reverbPool = reverbPool;
+    this._activeReverbZone = null;
 
     // Core drone, crystal, orbit, sky shimmers and landmark hums are lazy
     // ambient voices (src/ambientVoices.js): update() builds each one only
@@ -888,9 +922,13 @@ export class Sound {
       this._rideBus.gain.setTargetAtTime(0, now, .04);
       this._rideBus = null;
     }
-    for (const rz of Object.values(this._reverbZones)) {
-      rz.mix = 0;
-      rz.send.gain.setTargetAtTime(0, now, .04);
+    if (this._reverbPool) {
+      for (let i = 0; i < this._reverbPool.length; i++) {
+        const slot = this._reverbPool[i];
+        slot.mix = 0;
+        slot.send.gain.setTargetAtTime(0, now, .04);
+      }
+      this._activeReverbZone = null;
     }
     // Lazy ambient voices fade too; a later update() retires them once silent.
     for (const v of this._voices.values()) this._silenceVoice(v, now, .08);
@@ -1041,15 +1079,33 @@ export class Sound {
     const suitGain = Math.sin(this._bedMix.suit * Math.PI * 0.5) * 0.34;
     n.suitBus?.gain.setTargetAtTime(suitGain, now, 0.04);
 
-    // --- Per-zone reverb send crossfade (~0.3 s); outdoors & space fade all sends to 0 (dry)
-    if (this._reverbZones) {
+    // --- 2-slot reverb pool crossfade (~0.3 s); outdoors & space fade both slots to 0 (dry)
+    if (this._reverbPool) {
+      const pool = this._reverbPool;
+      const targetZone = Object.hasOwn(ZONE_ACOUSTICS, zone) ? zone : null;
+      if (targetZone !== this._activeReverbZone) {
+        this._activeReverbZone = targetZone;
+        if (targetZone !== null && pool[0].zone !== targetZone && pool[1].zone !== targetZone) {
+          const slot = pool[0].mix <= pool[1].mix ? pool[0] : pool[1];
+          const buf = this._getZoneIRBuffer(targetZone);
+          if (buf) {
+            if (slot.mix > 0) {
+              slot.mix = 0;
+              slot.send.gain.setValueAtTime(0, now);
+            }
+            slot.zone = targetZone;
+            slot.conv.buffer = buf;
+          }
+        }
+      }
       const rStep = dt / REVERB_FADE_SEC;
-      for (const [zName, rz] of Object.entries(this._reverbZones)) {
-        const target = zName === zone ? 1 : 0;
-        if (rz.mix !== target) {
-          rz.mix = rz.mix < target ? Math.min(target, rz.mix + rStep) : Math.max(target, rz.mix - rStep);
-          const wet = Math.sin(rz.mix * Math.PI * 0.5) * REVERB_WET_GAIN;
-          rz.send.gain.setTargetAtTime(wet, now, 0.02);
+      for (let i = 0; i < 2; i++) {
+        const slot = pool[i];
+        const target = slot.zone !== null && slot.zone === targetZone ? 1 : 0;
+        if (slot.mix !== target) {
+          slot.mix = slot.mix < target ? Math.min(target, slot.mix + rStep) : Math.max(target, slot.mix - rStep);
+          const wet = Math.sin(slot.mix * Math.PI * 0.5) * REVERB_WET_GAIN;
+          slot.send.gain.setTargetAtTime(wet, now, 0.02);
         }
       }
     }
@@ -1302,8 +1358,8 @@ export class Sound {
 
   playFootstep(surface = 'deck', kind = 'step', { hurry = false, impact = 4.4 } = {}) {
     if (this.disabled || !this.ctx || !this.unlocked || this.muted || this.ctx.state !== 'running') return;
-    if (!this._footsteps) return;
-    const bank = this._footsteps[surface] || this._footsteps.deck;
+    const bank = this._getFootstepBank(surface);
+    if (!bank) return;
     const list = kind === 'land' ? bank.land : bank.step;
     if (!list || !list.length) return;
 
