@@ -14,6 +14,11 @@ export class SunShadow {
     this.right = new THREE.Vector3();
     this.up = new THREE.Vector3();
     this.focus = new THREE.Vector3();
+    this._lastDir = new THREE.Vector3(NaN, NaN, NaN);
+    this._lastA = NaN;
+    this._lastB = NaN;
+    this._wasActive = false;
+    this.dirty = true;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     sun.castShadow = true;
@@ -34,21 +39,45 @@ export class SunShadow {
   }
 
   setEnabled(on) {
+    if (this.sun.castShadow === on) return;
     this.sun.castShadow = on;
+    this.dirty = true;
     this.sun.shadow.needsUpdate = true;
   }
 
+  markDirty() {
+    this.dirty = true;
+  }
+
   // `dir` points at the sun. `strength` fades shadows out as it sets.
-  update(focus, dir, { active = true, strength = 1 } = {}) {
+  // Only redraws the shadow map when the snapped focus texel, sun direction,
+  // shadow enable/active state, or dynamic casters change.
+  update(focus, dir, { active = true, strength = 1, dynamicMoved = false } = {}) {
     const { sun, right, up } = this;
-    if (!sun.castShadow || !active) return;
+    if (!sun.castShadow || !active) {
+      this._wasActive = false;
+      return;
+    }
     sun.shadow.intensity = 0.68 * strength;
-    if (this.frame++ % this.every) return;
+    const becameActive = !this._wasActive;
+    this._wasActive = true;
+    const force = becameActive || this.dirty;
+    if (!force && (this.frame++ % this.every)) return;
     right.set(dir.z, 0, -dir.x).normalize();
     up.crossVectors(dir, right).normalize();
     const texel = (RADIUS * 2) / sun.shadow.mapSize.x;
     const a = Math.round(focus.dot(right) / texel) * texel;
     const b = Math.round(focus.dot(up) / texel) * texel;
+    const dirChanged =
+      Math.abs(dir.x - this._lastDir.x) > 1e-4 ||
+      Math.abs(dir.y - this._lastDir.y) > 1e-4 ||
+      Math.abs(dir.z - this._lastDir.z) > 1e-4;
+    const texelChanged = a !== this._lastA || b !== this._lastB;
+    if (!force && !dynamicMoved && !dirChanged && !texelChanged) return;
+    this._lastA = a;
+    this._lastB = b;
+    this._lastDir.copy(dir);
+    this.dirty = false;
     this.focus.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(dir, focus.dot(dir));
     sun.target.position.copy(this.focus);
     sun.position.copy(this.focus).addScaledVector(dir, DISTANCE);
