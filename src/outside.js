@@ -4977,11 +4977,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // every landmark's own footprint.
   const field = bakeField({
     height: groundHeight,
-    clear: (x, z) => {
+    clear: (x, z, h) => {
       const apron = Math.max(-78 - x, x - 46, -50 - z, z - 34); // metres outside the apron
       if (apron < 0) return 0;
       const top = mesaTop(x, z);
-      if (top !== undefined && top > groundHeight(x, z)) return 0;
+      if (top !== undefined && top > h) return 0;
       const road = x > -10 && x < 170 && z > -290 && z < -30 ? smoothstep(3.2, 7, distToRoad(x, z)) : 1;
       return smoothstep(0, 9, apron) * road;
     },
