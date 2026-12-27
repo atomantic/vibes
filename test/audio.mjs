@@ -49,7 +49,11 @@ class MockCtx {
   suspend() { return Promise.resolve(); }
   createGain() { const n = this._node('gain', ['gain']); n.gain.value = 1; return n; }
   createOscillator() { return this._source('osc', ['frequency', 'detune']); }
-  createBufferSource() { return this._source('buf', ['playbackRate', 'detune']); }
+  createBufferSource() {
+    const n = this._source('buf', ['playbackRate', 'detune']);
+    n.playbackRate.value = 1;
+    return n;
+  }
   createBiquadFilter() { return this._node('filter', ['frequency', 'Q', 'gain']); }
   createPanner() { return this._node('panner', ['positionX', 'positionY', 'positionZ']); }
   createConvolver() { return this._node('conv'); }
@@ -444,6 +448,46 @@ const everything = (active) => {
   assert.ok(s._nodes.thrusterLP.frequency.eff > baseLP + 400, 'pulse boost opens shuttle thruster lowpass');
   s.update({ zone: 'space', camera, shuttle: { thrust: 0.7, space: 1, landed: false, boosting: false, boostTimer: 0, rollTimer: 0.4 } });
   assert.ok(s._nodes.thrusterHP.frequency.eff > baseHP + 150, 'barrel roll sweeps shuttle thruster highpass');
+}
+
+// Every procedural cue releases its entire graph after the last source ends.
+{
+  const ctx = new MockCtx();
+  ctx.createStereoPanner = () => ctx._node('stereo', ['pan']);
+  ctx.createWaveShaper = () => ctx._node('drive');
+  const noise = {
+    pink: ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+    white: ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+  };
+  for (const [name, cue] of Object.entries(CUES)) {
+    const first = ctx.nodes.length;
+    cue({
+      ctx, name, noise, now: ctx.currentTime, vol: 1, pitch: 1, freq: null, delay: 0,
+      connectOut: node => node.connect(ctx.destination),
+      cleanup: nodes => nodes.forEach(node => node.disconnect()),
+    });
+    const nodes = ctx.nodes.slice(first);
+    const sources = nodes.filter(node => node.started);
+    const tail = sources.filter(node => node.onended);
+    const end = (node) => {
+      const [start, offset = 0, length = Infinity] = node.args;
+      let naturalEnd = Infinity;
+      if (node.kind === 'buf') {
+        assert.equal(node.playbackRate.last, undefined, name + ' uses a constant buffer rate');
+        assert.equal(node.detune.last, undefined, name + ' uses constant buffer detune');
+        const rate = node.playbackRate.value * 2 ** (node.detune.value / 1200);
+        naturalEnd = start + Math.min(length, Math.max(0, node.buffer.duration - offset)) / rate;
+      }
+      return Math.min(node.stopTime ?? Infinity, naturalEnd);
+    };
+    const endings = sources.map(end);
+    assert.ok(endings.every(Number.isFinite), name + ' schedules an end for every source');
+    assert.equal(tail.length, 1, name + ' uses one cleanup');
+    assert.equal(end(tail[0]), Math.max(...endings), name + ' lets the last source finish');
+    assert.ok(nodes.every(node => !node.disconnected), name + ' keeps nodes connected until then');
+    tail[0].onended();
+    assert.ok(nodes.every(node => node.disconnected), name + ' releases every node');
+  }
 }
 
 // --- The two pulse guns should sustain past the initial impact. -------------
