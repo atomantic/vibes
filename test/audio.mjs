@@ -49,7 +49,11 @@ class MockCtx {
   suspend() { return Promise.resolve(); }
   createGain() { const n = this._node('gain', ['gain']); n.gain.value = 1; return n; }
   createOscillator() { return this._source('osc', ['frequency', 'detune']); }
-  createBufferSource() { return this._source('buf', ['playbackRate', 'detune']); }
+  createBufferSource() {
+    const n = this._source('buf', ['playbackRate', 'detune']);
+    n.playbackRate.value = 1;
+    return n;
+  }
   createBiquadFilter() { return this._node('filter', ['frequency', 'Q', 'gain']); }
   createPanner() { return this._node('panner', ['positionX', 'positionY', 'positionZ']); }
   createConvolver() { return this._node('conv'); }
@@ -467,9 +471,13 @@ const everything = (active) => {
     const tail = sources.filter(node => node.onended);
     const end = (node) => {
       const [start, offset = 0, length = Infinity] = node.args;
-      const naturalEnd = node.kind === 'buf'
-        ? start + Math.min(length, Math.max(0, node.buffer.duration - offset))
-        : Infinity;
+      let naturalEnd = Infinity;
+      if (node.kind === 'buf') {
+        assert.equal(node.playbackRate.last, undefined, name + ' uses a constant buffer rate');
+        assert.equal(node.detune.last, undefined, name + ' uses constant buffer detune');
+        const rate = node.playbackRate.value * 2 ** (node.detune.value / 1200);
+        naturalEnd = start + Math.min(length, Math.max(0, node.buffer.duration - offset)) / rate;
+      }
       return Math.min(node.stopTime ?? Infinity, naturalEnd);
     };
     const endings = sources.map(end);

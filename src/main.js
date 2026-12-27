@@ -341,7 +341,7 @@ function applySky() {
 // What each held tool does: gamepad(g), keyboard and mouse, touch.
 const TOOL_HINT = {
   multitool: [(g) => `Hold ${g.RT} to mine · ${g.LT} zoom`, 'Hold LMB or X to mine · RMB or 4 aim · R vent', 'Hold MINE on a crystal or boulder · drag to aim'],
-  blaster: [(g) => `Hold ${g.RT} to fire · ${g.LT} precision aim`, 'LMB or X fire · RMB or 4 + fire lance · R vent', 'Hold FIRE · drag to aim'],
+  blaster: [(g) => `Hold ${g.RT} to fire · ${g.LT} precision aim`, 'LMB or X fire · Hold RMB or 4, then fire for lance · R vent', 'Hold FIRE · drag to aim'],
   grapple: [(g) => `Hold ${g.RT} to hook & reel, release to fling`, 'Hold left mouse or X to reel in · let go to fling', 'Hold HOOK to reel in · let go to fling'],
 };
 function hintText() {
