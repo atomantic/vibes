@@ -109,9 +109,6 @@ export class Rover {
       vel: new THREE.Vector3(),
     }));
     this._m = new THREE.Matrix4();
-    this._q = new THREE.Quaternion();
-    this._s = new THREE.Vector3();
-    this._v = new THREE.Vector3();
     this._c = new THREE.Color();
     this.cam = new ChaseCam();
     this.euler = new THREE.Euler();
@@ -306,8 +303,8 @@ export class Rover {
       this.onEvent?.('jump', { speed: this.speed });
     }
 
-    // --- Powerslide Drift & Handbrake (KeyX)
-    const handbrake = key(keys, 'KeyX');
+    // --- Powerslide Drift & Handbrake (KeyX / touch DRIFT)
+    const handbrake = key(keys, 'KeyX') || Boolean(input.drift);
     const wasDrifting = this.drifting;
     if (!this.airborne && handbrake && this.speed > 5.5) {
       this.drifting = true;

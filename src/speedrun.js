@@ -164,7 +164,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount,
     vault, rideLift, intro, comms, crew,
-    setRealm, tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
+    tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
   } = ctx;
 
   const hud = overlay ? createOverlay() : null;
@@ -433,7 +433,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     }
 
     let cueFailure = null;
-    let triggered = false;
+    let triggered;
     if (expectCue && sound && typeof sound.play === 'function') {
       const played = [];
       let pristine = false;
@@ -5490,6 +5490,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         && Math.hypot(b.x - o.x, b.z - o.z) < o.r + b.r + 0.35));
       record('Jetpack: all mushroom crowns clear the landmarks', caps.length === 54 && !obstructed.length,
         `${caps.length} caps · blocked IDs [${obstructed.map((o) => o.mushroom).join(', ')}]`);
+      const lead = fauna.herd.members[0].pos;
+      controls.teleport(groundAt(lead.x + 16, lead.z), 0);
+      simStep(0.02);
       const strider = fauna.obstacles.find((o) => o.species === 'strider' && o.part === 'body');
       const blocked = !controls.canStandAt(strider.x, strider.y, strider.z);
       const back = controls.floorAt(strider.x, strider.z, { near: strider.y1 + 1 });

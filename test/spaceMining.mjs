@@ -1,16 +1,9 @@
 // Pure-Node Three.js tests for crystalline orbital asteroids and the Ibis-7
 // pulse cannon / SpaceMiner targeting, fracture, resource harvest and reset.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const THREE = await import('three');
 const { rng } = await import('../src/util.js');
 const { buildSpace } = await import('../src/space.js');

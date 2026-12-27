@@ -35,6 +35,13 @@ try {
   const siteDir = join(tmp, '_site');
   const built = buildSite({ outDir: siteDir, sha: testSha });
   ok(built.cacheName === `solistation-${shortSha}`, `buildSite stamps cache (${built.cacheName})`);
+  ok(
+    built.modulePreloads.includes('./vendor/three/three.module.min.js') &&
+      readFileSync(join(siteDir, 'index.html'), 'utf8').includes(
+        'rel="modulepreload" href="./vendor/three/three.module.min.js"'
+      ),
+    'buildSite injects modulepreload hints into _site/index.html'
+  );
   const verified = await verifySite({ siteDir, expectedSha: testSha });
   ok(verified.checkedAssets >= 5, `verifySite checked referenced assets (${verified.checkedAssets})`);
 
@@ -175,7 +182,7 @@ try {
   mkdirSync(join(fixtureRoot, '.git'), { recursive: true });
   mkdirSync(fixtureSibling, { recursive: true });
 
-  writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><title>Fixture</title>', 'utf8');
+  writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><head><title>Fixture</title></head>', 'utf8');
   writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
   writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'solistation-dev';\n", 'utf8');
   writeFileSync(join(fixtureRoot, 'manifest.webmanifest'), '{"name":"Fixture"}', 'utf8');

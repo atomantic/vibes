@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { injectIntoSite } from './inject-modulepreload.mjs';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..');
 
@@ -196,7 +197,9 @@ export function buildSite({
     throw new Error(`Syntax check failed for ${swPath}: ${syntax.stderr || syntax.stdout}`);
   }
 
-  return { outDir: resolvedOut, shortSha, cacheName, entries: [...SITE_ENTRIES] };
+  const modulePreloads = injectIntoSite(resolvedOut);
+
+  return { outDir: resolvedOut, shortSha, cacheName, entries: [...SITE_ENTRIES], modulePreloads };
 }
 
 function parseArgs(argv) {

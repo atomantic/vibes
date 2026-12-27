@@ -93,7 +93,6 @@ export class ScreenManager {
     if (hz > 0) this.screens.push(entry);
     return {
       material,
-      markDirty: () => { entry.dirty = true; },
     };
   }
 
