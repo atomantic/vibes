@@ -40,8 +40,9 @@ export function keepFocus(root, render) {
   const result = render();
   const now = document.activeElement;
   if (now && now !== document.body && now !== el) return result; // the redraw moved focus itself
-  if (el.isConnected && !el.matches(':disabled')) return result;
-  let next = name && [...root.querySelectorAll(`[${name}]`)].find((n) => n.getAttribute(name) === value && !n.matches(':disabled'));
+  const usable = (n) => !n.matches(':disabled') && isVisible(n);
+  if (now === el && usable(el)) return result;
+  let next = name && [...root.querySelectorAll(`[${name}]`)].find((n) => n.getAttribute(name) === value && usable(n));
   for (let i = 0; !next && i < containers.length; i++) {
     if (containers[i].isConnected) next = focusableIn(containers[i])[0];
   }

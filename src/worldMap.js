@@ -2,6 +2,7 @@
 // from, with every landmark, vehicle and herd on it, and the three songs that
 // call the Leviathan alongside. Clicking a landmark pins it to the compass.
 import { clamp } from './util.js';
+import { keepFocus } from './focusTrap.js';
 import { SONGS } from './fauna.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';

@@ -272,6 +272,15 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await ev(`window.__lilac.ui.setCodexTab('missions')`);
   await ev(`window.__lilac.ui.toggleCodex(false)`);
 
+  await ev(`document.getElementById('mapBtn').click()`);
+  await waitFor(`Boolean(document.querySelector('#mapSongs [data-track]'))`, 'the song tracker', loadMs);
+  const song = await ev(`(() => { const b = document.querySelector('#mapSongs [data-track]'); b.focus(); window.__pressed = b; return b.dataset.track; })()`);
+  await activate();
+  const tracked = await ev(`({ id: document.activeElement?.dataset.track, rebuilt: !window.__pressed.isConnected })`);
+  check('lifecycle: tracking a song on the survey map keeps focus on it', tracked.id === song && tracked.rebuilt, JSON.stringify({ expected: song, ...tracked }));
+  await activate(); // untrack
+  await key('Escape');
+
   await ev(`document.getElementById('scene').focus()`);
   await ev(`(() => { const f = document.getElementById('fov'); f.value = '85'; f.dispatchEvent(new Event('input', { bubbles: true }));
     const music = document.getElementById('musicLevel'); music.value = '0.42'; music.dispatchEvent(new Event('input', { bubbles: true }));
