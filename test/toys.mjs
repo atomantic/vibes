@@ -1,15 +1,9 @@
 // Pure-node tests: the Rover Circuit clock and Grav-Orb timers freeze while
 // the expedition is paused or a modal is open (controls.frozen).
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const THREE = await import('three');
 const { GravOrbSystem, RoverCircuit, EchoShardSystem } = await import('../src/toys.js');
 
