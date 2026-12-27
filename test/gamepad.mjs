@@ -2,7 +2,7 @@
 // throw SecurityError (Permissions-Policy gamepad=()) or return null; the render
 // loop calls _pad() every frame, so it must never throw and must stop polling.
 import assert from 'node:assert/strict';
-import { GamepadInput, detectPadProfile, padPromptKey, PAD_GLYPHS } from '../src/gamepad.js';
+import { GamepadInput, detectPadProfile, padPromptKey, padSeatLabel, PAD_GLYPHS } from '../src/gamepad.js';
 import { adjustControl, focusables, moveFocus } from '../src/focusNav.js';
 
 globalThis.window = { addEventListener() {} };
@@ -649,5 +649,23 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   r.hold(4); r.step(); r.hold(5); r.step(); r.hold(2); r.step();
   assert.deepEqual(canvas.events, ['ArrowLeft', 'ArrowRight', 'Enter'], 'map supports bumpers and pin without stealing song controls');
   assert.equal(document.activeElement, canvas);
+}
+// Pilot-seat prompts use each controller's own button names.
+{
+  const seat = (profile) => [
+    'PILOT IBIS-7 SHUTTLE (OR E)',
+    'PILOT IBIS-7 SHUTTLE (OR F)',
+    'DISEMBARK TO FLIGHT DECK · SPACE TO UNDOCK',
+    'LIFT OFF · F TO EXIT PILOT SEAT',
+  ].map((label) => padSeatLabel(label, profile));
+  const expected = (x, y, a) => [
+    `PILOT IBIS-7 SHUTTLE (OR ${x})`,
+    `PILOT IBIS-7 SHUTTLE (OR ${y})`,
+    `DISEMBARK TO FLIGHT DECK · ${a} TO UNDOCK`,
+    `LIFT OFF · ${y} TO EXIT PILOT SEAT`,
+  ];
+  assert.deepEqual(seat('playstation'), expected('□', '△', '×'));
+  assert.deepEqual(seat('xbox'), expected('X', 'Y', 'A'));
+  assert.deepEqual(seat('nintendo'), expected('Y', 'X', 'B'));
 }
 console.log('gamepad tests passed');

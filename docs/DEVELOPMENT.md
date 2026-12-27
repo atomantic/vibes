@@ -86,10 +86,10 @@ a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. The ru
 also fails if any geometry clips within 0.5 m in front of a screen.
 
 GitHub Actions runs two parallel CI jobs on every push to `main` and on every
-pull request: `unit` (`npm run check` and `npm run test:unit`) and `e2e`
-(`npm run test:e2e`). On pushes to `main`, `deploy` waits for both `unit` and
-`e2e` to pass. On slow, software-rendered machines raise the runner's time
-budgets:
+pull request: `unit` (`npm run check`, `npm run verify:site`, and
+`npm run test:unit`) and `e2e` (`npm run test:e2e`). On pushes to `main`,
+`deploy` waits for both `unit` and `e2e` to pass. On slow, software-rendered
+machines raise the runner's time budgets:
 
 | Variable | Default | Bounds |
 | --- | --- | --- |
