@@ -763,7 +763,7 @@ export class Gear {
     }
   }
 
-  // --- blaster Charged Plasma Lance alt-fire (Aim L2/RMB + Fire R2/LMB)
+  // --- blaster Charged Plasma Lance alt-fire (Aim 4/L2/RMB + Fire X/R2/LMB)
   _fireLance() {
     if (this.jammed || this._lanceCool > 0) return !this.jammed && this.heat > 0;
     const upgraded = Boolean(this.lanceUpgraded || this.pack?.built?.('lance'));

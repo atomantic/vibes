@@ -1,6 +1,6 @@
 // Node test for src/controls.js: saved positions inside on-foot obstacles must
 // be rejected (vehicle-only ones do not count), the lift, the pod's seat, and
-// turning to a tapped marker.
+// turning to a tapped marker, keyboard look, and precision aim.
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
@@ -68,12 +68,12 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   const handlers = {}, events = { addEventListener(type, fn) { handlers[type] = fn; } };
   globalThis.window = globalThis.document = events;
   globalThis.matchMedia = () => ({ matches: false });
-  const cam = new THREE.PerspectiveCamera(70, 1.6, 0.1, 100);
-  const c = new Controls(cam, events, {
+  const controls = () => new Controls(new THREE.PerspectiveCamera(70, 1.6, 0.1, 100), events, {
     allowed: [{ all: true, y: 0 }], obstacles: [],
     start: { pos: new THREE.Vector3(), yaw: 0, pitch: 0 },
     cinematic: [[0, 0, 0, 0, 0], [1, 0, 0, 0, 0]],
   });
+  const c = controls(), cam = c.camera;
   c.locked = true;
   handlers.mousedown({ button: 2 });
   for (let i = 0; i < 60; i++) c.update(1 / 60);
@@ -124,6 +124,53 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   assert.equal(seenDrift, true, 'touchDrift passes drift flag to rover');
   c.resetInput();
   assert.equal(c.touchDrift, false, 'resetInput clears touchDrift');
+
+  const press = (code) => handlers.keydown({ code, preventDefault() {} });
+  const release = (code) => handlers.keyup({ code });
+  const turn = (mode, fps, { dx = 'ArrowRight', dy = 'ArrowUp', sensitivity = 1, invertY = false } = {}) => {
+    const player = controls();
+    Object.assign(player, { mode, sensitivity, invertY });
+    press(dx);
+    press(dy);
+    for (let step = 0; step < fps / 2; step++) player.update(1 / fps);
+    assert.deepEqual(player.pos.toArray(), [0, 0, 0], mode + ': arrow keys leave the player in place');
+    return [player.yaw, player.pitch];
+  };
+  for (const mode of ['walk', 'eva']) {
+    const [yaw, pitch] = turn(mode, 30);
+    assert.ok(yaw < 0 && pitch > 0, mode + ': right and up turn the view right and up');
+    const [left, down] = turn(mode, 30, { dx: 'ArrowLeft', dy: 'ArrowDown' });
+    assert.ok(left > 0 && down < 0, mode + ': left and down turn the view left and down');
+    const [fastYaw, fastPitch] = turn(mode, 120);
+    assert.ok(Math.abs(yaw - fastYaw) < 1e-9 && Math.abs(pitch - fastPitch) < 1e-9, mode + ': turn rate is frame independent');
+    const [adjustedYaw, adjustedPitch] = turn(mode, 30, { sensitivity: 0.5, invertY: true });
+    assert.ok(Math.abs(adjustedYaw - yaw / 2) < 1e-9 && Math.abs(adjustedPitch + pitch / 2) < 1e-9, mode + ': sensitivity and invert apply');
+  }
+
+  const seated = controls();
+  seated.sitAt(new THREE.Vector3(0, 1.7, 0), 0, new THREE.Vector3(0, 0, 1));
+  press('ArrowUp');
+  seated.update(1 / 30);
+  assert.equal(seated.mode, 'sit', 'looking up keeps an unlocked seat occupied');
+  assert.ok(seated.sitState.lookPitch > 0, 'arrows turn the seated view');
+  seated.frozen = true;
+  const seatedPitch = seated.sitState.lookPitch;
+  seated.update(1 / 30);
+  assert.equal(seated.sitState.lookPitch, seatedPitch, 'frozen controls ignore held arrows');
+
+  const keyboard = controls();
+  press('Digit4');
+  keyboard.update(1 / 60);
+  assert.equal(keyboard.camera.fov, keyboard.view, '4 leaves the field of view unchanged indoors');
+  keyboard.canDrop = true;
+  assert.ok(keyboard.aiming, 'outdoor keyboard aim does not require pointer lock');
+  for (let i = 0; i < 60; i++) keyboard.update(1 / 60);
+  assert.ok(keyboard.adsZoom > 0.99, '4 drives the same precision zoom as the right mouse button');
+  keyboard.mode = 'fly';
+  assert.equal(keyboard.aiming, false, '4 is only a precision aim key on foot');
+  keyboard.mode = 'walk';
+  release('Digit4');
+  assert.equal(keyboard.aiming, false, 'releasing 4 ends keyboard aim');
 }
 
 // A weapon swap has no altitude cost. Replay a one-second stick turn across
