@@ -8,6 +8,7 @@ import { HALL } from './hallway.js';
 import { POD } from './annex.js';
 import { moteTexture } from './textures.js';
 import { mergeGeometries, cloneUnitCone } from './builder.js';
+import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
 import { FRONTIER_EXCLUSIONS } from './geysers.js';
@@ -35,6 +36,60 @@ function referencedObjects(api) {
   return out;
 }
 
+// Every Material the outside API hands out directly or nested inside an entry
+// (e.g. { mesh, mat }, glassMat, rimMat). These stay independent so callers
+// and update closures never stomp on shared static materials.
+function referencedMaterials(api) {
+  const out = new Set();
+  const visit = (v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 6) return;
+    if (v.isMaterial) { out.add(v); return; }
+    if (v.isObject3D || v.isTexture || v.isBufferGeometry) return;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) visit(x, depth + 1);
+  };
+  visit(api, 0);
+  return out;
+}
+
+function attributeLayout(geometry) {
+  return Object.entries(geometry.attributes)
+    .map(([n, a]) => `${n}:${a.itemSize}:${a.array.constructor.name}`)
+    .sort()
+    .join(',');
+}
+
+function isFlatVertexColorCandidate(o, excludedMaterials) {
+  const m = o.material;
+  if (!m || Array.isArray(m) || excludedMaterials.has(m)) return false;
+  if (!m.isMeshToonMaterial || m.transparent || m.map || m.alphaMap || m.vertexColors) return false;
+  if (m.emissive && m.emissive.getHex() !== 0 && (m.emissiveIntensity ?? 1) > 0) return false;
+  if (m.side !== THREE.FrontSide || !m.depthWrite || !m.fog || m.wireframe || m.flatShading) return false;
+  return Boolean(o.geometry?.attributes?.position);
+}
+
+// Replaces redundant static material clones across `root` with canonical
+// instances from `registry`, skipping animated/referenced materials in `exclude`.
+function deduplicateStaticMaterials(root, registry, exclude, baseMats) {
+  const replaced = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+    if (exclude.has(o.material)) return;
+    const canon = registry.intern(o.material, { exclude });
+    if (canon !== o.material) {
+      replaced.add(o.material);
+      o.material = canon;
+    }
+  });
+  if (!replaced.size) return;
+  const stillUsed = new Set();
+  root.traverse((o) => {
+    if (o.material && !Array.isArray(o.material)) stillUsed.add(o.material);
+  });
+  for (const m of replaced) {
+    if (!stillUsed.has(m) && !baseMats.has(m) && !exclude.has(m)) m.dispose();
+  }
+}
+
 // Detaches merged parts and frees their geometry. A geometry can be shared
 // between parts (one prism shape for many), so it is only freed once nothing
 // left under the landmark still draws it.
@@ -54,24 +109,35 @@ function isFixedPart(o, root, pinned) {
   return true;
 }
 
-// Folds a landmark's static opaque meshes that share a material (and layer
-// and draw order) into one merged mesh, baked into root space.
-function mergeStaticMeshes(root, pinned) {
+// Folds static opaque meshes under `root` that share a canonical material
+// signature (and layer, draw order, and optional spatial quadrant) into merged
+// meshes baked into `root` space.
+function mergeStaticMeshes(root, pinned, { registry = null, exclude = null, quadrant = false, skipMaterial = null } = {}) {
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const bins = new Map();
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
   root.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
     // Translucent parts keep their own per-object depth sort.
     if (o.material.transparent) return;
+    if (skipMaterial && o.material === skipMaterial) return;
     if (o.children.length || !isFixedPart(o, root, pinned)) return;
+    const isExcluded = Boolean(exclude?.has(o.material));
+    const matKey = isExcluded ? `u:${o.material.uuid}` : (registry?.signatureOf(o.material) || `u:${o.material.uuid}`);
+    let qKey = '';
+    if (quadrant) {
+      m.multiplyMatrices(toRoot, o.matrixWorld);
+      pos.setFromMatrixPosition(m);
+      qKey = `${(pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0)}|`;
+    }
     // mergeGeometries needs one attribute layout, so the layout is part of the key.
-    const layout = Object.entries(o.geometry.attributes).map(([n, a]) => `${n}:${a.itemSize}:${a.array.constructor.name}`).sort().join(',');
-    const key = `${o.material.uuid}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
+    const layout = attributeLayout(o.geometry);
+    const key = `${qKey}${matKey}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
     if (!bins.has(key)) bins.set(key, []);
     bins.get(key).push(o);
   });
-  const m = new THREE.Matrix4();
   for (const list of bins.values()) {
     if (list.length < 2) continue;
     const baked = list.map((o) => {
@@ -90,18 +156,124 @@ function mergeStaticMeshes(root, pinned) {
   }
 }
 
-// Collapses each landmark's static ink and static meshes into a few merged
-// draw calls. `parts` holds [root, movingParts] pairs; anything the API hands
-// out is kept as its own object.
-function mergeLandmarks(parts, api) {
+// Bakes static, opaque, untextured flat MeshToonMaterial meshes across
+// stationary landmarks into vertex-colored geometry partitioned into 4 spatial
+// quadrants (matching the mesaBins pattern) so frustum culling stays effective.
+function mergeFlatToonByQuadrant(group, roots, pinned, excludedMaterials, vertexMat) {
+  if (!vertexMat) return;
+  group.updateMatrixWorld(true);
+  const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const bins = new Map();
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const seen = new Set();
+
+  for (const root of roots) {
+    root.traverse((o) => {
+      if (seen.has(o)) return;
+      seen.add(o);
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
+      if (o.children.length || !isFixedPart(o, group, pinned)) return;
+      if (!isFlatVertexColorCandidate(o, excludedMaterials)) return;
+      m.multiplyMatrices(toGroup, o.matrixWorld);
+      pos.setFromMatrixPosition(m);
+      const q = (pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0);
+      const layout = attributeLayout(o.geometry);
+      const key = `${q}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key).push(o);
+    });
+  }
+
+  for (const list of bins.values()) {
+    if (list.length < 1) continue;
+    const baked = list.map((o) => {
+      m.multiplyMatrices(toGroup, o.matrixWorld);
+      const g = o.geometry.clone().applyMatrix4(m);
+      const count = g.attributes.position.count;
+      const c = o.material.color;
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return g;
+    });
+    const merged = mergeGeometries(baked);
+    for (const g of baked) g.dispose();
+    if (!merged) continue;
+    removeParts(group, list);
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, vertexMat);
+    mesh.layers.mask = list[0].layers.mask;
+    mesh.renderOrder = list[0].renderOrder;
+    group.add(mesh);
+  }
+}
+
+// Collapses static ink and static meshes across landmarks into merged draw
+// calls. `parts` holds [root, movingParts] pairs; anything the API hands out
+// or animates is kept unmerged.
+function mergeLandmarks(parts, api, { group = null, mats = null, animatedMaterials = null, movingRoots = null } = {}) {
   const referenced = referencedObjects(api);
+  const excludedMaterials = new Set(referencedMaterials(api));
+  if (animatedMaterials) {
+    for (const mat of animatedMaterials) if (mat) excludedMaterials.add(mat);
+  }
+  const baseMats = new Set();
+  if (mats) {
+    for (const v of Object.values(mats)) {
+      if (Array.isArray(v)) {
+        for (const sub of v) if (sub?.isMaterial) baseMats.add(sub);
+      } else if (v?.isMaterial) {
+        baseMats.add(v);
+      }
+    }
+  }
+  const registry = createMaterialRegistry(mats ? Object.values(mats) : [], { exclude: excludedMaterials });
+
+  // Deduplicate static materials across the whole outside group before merging.
+  if (group) deduplicateStaticMaterials(group, registry, excludedMaterials, baseMats);
+
+  // Merge static ink per landmark first so ink children detach before mesh merging.
   for (const [root, moving] of parts) {
-    // Handed-out parts stay their own objects, but they hold still, so the
-    // ink on them can still be folded into the landmark's merged ink.
     mergeStaticInk(root, new Set(moving));
-    const pinned = new Set([...referenced, ...moving]);
-    pinned.delete(root);
-    mergeStaticMeshes(root, pinned);
+  }
+
+  // Merge any moving landmark roots (e.g. rotating vaneHead) locally in their own space.
+  const stationaryRoots = [];
+  const allMoving = new Set();
+  for (const [root, moving] of parts) {
+    for (const mv of moving) allMoving.add(mv);
+    if (movingRoots?.has(root)) {
+      const localPinned = new Set([...referenced, ...moving]);
+      localPinned.delete(root);
+      mergeStaticMeshes(root, localPinned, { registry, exclude: excludedMaterials });
+    } else {
+      stationaryRoots.push(root);
+    }
+  }
+
+  if (group) {
+    const pinned = new Set([...referenced, ...allMoving]);
+    pinned.delete(group);
+    for (const root of stationaryRoots) pinned.delete(root);
+    if (movingRoots) for (const mr of movingRoots) pinned.add(mr);
+
+    // 1. Bake static opaque untextured flat MeshToonMaterial meshes into 4 quadrant bins.
+    mergeFlatToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex);
+    // 2. Merge remaining static opaque meshes by canonical material signature & quadrant.
+    mergeStaticMeshes(group, pinned, { registry, exclude: excludedMaterials, quadrant: true, skipMaterial: mats?.mesaVertex });
+    // 3. Re-check and dispose any orphaned static materials left after vertex-color baking.
+    deduplicateStaticMaterials(group, registry, excludedMaterials, baseMats);
+  } else {
+    for (const [root, moving] of parts) {
+      const pinned = new Set([...referenced, ...moving]);
+      pinned.delete(root);
+      mergeStaticMeshes(root, pinned, { registry, exclude: excludedMaterials });
+    }
   }
 }
 
@@ -5283,6 +5455,46 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     if (!world[def.key]) throw new Error(`landmark ${def.key} has no outside.${def.key} handle`);
     return { ...def, obj: world[def.key] };
   });
-  mergeLandmarks(landmarkParts, world);
+  const animatedMaterials = new Set([
+    groundMat,
+    tipMat,
+    cavityBeam.material,
+    pool.material,
+    cavityRing.material,
+    dialShadow.material,
+    driftHearth.material,
+    driftCollarMat,
+    driftRimMat,
+    gateLintel.material,
+    gateKeystone.material,
+    gateCollarMat,
+    gateRimMat,
+    shelterRimMat,
+    ...bellBurst.motes.map((m) => m.material),
+    ...tongues.map((t) => t.material),
+    ...hearthBurst.motes.map((m) => m.material),
+    ...petals.map((p) => p.material),
+    ...sunstalkBurst.motes.map((m) => m.material),
+    ...starwellBurst.motes.map((m) => m.material),
+    ...hourBurst.motes.map((m) => m.material),
+    ...canopyBlobs.map((b) => b.material),
+    ...treeBurst.motes.map((m) => m.material),
+    ...glowBurst.motes.map((m) => m.material),
+    ...chimePivots.map((cp) => cp.beadMat),
+  ]);
+  for (const l of world.landmarks) {
+    const obj = l.obj;
+    if (obj.ring?.material) animatedMaterials.add(obj.ring.material);
+    if (obj.beam?.material) animatedMaterials.add(obj.beam.material);
+    if (Array.isArray(obj.pulseRings)) {
+      for (const pr of obj.pulseRings) if (pr?.material) animatedMaterials.add(pr.material);
+    }
+  }
+  mergeLandmarks(landmarkParts, world, {
+    group,
+    mats,
+    animatedMaterials,
+    movingRoots: new Set([vaneHead]),
+  });
   return world;
 }

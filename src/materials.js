@@ -2,6 +2,78 @@ import * as THREE from 'three';
 import { noGlow } from './builder.js';
 import { speckleTexture, screenTexture, stripeTexture, shipNameTexture, shipRegistryTexture, shipEmblemTexture } from './textures.js';
 
+const DEFAULT_ON_BEFORE_COMPILE = THREE.Material.prototype.onBeforeCompile;
+
+// Canonical string signature for a static Three.js material. Returns null for
+// ShaderMaterial or materials with custom onBeforeCompile lacking a cache key.
+export function materialSignature(m) {
+  if (!m || Array.isArray(m) || m.isShaderMaterial || m.isRawShaderMaterial) return null;
+  const cacheKey = typeof m.customProgramCacheKey === 'function' ? m.customProgramCacheKey() : '';
+  if (!cacheKey && m.onBeforeCompile && m.onBeforeCompile !== DEFAULT_ON_BEFORE_COMPILE) return null;
+  return [
+    m.type,
+    m.color ? m.color.getHex() : '-',
+    m.emissive ? m.emissive.getHex() : '-',
+    m.emissive ? Number(m.emissiveIntensity ?? 1).toFixed(4) : '-',
+    m.transparent ? 1 : 0,
+    Number(m.opacity ?? 1).toFixed(4),
+    Number(m.alphaTest ?? 0).toFixed(4),
+    m.side,
+    m.depthWrite ? 1 : 0,
+    m.depthTest ? 1 : 0,
+    m.blending,
+    m.blending === THREE.CustomBlending ? `${m.blendEquation}:${m.blendSrc}:${m.blendDst}:${m.blendSrcAlpha}:${m.blendDstAlpha}` : '-',
+    m.vertexColors ? 1 : 0,
+    m.map ? m.map.uuid : '-',
+    m.alphaMap ? m.alphaMap.uuid : '-',
+    m.gradientMap ? m.gradientMap.uuid : '-',
+    m.fog ? 1 : 0,
+    m.toneMapped ? 1 : 0,
+    m.polygonOffset ? `${m.polygonOffsetFactor}:${m.polygonOffsetUnits}` : 0,
+    m.wireframe ? 1 : 0,
+    m.flatShading ? 1 : 0,
+    cacheKey,
+  ].join('|');
+}
+
+// Signature-based registry that reuses identical static materials instead of
+// keeping duplicate clones. Materials in `exclude` are never deduplicated or
+// registered as shared targets.
+export function createMaterialRegistry(seedMaterials = [], { exclude = null } = {}) {
+  const bySig = new Map();
+  const register = (m) => {
+    if (!m || Array.isArray(m) || exclude?.has(m)) return m;
+    const sig = materialSignature(m);
+    if (!sig) return m;
+    if (!bySig.has(sig)) bySig.set(sig, m);
+    return bySig.get(sig);
+  };
+  for (const item of seedMaterials) {
+    if (Array.isArray(item)) {
+      for (const sub of item) register(sub);
+    } else {
+      register(item);
+    }
+  }
+  return {
+    intern(m, { exclude: localExclude = null } = {}) {
+      if (!m || Array.isArray(m) || exclude?.has(m) || localExclude?.has(m)) return m;
+      const sig = materialSignature(m);
+      if (!sig) return m;
+      const existing = bySig.get(sig);
+      if (existing) return existing;
+      bySig.set(sig, m);
+      return m;
+    },
+    signatureOf(m) {
+      return materialSignature(m);
+    },
+    get size() {
+      return bySig.size;
+    },
+  };
+}
+
 export function createMaterials(toon) {
   const speckle = speckleTexture(7, 90);
   const speckleLight = speckleTexture(11, 40);

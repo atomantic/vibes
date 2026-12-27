@@ -6,6 +6,7 @@
 //   - jumppad:  Portable Thermal Jump-Pad (launches on-foot Exo-Suit or Rover!)
 // Pure Three.js + optional localStorage persistence with zero runtime deps.
 import * as THREE from 'three';
+import { storage } from './storage.js';
 
 const STORAGE_KEY = 'solistation-base-v1';
 const MAX_ITEMS = 12;
@@ -203,52 +204,54 @@ export class BaseBuilder {
 
   _save() {
     if (!this.persist) return;
-    try {
-      const data = this.items.map(storedTech);
-      const raw = JSON.stringify(data);
-      localStorage.setItem(STORAGE_KEY, raw);
-      this._stored = raw;
-    } catch { /* ignore */ }
+    const data = this.items.map(storedTech);
+    const res = storage.setJSON(STORAGE_KEY, data);
+    if (res.ok) this._stored = res.raw;
   }
 
   syncFromStorage() {
     if (!this.persist) return;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw === this._stored) return;
-      const saved = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(saved)) return;
+    const rawRes = storage.getItem(STORAGE_KEY);
+    if (!rawRes.ok) return;
+    const raw = rawRes.value;
+    if (raw === this._stored) return;
+    let saved = [];
+    if (raw) {
+      try {
+        saved = JSON.parse(raw);
+      } catch {
+        return;
+      }
+    }
+    if (!Array.isArray(saved)) return;
 
-      // Match each saved entry once so existing rigs keep their progress, even
-      // when several structures share the same kind and position.
-      const remaining = this.items.map((item) => ({ item, ...storedTech(item) }));
-      const next = [];
-      for (const data of saved.slice(0, MAX_ITEMS)) {
-        if (!TECH_RECIPES[data?.kind] || !Number.isFinite(data.x) || !Number.isFinite(data.z)) continue;
-        const match = remaining.findIndex(({ kind, x, z }) => kind === data.kind && x === data.x && z === data.z);
-        if (match !== -1) {
-          next.push(remaining.splice(match, 1)[0].item);
-          continue;
-        }
-        next.push(this._buildItem(data.kind, data.x, data.z));
+    // Match each saved entry once so existing rigs keep their progress, even
+    // when several structures share the same kind and position.
+    const remaining = this.items.map((item) => ({ item, ...storedTech(item) }));
+    const next = [];
+    for (const data of saved.slice(0, MAX_ITEMS)) {
+      if (!TECH_RECIPES[data?.kind] || !Number.isFinite(data.x) || !Number.isFinite(data.z)) continue;
+      const match = remaining.findIndex(({ kind, x, z }) => kind === data.kind && x === data.x && z === data.z);
+      if (match !== -1) {
+        next.push(remaining.splice(match, 1)[0].item);
+        continue;
       }
-      for (const { item } of remaining) this.group.remove(item.mesh);
-      for (const item of next) {
-        if (item.mesh.parent !== this.group) this.group.add(item.mesh);
-      }
-      this.items.splice(0, this.items.length, ...next);
-      this._stored = raw;
-    } catch { /* ignore */ }
+      next.push(this._buildItem(data.kind, data.x, data.z));
+    }
+    for (const { item } of remaining) this.group.remove(item.mesh);
+    for (const item of next) {
+      if (item.mesh.parent !== this.group) this.group.add(item.mesh);
+    }
+    this.items.splice(0, this.items.length, ...next);
+    this._stored = raw;
   }
 
   clearAll() {
     for (const o of this.items) this.group.remove(o.mesh);
     this.items.length = 0;
     if (this.persist) {
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-        this._stored = null;
-      } catch { /* ignore */ }
+      const res = storage.removeItem(STORAGE_KEY);
+      if (res.ok) this._stored = null;
     }
   }
 
