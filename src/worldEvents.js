@@ -171,7 +171,7 @@ export class WorldEvents {
     if (!this.active) return 0;
     const res = this.hit(pos, radius, dmg);
     if (!res) return 0;
-    if (res.shattered && res.rewards && pack) {
+    if (res.shattered && res.event.kind === 'geode' && res.rewards && pack) {
       for (const [item, qty] of Object.entries(res.rewards)) {
         const took = pack.add(item, qty);
         if (took > 0) onGain?.(item, took);

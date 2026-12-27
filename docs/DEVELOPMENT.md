@@ -10,7 +10,7 @@ npm run dev          # http://localhost:5173 (set PORT to change it)
 ```
 
 The page must be served over HTTP, not opened from `file://`, because it uses
-ES modules. Any static server works (`npx serve .`, `python3 -m http.server`).
+ES modules. `npm run dev` serves it with no packages to download.
 To run it under [PM2](https://pm2.keymetrics.io/), `pm2 start
 ecosystem.config.cjs` serves it on port 5573.
 
@@ -23,11 +23,32 @@ copy of every file so the game works offline and can be installed as an app.
 
 ```bash
 npm run check        # syntax, ES module imports, JSON/HTML assets, CSS, Python scripts & sw.js marker
-npm test             # 40 pure-Node unit tests + full playthrough in headless Chrome
+npm test             # unit tests (Node) + full playthrough in headless Chrome
+npm run test:unit    # pure-Node unit tests only (no Chrome)
+npm run test:e2e     # headless Chrome playthrough only
 npm run test:headed  # the playthrough in a visible window
 ```
 
-`npm test` is two layers. Forty pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`, `test/settings.mjs`, `test/controls.mjs`, `test/serve.mjs`, `test/toon.mjs`, `test/builder.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/landmarks.mjs`, `test/gamepad.mjs`, `test/toys.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs`, `test/spaceMining.mjs`, `test/spaceCombat.mjs`, `test/exo.mjs`, `test/frontier.mjs`, `test/weather.mjs`, `test/worldEvents.mjs`, `test/player.mjs`, `test/ships.mjs`, `test/visorScan.mjs`, `test/baseBuild.mjs`, `test/skills.mjs`, `test/galaxyMap.mjs`, `test/deepSpace.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/armory.mjs`, `test/pack.mjs`, `test/orbital.mjs`, `test/sentries.mjs`, `test/horizon.mjs`, `test/lastLight.mjs`, `test/canvasFilter.mjs`, `test/audio.mjs`, and `test/sw.mjs` (which runs last, after `test/speedrun.mjs`) — need no browser: they cover the seeded-noise primitives, the Field Survey Codex (including persistence round-trips and milestone rules), the campaign engine (chapters, contextual notes, ranks, MissionManager notifications), the way the goal marker leads, the captions, how the rover and the shuttle handle, the fixed-step Sky Run simulation, exo-suit/ship/skill/base-build/visor/frontier systems, and the service worker. The headless-Chrome playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`, which loads `#/sky` and checks the picker, filters, hash routes, every twist's scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle, stepping the simulation rather than waiting on the clock.
+`npm test` runs `scripts/test.mjs` in two phases. First, it automatically
+discovers every `*.mjs` file directly in `test/` and runs those pure-Node unit
+tests in parallel in isolated child processes (defaulting to up to 4 workers;
+override with `TEST_CONCURRENCY`). Adding a new unit test file under `test/` is
+picked up automatically without editing `package.json`. Shared non-test helper
+modules are excluded from unit discovery so they are never executed or counted
+as passing tests: place helpers under a subdirectory such as `test/helpers/` or
+use the `*.helper.mjs`, `*-loader.mjs`, or `*E2E.mjs` suffix conventions
+(`test/speedrun.mjs`, `test/helpers.mjs`, and `test/three-loader.mjs` are also
+explicitly excluded).
+
+After the unit tests finish, `scripts/test.mjs` runs the headless-Chrome
+playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — even if a unit
+test failed, so all failures surface in one run (use `npm run test:unit` or
+`npm test -- --unit` to skip the browser phase, or `npm run test:e2e` to run
+only the browser phase). It needs a local Chrome or Chromium; set `CHROME_PATH`
+if it is somewhere unusual. After the expedition it reuses the same Chrome for
+`test/skyRunE2E.mjs`, which loads `#/sky` and checks the picker, filters, hash
+routes, every twist's scenery kit and HUD gauge, and the finish, personal-best
+and ghost lifecycle, stepping the simulation rather than waiting on the clock.
 
 The lifecycle pass also runs `test/frontierE2E.mjs` with a synthetic
 standard-mapping DualSense. It starts Last Light, checks the pack, flies
@@ -92,6 +113,10 @@ index.html        page shell, import map, HUD, panel & codex markup
 styles.css        UI, compass, reticle, codex & photo-mode styling
 serve.js          zero-dependency static dev server
 src/main.js       bootstraps renderer, builds world, runs loop & interactions
+src/glbLoader.js  loads the committed glTF models in src/assets/
+src/assets/       Blender-built exosuit and ship models used by the game
+scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender
+scripts/build_ships_glb.py    builds the three ship models in src/assets/
 src/builder.js    toon material factory (halftone shader) and geometry merger
 src/materials.js  violet & starship toon/emissive palette
 src/textures.js   procedural canvas textures: speckle, decals, emblem, motes, cloud wisps
@@ -116,7 +141,6 @@ src/guide.js      where the goal marker points: the router over doors, stairs, l
 src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
 src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
 src/shipHull.js   baked rigid shuttle airframe surface columns for walking under and landing on wings
-src/glbLoader.js  lightweight zero-dependency glTF 2.0 binary (.glb) loader mapped to toon mats
 src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
@@ -198,6 +222,25 @@ sw.js             network-first service worker for offline play
 vendor/three/     bundled three.js 0.170 (MIT)
 ```
 
+## Models
+
+The committed models in `src/assets/` are built with Blender 5.x. Blender is
+needed only when changing a model; the game loads the committed `.glb` files
+directly. Commit each model's source script and generated `.glb` together.
+
+`scripts/build_exosuit_glb.py` writes `src/assets/exosuit.glb`:
+
+```bash
+blender -b --factory-startup -P scripts/build_exosuit_glb.py
+```
+
+`scripts/build_ships_glb.py` writes `src/assets/ship_fighter.glb`,
+`src/assets/ship_explorer.glb` and `src/assets/ship_hauler.glb`:
+
+```bash
+blender -b --factory-startup -P scripts/build_ships_glb.py
+```
+
 ## Sound
 
 The optional recordings in `src/sound/` were generated for SoliStation with
@@ -217,7 +260,8 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
 ## Conventions
 
 - Generate geometry, textures, lighting and audio in code. Keep the optional
-  Sound recordings as the exception and avoid other binary game assets.
+  Sound recordings and Blender-built models in `src/assets/` as the exceptions,
+  and avoid other binary game assets.
 - Keep it dependency-free: no bundler, no npm runtime packages.
 - New interactables should be reachable by the speedrun in `src/speedrun.js`
   so `npm test` keeps covering the whole world.

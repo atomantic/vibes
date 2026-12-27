@@ -23,11 +23,16 @@ function keyboardFocused(el) {
 }
 
 const traps = []; // { root, returnTo }
+let lastInputWasKeyboard = false;
 
-function focusEl(el) {
+function clearQuietFocus() {
+  for (const { root } of traps) delete root.dataset.focusQuiet;
+}
+
+function focusEl(el, { focusVisible } = {}) {
   if (!el) return;
   if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
-  el.focus({ preventScroll: true });
+  el.focus(focusVisible === undefined ? { preventScroll: true } : { preventScroll: true, focusVisible });
 }
 
 // The innermost overlay still on screen; entries whose overlay was hidden
@@ -41,7 +46,16 @@ function activeTrap() {
   return null;
 }
 
+function onPointerDown(e) {
+  if (!e.isTrusted) return;
+  lastInputWasKeyboard = false;
+}
+
 function onKeydown(e) {
+  if (e.isTrusted) {
+    lastInputWasKeyboard = true;
+    clearQuietFocus();
+  }
   // Synthetic key events (gamepad.js) never move focus, so leave them alone.
   if (e.key !== 'Tab' || !e.isTrusted || e.altKey || e.ctrlKey || e.metaKey) return;
   const trap = activeTrap();
@@ -55,7 +69,10 @@ function onKeydown(e) {
   items[next].focus(); // scrolls a control below the fold of a long overlay into view
 }
 
-if (typeof window !== 'undefined') window.addEventListener('keydown', onKeydown, true);
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('keydown', onKeydown, true);
+}
 
 // initial: the element to focus (default: the overlay's first tabbable
 // element, else the overlay itself); pass false to leave focus where it is.
@@ -63,6 +80,9 @@ if (typeof window !== 'undefined') window.addEventListener('keydown', onKeydown,
 // now, if the keyboard focused it).
 export function trapFocus(root, { initial, returnTo } = {}) {
   if (!root) return;
+  const active = document.activeElement;
+  const padActive = Boolean(document.body?.classList.contains('pad-active'));
+  const viaKeyboard = lastInputWasKeyboard || padActive || Boolean(active && active !== document.body && keyboardFocused(active));
   const existing = traps.findIndex((t) => t.root === root);
   let saved = returnTo;
   if (existing >= 0) {
@@ -72,12 +92,13 @@ export function trapFocus(root, { initial, returnTo } = {}) {
     // Only a keyboard-focused trigger is worth returning to. A HUD button the
     // mouse clicked would otherwise keep focus after the overlay closes and
     // swallow Space / Enter meant for the world (util.js keyBlockedByTarget).
-    const active = document.activeElement;
     saved = active && active !== document.body && !root.contains(active) && keyboardFocused(active) ? active : null;
   }
   traps.push({ root, returnTo: saved });
+  if (viaKeyboard) delete root.dataset.focusQuiet;
+  else root.dataset.focusQuiet = '';
   if (initial === false) return;
-  focusEl(initial || focusableIn(root)[0] || root);
+  focusEl(initial || focusableIn(root)[0] || root, { focusVisible: viaKeyboard });
 }
 
 // Forget the overlay's trap and, unless restore is false, focus the element
@@ -85,6 +106,7 @@ export function trapFocus(root, { initial, returnTo } = {}) {
 // hidden. Focus that already moved somewhere else (another overlay) is left
 // alone. Returns the recorded element so a replacement overlay can inherit it.
 export function releaseFocus(root, { restore = true } = {}) {
+  delete root?.dataset?.focusQuiet;
   const idx = traps.findIndex((t) => t.root === root);
   if (idx < 0) return null;
   const [{ returnTo }] = traps.splice(idx, 1);

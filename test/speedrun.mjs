@@ -7,9 +7,10 @@
 //   CHROME_PATH=/path/to/chrome npm test
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { createHandler } from '../serve-handler.js';
 import { runLifecycle } from './lifecycleE2E.mjs';
 import { runSkyRunE2E } from './skyRunE2E.mjs';
 
@@ -21,21 +22,8 @@ const AUDIO = process.argv.includes('--audio');
 const ssIdx = process.argv.indexOf('--screenshots');
 const SCREENSHOT_DIR = ssIdx >= 0 ? resolve(process.argv[ssIdx + 1] || 'screenshots') : null;
 const TIMEOUT_MS = Number(process.env.SPEEDRUN_TIMEOUT_MS) || 180000;
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.mp3': 'audio/mpeg',
-  '.glb': 'model/gltf-binary',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
+const CODEX_KEY = 'solistation-codex-v1';
+const BASE_KEY = 'solistation-base-v1';
 
 function findChrome() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
@@ -53,35 +41,11 @@ function findChrome() {
 }
 
 function startServer() {
-  // Every 403/404 served during the run, so a missing stylesheet, icon or manifest fails the test.
+  // Every 403/404/500 served during the run, so a missing stylesheet, icon or manifest fails the test.
   const httpErrors = [];
-  const srv = http.createServer((req, res) => {
-    let path;
-    try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
-    if (path.includes('\0')) { res.writeHead(400); return res.end('Bad request'); }
-    if (path.endsWith('/')) path += 'index.html';
-    const file = resolve(ROOT, '.' + path);
-    const fail = (status, body) => {
-      httpErrors.push(`${status} ${path}`);
-      res.writeHead(status);
-      return res.end(body);
-    };
-    if (file !== ROOT && !file.startsWith(ROOT + sep)) return fail(403, 'Forbidden');
-    let st;
-    try { st = statSync(file); } catch { return fail(404, 'Not found'); }
-    if (!st.isFile()) return fail(404, 'Not found');
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': st.size,
-      'Cache-Control': 'no-store',
-    });
-    const stream = createReadStream(file);
-    stream.on('error', () => {
-      httpErrors.push(`500 ${path}`);
-      res.destroy();
-    });
-    stream.pipe(res);
-  });
+  const srv = http.createServer(createHandler(ROOT, {
+    onError: (status, path) => httpErrors.push(`${status} ${path}`),
+  }));
   return new Promise((res, rej) => {
     srv.once('error', rej);
     srv.listen(0, '127.0.0.1', () => {
@@ -318,6 +282,18 @@ async function main() {
       throw new Error(`SoliStation failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
     }
 
+    // Give the existing debug run realistic saved records to protect, without
+    // adding another full expedition run to the test.
+    const seeded = {
+      codex: JSON.stringify({ expedition: 'issue-341-preserved', zones: ['bay', 'outdoors'], milestones: ['relay'] }),
+      base: JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]),
+    };
+    await guard(cdp.send('Runtime.evaluate', {
+      expression: `localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(seeded.codex)});
+        localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(seeded.base)}); true`,
+      returnByValue: true,
+    }));
+
     // Run the in-world speedrun
     const evalPromise = cdp.send('Runtime.evaluate', {
       expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
@@ -341,9 +317,52 @@ async function main() {
       throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
     }
 
+    const afterRun = await guard(cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        window.__lilac.codex.recordStarCatch();
+        const deployed = window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+        return JSON.stringify({
+          records: [localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})],
+          deployed: Boolean(deployed), baseItems: window.__lilac.baseBuild.items.length,
+        });
+      })()`,
+      returnByValue: true,
+    }));
+    const expectedRaw = JSON.stringify([seeded.codex, seeded.base]);
+    const afterRunData = JSON.parse(afterRun.result?.value || 'null');
+    const runStoragePreserved = JSON.stringify(afterRunData?.records) === expectedRaw && afterRunData.deployed && afterRunData.baseItems === 1;
+    report.checks.push({ name: 'debug speedrun and later discovery/deployment leave saved expedition and tech unchanged', ok: runStoragePreserved });
+    report.total++;
+    if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
+
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, in the same Chrome.
     try {
-      const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), { loadMs: LOAD_MS });
+      const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+        loadMs: LOAD_MS,
+        onInitialTitleReady: async ({ ev, check }) => {
+          const restored = JSON.parse(await ev(`JSON.stringify({
+            expedition: window.__lilac.codex._expedition,
+            zone: window.__lilac.codex.zones.has('outdoors'),
+            baseItems: window.__lilac.baseBuild.items.length,
+            codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+            baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+          })`));
+          const reloadRestored = restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
+            restored.codexRaw === seeded.codex && restored.baseRaw === seeded.base;
+          check('debug reload restores the original expedition and deployed tech', reloadRestored, JSON.stringify(restored));
+          if (!reloadRestored) {
+            check('debug reload resumes expedition and deployed tech persistence', false, 'saved records were not restored');
+            return;
+          }
+          const data = JSON.parse(await ev(`(() => {
+            window.__lilac.codex.recordStarCatch();
+            window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+            return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
+          })()`));
+          const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
+          check('debug reload resumes expedition and deployed tech persistence', resumedPersistence, JSON.stringify(data));
+        },
+      });
       for (const c of lifecycle) { report.checks.push(c); report.total++; if (c.ok) report.passed++; else { report.failed++; report.ok = false; } }
     } catch (err) {
       report.checks.push({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });
