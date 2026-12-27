@@ -536,22 +536,116 @@ const everything = (active) => {
   }
 }
 
-// --- Missing standard AudioContext disables cleanly -------------------------
+// --- Web Audio compatibility fallbacks & graceful disable -------------------
 {
   const savedWindow = globalThis.window;
   const savedWarn = console.warn;
   const warnings = [];
   console.warn = (...args) => warnings.push(args);
+
+  // Non-identity camera matrix: position (10, 2, -5), forward (0, 0, -1), up (0, 1, 0)
+  // Column-major: col0=(1,0,0,0), col1=(0,1,0,0), col2=(0,0,1,0), col3=(10,2,-5,1)
+  const testCam = {
+    position: { x: 10, y: 2, z: -5 },
+    matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, -5, 1] },
+  };
+
+  class LegacyMockCtx extends MockCtx {
+    constructor() {
+      super();
+      const listener = this._node('listener');
+      listener.posCalls = [];
+      listener.oriCalls = [];
+      listener.setPosition = (x, y, z) => listener.posCalls.push([x, y, z]);
+      listener.setOrientation = (fx, fy, fz, ux, uy, uz) => listener.oriCalls.push([fx, fy, fz, ux, uy, uz]);
+      this.listener = listener;
+    }
+    createPanner() {
+      const p = this._node('panner');
+      p.posCalls = [];
+      p.setPosition = (x, y, z) => p.posCalls.push([x, y, z]);
+      return p;
+    }
+  }
+
+  class PartialMockCtx extends MockCtx {
+    constructor() {
+      super();
+      this.listener = this._node('listener');
+    }
+    createPanner() {
+      return this._node('panner');
+    }
+  }
+
   try {
-    globalThis.window = { webkitAudioContext: MockCtx };
-    const s = new Sound();
-    s.unlock();
-    assert.equal(s.disabled, true, 'Sound disables when window.AudioContext is undefined');
-    assert.equal(s.ctx, null, 'no AudioContext is created without standard AudioContext');
-    assert.equal(s.unlocked, false, 'Sound does not unlock without standard AudioContext');
+    // 1. Standard AudioContext + AudioParam spatial setters
+    globalThis.window = { AudioContext: MockCtx };
+    const std = new Sound();
+    std.unlock();
+    std.update({ zone: 'bay', camera: testCam });
+    const stdListener = std.ctx.listener;
+    assert.deepEqual(
+      [stdListener.positionX.eff, stdListener.positionY.eff, stdListener.positionZ.eff],
+      [10, 2, -5],
+      'standard listener updates positionX/Y/Z AudioParams',
+    );
+    assert.deepEqual(
+      [
+        stdListener.forwardX.eff + 0, stdListener.forwardY.eff + 0, stdListener.forwardZ.eff + 0,
+        stdListener.upX.eff + 0, stdListener.upY.eff + 0, stdListener.upZ.eff + 0,
+      ],
+      [0, 0, -1, 0, 1, 0],
+      'standard listener updates forwardX/Y/Z and upX/Y/Z AudioParams',
+    );
+    std.play('scan', { at: { x: 4, y: 5, z: -6 } });
+    const stdPanner = std.ctx.nodes.find((n) => n.kind === 'panner');
+    assert.ok(stdPanner, 'spatial cue creates a panner under standard AudioContext');
+    assert.deepEqual(
+      [stdPanner.positionX.eff, stdPanner.positionY.eff, stdPanner.positionZ.eff],
+      [4, 5, -6],
+      'standard panner updates positionX/Y/Z AudioParams',
+    );
+
+    // 2. Legacy webkitAudioContext + setPosition/setOrientation fallbacks
+    globalThis.window = { webkitAudioContext: LegacyMockCtx };
+    const legacy = new Sound();
+    legacy.unlock();
+    assert.equal(legacy.disabled, false, 'Sound initializes via window.webkitAudioContext fallback');
+    assert.equal(legacy.unlocked, true, 'Sound unlocks with webkitAudioContext');
+    assert.ok(legacy.ctx instanceof LegacyMockCtx, 'uses webkitAudioContext constructor');
+    legacy.update({ zone: 'bay', camera: testCam });
+    assert.deepEqual(legacy.ctx.listener.posCalls.at(-1), [10, 2, -5], 'listener falls back to setPosition');
+    assert.deepEqual(
+      legacy.ctx.listener.oriCalls.at(-1).map((v) => v + 0),
+      [0, 0, -1, 0, 1, 0],
+      'listener falls back to setOrientation',
+    );
+    legacy.play('scan', { at: { x: 4, y: 5, z: -6 } });
+    const legacyPanner = legacy.ctx.nodes.find((n) => n.kind === 'panner');
+    assert.ok(legacyPanner, 'spatial cue creates a panner under webkitAudioContext');
+    assert.deepEqual(legacyPanner.posCalls.at(-1), [4, 5, -6], 'panner falls back to setPosition');
+    assert.equal(warnings.length, 0, 'no warnings emitted when webkitAudioContext succeeds');
+
+    // 3. Partial Web Audio implementation lacking both AudioParams and legacy setters
+    globalThis.window = { AudioContext: PartialMockCtx };
+    const partial = new Sound();
+    partial.unlock();
+    assert.equal(partial.disabled, false, 'Sound initializes on partial Web Audio implementation');
+    partial.update({ zone: 'bay', camera: testCam });
+    partial.play('scan', { at: { x: 1, y: 2, z: 3 } });
+    assert.equal(warnings.length, 0, 'partial listener/panner without spatial setters does not throw');
+
+    // 4. Missing both AudioContext and webkitAudioContext disables cleanly
+    globalThis.window = {};
+    const missing = new Sound();
+    missing.unlock();
+    assert.equal(missing.disabled, true, 'Sound disables when no AudioContext is available');
+    assert.equal(missing.ctx, null, 'no AudioContext is created when Web Audio is unavailable');
+    assert.equal(missing.unlocked, false, 'Sound does not unlock without Web Audio');
     assert.equal(warnings.length, 1, 'warns once when Web Audio is unavailable');
-    s.update({ zone: 'bay', camera });
-    s.play('scan');
+    missing.update({ zone: 'bay', camera: testCam });
+    missing.play('scan');
     assert.equal(warnings.length, 1, 'subsequent calls stay silent after disabling');
   } finally {
     globalThis.window = savedWindow;
