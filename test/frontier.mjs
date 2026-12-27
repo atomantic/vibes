@@ -65,6 +65,26 @@ const mats = {
   assert.equal(fw.awakenObservatory(), false);
   fw.reset();
   assert.equal(fw.observatoryAwake, false);
+
+  // Saved state switches each wonder on and off without the shockwave
+  const idle = () => [fw.monolithBeamMat.color.getHex(), fw.monolithBeamMat.opacity, fw.astroMat.color.getHex(), fw.astroGoldMat.opacity];
+  const dark = idle();
+  fw.setAwakened(true);
+  assert.equal(fw.awakened, true);
+  assert.equal(fw.observatoryAwake, false, 'the monolith does not wake the observatory');
+  assert.equal(fw.waveRing.visible, false, 'restoring replays no shockwave');
+  assert.notEqual(fw.monolithBeamMat.opacity, dark[1]);
+  fw.setObservatoryAwake(true);
+  assert.equal(fw.observatoryAwake, true);
+  assert.notEqual(fw.astroMat.color.getHex(), dark[2]);
+  fw.setAwakened(false);
+  fw.setObservatoryAwake(false);
+  assert.deepEqual([fw.awakened, fw.observatoryAwake, ...idle()], [false, false, ...dark]);
+  fw.awaken();
+  fw.setAwakened(true);
+  assert.equal(fw.waveRing.visible, true, 'a matching sync leaves a running shockwave alone');
+  fw.setAwakened(false);
+  assert.equal(fw.waveRing.visible, false, 'switching off ends the shockwave');
 }
 
 // 2. Vespera Shard orbital moonlet & Cryo-Comet Halcyon in buildSpace()

@@ -19,6 +19,55 @@ const pristineCodex = (raw) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Run in the page. Rewrites the stored codex as another tab would and sends the
+// matching storage event, so the world must follow it on and off again.
+function syncAcrossTabs(key) {
+  const a = window.__lilac;
+  const { codex, echoShards, outside, space, frontier, biomes, circuit, finale, starship, sound } = a;
+  const results = [];
+  const check = (name, ok, detail = '') => results.push({ name: 'lifecycle: other tab ' + name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
+  const beacon = outside.landmarks.find((lm) => lm.key === 'beacon');
+  const original = localStorage.getItem(key);
+  const other = (data) => {
+    localStorage.setItem(key, JSON.stringify(data));
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+  };
+  const world = () => ({
+    shards: echoShards.collectedCount, beam: beacon.obj.isHeld(), monolith: frontier.awakened,
+    observatory: frontier.observatoryAwake, wreck: biomes._wreckLooted, vespera: space.vespera.synced,
+    halcyon: space.halcyon.synced, lap: circuit.bestSec, aurora: finale.active,
+    dawn: starship.harmonicDawn, music: sound.finaleActive,
+  });
+  const matches = (want) => Object.entries(want).every(([k, v]) => world()[k] === v);
+  const fresh = { expedition: 'other-tab-fresh' };
+  const done = {
+    expedition: 'other-tab-done',
+    echoShards: echoShards.shards.map((s) => s.id),
+    milestones: [beacon.milestone],
+    logs: ['relay', 'monolith', 'observatory', 'vespera', 'halcyon'],
+    wreckSalvaged: true, finaleCompleted: true, roverBestSec: 60,
+  };
+  const off = { shards: 0, beam: false, monolith: false, observatory: false, wreck: false, vespera: false, halcyon: false, lap: null, aurora: false, dawn: false, music: false };
+  const on = { shards: 5, beam: true, monolith: true, observatory: true, wreck: true, vespera: true, halcyon: true, lap: 60, aurora: true, dawn: true, music: true };
+  other(fresh);
+  check('starts from an empty save', matches(off), JSON.stringify(world()));
+  other(done);
+  check('discoveries appear without a reload', matches(on), JSON.stringify(world()));
+  check('discoveries replay no shockwave', !frontier.waveRing.visible);
+  // A later save from that tab, as while it mines, restarts nothing.
+  finale.progress = 0.5;
+  sound._musicNextAt = 1234;
+  other({ ...done, pack: { quartz: 1 } });
+  check('saves do not restart the aurora, music or beams', codex.pack.quartz === 1 && matches(on)
+    && finale.progress === 0.5 && sound._musicNextAt === 1234, JSON.stringify(world()));
+  other(fresh);
+  check('new expedition clears the world', matches(off), JSON.stringify(world()));
+  if (original === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, original);
+  window.dispatchEvent(new StorageEvent('storage', { key }));
+  return results;
+}
+
 export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
@@ -535,5 +584,6 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     JSON.stringify(afterRecoveryReset));
 
   checks.push(...await ev(`(${flyFrontier.toString()})()`));
+  checks.push(...await ev(`(${syncAcrossTabs.toString()})(${JSON.stringify(CODEX_KEY)})`));
   return checks;
 }

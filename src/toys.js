@@ -804,35 +804,33 @@ export class EchoShardSystem {
     return this.shards.find((s) => !s.collected) ?? null;
   }
 
-  // Boot hydration: put already-recovered shards (by id) straight into the quiet
-  // husk state, without the burst or the onCollect callback.
+  // Match the saved record: the shards in `ids` become quiet husks and the rest
+  // reopen, without the burst or the onCollect callback. A shard that already
+  // matches is left alone, so a fresh pickup keeps its burst.
   setCollected(ids) {
     const set = new Set(ids ?? []);
     for (const s of this.shards) {
-      if (!set.has(s.id)) continue;
-      s.collected = true;
-      s.collectFlash = 0;
-      s.coreMat.opacity = 0.14;
-      s.coreMat.color.setHex(0x3a3644);
-      s.haloMat.opacity = 0.35;
-      s.haloMat.color.setHex(0x6f7386);
-      s.halo.scale.setScalar(1);
-      s.pillarMat.opacity = 0;
+      if (set.has(s.id) !== s.collected) this._setShard(s, !s.collected);
     }
+  }
+
+  _setShard(s, collected) {
+    const color = ECHO_SHARD_COLORS[s.speciesIdx];
+    s.collected = collected;
+    s.collectFlash = 0;
+    s.coreMat.opacity = collected ? 0.14 : 0.92;
+    s.coreMat.color.setHex(collected ? 0x3a3644 : color);
+    s.haloMat.opacity = collected ? 0.35 : 0.5;
+    s.haloMat.color.setHex(collected ? 0x6f7386 : color);
+    s.halo.scale.setScalar(1);
+    s.pillarMat.opacity = collected ? 0 : 0.16;
   }
 
   reset() {
     for (const s of this.shards) {
-      s.collected = false;
-      s.collectFlash = 0;
+      this._setShard(s, false);
       s.group.visible = true;
       s.group.position.set(s.pos.x, s.homeY, s.pos.z);
-      s.coreMat.opacity = 0.92;
-      s.coreMat.color.setHex(ECHO_SHARD_COLORS[s.speciesIdx]);
-      s.haloMat.opacity = 0.5;
-      s.haloMat.color.setHex(ECHO_SHARD_COLORS[s.speciesIdx]);
-      s.halo.scale.setScalar(1);
-      s.pillarMat.opacity = 0.16;
     }
   }
 
@@ -868,14 +866,11 @@ export class EchoShardSystem {
       if (shuttle && !shuttle.landed) {
         const d = shuttle.group.position.distanceTo(s.group.position);
         if (d < ECHO_SCOOP) {
-          s.collected = true;
-          s.collectFlash = 1.0;
-          s.coreMat.opacity = 0.14;
-          s.coreMat.color.setHex(0x3a3644);
-          s.haloMat.opacity = 0.35;
-          s.haloMat.color.setHex(0x6f7386);
-          s.pillarMat.opacity = 0.0;
+          // Record first: recording can adopt another tab's save, and
+          // setCollected would reopen a shard that is not recorded yet.
           this.onCollect(s);
+          this._setShard(s, true);
+          s.collectFlash = 1.0;
         }
       }
     }
