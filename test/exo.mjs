@@ -1,16 +1,9 @@
 // Pure-Node unit tests for Exo-Suit tactical mobility (src/controls.js),
 // 3D traversal VFX (src/exoFx.js), and kinetic ground slam world interactions (src/gear.js).
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const THREE = await import('three');
 const { Controls } = await import('../src/controls.js');
 const { ExoFx } = await import('../src/exoFx.js');

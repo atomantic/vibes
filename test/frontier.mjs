@@ -1,14 +1,8 @@
 // Pure-node tests for frontier wonders, orbital landmarks and the Fungal Grove.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { FrontierWonders, GEYSER_SITES, MONOLITH_SITE, FRONTIER_EXCLUSIONS } = await import('../src/geysers.js');

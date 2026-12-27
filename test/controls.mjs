@@ -2,16 +2,9 @@
 // be rejected (vehicle-only ones do not count), the lift, the pod's seat, and
 // turning to a tapped marker.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const THREE = await import('three');
 const { Controls } = await import('../src/controls.js');
 

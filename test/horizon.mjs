@@ -1,16 +1,10 @@
 // Exercise the actual celestial layout and its day/flight transitions in Node.
 // Canvas paths are rasterized by Chrome during the full expedition test.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { rng } from '../src/util.js';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { buildCosmicSky } = await import('../src/life.js');

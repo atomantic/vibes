@@ -1,24 +1,13 @@
 // Pure-Node unit tests for Deployable Frontier Base Tech (src/baseBuild.js).
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { BaseBuilder, TECH_RECIPES } = await import('../src/baseBuild.js');
 
-const store = new Map();
-globalThis.localStorage = {
-  getItem: (k) => (store.has(k) ? store.get(k) : null),
-  setItem: (k, v) => store.set(k, String(v)),
-  removeItem: (k) => store.delete(k),
-};
+mockLocalStorage();
 
 const inv = { ferrite: 100, quartz: 50, beryl: 50, sungold: 50 };
 const pack = {
