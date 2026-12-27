@@ -60,6 +60,28 @@ function intersect(o, origin, dir, length) {
 // dir is normalized. A miss is distinct from a hit exactly at the tip.
 export function traceCover(obstacles, origin, dir, length) {
   let obstacle, t = length;
+  if (typeof obstacles?.queryRay === 'function') {
+    let bestSlot = -1;
+    obstacles.queryRay(origin, dir, length, (o, slot, bestT) => {
+      if (o.zone !== 'outdoors' || o.vehicleOnly || o.active === false) return bestT;
+      if (!o.frame && (origin.y + Math.min(0, dir.y * bestT) > o.y1 + RADIUS
+        || origin.y + Math.max(0, dir.y * bestT) < o.y0 - RADIUS)) return bestT;
+      if (o.r !== undefined && !o.frame) {
+        const x = o.x - origin.x, z = o.z - origin.z;
+        const nearest = Math.min(bestT, Math.max(0, (x * dir.x + z * dir.z) / (dir.x ** 2 + dir.z ** 2 || 1)));
+        if ((x - dir.x * nearest) ** 2 + (z - dir.z * nearest) ** 2 > (o.r + RADIUS) ** 2) return bestT;
+      }
+      const hit = intersect(o, origin, dir, bestT);
+      if (hit < bestT || (hit === bestT && slot > bestSlot && Number.isFinite(hit))) {
+        t = hit;
+        obstacle = o;
+        bestSlot = slot;
+        return hit;
+      }
+      return bestT;
+    });
+    return obstacle ? { t, obstacle } : null;
+  }
   for (const o of obstacles) {
     if (o.zone !== 'outdoors' || o.vehicleOnly || o.active === false) continue;
     if (!o.frame && (origin.y + Math.min(0, dir.y * t) > o.y1 + RADIUS

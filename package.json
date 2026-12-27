@@ -24,6 +24,8 @@
   "scripts": {
     "dev": "node serve.js",
     "check": "node scripts/check.mjs",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "prepare": "node scripts/install-hooks.mjs",
     "test": "node scripts/test.mjs",
     "test:unit": "node scripts/test.mjs --unit",
     "test:e2e": "node test/speedrun.mjs",

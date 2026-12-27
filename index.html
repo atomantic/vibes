@@ -140,7 +140,7 @@
     </div>
 
 
-    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Solis Command Hub" hidden>
+    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Command Hub" hidden>
       <div class="hub-shell">
         <header class="hub-head">
           <div class="hub-brand">
@@ -153,12 +153,12 @@
           </div>
           <nav class="hub-tabs" role="tablist" aria-label="Command Hub sections">
             <span class="hub-bumper pad-only" id="hubBumperL">L1</span>
-            <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
-            <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="starship" type="button">STARSHIP</button>
-            <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
-            <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
-            <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="settings" type="button">SETTINGS</button>
-            <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="controls" type="button">CONTROLS</button>
+            <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" aria-controls="hubBody" tabindex="0" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
+            <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="starship" type="button">STARSHIP</button>
+            <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
+            <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
+            <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="settings" type="button">SETTINGS</button>
+            <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="controls" type="button">CONTROLS</button>
             <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
           </nav>
           <div class="hub-head-actions">
@@ -501,14 +501,15 @@
             </div>
           </section>
 
-          <!-- TAB 4: BORDERLANDS 4 PS5 DUALSENSE / XBOX / KEYBOARD CONTROLS -->
+          <!-- TAB 4: CONTROLS REFERENCE -->
           <section class="hub-pane" data-hub-pane="controls" hidden>
-            <div id="hubControlsBody" class="hub-controls-grid"></div>
+            <div id="hubControlsSwitcher" class="hub-controls-switcher" role="tablist" aria-label="Input device"></div>
+            <div id="hubControlsBody" class="hub-controls-grid" role="tabpanel" aria-labelledby="hubControlsTab-keyboard"></div>
           </section>
         </div>
 
         <footer class="hub-foot">
-          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to resume expedition</span>
+          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to close Command Hub</span>
           <span class="pad-only" id="hubFootPad">L1 / R1 Switch Tabs · × Select / Unlock · ○ / Options / Create Resume</span>
           <button id="hubPauseMenuBtn" class="hub-foot-btn" type="button">PAUSE &amp; TITLE MENU</button>
         </footer>
@@ -819,6 +820,16 @@
           </svg>
         </h1>
         <p id="titleStatus" class="title-status"></p>
+        <p id="titleStorageNote" class="title-storage-note" role="status" hidden></p>
+        <div id="titleRecoveryBanner" class="title-recovery" role="alert" hidden>
+          <div class="title-recovery-head">SAVE DATA UNREADABLE</div>
+          <p id="titleRecoveryMsg" class="title-recovery-msg">Expedition save is unreadable and write-locked to protect surviving data. Start actions are disabled until you clear or repair it.</p>
+          <div class="title-recovery-actions">
+            <button id="titleRecoveryCopy" class="title-recovery-btn" type="button">Copy backup</button>
+            <button id="titleRecoveryDownload" class="title-recovery-btn" type="button">Download backup</button>
+            <button id="titleRecoveryReset" class="title-recovery-btn danger" type="button">Clear &amp; start fresh</button>
+          </div>
+        </div>
         <div class="title-actions">
           <button id="titleContinue" class="launch accent" type="button" hidden>Continue expedition</button>
           <button id="titleNew" class="launch" type="button">Begin expedition</button>
@@ -851,7 +862,7 @@
           </a>
         </div>
       </div>
-      <div class="title-foot"><span>LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
+      <div class="title-foot"><span id="titleStorageBadge" class="title-storage-badge" data-status="ok">LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
       <div class="title-controls">
         <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         <h2>Expedition controls</h2>
@@ -873,7 +884,7 @@
           <button id="pauseSynth" class="btn menu-btn" type="button">Crystal synth</button>
           <button id="pausePhoto" class="btn menu-btn" type="button">Photo mode</button>
           <button id="pauseHelp" class="btn menu-btn" type="button">Help</button>
-          <button id="pauseSettings" class="btn menu-btn" type="button">Settings</button>
+          <button id="pauseSettings" class="btn menu-btn" type="button">Command Hub</button>
           <button id="pauseBay" class="btn menu-btn" type="button">Return to the bay</button>
           <button id="pauseFullscreen" class="btn menu-btn" type="button">Full screen</button>
           <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false">Controls</button>

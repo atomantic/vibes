@@ -1,0 +1,157 @@
+// Pure-Node tests for src/controlsRegistry.js:
+// - Registry uniqueness and zero duplicate Hub Controls rows
+// - Parity between CONTROL_ENTRIES and docs/GUIDE.md Controls table
+// - Absence of internal "Panel" jargon and conflicting Command Hub aliases
+// - Absence of keyboard or mouse copy in touch hints and touch controls
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  MENU_LABELS,
+  INPUT_MODES,
+  CONTROL_ENTRIES,
+  getMenuControlRows,
+  getHelpControlRows,
+  getHubControlCards,
+  getInitialHint,
+  getGalaxyHint,
+  getSurveyMapAriaLabel,
+  getSurveyMapNavigationHint,
+} from '../src/controlsRegistry.js';
+
+const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+
+// 1. Registry uniqueness & structure
+{
+  const ids = new Set();
+  for (const entry of CONTROL_ENTRIES) {
+    assert.ok(entry.id, 'every entry has an id');
+    assert.ok(!ids.has(entry.id), `duplicate entry id: ${entry.id}`);
+    ids.add(entry.id);
+    assert.ok(['foot', 'vehicles', 'menus'].includes(entry.category), `valid category for ${entry.id}`);
+    assert.ok(Array.isArray(entry.guideKeys) && entry.guideKeys.length > 0, `guideKeys present for ${entry.id}`);
+  }
+}
+
+// 2. Hub Controls cards: 3 balanced cards per input mode, zero duplicate rows
+{
+  assert.deepEqual(INPUT_MODES.map((m) => m.id), ['keyboard', 'controller', 'touch']);
+  for (const mode of ['keyboard', 'controller', 'touch']) {
+    for (const profile of mode === 'controller' ? ['xbox', 'playstation', 'nintendo'] : ['xbox']) {
+      const cards = getHubControlCards(mode, profile);
+      assert.equal(cards.length, 3, `${mode} (${profile}) renders 3 cards`);
+      assert.deepEqual(cards.map((c) => c.title), ['ON FOOT', 'VEHICLES & SHUTTLE', 'MENUS & MAPS']);
+      const seenActions = new Set();
+      let fieldPackCount = 0;
+      let codexCount = 0;
+      for (const card of cards) {
+        assert.ok(card.rows.length >= 5, `${mode} card ${card.title} has balanced rows`);
+        for (const row of card.rows) {
+          const norm = row.action.toLowerCase();
+          assert.ok(!seenActions.has(norm), `duplicate Hub Controls row in ${mode}: ${row.action}`);
+          seenActions.add(norm);
+          if (norm.includes('field pack')) fieldPackCount++;
+          if (norm.includes('codex')) codexCount++;
+        }
+      }
+      assert.equal(fieldPackCount, 1, `${mode} lists Field Pack exactly once`);
+      assert.equal(codexCount, 1, `${mode} lists Field Survey Codex exactly once`);
+    }
+  }
+}
+
+// 3. Menu & Mission Help compact rows and reconciled bindings
+{
+  const menuRows = getMenuControlRows('xbox');
+  assert.ok(menuRows.length >= 20 && menuRows.length <= 28, `menu table stays compact (${menuRows.length})`);
+  const menuActions = new Set(menuRows.map(([a]) => a.toLowerCase()));
+  assert.equal(menuActions.size, menuRows.length, 'menu control rows have unique actions');
+  assert.ok(menuRows.some(([, k]) => /\bTab\b/.test(k)), 'menu controls list Tab for Codex');
+  assert.ok(menuRows.some(([a, k]) => a.includes('Command Hub') && /\bI\b/.test(k)), 'menu controls list I as Command Hub');
+
+  const helpKb = getHelpControlRows('keyboard');
+  const helpTouch = getHelpControlRows('touch');
+  assert.ok(helpKb.length >= 14 && helpKb.length <= 22, `keyboard Mission Help stays compact (${helpKb.length})`);
+  assert.ok(helpTouch.length >= 10 && helpTouch.length <= 20, `touch Mission Help stays compact (${helpTouch.length})`);
+  const helpKbText = helpKb.map(([k, v]) => `${k} ${v}`).join('\n');
+  for (const token of ['Tab', 'U', 'Y', 'N', 'P', 'C (in flight)', 'Shift', 'Command Hub']) {
+    assert.ok(helpKbText.includes(token), `Mission Help includes ${token}`);
+  }
+}
+
+// 4. docs/GUIDE.md parity check
+{
+  const guide = readRepo('docs/GUIDE.md');
+  const controlsStart = guide.indexOf('## Controls');
+  const controlsEnd = guide.indexOf('## Waking up', controlsStart);
+  assert.ok(controlsStart >= 0 && controlsEnd > controlsStart, 'Controls section found in docs/GUIDE.md');
+  const tableLines = guide
+    .slice(controlsStart, controlsEnd)
+    .split('\n')
+    .filter((l) => l.startsWith('| ') && !l.startsWith('| Input ') && !l.startsWith('| --- '));
+  const tableRows = tableLines.map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+  const inputColumn = tableRows.map((r) => r[0]).join('\n');
+
+  const allGuideKeys = new Set(CONTROL_ENTRIES.flatMap((e) => e.guideKeys));
+  for (const key of allGuideKeys) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pat = /^[A-Za-z0-9]+$/.test(key) ? new RegExp(`\\b${escaped}\\b`) : new RegExp(escaped);
+    assert.match(inputColumn, pat, `docs/GUIDE.md Controls table documents active key "${key}"`);
+  }
+
+  // Verify C is weapon swap and NOT shuttle descend, and Shift is descend.
+  const shiftRow = tableRows.find((r) => r[0] === 'Shift');
+  assert.ok(shiftRow && /Descend/i.test(shiftRow[3]) && /Go down/i.test(shiftRow[4]), 'GUIDE.md maps Shift to shuttle & EVA descend');
+  const zcRow = tableRows.find((r) => r[0] === 'Z / C');
+  assert.ok(zcRow && /swap cannon and mining beam/i.test(zcRow[3]), 'GUIDE.md maps C to shuttle weapon swap');
+  assert.ok(
+    !tableRows.some((r) => /\bC\b/.test(r[0]) && /descend/i.test(r[3])),
+    'GUIDE.md must not map C to shuttle descend',
+  );
+
+  // Verify Command Hub, Skills Hub, and Tab in GUIDE.md
+  const iRow = tableRows.find((r) => r[0] === 'I');
+  assert.ok(iRow && iRow[1] === MENU_LABELS.commandHub, 'GUIDE.md maps I to Command Hub');
+  const uRow = tableRows.find((r) => r[0] === 'U');
+  assert.ok(uRow && uRow[1] === MENU_LABELS.skillsHub, 'GUIDE.md maps U to Skills Hub');
+  const kRow = tableRows.find((r) => /\bK\b/.test(r[0]) && /\bTab\b/.test(r[0]));
+  assert.ok(kRow && /Codex/i.test(kRow[1]), 'GUIDE.md maps K / Tab to Codex');
+  assert.match(guide, /^## Command Hub$/m, 'GUIDE.md has ## Command Hub section');
+  assert.doesNotMatch(guide, /^## Panel$/m, 'GUIDE.md no longer has ## Panel heading');
+  assert.doesNotMatch(guide, /\[Panel\]\(#panel\)/, 'GUIDE.md TOC no longer links to Panel');
+  assert.doesNotMatch(guide, /Settings panel/i, 'GUIDE.md no longer refers to Settings panel');
+}
+
+// 5. Absence of Panel jargon and conflicting Command Hub aliases in UI & HTML
+{
+  const html = readRepo('index.html');
+  const ui = readRepo('src/ui.js');
+  const menu = readRepo('src/menu.js');
+  assert.match(html, /id="panel"/, 'index.html preserves id="panel" for selectors');
+  assert.match(html, /aria-label="Command Hub"/, 'index.html uses Command Hub aria-label');
+  assert.match(html, /id="hubControlsSwitcher"[^>]*role="tablist"/, 'index.html marks #hubControlsSwitcher as role="tablist"');
+  assert.match(html, /id="hubControlsBody"[^>]*role="tabpanel"[^>]*aria-labelledby="hubControlsTab-keyboard"/, 'index.html links #hubControlsBody as role="tabpanel"');
+  assert.match(html, /id="pauseSettings"[^>]*>Command Hub</, 'Pause menu button is labeled Command Hub');
+  for (const [name, src] of [['index.html', html], ['src/ui.js', ui], ['src/menu.js', menu]]) {
+    assert.doesNotMatch(src, /Settings &amp; Fast Travel|Settings & Fast Travel|Settings Command Hub|Command Hub &amp; Settings|Solis Command Hub/, `${name} has no conflicting Command Hub alias`);
+  }
+  assert.doesNotMatch(ui, /Panel\s*\(<strong>I<\/strong>\)|Panel \(I\)/, 'src/ui.js has no Panel (I) jargon');
+}
+
+// 6. Absence of keyboard/mouse copy in touch hints and touch controls
+{
+  const DESKTOP_COPY = /\b(?:WASD|LMB|RMB|Space|Shift|Esc|Enter|Tab|Mouse|Click|Double-click|Scroll|Press|Arrow)\b|←\/→|\[[A-Z?]\]/;
+  const touchStrings = [
+    getInitialHint('touch'),
+    getGalaxyHint('touch'),
+    getSurveyMapAriaLabel('touch'),
+    getSurveyMapNavigationHint('touch'),
+    ...getHelpControlRows('touch').flat(),
+    ...getHubControlCards('touch').flatMap((c) => c.rows.flatMap((r) => [r.action, r.value])),
+  ];
+  for (const text of touchStrings) {
+    assert.ok(typeof text === 'string' && text.length > 0, 'touch string is non-empty');
+    assert.doesNotMatch(text, DESKTOP_COPY, `touch string leaks desktop copy: "${text}"`);
+  }
+}
+
+console.log(`controlsRegistry: ${CONTROL_ENTRIES.length} entries verified (uniqueness, GUIDE.md parity, Command Hub naming, touch-safe copy)`);

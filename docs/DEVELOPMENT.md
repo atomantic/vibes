@@ -22,12 +22,30 @@ copy of every file so the game works offline and can be installed as an app.
 ## Checks and tests
 
 ```bash
-npm run check        # syntax check of every module
-npm test             # unit tests (Node) + full playthrough in headless Chrome
-npm run test:unit    # pure-Node unit tests only (no Chrome)
-npm run test:e2e     # headless Chrome playthrough only
-npm run test:headed  # the playthrough in a visible window
+npm run hooks:install # enable local .githooks/ (zero dependencies)
+npm run check         # syntax, ES module imports, JSON/HTML assets, CSS, Python scripts & sw.js marker
+npm test              # unit tests (Node) + full playthrough in headless Chrome
+npm run test:unit     # pure-Node unit tests only (no Chrome)
+npm run test:e2e      # headless Chrome playthrough only
+npm run test:headed   # the playthrough in a visible window
 ```
+
+### Git hooks
+
+Run `npm run hooks:install` once after cloning (or `npm install`, which invokes
+the `prepare` script) to point Git's `core.hooksPath` at `.githooks/` via
+`scripts/install-hooks.mjs`. The installer uses only Node built-ins, exits
+cleanly in CI or outside a git working tree, and preserves any existing
+different `core.hooksPath` or active executable hooks in Git's default hooks
+directory unless you opt in with `npm run hooks:install -- --force`.
+
+- **`.githooks/pre-commit`**: runs `node --check` on staged `.js` and `.mjs`
+  files so syntax errors are caught before a commit is created.
+- **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
+  (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
+  available (failing with a reminder to set `CHROME_PATH` if missing) and run
+  both `npm run check` and `npm test`. Pushes to non-`main` branches run
+  `npm run check` to stay fast while still catching syntax errors.
 
 `npm test` runs `scripts/test.mjs` in two phases. First, it automatically
 discovers every `*.mjs` file directly in `test/` and runs those pure-Node unit
@@ -78,8 +96,10 @@ budgets:
 | `SPEEDRUN_START_MS` | 30000 | Chrome starting its DevTools endpoint |
 | `SPEEDRUN_LOAD_MS` | 120000 | the scene loading |
 | `SPEEDRUN_TIMEOUT_MS` | 180000 | the in-world run |
+| `SPEEDRUN_DIAGNOSTICS_DIR` | _(unset)_ | directory for `failure.png` and `diagnostics.json` on E2E failure or timeout |
+| `SPEEDRUN_FAILURE_SCREENSHOT_MS` | 15000 | bounded timeout for best-effort failure screenshot capture |
 
-Set `SPEEDRUN_NO_SANDBOX=1` to launch Chrome with `--no-sandbox` (containers; it is implied in CI and as root). `node test/speedrun.mjs --watch` shows the run in a visible window, and `--screenshots <dir>` saves screenshots there.
+Set `SPEEDRUN_NO_SANDBOX=1` to launch Chrome with `--no-sandbox` (containers; it is implied in CI and as root). `node test/speedrun.mjs --watch` shows the run in a visible window, and `--screenshots <dir>` saves the six verification screenshots on a passing run. Set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` to capture `failure.png` and `diagnostics.json` whenever a check fails, a page/HTTP error occurs, or the run times out (CI sets this automatically and uploads the directory on failure, while also emitting `::error::` annotations and a Markdown summary to `$GITHUB_STEP_SUMMARY`).
 
 ```bash
 SPEEDRUN_START_MS=60000 SPEEDRUN_LOAD_MS=180000 SPEEDRUN_TIMEOUT_MS=600000 npm test
@@ -141,6 +161,13 @@ src/comms.js      captions and chapter cards, on the game clock
 src/companion.js  PIP-1 as company: what it says next, and showing the way on the first day
 src/guide.js      where the goal marker points: the router over doors, stairs, lift and pads, and the way round a hull (pure)
 src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
+src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
+src/shipHull.js   baked rigid shuttle airframe surface columns for walking under and landing on wings
+src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
+src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
+src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
+src/baseBuild.js  deployable frontier base tech (beacons, shield pylons, auto-harvesters, jump-pads)
+src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig
