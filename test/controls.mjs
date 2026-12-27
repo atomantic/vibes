@@ -216,6 +216,16 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   listeners.click({ clientX: 80, clientY: 90 });
   assert.deepEqual(pins, ['gear:blaster', 'outpost', 'gear:blaster'], 'pin once per press on a scaled canvas');
 
+  // A small canvas widens the tap radius to 22 CSS px; the nearer spot wins.
+  canvas.clientWidth = 180; // 4 canvas units per CSS px
+  canvas.getBoundingClientRect = () => ({ top: 0, left: 0, width: 180, height: 180 });
+  map.spots = [{ id: 'a', x: 200, y: 200 }, { id: 'b', x: 260, y: 200 }];
+  pins.length = 0;
+  listeners.click({ clientX: 50, clientY: 29 }); // 21 CSS px above a
+  listeners.click({ clientX: 59, clientY: 50 }); // between them, nearer b
+  listeners.click({ clientX: 50, clientY: 27 }); // 23 CSS px: a miss
+  assert.deepEqual(pins, ['a', 'b'], 'tap radius is measured on screen');
+
   // Collision-aware label placement separates the Kestrel Outpost cluster and
   // keeps every label clear of marker icons, the player arrow, and the 16px selection ring.
   const intersects = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
