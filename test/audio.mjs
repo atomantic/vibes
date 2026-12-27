@@ -472,8 +472,10 @@ const everything = (active) => {
         : Infinity;
       return Math.min(node.stopTime ?? Infinity, naturalEnd);
     };
+    const endings = sources.map(end);
+    assert.ok(endings.every(Number.isFinite), name + ' schedules an end for every source');
     assert.equal(tail.length, 1, name + ' uses one cleanup');
-    assert.equal(end(tail[0]), Math.max(...sources.map(end)), name + ' lets the last source finish');
+    assert.equal(end(tail[0]), Math.max(...endings), name + ' lets the last source finish');
     assert.ok(nodes.every(node => !node.disconnected), name + ' keeps nodes connected until then');
     tail[0].onended();
     assert.ok(nodes.every(node => node.disconnected), name + ' releases every node');
