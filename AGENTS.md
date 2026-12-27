@@ -17,7 +17,9 @@ conventions before changing code.
   assets, CSS, Python scripts, and `sw.js` deploy marker), `npm test`, and
   `npm run verify:site`; all three must pass (the first two are enforced
   automatically by `.githooks/pre-push` on pushes to `main` when hooks are
-  installed).
+  installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
+  `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before
+  deploying.
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
   `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
   `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
