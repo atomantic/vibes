@@ -1,15 +1,26 @@
 // Pure-node tests for src/touchText.js: on a phone no guide, task or note may
-// name a keyboard key, because there is no keyboard to press it on.
+// name a keyboard key, because there is no keyboard to press it on. padText()
+// must do the same for a controller.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { touchText, keyText, isTouch } from '../src/touchText.js';
+import { touchText, keyText, padText, isTouch } from '../src/touchText.js';
 import { CHAPTERS } from '../src/missions.js';
+import { PAD_GLYPHS } from '../src/gamepad.js';
+import { getHelpControlRows } from '../src/controlsRegistry.js';
 
 const KEY = /\[[A-Z?]\]|\([A-Z?]\)|\(OR [A-Z]\)|\b[Pp]ress(?:ing)? (?:[A-Z?](?![\w-])|Space|Shift|Esc|Enter)|\b(?:Space|Shift|WASD|LMB|RMB|[Mm]ouse|[Cc]lick(?:ing)?)\b|\b[WA]\/[SD]\b|\bkeys\b/;
+// A, B, X, Y, L and R are button names too, so they are not looked for here.
+const PAD_KEY = /\[[EFQTHLW?]\]|\([EFQ]\)|\b[Pp]ress(?:ing)? (?:[?EFQTHNGVZCJKPW](?![\w-])|Space|Shift|Esc|Enter)|\b[EFQ] (?:to|returns|pings)\b|\b(?:Space|Shift|WASD|LMB|RMB|[Mm]ouse|[Cc]lick(?:ing)?)\b|\b[WA]\/[SD]\b|\bkeys\b/;
 const clean = (text) => {
   const out = touchText(text);
   assert.doesNotMatch(out, KEY, `still names a key: ${out}`);
   assert.doesNotMatch(out, / {2}|undefined/, out);
+  for (const profile of Object.keys(PAD_GLYPHS)) {
+    const pad = padText(text, profile);
+    assert.doesNotMatch(pad, PAD_KEY, `${profile} still names a key: ${pad}`);
+    assert.doesNotMatch(pad, / {2}|undefined|\{(?:key:)?\w+\}/, pad);
+    assert.equal(padText(pad, profile), pad, 'rewording twice changes nothing');
+  }
 };
 
 let n = 0;
@@ -24,7 +35,7 @@ for (const file of ['missions.js', 'main.js']) {
   const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
   const calls = file === 'missions.js' ? /return '([^'\n]{20,})'/g : /(?:flash|showToast)\([^\n]*|arrivalSub = [^\n]*/g;
   for (const m of src.matchAll(calls)) {
-    if (/isTouch/.test(m[0])) continue; // already has its own touch wording
+    if (/isTouch/.test(m[0])) continue; // already has its own touch and pad wording
     clean((m[1] ?? m[0]).replace(/\$\{[^}]*\}/g, 'x')); // code inside a template is not text
     n++;
   }
@@ -37,4 +48,15 @@ assert.equal(touchText('Radar pulse · nearest 40 m'), 'Radar pulse · nearest 4
 // Node has no coarse pointer: keyboard wording is left alone.
 assert.equal(isTouch, false);
 assert.equal(keyText('press E'), 'press E');
-console.log(`touchText: ${n} strings carry no keyboard keys on touch`);
+assert.equal(padText('press E or F to pilot', 'playstation'), 'press □ or △ to pilot');
+assert.equal(padText('Press N for the survey map', 'playstation'), 'Press Touchpad for the survey map');
+assert.equal(padText('until [F] DOCK READY, press F.', 'nintendo'), 'until [X] DOCK READY, press X.');
+assert.equal(padText('press <b>G</b> to catch it', 'xbox'), 'press <b>R3</b> to catch it');
+// Text already worded for a controller is left alone.
+assert.equal(padText('Hold B to slow your fall', 'nintendo'), 'Hold B to slow your fall');
+for (const profile of Object.keys(PAD_GLYPHS)) {
+  const rows = getHelpControlRows('controller', profile);
+  assert.ok(rows.length > 10 && rows.every(([button, what]) => button && what), profile);
+  assert.doesNotMatch(rows.flat().join(' · '), /WASD|\bShift\b|\bLMB\b|\bRMB\b/, profile);
+}
+console.log(`touchText: ${n} strings carry no keyboard keys on touch or a controller`);

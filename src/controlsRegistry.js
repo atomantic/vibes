@@ -597,7 +597,11 @@ export function getMenuControlRows(profile = 'xbox') {
   return rows;
 }
 
-export function getHelpControlRows(inputMode = 'keyboard') {
+export function getHelpControlRows(inputMode = 'keyboard', profile = 'xbox') {
+  // A controller lists the same bindings as the Hub's controller cards.
+  if (inputMode === 'controller') {
+    return getHubControlCards('controller', profile).flatMap((card) => card.rows.map((r) => [r.value, r.action]));
+  }
   const mode = inputMode === 'touch' ? 'touch' : 'keyboard';
   const rows = [];
   for (const entry of CONTROL_ENTRIES) {

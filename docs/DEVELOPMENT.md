@@ -223,7 +223,7 @@ src/sound/        optional music, environmental loops and a mono effects reel
 src/cues.js       one-shot sound cues: the CUES map from every play() name to its handler, plus the shared tone()/automate() helpers
 src/ambientVoices.js declarative tables (SKY_SHIMMER_DEFS, LANDMARK_HUM_DEFS) for every sky-body shimmer and landmark hum, plus the factory that builds a voice only while it is audible
 src/menu.js       title screen and pause menu
-src/touchText.js  rewords keyboard prompts for the on-screen buttons on touch devices
+src/touchText.js  rewords keyboard prompts for on-screen buttons on touch, and for controller buttons
 src/focusTrap.js  focus entry, Tab wrapping and focus return for modal overlays
 src/skyRun.js     course picker cards and filters, input, race camera and ghost
 src/flight.js     courses, twists, difficulty and fixed-step time trial simulation

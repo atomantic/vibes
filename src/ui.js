@@ -5,7 +5,7 @@ import { renderReceiver } from './receiver.js';
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
 import { trapFocus, releaseFocus, keepFocus } from './focusTrap.js';
-import { isTouch, keyText } from './touchText.js';
+import { isTouch, keyText, padText } from './touchText.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
 import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
@@ -867,7 +867,7 @@ export class UI {
 
   updateSynthUI({ highlight = -1 } = {}) {
     if (!this._synthRef) return;
-    if (this.synthStatus) this.synthStatus.textContent = keyText(this._synthRef.status);
+    if (this.synthStatus) this.synthStatus.textContent = this.words(this._synthRef.status);
     if (this.synthPads) {
       this.synthPads.querySelectorAll('.synth-pad').forEach((btn) => {
         const idx = parseInt(btn.getAttribute('data-pad'), 10);
@@ -1253,27 +1253,37 @@ export class UI {
         </div>
       </div>` : '';
 
+    const pad = this.padPrompts ? PAD_GLYPHS[this.padProfile] || PAD_GLYPHS.xbox : null;
+    const controlRows = pad
+      ? getHelpControlRows('controller', this.padProfile)
+      : getHelpControlRows(isTouch ? 'touch' : 'keyboard');
     const html = `
       ${surveyBlock}
-      ${keyText(spotlightHtml)}
+      ${this.words(spotlightHtml)}
       <div class="codex-sec">
         <h3>Boarding Vehicles &amp; Orbital Travel</h3>
         <div class="help-grid">
           <div class="help-tile">
             <div class="help-tile-title">SURFACE ROVER</div>
-            ${isTouch
+            ${pad
+              ? `Parked outside Kestrel Airlock, east of the landing pad. Walk up until <strong>BOARD &amp; DRIVE ROVER</strong> appears and press <strong>${pad.X}</strong>. Steer with the <strong>left stick</strong>, drive with <strong>${pad.RT}</strong> (full pull boosts), brake or reverse with <strong>${pad.LT}</strong>, scan crystals with <strong>${pad.LB}</strong> / <strong>${pad.X}</strong>, headlights <strong>${pad.Y}</strong>, exit <strong>${pad.X}</strong>.`
+              : isTouch
               ? `Parked outside Kestrel Airlock, east of the landing pad. Walk up until <strong>BOARD &amp; DRIVE ROVER</strong> appears and tap <strong>ENTER</strong>. Drive with your left thumb, look with your right, scan crystals with <strong>PING</strong> and <strong>SCAN</strong>, and get out with <strong>EXIT</strong>.`
               : `Parked outside Kestrel Airlock, east of the landing pad. Walk up until <strong>[E] BOARD &amp; DRIVE ROVER</strong> appears and press <strong>E</strong>. Drive with <strong>WASD</strong>, boost with <strong>Shift</strong>, scan crystals with <strong>Q</strong> / <strong>E</strong>, headlights <strong>L</strong>, exit <strong>E</strong>.`}
           </div>
           <div class="help-tile">
             <div class="help-tile-title">IBIS-7 SHUTTLE</div>
-            ${isTouch
+            ${pad
+              ? `Parked on the lit circular Landing Pad outside the Airlock. Walk up its <strong>starboard ramp</strong> (facing the outpost) or press <strong>${pad.X}</strong> at the hatch to step inside, then press <strong>${pad.X}</strong> or <strong>${pad.Y}</strong> in the cockpit to pilot. Press <strong>${pad.A}</strong> to lift off, fly with the <strong>left stick</strong>, aim with the <strong>right stick</strong>, <strong>${pad.LT}</strong> to brake/hover, <strong>${pad.Y}</strong> to dock or disembark.`
+              : isTouch
               ? `Parked on the lit circular Landing Pad outside the Airlock. Walk up its <strong>starboard ramp</strong> (facing the outpost) or tap <strong>BOARD</strong> at the hatch to step inside, then tap <strong>SEAT</strong> in the cockpit to pilot. Hold <strong>UP</strong> to lift off, thrust and turn with your left thumb, pitch with your right, <strong>DOWN</strong> to descend, <strong>DOCK</strong> to dock and <strong>LEAVE</strong> to disembark.`
               : `Parked on the lit circular Landing Pad outside the Airlock. Walk up its <strong>starboard ramp</strong> (facing the outpost) or press <strong>E</strong> at the hatch to step inside, then press <strong>E</strong> or <strong>F</strong> in the cockpit to pilot. Press <strong>Space</strong> to lift off, steer with <strong>mouse</strong> or <strong>A/D + ↑/↓</strong>, <strong>X</strong> to brake/hover, <strong>F</strong> to dock or disembark.`}
           </div>
           <div class="help-tile">
             <div class="help-tile-title">TRANSIT PADS &amp; FAST TRAVEL</div>
-            ${isTouch
+            ${pad
+              ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and press <strong>${pad.RB}</strong> to beam between planet and orbit. You can also jump directly from <strong>${MENU_LABELS.commandHub}</strong> (<strong>${pad.Menu}</strong>) or the Codex (<strong>${pad.LT} + D-pad ${pad.DUp}</strong> outdoors).`
+              : isTouch
               ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and tap <strong>TRANSIT</strong> to beam between planet and orbit. You can also travel from <strong>${MENU_LABELS.commandHub}</strong> or from the <strong>SURVEY</strong> codex.`
               : `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and press <strong>T</strong> to beam between planet and orbit. You can also jump directly from <strong>${MENU_LABELS.commandHub}</strong> (<strong>I</strong>) or Codex (<strong>K</strong>).`}
           </div>
@@ -1282,7 +1292,7 @@ export class UI {
       <div class="codex-sec">
         <h3>Essential Controls</h3>
         <div class="help-keys">
-          ${getHelpControlRows(isTouch ? 'touch' : 'keyboard').map(([key, what]) => `<div class="help-key-row"><kbd>${key}</kbd><span>${what}</span></div>`).join('')}
+          ${controlRows.map(([key, what]) => `<div class="help-key-row"><kbd>${key}</kbd><span>${what}</span></div>`).join('')}
         </div>
       </div>
     `;
@@ -1439,7 +1449,7 @@ export class UI {
       this.mcTasks.innerHTML = ch.tasks.map((t) => {
         const inner = `
           <span class="mc-ico">${t.done ? '✓' : '○'}</span>
-          <span>${keyText(t.label)}</span>
+          <span>${this.words(t.label)}</span>
           ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}`;
         return t.done
           ? `<li class="done" data-task-id="${t.id}">${inner}</li>`
@@ -1666,7 +1676,7 @@ export class UI {
     }
     if (!this.zoneBanner || !title) return;
     this.zoneBannerTitle.textContent = title;
-    this.zoneBannerSub.textContent = keyText(sub || '');
+    this.zoneBannerSub.textContent = this.words(sub || '');
     // Cancel any prior fade-out/rAF so a stale callback can't hide the new banner.
     clearTimeout(this._zoneTimer);
     clearTimeout(this._zoneFadeTimer);
@@ -1697,7 +1707,7 @@ export class UI {
 
   showToast(kicker, body, tone = 'default') {
     if (!this.toast) return;
-    body = keyText(body);
+    body = this.words(body);
     // Deduplicate identical queued toasts & cap queue length to avoid stale pile-up
     if (this._toastQueue.length < 4) {
       this._toastQueue.push({ kicker, body, tone });
@@ -1899,7 +1909,7 @@ export class UI {
         const tasksHtml = ch.tasks.map((t) => `
           <li class="${t.done ? 'done' : ''}">
             <span class="mc-ico">${t.done ? '✓' : '○'}</span>
-            <span>${keyText(t.label)}</span>
+            <span>${this.words(t.label)}</span>
             ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}
           </li>`).join('');
         return `<div class="chapter-card ${cls}">
@@ -1907,7 +1917,7 @@ export class UI {
             <div class="ch-name">Chapter ${ch.num}: ${ch.title}</div>
             <div class="ch-status">${ch.done ? '✓ COMPLETE' : `${ch.doneCount}/${ch.totalCount}`}</div>
           </div>
-          <div class="ch-hint">${keyText(ch.hint)}</div>
+          <div class="ch-hint">${this.words(ch.hint)}</div>
           <ul class="mc-tasks">${tasksHtml}</ul>
         </div>`;
       }).join('');
@@ -1985,8 +1995,8 @@ export class UI {
         const found = codex.crystalTypes.has(c.id);
         return `<div class="codex-item ${found ? 'found' : 'locked'}">
           <div class="codex-item-title">${found ? c.name : 'UNSCANNED SIGNATURE'}</div>
-          <div class="codex-item-sub">${found ? c.band : keyText('Press Q on Serath to ping crystal fields')}</div>
-          <p>${found ? c.note : keyText('Approach a glowing crystal formation on Serath and press E to scan.')}</p>
+          <div class="codex-item-sub">${found ? c.band : this.words('Press Q on Serath to ping crystal fields')}</div>
+          <p>${found ? c.note : this.words('Approach a glowing crystal formation on Serath and press E to scan.')}</p>
         </div>`;
       }).join('');
       this.codexBody.innerHTML = `
@@ -2006,7 +2016,7 @@ export class UI {
         <p>${m.desc}</p>
       </div>`;
     }).join('');
-    this.codexBody.innerHTML = keyText(`
+    this.codexBody.innerHTML = this.words(`
       <div class="codex-sec">
         <h3>Playable World Toys &amp; Personal Records</h3>
         <div class="codex-grid">
@@ -2658,10 +2668,25 @@ export class UI {
     if (this.photoMode) this.togglePhotoMode(false);
   }
 
+  // Instructions are written for the keyboard. Reword them for what is in use.
+  words(text) {
+    return this.padPrompts ? padText(text, this.padProfile) : keyText(text);
+  }
+
+  // The player picked up a controller, put it down or swapped it: reword what is open.
+  refreshWording() {
+    if (this.helpModal && !this.helpModal.hidden) this.handlers.onHelpOpen?.();
+    if (this.codexModal && !this.codexModal.hidden && this._lastCodexArgs) {
+      const { codex, waypoints, onPin, missionState } = this._lastCodexArgs;
+      this.renderCodex(codex, waypoints, onPin, missionState);
+    }
+    if (this.synthStatus && this._synthRef) this.synthStatus.textContent = this.words(this._synthRef.status);
+  }
+
   // On a phone the hint sits between the thumbs, so it bows out once it has
   // been read. New words bring it back; the same ones do not.
   setHint(text, { passing = false } = {}) {
-    text = keyText(text);
+    text = this.words(text);
     if (this.hint.textContent === text) return;
     this.hint.textContent = text;
     if (!this.isTouch) return;
@@ -2671,13 +2696,13 @@ export class UI {
     if (!read && !passing) this._hintTimer = setTimeout(() => { this._readHint = text; this.hint.classList.add('faded'); }, this._mode === 'walk' ? 7000 : 14000);
   }
   setHud(text) {
-    text = keyText(text);
+    text = this.words(text);
     if (this.hud.textContent !== text) { this.hud.textContent = text; this.hud.hidden = !text; }
   }
   showFps(on) { this.fpsBox.hidden = !on; }
   setFps(n, calls) { this.fpsBox.textContent = `${Math.round(n)} fps · ${calls} draw calls`; }
   flash(text) {
-    text = keyText(text);
+    text = this.words(text);
     this.setHint(text, { passing: true });
     if (this.statusEl) this.statusEl.textContent = text;
     clearTimeout(this._flashTimer);

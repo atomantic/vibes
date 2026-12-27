@@ -3594,12 +3594,14 @@ async function build() {
       ui.updatePadProfileUI(profile);
       document.body.classList.toggle('pad-ps', profile === 'playstation');
       menu.setPadProfile(profile, name);
+      ui.refreshWording();
       ui.setHint(hintText());
     },
     onActive: (on) => {
       ui.padPrompts = on;
       document.body.classList.toggle('pad-active', on);
       if (on) ui.updatePadProfileUI(gamepad.profile);
+      ui.refreshWording();
       ui.setHint(hintText());
     },
   });
