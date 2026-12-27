@@ -281,10 +281,10 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
   }
 
   // A surface landmark's proximity hum, emitted `dy` above the landmark's base.
-  async function verifyLandmarkHum(lm, spec) {
+  async function verifyLandmarkHum(lm, spec, absent) {
     if (!lm) {
-      record(spec.engage, false, spec.absent);
-      record(spec.error, false, spec.absent);
+      record(spec.engage, false, absent);
+      record(spec.error, false, absent);
       return;
     }
     await verifyHum(
@@ -318,39 +318,80 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     if (spec.hum) await verifySkyHum(spec.hum);
   }
 
-  // A surface landmark visit: assert the pristine pre-state, stand `standDx`
-  // east of it on a spot the walker could actually occupy (no blocker buried
-  // under the stand spot), gaze-trigger it through interactWith() with its
-  // cue and milestone, run the landmark's own post-interaction checks, then
-  // step back off so the pristine-reset assertion is unaffected.
-  async function verifySurfaceLandmark(spec) {
-    const lm = outside?.[spec.landmark];
+  // Nothing lit, emitting or held. A field the row names but the landmark lacks
+  // fails, so a rename cannot pass as "off".
+  function landmarkDark(lm, { rest: { hidden, pools = [], idle = [] } }) {
+    return Boolean(lm)
+      && hidden.every((field) => lm[field]?.visible === false)
+      && pools.every((field) => lm[field]?.length > 0 && !lm[field].some((m) => m.visible))
+      && idle.every((field) => typeof lm[field] === 'function' && !lm[field]());
+  }
+
+  // Dark, with every resting value of the row restored.
+  function landmarkAtRest(lm, row) {
+    return landmarkDark(lm, row)
+      && Object.entries(row.rest.opacity ?? {}).every(([field, value]) => Math.abs(lm[field]?.opacity - value) < 0.001)
+      && (row.rest.also?.(lm) ?? true);
+  }
+
+  // A surface landmark visit: assert it starts dark, stand `standDx` east of it
+  // on a spot the walker could actually occupy (no blocker buried under the
+  // stand spot), gaze-trigger it through interactWith() with its cue and
+  // milestone, then run whichever of the shared ring, burst, settle and reset
+  // steps the row names, with its own hooks between them. Finally step back off
+  // so the New-Expedition reset assertion is unaffected.
+  async function verifySurfaceLandmark(row) {
+    const { visit } = row;
+    const lm = outside?.[row.landmark];
     if (!lm) {
-      record(`World: ${spec.landmark} exists`, false, 'landmark missing');
+      record(`World: ${row.landmark} exists`, false, row.missing);
       return;
     }
-    await spec.pre?.();
-    const standX = lm.x + spec.standDx;
-    const standY = ctx.groundHeight ? ctx.groundHeight(standX, lm.z) : lm.y;
-    controls.teleport(new THREE.Vector3(standX, standY, lm.z), spec.yaw, 0);
-    const name = spec.interact?.label?.replace(/^Interact: /, '') ?? spec.landmark;
+    record(visit.dark, landmarkDark(lm, row), '');
+    await visit.pre?.(lm);
+    const at = visit.at?.(lm) ?? lm;
+    const standAt = (dx) => {
+      const x = at.x + dx;
+      return new THREE.Vector3(x, ctx.groundHeight ? ctx.groundHeight(x, at.z) : at.y, at.z);
+    };
+    const stand = standAt(visit.standDx);
+    controls.teleport(stand, visit.yaw, 0);
+    const { id, label, cue, milestone, unrecorded } = visit.interact;
     record(
-      `World: ${name} stand spot is clear of blockers`,
-      controls.canStandAt(standX, standY, lm.z),
-      `stand@(${standX.toFixed(1)}, ${standY.toFixed(1)}, ${lm.z.toFixed(1)})`,
+      `World: ${label.replace(/^Interact: /, '')} stand spot is clear of blockers`,
+      controls.canStandAt(stand.x, stand.y, stand.z),
+      `stand@(${stand.x.toFixed(1)}, ${stand.y.toFixed(1)}, ${stand.z.toFixed(1)})`,
     );
-    if (spec.interact) {
-      const { id, label, cue, milestone, unrecorded } = spec.interact;
-      simStep(0.05);
-      await interactWith(id, {
-        label,
-        expectCue: cue,
-        verify: () => codex.milestones.has(milestone) || unrecorded,
-      });
+    simStep(0.05);
+    await interactWith(id, { label, expectCue: cue, verify: () => codex.milestones.has(milestone) || unrecorded });
+    if (visit.rings) record(visit.rings, lm.ring?.visible === true, '');
+    await visit.rung?.(lm);
+
+    const emitting = () => lm.motes?.some((m) => m.visible) === true;
+    const motes = () => `visible=${lm.motes?.filter((m) => m.visible).length ?? 0}/${lm.motes?.length ?? 0}`;
+    if (visit.burst) record(visit.burst, emitting(), motes());
+    // The one-shot must settle on its own clock, with no reset call.
+    if (visit.settles) {
+      const busy = () => lm.ring?.visible || (Boolean(visit.burst) && emitting());
+      let tries = 0;
+      while (busy() && tries < visit.steps) { simStep(1 / 60); tries++; }
+      record(visit.settles, !busy(), `tries=${tries}`);
     }
-    await spec.run?.();
-    const backX = lm.x + spec.backDx;
-    controls.teleport(new THREE.Vector3(backX, ctx.groundHeight ? ctx.groundHeight(backX, lm.z) : lm.y, lm.z), -Math.PI / 2, 0);
+    await visit.settled?.(lm);
+    // reset() must tear a live flare back down to rest.
+    if (visit.resets) {
+      if (visit.live) {
+        lm.pulse();
+        simStep(0.03);
+        record(visit.live, visit.burst ? emitting() : lm.ring?.visible === true, '');
+      }
+      lm.reset();
+      record(visit.resets, landmarkAtRest(lm, row), `${row.landmark} not back at rest after reset`);
+    }
+    await visit.run?.(lm, row);
+    // One real frame beside the landmark drives its live update and hum plumbing.
+    simStep(0.05);
+    controls.teleport(standAt(visit.backDx), -Math.PI / 2, 0);
     simStep(0.05);
   }
 
@@ -1063,243 +1104,679 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       );
     }
 
-    // The Hollow Spire is a broken survey tower on the far western mesa rim —
-    // a derelict ruin, not an engineered waymark. A regression would be caught
-    // by a human walking out to the far plains — assert the wiring instead.
-    const hollow = outside?.hollow;
-    if (!hollow) {
-      record('World: Hollow Spire hangs on the western rim', false, 'hollow spire missing');
-    } else {
-      record(
-        'World: Hollow Spire hangs on the western rim',
-        Boolean(hollow.group?.visible && hollow.group.parent === outside.group)
-          && Boolean(hollow.ring && hollow.ring.parent === outside.group && !hollow.ring.visible)
-          && Boolean(hollow.beam && hollow.beam.parent === outside.group && !hollow.beam.visible)
-          && Boolean(hollow.collar && hollow.collar.parent === outside.group && !hollow.collar.visible)
-          && !hollow.isHeld()
-          && hollow.radius >= 2.5,
-        `group@(${hollow.x.toFixed(0)}, ${hollow.y.toFixed(1)}, ${hollow.z.toFixed(0)}) r=${hollow.radius.toFixed(1)} held=${hollow.isHeld()}`,
-      );
-    }
+    // Every surface landmark is one row: what it must be built from (`wired`),
+    // its resting state (`rest`), its voice (`hum`) and how a player visits it
+    // (`visit`). The wiring loop, hum loop, visit loop and New-Expedition reset
+    // check all read these rows.
+    const windSettles = (name) => {
+      // The gust is transient: it must settle on its own clock, with no reset.
+      if (!(life?.windSwellT > 0)) return;
+      let tries = 0;
+      while ((life?.windSwellT ?? 0) > 0.001 && tries < 240) { simStep(1 / 60); tries++; }
+      record(name, (life?.windSwellT ?? 0) <= 0.001, `tries=${tries}`);
+    };
+    // A live flare must brighten the halo well above where it started.
+    const flaresHalo = (name, lm) => {
+      const before = lm.haloMat?.opacity;
+      lm.pulse();
+      simStep(0.02);
+      const after = lm.haloMat?.opacity;
+      record(name, after > before + 0.1, `pre=${before?.toFixed(3)} post=${after?.toFixed(3)}`);
+    };
+    const decay = () => { for (let i = 0; i < 90; i++) simStep(1 / 60); };
+    const KITE_REST_Y = 4.78;
 
-    // The Driftstones are a ring of nine basalt stones on the western plains
-    // between the Lagoon and the Hollow Spire — a derived, never-armed landmark.
-    // A regression would be caught by a human walking out to the far plains —
-    // assert the wiring instead.
-    const drift = outside?.drift;
-    if (!drift) {
-      record('World: Driftstones hang in the western plains', false, 'driftstones missing');
-    } else {
-      record(
-        'World: Driftstones hang in the western plains',
-        Boolean(drift.group?.visible && drift.group.parent === outside.group)
-          && Boolean(drift.ring && drift.ring.parent === outside.group && !drift.ring.visible)
-          && drift.radius >= 2.5,
-        `group@(${drift.x.toFixed(0)}, ${drift.y.toFixed(1)}, ${drift.z.toFixed(0)}) r=${drift.radius.toFixed(1)}`,
-      );
-    }
+    const SURFACE_LANDMARKS = [
+      // The beacon, spire and lens hold a signal until disarmed. The visit order
+      // matters: the lens survey rings the beacon, spire and cavity visited before it.
+      { landmark: 'beacon', missing: 'beacon missing',
+        rest: { hidden: ['ring', 'beam'], idle: ['isHeld'] },
+        hum: { key: 'beacon', hum: 'beaconHum', max: 0.3, dy: 4, dist: 8,
+          engage: 'Audio: Signal Ridge beacon hum engages while the beacon holds', missing: 'hum did not engage',
+          fade: 'Audio: Signal Ridge beacon hum fades when the beacon is disarmed', stayed: 'hum stayed engaged',
+          error: 'Audio: Signal Ridge beacon hum never throws' },
+        visit: { standDx: 4.4, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Signal Ridge beacon is dark before re-arm',
+          interact: { id: 'signalRidge', label: 'Interact: Signal Ridge beacon', cue: 'signal', milestone: 'ridge', unrecorded: 'Signal Ridge milestone not recorded' },
+          rings: 'World: Signal Ridge beacon rings on re-arm',
+          run: (lm) => {
+            record('World: Signal Ridge beacon holds its signal after re-arm', lm.isHeld() === true, '');
+            // The held beam fades in over ~1.4 s — let the frame loop run past the fade.
+            for (let i = 0; i < 40; i++) simStep(0.05);
+            record('World: Signal Ridge beacon beam is visibly held', lm.beam?.visible === true, lm.beam?.visible ? `opacity=${lm.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
+          },
+        } },
+      { landmark: 'spire', missing: 'choir spire missing',
+        rest: { hidden: ['beam'], pools: ['pulseRings'], idle: ['isHeld'] },
+        hum: { key: 'spire', hum: 'spireHum', max: 0.24, dy: 4, dist: 8,
+          engage: 'Audio: Choir Spire hum engages while the spire holds', missing: 'hum did not engage',
+          fade: 'Audio: Choir Spire hum fades when the spire is disarmed', stayed: 'hum stayed engaged',
+          error: 'Audio: Choir Spire hum never throws' },
+        visit: { standDx: 4.6, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Choir Spire is dark before resonance',
+          interact: { id: 'choirSpire', label: 'Interact: Resonant Choir Spire', cue: 'choir', milestone: 'spire', unrecorded: 'Choir Spire milestone not recorded' },
+          run: (lm) => {
+            record('World: Choir Spire fires its chord rings', lm.pulseRings?.some((m) => m.visible) === true, '');
+            record('World: Choir Spire holds its lit state after resonance', lm.isHeld() === true, '');
+            record('World: Choir Spire reveals the singing-spire species', codex.crystalTypes.has('singing-spire'), '');
+            // The held beam fades in over ~1.8 s — let the frame loop run past the fade.
+            for (let i = 0; i < 40; i++) simStep(0.05);
+            record('World: Choir Spire beam is visibly held', lm.beam?.visible === true, lm.beam?.visible ? `opacity=${lm.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
+          },
+        } },
+      // The cavity is quiet at noon and resonates at low sun. The sun is set
+      // directly — the value the world itself reads — and restored afterwards.
+      { landmark: 'cavity', missing: 'piezo cavity missing',
+        rest: { hidden: ['ring', 'beam', 'pool'], also: (l) => l.resonance < 0.001 },
+        visit: { standDx: 5.8, yaw: Math.PI / 2, backDx: 30,
+          dark: 'World: Piezo Cavity is silent at noon',
+          pre: (lm) => {
+            record('World: Piezo Cavity has no resonance at noon', !lm.isResonating() && lm.resonance === 0, `res=${lm.resonance}`);
+            const sunBefore = ctx.settings?.sun ?? 0.3;
+            ctx.settings.sun = 0.08;
+            for (let i = 0; i < 45; i++) simStep(0.05);
+            record('World: Piezo Cavity resonates at low sun', lm.resonance > 0.5 && lm.isResonating(), `res=${lm.resonance.toFixed(2)}`);
+            record('World: Piezo Cavity shows its shimmer while resonating', lm.beam?.visible === true && lm.pool?.visible === true && lm.crystalMat?.opacity > 0.66, `opacity=${lm.crystalMat?.opacity?.toFixed(2)}`);
+            ctx.settings.sun = sunBefore;
+          },
+          interact: { id: 'piezoCavity', label: 'Interact: Piezo Cavity', cue: 'cavity', milestone: 'cavity', unrecorded: 'Piezo Cavity milestone not recorded' },
+          rings: 'World: Piezo Cavity rings on listen',
+          run: async (lm) => {
+            // Let the ring rise and fade — the same one-shot pulse the listen fires.
+            for (let i = 0; i < 45; i++) simStep(0.05);
+            record('World: Piezo Cavity ring fades after the pulse', !lm.ring?.visible, '');
 
-    // The Dusk Gate is a standing-stone waymark on the far western plains,
-    // past the Driftstones — a derived, never-armed landmark. A regression
-    // would be caught by a human walking out to the far west — assert the
-    // wiring instead.
-    const gate = outside?.gate;
-    if (!gate) {
-      record('World: Dusk Gate hangs on the far western plains', false, 'dusk gate missing');
-    } else {
-      record(
-        'World: Dusk Gate hangs on the far western plains',
-        Boolean(gate.group?.visible && gate.group.parent === outside.group)
-          && Boolean(gate.ring && gate.ring.parent === outside.group && !gate.ring.visible)
-          && gate.radius >= 2.5,
-        `group@(${gate.x.toFixed(0)}, ${gate.y.toFixed(1)}, ${gate.z.toFixed(0)}) r=${gate.radius.toFixed(1)}`,
-      );
-    }
-
-    // Audio: every derived surface landmark's own voice engages through the
-    // real sound.update path while the player is near it and fades when it is
-    // quiet — lazy voices, built on engage and retired on fade.
-    const LANDMARK_HUM_SPECS = [
-      { landmark: 'gate', absent: 'dusk gate missing', dy: 2.4, dist: 8,
-        key: 'gate', hum: 'gateHum', max: 0.11,
-        engage: 'Audio: Dusk Gate warm triad engages', missing: 'triad did not engage',
-        fade: 'Audio: Dusk Gate warm triad fades when unreadable', stayed: 'triad stayed engaged',
-        error: 'Audio: Dusk Gate warm triad never throws' },
-      { landmark: 'shelter', absent: 'wayside shelter missing', dy: 2.3, dist: 8,
-        key: 'shelter', hum: 'shelterHum', max: 0.09,
-        engage: 'Audio: Wayside Shelter glow engages', missing: 'glow did not engage',
-        fade: 'Audio: Wayside Shelter glow fades when unreadable', stayed: 'glow stayed engaged',
-        error: 'Audio: Wayside Shelter glow never throws' },
-      { landmark: 'well', absent: 'dry well missing', dy: 2.6, dist: 8,
-        key: 'well', hum: 'wellHum', max: 0.09,
-        engage: 'Audio: Dry Well drone engages', missing: 'drone did not engage',
-        fade: 'Audio: Dry Well drone fades when unreadable', stayed: 'drone stayed engaged',
-        error: 'Audio: Dry Well drone never throws' },
-      { landmark: 'crag', absent: 'pale crag missing', dy: 2.4, dist: 8,
-        key: 'crag', hum: 'cragHum', max: 0.07,
-        engage: 'Audio: Pale Crag shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Pale Crag shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Pale Crag shimmer never throws' },
-      { landmark: 'cairn', absent: 'amber cairn missing', dy: 2.2, dist: 8,
-        key: 'cairn', hum: 'cairnHum', max: 0.07,
-        engage: 'Audio: Amber Cairn chime shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Amber Cairn chime shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Amber Cairn chime shimmer never throws' },
-      { landmark: 'horn', absent: 'gale horn missing', dy: 2.4, dist: 8,
-        key: 'horn', hum: 'hornHum', max: 0.09,
-        engage: 'Audio: Gale Horn swell engages', missing: 'swell did not engage',
-        fade: 'Audio: Gale Horn swell fades when quiet', stayed: 'swell stayed engaged',
-        error: 'Audio: Gale Horn swell never throws' },
-      { landmark: 'bell', absent: 'dust bell missing', dy: 1.3, dist: 8,
-        key: 'bell', hum: 'bellHum', max: 0.06,
-        engage: 'Audio: Dust Bell hum engages', missing: 'hum did not engage',
-        fade: 'Audio: Dust Bell hum fades when quiet', stayed: 'hum stayed engaged',
-        error: 'Audio: Dust Bell hum never throws' },
-      { landmark: 'hearth', absent: 'hearth missing', dy: 1.05, dist: 8,
-        key: 'hearth', hum: 'hearthHum', max: 0.06,
-        engage: 'Audio: Hearth hum engages', missing: 'hum did not engage',
-        fade: 'Audio: Hearth hum fades when quiet', stayed: 'hum stayed engaged',
-        error: 'Audio: Hearth hum never throws' },
-      { landmark: 'sunstalk', absent: 'sunstalk missing', dy: 2.1, dist: 8,
-        key: 'sunstalk', hum: 'sunstalkHum', max: 0.06,
-        engage: 'Audio: Sunstalk hum engages', missing: 'hum did not engage',
-        fade: 'Audio: Sunstalk hum fades when quiet', stayed: 'hum stayed engaged',
-        error: 'Audio: Sunstalk hum never throws' },
-      { landmark: 'hourglass', absent: 'hourglass missing', dy: 1.55, dist: 8,
-        key: 'hourglass', hum: 'hourglassHum', max: 0.058,
-        engage: 'Audio: Hourglass shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Hourglass shimmer fades when quiet', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Hourglass shimmer never throws' },
-      { landmark: 'sagetree', absent: 'sagetree missing', dy: 5.4, dist: 8,
-        key: 'sagetree', hum: 'sagetreeHum', max: 0.055,
-        engage: 'Audio: Sage Tree shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Sage Tree shimmer fades when quiet', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Sage Tree shimmer never throws' },
-      { landmark: 'glowcap', absent: 'glowcap missing', dy: 1.15, dist: 8,
-        key: 'glowcap', hum: 'glowcapHum', max: 0.055,
-        engage: 'Audio: Glowcap Ring shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Glowcap Ring shimmer fades when quiet', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Glowcap Ring shimmer never throws' },
-      { landmark: 'roost', absent: 'roost missing', dy: 2.5, dist: 8,
-        key: 'roost', hum: 'roostHum', max: 0.055,
-        engage: 'Audio: Moth Roost flutter engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Moth Roost flutter fades when quiet', stayed: 'flutter stayed engaged',
-        error: 'Audio: Moth Roost flutter never throws' },
-      { landmark: 'compass', absent: 'compass missing', dy: 3.3, dist: 8,
-        key: 'compass', hum: 'compassHum', max: 0.058,
-        engage: 'Audio: Compass brass read engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Compass brass read fades when quiet', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Compass brass read never throws' },
-      { landmark: 'orrery', absent: 'orrery missing', dy: 2.9, dist: 8,
-        key: 'orrery', hum: 'orreryHum', max: 0.058,
-        engage: 'Audio: Orrery clockwork breath engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Orrery clockwork breath fades when quiet', stayed: 'breath stayed engaged',
-        error: 'Audio: Orrery clockwork breath never throws' },
-      { landmark: 'lanternpost', absent: 'lantern post missing', dy: 3.6, dist: 8,
-        key: 'lanternpost', hum: 'lanternpostHum', max: 0.055,
-        engage: 'Audio: Lantern Post lamp glow engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Lantern Post lamp glow fades when quiet', stayed: 'lamp glow stayed engaged',
-        error: 'Audio: Lantern Post lamp glow never throws' },
-      { landmark: 'chimetree', absent: 'chime tree missing', dy: 3.85, dist: 8,
-        key: 'chimetree', hum: 'chimetreeHum', max: 0.058,
-        engage: 'Audio: Chime Tree quartz breath engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Chime Tree quartz breath fades when quiet', stayed: 'quartz breath stayed engaged',
-        error: 'Audio: Chime Tree quartz breath never throws' },
-      { landmark: 'ribcage', absent: 'fossil ribcage missing', dy: 2.6, dist: 8,
-        key: 'ribcage', hum: 'ribcageHum', max: 0.056,
-        engage: 'Audio: Fossil Ribcage bone breath engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Fossil Ribcage bone breath fades when quiet', stayed: 'bone breath stayed engaged',
-        error: 'Audio: Fossil Ribcage bone breath never throws' },
-      { landmark: 'starwell', absent: 'starwell missing', dy: 0.85, dist: 8,
-        key: 'starwell', hum: 'starwellHum', max: 0.07,
-        engage: 'Audio: Starwell shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Starwell shimmer fades when quiet', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Starwell shimmer never throws' },
-      { landmark: 'dial', absent: 'sundial missing', dy: 2.9, dist: 8,
-        key: 'dial', hum: 'dialHum', max: 0.07,
-        engage: 'Audio: Sundial shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Sundial shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Sundial shimmer never throws' },
-      { landmark: 'hollow', absent: 'hollow spire missing', dy: 4, dist: 8,
-        key: 'hollow', hum: 'hollowHum', max: 0.22,
-        engage: 'Audio: Hollow Spire drone engages while held', missing: 'drone did not engage',
-        fade: 'Audio: Hollow Spire drone fades when unreadable', stayed: 'drone stayed engaged',
-        error: 'Audio: Hollow Spire drone never throws' },
-      { landmark: 'lagoon', absent: 'lagoon missing', dy: 1.4, dist: 8,
-        key: 'lagoon', hum: 'lagoonHum', max: 0.12,
-        engage: 'Audio: Stillwater Lagoon lapping shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Stillwater Lagoon lapping shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Stillwater Lagoon lapping shimmer never throws' },
-      { landmark: 'drift', absent: 'driftstones missing', dy: 2.6, dist: 8,
-        key: 'drift', hum: 'driftHum', max: 0.09,
-        engage: 'Audio: Driftstones chime shimmer engages', missing: 'shimmer did not engage',
-        fade: 'Audio: Driftstones chime shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
-        error: 'Audio: Driftstones chime shimmer never throws' },
+            // Its hum carries the live resonance, so it is not a plain table voice.
+            try {
+              await ensureAudioRunning();
+              const payload = (active) => ({ x: lm.x, y: lm.y + 2, z: lm.z, active, dist: 8, res: 1 });
+              sound?.update?.({ zone: 'outdoors', camera, cavity: payload(true), spaceMix: 0 });
+              const after = sound?.cavityHum;
+              record(
+                'Audio: Piezo Cavity hum engages while the cavity resonates',
+                Boolean(after && after.gain > 0 && after.gain <= 0.3),
+                after ? `gain=${after.gain.toFixed(3)} · dist=${after.dist}` : 'hum did not engage',
+              );
+              sound?.update?.({ zone: 'outdoors', camera, cavity: payload(false), spaceMix: 0 });
+              record('Audio: Piezo Cavity hum fades when the cavity is quiet', !sound?.cavityHum, sound?.cavityHum ? 'hum stayed engaged' : 'faded out');
+            } catch (err) {
+              record('Audio: Piezo Cavity hum never throws', false, String(err?.message || err));
+            }
+          },
+        } },
+      { landmark: 'lens', missing: 'meridian lens missing',
+        rest: { hidden: ['ring', 'beam', 'daisRing'], idle: ['isHeld'] },
+        hum: { key: 'lens', hum: 'lensHum', max: 0.3, dy: 6, dist: 8,
+          engage: 'Audio: Meridian Lens hum engages while the lens holds', missing: 'hum did not engage',
+          fade: 'Audio: Meridian Lens hum fades when the lens is disarmed', stayed: 'hum stayed engaged',
+          error: 'Audio: Meridian Lens hum never throws' },
+        visit: { standDx: 4.4, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Meridian Lens is dark before the survey',
+          interact: { id: 'meridianLens', label: 'Interact: Meridian Lens', cue: 'survey', milestone: 'lens', unrecorded: 'Meridian Lens milestone not recorded' },
+          rings: 'World: Meridian Lens rings on survey',
+          run: (lm) => {
+            record('World: Meridian Lens holds its survey after aligning', lm.isHeld() === true, '');
+            record('World: the survey reaches the beacon', outside.beacon?.ring?.visible === true, '');
+            record('World: the survey reaches the Choir Spire', outside.spire?.pulseRings?.some((m) => m.visible) === true, '');
+            record('World: the survey reaches the Piezo Cavity', outside.cavity?.ring?.visible === true, '');
+            // Let the lens fade in and the landmark rings rise and fade.
+            for (let i = 0; i < 70; i++) simStep(0.05);
+            record('World: Meridian Lens beam is visibly held', lm.beam?.visible === true, lm.beam?.visible ? `opacity=${lm.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
+            record('World: Meridian Lens dais ring lights with the hold', lm.daisRing?.visible === true, '');
+            record('World: the survey rings fade after the pulse', !outside.beacon?.ring?.visible && !outside.spire?.pulseRings?.some((m) => m.visible) && !outside.cavity?.ring?.visible, 'survey rings did not clear');
+          },
+        } },
+      // The vane is derived from the wind, never a stored hold.
+      { landmark: 'windvane', missing: 'windvane missing',
+        rest: { hidden: ['ring'], idle: ['snapping'] },
+        hum: { key: 'vane', hum: 'vaneHum', max: 0.06, dy: 8.9, dist: 8,
+          engage: 'Audio: Windvane whistle engages near the ridge', missing: 'whistle did not engage',
+          fade: 'Audio: Windvane whistle fades when the vane is unreadable', stayed: 'whistle stayed engaged',
+          error: 'Audio: Windvane whistle never throws' },
+        visit: { standDx: 4.2, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Windvane is idle before the reading',
+          interact: { id: 'windvane', label: 'Interact: Windvane', cue: 'vane', milestone: 'windwatch', unrecorded: 'Windvane milestone not recorded' },
+          rings: 'World: Windvane fires its ring on the reading',
+          run: (lm) => {
+            record('World: Windvane snaps onto the wind bearing', lm.snapping() === true, '');
+            // Let the ring rise and fade — the same one-shot pulse the cavity rings.
+            for (let i = 0; i < 40; i++) simStep(0.05);
+            record('World: Windvane ring fades after the reading', !lm.ring?.visible, '');
+            record('World: Windvane resumes its idle wobble', !lm.snapping(), '');
+          },
+        } },
+      { landmark: 'hollow', missing: 'hollow spire missing',
+        wired: { name: 'World: Hollow Spire hangs on the western rim', minRadius: 2.5,
+          also: (l) => [l.beam, l.collar].every((m) => m?.parent === outside.group && !m.visible) && !l.isHeld() },
+        rest: { hidden: ['ring', 'beam', 'collar'], idle: ['isHeld'] },
+        hum: { key: 'hollow', hum: 'hollowHum', max: 0.22, dy: 4, dist: 8,
+          engage: 'Audio: Hollow Spire drone engages while held', missing: 'drone did not engage',
+          fade: 'Audio: Hollow Spire drone fades when unreadable', stayed: 'drone stayed engaged',
+          error: 'Audio: Hollow Spire drone never throws' },
+        visit: { standDx: 4.6, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Hollow Spire is broken and dark before awakening',
+          interact: { id: 'hollowSpire', label: 'Interact: Hollow Spire', cue: 'hollow', milestone: 'hollow', unrecorded: 'Hollow Spire milestone not recorded' },
+          rings: 'World: Hollow Spire rings on awakening',
+          run: (lm) => {
+            record('World: Hollow Spire holds its signal after awakening', lm.isHeld() === true, '');
+            // The held beam fades in over ~1.4 s — let the frame loop run past the fade.
+            for (let i = 0; i < 40; i++) simStep(0.05);
+            record('World: Hollow Spire beam is visibly held', lm.beam?.visible === true, lm.beam?.visible ? `opacity=${lm.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
+            record('World: Hollow Spire collar lights with the hold', lm.collar?.visible === true, lm.collar?.visible ? `color=${lm.collar.material.color.getHexString()}` : 'collar stayed dark');
+          },
+        } },
+      { landmark: 'drift', missing: 'driftstones missing',
+        wired: { name: 'World: Driftstones hang in the western plains', minRadius: 2.5 },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'drift', hum: 'driftHum', max: 0.09, dy: 2.6, dist: 8,
+          engage: 'Audio: Driftstones chime shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Driftstones chime shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Driftstones chime shimmer never throws' },
+        visit: { standDx: 4.6, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Driftstones are dark before ringing',
+          interact: { id: 'driftstones', label: 'Interact: Driftstones', cue: 'driftstone', milestone: 'driftstones', unrecorded: 'Driftstones milestone not recorded' },
+          rings: 'World: Driftstones ring on awakening',
+        } },
+      // The lagoon's wiring is checked above (water clock and shore cup); it is
+      // visited at the cup rather than the pool's centre.
+      { landmark: 'lagoon', missing: 'lagoon missing',
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12 } },
+        hum: { key: 'lagoon', hum: 'lagoonHum', max: 0.12, dy: 1.4, dist: 8,
+          engage: 'Audio: Stillwater Lagoon lapping shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Stillwater Lagoon lapping shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Stillwater Lagoon lapping shimmer never throws' },
+        visit: { standDx: 4.6, yaw: -Math.PI / 2, backDx: 30, at: (l) => l.cup,
+          dark: 'World: Stillwater Lagoon is dark before sipping',
+          interact: { id: 'lagoon', label: 'Interact: Stillwater Lagoon', cue: 'lagoon', milestone: 'lagoon', unrecorded: 'Stillwater Lagoon milestone not recorded' },
+          rings: 'World: Stillwater Lagoon rings the sip',
+        } },
+      { landmark: 'gate', missing: 'dusk gate missing',
+        wired: { name: 'World: Dusk Gate hangs on the far western plains', minRadius: 2.5 },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'gate', hum: 'gateHum', max: 0.11, dy: 2.4, dist: 8,
+          engage: 'Audio: Dusk Gate warm triad engages', missing: 'triad did not engage',
+          fade: 'Audio: Dusk Gate warm triad fades when unreadable', stayed: 'triad stayed engaged',
+          error: 'Audio: Dusk Gate warm triad never throws' },
+        visit: { standDx: 4.8, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Dusk Gate is dark before ringing',
+          interact: { id: 'duskgate', label: 'Interact: Dusk Gate', cue: 'duskgate', milestone: 'duskgate', unrecorded: 'Dusk Gate milestone not recorded' },
+          rings: 'World: Dusk Gate rings on opening',
+        } },
+      { landmark: 'shelter', missing: 'wayside shelter missing',
+        wired: { name: 'World: Wayside Shelter hangs on the roadside', minRadius: 2.5 },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'shelter', hum: 'shelterHum', max: 0.09, dy: 2.3, dist: 8,
+          engage: 'Audio: Wayside Shelter glow engages', missing: 'glow did not engage',
+          fade: 'Audio: Wayside Shelter glow fades when unreadable', stayed: 'glow stayed engaged',
+          error: 'Audio: Wayside Shelter glow never throws' },
+        visit: { standDx: 4.8, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Wayside Shelter is dark before resting',
+          interact: { id: 'shelter', label: 'Interact: Wayside Shelter', cue: 'shelter', milestone: 'shelter', unrecorded: 'Wayside Shelter milestone not recorded' },
+          rings: 'World: Wayside Shelter rings the rest',
+        } },
+      { landmark: 'well', missing: 'dry well missing',
+        wired: { name: 'World: Dry Well hangs at the camp', minRadius: 2.4 },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'well', hum: 'wellHum', max: 0.09, dy: 2.6, dist: 8,
+          engage: 'Audio: Dry Well drone engages', missing: 'drone did not engage',
+          fade: 'Audio: Dry Well drone fades when unreadable', stayed: 'drone stayed engaged',
+          error: 'Audio: Dry Well drone never throws' },
+        visit: { standDx: 4.8, yaw: -Math.PI / 2, backDx: 30,
+          dark: 'World: Dry Well is dark before looking',
+          interact: { id: 'well', label: 'Interact: Dry Well', cue: 'well', milestone: 'well', unrecorded: 'Dry Well milestone not recorded' },
+          rings: 'World: Dry Well rings the look',
+        } },
+      { landmark: 'crag', missing: 'pale crag missing',
+        wired: { name: 'World: Pale Crag hangs on the eastern shoulder', minRadius: 2.4 },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'crag', hum: 'cragHum', max: 0.07, dy: 2.4, dist: 8,
+          engage: 'Audio: Pale Crag shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Pale Crag shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Pale Crag shimmer never throws' },
+        visit: { standDx: 4.2, yaw: -Math.PI / 2, backDx: 34,
+          dark: 'World: Pale Crag is dark before reading',
+          interact: { id: 'crag', label: 'Interact: Pale Crag', cue: 'crag', milestone: 'crag', unrecorded: 'Pale Crag milestone not recorded' },
+          rings: 'World: Pale Crag rings the read',
+        } },
+      { landmark: 'cairn', missing: 'amber cairn missing',
+        wired: { name: 'World: Amber Cairn hangs on the eastern shoulder', minRadius: 2.4 },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'cairn', hum: 'cairnHum', max: 0.07, dy: 2.2, dist: 8,
+          engage: 'Audio: Amber Cairn chime shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Amber Cairn chime shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Amber Cairn chime shimmer never throws' },
+        visit: { standDx: 4.6, yaw: -Math.PI / 2, backDx: 34,
+          dark: 'World: Amber Cairn is dark before reading',
+          interact: { id: 'cairn', label: 'Interact: Amber Cairn', cue: 'cairn', milestone: 'cairn', unrecorded: 'Amber Cairn milestone not recorded' },
+          rings: 'World: Amber Cairn rings the read',
+        } },
+      // The one landmark that blows the wind itself.
+      { landmark: 'horn', missing: 'gale horn missing',
+        wired: { name: 'World: Gale Horn hangs on the western plains', minRadius: 2.4, also: (l) => Boolean(l.lip) },
+        rest: { hidden: ['ring'], opacity: { rimMat: 0.12 } },
+        hum: { key: 'horn', hum: 'hornHum', max: 0.09, dy: 2.4, dist: 8,
+          engage: 'Audio: Gale Horn swell engages', missing: 'swell did not engage',
+          fade: 'Audio: Gale Horn swell fades when quiet', stayed: 'swell stayed engaged',
+          error: 'Audio: Gale Horn swell never throws' },
+        visit: { standDx: 4.6, yaw: -Math.PI / 2, backDx: 34,
+          dark: 'World: Gale Horn is dark before ringing',
+          interact: { id: 'horn', label: 'Interact: Gale Horn', cue: 'horn', milestone: 'horn', unrecorded: 'Gale Horn milestone not recorded' },
+          rings: 'World: Gale Horn rings the gale',
+          run: () => {
+            record('World: Gale Horn swells the wind drift', (life?.windSwellT ?? 0) > 0, life?.windSwellT ? `swell=${life.windSwellT.toFixed(1)}s` : 'no swell');
+            simStep(0.05);
+            windSettles('World: Gale Horn gust settles');
+          },
+        } },
+      // The landmark the wind plays. Its voice also swells with the gale, so it
+      // is checked on its own below rather than as a table voice.
+      { landmark: 'harp', missing: 'windharp missing',
+        wired: { name: 'World: Windharp hangs on the far northwest rim', minRadius: 2.4,
+          also: (l) => Array.isArray(l.reeds) && l.reeds.length === 6 && l.reeds.every((r) => r && r.mesh && r.mat && r.mat.emissive),
+          then: (l) => record(
+            'World: Windharp reeds hold a cool six-note scale',
+            l.reeds?.every((r) => Number.isInteger(r.color) && r.color !== 0x000000),
+            l.reeds?.map((r) => `#${r.color?.toString(16).padStart(6, '0')}`).join(' '),
+          ) },
+        rest: { hidden: ['ring'], opacity: { rimMat: 0.12 } },
+        visit: { standDx: 4.6, yaw: 0, backDx: 34,
+          dark: 'World: Windharp is dark before playing',
+          interact: { id: 'harp', label: 'Interact: Windharp', cue: 'harp', milestone: 'harp', unrecorded: 'Windharp milestone not recorded' },
+          rings: 'World: Windharp rings the reeds',
+          run: async (lm, row) => {
+            // A fresh gust must bow and brighten the reeds through the real update path.
+            const beforeBow = lm.reeds?.[0]?.mesh?.rotation.x ?? 0;
+            life?.swellWind?.(3.5);
+            simStep(1 / 60);
+            for (let i = 0; i < 30; i++) { simStep(1 / 60); }
+            const bowed = lm.reeds?.[0]?.mesh?.rotation.x ?? 0;
+            const veilOn = lm.rimMat?.opacity ?? 0;
+            record(
+              'World: Windharp bows and sings with the gale',
+              Math.abs(bowed) > Math.abs(beforeBow) + 0.1 && veilOn > row.rest.opacity.rimMat,
+              `bow=${bowed.toFixed(3)} veil=${veilOn.toFixed(3)}`,
+            );
+            try {
+              await ensureAudioRunning();
+              const swell = life?.windSwellT ?? 0;
+              sound?.update?.({ zone: 'outdoors', camera, harp: { x: lm.x, y: lm.y + 2.4, z: lm.z, active: true, dist: 8, swell }, spaceMix: 0 });
+              const after = sound?.harpHum;
+              record(
+                'Audio: Windharp hum swells with the gale',
+                Boolean(after && after.gain > 0),
+                after ? `gain=${after.gain.toFixed(3)} · dist=${after.dist}` : 'hum did not engage',
+              );
+            } catch (err) {
+              record('Audio: Windharp hum never throws', false, String(err?.message || err));
+            }
+            windSettles('World: Windharp gust settles');
+          },
+        } },
+      { landmark: 'bell', missing: 'dust bell missing',
+        wired: { name: 'World: Dust Bell hangs on the western plains', minRadius: 4.0, kids: ['tap'],
+          also: (l) => Array.isArray(l.motes) && l.motes.length === 14 && l.motes.every((m) => m && m.visible === false && m.material) },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimMat: 0.12 } },
+        hum: { key: 'bell', hum: 'bellHum', max: 0.06, dy: 1.3, dist: 8,
+          engage: 'Audio: Dust Bell hum engages', missing: 'hum did not engage',
+          fade: 'Audio: Dust Bell hum fades when quiet', stayed: 'hum stayed engaged',
+          error: 'Audio: Dust Bell hum never throws' },
+        visit: { standDx: 4.6, yaw: 0, backDx: 34,
+          dark: 'World: Dust Bell is dark before tapping',
+          interact: { id: 'bell', label: 'Interact: Dust Bell', cue: 'dustbell', milestone: 'dustbell', unrecorded: 'Dust Bell milestone not recorded' },
+          rings: 'World: Dust Bell rings on a tap',
+          burst: 'World: Dust Bell exhales the fine dust',
+          settles: 'World: Dust Bell exhale settles', steps: 200,
+        } },
+      { landmark: 'hearth', missing: 'hearth missing',
+        wired: { name: 'World: Hearth hangs on the western plains', minRadius: 2.2, kids: ['bowl'],
+          also: (l) => Array.isArray(l.tongues) && l.tongues.length === 3
+            && Array.isArray(l.motes) && l.motes.length === 12 && l.motes.every((m) => m && m.visible === false && m.material) },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimMat: 0.12 } },
+        hum: { key: 'hearth', hum: 'hearthHum', max: 0.06, dy: 1.05, dist: 8,
+          engage: 'Audio: Hearth hum engages', missing: 'hum did not engage',
+          fade: 'Audio: Hearth hum fades when quiet', stayed: 'hum stayed engaged',
+          error: 'Audio: Hearth hum never throws' },
+        visit: { standDx: 4.6, yaw: 0, backDx: 34,
+          dark: 'World: Hearth is dark before stoking',
+          interact: { id: 'hearth', label: 'Interact: Hearth', cue: 'hearth', milestone: 'hearth', unrecorded: 'Hearth milestone not recorded' },
+          rings: 'World: Hearth rings the fire',
+          burst: 'World: Hearth stokes the embers',
+          settles: 'World: Hearth stoke settles', steps: 200,
+        } },
+      { landmark: 'sunstalk', missing: 'sunstalk missing',
+        wired: { name: 'World: Sunstalk hangs on the western plains', minRadius: 2.2, kids: ['stalk', 'bloom'],
+          also: (l) => Array.isArray(l.petals) && l.petals.length === 7 && l.petals.every((p) => p && p.parent)
+            && Array.isArray(l.motes) && l.motes.length === 12 && l.motes.every((m) => m && m.visible === false && m.material) },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimMat: 0.12 } },
+        hum: { key: 'sunstalk', hum: 'sunstalkHum', max: 0.06, dy: 2.1, dist: 8,
+          engage: 'Audio: Sunstalk hum engages', missing: 'hum did not engage',
+          fade: 'Audio: Sunstalk hum fades when quiet', stayed: 'hum stayed engaged',
+          error: 'Audio: Sunstalk hum never throws' },
+        visit: { standDx: 4.6, yaw: 0, backDx: 34,
+          dark: 'World: Sunstalk is pinched closed before the pinch',
+          interact: { id: 'sunstalk', label: 'Interact: Sunstalk', cue: 'sunstalk', milestone: 'sunstalk', unrecorded: 'Sunstalk milestone not recorded' },
+          rings: 'World: Sunstalk rings the bloom',
+          burst: 'World: Sunstalk bursts the pollen',
+          settles: 'World: Sunstalk pinch settles', steps: 200,
+        } },
+      // Its whistle carries a swell, so the engage/fade pair is checked on its
+      // own below rather than as a table voice.
+      { landmark: 'kite', missing: 'kite missing',
+        wired: { name: 'World: Survey Kite hangs on the western plains', minRadius: 2.2, kids: ['mast', 'canopyGroup', 'halo'],
+          also: (l) => l.canopy?.parent === l.canopyGroup
+            && Array.isArray(l.tail) && l.tail.length === 5 && l.tail.every((t) => t && t.group && t.link && t.mat) },
+        rest: { hidden: ['ring'], opacity: { haloMat: 0.10 }, also: (l) => Math.abs(l.canopyGroup?.position?.y - KITE_REST_Y) < 0.001 },
+        visit: { standDx: 4.8, yaw: 0, backDx: 34,
+          dark: 'World: Survey Kite is at rest before the hoist',
+          interact: { id: 'kite', label: 'Interact: Survey Kite', cue: 'kite', milestone: 'kite', unrecorded: 'Survey Kite milestone not recorded' },
+          rings: 'World: Survey Kite rings the mast',
+          run: async (lm) => {
+            const lifted = () => (lm.canopyGroup?.position?.y ?? 0) > KITE_REST_Y;
+            record('World: Survey Kite lifts the canopy', lifted(), `canopyY=${lm.canopyGroup?.position?.y?.toFixed(2)}`);
+            // The hoist must settle on its own clock, with no reset.
+            let tries = 0;
+            while ((lm.ring?.visible || lifted()) && tries < 220) { simStep(1 / 60); tries++; }
+            record('World: Survey Kite hoist settles', !lm.ring?.visible && lm.canopyGroup?.position?.y <= KITE_REST_Y + 0.01, `tries=${tries}`);
+            try {
+              await ensureAudioRunning();
+              sound?.update?.({ zone: 'outdoors', camera, kite: { x: lm.x, y: lm.y + 4.62, z: lm.z, active: true, dist: 8, swell: 0 }, spaceMix: 0 });
+              const after = sound?.kiteHum;
+              record(
+                'Audio: Survey Kite whistle engages while the kite reads',
+                Boolean(after && after.gain > 0 && after.gain <= 0.075),
+                after ? `gain=${after.gain.toFixed(3)} · dist=${after.dist}` : 'whistle did not engage',
+              );
+            } catch (err) {
+              record('Audio: Survey Kite whistle never throws', false, String(err?.message || err));
+            }
+          },
+        } },
+      { landmark: 'starwell', missing: 'starwell missing',
+        wired: { name: 'World: Starwell hangs on the western plains', minRadius: 2.2, kids: ['shaft', 'sky', 'rim', 'rimVeil'],
+          also: (l) => Array.isArray(l.stars) && l.stars.length >= 20 && l.stars.every((s) => s && s.sprite && s.mat)
+            && Array.isArray(l.prisms) && l.prisms.length === 7 && l.prisms.every((p) => p && p.mesh && p.mat)
+            && Array.isArray(l.motes) && l.motes.length === 10 },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimVeilMat: 0.12, haloMat: 0.10 } },
+        hum: { key: 'starwell', hum: 'starwellHum', max: 0.07, dy: 0.85, dist: 8,
+          engage: 'Audio: Starwell shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Starwell shimmer fades when quiet', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Starwell shimmer never throws' },
+        visit: { standDx: 4.8, yaw: 0, backDx: 34,
+          dark: 'World: Starwell is at rest before the look',
+          interact: { id: 'starwell', label: 'Interact: Starwell', cue: 'starwell', milestone: 'starwell', unrecorded: 'Starwell milestone not recorded' },
+          rings: 'World: Starwell rings the basin',
+          burst: 'World: Starwell bursts the sky',
+          settles: 'World: Starwell look settles', steps: 260,
+          live: 'World: Starwell burst is live before the reset',
+          resets: 'World: Starwell resets dark and quiet',
+        } },
+      { landmark: 'hourglass', missing: 'hourglass missing',
+        wired: { name: 'World: Hourglass hangs on the western plains', minRadius: 2.2,
+          kids: ['lowerBulb', 'upperBulb', 'waist', 'collar', 'sandLower', 'sandUpper', 'stream', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.motes) && l.motes.length === 10 },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimVeilMat: 0.12, haloMat: 0.10 } },
+        hum: { key: 'hourglass', hum: 'hourglassHum', max: 0.058, dy: 1.55, dist: 8,
+          engage: 'Audio: Hourglass shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Hourglass shimmer fades when quiet', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Hourglass shimmer never throws' },
+        visit: { standDx: 4.8, yaw: 0, backDx: 34,
+          dark: 'World: Hourglass is at rest before the read',
+          interact: { id: 'hourglass', label: 'Interact: Hourglass', cue: 'hourglass', milestone: 'hourglass', unrecorded: 'Hourglass milestone not recorded' },
+          rings: 'World: Hourglass rings the glass',
+          burst: 'World: Hourglass bursts the sand',
+          settles: 'World: Hourglass read settles', steps: 260,
+          live: 'World: Hourglass burst is live before the reset',
+          resets: 'World: Hourglass resets dark and quiet',
+        } },
+      { landmark: 'sagetree', missing: 'sagetree missing',
+        wired: { name: 'World: Sage Tree hangs on the western plains', minRadius: 3.0, kids: ['trunk', 'canopy', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.blobs) && l.blobs.length === 7 && l.blobs.every((b) => b && b.parent === l.canopy)
+            && Array.isArray(l.motes) && l.motes.length === 12 },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimVeilMat: 0.12, haloMat: 0.08 } },
+        hum: { key: 'sagetree', hum: 'sagetreeHum', max: 0.055, dy: 5.4, dist: 8,
+          engage: 'Audio: Sage Tree shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Sage Tree shimmer fades when quiet', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Sage Tree shimmer never throws' },
+        visit: { standDx: 5.4, yaw: 0, backDx: 34,
+          dark: 'World: Sage Tree is at rest before the stir',
+          interact: { id: 'sagetree', label: 'Interact: Sage Tree', cue: 'sagetree', milestone: 'sagetree', unrecorded: 'Sage Tree milestone not recorded' },
+          rings: 'World: Sage Tree rings the crown',
+          burst: 'World: Sage Tree bursts the leaves',
+          settles: 'World: Sage Tree stir settles', steps: 260,
+          live: 'World: Sage Tree burst is live before the reset',
+          resets: 'World: Sage Tree resets dark and quiet',
+        } },
+      { landmark: 'glowcap', missing: 'glowcap missing',
+        wired: { name: 'World: Glowcap Ring hangs on the western plains', minRadius: 2.4, kids: ['stump', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.caps) && l.caps.length === 8 && l.caps.every((c) => c && c.parent === l.group)
+            && Array.isArray(l.capsMats) && l.capsMats.length === 8 && l.capsMats.every((m) => m && typeof m.emissive?.setHex === 'function')
+            && Array.isArray(l.motes) && l.motes.length === 12 },
+        rest: { hidden: ['ring'], pools: ['motes'], opacity: { rimVeilMat: 0.12, haloMat: 0.10 } },
+        hum: { key: 'glowcap', hum: 'glowcapHum', max: 0.055, dy: 1.15, dist: 8,
+          engage: 'Audio: Glowcap Ring shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Glowcap Ring shimmer fades when quiet', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Glowcap Ring shimmer never throws' },
+        visit: { standDx: 5.4, yaw: 0, backDx: 34,
+          dark: 'World: Glowcap Ring is at rest before the wake',
+          interact: { id: 'glowcap', label: 'Interact: Glowcap Ring', cue: 'glowcap', milestone: 'glowcap', unrecorded: 'Glowcap Ring milestone not recorded' },
+          rings: 'World: Glowcap Ring rings the caps',
+          burst: 'World: Glowcap Ring bursts the spore motes',
+          settles: 'World: Glowcap Ring wake settles', steps: 260,
+          live: 'World: Glowcap Ring burst is live before the reset',
+          resets: 'World: Glowcap Ring resets dim and quiet',
+        } },
+      { landmark: 'roost', missing: 'roost missing',
+        wired: { name: 'World: Moth Roost hangs on the western plains', minRadius: 2.4, kids: ['post', 'head', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.moths) && l.moths.length === 8 && l.moths.every((m) => m && m.parent === l.group) },
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12, haloMat: 0.07 } },
+        hum: { key: 'roost', hum: 'roostHum', max: 0.055, dy: 2.5, dist: 8,
+          engage: 'Audio: Moth Roost flutter engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Moth Roost flutter fades when quiet', stayed: 'flutter stayed engaged',
+          error: 'Audio: Moth Roost flutter never throws' },
+        visit: { standDx: 5.2, yaw: 0, backDx: 34,
+          dark: 'World: Moth Roost is at rest before the listen',
+          interact: { id: 'roost', label: 'Interact: Moth Roost', cue: 'roost', milestone: 'roost', unrecorded: 'Moth Roost milestone not recorded' },
+          rings: 'World: Moth Roost flares the moths',
+          settles: 'World: Moth Roost flare settles', steps: 260,
+          live: 'World: Moth Roost flare is live before the reset',
+          resets: 'World: Moth Roost resets dim and quiet',
+        } },
+      { landmark: 'compass', missing: 'compass missing',
+        wired: { name: 'World: Compass hangs on the western rim', minRadius: 2.4,
+          kids: ['post', 'collar', 'head', 'needle', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.needle.children) && l.needle.children.length === 2 },
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12, haloMat: 0.09 } },
+        hum: { key: 'compass', hum: 'compassHum', max: 0.058, dy: 3.3, dist: 8,
+          engage: 'Audio: Compass brass read engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Compass brass read fades when quiet', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Compass brass read never throws' },
+        visit: { standDx: 5.2, yaw: 0, backDx: 34,
+          dark: 'World: Compass is at rest before the read',
+          interact: { id: 'compass', label: 'Interact: Compass', cue: 'compass', milestone: 'compass', unrecorded: 'Compass milestone not recorded' },
+          rings: 'World: Compass read fires the ring',
+          settles: 'World: Compass read settles', steps: 260,
+          live: 'World: Compass flare is live before the reset',
+          resets: 'World: Compass resets dim and quiet',
+          run: (lm) => {
+            // The needle chases the bearing home to the Outpost: not a dead sway.
+            const needleYaw = lm.needle?.rotation?.y;
+            record(
+              'World: Compass needle points home',
+              Number.isFinite(needleYaw)
+                && Math.abs(needleYaw) > 0.05
+                && Math.abs(needleYaw - Math.atan2(-lm.x, -lm.z)) < 0.6,
+              `needleYaw=${needleYaw?.toFixed(2)}`,
+            );
+          },
+        } },
+      { landmark: 'orrery', missing: 'orrery missing',
+        wired: { name: 'World: Orrery hangs on the western plains', minRadius: 2.4,
+          kids: ['post', 'collar', 'head', 'sun', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.arms) && l.arms.length === 3
+            && l.arms.every((a) => a && a.parent === l.group && Array.isArray(a.children) && a.children.length === 2) },
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12, haloMat: 0.10 } },
+        hum: { key: 'orrery', hum: 'orreryHum', max: 0.058, dy: 2.9, dist: 8,
+          engage: 'Audio: Orrery clockwork breath engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Orrery clockwork breath fades when quiet', stayed: 'breath stayed engaged',
+          error: 'Audio: Orrery clockwork breath never throws' },
+        visit: { standDx: 5.2, yaw: 0, backDx: 34,
+          dark: 'World: Orrery is at rest before the read',
+          interact: { id: 'orrery', label: 'Interact: Orrery', cue: 'orrery', milestone: 'orrery', unrecorded: 'Orrery milestone not recorded' },
+          rings: 'World: Orrery read fires the ring',
+          rung: () => {
+            const survey = missions?.evaluate().chapters.find((ch) => ch.id === 'ch6');
+            record('Campaign: early Orrery read logs while Chapter 6 stays locked',
+              codex.milestones.has('orrery') && survey?.locked && !survey.done, '');
+          },
+          settles: 'World: Orrery read settles', steps: 260,
+          settled: (lm) => {
+            const angleBefore = lm.arms?.[0]?.rotation?.y;
+            lm.pulse();
+            simStep(0.03);
+            const angleAfter = lm.arms?.[0]?.rotation?.y;
+            record(
+              'World: Orrery read spins the arms',
+              Number.isFinite(angleAfter) && angleAfter - angleBefore > 0.01,
+              `Δyaw=${(angleAfter - angleBefore).toFixed(3)}`,
+            );
+            simStep(0.03);
+          },
+          resets: 'World: Orrery resets dim and quiet',
+          run: (lm) => record(
+            'World: Orrery arms settle onto rest',
+            lm.arms?.every((a) => Number.isFinite(a.rotation?.y) && Math.abs(a.rotation.y - a.userData?.startAngle) < 0.001),
+            'arms not at rest after reset',
+          ),
+        } },
+      { landmark: 'lanternpost', missing: 'lantern post missing',
+        wired: { name: 'World: Lantern Post hangs on the far western rim', minRadius: 2.4,
+          kids: ['post', 'collar', 'base', 'cage', 'cap', 'finial', 'halo', 'rimVeil'] },
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12, haloMat: 0.14 } },
+        hum: { key: 'lanternpost', hum: 'lanternpostHum', max: 0.055, dy: 3.6, dist: 8,
+          engage: 'Audio: Lantern Post lamp glow engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Lantern Post lamp glow fades when quiet', stayed: 'lamp glow stayed engaged',
+          error: 'Audio: Lantern Post lamp glow never throws' },
+        visit: { standDx: 5.2, yaw: 0, backDx: 34,
+          dark: 'World: Lantern Post is at rest before the read',
+          interact: { id: 'lanternpost', label: 'Interact: Lantern Post', cue: 'lanternpost', milestone: 'lanternpost', unrecorded: 'Lantern Post milestone not recorded' },
+          rings: 'World: Lantern Post read fires the ring',
+          settles: 'World: Lantern Post read settles', steps: 260,
+          settled: (lm) => {
+            flaresHalo('World: Lantern Post read flares the lamp', lm);
+            decay();
+          },
+          resets: 'World: Lantern Post resets dim and quiet',
+        } },
+      { landmark: 'chimetree', missing: 'chime tree missing',
+        wired: { name: 'World: Chime Tree hangs on the far open western plains', minRadius: 2.4,
+          kids: ['trunk', 'collar', 'crown', 'halo', 'rimVeil'],
+          also: (l) => Array.isArray(l.chimes) && l.chimes.length === 7 && l.chimes.every((cp) => cp.pivot && cp.pivot.parent === l.crown) },
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12, haloMat: 0.10 } },
+        hum: { key: 'chimetree', hum: 'chimetreeHum', max: 0.058, dy: 3.85, dist: 8,
+          engage: 'Audio: Chime Tree quartz breath engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Chime Tree quartz breath fades when quiet', stayed: 'quartz breath stayed engaged',
+          error: 'Audio: Chime Tree quartz breath never throws' },
+        visit: { standDx: 5.2, yaw: 0, backDx: 34,
+          dark: 'World: Chime Tree is at rest before the read',
+          interact: { id: 'chimetree', label: 'Interact: Chime Tree', cue: 'chimetree', milestone: 'chimetree', unrecorded: 'Chime Tree milestone not recorded' },
+          rings: 'World: Chime Tree read fires the ring',
+          settles: 'World: Chime Tree read settles', steps: 260,
+          settled: (lm) => {
+            flaresHalo('World: Chime Tree read flares the chimes', lm);
+            // The flare widens the swing: the pivots are still moving after it starts.
+            const sway = lm.chimes.map((cp) => Math.abs(cp.pivot.rotation.z)).reduce((m, v) => Math.max(m, v), 0);
+            record('World: Chime Tree flare widens the swing', sway > 0.05, `max sway=${sway.toFixed(3)}`);
+            decay();
+          },
+          resets: 'World: Chime Tree resets dim and quiet',
+        } },
+      { landmark: 'ribcage', missing: 'fossil ribcage missing',
+        wired: { name: 'World: Fossil Ribcage hangs on the far western rim', minRadius: 3.0, kids: ['spine', 'halo', 'rimVeil'],
+          also: (l) => Boolean(l.spineMat?.isMaterial) && Array.isArray(l.ribs) && l.ribs.length === 7
+            && l.ribs.every((r) => r.mesh && r.mesh.parent === l.group && r.mat?.isMaterial) },
+        rest: { hidden: ['ring'], opacity: { rimVeilMat: 0.12, haloMat: 0.10 },
+          also: (l) => l.ribs?.length > 0 && l.ribs.every((r) => r.mat?.emissive?.r <= 0.2) },
+        hum: { key: 'ribcage', hum: 'ribcageHum', max: 0.056, dy: 2.6, dist: 8,
+          engage: 'Audio: Fossil Ribcage bone breath engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Fossil Ribcage bone breath fades when quiet', stayed: 'bone breath stayed engaged',
+          error: 'Audio: Fossil Ribcage bone breath never throws' },
+        visit: { standDx: 4.4, yaw: 0, backDx: 36,
+          dark: 'World: Fossil Ribcage is dark before the read',
+          interact: { id: 'ribcage', label: 'Interact: Fossil Ribcage', cue: 'ribcage', milestone: 'ribcage', unrecorded: 'Fossil Ribcage milestone not recorded' },
+          rings: 'World: Fossil Ribcage read fires the ring',
+          rung: (lm) => {
+            // The light climbs rib by rib, so one frame in the first rib is already lit.
+            simStep(0.05);
+            const firstRib = lm.ribs[0]?.mat?.emissive?.r ?? 0;
+            record('World: Fossil Ribcage read sweeps the ribs', firstRib > 0.5, `first rib emissive=${firstRib.toFixed(3)}`);
+          },
+          settles: 'World: Fossil Ribcage read settles', steps: 260,
+          settled: (lm) => {
+            lm.pulse();
+            simStep(0.02);
+            const spineLit = lm.spineMat?.emissive?.r ?? 0;
+            record('World: Fossil Ribcage flare warms the spine', spineLit > 0.35, `spine emissive=${spineLit.toFixed(3)}`);
+            decay();
+          },
+          resets: 'World: Fossil Ribcage resets dim and quiet',
+        } },
+      // The third instrument on the Signal Ridge: its gnomon tracks the live sun.
+      { landmark: 'dial', missing: 'sundial missing',
+        wired: { name: 'World: Sundial hangs on the Signal Ridge', minRadius: 2.4, kids: ['gnomon'],
+          also: (l) => l.shadow?.parent === l.gnomon },
+        rest: { hidden: ['ring'] },
+        hum: { key: 'dial', hum: 'dialHum', max: 0.06, dy: 2.9, dist: 8,
+          engage: 'Audio: Sundial shimmer engages', missing: 'shimmer did not engage',
+          fade: 'Audio: Sundial shimmer fades when unreadable', stayed: 'shimmer stayed engaged',
+          error: 'Audio: Sundial shimmer never throws' },
+        visit: { standDx: 4.4, yaw: -Math.PI / 2, backDx: 34,
+          dark: 'World: Sundial is dark before logging',
+          pre: (lm) => {
+            const sunBefore = ctx.settings?.sun ?? 0.3;
+            const yawBefore = lm.gnomon.rotation.y;
+            // Deep noon — a very different azimuth and a full-intensity light.
+            ctx.settings.sun = 0.92;
+            if (outside.setSun) outside.setSun(0.92);
+            for (let i = 0; i < 60; i++) simStep(0.05);
+            const yawAfter = lm.gnomon.rotation.y;
+            const shadowOpacity = lm.shadow?.material?.opacity ?? 0;
+            record('World: Sundial gnomon tracks the sun', Math.abs(yawAfter - yawBefore) > 0.15, `Δyaw=${Math.abs(yawAfter - yawBefore).toFixed(2)}`);
+            record('World: Sundial shadow is sharp at noon', shadowOpacity > 0.4, `opacity=${shadowOpacity.toFixed(2)}`);
+            // Restore the sky and let the gnomon settle back onto the real sun.
+            ctx.settings.sun = sunBefore;
+            if (outside.setSun) outside.setSun(sunBefore);
+            for (let i = 0; i < 30; i++) simStep(0.05);
+          },
+          interact: { id: 'dial', label: 'Interact: Sundial', cue: 'dial', milestone: 'dial', unrecorded: 'Sundial milestone not recorded' },
+          rings: 'World: Sundial rings the log',
+        } },
     ];
-    for (const spec of LANDMARK_HUM_SPECS) await verifyLandmarkHum(outside?.[spec.landmark], spec);
 
-    // The Wayside Shelter is a lean-to roadside rest on the eastern shoulder
-    // of the road — a derived, never-armed landmark. A regression would be
-    // caught by a human walking out to the road — assert the wiring instead.
-    const shelter = outside?.shelter;
-    if (!shelter) {
-      record('World: Wayside Shelter hangs on the roadside', false, 'wayside shelter missing');
-    } else {
+    for (const row of SURFACE_LANDMARKS) {
+      if (!row.wired) continue;
+      const lm = outside?.[row.landmark];
+      const { name, minRadius, kids = [], also, then } = row.wired;
+      if (!lm) {
+        record(name, false, row.missing);
+        continue;
+      }
       record(
-        'World: Wayside Shelter hangs on the roadside',
-        Boolean(shelter.group?.visible && shelter.group.parent === outside.group)
-          && Boolean(shelter.ring && shelter.ring.parent === outside.group && !shelter.ring.visible)
-          && shelter.radius >= 2.5,
-        `group@(${shelter.x.toFixed(0)}, ${shelter.y.toFixed(1)}, ${shelter.z.toFixed(0)}) r=${shelter.radius.toFixed(1)}`,
+        name,
+        Boolean(lm.group?.visible && lm.group.parent === outside.group)
+          && Boolean(lm.ring && lm.ring.parent === outside.group && !lm.ring.visible)
+          && lm.radius >= minRadius
+          && kids.every((kid) => lm[kid]?.parent === lm.group)
+          && (also?.(lm) ?? true),
+        `group@(${lm.x.toFixed(0)}, ${lm.y.toFixed(1)}, ${lm.z.toFixed(0)}) r=${lm.radius.toFixed(1)}`,
       );
+      then?.(lm);
     }
 
-    // The Dry Well is a stone-lined surveyor's well in the lee of Mining Camp 04 —
-    // a derived, never-armed landmark. A regression would be caught by a human
-    // walking out to the camp — assert the wiring instead.
-    const well = outside?.well;
-    if (!well) {
-      record('World: Dry Well hangs at the camp', false, 'dry well missing');
-    } else {
-      record(
-        'World: Dry Well hangs at the camp',
-        Boolean(well.group?.visible && well.group.parent === outside.group)
-          && Boolean(well.ring && well.ring.parent === outside.group && !well.ring.visible)
-          && well.radius >= 2.4,
-        `group@(${well.x.toFixed(0)}, ${well.y.toFixed(1)}, ${well.z.toFixed(0)}) r=${well.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Pale Crag is a leaning pale slab of rock on the eastern shoulder of
-    // the road — a derived, never-armed landmark. A regression would be caught
-    // by a human walking the road — assert the wiring instead.
-    const crag = outside?.crag;
-    if (!crag) {
-      record('World: Pale Crag hangs on the eastern shoulder', false, 'pale crag missing');
-    } else {
-      record(
-        'World: Pale Crag hangs on the eastern shoulder',
-        Boolean(crag.group?.visible && crag.group.parent === outside.group)
-          && Boolean(crag.ring && crag.ring.parent === outside.group && !crag.ring.visible)
-          && crag.radius >= 2.4,
-        `group@(${crag.x.toFixed(0)}, ${crag.y.toFixed(1)}, ${crag.z.toFixed(0)}) r=${crag.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Amber Cairn is a leaning stack of flat basalt slabs on the eastern
-    // shoulder of the road — a derived, never-armed landmark. A regression would
-    // be caught by a human walking the road — assert the wiring instead.
-    const cairn = outside?.cairn;
-    if (!cairn) {
-      record('World: Amber Cairn hangs on the eastern shoulder', false, 'amber cairn missing');
-    } else {
-      record(
-        'World: Amber Cairn hangs on the eastern shoulder',
-        Boolean(cairn.group?.visible && cairn.group.parent === outside.group)
-          && Boolean(cairn.ring && cairn.ring.parent === outside.group && !cairn.ring.visible)
-          && cairn.radius >= 2.4,
-        `group@(${cairn.x.toFixed(0)}, ${cairn.y.toFixed(1)}, ${cairn.z.toFixed(0)}) r=${cairn.radius.toFixed(1)}`,
-      );
+    // Audio: every table voice engages through the real sound.update path while
+    // the player is near it and fades when it is quiet — lazy voices, built on
+    // engage and retired on fade.
+    for (const row of SURFACE_LANDMARKS) {
+      if (row.hum) await verifyLandmarkHum(outside?.[row.landmark], row.hum, row.missing);
     }
 
     // No mesa may bury a surface landmark or wall off its approach: every
@@ -1336,48 +1813,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         'World: every surface landmark is approachable on foot',
         walledOff.length === 0,
         walledOff.length ? walledOff.join('; ') : `${LANDMARK_EXCLUSIONS.length} landmarks open`,
-      );
-    }
-
-    // The Gale Horn is a weather-worn standing horn on the far western
-    // plains — a derived, never-armed landmark. A regression would only be
-    // caught by a human walking the plains — assert the wiring instead.
-    const horn = outside?.horn;
-    if (!horn) {
-      record('World: Gale Horn hangs on the western plains', false, 'gale horn missing');
-    } else {
-      record(
-        'World: Gale Horn hangs on the western plains',
-        Boolean(horn.group?.visible && horn.group.parent === outside.group)
-          && Boolean(horn.ring && horn.ring.parent === outside.group && !horn.ring.visible)
-          && horn.radius >= 2.4
-          && Boolean(horn.lip),
-        `group@(${horn.x.toFixed(0)}, ${horn.y.toFixed(1)}, ${horn.z.toFixed(0)}) r=${horn.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Windharp is the far rim's own instrument — a derived, never-armed
-    // landmark. The reeds must bow and glow as the player nears and as the
-    // gale sweeps the rim; a regression here would only be caught by a human
-    // standing at the rim — assert the wiring and the swell through the real
-    // update paths instead.
-    const harp = outside?.harp;
-    if (!harp) {
-      record('World: Windharp hangs on the far northwest rim', false, 'windharp missing');
-    } else {
-      record(
-        'World: Windharp hangs on the far northwest rim',
-        Boolean(harp.group?.visible && harp.group.parent === outside.group)
-          && Boolean(harp.ring && harp.ring.parent === outside.group && !harp.ring.visible)
-          && harp.radius >= 2.4
-          && Array.isArray(harp.reeds) && harp.reeds.length === 6
-          && harp.reeds.every((r) => r && r.mesh && r.mat && r.mat.emissive),
-        `group@(${harp.x.toFixed(0)}, ${harp.y.toFixed(1)}, ${harp.z.toFixed(0)}) r=${harp.radius.toFixed(1)}`,
-      );
-      record(
-        'World: Windharp reeds hold a cool six-note scale',
-        harp.reeds.every((r) => Number.isInteger(r.color) && r.color !== 0x000000),
-        harp.reeds.map((r) => `#${r.color.toString(16).padStart(6, '0')}`).join(' '),
       );
     }
 
@@ -1439,93 +1874,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       record('Audio: Windharp hum never throws', false, String(err?.message || err));
     }
 
-    // The Dust Bell is the western plains' own breath — a derived, never-armed
-    // landmark. The rim, the tap stone and the exhale motes must exist and
-    // behave as built; a regression here would only be caught by a human
-    // standing at the basin — assert the wiring and the exhale instead.
-    const dustBell = outside?.bell;
-    if (!dustBell) {
-      record('World: Dust Bell hangs on the western plains', false, 'dust bell missing');
-    } else {
-      record(
-        'World: Dust Bell hangs on the western plains',
-        Boolean(dustBell.group?.visible && dustBell.group.parent === outside.group)
-          && Boolean(dustBell.ring && dustBell.ring.parent === outside.group && !dustBell.ring.visible)
-          && dustBell.radius >= 4.0
-          && Boolean(dustBell.tap && dustBell.tap.parent === dustBell.group)
-          && Array.isArray(dustBell.motes) && dustBell.motes.length === 14
-          && dustBell.motes.every((m) => m && m.visible === false && m.material),
-        `group@(${dustBell.x.toFixed(0)}, ${dustBell.y.toFixed(1)}, ${dustBell.z.toFixed(0)}) r=${dustBell.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Hearth is the frontier's own warmth — a derived, never-armed
-    // landmark. The rim, the ember bed, the flame tongues and the stoke-burst
-    // embers must exist and behave as built; a regression here would only be
-    // caught by a human standing at the ring — assert the wiring instead.
-    const hearth = outside?.hearth;
-    if (!hearth) {
-      record('World: Hearth hangs on the western plains', false, 'hearth missing');
-    } else {
-      record(
-        'World: Hearth hangs on the western plains',
-        Boolean(hearth.group?.visible && hearth.group.parent === outside.group)
-          && Boolean(hearth.ring && hearth.ring.parent === outside.group && !hearth.ring.visible)
-          && hearth.radius >= 2.2
-          && Boolean(hearth.bowl && hearth.bowl.parent === hearth.group)
-          && Array.isArray(hearth.tongues) && hearth.tongues.length === 3
-          && Array.isArray(hearth.motes) && hearth.motes.length === 12
-          && hearth.motes.every((m) => m && m.visible === false && m.material),
-        `group@(${hearth.x.toFixed(0)}, ${hearth.y.toFixed(1)}, ${hearth.z.toFixed(0)}) r=${hearth.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Sunstalk is the frontier's own living thing — a derived, never-armed
-    // landmark. The stalk, the seven petals, the bloom heart and the pinch-burst
-    // pollen must exist and behave as built; a regression here would only be
-    // caught by a human standing at the bloom — assert the wiring instead.
-    const sunstalk = outside?.sunstalk;
-    if (!sunstalk) {
-      record('World: Sunstalk hangs on the western plains', false, 'sunstalk missing');
-    } else {
-      record(
-        'World: Sunstalk hangs on the western plains',
-        Boolean(sunstalk.group?.visible && sunstalk.group.parent === outside.group)
-          && Boolean(sunstalk.ring && sunstalk.ring.parent === outside.group && !sunstalk.ring.visible)
-          && sunstalk.radius >= 2.2
-          && Boolean(sunstalk.stalk && sunstalk.stalk.parent === sunstalk.group)
-          && Boolean(sunstalk.bloom && sunstalk.bloom.parent === sunstalk.group)
-          && Array.isArray(sunstalk.petals) && sunstalk.petals.length === 7
-          && sunstalk.petals.every((p) => p && p.parent)
-          && Array.isArray(sunstalk.motes) && sunstalk.motes.length === 12
-          && sunstalk.motes.every((m) => m && m.visible === false && m.material),
-        `group@(${sunstalk.x.toFixed(0)}, ${sunstalk.y.toFixed(1)}, ${sunstalk.z.toFixed(0)}) r=${sunstalk.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Survey Kite is the frontier's own flying thing — a derived, never-armed
-    // landmark. The mast, the canopy, the strap and the five-link tail must
-    // exist and behave as built; a regression here would only be caught by a
-    // human standing beside it — assert the wiring instead.
-    const kite = outside?.kite;
-    if (!kite) {
-      record('World: Survey Kite hangs on the western plains', false, 'kite missing');
-    } else {
-      record(
-        'World: Survey Kite hangs on the western plains',
-        Boolean(kite.group?.visible && kite.group.parent === outside.group)
-          && Boolean(kite.ring && kite.ring.parent === outside.group && !kite.ring.visible)
-          && kite.radius >= 2.2
-          && Boolean(kite.mast && kite.mast.parent === kite.group)
-          && Boolean(kite.canopy && kite.canopyGroup?.parent === kite.group)
-          && Boolean(kite.canopy?.parent === kite.canopyGroup)
-          && Boolean(kite.halo && kite.halo.parent === kite.group)
-          && Array.isArray(kite.tail) && kite.tail.length === 5
-          && kite.tail.every((t) => t && t.group && t.link && t.mat),
-        `group@(${kite.x.toFixed(0)}, ${kite.y.toFixed(1)}, ${kite.z.toFixed(0)}) r=${kite.radius.toFixed(1)}`,
-      );
-    }
-
     // Audio: the Survey Kite's soft rising whistle engages through the real
     // sound.update path while the player is near the mast and fades when it
     // is quiet — the same contract as the hearth and the bell.
@@ -1560,271 +1908,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       );
     } catch (err) {
       record('Audio: Survey Kite whistle never throws', false, String(err?.message || err));
-    }
-
-    // The Starwell is the frontier's own sky — a derived, never-armed
-    // landmark. The basin hull, the rim, the quartz prisms, the sky pool
-    // and the rim veil must exist and behave as built; a regression here
-    // would only be caught by a human looking into the well — assert the
-    // wiring instead.
-    const starwell = outside?.starwell;
-    if (!starwell) {
-      record('World: Starwell hangs on the western plains', false, 'starwell missing');
-    } else {
-      record(
-        'World: Starwell hangs on the western plains',
-        Boolean(starwell.group?.visible && starwell.group.parent === outside.group)
-          && Boolean(starwell.ring && starwell.ring.parent === outside.group && !starwell.ring.visible)
-          && starwell.radius >= 2.2
-          && Boolean(starwell.shaft && starwell.shaft.parent === starwell.group)
-          && Boolean(starwell.sky && starwell.sky.parent === starwell.group)
-          && Array.isArray(starwell.stars) && starwell.stars.length >= 20
-          && starwell.stars.every((s) => s && s.sprite && s.mat)
-          && Boolean(starwell.rim && starwell.rim.parent === starwell.group)
-          && Boolean(starwell.rimVeil && starwell.rimVeil.parent === starwell.group)
-          && Array.isArray(starwell.prisms) && starwell.prisms.length === 7
-          && starwell.prisms.every((p) => p && p.mesh && p.mat)
-          && Array.isArray(starwell.motes) && starwell.motes.length === 10,
-        `group@(${starwell.x.toFixed(0)}, ${starwell.y.toFixed(1)}, ${starwell.z.toFixed(0)}) r=${starwell.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Hourglass is the frontier's own measure of the hours — a derived,
-    // never-armed instrument. The double glass bulbs, the bronze collar, the
-    // sand chambers, the stream, the halo and the rim veil must exist and
-    // behave as built; a regression here would only be caught by a human
-    // looking at the glass — assert the wiring instead.
-    const hourglass = outside?.hourglass;
-    if (!hourglass) {
-      record('World: Hourglass hangs on the western plains', false, 'hourglass missing');
-    } else {
-      record(
-        'World: Hourglass hangs on the western plains',
-        Boolean(hourglass.group?.visible && hourglass.group.parent === outside.group)
-          && Boolean(hourglass.ring && hourglass.ring.parent === outside.group && !hourglass.ring.visible)
-          && hourglass.radius >= 2.2
-          && Boolean(hourglass.lowerBulb && hourglass.lowerBulb.parent === hourglass.group)
-          && Boolean(hourglass.upperBulb && hourglass.upperBulb.parent === hourglass.group)
-          && Boolean(hourglass.waist && hourglass.waist.parent === hourglass.group)
-          && Boolean(hourglass.collar && hourglass.collar.parent === hourglass.group)
-          && Boolean(hourglass.sandLower && hourglass.sandLower.parent === hourglass.group)
-          && Boolean(hourglass.sandUpper && hourglass.sandUpper.parent === hourglass.group)
-          && Boolean(hourglass.stream && hourglass.stream.parent === hourglass.group)
-          && Boolean(hourglass.halo && hourglass.halo.parent === hourglass.group)
-          && Boolean(hourglass.rimVeil && hourglass.rimVeil.parent === hourglass.group)
-          && Array.isArray(hourglass.motes) && hourglass.motes.length === 10,
-        `group@(${hourglass.x.toFixed(0)}, ${hourglass.y.toFixed(1)}, ${hourglass.z.toFixed(0)}) r=${hourglass.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Sage Tree is the frontier's one living thing — a derived, never-armed
-    // landmark. The trunk, the crown blobs, the halo and the rim veil must
-    // exist and behave as built; a regression here would only be caught by a
-    // human looking at the canopy — assert the wiring instead.
-    const sagetree = outside?.sagetree;
-    if (!sagetree) {
-      record('World: Sage Tree hangs on the western plains', false, 'sagetree missing');
-    } else {
-      record(
-        'World: Sage Tree hangs on the western plains',
-        Boolean(sagetree.group?.visible && sagetree.group.parent === outside.group)
-          && Boolean(sagetree.ring && sagetree.ring.parent === outside.group && !sagetree.ring.visible)
-          && sagetree.radius >= 3.0
-          && Boolean(sagetree.trunk && sagetree.trunk.parent === sagetree.group)
-          && Boolean(sagetree.canopy && sagetree.canopy.parent === sagetree.group)
-          && Array.isArray(sagetree.blobs) && sagetree.blobs.length === 7
-          && sagetree.blobs.every((b) => b && b.parent === sagetree.canopy)
-          && Boolean(sagetree.halo && sagetree.halo.parent === sagetree.group)
-          && Boolean(sagetree.rimVeil && sagetree.rimVeil.parent === sagetree.group)
-          && Array.isArray(sagetree.motes) && sagetree.motes.length === 12,
-        `group@(${sagetree.x.toFixed(0)}, ${sagetree.y.toFixed(1)}, ${sagetree.z.toFixed(0)}) r=${sagetree.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Glowcap Ring is the frontier's own night-light — a derived,
-    // never-armed landmark. The stump, the eight caps, the halo and the rim
-    // veil must exist and behave as built; a regression here would only be
-    // caught by a human looking at the ring — assert the wiring instead.
-    const glowcap = outside?.glowcap;
-    if (!glowcap) {
-      record('World: Glowcap Ring hangs on the western plains', false, 'glowcap missing');
-    } else {
-      record(
-        'World: Glowcap Ring hangs on the western plains',
-        Boolean(glowcap.group?.visible && glowcap.group.parent === outside.group)
-          && Boolean(glowcap.ring && glowcap.ring.parent === outside.group && !glowcap.ring.visible)
-          && glowcap.radius >= 2.4
-          && Boolean(glowcap.stump && glowcap.stump.parent === glowcap.group)
-          && Array.isArray(glowcap.caps) && glowcap.caps.length === 8
-          && glowcap.caps.every((c) => c && c.parent === glowcap.group)
-          && Array.isArray(glowcap.capsMats) && glowcap.capsMats.length === 8
-          && glowcap.capsMats.every((m) => m && typeof m.emissive?.setHex === 'function')
-          && Boolean(glowcap.halo && glowcap.halo.parent === glowcap.group)
-          && Boolean(glowcap.rimVeil && glowcap.rimVeil.parent === glowcap.group)
-          && Array.isArray(glowcap.motes) && glowcap.motes.length === 12,
-        `group@(${glowcap.x.toFixed(0)}, ${glowcap.y.toFixed(1)}, ${glowcap.z.toFixed(0)}) r=${glowcap.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Moth Roost is the frontier's airborne keeper of the night — a
-    // derived, never-armed landmark. The post, the head, the moths, the halo
-    // and the rim veil must exist and behave as built; a regression here
-    // would only be caught by a human looking at the roost — assert it instead.
-    const roost = outside?.roost;
-    if (!roost) {
-      record('World: Moth Roost hangs on the western plains', false, 'roost missing');
-    } else {
-      record(
-        'World: Moth Roost hangs on the western plains',
-        Boolean(roost.group?.visible && roost.group.parent === outside.group)
-          && Boolean(roost.ring && roost.ring.parent === outside.group && !roost.ring.visible)
-          && roost.radius >= 2.4
-          && Boolean(roost.post && roost.post.parent === roost.group)
-          && Boolean(roost.head && roost.head.parent === roost.group)
-          && Array.isArray(roost.moths) && roost.moths.length === 8
-          && roost.moths.every((m) => m && m.parent === roost.group)
-          && Boolean(roost.halo && roost.halo.parent === roost.group)
-          && Boolean(roost.rimVeil && roost.rimVeil.parent === roost.group),
-        `group@(${roost.x.toFixed(0)}, ${roost.y.toFixed(1)}, ${roost.z.toFixed(0)}) r=${roost.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Compass is the far west's own way home — a derived, never-armed
-    // landmark. The granite post, the brass head, the needle, the halo and
-    // the rim veil must exist and behave as built; a regression here would
-    // only be caught by a human looking at the needle — assert it instead.
-    const compass = outside?.compass;
-    if (!compass) {
-      record('World: Compass hangs on the western rim', false, 'compass missing');
-    } else {
-      record(
-        'World: Compass hangs on the western rim',
-        Boolean(compass.group?.visible && compass.group.parent === outside.group)
-          && Boolean(compass.ring && compass.ring.parent === outside.group && !compass.ring.visible)
-          && compass.radius >= 2.4
-          && Boolean(compass.post && compass.post.parent === compass.group)
-          && Boolean(compass.collar && compass.collar.parent === compass.group)
-          && Boolean(compass.head && compass.head.parent === compass.group)
-          && Boolean(compass.needle && compass.needle.parent === compass.group)
-          && Array.isArray(compass.needle.children) && compass.needle.children.length === 2
-          && Boolean(compass.halo && compass.halo.parent === compass.group)
-          && Boolean(compass.rimVeil && compass.rimVeil.parent === compass.group),
-        `group@(${compass.x.toFixed(0)}, ${compass.y.toFixed(1)}, ${compass.z.toFixed(0)}) r=${compass.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Orrery — the frontier's own small sky. The granite pillar, the brass
-    // head, the sun bead, the three arms and the rim veil must exist and
-    // behave as built; a regression here would only be caught by a human
-    // looking at the planets — assert it instead.
-    const orrery = outside?.orrery;
-    if (!orrery) {
-      record('World: Orrery hangs on the western plains', false, 'orrery missing');
-    } else {
-      record(
-        'World: Orrery hangs on the western plains',
-        Boolean(orrery.group?.visible && orrery.group.parent === outside.group)
-          && Boolean(orrery.ring && orrery.ring.parent === outside.group && !orrery.ring.visible)
-          && orrery.radius >= 2.4
-          && Boolean(orrery.post && orrery.post.parent === orrery.group)
-          && Boolean(orrery.collar && orrery.collar.parent === orrery.group)
-          && Boolean(orrery.head && orrery.head.parent === orrery.group)
-          && Boolean(orrery.sun && orrery.sun.parent === orrery.group)
-          && Array.isArray(orrery.arms) && orrery.arms.length === 3
-          && orrery.arms.every((a) => a && a.parent === orrery.group)
-          && orrery.arms.every((a) => Array.isArray(a.children) && a.children.length === 2)
-          && Boolean(orrery.halo && orrery.halo.parent === orrery.group)
-          && Boolean(orrery.rimVeil && orrery.rimVeil.parent === orrery.group),
-        `group@(${orrery.x.toFixed(0)}, ${orrery.y.toFixed(1)}, ${orrery.z.toFixed(0)}) r=${orrery.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Lantern Post — the frontier's own night lamp. The granite post, the
-    // brass collar, the cage, the cap, the halo and the rim veil must exist
-    // and behave as built; a regression here would only be caught by a human
-    // watching the lamp burn — assert it instead.
-    const lantern = outside?.lanternpost;
-    if (!lantern) {
-      record('World: Lantern Post hangs on the far western rim', false, 'lantern post missing');
-    } else {
-      record(
-        'World: Lantern Post hangs on the far western rim',
-        Boolean(lantern.group?.visible && lantern.group.parent === outside.group)
-          && Boolean(lantern.ring && lantern.ring.parent === outside.group && !lantern.ring.visible)
-          && lantern.radius >= 2.4
-          && Boolean(lantern.post && lantern.post.parent === lantern.group)
-          && Boolean(lantern.collar && lantern.collar.parent === lantern.group)
-          && Boolean(lantern.base && lantern.base.parent === lantern.group)
-          && Boolean(lantern.cage && lantern.cage.parent === lantern.group)
-          && Boolean(lantern.cap && lantern.cap.parent === lantern.group)
-          && Boolean(lantern.finial && lantern.finial.parent === lantern.group)
-          && Boolean(lantern.halo && lantern.halo.parent === lantern.group)
-          && Boolean(lantern.rimVeil && lantern.rimVeil.parent === lantern.group),
-        `group@(${lantern.x.toFixed(0)}, ${lantern.y.toFixed(1)}, ${lantern.z.toFixed(0)}) r=${lantern.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Chime Tree — a derived, never-armed landmark, read-once. A regression
-    // here would only be caught by a human watching the chimes swing — assert
-    // the wiring instead.
-    const chimetree = outside?.chimetree;
-    if (!chimetree) {
-      record('World: Chime Tree hangs on the far open western plains', false, 'chime tree missing');
-    } else {
-      record(
-        'World: Chime Tree hangs on the far open western plains',
-        Boolean(chimetree.group?.visible && chimetree.group.parent === outside.group)
-          && Boolean(chimetree.ring && chimetree.ring.parent === outside.group && !chimetree.ring.visible)
-          && chimetree.radius >= 2.4
-          && Boolean(chimetree.trunk && chimetree.trunk.parent === chimetree.group)
-          && Boolean(chimetree.collar && chimetree.collar.parent === chimetree.group)
-          && Boolean(chimetree.crown && chimetree.crown.parent === chimetree.group)
-          && Array.isArray(chimetree.chimes) && chimetree.chimes.length === 7
-          && chimetree.chimes.every((cp) => cp.pivot && cp.pivot.parent === chimetree.crown)
-          && Boolean(chimetree.halo && chimetree.halo.parent === chimetree.group)
-          && Boolean(chimetree.rimVeil && chimetree.rimVeil.parent === chimetree.group),
-        `group@(${chimetree.x.toFixed(0)}, ${chimetree.y.toFixed(1)}, ${chimetree.z.toFixed(0)}) r=${chimetree.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Fossil Ribcage — a derived, never-armed deep-time landmark. A
-    // regression would only be caught by a human staring at the rim — assert
-    // the wiring instead.
-    const ribcage = outside?.ribcage;
-    if (!ribcage) {
-      record('World: Fossil Ribcage hangs on the far western rim', false, 'fossil ribcage missing');
-    } else {
-      record(
-        'World: Fossil Ribcage hangs on the far western rim',
-        Boolean(ribcage.group?.visible && ribcage.group.parent === outside.group)
-          && Boolean(ribcage.ring && ribcage.ring.parent === outside.group && !ribcage.ring.visible)
-          && ribcage.radius >= 3.0
-          && Boolean(ribcage.spine && ribcage.spine.parent === ribcage.group)
-          && Boolean(ribcage.spineMat?.isMaterial)
-          && Array.isArray(ribcage.ribs) && ribcage.ribs.length === 7
-          && ribcage.ribs.every((r) => r.mesh && r.mesh.parent === ribcage.group && r.mat?.isMaterial)
-          && Boolean(ribcage.halo && ribcage.halo.parent === ribcage.group)
-          && Boolean(ribcage.rimVeil && ribcage.rimVeil.parent === ribcage.group),
-        `group@(${ribcage.x.toFixed(0)}, ${ribcage.y.toFixed(1)}, ${ribcage.z.toFixed(0)}) r=${ribcage.radius.toFixed(1)}`,
-      );
-    }
-
-    // The Sundial — the third instrument on the Signal Ridge, a derived,
-    // never-armed landmark. A regression here would only be caught by a human
-    // staring at the ridge — assert the wiring instead.
-    const dial = outside?.dial;
-    if (!dial) {
-      record('World: Sundial hangs on the Signal Ridge', false, 'sundial missing');
-    } else {
-      record(
-        'World: Sundial hangs on the Signal Ridge',
-        Boolean(dial.group?.visible && dial.group.parent === outside.group)
-          && Boolean(dial.ring && dial.ring.parent === outside.group && !dial.ring.visible)
-          && dial.radius >= 2.4
-          && Boolean(dial.gnomon && dial.gnomon.parent === dial.group)
-          && Boolean(dial.shadow?.parent === dial.gnomon),
-        `group@(${dial.x.toFixed(0)}, ${dial.y.toFixed(1)}, ${dial.z.toFixed(0)}) r=${dial.radius.toFixed(1)}`,
-      );
     }
 
     // Reset codex, missions, finale, toys and life-support state through the
@@ -2886,297 +2969,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       record('Audio: crystal resonance hum never throws', false, String(err?.message || err));
     }
 
-    // Signal Ridge beacon — the landmark on the road: re-arm it and confirm the
-    // survey milestone records and the ring fires, the same interaction a
-    // player does in the world. The beacon now holds a lit signal after re-arm:
-    // a persistent additive pillar and a soft spatial hum that fades with
-    // distance, both through the real paths — the world's waymark stays lit
-    // for the whole approach to the camp instead of flashing once.
-    await verifySurfaceLandmark({
-      landmark: 'beacon', standDx: 4.4, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Signal Ridge beacon is dark before re-arm', !outside.beacon.isHeld() && !outside.beacon.beam?.visible && !outside.beacon.ring?.visible, '');
-      },
-      interact: { id: 'signalRidge', label: 'Interact: Signal Ridge beacon', cue: 'signal', milestone: 'ridge', unrecorded: 'Signal Ridge milestone not recorded' },
-      run: async () => {
-        record('World: Signal Ridge beacon rings on re-arm', outside.beacon.ring?.visible === true, '');
-        record('World: Signal Ridge beacon holds its signal after re-arm', outside.beacon.isHeld() === true, '');
-        // The held beam fades in over ~1.4 s — let the frame loop run past the fade.
-        for (let i = 0; i < 40; i++) simStep(0.05);
-        record('World: Signal Ridge beacon beam is visibly held', outside.beacon.beam?.visible === true, outside.beacon.beam?.visible ? `opacity=${outside.beacon.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
-
-        // Audio: the held hum engages through the real sound.update path and
-        // fades with the hold — the same contract as the mining hum.
-        await verifyLandmarkHum(outside.beacon, {
-          key: 'beacon', hum: 'beaconHum', max: 0.3, dy: 4, dist: 8,
-          engage: 'Audio: Signal Ridge beacon hum engages while the beacon holds', missing: 'hum did not engage',
-          fade: 'Audio: Signal Ridge beacon hum fades when the beacon is disarmed', stayed: 'hum stayed engaged',
-          error: 'Audio: Signal Ridge beacon hum never throws',
-        });
-        // The real drive loop is still running with the beacon held — sim one
-        // real frame so the hum plumbing (isHeld -> sound.update) runs with the
-        // player standing next to the spire. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // Resonant Choir Spire — the rare triple-axis crystal landmark: resonate it
-    // and confirm the milestone records, the chord rings fire and the spire
-    // holds its lit state — the same interaction a surveyor does in the world.
-    // The species the spire reveals still counts as a discovery (it is the
-    // rarest species, hard to find), so the chapter-2 task advances too.
-    await verifySurfaceLandmark({
-      landmark: 'spire', standDx: 4.6, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Choir Spire is dark before resonance', !outside.spire.isHeld() && !outside.spire.beam?.visible && !outside.spire.pulseRings?.some((m) => m.visible), '');
-      },
-      interact: { id: 'choirSpire', label: 'Interact: Resonant Choir Spire', cue: 'choir', milestone: 'spire', unrecorded: 'Choir Spire milestone not recorded' },
-      run: async () => {
-        record('World: Choir Spire fires its chord rings', outside.spire.pulseRings?.some((m) => m.visible) === true, '');
-        record('World: Choir Spire holds its lit state after resonance', outside.spire.isHeld() === true, '');
-        record('World: Choir Spire reveals the singing-spire species', codex.crystalTypes.has('singing-spire'), '');
-        // The held beam fades in over ~1.8 s — let the frame loop run past the fade.
-        for (let i = 0; i < 40; i++) simStep(0.05);
-        record('World: Choir Spire beam is visibly held', outside.spire.beam?.visible === true, outside.spire.beam?.visible ? `opacity=${outside.spire.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
-
-        // Audio: the held hum engages through the real sound.update path and
-        // fades with the hold — the same contract as the mining and beacon hums.
-        await verifyLandmarkHum(outside.spire, {
-          key: 'spire', hum: 'spireHum', max: 0.24, dy: 4, dist: 8,
-          engage: 'Audio: Choir Spire hum engages while the spire holds', missing: 'hum did not engage',
-          fade: 'Audio: Choir Spire hum fades when the spire is disarmed', stayed: 'hum stayed engaged',
-          error: 'Audio: Choir Spire hum never throws',
-        });
-        // The real drive loop is still running with the spire held — sim one
-        // real frame so the hum plumbing (isHeld -> sound.update) runs with the
-        // player standing next to the spire. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // Piezo Cavity — the hidden twilight landmark: quiet at noon, resonating
-    // at low sun, rings on listen and records the milestone. The sun is set
-    // directly — the same value the world itself reads — so the resonance is
-    // exercised deterministically; it is restored before the pristine check.
-    await verifySurfaceLandmark({
-      landmark: 'cavity', standDx: 5.8, yaw: Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Piezo Cavity is silent at noon', !outside.cavity.isResonating() && outside.cavity.resonance === 0 && !outside.cavity.ring?.visible && !outside.cavity.beam?.visible && !outside.cavity.pool?.visible, '');
-        const sunBefore = ctx.settings?.sun ?? 0.3;
-        ctx.settings.sun = 0.08;
-        for (let i = 0; i < 45; i++) simStep(0.05);
-        record('World: Piezo Cavity resonates at low sun', outside.cavity.resonance > 0.5 && outside.cavity.isResonating(), `res=${outside.cavity.resonance.toFixed(2)}`);
-        record('World: Piezo Cavity shows its shimmer while resonating', outside.cavity.beam?.visible === true && outside.cavity.pool?.visible === true && (outside.cavity.crystalMat?.opacity ?? 0) > 0.66, `opacity=${outside.cavity.crystalMat?.opacity?.toFixed(2)}`);
-        ctx.settings.sun = sunBefore;
-
-      },
-      interact: { id: 'piezoCavity', label: 'Interact: Piezo Cavity', cue: 'cavity', milestone: 'cavity', unrecorded: 'Piezo Cavity milestone not recorded' },
-      run: async () => {
-        record('World: Piezo Cavity rings on listen', outside.cavity.ring?.visible === true, '');
-        // Let the ring rise and fade — the same one-shot pulse the listen fires.
-        for (let i = 0; i < 45; i++) simStep(0.05);
-        record('World: Piezo Cavity ring fades after the pulse', !outside.cavity.ring?.visible, '');
-
-        // Audio: the held hum engages through the real sound.update path and
-        // fades when the cavity is quiet — the same contract as the beacon.
-        try {
-          await ensureAudioRunning();
-          const c = outside.cavity;
-          sound?.update?.({
-            zone: 'outdoors',
-            camera,
-            cavity: { x: c.x, y: c.y + 2, z: c.z, active: true, dist: 8, res: 1 },
-            spaceMix: 0,
-          });
-          const after = sound?.cavityHum;
-          record(
-            'Audio: Piezo Cavity hum engages while the cavity resonates',
-            Boolean(after && after.gain > 0 && after.gain <= 0.3),
-            after ? `gain=${after.gain.toFixed(3)} · dist=${after.dist}` : 'hum did not engage',
-          );
-          sound?.update?.({
-            zone: 'outdoors',
-            camera,
-            cavity: { x: c.x, y: c.y + 2, z: c.z, active: false, dist: 8, res: 1 },
-            spaceMix: 0,
-          });
-          record(
-            'Audio: Piezo Cavity hum fades when the cavity is quiet',
-            !sound?.cavityHum,
-            sound?.cavityHum ? 'hum stayed engaged' : 'faded out',
-          );
-        } catch (err) {
-          record('Audio: Piezo Cavity hum never throws', false, String(err?.message || err));
-        }
-        // The real drive loop is still running — sim one real frame so the hum
-        // plumbing (isResonating -> sound.update) runs with the player nearby.
-        simStep(0.05);
-      },
-    });
-
-    // Meridian Lens — the survey post on the ridge: dark before the survey,
-    // rings the lens and every landmark on the frontier when aligned, and holds
-    // a lit survey beam afterwards — the same interaction a surveyor does in
-    // the world. The survey reaches the beacon, the spire and the cavity with
-    // one action, so the whole frontier answers the survey.
-    await verifySurfaceLandmark({
-      landmark: 'lens', standDx: 4.4, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Meridian Lens is dark before the survey', !outside.lens.isHeld() && !outside.lens.ring?.visible && !outside.lens.beam?.visible && !outside.lens.daisRing?.visible, '');
-      },
-      interact: { id: 'meridianLens', label: 'Interact: Meridian Lens', cue: 'survey', milestone: 'lens', unrecorded: 'Meridian Lens milestone not recorded' },
-      run: async () => {
-        record('World: Meridian Lens rings on survey', outside.lens.ring?.visible === true, '');
-        record('World: Meridian Lens holds its survey after aligning', outside.lens.isHeld() === true, '');
-        record('World: the survey reaches the beacon', outside.beacon?.ring?.visible === true, '');
-        record('World: the survey reaches the Choir Spire', outside.spire?.pulseRings?.some((m) => m.visible) === true, '');
-        record('World: the survey reaches the Piezo Cavity', outside.cavity?.ring?.visible === true, '');
-        // Let the lens fade in and the landmark rings rise and fade.
-        for (let i = 0; i < 70; i++) simStep(0.05);
-        record('World: Meridian Lens beam is visibly held', outside.lens.beam?.visible === true, outside.lens.beam?.visible ? `opacity=${outside.lens.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
-        record('World: Meridian Lens dais ring lights with the hold', outside.lens.daisRing?.visible === true, '');
-        record('World: the survey rings fade after the pulse', !outside.beacon?.ring?.visible && !outside.spire?.pulseRings?.some((m) => m.visible) && !outside.cavity?.ring?.visible, 'survey rings did not clear');
-
-        // Audio: the held hum engages through the real sound.update path and
-        // fades with the hold — the same contract as the beacon and the spire.
-        await verifyLandmarkHum(outside.lens, {
-          key: 'lens', hum: 'lensHum', max: 0.3, dy: 6, dist: 8,
-          engage: 'Audio: Meridian Lens hum engages while the lens holds', missing: 'hum did not engage',
-          fade: 'Audio: Meridian Lens hum fades when the lens is disarmed', stayed: 'hum stayed engaged',
-          error: 'Audio: Meridian Lens hum never throws',
-        });
-        // The real drive loop is still running with the lens held — sim one
-        // real frame so the hum plumbing (isHeld -> sound.update) runs with the
-        // player standing next to the lens. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // Windvane — the weather instrument on the Signal Ridge: always alive
-    // (derived, never a stored hold), snapping onto the wind bearing when a
-    // reading is logged. No hold means there is nothing to reset but the ring
-    // and the snap snapshot — the same one-shot pattern as the cavity.
-    await verifySurfaceLandmark({
-      landmark: 'windvane', standDx: 4.2, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Windvane is idle before the reading', !outside.windvane.ring?.visible && !outside.windvane.snapping(), '');
-      },
-      interact: { id: 'windvane', label: 'Interact: Windvane', cue: 'vane', milestone: 'windwatch', unrecorded: 'Windvane milestone not recorded' },
-      run: async () => {
-        record('World: Windvane fires its ring on the reading', outside.windvane.ring?.visible === true, '');
-        record('World: Windvane snaps onto the wind bearing', outside.windvane.snapping() === true, '');
-        // Let the ring rise and fade — the same one-shot pulse the cavity rings.
-        for (let i = 0; i < 40; i++) simStep(0.05);
-        record('World: Windvane ring fades after the reading', !outside.windvane.ring?.visible, '');
-        record('World: Windvane resumes its idle wobble', !outside.windvane.snapping(), '');
-
-        // Audio: the vane's whistle engages through the real sound.update path
-        // while the player is near the ridge and fades when the vane is gone —
-        // the same contract as the beacon's held hum, but always-on (derived).
-        await verifyLandmarkHum(outside.windvane, {
-          key: 'vane', hum: 'vaneHum', max: 0.06, dy: 8.9, dist: 8,
-          engage: 'Audio: Windvane whistle engages near the ridge', missing: 'whistle did not engage',
-          fade: 'Audio: Windvane whistle fades when the vane is unreadable', stayed: 'whistle stayed engaged',
-          error: 'Audio: Windvane whistle never throws',
-        });
-        // The real drive loop is still running — sim one real frame so the hum
-        // plumbing (derived from position -> sound.update) runs with the player
-        // standing next to the vane. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // Hollow Spire — the broken survey tower on the far western mesa rim: a
-    // derelict ruin, distinct from the Engineered Signal Ridge (a live
-    // waymark) and the Piezo Cavity (a derived twilight landmark). Awakening
-    // it rings the ring, holds the cold signal pillar and records the milestone.
-    await verifySurfaceLandmark({
-      landmark: 'hollow', standDx: 4.6, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Hollow Spire is broken and dark before awakening', !outside.hollow.isHeld() && !outside.hollow.ring?.visible && !outside.hollow.beam?.visible && !outside.hollow.collar?.visible, '');
-      },
-      interact: { id: 'hollowSpire', label: 'Interact: Hollow Spire', cue: 'hollow', milestone: 'hollow', unrecorded: 'Hollow Spire milestone not recorded' },
-      run: async () => {
-        record('World: Hollow Spire rings on awakening', outside.hollow.ring?.visible === true, '');
-        record('World: Hollow Spire holds its signal after awakening', outside.hollow.isHeld() === true, '');
-        // The held beam fades in over ~1.4 s — let the frame loop run past the fade.
-        for (let i = 0; i < 40; i++) simStep(0.05);
-        record('World: Hollow Spire beam is visibly held', outside.hollow.beam?.visible === true, outside.hollow.beam?.visible ? `opacity=${outside.hollow.beam.material.opacity.toFixed(3)}` : 'beam stayed dark');
-        record('World: Hollow Spire collar lights with the hold', outside.hollow.collar?.visible === true, outside.hollow.collar?.visible ? `color=${outside.hollow.collar.material.color.getHexString()}` : 'collar stayed dark');
-
-        // Audio: the held drone engages through the real sound.update path and
-        // fades with the hold — the same contract as the beacon, but colder.
-        await verifyLandmarkHum(outside.hollow, {
-          key: 'hollow', hum: 'hollowHum', max: 0.22, dy: 4, dist: 8,
-          engage: 'Audio: Hollow Spire drone engages while the spire holds', missing: 'drone did not engage',
-          fade: 'Audio: Hollow Spire drone fades when the spire is disarmed', stayed: 'drone stayed engaged',
-          error: 'Audio: Hollow Spire drone never throws',
-        });
-        // The real drive loop is still running with the hollow held — sim one
-        // real frame so the hum plumbing (isHeld -> sound.update) runs with the
-        // player standing next to the spire. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // The Driftstones — a ring of nine basalt stones on the western plains,
-    // distinct from the Hollow Spire (a broken ruin) and the Windvane (a single
-    // instrument): a wind-worn circle that rings once on interaction. A derived
-    // landmark — the stones shimmer with proximity, never a stored hold — and a
-    // fresh expedition drops only the one-shot ring and the glow.
-    await verifySurfaceLandmark({
-      landmark: 'drift', standDx: 4.6, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Driftstones are dark before ringing', !outside.drift.ring?.visible, '');
-      },
-      interact: { id: 'driftstones', label: 'Interact: Driftstones', cue: 'driftstone', milestone: 'driftstones', unrecorded: 'Driftstones milestone not recorded' },
-      run: async () => {
-        record('World: Driftstones ring on awakening', outside.drift.ring?.visible === true, '');
-
-        // Audio: the chime shimmer engages through the real sound.update path and
-        // fades when the circle is unreadable — the same contract as the vane, but
-        // a soft chord voice.
-        await verifyLandmarkHum(outside.drift, {
-          key: 'drift', hum: 'driftHum', max: 0.09, dy: 2.6, dist: 8,
-          engage: 'Audio: Driftstones chime engages while the circle reads', missing: 'chime did not engage',
-          fade: 'Audio: Driftstones chime fades when the circle is quiet', stayed: 'chime stayed engaged',
-          error: 'Audio: Driftstones chime never throws',
-        });
-        // The real drive loop is still running with the circle near — sim one
-        // real frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the stones. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // The Stillwater Lagoon — a mirror-still pool on the western plains with a
-    // shore cup, distinct from the Hollow Spire (a broken ruin) and the
-    // Driftstones (a ring of stones): a still body of water with a surveyor's
-    // drinking trough. A derived landmark — the rim veil breathes with
-    // proximity, never a stored hold — and a fresh expedition drops only the
-    // one-shot ripple and the veil.
-    if (outside?.lagoon) {
-      record('World: Stillwater Lagoon is dark before sipping', !outside.lagoon.ring?.visible, '');
-      const cup = outside.lagoon.cup;
-      const standX = cup.x + 4.6;
-      const standY = ctx.groundHeight ? ctx.groundHeight(standX, cup.z) : cup.y;
-      controls.teleport(new THREE.Vector3(standX, standY, cup.z), -Math.PI / 2, 0);
-      simStep(0.05);
-      await interactWith('lagoon', {
-        label: 'Interact: Stillwater Lagoon',
-        expectCue: 'lagoon',
-        verify: () => codex.milestones.has('lagoon') || 'Stillwater Lagoon milestone not recorded',
-      });
-      record('World: Stillwater Lagoon rings the sip', outside.lagoon.ring?.visible === true, '');
-
-      // The real drive loop is still running with the lagoon near — sim one
-      // real frame so the veil plumbing (proximity -> lagoon.update) runs with
-      // the player standing next to the shore cup. A crash here fails the run.
-      simStep(0.05);
-      // Teleport back off the plains so the pristine-reset assertion is unaffected.
-      controls.teleport(new THREE.Vector3(cup.x + 30, ctx.groundHeight ? ctx.groundHeight(cup.x + 30, cup.z) : cup.y, cup.z), -Math.PI / 2, 0);
-      simStep(0.05);
-    }
+    for (const row of SURFACE_LANDMARKS) await verifySurfaceLandmark(row);
 
     // Dynamic Frontier Wonders: Obsidian Monolith awakening & Prism Geyser updraft launch
     if (ctx.frontier) {
@@ -3231,1189 +3024,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         });
       }
     }
-
-    // The Dusk Gate — a standing-stone gate on the far western plains,
-    // distinct from the Hollow Spire (a broken tower) and the Driftstones (a
-    // ring of stones): a lone lintel over an open way. A derived landmark — the
-    // gate shimmers with proximity, never a stored hold — and a fresh
-    // expedition drops only the one-shot ring and the glow.
-    await verifySurfaceLandmark({
-      landmark: 'gate', standDx: 4.8, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Dusk Gate is dark before ringing', !outside.gate.ring?.visible, '');
-      },
-      interact: { id: 'duskgate', label: 'Interact: Dusk Gate', cue: 'duskgate', milestone: 'duskgate', unrecorded: 'Dusk Gate milestone not recorded' },
-      run: async () => {
-        record('World: Dusk Gate rings on opening', outside.gate.ring?.visible === true, '');
-
-        // Audio: the warm triad engages through the real sound.update path and
-        // fades when the way is quiet — the same contract as the driftstones, but
-        // a low warm voice.
-        await verifyLandmarkHum(outside.gate, {
-          key: 'gate', hum: 'gateHum', max: 0.11, dy: 2.4, dist: 8,
-          engage: 'Audio: Dusk Gate triad engages while the way reads', missing: 'triad did not engage',
-          fade: 'Audio: Dusk Gate triad fades when the way is quiet', stayed: 'triad stayed engaged',
-          error: 'Audio: Dusk Gate triad never throws',
-        });
-        // The real drive loop is still running with the gate near — sim one
-        // real frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the way. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // The Wayside Shelter — a lean-to roadside rest on the eastern shoulder of
-    // the road between the Signal Ridge beacon and the Choir Spire, distinct
-    // from the beacon (a live spire) and the Meridian Lens (an instrument): a
-    // small lived-in rest on the road. A derived landmark — the lantern breathes
-    // with proximity, never a stored hold — and a fresh expedition drops only
-    // the one-shot ring and the glow.
-    await verifySurfaceLandmark({
-      landmark: 'shelter', standDx: 4.8, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Wayside Shelter is dark before resting', !outside.shelter.ring?.visible, '');
-      },
-      interact: { id: 'shelter', label: 'Interact: Wayside Shelter', cue: 'shelter', milestone: 'shelter', unrecorded: 'Wayside Shelter milestone not recorded' },
-      run: async () => {
-        record('World: Wayside Shelter rings the rest', outside.shelter.ring?.visible === true, '');
-
-        // Audio: the lantern glow engages through the real sound.update path and
-        // fades when the rest is quiet — the same contract as the Dusk Gate, but
-        // a small warm lamp voice.
-        await verifyLandmarkHum(outside.shelter, {
-          key: 'shelter', hum: 'shelterHum', max: 0.09, dy: 2.3, dist: 8,
-          engage: 'Audio: Wayside Shelter glow engages while the rest reads', missing: 'glow did not engage',
-          fade: 'Audio: Wayside Shelter glow fades when the rest is quiet', stayed: 'glow stayed engaged',
-          error: 'Audio: Wayside Shelter glow never throws',
-        });
-        // The real drive loop is still running with the rest near — sim one
-        // real frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the rest. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-
-    // The Dry Well — a stone-lined surveyor's well in the lee of Mining Camp 04,
-    // distinct from the Shelter (a warm lamp) and the Gate (a waymark): a cold,
-    // dry water source. A derived landmark — the dais rim breathes with proximity,
-    // never a stored hold — and a fresh expedition drops only the one-shot ring
-    // and the veil.
-    await verifySurfaceLandmark({
-      landmark: 'well', standDx: 4.8, yaw: -Math.PI / 2, backDx: 30,
-      pre: async () => {
-        record('World: Dry Well is dark before looking', !outside.well.ring?.visible, '');
-      },
-      interact: { id: 'well', label: 'Interact: Dry Well', cue: 'well', milestone: 'well', unrecorded: 'Dry Well milestone not recorded' },
-      run: async () => {
-        record('World: Dry Well rings the look', outside.well.ring?.visible === true, '');
-
-        // Audio: the hollow drone engages through the real sound.update path and
-        // fades when the well is quiet — the same contract as the Wayside Shelter,
-        // but a colder hollow voice.
-        await verifyLandmarkHum(outside.well, {
-          key: 'well', hum: 'wellHum', max: 0.09, dy: 2.6, dist: 8,
-          engage: 'Audio: Dry Well drone engages while the well reads', missing: 'drone did not engage',
-          fade: 'Audio: Dry Well drone fades when the well is quiet', stayed: 'drone stayed engaged',
-          error: 'Audio: Dry Well drone never throws',
-        });
-        // The real drive loop is still running with the well near — sim one real
-        // frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the well. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // The Pale Crag — a leaning pale slab of rock on the eastern shoulder of the
-    // road, distinct from the Shelter (a warm lamp) and the Dry Well (a cold
-    // shaft): a single pale cliff face with a glassy rose seam. A derived
-    // landmark — the seam breathes with proximity, never a stored hold — and a
-    // fresh expedition drops only the one-shot ring, the seam glow and the veil.
-    await verifySurfaceLandmark({
-      landmark: 'crag', standDx: 4.2, yaw: -Math.PI / 2, backDx: 34,
-      pre: async () => {
-        record('World: Pale Crag is dark before reading', !outside.crag.ring?.visible, '');
-      },
-      interact: { id: 'crag', label: 'Interact: Pale Crag', cue: 'crag', milestone: 'crag', unrecorded: 'Pale Crag milestone not recorded' },
-      run: async () => {
-        record('World: Pale Crag rings the read', outside.crag.ring?.visible === true, '');
-
-        // Audio: the rose shimmer engages through the real sound.update path and
-        // fades when the crag is quiet — the same contract as the shelter and
-        // well hums, but a lighter rose voice.
-        await verifyLandmarkHum(outside.crag, {
-          key: 'crag', hum: 'cragHum', max: 0.07, dy: 2.4, dist: 8,
-          engage: 'Audio: Pale Crag shimmer engages while the crag reads', missing: 'shimmer did not engage',
-          fade: 'Audio: Pale Crag shimmer fades when the crag is quiet', stayed: 'shimmer stayed engaged',
-          error: 'Audio: Pale Crag shimmer never throws',
-        });
-        // The real drive loop is still running with the crag near — sim one real
-        // frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the crag. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // ════════════════════════════════════════════════════════════════════════=
-    // A2. AMBER CAIRN — derived roadside landmark, read-once, never armed
-    // ════════════════════════════════════════════════════════════════════════=
-    // The Amber Cairn is a leaning stack of flat basalt slabs on the eastern
-    // shoulder of the road, distinct from the Shelter (a warm lamp) and the
-    // Dry Well (a cold shaft): a dark cairn with a single amber light. A derived
-    // landmark — the seam breathes with proximity, never a stored hold — and a
-    // fresh expedition only drops the one-shot ring, the seam glow and the veil.
-    await verifySurfaceLandmark({
-      landmark: 'cairn', standDx: 4.6, yaw: -Math.PI / 2, backDx: 34,
-      pre: async () => {
-        record('World: Amber Cairn is dark before reading', !outside.cairn.ring?.visible, '');
-      },
-      interact: { id: 'cairn', label: 'Interact: Amber Cairn', cue: 'cairn', milestone: 'cairn', unrecorded: 'Amber Cairn milestone not recorded' },
-      run: async () => {
-        record('World: Amber Cairn rings the read', outside.cairn.ring?.visible === true, '');
-
-        // Audio: the amber shimmer engages through the real sound.update path and
-        // fades when the cairn is quiet — the same contract as the crag, a
-        // warmer voice.
-        await verifyLandmarkHum(outside.cairn, {
-          key: 'cairn', hum: 'cairnHum', max: 0.07, dy: 2.2, dist: 8,
-          engage: 'Audio: Amber Cairn chime shimmer engages while the cairn reads', missing: 'shimmer did not engage',
-          fade: 'Audio: Amber Cairn chime shimmer fades when the cairn is quiet', stayed: 'shimmer stayed engaged',
-          error: 'Audio: Amber Cairn chime shimmer never throws',
-        });
-        // The real drive loop is still running with the cairn near — sim one real
-        // frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the cairn. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2b. THE GALE HORN — derived landmark that blows the wind, ring-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Gale Horn is a weather-worn standing horn on the far western plains,
-    // distinct from the Driftstones (a ring of nine stones), the Dusk Gate
-    // (a standing-stone waymark) and the Hollow Spire (a derelict tower): one
-    // horn that sends the gale out across the plains — the one landmark that
-    // blows the wind itself. A derived landmark — the lip breathes with
-    // proximity, never a stored hold — and a fresh expedition only drops the
-    // one-shot ring and the lip glow, the gust settles on its own clock.
-    await verifySurfaceLandmark({
-      landmark: 'horn', standDx: 4.6, yaw: -Math.PI / 2, backDx: 34,
-      pre: async () => {
-        record('World: Gale Horn is dark before ringing', !outside.horn.ring?.visible, '');
-      },
-      interact: { id: 'horn', label: 'Interact: Gale Horn', cue: 'horn', milestone: 'horn', unrecorded: 'Gale Horn milestone not recorded' },
-      run: async () => {
-        record('World: Gale Horn rings the gale', outside.horn.ring?.visible === true, '');
-        // The gust: the dust drift swells for a beat off the lip — the one
-        // landmark that blows the wind itself. A held-down gust through the
-        // real life.update path is the behavioral contract.
-        record('World: Gale Horn swells the wind drift', (life?.windSwellT ?? 0) > 0, life?.windSwellT ? `swell=${life.windSwellT.toFixed(1)}s` : 'no swell');
-
-        // Audio: the airy swell engages through the real sound.update path and
-        // fades when the horn is quiet — the same contract as the dial, a low
-        // warmer voice.
-        await verifyLandmarkHum(outside.horn, {
-          key: 'horn', hum: 'hornHum', max: 0.09, dy: 2.4, dist: 8,
-          engage: 'Audio: Gale Horn swell engages while the horn reads', missing: 'swell did not engage',
-          fade: 'Audio: Gale Horn swell fades when the horn is quiet', stayed: 'swell stayed engaged',
-          error: 'Audio: Gale Horn swell never throws',
-        });
-        // The real drive loop is still running with the horn near — sim one real
-        // frame so the hum plumbing (proximity -> sound.update) and the wind
-        // swell (the gust) run in the same loop. A crash here fails the run.
-        simStep(0.05);
-        // The gust must settle on its own clock — a fresh expedition cancels
-        // any in-flight swell, but the swell itself is transient and self-
-        // expiring. Await the settle so the pristine-reset assertion sees the
-        // drift quiet without anyone calling reset early.
-        const settleFrom = life?.windSwellT ?? 0;
-        if (settleFrom > 0) {
-          let tries = 0;
-          while ((life?.windSwellT ?? 0) > 0.001 && tries < 240) { simStep(1 / 60); tries++; }
-          record('World: Gale Horn gust settles', (life?.windSwellT ?? 0) <= 0.001, `tries=${tries}`);
-        }
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2c. THE WINDHARP — the landmark the wind plays, play-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Windharp is a stand of tuned reeds on the far northwest rim: two
-    // leaning basalt arms carrying a crossbar, and six slim emissive reeds that
-    // bow and hum as the gale sweeps past — the one landmark the wind itself
-    // plays, distinct from the Gale Horn (which blows the wind), the Driftstones
-    // (nine stones reading the circle) and the Windvane (a ridge weather
-    // instrument). A derived landmark — the reeds breathe with proximity and
-    // bow with the gale, never stored, never reset by the player.
-    await verifySurfaceLandmark({
-      landmark: 'harp', standDx: 4.6, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Windharp is dark before playing', !outside.harp.ring?.visible, '');
-      },
-      interact: { id: 'harp', label: 'Interact: Windharp', cue: 'harp', milestone: 'harp', unrecorded: 'Windharp milestone not recorded' },
-      run: async () => {
-        record('World: Windharp rings the reeds', outside.harp.ring?.visible === true, '');
-        // The reeds sing: a fresh gust must bow and brighten them through the
-        // real update path — the one landmark the wind plays itself.
-        const beforeBow = outside.harp.reeds?.[0]?.mesh?.rotation.x ?? 0;
-        life?.swellWind?.(3.5);
-        simStep(1 / 60);
-        for (let i = 0; i < 30; i++) { simStep(1 / 60); }
-        const bowed = outside.harp.reeds?.[0]?.mesh?.rotation.x ?? 0;
-        const veilOn = outside.harp.rimMat?.opacity ?? 0;
-        record(
-          'World: Windharp bows and sings with the gale',
-          Math.abs(bowed) > Math.abs(beforeBow) + 0.1 && veilOn > 0.12,
-          `bow=${bowed.toFixed(3)} veil=${veilOn.toFixed(3)}`,
-        );
-        // Audio: the stacked-reed hum engages with the gale — the one landmark
-        // that sings louder as the wind sweeps the rim.
-        try {
-          await ensureAudioRunning();
-          const h = outside.harp;
-          const swell = life?.windSwellT ?? 0;
-          sound?.update?.({
-            zone: 'outdoors',
-            camera,
-            harp: { x: h.x, y: h.y + 2.4, z: h.z, active: true, dist: 8, swell },
-            spaceMix: 0,
-          });
-          const after = sound?.harpHum;
-          record(
-            'Audio: Windharp hum swells with the gale',
-            Boolean(after && after.gain > 0),
-            after ? `gain=${after.gain.toFixed(3)} · dist=${after.dist}` : 'hum did not engage',
-          );
-        } catch (err) {
-          record('Audio: Windharp hum never throws', false, String(err?.message || err));
-        }
-        // The gust must settle on its own clock — a fresh expedition cancels any
-        // in-flight swell, but the swell itself is transient and self-expiring.
-        // Await the settle so the pristine-reset assertion sees the rim quiet.
-        const settleFrom = life?.windSwellT ?? 0;
-        if (settleFrom > 0) {
-          let tries = 0;
-          while ((life?.windSwellT ?? 0) > 0.001 && tries < 240) { simStep(1 / 60); tries++; }
-          record('World: Windharp gust settles', (life?.windSwellT ?? 0) <= 0.001, `tries=${tries}`);
-        }
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2d. THE DUST BELL — derived landmark that exhales, tap-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Dust Bell is a shallow deflation basin on the open western plains:
-    // a sunken bowl of dark fine sand ringed by small stones, with a single
-    // flat-topped tap stone at its centre. The one landmark the wind gathers —
-    // a tap of the bore exhales the fine dust back out across the plains. A
-    // derived landmark — the rim and tap stone breathe with proximity, never
-    // a stored hold — and a fresh expedition only drops the ring, the glow
-    // and the puff.
-    await verifySurfaceLandmark({
-      landmark: 'bell', standDx: 4.6, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Dust Bell is dark before tapping', !outside.bell.ring?.visible && !outside.bell.motes?.some((m) => m.visible), '');
-      },
-      interact: { id: 'bell', label: 'Interact: Dust Bell', cue: 'dustbell', milestone: 'dustbell', unrecorded: 'Dust Bell milestone not recorded' },
-      run: async () => {
-        record('World: Dust Bell rings on a tap', outside.bell.ring?.visible === true, '');
-        record(
-          'World: Dust Bell exhales the fine dust',
-          outside.bell.motes?.some((m) => m.visible) ?? false,
-          `visible=${outside.bell.motes?.filter((m) => m.visible).length ?? 0}/${outside.bell.motes?.length ?? 0}`,
-        );
-        // The exhale must settle on its own clock — the motes rise, drift and
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the basin quiet without anyone calling reset early.
-        let tries = 0;
-        while (outside.bell.motes?.some((m) => m.visible) && tries < 200) { simStep(1 / 60); tries++; }
-        record('World: Dust Bell exhale settles', !outside.bell.motes?.some((m) => m.visible), `tries=${tries}`);
-        // Audio: the low dusty drone engages through the real sound.update path
-        // with the player standing next to the basin.
-        await verifyLandmarkHum(outside.bell, {
-          key: 'bell', hum: 'bellHum', max: 0.06, dy: 1.3, dist: 8,
-          engage: 'Audio: Dust Bell hum engages while the basin reads', missing: 'hum did not engage',
-          error: 'Audio: Dust Bell hum never throws',
-        });
-        // The real drive loop is still running with the basin near — sim one
-        // real frame so the hum plumbing and the mote animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2e. THE HEARTH — the frontier's own warmth, derived landmark, stoke-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Hearth is a cold fire ring on the open western plains: a ring of
-    // dark basalt stones around a dark ember bed, with slim emissive flame
-    // tongues that flicker on the frame clock as you near and a one-shot
-    // ember burst when you stoke the fire. It is the one landmark the
-    // frontier never had — nothing burns. A derived landmark: the bed and the
-    // tongues breathe with proximity, never stored, never reset by the player.
-    await verifySurfaceLandmark({
-      landmark: 'hearth', standDx: 4.6, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Hearth is dark before stoking', !outside.hearth.ring?.visible && !outside.hearth.motes?.some((m) => m.visible), '');
-      },
-      interact: { id: 'hearth', label: 'Interact: Hearth', cue: 'hearth', milestone: 'hearth', unrecorded: 'Hearth milestone not recorded' },
-      run: async () => {
-        record('World: Hearth rings the fire', outside.hearth.ring?.visible === true, '');
-        record(
-          'World: Hearth stokes the embers',
-          outside.hearth.motes?.some((m) => m.visible) ?? false,
-          `visible=${outside.hearth.motes?.filter((m) => m.visible).length ?? 0}/${outside.hearth.motes?.length ?? 0}`,
-        );
-        // The burst must settle on its own clock — the embers rise, drift and
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the ring quiet without anyone calling reset early.
-        let tries = 0;
-        while (outside.hearth.motes?.some((m) => m.visible) && tries < 200) { simStep(1 / 60); tries++; }
-        record('World: Hearth stoke settles', !outside.hearth.motes?.some((m) => m.visible), `tries=${tries}`);
-        // Audio: the low warm drone engages through the real sound.update path
-        // with the player standing next to the ring.
-        await verifyLandmarkHum(outside.hearth, {
-          key: 'hearth', hum: 'hearthHum', max: 0.06, dy: 1.05, dist: 8,
-          engage: 'Audio: Hearth hum engages while the ring reads', missing: 'hum did not engage',
-          error: 'Audio: Hearth hum never throws',
-        });
-        // The real drive loop is still running with the ring near — sim one
-        // real frame so the hum plumbing and the ember animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2f. THE SUNSTALK — the frontier's only living thing, derived landmark, pinch-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Sunstalk is a living bloom on the open western plains: a leaning
-    // stalk with a seven-petal bloom that opens as you near and a one-shot
-    // pollen burst when you pinch it. It is the one landmark the frontier
-    // never had — nothing alive. A derived landmark: the bloom opens with
-    // proximity on its own clock, the pollen rises only on a pinch, never
-    // reset by the player.
-    await verifySurfaceLandmark({
-      landmark: 'sunstalk', standDx: 4.6, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Sunstalk is pinched closed before the pinch', !outside.sunstalk.ring?.visible && !outside.sunstalk.motes?.some((m) => m.visible), '');
-      },
-      interact: { id: 'sunstalk', label: 'Interact: Sunstalk', cue: 'sunstalk', milestone: 'sunstalk', unrecorded: 'Sunstalk milestone not recorded' },
-      run: async () => {
-        record('World: Sunstalk rings the bloom', outside.sunstalk.ring?.visible === true, '');
-        record(
-          'World: Sunstalk bursts the pollen',
-          outside.sunstalk.motes?.some((m) => m.visible) ?? false,
-          `visible=${outside.sunstalk.motes?.filter((m) => m.visible).length ?? 0}/${outside.sunstalk.motes?.length ?? 0}`,
-        );
-        // The burst must settle on its own clock — the motes rise, drift and
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the ring quiet without anyone calling reset early.
-        let tries = 0;
-        while (outside.sunstalk.motes?.some((m) => m.visible) && tries < 200) { simStep(1 / 60); tries++; }
-        record('World: Sunstalk pinch settles', !outside.sunstalk.motes?.some((m) => m.visible), `tries=${tries}`);
-        // Audio: the soft high shimmer engages through the real sound.update
-        // path with the player standing next to the bloom.
-        await verifyLandmarkHum(outside.sunstalk, {
-          key: 'sunstalk', hum: 'sunstalkHum', max: 0.06, dy: 2.1, dist: 8,
-          engage: 'Audio: Sunstalk hum engages while the bloom reads', missing: 'hum did not engage',
-          error: 'Audio: Sunstalk hum never throws',
-        });
-        // The real drive loop is still running with the bloom near — sim one
-        // real frame so the hum plumbing and the pollen animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2g. THE SURVEY KITE — a tall wind-kite, hoist-once, tail-settling
-    // ────────────────────────────────────────────────────────────────────────
-    // The Survey Kite is a derived, never-armed landmark: the canopy streams
-    // with the wind on its own clock, the hoist fires once and the ring drops
-    // with the lift. A regression here would only be caught by a human
-    // standing beside the kite — assert the wiring, the real gaze-path
-    // interact trigger, the lift, the tail settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'kite', standDx: 4.8, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Survey Kite is at rest before the hoist', !outside.kite.ring?.visible, '');
-      },
-      interact: { id: 'kite', label: 'Interact: Survey Kite', cue: 'kite', milestone: 'kite', unrecorded: 'Survey Kite milestone not recorded' },
-      run: async () => {
-        record('World: Survey Kite rings the mast', outside.kite.ring?.visible === true, '');
-        record(
-          'World: Survey Kite lifts the canopy',
-          (outside.kite.canopyGroup?.position?.y ?? 0) > 4.78,
-          `canopyY=${outside.kite.canopyGroup?.position?.y?.toFixed(2)}`,
-        );
-        // The hoist must settle on its own clock — the canopy returns and the
-        // tail settles without any reset call, so the pristine-reset assertion
-        // sees the kite at rest.
-        let tries = 0;
-        while ((outside.kite.ring?.visible || (outside.kite.canopyGroup?.position?.y ?? 0) > 4.78) && tries < 220) {
-          simStep(1 / 60); tries++;
-        }
-        record('World: Survey Kite hoist settles', !outside.kite.ring?.visible && (outside.kite.canopyGroup?.position?.y ?? 0) <= 4.79, `tries=${tries}`);
-        // Audio: the whistle engages through the real sound.update path with the
-        // player standing next to the kite.
-        try {
-          await ensureAudioRunning();
-          const k = outside.kite;
-          sound?.update?.({
-            zone: 'outdoors',
-            camera,
-            kite: { x: k.x, y: k.y + 4.62, z: k.z, active: true, dist: 8, swell: 0 },
-            spaceMix: 0,
-          });
-          const after = sound?.kiteHum;
-          record(
-            'Audio: Survey Kite whistle engages while the kite reads',
-            Boolean(after && after.gain > 0 && after.gain <= 0.075),
-            after ? `gain=${after.gain.toFixed(3)} · dist=${after.dist}` : 'whistle did not engage',
-          );
-        } catch (err) {
-          record('Audio: Survey Kite whistle never throws', false, String(err?.message || err));
-        }
-        // The real drive loop is still running with the kite near — sim one real
-        // frame so the hum plumbing and the lift animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2h. THE STARWELL — a celestial basin, look-once, stars-settling
-    // ────────────────────────────────────────────────────────────────────────
-    // The Starwell is a derived, never-armed landmark: the quartz prisms and
-    // the sky pool breathe on their own clock, the look fires once and the
-    // burst settles. A regression here would only be caught by a human
-    // looking into the well — assert the wiring, the real gaze-path
-    // interact trigger, the burst, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'starwell', standDx: 4.8, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Starwell is at rest before the look', !outside.starwell.ring?.visible, '');
-      },
-      interact: { id: 'starwell', label: 'Interact: Starwell', cue: 'starwell', milestone: 'starwell', unrecorded: 'Starwell milestone not recorded' },
-      run: async () => {
-        record('World: Starwell rings the basin', outside.starwell.ring?.visible === true, '');
-        record(
-          'World: Starwell bursts the sky',
-          outside.starwell.motes?.some((m) => m.visible) === true,
-          `motes=${outside.starwell.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        // The look must settle on its own clock — the ring drops and the motes
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the well at rest.
-        let tries = 0;
-        while ((outside.starwell.ring?.visible || outside.starwell.motes?.some((m) => m.visible)) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Starwell look settles',
-          !outside.starwell.ring?.visible && !outside.starwell.motes?.some((m) => m.visible),
-          `tries=${tries}`,
-        );
-        // The reset must tear the well back down — force a live burst, then
-        // reset and require the ring, the motes and the veil to all be back at rest.
-        outside.starwell.pulse();
-        simStep(0.03);
-        record(
-          'World: Starwell burst is live before the reset',
-          outside.starwell.motes?.some((m) => m.visible) === true,
-          `motes=${outside.starwell.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        outside.starwell.reset();
-        record(
-          'World: Starwell resets dark and quiet',
-          !outside.starwell.ring?.visible
-            && !outside.starwell.motes?.some((m) => m.visible)
-            && (outside.starwell.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.starwell.haloMat?.opacity ?? 0.10) - 0.10) < 0.001,
-          'well not back at rest after reset',
-        );
-        // Audio: the shimmer engages through the real sound.update path with
-        // the player standing next to the well.
-        await verifyLandmarkHum(outside.starwell, {
-          key: 'starwell', hum: 'starwellHum', max: 0.07, dy: 0.85, dist: 8,
-          engage: 'Audio: Starwell shimmer engages while the well reads', missing: 'shimmer did not engage',
-          error: 'Audio: Starwell shimmer never throws',
-        });
-        // The real drive loop is still running with the well near — sim one real
-        // frame so the hum plumbing and the burst animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2i. THE HOURGLASS — derived measuring instrument, read-once, ticks-on
-    // ────────────────────────────────────────────────────────────────────────
-    // The Hourglass is a derived, never-armed instrument: the sand brightens
-    // with proximity, the stream ticks on the frame clock, and the read fires
-    // once. A regression here would only be caught by a human looking at the
-    // glass — assert the wiring, the real gaze-path interact trigger, the
-    // burst, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'hourglass', standDx: 4.8, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Hourglass is at rest before the read', !outside.hourglass.ring?.visible, '');
-      },
-      interact: { id: 'hourglass', label: 'Interact: Hourglass', cue: 'hourglass', milestone: 'hourglass', unrecorded: 'Hourglass milestone not recorded' },
-      run: async () => {
-        record('World: Hourglass rings the glass', outside.hourglass.ring?.visible === true, '');
-        record(
-          'World: Hourglass bursts the sand',
-          outside.hourglass.motes?.some((m) => m.visible) === true,
-          `motes=${outside.hourglass.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        // The read must settle on its own clock — the ring drops and the motes
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the instrument at rest.
-        let tries = 0;
-        while ((outside.hourglass.ring?.visible || outside.hourglass.motes?.some((m) => m.visible)) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Hourglass read settles',
-          !outside.hourglass.ring?.visible && !outside.hourglass.motes?.some((m) => m.visible),
-          `tries=${tries}`,
-        );
-        // The reset must tear the instrument back down — force a live burst,
-        // then reset and require the ring, the motes and the halo to all be
-        // back at rest.
-        outside.hourglass.pulse();
-        simStep(0.03);
-        record(
-          'World: Hourglass burst is live before the reset',
-          outside.hourglass.motes?.some((m) => m.visible) === true,
-          `motes=${outside.hourglass.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        outside.hourglass.reset();
-        record(
-          'World: Hourglass resets dark and quiet',
-          !outside.hourglass.ring?.visible
-            && !outside.hourglass.motes?.some((m) => m.visible)
-            && (outside.hourglass.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.hourglass.haloMat?.opacity ?? 0.10) - 0.10) < 0.001,
-          'instrument not back at rest after reset',
-        );
-        // Audio: the shimmer engages through the real sound.update path with
-        // the player standing next to the instrument.
-        await verifyLandmarkHum(outside.hourglass, {
-          key: 'hourglass', hum: 'hourglassHum', max: 0.058, dy: 1.55, dist: 8,
-          engage: 'Audio: Hourglass shimmer engages while the instrument reads', missing: 'shimmer did not engage',
-          error: 'Audio: Hourglass shimmer never throws',
-        });
-        // The real drive loop is still running with the instrument near — sim
-        // one real frame so the hum plumbing and the read animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2k. THE SAGE TREE — derived living landmark, read-once, sways-on-clock
-    // ────────────────────────────────────────────────────────────────────────
-    // The Sage Tree is a derived, never-armed landmark: the crown breathes
-    // with proximity and sways on its own clock, the stir fires once and the
-    // survey logs it once. A regression here would only be caught by a human
-    // looking at the canopy — assert the wiring, the real gaze-path interact
-    // trigger, the burst, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'sagetree', standDx: 5.4, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Sage Tree is at rest before the stir', !outside.sagetree.ring?.visible, '');
-      },
-      interact: { id: 'sagetree', label: 'Interact: Sage Tree', cue: 'sagetree', milestone: 'sagetree', unrecorded: 'Sage Tree milestone not recorded' },
-      run: async () => {
-        record('World: Sage Tree rings the crown', outside.sagetree.ring?.visible === true, '');
-        record(
-          'World: Sage Tree bursts the leaves',
-          outside.sagetree.motes?.some((m) => m.visible) === true,
-          `motes=${outside.sagetree.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        // The stir must settle on its own clock — the ring drops and the motes
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the tree at rest.
-        let tries = 0;
-        while ((outside.sagetree.ring?.visible || outside.sagetree.motes?.some((m) => m.visible)) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Sage Tree stir settles',
-          !outside.sagetree.ring?.visible && !outside.sagetree.motes?.some((m) => m.visible),
-          `tries=${tries}`,
-        );
-        // The reset must tear the tree back down — force a live burst,
-        // then reset and require the ring, the motes and the halo to all be
-        // back at rest.
-        outside.sagetree.pulse();
-        simStep(0.03);
-        record(
-          'World: Sage Tree burst is live before the reset',
-          outside.sagetree.motes?.some((m) => m.visible) === true,
-          `motes=${outside.sagetree.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        outside.sagetree.reset();
-        record(
-          'World: Sage Tree resets dark and quiet',
-          !outside.sagetree.ring?.visible
-            && !outside.sagetree.motes?.some((m) => m.visible)
-            && (outside.sagetree.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.sagetree.haloMat?.opacity ?? 0.08) - 0.08) < 0.001,
-          'tree not back at rest after reset',
-        );
-        // Audio: the shimmer engages through the real sound.update path with
-        // the player standing next to the tree.
-        await verifyLandmarkHum(outside.sagetree, {
-          key: 'sagetree', hum: 'sagetreeHum', max: 0.055, dy: 5.4, dist: 8,
-          engage: 'Audio: Sage Tree shimmer engages while the tree reads', missing: 'shimmer did not engage',
-          error: 'Audio: Sage Tree shimmer never throws',
-        });
-        // The real drive loop is still running with the tree near — sim
-        // one real frame so the hum plumbing and the stir animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2m. THE GLOWCAP RING — derived night-light, ring-on-wake, settle-on-clock
-    // ────────────────────────────────────────────────────────────────────────
-    // The Glowcap Ring is a derived, never-armed landmark: the caps flare
-    // with proximity, the wake fires once and the survey logs it once. A
-    // regression here would only be caught by a human looking at the ring —
-    // assert the wiring, the real gaze-path interact trigger, the burst, the
-    // settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'glowcap', standDx: 5.4, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Glowcap Ring is at rest before the wake', !outside.glowcap.ring?.visible, '');
-      },
-      interact: { id: 'glowcap', label: 'Interact: Glowcap Ring', cue: 'glowcap', milestone: 'glowcap', unrecorded: 'Glowcap Ring milestone not recorded' },
-      run: async () => {
-        record('World: Glowcap Ring rings the caps', outside.glowcap.ring?.visible === true, '');
-        record(
-          'World: Glowcap Ring bursts the spore motes',
-          outside.glowcap.motes?.some((m) => m.visible) === true,
-          `motes=${outside.glowcap.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        // The wake must settle on its own clock — the ring drops and the motes
-        // settle without any reset call, so the pristine-reset assertion sees
-        // the ring at rest.
-        let tries = 0;
-        while ((outside.glowcap.ring?.visible || outside.glowcap.motes?.some((m) => m.visible)) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Glowcap Ring wake settles',
-          !outside.glowcap.ring?.visible && !outside.glowcap.motes?.some((m) => m.visible),
-          `tries=${tries}`,
-        );
-        // The reset must tear the ring back down — force a live burst,
-        // then reset and require the ring, the motes and the halo to all be
-        // back at rest.
-        outside.glowcap.pulse();
-        simStep(0.03);
-        record(
-          'World: Glowcap Ring burst is live before the reset',
-          outside.glowcap.motes?.some((m) => m.visible) === true,
-          `motes=${outside.glowcap.motes?.filter((m) => m.visible).length ?? 0}`,
-        );
-        outside.glowcap.reset();
-        record(
-          'World: Glowcap Ring resets dim and quiet',
-          !outside.glowcap.ring?.visible
-            && !outside.glowcap.motes?.some((m) => m.visible)
-            && (outside.glowcap.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.glowcap.haloMat?.opacity ?? 0.10) - 0.10) < 0.001,
-          'ring not back at rest after reset',
-        );
-        // Audio: the shimmer engages through the real sound.update path with
-        // the player standing next to the ring.
-        await verifyLandmarkHum(outside.glowcap, {
-          key: 'glowcap', hum: 'glowcapHum', max: 0.055, dy: 1.15, dist: 8,
-          engage: 'Audio: Glowcap Ring shimmer engages while the ring reads', missing: 'shimmer did not engage',
-          error: 'Audio: Glowcap Ring shimmer never throws',
-        });
-        // The real drive loop is still running with the ring near — sim
-        // one real frame so the hum plumbing and the wake animation run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2n. THE MOTH ROOST — derived living-at-air landmark, listen-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Moth Roost is a derived, never-armed landmark: the moths drift on
-    // their own clock, the listen fires once and the survey logs it once. A
-    // regression here would only be caught by a human looking at the roost —
-    // assert the wiring, the real gaze-path interact trigger, the flare, the
-    // settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'roost', standDx: 5.2, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Moth Roost is at rest before the listen', !outside.roost.ring?.visible, '');
-      },
-      interact: { id: 'roost', label: 'Interact: Moth Roost', cue: 'roost', milestone: 'roost', unrecorded: 'Moth Roost milestone not recorded' },
-      run: async () => {
-        record('World: Moth Roost flares the moths', outside.roost.ring?.visible === true, '');
-        // The flare must settle on its own clock — moths fall back to dim
-        // and quiet without any reset call, so the pristine-reset assertion
-        // sees the roost at rest.
-        let tries = 0;
-        while ((outside.roost.ring?.visible) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Moth Roost flare settles',
-          !outside.roost.ring?.visible,
-          `tries=${tries}`,
-        );
-        // The reset must tear the roost back down — force a live flare,
-        // then reset and require the ring, the halo and the rim veil to all
-        // be back at rest.
-        outside.roost.pulse();
-        simStep(0.03);
-        record(
-          'World: Moth Roost flare is live before the reset',
-          outside.roost.ring?.visible === true,
-          '',
-        );
-        outside.roost.reset();
-        record(
-          'World: Moth Roost resets dim and quiet',
-          !outside.roost.ring?.visible
-            && (outside.roost.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.roost.haloMat?.opacity ?? 0.07) - 0.07) < 0.001,
-          'roost not back at rest after reset',
-        );
-        // Audio: the shimmer engages through the real sound.update path with
-        // the player standing next to the roost.
-        await verifyLandmarkHum(outside.roost, {
-          key: 'roost', hum: 'roostHum', max: 0.055, dy: 2.5, dist: 8,
-          engage: 'Audio: Moth Roost shimmer engages while the roost reads', missing: 'shimmer did not engage',
-          error: 'Audio: Moth Roost shimmer never throws',
-        });
-        // The real drive loop is still running with the roost near — sim
-        // one real frame so the hum plumbing and the flutter run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2o. THE COMPASS — derived direction-keeping landmark, read-once
-    // ────────────────────────────────────────────────────────────────────────
-    // The Compass is a derived, never-armed landmark: the needle chases the
-    // bearing home to the Outpost on every frame, the read fires once and
-    // the survey logs it once. A regression here would only be caught by a
-    // human looking at the needle — assert the wiring, the real gaze-path
-    // interact trigger, the flare, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'compass', standDx: 5.2, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Compass is at rest before the read', !outside.compass.ring?.visible, '');
-      },
-      interact: { id: 'compass', label: 'Interact: Compass', cue: 'compass', milestone: 'compass', unrecorded: 'Compass milestone not recorded' },
-      run: async () => {
-        record('World: Compass read fires the ring', outside.compass.ring?.visible === true, '');
-        // The flare must settle on its own clock — the ring drops and the
-        // halo falls back to dim without any reset call, so the pristine
-        // state check sees the compass at rest.
-        let tries = 0;
-        while ((outside.compass.ring?.visible) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Compass read settles',
-          !outside.compass.ring?.visible,
-          `tries=${tries}`,
-        );
-        // The reset must tear the compass back down — force a live flare,
-        // then reset and require the ring, the halo and the rim veil to all
-        // be back at rest.
-        outside.compass.pulse();
-        simStep(0.03);
-        record(
-          'World: Compass flare is live before the reset',
-          outside.compass.ring?.visible === true,
-          '',
-        );
-        outside.compass.reset();
-        record(
-          'World: Compass resets dim and quiet',
-          !outside.compass.ring?.visible
-            && (outside.compass.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.compass.haloMat?.opacity ?? 0.09) - 0.09) < 0.001,
-          'compass not back at rest after reset',
-        );
-        // The needle must chase the bearing home to the Outpost — the live
-        // direction this instrument exists for. Standing near the landmark,
-        // it should not be pointing due south (a dead sway, not a bearing).
-        const needleYaw = outside.compass.needle?.rotation?.y;
-        record(
-          'World: Compass needle points home',
-          Number.isFinite(needleYaw)
-            && Math.abs(needleYaw) > 0.05
-            && Math.abs(needleYaw - Math.atan2(-outside.compass.x, -outside.compass.z)) < 0.6,
-          `needleYaw=${needleYaw?.toFixed(2)}`,
-        );
-        // Audio: the brass read engages through the real sound.update path
-        // with the player standing next to the compass.
-        await verifyLandmarkHum(outside.compass, {
-          key: 'compass', hum: 'compassHum', max: 0.058, dy: 3.3, dist: 8,
-          engage: 'Audio: Compass brass read engages while the compass reads', missing: 'shimmer did not engage',
-          error: 'Audio: Compass brass read never throws',
-        });
-        // The real drive loop is still running with the compass near — sim
-        // one real frame so the hum plumbing and the needle chase run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2q. THE ORRERY — derived clockwork landmark, read-once, never armed
-    // ────────────────────────────────────────────────────────────────────────
-    // The Orrery is the frontier's own small sky — a derived, never-armed
-    // landmark. The arms orbit on the frame clock, the sun breathes with
-    // proximity and the read fires once and settles. A regression here would
-    // only be caught by a human watching the planets sweep — assert the
-    // wiring, the real gaze-path interact trigger, the ring, the settle and
-    // the reset.
-    await verifySurfaceLandmark({
-      landmark: 'orrery', standDx: 5.2, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Orrery is at rest before the read', !outside.orrery.ring?.visible, '');
-      },
-      interact: { id: 'orrery', label: 'Interact: Orrery', cue: 'orrery', milestone: 'orrery', unrecorded: 'Orrery milestone not recorded' },
-      run: async () => {
-        record('World: Orrery read fires the ring', outside.orrery.ring?.visible === true, '');
-        const survey = missions?.evaluate().chapters.find((ch) => ch.id === 'ch6');
-        record('Campaign: early Orrery read logs while Chapter 6 stays locked',
-          codex.milestones.has('orrery') && survey?.locked && !survey.done, '');
-        // The read must settle on its own clock — the ring drops and the
-        // halo falls back to dim without any reset call, so the pristine
-        // state check sees the orrery at rest.
-        let tries = 0;
-        while ((outside.orrery.ring?.visible) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Orrery read settles',
-          !outside.orrery.ring?.visible,
-          `tries=${tries}`,
-        );
-        // The read gives the system a turn around: the first arm's yaw must
-        // advance — a regression here would only be caught by a human
-        // watching the planets sweep.
-        const angleBefore = outside.orrery.arms?.[0]?.rotation?.y;
-        outside.orrery.pulse();
-        simStep(0.03);
-        const angleAfter = outside.orrery.arms?.[0]?.rotation?.y;
-        record(
-          'World: Orrery read spins the arms',
-          Number.isFinite(angleAfter) && angleAfter - angleBefore > 0.01,
-          `Δyaw=${(angleAfter - angleBefore).toFixed(3)}`,
-        );
-
-        // The reset must tear the orrery back down — force a live flare,
-        // then reset and require the ring, the halo and the rim veil to all
-        // be back at rest.
-        simStep(0.03);
-        outside.orrery.reset();
-        record(
-          'World: Orrery resets dim and quiet',
-          !outside.orrery.ring?.visible
-            && (outside.orrery.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.orrery.haloMat?.opacity ?? 0.10) - 0.10) < 0.001,
-          'orrery not back at rest after reset',
-        );
-        // The arms must be back at their rest angles after the reset.
-        record(
-          'World: Orrery arms settle onto rest',
-          outside.orrery.arms?.every((a) => Number.isFinite(a.rotation?.y) && Math.abs(a.rotation.y - a.userData?.startAngle) < 0.001),
-          'arms not at rest after reset',
-        );
-        // Audio: the clockwork breath engages through the real sound.update
-        // path with the player standing next to the orrery.
-        await verifyLandmarkHum(outside.orrery, {
-          key: 'orrery', hum: 'orreryHum', max: 0.058, dy: 2.9, dist: 8,
-          engage: 'Audio: Orrery clockwork breath engages while the orrery reads', missing: 'shimmer did not engage',
-          error: 'Audio: Orrery clockwork breath never throws',
-        });
-        // The real drive loop is still running with the orrery near — sim
-        // one real frame so the hum plumbing and the arms run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2r. THE LANTERN POST — derived night-lamp landmark, read-once, never armed
-    // ────────────────────────────────────────────────────────────────────────
-    // The Lantern Post is the frontier's own night lamp — a derived, never-
-    // armed landmark. The lamp burns and flickers on the frame clock, the
-    // read fires once and settles. A regression here would only be caught by
-    // a human watching the lamp burn — assert the wiring, the real gaze-path
-    // interact trigger, the ring, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'lanternpost', standDx: 5.2, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Lantern Post is at rest before the read', !outside.lanternpost.ring?.visible, '');
-      },
-      interact: { id: 'lanternpost', label: 'Interact: Lantern Post', cue: 'lanternpost', milestone: 'lanternpost', unrecorded: 'Lantern Post milestone not recorded' },
-      run: async () => {
-        record('World: Lantern Post read fires the ring', outside.lanternpost.ring?.visible === true, '');
-        // The read must settle on its own clock — the ring drops and the
-        // halo falls back to dim without any reset call, so the pristine
-        // state check sees the post at rest.
-        let tries = 0;
-        while ((outside.lanternpost.ring?.visible) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Lantern Post read settles',
-          !outside.lanternpost.ring?.visible,
-          `tries=${tries}`,
-        );
-        // The read gives the lamp a flare: the halo brightens while the
-        // flare is live. Assert the flare engaged, then let it settle.
-        const haloBefore = outside.lanternpost.haloMat?.opacity ?? 0.14;
-        outside.lanternpost.pulse();
-        simStep(0.02);
-        const haloFlare = outside.lanternpost.haloMat?.opacity ?? 0.14;
-        record(
-          'World: Lantern Post read flares the lamp',
-          haloFlare > haloBefore + 0.1,
-          `pre=${haloBefore.toFixed(3)} post=${haloFlare.toFixed(3)}`,
-        );
-        // Let the flare decay and the ring settle before the reset path.
-        for (let i = 0; i < 90; i++) simStep(1 / 60);
-
-        // The reset must tear the post back down — force a live flare,
-        // then reset and require the ring, the halo and the rim veil to all
-        // be back at rest.
-        outside.lanternpost.reset();
-        record(
-          'World: Lantern Post resets dim and quiet',
-          !outside.lanternpost.ring?.visible
-            && (outside.lanternpost.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.lanternpost.haloMat?.opacity ?? 0.14) - 0.14) < 0.001,
-          'lantern post not back at rest after reset',
-        );
-        // Audio: the lamp breath engages through the real sound.update
-        // path with the player standing next to the post.
-        await verifyLandmarkHum(outside.lanternpost, {
-          key: 'lanternpost', hum: 'lanternpostHum', max: 0.055, dy: 3.6, dist: 8,
-          engage: 'Audio: Lantern Post lamp glow engages while the post reads', missing: 'shimmer did not engage',
-          error: 'Audio: Lantern Post lamp glow never throws',
-        });
-        // The real drive loop is still running with the post near — sim
-        // one real frame so the hum plumbing and the lamp flicker run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2s. THE CHIME TREE — derived wind music, read-once, never armed
-    // ────────────────────────────────────────────────────────────────────────
-    // The Chime Tree is the frontier's own music — a derived, never-armed
-    // landmark. The chimes swing on their own clock, the read fires once and
-    // settles. A regression here would only be caught by a human watching the
-    // chimes swing — assert the wiring, the real gaze-path interact trigger,
-    // the ring, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'chimetree', standDx: 5.2, yaw: 0, backDx: 34,
-      pre: async () => {
-        record('World: Chime Tree is at rest before the read', !outside.chimetree.ring?.visible, '');
-      },
-      interact: { id: 'chimetree', label: 'Interact: Chime Tree', cue: 'chimetree', milestone: 'chimetree', unrecorded: 'Chime Tree milestone not recorded' },
-      run: async () => {
-        record('World: Chime Tree read fires the ring', outside.chimetree.ring?.visible === true, '');
-        // The read must settle on its own clock — the ring drops and the
-        // halo falls back to dim without any reset call, so the pristine
-        // state check sees the tree at rest.
-        let tries = 0;
-        while ((outside.chimetree.ring?.visible) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Chime Tree read settles',
-          !outside.chimetree.ring?.visible,
-          `tries=${tries}`,
-        );
-        // The read gives the crown a flare: the halo brightens while the
-        // flare is live. Assert the flare engaged, then let it settle.
-        const haloBefore = outside.chimetree.haloMat?.opacity ?? 0.10;
-        outside.chimetree.pulse();
-        simStep(0.02);
-        const haloFlare = outside.chimetree.haloMat?.opacity ?? 0.10;
-        record(
-          'World: Chime Tree read flares the chimes',
-          haloFlare > haloBefore + 0.1,
-          `pre=${haloBefore.toFixed(3)} post=${haloFlare.toFixed(3)}`,
-        );
-        // The flare must widen the swing: every chime pivot is still moving
-        // after the flare starts.
-        const sway = outside.chimetree.chimes.map((cp) => Math.abs(cp.pivot.rotation.z)).reduce((m, v) => Math.max(m, v), 0);
-        record(
-          'World: Chime Tree flare widens the swing',
-          sway > 0.05,
-          `max sway=${sway.toFixed(3)}`,
-        );
-        // Let the flare decay and the ring settle before the reset path.
-        for (let i = 0; i < 90; i++) simStep(1 / 60);
-
-        // The reset must tear the tree back down — force a live flare,
-        // then reset and require the ring, the halo and the rim veil to all
-        // be back at rest.
-        outside.chimetree.reset();
-        record(
-          'World: Chime Tree resets dim and quiet',
-          !outside.chimetree.ring?.visible
-            && (outside.chimetree.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.chimetree.haloMat?.opacity ?? 0.10) - 0.10) < 0.001,
-          'chime tree not back at rest after reset',
-        );
-        // Audio: the quartz breath engages through the real sound.update
-        // path with the player standing next to the tree.
-        await verifyLandmarkHum(outside.chimetree, {
-          key: 'chimetree', hum: 'chimetreeHum', max: 0.058, dy: 3.85, dist: 8,
-          engage: 'Audio: Chime Tree quartz breath engages while the tree reads', missing: 'shimmer did not engage',
-          error: 'Audio: Chime Tree quartz breath never throws',
-        });
-        // The real drive loop is still running with the tree near — sim
-        // one real frame so the hum plumbing and the swing run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A2t. THE FOSSIL RIBCAGE — derived deep time, read-once, never armed
-    // ────────────────────────────────────────────────────────────────────────
-    // The Fossil Ribcage is the frontier's own deep time — a derived,
-    // never-armed landmark. The ribs breathe on their own clock, the read
-    // fires once and sweeps the light down the skeleton rib by rib, then
-    // settles back. A regression would only be caught by a human staring at
-    // the rim — assert the wiring, the real gaze-path interact trigger, the
-    // ring, the sweep, the settle and the reset.
-    await verifySurfaceLandmark({
-      landmark: 'ribcage', standDx: 4.4, yaw: 0, backDx: 36,
-      pre: async () => {
-        record('World: Fossil Ribcage is dark before the read', !outside.ribcage.ring?.visible, '');
-      },
-      interact: { id: 'ribcage', label: 'Interact: Fossil Ribcage', cue: 'ribcage', milestone: 'ribcage', unrecorded: 'Fossil Ribcage milestone not recorded' },
-      run: async () => {
-        record('World: Fossil Ribcage read fires the ring', outside.ribcage.ring?.visible === true, '');
-        // The read sweeps the light down the spine — the light climbs rib
-        // by rib — so one real frame after the trigger must light the first
-        // rib while it stays dimmer than the lit middle ribs.
-        simStep(0.05);
-        const firstRib = outside.ribcage.ribs[0]?.mat?.emissive?.r ?? 0;
-        record(
-          'World: Fossil Ribcage read sweeps the ribs',
-          firstRib > 0.5,
-          `first rib emissive=${firstRib.toFixed(3)}`,
-        );
-        // The read must settle on its own clock — the ring drops on its own
-        // clock without any reset call, so the pristine state check sees the
-        // cage at rest.
-        let tries = 0;
-        while ((outside.ribcage.ring?.visible) && tries < 260) {
-          simStep(1 / 60); tries++;
-        }
-        record(
-          'World: Fossil Ribcage read settles',
-          !outside.ribcage.ring?.visible,
-          `tries=${tries}`,
-        );
-        // The flare gives the spine a warm light while it is live.
-        outside.ribcage.pulse();
-        simStep(0.02);
-        const spineLit = outside.ribcage.spineMat?.emissive?.r ?? 0;
-        record(
-          'World: Fossil Ribcage flare warms the spine',
-          spineLit > 0.35,
-          `spine emissive=${spineLit.toFixed(3)}`,
-        );
-        // Settle the flare before the reset path.
-        for (let i = 0; i < 90; i++) simStep(1 / 60);
-
-        // The reset must tear the cage back down — force a live flare, then
-        // reset and require the ring, halo and veil to be back at rest.
-        outside.ribcage.reset();
-        record(
-          'World: Fossil Ribcage resets dim and quiet',
-          !outside.ribcage.ring?.visible
-            && (outside.ribcage.rimVeilMat?.opacity ?? 0.12) === 0.12
-            && Math.abs((outside.ribcage.haloMat?.opacity ?? 0.10) - 0.10) < 0.001
-            && outside.ribcage.ribs.every((r) => (r.mat?.emissive?.r ?? 0) <= 0.2),
-          'fossil ribcage not back at rest after reset',
-        );
-        // Audio: the bone breath engages through the real sound.update path
-        // with the player standing next to the cage.
-        await verifyLandmarkHum(outside.ribcage, {
-          key: 'ribcage', hum: 'ribcageHum', max: 0.056, dy: 2.6, dist: 8,
-          engage: 'Audio: Fossil Ribcage bone breath engages while the cage reads', missing: 'shimmer did not engage',
-          error: 'Audio: Fossil Ribcage bone breath never throws',
-        });
-        // The real drive loop is still running with the cage near — sim
-        // one real frame so the hum plumbing and the rib glow run together.
-        simStep(0.05);
-      },
-    });
-
-    // ────────────────────────────────────────────────────────────────────────
-    // A3. THE SUNDIAL — derived instrument, sun-tracking, read-once, never armed
-    // ────────────────────────────────────────────────────────────────────────
-    // The Sundial is the third instrument on the Signal Ridge: a flared dial
-    // face carrying a gnomon that tracks the sun live. The gnomon and shadow
-    // wedge are driven by the live sky, so the dial sweeps with the sun every
-    // day — assert the tracking contract and the sun itself, then restore it.
-    await verifySurfaceLandmark({
-      landmark: 'dial', standDx: 4.4, yaw: -Math.PI / 2, backDx: 34,
-      pre: async () => {
-        record('World: Sundial is dark before logging', !outside.dial.ring?.visible, '');
-
-        const sunBefore = ctx.settings?.sun ?? 0.3;
-        const yawBefore = outside.dial.gnomon.rotation.y;
-        // Deep noon — a very different azimuth and a full-intensity light — and
-        // require the gnomon to track it and the shadow to stay sharp.
-        ctx.settings.sun = 0.92;
-        if (outside.setSun) outside.setSun(0.92);
-        for (let i = 0; i < 60; i++) simStep(0.05);
-        const yawAfter = outside.dial.gnomon.rotation.y;
-        const shadowOpacity = outside.dial.shadow?.material?.opacity ?? 0;
-        record(
-          'World: Sundial gnomon tracks the sun',
-          Math.abs(yawAfter - yawBefore) > 0.15,
-          `Δyaw=${Math.abs(yawAfter - yawBefore).toFixed(2)}`,
-        );
-        record(
-          'World: Sundial shadow is sharp at noon',
-          shadowOpacity > 0.4,
-          `opacity=${shadowOpacity.toFixed(2)}`,
-        );
-        // Restore the sky and let the gnomon settle back onto the real sun.
-        ctx.settings.sun = sunBefore;
-        if (outside.setSun) outside.setSun(sunBefore);
-        for (let i = 0; i < 30; i++) simStep(0.05);
-
-      },
-      interact: { id: 'dial', label: 'Interact: Sundial', cue: 'dial', milestone: 'dial', unrecorded: 'Sundial milestone not recorded' },
-      run: async () => {
-        record('World: Sundial rings the log', outside.dial.ring?.visible === true, '');
-
-        // Audio: the steady instrument shimmer engages through the real
-        // sound.update path and fades when the dial is quiet — the same
-        // contract as the other roadside landmarks.
-        await verifyLandmarkHum(outside.dial, {
-          key: 'dial', hum: 'dialHum', max: 0.06, dy: 2.9, dist: 8,
-          engage: 'Audio: Sundial shimmer engages while the dial reads', missing: 'shimmer did not engage',
-          fade: 'Audio: Sundial shimmer fades when the dial is quiet', stayed: 'shimmer stayed engaged',
-          error: 'Audio: Sundial shimmer never throws',
-        });
-        // The real drive loop is still running with the dial near — sim one real
-        // frame so the hum plumbing (proximity -> sound.update) runs with the
-        // player standing next to the dial. A crash here fails the run.
-        simStep(0.05);
-      },
-    });
 
     // ════════════════════════════════════════════════════════════════════════=
     // 2. SHEARWATER DECK 01 & DECK 02 — COMPLETE WALKTHROUGH (NO TELEPORTS!)
@@ -5663,90 +4273,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         echoShards: codex.echoShards.size === 0 && (echoShards?.collectedCount === 0) && echoShards.shards.every((s) => s.group.visible),
         starcatch: codex.starCatches.size === 0 && (life?.cosmicSky?.etchCount() ?? 0) === 0,
         signalBell: codex.resonance.size === 0 && (bell?.pristine ?? false),
-        // The Signal Ridge beacon is a persistent world state — a fresh
-        // expedition must disarm it completely.
-        signalRidge: outside?.beacon ? (!outside.beacon.isHeld() && !outside.beacon.ring?.visible && !outside.beacon.beam?.visible) : true,
-        // The Choir Spire is a persistent world state too — a fresh expedition must disarm it.
-        spire: outside?.spire ? (!outside.spire.isHeld() && !outside.spire.beam?.visible && !outside.spire.pulseRings?.some((m) => m.visible)) : true,
-        // The Piezo Cavity is a derived world state — a fresh expedition must leave it dark and faint.
-        cavity: outside?.cavity ? (!outside.cavity.ring?.visible && !outside.cavity.beam?.visible && !outside.cavity.pool?.visible && outside.cavity.resonance < 0.001) : true,
-        // The Meridian Lens is a persistent world state too — a fresh expedition must disarm it.
-        lens: outside?.lens ? (!outside.lens.isHeld() && !outside.lens.ring?.visible && !outside.lens.beam?.visible && !outside.lens.daisRing?.visible) : true,
-        // The Windvane is derived — a fresh expedition must leave it idle.
-        windvane: outside?.windvane ? (!outside.windvane.ring?.visible && !outside.windvane.snapping()) : true,
-        // The Hollow Spire is a persistent world state — a fresh expedition must disarm it.
-        hollow: outside?.hollow ? (!outside.hollow.isHeld() && !outside.hollow.ring?.visible && !outside.hollow.beam?.visible && !outside.hollow.collar?.visible) : true,
-        // The Driftstones are a derived world state — a fresh expedition must
-        // leave the circle dark and quiet.
-        driftstones: outside?.drift ? (!outside.drift.ring?.visible) : true,
-        // The Dusk Gate is a derived world state — a fresh expedition must
-        // leave the way dark and quiet.
-        duskgate: outside?.gate ? (!outside.gate.ring?.visible) : true,
-        // The Wayside Shelter is a derived world state — a fresh expedition must
-        // leave the rest dark and quiet.
-        shelter: outside?.shelter ? (!outside.shelter.ring?.visible) : true,
-        // The Dry Well is a derived world state — a fresh expedition must leave
-        // the well dark and quiet.
-        well: outside?.well ? (!outside.well.ring?.visible) : true,
-        // The Pale Crag is a derived world state — a fresh expedition must leave
-        // the crag dark and quiet.
-        crag: outside?.crag ? (!outside.crag.ring?.visible) : true,
-        // The Amber Cairn is a derived world state — a fresh expedition must
-        // leave the cairn dark and quiet.
-        cairn: outside?.cairn ? (!outside.cairn.ring?.visible) : true,
-        // The Gale Horn is a derived world state — a fresh expedition must
-        // leave the horn dark and quiet, the lip dim, and any in-flight gust
-        // cancelled.
-        horn: outside?.horn ? (!outside.horn.ring?.visible && (outside.horn.rimMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Windharp is a derived world state — a fresh expedition must
-        // leave the reeds at rest: ring dark, veil dim, glow gone.
-        harp: outside?.harp ? (!outside.harp.ring?.visible && (outside.harp.rimMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Dust Bell is a derived world state — a fresh expedition must
-        // leave the ring dark, the rim veil dim and the exhale settled.
-        dustBell: outside?.bell ? (!outside.bell.ring?.visible && (outside.bell.rimMat?.opacity ?? 0.12) === 0.12 && !outside.bell.motes?.some((m) => m.visible)) : true,
-        // The Hearth is a derived world state — a fresh expedition must
-        // leave the ring dark, the rim veil dim and the stoke burst settled.
-        hearth: outside?.hearth ? (!outside.hearth.ring?.visible && (outside.hearth.rimMat?.opacity ?? 0.12) === 0.12 && !outside.hearth.motes?.some((m) => m.visible)) : true,
-        // The Sunstalk is a derived world state — a fresh expedition must
-        // leave the ring dark, the veil dim and the pollen burst settled.
-        sunstalk: outside?.sunstalk ? (!outside.sunstalk.ring?.visible && (outside.sunstalk.rimMat?.opacity ?? 0.12) === 0.12 && !outside.sunstalk.motes?.some((m) => m.visible)) : true,
-        // The Survey Kite is a derived world state — a fresh expedition
-        // must leave the ring dark, the halo dim and the lift settled.
-        kite: outside?.kite ? (!outside.kite.ring?.visible && (outside.kite.haloMat?.opacity ?? 0.10) === 0.10 && Math.abs((outside.kite.canopyGroup?.position?.y ?? 0) - 4.78) < 0.001) : true,
-        // The Starwell is a derived world state — a fresh expedition must
-        // leave the ring dark, the halo dim and the look burst settled.
-        starwell: outside?.starwell ? (!outside.starwell.ring?.visible && (outside.starwell.haloMat?.opacity ?? 0.10) === 0.10 && !outside.starwell.motes?.some((m) => m.visible)) : true,
-        // The Hourglass is a derived world state — a fresh expedition must
-        // leave the ring dark, the halo dim and the read burst settled.
-        hourglass: outside?.hourglass ? (!outside.hourglass.ring?.visible && (outside.hourglass.haloMat?.opacity ?? 0.10) === 0.10 && !outside.hourglass.motes?.some((m) => m.visible)) : true,
-        // The Sage Tree is a derived world state — a fresh expedition must
-        // leave the ring dark, the halo dim and the stir burst settled.
-        sagetree: outside?.sagetree ? (!outside.sagetree.ring?.visible && (outside.sagetree.haloMat?.opacity ?? 0.08) === 0.08 && !outside.sagetree.motes?.some((m) => m.visible)) : true,
-        // The Glowcap Ring is a derived world state — a fresh expedition must
-        // leave the ring dark, the halo dim and the wake burst settled.
-        glowcap: outside?.glowcap ? (!outside.glowcap.ring?.visible && (outside.glowcap.haloMat?.opacity ?? 0.10) === 0.10 && !outside.glowcap.motes?.some((m) => m.visible)) : true,
-        // The Moth Roost is a derived world state — a fresh expedition must
-        // leave the ring dark and the halo dim.
-        roost: outside?.roost ? (!outside.roost.ring?.visible && (outside.roost.haloMat?.opacity ?? 0.07) === 0.07 && (outside.roost.rimVeilMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Compass is a derived world state — a fresh expedition must
-        // leave the ring dark and the halo dim.
-        compass: outside?.compass ? (!outside.compass.ring?.visible && (outside.compass.haloMat?.opacity ?? 0.09) === 0.09 && (outside.compass.rimVeilMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Orrery is a derived world state — a fresh expedition must
-        // leave the ring dark and the halo dim.
-        orrery: outside?.orrery ? (!outside.orrery.ring?.visible && (outside.orrery.haloMat?.opacity ?? 0.10) === 0.10 && (outside.orrery.rimVeilMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Lantern Post is a derived world state — a fresh expedition
-        // must leave the ring dark, the halo dim and the veil at rest.
-        lanternpost: outside?.lanternpost ? (!outside.lanternpost.ring?.visible && Math.abs((outside.lanternpost.haloMat?.opacity ?? 0.14) - 0.14) < 0.001 && (outside.lanternpost.rimVeilMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Chime Tree is a derived world state — a fresh expedition must
-        // leave the ring dark, the halo dim and the veil at rest.
-        chimetree: outside?.chimetree ? (!outside.chimetree.ring?.visible && Math.abs((outside.chimetree.haloMat?.opacity ?? 0.10) - 0.10) < 0.001 && (outside.chimetree.rimVeilMat?.opacity ?? 0.12) === 0.12) : true,
-        // The Fossil Ribcage is a derived world state — a fresh expedition
-        // must leave the ring dark, the halo dim, the veil at rest and the ribs
-        // at rest.
-        ribcage: outside?.ribcage ? (!outside.ribcage.ring?.visible && Math.abs((outside.ribcage.haloMat?.opacity ?? 0.10) - 0.10) < 0.001 && (outside.ribcage.rimVeilMat?.opacity ?? 0.12) === 0.12 && outside.ribcage.ribs?.every((r) => (r.mat?.emissive?.r ?? 0) <= 0.2)) : true,
-        // The Stillwater Lagoon is a derived world state — a fresh expedition
-        // must leave the ripple dark and quiet, the veil dim.
-        lagoon: outside?.lagoon ? (!outside.lagoon.ring?.visible && (outside.lagoon.rimVeilMat?.opacity ?? 0.12) === 0.12) : true,
+        ...Object.fromEntries(SURFACE_LANDMARKS.map((row) => [row.landmark, landmarkAtRest(outside?.[row.landmark], row)])),
         // The Serath Wind Drift must be fully faded and hidden on a fresh
         // expedition — no mote drifting over the world before the player steps out.
         windDrift: life ? (!life.dustFront?.visible && (life.dustFrontOpacity ?? 0) === 0) : true,
