@@ -77,11 +77,64 @@ function createOverlay() {
  * tests every travel mode (transit pads, rover, shuttle flight + docking, fast travel,
  * outside view), and aims at & triggers every interactable in the game.
  */
+// Returns a function giving a stand-in for `mesh` that raycasts only against the
+// triangles whose world bounds touch `box` (null when none do). The stand-in shares
+// the mesh's vertices, material and matrix. Meshes with their own raycast
+// (instanced, skinned) or morph targets are returned as they are.
+function createTriangleNarrower() {
+  const cache = new Map();
+  const v = new THREE.Vector3();
+  const tri = new THREE.Box3();
+
+  // one [first corner, material index, world bounds] record per drawable triangle
+  function describe(mesh) {
+    const { geometry, material, matrixWorld } = mesh;
+    const { index, attributes: { position }, drawRange } = geometry;
+    const total = index ? index.count : position.count;
+    const ranges = Array.isArray(material) ? geometry.groups : [{ start: 0, count: total }];
+    const triangles = [];
+    for (const r of ranges) {
+      const start = Math.max(r.start, drawRange.start);
+      const end = Math.min(total, r.start + r.count, drawRange.start + drawRange.count);
+      for (let t = start; t < end; t += 3) {
+        const corners = [0, 1, 2].map((k) => (index ? index.getX(t + k) : t + k));
+        tri.makeEmpty();
+        for (const i of corners) tri.expandByPoint(v.fromBufferAttribute(position, i).applyMatrix4(matrixWorld));
+        triangles.push({ corners, materialIndex: r.materialIndex ?? 0, bounds: tri.clone() });
+      }
+    }
+    return triangles;
+  }
+
+  return (mesh, box) => {
+    if (mesh.raycast !== THREE.Mesh.prototype.raycast || mesh.geometry.morphAttributes.position) return mesh;
+    let triangles = cache.get(mesh);
+    if (!triangles) cache.set(mesh, triangles = describe(mesh));
+    const kept = triangles.filter((t) => t.bounds.intersectsBox(box));
+    if (!kept.length) return null;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', mesh.geometry.attributes.position);
+    geometry.setIndex(kept.flatMap((t) => t.corners));
+    if (Array.isArray(mesh.material)) kept.forEach((t, i) => geometry.addGroup(i * 3, 3, t.materialIndex));
+    // the whole mesh's sphere still encloses the subset; recomputing it would walk every vertex
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    geometry.boundingSphere = mesh.geometry.boundingSphere;
+    const stand = new THREE.Mesh(geometry, mesh.material);
+    stand.matrixWorld.copy(mesh.matrixWorld);
+    stand.layers.mask = mesh.layers.mask;
+    stand.visible = mesh.visible;
+    return stand;
+  };
+}
+
 // Every live and static screen must have clear space in front of it: cast short
 // rays off a spread of points on each screen triangle and report any other
 // visible geometry within `clearance` metres (props clipping through monitors,
 // wall dressing hidden behind pipes, and so on).
-function auditScreenClearance(scene, screens, mats, { clearance = 0.5, skip = [] } = {}) {
+//
+// Static scenery is merged into very large meshes, so before casting, each nearby
+// mesh is narrowed to the triangles that reach this screen triangle's space.
+export function auditScreenClearance(scene, screens, mats, { clearance = 0.5, skip = [] } = {}) {
   const screenMats = new Map();
   for (const [key, v] of Object.entries(screens || {})) if (v?.material) screenMats.set(v.material, key);
   (mats?.screens || []).forEach((m, i) => { if (!screenMats.has(m)) screenMats.set(m, `static${i}`); });
@@ -110,6 +163,9 @@ function auditScreenClearance(scene, screens, mats, { clearance = 0.5, skip = []
     && !(hit.object.material?.transparent && (hit.object.material.opacity ?? 1) < 0.25);
   const problems = [];
   let screenTris = 0;
+  const narrow = createTriangleNarrower();
+  // rays start 4 mm off the screen, so they end slightly beyond `reach`
+  const cull = new THREE.Box3();
   for (const m of meshes) {
     const mats_ = Array.isArray(m.material) ? m.material : [m.material];
     const { index, attributes: { position } } = m.geometry;
@@ -128,17 +184,19 @@ function auditScreenClearance(scene, screens, mats, { clearance = 0.5, skip = []
         reach.makeEmpty().expandByPoint(a).expandByPoint(b).expandByPoint(c).expandByScalar(clearance);
         const near = meshes.filter((o) => o !== m && boxes.get(o).intersectsBox(reach));
         if (!near.length) continue;
+        cull.copy(reach).expandByScalar(0.01);
+        const targets = near.map((o) => narrow(o, cull)).filter(Boolean);
         for (const [u, v] of samples) {
           p.copy(a).multiplyScalar(1 - u - v).addScaledVector(b, u).addScaledVector(c, v).addScaledVector(n, 0.004);
           // Look out from the screen, then back in from `clearance` away: a ray that starts
           // inside a prop poking through the screen only meets back faces, which are culled.
           ray.set(p, n);
           ray.far = clearance;
-          let hit = ray.intersectObjects(near, false).find((h) => solid(h, m));
+          let hit = ray.intersectObjects(targets, false).find((h) => solid(h, m));
           if (!hit) {
             ray.set(q.copy(p).addScaledVector(n, clearance), back.copy(n).negate());
             ray.far = clearance - 0.002;
-            hit = ray.intersectObjects(near, false).find((h) => solid(h, m));
+            hit = ray.intersectObjects(targets, false).find((h) => solid(h, m));
             if (hit) hit = { ...hit, distance: clearance - hit.distance };
           }
           if (hit) {

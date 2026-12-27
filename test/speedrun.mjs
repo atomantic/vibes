@@ -193,7 +193,16 @@ async function main() {
     chromeGone = true;
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
-    if (cdp) cdp.close();
+    if (cdp) {
+      // A quit through DevTools lets Chrome remove its own temp folder; SIGTERM on macOS leaves it behind.
+      let quitTimer;
+      await Promise.race([
+        cdp.send('Browser.close').catch(() => {}).then(() => chromeExited),
+        new Promise((r) => { quitTimer = setTimeout(r, 2000); }),
+      ]);
+      clearTimeout(quitTimer);
+      cdp.close();
+    }
     if (chrome.exitCode === null) {
       chrome.kill('SIGTERM');
       await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);
