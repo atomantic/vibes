@@ -152,6 +152,11 @@ export class BaseBuilder {
     this.items = []; // { id, kind, pos, mesh, timer, cool }
     this._padCool = 0;
     this._load();
+    if (this.persist && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', (event) => {
+        if (this.persist && (event.key === STORAGE_KEY || event.key === null)) this.reload();
+      });
+    }
   }
 
   canAfford(kind, pack) {
@@ -163,6 +168,7 @@ export class BaseBuilder {
   deploy(kind, pos, pack = null) {
     const r = TECH_RECIPES[kind];
     if (!r) return null;
+    this.syncFromStorage();
     if (pack) {
       if (!this.canAfford(kind, pack)) return null;
       for (const [it, qty] of Object.entries(r.cost)) {
@@ -191,7 +197,9 @@ export class BaseBuilder {
     if (!this.persist) return;
     try {
       const data = this.items.map((o) => ({ kind: o.kind, x: +o.pos.x.toFixed(2), z: +o.pos.z.toFixed(2) }));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      const raw = JSON.stringify(data);
+      localStorage.setItem(STORAGE_KEY, raw);
+      this._stored = raw;
     } catch { /* ignore */ }
   }
 
@@ -199,6 +207,7 @@ export class BaseBuilder {
     if (!this.persist) return;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
+      this._stored = raw;
       if (!raw) return;
       const arr = JSON.parse(raw);
       if (!Array.isArray(arr)) return;
@@ -214,11 +223,27 @@ export class BaseBuilder {
     } catch { /* ignore */ }
   }
 
+  reload() {
+    for (const o of this.items) this.group.remove(o.mesh);
+    this.items.length = 0;
+    this._load();
+  }
+
+  syncFromStorage() {
+    if (!this.persist) return;
+    try {
+      if (localStorage.getItem(STORAGE_KEY) !== this._stored) this.reload();
+    } catch { /* ignore */ }
+  }
+
   clearAll() {
     for (const o of this.items) this.group.remove(o.mesh);
     this.items.length = 0;
     if (this.persist) {
-      try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        this._stored = null;
+      } catch { /* ignore */ }
     }
   }
 
