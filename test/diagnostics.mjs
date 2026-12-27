@@ -1,0 +1,164 @@
+// Pure-Node unit tests for E2E failure diagnostics helpers.
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  buildDiagnosticsReport,
+  captureFailureScreenshot,
+  emitGitHubDiagnostics,
+  escapeAnnotationMessage,
+  escapeAnnotationProperty,
+  formatAnnotations,
+  formatStepSummary,
+  writeDiagnosticsJson,
+} from './speedrunDiagnostics.mjs';
+
+const workDir = mkdtempSync(join(tmpdir(), 'solistation-diag-test-'));
+
+try {
+  // 1. Escaping special workflow command characters
+  assert.equal(
+    escapeAnnotationMessage('100% failed\r\nnext line'),
+    '100%25 failed%0D%0Anext line'
+  );
+  assert.equal(
+    escapeAnnotationProperty('a:b,c%d\ne'),
+    'a%3Ab%2Cc%25d%0Ae'
+  );
+
+  // 2. Annotation prioritization and capping at 10 lines
+  const manyFailed = Array.from({ length: 12 }, (_, i) => ({
+    name: `Check ${i + 1}`,
+    ok: false,
+    detail: `detail ${i + 1}`,
+  }));
+  const cappedPayload = buildDiagnosticsReport({
+    reason: 'timeout',
+    phase: 'speedrun',
+    error: 'Speedrun timed out after 1000ms',
+    report: { checks: manyFailed, total: 12, passed: 0, failed: 12 },
+    pageErrors: ['TypeError: boom'],
+    httpErrors: ['404 /missing.js'],
+    stderrTail: 'chrome stderr line',
+    elapsedMs: 1234.6,
+    screenshot: 'failure.png',
+    screenshotError: null,
+  });
+
+  assert.equal(cappedPayload.elapsedMs, 1235);
+  assert.equal(cappedPayload.failedChecks.length, 12);
+  assert.deepEqual(cappedPayload.pageErrors, ['TypeError: boom']);
+  assert.deepEqual(cappedPayload.httpErrors, ['404 /missing.js']);
+
+  const annotations = formatAnnotations(cappedPayload, 10);
+  assert.equal(annotations.length, 10, 'must cap emitted ::error:: lines at 10');
+  assert.match(annotations[0], /^::error title=E2E Timeout::\[speedrun\] Speedrun timed out after 1000ms$/);
+  assert.match(annotations[1], /^::error title=E2E Check Failed::Check 1 \(detail 1\)$/);
+  assert.match(annotations[9], /^::error title=E2E Failure Summary::6 additional failure\(s\) omitted/);
+
+  // 3. Sky Run failed checks are merged with speedrun checks
+  const skyPayload = buildDiagnosticsReport({
+    reason: 'checks_failed',
+    phase: 'skyrun',
+    report: { checks: [{ name: 'Main check', ok: true }], total: 2, passed: 1, failed: 1 },
+    skyChecks: [{ name: 'Sky: canyon twist', ok: false, detail: 'missed gate' }],
+    elapsedMs: 500,
+  });
+  assert.equal(skyPayload.failedChecks.length, 1);
+  assert.equal(skyPayload.failedChecks[0].name, 'Sky: canyon twist');
+
+  // 4. Step summary formatting
+  const md = formatStepSummary(cappedPayload);
+  assert.match(md, /## SoliStation E2E Failure Summary/);
+  assert.match(md, /`timeout` \(phase: `speedrun`\)/);
+  assert.match(md, /Speedrun timed out after 1000ms/);
+  assert.match(md, /`Check 1` — detail 1/);
+  assert.match(md, /TypeError: boom/);
+  assert.match(md, /HTTP 404 \/missing\.js/);
+  assert.match(md, /`failure\.png`/);
+  assert.match(md, /<summary>Chrome stderr tail<\/summary>/);
+
+  // 5. emitGitHubDiagnostics respects GITHUB_ACTIONS and GITHUB_STEP_SUMMARY
+  const summaryFile = join(workDir, 'summary.md');
+  const emittedLines = [];
+  const resOff = emitGitHubDiagnostics(skyPayload, {
+    env: {},
+    log: (line) => emittedLines.push(line),
+  });
+  assert.equal(resOff.annotations.length, 0);
+  assert.equal(resOff.wroteSummary, false);
+  assert.equal(emittedLines.length, 0);
+
+  const resOn = emitGitHubDiagnostics(skyPayload, {
+    env: { GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summaryFile },
+    log: (line) => emittedLines.push(line),
+  });
+  assert.equal(resOn.annotations.length, 1);
+  assert.equal(resOn.wroteSummary, true);
+  assert.match(readFileSync(summaryFile, 'utf8'), /Sky: canyon twist/);
+
+  // 6. Writing diagnostics JSON
+  const jsonDir = join(workDir, 'json-out');
+  const jsonPath = writeDiagnosticsJson(jsonDir, cappedPayload);
+  assert.ok(jsonPath && existsSync(jsonPath));
+  const parsed = JSON.parse(readFileSync(jsonPath, 'utf8'));
+  assert.equal(parsed.reason, 'timeout');
+  assert.equal(parsed.failedChecks.length, 12);
+  assert.equal(parsed.stderrTail, 'chrome stderr line');
+
+  // 7. Bounded screenshot capture: success
+  const shotDir = join(workDir, 'shot-ok');
+  const fakePng = Buffer.from([137, 80, 78, 71]).toString('base64');
+  const okShot = await captureFailureScreenshot({
+    cdp: { send: async () => ({ data: fakePng }) },
+    chrome: { exitCode: null, signalCode: null },
+    chromeExited: new Promise(() => {}),
+    diagnosticsDir: shotDir,
+    timeoutMs: 500,
+  });
+  assert.equal(okShot.screenshot, 'failure.png');
+  assert.equal(okShot.screenshotError, null);
+  assert.ok(existsSync(join(shotDir, 'failure.png')));
+
+  // 8. Bounded screenshot capture: skips cleanly when Chrome already exited
+  let cdpCalled = false;
+  const exitedShot = await captureFailureScreenshot({
+    cdp: { send: async () => { cdpCalled = true; return { data: fakePng }; } },
+    chrome: { exitCode: 1, signalCode: null },
+    chromeExited: Promise.resolve(1),
+    diagnosticsDir: join(workDir, 'shot-exited'),
+    timeoutMs: 500,
+  });
+  assert.equal(cdpCalled, false, 'must not call CDP when Chrome already exited');
+  assert.equal(exitedShot.screenshot, null);
+  assert.match(exitedShot.screenshotError, /exited/i);
+
+  // 9. Bounded screenshot capture: times out cleanly without hanging when CDP is wedged
+  const t0 = Date.now();
+  const hungShot = await captureFailureScreenshot({
+    cdp: { send: () => new Promise(() => {}) },
+    chrome: { exitCode: null, signalCode: null },
+    chromeExited: new Promise(() => {}),
+    diagnosticsDir: join(workDir, 'shot-timeout'),
+    timeoutMs: 80,
+  });
+  assert.ok(Date.now() - t0 < 1000, 'bounded screenshot timeout must not hang');
+  assert.equal(hungShot.screenshot, null);
+  assert.match(hungShot.screenshotError, /timed out/i);
+
+  // 10. Bounded screenshot capture: catches CDP errors cleanly
+  const errShot = await captureFailureScreenshot({
+    cdp: { send: async () => { throw new Error('Target closed'); } },
+    chrome: { exitCode: null, signalCode: null },
+    chromeExited: new Promise(() => {}),
+    diagnosticsDir: join(workDir, 'shot-err'),
+    timeoutMs: 500,
+  });
+  assert.equal(errShot.screenshot, null);
+  assert.match(errShot.screenshotError, /Target closed/);
+
+  console.log('PASS: diagnostics helpers (10/10 checks)');
+} finally {
+  rmSync(workDir, { recursive: true, force: true });
+}

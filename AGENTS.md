@@ -8,6 +8,7 @@ conventions before changing code.
 
 - Commit and push directly to `main`. Pull requests are not needed to merge.
 - Before pushing, run `npm run check` and `npm test`; both must pass.
+- To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 
