@@ -1,0 +1,221 @@
+// Touch play on a phone held sideways: stick, look, tap and the on-screen buttons, driven
+// with real CDP touch input. Run by test/speedrun.mjs inside its headless Chrome.
+const WIDTH = 844, HEIGHT = 390;
+const DT = 1 / 30;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
+  const checks = [];
+  let T = Date.now();
+  const check = (name, ok, detail = '') => (console.log('t', Date.now() - T, name), T = Date.now(), checks.push({ name: `touch: ${name}`, ok: Boolean(ok), detail: ok ? '' : String(detail) }));
+  const ev = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result?.value;
+  };
+  // Runs `body` in the page with the debug hooks as `a`.
+  const game = (body) => ev(`(() => { const a = window.__lilac; ${body} })()`);
+  // Runs one real frame: what follows the render (markers, the ACTION button) is drawn there.
+  const frame = () => game(`window.__frame();`);
+  const tick = (steps) => game(`for (let i = 0; i < ${steps}; i++) a.tickWorld(${DT});`);
+  // Steps the world until `condition` holds, bounded by simulation steps, not by the clock.
+  const until = (condition, steps = 90) => game(`const ok = () => Boolean(${condition});
+    for (let i = 0; i < ${steps} && !ok(); i++) a.tickWorld(${DT});
+    return ok();`);
+
+  // --- fingers. Every start and move names the fingers that changed; an end names the ones lifted.
+  const fingers = new Map();
+  const touch = (type, points, extra = {}) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points, ...extra });
+  const press = async (id, x, y) => {
+    fingers.set(id, { id, x, y });
+    await touch('touchStart', [...fingers.values()]);
+  };
+  const drag = async (id, x, y, steps = 4) => {
+    const from = { ...fingers.get(id) };
+    for (let i = 1; i <= steps; i++) {
+      fingers.set(id, { id, x: from.x + (x - from.x) * i / steps, y: from.y + (y - from.y) * i / steps });
+      await touch('touchMove', [...fingers.values()]);
+    }
+  };
+  const lift = async (id) => {
+    const point = fingers.get(id);
+    fingers.delete(id);
+    await touch('touchEnd', fingers.size ? [point] : []);
+  };
+  // Explicit timestamps keep a tap a tap however slowly the software renderer answers.
+  const tap = async ({ x, y }) => {
+    const timestamp = Date.now() / 1000;
+    await touch('touchStart', [{ id: 9, x, y }], { timestamp });
+    await touch('touchEnd', [], { timestamp: timestamp + 0.06 });
+  };
+  // The middle of a button found by id and current label, once it is the thing under a finger there.
+  const button = async (id, labels) => {
+    const spot = await game(`const b = document.getElementById(${JSON.stringify(id)});
+      if (!b || b.hidden || !${JSON.stringify(labels)}.includes(b.textContent.trim())) return null;
+      const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return b.contains(document.elementFromPoint(x, y)) ? { x, y } : null;`);
+    if (!spot) {
+      const seen = await game(`const b = document.getElementById(${JSON.stringify(id)}); return { hidden: b?.hidden, label: b?.textContent.trim() };`);
+      throw new Error(`no ${labels.join('/')} button at #${id}: ${JSON.stringify(seen)}`);
+    }
+    return spot;
+  };
+  const player = () => game(`const c = a.controls; return { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, pitch: c.pitch, mode: c.mode };`);
+  const gap = (p, q) => Math.hypot(q.x - p.x, q.z - p.z);
+  const turned = (p, q) => Math.abs(Math.atan2(Math.sin(q.yaw - p.yaw), Math.cos(q.yaw - p.yaw)));
+  // Stands the player `back` metres short of a spot on the ground, looking at it.
+  const standBefore = (spot, back, pitch) => game(`const s = ${spot}, c = a.controls;
+    const x = s.x, z = s.z + ${back};
+    c.teleport(new a.THREE.Vector3(x, c.floorAt(x, z, { vehicle: true, near: s.y }) ?? s.y, z), 0, ${pitch});`);
+
+  let script = null;
+  try {
+    // A software-rendered frame takes seconds, so once loaded the page draws only when asked.
+    ({ identifier: script } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const raf = window.requestAnimationFrame.bind(window), held = [];
+      // Holds as soon as the loading screen is done, before the world queues another frame.
+      const loaded = () => Boolean(window.__lilac) && (document.getElementById('loading')?.classList.contains('done') ?? true);
+      window.requestAnimationFrame = (cb) => loaded() ? held.push(cb) : raf(cb);
+      window.__frame = () => { for (const cb of held.splice(0)) cb(performance.now()); };
+    }` }));
+    // The page reads `pointer: coarse` as it loads, so the device comes first.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await ev('localStorage.clear()');
+    const nav = await cdp.send('Page.navigate', { url: baseUrl });
+    if (nav.errorText) throw new Error(`touch navigation failed: ${nav.errorText}`);
+    const start = Date.now();
+    while (!(await ev('Boolean(window.__lilac?.controls) && (document.getElementById("loading")?.classList.contains("done") ?? true)').catch(() => false))) {
+      if (Date.now() - start > loadMs) throw new Error('touch: the page did not load');
+      await sleep(100);
+    }
+    check('the page plays as a touch device', await game('return a.controls.isTouch && !a.ui.hasOpenModal();'));
+
+    // The blaster locker stands in open ground: room to walk, and a thing to use.
+    const locker = `a.gear.caches.find((c) => c.id === 'blaster')`;
+    await standBefore(locker, 14, 0);
+    await tick(20);
+
+    // --- the stick
+    const before = await player();
+    await press(1, 150, 270);
+    await drag(1, 150, 222);
+    await tick(30);
+    const walking = await player();
+    const ahead = -(walking.x - before.x) * Math.sin(before.yaw) - (walking.z - before.z) * Math.cos(before.yaw);
+    check('pushing the stick forward walks forward', ahead > 1, `${ahead.toFixed(2)} m ahead`);
+
+    // --- the right thumb, while the left holds the stick
+    await press(2, 600, 150);
+    await drag(2, 660, 150);
+    await tick(10);
+    const looked = await player();
+    check('a right-thumb drag turns the view', turned(walking, looked) > 0.15, `${turned(walking, looked).toFixed(3)} rad`);
+    check('the stick keeps walking through the look', gap(walking, looked) > 0.3, `${gap(walking, looked).toFixed(2)} m`);
+    await lift(2);
+    await lift(1);
+    await tick(45);
+    const stopped = await player();
+    await tick(30);
+    const drift = gap(stopped, await player());
+    check('releasing the stick stops the player', drift < 0.05, `${drift.toFixed(3)} m`);
+
+    // --- a tap on a marker turns to it
+    await standBefore(locker, 14, 0);
+    await tick(20);
+    // The marker must be in view and well to one side, so the turn can be measured.
+    const marker = await game(`const c = a.controls, home = c.yaw;
+      for (const off of [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4, Math.PI]) {
+        c.yaw = home + off; a.tickWorld(${DT}); window.__frame();
+        for (const el of document.querySelectorAll('.nav-marker:not([hidden]):not(.edge)')) {
+          const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+          if (Math.abs(x - innerWidth / 2) > 130 && document.elementFromPoint(x, y) === a.renderer.domElement) return { x, y };
+        }
+      }
+      return null;`);
+    if (!marker) throw new Error('no marker in view to tap');
+    const unturned = await player();
+    await tap(marker);
+    const facing = await until('a.controls.facing === null', 0) === false;
+    await tick(45);
+    const faced = await player();
+    check('a tap on a visible marker turns the view towards it', facing && turned(unturned, faced) > 0.15,
+      `facing ${facing}, turned ${turned(unturned, faced).toFixed(3)} rad`);
+
+    // --- a tap on a thing in reach uses it
+    await standBefore(locker, 2.6, -0.3);
+    await tick(20);
+    const thing = await game(`const c = ${locker};
+      const v = new a.THREE.Vector3(c.x, c.y + c.h / 2, c.z).project(a.camera);
+      return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, open: c.isOpen };`);
+    await tap(thing);
+    check('a tap on a thing in reach interacts with it', !thing.open && await until(`${locker}.isOpen`, 15), JSON.stringify(thing));
+
+    // --- JUMP
+    await tick(30);
+    const jump = await button('jumpBtn', ['JUMP']);
+    const grounded = await player();
+    await press(1, jump.x, jump.y);
+    const airborne = await until(`!a.controls.grounded && a.controls.pos.y > ${grounded.y + 0.2}`, 20);
+    await lift(1);
+    check('JUMP leaves the ground', airborne, JSON.stringify(await player()));
+    await until('a.controls.grounded', 120);
+
+    // --- FIRE / MINE, holding the blaster the locker gave
+    // Handed over here if that tap failed, so the checks below still speak for themselves.
+    await game(`if (!${locker}.isOpen) a.gear.openCache('blaster');`);
+    const hasFire = await until(`!document.getElementById('fireBtn').hidden`, 30);
+    check('a held tool brings up the fire button', hasFire);
+    const fire = await button('fireBtn', ['FIRE', 'MINE']);
+    const aimed = await player();
+    await press(2, fire.x, fire.y);
+    check('holding FIRE sets the trigger', await until('a.controls.trigger', 5));
+    await drag(2, fire.x - 70, fire.y - 20);
+    await tick(5);
+    const dragged = await player();
+    check('dragging the fire button aims', turned(aimed, dragged) > 0.15, `${turned(aimed, dragged).toFixed(3)} rad`);
+    check('the trigger stays set through the drag', await game('return a.controls.triggerTouch;'));
+    await lift(2);
+    check('lifting the thumb releases the trigger', await game('return !a.controls.triggerTouch;'));
+
+    // --- opening the map with both thumbs down
+    await press(1, 150, 270);
+    await drag(1, 150, 222);
+    await press(2, fire.x, fire.y);
+    await tick(5);
+    const held = await game('return Boolean(a.controls.joy) && a.controls.triggerTouch;');
+    // A third finger raises no click, so the map opens as a click would.
+    await game(`document.getElementById('mapBtn').click();`);
+    const released = await game(`return { map: !document.getElementById('mapModal').hidden, joy: Boolean(a.controls.joy), trigger: a.controls.triggerTouch };`);
+    check('opening the map releases the stick and FIRE', held && released.map && !released.joy && !released.trigger,
+      JSON.stringify({ held, ...released }));
+    await lift(2);
+    await lift(1);
+    await game(`a.ui.toggleMap(false);`);
+    await tick(10);
+
+    // --- ACTION into the rover, EXIT (the jump button's label there) out again
+    // Beside the rover, where getting out of it would put the player.
+    await game(`const at = a.rover.exitSpot();
+      at.y = a.controls.floorAt(at.x, at.z, { vehicle: true, near: a.rover.group.position.y }) ?? a.rover.group.position.y;
+      a.controls.teleport(at, 0, -0.2);`);
+    await tick(5);
+    await frame();
+    const offered = await until(`document.getElementById('actionBtn').textContent === 'ENTER' && !document.getElementById('actionBtn').hidden`, 30);
+    check('ACTION offers the rover', offered && await game('return a.controls.pos.y > a.rover.group.position.y - 1;'), JSON.stringify(await player()));
+    await tap(await button('actionBtn', ['ENTER']));
+    check('ACTION enters the rover', await until(`a.controls.mode === 'drive'`, 15), JSON.stringify(await player()));
+    await tick(10);
+    await tap(await button('jumpBtn', ['EXIT']));
+    check('EXIT leaves the rover', await until(`a.controls.mode === 'walk'`, 15), JSON.stringify(await player()));
+  } catch (err) {
+    check('completed', false, err?.message || String(err));
+  } finally {
+    if (script) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script }).catch(() => {});
+    if (fingers.size) await touch('touchCancel', []).catch(() => {});
+    await ev('localStorage.clear()').catch(() => {});
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+    await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+  }
+  return checks;
+}
