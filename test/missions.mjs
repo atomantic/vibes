@@ -7,17 +7,13 @@ import { Codex, MILESTONES } from '../src/codex.js';
 import { CHAPTERS, FRONTIER_MILESTONES, getContextualNote, computeRank, MissionManager } from '../src/missions.js';
 import { LANDMARKS } from '../src/landmarks.js';
 import { LOCKERS, VAULTS } from '../src/gearSites.js';
+import { mockLocalStorage } from './helpers.mjs';
 
 // Run Codex against an in-memory storage shim — no real persistence, no
 // Node-native localStorage warnings. Each block starts from a fresh shim.
-const _shimData = new Map();
+let _shimData = mockLocalStorage();
 function freshCodex() {
-  _shimData.clear();
-  globalThis.localStorage = {
-    getItem: (k) => (_shimData.has(k) ? _shimData.get(k) : null),
-    setItem: (k, v) => _shimData.set(k, String(v)),
-    removeItem: (k) => _shimData.delete(k),
-  };
+  _shimData = mockLocalStorage();
   return new Codex();
 }
 

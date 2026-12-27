@@ -1,13 +1,8 @@
 // Exercise encounters on the simulation clock with no renderer or DOM.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    if (spec === 'three') return { url: ${JSON.stringify(new URL('../vendor/three/three.module.min.js', import.meta.url).href)}, shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { Wardens } = await import('../src/wardens.js');
