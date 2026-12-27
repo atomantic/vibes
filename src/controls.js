@@ -67,10 +67,13 @@ export class Controls {
     this._prevCrouchKey = false;
     this.touchClimb = false;
     this.touchDescend = false;
+    this.touchDrift = false;
+    this.touchMissile = false;
     this.hurry = false;
     this.triggerMouse = false; // left button while the mouse is captured
     this.triggerTouch = false;
-    this.adsMouse = false; // right mouse button precision zoom while captured
+    this.adsMouse = false; // right mouse button precision zoom
+    this.adsKey = false; // keyboard precision aim / Analysis Visor fallback (Alt)
     this.ads = false; // gamepad precision aim (L2)
     this.adsZoom = 0;
     this.lookDX = 0;
@@ -156,6 +159,10 @@ export class Controls {
     window.addEventListener('keydown', (e) => {
       if (keyBlockedByTarget(e.target, e.code) || this.frozen) return;
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        if (this.mode === 'walk' || this.mode === 'fly') e.preventDefault();
+        this.adsKey = true;
+      }
       if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
       if (e.code === 'KeyZ' && !e.repeat) this.dashQueued = true;
       if (e.code === 'KeyC' && !e.repeat) this.slamQueued = true;
@@ -165,6 +172,7 @@ export class Controls {
       this.keys.delete(e.code);
       if (e.code === 'KeyZ') this._prevDashKey = false;
       if (e.code === 'KeyC') this._prevCrouchKey = false;
+      if (e.code === 'AltLeft' || e.code === 'AltRight') this.adsKey = false;
     });
     window.addEventListener('blur', () => this.resetInput());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.resetInput(); });
@@ -186,7 +194,7 @@ export class Controls {
 
     canvas.addEventListener('mousedown', (e) => {
       if ((this.locked || this.mode === 'drive') && e.button === 0 && !this.frozen) this.triggerMouse = true;
-      if ((this.locked || this.mode === 'drive') && e.button === 2 && !this.frozen) this.adsMouse = true;
+      if (e.button === 2 && !this.frozen && (this.locked || this.mode === 'walk' || this.mode === 'drive' || this.mode === 'fly')) this.adsMouse = true;
     });
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.triggerMouse = false;
@@ -362,10 +370,13 @@ export class Controls {
   // Held tools fire while this is true: mouse, FIRE button, X or a pad trigger.
   get trigger() { return !this.frozen && this.mode === 'walk' && (this.triggerMouse || this.triggerTouch || this.keys.has('KeyX')); }
 
-  get aiming() {
+  // Precision aim / Analysis Visor / starship missiles: gamepad LT, right mouse (locked or unlocked), Alt, or 4 outdoors on foot.
+  get adsActive() {
     const keyboardAim = this.mode === 'walk' && this.canDrop && this.keys.has('Digit4');
-    return !this.frozen && (this.ads || this.adsMouse || keyboardAim);
+    return !this.frozen && Boolean(this.ads || this.adsMouse || this.adsKey || keyboardAim);
   }
+
+  get aiming() { return this.adsActive; }
 
   get inVehicle() { return this.mode === 'drive' || this.mode === 'fly' || this.mode === 'ride'; }
 
@@ -405,7 +416,7 @@ export class Controls {
     if (this.vehicle) this.vehicle.facing = null;
     this.mode = mode;
     this.vehicle = vehicle;
-    this.triggerMouse = this.triggerTouch = this.adsMouse = this.ads = false;
+    this.triggerMouse = this.triggerTouch = this.adsMouse = this.adsKey = this.ads = false;
     this.adsZoom = 0;
     this.padDrive = null;
     this.lookDX = 0; this.lookDY = 0;
@@ -415,6 +426,8 @@ export class Controls {
     this.pinchDist = null;
     this.touchClimb = false;
     this.touchDescend = false;
+    this.touchDrift = false;
+    this.touchMissile = false;
     if (vehicle?.cam) vehicle.cam.reset();
     if (mode !== 'walk' && mode !== 'sit' && mode !== 'eva' && mode !== 'fly' && mode !== 'ride' && this.locked && document.exitPointerLock) document.exitPointerLock();
     if (mode === 'walk' || mode === 'eva') this.vel.set(0, 0, 0);
@@ -443,10 +456,13 @@ export class Controls {
     this._prevCrouchKey = false;
     this.touchClimb = false;
     this.touchDescend = false;
+    this.touchDrift = false;
+    this.touchMissile = false;
     this.hurry = false;
     this.triggerMouse = false;
     this.triggerTouch = false;
     this.adsMouse = false;
+    this.adsKey = false;
     this.ads = false;
     this.adsZoom = 0;
     this.pad = null;
@@ -807,6 +823,7 @@ export class Controls {
         axis: this.joy ? { x: this.joy.x, y: this.joy.y } : this.pad ? { x: this.pad.x, y: this.pad.y } : { x: 0, y: 0 },
         climb: this.touchClimb,
         descend: this.touchDescend,
+        drift: this.touchDrift,
         boost: Boolean(this.joy?.run),
         padDrive: this.padDrive || null,
         fire: Boolean(this.triggerMouse || this.triggerTouch || this.padDrive?.fire),
@@ -943,8 +960,8 @@ export class Controls {
           this.fovKick = Math.max(this.fovKick, 6);
           this.onExo?.('slamStart', { pos: this.pos.clone(), height: this.pos.y - floorBefore });
         }
-        // --- Power Slide (KeyC while moving on ground)
-        if (this.grounded && !this.slamming && this.dashTimer <= 0 && !this.sliding && crouchKey) {
+        // --- Power Slide (KeyC or touch SLIDE while moving on ground)
+        if (this.grounded && !this.slamming && this.dashTimer <= 0 && !this.sliding && (crouchKey || crouchEdge)) {
           const curSpd = Math.hypot(this.vel.x, this.vel.z);
           if (curSpd >= 2.6 || len > 0.3) {
             let dx, dz;
@@ -1116,7 +1133,7 @@ export class Controls {
       this.landKick = damp(this.landKick, 0, 11, dt);
       const targetFovKick = this.dashTimer > 0 ? 8.5 : this.slamming ? 6 : this.sliding ? 4.5 : this.jetting ? 3.5 : 0;
       this.fovKick = damp(this.fovKick, targetFovKick, 9, dt);
-      const wantAds = this.aiming && !this.sliding && !this.slamming;
+      const wantAds = Boolean(this.adsActive && !this.sliding && !this.slamming);
       this.adsZoom = damp(this.adsZoom || 0, wantAds ? 1 : 0, 14, dt);
       const targetRoll = this.sliding ? clamp(-s * 0.065, -0.08, 0.08) : this.dashTimer > 0 ? clamp(-s * 0.045, -0.06, 0.06) : 0;
       this.exoRoll = damp(this.exoRoll, targetRoll, 10, dt);

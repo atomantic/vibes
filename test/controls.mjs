@@ -82,6 +82,42 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   assert.equal(c.padDrive, null);
   assert.equal(c.adsZoom, 0);
 
+  // Unlocked desktop right-click and Alt keyboard fallback activate Analysis Visor / ADS.
+  c.locked = false;
+  c.mode = 'walk';
+  handlers.mousedown({ button: 2 });
+  assert.equal(c.adsMouse, true, 'unlocked canvas right-click activates adsMouse');
+  assert.equal(c.adsActive, true);
+  for (let i = 0; i < 60; i++) c.update(1 / 60);
+  assert.ok(c.adsZoom > 0.99, 'unlocked right-click reaches full visor zoom');
+  handlers.mouseup({ button: 2 });
+  assert.equal(c.adsMouse, false);
+
+  let prevented = false;
+  handlers.keydown({ code: 'AltLeft', target: null, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'AltLeft prevents browser menu activation while walking');
+  assert.equal(c.adsKey, true);
+  assert.equal(c.adsActive, true, 'AltLeft activates Analysis Visor / ADS without pointer lock');
+  handlers.keyup({ code: 'AltLeft' });
+  assert.equal(c.adsKey, false);
+  assert.equal(c.adsActive, false);
+
+  // Mode change and resetInput clear held touch and keyboard aim states.
+  c.adsKey = true;
+  c.touchDrift = true;
+  c.touchMissile = true;
+  c.triggerTouch = true;
+  c.setMode('drive', { group: { position: new THREE.Vector3() }, update() {} });
+  assert.equal(c.adsKey || c.touchDrift || c.touchMissile || c.triggerTouch, false, 'setMode resets held touch and keyboard aim');
+
+  let seenDrift = false;
+  c.vehicle = { group: { position: new THREE.Vector3() }, update(_dt, input) { seenDrift = Boolean(input.drift); } };
+  c.touchDrift = true;
+  c.update(1 / 60);
+  assert.equal(seenDrift, true, 'touchDrift passes drift flag to rover');
+  c.resetInput();
+  assert.equal(c.touchDrift, false, 'resetInput clears touchDrift');
+
   const press = (code) => handlers.keydown({ code, preventDefault() {} });
   const release = (code) => handlers.keyup({ code });
   const turn = (mode, fps, { dx = 'ArrowRight', dy = 'ArrowUp', sensitivity = 1, invertY = false } = {}) => {
