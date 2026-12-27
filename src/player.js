@@ -28,7 +28,6 @@ function makePart(buildFn, opts = {}) {
   buildFn(b);
   const g = b.finish(new THREE.Group());
   g.traverse((o) => {
-    o.frustumCulled = false;
     if (opts.castShadow && o.isMesh) o.castShadow = true;
   });
   return g;

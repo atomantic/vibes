@@ -3,7 +3,7 @@ import { wallFrame, decorateWall, screen } from './greebles.js';
 import { noGlow } from './builder.js';
 import { loadGLB, parseGLB } from './glbLoader.js';
 import { getShipClass, getShipTheme } from './ships.js';
-import { fitAirframe } from './shipDetail.js';
+import { fitAirframe, mergeSurfaces } from './shipDetail.js';
 import { bakeHull, hullSpan } from './shipHull.js';
 
 // Playable starship on the landing pad & in orbital flight.
@@ -336,6 +336,7 @@ export function buildShip(scene, {
       }
     });
     profiles.set(root, bakeHull(root));
+    mergeSurfaces(root);
     modelCache.set(classId, root);
     if (classId === activeClassId) {
       hullRoot.clear();

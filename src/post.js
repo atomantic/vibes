@@ -335,6 +335,10 @@ export class ToonPost {
     this.uniforms.uNear.value = camera.near;
     this.uniforms.uFar.value = camera.far;
 
+    // Nothing moves between the passes, so walk the scene's matrices only once.
+    scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate = false;
+
     // The normal/depth pass only feeds outline edges; skip it when outlines are off.
     if (this.uniforms.uOutline.value > 0) {
       const mask = camera.layers.mask;
@@ -363,6 +367,7 @@ export class ToonPost {
 
     renderer.setRenderTarget(null);
     renderer.render(this.quadScene, this.quadCam);
+    scene.matrixWorldAutoUpdate = true;
   }
 }
 
