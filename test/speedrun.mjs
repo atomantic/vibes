@@ -356,13 +356,20 @@ async function main() {
     }
 
     const afterRun = await guard(cdp.send('Runtime.evaluate', {
-      expression: `window.__lilac.codex.recordStarCatch();
-        JSON.stringify([localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})])`,
+      expression: `(() => {
+        window.__lilac.codex.recordStarCatch();
+        const deployed = window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+        return JSON.stringify({
+          records: [localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})],
+          deployed: Boolean(deployed), baseItems: window.__lilac.baseBuild.items.length,
+        });
+      })()`,
       returnByValue: true,
     }));
     const expectedRaw = JSON.stringify([seeded.codex, seeded.base]);
-    const runStoragePreserved = afterRun.result?.value === expectedRaw;
-    report.checks.push({ name: 'debug speedrun and later discovery leave expedition and deployed tech saved', ok: runStoragePreserved });
+    const afterRunData = JSON.parse(afterRun.result?.value || 'null');
+    const runStoragePreserved = JSON.stringify(afterRunData?.records) === expectedRaw && afterRunData.deployed && afterRunData.baseItems === 1;
+    report.checks.push({ name: 'debug speedrun and later discovery/deployment leave saved expedition and tech unchanged', ok: runStoragePreserved });
     report.total++;
     if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
 

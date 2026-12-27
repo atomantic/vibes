@@ -130,6 +130,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   // A new expedition wakes up in the cryo vault. Enter skips to the bay.
   await waitFor(`window.__lilac.intro.running`, 'the opening');
   check('lifecycle: a new expedition wakes in the cryo vault', await ev(`window.__lilac.controls.mode === 'sit' && window.__lilac.controls.pos.y < -7`) && await visible('skipIntro'));
+  await waitFor(`window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be ready for input');
   await ev(`document.getElementById('scene').focus()`);
   await key('Enter');
   await waitFor(`!window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be skipped', 60000);
