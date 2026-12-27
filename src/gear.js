@@ -424,7 +424,7 @@ export class Gear {
 
     const pull = this.ready && controls.trigger, pressed = pull && !this._was;
     this._was = pull;
-    const adsOn = this.ready && Boolean(controls.ads || controls.adsMouse);
+    const adsOn = this.ready && controls.aiming;
     if (adsOn && !this._wasAds) this.sound.play('visorZoom', { gain: 0.45 });
     this._wasAds = adsOn;
     this._cool -= dt; this._lanceCool -= dt; this._fullT -= dt;
@@ -475,7 +475,7 @@ export class Gear {
     }
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
     const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= 0.42 || this.jammed);
-    const visorActive = Boolean(controls.ads || controls.adsMouse) && allowed;
+    const visorActive = controls.aiming && allowed;
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
       canVent, overclock: this._overclockT > 0 ? this._overclockT / 3.5 : 0,
@@ -762,7 +762,7 @@ export class Gear {
     }
   }
 
-  // --- blaster Charged Plasma Lance alt-fire (Aim L2/RMB + Fire R2/LMB)
+  // --- blaster Charged Plasma Lance alt-fire (Aim 4/L2/RMB + Fire X/R2/LMB)
   _fireLance() {
     if (this.jammed || this._lanceCool > 0) return !this.jammed && this.heat > 0;
     const upgraded = Boolean(this.lanceUpgraded || this.pack?.built?.('lance'));
