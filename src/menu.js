@@ -59,8 +59,11 @@ export class Menu {
     on('pauseCodex', () => handlers.onCodex());
     on('pauseOperation', () => handlers.onReceiver());
     on('pausePack', () => handlers.onPack());
+    on('pauseSkills', () => handlers.onSkills?.());
+    on('pauseGalaxy', () => handlers.onGalaxy?.());
     on('pauseSynth', () => handlers.onSynth());
     on('pausePhoto', () => handlers.onPhoto());
+    on('pauseHelp', () => handlers.onHelp?.());
     on('pauseBay', () => handlers.onBay());
     on('pauseTitle', () => handlers.onTitle());
     for (const btn of this.fullscreenBtns) btn.addEventListener('click', () => this.toggleFullscreen());

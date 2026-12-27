@@ -12,9 +12,90 @@ import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsReg
 const VIEW = { x: 2, z: -112, half: 234 }; // include the rim and its salvage pods
 const SIZE = 720;
 const RELIEF = 360;
+const LABEL_FONT = '600 13px system-ui, sans-serif';
+const SELECTION_RING_OUTER = 16; // 13px radius + 3px half-stroke of 6px outer outline
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export const toMap = (x, z) => [((x - VIEW.x) / (VIEW.half * 2) + 0.5) * SIZE, ((z - VIEW.z) / (VIEW.half * 2) + 0.5) * SIZE];
+
+function overlapArea(a, b) {
+  const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  if (ox <= 0) return 0;
+  const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return oy > 0 ? ox * oy : 0;
+}
+
+export function placeLabels(labels, obstacles = [], opts = {}) {
+  const size = opts.size ?? SIZE;
+  const pad = opts.pad ?? 4;
+  const h = opts.labelHeight ?? 15;
+  const labelMargin = opts.labelMargin ?? 2;
+  const farStep = opts.farStep ?? 14;
+  const ordered = labels.map((item, idx) => ({ item, idx }))
+    .sort((a, b) => (a.item.priority ?? 5) - (b.item.priority ?? 5) || a.idx - b.idx);
+  const placedBoxes = [];
+  const results = [];
+
+  for (const { item } of ordered) {
+    const w = item.width ?? 0;
+    const baseR = Math.max(item.radius ?? 6, 6);
+    const nearGap = baseR + (baseR >= SELECTION_RING_OUTER ? 6 : 4);
+    const farGap = nearGap + farStep;
+    const rings = [
+      { gap: nearGap, outer: false },
+      { gap: farGap, outer: true },
+    ];
+    let best = null;
+
+    for (const ring of rings) {
+      const d = ring.gap;
+      const diag = d * 0.86;
+      const candidates = [
+        [item.x + d, item.y],
+        [item.x - d - w, item.y],
+        [item.x - w / 2, item.y - d - h / 2],
+        [item.x - w / 2, item.y + d + h / 2],
+        [item.x + diag, item.y + diag + h / 2],
+        [item.x + diag, item.y - diag - h / 2],
+        [item.x - diag - w, item.y - diag - h / 2],
+        [item.x - diag - w, item.y + diag + h / 2],
+      ];
+      for (const [rawX, rawCy] of candidates) {
+        const x = clamp(rawX, pad, Math.max(pad, size - pad - w));
+        const cy = clamp(rawCy, pad + h / 2, Math.max(pad + h / 2, size - pad - h / 2));
+        const box = { x0: x, y0: cy - h / 2, x1: x + w, y1: cy + h / 2 };
+        const paddedBox = {
+          x0: box.x0 - labelMargin,
+          y0: box.y0 - labelMargin,
+          x1: box.x1 + labelMargin,
+          y1: box.y1 + labelMargin,
+        };
+        let score = 0;
+        for (const p of placedBoxes) score += overlapArea(paddedBox, p) * 2;
+        for (const o of obstacles) score += overlapArea(box, o);
+        if (score === 0) {
+          best = { x, y: cy, box, outer: ring.outer, score: 0 };
+          break;
+        }
+        if (!best || score < best.score) {
+          best = { x, y: cy, box, outer: ring.outer, score };
+        }
+      }
+      if (best && best.score === 0) break;
+    }
+
+    placedBoxes.push(best.box);
+    results.push({
+      ...item,
+      labelX: best.x,
+      labelY: best.y,
+      box: best.box,
+      outer: best.outer,
+      leader: best.outer || baseR >= SELECTION_RING_OUTER,
+    });
+  }
+  return results;
+}
 
 export class WorldMap {
   constructor({ canvas, songsEl, readout, outside, ground, onPin }) {
@@ -137,16 +218,21 @@ export class WorldMap {
       if (ring) { g.strokeStyle = ring; g.lineWidth = 2; g.stroke(); }
       return [px, py];
     };
-    const taken = [];
-    const label = (text, px, py, color = '#efe8ff') => {
-      g.font = '600 13px system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'left';
-      const w = g.measureText(text).width;
-      // right, left, below, above: the first side that is free
-      const at = [[px + 10, py], [px - w - 10, py], [px - w / 2, py + 17], [px - w / 2, py - 17], [px + 10, py + 17], [px + 10, py - 17]]
-        .find(([x, y]) => x > 2 && x + w < SIZE - 2 && !taken.some((t) => x < t[0] + t[2] && x + w > t[0] && Math.abs(y - t[1]) < 15)) ?? [px + 10, py];
-      taken.push([...at, w]);
-      g.lineWidth = 4; g.strokeStyle = 'rgba(14,11,26,0.85)'; g.lineJoin = 'round';
-      g.strokeText(text, ...at); g.fillStyle = color; g.fillText(text, ...at);
+    const obstacles = [];
+    const pendingLabels = [];
+    const addObstacle = (px, py, r) => obstacles.push({ x0: px - r, y0: py - r, x1: px + r, y1: py + r });
+    g.font = LABEL_FONT;
+    const queueLabel = (text, px, py, color = '#efe8ff', meta = {}) => {
+      pendingLabels.push({
+        id: meta.id ?? null,
+        text,
+        x: px,
+        y: py,
+        width: g.measureText(text).width,
+        color,
+        priority: meta.priority ?? 5,
+        radius: meta.radius ?? 6,
+      });
     };
     // the road and the outpost
     g.strokeStyle = 'rgba(30,22,48,0.85)'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath();
@@ -162,22 +248,35 @@ export class WorldMap {
     for (const lm of outside.landmarks) {
       const seen = codex.milestones.has(lm.milestone), id = `lm:${lm.key}`;
       const [px, py] = dot(lm.obj.x, lm.obj.z, 5, seen ? '#f5d27a' : 'rgba(20,16,34,0.8)', pinned === id ? '#8ef4ff' : seen ? '#3b2a12' : '#b9a6dc');
+      addObstacle(px, py, 6);
       add(id, seen ? names[lm.milestone].title : 'Unsurveyed signal', px, py);
     }
-    const place = (id, name, x, z, color) => { const [px, py] = dot(x, z, 6, color, pinned === id ? '#8ef4ff' : '#17111f'); label(name, px, py, color); add(id, name, px, py); };
-    place('outpost', 'Kestrel Outpost', -4, -33, '#ffe9c4');
-    place('camp', 'Camp 04', outside.camp.x, outside.camp.z, '#ffe9c4');
-    place('rover', 'Rover', rover.x, rover.z, '#ff8a6a');
-    if (shuttle.y < 300) place('shuttle', 'Ibis-7', shuttle.x, shuttle.z, '#7fe3c8');
+    const place = (id, name, x, z, color, priority) => {
+      const [px, py] = dot(x, z, 6, color, pinned === id ? '#8ef4ff' : '#17111f');
+      addObstacle(px, py, 7);
+      queueLabel(name, px, py, color, { id, priority, radius: 6 });
+      add(id, name, px, py);
+    };
+    place('outpost', 'Kestrel Outpost', -4, -33, '#ffe9c4', 1);
+    place('camp', 'Camp 04', outside.camp.x, outside.camp.z, '#ffe9c4', 1);
+    place('rover', 'Rover', rover.x, rover.z, '#ff8a6a', 2);
+    if (shuttle.y < 300) place('shuttle', 'Ibis-7', shuttle.x, shuttle.z, '#7fe3c8', 2);
     // Lockers still holding gear, opened pods and the vaults.
     const box = (id, name, x, z, color, r = 5) => {
       const [px, py] = toMap(x, z);
       g.fillStyle = color; g.strokeStyle = pinned === id ? '#8ef4ff' : '#17111f'; g.lineWidth = 2;
       g.beginPath(); g.rect(px - r, py - r, r * 2, r * 2); g.fill(); g.stroke();
+      addObstacle(px, py, r + 1.5);
       add(id, name, px, py);
       return [px, py];
     };
-    for (const l of LOCKERS) if (!codex.gear.has(l.gear)) label(GEAR[l.gear].name, ...box(`gear:${l.id}`, `${GEAR[l.gear].name} locker`, l.x, l.z, '#8ef4ff'), '#8ef4ff');
+    for (const l of LOCKERS) {
+      if (!codex.gear.has(l.gear)) {
+        const id = `gear:${l.id}`;
+        const [px, py] = box(id, `${GEAR[l.gear].name} locker`, l.x, l.z, '#8ef4ff');
+        queueLabel(GEAR[l.gear].name, px, py, '#8ef4ff', { id, priority: 3, radius: 6 });
+      }
+    }
     for (const p of PODS) if (codex.caches.has(p.id)) box(`gear:${p.id}`, 'Salvage pod, emptied', p.x, p.z, '#5f5570', 3.5);
     for (const v of VAULTS) {
       const site = wardens?.sites?.find((s) => s.id === v.id);
@@ -189,43 +288,61 @@ export class WorldMap {
           : v.boss
             ? 'Sovereign Vault · Warden Overlord Boss'
             : 'Warden vault: Sungold, guarded';
-      const pt = box(`gear:${v.id}`, title, v.x, v.z, color, v.boss ? 6.5 : 5);
-      if (v.boss) label('Overlord', pt[0], pt[1], site?.cleared ? '#7fffe0' : '#ffd97a');
+      const id = `gear:${v.id}`;
+      const pt = box(id, title, v.x, v.z, color, v.boss ? 6.5 : 5);
+      if (v.boss) queueLabel('Overlord', pt[0], pt[1], site?.cleared ? '#7fffe0' : '#ffd97a', { id, priority: 3, radius: 7.5 });
     }
     // Prism Thermal Geysers & Obsidian Monolith
     for (const gs of GEYSER_SITES) {
       const [px, py] = dot(gs.x, gs.z, 4.2, 'rgba(142, 244, 255, 0.28)', pinned === `wonder:${gs.id}` ? '#ffd97a' : '#8ef4ff');
+      addObstacle(px, py, 5.5);
       add(`wonder:${gs.id}`, `Prism Geyser · ${gs.name}`, px, py);
     }
     {
       const awoke = codex.milestones.has('monolith');
       const [px, py] = dot(MONOLITH_SITE.x, MONOLITH_SITE.z, 6.2, awoke ? '#8ef4ff' : '#d888ff', pinned === 'wonder:monolith' ? '#ffd97a' : '#17111f');
-      label('Monolith', px, py, awoke ? '#8ef4ff' : '#e6b8ff');
+      addObstacle(px, py, 7.5);
+      queueLabel('Monolith', px, py, awoke ? '#8ef4ff' : '#e6b8ff', { id: 'wonder:monolith', priority: 4, radius: 6.5 });
       add('wonder:monolith', awoke ? 'Obsidian Monolith (awakened)' : 'Obsidian Monolith · Ancient Anomaly', px, py);
     }
     {
       const awoke = codex.milestones.has('observatory');
       const [px, py] = dot(OBSERVATORY_SITE.x, OBSERVATORY_SITE.z, 6.0, awoke ? '#8fffe2' : '#ffd97a', pinned === 'wonder:observatory' ? '#8ef4ff' : '#17111f');
-      label('Observatory', px, py, awoke ? '#8fffe2' : '#ffe69c');
+      addObstacle(px, py, 7.5);
+      queueLabel('Observatory', px, py, awoke ? '#8fffe2' : '#ffe69c', { id: 'wonder:observatory', priority: 4, radius: 6.5 });
       add('wonder:observatory', awoke ? 'Sunken Observatory (astrolabe synced)' : 'Sunken Observatory · Ancient Dome', px, py);
     }
     for (const m of herd) dot(m.pos.x, m.pos.z, 2 + m.s * 2, '#c9a8ff', '#241c2e');
-    label('Striders', ...toMap(herd[0].pos.x, herd[0].pos.z), '#d9c2ff');
+    {
+      const [hx, hy] = toMap(herd[0].pos.x, herd[0].pos.z);
+      addObstacle(hx, hy, 5);
+      queueLabel('Striders', hx, hy, '#d9c2ff', { priority: 5, radius: 5 });
+    }
     for (const m of flock) dot(m.pos.x, m.pos.z, 1.6, '#9ff2e4');
-    label('Skyrays', ...toMap(flock[0].pos.x, flock[0].pos.z), '#9ff2e4');
-    label('Glimmers', ...dot(warren.x, warren.y, 4, '#ffe58a', '#241c2e'), '#ffe58a');
+    {
+      const [fx, fy] = toMap(flock[0].pos.x, flock[0].pos.z);
+      addObstacle(fx, fy, 4);
+      queueLabel('Skyrays', fx, fy, '#9ff2e4', { priority: 5, radius: 4 });
+    }
+    {
+      const [wx, wy] = dot(warren.x, warren.y, 4, '#ffe58a', '#241c2e');
+      addObstacle(wx, wy, 5);
+      queueLabel('Glimmers', wx, wy, '#ffe58a', { priority: 5, radius: 5 });
+    }
     const [lx, ly] = toMap(leviathan.pos.x, leviathan.pos.z);
     if (lx > 0 && ly > 0 && lx < SIZE && ly < SIZE) {
       g.save(); g.translate(lx, ly); g.rotate(-leviathan.yaw);
       g.fillStyle = '#ffb2df'; g.beginPath(); g.ellipse(-30, 0, 44, 9, 0, 0, Math.PI * 2); g.fill();
       g.beginPath(); g.moveTo(-6, 0); g.lineTo(-36, 34); g.lineTo(-26, 0); g.lineTo(-36, -34); g.fill(); g.restore();
-      label('The Leviathan', lx, ly, '#ffd3ee');
+      queueLabel('The Leviathan', lx, ly, '#ffd3ee', { priority: 5, radius: 8 });
     }
     const [ux, uy] = toMap(clamp(player.x, VIEW.x - VIEW.half + 8, VIEW.x + VIEW.half - 8), clamp(player.z, VIEW.z - VIEW.half + 8, VIEW.z + VIEW.half - 8));
     g.save(); g.translate(ux, uy); g.rotate(-yaw);
     g.fillStyle = '#fff'; g.strokeStyle = '#17111f'; g.lineWidth = 2.5;
     g.beginPath(); g.moveTo(0, -13); g.lineTo(8, 9); g.lineTo(0, 4); g.lineTo(-8, 9); g.closePath(); g.stroke(); g.fill(); g.restore();
+    obstacles.push({ x0: ux - 10, y0: uy - 14, x1: ux + 10, y1: uy + 11 });
     g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#efe8ff'; g.fillText('N', SIZE / 2, 16);
+    obstacles.push({ x0: SIZE / 2 - 8, y0: 8, x1: SIZE / 2 + 8, y1: 24 });
     this.pinned = pinned;
     const [px, py] = toMap(player.x, player.z);
     for (const s of this.spots) s.distance = Math.round(Math.hypot(s.x - px, s.y - py) * VIEW.half * 2 / SIZE);
@@ -239,7 +356,42 @@ export class WorldMap {
       g.lineWidth = 6; g.strokeStyle = '#17112c'; g.stroke();
       g.lineWidth = 3; g.strokeStyle = pinned === selected.id ? '#7fffe0' : '#ffe18c'; g.stroke();
       g.restore();
+      addObstacle(x, y, SELECTION_RING_OUTER + 1);
     }
+    for (const item of pendingLabels) {
+      if (item.id && (item.id === selected?.id || item.id === pinned)) item.priority = 0;
+      if (item.id && item.id === selected?.id) item.radius = SELECTION_RING_OUTER;
+    }
+    const placed = placeLabels(pendingLabels, obstacles);
+    g.save();
+    g.lineWidth = 1.25;
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(239, 232, 255, 0.45)';
+    for (const item of placed) {
+      if (!item.leader) continue;
+      const nx = clamp(item.x, item.box.x0, item.box.x1);
+      const ny = clamp(item.y, item.box.y0, item.box.y1);
+      const dx = nx - item.x, dy = ny - item.y, dist = Math.hypot(dx, dy);
+      const startR = (item.radius ?? 6) + 2;
+      if (dist > startR + 3) {
+        g.beginPath();
+        g.moveTo(item.x + (dx / dist) * startR, item.y + (dy / dist) * startR);
+        g.lineTo(nx - (dx / dist) * 2, ny - (dy / dist) * 2);
+        g.stroke();
+      }
+    }
+    g.font = LABEL_FONT;
+    g.textBaseline = 'middle';
+    g.textAlign = 'left';
+    g.lineWidth = 4;
+    g.strokeStyle = 'rgba(14,11,26,0.85)';
+    g.lineJoin = 'round';
+    for (const item of placed) {
+      g.strokeText(item.text, item.labelX, item.labelY);
+      g.fillStyle = item.color;
+      g.fillText(item.text, item.labelX, item.labelY);
+    }
+    g.restore();
     this._read(selected);
     this._songs(codex, pinned);
   }

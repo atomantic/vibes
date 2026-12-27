@@ -103,15 +103,16 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Exo-dash · slide or slam',
       keyboard: 'Z · C',
       gamepad: (g) => `${g.RB} · ${g.B} outdoors`,
-      touch: '—',
+      touch: 'DASH · SLIDE / SLAM',
     },
     help: {
       keyboard: ['Z / C', 'Exo-Dash / Slide & Ground Slam'],
+      touch: ['DASH · SLIDE / SLAM', 'Exo-dash · power slide or ground slam outdoors'],
     },
     hub: {
       keyboard: { action: 'Exo-Dash / Slide & Slam', keys: ['Z', '/', 'C'] },
       controller: (g) => ({ action: 'Exo-Dash / Slide & Slam', value: `${g.RB} / ${g.B}` }),
-      touch: null,
+      touch: { action: 'Exo-Dash / Slide & Slam', value: 'DASH · SLIDE / SLAM' },
     },
   },
   {
@@ -144,9 +145,11 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Vent hot tool / cycle',
       keyboard: 'R',
       gamepad: (g) => `${g.Y} outdoors`,
-      touch: '—',
+      touch: 'VENT (when hot) · Tool icons',
     },
-    help: null,
+    help: {
+      touch: ['VENT', 'Vent a hot tool to cool & overclock'],
+    },
     hub: null,
   },
   {
@@ -156,16 +159,16 @@ export const CONTROL_ENTRIES = Object.freeze([
     guideKeys: ['X', '4'],
     menu: {
       action: 'Use tool · aim / visor',
-      keyboard: 'Left mouse or X · right mouse or 4',
+      keyboard: 'Left mouse or X · right mouse, 4, or Alt',
       gamepad: (g) => `${g.RT} · ${g.LT}`,
       touch: 'MINE · FIRE · HOOK',
     },
     help: {
-      keyboard: ['LMB · X / RMB · 4', 'Use Held Tool / Hold to Aim & Visor'],
-      touch: ['MINE · FIRE · HOOK', 'Use the Held Tool'],
+      keyboard: ['LMB · X / RMB · 4 · Alt', 'Use Held Tool / Analysis Visor & Aim'],
+      touch: ['MINE · FIRE · HOOK', 'Use Held Tool · Rover turret · Starship cannons'],
     },
     hub: {
-      keyboard: { action: 'Use Tool / Visor', keys: ['LMB', 'X', '/', 'RMB', '4'] },
+      keyboard: { action: 'Use Tool / Visor', keys: ['LMB', 'X', '/', 'RMB', '4', 'Alt'] },
       controller: (g) => ({ action: 'Use Tool / Visor', value: `${g.RT} / ${g.LT}` }),
       touch: { action: 'Use Tool', value: 'MINE · FIRE · HOOK' },
     },
@@ -271,13 +274,15 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Rover drift · turret · lights',
       keyboard: 'X · mouse or 1 · L',
       gamepad: (g) => `${g.B} · ${g.RB} · ${g.Y}`,
-      touch: '—',
+      touch: 'DRIFT · FIRE · LIGHTS',
     },
-    help: null,
+    help: {
+      touch: ['DRIFT · LIGHTS', 'Rover powerslide drift & headlights'],
+    },
     hub: {
       keyboard: { action: 'Rover Drift / Lights', keys: ['X', '/', 'L'] },
       controller: (g) => ({ action: 'Rover Drift / Turret / Lights', value: `${g.B} / ${g.RB} / ${g.Y}` }),
-      touch: { action: 'Rover Exit', value: 'EXIT' },
+      touch: { action: 'Rover Drift / Lights', value: 'DRIFT · LIGHTS' },
     },
   },
   {
@@ -324,15 +329,16 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Fire · missiles · swap weapon',
       keyboard: 'Left / right mouse · C',
       gamepad: (g) => `${g.RT} · ← · ${g.X}`,
-      touch: '—',
+      touch: 'FIRE · MISSILE · SWAP',
     },
     help: {
       keyboard: ['C (in flight)', 'Swap Shuttle Cannon & Mining Beam'],
+      touch: ['MISSILE · SWAP', 'Launch starship missiles & swap cannon/beam'],
     },
     hub: {
       keyboard: { action: 'Fire / Missiles / Swap Weapon', keys: ['LMB', '/', 'RMB', '/', 'C'] },
       controller: (g) => ({ action: 'Fire / Missiles / Swap Weapon', value: `${g.RT} / ← / ${g.X}` }),
-      touch: { action: 'Steer to Marker', value: 'Tap marker' },
+      touch: { action: 'Fire / Missiles / Swap', value: 'FIRE · MISSILE · SWAP' },
     },
   },
   {
@@ -386,16 +392,16 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: `${MENU_LABELS.commandHub} · ${MENU_LABELS.skillsHub}`,
       keyboard: 'I · U',
       gamepad: (g) => `${g.Menu} · ${g.View}`,
-      touch: MENU_LABELS.commandHub,
+      touch: 'Pause menu',
     },
     help: {
       keyboard: ['I / U', `${MENU_LABELS.commandHub} / ${MENU_LABELS.skillsHub}`],
-      touch: ['Gear / SKILLS', `${MENU_LABELS.commandHub} / ${MENU_LABELS.skillsHub}`],
+      touch: ['PAUSE', `Skills, Galaxy, Synth, Help & ${MENU_LABELS.commandHub}`],
     },
     hub: {
       keyboard: { action: MENU_LABELS.commandHub, keys: ['I'] },
       controller: (g) => ({ action: MENU_LABELS.commandHub, value: g.Menu }),
-      touch: { action: MENU_LABELS.commandHub, value: 'Gear icon' },
+      touch: { action: MENU_LABELS.commandHub, value: 'Pause menu' },
     },
   },
   {
@@ -408,7 +414,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     hub: {
       keyboard: { action: MENU_LABELS.skillsHub, keys: ['U'] },
       controller: (g) => ({ action: MENU_LABELS.skillsHub, value: g.View }),
-      touch: { action: MENU_LABELS.skillsHub, value: 'SKILLS button' },
+      touch: { action: MENU_LABELS.skillsHub, value: 'Pause menu' },
     },
   },
   {
@@ -420,11 +426,11 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: MENU_LABELS.galaxyMap,
       keyboard: 'Y',
       gamepad: (g, profile) => (profile === 'playstation' ? `${g.Touch} in flight` : `${MENU_LABELS.commandHub} → Galaxy`),
-      touch: 'GALAXY',
+      touch: 'Pause menu',
     },
     help: {
       keyboard: ['Y / N', `${MENU_LABELS.galaxyMap} / ${MENU_LABELS.surveyMap}`],
-      touch: ['GALAXY / MAP', `${MENU_LABELS.galaxyMap} / ${MENU_LABELS.surveyMap}`],
+      touch: ['MAP', MENU_LABELS.surveyMap],
     },
     hub: {
       keyboard: { action: MENU_LABELS.galaxyMap, keys: ['Y'] },
@@ -432,7 +438,7 @@ export const CONTROL_ENTRIES = Object.freeze([
         action: MENU_LABELS.galaxyMap,
         value: profile === 'playstation' ? g.Touch : `${MENU_LABELS.commandHub} → Galaxy`,
       }),
-      touch: { action: MENU_LABELS.galaxyMap, value: 'GALAXY button' },
+      touch: { action: MENU_LABELS.galaxyMap, value: 'Pause menu' },
     },
   },
   {
@@ -528,7 +534,7 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Photo · outside view',
       keyboard: 'P · O',
       gamepad: () => '→ · ← on Shearwater',
-      touch: 'Camera · PAUSE menu',
+      touch: 'Pause menu · Command Hub',
     },
     help: {
       keyboard: ['P / O / M', 'Photo Mode / Outside View / Mute Sound'],
@@ -536,7 +542,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     hub: {
       keyboard: { action: 'Photo Mode / Outside View', keys: ['P', '/', 'O'] },
       controller: () => ({ action: 'Photo Mode / Outside View', value: '→ / ← aboard' }),
-      touch: { action: 'Photo Mode', value: 'Camera icon' },
+      touch: { action: 'Photo Mode', value: 'Pause menu' },
     },
   },
   {
@@ -562,16 +568,15 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Mission help · pause',
       keyboard: '? · Esc',
       gamepad: () => `${MENU_LABELS.commandHub} → World · Pause`,
-      touch: 'HELP · ❚❚',
+      touch: 'Pause menu · ❚❚',
     },
     help: {
       keyboard: ['? / Esc', `${MENU_LABELS.missionHelp} / ${MENU_LABELS.pauseMenu}`],
-      touch: ['HELP / PAUSE', `${MENU_LABELS.missionHelp} / ${MENU_LABELS.pauseMenu}`],
     },
     hub: {
       keyboard: { action: 'Mission Help / Pause', keys: ['?', '/', 'Esc'] },
       controller: (g) => ({ action: 'Switch Tabs / Close', value: `${g.LB}–${g.RB} / ${g.B}` }),
-      touch: { action: 'Mission Help / Pause', value: 'HELP / PAUSE' },
+      touch: { action: 'Mission Help / Pause', value: 'Pause menu · ❚❚' },
     },
   },
 ]);

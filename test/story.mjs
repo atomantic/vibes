@@ -1,16 +1,9 @@
 // Node test for the story: what is said and when (src/story.js, src/comms.js),
 // where PIP-1 leads (src/companion.js), and the finale's view (src/dawn.js).
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const story = await import('../src/story.js');
 const { Codex } = await import('../src/codex.js');
@@ -147,12 +140,7 @@ comms.clear();
 
 // The first two cabin records draw a different connection in each pairing.
 // Re-reading one plays only its archival excerpt, never another deduction.
-const storage = new Map();
-globalThis.localStorage = {
-  getItem: (k) => storage.get(k) ?? null,
-  setItem: (k, v) => storage.set(k, v),
-  removeItem: (k) => storage.delete(k),
-};
+mockLocalStorage();
 const partner = (codex) => new Companion({ comms, codex, met: () => true });
 const cabins = Object.keys(story.LOG_EXCERPTS);
 const replies = new Set();
