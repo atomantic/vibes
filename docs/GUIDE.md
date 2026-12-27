@@ -15,9 +15,13 @@ For a short overview see the [README](../README.md).
 - [Photo Mode](#photo-mode)
 - [The Shearwater](#the-shearwater)
 - [The living plains](#the-living-plains)
+- [Weather, geysers and visor scans](#weather-geysers-and-visor-scans)
+- [Discovery sites](#discovery-sites)
 - [Last Light](#last-light)
 - [First Choir surveys](#first-choir-surveys)
+- [Ships](#ships)
 - [Field kit](#field-kit)
+  - [Field tech](#field-tech)
 - [Command Hub](#command-hub)
 - [Sound](#sound)
 
@@ -1045,6 +1049,31 @@ changes the view and X or Y leaps off. On touch: UP, DOWN and LEAP.
 
 She returns whenever you ring the spire again.
 
+## Weather, geysers and visor scans
+
+Save a long climb or a mining trip for an Ion Squall or Crystal Storm.
+The stronger the storm, the more thrust you get from your jetpack and the
+faster you mine. For a quick launch, step or drive into any of Serath’s five
+**Prism Geysers**. The updraft refills your jetpack and dash charges on foot,
+or your turbo in the rover.
+
+On foot outdoors, hold **4**, the right mouse button or **L2** and keep the
+visor on a target until the ring fills. Try wildlife, Wardens, the giant
+fungi, the *Albatross* wreck or the First Choir arch. A new scan reveals
+facts about the target, records the discovery and earns resources.
+
+## Discovery sites
+
+Face the target and press **E** when the prompt appears. Each discovery
+adds a Codex entry. Leave room in your Field Pack for the reward.
+
+| Site | Where to go and what to do | Reward |
+| --- | --- | --- |
+| Obsidian Monolith | Head northeast to the floating stone at x 112, z −238 and choose **Awaken**. | 15 Sungold and 15 Lilac Quartz |
+| Sunken Observatory | Find the astrolabe at x −154, z 48 and choose **Chart**. | 15 Lilac Quartz and 5 Sungold |
+| Vespera Shard | Fly within 185 m of the orbital moonlet’s monolith and choose **Sync**. | 25 Sungold and 20 Cyan Beryl |
+| Comet Halcyon | Fly into the eastern high belt and **Scan** the icy core from within 185 m. | 25 Cyan Beryl and 15 Sungold |
+
 ## Last Light
 
 The KSS Albatross is still asking for landing lights. On a fresh save,
@@ -1090,6 +1119,19 @@ another star to travel on. Passing
 For dogfights, choose a ship in **Starship**. A well-timed roll returns
 fire in the fighter, clears incoming fire and jams guns in the explorer,
 or repairs 36 shield and 9 hull in the hauler.
+
+## Ships
+
+Open **Command Hub → Starship** to choose a hull for your trip.
+
+| Ship | Best for |
+| --- | --- |
+| Ibis-7 Interceptor (fighter) | Dogfights. It turns quickly and deals 35% more cannon and missile damage. |
+| Kestrel-9 Surveyor (explorer) | Long surveys. It warps faster and carries two extra cargo slots. |
+| Albatross-IV Hauler (hauler) | Mining runs. Heavy shields, four extra slots and 65% more asteroid ore let you stay out longer. |
+
+Pick a livery for the hull’s colours. Choose from Kestrel Pearl, Crimson
+Vector, Solar Vanguard, Cobalt Stealth and Emerald Frontier.
 
 ## Field kit
 
@@ -1163,6 +1205,19 @@ put at least 68 m between you and the vault for three seconds.
 
 Gear, upgrades and the pack are saved with the expedition. An expedition from
 before the field kit that had already been outside keeps its jetpack.
+
+### Field tech
+
+Outside on Serath, open the **Field Pack (B)** and choose **Deploy**.
+You can keep twelve devices in the field. Placing a thirteenth replaces
+the oldest, even if it’s a different kind.
+
+| Device | Cost | Effect |
+| --- | --- | --- |
+| Waypoint Beacon | 15 Ferrite | Marks a spot with a tall flare and a compass marker. |
+| Solar Shield Pylon | 20 Ferrite and 15 Lilac Quartz | Recharges your shield, jetpack and Exo-Dash faster within 16 m. |
+| Auto-Harvester Rig | 25 Ferrite and 15 Cyan Beryl | Mines Lilac Quartz and Sungold for you to collect as you pass. |
+| Portable Jump-Pad | 20 Ferrite and 10 Sungold | Launches you on foot or in the rover. |
 
 ## Command Hub
 
