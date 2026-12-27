@@ -59,7 +59,7 @@ export function pipeH(b, mats, r, wall, u, v, len) {
   }
 }
 
-export function vent(b, mats, r, wall, u, v, w, h) {
+export function vent(b, mats, wall, u, v, w, h) {
   b.box(w, h, 0.1, mats.panelDark, u, v, 0.05, { matrix: wall.matrix });
   const slats = Math.max(3, Math.round(h / 0.1));
   for (let i = 0; i < slats; i++) {
@@ -79,7 +79,7 @@ export function conduit(b, mats, r, wall, u, v) {
   }
 }
 
-export function stripes(b, mats, r, wall, u, v, w) {
+export function stripes(b, mats, wall, u, v, w) {
   b.box(w, 0.1, 0.02, mats.stripes, u, v, 0.01, { matrix: wall.matrix, ink: false });
 }
 
@@ -137,7 +137,7 @@ export function decorateWall(b, mats, r, wall, { density = 0.72, cell = 1.25 } =
       } else if (t < 0.8) {
         const w = r.range(0.5, 0.9), h = r.range(0.3, 0.6);
         if (blocked(wall, uu - w / 2, uu + w / 2, vv - h / 2, vv + h / 2)) continue;
-        vent(b, mats, r, wall, uu, vv, w, h);
+        vent(b, mats, wall, uu, vv, w, h);
         take(uu - w / 2, uu + w / 2, vv - h / 2, vv + h / 2);
       } else if (t < 0.93) {
         if (blocked(wall, uu - 0.25, uu + 0.25, vv - 0.9, vv + 0.25)) continue;
@@ -146,7 +146,7 @@ export function decorateWall(b, mats, r, wall, { density = 0.72, cell = 1.25 } =
       } else {
         const w = r.range(0.4, 1.0);
         if (blocked(wall, uu - w / 2, uu + w / 2, vv - 0.05, vv + 0.05)) continue;
-        stripes(b, mats, r, wall, uu, vv, w);
+        stripes(b, mats, wall, uu, vv, w);
         take(uu - w / 2, uu + w / 2, vv - 0.05, vv + 0.05);
       }
     }

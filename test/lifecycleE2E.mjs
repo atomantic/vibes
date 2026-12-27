@@ -17,7 +17,7 @@ const pristineCodex = (raw) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -44,7 +44,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], KeyK: [75, 'k'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -71,9 +71,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   };
 
 
-  // Land on the app origin, then wipe storage so the next boot is a cold one.
+  // Load the title page before clearing storage. Callers can inspect an existing
+  // save here; the next navigation below is still a clean cold-title boot.
   await cdp.send('Page.navigate', { url: baseUrl });
-  await sleep(500);
+  await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'initial Title screen', loadMs);
+  if (onInitialTitleReady) await onInitialTitleReady({ ev, check, store });
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
@@ -128,6 +130,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   // A new expedition wakes up in the cryo vault. Enter skips to the bay.
   await waitFor(`window.__lilac.intro.running`, 'the opening');
   check('lifecycle: a new expedition wakes in the cryo vault', await ev(`window.__lilac.controls.mode === 'sit' && window.__lilac.controls.pos.y < -7`) && await visible('skipIntro'));
+  await waitFor(`window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be ready for input');
   await ev(`document.getElementById('scene').focus()`);
   await key('Enter');
   await waitFor(`!window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be skipped', 60000);
@@ -137,16 +140,41 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
   await waitFor(`!document.getElementById('codexModal').hidden`, 'Codex via K');
-  check('lifecycle: Codex opened by K takes focus', await focusIn('codexModal'), await focused());
+  check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
+  await key('Tab');
+  const codexTabFocus = await focused();
+  await key('Tab');
+  const codexBodyFocus = await focused();
+  const codexScroll = await ev(`(() => {
+    const body = document.getElementById('codexBody');
+    const before = body.scrollTop;
+    const focusVisible = document.activeElement === body && body.matches(':focus-visible');
+    return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
+  })()`);
+  await key('PageDown');
+  await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
+  const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
+  check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
   check('lifecycle: closing the Codex returns focus to the world', !(await visible('codexModal')) && (await focused()) === 'scene', await focused());
-  for (const [btn, modal] of [['helpBtn', 'helpModal'], ['synthBtn', 'synthModal'], ['codexBtn', 'codexModal']]) {
+  for (const [btn, modal] of [['packBtn', 'packModal'], ['mapBtn', 'mapModal'], ['codexBtn', 'codexModal']]) {
     // The last input was a key, so this focus counts as keyboard focus (:focus-visible).
     await ev(`document.getElementById(${JSON.stringify(btn)}).focus()`);
     const at = await ev(`document.activeElement.matches(':focus-visible') && document.activeElement.id`);
     await click(btn);
+    check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
+    wrap = await wraps(modal);
+    check(`lifecycle: Tab wraps inside ${modal}`, wrap.ok, wrap.detail);
+    await key('Escape');
+    check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
+  }
+  // Help and Synth modals via keyboard shortcuts (? and H)
+  for (const [code, modal] of [['Slash', 'helpModal'], ['KeyH', 'synthModal']]) {
+    await ev(`document.getElementById('scene').focus()`);
+    await key(code);
+    await waitFor(`!document.getElementById(${JSON.stringify(modal)}).hidden`, `${modal} via ${code}`);
     check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
     wrap = await wraps(modal);
     check(`lifecycle: Tab wraps inside ${modal}`, wrap.ok, wrap.detail);
@@ -166,19 +194,19 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
       check('lifecycle: Help keeps focus when survey progress re-renders it', kept.same && kept.rebuilt && kept.moved, JSON.stringify(kept));
     }
     await key('Escape');
-    check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
+    check(`lifecycle: closing ${modal} returns focus to the world`, !(await visible(modal)) && (await focused()) === 'scene', await focused());
   }
-  for (const [button, modal] of [['codexBtn', 'codexClose'], ['helpBtn', 'helpClose']]) {
-    await click('synthBtn');
+  for (const [openOther, closeBtn] of [[() => click('codexBtn'), 'codexClose'], [() => ev(`window.__lilac.ui.toggleHelp(true)`), 'helpClose']]) {
+    await ev(`window.__lilac.ui.toggleSynth(true)`);
     await click('synthCalibrateBtn');
     const playing = await ev(`window.__lilac.synth.mode === 'playing' && window.__lilac.synth._timers.length > 0`);
-    await click(button);
+    await openOther();
     const stopped = await ev(`window.__lilac.synth.mode === 'free' && window.__lilac.synth._timers.length === 0`);
-    check(`lifecycle: opening ${button} cancels synth calibration`, playing && stopped);
-    await click(modal);
+    check(`lifecycle: opening ${closeBtn} cancels synth calibration`, playing && stopped);
+    await click(closeBtn);
   }
   const chord = await ev(`(async () => {
-    document.getElementById('synthBtn').click();
+    window.__lilac.ui.toggleSynth(true);
     const synth = window.__lilac.synth;
     const press = synth.pressPad;
     let presses = 0;
@@ -188,7 +216,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
       document.getElementById('synthClose').click();
       await new Promise(r => setTimeout(r, 300));
       const afterClose = presses;
-      document.getElementById('synthBtn').click();
+      window.__lilac.ui.toggleSynth(true);
       document.getElementById('synthCalibrateBtn').click();
       synth.mode = 'listening';
       document.getElementById('synthChordBtn').click();
@@ -202,14 +230,14 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   check('lifecycle: closing Synth cancels all preview chord notes', chord.afterClose === 0, chord.afterClose);
   check('lifecycle: preview chord is ignored during calibration', chord.duringCalibration === 0, chord.duringCalibration);
   // Touch / narrow-viewport path: Synth and Photo Mode reachable via Command Hub -> World & Travel without keyboard shortcuts.
-  await click('infoBtn');
-  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub via infoBtn');
+  await click('hubBtn');
+  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub via hubBtn');
   await ev(`document.querySelector('[data-hub-tab="world"]').click()`);
   await click('openSynthPanel');
   check('lifecycle: Command Hub opens Crystal Synth and closes Hub', await visible('synthModal') && !(await visible('panel')));
   await click('synthClose');
-  await click('infoBtn');
-  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub reopened via infoBtn');
+  await click('hubBtn');
+  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub reopened via hubBtn');
   await ev(`document.querySelector('[data-hub-tab="world"]').click()`);
   await click('openPhotoPanel');
   check('lifecycle: Command Hub opens Photo Mode and closes Hub', await ev(`document.body.classList.contains('photo-mode')`) && !(await visible('panel')));

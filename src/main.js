@@ -340,8 +340,8 @@ function applySky() {
 
 // What each held tool does: gamepad(g), keyboard and mouse, touch.
 const TOOL_HINT = {
-  multitool: [(g) => `Hold ${g.RT} to mine · ${g.LT} zoom`, 'Hold LMB or X to mine · RMB aim · R vent', 'Hold MINE on a crystal or boulder · drag to aim'],
-  blaster: [(g) => `Hold ${g.RT} to fire · ${g.LT} precision aim`, 'LMB fire · RMB + fire lance · R vent', 'Hold FIRE · drag to aim'],
+  multitool: [(g) => `Hold ${g.RT} to mine · ${g.LT} zoom`, 'Hold LMB or X to mine · RMB or 4 aim · R vent', 'Hold MINE on a crystal or boulder · drag to aim'],
+  blaster: [(g) => `Hold ${g.RT} to fire · ${g.LT} precision aim`, 'LMB or X fire · Hold RMB or 4, then fire for lance · R vent', 'Hold FIRE · drag to aim'],
   grapple: [(g) => `Hold ${g.RT} to hook & reel, release to fling`, 'Hold left mouse or X to reel in · let go to fling', 'Hold HOOK to reel in · let go to fling'],
 };
 function hintText() {
@@ -374,7 +374,7 @@ function hintText() {
         : `Left stick move · ${g.L3} sprint · ${g.R3} view · ${g.X} interact · ${g.LB} radar · ${g.View} skills · ${g.Menu} settings`;
     }
   }
-  if (m === 'sit') return isTouch ? 'Command Chair · drag to look · STAND to get up' : 'Command Chair · drag or move mouse to look · WASD or E to stand up';
+  if (m === 'sit') return isTouch ? 'Command Chair · drag to look · STAND to get up' : 'Command Chair · arrows or mouse to look · WASD or E to stand up';
   if (m === 'drive') return isTouch ? 'Left thumb drives, push further to boost · tap a marker to steer for it · EXIT to get out' : 'W/S drive · A/D steer · Shift turbo · X drift · Space jump · Q radar · L lights · E exit';
   if (m === 'fly') {
     if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
@@ -384,10 +384,10 @@ function hintText() {
       ? 'Left thumb flies, push further to boost · right thumb aims · tap a marker to turn to it · PING marks what is near'
       : 'WASD fly · Space/Shift ↑↓ · R boost · X brake · Z roll · LMB fire · RMB missile · C swap · V view · Y galaxy';
   }
-  if (m === 'eva') return isTouch ? 'Left thumb flies · right thumb looks · tap a marker to turn to it' : 'WASD thrust · mouse look · Space/Shift up/down · L helmet lamp · E calibrate node · Q ping nodes · F return to the airlock';
-  if (m === 'outside') return isTouch ? 'Outside view · drag to orbit · INSIDE to go back' : 'Outside view · drag to orbit · scroll to zoom · O to go back inside';
+  if (m === 'eva') return isTouch ? 'Left thumb flies · right thumb looks · tap a marker to turn to it' : 'WASD thrust · arrows or mouse look · Space/Shift up/down · L helmet lamp · E calibrate node · Q ping nodes · F return to the airlock';
+  if (m === 'outside') return isTouch ? 'Outside view · drag to orbit · INSIDE to go back' : 'Outside view · drag or use arrows to orbit · scroll to zoom · O to go back inside';
   if (m === 'cinematic') return 'Drifting through the bay · change the view mode to take control';
-  if (m === 'gaze') return 'Drag to look out over the frontier · scroll to zoom';
+  if (m === 'gaze') return isTouch ? 'Drag to look out over the frontier · scroll to zoom' : 'Drag or use arrows to look · scroll to zoom';
   const pad = activePad();
   if (pad === 'pod') return isTouch ? 'TRANSIT to beam up to the Shearwater · SURVEY for the Field Survey Codex' : 'T to transit to the Shearwater · K for Field Survey Codex';
   if (pad === 'starship') return isTouch ? 'TRANSIT to return to Kestrel Outpost · explore Deck 01 & Deck 02' : 'T to return to Kestrel Outpost · O for outside view · explore Deck 01 & Deck 02';
@@ -395,9 +395,9 @@ function hintText() {
   if (gear?.ready) return isTouch ? TOOL_HINT[gear.tool][2] : `${TOOL_HINT[gear.tool][1]} · ${GEAR[gear.tool].tool} holster · B pack`;
   const fly = pack?.has('jetpack');
   if (isTouch) return `Left thumb walks, push further to run · right thumb looks · ${!inOpen() ? 'tap a thing to use it' : fly ? 'JUMP, then hold to fly' : 'PING finds crystals'}`;
-  if (controls.locked) return inOpen() ? `WASD move · Space jump${fly ? ', hold to fly' : ''} · E interact / board · B pack · Q radar · N map · ? help` : 'WASD move · E interact / board · Q radar · N map · J missions · ? help · K codex · Esc release';
-  if (controls.lockUnavailable) return 'Hold & drag to look · WASD move · E interact · Q radar · ? help · K codex';
-  return 'Click to explore · WASD + mouse · E interact · N map · ? help · K codex';
+  if (controls.locked) return inOpen() ? `WASD move · arrows look · Space jump${fly ? ', hold to fly' : ''} · E interact / board · B pack · Q radar · N map · ? help` : 'WASD move · arrows look · E interact / board · Q radar · N map · J missions · ? help · K codex · Esc release';
+  if (controls.lockUnavailable) return 'Arrows or drag to look · WASD move · E interact · Q radar · ? help · K codex';
+  return 'Click for mouse look · arrows look · WASD move · E interact · N map · ? help · K codex';
 }
 
 function apply(key, value, { persist = true } = {}) {
@@ -1801,7 +1801,6 @@ function syncSkills() {
     visorScanner.skillYieldMul = sk.yieldMul;
   }
   if (weather) weather.skillBonus = sk.stormMul;
-  if (controls) controls.speed = settings.pace * sk.speedMul;
   ui.renderHub(codex, { pack });
 }
 
@@ -2708,8 +2707,8 @@ async function build() {
     onStart: startExpedition,
     onOperation: startOperation,
     onResume: () => setPaused(false),
-    onSettings: () => { menu.showPause(false); ui.setHubTab('settings'); ui.togglePanel(true); },
-    onControls: () => { menu.showPause(false); ui.setHubTab('controls'); ui.togglePanel(true); },
+    onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
+    onControls: () => { menu.showPause(false); ui.openHub('controls'); },
     onTitle: () => { menu.showPause(false); openTitle(); },
     onChange: () => ui._notifyModal(),
   });
@@ -2824,7 +2823,6 @@ async function build() {
   interactables = new Interactables(scene);
   life = new LivingWorld(scene, { mats, outside, pod, starship, skyRig: outside.skyRig, rng: rng(8080) });
   orbs = new GravOrbSystem(scene, starship.interior, {
-    mats,
     // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
     camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
     groundHeight,
@@ -3699,16 +3697,12 @@ async function build() {
       updateGoal, get way() { return way; }, get pinned() { return pinned; },
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,
       runSpeedrun: async (opts = {}) => {
-        const was = speedrunActive;
+        const m = await import('./speedrun.js');
         speedrunActive = true;
         codex.persist = false;
-        try {
-          const m = await import('./speedrun.js');
-          return await m.runSpeedrun(speedrunCtx(), opts);
-        } finally {
-          speedrunActive = was;
-          codex.persist = !was;
-        }
+        baseBuild.persist = false;
+        // The in-memory world is no longer the player's expedition; saving resumes on reload.
+        return await m.runSpeedrun(speedrunCtx(), opts);
       },
     };
   }
@@ -3955,7 +3949,7 @@ function updateNavMarkers(now) {
   }
   const flying = controls.mode === 'fly', orbital = flying && shuttle.space > 0.35;
   // A closed mission card hides the guide too, except where the goal line stands in for it.
-  const wanted = settings.guide && (isTouch || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
+  const wanted = settings.guide && (isTouch || !ui.goalBar?.hidden || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
   // What the prompt already offers needs no marker.
   const inHand = (t) => interactables.active?.id === t.id || ((t.id === 'pad' || t.id === 'lift') && !intro.running && activePad());
   const targets = [];
@@ -4280,7 +4274,7 @@ function updateSurface(dt, t) {
       ui.showStyle('AUTO-HARVESTER', '+5 QUARTZ · +5 GOLD', 'amber');
     },
   });
-  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && Boolean(controls.ads || controls.adsMouse);
+  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && controls.aiming;
   let bioHit = null;
   if (visorScanner) {
     camera.getWorldDirection(_camFwd);
@@ -4304,7 +4298,7 @@ function updateSurface(dt, t) {
       thirdPerson: controls.thirdPerson,
       visible: showRig && !fade && !intro.running,
       tool: gear.ready ? gear.tool : null,
-      ads: Boolean(controls.ads || controls.adsMouse),
+      ads: controls.aiming,
       recoil: gear._kick || 0,
       shieldFrac: gear.shield / Math.max(1, gear.shieldMax),
       fuelFrac: controls.jetFuel ?? 1,

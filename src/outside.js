@@ -7,7 +7,7 @@ const aw = AIRLOCK.x1 - AIRLOCK.x0;
 import { HALL } from './hallway.js';
 import { POD } from './annex.js';
 import { moteTexture } from './textures.js';
-import { mergeGeometries } from './builder.js';
+import { mergeGeometries, cloneUnitCone } from './builder.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
 import { FRONTIER_EXCLUSIONS } from './geysers.js';
@@ -175,6 +175,101 @@ function addRingPulse(group, x, y, z, { color, inner, outer, segs, lift, dur, gr
         ring.scale.setScalar(1 + u * grow);
         ringMat.opacity = (1 - u) * opacity;
         if (u >= 1) { t = 1; ring.visible = false; ring.scale.setScalar(1); ringMat.opacity = 0; }
+      }
+    },
+  };
+}
+
+// A horizontal veil with its own material so each landmark can breathe.
+function addRimVeil(parent, { light, color, opacity, radius, tube, segments, y }) {
+  const mat = light.clone();
+  mat.transparent = true;
+  mat.opacity = opacity;
+  if (color !== undefined) mat.color.setHex(color);
+  const mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 6, segments), mat);
+  mesh.rotation.x = Math.PI / 2;
+  mesh.position.y = y;
+  parent.add(mesh);
+  return { mesh, mat };
+}
+
+function addHalo(parent, { map = moteTexture(), color, opacity, x = 0, y, size }) {
+  const mat = new THREE.SpriteMaterial({ map, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending });
+  const sprite = new THREE.Sprite(mat);
+  sprite.layers.set(1);
+  sprite.position.set(x, y, 0);
+  sprite.scale.set(size, size, 1);
+  parent.add(sprite);
+  return { sprite, mat };
+}
+
+// Reuses a pool for a one-shot burst. Age drives the trajectory and fade;
+// the landmark's clock supplies the flicker phase.
+function addMoteBurst(parent, { map = moteTexture(), color, count, x = 0, y, fall, size, grow, opacity, flicker, motion }) {
+  const {
+    seedStep, duration, durationStep, spread, sway, rise, riseStep, spin, spinStep,
+    xSwayRate = 1.9, zSpreadRate = 1.37, zSwayRate = 0.77,
+  } = motion;
+  const motes = [];
+  for (let i = 0; i < count; i++) {
+    const mat = new THREE.SpriteMaterial({ map, color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    const mote = new THREE.Sprite(mat);
+    mote.layers.set(1);
+    mote.visible = false;
+    const seed = i * seedStep;
+    mote.userData = {
+      age: 99,
+      dur: duration + (i % 4) * durationStep,
+      vel: new THREE.Vector3(
+        Math.cos(seed) * spread + Math.sin(seed * xSwayRate) * sway,
+        rise + (i % 3) * riseStep,
+        Math.sin(seed * zSpreadRate) * spread + Math.cos(seed * zSwayRate) * sway,
+      ),
+      spin: (i % 2 === 0 ? 1 : -1) * (spin + (i % 3) * spinStep),
+    };
+    parent.add(mote);
+    motes.push(mote);
+  }
+  return {
+    motes,
+    pulse() {
+      for (const mote of motes) {
+        const u = mote.userData;
+        u.age = 0;
+        mote.visible = true;
+        mote.position.set(x, y, 0);
+        mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
+        mote.material.opacity = opacity;
+      }
+    },
+    update(dt, time) {
+      for (const mote of motes) {
+        const u = mote.userData;
+        if (u.age >= u.dur) {
+          if (mote.visible) {
+            mote.visible = false;
+            mote.material.opacity = 0;
+          }
+          continue;
+        }
+        u.age += dt;
+        const t = Math.min(1, u.age / u.dur);
+        mote.position.set(x + u.vel.x * u.age, y + u.vel.y * u.age - fall * u.age * u.age, u.vel.z * u.age);
+        const scale = size + t * grow;
+        mote.scale.set(scale, scale, 1);
+        mote.material.opacity = (1 - t) * opacity * (0.5 + 0.5 * Math.sin(time * flicker + u.spin));
+        mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t * u.spin;
+        if (t >= 1) {
+          mote.visible = false;
+          mote.material.opacity = 0;
+        }
+      }
+    },
+    reset() {
+      for (const mote of motes) {
+        mote.userData.age = 99;
+        mote.visible = false;
+        mote.material.opacity = 0;
       }
     },
   };
@@ -1320,14 +1415,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   dialBand.position.y = 0.42 + 2.35 + 0.10;
   dialGroup.add(dialBand);
   // A thin warm rim-veil at the dais edge, brightening as the dial shimmers.
-  const dialRimMat = mats.light.clone();
-  dialRimMat.transparent = true;
-  dialRimMat.opacity = 0.12;
-  dialRimMat.color.setHex(0xffe2a8);
-  const dialRim = new THREE.Mesh(new THREE.TorusGeometry(3.12, 0.06, 6, 46), dialRimMat);
-  dialRim.rotation.x = Math.PI / 2;
-  dialRim.position.y = 0.46;
-  dialGroup.add(dialRim);
+  const { mesh: dialRim, mat: dialRimMat } = addRimVeil(dialGroup, {
+    light: mats.light, color: 0xffe2a8, opacity: 0.12, radius: 3.12, tube: 0.06, segments: 46, y: 0.46,
+  });
   // The gnomon: a slim post with a light arm and a small tip, parked at the
   // dial's centre. It tracks the sun — a real gnomon, not a painted line — so
   // the dial visibly reads the sky as it sweeps across it.
@@ -1535,14 +1625,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   daisGroup.add(troughLip);
   // A thin teal rim-veil hugging the mound at its foot, brightening as the
   // lagoon reads.
-  const daisRimMat = mats.light.clone();
-  daisRimMat.transparent = true;
-  daisRimMat.opacity = 0.12;
-  daisRimMat.color.setHex(0x8fd8f0);
-  const daisRim = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.045, 6, 40), daisRimMat);
-  daisRim.rotation.x = Math.PI / 2;
-  daisRim.position.y = -0.42;
-  daisGroup.add(daisRim);
+  const { mesh: daisRim, mat: daisRimMat } = addRimVeil(daisGroup, {
+    light: mats.light, color: 0x8fd8f0, opacity: 0.12, radius: 1.42, tube: 0.045, segments: 40, y: -0.42,
+  });
   setLandmarkLayers(daisGroup);
   landmarkParts.push([daisGroup, []]);
   group.add(daisGroup);
@@ -1708,13 +1793,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   driftGroup.add(driftCollar);
   // Frost-vein band on the rim dais — a thin lavender torus that brightens as
   // the circle reads the drift, not a waymark.
-  const driftRimMat = mats.light.clone();
-  driftRimMat.transparent = true;
-  driftRimMat.opacity = 0.14;
-  const driftRim = new THREE.Mesh(new THREE.TorusGeometry(8.35, 0.075, 6, 52), driftRimMat);
-  driftRim.rotation.x = Math.PI / 2;
-  driftRim.position.y = 0.02;
-  driftGroup.add(driftRim);
+  const { mesh: driftRim, mat: driftRimMat } = addRimVeil(driftGroup, {
+    light: mats.light, opacity: 0.14, radius: 8.35, tube: 0.075, segments: 52, y: 0.02,
+  });
   setLandmarkLayers(driftGroup);
   landmarkParts.push([driftGroup, []]);
   group.add(driftGroup);
@@ -1798,13 +1879,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   gateGroup.add(gateCollar);
   // A warm veil of dais rim — a faint amber torus that brightens as the gate
   // reads the dusk, the landmark's equivalent of the driftstones' frost band.
-  const gateRimMat = mats.light.clone();
-  gateRimMat.transparent = true;
-  gateRimMat.opacity = 0.12;
-  const gateRim = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.065, 6, 52), gateRimMat);
-  gateRim.rotation.x = Math.PI / 2;
-  gateRim.position.y = 0.06;
-  gateGroup.add(gateRim);
+  const { mesh: gateRim, mat: gateRimMat } = addRimVeil(gateGroup, {
+    light: mats.light, opacity: 0.12, radius: 6.5, tube: 0.065, segments: 52, y: 0.06,
+  });
   setLandmarkLayers(gateGroup);
   landmarkParts.push([gateGroup, []]);
   group.add(gateGroup);
@@ -1919,13 +1996,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   lanternCap.position.set(-1.30, 2.45, 2.18);
   shelterGroup.add(lanternGlass, lanternCap);
   // A honey rim-veil at the dais edge, brightening as the rest shimmers.
-  const shelterRimMat = mats.light.clone();
-  shelterRimMat.transparent = true;
-  shelterRimMat.opacity = 0.12;
-  const shelterRim = new THREE.Mesh(new THREE.TorusGeometry(4.95, 0.06, 6, 44), shelterRimMat);
-  shelterRim.rotation.x = Math.PI / 2;
-  shelterRim.position.y = 0.08;
-  shelterGroup.add(shelterRim);
+  const { mesh: shelterRim, mat: shelterRimMat } = addRimVeil(shelterGroup, {
+    light: mats.light, opacity: 0.12, radius: 4.95, tube: 0.06, segments: 44, y: 0.08,
+  });
   setLandmarkLayers(shelterGroup);
   landmarkParts.push([shelterGroup, []]);
   group.add(shelterGroup);
@@ -2038,14 +2111,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   wellBucket.add(wellBucketInk);
   wellGroup.add(wellBucket);
   // A cool teal rim-veil at the dais edge, brightening as the well breathes.
-  const wellRimVeilMat = mats.light.clone();
-  wellRimVeilMat.transparent = true;
-  wellRimVeilMat.opacity = 0.12;
-  wellRimVeilMat.color.setHex(0x6fe3d0);
-  const wellRimVeil = new THREE.Mesh(new THREE.TorusGeometry(4.45, 0.06, 6, 44), wellRimVeilMat);
-  wellRimVeil.rotation.x = Math.PI / 2;
-  wellRimVeil.position.y = 0.1;
-  wellGroup.add(wellRimVeil);
+  const { mesh: wellRimVeil, mat: wellRimVeilMat } = addRimVeil(wellGroup, {
+    light: mats.light, color: 0x6fe3d0, opacity: 0.12, radius: 4.45, tube: 0.06, segments: 44, y: 0.1,
+  });
   setLandmarkLayers(wellGroup);
   landmarkParts.push([wellGroup, []]);
   group.add(wellGroup);
@@ -2127,14 +2195,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   quartz.rotation.x = 0.04;
   cragGroup.add(quartz);
   // A thin rose rim-veil at the dais edge, brightening as the crag shimmers.
-  const cragRimMat = mats.light.clone();
-  cragRimMat.transparent = true;
-  cragRimMat.opacity = 0.12;
-  cragRimMat.color.setHex(0xffd0e0);
-  const cragRim = new THREE.Mesh(new THREE.TorusGeometry(4.05, 0.06, 6, 44), cragRimMat);
-  cragRim.rotation.x = Math.PI / 2;
-  cragRim.position.y = 0.08;
-  cragGroup.add(cragRim);
+  const { mesh: cragRim, mat: cragRimMat } = addRimVeil(cragGroup, {
+    light: mats.light, color: 0xffd0e0, opacity: 0.12, radius: 4.05, tube: 0.06, segments: 44, y: 0.08,
+  });
   setLandmarkLayers(cragGroup);
   landmarkParts.push([cragGroup, []]);
   group.add(cragGroup);
@@ -2223,14 +2286,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     cairnRimY += def.h + 0.04;
   }
   // A thin amber rim-veil at the dais edge, brightening as the cairn shimmers.
-  const cairnRimMat = mats.light.clone();
-  cairnRimMat.transparent = true;
-  cairnRimMat.opacity = 0.12;
-  cairnRimMat.color.setHex(0xffd9a0);
-  const cairnRim = new THREE.Mesh(new THREE.TorusGeometry(3.85, 0.06, 6, 44), cairnRimMat);
-  cairnRim.rotation.x = Math.PI / 2;
-  cairnRim.position.y = 0.08;
-  cairnGroup.add(cairnRim);
+  const { mesh: cairnRim, mat: cairnRimMat } = addRimVeil(cairnGroup, {
+    light: mats.light, color: 0xffd9a0, opacity: 0.12, radius: 3.85, tube: 0.06, segments: 44, y: 0.08,
+  });
   setLandmarkLayers(cairnGroup);
   landmarkParts.push([cairnGroup, []]);
   group.add(cairnGroup);
@@ -2321,14 +2379,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   hornLip.position.set(0, 6.7, 2.75);
   hornGroup.add(hornLip);
   // A thin mint rim-veil at the dais edge, brightening as the horn shimmers.
-  const hornRimMat = mats.light.clone();
-  hornRimMat.transparent = true;
-  hornRimMat.opacity = 0.12;
-  hornRimMat.color.setHex(0xa9e8d0);
-  const hornRim = new THREE.Mesh(new THREE.TorusGeometry(3.05, 0.06, 6, 52), hornRimMat);
-  hornRim.rotation.x = Math.PI / 2;
-  hornRim.position.y = 0.08;
-  hornGroup.add(hornRim);
+  const { mesh: hornRim, mat: hornRimMat } = addRimVeil(hornGroup, {
+    light: mats.light, color: 0xa9e8d0, opacity: 0.12, radius: 3.05, tube: 0.06, segments: 52, y: 0.08,
+  });
   setLandmarkLayers(hornGroup);
   landmarkParts.push([hornGroup, []]);
   group.add(hornGroup);
@@ -2423,14 +2476,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   // A thin pale-violet rim-veil at the dais edge, brightening as the harp
   // shimmers and swells.
-  const harpRimMat = mats.light.clone();
-  harpRimMat.transparent = true;
-  harpRimMat.opacity = 0.12;
-  harpRimMat.color.setHex(0xcabdf3);
-  const harpRim = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.06, 6, 52), harpRimMat);
-  harpRim.rotation.x = Math.PI / 2;
-  harpRim.position.y = 0.08;
-  harpGroup.add(harpRim);
+  const { mesh: harpRim, mat: harpRimMat } = addRimVeil(harpGroup, {
+    light: mats.light, color: 0xcabdf3, opacity: 0.12, radius: 3.3, tube: 0.06, segments: 52, y: 0.08,
+  });
   setLandmarkLayers(harpGroup);
   landmarkParts.push([harpGroup, [...reeds.map((r) => r.mesh)]]);
   group.add(harpGroup);
@@ -2524,37 +2572,22 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   bellGroup.add(bellTap);
   // A thin warm rim-veil hugging the dais edge, brightening as the basin
   // breathes as you near — the one light the dust bell holds.
-  const bellRimMat = mats.light.clone();
-  bellRimMat.transparent = true;
-  bellRimMat.opacity = 0.12;
-  bellRimMat.color.setHex(0xffd8a8);
-  const bellRim = new THREE.Mesh(new THREE.TorusGeometry(5.0, 0.07, 6, 64), bellRimMat);
-  bellRim.rotation.x = Math.PI / 2;
-  bellRim.position.y = 0.08;
-  bellGroup.add(bellRim);
+  const { mesh: bellRim, mat: bellRimMat } = addRimVeil(bellGroup, {
+    light: mats.light, color: 0xffd8a8, opacity: 0.12, radius: 5.0, tube: 0.07, segments: 64, y: 0.08,
+  });
   // The exhale: a pool of fine dust motes that rise and drift outward off
   // the basin the moment the surveyor taps it — a transient burst, never a
   // stored hold, animated on the frame clock and hidden once they settle.
-  const bellMotes = [];
-  const puffTex = moteTexture();
-  for (let i = 0; i < 14; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: puffTex, color: 0xe8d2b0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.391;
-    mote.userData = {
-      age: 99,
-      dur: 1.35 + (i % 4) * 0.22,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.15 + Math.sin(seed * 1.7) * 0.7, 1.35 + (i % 3) * 0.42, Math.sin(seed * 1.31) * 1.15 + Math.cos(seed * 0.83) * 0.7),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.6 + (i % 3) * 0.5),
-    };
-    bellGroup.add(mote);
-    bellMotes.push(mote);
-  }
+  const bellBurst = addMoteBurst(bellGroup, {
+    color: 0xe8d2b0, count: 14, y: 0.45, fall: 0.35,
+    size: 1.5, grow: 4.6, opacity: 0.32, flicker: 9.0,
+    motion: {
+      seedStep: 2.391, duration: 1.35, durationStep: 0.22, spread: 1.15, sway: 0.7,
+      rise: 1.35, riseStep: 0.42, spin: 1.6, spinStep: 0.5, xSwayRate: 1.7, zSpreadRate: 1.31, zSwayRate: 0.83,
+    },
+  });
   setLandmarkLayers(bellGroup);
   landmarkParts.push([bellGroup, []]);
-  for (const mote of bellMotes) mote.layers.set(1);
   group.add(bellGroup);
   const bellPulse = addRingPulse(group, BELL.x, bellY, BELL.z, { color: 0xffd8a8, inner: 2.2, outer: 2.95, segs: 64, lift: 0.30, dur: 3.0, grow: 6.0, opacity: 0.38 });
   // Keep the tap stone clear of the player's approach — the bell is a quiet
@@ -2573,29 +2606,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     bellGlow = damp(bellGlow, target, 2.2, dt);
     bellRimMat.opacity = 0.12 + bellGlow * 0.38;
     bellTap.material.emissive.setHex(0xffb968).multiplyScalar(0.30 + bellGlow * 0.62);
-    for (const mote of bellMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.45 + u.vel.y * u.age - 0.35 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.5 + t01 * 4.6;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.32 * (0.5 + 0.5 * Math.sin(bellTime * 9.0 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    bellBurst.update(dt, bellTime);
   };
   const pulseBell = () => {
     bellPulse.pulse();
-    for (const mote of bellMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.45, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.32;
-    }
+    bellBurst.pulse();
   };
   const resetBell = () => {
     bellPulse.reset?.();
@@ -2603,11 +2618,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     bellTime = 0;
     bellRimMat.opacity = 0.12;
     bellTap.material.emissive.setHex(0xffb968).multiplyScalar(0.30);
-    for (const mote of bellMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    bellBurst.reset();
   };
 
   // --- The Hearth: a cold fire ring on the open western plains, the one
@@ -2685,43 +2696,27 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   // A soft additive halo over the fire — warm and low, sized like a held
   // glow inside the flame, faded with distance like everything else.
-  const haloMat = new THREE.SpriteMaterial({ map: emberTex, color: 0xffa14d, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const fireHalo = new THREE.Sprite(haloMat);
-  fireHalo.layers.set(1);
-  fireHalo.position.set(0, 0.95, 0);
-  fireHalo.scale.set(2.6, 2.6, 1);
-  hearthGroup.add(fireHalo);
+  const { sprite: fireHalo, mat: haloMat } = addHalo(hearthGroup, {
+    map: emberTex, color: 0xffa14d, opacity: 0.10, y: 0.95, size: 2.6,
+  });
   // A warm rim-veil hugging the dais edge, brightening as the hearth breathes.
-  const hearthRimMat = mats.light.clone();
-  hearthRimMat.transparent = true;
-  hearthRimMat.opacity = 0.12;
-  hearthRimMat.color.setHex(0xffc98a);
-  const hearthRim = new THREE.Mesh(new THREE.TorusGeometry(4.5, 0.06, 6, 64), hearthRimMat);
-  hearthRim.rotation.x = Math.PI / 2;
-  hearthRim.position.y = 0.08;
-  hearthGroup.add(hearthRim);
+  const { mesh: hearthRim, mat: hearthRimMat } = addRimVeil(hearthGroup, {
+    light: mats.light, color: 0xffc98a, opacity: 0.12, radius: 4.5, tube: 0.06, segments: 64, y: 0.08,
+  });
   // The stoke burst: a pool of fine embers that rise off the bed the moment
   // the surveyor stokes the fire — a transient of light, never a stored hold,
   // animated on the frame clock and hidden once they settle.
-  const embers = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: emberTex, color: 0xffd9a8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.53;
-    mote.userData = {
-      age: 99,
-      dur: 1.15 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.05 + Math.sin(seed * 1.9) * 0.62, 1.55 + (i % 3) * 0.52, Math.sin(seed * 1.37) * 1.05 + Math.cos(seed * 0.77) * 0.62),
-      spin: (i % 2 === 0 ? 1 : -1) * (2.1 + (i % 3) * 0.6),
-    };
-    hearthGroup.add(mote);
-    embers.push(mote);
-  }
+  const emberMotion = {
+    seedStep: 2.53, duration: 1.15, durationStep: 0.26, spread: 1.05, sway: 0.62,
+    rise: 1.55, riseStep: 0.52, spin: 2.1, spinStep: 0.6,
+  };
+  const hearthBurst = addMoteBurst(hearthGroup, {
+    map: emberTex, color: 0xffd9a8, count: 12, y: 0.45, fall: 0.42,
+    size: 1.35, grow: 3.9, opacity: 0.34, flicker: 10.0,
+    motion: emberMotion,
+  });
   setLandmarkLayers(hearthGroup);
   landmarkParts.push([hearthGroup, [...tongues]]);
-  for (const mote of embers) mote.layers.set(1);
   group.add(hearthGroup);
   const hearthPulse = addRingPulse(group, HEARTH.x, hearthY, HEARTH.z, { color: 0xffc98a, inner: 1.6, outer: 2.2, segs: 56, lift: 0.26, dur: 2.4, grow: 5.5, opacity: 0.34 });
   // Keep the fire bowl clear of the player's approach — the hearth is a
@@ -2751,29 +2746,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       tongue.scale.set(0.72 + 0.16 * Math.sin(hearthTime * 7.3 + i * 1.9), Math.max(0.05, base * flick), 0.72 + 0.16 * Math.sin(hearthTime * 6.1 + i * 2.3));
       tongue.material.emissive.setHex(0xffb968).multiplyScalar(0.32 + hearthGlow * 0.80 + 0.16 * Math.sin(phase * 1.7));
     }
-    for (const mote of embers) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.45 + u.vel.y * u.age - 0.42 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.35 + t01 * 3.9;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.34 * (0.5 + 0.5 * Math.sin(hearthTime * 10.0 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    hearthBurst.update(dt, hearthTime);
   };
   const pulseHearth = () => {
     hearthPulse.pulse();
-    for (const mote of embers) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.45, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.34;
-    }
+    hearthBurst.pulse();
   };
   const resetHearth = () => {
     hearthPulse.reset?.();
@@ -2787,11 +2764,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       tongues[i].scale.set(0.72, 0.22, 0.72);
       tongues[i].material.emissive.setHex(0xffb968).multiplyScalar(0.32);
     }
-    for (const mote of embers) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    hearthBurst.reset();
   };
 
   // --- The Sunstalk: a living bloom on the open western plains — the one
@@ -2882,43 +2855,23 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // A soft additive halo over the bloom — pale chartreuse, fading with
   // distance like the hearth's halo but brighter and never a held beam.
   const sunstalkTex = moteTexture();
-  const bloomHaloMat = new THREE.SpriteMaterial({ map: sunstalkTex, color: 0xd7f0a2, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const bloomHalo = new THREE.Sprite(bloomHaloMat);
-  bloomHalo.layers.set(1);
-  bloomHalo.position.set(-0.14, 2.56, 0);
-  bloomHalo.scale.set(2.4, 2.4, 1);
-  sunstalkGroup.add(bloomHalo);
+  const { sprite: bloomHalo, mat: bloomHaloMat } = addHalo(sunstalkGroup, {
+    map: sunstalkTex, color: 0xd7f0a2, opacity: 0.10, x: -0.14, y: 2.56, size: 2.4,
+  });
   // A faint rim-veil hugging the dais edge, brightening as the bloom breathes.
-  const sunstalkRimMat = mats.light.clone();
-  sunstalkRimMat.transparent = true;
-  sunstalkRimMat.opacity = 0.12;
-  sunstalkRimMat.color.setHex(0xd7f0a2);
-  const sunstalkRim = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.06, 6, 64), sunstalkRimMat);
-  sunstalkRim.rotation.x = Math.PI / 2;
-  sunstalkRim.position.y = 0.06;
-  sunstalkGroup.add(sunstalkRim);
+  const { mesh: sunstalkRim, mat: sunstalkRimMat } = addRimVeil(sunstalkGroup, {
+    light: mats.light, color: 0xd7f0a2, opacity: 0.12, radius: 1.9, tube: 0.06, segments: 64, y: 0.06,
+  });
   // The pinch burst: a pool of fine pale pollen motes that rise off the
   // bloom the moment the surveyor pinches it — a transient of light, never a
   // stored hold, animated on the frame clock and hidden once they settle.
-  const pollen = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: sunstalkTex, color: 0xe8f5b0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.53;
-    mote.userData = {
-      age: 99,
-      dur: 1.15 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.05 + Math.sin(seed * 1.9) * 0.62, 1.55 + (i % 3) * 0.52, Math.sin(seed * 1.37) * 1.05 + Math.cos(seed * 0.77) * 0.62),
-      spin: (i % 2 === 0 ? 1 : -1) * (2.1 + (i % 3) * 0.6),
-    };
-    sunstalkGroup.add(mote);
-    pollen.push(mote);
-  }
+  const sunstalkBurst = addMoteBurst(sunstalkGroup, {
+    map: sunstalkTex, color: 0xe8f5b0, count: 12, x: -0.14, y: 2.48, fall: 0.55,
+    size: 1.15, grow: 3.2, opacity: 0.30, flicker: 9.0,
+    motion: emberMotion,
+  });
   setLandmarkLayers(sunstalkGroup);
   landmarkParts.push([sunstalkGroup, [bloom]]);
-  for (const mote of pollen) mote.layers.set(1);
   group.add(sunstalkGroup);
   const sunstalkPulse = addRingPulse(group, SUNSTALK.x, sunstalkY, SUNSTALK.z, { color: 0xd7f0a2, inner: 1.5, outer: 2.1, segs: 56, lift: 0.28, dur: 2.4, grow: 5.5, opacity: 0.30 });
   // Keep the stalk and bloom clear of the player's approach — the sunstalk
@@ -2950,29 +2903,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     // The bloom nods with the wind on its own clock, never stored.
     bloom.rotation.x = 0.06 + 0.07 * Math.sin(sunstalkTime * 1.7);
     bloom.rotation.z = 0.05 + 0.06 * Math.sin(sunstalkTime * 1.3 + 2.1);
-    for (const mote of pollen) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(-0.14 + u.vel.x * u.age, 2.48 + u.vel.y * u.age - 0.55 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.15 + t01 * 3.2;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(sunstalkTime * 9.0 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    sunstalkBurst.update(dt, sunstalkTime);
   };
   const pulseSunstalk = () => {
     sunstalkPulse.pulse();
-    for (const mote of pollen) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(-0.14, 2.48, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    sunstalkBurst.pulse();
   };
   const resetSunstalk = () => {
     sunstalkPulse.reset?.();
@@ -2988,11 +2923,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     }
     bloom.rotation.x = 0.06;
     bloom.rotation.z = 0.05;
-    for (const mote of pollen) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    sunstalkBurst.reset();
   };
 
   // --- The Survey Kite: a tall wind-kite on a slim lattice mast on the open
@@ -3101,21 +3032,13 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   // A soft additive halo over the canopy — a pale sky-cyan glint, the
   // landmark's own weather-light, swelling with proximity and the lift.
-  const kiteHaloMat = new THREE.SpriteMaterial({ map: tailTex, color: 0xaff0ff, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const kiteHalo = new THREE.Sprite(kiteHaloMat);
-  kiteHalo.layers.set(1);
-  kiteHalo.position.set(-0.20, 4.86, 0);
-  kiteHalo.scale.set(2.0, 2.0, 1);
-  kiteGroup.add(kiteHalo);
+  const { sprite: kiteHalo, mat: kiteHaloMat } = addHalo(kiteGroup, {
+    map: tailTex, color: 0xaff0ff, opacity: 0.10, x: -0.20, y: 4.86, size: 2.0,
+  });
   // A faint sky-cyan rim-veil hugging the dais edge, brightening with the shimmer.
-  const kiteRimMat = mats.light.clone();
-  kiteRimMat.transparent = true;
-  kiteRimMat.opacity = 0.12;
-  kiteRimMat.color.setHex(0x9fe0ee);
-  const kiteRim = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.06, 6, 52), kiteRimMat);
-  kiteRim.rotation.x = Math.PI / 2;
-  kiteRim.position.y = 0.06;
-  kiteGroup.add(kiteRim);
+  const { mesh: kiteRim, mat: kiteRimMat } = addRimVeil(kiteGroup, {
+    light: mats.light, color: 0x9fe0ee, opacity: 0.12, radius: 2.2, tube: 0.06, segments: 52, y: 0.06,
+  });
   setLandmarkLayers(kiteGroup);
   landmarkParts.push([kiteGroup, [canopyGroup, ...tailLinks.map((l) => l.group)]]);
   for (const mote of tailLinks) { if (mote.link.isMesh) mote.link.layers.set(0); }
@@ -3278,46 +3201,28 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   // A soft additive halo over the mouth — pale periwinkle, swelling with the
   // proximity glow like the kite's halo, never a held signal.
-  const starwellHaloMat = new THREE.SpriteMaterial({ map: moteTexture(), color: 0x9fc4ff, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const starwellHalo = new THREE.Sprite(starwellHaloMat);
-  starwellHalo.layers.set(1);
-  starwellHalo.position.set(0, 0.72, 0);
-  starwellHalo.scale.set(2.0, 2.0, 1);
-  starwellGroup.add(starwellHalo);
+  const { sprite: starwellHalo, mat: starwellHaloMat } = addHalo(starwellGroup, {
+    color: 0x9fc4ff, opacity: 0.10, y: 0.72, size: 2.0,
+  });
   // A faint periwinkle rim-veil hugging the dais edge, brightening as the
   // well breathes.
-  const starwellRimVeilMat = mats.light.clone();
-  starwellRimVeilMat.transparent = true;
-  starwellRimVeilMat.opacity = 0.12;
-  starwellRimVeilMat.color.setHex(0xc9b8ff);
-  const starwellRimVeil = new THREE.Mesh(new THREE.TorusGeometry(3.6, 0.06, 6, 52), starwellRimVeilMat);
-  starwellRimVeil.rotation.x = Math.PI / 2;
-  starwellRimVeil.position.y = 0.06;
-  starwellGroup.add(starwellRimVeil);
+  const { mesh: starwellRimVeil, mat: starwellRimVeilMat } = addRimVeil(starwellGroup, {
+    light: mats.light, color: 0xc9b8ff, opacity: 0.12, radius: 3.6, tube: 0.06, segments: 52, y: 0.06,
+  });
   // The look burst: a pool of pale star motes that rise out of the pool the
   // moment the surveyor looks in — a transient of light, never a stored hold,
   // animated on the frame clock and hidden once they settle.
-  const starwellMotes = [];
-  for (let i = 0; i < 10; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: moteTexture(), color: 0xdfe6ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 3.71;
-    mote.userData = {
-      age: 99,
-      dur: 1.45 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 0.72 + Math.sin(seed * 1.9) * 0.42, 1.42 + (i % 3) * 0.44, Math.sin(seed * 1.37) * 0.72 + Math.cos(seed * 0.77) * 0.42),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 0.55),
-    };
-    starwellGroup.add(mote);
-    starwellMotes.push(mote);
-  }
+  const starwellMotion = {
+    seedStep: 3.71, duration: 1.45, durationStep: 0.26, spread: 0.72, sway: 0.42,
+    rise: 1.42, riseStep: 0.44, spin: 1.8, spinStep: 0.55,
+  };
+  const starwellBurst = addMoteBurst(starwellGroup, {
+    color: 0xdfe6ff, count: 10, y: 0.62, fall: 0.45,
+    size: 1.05, grow: 2.6, opacity: 0.30, flicker: 8.6,
+    motion: starwellMotion,
+  });
   setLandmarkLayers(starwellGroup);
   landmarkParts.push([starwellGroup, []]);
-  for (const star of starwellStars) star.sprite.layers.set(1);
-  for (const mote of starwellMotes) mote.layers.set(1);
-  starwellHalo.layers.set(1);
   group.add(starwellGroup);
   const starwellPulse = addRingPulse(group, STARWELL.x, starwellY, STARWELL.z, { color: 0xc9b8ff, inner: 1.55, outer: 2.05, segs: 52, lift: 0.26, dur: 2.4, grow: 5.6, opacity: 0.30 });
   // Keep the basin and quartz prisms clear of the player's approach — the
@@ -3349,29 +3254,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       const phase = starwellTime * 4.4 + prism.phase;
       prism.mat.emissive.setHex(0xa8c8ff).multiplyScalar(0.40 + starwellGlow * 0.62 + 0.08 * Math.sin(phase));
     }
-    for (const mote of starwellMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.62 + u.vel.y * u.age - 0.45 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.05 + t01 * 2.6;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(starwellTime * 8.6 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    starwellBurst.update(dt, starwellTime);
   };
   const pulseStarwell = () => {
     starwellPulse.pulse();
-    for (const mote of starwellMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.62, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    starwellBurst.pulse();
   };
   const resetStarwell = () => {
     starwellPulse.reset?.();
@@ -3388,11 +3275,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (let i = 0; i < starwellPrisms.length; i++) {
       starwellPrisms[i].mat.emissive.setHex(0xa8c8ff).multiplyScalar(0.40);
     }
-    for (const mote of starwellMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    starwellBurst.reset();
   };
 
   // --- The Hourglass: a tall glass measuring instrument on the open western
@@ -3475,45 +3358,24 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // A soft additive halo around the glass — warm amber, swelling with the
   // proximity glow like the kite's halo, never a held signal.
   const hourTex = moteTexture();
-  const hourHaloMat = new THREE.SpriteMaterial({ map: hourTex, color: 0xffb86e, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const hourHalo = new THREE.Sprite(hourHaloMat);
-  hourHalo.layers.set(1);
-  hourHalo.position.set(0, 1.28, 0);
-  hourHalo.scale.set(2.2, 2.2, 1);
-  hourGroup.add(hourHalo);
+  const { sprite: hourHalo, mat: hourHaloMat } = addHalo(hourGroup, {
+    map: hourTex, color: 0xffb86e, opacity: 0.10, y: 1.28, size: 2.2,
+  });
   // A faint rim-veil hugging the dais edge, brightening as the instrument
   // breathes.
-  const hourRimMat = mats.light.clone();
-  hourRimMat.transparent = true;
-  hourRimMat.opacity = 0.12;
-  hourRimMat.color.setHex(0xffd28a);
-  const hourRim = new THREE.Mesh(new THREE.TorusGeometry(2.72, 0.06, 6, 64), hourRimMat);
-  hourRim.rotation.x = Math.PI / 2;
-  hourRim.position.y = -0.17;
-  hourGroup.add(hourRim);
+  const { mesh: hourRim, mat: hourRimMat } = addRimVeil(hourGroup, {
+    light: mats.light, color: 0xffd28a, opacity: 0.12, radius: 2.72, tube: 0.06, segments: 64, y: -0.17,
+  });
   // The read burst: a pool of fine amber motes that rise off the bulb the
   // moment the surveyor reads the instrument — a transient of light, never a
   // stored hold, animated on the frame clock and hidden once they settle.
-  const hourMotes = [];
-  for (let i = 0; i < 10; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: hourTex, color: 0xffd27e, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 3.71;
-    mote.userData = {
-      age: 99,
-      dur: 1.45 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 0.72 + Math.sin(seed * 1.9) * 0.42, 1.42 + (i % 3) * 0.44, Math.sin(seed * 1.37) * 0.72 + Math.cos(seed * 0.77) * 0.42),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 0.55),
-    };
-    hourGroup.add(mote);
-    hourMotes.push(mote);
-  }
+  const hourBurst = addMoteBurst(hourGroup, {
+    map: hourTex, color: 0xffd27e, count: 10, y: 0.75, fall: 0.45,
+    size: 1.10, grow: 2.6, opacity: 0.30, flicker: 8.6,
+    motion: starwellMotion,
+  });
   setLandmarkLayers(hourGroup);
   landmarkParts.push([hourGroup, [hourSandLower, hourSandUpper]]);
-  for (const mote of hourMotes) mote.layers.set(1);
-  hourHalo.layers.set(1);
   group.add(hourGroup);
   const hourPulse = addRingPulse(group, HOURGLASS.x, hourglassY, HOURGLASS.z, { color: 0xffa860, inner: 1.28, outer: 1.82, segs: 56, lift: 0.24, dur: 2.6, grow: 5.4, opacity: 0.32 });
   // Keep the instrument clear of the player's approach — the hourglass is a
@@ -3545,29 +3407,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     // The stream: a slim filament brightening on a slow tick-beat.
     const beat = Math.pow(Math.max(0, Math.sin(hourTime * 2.3)), 7);
     hourStreamMat.emissive.setHex(0xffd27e).multiplyScalar(0.55 + hourGlow * 0.45 + beat * 0.55);
-    for (const mote of hourMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.75 + u.vel.y * u.age - 0.45 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.10 + t01 * 2.6;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(hourTime * 8.6 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    hourBurst.update(dt, hourTime);
   };
   const pulseHourglass = () => {
     hourPulse.pulse();
-    for (const mote of hourMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.75, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    hourBurst.pulse();
   };
   const resetHourglass = () => {
     hourPulse.reset?.();
@@ -3582,11 +3426,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     hourSandLowerMat.emissive.setHex(0xe8a94e).multiplyScalar(0.34);
     hourSandUpperMat.emissive.setHex(0xf2c265).multiplyScalar(0.34);
     hourStreamMat.emissive.setHex(0xffd27e).multiplyScalar(0.55);
-    for (const mote of hourMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    hourBurst.reset();
   };
 
   // --- The Sage Tree: a lone tall tree on the open western plains — the one
@@ -3678,45 +3518,27 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // A soft additive mint halo over the crown — the one light the tree holds,
   // fading with distance like the kites's halo but deeper and ever-breathing.
   const treeTex = moteTexture();
-  const treeHaloMat = new THREE.SpriteMaterial({ map: treeTex, color: 0x8fe0a8, transparent: true, opacity: 0.08, depthWrite: false, blending: THREE.AdditiveBlending });
-  const treeHalo = new THREE.Sprite(treeHaloMat);
-  treeHalo.layers.set(1);
-  treeHalo.position.set(-0.44, 6.05, 0);
-  treeHalo.scale.set(5.6, 5.6, 1);
-  treeGroup.add(treeHalo);
+  const { sprite: treeHalo, mat: treeHaloMat } = addHalo(treeGroup, {
+    map: treeTex, color: 0x8fe0a8, opacity: 0.08, x: -0.44, y: 6.05, size: 5.6,
+  });
   // A faint mint rim veil hugging the root flare, brightening as the crown
   // breathes.
-  const treeRimMat = mats.light.clone();
-  treeRimMat.transparent = true;
-  treeRimMat.opacity = 0.12;
-  treeRimMat.color.setHex(0x9fe0a8);
-  const treeRim = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.07, 6, 72), treeRimMat);
-  treeRim.rotation.x = Math.PI / 2;
-  treeRim.position.y = 0.02;
-  treeGroup.add(treeRim);
+  const { mesh: treeRim, mat: treeRimMat } = addRimVeil(treeGroup, {
+    light: mats.light, color: 0x9fe0a8, opacity: 0.12, radius: 2.05, tube: 0.07, segments: 72, y: 0.02,
+  });
   // The stir burst: a pool of fine pale-mint leaf motes that rise off the
   // crown the moment the surveyor stirs the tree — a transient of light,
   // never a stored hold, animated on the frame clock and hidden once settled.
-  const leafMotes = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: treeTex, color: 0xc8f0c0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.31;
-    mote.userData = {
-      age: 99,
-      dur: 1.55 + (i % 4) * 0.30,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.15 + Math.sin(seed * 1.9) * 0.72, 1.55 + (i % 3) * 0.46, Math.sin(seed * 1.37) * 1.15 + Math.cos(seed * 0.77) * 0.72),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.9 + (i % 3) * 0.55),
-    };
-    treeGroup.add(mote);
-    leafMotes.push(mote);
-  }
+  const treeBurst = addMoteBurst(treeGroup, {
+    map: treeTex, color: 0xc8f0c0, count: 12, x: -0.44, y: 5.55, fall: 0.5,
+    size: 1.15, grow: 2.9, opacity: 0.30, flicker: 8.2,
+    motion: {
+      seedStep: 2.31, duration: 1.55, durationStep: 0.30, spread: 1.15, sway: 0.72,
+      rise: 1.55, riseStep: 0.46, spin: 1.9, spinStep: 0.55,
+    },
+  });
   setLandmarkLayers(treeGroup);
   landmarkParts.push([treeGroup, [treeCanopy]]);
-  for (const mote of leafMotes) mote.layers.set(1);
-  treeHalo.layers.set(1);
   group.add(treeGroup);
   const treePulse = addRingPulse(group, SAGE_TREE.x, sageY, SAGE_TREE.z, { color: 0x9fe0a8, inner: 1.9, outer: 2.5, segs: 56, lift: 0.22, dur: 2.8, grow: 4.9, opacity: 0.30 });
   // Keep the trunk and the crown clear of the player's approach — the sage
@@ -3748,29 +3570,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     const haloScale = 5.6 + treeGlow * 0.95;
     treeHalo.scale.set(haloScale, haloScale, 1);
     treeRimMat.opacity = 0.12 + treeGlow * 0.38;
-    for (const mote of leafMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(-0.44 + u.vel.x * u.age, 5.55 + u.vel.y * u.age - 0.5 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.15 + t01 * 2.9;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(treeTime * 8.2 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    treeBurst.update(dt, treeTime);
   };
   const pulseSageTree = () => {
     treePulse.pulse();
-    for (const mote of leafMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(-0.44, 5.55, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    treeBurst.pulse();
   };
   const resetSageTree = () => {
     treePulse.reset?.();
@@ -3784,11 +3588,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (const blob of canopyBlobs) {
       blob.material.emissive.setHex(0x1f5a3e).multiplyScalar(0.22);
     }
-    for (const mote of leafMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    treeBurst.reset();
   };
 
   // --- The Glowcap Ring: a ring of pale-teal bioluminescent caps around a
@@ -3866,45 +3666,27 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // carries, fading with distance like the kite's halo but the ring's own
   // night-light, ever-breathing.
   const glowTex = moteTexture();
-  const glowHaloMat = new THREE.SpriteMaterial({ map: glowTex, color: 0x8ff0d8, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const glowHalo = new THREE.Sprite(glowHaloMat);
-  glowHalo.layers.set(1);
-  glowHalo.position.set(0, 1.05, 0);
-  glowHalo.scale.set(2.35, 2.35, 1);
-  glowGroup.add(glowHalo);
+  const { sprite: glowHalo, mat: glowHaloMat } = addHalo(glowGroup, {
+    map: glowTex, color: 0x8ff0d8, opacity: 0.10, y: 1.05, size: 2.35,
+  });
   // A faint teal rim veil hugging the dais edge, brightening as the ring
   // breathes.
-  const glowRimMat = mats.light.clone();
-  glowRimMat.transparent = true;
-  glowRimMat.opacity = 0.12;
-  glowRimMat.color.setHex(0x8ff0d8);
-  const glowRim = new THREE.Mesh(new THREE.TorusGeometry(3.62, 0.06, 6, 64), glowRimMat);
-  glowRim.rotation.x = Math.PI / 2;
-  glowRim.position.y = 0.06;
-  glowGroup.add(glowRim);
+  const { mesh: glowRim, mat: glowRimMat } = addRimVeil(glowGroup, {
+    light: mats.light, color: 0x8ff0d8, opacity: 0.12, radius: 3.62, tube: 0.06, segments: 64, y: 0.06,
+  });
   // The wake burst: a pool of fine pale-teal spore motes that rise off the
   // caps the moment the surveyor wakes the ring — a transient of light,
   // never a stored hold, animated on the frame clock and hidden once settled.
-  const glowMotes = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xbffbe8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.71;
-    mote.userData = {
-      age: 99,
-      dur: 1.5 + (i % 4) * 0.27,
-      vel: new THREE.Vector3(Math.cos(seed) * 0.72 + Math.sin(seed * 1.9) * 0.44, 1.35 + (i % 3) * 0.46, Math.sin(seed * 1.37) * 0.72 + Math.cos(seed * 0.77) * 0.44),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.7 + (i % 3) * 0.55),
-    };
-    glowGroup.add(mote);
-    glowMotes.push(mote);
-  }
+  const glowBurst = addMoteBurst(glowGroup, {
+    map: glowTex, color: 0xbffbe8, count: 12, y: 1.05, fall: 0.45,
+    size: 0.85, grow: 2.4, opacity: 0.30, flicker: 8.8,
+    motion: {
+      seedStep: 2.71, duration: 1.5, durationStep: 0.27, spread: 0.72, sway: 0.44,
+      rise: 1.35, riseStep: 0.46, spin: 1.7, spinStep: 0.55,
+    },
+  });
   setLandmarkLayers(glowGroup);
   landmarkParts.push([glowGroup, []]);
-  for (const mote of glowMotes) mote.layers.set(1);
-  glowHalo.layers.set(1);
   group.add(glowGroup);
   const glowPulse = addRingPulse(group, GLOWCAP.x, glowcapY, GLOWCAP.z, { color: 0x8ff0d8, inner: 1.55, outer: 2.05, segs: 52, lift: 0.24, dur: 2.5, grow: 5.2, opacity: 0.32 });
   // Keep the stump and the caps clear of the player's approach — the glowcap
@@ -3928,29 +3710,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     glowHaloMat.opacity = 0.10 + glowGlow * 0.24 + 0.045 * Math.sin(glowTime * 6.2);
     const haloScale = 2.35 + glowGlow * 0.55;
     glowHalo.scale.set(haloScale, haloScale, 1);
-    for (const mote of glowMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 1.05 + u.vel.y * u.age - 0.45 * u.age * u.age, u.vel.z * u.age);
-      const sc = 0.85 + t01 * 2.4;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(glowTime * 8.8 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    glowBurst.update(dt, glowTime);
   };
   const pulseGlowcap = () => {
     glowPulse.pulse();
-    for (const mote of glowMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 1.05, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    glowBurst.pulse();
   };
   const resetGlowcap = () => {
     glowPulse.reset?.();
@@ -3962,11 +3726,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (const cap of caps) {
       cap.mat.emissive.setHex(0x7fe0c8).multiplyScalar(0.34);
     }
-    for (const mote of glowMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    glowBurst.reset();
   };
 
   // --- The Moth Roost: a quiet cedar post on the open western plains,
@@ -4011,21 +3771,13 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   roostGroup.add(roostHead);
   // A soft warm halo above the head — the frontier's own evening light.
   const roostHaloTex = moteTexture();
-  const roostHaloMat = new THREE.SpriteMaterial({ map: roostHaloTex, color: 0xffd9a0, transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending });
-  const roostHalo = new THREE.Sprite(roostHaloMat);
-  roostHalo.layers.set(1);
-  roostHalo.position.set(0, 2.56, 0);
-  roostHalo.scale.set(1.55, 1.55, 1);
-  roostGroup.add(roostHalo);
+  const { sprite: roostHalo, mat: roostHaloMat } = addHalo(roostGroup, {
+    map: roostHaloTex, color: 0xffd9a0, opacity: 0.07, y: 2.56, size: 1.55,
+  });
   // A faint warm rim veil hugging the dais edge.
-  const roostRimMat = mats.light.clone();
-  roostRimMat.transparent = true;
-  roostRimMat.opacity = 0.12;
-  roostRimMat.color.setHex(0xffd9a0);
-  const roostRim = new THREE.Mesh(new THREE.TorusGeometry(3.02, 0.06, 6, 64), roostRimMat);
-  roostRim.rotation.x = Math.PI / 2;
-  roostRim.position.y = 0.06;
-  roostGroup.add(roostRim);
+  const { mesh: roostRim, mat: roostRimMat } = addRimVeil(roostGroup, {
+    light: mats.light, color: 0xffd9a0, opacity: 0.12, radius: 3.02, tube: 0.06, segments: 64, y: 0.06,
+  });
   // The moths — eight living moths drifting in slow independent orbits
   // around the head, each on its own clock: orbit radius, height, angle,
   // speed, phase and wingbeat rate all differ, so the roost reads as a
@@ -4072,7 +3824,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   setLandmarkLayers(roostGroup);
   landmarkParts.push([roostGroup, []]);
-  roostHalo.layers.set(1);
   group.add(roostGroup);
   const roostPulse = addRingPulse(group, MOTH_ROOST.x, roostY, MOTH_ROOST.z, { color: 0xffd9a0, inner: 1.55, outer: 2.05, segs: 52, lift: 0.24, dur: 2.5, grow: 5.2, opacity: 0.32 });
   // Keep the post and the moths clear of the player's approach — a quiet
@@ -4221,24 +3972,15 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   compassGroup.add(needleGroup);
   // A soft brass halo above the head — the frontier's own way home.
   const compassHaloTex = moteTexture();
-  const compassHaloMat = new THREE.SpriteMaterial({ map: compassHaloTex, color: 0xe8b46a, transparent: true, opacity: 0.09, depthWrite: false, blending: THREE.AdditiveBlending });
-  const compassHalo = new THREE.Sprite(compassHaloMat);
-  compassHalo.layers.set(1);
-  compassHalo.position.set(0, 3.46, 0);
-  compassHalo.scale.set(1.32, 1.32, 1);
-  compassGroup.add(compassHalo);
+  const { sprite: compassHalo, mat: compassHaloMat } = addHalo(compassGroup, {
+    map: compassHaloTex, color: 0xe8b46a, opacity: 0.09, y: 3.46, size: 1.32,
+  });
   // A faint warm rim veil hugging the dais edge.
-  const compassRimMat = mats.light.clone();
-  compassRimMat.transparent = true;
-  compassRimMat.opacity = 0.12;
-  compassRimMat.color.setHex(0xd9a05a);
-  const compassRim = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.06, 6, 46), compassRimMat);
-  compassRim.rotation.x = Math.PI / 2;
-  compassRim.position.y = 0.08;
-  compassGroup.add(compassRim);
+  const { mesh: compassRim, mat: compassRimMat } = addRimVeil(compassGroup, {
+    light: mats.light, color: 0xd9a05a, opacity: 0.12, radius: 2.62, tube: 0.06, segments: 46, y: 0.08,
+  });
   setLandmarkLayers(compassGroup);
   landmarkParts.push([compassGroup, [needleGroup]]);
-  compassHalo.layers.set(1);
   group.add(compassGroup);
   const compassPulse = addRingPulse(group, COMPASS.x, compassY, COMPASS.z, { color: 0xd9a05a, inner: 1.55, outer: 2.05, segs: 52, lift: 0.24, dur: 2.5, grow: 5.2, opacity: 0.32 });
   // Keep the post and the head clear of the player's approach — a quiet
@@ -4361,21 +4103,13 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   orreryGroup.add(orrerySun);
   // A soft warm halo above the sun — the frontier's own small sky.
   const orreryHaloTex = moteTexture();
-  const orreryHaloMat = new THREE.SpriteMaterial({ map: orreryHaloTex, color: 0xffcf8a, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const orreryHalo = new THREE.Sprite(orreryHaloMat);
-  orreryHalo.layers.set(1);
-  orreryHalo.position.set(0, 2.82, 0);
-  orreryHalo.scale.set(1.25, 1.25, 1);
-  orreryGroup.add(orreryHalo);
+  const { sprite: orreryHalo, mat: orreryHaloMat } = addHalo(orreryGroup, {
+    map: orreryHaloTex, color: 0xffcf8a, opacity: 0.10, y: 2.82, size: 1.25,
+  });
   // A faint warm rim veil hugging the dais edge.
-  const orreryRimMat = mats.light.clone();
-  orreryRimMat.transparent = true;
-  orreryRimMat.opacity = 0.12;
-  orreryRimMat.color.setHex(0xe0b06a);
-  const orreryRim = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.06, 6, 46), orreryRimMat);
-  orreryRim.rotation.x = Math.PI / 2;
-  orreryRim.position.y = 0.08;
-  orreryGroup.add(orreryRim);
+  const { mesh: orreryRim, mat: orreryRimMat } = addRimVeil(orreryGroup, {
+    light: mats.light, color: 0xe0b06a, opacity: 0.12, radius: 2.62, tube: 0.06, segments: 46, y: 0.08,
+  });
   // Three planet arms — each a slim brass rod from the sun bead out to a
   // toon-shaded world of its own, on its own speed, phase and tilt, so the
   // instrument reads as a living solar system rather than a clock.
@@ -4412,7 +4146,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   setLandmarkLayers(orreryGroup);
   landmarkParts.push([orreryGroup, []]);
-  orreryHalo.layers.set(1);
   group.add(orreryGroup);
   const orreryPulse = addRingPulse(group, ORRERY.x, orreryY, ORRERY.z, { color: 0xe0b06a, inner: 1.55, outer: 2.05, segs: 52, lift: 0.24, dur: 2.5, grow: 5.2, opacity: 0.32 });
   // Clear the tilted orbits but leave room to fly beneath the canopy.
@@ -4533,24 +4266,15 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   lampGroup.add(lampFinial);
   // A soft warm halo above the cage — the frontier's own night lamp.
   const lampHaloTex = moteTexture();
-  const lampHaloMat = new THREE.SpriteMaterial({ map: lampHaloTex, color: 0xffcf8a, transparent: true, opacity: 0.14, depthWrite: false, blending: THREE.AdditiveBlending });
-  const lampHalo = new THREE.Sprite(lampHaloMat);
-  lampHalo.layers.set(1);
-  lampHalo.position.set(0, 3.66, 0);
-  lampHalo.scale.set(1.55, 1.55, 1);
-  lampGroup.add(lampHalo);
+  const { sprite: lampHalo, mat: lampHaloMat } = addHalo(lampGroup, {
+    map: lampHaloTex, color: 0xffcf8a, opacity: 0.14, y: 3.66, size: 1.55,
+  });
   // A faint warm rim veil hugging the dais edge.
-  const lampRimMat = mats.light.clone();
-  lampRimMat.transparent = true;
-  lampRimMat.opacity = 0.12;
-  lampRimMat.color.setHex(0xe0b06a);
-  const lampRim = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.06, 6, 46), lampRimMat);
-  lampRim.rotation.x = Math.PI / 2;
-  lampRim.position.y = 0.08;
-  lampGroup.add(lampRim);
+  const { mesh: lampRim, mat: lampRimMat } = addRimVeil(lampGroup, {
+    light: mats.light, color: 0xe0b06a, opacity: 0.12, radius: 2.62, tube: 0.06, segments: 46, y: 0.08,
+  });
   setLandmarkLayers(lampGroup);
   landmarkParts.push([lampGroup, []]);
-  lampHalo.layers.set(1);
   group.add(lampGroup);
   const lampPulse = addRingPulse(group, LANTERN_POST.x, lanternY, LANTERN_POST.z, { color: 0xe0b06a, inner: 1.55, outer: 2.05, segs: 52, lift: 0.24, dur: 2.5, grow: 5.2, opacity: 0.32 });
   // Keep the post clear of the player's approach — a quiet place to read the lamp.
@@ -4685,25 +4409,16 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   chimeGroup.add(crownGroup);
   // A soft glacier halo riding the crown — the tree's own still light.
   const chimeTex = moteTexture();
-  const chimeHaloMat = new THREE.SpriteMaterial({ map: chimeTex, color: 0xc4ecf2, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const chimeHalo = new THREE.Sprite(chimeHaloMat);
-  chimeHalo.layers.set(1);
-  chimeHalo.position.set(crownX, crownY + 0.55, 0);
-  chimeHalo.scale.set(2.4, 2.4, 1);
-  chimeGroup.add(chimeHalo);
+  const { sprite: chimeHalo, mat: chimeHaloMat } = addHalo(chimeGroup, {
+    map: chimeTex, color: 0xc4ecf2, opacity: 0.10, x: crownX, y: crownY + 0.55, size: 2.4,
+  });
   // A faint glacier rim veil hugging the dais edge.
-  const chimeRimMat = mats.light.clone();
-  chimeRimMat.transparent = true;
-  chimeRimMat.opacity = 0.12;
-  chimeRimMat.color.setHex(0x9fe0ec);
-  const chimeRim = new THREE.Mesh(new THREE.TorusGeometry(2.12, 0.07, 6, 64), chimeRimMat);
-  chimeRim.rotation.x = Math.PI / 2;
-  chimeRim.position.y = 0.05;
-  chimeGroup.add(chimeRim);
+  const { mesh: chimeRim, mat: chimeRimMat } = addRimVeil(chimeGroup, {
+    light: mats.light, color: 0x9fe0ec, opacity: 0.12, radius: 2.12, tube: 0.07, segments: 64, y: 0.05,
+  });
   setLandmarkLayers(chimeGroup);
   landmarkParts.push([chimeGroup, [crownGroup]]);
   for (const cp of chimePivots) cp.bead.layers.set(0);
-  chimeHalo.layers.set(1);
   group.add(chimeGroup);
   const chimePulse = addRingPulse(group, CHIME_TREE.x, chimeY, CHIME_TREE.z, { color: 0x9fe0ec, inner: 1.9, outer: 2.5, segs: 56, lift: 0.24, dur: 2.7, grow: 5.0, opacity: 0.30 });
   // Keep the trunk and the crown clear of the player's approach — the chime
@@ -4813,24 +4528,15 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   // A soft warm halo over the spine, the fossil's own still light.
   const ribHaloTex = moteTexture();
-  const ribHaloMat = new THREE.SpriteMaterial({ map: ribHaloTex, color: 0xf0ddb8, transparent: true, opacity: 0.10, depthWrite: false, blending: THREE.AdditiveBlending });
-  const ribHalo = new THREE.Sprite(ribHaloMat);
-  ribHalo.layers.set(1);
-  ribHalo.position.set(0, 1.45, 0);
-  ribHalo.scale.set(2.15, 2.15, 1);
-  ribGroup.add(ribHalo);
+  const { sprite: ribHalo, mat: ribHaloMat } = addHalo(ribGroup, {
+    map: ribHaloTex, color: 0xf0ddb8, opacity: 0.10, y: 1.45, size: 2.15,
+  });
   // A faint warm rim veil hugging the dais edge.
-  const ribRimMat = mats.light.clone();
-  ribRimMat.transparent = true;
-  ribRimMat.opacity = 0.12;
-  ribRimMat.color.setHex(0xe8d5b0);
-  const ribRim = new THREE.Mesh(new THREE.TorusGeometry(3.05, 0.07, 6, 48), ribRimMat);
-  ribRim.rotation.x = Math.PI / 2;
-  ribRim.position.y = 0.05;
-  ribGroup.add(ribRim);
+  const { mesh: ribRim, mat: ribRimMat } = addRimVeil(ribGroup, {
+    light: mats.light, color: 0xe8d5b0, opacity: 0.12, radius: 3.05, tube: 0.07, segments: 48, y: 0.05,
+  });
   setLandmarkLayers(ribGroup);
   landmarkParts.push([ribGroup, []]);
-  ribHalo.layers.set(1);
   group.add(ribGroup);
   const ribPulse = addRingPulse(group, RIBCAGE.x, ribY, RIBCAGE.z, { color: 0xf0ddb8, inner: 2.2, outer: 2.8, segs: 56, lift: 0.24, dur: 2.4, grow: 5.0, opacity: 0.30 });
   // Keep the dais and the ribs clear of the player's approach — a place to
@@ -4891,10 +4597,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     const mat = isCyan ? mats.crystalCyan : mats.crystal;
     const n = r.int(3, 6), track = [];
     for (let k = 0; k < n; k++) {
-      const cg = new THREE.ConeGeometry(r.range(0.25, 0.7), r.range(1.2, 3.4), 6);
-      cg.rotateX(r.range(-0.5, 0.5)); cg.rotateZ(r.range(-0.5, 0.5));
-      cg.translate(x + r.range(-1.2, 1.2), gy + 0.6, z + r.range(-1.2, 1.2));
-      pb.add(cg, mat, { angle: 10, track });
+      const rad = r.range(0.25, 0.7), h = r.range(1.2, 3.4);
+      const rotX = r.range(-0.5, 0.5), rotZ = r.range(-0.5, 0.5);
+      const dx = r.range(-1.2, 1.2), dz = r.range(-1.2, 1.2);
+      pb.cone(rad, h, 6, mat, x + dx, gy + 0.6, z + dz, { rotX, rotZ, angle: 10, track });
     }
     pb.cyl(1.6, 2.2, 0.8, 7, mats.rock, x, gy + 0.2, z, { angle: 50 });
     blockers.push({ x, z, r: 2.0 });
@@ -4964,12 +4670,21 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (let k = 0; k < blades; k++) {
       const lean = r.range(0.3, 0.62);
       const len = r.range(0.45, 0.95);
-      const gcone = new THREE.ConeGeometry(r.range(0.12, 0.24), len, 5);
+      const rad = r.range(0.12, 0.24);
+      const yaw = r.range(0, Math.PI * 2);
+      const tx = x + r.range(-0.5, 0.5), tz = z + r.range(-0.5, 0.5);
+      const { geometry: gcone, edges } = cloneUnitCone(rad, len, 5, { angle: 10 });
       gcone.translate(0, len / 2, 0);
       gcone.rotateZ(lean);
-      gcone.rotateY(r.range(0, Math.PI * 2));
-      gcone.translate(x + r.range(-0.5, 0.5), gy - 0.04, z + r.range(-0.5, 0.5));
-      pb.add(gcone, mat, { angle: 10 });
+      gcone.rotateY(yaw);
+      gcone.translate(tx, gy - 0.04, tz);
+      if (edges) {
+        edges.translate(0, len / 2, 0);
+        edges.rotateZ(lean);
+        edges.rotateY(yaw);
+        edges.translate(tx, gy - 0.04, tz);
+      }
+      pb.add(gcone, mat, { angle: 10, edges });
     }
   }
 
@@ -4977,11 +4692,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // every landmark's own footprint.
   const field = bakeField({
     height: groundHeight,
-    clear: (x, z) => {
+    clear: (x, z, h) => {
       const apron = Math.max(-78 - x, x - 46, -50 - z, z - 34); // metres outside the apron
       if (apron < 0) return 0;
       const top = mesaTop(x, z);
-      if (top !== undefined && top > groundHeight(x, z)) return 0;
+      if (top !== undefined && top > h) return 0;
       const road = x > -10 && x < 170 && z > -290 && z < -30 ? smoothstep(3.2, 7, distToRoad(x, z)) : 1;
       return smoothstep(0, 9, apron) * road;
     },
@@ -5171,9 +4886,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       group: lensGroup,
       ring: lensPulse.ring,
       beam: lensPulse.beam,
-      glassMat: lensGlass,
-      rimMat: lensRim,
-      collarMat: lensCollar,
       daisRing: lensDaisRing,
       pulse: lensPulse.pulse,
       hold: lensPulse.hold,
@@ -5194,14 +4906,8 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: DIAL.x, y: dialY, z: DIAL.z,
       radius: DIAL.r,
       group: dialGroup,
-      face: dialFace,
-      ticks: dialTicks,
       gnomon: gnomonGroup,
       shadow: dialShadow,
-      band: dialBand,
-      bandMat: dialBandMat,
-      rim: dialRim,
-      rimMat: dialRimMat,
       ring: dialPulse.ring,
       pulse: pulseDial,
       reset: resetDial,
@@ -5211,10 +4917,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: DRIFT.x, y: driftY, z: DRIFT.z,
       radius: DRIFT.r,
       group: driftGroup,
-      stones: driftStoneMats,
-      hearth: driftHearth,
-      collar: driftCollar,
-      rim: driftRim,
       ring: driftPulse.ring,
       pulse: pulseDrift,
       reset: resetDrift,
@@ -5224,11 +4926,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: GATE.x, y: gateY, z: GATE.z,
       radius: GATE.r,
       group: gateGroup,
-      pillars: gatePillarMats,
-      lintel: gateLintel,
-      keystone: gateKeystone,
-      collar: gateCollar,
-      rim: gateRim,
       ring: gatePulse.ring,
       pulse: pulseGate,
       reset: resetGate,
@@ -5238,13 +4935,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: SHELTER.x, y: shelterY, z: SHELTER.z,
       radius: SHELTER.r,
       group: shelterGroup,
-      roof: shelterRoof,
-      posts: shelterPosts,
-      crates: [crate1, crate2],
-      basin: basin,
-      lantern: lanternGlass,
-      lanternMat: lanternMat,
-      rim: shelterRim,
       ring: shelterPulse.ring,
       pulse: pulseShelter,
       reset: resetShelter,
@@ -5254,15 +4944,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: WELL.x, y: wellY, z: WELL.z,
       radius: WELL.r,
       group: wellGroup,
-      shaft: shaft,
-      mouth: mouth,
-      rim: wellRim,
-      rimVeil: wellRimVeil,
-      post: wellPost,
       beam: wellBeam,
-      rope: wellRope,
-      bucket: wellBucket,
-      rimVeilMat: wellRimVeilMat,
       ring: wellPulse.ring,
       pulse: pulseWell,
       reset: resetWell,
@@ -5272,12 +4954,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: CRAG.x, y: cragY, z: CRAG.z,
       radius: CRAG.r,
       group: cragGroup,
-      slab: cragSlab,
-      shoulder: cragShoulder,
-      quartz: quartz,
-      quartzMat: quartzMat,
-      rim: cragRim,
-      rimMat: cragRimMat,
       ring: cragPulse.ring,
       pulse: pulseCrag,
       reset: resetCrag,
@@ -5287,10 +4963,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: CAIRN.x, y: cairnY, z: CAIRN.z,
       radius: CAIRN.r,
       group: cairnGroup,
-      slabs: cairnSlabs,
-      seamMat: cairnSeamMat,
-      rim: cairnRim,
-      rimMat: cairnRimMat,
       ring: cairnPulse.ring,
       pulse: pulseCairn,
       reset: resetCairn,
@@ -5300,11 +4972,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: HORN.x, y: hornY, z: HORN.z,
       radius: HORN.r,
       group: hornGroup,
-      post: hornPost,
-      bell: hornBell,
       lip: hornLip,
-      lipMat: hornLipMat,
-      rim: hornRim,
       rimMat: hornRimMat,
       ring: hornPulse.ring,
       pulse: pulseHorn,
@@ -5315,10 +4983,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: HARP.x, y: harpY, z: HARP.z,
       radius: HARP.r,
       group: harpGroup,
-      arms: harpArms,
-      cross: harpCross,
       reeds: reeds,
-      rim: harpRim,
       rimMat: harpRimMat,
       ring: harpPulse.ring,
       pulse: pulseHarp,
@@ -5330,11 +4995,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: BELL.r,
       group: bellGroup,
       tap: bellTap,
-      tapMat: bellTap.material,
-      rim: bellRim,
       rimMat: bellRimMat,
       ring: bellPulse.ring,
-      motes: bellMotes,
+      motes: bellBurst.motes,
       pulse: pulseBell,
       reset: resetBell,
       update: updateBell,
@@ -5344,13 +5007,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: HEARTH.r,
       group: hearthGroup,
       bowl: bowl,
-      ember: ember,
-      emberMat: emberMat,
       tongues: tongues,
-      rim: hearthRim,
       rimMat: hearthRimMat,
       ring: hearthPulse.ring,
-      motes: embers,
+      motes: hearthBurst.motes,
       pulse: pulseHearth,
       reset: resetHearth,
       update: updateHearth,
@@ -5361,13 +5021,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       group: sunstalkGroup,
       stalk: stalk,
       bloom: bloom,
-      heart: heart,
-      heartMat: heartMat,
       petals: petals,
-      rim: sunstalkRim,
       rimMat: sunstalkRimMat,
       ring: sunstalkPulse.ring,
-      motes: pollen,
+      motes: sunstalkBurst.motes,
       pulse: pulseSunstalk,
       reset: resetSunstalk,
       update: updateSunstalk,
@@ -5377,16 +5034,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: KITE.r,
       group: kiteGroup,
       mast: mast,
-      capRing: capRing,
       canopy: canopy,
       canopyGroup: canopyGroup,
-      canopyMat: canopyMat,
-      strap: strap,
       tail: tailLinks,
       halo: kiteHalo,
       haloMat: kiteHaloMat,
-      rim: kiteRim,
-      rimMat: kiteRimMat,
       ring: kitePulse.ring,
       pulse: pulseKite,
       reset: resetKite,
@@ -5400,13 +5052,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       sky: starwellSky,
       stars: starwellStars,
       rim: starwellRim,
-      rimMat: starwellRimMat,
       rimVeil: starwellRimVeil,
       rimVeilMat: starwellRimVeilMat,
-      halo: starwellHalo,
       haloMat: starwellHaloMat,
       prisms: starwellPrisms,
-      motes: starwellMotes,
+      motes: starwellBurst.motes,
       ring: starwellPulse.ring,
       pulse: pulseStarwell,
       reset: resetStarwell,
@@ -5420,18 +5070,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       upperBulb: hourUpperBulb,
       waist: hourWaist,
       collar: hourCollar,
-      collarMat: hourCollarMat,
       sandLower: hourSandLower,
-      sandLowerMat: hourSandLowerMat,
       sandUpper: hourSandUpper,
-      sandUpperMat: hourSandUpperMat,
       stream: hourStream,
-      streamMat: hourStreamMat,
       halo: hourHalo,
       haloMat: hourHaloMat,
       rimVeil: hourRim,
       rimVeilMat: hourRimMat,
-      motes: hourMotes,
+      motes: hourBurst.motes,
       ring: hourPulse.ring,
       pulse: pulseHourglass,
       reset: resetHourglass,
@@ -5442,14 +5088,13 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: SAGE_TREE.r,
       group: treeGroup,
       trunk: trunk,
-      trunkMat: trunkMat,
       canopy: treeCanopy,
       blobs: canopyBlobs,
       halo: treeHalo,
       haloMat: treeHaloMat,
       rimVeil: treeRim,
       rimVeilMat: treeRimMat,
-      motes: leafMotes,
+      motes: treeBurst.motes,
       ring: treePulse.ring,
       pulse: pulseSageTree,
       reset: resetSageTree,
@@ -5466,7 +5111,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       haloMat: glowHaloMat,
       rimVeil: glowRim,
       rimVeilMat: glowRimMat,
-      motes: glowMotes,
+      motes: glowBurst.motes,
       ring: glowPulse.ring,
       pulse: pulseGlowcap,
       reset: resetGlowcap,
@@ -5513,7 +5158,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       collar: orreryCollar,
       head: orreryHead,
       sun: orrerySun,
-      sunMat: orrerySunMat,
       arms: arms,
       halo: orreryHalo,
       haloMat: orreryHaloMat,
@@ -5534,7 +5178,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       cage: lampCage,
       cap: lampCap,
       finial: lampFinial,
-      glassMat: lampGlassMat,
       halo: lampHalo,
       haloMat: lampHaloMat,
       rimVeil: lampRim,
@@ -5551,9 +5194,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       trunk: chimeTrunk,
       collar: chimeCollar,
       crown: crownGroup,
-      crownMesh: chimeCrown,
       chimes: chimePivots,
-      chimeGlassMats: chimePivots.map((cp) => cp.glassMat),
       halo: chimeHalo,
       haloMat: chimeHaloMat,
       rimVeil: chimeRim,
@@ -5589,9 +5230,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       cup: { x: cupX, y: daisY + 1.95, z: cupZ },
       daisGroup,
       trough: trough,
-      troughLip,
       post: daisPost,
-      rimVeil: daisRim,
       rimVeilMat: daisRimMat,
       ring: lagoonPulse.ring,
       pulse: pulseLagoon,
@@ -5602,13 +5241,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: HOLLOW.x, y: hollowY, z: HOLLOW.z,
       radius: HOLLOW.r,
       group: hollowShaft,
-      shaft: hollowShaftMesh,
       ring: hollowPulse.ring,
       beam: hollowPulse.beam,
       collar: hollowDais,
-      shard: hollowShard,
-      shardMat: hollowShardMat,
-      daisMat: hollowDaisMat,
       pulse: pulseHollow,
       hold: hollowPulse.hold,
       isHeld: hollowPulse.isHeld,
@@ -5618,8 +5253,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     spire: {
       x: spire.x, y: spireY, z: spire.z,
       group: spireGroup,
-      crystalMat: spireCrystal,
-      daisRing: spireDaisRing,
       pulseRings: choirPulse.rings.map((r) => r.mesh),
       beam: choirPulse.beam,
       pulse: choirPulse.pulse,
