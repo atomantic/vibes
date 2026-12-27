@@ -1,6 +1,7 @@
 // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, driven through the real DOM.
 // The speedrun boots with ?debug=1 and never shows the Title, so this phase navigates the same
 // Chrome to ?title=1 (plus debug=1 only to read state back through window.__lilac).
+import { playActions } from './actionsE2E.mjs';
 import { flyFrontier } from './frontierE2E.mjs';
 
 const SETTINGS_KEY = 'lilac-frontier-settings-v1';
@@ -477,6 +478,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
 
   // Pause menu: open, resume, return to Title, two-click erase guard
   await waitFor(`window.__lilac.controls.grounded`, 'player grounded after Continue');
+  checks.push(...await ev(`(${playActions.toString()})()`));
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu after Continue');
   check('lifecycle: Pause menu visible', await visible('pauseMenu'));

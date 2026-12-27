@@ -5047,6 +5047,9 @@ function loop(now) {
       }
     }
   } catch (err) {
+    // A frame can run on a lost context before its event arrives. The event
+    // handlers below recover from that, so it must not fault the game for good.
+    if (renderer.getContext().isContextLost()) return;
     faulted = true;
     stopLoop();
     console.error(err);

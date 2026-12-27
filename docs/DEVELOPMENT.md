@@ -68,6 +68,11 @@ if it is somewhere unusual. After the expedition it reuses the same Chrome for
 routes, every twist's scenery kit and HUD gauge, and the finish, personal-best
 and ghost lifecycle, stepping the simulation rather than waiting on the clock.
 
+Once that pass has continued an expedition it runs `test/actionsE2E.mjs`,
+which checks that `main.js` connects the player to the modules: mouse capture
+and pausing, the arcade reward, F beside the shuttle, crash pods, a deploy and
+a restored graphics context.
+
 The lifecycle pass also runs `test/frontierE2E.mjs` with a synthetic
 standard-mapping DualSense. It starts Last Light, checks the pack, flies
 to the Empty Arch, returns to KSO-R4, destroys the flagship, tunes both
