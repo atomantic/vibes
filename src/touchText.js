@@ -35,6 +35,7 @@ const RULES = [
   [/\bpressing E\b/g, 'tapping the action button'],
   [/\b(P|p)ress E\b/g, (_, p) => `${p === 'P' ? 'Tap' : 'tap'} the action button`],
   [/lift off with Space/g, 'lift off with UP'],
+  [/Hold LMB \/ R2 on/g, 'Hold BEAM on'],
   [/ in Codex, K\)/g, ' in the Codex)'],
   [/\[[A-Z?]\] /g, ''],
   [/ \([A-Z?]\)/g, ''],

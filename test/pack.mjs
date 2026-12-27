@@ -131,4 +131,25 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     assert.ok(page.includes(`data-pack-tab="${tab}" aria-pressed="true"`));
   }
 }
+// A discovery reward is paid once across tabs, whole or not at all.
+{
+  const a = new Pack(new Codex()), b = new Pack(new Codex());
+  const done = (c) => c.milestones.has('monolith');
+  const give = { sungold: 15, quartz: 15 };
+  a.add('ferrite', 7 * STACK);
+  assert.equal(a.payOnce(done, give), 'full');
+  assert.equal(a.count('sungold') + a.count('quartz'), 0, 'a full pack takes no part of the reward');
+  assert.ok(!a.codex.milestones.has('monolith'));
+  a.drop('ferrite', STACK);
+  assert.equal(a.payOnce(done, give), 'paid');
+  a.codex.unlockMilestone('monolith');
+  assert.equal(b.payOnce(done, give), 'known', 'the other tab reads the saved record');
+  assert.equal(b.count('sungold'), 15);
+  assert.equal(b.count('quartz'), 15);
+  a.codex.reset();
+  assert.equal(b.payOnce(done, give), 'paid', 'a new expedition can claim again without a reload');
+  assert.equal(b.count('sungold'), 15);
+  b.codex.reset();
+}
+
 console.log('pack: caches, refining, reserves, equipment and pack pages passed');

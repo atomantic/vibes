@@ -4,7 +4,7 @@ import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { renderReceiver } from './receiver.js';
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
-import { trapFocus, releaseFocus } from './focusTrap.js';
+import { trapFocus, releaseFocus, keepFocus } from './focusTrap.js';
 import { isTouch, keyText } from './touchText.js';
 import { UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
@@ -169,7 +169,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -584,6 +584,7 @@ export class UI {
     this.driftBtn = this.$('driftBtn');
     this.missileBtn = this.$('missileBtn');
     this.swapWeaponBtn = this.$('swapWeaponBtn');
+    this.rollBtn = this.$('rollBtn');
     this.actionBtn = this.$('actionBtn');
     this._lamp = false;
     this._action = null;
@@ -620,6 +621,12 @@ export class UI {
       e.preventDefault();
       handlers.onSwapWeapon?.();
     });
+    this.rollBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onRoll?.();
+    });
+    // Keyboard and screen-reader activation arrive as a click with no pointer press.
+    this.rollBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onRoll?.(); });
     this.actionBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this._action?.run();
@@ -1528,6 +1535,7 @@ export class UI {
     if (this.ventBtn) this.ventBtn.hidden = true;
     if (this.missileBtn) this.missileBtn.hidden = true;
     if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
+    if (this.rollBtn) this.rollBtn.hidden = true;
     if (this.fireBtn && (!this.isTouch || (mode !== 'walk' && mode !== 'drive' && mode !== 'fly'))) {
       this.fireBtn.hidden = true;
     }
@@ -1574,6 +1582,7 @@ export class UI {
     set('air', showAir, (v) => {
       if (this.missileBtn) this.missileBtn.hidden = !v;
       if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;
+      if (this.rollBtn) this.rollBtn.hidden = !v;
       if (!v) {
         this._releaseMissile?.();
         if (mode === 'fly') this._releaseFire?.();
@@ -1645,7 +1654,7 @@ export class UI {
     }
     if (!this.zoneBanner || !title) return;
     this.zoneBannerTitle.textContent = title;
-    this.zoneBannerSub.textContent = sub || '';
+    this.zoneBannerSub.textContent = keyText(sub || '');
     // Cancel any prior fade-out/rAF so a stale callback can't hide the new banner.
     clearTimeout(this._zoneTimer);
     clearTimeout(this._zoneFadeTimer);
@@ -1840,6 +1849,10 @@ export class UI {
   }
 
   renderCodex(codex, waypoints = [], onPin = null, missionState = null) {
+    keepFocus(this.codexBody, () => this._renderCodex(codex, waypoints, onPin, missionState));
+  }
+
+  _renderCodex(codex, waypoints, onPin, missionState) {
     if (!codex) return;
     this._lastCodexArgs = { codex, waypoints, onPin, missionState };
     const sum = codex.summary();
@@ -2054,6 +2067,13 @@ export class UI {
   togglePhotoMode(force) {
     this.photoMode = force ?? !this.photoMode;
     document.body.classList.toggle('photo-mode', this.photoMode);
+    // Photo Mode hides the HUD with visibility, so a focused HUD button would
+    // strand focus on an invisible element. Move it to the scene instead.
+    const active = document.activeElement;
+    if (this.photoMode && active && active !== document.body && getComputedStyle(active).visibility === 'hidden') {
+      active.blur();
+      this.$('scene')?.focus();
+    }
     if (this.photoCaptureStrip) this.photoCaptureStrip.setAttribute('aria-hidden', String(!this.photoMode));
     for (const id of ['photoCaptureBtn', 'photoExitBtn', 'photoFilterBtn', 'photoSun', 'photoFov']) {
       const el = this.$(id);
@@ -2169,6 +2189,10 @@ export class UI {
   }
 
   renderStarshipHangar() {
+    keepFocus(this.panel, () => this._renderStarshipHangar());
+  }
+
+  _renderStarshipHangar() {
     const curClass = this.settings.shipClass || 'fighter';
     const curTheme = this.settings.shipTheme || 'kestrel';
     const spec = getShipClass(curClass);
@@ -2487,6 +2511,10 @@ export class UI {
   }
 
   renderHub(codex, { pack } = {}) {
+    keepFocus(this.panel, () => this._renderHub(codex, { pack }));
+  }
+
+  _renderHub(codex, { pack }) {
     if (!codex) return;
     const prog = computePilotProgress(codex);
     const mods = computeSkillMods(codex);

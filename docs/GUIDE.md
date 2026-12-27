@@ -67,6 +67,8 @@ For a short overview see the [README](../README.md).
 | Tap a thing (touch) | Use it, if it is within reach | Scan it | | Recalibrate or use it |
 | Tap a marker or an arrow (touch) | Turn to it | Steer for it | Steer for it, and slow down on the way in | Turn to it |
 | Tool strip and MINE / FIRE / HOOK (touch) | Tap a tool to hold it, hold the orange button to use it and drag on it to aim; the bag opens the Field Pack | | | |
+| FIRE (touch) | | Fire the roof turret, drag on it to aim | Fire in flight (reads BEAM with the mining beam), drag on it to aim | |
+| ROLL (touch) | | | Barrel roll in flight, to dodge the railgun | |
 | LAMP (touch) | | | | Toggle helmet lamp |
 | ACTION (touch) | Context action for whatever the reticle is on; the label changes with the target (SCAN, USE, SIT, STAND, BOARD, RING, PLAY, and so on) | SCAN or EXIT | DOCK, LINK, or LEAVE | ALIGN or AIRLOCK |
 
@@ -110,7 +112,7 @@ On a touch screen the goal is in the bar under the buttons at the top, and a tap
 on that bar opens the tracker. Tap a diamond or an arrow to turn to it. In the
 rover and the shuttle the same tap steers for it, until you steer yourself. The
 shuttle also slows down as it gets close. To play without the marker, turn off
-**Marker on the next goal** under **Settings → Controls**.
+**Marker on the next goal** under the Command Hub's **Settings** tab, in the Gameplay & Controls section.
 
 A place pinned on the map or in **K → Zones** has its own marker beside the
 mission's. The pin comes off when you get there, or when you select it again.
@@ -152,7 +154,7 @@ is the name in lower case, with accents dropped and spaces turned into
 hyphens (`twin-peaks`, `moire`). Back and Forward step between the title,
 the picker and the course.
 
-Each course has one of thirty-two styles, and each style flies differently:
+Each course has one of thirty-three styles, and each style flies differently:
 
 | Style | Scenery | Twist |
 | --- | --- | --- |
@@ -188,6 +190,7 @@ Each course has one of thirty-two styles, and each style flies differently:
 | Siphon | Slender masts carrying a wide reservoir dish hugging the spine with a fine wick dripping from its lip over a dark floor of fine drip ticks | The line is a siphon — a missed gate rips boost charge from the kite through the harness, so the tank is the economy: a gold run is a clean line, never a button held the whole way. The SIPHON gauge shows the total charge the line has stolen this flight. |
 | Bloom | Slender masts carrying a ring of open petals hugging the spine over a dark floor of fine petal ticks | The window opens with the streak — every perfect pass widens the ring for the next gate, a miss vents it back to the charted line — so a gold run is a streak of open rings, not a sprint held at the charted line. The BLOOM gauge shows how far past the charted line the current ring has opened. |
 | Ledger | Slender masts carrying a rimmed gauge dial hugging the spine with a fine hand sweeping inside the rim over a dark floor of fine tick marks | The clock is the streak — every perfect pass banks seconds on the time sheet, a miss keeps the usual three seconds — so a gold run is a chain of credits, not a sprint held at a fixed pace. The LEDGER gauge shows the seconds banked this flight. |
+| Slipstream | Swept chevron pylons with dual cyan fins leaning downrange along the lane | Hug the upcoming ring's centerline to build a wake: the kite speeds up and trickles boost fuel, while drifting wide drops you into slower air. A WAKE callout marks each perfect pass. |
 
 Races started from the title screen leave your expedition and its save untouched.
 Play at the arcade cabinets in the Kestrel bay or the *Shearwater* wardroom to
@@ -283,6 +286,7 @@ For Gold, hold boost through the turns and clear every gate.
 | Runoff | 21.5s | 27.5s | 33.5s |
 | Crown | 21.0s | 27.0s | 32.0s |
 | Dividend | 13.0s | 18.5s | 22.5s |
+| Halcyon Wake | 14s | 18.2s | 22s |
 
 After the first gate, the badge below the clock shows your projected medal
 if you keep your average speed and clear every remaining gate. Pause to see
@@ -1124,6 +1128,11 @@ deflect shots harmlessly.
 Deposits grow back a few minutes after you leave them, and a mined crystal can
 still be scanned.
 
+The Vespera Shard, Comet Halcyon, the Obsidian Monolith, the Sunken
+Observatory and the *Albatross* cargo pod each pay a reward once per
+expedition. If the whole reward does not fit, the discovery stays unclaimed.
+Make room in the pack and come back.
+
 **Field Pack (B).** Inspect cargo, track missing gear, compare frames,
 build ten permanent upgrades, refine supplies and deploy equipment. The
 pack starts with eight slots. The Pack Frame adds six more. Switching to a
@@ -1154,22 +1163,47 @@ before the field kit that had already been outside keeps its jetpack.
 
 ## Command Hub
 
-- **Explore**: View mode (*Walk*, *Cinematic drift*, *Window gaze*), Station
-  mood, **Living sky cycle**, Sun height, Walking pace, Exposure, Transit to
-  Shearwater, Outside view, Fly Ibis-7, Drive rover, Field Survey Codex,
-  Crystal Harmonic Synth (H), Mission Help & Hints (?), Back to the bay.
-- **Fast Travel**: direct jumps to Outpost Hallway, Observation Pod, Ibis-7,
-  Mining Camp 04, Shearwater Bridge, Drive Core, Hydroponics, and Flight Deck.
-- **Style**: outline strength, line weight, toon steps, halftone amount, glow
-  (bloom around lamps, screens, holograms, crystals and the sun), vignette, grain,
-  sun shadows and meadow density.
-- **Controls**: look sensitivity, invert vertical look, head bob.
-- **Sound** lets you set master volume, effects, ambience and music separately.
-  **Play music** switches the score on or off without changing your mix.
-  **M** mutes everything.
-- **Advanced**: field of view, render scale, FPS/draw-call readout, and **Reset all
-  saved data**. Confirming it clears settings, expedition progress, and Sky Run
-  records and filters. **New expedition** leaves Sky Run records intact.
+Press **I** to open the Command Hub, or use the Hub button. It opens on
+Settings. **U** opens the Skills & Suit tab and **Y** opens the Galaxy Map.
+Press **1** to **6** (or L1 and R1 on a gamepad) to switch tabs, and **Esc**
+or **I** to close it.
+
+- **Skills & Suit**: the Exo-Suit Evolution Tree. Pilot XP comes from your
+  discoveries: 20 per crystal, 70 per scanned creature, 45 per cache, 90 per
+  milestone, 40 per log, 15 per zone, 80 per gear piece, 65 per upgrade, 35 per
+  gate, 50 per hull node, 75 per song and 120 for the salvaged wreck. Level 2
+  takes 180 XP and each level after that costs 70 more, up to level 15. Each
+  level grants one skill point, and there are twelve skills in three branches:
+  **Vanguard** (shields and combat), **Surveyor** (movement and thrusters) and
+  **Resonator** (visor, mining and yield). A skill unlocks only after the one
+  before it in its branch. **RESPEC SKILLS** refunds every point at once. The
+  same tab holds the suit theme, **3rd-Person View** and the suit telemetry.
+- **Starship**: the fleet hangar for the Ibis-7, Kestrel-9 and Albatross-IV,
+  with liveries, chassis perks, **Launch & Pilot** and **Board Cabin**.
+- **Galaxy Map**: the Serath system and the First Choir galaxy, with filters
+  for the choir path, economy and low conflict. Click a star to lock a route,
+  and double-click to engage warp.
+- **World & Travel**: vehicles (transit to the *Shearwater*, fly the Ibis-7,
+  drive the rover, outside view, back to Kestrel Bay), expedition tools (Field
+  Pack, Field Survey Codex, Crystal Harmonic Synth and Mission Help), fast
+  travel to each area, and the environment settings: view mode, station mood,
+  Serath weather, the living sky cycle and sun height.
+- **Settings**: four groups. *Gameplay & Controls* holds walking pace, look
+  sensitivity, stick deadzone, invert vertical look, controller vibration, head
+  bob and **Marker on the next goal**. *Audio Mix* holds master volume, effects,
+  ambience, music, **Play music** and **Mute all**. *Visual Style & Cel Shader*
+  holds exposure, outline, line weight, toon steps, halftone, glow, vignette and
+  grain. *Display, Performance & Save Data* holds field of view, render scale,
+  sun shadows, meadow density, the frame-rate readout and **Reset all saved
+  data**.
+- **Controls**: a control reference for keyboard, gamepad and touch, with
+  the layout for each device.
+
+Pause with **Esc** (or **Menu** on a gamepad) to reach the pause menu, which
+also lists every control and the quit to title option.
+
+Confirming **Reset all saved data** clears settings, expedition progress, and Sky
+Run records and filters. **New expedition** leaves Sky Run records intact.
 
 Settings and Codex progress persist in `localStorage` per browser. Tabs of the
 same browser share one expedition: progress made in one tab shows up in the
@@ -1181,7 +1215,7 @@ their old spot back.
 Sound starts after a click, tap or key press. The speaker button on the title
 screen and **M** toggle mute. A hidden or muted tab suspends playback.
 
-Open **Settings → Sound** to adjust the mix. **Effects** controls actions,
+Open the Command Hub's **Settings** tab and find **Audio Mix** to adjust the mix. **Effects** controls actions,
 wildlife calls, footsteps and engines. **Ambience** controls the wind, birds,
 room tone and landmark hums. **Music** covers the expedition, Leviathan ride
 and Sky Run. You can still play the crystal synth with the music off.

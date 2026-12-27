@@ -742,11 +742,21 @@ export class Gear {
   _chip(dep, n, hot = false) {
     const got = this.deposits.take(dep, n);
     if (got <= 0) return;
-    this._gain(dep.item, got);
+    this.bankOre(dep.item, got);
     this._burst(this._at, COLORS[dep.item], 3, true);
     this.sound.play('mineChip', { gain: 0.6, pitch: (hot ? 1.02 : 0.85) + Math.random() * 0.4 });
     this.on.milestone('prospector');
     if (dep.left <= 0) { this._burst(this._v.set(dep.x, dep.y + dep.lift * 0.5, dep.z), COLORS[dep.item], 14); this.sound.play('mineBreak', { gain: 0.8 }); }
+  }
+
+  // Banks ore taken from a lode, plus the Frontier Yield bonus. Chips are small,
+  // so the fraction of a unit carries over to the next one.
+  bankOre(item, got) {
+    const carry = (this._yieldCarry ??= {});
+    const due = (carry[item] ?? 0) + got * ((this.skillMods?.yieldMul ?? 1) - 1);
+    const bonus = Math.floor(due + 1e-9);
+    carry[item] = due - bonus;
+    return this._gain(item, got + bonus);
   }
 
   _gain(item, n) {
