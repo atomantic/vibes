@@ -44,7 +44,7 @@ import { Fauna, SONGS } from './fauna.js';
 import { Leviathan } from './leviathan.js';
 import { SkySong } from './skySong.js';
 import { WorldMap } from './worldMap.js';
-import { Pack, GEAR, TOOLS } from './inventory.js';
+import { JET_BURN_SECONDS, Pack, GEAR, TOOLS } from './inventory.js';
 import { VAULTS } from './gearSites.js';
 import { Deposits } from './deposits.js';
 import { Wardens } from './wardens.js';
@@ -4307,7 +4307,7 @@ function updateSurface(dt, t) {
       },
     });
     const sk = computeSkillMods(codex);
-    const baseBurn = (pack.built('tanks') ? 6.4 : 3.6) * sk.jetMul;
+    const baseBurn = (pack.built('tanks') ? JET_BURN_SECONDS.tanks : JET_BURN_SECONDS.base) * sk.jetMul;
     const baseDash = (pack.built('phase') ? 0.95 : pack.built('tanks') ? 1.15 : 1.65) * sk.dashCdMul;
     controls.jetBurn = baseBurn * (outNow ? weather.jetpackMul : 1);
     controls.dashRecharge = baseDash / (outNow ? weather.dashMul : 1);
@@ -4351,7 +4351,11 @@ function updateSurface(dt, t) {
     onHarvest: (deposited) => {
       sound.play('mineChip', { gain: 0.6, pitch: 1.15 });
       for (const [it, q] of Object.entries(deposited)) if (q > 0) kitHud?.gain?.(it, q);
-      ui.showStyle('AUTO-HARVESTER', '+5 QUARTZ · +5 GOLD', 'amber');
+      const banked = [
+        deposited.quartz > 0 && `+${deposited.quartz} QUARTZ`,
+        deposited.sungold > 0 && `+${deposited.sungold} GOLD`,
+      ].filter(Boolean).join(' · ');
+      ui.showStyle('AUTO-HARVESTER', banked, 'amber');
     },
   });
   const visorOn = visorAllowed() && awake && controls.adsActive;

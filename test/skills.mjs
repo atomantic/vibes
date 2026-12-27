@@ -1,6 +1,8 @@
 // Pure-node unit tests for Character Development & 3-Branch Exo-Suit Skill Tree (src/skills.js).
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { Codex } from '../src/codex.js';
+import { BLASTER_DAMAGE, JET_BURN_SECONDS } from '../src/inventory.js';
 import {
   SKILLS, SKILL_BRANCHES, computePilotProgress, skillState,
   unlockSkill, respecSkills, computeSkillMods,
@@ -47,5 +49,16 @@ assert.equal(respecSkills(codex), true, 'respec refunds spent points');
 assert.equal(codex.skills.size, 0);
 assert.equal(computeSkillMods(codex).shieldBonus, 0);
 assert.equal(computePilotProgress(codex).availablePoints, computePilotProgress(codex).totalPoints);
+
+// Descriptions must match what the simulation does (issue #359).
+const siphon = SKILLS.find((s) => s.id === 'van_siphon');
+assert.ok(!/critical/i.test(siphon.desc), 'Harmonic Siphon only restores shield on takedowns');
+assert.match(siphon.desc, /takedowns/);
+const xpLine = (await readFile(new URL('../index.html', import.meta.url), 'utf8')).match(/Earn XP from[^<]*/)[0];
+assert.ok(!/takedown/i.test(xpLine), 'XP sources do not list Warden takedowns (no kill XP term)');
+
+// Suit telemetry percentages come from the same constants as the simulation (issue #359).
+assert.equal(Math.round(JET_BURN_SECONDS.tanks / JET_BURN_SECONDS.base * 100), 178, 'Twin Tanks jetpack reads 178%');
+assert.equal(Math.round(BLASTER_DAMAGE.coil / BLASTER_DAMAGE.base * 100), 170, 'Overcharge Coil blaster reads 170%');
 
 console.log('skills: 3-branch skill tree, XP leveling, modifiers & respec passed');
