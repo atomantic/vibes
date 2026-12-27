@@ -6,7 +6,7 @@ import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
 import { trapFocus, releaseFocus } from './focusTrap.js';
 import { isTouch, keyText } from './touchText.js';
-import { UPGRADES } from './inventory.js';
+import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
 import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
@@ -2541,8 +2541,8 @@ export class UI {
     if (stBox) {
       const maxShield = (pack?.built('weave') ? 175 : 100) + mods.shieldBonus;
       const pacePct = Math.round(mods.speedMul * 100);
-      const jetPct = Math.round((pack?.built('tanks') ? 145 : 100) * mods.jetMul);
-      const blastPct = Math.round((pack?.built('coil') ? 145 : 100) * mods.blasterDmgMul);
+      const jetPct = Math.round((pack?.built('tanks') ? JET_BURN_SECONDS.tanks / JET_BURN_SECONDS.base : 1) * 100 * mods.jetMul);
+      const blastPct = Math.round((pack?.built('coil') ? BLASTER_DAMAGE.coil / BLASTER_DAMAGE.base : 1) * 100 * mods.blasterDmgMul);
       const visorPct = Math.round(mods.visorSpeedMul * 100);
       const yieldPct = Math.round(mods.yieldMul * 100);
       const rows = [

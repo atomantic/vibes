@@ -44,6 +44,11 @@ export const UPGRADES = {
   lance: { name: 'Plasma Lance Core', needs: 'blaster', cost: { sungold: 45, core: 2 }, desc: 'Supercharges Aim+Fire Plasma Lance damage and overclocks Ibis-7 pulse cannons.' },
 };
 
+// Base figures behind the suit telemetry percentages and the jetpack and blaster
+// math. Shared so the displayed percentages cannot drift from the simulation.
+export const JET_BURN_SECONDS = { base: 3.6, tanks: 6.4 };
+export const BLASTER_DAMAGE = { base: 20, coil: 34 };
+
 export const STACK = 100;
 const SLOTS = 8;
 const FRAME_SLOTS = 6;

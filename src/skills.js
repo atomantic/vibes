@@ -45,7 +45,7 @@ export const SKILLS = [
     id: 'van_siphon', branch: 'vanguard', tier: 3, requires: 'van_bolts',
     name: 'Harmonic Siphon',
     short: '+18 Shield on Kill',
-    desc: 'Critical strikes and Warden takedowns siphon +18 harmonic charge directly into your Suit Shield.',
+    desc: 'Warden takedowns siphon +18 harmonic charge directly into your Suit Shield.',
   },
   {
     id: 'van_lance', branch: 'vanguard', tier: 4, requires: 'van_siphon',

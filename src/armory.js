@@ -1,6 +1,7 @@
 // Serath's salvageable blaster frames all fit the same grip, cooling jacket
 // and secondary lance. The pack and the firing simulation share these specs.
 import { computeSkillMods } from './skills.js';
+import { BLASTER_DAMAGE } from './inventory.js';
 
 export const FRAMES = [
   {
@@ -82,7 +83,7 @@ export function recoverFrame(codex, boss) {
 }
 
 export function baseDamage(codex, skills = computeSkillMods(codex)) {
-  return Math.round((codex.upgrades.has('coil') ? 34 : 20) * skills.blasterDmgMul);
+  return Math.round((codex.upgrades.has('coil') ? BLASTER_DAMAGE.coil : BLASTER_DAMAGE.base) * skills.blasterDmgMul);
 }
 
 export function frameStats(codex, id) {
