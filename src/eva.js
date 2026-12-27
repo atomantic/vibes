@@ -55,7 +55,6 @@ export class EvaSystem {
       hatch.add(rail);
     }
     group.add(hatch);
-    this.hatchItems = hatch;
     this.hatchWorld = new THREE.Vector3(origin.x + hatchLocal.x, origin.y + hatchLocal.y, origin.z + hatchLocal.z);
     this.anchor = this.hatchWorld.clone().add(new THREE.Vector3(0, -0.5, 0.3));
     this.startPos = this.hatchWorld.clone().add(new THREE.Vector3(0, 0.1, 3.2));

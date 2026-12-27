@@ -2,16 +2,9 @@
 // be rejected (vehicle-only ones do not count), the lift, the pod's seat, and
 // turning to a tapped marker, keyboard look, and precision aim.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const THREE = await import('three');
 const { Controls } = await import('../src/controls.js');
 
@@ -89,6 +82,42 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   assert.equal(c.padDrive, null);
   assert.equal(c.adsZoom, 0);
 
+  // Unlocked desktop right-click and Alt keyboard fallback activate Analysis Visor / ADS.
+  c.locked = false;
+  c.mode = 'walk';
+  handlers.mousedown({ button: 2 });
+  assert.equal(c.adsMouse, true, 'unlocked canvas right-click activates adsMouse');
+  assert.equal(c.adsActive, true);
+  for (let i = 0; i < 60; i++) c.update(1 / 60);
+  assert.ok(c.adsZoom > 0.99, 'unlocked right-click reaches full visor zoom');
+  handlers.mouseup({ button: 2 });
+  assert.equal(c.adsMouse, false);
+
+  let prevented = false;
+  handlers.keydown({ code: 'AltLeft', target: null, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'AltLeft prevents browser menu activation while walking');
+  assert.equal(c.adsKey, true);
+  assert.equal(c.adsActive, true, 'AltLeft activates Analysis Visor / ADS without pointer lock');
+  handlers.keyup({ code: 'AltLeft' });
+  assert.equal(c.adsKey, false);
+  assert.equal(c.adsActive, false);
+
+  // Mode change and resetInput clear held touch and keyboard aim states.
+  c.adsKey = true;
+  c.touchDrift = true;
+  c.touchMissile = true;
+  c.triggerTouch = true;
+  c.setMode('drive', { group: { position: new THREE.Vector3() }, update() {} });
+  assert.equal(c.adsKey || c.touchDrift || c.touchMissile || c.triggerTouch, false, 'setMode resets held touch and keyboard aim');
+
+  let seenDrift = false;
+  c.vehicle = { group: { position: new THREE.Vector3() }, update(_dt, input) { seenDrift = Boolean(input.drift); } };
+  c.touchDrift = true;
+  c.update(1 / 60);
+  assert.equal(seenDrift, true, 'touchDrift passes drift flag to rover');
+  c.resetInput();
+  assert.equal(c.touchDrift, false, 'resetInput clears touchDrift');
+
   const press = (code) => handlers.keydown({ code, preventDefault() {} });
   const release = (code) => handlers.keyup({ code });
   const turn = (mode, fps, { dx = 'ArrowRight', dy = 'ArrowUp', sensitivity = 1, invertY = false } = {}) => {
@@ -157,7 +186,7 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
 
 // The survey canvas offers the same destinations to keyboard and pointer.
 {
-  const { WorldMap } = await import('../src/worldMap.js');
+  const { WorldMap, placeLabels } = await import('../src/worldMap.js');
   const listeners = {}, pins = [];
   const canvas = {
     addEventListener(type, fn) { listeners[type] = fn; },
@@ -179,5 +208,56 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   key('ArrowRight'); key('Space');
   listeners.click({ clientX: 80, clientY: 90 });
   assert.deepEqual(pins, ['gear:blaster', 'outpost', 'gear:blaster'], 'pin once per press on a scaled canvas');
+
+  // Collision-aware label placement separates the Kestrel Outpost cluster and
+  // keeps every label clear of marker icons, the player arrow, and the 16px selection ring.
+  const intersects = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+  const cluster = [
+    { id: 'outpost', text: 'Kestrel Outpost', x: 351, y: 482, width: 96, priority: 1, radius: 6 },
+    { id: 'shuttle', text: 'Ibis-7', x: 340, y: 480, width: 38, priority: 2, radius: 6 },
+    { id: 'gear:multitool', text: 'Mining Beam', x: 338, y: 501, width: 80, priority: 3, radius: 6 },
+    { id: 'rover', text: 'Rover', x: 369, y: 498, width: 38, priority: 0, radius: 16 },
+  ];
+  const obstacles = [
+    { x0: 344, y0: 475, x1: 358, y1: 489 }, // Kestrel Outpost dot
+    { x0: 333, y0: 473, x1: 347, y1: 487 }, // Ibis-7 dot
+    { x0: 331, y0: 494, x1: 345, y1: 508 }, // Mining Beam locker
+    { x0: 352, y0: 481, x1: 386, y1: 515 }, // Rover 16px selection ring (+1px pad)
+    { x0: 347, y0: 518, x1: 367, y1: 543 }, // Player arrow
+  ];
+  const placed = placeLabels(cluster, obstacles);
+  assert.equal(placed[0].id, 'rover', 'selected/pinned spot places first');
+  assert.equal(placed[0].leader, true, 'selected spot shifted clear of 16px ring gets a leader line');
+  for (let i = 0; i < placed.length; i++) {
+    const a = placed[i].box;
+    assert.ok(a.x0 >= 4 && a.x1 <= 716 && a.y0 >= 4 && a.y1 <= 716, `${placed[i].text} stays inside 720px canvas`);
+    for (let j = i + 1; j < placed.length; j++) {
+      assert.equal(intersects(a, placed[j].box), false, `${placed[i].text} must not overlap ${placed[j].text}`);
+    }
+    for (const o of obstacles) {
+      assert.equal(intersects(a, o), false, `${placed[i].text} must not overlap marker/ring obstacle`);
+    }
+  }
+
+  // Edge clamping keeps labels near all four canvas borders inside [4, 716].
+  const edged = placeLabels([
+    { id: 'nw', text: 'Corner NW', x: 4, y: 4, width: 70, priority: 1 },
+    { id: 'se', text: 'Corner SE', x: 716, y: 716, width: 70, priority: 1 },
+  ]);
+  for (const item of edged) {
+    assert.ok(item.box.x0 >= 4 && item.box.x1 <= 716 && item.box.y0 >= 4 && item.box.y1 <= 716, `${item.text} clamped inside canvas`);
+  }
+
+  // When every candidate has some overlap, pick minimum overlap area rather than defaulting to [px + 10, py].
+  const wall = [
+    { x0: 300, y0: 250, x1: 440, y1: 350 }, // completely covers [px + 10, py]
+    { x0: 220, y0: 250, x1: 295, y1: 350 }, // leaves a narrow gap around x=295..300
+  ];
+  const crowded = placeLabels([{ id: 'c', text: 'Crowded', x: 300, y: 300, width: 50, priority: 1 }], wall);
+  const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const chosenOverlap = wall.reduce((s, o) => s + overlap(crowded[0].box, o), 0);
+  const defaultBox = { x0: 310, y0: 292.5, x1: 360, y1: 307.5 };
+  const defaultOverlap = wall.reduce((s, o) => s + overlap(defaultBox, o), 0);
+  assert.ok(chosenOverlap < defaultOverlap, 'dense fallback chooses lower overlap than [px + 10, py]');
 }
 console.log('controls: ok');

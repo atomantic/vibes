@@ -580,4 +580,203 @@ const everything = (active) => {
   }
 }
 
+// --- Migrated tone() cues: waveform, frequency, detune, stop time & cleanup -
+{
+  const s = fresh();
+  const { ctx } = s;
+  const playCue = (name, opts) => {
+    const start = ctx.nodes.length;
+    s.play(name, opts);
+    const nodes = ctx.nodes.slice(start);
+    return {
+      nodes,
+      oscs: nodes.filter((n) => n.kind === 'osc'),
+    };
+  };
+
+  // Non-detuned migrated cue: scan (4 alternating sine/triangle notes, no detune)
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('scan', { pitch: 1 });
+    assert.equal(oscs.length, 4, 'scan builds 4 tonal oscillators');
+    assert.deepEqual(oscs.map((o) => o.type), ['sine', 'triangle', 'sine', 'triangle'], 'scan alternates waveforms');
+    assert.deepEqual(oscs.map((o) => o.frequency.eff), [330, 440, 554.37, 659.25], 'scan schedules chord frequencies');
+    assert.ok(oscs.every((o) => o.detune.last === undefined && o.detune.eff === 0), 'scan omits detune scheduling');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 3 * 0.065 + 0.55)) < 1e-9, 'scan schedules final stop time');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'scan cleanup disconnects all nodes');
+  }
+
+  // Non-detuned migrated cue: dock (3 sine chimes + 1 triangle rumble)
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('dock', { pitch: 1 });
+    assert.equal(oscs.length, 4, 'dock builds 3 chime oscillators plus rumble');
+    assert.deepEqual(oscs.map((o) => o.type), ['sine', 'sine', 'sine', 'triangle'], 'dock preserves chime + rumble types');
+    assert.deepEqual(oscs.slice(0, 3).map((o) => o.frequency.eff), [440, 554.37, 659.25], 'dock chime frequencies match');
+    assert.ok(oscs.every((o) => o.detune.last === undefined), 'dock omits detune scheduling');
+    assert.ok(Math.abs(oscs[2].stopTime - (now + 0.18 + 0.52)) < 1e-9, 'dock chime stop time matches');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.64)) < 1e-9, 'dock rumble stop time matches');
+    oscs[2].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'dock cleanup disconnects all nodes');
+  }
+
+  // Detuned migrated cue (scheduled detune automation): choir
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('choir', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'choir builds 5 species voices');
+    assert.ok(oscs.every((o) => o.type === 'sine'), 'choir uses sine oscillators');
+    assert.deepEqual(oscs.map((o) => o.frequency.eff), [412.0, 528.0, 349.23, 659.25, 784.0], 'choir frequencies match');
+    assert.deepEqual(oscs.map((o) => o.detune.last), [-10, -5, 0, 5, 10], 'choir schedules exact cent detunes including 0');
+    assert.ok(Math.abs(oscs[4].stopTime - (now + 4 * 0.055 + 2.3)) < 1e-9, 'choir final stop time matches');
+    oscs[4].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'choir cleanup disconnects all nodes');
+  }
+
+  // Detuned migrated cues (constant detune offsets): sagetree & roost
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('sagetree', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'sagetree builds thunk, 3 cascade voices, and swell');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine'], 'sagetree waveforms match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [392.0, 493.88, 587.33], 'sagetree cascade frequencies match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.eff), [-5, 0, 5], 'sagetree applies constant detune offsets');
+    assert.equal(oscs[0].detune.eff, 0, 'sagetree thunk omits detune');
+    assert.equal(oscs[4].detune.eff, 0, 'sagetree swell omits detune');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.06 + 2 * 0.09 + 1.02)) < 1e-9, 'sagetree cascade stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'sagetree cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('roost', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'roost builds pluck, 3 cascade voices, and breath');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine'], 'roost waveforms match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [784.00, 987.77, 1174.66], 'roost cascade frequencies match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.eff), [-5, 0, 5], 'roost applies constant detune offsets');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.16 + 2 * 0.12 + 0.95)) < 1e-9, 'roost cascade stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'roost cleanup disconnects all nodes');
+  }
+}
+
+// --- Web Audio compatibility fallbacks & graceful disable -------------------
+{
+  const savedWindow = globalThis.window;
+  const savedWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+
+  // Non-identity camera matrix: position (10, 2, -5), forward (0, 0, -1), up (0, 1, 0)
+  // Column-major: col0=(1,0,0,0), col1=(0,1,0,0), col2=(0,0,1,0), col3=(10,2,-5,1)
+  const testCam = {
+    position: { x: 10, y: 2, z: -5 },
+    matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, -5, 1] },
+  };
+
+  class LegacyMockCtx extends MockCtx {
+    constructor() {
+      super();
+      const listener = this._node('listener');
+      listener.posCalls = [];
+      listener.oriCalls = [];
+      listener.setPosition = (x, y, z) => listener.posCalls.push([x, y, z]);
+      listener.setOrientation = (fx, fy, fz, ux, uy, uz) => listener.oriCalls.push([fx, fy, fz, ux, uy, uz]);
+      this.listener = listener;
+    }
+    createPanner() {
+      const p = this._node('panner');
+      p.posCalls = [];
+      p.setPosition = (x, y, z) => p.posCalls.push([x, y, z]);
+      return p;
+    }
+  }
+
+  class PartialMockCtx extends MockCtx {
+    constructor() {
+      super();
+      this.listener = this._node('listener');
+    }
+    createPanner() {
+      return this._node('panner');
+    }
+  }
+
+  try {
+    // 1. Standard AudioContext + AudioParam spatial setters
+    globalThis.window = { AudioContext: MockCtx };
+    const std = new Sound();
+    std.unlock();
+    std.update({ zone: 'bay', camera: testCam });
+    const stdListener = std.ctx.listener;
+    assert.deepEqual(
+      [stdListener.positionX.eff, stdListener.positionY.eff, stdListener.positionZ.eff],
+      [10, 2, -5],
+      'standard listener updates positionX/Y/Z AudioParams',
+    );
+    assert.deepEqual(
+      [
+        stdListener.forwardX.eff + 0, stdListener.forwardY.eff + 0, stdListener.forwardZ.eff + 0,
+        stdListener.upX.eff + 0, stdListener.upY.eff + 0, stdListener.upZ.eff + 0,
+      ],
+      [0, 0, -1, 0, 1, 0],
+      'standard listener updates forwardX/Y/Z and upX/Y/Z AudioParams',
+    );
+    std.play('scan', { at: { x: 4, y: 5, z: -6 } });
+    const stdPanner = std.ctx.nodes.find((n) => n.kind === 'panner');
+    assert.ok(stdPanner, 'spatial cue creates a panner under standard AudioContext');
+    assert.deepEqual(
+      [stdPanner.positionX.eff, stdPanner.positionY.eff, stdPanner.positionZ.eff],
+      [4, 5, -6],
+      'standard panner updates positionX/Y/Z AudioParams',
+    );
+
+    // 2. Legacy webkitAudioContext + setPosition/setOrientation fallbacks
+    globalThis.window = { webkitAudioContext: LegacyMockCtx };
+    const legacy = new Sound();
+    legacy.unlock();
+    assert.equal(legacy.disabled, false, 'Sound initializes via window.webkitAudioContext fallback');
+    assert.equal(legacy.unlocked, true, 'Sound unlocks with webkitAudioContext');
+    assert.ok(legacy.ctx instanceof LegacyMockCtx, 'uses webkitAudioContext constructor');
+    legacy.update({ zone: 'bay', camera: testCam });
+    assert.deepEqual(legacy.ctx.listener.posCalls.at(-1), [10, 2, -5], 'listener falls back to setPosition');
+    assert.deepEqual(
+      legacy.ctx.listener.oriCalls.at(-1).map((v) => v + 0),
+      [0, 0, -1, 0, 1, 0],
+      'listener falls back to setOrientation',
+    );
+    legacy.play('scan', { at: { x: 4, y: 5, z: -6 } });
+    const legacyPanner = legacy.ctx.nodes.find((n) => n.kind === 'panner');
+    assert.ok(legacyPanner, 'spatial cue creates a panner under webkitAudioContext');
+    assert.deepEqual(legacyPanner.posCalls.at(-1), [4, 5, -6], 'panner falls back to setPosition');
+    assert.equal(warnings.length, 0, 'no warnings emitted when webkitAudioContext succeeds');
+
+    // 3. Partial Web Audio implementation lacking both AudioParams and legacy setters
+    globalThis.window = { AudioContext: PartialMockCtx };
+    const partial = new Sound();
+    partial.unlock();
+    assert.equal(partial.disabled, false, 'Sound initializes on partial Web Audio implementation');
+    partial.update({ zone: 'bay', camera: testCam });
+    partial.play('scan', { at: { x: 1, y: 2, z: 3 } });
+    assert.equal(warnings.length, 0, 'partial listener/panner without spatial setters does not throw');
+
+    // 4. Missing both AudioContext and webkitAudioContext disables cleanly
+    globalThis.window = {};
+    const missing = new Sound();
+    missing.unlock();
+    assert.equal(missing.disabled, true, 'Sound disables when no AudioContext is available');
+    assert.equal(missing.ctx, null, 'no AudioContext is created when Web Audio is unavailable');
+    assert.equal(missing.unlocked, false, 'Sound does not unlock without Web Audio');
+    assert.equal(warnings.length, 1, 'warns once when Web Audio is unavailable');
+    missing.update({ zone: 'bay', camera: testCam });
+    missing.play('scan');
+    assert.equal(warnings.length, 1, 'subsequent calls stay silent after disabling');
+  } finally {
+    globalThis.window = savedWindow;
+    console.warn = savedWarn;
+  }
+}
+
 console.log('audio: all ambient voice and cue tests passed');

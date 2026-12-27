@@ -196,6 +196,169 @@ export function noGlow(material) {
   return material;
 }
 
+const ANGLE_EPS = 1e-5;
+let unitBoxEdges = null;
+const cylRingCache = new Map();
+const unitConeCache = new Map();
+
+function getUnitBoxEdges() {
+  if (!unitBoxEdges) {
+    const g = new THREE.BoxGeometry(1, 1, 1);
+    unitBoxEdges = new THREE.EdgesGeometry(g, 24);
+    g.dispose();
+  }
+  return unitBoxEdges;
+}
+
+function getCylRing(seg) {
+  let ring = cylRingCache.get(seg);
+  if (!ring) {
+    const sin = new Float32Array(seg);
+    const cos = new Float32Array(seg);
+    for (let i = 0; i < seg; i++) {
+      const theta = (i / seg) * Math.PI * 2;
+      sin[i] = Math.sin(theta);
+      cos[i] = Math.cos(theta);
+    }
+    ring = {
+      seg,
+      sin,
+      cos,
+      cosHalf: Math.cos(Math.PI / seg),
+      cosStep: Math.cos((Math.PI * 2) / seg),
+    };
+    cylRingCache.set(seg, ring);
+  }
+  return ring;
+}
+
+function cylDihedralFlags(rTop, rBot, h, ring, open, angle) {
+  if (!Number.isFinite(angle) || angle <= 0 || angle >= 180) return null;
+  const thresholdDot = Math.cos(THREE.MathUtils.DEG2RAD * angle);
+  if (thresholdDot >= 1 - ANGLE_EPS) return null;
+  const slopeY = (rBot - rTop) * ring.cosHalf;
+  const len = Math.hypot(h, slopeY);
+  if (!(len > 0)) return null;
+  const nr = h / len;
+  const ny = slopeY / len;
+  const dotSide = ny * ny + nr * nr * ring.cosStep;
+  const dotTop = ny;
+  const dotBot = -ny;
+  if (Math.abs(dotSide - thresholdDot) < ANGLE_EPS) return null;
+  if (!open && rTop > 0 && Math.abs(dotTop - thresholdDot) < ANGLE_EPS) return null;
+  if (!open && rBot > 0 && Math.abs(dotBot - thresholdDot) < ANGLE_EPS) return null;
+  return {
+    includeSide: dotSide <= thresholdDot,
+    includeTop: rTop > 0 && (open || dotTop <= thresholdDot),
+    includeBot: rBot > 0 && (open || dotBot <= thresholdDot),
+  };
+}
+
+function buildCylEdgesGeometry(ring, rTop, rBot, h, includeSide, includeTop, includeBot) {
+  const { seg, sin, cos } = ring;
+  const edgeCount = ((includeSide ? 1 : 0) + (includeTop ? 1 : 0) + (includeBot ? 1 : 0)) * seg;
+  const pos = new Float32Array(edgeCount * 6);
+  const yTop = h * 0.5;
+  const yBot = -yTop;
+  let o = 0;
+  if (includeSide) {
+    for (let i = 0; i < seg; i++) {
+      const s = sin[i], c = cos[i];
+      pos[o++] = rTop * s; pos[o++] = yTop; pos[o++] = rTop * c;
+      pos[o++] = rBot * s; pos[o++] = yBot; pos[o++] = rBot * c;
+    }
+  }
+  if (includeTop) {
+    for (let i = 0; i < seg; i++) {
+      const n = (i + 1) % seg;
+      pos[o++] = rTop * sin[i]; pos[o++] = yTop; pos[o++] = rTop * cos[i];
+      pos[o++] = rTop * sin[n]; pos[o++] = yTop; pos[o++] = rTop * cos[n];
+    }
+  }
+  if (includeBot) {
+    for (let i = 0; i < seg; i++) {
+      const n = (i + 1) % seg;
+      pos[o++] = rBot * sin[i]; pos[o++] = yBot; pos[o++] = rBot * cos[i];
+      pos[o++] = rBot * sin[n]; pos[o++] = yBot; pos[o++] = rBot * cos[n];
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  return g;
+}
+
+function cylEdges(rTop, rBot, h, seg, open, angle) {
+  if (!Number.isInteger(seg) || seg < 3) return null;
+  if (!(h > 0) || !(rTop >= 0) || !(rBot >= 0) || (rTop === 0 && rBot === 0)) return null;
+  const ring = getCylRing(seg);
+  const flags = cylDihedralFlags(rTop, rBot, h, ring, open, angle);
+  if (!flags) return null;
+  return buildCylEdgesGeometry(ring, rTop, rBot, h, flags.includeSide, flags.includeTop, flags.includeBot);
+}
+
+function getUnitCone(seg) {
+  let entry = unitConeCache.get(seg);
+  if (!entry) {
+    const mesh = new THREE.ConeGeometry(1, 1, seg);
+    const ring = getCylRing(seg);
+    const edges = buildCylEdgesGeometry(ring, 0, 1, 1, true, false, true);
+    entry = { mesh, edges, ring };
+    unitConeCache.set(seg, entry);
+  }
+  return entry;
+}
+
+export function cloneUnitCone(r, h, seg, { ink = true, angle = 24, open = false } = {}) {
+  const validUnit = Number.isInteger(seg) && seg >= 3 && r > 0 && h > 0 && !open;
+  if (!validUnit) {
+    const geometry = new THREE.ConeGeometry(r, h, seg, 1, open);
+    const edges = ink ? cylEdges(0, r, h, seg, open, angle) : null;
+    return { geometry, edges };
+  }
+  const unit = getUnitCone(seg);
+  const geometry = unit.mesh.clone();
+  geometry.scale(r, h, r);
+  let edges = null;
+  if (ink) {
+    const flags = cylDihedralFlags(0, r, h, unit.ring, false, angle);
+    if (flags) {
+      if (flags.includeSide && flags.includeBot) {
+        edges = unit.edges.clone();
+        edges.scale(r, h, r);
+      } else {
+        edges = buildCylEdgesGeometry(unit.ring, 0, r, h, flags.includeSide, false, flags.includeBot);
+      }
+    }
+  }
+  return { geometry, edges };
+}
+
+function isSimilarityMatrix(matrix) {
+  if (!matrix) return true;
+  const e = matrix.elements;
+  const ax = e[0], ay = e[1], az = e[2];
+  const bx = e[4], by = e[5], bz = e[6];
+  const cx = e[8], cy = e[9], cz = e[10];
+  const la = ax * ax + ay * ay + az * az;
+  const lb = bx * bx + by * by + bz * bz;
+  const lc = cx * cx + cy * cy + cz * cz;
+  if (!(la > 1e-12)) return false;
+  const tol = la * 1e-4;
+  if (Math.abs(la - lb) > tol || Math.abs(la - lc) > tol) return false;
+  if (Math.abs(ax * bx + ay * by + az * bz) > tol) return false;
+  if (Math.abs(ax * cx + ay * cy + az * cz) > tol) return false;
+  if (Math.abs(bx * cx + by * cy + bz * cz) > tol) return false;
+  return true;
+}
+
+function applyPrimitiveTransforms(g, x, y, z, opts) {
+  if (opts.rotX) g.rotateX(opts.rotX);
+  if (opts.rotZ) g.rotateZ(opts.rotZ);
+  if (opts.rotY) g.rotateY(opts.rotY);
+  g.translate(x, y, z);
+  if (opts.matrix) g.applyMatrix4(opts.matrix);
+}
+
 // Collects geometry per material and merges it into a handful of draw calls,
 // plus one merged LineSegments of ink edges.
 export class Builder {
@@ -207,16 +370,16 @@ export class Builder {
 
   // Pass `track: []` to learn where the geometry lands in the merged buffers:
   // finish() pushes one { attr, start, count } per position buffer it joins.
-  add(geometry, material, { ink = true, angle = 24, track = null } = {}) {
+  add(geometry, material, { ink = true, angle = 24, track = null, edges = null } = {}) {
     // indexed and non-indexed geometry cannot be merged together, so keep two lists per material
     const key = geometry.index ? material : this._flatKey(material);
     if (!this.groups.has(key)) this.groups.set(key, []);
     this.groups.get(key).push(geometry);
-    const edges = ink ? new THREE.EdgesGeometry(geometry, angle) : null;
-    if (edges) this.ink.push(edges);
+    const inkEdges = ink ? (edges || new THREE.EdgesGeometry(geometry, angle)) : null;
+    if (inkEdges) this.ink.push(inkEdges);
     if (track) {
       geometry.userData.track = track;
-      if (edges) edges.userData.track = track;
+      if (inkEdges) inkEdges.userData.track = track;
     }
   }
 
@@ -237,23 +400,52 @@ export class Builder {
 
   box(w, h, d, material, x, y, z, opts = {}) {
     const g = new THREE.BoxGeometry(w, h, d);
-    if (opts.rotX) g.rotateX(opts.rotX);
-    if (opts.rotZ) g.rotateZ(opts.rotZ);
-    if (opts.rotY) g.rotateY(opts.rotY);
-    g.translate(x, y, z);
-    if (opts.matrix) g.applyMatrix4(opts.matrix);
-    this.add(g, material, opts);
+    applyPrimitiveTransforms(g, x, y, z, opts);
+    let addOpts = opts;
+    if (opts.ink !== false && !opts.edges) {
+      const angle = opts.angle ?? 24;
+      if (w > 0 && h > 0 && d > 0 && Number.isFinite(angle) && angle > 0 && angle < 90 && isSimilarityMatrix(opts.matrix)) {
+        const edges = getUnitBoxEdges().clone();
+        edges.scale(w, h, d);
+        applyPrimitiveTransforms(edges, x, y, z, opts);
+        addOpts = { ...opts, edges };
+      }
+    }
+    this.add(g, material, addOpts);
     return g;
   }
 
   cyl(rTop, rBot, h, seg, material, x, y, z, opts = {}) {
-    const g = new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, !!opts.open);
-    if (opts.rotX) g.rotateX(opts.rotX);
-    if (opts.rotZ) g.rotateZ(opts.rotZ);
-    if (opts.rotY) g.rotateY(opts.rotY);
-    g.translate(x, y, z);
-    if (opts.matrix) g.applyMatrix4(opts.matrix);
-    this.add(g, material, { angle: 40, ...opts });
+    const open = !!opts.open;
+    const g = new THREE.CylinderGeometry(rTop, rBot, h, seg, 1, open);
+    applyPrimitiveTransforms(g, x, y, z, opts);
+    const addOpts = { angle: 40, ...opts };
+    if (addOpts.ink !== false && !addOpts.edges && isSimilarityMatrix(opts.matrix)) {
+      const edges = cylEdges(rTop, rBot, h, seg, open, addOpts.angle);
+      if (edges) {
+        applyPrimitiveTransforms(edges, x, y, z, opts);
+        addOpts.edges = edges;
+      }
+    }
+    this.add(g, material, addOpts);
+    return g;
+  }
+
+  cone(r, h, seg, material, x, y, z, opts = {}) {
+    const open = !!opts.open;
+    const wantEdges = opts.ink !== false && !opts.edges && isSimilarityMatrix(opts.matrix);
+    const { geometry: g, edges } = cloneUnitCone(r, h, seg, {
+      ink: wantEdges,
+      angle: opts.angle ?? 24,
+      open,
+    });
+    applyPrimitiveTransforms(g, x, y, z, opts);
+    let addOpts = opts;
+    if (edges) {
+      applyPrimitiveTransforms(edges, x, y, z, opts);
+      addOpts = { ...opts, edges };
+    }
+    this.add(g, material, addOpts);
     return g;
   }
 

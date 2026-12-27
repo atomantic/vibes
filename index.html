@@ -32,46 +32,29 @@
         <span id="zoneTag" class="zone-tag">OBSERVATION BAY</span>
       </div>
       <div class="top-actions">
-        <button id="skillsBtn" class="pill-btn skills-pill" type="button" title="Exo-Suit Skills &amp; Command Hub (U)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM7 13l5-6 5 6M9 17l3-4 3 4" /></svg><span>SKILLS</span><span id="skillsSpBadge" class="sp-badge" hidden>1 SP</span>
-        </button>
         <button id="missionBtn" class="pill-btn mission-pill" type="button" aria-expanded="false" title="Toggle Mission Tracker (J)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 21V3m0 1h13l-3 5 3 5H5" /></svg><span id="missionBadge">CH 1/7</span>
-        </button>
-        <button id="synthBtn" class="pill-btn synth-pill" type="button" title="Crystal Harmonic Synth (H)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m5-9v14m5-17v20m5-16v12m4-9v6" /></svg><span>SYNTH</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 21V3m0 1h13l-3 5 3 5H5" /></svg>
+          <span>MISSIONS</span><span id="missionBadge">CH 1/7</span>
         </button>
         <button id="codexBtn" class="pill-btn" type="button" title="Field Survey Codex (K)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13.5c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5V20" /></svg>
           <span>SURVEY</span><span id="codexBadge">0/0</span>
         </button>
-        <button id="galaxyBtn" class="pill-btn galaxy-pill" type="button" title="Universe &amp; Galaxy Map (Y)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17C-5 10 14-1 20 7s-7 17-14 12c-6-5 2-13 8-10 5 3-2 8-4 4" /></svg><span>GALAXY</span>
-        </button>
         <button id="mapBtn" class="pill-btn map-pill" type="button" title="Survey map (N)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4 3.5 6.5V20L9 17.5l6 2.5 5.5-2.5V4L15 6.5 9 4zM9 4v13.5M15 6.5V20" /></svg>
           <span>MAP</span><span id="mapBadge"></span>
         </button>
-        <button id="helpBtn" class="pill-btn help-pill" type="button" title="Mission Help &amp; Hints (?)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.3 9.4a2.8 2.8 0 1 1 4 2.5c-.9.5-1.3 1-1.3 2M12 17.2v.1" /></svg>
-          <span>HELP</span><span class="keys-only">?</span>
+        <button id="packBtn" class="pill-btn pack-pill" type="button" title="Field Pack (B)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6V5a3 3 0 0 1 6 0v1M5 9a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9zm0 4h14M10 13v2h4v-2" /></svg>
+          <span>PACK</span>
         </button>
-        <button id="photoBtn" class="icon-btn" type="button" aria-label="Photo mode" title="Photo mode (P)">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6">
-            <rect x="3" y="6" width="18" height="13" rx="2" /><circle cx="12" cy="12.5" r="3.4" /><path d="M8.5 6l1.2-2h4.6l1.2 2" />
-          </svg>
+        <button id="hubBtn" class="pill-btn hub-pill" type="button" aria-expanded="false" title="Command Hub · Skills, Galaxy &amp; Settings (U / Y / I)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM7 13l5-6 5 6M9 17l3-4 3 4" /></svg>
+          <span>HUB</span><span id="skillsSpBadge" class="sp-badge" hidden>1 SP</span>
         </button>
-        <button id="pauseBtn" class="icon-btn" type="button" aria-label="Pause menu" title="Pause (Esc)">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <path d="M9 6v12M15 6v12" />
-          </svg>
+        <button id="pauseBtn" class="pill-btn pause-pill" type="button" aria-label="Pause menu" title="Pause (Esc)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></svg>
           <span>PAUSE</span>
-        </button>
-        <button id="infoBtn" class="icon-btn" type="button" aria-label="Command Hub &amp; Settings" aria-expanded="false" title="Command Hub &amp; Settings (I)">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3.2" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
         </button>
       </div>
     </header>
@@ -179,7 +162,7 @@
             <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
           </nav>
           <div class="hub-head-actions">
-            <button id="panelClose" class="hub-close-btn" type="button" aria-label="Close Command Hub">
+            <button id="panelClose" class="modal-close-btn hub-close-btn" type="button" aria-label="Close Command Hub">
               <span>CLOSE</span>
               <kbd class="keys-only">ESC</kbd>
               <kbd class="pad-only" id="hubCloseGlyph">○</kbd>
@@ -562,7 +545,7 @@
           </div>
           <div class="codex-head-right">
             <span id="codexRankBadge" class="rank-pill">NEW ARRIVAL</span>
-            <button id="codexClose" class="icon-btn" type="button" aria-label="Close codex">✕</button>
+            <button id="codexClose" class="modal-close-btn" type="button" aria-label="Close codex"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
           </div>
         </div>
         <div id="codexStats" class="codex-stats"></div>
@@ -585,7 +568,7 @@
             <div class="codex-kicker">SERATH ACOUSTIC ARRAY · 5-CRYSTAL RESONATOR</div>
             <h2 id="synthTitle">Crystal Harmonic Synth</h2>
           </div>
-          <button id="synthClose" class="icon-btn" type="button" aria-label="Close synth">✕</button>
+          <button id="synthClose" class="modal-close-btn" type="button" aria-label="Close synth"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div class="synth-body">
           <canvas id="synthWave" class="synth-wave" width="540" height="92"></canvas>
@@ -607,14 +590,27 @@
             <div class="codex-kicker">SERATH FRONTIER · LIVE SURVEY</div>
             <h2 id="mapTitle">Survey Map</h2>
           </div>
-          <button id="mapClose" class="icon-btn" type="button" aria-label="Close map">✕</button>
+          <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div class="map-body">
           <div class="map-frame">
             <canvas id="mapCanvas" role="img" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
             <div id="mapReadout" class="map-readout" role="status"></div>
           </div>
-          <div id="mapSongs" class="map-songs"></div>
+          <div class="map-side">
+            <div id="mapSongs" class="map-songs"></div>
+            <div id="mapLegend" class="map-legend" aria-label="Map symbol legend">
+              <span class="map-key"><i class="mk-dot mk-unsurveyed" aria-hidden="true"></i>Unsurveyed</span>
+              <span class="map-key"><i class="mk-dot mk-surveyed" aria-hidden="true"></i>Surveyed</span>
+              <span class="map-key"><i class="mk-dot mk-outpost" aria-hidden="true"></i>Outpost</span>
+              <span class="map-key"><i class="mk-dot mk-vehicle" aria-hidden="true"></i>Vehicle</span>
+              <span class="map-key"><i class="mk-sq mk-locker" aria-hidden="true"></i>Gear Locker</span>
+              <span class="map-key"><i class="mk-sq mk-vault" aria-hidden="true"></i>Warden Vault</span>
+              <span class="map-key"><i class="mk-ring mk-geyser" aria-hidden="true"></i>Prism Geyser</span>
+              <span class="map-key"><i class="mk-dot mk-wonder" aria-hidden="true"></i>Wonder</span>
+              <span class="map-key"><i class="mk-dot mk-fauna" aria-hidden="true"></i>Fauna</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -627,7 +623,7 @@
             <div class="codex-kicker">KESTREL EXPEDITION FIELD GUIDE · CONTEXTUAL HINTS</div>
             <h2 id="helpTitle">Mission Help &amp; Next Goal</h2>
           </div>
-          <button id="helpClose" class="icon-btn" type="button" aria-label="Close help">✕</button>
+          <button id="helpClose" class="modal-close-btn" type="button" aria-label="Close help"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div id="helpBody" class="help-body"></div>
       </div>
@@ -657,7 +653,7 @@
             <div class="codex-kicker">SURVEY SUIT · FIELD KIT</div>
             <h2 id="packTitle">Field Pack</h2>
           </div>
-          <button id="packClose" class="icon-btn" type="button" aria-label="Close field pack">✕</button>
+          <button id="packClose" class="modal-close-btn" type="button" aria-label="Close field pack"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div id="packBody" class="pack-body"></div>
       </div>
@@ -730,6 +726,12 @@
     <button id="lampBtn" class="touch-btn lamp" type="button" aria-pressed="false" hidden>LAMP</button>
     <button id="scanBtn" class="touch-btn scan" type="button" hidden>PING</button>
     <button id="fireBtn" class="touch-btn fire" type="button" hidden>FIRE</button>
+    <button id="dashBtn" class="touch-btn dash" type="button" hidden>DASH</button>
+    <button id="slamBtn" class="touch-btn slam" type="button" hidden>SLIDE</button>
+    <button id="ventBtn" class="touch-btn vent" type="button" hidden>VENT</button>
+    <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
+    <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
+    <button id="swapWeaponBtn" class="touch-btn swap-weapon" type="button" hidden>SWAP</button>
     <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
 
     <section class="flight" id="flight" hidden aria-label="Sky Run">
@@ -794,7 +796,7 @@
       <div class="mast">
         <svg width="54" height="40" viewBox="0 0 54 40" fill="currentColor" aria-hidden="true">
           <path d="M0 33 24 4h8L15 26h10l-6 7zm24 0 12-16 13 16H38l-2-4-3 4z"/>
-          <circle cx="42" cy="9" r="5" fill="#ff7952"/>
+          <circle cx="42" cy="9" r="5" fill="var(--cyan)"/>
         </svg>
         <div>KESTREL<span>SURVEY DIVISION</span></div>
       </div>
@@ -851,7 +853,7 @@
       </div>
       <div class="title-foot"><span>LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
       <div class="title-controls">
-        <button id="titleClose" type="button">Close ×</button>
+        <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         <h2>Expedition controls</h2>
         <div id="titleControls" class="ctl-table"></div>
       </div>
@@ -866,8 +868,11 @@
           <button id="pauseCodex" class="btn menu-btn" type="button">Field Survey Codex</button>
           <button id="pauseOperation" class="btn menu-btn" type="button">Last Light</button>
           <button id="pausePack" class="btn menu-btn" type="button">Field pack</button>
+          <button id="pauseSkills" class="btn menu-btn" type="button">Skills</button>
+          <button id="pauseGalaxy" class="btn menu-btn" type="button">Galaxy</button>
           <button id="pauseSynth" class="btn menu-btn" type="button">Crystal synth</button>
           <button id="pausePhoto" class="btn menu-btn" type="button">Photo mode</button>
+          <button id="pauseHelp" class="btn menu-btn" type="button">Help</button>
           <button id="pauseSettings" class="btn menu-btn" type="button">Settings</button>
           <button id="pauseBay" class="btn menu-btn" type="button">Return to the bay</button>
           <button id="pauseFullscreen" class="btn menu-btn" type="button">Full screen</button>
