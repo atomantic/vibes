@@ -76,6 +76,9 @@ jobs:
           sed -i "s/const CACHE = 'solistation-dev';/const CACHE = 'solistation-${GITHUB_SHA:0:12}';/" _site/sw.js
           grep -q "const CACHE = 'solistation-${GITHUB_SHA:0:12}';" _site/sw.js
           node --check _site/sw.js
+          # Inject modulepreload hints for vendor/three and the static src/main.js import graph.
+          node scripts/inject-modulepreload.mjs _site
+          grep -q 'rel="modulepreload" href="./vendor/three/three.module.min.js"' _site/index.html
       - name: Generate SHA-256 checksums
         run: |
           set -euo pipefail
