@@ -44,7 +44,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -159,11 +159,22 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
   check('lifecycle: closing the Codex returns focus to the world', !(await visible('codexModal')) && (await focused()) === 'scene', await focused());
-  for (const [btn, modal] of [['helpBtn', 'helpModal'], ['synthBtn', 'synthModal'], ['codexBtn', 'codexModal']]) {
+  for (const [btn, modal] of [['packBtn', 'packModal'], ['mapBtn', 'mapModal'], ['codexBtn', 'codexModal']]) {
     // The last input was a key, so this focus counts as keyboard focus (:focus-visible).
     await ev(`document.getElementById(${JSON.stringify(btn)}).focus()`);
     const at = await ev(`document.activeElement.matches(':focus-visible') && document.activeElement.id`);
     await click(btn);
+    check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
+    wrap = await wraps(modal);
+    check(`lifecycle: Tab wraps inside ${modal}`, wrap.ok, wrap.detail);
+    await key('Escape');
+    check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
+  }
+  // Help and Synth modals via keyboard shortcuts (? and H)
+  for (const [code, modal] of [['Slash', 'helpModal'], ['KeyH', 'synthModal']]) {
+    await ev(`document.getElementById('scene').focus()`);
+    await key(code);
+    await waitFor(`!document.getElementById(${JSON.stringify(modal)}).hidden`, `${modal} via ${code}`);
     check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
     wrap = await wraps(modal);
     check(`lifecycle: Tab wraps inside ${modal}`, wrap.ok, wrap.detail);
@@ -183,19 +194,19 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       check('lifecycle: Help keeps focus when survey progress re-renders it', kept.same && kept.rebuilt && kept.moved, JSON.stringify(kept));
     }
     await key('Escape');
-    check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
+    check(`lifecycle: closing ${modal} returns focus to the world`, !(await visible(modal)) && (await focused()) === 'scene', await focused());
   }
-  for (const [button, modal] of [['codexBtn', 'codexClose'], ['helpBtn', 'helpClose']]) {
-    await click('synthBtn');
+  for (const [openOther, closeBtn] of [[() => click('codexBtn'), 'codexClose'], [() => ev(`window.__lilac.ui.toggleHelp(true)`), 'helpClose']]) {
+    await ev(`window.__lilac.ui.toggleSynth(true)`);
     await click('synthCalibrateBtn');
     const playing = await ev(`window.__lilac.synth.mode === 'playing' && window.__lilac.synth._timers.length > 0`);
-    await click(button);
+    await openOther();
     const stopped = await ev(`window.__lilac.synth.mode === 'free' && window.__lilac.synth._timers.length === 0`);
-    check(`lifecycle: opening ${button} cancels synth calibration`, playing && stopped);
-    await click(modal);
+    check(`lifecycle: opening ${closeBtn} cancels synth calibration`, playing && stopped);
+    await click(closeBtn);
   }
   const chord = await ev(`(async () => {
-    document.getElementById('synthBtn').click();
+    window.__lilac.ui.toggleSynth(true);
     const synth = window.__lilac.synth;
     const press = synth.pressPad;
     let presses = 0;
@@ -205,7 +216,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       document.getElementById('synthClose').click();
       await new Promise(r => setTimeout(r, 300));
       const afterClose = presses;
-      document.getElementById('synthBtn').click();
+      window.__lilac.ui.toggleSynth(true);
       document.getElementById('synthCalibrateBtn').click();
       synth.mode = 'listening';
       document.getElementById('synthChordBtn').click();
