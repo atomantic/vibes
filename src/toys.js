@@ -728,11 +728,6 @@ export class HarmonicSynth {
     this._timers.push(t);
     return false;
   }
-
-  // Programmatic instant-calibration helper for testing/speedrun
-  solveStep(padIdx) {
-    return this.pressPad(padIdx);
-  }
 }
 
 // ============================================================================
