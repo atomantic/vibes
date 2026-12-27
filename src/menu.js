@@ -11,12 +11,12 @@ function controlRows(profile = 'xbox') {
   const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
   return [
     ['Move · sprint', 'W A S D · Shift', `Left stick · ${g.L3}`, 'Push left thumb further'],
-    ['Look · change view', 'Mouse · V', `Right stick · ${g.R3}`, 'Right thumb'],
+    ['Look · change view', 'Mouse or arrows · V', `Right stick · ${g.R3}`, 'Right thumb'],
     ['Jump · jetpack · climb', 'Space (hold for jets)', `${g.A} (hold for jets)`, 'JUMP · UP'],
     ['Exo-dash · slide or slam', 'Z · C', `${g.RB} · ${g.B} outdoors`, '—'],
     ['Draw or holster tool', '1 · 2 · 3 · wheel', `${g.Y} outdoors · ${g.B} indoors`, 'Tool icons'],
     ['Vent hot tool / cycle', 'R', `${g.Y} outdoors`, '—'],
-    ['Use tool · aim / visor', 'Left mouse or X · right mouse', `${g.RT} · ${g.LT}`, 'MINE · FIRE · HOOK'],
+    ['Use tool · aim / visor', 'Left mouse or X · right mouse or 4', `${g.RT} · ${g.LT}`, 'MINE · FIRE · HOOK'],
     ['Field pack · change tabs', 'B · arrows', `↑ outdoors or ${g.LT} inside · ${g.LB}/${g.RB}`, 'Bag icon'],
     ['Interact · scan · rover · arcade', 'E', g.X, 'Tap it, or the blue button'],
     ['Pilot seat · dock', 'F', g.Y, 'SEAT · DOCK'],

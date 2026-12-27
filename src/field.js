@@ -19,7 +19,7 @@ export function meadowNoise(x, z) {
   return smoothstep(0.4, 0.6, fbm(x * 0.0125 + 31.7, z * 0.0125 - 12.4, 3));
 }
 
-// `clear(x, z)` returns 0..1: how open the ground is (0 on roads and pads).
+// `clear(x, z, h)` returns 0..1: how open the ground is (0 on roads and pads).
 // `spots` are circles { x, z, r } where nothing grows, feathered by `soft`.
 export function bakeField({ height, clear, spots }) {
   const density = new Float32Array(RES * RES);
@@ -29,8 +29,10 @@ export function bakeField({ height, clear, spots }) {
   for (let j = 0; j < RES; j++) {
     for (let i = 0; i < RES; i++) {
       const x = at(i), z = at(j), k = j * RES + i;
-      heights[k] = height(x, z);
-      density[k] = meadowNoise(x, z) * clear(x, z);
+      const h = height(x, z);
+      heights[k] = h;
+      const open = clear(x, z, h);
+      density[k] = open > 0 ? meadowNoise(x, z) * open : 0;
       drift[k] = smoothstep(0.34, 0.66, fbm(x * 0.006 - 7.1, z * 0.006 + 4.9, 2));
     }
   }
@@ -59,8 +61,22 @@ export function bakeField({ height, clear, spots }) {
     if (i < 0 || j < 0 || i >= RES || j >= RES) return 0;
     return arr[j * RES + i];
   };
+  const sampleHeight = (x, z) => {
+    if (!(x >= -FIELD_HALF && x <= FIELD_HALF && z >= -FIELD_HALF && z <= FIELD_HALF)) return undefined;
+    const u = clamp((x + FIELD_HALF) / CELL - 0.5, 0, RES - 1);
+    const v = clamp((z + FIELD_HALF) / CELL - 0.5, 0, RES - 1);
+    const i0 = Math.floor(u), j0 = Math.floor(v);
+    const i1 = Math.min(RES - 1, i0 + 1), j1 = Math.min(RES - 1, j0 + 1);
+    const tx = u - i0, tz = v - j0;
+    const r0 = j0 * RES, r1 = j1 * RES;
+    const a = heights[r0 + i0] + (heights[r0 + i1] - heights[r0 + i0]) * tx;
+    const b = heights[r1 + i0] + (heights[r1 + i1] - heights[r1 + i0]) * tx;
+    return a + (b - a) * tz;
+  };
   return {
     texture,
+    heights,
+    height: sampleHeight,
     density: (x, z) => sample(density, x, z),
     drift: (x, z) => sample(drift, x, z),
   };
