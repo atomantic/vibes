@@ -1496,7 +1496,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
     // The Armillary is a compact sky landmark: three perpendicular rings
     // sweeping around a small amber heart — the one body in the sky that is
     // an orbit set rather than a single shape, never stored, never interactive.
-    armillary: { group: armillaryGroup, mesh: armillaryMesh, uniforms: armillaryUniforms, rings: armillaryRings, halo: armillaryHalo, haloMat: armillaryHaloMat, coreGlow: armillaryCoreGlow, coreGlowMat: armillaryCoreGlowMat, radius: armillaryRadius },
+    armillary: { group: armillaryGroup, mesh: armillaryMesh, uniforms: armillaryUniforms, rings: armillaryRings, halo: armillaryHalo, haloMat: armillaryHaloMat, radius: armillaryRadius },
     // The Aurora is a slow-drifting sky feature: a living veil of teal light
     // draped across the high sky above the pans — the one sky landmark that is
     // not a body, never interactive, never stored.

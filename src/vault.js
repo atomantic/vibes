@@ -246,7 +246,6 @@ export class Vault {
     this.pad = this.toon.make({ color: 0xcfd8e6 });
     this.board = display(640, 384, drawBoard);
     this.plates = BERTHS.map((_, i) => display(288, 128, (ctx, w, h, state) => drawPlate(ctx, w, h, i, state)));
-    this.screenOff = lamp(0x141826);
   }
 
   _room(b) {
@@ -339,7 +338,6 @@ export class Vault {
     }
 
     // the breaker, on the far side of the lift from the surveyor's pod
-    this.breakerAngle = Math.PI;
     const bm = facingIn(Math.PI, 2.42);
     b.box(0.92, 0.92, 0.4, mats.shipHullDark, 0, 0.46, -0.2, { matrix: bm });
     b.box(1.0, 0.1, 0.52, mats.frame, 0, 0.96, -0.2, { matrix: bm });
@@ -366,7 +364,6 @@ export class Vault {
     this.group.add(pivot);
     this.breaker = new THREE.Vector3(x, y + 1.42, z - 2.36);
 
-    this.boardAt = around(Math.PI, flat - 0.2, 2.2);
     for (const o of obstacles) { o.y0 = y - 0.5; o.y1 = y + 3; }
   }
 

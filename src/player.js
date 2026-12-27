@@ -383,7 +383,6 @@ export class PlayerRig {
     this._aimBlend = 0;
     this._scanPing = 0;
     this._recoil = 0;
-    this._tmpTip = new THREE.Vector3();
 
     scene?.add(this.root);
 

@@ -317,7 +317,6 @@ export class UI {
 
     this.padPrompts = false;
     this.padProfile = 'xbox';
-    this.isCoarse = matchMedia('(pointer: coarse)').matches;
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
