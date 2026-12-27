@@ -3,8 +3,19 @@
 // Copies the single manifest of deployable files and stamps _site/sw.js with
 // the target commit SHA so every deploy rotates the offline cache key.
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..');
@@ -20,7 +31,108 @@ export const SITE_ENTRIES = [
   'vendor',
 ];
 
+const SITE_ENTRY_SET = new Set(SITE_ENTRIES);
 const DEV_CACHE_LINE = "const CACHE = 'solistation-dev';";
+const STAMPED_CACHE_RE = /const CACHE = 'solistation-[0-9a-f]{12}';/;
+
+function isSameOrInside(parent, candidate) {
+  const rel = relative(parent, candidate);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function isStrictlyInside(parent, candidate) {
+  const rel = relative(parent, candidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function resolveCanonicalPath(targetPath) {
+  const abs = resolve(targetPath);
+  const missingSegments = [];
+  let current = abs;
+  while (true) {
+    try {
+      const real = realpathSync(current);
+      return missingSegments.length > 0 ? join(real, ...missingSegments.reverse()) : real;
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+      const parent = dirname(current);
+      if (parent === current) return abs;
+      missingSegments.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isGeneratedSiteDir(dirPath) {
+  const entries = readdirSync(dirPath);
+  if (entries.length === 0) return true;
+  for (const name of entries) {
+    if (!SITE_ENTRY_SET.has(name)) return false;
+  }
+  const swPath = join(dirPath, 'sw.js');
+  try {
+    const st = lstatSync(swPath);
+    if (!st.isFile()) return false;
+    const swSrc = readFileSync(swPath, 'utf8');
+    return STAMPED_CACHE_RE.test(swSrc);
+  } catch {
+    return false;
+  }
+}
+
+export function validateOutDir(rootDir, outDir) {
+  const realRoot = realpathSync(resolve(rootDir));
+  const resolvedOut = resolve(outDir);
+  const realTmp = realpathSync(tmpdir());
+
+  let existingStat = null;
+  try {
+    existingStat = lstatSync(resolvedOut);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      throw new Error(`Unsafe output directory "${resolvedOut}": symlinks are not allowed`);
+    }
+    if (!existingStat.isDirectory()) {
+      throw new Error(`Unsafe output directory "${resolvedOut}": path exists and is not a directory`);
+    }
+  }
+
+  const realOut = resolveCanonicalPath(resolvedOut);
+
+  if (isSameOrInside(realOut, realRoot)) {
+    throw new Error(
+      `Unsafe output directory "${resolvedOut}": cannot be the repository root or an ancestor of it`
+    );
+  }
+
+  if (!isStrictlyInside(realRoot, realOut) && !isStrictlyInside(realTmp, realOut)) {
+    throw new Error(
+      `Unsafe output directory "${resolvedOut}": must be strictly inside "${realRoot}" or "${realTmp}"`
+    );
+  }
+
+  const protectedPaths = ['.git', ...SITE_ENTRIES];
+  for (const entry of protectedPaths) {
+    const protectedReal = resolveCanonicalPath(join(realRoot, entry));
+    if (isSameOrInside(protectedReal, realOut) || isSameOrInside(realOut, protectedReal)) {
+      throw new Error(
+        `Unsafe output directory "${resolvedOut}": overlaps protected source path "${entry}"`
+      );
+    }
+  }
+
+  if (existingStat && !isGeneratedSiteDir(resolvedOut)) {
+    throw new Error(
+      `Unsafe output directory "${resolvedOut}": refusing to remove unrelated non-empty directory`
+    );
+  }
+
+  return { realRoot, resolvedOut };
+}
 
 export function resolveShortSha(explicitSha, rootDir = REPO_ROOT) {
   let raw = explicitSha || process.env.GITHUB_SHA || '';
@@ -45,9 +157,9 @@ export function buildSite({
   const shortSha = resolveShortSha(sha, resolvedRoot);
   const cacheName = `solistation-${shortSha}`;
 
-  rmSync(resolvedOut, { recursive: true, force: true });
-  mkdirSync(resolvedOut, { recursive: true });
+  validateOutDir(resolvedRoot, resolvedOut);
 
+  // Validate all required source entries and sw.js stamping before deleting anything.
   for (const entry of SITE_ENTRIES) {
     const srcPath = join(resolvedRoot, entry);
     try {
@@ -55,11 +167,10 @@ export function buildSite({
     } catch {
       throw new Error(`Missing required site entry: ${entry}`);
     }
-    cpSync(srcPath, join(resolvedOut, entry), { recursive: true });
   }
 
-  const swPath = join(resolvedOut, 'sw.js');
-  const swSrc = readFileSync(swPath, 'utf8');
+  const srcSwPath = join(resolvedRoot, 'sw.js');
+  const swSrc = readFileSync(srcSwPath, 'utf8');
   const matches = swSrc.split(DEV_CACHE_LINE).length - 1;
   if (matches !== 1) {
     throw new Error(`Expected exactly 1 occurrence of "${DEV_CACHE_LINE}" in sw.js, found ${matches}`);
@@ -67,8 +178,17 @@ export function buildSite({
   const stampedLine = `const CACHE = '${cacheName}';`;
   const stampedSrc = swSrc.replace(DEV_CACHE_LINE, stampedLine);
   if (!stampedSrc.includes(stampedLine)) {
-    throw new Error(`Failed to stamp "${stampedLine}" into ${swPath}`);
+    throw new Error(`Failed to stamp "${stampedLine}" into sw.js`);
   }
+
+  rmSync(resolvedOut, { recursive: true, force: true });
+  mkdirSync(resolvedOut, { recursive: true });
+
+  for (const entry of SITE_ENTRIES) {
+    cpSync(join(resolvedRoot, entry), join(resolvedOut, entry), { recursive: true });
+  }
+
+  const swPath = join(resolvedOut, 'sw.js');
   writeFileSync(swPath, stampedSrc, 'utf8');
 
   const syntax = spawnSync(process.execPath, ['--check', swPath], { encoding: 'utf8' });

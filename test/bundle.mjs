@@ -1,9 +1,10 @@
 // Pure-Node checks for site packaging, pre-upload verification, and live smoke test.
+import { spawnSync } from 'node:child_process';
 import http from 'node:http';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { buildSite } from '../scripts/build-site.mjs';
+import { join, resolve } from 'node:path';
+import { buildSite, REPO_ROOT } from '../scripts/build-site.mjs';
 import { verifySite } from '../scripts/verify-site.mjs';
 import { smokeLive } from '../scripts/smoke-live.mjs';
 
@@ -163,6 +164,143 @@ try {
   } finally {
     await new Promise((r) => server.close(r));
   }
+
+  // 7. Disposable fixture data-safety tests for buildSite.
+  const fixtureWorkspace = join(tmp, 'safety-workspace');
+  const fixtureRoot = join(fixtureWorkspace, 'repo');
+  const fixtureSibling = join(fixtureWorkspace, 'sibling-project');
+  mkdirSync(join(fixtureRoot, 'src'), { recursive: true });
+  mkdirSync(join(fixtureRoot, 'vendor', 'three'), { recursive: true });
+  mkdirSync(join(fixtureRoot, 'docs'), { recursive: true });
+  mkdirSync(join(fixtureRoot, '.git'), { recursive: true });
+  mkdirSync(fixtureSibling, { recursive: true });
+
+  writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><title>Fixture</title>', 'utf8');
+  writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
+  writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'solistation-dev';\n", 'utf8');
+  writeFileSync(join(fixtureRoot, 'manifest.webmanifest'), '{"name":"Fixture"}', 'utf8');
+  writeFileSync(join(fixtureRoot, 'icon.svg'), '<svg></svg>', 'utf8');
+  writeFileSync(join(fixtureRoot, 'LICENSE'), 'MIT', 'utf8');
+  writeFileSync(join(fixtureRoot, 'src', 'main.js'), 'export const ok = true;\n', 'utf8');
+  writeFileSync(join(fixtureRoot, 'vendor', 'three', 'three.module.min.js'), 'export {};\n', 'utf8');
+  writeFileSync(join(fixtureRoot, 'docs', 'notes.txt'), 'do not delete', 'utf8');
+  writeFileSync(join(fixtureRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+  writeFileSync(join(fixtureSibling, 'important.txt'), 'sibling project file', 'utf8');
+  symlinkSync(join(fixtureRoot, 'docs'), join(fixtureRoot, 'out-link'));
+
+  // 7a. Reject rootDir itself (--out .) and ancestor (--out ..).
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureRoot, sha: testSha }),
+    /cannot be the repository root or an ancestor/,
+    'buildSite rejects outDir equal to rootDir'
+  );
+  ok(existsSync(join(fixtureRoot, 'src', 'main.js')), 'fixture src/main.js survives rejected rootDir build');
+
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureWorkspace, sha: testSha }),
+    /cannot be the repository root or an ancestor/,
+    'buildSite rejects outDir ancestor of rootDir'
+  );
+  ok(existsSync(join(fixtureSibling, 'important.txt')), 'sibling project survives rejected ancestor build');
+
+  // 7b. Reject output root outside rootDir and os.tmpdir() (e.g., sibling of REPO_ROOT).
+  await expectReject(
+    () => buildSite({ rootDir: REPO_ROOT, outDir: resolve(REPO_ROOT, '..', 'solistation-outside-sibling'), sha: testSha }),
+    /must be strictly inside/,
+    'buildSite rejects outDir outside allowed roots'
+  );
+
+  // 7c. Reject source entry overlaps (--out src, --out src/nested) and .git overlap.
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'src'), sha: testSha }),
+    /overlaps protected source path "src"/,
+    'buildSite rejects outDir overlapping src'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'src', 'nested'), sha: testSha }),
+    /overlaps protected source path "src"/,
+    'buildSite rejects outDir nested inside src'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, '.git'), sha: testSha }),
+    /overlaps protected source path "\.git"/,
+    'buildSite rejects outDir overlapping .git'
+  );
+  ok(existsSync(join(fixtureRoot, 'src', 'main.js')), 'fixture src/main.js intact after overlap rejections');
+  ok(existsSync(join(fixtureRoot, '.git', 'HEAD')), 'fixture .git/HEAD intact after overlap rejection');
+
+  // 7d. Reject unrelated non-empty directories, symlinks, and regular files.
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'docs'), sha: testSha }),
+    /unrelated non-empty directory/,
+    'buildSite rejects unrelated non-empty directory inside rootDir'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureSibling, sha: testSha }),
+    /unrelated non-empty directory/,
+    'buildSite rejects unrelated non-empty sibling directory'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'out-link'), sha: testSha }),
+    /symlinks are not allowed/,
+    'buildSite rejects symlink output path'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'LICENSE'), sha: testSha }),
+    /not a directory/,
+    'buildSite rejects existing regular file as outDir'
+  );
+  ok(existsSync(join(fixtureRoot, 'docs', 'notes.txt')), 'docs/notes.txt survives unrelated dir & symlink rejections');
+  ok(existsSync(join(fixtureSibling, 'important.txt')), 'sibling file survives unrelated dir rejection');
+
+  // 7e. CLI --out ., --out src, --out .. fail non-zero without erasing fixture files.
+  const buildScript = join(REPO_ROOT, 'scripts', 'build-site.mjs');
+  for (const unsafeArg of ['.', 'src', '..']) {
+    const cli = spawnSync(
+      process.execPath,
+      [buildScript, '--root', fixtureRoot, '--out', unsafeArg, '--sha', testSha],
+      { cwd: fixtureRoot, encoding: 'utf8' }
+    );
+    ok(cli.status !== 0, `CLI build-site rejects --out ${unsafeArg} (exit=${cli.status})`);
+  }
+  ok(existsSync(join(fixtureRoot, 'src', 'main.js')), 'CLI rejections leave fixture src/main.js intact');
+  ok(existsSync(join(fixtureSibling, 'important.txt')), 'CLI rejections leave sibling project intact');
+
+  // 7f. Valid build and rebuild into _site succeed; pre-deletion validation preserves existing _site on failure.
+  const fixtureOut = join(fixtureRoot, '_site');
+  const firstBuild = buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha });
+  ok(firstBuild.cacheName === `solistation-${shortSha}`, 'fixture initial build succeeds');
+
+  const testSha2 = 'fedcba0987654321fedcba0987654321fedcba09';
+  const secondBuild = buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha2 });
+  ok(secondBuild.cacheName === `solistation-${testSha2.slice(0, 12)}`, 'fixture rebuild into existing _site succeeds');
+
+  // Missing entry must fail before deleting existing _site.
+  rmSync(join(fixtureRoot, 'styles.css'));
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha }),
+    /Missing required site entry: styles\.css/,
+    'buildSite fails when a required entry is missing'
+  );
+  ok(
+    existsSync(join(fixtureOut, 'index.html')) &&
+      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`solistation-${testSha2.slice(0, 12)}`),
+    'existing _site is preserved when source entry validation fails'
+  );
+
+  // Invalid sw.js must also fail before deleting existing _site.
+  writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
+  writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'unexpected';\n", 'utf8');
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha }),
+    /Expected exactly 1 occurrence/,
+    'buildSite fails when sw.js lacks dev cache line'
+  );
+  ok(
+    existsSync(join(fixtureOut, 'index.html')) &&
+      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`solistation-${testSha2.slice(0, 12)}`),
+    'existing _site is preserved when sw.js validation fails'
+  );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
