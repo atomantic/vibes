@@ -36,6 +36,7 @@ function makeControls({ floorFn = () => 0 } = {}) {
     pitch: 0,
     eye: 1.65,
     pace: 3.4,
+    paceMul: 1,
     fov: 70,
     vy: 0,
     grounded: true,
@@ -89,6 +90,26 @@ function makeControls({ floorFn = () => 0 } = {}) {
     onExo() {},
   });
   return { ctl, cam };
+}
+
+// Strider Servos changes walking and sprinting pace, while jet flight keeps
+// its existing thrust multiplier. Gear refresh also applies respecs live.
+{
+  const topSpeed = ({ paceMul = 1, sprint = false, jetFlight = false } = {}) => {
+    const { ctl } = makeControls();
+    ctl.paceMul = paceMul;
+    ctl.jetFlight = jetFlight;
+    ctl.keys.add('KeyW');
+    if (sprint) ctl.keys.add('ShiftLeft');
+    for (let i = 0; i < 60; i++) ctl.update(DT);
+    return Math.hypot(ctl.vel.x, ctl.vel.z);
+  };
+  for (const sprint of [false, true]) {
+    const base = topSpeed({ sprint });
+    const boosted = topSpeed({ paceMul: 1.15, sprint });
+    assert.ok(Math.abs(boosted / base - 1.15) < 1e-9, `${sprint ? 'sprint' : 'walk'} speed gains 15%`);
+  }
+  assert.equal(topSpeed({ paceMul: 1, jetFlight: true }), topSpeed({ paceMul: 1.15, jetFlight: true }), 'pace skill does not change jet flight speed');
 }
 
 // 1. Exo-Dash (KeyZ): directional burst, FOV kick, charge consumption & recharge, indoors disabled
@@ -312,6 +333,13 @@ function makeControls({ floorFn = () => 0 } = {}) {
   g2.refresh();
   assert.equal(ctl.dashRecharge, 1.65);
   assert.equal(ctl.exoPower, 1);
+  assert.equal(ctl.paceMul, 1);
+  pack.codex.skills.add('sur_servos');
+  g2.refresh();
+  assert.equal(ctl.paceMul, 1.15, 'Strider Servos updates walking pace on gear refresh');
+  pack.codex.respecSkills();
+  g2.refresh();
+  assert.equal(ctl.paceMul, 1, 'respec restores base walking pace immediately');
   codex.upgrades.add('tanks');
   codex.upgrades.add('nozzles');
   g2.refresh();

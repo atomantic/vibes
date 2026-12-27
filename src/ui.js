@@ -1847,6 +1847,7 @@ export class UI {
       const active = btn.dataset.hubTab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
+      if (active) this.$('hubBody')?.setAttribute('aria-labelledby', btn.id);
     });
     this.panel?.querySelectorAll('.hub-pane').forEach((pane) => {
       pane.hidden = pane.dataset.hubPane !== tab;

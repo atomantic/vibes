@@ -10,7 +10,7 @@ npm run dev          # http://localhost:5173 (set PORT to change it)
 ```
 
 The page must be served over HTTP, not opened from `file://`, because it uses
-ES modules. Any static server works (`npx serve .`, `python3 -m http.server`).
+ES modules. `npm run dev` serves it with no packages to download.
 To run it under [PM2](https://pm2.keymetrics.io/), `pm2 start
 ecosystem.config.cjs` serves it on port 5573.
 
