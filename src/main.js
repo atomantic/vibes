@@ -3816,9 +3816,10 @@ function openInitialTitle() {
 }
 
 // Compile the setups the player only reaches later, so none of them builds its
-// shaders inside one frame of play: the surface away from the station, the climb
-// (see-through ground), orbital flight and the outside view. Switches are put
-// back afterwards, since a title screen runs neither setRealm() nor the frame loop.
+// shaders inside one frame of play: the surface away from the station, the cryo
+// vault, the climb (see-through ground), orbital flight and the outside view.
+// Switches are put back afterwards, since a title screen runs neither setRealm()
+// nor the frame loop.
 function warmRealms() {
   if (faulted || contextLost) return;
   const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, starship.interior, ship.group, orbitBackdrop, space.group];
@@ -3833,7 +3834,24 @@ function warmRealms() {
   outside.sun.shadow.needsUpdate = true;
   post.drawNormals();
   renderer.setRenderTarget(null);
+  // Sealed in the vault, the ship's and rover's lamps are out, another light
+  // count. Show everything down there, its steam and the glove too. The veils on
+  // its glass are drawn with no lights, which compile() cannot stage, so draw them.
+  const vaultWas = [];
+  vault.group.traverse((o) => {
+    vaultWas.push([o, o.visible, o.frustumCulled]);
+    o.visible = true;
+    o.frustumCulled = false;
+  });
+  compile([stationLights, space.group]);
+  const veiled = post.veiled;
+  post.veiled = true;
+  outside.sun.shadow.needsUpdate = true; // the ride down casts shadows by these lamps
+  post.drawNormals();
+  renderer.setRenderTarget(null);
   sunShadow.markDirty();
+  post.veiled = veiled;
+  for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
   // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
   outside.setSurfaceFade(0.5);
   compile([outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group]);

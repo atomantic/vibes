@@ -77,6 +77,8 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
       const loaded = () => Boolean(window.__lilac) && (document.getElementById('loading')?.classList.contains('done') ?? true);
       window.requestAnimationFrame = (cb) => loaded() ? held.push(cb) : raf(cb);
       window.__frame = () => { for (const cb of held.splice(0)) cb(performance.now()); };
+      // Until the frame asked for during loading has run, __frame has no game loop to run.
+      window.__holdsLoop = () => held.some((cb) => cb.name === 'loop');
     }` }));
     // The page reads `pointer: coarse` as it loads, so the device comes first.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
@@ -85,7 +87,7 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     const nav = await cdp.send('Page.navigate', { url: baseUrl });
     if (nav.errorText) throw new Error(`touch navigation failed: ${nav.errorText}`);
     const start = Date.now();
-    while (!(await ev('Boolean(window.__lilac?.controls) && (document.getElementById("loading")?.classList.contains("done") ?? true)').catch(() => false))) {
+    while (!(await ev('Boolean(window.__lilac?.controls) && (document.getElementById("loading")?.classList.contains("done") ?? true) && window.__holdsLoop()').catch(() => false))) {
       if (Date.now() - start > loadMs) throw new Error('touch: the page did not load');
       await sleep(100);
     }
@@ -126,7 +128,8 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     // The marker must be in view and well to one side, so the turn can be measured.
     const marker = await game(`const c = a.controls, home = c.yaw;
       for (const off of [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.4, -2.4, Math.PI]) {
-        c.yaw = home + off; a.tickWorld(${DT}); window.__frame();
+        // The guide is worked out here: a frame only does it after enough time on the clock.
+        c.yaw = home + off; a.tickWorld(${DT}); a.updateGoal(); window.__frame();
         for (const el of document.querySelectorAll('.nav-marker:not([hidden]):not(.edge)')) {
           const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
           if (Math.abs(x - innerWidth / 2) > 130 && document.elementFromPoint(x, y) === a.renderer.domElement) return { x, y };
