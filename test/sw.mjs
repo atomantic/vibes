@@ -1,12 +1,25 @@
 // Pure-Node checks for sw.js: CacheStorage failures must never break online loads.
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const src = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+const defaultSwPath = fileURLToPath(new URL('../sw.js', import.meta.url));
+const swPath = process.argv[2] ? resolve(process.argv[2]) : defaultSwPath;
+const isRootSw = swPath === defaultSwPath;
+const src = readFileSync(swPath, 'utf8');
 let failed = 0;
 const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(e));
 const ok = (c, m) => { if (!c) { failed++; console.error('FAIL', m); } };
+
+const cacheMatch = src.match(/const CACHE = '([^']+)';/);
+const cacheName = cacheMatch?.[1] || '';
+if (isRootSw) {
+  ok(cacheName === 'solistation-dev', `root sw.js cache name is solistation-dev (got "${cacheName}")`);
+} else {
+  ok(/^solistation-[0-9a-f]{12}$/.test(cacheName), `stamped sw.js cache name matches solistation-<12-hex> (got "${cacheName}")`);
+}
 
 function boot({ openFails = false, putFails = false } = {}) {
   const handlers = {};
@@ -86,6 +99,18 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   await Promise.all(waits);
   ok(good.length === 2, `failing put does not abort others (${good})`);
 }
+// activate deletes stale solistation-* caches while keeping the active cache and unrelated caches.
+{
+  const h = boot();
+  const deleted = [];
+  h.ctx.caches.keys = async () => ['solistation-old000000000', cacheName, 'other-app-v1'];
+  h.ctx.caches.delete = async (k) => { deleted.push(k); return true; };
+  const waits = [];
+  h.handlers.activate({ waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  ok(deleted.length === 1 && deleted[0] === 'solistation-old000000000', `activate deletes only stale caches (${deleted})`);
+  ok(h.self.claimed === true, 'activate claims clients');
+}
 // activate still claims clients when CacheStorage fails.
 {
   const h = boot({ openFails: true });
@@ -97,4 +122,4 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
 await new Promise((r) => setTimeout(r, 10));
 ok(unhandled.length === 0, `no unhandled rejections (${unhandled.length})`);
 if (failed) process.exit(1);
-console.log('sw ok');
+console.log(`sw ok (${cacheName})`);

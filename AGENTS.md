@@ -7,7 +7,7 @@ conventions before changing code.
 ## Shipping
 
 - Commit and push directly to `main`. Pull requests are not needed to merge.
-- Before pushing, run `npm run check` and `npm test`; both must pass.
+- Before pushing, run `npm run check`, `npm test`, and `npm run verify:site`; all three must pass.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 
