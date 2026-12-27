@@ -2512,6 +2512,8 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     // Place a real storm geode just beyond the apron, then use one look
     // movement and the same held input a player uses to fire the turret.
     const eventState = { active: worldEvents.active, cooldown: worldEvents.cooldown, completed: worldEvents.completed, burstT: worldEvents._burstT, geode: worldEvents.geodeGroup.visible, pod: worldEvents.podGroup.visible, ring: worldEvents.burstRing.visible };
+    // Shattering it banks ore, which would leave no room for later salvage pods.
+    const packBefore = { ...codex.pack };
     const geode = worldEvents.spawn('geode', rover.group.position, { angle: 0, dist: 38 });
     const offset = geode.pos.clone().sub(rover.group.position);
     const distance = Math.hypot(offset.x, offset.z);
@@ -2533,6 +2535,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     record('Vehicle: Rover turret holds aim and shatters a distant geode',
       distance >= 22 && distance <= 26 && geode.hp <= 0 && aimDrift < 0.002,
       `range=${distance.toFixed(1)}m · hp=${geode.hp}/${geode.maxHp} · aim drift=${aimDrift.toFixed(4)} rad`);
+    codex.edit(() => { codex.pack = packBefore; });
     Object.assign(worldEvents, { active: eventState.active, cooldown: eventState.cooldown, completed: eventState.completed, _burstT: eventState.burstT });
     worldEvents.geodeGroup.visible = eventState.geode;
     worldEvents.podGroup.visible = eventState.pod;
