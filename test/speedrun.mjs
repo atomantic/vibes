@@ -391,7 +391,9 @@ async function main() {
         const help = () => { l.ui.toggleHelp(true); return l.ui.helpBody; };
         const out = {};
         run(() => !l.fading && !l.shuttle.warp);
-        l.ui.handlers.onGalaxyWarp({ view: 'galaxy', item: { id: 'vespera-prime', name: 'Vespera Prime' } });
+        l.galaxyMap.setView('galaxy');
+        l.galaxyMap.select('vespera-prime');
+        l.ui.handlers.onGalaxyWarp(l.galaxyMap.getSelected());
         out.arrived = run(() => l.deepSpace.active && !l.shuttle.warp);
         out.flashes = [() => l.goTo('bay'), () => l.goTo('hall'), () => l.leaveVehicle()].map((go) => { go(); return said(); });
         const body = help();
@@ -409,7 +411,7 @@ async function main() {
       awaitPromise: true,
       returnByValue: true,
     }));
-    const away = JSON.parse(stranded.result?.value || 'null');
+    const away = typeof stranded.result?.value === 'string' ? JSON.parse(stranded.result.value) : null;
     const strandedOk = Boolean(away?.arrived && away.home && away.tab === 'galaxy') &&
       away.flashes.every((t) => t === 'Return to Serath first · press Y for the Galaxy map') &&
       /Vespera Prime.*crystal asteroid.*choose Serath System and jump/.test(away.helpFirst) &&
