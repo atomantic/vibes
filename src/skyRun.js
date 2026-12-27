@@ -9,25 +9,22 @@ import { Raceway } from './raceway.js';
 import { nearestInDirection } from './focusNav.js';
 import { clamp, lerp, rng } from './util.js';
 import { trapFocus, releaseFocus } from './focusTrap.js';
+import { storage } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const FILTER_KEY = 'solistation-kite-filters';
 const BEST_KEY = 'solistation-kite-v1-';
 
 export function clearSkyRunData() {
-  try {
-    localStorage.removeItem(FILTER_KEY);
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(BEST_KEY)) localStorage.removeItem(key);
-    }
-  } catch { /* session only */ }
+  storage.removeItem(FILTER_KEY);
+  storage.removeByPrefix(BEST_KEY);
 }
 
 // Read the stored best for a course now, not when the page loaded: another
 // tab may have written a newer record since.
 const readBest = i => {
-  try { return parseBest(localStorage.getItem(BEST_KEY + i)); } catch { return null; }
+  const res = storage.getItem(BEST_KEY + i);
+  return res.ok ? parseBest(res.value) : null;
 };
 
 // The course picker's three filter rows. Each option tests a course's card
@@ -43,8 +40,8 @@ const FILTERS = [
 ];
 // Saved filter choices, with anything unknown reset to 'all'.
 function loadFilters({ readSaved = true } = {}) {
-  let filters;
-  try { filters = { ...JSON.parse(readSaved ? localStorage.getItem(FILTER_KEY) : null) }; } catch { filters = {}; }
+  const res = readSaved ? storage.getJSON(FILTER_KEY) : null;
+  const filters = res?.ok && res.value && typeof res.value === 'object' ? { ...res.value } : {};
   for (const f of FILTERS) {
     if (!f.options.some(([v]) => v === filters[f.key])) filters[f.key] = 'all';
   }
@@ -447,10 +444,8 @@ export class SkyRun {
         chip.append(text, ' ', document.createElement('em'));
         chip.onclick = () => {
           this.filters[f.key] = value;
-          try {
-            if (FILTERS.every(({ key }) => this.filters[key] === 'all')) localStorage.removeItem(FILTER_KEY);
-            else localStorage.setItem(FILTER_KEY, JSON.stringify(this.filters));
-          } catch { /* session only */ }
+          if (FILTERS.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(FILTER_KEY);
+          else storage.setJSON(FILTER_KEY, this.filters);
           this.applyFilters();
         };
         host.append(chip);
@@ -461,7 +456,7 @@ export class SkyRun {
     }
     $('clearFilters').onclick = () => {
       FILTERS.forEach(f => { this.filters[f.key] = 'all'; });
-      try { localStorage.removeItem(FILTER_KEY); } catch { /* session only */ }
+      storage.removeItem(FILTER_KEY);
       this.applyFilters();
       this.cards[0].card.focus();
     };
@@ -871,7 +866,7 @@ export class SkyRun {
       if (this.record) {
         const data = { time: r.time, samples: r.samples };
         this.best[this.index] = data;
-        try { localStorage.setItem(BEST_KEY + this.index, JSON.stringify(data)); } catch { /* session only */ }
+        storage.setJSON(BEST_KEY + this.index, data);
       }
       this.show('finish');
       this.sound.play('chapterComplete');

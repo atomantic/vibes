@@ -6,6 +6,7 @@
 //   - jumppad:  Portable Thermal Jump-Pad (launches on-foot Exo-Suit or Rover!)
 // Pure Three.js + optional localStorage persistence with zero runtime deps.
 import * as THREE from 'three';
+import { storage } from './storage.js';
 
 const STORAGE_KEY = 'solistation-base-v1';
 const MAX_ITEMS = 12;
@@ -189,37 +190,30 @@ export class BaseBuilder {
 
   _save() {
     if (!this.persist) return;
-    try {
-      const data = this.items.map((o) => ({ kind: o.kind, x: +o.pos.x.toFixed(2), z: +o.pos.z.toFixed(2) }));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch { /* ignore */ }
+    const data = this.items.map((o) => ({ kind: o.kind, x: +o.pos.x.toFixed(2), z: +o.pos.z.toFixed(2) }));
+    storage.setJSON(STORAGE_KEY, data);
   }
 
   _load() {
     if (!this.persist) return;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) return;
-      for (const d of arr.slice(0, MAX_ITEMS)) {
-        if (!TECH_RECIPES[d?.kind] || !Number.isFinite(d.x) || !Number.isFinite(d.z)) continue;
-        const y = this.ground(d.x, d.z);
-        const at = new THREE.Vector3(d.x, y, d.z);
-        const mesh = buildTechMesh(d.kind, this.mats);
-        mesh.position.copy(at);
-        this.group.add(mesh);
-        this.items.push({ id: `${d.kind}-saved-${this.items.length}`, kind: d.kind, pos: at, mesh, timer: 0 });
-      }
-    } catch { /* ignore */ }
+    const res = storage.getJSON(STORAGE_KEY);
+    if (!res.ok || !Array.isArray(res.value)) return;
+    const arr = res.value;
+    for (const d of arr.slice(0, MAX_ITEMS)) {
+      if (!TECH_RECIPES[d?.kind] || !Number.isFinite(d.x) || !Number.isFinite(d.z)) continue;
+      const y = this.ground(d.x, d.z);
+      const at = new THREE.Vector3(d.x, y, d.z);
+      const mesh = buildTechMesh(d.kind, this.mats);
+      mesh.position.copy(at);
+      this.group.add(mesh);
+      this.items.push({ id: `${d.kind}-saved-${this.items.length}`, kind: d.kind, pos: at, mesh, timer: 0 });
+    }
   }
 
   clearAll() {
     for (const o of this.items) this.group.remove(o.mesh);
     this.items.length = 0;
-    if (this.persist) {
-      try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
-    }
+    if (this.persist) storage.removeItem(STORAGE_KEY);
   }
 
   update(dt, t, { visible = true, controls = null, gear = null, rover = null, pack = null, onLaunch = null, onHarvest = null } = {}) {
