@@ -3706,16 +3706,12 @@ async function build() {
       updateGoal, get way() { return way; }, get pinned() { return pinned; },
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,
       runSpeedrun: async (opts = {}) => {
-        const was = speedrunActive;
         speedrunActive = true;
         codex.persist = false;
-        try {
-          const m = await import('./speedrun.js');
-          return await m.runSpeedrun(speedrunCtx(), opts);
-        } finally {
-          speedrunActive = was;
-          codex.persist = !was;
-        }
+        baseBuild.persist = false;
+        // The in-memory world is no longer the player's expedition; saving resumes on reload.
+        const m = await import('./speedrun.js');
+        return await m.runSpeedrun(speedrunCtx(), opts);
       },
     };
   }

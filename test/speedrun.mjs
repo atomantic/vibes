@@ -21,6 +21,8 @@ const AUDIO = process.argv.includes('--audio');
 const ssIdx = process.argv.indexOf('--screenshots');
 const SCREENSHOT_DIR = ssIdx >= 0 ? resolve(process.argv[ssIdx + 1] || 'screenshots') : null;
 const TIMEOUT_MS = Number(process.env.SPEEDRUN_TIMEOUT_MS) || 180000;
+const CODEX_KEY = 'solistation-codex-v1';
+const BASE_KEY = 'solistation-base-v1';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -318,6 +320,18 @@ async function main() {
       throw new Error(`SoliStation failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
     }
 
+    // Give the existing debug run realistic saved records to protect, without
+    // adding another full expedition run to the test.
+    const seeded = {
+      codex: JSON.stringify({ expedition: 'issue-341-preserved', zones: ['bay', 'outdoors'], milestones: ['relay'] }),
+      base: JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]),
+    };
+    await guard(cdp.send('Runtime.evaluate', {
+      expression: `localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(seeded.codex)});
+        localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(seeded.base)}); true`,
+      returnByValue: true,
+    }));
+
     // Run the in-world speedrun
     const evalPromise = cdp.send('Runtime.evaluate', {
       expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
@@ -339,6 +353,56 @@ async function main() {
     const report = evalRes.result?.value;
     if (!report || !Array.isArray(report.checks)) {
       throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
+    }
+
+    const afterRun = await guard(cdp.send('Runtime.evaluate', {
+      expression: `window.__lilac.codex.recordStarCatch();
+        JSON.stringify([localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})])`,
+      returnByValue: true,
+    }));
+    const expectedRaw = JSON.stringify([seeded.codex, seeded.base]);
+    const runStoragePreserved = afterRun.result?.value === expectedRaw;
+    report.checks.push({ name: 'debug speedrun and later discovery leave expedition and deployed tech saved', ok: runStoragePreserved });
+    report.total++;
+    if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
+
+    // Reload the same debug URL: the original expedition and deployed item
+    // should load, and normal persistence should work again in this page.
+    await cdp.send('Page.reload', { ignoreCache: true });
+    const reloadStart = Date.now();
+    let restored = null;
+    while (Date.now() - reloadStart < LOAD_MS) {
+      const res = await guard(cdp.send('Runtime.evaluate', {
+        expression: `window.__lilac?.codex ? JSON.stringify({
+          expedition: window.__lilac.codex._expedition,
+          zone: window.__lilac.codex.zones.has('outdoors'),
+          baseItems: window.__lilac.baseBuild.items.length,
+          codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+          baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+        }) : null`,
+        returnByValue: true,
+      }));
+      if (res.result?.value) { restored = JSON.parse(res.result.value); break; }
+      if (pageErrors.length) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const reloadRestored = restored?.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
+      restored.codexRaw === seeded.codex && restored.baseRaw === seeded.base;
+    report.checks.push({ name: 'reload restores the original expedition and deployed tech', ok: reloadRestored });
+    report.total++;
+    if (reloadRestored) report.passed++; else { report.failed++; report.ok = false; }
+    if (reloadRestored) {
+      const savedAgain = await guard(cdp.send('Runtime.evaluate', {
+        expression: `window.__lilac.codex.recordStarCatch();
+          window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+          JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) })`,
+        returnByValue: true,
+      }));
+      const data = JSON.parse(savedAgain.result?.value || 'null');
+      const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
+      report.checks.push({ name: 'reload resumes expedition and deployed tech persistence', ok: resumedPersistence });
+      report.total++;
+      if (resumedPersistence) report.passed++; else { report.failed++; report.ok = false; }
     }
 
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, in the same Chrome.
