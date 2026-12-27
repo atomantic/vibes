@@ -654,7 +654,8 @@ body.warping .warp-tunnel { display: block; opacity: 1; animation: warp-spin 0.9
   backdrop-filter: blur(6px); font-size: 11px; letter-spacing: 0.12em; color: var(--text);
 }
 .ck-left { left: 28px; }
-.ck-right { right: 28px; text-align: right; }
+/* Stacked under the left panel: the mission card owns the top right */
+.ck-right { left: 28px; top: 152px; }
 .ck-kicker { font-size: 9px; color: var(--cyan); font-weight: 700; letter-spacing: 0.18em; }
 .ck-side strong { font-size: 14px; color: #fff; }
 .fg-weapon { color: #ffd266 !important; border-color: rgba(255, 210, 102, 0.45) !important; }
@@ -1342,7 +1343,8 @@ body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; }
 }
 .photo-slider input { width: 64px; accent-color: var(--cyan); cursor: pointer; }
 @media (max-width: 720px) {
-  .photo-slider { display: none; }
+  /* Wrap onto as many rows as it takes, so EXIT and the sliders stay on screen */
+  .photo-capture { left: 10px; right: 10px; transform: none; flex-wrap: wrap; justify-content: center; border-radius: 18px; }
 }
 .photo-capture-btn {
   display: inline-flex; align-items: center; gap: 8px; font: inherit;
@@ -1909,7 +1911,8 @@ body.racing #titleScreen { display:none; }
 .fire { right: 22px; bottom: 190px; border: 2px solid #ffb45a; color: #ffcf8f; font-weight: 700; }
 .panel:not([hidden]) ~ .fire { display: none; }
 @media (pointer: coarse) {
-  .hint, .hud { max-width: calc(100vw - 200px - var(--sl) - var(--sr)); } /* clear of the round buttons */
+  .hint, .hud, .flight-gauge, .rover-gauge { max-width: calc(100vw - 200px - var(--sl) - var(--sr)); } /* clear of the round buttons */
+  .rover-gauge { flex-wrap: wrap; }
   .toolbelt { right: 104px; bottom: 192px; }
   .tool-slot { width: 44px; height: 44px; }
   .tool-slot kbd { display: none; }
@@ -2449,6 +2452,12 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 @media (min-width: 1024px) and (pointer: fine) {
   .feed { max-width: min(600px, 47vw); margin-inline: auto; }
   .feed > :not(.zone-banner) { max-width: 100%; }
+}
+/* Driving or flying with a mouse: talk sits beside the bottom-left gauges, not over them */
+@media (min-width: 900px) and (max-width: 1540px) and (pointer: fine) {
+  #app:has(.flight-gauge:not([hidden]), .rover-gauge:not([hidden])) .feed { left: 484px; right: 124px; max-width: none; }
+  #app:has(.flight-gauge:not([hidden]), .rover-gauge:not([hidden])) .feed > :not(.zone-banner) { max-width: min(600px, 100%); }
+  #app:has(.flight-gauge:not([hidden]), .rover-gauge:not([hidden])) .style-feed { bottom: calc(270px + var(--sb)); }
 }
 @media (max-width: 850px) and (pointer: fine) {
   .pad-pill { display: none !important; }

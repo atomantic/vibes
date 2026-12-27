@@ -1434,10 +1434,17 @@ export class UI {
       btn.tabIndex = active ? 0 : -1;
       if (active) this.codexBody?.setAttribute('aria-labelledby', btn.id);
     });
+    this._scrollActiveCodexTab();
     if (this._lastCodexArgs) {
       const { codex, waypoints, onPin, missionState } = this._lastCodexArgs;
       this.renderCodex(codex, waypoints, onPin, missionState);
     }
+  }
+
+  // The strip scrolls on phones with its scrollbar hidden.
+  _scrollActiveCodexTab() {
+    if (!this.codexModal || this.codexModal.hidden) return;
+    this.codexModal.querySelector('.codex-tab.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   }
 
   _bindHold(btn, onDown, onUp) {
@@ -2026,6 +2033,7 @@ export class UI {
     if (open && this.photoMode) this.togglePhotoMode(false);
     this._setModal(this.codexModal, open);
     this.handlers.onCodexToggle?.(open);
+    this._scrollActiveCodexTab();
     this._notifyModal();
   }
 
