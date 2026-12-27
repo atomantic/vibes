@@ -10,7 +10,7 @@ npm run dev          # http://localhost:5173 (set PORT to change it)
 ```
 
 The page must be served over HTTP, not opened from `file://`, because it uses
-ES modules. Any static server works (`npx serve .`, `python3 -m http.server`).
+ES modules. `npm run dev` serves it with no packages to download.
 To run it under [PM2](https://pm2.keymetrics.io/), `pm2 start
 ecosystem.config.cjs` serves it on port 5573.
 
@@ -113,6 +113,10 @@ index.html        page shell, import map, HUD, panel & codex markup
 styles.css        UI, compass, reticle, codex & photo-mode styling
 serve.js          zero-dependency static dev server
 src/main.js       bootstraps renderer, builds world, runs loop & interactions
+src/glbLoader.js  loads the committed glTF models in src/assets/
+src/assets/       Blender-built exosuit and ship models used by the game
+scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender
+scripts/build_ships_glb.py    builds the three ship models in src/assets/
 src/builder.js    toon material factory (halftone shader) and geometry merger
 src/materials.js  violet & starship toon/emissive palette
 src/textures.js   procedural canvas textures: speckle, decals, emblem, motes, cloud wisps
@@ -211,6 +215,25 @@ sw.js             network-first service worker for offline play
 vendor/three/     bundled three.js 0.170 (MIT)
 ```
 
+## Models
+
+The committed models in `src/assets/` are built with Blender 5.x. Blender is
+needed only when changing a model; the game loads the committed `.glb` files
+directly. Commit each model's source script and generated `.glb` together.
+
+`scripts/build_exosuit_glb.py` writes `src/assets/exosuit.glb`:
+
+```bash
+blender -b --factory-startup -P scripts/build_exosuit_glb.py
+```
+
+`scripts/build_ships_glb.py` writes `src/assets/ship_fighter.glb`,
+`src/assets/ship_explorer.glb` and `src/assets/ship_hauler.glb`:
+
+```bash
+blender -b --factory-startup -P scripts/build_ships_glb.py
+```
+
 ## Sound
 
 The optional recordings in `src/sound/` were generated for SoliStation with
@@ -230,7 +253,8 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
 ## Conventions
 
 - Generate geometry, textures, lighting and audio in code. Keep the optional
-  Sound recordings as the exception and avoid other binary game assets.
+  Sound recordings and Blender-built models in `src/assets/` as the exceptions,
+  and avoid other binary game assets.
 - Keep it dependency-free: no bundler, no npm runtime packages.
 - New interactables should be reachable by the speedrun in `src/speedrun.js`
   so `npm test` keeps covering the whole world.
