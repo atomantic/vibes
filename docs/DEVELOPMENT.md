@@ -96,8 +96,10 @@ collision, tether and all five sensor nodes) and the campaign finale. It needs
 a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. The run
 also fails if any geometry clips within 0.5 m in front of a screen.
 
-GitHub Actions runs two parallel CI jobs on every push to `main` and on every
-pull request: `unit` (`npm run check`, `npm run verify:site`, and
+GitHub Actions runs two parallel CI jobs on every pull request and on pushes to
+`main` that change files outside the `paths-ignore` list in
+[the workflow](../.github/workflows/ci.yml) (docs, media and issue templates
+are skipped): `unit` (`npm run check`, `npm run verify:site`, and
 `npm run test:unit`) and `e2e` (`npm run test:e2e`). On pushes to `main`,
 `deploy` waits for both `unit` and `e2e` to pass. On slow, software-rendered
 machines raise the runner's time budgets:
@@ -155,6 +157,7 @@ src/materials.js  violet & starship toon/emissive palette
 src/textures.js   procedural canvas textures: speckle, decals, emblem, motes, cloud wisps
 src/screens.js    throttled live canvas displays, nameplates & deck directories
 src/codex.js      Field Survey Codex, original lore, milestones & persistence
+src/storage.js    browser storage checks, write warnings and Codex backup
 src/interact.js   analytical gaze targeting, 3D radar pulse & scan beams
 src/life.js       autonomous drones (PIP-1, TERN-2, VESK-4, GULL-3), 4-mode holo, mining rig, cosmic sky (ring, moon, Indigo Giant, the Umbral Moon orbiting it, Lantern Dwarf, Frostmere, Saltmere, Dunemere, Riftmere, Tidemere, the Shardmere, the Ringmere, the Vigil sweeping its beacon light, the Stormmere with its storm-eye spot, the Phasemere sliding its terminator across the eastern sky, the Halomere's bands sweeping around its ring, the Armillary's three rings sweeping around its amber heart, the Aurora veiling the high sky, Ember Comet, clouds, meteors), gates, Serath wind drift (steady wash + the Gale Horn's swell, which the Windharp's reeds bow with)
 src/greebles.js   wall dressing generator: plates, screens, pipes, vents, pads
@@ -183,6 +186,7 @@ src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig
 src/field.js      bakes where meadows grow and how high the rock stands into rasters
+src/obstacleIndex.js  spatial index for nearby collision obstacles
 src/flora.js      instanced meadow grass and lantern stalks, wind, trails and the glow a radar pulse sends through them
 src/sunShadow.js  one sun shadow map that follows the camera
 src/fauna.js      Striders (planted-foot gait), Skyrays (flock) and Glimmers (hopping, curious), plus the SONGS table
@@ -217,6 +221,7 @@ src/landmarks.js  one table per surface landmark: milestone, prompt, cue, flashe
 src/space.js      asteroid belt (with crystalline ore asteroids), interactive derelict relay, visitable Vespera Shard moonlet & Cryo-Comet Halcyon, stars, Serath orbit
 src/spaceMining.js Ibis-7 twin pulse cannon, asteroid & Raider target lock, fracture shards & Field Pack harvesting
 src/spaceCombat.js Rogue Sentinel Raider squadrons, Ibis-7 Deflector Shield, barrel-roll evade & orbital salvage
+src/spaceUtil.js  shared space collision tests and instanced effects
 src/shipDetail.js class-specific hull, engine and instrument details
 src/bellwether.js flagship, relay shields and railgun, with moths in lanternMoths.js
 src/galaxyMap.js  Serath orrery, star systems and routes
@@ -227,6 +232,7 @@ src/trophies.js   evolving 3D Expedition Trophy & Relic Pedestal in Kestrel Obse
 src/starship.js   two-deck Shearwater: hull, 20 zones, stairwell, core, flight deck
 src/post.js       normal/depth pass plus ink, masked bloom, vignette, exposure, grain, speed-lines, visor optics, flash, damage fringe & Photo Mode filters
 src/controls.js   walking, seated view, vehicle modes, storey-aware collision
+src/controlsRegistry.js  control labels, menu names and input-aware hint strings
 src/ui.js         panel, reticle, compass, zone banner, codex modal, touch HUD
 src/audio.js      Web Audio mixer, room reverb, generated beds, footsteps, synth pad and cue routing
 src/soundscape.js demand loading, scene transitions, music levels, looping beds and foley playback
