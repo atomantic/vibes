@@ -162,7 +162,7 @@
             <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
           </nav>
           <div class="hub-head-actions">
-            <button id="panelClose" class="hub-close-btn" type="button" aria-label="Close Command Hub">
+            <button id="panelClose" class="modal-close-btn hub-close-btn" type="button" aria-label="Close Command Hub">
               <span>CLOSE</span>
               <kbd class="keys-only">ESC</kbd>
               <kbd class="pad-only" id="hubCloseGlyph">○</kbd>
@@ -545,7 +545,7 @@
           </div>
           <div class="codex-head-right">
             <span id="codexRankBadge" class="rank-pill">NEW ARRIVAL</span>
-            <button id="codexClose" class="icon-btn" type="button" aria-label="Close codex">✕</button>
+            <button id="codexClose" class="modal-close-btn" type="button" aria-label="Close codex"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
           </div>
         </div>
         <div id="codexStats" class="codex-stats"></div>
@@ -568,7 +568,7 @@
             <div class="codex-kicker">SERATH ACOUSTIC ARRAY · 5-CRYSTAL RESONATOR</div>
             <h2 id="synthTitle">Crystal Harmonic Synth</h2>
           </div>
-          <button id="synthClose" class="icon-btn" type="button" aria-label="Close synth">✕</button>
+          <button id="synthClose" class="modal-close-btn" type="button" aria-label="Close synth"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div class="synth-body">
           <canvas id="synthWave" class="synth-wave" width="540" height="92"></canvas>
@@ -590,7 +590,7 @@
             <div class="codex-kicker">SERATH FRONTIER · LIVE SURVEY</div>
             <h2 id="mapTitle">Survey Map</h2>
           </div>
-          <button id="mapClose" class="icon-btn" type="button" aria-label="Close map">✕</button>
+          <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div class="map-body">
           <div class="map-frame">
@@ -610,7 +610,7 @@
             <div class="codex-kicker">KESTREL EXPEDITION FIELD GUIDE · CONTEXTUAL HINTS</div>
             <h2 id="helpTitle">Mission Help &amp; Next Goal</h2>
           </div>
-          <button id="helpClose" class="icon-btn" type="button" aria-label="Close help">✕</button>
+          <button id="helpClose" class="modal-close-btn" type="button" aria-label="Close help"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div id="helpBody" class="help-body"></div>
       </div>
@@ -640,7 +640,7 @@
             <div class="codex-kicker">SURVEY SUIT · FIELD KIT</div>
             <h2 id="packTitle">Field Pack</h2>
           </div>
-          <button id="packClose" class="icon-btn" type="button" aria-label="Close field pack">✕</button>
+          <button id="packClose" class="modal-close-btn" type="button" aria-label="Close field pack"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
         <div id="packBody" class="pack-body"></div>
       </div>
@@ -777,7 +777,7 @@
       <div class="mast">
         <svg width="54" height="40" viewBox="0 0 54 40" fill="currentColor" aria-hidden="true">
           <path d="M0 33 24 4h8L15 26h10l-6 7zm24 0 12-16 13 16H38l-2-4-3 4z"/>
-          <circle cx="42" cy="9" r="5" fill="#ff7952"/>
+          <circle cx="42" cy="9" r="5" fill="var(--cyan)"/>
         </svg>
         <div>KESTREL<span>SURVEY DIVISION</span></div>
       </div>
@@ -834,7 +834,7 @@
       </div>
       <div class="title-foot"><span>LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
       <div class="title-controls">
-        <button id="titleClose" type="button">Close ×</button>
+        <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         <h2>Expedition controls</h2>
         <div id="titleControls" class="ctl-table"></div>
       </div>
