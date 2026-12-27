@@ -22,6 +22,7 @@ conventions before changing code.
   no `package.json` edit is needed when adding a test file. Use
   `npm run test:unit` for fast unit-only runs during iteration and
   `npm run test:e2e` for the browser playthrough alone.
+- To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 

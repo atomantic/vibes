@@ -1,0 +1,272 @@
+// Zero-dependency failure diagnostics helpers for test/speedrun.mjs:
+// bounded-timeout CDP screenshot capture, structured JSON reports,
+// GitHub Actions ::error:: annotations (capped), and $GITHUB_STEP_SUMMARY.
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const DEFAULT_FAILURE_SCREENSHOT_MS = 15000;
+export const MAX_GITHUB_ANNOTATIONS = 10;
+const MAX_SUMMARY_ITEMS = 50;
+
+export function escapeAnnotationMessage(value) {
+  return String(value ?? '')
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A');
+}
+
+export function escapeAnnotationProperty(value) {
+  return escapeAnnotationMessage(value)
+    .replace(/:/g, '%3A')
+    .replace(/,/g, '%2C');
+}
+
+export function isChromeAlive(chrome) {
+  return Boolean(chrome && chrome.exitCode === null && chrome.signalCode === null);
+}
+
+/**
+ * Best-effort PNG screenshot via CDP with a strict timeout.
+ * Never throws and never hangs teardown if Chrome exited or is wedged.
+ */
+export async function captureFailureScreenshot({
+  cdp,
+  chrome,
+  chromeExited,
+  diagnosticsDir,
+  timeoutMs = DEFAULT_FAILURE_SCREENSHOT_MS,
+  fileName = 'failure.png',
+}) {
+  if (!diagnosticsDir) {
+    return { screenshot: null, screenshotError: null };
+  }
+  if (!cdp) {
+    return { screenshot: null, screenshotError: 'CDP session unavailable' };
+  }
+  if (!isChromeAlive(chrome)) {
+    return { screenshot: null, screenshotError: 'Chrome already exited' };
+  }
+
+  let timer;
+  const timeoutPromise = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`Screenshot capture timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  const exitPromise = chromeExited
+    ? chromeExited.then(() => { throw new Error('Chrome exited during screenshot capture'); })
+    : new Promise(() => {});
+
+  const capturePromise = Promise.resolve().then(() =>
+    cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })
+  );
+  // Prevent unhandled rejections if the timeout or exit wins the race.
+  capturePromise.catch(() => {});
+  exitPromise.catch(() => {});
+
+  try {
+    const shot = await Promise.race([capturePromise, timeoutPromise, exitPromise]);
+    if (!shot?.data) {
+      return { screenshot: null, screenshotError: 'CDP returned empty screenshot data' };
+    }
+    mkdirSync(diagnosticsDir, { recursive: true });
+    writeFileSync(join(diagnosticsDir, fileName), Buffer.from(shot.data, 'base64'));
+    return { screenshot: fileName, screenshotError: null };
+  } catch (err) {
+    return { screenshot: null, screenshotError: err?.message || String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function buildDiagnosticsReport({
+  reason = 'checks_failed',
+  phase = 'unknown',
+  error = null,
+  report = null,
+  skyChecks = [],
+  pageErrors = [],
+  httpErrors = [],
+  stderrTail = '',
+  elapsedMs = 0,
+  screenshot = null,
+  screenshotError = null,
+}) {
+  const allChecks = [...(report?.checks || []), ...(skyChecks || [])];
+  const failedChecks = allChecks
+    .filter((c) => !c.ok)
+    .map((c) => ({ name: String(c.name || 'unnamed check'), detail: c.detail ? String(c.detail) : '' }));
+
+  const total = typeof report?.total === 'number' ? report.total : allChecks.length;
+  const passed = typeof report?.passed === 'number' ? report.passed : allChecks.filter((c) => c.ok).length;
+  const failed = typeof report?.failed === 'number' ? report.failed : failedChecks.length;
+
+  return {
+    ok: false,
+    reason,
+    phase,
+    timestamp: new Date().toISOString(),
+    elapsedMs: Math.max(0, Math.round(elapsedMs)),
+    error: error ? String(error) : null,
+    summary: { total, passed, failed },
+    failedChecks,
+    pageErrors: [...pageErrors],
+    httpErrors: [...httpErrors],
+    stderrTail: String(stderrTail || ''),
+    screenshot,
+    screenshotError,
+  };
+}
+
+export function writeDiagnosticsJson(diagnosticsDir, payload, fileName = 'diagnostics.json') {
+  if (!diagnosticsDir) return null;
+  try {
+    mkdirSync(diagnosticsDir, { recursive: true });
+    const outPath = join(diagnosticsDir, fileName);
+    writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return outPath;
+  } catch (err) {
+    console.warn(`Warning: failed to write diagnostics JSON: ${err?.message || err}`);
+    return null;
+  }
+}
+
+export function formatAnnotations(payload, maxAnnotations = MAX_GITHUB_ANNOTATIONS) {
+  const items = [];
+  if (payload.error) {
+    const label = payload.reason === 'timeout' ? 'E2E Timeout' : 'E2E Runner Error';
+    items.push({ title: label, message: `[${payload.phase}] ${payload.error}` });
+  }
+  for (const c of payload.failedChecks || []) {
+    items.push({
+      title: 'E2E Check Failed',
+      message: `${c.name}${c.detail ? ` (${c.detail})` : ''}`,
+    });
+  }
+  for (const e of payload.pageErrors || []) {
+    items.push({ title: 'E2E Page Error', message: String(e) });
+  }
+  for (const e of payload.httpErrors || []) {
+    items.push({ title: 'E2E HTTP Error', message: `HTTP ${e}` });
+  }
+
+  if (items.length === 0) {
+    items.push({ title: 'E2E Failure', message: `Speedrun failed during phase "${payload.phase}"` });
+  }
+
+  const limit = Math.max(1, maxAnnotations);
+  let selected = items;
+  if (items.length > limit) {
+    const keep = limit - 1;
+    const omitted = items.length - keep;
+    selected = [
+      ...items.slice(0, keep),
+      {
+        title: 'E2E Failure Summary',
+        message: `${omitted} additional failure(s) omitted; inspect the step summary and uploaded diagnostics artifact.`,
+      },
+    ];
+  }
+
+  return selected.map(
+    ({ title, message }) => `::error title=${escapeAnnotationProperty(title)}::${escapeAnnotationMessage(message)}`
+  );
+}
+
+function formatBulletList(items, formatItem) {
+  const lines = [];
+  const shown = items.slice(0, MAX_SUMMARY_ITEMS);
+  for (const item of shown) lines.push(`- ${formatItem(item)}`);
+  if (items.length > shown.length) {
+    lines.push(`- _...and ${items.length - shown.length} more (see \`diagnostics.json\`)._`);
+  }
+  return lines.join('\n');
+}
+
+export function formatStepSummary(payload) {
+  const lines = [
+    '## SoliStation E2E Failure Summary',
+    '',
+    `- **Reason:** \`${payload.reason}\` (phase: \`${payload.phase}\`)`,
+    `- **Elapsed:** ${payload.elapsedMs} ms`,
+    `- **Checks:** ${payload.summary.passed}/${payload.summary.total} passed, ${payload.summary.failed} failed`,
+    `- **Errors:** ${payload.pageErrors.length} page error(s), ${payload.httpErrors.length} HTTP error(s)`,
+  ];
+
+  if (payload.screenshot) {
+    lines.push(`- **Failure screenshot:** \`${payload.screenshot}\` (uploaded in failure diagnostics artifact)`);
+  } else if (payload.screenshotError) {
+    lines.push(`- **Failure screenshot:** unavailable (${payload.screenshotError})`);
+  }
+
+  if (payload.error) {
+    lines.push('', '### Runner Error', '', '```text', String(payload.error).replace(/```/g, '~~~'), '```');
+  }
+
+  if (payload.failedChecks.length) {
+    lines.push(
+      '',
+      `### Failed Checks (${payload.failedChecks.length})`,
+      '',
+      formatBulletList(payload.failedChecks, (c) => `\`${c.name}\`${c.detail ? ` — ${c.detail}` : ''}`)
+    );
+  }
+
+  if (payload.pageErrors.length) {
+    lines.push(
+      '',
+      `### Page / Console Errors (${payload.pageErrors.length})`,
+      '',
+      formatBulletList(payload.pageErrors, (e) => `\`${String(e).replace(/`/g, "'")}\``)
+    );
+  }
+
+  if (payload.httpErrors.length) {
+    lines.push(
+      '',
+      `### HTTP Errors (${payload.httpErrors.length})`,
+      '',
+      formatBulletList(payload.httpErrors, (e) => `\`HTTP ${String(e).replace(/`/g, "'")}\``)
+    );
+  }
+
+  if (payload.stderrTail && payload.stderrTail.trim()) {
+    const safeStderr = payload.stderrTail.trim().replace(/```/g, '~~~');
+    lines.push(
+      '',
+      '<details>',
+      '<summary>Chrome stderr tail</summary>',
+      '',
+      '```text',
+      safeStderr,
+      '```',
+      '',
+      '</details>'
+    );
+  }
+
+  lines.push('');
+  return `${lines.join('\n')}\n`;
+}
+
+export function emitGitHubDiagnostics(
+  payload,
+  {
+    env = process.env,
+    log = console.log,
+    appendFile = appendFileSync,
+    maxAnnotations = MAX_GITHUB_ANNOTATIONS,
+  } = {}
+) {
+  const annotations = env.GITHUB_ACTIONS === 'true' ? formatAnnotations(payload, maxAnnotations) : [];
+  for (const line of annotations) log(line);
+
+  let wroteSummary = false;
+  if (env.GITHUB_STEP_SUMMARY) {
+    try {
+      appendFile(env.GITHUB_STEP_SUMMARY, formatStepSummary(payload), 'utf8');
+      wroteSummary = true;
+    } catch (err) {
+      console.warn(`Warning: failed to append to GITHUB_STEP_SUMMARY: ${err?.message || err}`);
+    }
+  }
+  return { annotations, wroteSummary };
+}

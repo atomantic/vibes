@@ -94,8 +94,10 @@ time budgets:
 | `SPEEDRUN_START_MS` | 30000 | Chrome starting its DevTools endpoint |
 | `SPEEDRUN_LOAD_MS` | 120000 | the scene loading |
 | `SPEEDRUN_TIMEOUT_MS` | 180000 | the in-world run |
+| `SPEEDRUN_DIAGNOSTICS_DIR` | _(unset)_ | directory for `failure.png` and `diagnostics.json` on E2E failure or timeout |
+| `SPEEDRUN_FAILURE_SCREENSHOT_MS` | 15000 | bounded timeout for best-effort failure screenshot capture |
 
-Set `SPEEDRUN_NO_SANDBOX=1` to launch Chrome with `--no-sandbox` (containers; it is implied in CI and as root). `node test/speedrun.mjs --watch` shows the run in a visible window, and `--screenshots <dir>` saves screenshots there.
+Set `SPEEDRUN_NO_SANDBOX=1` to launch Chrome with `--no-sandbox` (containers; it is implied in CI and as root). `node test/speedrun.mjs --watch` shows the run in a visible window, and `--screenshots <dir>` saves the six verification screenshots on a passing run. Set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` to capture `failure.png` and `diagnostics.json` whenever a check fails, a page/HTTP error occurs, or the run times out (CI sets this automatically and uploads the directory on failure, while also emitting `::error::` annotations and a Markdown summary to `$GITHUB_STEP_SUMMARY`).
 
 ```bash
 SPEEDRUN_START_MS=60000 SPEEDRUN_LOAD_MS=180000 SPEEDRUN_TIMEOUT_MS=600000 npm test
