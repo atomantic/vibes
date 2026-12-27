@@ -4,7 +4,7 @@ import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { renderReceiver } from './receiver.js';
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
-import { trapFocus, releaseFocus } from './focusTrap.js';
+import { trapFocus, releaseFocus, keepFocus } from './focusTrap.js';
 import { isTouch, keyText } from './touchText.js';
 import { UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
@@ -1819,6 +1819,10 @@ export class UI {
   }
 
   renderCodex(codex, waypoints = [], onPin = null, missionState = null) {
+    keepFocus(this.codexBody, () => this._renderCodex(codex, waypoints, onPin, missionState));
+  }
+
+  _renderCodex(codex, waypoints, onPin, missionState) {
     if (!codex) return;
     this._lastCodexArgs = { codex, waypoints, onPin, missionState };
     const sum = codex.summary();
@@ -2147,6 +2151,10 @@ export class UI {
   }
 
   renderStarshipHangar() {
+    keepFocus(this.panel, () => this._renderStarshipHangar());
+  }
+
+  _renderStarshipHangar() {
     const curClass = this.settings.shipClass || 'fighter';
     const curTheme = this.settings.shipTheme || 'kestrel';
     const spec = getShipClass(curClass);
@@ -2465,6 +2473,10 @@ export class UI {
   }
 
   renderHub(codex, { pack } = {}) {
+    keepFocus(this.panel, () => this._renderHub(codex, { pack }));
+  }
+
+  _renderHub(codex, { pack }) {
     if (!codex) return;
     const prog = computePilotProgress(codex);
     const mods = computeSkillMods(codex);
