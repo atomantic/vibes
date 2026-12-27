@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Builder } from './builder.js';
-import { wallFrame, decorateWall, plate, vent, conduit, screen, pipeH, pipeV, transitPad } from './greebles.js';
+import { wallFrame, decorateWall, vent, conduit, screen, pipeH, pipeV, transitPad } from './greebles.js';
 import { chair, bench, table, bunk, locker, console as propConsole, rack, crate, pottedPlant, growRack, crateRack, suitLocker, scrubber, arcadeCabinet } from './props.js';
 import { makeNameplateMaterial, makeDeckSignMaterial } from './screens.js';
 import { rng, clamp, damp } from './util.js';

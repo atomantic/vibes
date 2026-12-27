@@ -11,7 +11,7 @@ register('data:text/javascript,' + encodeURIComponent(`
 `));
 
 const THREE = await import('three');
-const { FrontierWonders, GEYSER_SITES, MONOLITH_SITE, FRONTIER_EXCLUSIONS } = await import('../src/geysers.js');
+const { FrontierWonders, GEYSER_SITES, FRONTIER_EXCLUSIONS } = await import('../src/geysers.js');
 const { buildSpace } = await import('../src/space.js');
 const { TrophyPedestal, TROPHY_SPECS } = await import('../src/trophies.js');
 const { SerathBiomes } = await import('../src/biomes.js');

@@ -1034,7 +1034,7 @@ const SILHOUETTES = {
     }
   },
   towers(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 14; i++) {
       const x = side(), tw = r.range(6, 15), top = r.range(h * .15, h * .6);
       fill(pal.rock, () => ctx.rect(x - tw / 2, top, tw, ground - top));
@@ -1043,7 +1043,7 @@ const SILHOUETTES = {
     }
   },
   columns(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 9; i++) {
       const cx = side(), top = r.range(h * .3, h * .7);
       for (let j = 0; j < 5; j++) {
@@ -1055,7 +1055,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 24, 3, pal.crystal, pal.light, 2, () => [r.range(4, 16), 1.2]);
   },
   beacons(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 11; i++) {
       const x = side(), tw = r.range(6, 12), top = r.range(h * .1, h * .5);
       fill(pal.rock, () => ctx.rect(x - tw / 2, top, tw, ground - top));
@@ -1066,7 +1066,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 16, 3, pal.streak, pal.light, 2, () => [r.range(4, 13), 1.2]);
   },
   mirror(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, fill } = c;
     for (let i = 0; i < 10; i++) {
       const x = side(), sw = r.range(9, 22), top = r.range(h * .12, h * .55);
       fill(pal.rock, () => ctx.rect(x - sw / 2, top, sw, 2.6));
@@ -1076,7 +1076,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 16, 4, pal.streak, pal.cap, 2, () => [r.range(4, 13), 1.2]);
   },
   funnels(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, fill } = c;
     for (let i = 0; i < 10; i++) {
       const x = side(), top = r.range(h * .08, h * .4), s = r.range(8, 17);
       fill(pal.rock, () => { ctx.moveTo(x - s * 1.9, top + s * 2.4); ctx.lineTo(x + s * 1.9, top + s * 2.4); ctx.lineTo(x, top); });
@@ -1086,7 +1086,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.light, 3, () => [1.7, r.range(5, 13)]);
   },
   echoes(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
       const x = side(), top = r.range(h * .1, h * .45), s = r.range(5, 11);
       fill(pal.rock, () => ctx.rect(x - s * .3, top, s * .6, ground - top));
@@ -1098,7 +1098,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 20, 3, pal.streak, pal.light, 2, () => [r.range(4, 13), 1.2]);
   },
   static(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
       const x = side(), top = r.range(h * .12, h * .5), s = r.range(7, 15);
       fill(pal.rock, () => ctx.rect(x - 1.3, top, 2.6, ground - top));
@@ -1119,7 +1119,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.light, 2, () => [1.6, r.range(4, 12)]);
   },
   frays(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 11; i++) {
       const x = side(), top = r.range(h * .12, h * .48), s = r.range(10, 22);
       fill(pal.rock, () => ctx.rect(x - 1.8, top, 3.6, ground - top));
@@ -1136,7 +1136,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 24, 3, pal.streak, pal.light, 2, () => [1.5, r.range(3, 11)]);
   },
   tethers(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     drawMastRow(c, 11, [.12, .48], [8, 18], (x, top, s, i) => {
       // A transverse taut bar across the top, with a hanging buoy pod.
       ctx.strokeStyle = hex(pal.cap);
@@ -1151,7 +1151,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 24, 3, pal.streak, pal.light, 2, () => [r.range(4, 15), 1.2]);
   },
   thermals(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 11; i++) {
       const x = side(), top = r.range(h * .12, h * .42), s = r.range(8, 20);
       fill(pal.rock, () => ctx.rect(x - 1.6, top, 3.2, ground - top));
@@ -1162,7 +1162,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.5, r.range(4, 13)]);
   },
   drains(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 11; i++) {
       const x = side(), top = r.range(h * .12, h * .42), s = r.range(8, 20);
       fill(pal.rock, () => ctx.rect(x - 1.6, top, 3.2, ground - top));
@@ -1174,7 +1174,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.5, r.range(4, 13)]);
   },
   heats(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     drawMastRow(c, 11, [.12, .45], [8, 20], (x, top, s, i) => {
       // A bright segmented ladder of chain cells running down the spine.
       const cells = 3 + Math.floor(r.next() * 2);
@@ -1187,7 +1187,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.5, r.range(4, 13)]);
   },
   stairs(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     // A rising staircase of light steps up the spine — wider and brighter
     // toward the tip, like the course accelerating toward the finish.
     drawMastRow(c, 11, [.12, .45], [8, 20], (x, top, s, i) => {
@@ -1202,7 +1202,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   swells(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     // A rolling swell — bright crest slabs stepped up and down the spine,
     // like a wave cresting toward the tip.
     drawMastRow(c, 11, [.12, .45], [8, 20], (x, top, s, i) => {
@@ -1218,7 +1218,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   gyres(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal } = c;
     // A spiralling staircase — bright rungs climbing the spine, each
     // rotated a little further about the mast than the last.
     drawMastRow(c, 11, [.12, .42], [8, 19], (x, top, s, i) => {
@@ -1245,7 +1245,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   stalls(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     // A drooping windsock — a short crank arm carrying a tapered sock
     // hanging dead down, like a flag with no wind left to stream it.
     drawMastRow(c, 11, [.12, .45], [8, 19], (x, top, s, i) => {
@@ -1263,7 +1263,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   snags(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     // A taut line caught — a short crank arm carrying a line dropping
     // off the tip, with a small ring dangling at the end like the snag
     // itself. Distinct from the drooping sock of the stalls and the
@@ -1284,7 +1284,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   knots(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     // A taut line carrying a fat braided knot at the tip — the kite's own
     // line tangled on the nearest spur. Distinct from the stalls' droopy
     // sock and the snags' single thin ring: the line is held straight and
@@ -1312,7 +1312,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   sparks(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, fill } = c;
     // A flare orb with radiating spark shards at the tip — a bright core
     // with a fan of short spiky rays, like the flare burst itself. Distinct
     // from the heats' stacked chain of climbing cells and the beacons'
@@ -1340,7 +1340,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 22, 3, pal.streak, pal.crystal, 2, () => [1.6, r.range(4, 13)]);
   },
   dives(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // A mast carrying a wide wing sloping steeply down off the spine — a
     // ski jump — over a dark floor of fine streaks slanting the same way,
     // the fall made visible: distinct from the thermals' rising core and
@@ -1367,7 +1367,7 @@ const SILHOUETTES = {
     }
   },
   weights(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // A mast carrying a heavy ballast slab — one wide, low load block
     // balanced on the spine with a small hanging counterweight beneath, over
     // a dark floor of long flat streaks: one heavy mass, never a ladder, never
@@ -1387,7 +1387,7 @@ const SILHOUETTES = {
     }
   },
   latches(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // A crank arm carrying a latch jaw — a short sweeping bar with two
     // latch jaws clamped at the tip, the line locked in the catch. Distinct
     // from the tethers' transverse taut bar (a harness line, never a jaw)
@@ -1419,7 +1419,7 @@ const SILHOUETTES = {
     }
   },
   beats(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // A metronome pendulum — a short arm off the spine carrying a plumb bob
     // swinging beneath it, the wind rhythm made visible. Distinct from the
     // latches' crank arm with a clamped jaw and the stalls' drooping sock:
@@ -1454,7 +1454,7 @@ const SILHOUETTES = {
     }
   },
   siphons(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // The reservoir — a flat-brimmed dish hugging the spine with a fine
     // wick dripping from its lip: the harness's charge, the reservoir the
     // line draws from. Distinct from the springs' tight coil (a helix of
@@ -1478,7 +1478,7 @@ const SILHOUETTES = {
     }
   },
   blooms(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // The open ring — a shallow disc hugging the spine with a fan of petals
     // opening off the rim, the window itself made visible. Distinct from the
     // siphons' wide reservoir dish (a dish, never a ring) and the springs'
@@ -1528,7 +1528,7 @@ const SILHOUETTES = {
     }
   },
   ledgers(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // A time ledger — a rimmed gauge dial hugging the spine with a fine hand
     // sweeping inside the rim, the bank itself made visible. Distinct from the
     // siphons' wide reservoir dish (a dish, never a dial), the blooms' open
@@ -1588,7 +1588,7 @@ const SILHOUETTES = {
     }
   },
   springs(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, w, h, ground, fill } = c;
     // A tight coil wrapped around each mast — a helix of thick bands —
     // the harness's stretch made visible. Distinct from the latches' crank
     // arm with a clamped jaw and the beats' crank arm with a plumb bob:
@@ -1616,7 +1616,7 @@ const SILHOUETTES = {
     }
   },
   rafts(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, fill } = c;
     for (let i = 0; i < 10; i++) {
       const x = side(), rw = r.range(16, 34), top = r.range(h * .16, h * .55);
       fill(pal.rock, () => ctx.rect(x - rw / 2, top, rw, rw * .32));
@@ -1628,7 +1628,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 18, 3, pal.streak, pal.light, 2, () => [r.range(5, 15), 1.2]);
   },
   surges(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 11; i++) {
       const x = side(), tw = r.range(6, 10), top = r.range(h * .1, h * .42);
       fill(pal.rock, () => ctx.rect(x - tw / 2, top, tw, ground - top));
@@ -1643,7 +1643,7 @@ const SILHOUETTES = {
     drawFloorStreaks(c, 18, 3, pal.streak, pal.crystal, 2, () => [r.range(4, 14), 1.2]);
   },
   canyon(c) {
-    const { ctx, r, pal, w, h, side, ground, fill } = c;
+    const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
       const x = side(), s = r.range(10, 26), top = r.range(h * .3, h * .7);
       fill(pal.rock, () => { ctx.moveTo(x - s, ground); ctx.lineTo(x - s * .7, top); ctx.lineTo(x + s * .7, top); ctx.lineTo(x + s, ground); });
@@ -1979,7 +1979,7 @@ const TRACES = {
     ctx.lineWidth = 1.2;
     for (let i = 1; i < pts.length; i += 2) {
       const [px, py] = pts[i - 1], [qx, qy] = pts[i];
-      const dx = qx - px, dy = qy - py, len = Math.hypot(dx, dy) || 1;
+      const dx = qx - px, dy = qy - py;
       const ang = Math.atan2(dy, dx);
       const mx = (px + qx) / 2, my = (py + qy) / 2;
       ctx.save();

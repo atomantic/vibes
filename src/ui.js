@@ -221,7 +221,6 @@ const TOUCH_CONTROLS = [
   ['HELP', 'Mission Help &amp; Hints'],
   ['PAUSE', 'Settings, Synth &amp; Photo Mode'],
 ];
-const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
 
 export class UI {
   constructor(settings, handlers) {

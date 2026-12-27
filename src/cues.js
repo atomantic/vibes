@@ -110,7 +110,7 @@ function landingCue(c) {
 // Autopilot engage: a soft ascending two-tone chime over a low rumble,
 // clearly distinct from the generic dock-door swoosh and from liftoff.
 function dockCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const seq = [[440, 0], [554.37, 0.09], [659.25, 0.18]];
   const nodes = [];
   seq.forEach(([hz, delay], idx) => {
@@ -249,7 +249,7 @@ function sinkCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // quieter and slightly detuned — the stored command coming back out of
 // the field, like a tape's second pass over the same line.
 function echoCue(c) {
-  const { now, vol, pitch, delay, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const dur = 0.24;
   for (const [delay, vel, detune] of [[0, .2, 1], [0.19, .1, .985]]) {
     const st = now + delay;
@@ -2702,7 +2702,7 @@ function hearthCue(c) {
 // of a living flower, distinct from the cairn's amber cascade, the
 // hearth's crackle and the crag's glass.
 function sunstalkCue(c) {
-  const { ctx, now, vol, pitch, freq, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
   const nodes = [];
   // The papery sweep — a broad noise band passing over the bloom as the
   // petals wake, like a leaf flexing in the wind.
@@ -2911,7 +2911,7 @@ function goalScoreCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
 // distinct from the faster chapter-complete run and the quick goalScore
 // arpeggio. The anchor is the last node to stop, so cleanup waits for it.
 function milestoneCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 196 * pitch, now]],
@@ -2959,7 +2959,7 @@ function milestoneCue(c) {
 // gentler arpeggio) and the quick goalScore run (a bright four-note arpeggio
 // with no anchor). The anchor is the last node to stop, so cleanup waits for it.
 function newRecordCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 164.81 * pitch, now]],
@@ -3007,7 +3007,7 @@ function newRecordCue(c) {
 // newRecord (a tighter triangle ascent) and the plain goalScore run.
 // The anchor is the last node to stop, so cleanup waits for it.
 function orbBestCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
@@ -3059,7 +3059,7 @@ function orbBestCue(c) {
 // anchor, longer decay) and the milestone anchor + gentle arpeggio.
 // The anchor is the last node to stop, so cleanup waits for it.
 function medalCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 146.83 * pitch, now]],
@@ -3110,7 +3110,7 @@ function medalCue(c) {
 // milestone anchor + gentle arpeggio and the newRecord sparkling ascent.
 // The anchor is the last node to stop, so cleanup waits for it.
 function streakCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
@@ -3161,7 +3161,7 @@ function streakCue(c) {
 // frets in scramble order) — this is the capstone flourish for a long chain.
 // The anchor is the last node to stop, so cleanup waits for it.
 function dynastyCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 110 * pitch, now]],
@@ -3226,7 +3226,7 @@ function dynastyCue(c) {
 // notes) — the golden goal is a triumphant triple-point reward, not a
 // longer streak. The anchor is the last node to stop, so cleanup waits.
 function solarCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 176 * pitch, now]],
