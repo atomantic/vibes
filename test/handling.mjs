@@ -52,6 +52,37 @@ const camera = () => new THREE.PerspectiveCamera(70, 1, 0.1, 100);
   assert.ok(ctl.facing && ctl.pitch > 1.3, 'still on it');
 }
 
+{ // Rover turret aim holds after a look and throughout a sustained burst.
+  const rover = new Rover(new THREE.Group(), [], { floorAt: () => 0, free: () => true });
+  const cam = camera();
+  const update = (seconds, controls = {}) => rover.update(seconds, input(controls), cam);
+  const aim = () => [rover.cam.orbit, rover.cam.lift];
+  update(DT);
+  const resting = cam.getWorldDirection(new THREE.Vector3());
+  assert.ok(resting.y < 0, 'untouched chase camera looks down');
+  update(2);
+  assert.deepEqual(cam.getWorldDirection(new THREE.Vector3()), resting, 'idle view stays at its resting angle');
+
+  update(DT, { lookDX: 100, lookDY: 100 });
+  const aimed = aim();
+  assert.deepEqual(aimed, [-0.4, -0.3], 'look movement keeps its full yaw and pitch');
+  for (let i = 0; i < 90; i++) update(DT);
+  assert.deepEqual(aim(), aimed, 'keeps the look for 1.5 seconds');
+  update(DT);
+  assert.ok(aim().every((angle, i) => Math.abs(angle) < Math.abs(aimed[i])), 'starts to settle after 1.5 seconds');
+  for (let i = 0; i < 600; i++) update(DT);
+  assert.ok(cam.getWorldDirection(new THREE.Vector3()).distanceTo(resting) < 1e-5, 'settles behind the rover');
+
+  update(DT, { lookDX: 100, lookDY: 100 });
+  const firingAim = aim();
+  for (let i = 0; i < 300; i++) update(DT, { fire: true });
+  assert.deepEqual(aim(), firingAim, 'keeps aim through a five-second burst');
+  for (let i = 0; i < 90; i++) update(DT);
+  assert.deepEqual(aim(), firingAim, 'keeps aim for 1.5 seconds after release');
+  update(DT);
+  assert.ok(aim().every((angle, i) => Math.abs(angle) < Math.abs(firingAim[i])), 'settles after release');
+}
+
 { // Rocks in the way: { x, z, r }.
   const world = (rocks) => ({ floorAt: () => 0, free: (x, z, margin) => rocks.every((o) => Math.hypot(x - o.x, z - o.z) > o.r + margin) });
   const drive = (rocks, sec, more, setup) => {

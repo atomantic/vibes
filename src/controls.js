@@ -370,6 +370,10 @@ export class Controls {
     if (walking && Math.abs(turn) < 0.02 && Math.abs(tilt) < 0.02) this.facing = null;
   }
 
+  get turretFire() {
+    return Boolean(this.triggerMouse || this.triggerTouch || this.keys.has('Digit1') || this.padDrive?.fire);
+  }
+
   // Held tools fire while this is true: mouse, FIRE button, X or a pad trigger.
   get trigger() { return !this.frozen && this.mode === 'walk' && (this.triggerMouse || this.triggerTouch || this.keys.has('KeyX')); }
 
@@ -892,7 +896,7 @@ export class Controls {
         drift: this.touchDrift,
         boost: Boolean(this.joy?.run),
         padDrive: this.padDrive || null,
-        fire: Boolean(this.triggerMouse || this.triggerTouch || this.padDrive?.fire),
+        fire: this.mode === 'drive' && this.turretFire,
       };
       this.lookDX = 0; this.lookDY = 0; this.jumpQueued = false;
       this.vehicle.update(dt, input, cam);

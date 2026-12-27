@@ -15,13 +15,28 @@ const lerpAngle = (a, b, t) => a + turn(a, b) * t;
 
 const HANDS_ON = 0.35; // how far a stick goes over before it counts as steering
 
-// Shared third-person chase camera with a little mouse orbit that eases back.
+const CHASE_AIM_HOLD = 1.5;
+
+// Third-person chase camera with a mouse orbit that eases back after aiming.
 export class ChaseCam {
-  constructor() { this.pos = new THREE.Vector3(); this.first = true; this.orbit = 0; this.lift = 0; }
-  reset() { this.first = true; this.orbit = 0; this.lift = 0; }
-  update(camera, target, forward, dist, height, dt, lookDX, lookDY) {
-    this.orbit = damp(this.orbit - lookDX * 0.004, 0, 1.2, dt);
-    this.lift = clamp(damp(this.lift - lookDY * 0.003, 0, 1.2, dt), -0.6, 1.2);
+  constructor() {
+    this.pos = new THREE.Vector3();
+    this.reset();
+  }
+
+  reset() {
+    this.first = true;
+    this.orbit = 0;
+    this.lift = 0;
+    this.aimHold = 0;
+  }
+
+  update(camera, target, forward, dist, height, dt, lookDX, lookDY, hold = false) {
+    const aiming = lookDX !== 0 || lookDY !== 0 || hold;
+    const returnDt = aiming ? 0 : Math.max(0, dt - this.aimHold);
+    this.aimHold = aiming ? CHASE_AIM_HOLD : Math.max(0, this.aimHold - dt);
+    this.orbit = damp(this.orbit - lookDX * 0.004, 0, 1.2, returnDt);
+    this.lift = clamp(damp(this.lift - lookDY * 0.003, 0, 1.2, returnDt), -0.6, 1.2);
     const f = forward.clone().setY(0).normalize().applyAxisAngle(UP, this.orbit);
     const desired = target.clone().addScaledVector(f, -dist).addScaledVector(UP, height + this.lift * dist * 0.5);
     if (this.first) { this.pos.copy(desired); this.first = false; }
@@ -448,7 +463,7 @@ export class Rover {
     const wantDist = 8.5 + (hotBoost ? 1.7 : 0) + (this.airborne ? 0.9 : 0);
     this._camDist = damp(this._camDist, wantDist, 5, dt);
     this.fovKick = damp(this.fovKick, hotBoost ? 6.5 : this.drifting ? 2.5 : 0, 6, dt);
-    this.cam.update(camera, this.group.position, f, this._camDist, 3.2, dt, lookDX, lookDY);
+    this.cam.update(camera, this.group.position, f, this._camDist, 3.2, dt, lookDX, lookDY, Boolean(input.fire));
   }
 
   // Roll forward, or along whatever is in the way: a glancing hit on a boulder

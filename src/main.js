@@ -4304,8 +4304,7 @@ function updateSurface(dt, t) {
     }
 
     // Rover Roof Turret Fire (LMB / touch fire / Digit1 / PS5 R1 while driving)
-    const turretFire = controls.triggerMouse || controls.triggerTouch || controls.keys.has('Digit1') || Boolean(controls.padDrive?.fire);
-    if (turretFire && roverTurretCool <= 0) {
+    if (controls.turretFire && roverTurretCool <= 0) {
       roverTurretCool = 0.24;
       roverParts.turretPitch.updateMatrixWorld(true);
       const origin = new THREE.Vector3(0.95, 0, 0).applyMatrix4(roverParts.turretPitch.matrixWorld);
