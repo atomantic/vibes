@@ -78,9 +78,9 @@ function boot({ openFails = false, putFails = false, cacheName = null, cached = 
     skipWaiting() {}, clients: { claim: async () => { self.claimed = true; } },
   };
   const ctx = {
-    self, URL, Promise, Array, Set,
+    self, URL, Promise, Array, Set, Headers, Response,
     caches: backing.caches,
-    fetch: async (r) => ctx.nextRes,
+    fetch: async (r, opts) => { ctx.fetchOpts = opts; return ctx.nextRes; },
   };
   const code = cacheName ? src.replace(/const CACHE = '[^']+';/, `const CACHE = '${cacheName}';`) : src;
   vm.runInNewContext(code, ctx);
@@ -90,14 +90,25 @@ const fetchEvt = (url = 'https://x.test/a.js', mode = 'cors') => {
   const waits = []; let p;
   return { request: { method: 'GET', url, mode }, respondWith: (x) => { p = x; }, waitUntil: (x) => waits.push(x), get p() { return p; }, waits };
 };
-const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && status < 300, clone() { return this; } });
+// A network or cached response carrying the GitHub Pages cache policy.
+const res = (status, type = 'basic', body = `body-${status}`) => ({
+  status, type, body, ok: status >= 200 && status < 300,
+  headers: new Headers({ 'Cache-Control': 'max-age=600', 'Content-Type': 'text/javascript' }),
+  clone() { return this; },
+});
+// True when the page got a no-cache copy of `source`, other headers intact.
+const isPageCopy = async (got, source) => got !== source
+  && got.status === 200
+  && got.headers.get('Cache-Control') === 'no-cache'
+  && got.headers.get('Content-Type') === 'text/javascript'
+  && await got.text() === source.body;
 
 // caches.open rejecting while online still serves the network response.
 {
   const h = boot({ openFails: true });
   const live = res(200); h.ctx.nextRes = live;
   const e = fetchEvt(); h.handlers.fetch(e);
-  ok(await e.p === live, 'online load survives caches.open failure');
+  ok(await isPageCopy(await e.p, live), 'online load survives caches.open failure');
   await Promise.all(e.waits);
 }
 // 206 is not cached; put failure is contained.
@@ -108,8 +119,27 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   ok(h.puts.length === 0 && e.waits.length === 0, '206 not cached');
   const h2 = boot({ putFails: true });
   h2.ctx.nextRes = res(200);
-  const e2 = fetchEvt(); h2.handlers.fetch(e2); ok(await e2.p === h2.ctx.nextRes, '200 returned');
+  const e2 = fetchEvt(); h2.handlers.fetch(e2); ok(await isPageCopy(await e2.p, h2.ctx.nextRes), '200 returned');
   await Promise.all(e2.waits); ok(e2.waits.length === 1, 'put kept alive via waitUntil');
+}
+// The server is asked every time; only the page's copy of a cacheable reply is rewritten.
+{
+  for (const mode of ['cors', 'navigate']) {
+    const h = boot();
+    const live = res(200); h.ctx.nextRes = live;
+    const e = fetchEvt('https://x.test/a.js', mode); h.handlers.fetch(e);
+    const got = await e.p; await Promise.all(e.waits);
+    ok(h.ctx.fetchOpts?.cache === 'no-cache', `${mode} request uses no-cache`);
+    ok(await isPageCopy(got, live), `${mode} page copy is marked no-cache`);
+    ok(h.buckets.get(fileCacheName).get('https://x.test/a.js') === live, 'offline copy is stored as received');
+  }
+  for (const [status, type] of [[206, 'basic'], [404, 'basic'], [200, 'cors'], [200, 'opaque'], [0, 'opaqueredirect']]) {
+    const h = boot();
+    const live = res(status, type); h.ctx.nextRes = live;
+    const e = fetchEvt(); h.handlers.fetch(e);
+    ok(await e.p === live && live.headers.get('Cache-Control') === 'max-age=600', `${status} ${type} passes through unchanged`);
+    ok(h.puts.length === 0 && e.waits.length === 0, `${status} ${type} not cached`);
+  }
 }
 // Offline with broken CacheStorage rethrows the network error.
 {
@@ -185,19 +215,24 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
 // Dev mode ('solistation-dev') stays network-first even when an asset is cached.
 {
   const stale = res(200);
-  const live = res(200);
+  const live = res(200, 'basic', 'live');
   const h = boot({ cached: [['https://x.test/app.js', stale]] });
   h.ctx.nextRes = live;
   const e = fetchEvt('https://x.test/app.js', 'cors');
   h.handlers.fetch(e);
-  ok(await e.p === live, 'dev mode serves network-first over cached asset');
+  ok(await isPageCopy(await e.p, live), 'dev mode serves network-first over cached asset');
   await Promise.all(e.waits);
 }
 // Regression: warm-client two-deployment transition must never mix Release A and Release B
 // unversioned JS modules while Worker A is still active before Worker B activates.
 {
   const storage = createCacheStorage();
-  const tagged = (release, body) => ({ ...res(200), release, body });
+  const tagged = (release, body) => {
+    const r = res(200, 'basic', body);
+    r.headers.set('X-Release', release);
+    return r;
+  };
+  const releaseOf = (r) => r.headers.get('X-Release');
   const releaseA = new Map([
     ['https://x.test/', tagged('A', '<html>v1</html>')],
     ['https://x.test/src/main.js', tagged('A', 'import { legacy } from "./mod.js";')],
@@ -238,8 +273,9 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   const offModA = fetchEvt('https://x.test/src/mod.js', 'cors');
   workerA.handlers.fetch(offNavA);
   workerA.handlers.fetch(offModA);
-  ok((await offNavA.p).release === 'A', 'Release A offline navigation falls back to cached v1');
-  ok((await offModA.p).release === 'A', 'Release A offline module falls back to cached v1');
+  ok(releaseOf(await offNavA.p) === 'A', 'Release A offline navigation falls back to cached v1');
+  ok(releaseOf(await offModA.p) === 'A', 'Release A offline module falls back to cached v1');
+  ok((await offNavA.p).headers.get('Cache-Control') === 'no-cache', 'offline copy is marked no-cache');
   online = true;
 
   // 2. Release B deploys while Worker A is STILL controlling the warm client (pre-activation).
@@ -254,8 +290,8 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   const preActivateRes = await Promise.all(preActivateReqs.map((e) => e.p));
   await Promise.all(preActivateReqs.flatMap((e) => e.waits));
   ok(
-    preActivateRes.every((r) => r.release === 'B'),
-    `warm client under Worker A loads consistent Release B graph (${preActivateRes.map((r) => r.release).join(',')})`,
+    preActivateRes.every((r) => releaseOf(r) === 'B'),
+    `warm client under Worker A loads consistent Release B graph (${preActivateRes.map(releaseOf).join(',')})`,
   );
 
   // 3. Worker B activates, deletes Release A's cache bucket, claims clients, and precaches Release B.
@@ -299,8 +335,8 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   for (const e of offBReqs) workerB.handlers.fetch(e);
   const offBRes = await Promise.all(offBReqs.map((e) => e.p));
   ok(
-    offBRes.every((r) => r.release === 'B'),
-    `offline fallback after transition serves consistent Release B graph (${offBRes.map((r) => r.release).join(',')})`,
+    offBRes.every((r) => releaseOf(r) === 'B'),
+    `offline fallback after transition serves consistent Release B graph (${offBRes.map(releaseOf).join(',')})`,
   );
 }
 // Prod mode cache miss respects 206 / opaque exclusion.

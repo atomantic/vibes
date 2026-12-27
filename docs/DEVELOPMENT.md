@@ -241,7 +241,7 @@ src/circuitMedal.js  Rover Circuit medal thresholds and lookup (pure, shared by 
 src/speedrun.js   in-page automated playthrough used by the test runner
 src/util.js       seeded RNG and value noise
 src/offline.js    registers sw.js and sends it the loaded files, again when a new worker takes over
-sw.js             network-first service worker for offline play
+sw.js             network-first service worker for offline play (revalidates every file)
 vendor/three/     bundled three.js 0.170 (MIT)
 ```
 
