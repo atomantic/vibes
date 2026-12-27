@@ -240,6 +240,7 @@ src/toys.js       grav-orbs, rover circuit, crystal synth, aurora finale
 src/circuitMedal.js  Rover Circuit medal thresholds and lookup (pure, shared by codex/HUD/toys)
 src/speedrun.js   in-page automated playthrough used by the test runner
 src/util.js       seeded RNG and value noise
+src/offline.js    registers sw.js and sends it the loaded files, again when a new worker takes over
 sw.js             network-first service worker for offline play
 vendor/three/     bundled three.js 0.170 (MIT)
 ```
@@ -291,6 +292,11 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
   entry in `NEEDS` (`src/guide.js`) or a case in `goalsFor()` (`src/main.js`) so
   the goal marker can lead there. A new door or way through needs an entry in
   `buildRouter()`. Lines people say never name a key or a button.
+- A world object that keeps its own copy of something saved in the Codex gets
+  a line in `syncWorldFromCodex()` (`src/main.js`), which restores a saved
+  expedition and follows another tab's saves. Its setter switches it off as
+  well as on, without a fanfare. An interaction records in the Codex before it
+  changes the object, because recording can adopt another tab's save.
 - A new surface landmark gets one row in `LANDMARK_EXCLUSIONS` in
   `src/outside.js`. Every placement pass (mesas, crystals, boulders, plains
   sage) then keeps clear of it, and the speedrun checks that no mesa buries it.

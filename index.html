@@ -179,7 +179,7 @@
                   <div class="hub-xp-top">
                     <div>
                       <div class="hub-sec-kicker">EXO-SUIT EVOLUTION TREE</div>
-                      <p class="hub-xp-sub">Earn XP from biometric Visor scans, crystal surveys, salvage pods, Warden takedowns &amp; milestones.</p>
+                      <p class="hub-xp-sub">Earn XP from biometric Visor scans, crystal surveys, salvage pods &amp; milestones.</p>
                     </div>
                     <div class="hub-xp-actions">
                       <span id="hubXpText" class="hub-xp-num">0 / 180 XP</span>
@@ -732,6 +732,7 @@
     <button id="ventBtn" class="touch-btn vent" type="button" hidden>VENT</button>
     <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
     <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
+    <button id="visorBtn" class="touch-btn visor" type="button" aria-pressed="false" hidden>VISOR</button>
     <button id="swapWeaponBtn" class="touch-btn swap-weapon" type="button" hidden>SWAP</button>
     <button id="rollBtn" class="touch-btn roll" type="button" hidden>ROLL</button>
     <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
@@ -915,6 +916,29 @@
       </div>
     </div>
   </div>
+  <script>
+    // Startup guard: if a module in the graph fails to download or link, src/main.js never
+    // runs and cannot show its own error card. main.js removes this listener once it runs.
+    (function () {
+      function onStartupError(e) {
+        // The module tag is not parsed yet, so recognize it from the event itself.
+        var t = e.target;
+        if (t !== window && !(t && t.tagName === 'SCRIPT' && t.type === 'module')) return;
+        var loading = document.getElementById('loading');
+        if (loading) loading.hidden = true;
+        var title = document.getElementById('faultTitle');
+        if (title) title.textContent = 'SoliStation could not load';
+        var message = document.getElementById('faultMessage');
+        if (message) message.textContent = 'A game file did not arrive. Check your connection, then reload.';
+        var reload = document.getElementById('faultReload');
+        if (reload) reload.addEventListener('click', function () { location.reload(); });
+        var fault = document.getElementById('fault');
+        if (fault) fault.hidden = false;
+      }
+      window.addEventListener('error', onStartupError, true);
+      window.__solistationStartupGuard = onStartupError;
+    })();
+  </script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>

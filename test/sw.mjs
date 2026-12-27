@@ -3,6 +3,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { keepOffline } from '../src/offline.js';
 
 const defaultSwPath = fileURLToPath(new URL('../sw.js', import.meta.url));
 const swPath = process.argv[2] ? resolve(process.argv[2]) : defaultSwPath;
@@ -309,6 +310,62 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   const e = fetchEvt('https://x.test/audio.mp3', 'cors');
   h.handlers.fetch(e);
   ok(await e.p === h.ctx.nextRes && h.puts.length === 0 && e.waits.length === 0, 'prod cache miss does not cache 206');
+}
+// src/offline.js sends the file list to whichever worker controls the page.
+{
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+  const worker = () => {
+    const sent = [];
+    return { sent, postMessage: (m) => sent.push(m.precache) };
+  };
+  const container = ({ controller = null, active = controller, fails = false } = {}) => {
+    const listeners = {};
+    return {
+      controller,
+      ready: Promise.resolve({ active }),
+      register: async () => { if (fails) throw new Error('SecurityError'); },
+      addEventListener: (t, f) => { listeners[t] = f; },
+      takeOver(next) { this.controller = next; listeners.controllerchange?.(); },
+    };
+  };
+  const list = ['https://x.test/', 'https://x.test/src/main.js'];
+
+  // Returning player, first visit after a deploy: the new worker gets the list too.
+  const oldWorker = worker(), newWorker = worker();
+  const deploy = container({ controller: oldWorker });
+  keepOffline(deploy, () => list);
+  await settle();
+  ok(oldWorker.sent.length === 1, 'list reaches the controlling worker');
+  deploy.takeOver(newWorker);
+  ok(newWorker.sent.length === 1 && newWorker.sent[0] === list, 'list reaches the new worker after a controller change');
+  ok(oldWorker.sent.length === 1, 'outgoing worker is not sent the list again');
+
+  // The new worker takes over before the send runs: only it gets the list.
+  const early = worker(), late = worker(), jobs = [];
+  const slow = container({ controller: early });
+  keepOffline(slow, () => list, (run) => jobs.push(run));
+  await settle();
+  slow.takeOver(late);
+  jobs.forEach((run) => run());
+  ok(early.sent.length === 0 && late.sent.length > 0, 'deferred send targets the worker in control when it runs');
+
+  // First-ever visit: no controller until the worker claims the page.
+  const first = worker();
+  const fresh = container({ active: first });
+  keepOffline(fresh, () => list);
+  await settle();
+  fresh.takeOver(first);
+  ok(first.sent.length > 0, 'first visit sends the list');
+
+  // A hard reload stays uncontrolled: the active worker still gets the list.
+  const bypassed = worker();
+  keepOffline(container({ active: bypassed }), () => list);
+  await settle();
+  ok(bypassed.sent.length === 1, 'uncontrolled page sends to the active worker');
+
+  // Registration failure stays silent.
+  keepOffline(container({ fails: true }), () => list);
+  await settle();
 }
 await new Promise((r) => setTimeout(r, 10));
 ok(unhandled.length === 0, `no unhandled rejections (${unhandled.length})`);

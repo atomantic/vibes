@@ -221,37 +221,41 @@ export class FrontierWonders {
 
   awaken() {
     const first = !this.awakened;
-    this.awakened = true;
+    this.setAwakened(true);
     this._waveAge = 0;
     this.waveRing.visible = true;
     this.waveRing.scale.setScalar(1);
-    this.monolithCoreMat.color.copy(COL_MONO_AWAKE);
-    this.monolithHaloMat.color.copy(COL_MONO_GOLD);
-    this.monolithBeamMat.color.copy(COL_MONO_AWAKE);
-    this.monolithBeamMat.opacity = 0.24;
     return first;
+  }
+
+  // The monolith's lasting state, without the shockwave that awaken() plays.
+  setAwakened(on) {
+    this.awakened = Boolean(on);
+    this.monolithCoreMat.color.copy(this.awakened ? COL_MONO_AWAKE : COL_MONO_IDLE);
+    this.monolithHaloMat.color.copy(this.awakened ? COL_MONO_GOLD : COL_MONO_IDLE);
+    this.monolithBeamMat.color.copy(this.awakened ? COL_MONO_AWAKE : COL_MONO_IDLE);
+    this.monolithBeamMat.opacity = this.awakened ? 0.24 : 0.14;
+    if (this.awakened) return;
+    this._waveAge = -1;
+    this.waveRing.visible = false;
   }
 
   awakenObservatory() {
     const first = !this.observatoryAwake;
-    this.observatoryAwake = true;
-    this.astroMat.color.setHex(0x8fffe2);
-    this.astroGoldMat.opacity = 1;
+    this.setObservatoryAwake(true);
     return first;
   }
 
+  setObservatoryAwake(on) {
+    this.observatoryAwake = Boolean(on);
+    this.astroMat.color.setHex(this.observatoryAwake ? 0x8fffe2 : 0x8ef4ff);
+    this.astroGoldMat.opacity = this.observatoryAwake ? 1 : 0.82;
+  }
+
   reset() {
-    this.awakened = false;
-    this.observatoryAwake = false;
-    this._waveAge = -1;
+    this.setAwakened(false);
+    this.setObservatoryAwake(false);
     this._launchCooldown = 0;
-    this.waveRing.visible = false;
-    this.monolithCoreMat.color.copy(COL_MONO_IDLE);
-    this.monolithHaloMat.color.copy(COL_MONO_IDLE);
-    this.monolithBeamMat.color.copy(COL_MONO_IDLE);
-    this.monolithBeamMat.opacity = 0.14;
-    this.astroMat.color.setHex(0x8ef4ff);
-    this.astroGoldMat.opacity = 0.82;
   }
 
   update(dt, t, { visible = true, controls = null, rover = null, onLaunch = null, onRoverLaunch = null } = {}) {

@@ -6,7 +6,7 @@ import { WeaponFx } from './weaponFx.js';
 import { traceCover } from './cover.js';
 import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
-import { GEAR, ITEMS, UPGRADES } from './inventory.js';
+import { GEAR, ITEMS, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { FRAMES, baseDamage, equippedFrame, recoverFrame } from './armory.js';
 import { buildFrameModel } from './frameModels.js';
 import { lockerLids, dressCase } from './lockerModels.js';
@@ -287,7 +287,7 @@ export class Gear {
     const sk = computeSkillMods(pack.codex);
     this.skillMods = sk;
     controls.paceMul = sk.speedMul;
-    controls.jetBurn = (pack.built('tanks') ? 6.4 : 3.6) * sk.jetMul;
+    controls.jetBurn = (pack.built('tanks') ? JET_BURN_SECONDS.tanks : JET_BURN_SECONDS.base) * sk.jetMul;
     controls.jetPower = (pack.built('nozzles') ? 1.3 : 1) * (sk.jetMul > 1 ? 1.12 : 1);
     const phase = pack.built('phase');
     const prevMax = controls.dashMax ?? 2;
