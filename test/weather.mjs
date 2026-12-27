@@ -1,15 +1,9 @@
 // Pure-node unit tests for SerathWeather (Ion Squalls, Crystal Storms,
 // supercharged jetpack/mining/dash multipliers, lightning bolts, and reset).
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { SerathWeather, WEATHER_MODES } = await import('../src/weather.js');

@@ -1060,6 +1060,8 @@ function setPaused(on, { lock = true } = {}) {
   if (on && fade) return;
   if (on) {
     savePosition();
+    controls?.resetInput();
+    ui?.releaseHeldTouch();
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   }
   document.getElementById('pauseBay').textContent = intro.running ? 'Skip to the bay' : 'Return to the bay';
@@ -1758,10 +1760,16 @@ function cacheOpened(cache, fresh) {
 function bindFireButton() {
   const btn = document.getElementById('fireBtn');
   let id = null, x = 0, y = 0;
+  const release = () => {
+    if (id !== null) id = null;
+    btn.classList.remove('pressed');
+    if (controls) controls.triggerTouch = false;
+  };
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    btn.setPointerCapture(e.pointerId);
+    try { btn.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     id = e.pointerId; x = e.clientX; y = e.clientY;
+    btn.classList.add('pressed');
     if (!controls.frozen) controls.triggerTouch = true;
   });
   btn.addEventListener('pointermove', (e) => {
@@ -1769,8 +1777,9 @@ function bindFireButton() {
     if (!controls.frozen) controls._look(e.clientX - x, e.clientY - y, 0.005);
     x = e.clientX; y = e.clientY;
   });
-  const up = (e) => { if (e.pointerId === id) { id = null; controls.triggerTouch = false; } };
+  const up = (e) => { if (e.pointerId === id) release(); };
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(type, up);
+  ui?.setFireRelease?.(release);
 }
 
 function renderHelpState() {
@@ -2671,9 +2680,29 @@ async function build() {
       if (controls.mode === 'drive') leaveVehicle();
       else controls.jump();
     },
-    onLamp: () => toggleHelmetLamp(),
+    onLamp: () => {
+      if (controls?.mode === 'drive' && rover) {
+        const on = rover.toggleHeadlights();
+        sound.play('chime', { gain: 0.5, pitch: on ? 1.2 : 0.8 });
+        ui.flash(on ? 'Rover headlights ON' : 'Rover headlights OFF');
+        return on;
+      }
+      return toggleHelmetLamp();
+    },
     onClimb: (on) => { if (controls) controls.touchClimb = on; },
     onDescend: (on) => { if (controls) controls.touchDescend = on; },
+    onDash: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.dashQueued = true; },
+    onSlam: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.slamQueued = true; },
+    onVent: () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear) gear.thermalVent(); },
+    onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
+    onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
+    onSwapWeapon: () => {
+      if (controls?.mode === 'fly' && !controls.frozen && !shuttle?.landed && spaceMiner) {
+        const w = spaceMiner.toggleWeapon();
+        sound.play('toolReady', { gain: 0.42, pitch: w === 'beam' ? 1.12 : 0.94 });
+        ui.showStyle(w === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON', w === 'beam' ? '+50% ORE YIELD · TRITIUM REFILL' : 'HIGH-RATE ORBITAL COMBAT', w === 'beam' ? 'amber' : 'cyan');
+      }
+    },
     onResetPos: () => goTo('bay'),
     onCapture: () => capturePhoto(),
     onPhotoStudio: (action, value) => {
@@ -2724,7 +2753,10 @@ async function build() {
     onOperation: startOperation,
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
-    onSettings: () => { menu.showPause(false); ui.togglePanel(true); },
+    onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
+    onSkills: () => { menu.showPause(false); ui.openHub('skills'); },
+    onGalaxy: () => { menu.showPause(false); ui.openHub('galaxy'); },
+    onHelp: () => { menu.showPause(false); ui.toggleHelp(true); },
     onCodex: () => { menu.showPause(false); ui.setCodexTab('missions'); ui.toggleCodex(true); },
     onPack: () => { menu.showPause(false); ui.togglePack(true); },
     onSynth: () => { menu.showPause(false); ui.toggleSynth(true); },
@@ -2844,7 +2876,6 @@ async function build() {
   interactables = new Interactables(scene);
   life = new LivingWorld(scene, { mats, outside, pod, starship, skyRig: outside.skyRig, rng: rng(8080) });
   orbs = new GravOrbSystem(scene, starship.interior, {
-    mats,
     // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
     camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
     groundHeight,
@@ -3957,7 +3988,7 @@ function updateNavMarkers(now) {
   }
   const flying = controls.mode === 'fly', orbital = flying && shuttle.space > 0.35;
   // A closed mission card hides the guide too, except where the goal line stands in for it.
-  const wanted = settings.guide && (isTouch || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
+  const wanted = settings.guide && (isTouch || !ui.goalBar?.hidden || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
   // What the prompt already offers needs no marker.
   const inHand = (t) => interactables.active?.id === t.id || ((t.id === 'pad' || t.id === 'lift') && !intro.running && activePad());
   const targets = [];
@@ -4012,6 +4043,7 @@ function updateNavMarkers(now) {
 
 // The living surface: animals, the Leviathan, the grass and everything that
 // parts it, and the sun's shadows.
+const _faunaColliders = [];
 function updateSurface(dt, t) {
   const onSurface = camera.position.y < 260 && vault.level(controls.pos) !== 1;
   if (onSurface) {
@@ -4026,8 +4058,18 @@ function updateSurface(dt, t) {
   if (awake) leviathan.roam(dt);
   leviathan.meshes.visible = inAir;
   leviathan.shine(t, night);
-  fauna.update(awake ? dt : 0, t, {
-    visible: inAir, viewer: controls.pos, night, facing: controls.yaw, outdoors: inOpen(),
+  const faunaVisible = outside.group.visible;
+  const outdoors = inOpen();
+  const collide = faunaVisible && (outdoors || controls.mode === 'drive' || controls.mode === 'fly');
+  _faunaColliders.length = 0;
+  if (collide) {
+    if (outdoors) _faunaColliders.push(controls.pos);
+    if (controls.mode === 'drive' || Math.abs(rover.speed) > 0.05 || rover.airborne) _faunaColliders.push(rover.group.position);
+    if (controls.mode === 'fly' || !shuttle.landed) _faunaColliders.push(shuttle.group.position);
+  }
+  fauna.update(awake && faunaVisible ? dt : 0, t, {
+    visible: faunaVisible, viewer: controls.pos, night, facing: controls.yaw, outdoors,
+    collide, colliders: _faunaColliders,
     speed: controls.mode === 'walk' ? controls.vel.length() : 20,
     calm: leviathan.near && !riding, leader: leviathan.near ? leviathan : null,
   });
@@ -4282,7 +4324,7 @@ function updateSurface(dt, t) {
       ui.showStyle('AUTO-HARVESTER', '+5 QUARTZ · +5 GOLD', 'amber');
     },
   });
-  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && controls.aiming;
+  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && controls.adsActive;
   let bioHit = null;
   if (visorScanner) {
     camera.getWorldDirection(_camFwd);
@@ -4306,7 +4348,7 @@ function updateSurface(dt, t) {
       thirdPerson: controls.thirdPerson,
       visible: showRig && !fade && !intro.running,
       tool: gear.ready ? gear.tool : null,
-      ads: controls.aiming,
+      ads: controls.adsActive,
       recoil: gear._kick || 0,
       shieldFrac: gear.shield / Math.max(1, gear.shieldMax),
       fuelFrac: controls.jetFuel ?? 1,
@@ -4448,7 +4490,16 @@ function stepSimulation(dt, fadeDt, t) {
   const shuttleFiring = shuttleAirborne && !controls.frozen && !fade && !ui.photoMode
     && (controls.triggerMouse || controls.triggerTouch || controls.keys.has('Digit1'));
   const shuttleMissile = shuttleAirborne && !controls.frozen && !fade && !ui.photoMode
-    && (controls.adsMouse || controls.ads || controls.keys.has('Digit2'));
+    && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
+  ui.setTouchContext({
+    exo: controls.exoAllowed && !controls.frozen && !fade && !ui.photoMode,
+    airborne: !controls.grounded,
+    canVent: Boolean(gear?.canVent) && !controls.frozen && !fade && !ui.photoMode,
+    tool: gear?.ready ? gear.tool : null,
+    roverLights: Boolean(rover?.headlights),
+    shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
+    shuttleWeapon: spaceMiner?.weapon || 'cannon',
+  });
   if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
   spaceCombat.update(live, {
     active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,

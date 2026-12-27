@@ -1,13 +1,8 @@
 // Exercise encounters on the simulation clock with no renderer or DOM.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    if (spec === 'three') return { url: ${JSON.stringify(new URL('../vendor/three/three.module.min.js', import.meta.url).href)}, shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { Wardens } = await import('../src/wardens.js');
@@ -229,7 +224,7 @@ for (const distance of [0, 3.17, 6.4]) {
 }
 
 for (const jump of [true, false]) {
-  const { wardens, site, team: [boss], target, tick, hits, phases, waves } = patrol(true);
+  const { wardens, team: [boss], target, tick, hits, phases, waves } = patrol(true);
   wardens.damage(boss, boss.maxHp * 0.4);
   assert.equal(boss.phase, 2);
   boss.wait = 0.48;
