@@ -101,4 +101,25 @@ assert.deepEqual(GALAXY_FILTERS, ['all', 'choir', 'economy', 'peaceful']);
   }
 }
 
+// A swipe the browser takes over to scroll (pointercancel) never selects; a tap still does (#420).
+{
+  const on = {};
+  const canvas = {
+    style: {},
+    addEventListener: (type, fn) => { on[type] = fn; },
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+  };
+  const touchMap = new GalaxyMap(canvas);
+  const picks = [];
+  touchMap.pickAt = (x, y) => picks.push([x, y]);
+  const at = { pointerId: 1, clientX: 40, clientY: 60 };
+  on.pointerdown(at);
+  on.pointercancel(at);
+  on.pointerup(at);
+  assert.deepEqual(picks, [], 'cancelled swipe picks nothing');
+  on.pointerdown(at);
+  on.pointerup(at);
+  assert.deepEqual(picks, [[40, 60]], 'tap still picks');
+}
+
 console.log('galaxyMap: 3D system orrery, 14-star galaxy cluster, BFS routes, filters & selection passed');

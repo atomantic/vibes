@@ -641,7 +641,7 @@ export function getInitialHint(inputMode = 'keyboard', profile = 'xbox') {
 
 export function getGalaxyHint(inputMode = 'keyboard', profile = 'xbox') {
   if (inputMode === 'touch') {
-    return 'Drag to orbit · Pinch to zoom · Tap a destination · Double-tap to jump';
+    return 'Tap a destination · Double-tap to jump · Swipe sideways to orbit';
   }
   if (inputMode === 'gamepad' || inputMode === 'controller') {
     const g = padGlyphs(profile);
