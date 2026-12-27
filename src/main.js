@@ -1056,7 +1056,7 @@ function setPaused(on, { lock = true } = {}) {
 
 // --- where you left off
 function savePosition() {
-  if (speedrunActive || debugNoSave || saveClearedExternally || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault.riding || intro.running) return;
   // A pagehide can beat another tab's storage events: read the codex now so a
@@ -1210,6 +1210,7 @@ function parkVehicles() {
 }
 
 function resetExpedition() {
+  if (storage.writeLocked) return;
   ui.closeAllOverlays();
   intro?.stop();
   dawn?.stop();
@@ -1306,6 +1307,7 @@ function endEva({ instant = false } = {}) {
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
+  if (storage.writeLocked) return;
   const fresh = !titleSummary();
   if (fresh) {
     if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
@@ -1393,6 +1395,7 @@ function signalGoals(id, flying) {
 }
 
 function startExpedition(kind) {
+  if (storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind !== 'replay' && (firstEntry || left);
   firstEntry = false;

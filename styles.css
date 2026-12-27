@@ -993,8 +993,8 @@ body.title-open .fps {
   max-width: 520px;
 }
 .title-recovery {
-  margin: 0 0 16px;
-  padding: 12px 14px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
   border: 1px solid rgba(255, 107, 139, 0.55);
   border-left: 3px solid #ff6b8b;
   border-radius: 6px;
@@ -1047,6 +1047,13 @@ body.title-open .fps {
   position: relative; display: flex; align-items: center; gap: 14px; padding: 0 24px;
   height: clamp(48px,6.6vh,64px); border: 1px solid #eadbff66; background: #181437cf;
   border-radius: 4px; font: bold 17px/1.1 system-ui,sans-serif; transition: background .15s,transform .15s;
+}
+.title-screen .launch:disabled, .title-screen .utilities button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: saturate(0.5);
+  transform: none;
+  pointer-events: none;
 }
 .title-screen .launch.secondary {
   height: clamp(40px, 5.2vh, 48px);
