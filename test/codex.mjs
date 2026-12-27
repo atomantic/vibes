@@ -7,23 +7,17 @@ import { readFileSync } from 'node:fs';
 import { Codex, CRYSTAL_TYPES, CRYSTAL_HZ, CREW_LOGS, MILESTONES, ZONE_TITLES } from '../src/codex.js';
 import { Pack } from '../src/inventory.js';
 import { CIRCUIT_MEDALS, circuitMedal } from '../src/circuitMedal.js';
+import { mockLocalStorage } from './helpers.mjs';
 
 // --- in-memory localStorage shim (restorable) ------------------------------
-const _shimData = new Map();
-const _localStorage = () => ({
-  getItem: (k) => (_shimData.has(k) ? _shimData.get(k) : null),
-  setItem: (k, v) => _shimData.set(k, String(v)),
-  removeItem: (k) => _shimData.delete(k),
-});
+let _shimData = mockLocalStorage();
 // The whole file runs against the shim — the native Node localStorage getter
 // warns on every access, and the browser path is covered by the speedrun.
 function useStorage() {
-  _shimData.clear();
-  globalThis.localStorage = _localStorage();
+  _shimData = mockLocalStorage();
 }
 function clearStorage() {
-  _shimData.clear();
-  globalThis.localStorage = _localStorage();
+  _shimData = mockLocalStorage();
 }
 process.on('exit', () => clearStorage());
 

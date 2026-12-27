@@ -157,7 +157,7 @@ function reg(id, tag = 'div', hidden = false) {
 
 // Register DOM elements accessed by UI constructor and HUD methods
 reg('panel', 'div', true);
-reg('infoBtn', 'button');
+reg('hubBtn', 'button');
 reg('reticle', 'div');
 const interactPrompt = reg('interactPrompt', 'div', true);
 reg('promptKey', 'kbd');
@@ -198,6 +198,7 @@ globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0' });
 globalThis.window = {
   get innerWidth() { counters.innerWidthReads++; return 1280; },
   get innerHeight() { counters.innerHeightReads++; return 720; },
+  matchMedia: globalThis.matchMedia,
   addEventListener() {},
 };
 globalThis.document = {

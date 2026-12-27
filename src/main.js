@@ -2710,7 +2710,10 @@ async function build() {
     onOperation: startOperation,
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
-    onSettings: () => { menu.showPause(false); ui.togglePanel(true); },
+    onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
+    onSkills: () => { menu.showPause(false); ui.openHub('skills'); },
+    onGalaxy: () => { menu.showPause(false); ui.openHub('galaxy'); },
+    onHelp: () => { menu.showPause(false); ui.toggleHelp(true); },
     onCodex: () => { menu.showPause(false); ui.setCodexTab('missions'); ui.toggleCodex(true); },
     onPack: () => { menu.showPause(false); ui.togglePack(true); },
     onSynth: () => { menu.showPause(false); ui.toggleSynth(true); },
@@ -2830,7 +2833,6 @@ async function build() {
   interactables = new Interactables(scene);
   life = new LivingWorld(scene, { mats, outside, pod, starship, skyRig: outside.skyRig, rng: rng(8080) });
   orbs = new GravOrbSystem(scene, starship.interior, {
-    mats,
     // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
     camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
     groundHeight,
@@ -3957,7 +3959,7 @@ function updateNavMarkers(now) {
   }
   const flying = controls.mode === 'fly', orbital = flying && shuttle.space > 0.35;
   // A closed mission card hides the guide too, except where the goal line stands in for it.
-  const wanted = settings.guide && (isTouch || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
+  const wanted = settings.guide && (isTouch || !ui.goalBar?.hidden || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
   // What the prompt already offers needs no marker.
   const inHand = (t) => interactables.active?.id === t.id || ((t.id === 'pad' || t.id === 'lift') && !intro.running && activePad());
   const targets = [];
@@ -4012,6 +4014,7 @@ function updateNavMarkers(now) {
 
 // The living surface: animals, the Leviathan, the grass and everything that
 // parts it, and the sun's shadows.
+const _faunaColliders = [];
 function updateSurface(dt, t) {
   const onSurface = camera.position.y < 260 && vault.level(controls.pos) !== 1;
   if (onSurface) {
@@ -4026,8 +4029,18 @@ function updateSurface(dt, t) {
   if (awake) leviathan.roam(dt);
   leviathan.meshes.visible = inAir;
   leviathan.shine(t, night);
-  fauna.update(awake ? dt : 0, t, {
-    visible: inAir, viewer: controls.pos, night, facing: controls.yaw, outdoors: inOpen(),
+  const faunaVisible = outside.group.visible;
+  const outdoors = inOpen();
+  const collide = faunaVisible && (outdoors || controls.mode === 'drive' || controls.mode === 'fly');
+  _faunaColliders.length = 0;
+  if (collide) {
+    if (outdoors) _faunaColliders.push(controls.pos);
+    if (controls.mode === 'drive' || Math.abs(rover.speed) > 0.05 || rover.airborne) _faunaColliders.push(rover.group.position);
+    if (controls.mode === 'fly' || !shuttle.landed) _faunaColliders.push(shuttle.group.position);
+  }
+  fauna.update(awake && faunaVisible ? dt : 0, t, {
+    visible: faunaVisible, viewer: controls.pos, night, facing: controls.yaw, outdoors,
+    collide, colliders: _faunaColliders,
     speed: controls.mode === 'walk' ? controls.vel.length() : 20,
     calm: leviathan.near && !riding, leader: leviathan.near ? leviathan : null,
   });
