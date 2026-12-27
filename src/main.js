@@ -547,6 +547,11 @@ function enterRover() {
   controls.setMode('drive', rover);
   ui.setHint(hintText());
 }
+// Other star systems have nowhere to land or dock: the only way back is the map.
+function wayHomeText() {
+  const open = gamepad?.active ? 'open Galaxy in the Hub' : isTouch ? 'tap GALAXY' : 'press Y for the Galaxy map';
+  return `Return to Serath first · ${open}`;
+}
 function leaveVehicle() {
   if (controls.mode === 'drive') {
     const spot = rover.exitSpot();
@@ -557,7 +562,7 @@ function leaveVehicle() {
     controls.teleport(spot, yawFacing(rover.forward), 0);
   } else if (controls.mode === 'fly') {
     if (shuttle.autopilot) return;
-    if (!shuttle.landed) { ui.flash('Land first: slow down and settle onto the pad or dock at the Shearwater'); return; }
+    if (!shuttle.landed) { ui.flash(deepSpace.active ? wayHomeText() : 'Land first: slow down and settle onto the pad or dock at the Shearwater'); return; }
     controls.setMode('walk');
     boardShip();
   }
@@ -1603,12 +1608,12 @@ function goTo(dest) {
   const shipIsAboard = ship.group.position.y > ABOARD_AT;
   if ((dest === 'starship' || dest === 'bay') && (controls.mode === 'drive' || controls.mode === 'fly')) {
     if (controls.mode === 'fly' && !shuttle.landed) {
-      ui.flash('Land or dock the shuttle first');
+      ui.flash(deepSpace.active ? wayHomeText() : 'Land or dock the shuttle first');
       return;
     }
     leaveVehicle();
   }
-  if (controls.mode === 'fly' && !shuttle.landed && dest !== 'fly') { ui.flash('Land the shuttle first'); return; }
+  if (controls.mode === 'fly' && !shuttle.landed && dest !== 'fly') { ui.flash(deepSpace.active ? wayHomeText() : 'Land the shuttle first'); return; }
   if (controls.mode === 'drive') { rover.park(); ui.setRoverGauge(null); }
 
   const aboard = controls.pos.y > ABOARD_AT;
@@ -1791,6 +1796,7 @@ function renderHelpState() {
     aboard: Boolean(camera && camera.position.y > ABOARD_AT),
     shuttleDocked: Boolean(shuttle?.docked),
     codex,
+    survey: fieldSurvey?.card,
   });
 }
 

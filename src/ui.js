@@ -1157,7 +1157,7 @@ export class UI {
     this._notifyModal();
   }
 
-  renderHelp(missionState, { zone = '', mode = 'walk', aboard = false, shuttleDocked = false, codex = null } = {}) {
+  renderHelp(missionState, { zone = '', mode = 'walk', aboard = false, shuttleDocked = false, codex = null, survey = null } = {}) {
     if (!this.helpBody || !missionState) return;
     const ch = missionState.active;
     let task = null;
@@ -1227,7 +1227,22 @@ export class UI {
       `;
     }
 
+    // Away from Serath the campaign goal is out of reach until the ship is home.
+    const surveyBlock = survey ? `
+      <div class="help-spotlight">
+        <div>
+          <div class="help-spot-kicker">FIRST CHOIR SURVEY</div>
+          <div class="help-spot-title">${survey.name}</div>
+        </div>
+        <div class="help-spot-ctx">${survey.objective}</div>
+        <div class="help-spot-where">To go home, open Galaxy, choose Serath System and jump.</div>
+        <div class="help-actions">
+          <button class="btn accent" data-help-cmd="galaxy" type="button">Open Galaxy</button>
+        </div>
+      </div>` : '';
+
     const html = `
+      ${surveyBlock}
       ${keyText(spotlightHtml)}
       <div class="codex-sec">
         <h3>Boarding Vehicles &amp; Orbital Travel</h3>
@@ -1297,6 +1312,7 @@ export class UI {
         if (cmd === 'synth') this.toggleSynth(true);
         else if (cmd === 'codex') { this.setCodexTab('missions'); this.toggleCodex(true); }
         else if (cmd === 'radar') this.handlers.onScanPulse?.();
+        else if (cmd === 'galaxy') this.openHub('galaxy');
       });
     });
   }
