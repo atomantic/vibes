@@ -362,7 +362,10 @@ export class Controls {
   // Held tools fire while this is true: mouse, FIRE button, X or a pad trigger.
   get trigger() { return !this.frozen && this.mode === 'walk' && (this.triggerMouse || this.triggerTouch || this.keys.has('KeyX')); }
 
-  get aiming() { return !this.frozen && (this.ads || this.adsMouse || (this.mode === 'walk' && this.keys.has('Digit4'))); }
+  get aiming() {
+    const keyboardAim = this.mode === 'walk' && this.canDrop && this.keys.has('Digit4');
+    return !this.frozen && (this.ads || this.adsMouse || keyboardAim);
+  }
 
   get inVehicle() { return this.mode === 'drive' || this.mode === 'fly' || this.mode === 'ride'; }
 

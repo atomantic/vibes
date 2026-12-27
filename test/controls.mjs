@@ -124,7 +124,10 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
 
   const keyboard = controls();
   press('Digit4');
-  assert.ok(keyboard.aiming, 'keyboard aim does not require pointer lock');
+  keyboard.update(1 / 60);
+  assert.equal(keyboard.camera.fov, keyboard.view, '4 leaves the field of view unchanged indoors');
+  keyboard.canDrop = true;
+  assert.ok(keyboard.aiming, 'outdoor keyboard aim does not require pointer lock');
   for (let i = 0; i < 60; i++) keyboard.update(1 / 60);
   assert.ok(keyboard.adsZoom > 0.99, '4 drives the same precision zoom as the right mouse button');
   keyboard.mode = 'fly';
