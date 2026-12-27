@@ -38,20 +38,6 @@ const FORMAT = {
 };
 const STORAGE_KEY = 'lilac-frontier-settings-v1';
 
-const ZONE_GO_MAP = {
-  bay: 'bay',
-  hallway: 'hall',
-  pod: 'pod',
-  miningCamp: 'camp',
-  cabin: 'ship',
-  cockpit: 'fly',
-  concourse: 'starship',
-  bridge: 'bridge',
-  engineering: 'engineering',
-  hydroponics: 'hydroponics',
-  flightDeck: 'flightDeck',
-};
-
 const ZONE_GROUPS = [
   {
     title: 'Kestrel Outpost & Serath Frontier',
@@ -387,7 +373,6 @@ export class UI {
     bindClick('mcReceiver', () => this.openReceiver());
     bindClick('mcOpenCodex', () => { this.setCodexTab('missions'); this.toggleCodex(true); });
     bindClick('helpBtn', () => this.toggleHelp());
-    bindClick('openHelpPanel', () => { this.togglePanel(false); this.toggleHelp(true); });
     bindClick('helpClose', () => this.toggleHelp(false));
     this.helpModal?.addEventListener('click', (e) => {
       if (e.target === this.helpModal) this.toggleHelp(false);
@@ -396,10 +381,8 @@ export class UI {
     bindClick('mapClose', () => this.toggleMap(false));
     this.mapModal?.addEventListener('click', (e) => { if (e.target === this.mapModal) this.toggleMap(false); });
     bindClick('packClose', () => this.togglePack(false));
-    bindClick('openPackPanel', () => { this.togglePanel(false); this.togglePack(true); });
     this.packModal?.addEventListener('click', (e) => { if (e.target === this.packModal) this.togglePack(false); });
     bindClick('synthBtn', () => this.toggleSynth());
-    bindClick('openSynthPanel', () => { this.togglePanel(false); this.toggleSynth(true); });
     bindClick('synthClose', () => this.toggleSynth(false));
     bindClick('synthCalibrateBtn', () => {
       this._clearSynthChord();
@@ -416,7 +399,6 @@ export class UI {
     });
 
     bindClick('codexBtn', () => this.toggleCodex());
-    bindClick('openCodexPanel', () => { this.togglePanel(false); this.toggleCodex(true); });
     bindClick('codexClose', () => this.toggleCodex(false));
     bindClick('photoBtn', () => this.togglePhotoMode());
     const photoCaptureBtn = this.$('photoCaptureBtn');
@@ -493,19 +475,10 @@ export class UI {
       disarmResetAll();
       handlers.onResetAll();
     });
-    this.infoBtn.addEventListener('click', () => {
-      if (this.panel.hidden) this.openHub('settings');
+    this.infoBtn.addEventListener('click', (e) => {
+      if (e.detail > 0) e.currentTarget.blur();
+      if (this.panel.hidden) this.openHub(this.hubTab || 'skills');
       else this.togglePanel(false);
-    });
-    this.$('skillsBtn')?.addEventListener('click', (e) => {
-      if (e.detail > 0) e.currentTarget.blur();
-      if (!this.panel.hidden && this.hubTab === 'skills') this.togglePanel(false);
-      else this.openHub('skills');
-    });
-    this.$('galaxyBtn')?.addEventListener('click', (e) => {
-      if (e.detail > 0) e.currentTarget.blur();
-      if (!this.panel.hidden && this.hubTab === 'galaxy') this.togglePanel(false);
-      else this.openHub('galaxy');
     });
     this.$('galViewSystem')?.addEventListener('click', () => this.handlers.onGalaxyView?.('system'));
     this.$('galViewGalaxy')?.addEventListener('click', () => this.handlers.onGalaxyView?.('galaxy'));
@@ -523,10 +496,6 @@ export class UI {
       btn.addEventListener('click', () => this.setHubTab(btn.dataset.hubTab));
     });
     this.$('respecSkillsBtn')?.addEventListener('click', () => this.handlers.onRespecSkills?.());
-    this.$('hubPauseMenuBtn')?.addEventListener('click', () => {
-      this.togglePanel(false);
-      this.handlers.onOpenPause?.();
-    });
 
     this.isTouch = isTouch;
     if (isTouch) {
@@ -1267,7 +1236,7 @@ export class UI {
       this.mcBarFill.style.width = `${100 * survey.count / survey.total}%`;
       this.mcTasks.innerHTML = '<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span></span></button></li>';
       this.mcTasks.querySelector('span:last-child').textContent = survey.objective;
-      this.mcTasks.querySelector('button').onclick = () => this.$('galaxyBtn').click();
+      this.mcTasks.querySelector('button').onclick = () => this.openHub('galaxy');
       return;
     }
     if (op?.tracking) {
@@ -1665,10 +1634,8 @@ export class UI {
           const z = ZONE_TITLES[id];
           if (!z) return '';
           const vis = codex.zones.has(id);
-          const goKey = ZONE_GO_MAP[id];
           return `<div class="zone-chip ${vis ? 'visited' : 'unvisited'}">
             <span>${vis ? '✓ ' : '○ '}${z.title}</span>
-            ${goKey ? `<button class="zone-go" data-go="${goKey}" type="button">GO</button>` : ''}
           </div>`;
         }).join('');
         return `<div class="codex-sec"><h3>${grp.title}</h3><div class="zone-list">${chips}</div></div>`;
@@ -1679,13 +1646,6 @@ export class UI {
       `;
       this.codexBody.querySelectorAll('[data-wp]').forEach((btn) => {
         btn.addEventListener('click', () => onPin?.(btn.getAttribute('data-wp')));
-      });
-      this.codexBody.querySelectorAll('[data-go]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const dest = btn.getAttribute('data-go');
-          this.toggleCodex(false);
-          this.handlers.onGo?.(dest);
-        });
       });
       return;
     }
@@ -1925,7 +1885,7 @@ export class UI {
             <span>${val}</span>
           </div>
         `).join('');
-        return `<button type="button" class="ship-class-card ${active ? 'active' : ''}" data-ship-class="${id}">
+        return `<button type="button" class="ship-class-card ${active ? 'active' : ''}" data-ship-class="${id}" aria-label="${sc.name} (${sc.classLabel})" aria-pressed="${active}">
           <div class="scc-top">
             <span class="scc-badge ${sc.classCode === 'A' ? 'rank-a' : ''}">${sc.classCode}</span>
             <span class="scc-tag">${active ? 'ACTIVE SHIP' : sc.classLabel}</span>
@@ -1967,7 +1927,7 @@ export class UI {
     if (sw) {
       sw.innerHTML = SHIP_THEME_IDS.map((id) => {
         const t = SHIP_THEMES[id];
-        return `<button type="button" class="suit-swatch ${id === curTheme ? 'active' : ''}" data-ship-theme="${id}" title="${t.name}" aria-label="${t.name}">
+        return `<button type="button" class="suit-swatch ${id === curTheme ? 'active' : ''}" data-ship-theme="${id}" title="${t.name}" aria-label="${t.name}" aria-pressed="${id === curTheme}">
           <i style="background:${t.swatch[0]}"></i>
           <i style="background:${t.swatch[1]}"></i>
           <i style="background:${t.swatch[2]}"></i>
@@ -2212,7 +2172,7 @@ export class UI {
       sw.innerHTML = SUIT_PRESET_IDS.map((id) => {
         const p = SUIT_PRESETS[id];
         const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-        return `<button type="button" class="suit-swatch ${id === cur ? 'active' : ''}" data-suit-preset="${id}" title="${p.name}" aria-label="${p.name}">
+        return `<button type="button" class="suit-swatch ${id === cur ? 'active' : ''}" data-suit-preset="${id}" title="${p.name}" aria-label="${p.name}" aria-pressed="${id === cur}">
           <i style="background:${hex(p.primary)}"></i>
           <i style="background:${hex(p.accent)}"></i>
           <i style="background:${hex(p.visor)}"></i>

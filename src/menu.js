@@ -34,7 +34,7 @@ function controlRows(profile = 'xbox') {
     ['Tracker · crystal synth', 'J · H', '↑ indoors · ↓ on foot', '◆ goal · pause menu'],
     ['Photo · outside view', 'P · O', '→ · ← on Shearwater', 'Pause menu · Settings'],
     ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Hub'],
-    ['Mission help · pause', '? · Esc', 'Hub → World · Hub → Pause', 'HELP · ❚❚'],
+    ['Mission help · pause', '? · Esc', 'Help · Pause', 'HELP · ❚❚'],
   ];
 }
 
@@ -84,32 +84,29 @@ export class Menu {
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
     });
-    on('pauseControlsBtn', () => this._showPauseControls(true));
-    on('pauseControlsBack', () => this._showPauseControls(false));
+    on('pauseControlsBtn', () => handlers.onControls?.());
     on('pauseResume', () => handlers.onResume());
     on('pauseSettings', () => handlers.onSettings());
-    on('pauseCodex', () => handlers.onCodex());
-    on('pauseOperation', () => handlers.onReceiver());
-    on('pausePack', () => handlers.onPack());
-    on('pauseSynth', () => handlers.onSynth());
-    on('pausePhoto', () => handlers.onPhoto());
-    on('pauseBay', () => handlers.onBay());
     on('pauseTitle', () => handlers.onTitle());
     for (const btn of this.fullscreenBtns) btn.addEventListener('click', () => this.toggleFullscreen());
     if (!document.documentElement.requestFullscreen) for (const btn of this.fullscreenBtns) btn.hidden = true;
     document.addEventListener('fullscreenchange', () => this._syncFullscreen());
     this.pauseEl?.addEventListener('click', (e) => { if (e.target === this.pauseEl) handlers.onResume(); });
+    this.pauseEl?.addEventListener('keydown', (e) => {
+      if (e.code.startsWith('Arrow')) {
+        e.preventDefault();
+        this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
+      }
+    });
   }
 
   _renderControlsTable() {
     const padCol = this._padProfile === 'playstation' ? 'PS5 DualSense' : this._padProfile === 'nintendo' ? 'Nintendo Pad' : 'Gamepad';
     const rows = controlRows(this._padProfile);
-    for (const id of ['titleControls', 'pauseControls']) {
-      const el = document.getElementById(id);
-      if (!el) continue;
-      el.innerHTML = `<table><thead><tr><th scope="col">Action</th><th scope="col">${isTouch ? 'Touch' : 'Keyboard'}</th><th scope="col">${padCol}</th></tr></thead><tbody>${
-        rows.map(([a, k, g, t]) => `<tr><td>${a}</td><td>${isTouch ? t : k}</td><td>${g}</td></tr>`).join('')}</tbody></table>`;
-    }
+    const el = document.getElementById('titleControls');
+    if (!el) return;
+    el.innerHTML = `<table><thead><tr><th scope="col">Action</th><th scope="col">${isTouch ? 'Touch' : 'Keyboard'}</th><th scope="col">${padCol}</th></tr></thead><tbody>${
+      rows.map(([a, k, g, t]) => `<tr><td>${a}</td><td>${isTouch ? t : k}</td><td>${g}</td></tr>`).join('')}</tbody></table>`;
   }
 
   setPadProfile(profile, name = '') {
@@ -135,17 +132,10 @@ export class Menu {
     document.getElementById(on ? 'titleClose' : 'titleHow').focus();
   }
 
-  _showPauseControls(on) {
-    this.pauseEl.classList.toggle('show-controls', on);
-    document.getElementById('pauseControlsBtn').setAttribute('aria-expanded', on);
-    document.getElementById(on ? 'pauseControlsBack' : 'pauseControlsBtn').focus();
-  }
-
-  // Gamepad B: close whichever Controls drawer is showing, returning focus to
+  // Gamepad B: close the Title Controls drawer if showing, returning focus to
   // the button that opened it. False when no drawer was open.
   closeControls() {
     if (this.titleOpen && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
-    else if (this.pauseOpen && this.pauseEl.classList.contains('show-controls')) this._showPauseControls(false);
     else return false;
     return true;
   }
@@ -216,8 +206,6 @@ export class Menu {
   showPause(on) {
     if (!this.pauseEl || this.titleOpen || this.pauseOpen === on) return;
     this.pauseEl.hidden = !on;
-    this.pauseEl.classList.remove('show-controls');
-    document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', 'false');
     this._sync();
     if (on) trapFocus(this.pauseEl, { initial: document.getElementById('pauseResume') });
     else releaseFocus(this.pauseEl);

@@ -76,6 +76,7 @@ body.photo-mode .fps {
 .pill-btn.synth-pill:hover { border-color: var(--pink); color: var(--pink); }
 .pill-btn.help-pill { border-color: rgba(142, 244, 255, 0.35); }
 .pill-btn.help-pill:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 12px rgba(142, 244, 255, 0.22); }
+.pill-btn.hub-pill[aria-expanded="true"] { border-color: var(--cyan); color: var(--cyan); background: rgba(142, 244, 255, 0.12); }
 .pill-btn svg, #pauseBtn span { display: none; }
 .icon-btn { background: none; border: 0; color: var(--text); padding: 6px; cursor: pointer; border-radius: 6px; display: grid; place-items: center; }
 .icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--panel-2); }
@@ -489,11 +490,6 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   background: rgba(10, 9, 16, 0.96); border-top: 1px solid rgba(255, 255, 255, 0.09);
   color: var(--muted); font-size: 10px; letter-spacing: 0.12em;
 }
-.hub-foot-btn {
-  background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--line);
-  border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 10px; letter-spacing: 0.14em; cursor: pointer;
-}
-.hub-foot-btn:hover { border-color: var(--cyan); color: var(--cyan); }
 
 /* Topbar Skills SP Badge */
 .sp-badge {
@@ -729,11 +725,6 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 }
 .zone-chip.visited { border-color: rgba(127, 227, 200, 0.42); color: var(--text); }
 .zone-chip.unvisited { color: var(--muted); border-style: dashed; }
-.zone-go {
-  background: var(--panel-2); border: 1px solid var(--line); color: var(--cyan); border-radius: 4px;
-  padding: 2px 7px; font: inherit; font-size: 9px; letter-spacing: 0.1em; cursor: pointer;
-}
-.zone-go:hover { border-color: var(--cyan); }
 .wp-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .wp-btn {
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
@@ -1041,19 +1032,48 @@ body.title-open .fps {
 .menu-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .menu-btn.danger { border-color: rgba(255, 138, 138, 0.7); color: #ffb4b4; }
 .pause-menu {
-  position: absolute; inset: 0; z-index: 13; display: grid; place-items: center; padding: 20px;
-  background: rgba(9, 9, 14, 0.72); backdrop-filter: blur(8px);
+  position: absolute; inset: 0; z-index: 13; display: grid; place-items: center; padding: 24px;
+  background: rgba(9, 11, 18, 0.78); backdrop-filter: blur(14px);
   animation: menu-in 180ms ease both; overflow-y: auto;
 }
 .pause-card {
-  display: grid; grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); gap: 22px;
-  width: min(720px, 100%); padding: 22px;
-  background: var(--panel); border: 1px solid rgba(127, 227, 200, 0.35); border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+  display: flex; flex-direction: column;
+  width: min(390px, 100%); padding: 28px;
+  background: rgba(17, 21, 30, 0.94);
+  border: 1px solid rgba(127, 227, 200, 0.35); border-radius: 16px;
+  box-shadow: 0 25px 60px -12px rgba(0, 0, 0, 0.85), 0 0 28px rgba(45, 212, 191, 0.08);
 }
-.pause-col { display: grid; gap: 8px; align-content: start; }
-.pause-col h2 { margin: 2px 0 10px; font-size: 20px; letter-spacing: 0.04em; font-family: system-ui, -apple-system, sans-serif; }
-.pause-controls-btn, .pause-controls-back { display: none; }
+.pause-header { margin-bottom: 22px; }
+.pause-header h2 {
+  margin: 4px 0 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em;
+  color: #ffffff; font-family: system-ui, -apple-system, sans-serif;
+}
+.pause-col { display: flex; flex-direction: column; gap: 10px; }
+.pause-col .menu-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 44px; padding: 0 16px; border-radius: 8px;
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0.16em;
+}
+.pause-col #pauseResume.accent {
+  border: 1.5px solid var(--cyan);
+  background: rgba(24, 34, 48, 0.95);
+  color: #cffafe;
+  box-shadow: 0 0 14px rgba(142, 244, 255, 0.22), inset 0 0 10px rgba(142, 244, 255, 0.08);
+}
+.pause-col #pauseResume.accent:hover {
+  background: rgba(30, 44, 62, 0.98);
+  box-shadow: 0 0 18px rgba(142, 244, 255, 0.36), inset 0 0 12px rgba(142, 244, 255, 0.14);
+}
+.pause-col .pause-btn-split { justify-content: space-between; }
+.pause-dest {
+  font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0.01em;
+  color: var(--muted); opacity: 0.82;
+}
+.pause-divider { margin: 4px 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.pause-footer {
+  margin-top: 20px; padding-top: 4px; text-align: center;
+  font-size: 11px; letter-spacing: 0.03em; color: var(--muted); opacity: 0.78;
+}
 .ctl-table { font-size: 10.5px; letter-spacing: 0.04em; background: rgba(11, 10, 14, 0.6); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
 .ctl-table table { width: 100%; border-collapse: collapse; }
 .ctl-table :is(th, td) { padding: 5px 5px 5px 0; text-align: left; border-bottom: 1px solid rgba(43, 39, 51, 0.7); color: var(--text); font-weight: normal; }
@@ -1062,29 +1082,17 @@ body.title-open .fps {
 .ctl-table td:nth-child(3) { color: var(--amber); }
 .ctl-table th { color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase; font-size: 9px; }
 @keyframes menu-in { from { opacity: 0; } to { opacity: 1; } }
-@media (max-width: 640px) {
-  .pause-card { grid-template-columns: 1fr; }
-  .pause-card .ctl-table { display: none; }
-  .pause-controls-btn { display: block; }
-  .pause-menu.show-controls .pause-col { display: none; }
-  .pause-menu.show-controls .ctl-table { display: block; }
-  .pause-menu.show-controls .pause-controls-back { display: block; }
-}
 @media (max-height: 520px) {
   /* Short viewports (e.g. 200% zoom): scroll the whole Codex card so #codexBody never collapses to a slit. */
   .codex-modal { padding: 10px; }
   .codex-card { display: block; max-height: none; }
   .codex-stats { padding: 8px 12px; gap: 6px; }
-  .pause-menu { place-items:start center; padding:12px; }
-  .pause-card { grid-template-columns: 1fr; padding: 14px; width: min(520px, 100%); }
-  .pause-card .ctl-table { display: none; }
-  .pause-controls-btn { display: block; }
-  .pause-menu.show-controls .pause-col { display: none; }
-  .pause-menu.show-controls .ctl-table { display: block; }
-  .pause-menu.show-controls .pause-controls-back { display: block; }
-  .pause-col { grid-template-columns: 1fr 1fr; }
-  .pause-col .codex-kicker, .pause-col h2 { grid-column: 1 / -1; margin-bottom: 0; }
-  .menu-btn { padding: 9px 10px; }
+  .pause-menu { place-items: start center; padding: 12px; }
+  .pause-card { padding: 18px 20px; width: min(390px, 100%); }
+  .pause-header { margin-bottom: 12px; }
+  .pause-col { gap: 8px; }
+  .pause-col .menu-btn { min-height: 38px; }
+  .pause-footer { margin-top: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .title-screen, .pause-menu { animation: none; }
@@ -1850,7 +1858,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
    lives in the pause menu. */
 @media (pointer: coarse) and (max-width: 1000px) {
   :root { --topbar-h: 52px; }
-  #missionBtn, #synthBtn, #photoBtn, #infoBtn, #codexBadge, #mapBadge { display: none; }
+  #missionBtn, #synthBtn, #photoBtn, #codexBadge, #mapBadge { display: none; }
   .topbar { font-size: 0; }
   .brand { gap: 9px; flex: 1 1 0; }
   .brand .dot { margin-left: 8px; }
@@ -2091,18 +2099,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   gap: 12px;
 }
 .ship-livery-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: center;
-}
-.ship-livery-right {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ship-livery-right .row.compact {
-  margin: 0;
+  display: block;
 }
 .ship-launch-row {
   display: grid;
@@ -2113,7 +2110,6 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
 @media (max-width: 960px) {
   .ship-hangar-layout { grid-template-columns: 1fr; }
   .ship-class-grid { grid-template-columns: 1fr; }
-  .ship-livery-bar { grid-template-columns: 1fr; }
 }
 .galaxy-cam-group {
   display: inline-flex;

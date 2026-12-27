@@ -143,7 +143,7 @@ function armory(pack, selected) {
 
 function recipes(pack, tab) {
   const [catalog, kind, heading, detail] = {
-    bench: [UPGRADES, 'build', 'Suit upgrades', 'Spend resources to install permanent upgrades. Track a missing tool to mark its locker.'],
+    bench: [UPGRADES, 'build', 'Suit upgrades', 'Spend resources to install permanent hardware upgrades. Track a missing tool to mark its locker. For XP skill trees and suit themes, open Command Hub (U / I).'],
     refine: [REFINERY, 'refine', 'Field refinery', 'Trade spare ore for materials or make emergency supplies. Carry up to two Life Cells and two Hull Patches.'],
     tech: [TECH_RECIPES, 'deploy', 'Field tech', 'Deploy outside on Serath. Placing more than twelve devices replaces the oldest one.'],
   }[tab];

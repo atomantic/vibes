@@ -1048,7 +1048,6 @@ function setPaused(on, { lock = true } = {}) {
     savePosition();
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   }
-  document.getElementById('pauseBay').textContent = intro.running ? 'Skip to the bay' : 'Return to the bay';
   menu.showPause(on); // closing hands focus back to whatever opened the menu
   if (!on && lock) relock();
 }
@@ -2590,7 +2589,6 @@ async function build() {
       }
     },
     onRefreshHub: () => syncSkills(),
-    onOpenPause: () => { if (!fade) setPaused(true); },
     onUnlockSkill: (id) => {
       if (!unlockSkill(codex, id)) return;
       const sk = SKILL_BY_ID[id];
@@ -2709,14 +2707,9 @@ async function build() {
   menu = new Menu({
     onStart: startExpedition,
     onOperation: startOperation,
-    onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
-    onSettings: () => { menu.showPause(false); ui.togglePanel(true); },
-    onCodex: () => { menu.showPause(false); ui.setCodexTab('missions'); ui.toggleCodex(true); },
-    onPack: () => { menu.showPause(false); ui.togglePack(true); },
-    onSynth: () => { menu.showPause(false); ui.toggleSynth(true); },
-    onPhoto: () => { menu.showPause(false); ui.togglePhotoMode(true); },
-    onBay: () => { menu.showPause(false); canvas.focus(); goTo('bay'); },
+    onSettings: () => { menu.showPause(false); ui.setHubTab('settings'); ui.togglePanel(true); },
+    onControls: () => { menu.showPause(false); ui.setHubTab('controls'); ui.togglePanel(true); },
     onTitle: () => { menu.showPause(false); openTitle(); },
     onChange: () => ui._notifyModal(),
   });

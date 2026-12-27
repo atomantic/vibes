@@ -32,9 +32,6 @@
         <span id="zoneTag" class="zone-tag">OBSERVATION BAY</span>
       </div>
       <div class="top-actions">
-        <button id="skillsBtn" class="pill-btn skills-pill" type="button" title="Exo-Suit Skills &amp; Command Hub (U)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM7 13l5-6 5 6M9 17l3-4 3 4" /></svg><span>SKILLS</span><span id="skillsSpBadge" class="sp-badge" hidden>1 SP</span>
-        </button>
         <button id="missionBtn" class="pill-btn mission-pill" type="button" aria-expanded="false" title="Toggle Mission Tracker (J)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 21V3m0 1h13l-3 5 3 5H5" /></svg><span id="missionBadge">CH 1/7</span>
         </button>
@@ -45,9 +42,6 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13.5c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5V20" /></svg>
           <span>SURVEY</span><span id="codexBadge">0/0</span>
         </button>
-        <button id="galaxyBtn" class="pill-btn galaxy-pill" type="button" title="Universe &amp; Galaxy Map (Y)">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17C-5 10 14-1 20 7s-7 17-14 12c-6-5 2-13 8-10 5 3-2 8-4 4" /></svg><span>GALAXY</span>
-        </button>
         <button id="mapBtn" class="pill-btn map-pill" type="button" title="Survey map (N)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4 3.5 6.5V20L9 17.5l6 2.5 5.5-2.5V4L15 6.5 9 4zM9 4v13.5M15 6.5V20" /></svg>
           <span>MAP</span><span id="mapBadge"></span>
@@ -55,6 +49,13 @@
         <button id="helpBtn" class="pill-btn help-pill" type="button" title="Mission Help &amp; Hints (?)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.3 9.4a2.8 2.8 0 1 1 4 2.5c-.9.5-1.3 1-1.3 2M12 17.2v.1" /></svg>
           <span>HELP</span><span class="keys-only">?</span>
+        </button>
+        <button id="infoBtn" class="pill-btn hub-pill" type="button" aria-label="Command Hub" aria-expanded="false" title="Command Hub (I / U / Y)">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3.2" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>HUB</span><span id="skillsSpBadge" class="sp-badge" hidden>1 SP</span>
         </button>
         <button id="photoBtn" class="icon-btn" type="button" aria-label="Photo mode" title="Photo mode (P)">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -66,12 +67,6 @@
             <path d="M9 6v12M15 6v12" />
           </svg>
           <span>PAUSE</span>
-        </button>
-        <button id="infoBtn" class="icon-btn" type="button" aria-label="Command Hub &amp; Settings" aria-expanded="false" title="Command Hub &amp; Settings (I)">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3.2" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
         </button>
       </div>
     </header>
@@ -211,17 +206,7 @@
               <div class="hub-suit-side">
                 <div class="hub-card">
                   <div class="hub-sec-kicker">EXO-SUIT RIG &amp; CAMERA</div>
-                  <label class="row">
-                    <span>Exo-Suit Theme</span>
-                    <select id="suitTheme">
-                      <option value="kestrel">Kestrel White</option>
-                      <option value="vanguard">Crimson Vanguard</option>
-                      <option value="solar">Solar Explorer</option>
-                      <option value="aurora">Aurora Void</option>
-                      <option value="nomad">Serath Nomad</option>
-                    </select>
-                  </label>
-                  <div id="suitSwatches" class="suit-swatches"></div>
+                  <div id="suitSwatches" class="suit-swatches" role="group" aria-label="Exo-Suit Theme"></div>
                   <label class="row check">
                     <input id="thirdPerson" type="checkbox" /><span>3rd-Person View (V / R3)</span>
                   </label>
@@ -254,27 +239,7 @@
                 <div class="hub-card ship-livery-bar">
                   <div class="ship-livery-left">
                     <div class="hub-sec-kicker">HULL LIVERY FINISH</div>
-                    <div id="shipSwatches" class="suit-swatches"></div>
-                  </div>
-                  <div class="ship-livery-right">
-                    <label class="row compact">
-                      <span>Class</span>
-                      <select id="shipClass">
-                        <option value="fighter">Ibis-7 Interceptor (S-Fighter)</option>
-                        <option value="explorer">Kestrel-9 Surveyor (A-Explorer)</option>
-                        <option value="hauler">Albatross-IV Hauler (S-Hauler)</option>
-                      </select>
-                    </label>
-                    <label class="row compact">
-                      <span>Livery</span>
-                      <select id="shipTheme">
-                        <option value="kestrel">Kestrel Pearl</option>
-                        <option value="crimson">Crimson Vector</option>
-                        <option value="solar">Solar Vanguard</option>
-                        <option value="cobalt">Cobalt Stealth</option>
-                        <option value="emerald">Emerald Frontier</option>
-                      </select>
-                    </label>
+                    <div id="shipSwatches" class="suit-swatches" role="group" aria-label="Hull Livery Finish"></div>
                   </div>
                 </div>
               </div>
@@ -338,11 +303,6 @@
                 <button id="driveRover" class="btn" type="button">Drive the Rover</button>
                 <button id="outsideView" class="btn" type="button" disabled>Outside View</button>
                 <button id="resetPos" class="btn" type="button">Back to Kestrel Bay</button>
-                <div class="hub-sec-kicker" style="margin-top:14px">EXPEDITION TOOLS</div>
-                <button id="openPackPanel" class="btn" type="button">Field Pack &amp; Base Tech (B)</button>
-                <button id="openCodexPanel" class="btn" type="button">Field Survey Codex (K)</button>
-                <button id="openSynthPanel" class="btn" type="button">Crystal Harmonic Synth (H)</button>
-                <button id="openHelpPanel" class="btn accent" type="button">Mission Help &amp; Hints (?)</button>
               </div>
 
               <div class="hub-card">
@@ -527,7 +487,6 @@
         <footer class="hub-foot">
           <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to resume expedition</span>
           <span class="pad-only" id="hubFootPad">L1 / R1 Switch Tabs · × Select / Unlock · ○ / Options / Create Resume</span>
-          <button id="hubPauseMenuBtn" class="hub-foot-btn" type="button">PAUSE &amp; TITLE MENU</button>
         </footer>
       </div>
     </aside>
@@ -859,23 +818,25 @@
 
     <div id="pauseMenu" class="pause-menu" role="dialog" aria-modal="true" aria-labelledby="pauseTitleText" hidden>
       <div class="pause-card">
-        <div class="pause-col">
+        <header class="pause-header">
           <div class="codex-kicker">EXPEDITION PAUSED</div>
           <h2 id="pauseTitleText">SoliStation</h2>
+        </header>
+        <nav class="pause-col" aria-label="Pause Menu Actions">
           <button id="pauseResume" class="btn accent menu-btn" type="button">Resume</button>
-          <button id="pauseCodex" class="btn menu-btn" type="button">Field Survey Codex</button>
-          <button id="pauseOperation" class="btn menu-btn" type="button">Last Light</button>
-          <button id="pausePack" class="btn menu-btn" type="button">Field pack</button>
-          <button id="pauseSynth" class="btn menu-btn" type="button">Crystal synth</button>
-          <button id="pausePhoto" class="btn menu-btn" type="button">Photo mode</button>
-          <button id="pauseSettings" class="btn menu-btn" type="button">Settings</button>
-          <button id="pauseBay" class="btn menu-btn" type="button">Return to the bay</button>
+          <button id="pauseSettings" class="btn menu-btn pause-btn-split" type="button">
+            <span>Settings</span>
+            <span class="pause-dest">Command Hub</span>
+          </button>
+          <button id="pauseControlsBtn" class="btn menu-btn pause-btn-split" type="button">
+            <span>Controls</span>
+            <span class="pause-dest">Command Hub</span>
+          </button>
           <button id="pauseFullscreen" class="btn menu-btn" type="button">Full screen</button>
-          <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false">Controls</button>
-          <button id="pauseTitle" class="btn menu-btn" type="button">Quit to title</button>
-        </div>
-        <div id="pauseControls" class="ctl-table"></div>
-        <button id="pauseControlsBack" class="btn menu-btn pause-controls-back" type="button">Back</button>
+          <div class="pause-divider" role="separator" aria-hidden="true"></div>
+          <button id="pauseTitle" class="btn menu-btn pause-quit" type="button">Quit to title</button>
+        </nav>
+        <footer class="pause-footer">I Command Hub · K Survey Codex · B Field Pack</footer>
       </div>
     </div>
 
