@@ -52,7 +52,7 @@ For a short overview see the [README](../README.md).
 | P | Toggle Photo Mode (hides HUD chrome) | Toggle Photo Mode | Toggle Photo Mode | Toggle Photo Mode |
 | Enter | Skip the [opening](#waking-up); capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode |
 | M | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound |
-| I | Command Hub (opens on Settings) | Command Hub | Command Hub | Command Hub |
+| I | Command Hub | Command Hub | Command Hub | Command Hub |
 | U | Skills Hub | Skills Hub | Skills Hub | Skills Hub |
 | H | Crystal Harmonic Synth (Esc or H closes) | | | |
 | J | Mission Tracker | Mission Tracker | Mission Tracker | Mission Tracker |
