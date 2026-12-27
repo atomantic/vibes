@@ -29,10 +29,10 @@ For a short overview see the [README](../README.md).
 | A / D | Strafe | Steer | Turn | Strafe |
 | Mouse or drag | Look | Orbit the camera | Pitch and turn | Look |
 | Arrow keys | Look, including while seated | Drive and steer | Turn and pitch | Look |
-| Space | Jump; hold it in the air outdoors for the jetpack, once found | | Lift off / undock, then climb | Go up |
+| Space | Jump; hold it in the air outdoors for the jetpack, once found | Jump | Lift off / undock, then climb | Go up |
 | Shift | Hurry | Boost | Descend | Go down |
 | 1 / 2 / 3 | Hold the mining beam, blaster or grappling hook (again puts it away); the wheel or R steps through them | | | |
-| Left mouse or X | Use the held tool outdoors | Fire turret (left mouse) / drift (X) | Fire (left mouse) / brake (X) | |
+| Left mouse or X | Use the held tool outdoors | Fire turret (left mouse) / drift (X) | Fire (left mouse) | |
 | Right mouse | Aim or scan with visor | | Launch missiles | |
 | 4 (hold) | Aim or scan with visor outdoors | | | |
 | Z / C | Dash / slide or slam | | Barrel roll / swap cannon and mining beam | |
@@ -189,7 +189,10 @@ Each course has one of thirty-two styles, and each style flies differently:
 | Bloom | Slender masts carrying a ring of open petals hugging the spine over a dark floor of fine petal ticks | The window opens with the streak — every perfect pass widens the ring for the next gate, a miss vents it back to the charted line — so a gold run is a streak of open rings, not a sprint held at the charted line. The BLOOM gauge shows how far past the charted line the current ring has opened. |
 | Ledger | Slender masts carrying a rimmed gauge dial hugging the spine with a fine hand sweeping inside the rim over a dark floor of fine tick marks | The clock is the streak — every perfect pass banks seconds on the time sheet, a miss keeps the usual three seconds — so a gold run is a chain of credits, not a sprint held at a fixed pace. The LEDGER gauge shows the seconds banked this flight. |
 
-The race leaves your expedition and its save untouched.
+Races started from the title screen leave your expedition and its save untouched.
+Play at the arcade cabinets in the Kestrel bay or the *Shearwater* wardroom to
+earn 15 Lilac Quartz per finished run and an extra 15 Sungold for a Gold medal,
+space permitting in your Field Pack.
 
 | Action | Keyboard | Touch or mouse | Gamepad |
 | --- | --- | --- | --- |
@@ -293,6 +296,8 @@ were added.
 Press a button on a browser-recognized standard gamepad. The prompts change
 when you switch between controller and keyboard. The table pairs DualSense
 labels with Xbox labels. In menus, **× / A** confirms and **○ / B** backs out.
+Nintendo controllers swap **A / B** and **X / Y** relative to Xbox labels. Open
+the Suit Command Hub’s **Controls** tab for your controller’s labels.
 
 | Control | On foot | Rover | Shuttle in flight | Spacewalk |
 | --- | --- | --- | --- | --- |
@@ -309,13 +314,17 @@ labels with Xbox labels. In menus, **× / A** confirms and **○ / B** backs out
 | D-pad ↑ | Pack outdoors, tracker indoors | Tracker | Pack | Tracker |
 | D-pad ↓ | Synth | Synth | Descend | Synth |
 | D-pad ← | Survey map, outside view aboard | Survey map | Missiles | Change view |
+| D-pad → | Photo Mode | Photo Mode | Photo Mode | Photo Mode |
+| L3 | Sprint, even with a tool in hand | Boost | Toggle searchlight | Down |
 | R3 | Change view or catch a targeted star | | Cockpit / chase | Change view |
+| PS / Guide | Mission Help | Mission Help | Mission Help | Mission Help |
+| DualSense touchpad click | Survey Map | Survey Map | Galaxy Map | Survey Map |
 | Create / View | Skills | Skills | Skills | Skills |
 | Options / Menu | Settings | Settings | Settings | Settings |
 
 For the Codex outdoors hold **L2 / LT**, then press **D-pad ↑**. In the
-pack use **L1 / R1** to change tabs. Click the DualSense touchpad in flight
-to open the Galaxy Map, or go through the command hub. **□ / X** switches
+pack use **L1 / R1** to change tabs. You can also open the Galaxy Map through
+the command hub. **□ / X** switches
 between the local system and the cluster. Step through destinations with
 **L2 / R2**, then press **× / A** to jump.
 
@@ -1075,7 +1084,7 @@ or repairs 36 shield and 9 hull in the hauler.
 
 Four expedition lockers stand out on the surface, each under a tall pillar of
 light. The first is beside the airlock ramp; opening one marks the next on your
-compass. Ten smaller salvage pods hold resources, and a radar pulse (**Q**)
+compass. Twelve smaller salvage pods hold resources, and a radar pulse (**Q**)
 marks the nearest unopened one within 90 m. Unfound lockers and the Warden
 vaults are on the Survey Map.
 
@@ -1105,7 +1114,7 @@ deflect shots harmlessly.
 | Ferrite | Boulders |
 | Lilac Quartz | Pink crystal clusters |
 | Cyan Beryl | Cyan crystal clusters |
-| Sungold | Lodes on mesa summits, and the three Warden vaults |
+| Sungold | Lodes on mesa summits, and the four Warden vaults, including the Sovereign Vault |
 | Warden Core | Wardens, Raiders, salvage and some orbital relics |
 
 Deposits grow back a few minutes after you leave them, and a mined crystal can

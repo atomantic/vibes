@@ -1,5 +1,5 @@
-// Where the field kit is hidden: four lockers that each hold a tool, ten
-// salvage pods and three Warden vaults. Plain data, shared by the placement
+// Where the field kit is hidden: four lockers that each hold a tool, twelve
+// salvage pods and four Warden vaults. Plain data, shared by the placement
 // passes in outside.js, the gear system and the tests.
 export const LOCKERS = [
   { id: 'multitool', x: -12.4, z: -20.4, yaw: 0.5, gear: 'multitool', give: {} },

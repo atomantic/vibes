@@ -1913,7 +1913,7 @@ export class UI {
         halcyon: 'Scan Cryo-Comet Halcyon’s volatile core in orbit',
         monolith: 'Awaken the Obsidian Monolith on the northern frontier',
         observatory: 'Sync the Sunken Observatory astrolabe on Serath',
-        overlord: 'Defeat the Sovereign Warden Overlord at the northern vault',
+        overlord: 'Defeat the Sovereign Warden Overlord at the Sovereign Vault, far northwest of Kestrel',
         raider: 'Engage and down a crimson orbital Raider in the belt',
         leviathan: 'Call and ride the Sky Leviathan above Serath',
         storm: 'Weather a live Crystal Storm on the Serath plains',

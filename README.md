@@ -189,7 +189,7 @@ because it uses ES modules. `npm run dev` does that with no packages to download
 | Mouse | Look | Orbit the camera | Pitch and turn | Look |
 | Arrow keys | Look | Drive and steer | Turn and pitch | Look |
 | N | Survey map | Survey map | Survey map | Survey map |
-| Space / Shift | Jump, hold to fly / run | Boost (Shift) | Climb / descend | Up / down |
+| Space / Shift | Jump, hold to fly / run | Jump (Space) / boost (Shift) | Climb / descend | Up / down |
 | 1 2 3 | Draw or holster a tool | | Fire / missiles (1 / 2) | |
 | 4 (hold) | Aim or scan with visor outdoors | | | |
 | Left / right mouse | Fire / aim | Turret (left) | Fire / missiles | |
