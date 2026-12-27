@@ -128,6 +128,20 @@ export class Pack {
     return claimed;
   }
 
+  // A one-time discovery reward. `done` reads the saved record, so a claim from
+  // another tab counts, and nothing is paid unless the whole batch fits. After
+  // 'paid' the caller records the discovery.
+  payOnce(done, give) {
+    let result = 'known';
+    this._edit(() => {
+      if (done(this.codex)) return;
+      if (!this.canFit(give)) { result = 'full'; return; }
+      for (const [item, n] of Object.entries(give)) this.codex.pack[item] = this.count(item) + n;
+      result = 'paid';
+    });
+    return result;
+  }
+
   refineBlocked(id) {
     if (!Object.hasOwn(REFINERY, id)) return 'unknown';
     const { cost, n } = REFINERY[id];
