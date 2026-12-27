@@ -614,7 +614,20 @@
             <canvas id="mapCanvas" role="img" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
             <div id="mapReadout" class="map-readout" role="status"></div>
           </div>
-          <div id="mapSongs" class="map-songs"></div>
+          <div class="map-side">
+            <div id="mapSongs" class="map-songs"></div>
+            <div id="mapLegend" class="map-legend" aria-label="Map symbol legend">
+              <span class="map-key"><i class="mk-dot mk-unsurveyed" aria-hidden="true"></i>Unsurveyed</span>
+              <span class="map-key"><i class="mk-dot mk-surveyed" aria-hidden="true"></i>Surveyed</span>
+              <span class="map-key"><i class="mk-dot mk-outpost" aria-hidden="true"></i>Outpost</span>
+              <span class="map-key"><i class="mk-dot mk-vehicle" aria-hidden="true"></i>Vehicle</span>
+              <span class="map-key"><i class="mk-sq mk-locker" aria-hidden="true"></i>Gear Locker</span>
+              <span class="map-key"><i class="mk-sq mk-vault" aria-hidden="true"></i>Warden Vault</span>
+              <span class="map-key"><i class="mk-ring mk-geyser" aria-hidden="true"></i>Prism Geyser</span>
+              <span class="map-key"><i class="mk-dot mk-wonder" aria-hidden="true"></i>Wonder</span>
+              <span class="map-key"><i class="mk-dot mk-fauna" aria-hidden="true"></i>Fauna</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
