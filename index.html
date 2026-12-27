@@ -920,9 +920,10 @@
     // Startup guard: if a module in the graph fails to download or link, src/main.js never
     // runs and cannot show its own error card. main.js removes this listener once it runs.
     (function () {
-      var entry = document.querySelector('script[type="module"]');
       function onStartupError(e) {
-        if (e.target !== window && e.target !== entry) return;
+        // The module tag is not parsed yet, so recognize it from the event itself.
+        var t = e.target;
+        if (t !== window && !(t && t.tagName === 'SCRIPT' && t.type === 'module')) return;
         var loading = document.getElementById('loading');
         if (loading) loading.hidden = true;
         var title = document.getElementById('faultTitle');
