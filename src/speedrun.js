@@ -218,7 +218,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     controls, camera, starship, room, pod, ship, rover, shuttle, spaceMiner, sound,
     outside, space, interactables, life, codex, ui,
     missions, orbs, circuit, finale, synth, echoShards, bell, eva, settings,
-    fauna, leviathan, leapOff, getSun, pack, deposits, wardens, gear, exoFx, biomes, sunShadow,
+    fauna, leviathan, leapOff, getSun, pack, deposits, wardens, gear, exoFx, biomes, sunShadow, worldEvents,
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount,
     vault, rideLift, intro, comms, crew,
@@ -2509,6 +2509,39 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       verify: () => controls.mode === 'drive' || 'roverBoard did not enter drive mode',
     });
     record('Vehicle: entered Rover drive mode', controls.mode === 'drive', `mode=${controls.mode}`);
+    // Place a real storm geode just beyond the apron, then use one look
+    // movement and the same held input a player uses to fire the turret.
+    const eventState = { active: worldEvents.active, cooldown: worldEvents.cooldown, completed: worldEvents.completed, burstT: worldEvents._burstT, geode: worldEvents.geodeGroup.visible, pod: worldEvents.podGroup.visible, ring: worldEvents.burstRing.visible };
+    // Shattering it banks ore, which would leave no room for later salvage pods.
+    const packBefore = { ...codex.pack };
+    const geode = worldEvents.spawn('geode', rover.group.position, { angle: 0, dist: 38 });
+    const offset = geode.pos.clone().sub(rover.group.position);
+    const distance = Math.hypot(offset.x, offset.z);
+    const orbit = Math.atan2(-offset.z, offset.x);
+    const rise = (offset.y + 1.8 - 1.4) / distance;
+    const lift = (1.4 - 3.2 - rise * 8.5) / (8.5 * 0.5);
+    controls.lookDX = -orbit / 0.004;
+    controls.lookDY = -lift / 0.003;
+    simStep(0.05);
+    for (let i = 0; i < 25; i++) simStep(0.05);
+    const aimed = camera.getWorldDirection(new THREE.Vector3());
+    controls.keys.add('Digit1');
+    try {
+      for (let i = 0; i < 100; i++) simStep(0.05);
+    } finally {
+      controls.keys.delete('Digit1');
+    }
+    const aimDrift = camera.getWorldDirection(new THREE.Vector3()).angleTo(aimed);
+    record('Vehicle: Rover turret holds aim and shatters a distant geode',
+      distance >= 22 && distance <= 26 && geode.hp <= 0 && aimDrift < 0.002,
+      `range=${distance.toFixed(1)}m · hp=${geode.hp}/${geode.maxHp} · aim drift=${aimDrift.toFixed(4)} rad`);
+    codex.edit(() => { codex.pack = packBefore; });
+    Object.assign(worldEvents, { active: eventState.active, cooldown: eventState.cooldown, completed: eventState.completed, _burstT: eventState.burstT });
+    worldEvents.geodeGroup.visible = eventState.geode;
+    worldEvents.podGroup.visible = eventState.pod;
+    worldEvents.burstRing.visible = eventState.ring;
+    rover.cam.reset();
+    simStep(0.05);
     const rx0 = rover.x;
     const rz0 = rover.z;
     controls.keys.add('KeyW');
