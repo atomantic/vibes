@@ -23,7 +23,7 @@ copy of every file so the game works offline and can be installed as an app.
 
 ```bash
 npm run hooks:install # enable local .githooks/ (zero dependencies)
-npm run check         # syntax check of every module
+npm run check         # syntax, ES module imports, JSON/HTML assets, CSS, Python scripts & sw.js marker
 npm test              # unit tests (Node) + full playthrough in headless Chrome
 npm run test:unit     # pure-Node unit tests only (no Chrome)
 npm run test:e2e      # headless Chrome playthrough only
@@ -159,6 +159,13 @@ src/comms.js      captions and chapter cards, on the game clock
 src/companion.js  PIP-1 as company: what it says next, and showing the way on the first day
 src/guide.js      where the goal marker points: the router over doors, stairs, lift and pads, and the way round a hull (pure)
 src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
+src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
+src/shipHull.js   baked rigid shuttle airframe surface columns for walking under and landing on wings
+src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
+src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
+src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
+src/baseBuild.js  deployable frontier base tech (beacons, shield pylons, auto-harvesters, jump-pads)
+src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig
