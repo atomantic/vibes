@@ -270,4 +270,122 @@ for (const jump of [true, false]) {
   wardens.update(0, 1, { visible: false, exposed: false, target });
   assert.ok(!wardens.fighting && !wardens.nova.active, 'leaving for orbit cancels attacks');
 }
-console.log('sentries: tactics, locks, interrupts, piercing, cover, armor reactions, vault dials, Sovereign phases and nova timing passed');
+
+{
+  // Gating regression: indoors and distant calm frames skip terrain queries,
+  // idle shard matrix writes, and GPU instanced buffer uploads while keeping
+  // distant respawn and proximity combat intact.
+  let surfaceCalls = 0;
+  const { wardens, site, team } = patrol(false, () => { surfaceCalls++; return 0; });
+  let shardWrites = 0;
+  const origSetMatrix = wardens.shardMesh.setMatrixAt.bind(wardens.shardMesh);
+  wardens.shardMesh.setMatrixAt = (idx, mat) => { shardWrites++; return origSetMatrix(idx, mat); };
+
+  const allAttrs = [
+    wardens.body.instanceMatrix,
+    wardens.trim.instanceMatrix,
+    wardens.wingL.instanceMatrix,
+    wardens.wingR.instanceMatrix,
+    wardens.eye.instanceMatrix,
+    wardens.dial.instanceMatrix,
+    wardens.telegraph.instanceMatrix,
+    wardens.boltMesh.instanceMatrix,
+    wardens.shardMesh.instanceMatrix,
+    wardens.dial.instanceColor,
+    wardens.wingL.instanceColor,
+    wardens.wingR.instanceColor,
+    wardens.eye.instanceColor,
+    wardens.bossCrown.instanceMatrix,
+    wardens.bossShields.instanceMatrix,
+    wardens.bossPanes.instanceMatrix,
+    wardens.bossCore.instanceMatrix,
+    wardens.bossCore.instanceColor,
+  ];
+  const bossAttrs = [
+    wardens.bossCrown.instanceMatrix,
+    wardens.bossShields.instanceMatrix,
+    wardens.bossPanes.instanceMatrix,
+    wardens.bossCore.instanceMatrix,
+    wardens.bossCore.instanceColor,
+  ];
+  const snap = (attrs) => attrs.map((a) => a.version);
+
+  // 1. Indoors at station origin (within 110 m of vault-west, but outdoors: false).
+  surfaceCalls = 0;
+  shardWrites = 0;
+  let before = snap(allAttrs);
+  const station = new THREE.Vector3(0, 0, 0);
+  for (let i = 1; i <= 5; i++) {
+    wardens.update(0.05, i * 0.05, { visible: true, exposed: false, outdoors: false, target: station });
+  }
+  assert.equal(surfaceCalls, 0, 'indoors skips all surfaceAt queries');
+  assert.equal(shardWrites, 0, 'idle shards skip ZERO matrix writes');
+  assert.deepEqual(snap(allAttrs), before, 'indoors skips all GPU buffer uploads');
+
+  // 2. Outdoors far from all 4 vaults (> 110 m from every vault).
+  const farAway = new THREE.Vector3(50, 0, 150);
+  for (const s of wardens.sites) assert.ok(Math.hypot(farAway.x - s.home.x, farAway.z - s.home.z) > 140);
+  surfaceCalls = 0;
+  shardWrites = 0;
+  before = snap(allAttrs);
+  for (let i = 1; i <= 5; i++) {
+    wardens.update(0.05, 1 + i * 0.05, { visible: true, exposed: true, outdoors: true, target: farAway });
+  }
+  assert.equal(surfaceCalls, 0, 'distant outdoors skips all surfaceAt queries');
+  assert.equal(shardWrites, 0, 'distant outdoors skips idle shard writes');
+  assert.deepEqual(snap(allAttrs), before, 'distant outdoors skips all GPU buffer uploads');
+
+  // 3. Outdoors within 110 m of a non-boss vault: only that vault's 3 Wardens step;
+  // empty telegraph and inactive Sovereign Vault boss buffers skip GPU uploads.
+  const nearNonBoss = site.home.clone().add(new THREE.Vector3(50, 0, 0));
+  surfaceCalls = 0;
+  shardWrites = 0;
+  const teleBefore = wardens.telegraph.instanceMatrix.version;
+  const bossBefore = snap(bossAttrs);
+  const bodyBefore = wardens.body.instanceMatrix.version;
+  wardens.update(0.05, 2, { visible: true, exposed: true, outdoors: true, target: nearNonBoss });
+  assert.equal(surfaceCalls, 3, 'only the active vault queries surfaceAt');
+  assert.equal(shardWrites, 0, 'calm active vault still skips idle shard writes');
+  assert.equal(wardens.telegraph.instanceMatrix.version, teleBefore, 'empty telegraph skips matrix upload');
+  assert.deepEqual(snap(bossAttrs), bossBefore, 'inactive Sovereign Vault skips boss GPU uploads');
+  assert.equal(wardens.body.instanceMatrix.version, bodyBefore + 1, 'active vault uploads body buffer');
+
+  // 4. Outdoors within 110 m of Sovereign Vault: boss buffers update.
+  const bossSite = wardens.sites.find((s) => s.boss);
+  const nearBoss = bossSite.home.clone().add(new THREE.Vector3(40, 0, 0));
+  const bossBeforeNear = snap(bossAttrs);
+  wardens.update(0.05, 2.05, { visible: true, exposed: true, outdoors: true, target: nearBoss });
+  assert.deepEqual(snap(bossAttrs), bossBeforeNear.map((v) => v + 1), 'active Sovereign Vault uploads boss GPU buffers');
+
+  // 5. Distant dead Wardens still tick respawn timer without surfaceAt, then upload once on respawn.
+  for (const w of team) wardens.damage(w, w.maxHp);
+  assert.equal(site.cleared, true);
+  // Let death shatter and tumbling wings finish cleanly.
+  for (let i = 1; i <= 40; i++) {
+    wardens.update(0.05, 3 + i * 0.05, { visible: true, exposed: true, outdoors: true, target: nearNonBoss });
+  }
+  assert.equal(wardens.shardMesh.count, 0);
+  surfaceCalls = 0;
+  shardWrites = 0;
+  before = snap(allAttrs);
+  wardens.update(200, 205, { visible: true, exposed: true, outdoors: true, target: farAway });
+  assert.equal(surfaceCalls, 0, 'distant respawn timer ticks without surfaceAt');
+  assert.equal(shardWrites, 0, 'distant respawn timer skips shard writes');
+  assert.deepEqual(snap(allAttrs), before, 'waiting for respawn skips GPU uploads');
+  assert.equal(site.cleared, true);
+
+  // Cross the 300 s RESPAWN threshold past 140 m: triggers one draw upload without surfaceAt.
+  const bodyPreRespawn = wardens.body.instanceMatrix.version;
+  wardens.update(110, 315, { visible: true, exposed: true, outdoors: true, target: farAway });
+  assert.equal(surfaceCalls, 0, 'respawn parks without surfaceAt');
+  assert.equal(site.cleared, false, 'distant vault respawns after RESPAWN');
+  assert.ok(team.every((w) => !w.dead), 'all dead Wardens at distant site respawned');
+  assert.equal(wardens.body.instanceMatrix.version, bodyPreRespawn + 1, 'respawn uploads buffers once');
+
+  // Next distant frame returns to zero work.
+  before = snap(allAttrs);
+  wardens.update(0.05, 315.05, { visible: true, exposed: true, outdoors: true, target: farAway });
+  assert.equal(surfaceCalls, 0);
+  assert.deepEqual(snap(allAttrs), before, 'post-respawn distant frame returns to zero uploads');
+}
+console.log('sentries: tactics, locks, interrupts, piercing, cover, armor reactions, vault dials, Sovereign phases, nova timing and gating passed');

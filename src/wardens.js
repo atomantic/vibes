@@ -14,6 +14,7 @@ export const WARDEN_BOSS_SCALE = 1.75;
 export const WARDEN_CRIT_MULT = 1.75;
 const PER_VAULT = 3;
 const LEASH = 68;
+const ACTIVE_RADIUS = 110;
 const RESPAWN = 300;
 const CRIT_CHARGE = 0.25;
 const EYE_FORWARD = 0.62;
@@ -252,6 +253,7 @@ export class Wardens {
 
     // Tumbling metallic/plasma death-shatter debris shards
     this._shardIdx = 0;
+    this._shardsActive = false;
     this._shards = Array.from({ length: SHARD_MAX }, () => ({
       life: 0, maxLife: 1, pos: new THREE.Vector3(), vel: new THREE.Vector3(), rot: new THREE.Vector3(), spin: new THREE.Vector3(), size: 0.3,
     }));
@@ -303,6 +305,7 @@ export class Wardens {
   }
 
   _spawnShatter(pos, count, scale = 1) {
+    if (count > 0) this._shardsActive = true;
     for (let i = 0; i < count; i++) {
       const sh = this._shards[this._shardIdx++ % SHARD_MAX];
       const a = Math.random() * Math.PI * 2;
@@ -430,17 +433,22 @@ export class Wardens {
     }
   }
 
-  update(dt, t, { target, exposed, visible }) {
+  update(dt, t, { target, exposed, visible, outdoors = true }) {
     this.meshes.visible = visible;
     if (!visible) {
       // Returning from orbit should never resume an unseen attack.
-      if (this.fighting || this.shardMesh.count || this.members.some((w) => w.impact.age < Infinity)) this.calm();
+      if (this.fighting || this.shardMesh.count || this.boltMesh.count || this.nova.active || this.members.some((w) => w.impact.age < Infinity)) this.calm();
       return;
     }
     // Paused gameplay can still be rendered. Don't lose a lock or take a hit.
     if (dt <= 0) return;
+    let anyActive = false;
+    let bossActive = false;
+    let respawned = false;
     for (const s of this.sites) {
       const away = Math.hypot(target.x - s.home.x, target.z - s.home.z);
+      s.away = away;
+      const wasEngaged = s.hostile || s.warned;
       if (s.hostile) {
         s.cool = exposed && away < LEASH ? 0 : s.cool + dt;
         if (s.cool > 3) {
@@ -451,13 +459,41 @@ export class Wardens {
         s.warned = true;
         this.on.warn?.(s);
       } else if (away > 40) s.warned = false;
+      const active = (outdoors && away <= ACTIVE_RADIUS) || s.hostile || s.warned || wasEngaged;
+      s.active = active;
+      if (active) {
+        anyActive = true;
+        if (s.boss) bossActive = true;
+      }
     }
-    for (const w of this.members) this._step(w, dt, t, target, exposed);
+    let anyImpact = false;
+    for (const w of this.members) {
+      const s = w.site;
+      const hasEffect = w.impact.age < Infinity || (!w.dead && (w.flash > 0 || w.surge > 0 || w.stagger > 0 || w.recoilKick > 0));
+      if (s.active || hasEffect) {
+        if (hasEffect) anyImpact = true;
+        if (s.boss) bossActive = true;
+        this._step(w, dt, t, target, exposed);
+      } else if (w.dead) {
+        w.dead += dt;
+        if (w.dead > RESPAWN && s.away > 140) {
+          this._park(w);
+          s.cleared = false;
+          respawned = true;
+          if (s.boss) bossActive = true;
+        }
+      }
+    }
     this._stepBolts(dt, target, exposed);
     this._stepShards(dt);
-    if (!exposed) this.nova.stop();
-    else if (this.nova.step(dt, target)) this.on.hit?.(20, this.nova.origin);
-    this._draw(t);
+    let novaRan = false;
+    if (!exposed) {
+      if (this.nova.active) { this.nova.stop(); novaRan = true; }
+    } else if (this.nova.active) {
+      novaRan = true;
+      if (this.nova.step(dt, target)) this.on.hit?.(20, this.nova.origin);
+    }
+    if (anyActive || anyImpact || novaRan || respawned) this._draw(t, bossActive);
   }
 
   _launchNova(w) {
@@ -619,6 +655,7 @@ export class Wardens {
   }
 
   _stepShards(dt) {
+    if (!this._shardsActive && this.shardMesh.count === 0) return;
     let any = false;
     for (let i = 0; i < SHARD_MAX; i++) {
       const sh = this._shards[i];
@@ -638,10 +675,11 @@ export class Wardens {
       }
     }
     this.shardMesh.count = any ? SHARD_MAX : 0;
+    this._shardsActive = any;
     if (any) this.shardMesh.instanceMatrix.needsUpdate = true;
   }
 
-  _draw(t) {
+  _draw(t, updateBoss = true) {
     this.armor.draw(this.members, CLEAR);
     let teleN = 0;
     let bossIdx = 0;
@@ -716,47 +754,52 @@ export class Wardens {
 
       // Sovereign Overlord dual-armillary crown + open energy-framed Aegis shields + exposed chest core!
       if (w.boss && this.bossCrown && this.bossShields) {
-        // The crown opens when a plate breaks and the remaining shields
-        // swing out in tandem before settling back in their new formation.
-        const surge = Math.sin(Math.PI * w.surge);
-        const bSc = sc * (1 + surge * 0.52);
-        this._q2.setFromEuler(this._e.set(t * 0.75, w.yaw - t * 1.15, t * 0.45));
-        this.bossCrown.setMatrixAt(bossIdx, this._m.compose(pose, this._q2, this._s.setScalar(bSc)));
-        if (this.bossCore) {
-          const corePulse = sc * (0.7 + (w.phase - 1) * 0.25 + Math.sin(t * 10) * 0.18 + surge * 0.38);
-          this.bossCore.setColorAt(bossIdx, this._c.copy(w.phase === 3 ? HOSTILE : BOSS_EYE).lerp(FLASH_HOT, surge));
-          this.bossCore.instanceColor.needsUpdate = true;
-          this._v.set(pose.x + Math.sin(w.yaw) * 0.55 * sc, pose.y - 0.58 * sc, pose.z + Math.cos(w.yaw) * 0.55 * sc);
-          this._q2.setFromEuler(this._e.set(t * 1.6, w.yaw + t * 2.2, 0));
-          this.bossCore.setMatrixAt(bossIdx, this._m.compose(this._v, this._q2, this._s.setScalar(corePulse)));
-        }
-        const shieldsLeft = w.dead ? 0 : 4 - w.phase;
-        for (let k = 0; k < 3; k++) {
-          const idx = bossIdx * 3 + k;
-          if (k >= shieldsLeft) {
-            this.bossShields.setMatrixAt(idx, ZERO);
-            this.bossPanes?.setMatrixAt(idx, ZERO);
-          } else {
-            const ang = t * (0.9 + w.phase * 0.45) + (k / shieldsLeft) * Math.PI * 2;
-            const orbitR = (2.75 + surge * 1.15) * sc;
-            this._v.set(w.pos.x + Math.sin(ang) * orbitR, w.pos.y - 0.35 * sc + Math.sin(t * 2.4 + k * 2) * 0.22, w.pos.z + Math.cos(ang) * orbitR);
-            if (k === shieldsLeft - 1) w.plate.copy(this._v);
-            this._q2.setFromEuler(this._e.set(-0.28, ang, 0));
-            this._m.compose(this._v, this._q2, this._s.setScalar(sc * 0.74));
-            this.bossShields.setMatrixAt(idx, this._m);
-            this.bossPanes?.setMatrixAt(idx, this._m);
+        if (updateBoss) {
+          // The crown opens when a plate breaks and the remaining shields
+          // swing out in tandem before settling back in their new formation.
+          const surge = Math.sin(Math.PI * w.surge);
+          const bSc = sc * (1 + surge * 0.52);
+          this._q2.setFromEuler(this._e.set(t * 0.75, w.yaw - t * 1.15, t * 0.45));
+          this.bossCrown.setMatrixAt(bossIdx, this._m.compose(pose, this._q2, this._s.setScalar(bSc)));
+          if (this.bossCore) {
+            const corePulse = sc * (0.7 + (w.phase - 1) * 0.25 + Math.sin(t * 10) * 0.18 + surge * 0.38);
+            this.bossCore.setColorAt(bossIdx, this._c.copy(w.phase === 3 ? HOSTILE : BOSS_EYE).lerp(FLASH_HOT, surge));
+            this.bossCore.instanceColor.needsUpdate = true;
+            this._v.set(pose.x + Math.sin(w.yaw) * 0.55 * sc, pose.y - 0.58 * sc, pose.z + Math.cos(w.yaw) * 0.55 * sc);
+            this._q2.setFromEuler(this._e.set(t * 1.6, w.yaw + t * 2.2, 0));
+            this.bossCore.setMatrixAt(bossIdx, this._m.compose(this._v, this._q2, this._s.setScalar(corePulse)));
+          }
+          const shieldsLeft = w.dead ? 0 : 4 - w.phase;
+          for (let k = 0; k < 3; k++) {
+            const idx = bossIdx * 3 + k;
+            if (k >= shieldsLeft) {
+              this.bossShields.setMatrixAt(idx, ZERO);
+              this.bossPanes?.setMatrixAt(idx, ZERO);
+            } else {
+              const ang = t * (0.9 + w.phase * 0.45) + (k / shieldsLeft) * Math.PI * 2;
+              const orbitR = (2.75 + surge * 1.15) * sc;
+              this._v.set(w.pos.x + Math.sin(ang) * orbitR, w.pos.y - 0.35 * sc + Math.sin(t * 2.4 + k * 2) * 0.22, w.pos.z + Math.cos(ang) * orbitR);
+              if (k === shieldsLeft - 1) w.plate.copy(this._v);
+              this._q2.setFromEuler(this._e.set(-0.28, ang, 0));
+              this._m.compose(this._v, this._q2, this._s.setScalar(sc * 0.74));
+              this.bossShields.setMatrixAt(idx, this._m);
+              this.bossPanes?.setMatrixAt(idx, this._m);
+            }
           }
         }
         bossIdx++;
       }
     });
     this.telegraph.count = teleN;
-    if (teleN) this.telegraph.instanceColor.needsUpdate = true;
-    for (const m of [this.body, this.trim, this.wingL, this.wingR, this.eye, this.dial, this.telegraph]) m.instanceMatrix.needsUpdate = true;
+    if (teleN) {
+      this.telegraph.instanceMatrix.needsUpdate = true;
+      this.telegraph.instanceColor.needsUpdate = true;
+    }
+    for (const m of [this.body, this.trim, this.wingL, this.wingR, this.eye, this.dial]) m.instanceMatrix.needsUpdate = true;
     this.dial.instanceColor.needsUpdate = true;
     this.wingL.instanceColor.needsUpdate = this.wingR.instanceColor.needsUpdate = true;
     this.eye.instanceColor.needsUpdate = true;
-    if (this.bossCrown) {
+    if (updateBoss && this.bossCrown) {
       this.bossCrown.instanceMatrix.needsUpdate = true;
       this.bossShields.instanceMatrix.needsUpdate = true;
       if (this.bossPanes) this.bossPanes.instanceMatrix.needsUpdate = true;
@@ -773,6 +816,7 @@ export class Wardens {
     for (const b of this.bolts) b.life = 0;
     for (const sh of this._shards) sh.life = 0;
     this.shardMesh.count = 0;
+    this._shardsActive = false;
     this.nova.stop();
     this.boltMesh.count = 0;
     this._draw(0);
