@@ -39,7 +39,7 @@ import { parseSkyRoute } from './flight.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS } from './gamepad.js';
 import { Meadow } from './flora.js';
-import { SunShadow } from './sunShadow.js';
+import { SunShadow, createDynamicCasterTracker } from './sunShadow.js';
 import { Fauna, SONGS } from './fauna.js';
 import { Leviathan } from './leviathan.js';
 import { SkySong } from './skySong.js';
@@ -101,6 +101,9 @@ let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, s
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap;
+const compiledRealms = new Set();
+let bootCompiled = false;
+let dynamicShadowCasters;
 let nurseryHinted = false;
 let pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
@@ -297,6 +300,14 @@ function setRealm(camY) {
   orbitBackdrop.visible = home && (camY > 180);
   starship.group.visible = home && (camY > SPACE_AT);
   starship.interior.visible = aboard && controls?.mode !== 'outside' && controls?.mode !== 'fly' && controls?.mode !== 'eva';
+
+  if (bootCompiled && post) {
+    const realmKey = aboard ? 'aboard' : camY >= 540 ? 'orbit' : 'surface';
+    if (!compiledRealms.has(realmKey)) {
+      compiledRealms.add(realmKey);
+      post.compile();
+    }
+  }
 }
 
 function toggleOutsideView() {
@@ -2976,6 +2987,7 @@ async function build() {
   if (faulted) return;
   meadow = new Meadow(scene, toon, outside.fieldUniforms);
   sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
+  dynamicShadowCasters = createDynamicCasterTracker([roverParts.group, ship.group]);
   for (const root of [roomGroup, vault.lift, hallGroup, propsGroup, outside.group, ship.group, roverParts.group, ...room.doors.map((d) => d.mesh)]) SunShadow.mark(root);
   outside.ground.castShadow = false;
 
@@ -3699,30 +3711,16 @@ async function build() {
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
-  // Precompile aboard, orbital flight and surface light configs against ToonPost's
-  // render targets (not the canvas) so cached programs match live frames.
-  camera.position.copy(starship.arrival.pos);
-  camera.rotation.set(-0.4, starship.arrival.yaw, 0, 'YXZ');
-  camera.updateMatrixWorld(true);
-  outside.skyRig.position.copy(camera.position);
-  outside.setSpace(1);
-  setRealm(camera.position.y);
-  post.compile();
-
-  // Precompile orbital flight with shuttle visible at y = 2400
-  const savedShipVis = ship.group.visible;
-  ship.group.visible = true;
-  camera.position.set(0, 2400, 60);
-  camera.lookAt(0, ORBIT.y, 0);
-  camera.updateMatrixWorld(true);
-  post.compile();
-  ship.group.visible = savedShipVis;
-
+  // Precompile the active starting realm once against ToonPost's render targets
+  // (not the canvas) so cached programs match live frames. Other realms compile
+  // lazily on first entry via setRealm() with their exact active light setup.
   outside.setSpace(0);
   controls.update(0);
   outside.skyRig.position.copy(camera.position);
   setRealm(camera.position.y);
+  compiledRealms.add(camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface');
   post.compile();
+  bootCompiled = true;
   renderer.setRenderTarget(null);
 
   speedrunCtx = () => ({
@@ -4393,7 +4391,12 @@ function updateSurface(dt, t) {
   if (held !== toolHinted && !controls.frozen) { toolHinted = held; ui.setHint(hintText()); }
 
   meadow.update(dt, { camera, sun: sunNow(), gust: clamp((life?.windSwellT ?? 0) / 2.2, 0, 1), visible: onSurface });
-  sunShadow.update(camera.position, outside.lightDir, { active: onSurface, strength: clamp(0.35 + sunNow() * 5, 0, 1) });
+  const dynamicMoved = onSurface && dynamicShadowCasters ? dynamicShadowCasters.poll() : false;
+  sunShadow.update(camera.position, outside.lightDir, {
+    active: onSurface,
+    strength: clamp(0.35 + sunNow() * 5, 0, 1),
+    dynamicMoved,
+  });
 }
 
 function stepSimulation(dt, fadeDt, t) {
