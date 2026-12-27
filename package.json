@@ -34,7 +34,7 @@
     "test:headed": "node test/speedrun.mjs --headed"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15.0"
   },
   "license": "MIT"
 }

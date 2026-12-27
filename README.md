@@ -157,7 +157,7 @@ Every push to `main` that passes CI is deployed there with GitHub Pages.
 
 ## Play it locally
 
-You need [Node.js](https://nodejs.org/) 22 or newer. There is nothing to
+You need [Node.js](https://nodejs.org/) 22.15.0 or newer. There is nothing to
 install.
 
 ```bash
