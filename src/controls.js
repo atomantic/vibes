@@ -12,6 +12,7 @@ const STICK = 48; // px from the touch stick's centre to its ring
 const RUN = 1.55; // drag this many rings out to run
 const TAP_MS = 280, TAP_PX = 12;
 const WIDE = 57; // degrees a tall screen shows across at the default field of view
+const KEY_LOOK_RATE = 1.8; // radians per second at default sensitivity
 const ADS_FOV = 14; // degrees removed at full zoom; adsZoom also drives the visor shader
 
 export class Controls {
@@ -70,7 +71,7 @@ export class Controls {
     this.triggerMouse = false; // left button while the mouse is captured
     this.triggerTouch = false;
     this.adsMouse = false; // right mouse button precision zoom while captured
-    this.ads = false; // precision aim zoom (gamepad L2 or mouse RMB)
+    this.ads = false; // gamepad precision aim (L2)
     this.adsZoom = 0;
     this.lookDX = 0;
     this.lookDY = 0;
@@ -360,6 +361,8 @@ export class Controls {
 
   // Held tools fire while this is true: mouse, FIRE button, X or a pad trigger.
   get trigger() { return !this.frozen && this.mode === 'walk' && (this.triggerMouse || this.triggerTouch || this.keys.has('KeyX')); }
+
+  get aiming() { return !this.frozen && (this.ads || this.adsMouse || (this.mode === 'walk' && this.keys.has('Digit4'))); }
 
   get inVehicle() { return this.mode === 'drive' || this.mode === 'fly' || this.mode === 'ride'; }
 
@@ -814,13 +817,18 @@ export class Controls {
       cam.updateProjectionMatrix();
       return;
     }
+    const k = this.keys;
+    if (this.mode === 'walk' || this.mode === 'eva' || this.mode === 'sit' || this.mode === 'outside' || this.mode === 'gaze') {
+      const dx = Number(k.has('ArrowRight')) - Number(k.has('ArrowLeft'));
+      const dy = Number(k.has('ArrowDown')) - Number(k.has('ArrowUp'));
+      if (dx || dy) this._look(dx, dy * 0.8, KEY_LOOK_RATE * dt);
+    }
     this._turn(dt);
     if (this.mode === 'eva') {
       // Thruster pack: thrust follows the view, Space and Shift go up and down,
       // and the suit's stabilisers bleed off speed when the sticks are released.
-      const k = this.keys;
-      let f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-      let s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      let f = Number(k.has('KeyW')) - Number(k.has('KeyS'));
+      let s = Number(k.has('KeyD')) - Number(k.has('KeyA'));
       if (this.joy) { f += this.joy.y; s += this.joy.x; }
       if (this.pad) { f += this.pad.y; s += this.pad.x; }
       const u = ((k.has('Space') || this.touchClimb) ? 1 : 0) - ((k.has('ShiftLeft') || k.has('ShiftRight') || this.touchDescend) ? 1 : 0);
@@ -863,9 +871,8 @@ export class Controls {
     }
     if (this.mode === 'walk') {
       if (!this.confined) this._clearOverlap();
-      const k = this.keys;
-      let f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-      let s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      let f = Number(k.has('KeyW')) - Number(k.has('KeyS'));
+      let s = Number(k.has('KeyD')) - Number(k.has('KeyA'));
       if (this.joy) { f += this.joy.y; s += this.joy.x; }
       if (this.pad) { f += this.pad.y; s += this.pad.x; }
       const len = Math.hypot(f, s);
@@ -1105,7 +1112,7 @@ export class Controls {
       this.landKick = damp(this.landKick, 0, 11, dt);
       const targetFovKick = this.dashTimer > 0 ? 8.5 : this.slamming ? 6 : this.sliding ? 4.5 : this.jetting ? 3.5 : 0;
       this.fovKick = damp(this.fovKick, targetFovKick, 9, dt);
-      const wantAds = Boolean((this.ads || this.adsMouse) && !this.sliding && !this.slamming);
+      const wantAds = this.aiming && !this.sliding && !this.slamming;
       this.adsZoom = damp(this.adsZoom || 0, wantAds ? 1 : 0, 14, dt);
       const targetRoll = this.sliding ? clamp(-s * 0.065, -0.08, 0.08) : this.dashTimer > 0 ? clamp(-s * 0.045, -0.06, 0.06) : 0;
       this.exoRoll = damp(this.exoRoll, targetRoll, 10, dt);
@@ -1180,8 +1187,7 @@ export class Controls {
       cam.rotation.set(this.pitch, this.yaw, this.exoRoll, 'YXZ');
       cam.fov = Math.max(36, this.view + this.fovKick - ADS_FOV * this.adsZoom);
     } else if (this.mode === 'sit' && this.sitState) {
-      const k = this.keys;
-      if (this.jumpQueued || k.has('KeyW') || k.has('KeyS') || k.has('KeyA') || k.has('KeyD') || k.has('ArrowUp') || k.has('ArrowDown') || (this.pad && Math.hypot(this.pad.x, this.pad.y) > 0.6)) {
+      if (this.jumpQueued || k.has('KeyW') || k.has('KeyS') || k.has('KeyA') || k.has('KeyD') || (this.pad && Math.hypot(this.pad.x, this.pad.y) > 0.6)) {
         this.jumpQueued = false;
         this.standUp();
       }
