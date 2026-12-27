@@ -49,7 +49,11 @@ class MockCtx {
   suspend() { return Promise.resolve(); }
   createGain() { const n = this._node('gain', ['gain']); n.gain.value = 1; return n; }
   createOscillator() { return this._source('osc', ['frequency', 'detune']); }
-  createBufferSource() { return this._source('buf', ['playbackRate', 'detune']); }
+  createBufferSource() {
+    const n = this._source('buf', ['playbackRate', 'detune']);
+    n.playbackRate.value = 1;
+    return n;
+  }
   createBiquadFilter() { return this._node('filter', ['frequency', 'Q', 'gain']); }
   createPanner() { return this._node('panner', ['positionX', 'positionY', 'positionZ']); }
   createConvolver() { return this._node('conv'); }
@@ -446,6 +450,46 @@ const everything = (active) => {
   assert.ok(s._nodes.thrusterHP.frequency.eff > baseHP + 150, 'barrel roll sweeps shuttle thruster highpass');
 }
 
+// Every procedural cue releases its entire graph after the last source ends.
+{
+  const ctx = new MockCtx();
+  ctx.createStereoPanner = () => ctx._node('stereo', ['pan']);
+  ctx.createWaveShaper = () => ctx._node('drive');
+  const noise = {
+    pink: ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+    white: ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+  };
+  for (const [name, cue] of Object.entries(CUES)) {
+    const first = ctx.nodes.length;
+    cue({
+      ctx, name, noise, now: ctx.currentTime, vol: 1, pitch: 1, freq: null, delay: 0,
+      connectOut: node => node.connect(ctx.destination),
+      cleanup: nodes => nodes.forEach(node => node.disconnect()),
+    });
+    const nodes = ctx.nodes.slice(first);
+    const sources = nodes.filter(node => node.started);
+    const tail = sources.filter(node => node.onended);
+    const end = (node) => {
+      const [start, offset = 0, length = Infinity] = node.args;
+      let naturalEnd = Infinity;
+      if (node.kind === 'buf') {
+        assert.equal(node.playbackRate.last, undefined, name + ' uses a constant buffer rate');
+        assert.equal(node.detune.last, undefined, name + ' uses constant buffer detune');
+        const rate = node.playbackRate.value * 2 ** (node.detune.value / 1200);
+        naturalEnd = start + Math.min(length, Math.max(0, node.buffer.duration - offset)) / rate;
+      }
+      return Math.min(node.stopTime ?? Infinity, naturalEnd);
+    };
+    const endings = sources.map(end);
+    assert.ok(endings.every(Number.isFinite), name + ' schedules an end for every source');
+    assert.equal(tail.length, 1, name + ' uses one cleanup');
+    assert.equal(end(tail[0]), Math.max(...endings), name + ' lets the last source finish');
+    assert.ok(nodes.every(node => !node.disconnected), name + ' keeps nodes connected until then');
+    tail[0].onended();
+    assert.ok(nodes.every(node => node.disconnected), name + ' releases every node');
+  }
+}
+
 // --- The two pulse guns should sustain past the initial impact. -------------
 {
   const s = fresh();
@@ -574,11 +618,10 @@ const everything = (active) => {
     assert.ok(Math.abs(oscs[2].stopTime - (now + 0.18 + 0.52)) < 1e-9, 'dock chime stop time matches');
     assert.ok(Math.abs(oscs[3].stopTime - (now + 0.64)) < 1e-9, 'dock rumble stop time matches');
     oscs[2].onended();
-    oscs[3].onended();
     assert.ok(nodes.every((n) => n.disconnected), 'dock cleanup disconnects all nodes');
   }
 
-  // Detuned migrated cue (previously detune.setValueAtTime): choir
+  // Detuned migrated cue (scheduled detune automation): choir
   {
     const now = ctx.currentTime;
     const { nodes, oscs } = playCue('choir', { pitch: 1 });
@@ -591,16 +634,16 @@ const everything = (active) => {
     assert.ok(nodes.every((n) => n.disconnected), 'choir cleanup disconnects all nodes');
   }
 
-  // Detuned migrated cues (previously detune.value with shadowed tone local): sagetree & roost
+  // Detuned migrated cues (constant detune offsets): sagetree & roost
   {
     const now = ctx.currentTime;
     const { nodes, oscs } = playCue('sagetree', { pitch: 1 });
     assert.equal(oscs.length, 5, 'sagetree builds thunk, 3 cascade voices, and swell');
     assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine'], 'sagetree waveforms match');
     assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [392.0, 493.88, 587.33], 'sagetree cascade frequencies match');
-    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.last), [-5, 0, 5], 'sagetree schedules constant detune offsets via setValueAtTime');
-    assert.equal(oscs[0].detune.last, undefined, 'sagetree thunk omits detune');
-    assert.equal(oscs[4].detune.last, undefined, 'sagetree swell omits detune');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.eff), [-5, 0, 5], 'sagetree applies constant detune offsets');
+    assert.equal(oscs[0].detune.eff, 0, 'sagetree thunk omits detune');
+    assert.equal(oscs[4].detune.eff, 0, 'sagetree swell omits detune');
     assert.ok(Math.abs(oscs[3].stopTime - (now + 0.06 + 2 * 0.09 + 1.02)) < 1e-9, 'sagetree cascade stop time matches');
     oscs[3].onended();
     assert.ok(nodes.every((n) => n.disconnected), 'sagetree cleanup disconnects all nodes');
@@ -612,7 +655,7 @@ const everything = (active) => {
     assert.equal(oscs.length, 5, 'roost builds pluck, 3 cascade voices, and breath');
     assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine'], 'roost waveforms match');
     assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [784.00, 987.77, 1174.66], 'roost cascade frequencies match');
-    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.last), [-5, 0, 5], 'roost schedules constant detune offsets via setValueAtTime');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.eff), [-5, 0, 5], 'roost applies constant detune offsets');
     assert.ok(Math.abs(oscs[3].stopTime - (now + 0.16 + 2 * 0.12 + 0.95)) < 1e-9, 'roost cascade stop time matches');
     oscs[3].onended();
     assert.ok(nodes.every((n) => n.disconnected), 'roost cleanup disconnects all nodes');
