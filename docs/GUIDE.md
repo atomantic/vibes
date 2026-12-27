@@ -1172,6 +1172,12 @@ same browser share one expedition: progress made in one tab shows up in the
 others, and starting a new expedition in one tab stops the others from saving
 their old spot back.
 
+Clearing the browser's site data erases the expedition and every Sky Run
+record, with no undo. Safari also does this by itself when the game goes seven
+days without a visit. To avoid that, add SoliStation to the Home Screen. The
+Home Screen app keeps its own separate save, so add it before starting an
+expedition: progress made in Safari does not move across.
+
 ## Sound
 
 Sound starts after a click, tap or key press. The speaker button on the title
