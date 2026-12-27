@@ -346,13 +346,9 @@ export class Codex {
       if (!raw) return;
       const d = JSON.parse(raw);
       if (!d || typeof d !== 'object' || Array.isArray(d)) return;
-      const { pack: storedPack, ...unknown } = d;
-      this._unknown = {
-        ...unknown,
-        pack: storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)
-          ? Object.fromEntries(Object.entries(storedPack).filter(([id, count]) => !Object.hasOwn(ITEMS, id) && isCount(count)))
-          : {},
-      };
+      // Carry future fields through saves without exposing unknown items to gameplay.
+      const { pack: storedPack, ...fields } = d;
+      this._unknown = { ...fields, pack: {} };
       if (typeof d.expedition === 'string') this._expedition = d.expedition;
       for (const k of ['visitedSystems', 'fieldSurveys']) {
         if (!Array.isArray(d[k])) continue;
@@ -402,6 +398,8 @@ export class Codex {
       }
       if (Array.isArray(d.caches)) d.caches.forEach((v) => this.caches.add(v));
       if (storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)) {
+        this._unknown.pack = Object.fromEntries(Object.entries(storedPack).filter(([id, count]) =>
+          !Object.hasOwn(ITEMS, id) && isCount(count)));
         for (const id of Object.keys(ITEMS)) if (isCount(storedPack[id])) this.pack[id] = storedPack[id];
       }
       if (Array.isArray(d.gear)) d.gear.forEach((v) => this.gear.add(v));
@@ -452,10 +450,7 @@ export class Codex {
         gear: [...this.gear],
         upgrades: [...this.upgrades],
         caches: [...this.caches],
-        pack: {
-          ...Object.fromEntries(Object.entries(this._unknown.pack ?? {}).filter(([id, count]) => !Object.hasOwn(ITEMS, id) && isCount(count))),
-          ...this.pack,
-        },
+        pack: { ...this._unknown.pack, ...this.pack },
         armory: this.armory,
         dispatches: [...this.dispatches],
         dials: this.dials,
