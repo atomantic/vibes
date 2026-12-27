@@ -318,8 +318,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await press('Escape');
     await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu for Settings');
     await click('pauseSettings');
-    return !(await visible('pauseMenu')) && await visible('panel') && await visible('fov')
-      && await ev(`document.getElementById('hubTabSettings').getAttribute('aria-selected') === 'true'`);
+    // Both overlays are position: fixed, so visible() (offsetParent) cannot see them.
+    return ev(`document.getElementById('pauseMenu').hidden && !document.getElementById('panel').hidden
+      && document.getElementById('fov').offsetParent !== null
+      && document.getElementById('hubTabSettings').getAttribute('aria-selected') === 'true'`);
   };
   check('lifecycle: Pause menu Command Hub opens Settings on first use', await openPauseSettings());
   await click('hubTabWorld');
