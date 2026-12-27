@@ -1863,6 +1863,15 @@ function watchDawn() {
   if (dawn.news) pip.finale();
 }
 
+// Pays a one-time discovery reward. On 'full' the discovery stays unclaimed, so
+// the player can make room and come back.
+function claimDiscovery(done, give) {
+  const result = pack.payOnce(done, give);
+  if (result === 'full') ui.flash('No room in your pack. Drop something first.');
+  if (result === 'paid') for (const [item, n] of Object.entries(give)) kitHud?.gain?.(item, n);
+  return result;
+}
+
 function registerWorldInteractables() {
   const hw = ROOM.W / 2, hd = ROOM.D / 2;
 
@@ -2118,18 +2127,14 @@ function registerWorldInteractables() {
       radius: 65, maxDist: 185, minDot: 0.4, realm: 'surface', modes: ['fly'],
       label: 'SYNC VESPERA SHARD MONOLITH', action: 'SYNC',
       onInteract: () => {
-        const fresh = !space.vespera.synced;
+        const claim = claimDiscovery((c) => c.milestones.has('vespera'), { sungold: 25, beryl: 20 });
+        if (claim === 'full') return;
+        const fresh = claim === 'paid';
         space.vespera.setSynced(true);
         sound.play('vesperaSync', { gain: 1.0 });
         gamepad?.rumble(0.45, 0.75, 220);
         codex.unlockLog('vespera');
         codex.unlockMilestone('vespera');
-        if (fresh) {
-          const g1 = pack.add('sungold', 25);
-          const g2 = pack.add('beryl', 20);
-          if (g1) kitHud?.gain?.('sungold', g1);
-          if (g2) kitHud?.gain?.('beryl', g2);
-        }
         screenMgr.markAllDirty();
         refreshProgress();
         pip?.react('vespera');
@@ -2146,18 +2151,14 @@ function registerWorldInteractables() {
       radius: 58, maxDist: 185, minDot: 0.4, realm: 'surface', modes: ['fly'],
       label: 'SCAN CRYO-COMET HALCYON CORE', action: 'SCAN',
       onInteract: () => {
-        const fresh = !space.halcyon.synced;
+        const claim = claimDiscovery((c) => c.milestones.has('halcyon'), { beryl: 25, sungold: 15 });
+        if (claim === 'full') return;
+        const fresh = claim === 'paid';
         space.halcyon.setSynced(true);
         sound.play('halcyonScan', { gain: 1.0 });
         gamepad?.rumble(0.45, 0.72, 210);
         codex.unlockLog('halcyon');
         codex.unlockMilestone('halcyon');
-        if (fresh) {
-          const g1 = pack.add('beryl', 25);
-          const g2 = pack.add('sungold', 15);
-          if (g1) kitHud?.gain?.('beryl', g1);
-          if (g2) kitHud?.gain?.('sungold', g2);
-        }
         screenMgr.markAllDirty();
         refreshProgress();
         pip?.react('halcyon');
@@ -2174,7 +2175,10 @@ function registerWorldInteractables() {
       radius: 4.5, maxDist: 12, realm: 'surface',
       label: 'AWAKEN OBSIDIAN MONOLITH', action: 'AWAKEN',
       onInteract: () => {
-        const first = frontier.awaken();
+        const claim = claimDiscovery((c) => c.milestones.has('monolith'), { sungold: 15, quartz: 15 });
+        if (claim === 'full') return;
+        const fresh = claim === 'paid';
+        frontier.awaken();
         sound.play('monolithWake', { gain: 1.0 });
         gamepad?.rumble(0.6, 0.8, 240);
         shake = Math.max(shake, 0.22);
@@ -2182,12 +2186,6 @@ function registerWorldInteractables() {
         controls.dashCharges = controls.dashMax;
         codex.unlockLog('monolith');
         codex.unlockMilestone('monolith');
-        if (first) {
-          const g1 = pack.add('sungold', 15);
-          const g2 = pack.add('quartz', 15);
-          if (g1) kitHud?.gain?.('sungold', g1);
-          if (g2) kitHud?.gain?.('quartz', g2);
-        }
         const nearCache = gear.nearestCache(controls.pos, 400);
         if (nearCache) codex.pinnedWaypoint = `gear:${nearCache.id}`;
         triggerRadarPulse();
@@ -2195,7 +2193,7 @@ function registerWorldInteractables() {
         pip?.react('monolith');
         ui.showToast(
           'OBSIDIAN MONOLITH AWAKENED',
-          first
+          fresh
             ? 'Suit shield restored · +15 Sungold & +15 Quartz · nearest cache pinned on compass!'
             : 'Harmonic pulse swept the plains · suit shield & exo-thrusters recharged.',
           'cyan',
@@ -2210,24 +2208,21 @@ function registerWorldInteractables() {
       radius: 3.4, maxDist: 10.5, realm: 'surface',
       label: 'SYNC SUNKEN OBSERVATORY ASTROLABE', action: 'CHART',
       onInteract: () => {
-        const first = frontier.awakenObservatory();
+        const claim = claimDiscovery((c) => c.milestones.has('observatory'), { quartz: 15, sungold: 5 });
+        if (claim === 'full') return;
+        const fresh = claim === 'paid';
+        frontier.awakenObservatory();
         sound.play('observatorySync', { gain: 0.95 });
         gamepad?.rumble(0.35, 0.65, 180);
         controls.dashCharges = controls.dashMax;
         controls.jetFuel = 1;
         codex.unlockLog('observatory');
         codex.unlockMilestone('observatory');
-        if (first) {
-          const g1 = pack.add('quartz', 15);
-          const g2 = pack.add('sungold', 5);
-          if (g1) kitHud?.gain?.('quartz', g1);
-          if (g2) kitHud?.gain?.('sungold', g2);
-        }
         refreshProgress();
         pip?.react('observatory');
         ui.showToast(
           'STAR-CHART ASTROLABE SYNCED',
-          first
+          fresh
             ? 'Serath, Vespera & Halcyon orbits aligned · +15 Quartz & +5 Sungold collected!'
             : 'The ancient astrolabe spins cleanly beneath the cracked geodesic dome.',
           'cyan',
@@ -2240,17 +2235,14 @@ function registerWorldInteractables() {
         id: 'wreckSalvage',
         pos: biomes.wreckSalvagePos,
         radius: 2.6, maxDist: 6.5, realm: 'surface', modes: ['walk', 'drive'],
-        enabled: () => !biomes._wreckLooted,
+        enabled: () => !codex.wreckSalvaged,
         label: 'SALVAGE KSS ALBATROSS CARGO POD', action: 'SALVAGE',
         onInteract: () => {
-          if (!biomes.claimWreckSalvage()) return;
+          if (claimDiscovery((c) => c.wreckSalvaged, { ferrite: 25, core: 2 }) !== 'paid') return;
+          biomes.claimWreckSalvage();
           if (codex.markFlag('wreckSalvaged')) hearSignal('wreck');
           sound.play('asteroidCrack', { gain: 0.9 });
           gamepad?.rumble(0.6, 0.75, 200);
-          for (const [it, q] of [['ferrite', 25], ['core', 2]]) {
-            const took = pack.add(it, q);
-            if (took > 0) kitHud?.gain?.(it, took);
-          }
           ui.showStyle('WRECK SALVAGED', '+25 FERRITE · +2 CORES', 'amber');
           ui.showToast('KSS ALBATROSS CARGO RECOVERED', 'Sol-122 emergency supply cache transferred to your Field Pack!', 'amber');
           refreshProgress();
