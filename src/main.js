@@ -3543,7 +3543,9 @@ async function build() {
   galaxyMap.fieldSurveys = codex.fieldSurveys;
   galaxyMap.surveys = SURVEYS;
   ui.renderGalaxyInspector(galaxyMap);
-  weather = new SerathWeather(scene, { ground: groundHeight });
+  weather = new SerathWeather(scene, {
+    ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+  });
   exoFx = new ExoFx(scene);
   controls.onExo = (ev, data) => {
     if (ev === 'dash') {
