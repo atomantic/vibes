@@ -131,7 +131,6 @@ export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAn
 
       const slot = materials[prim.material ?? 0] || { material: new THREE.MeshBasicMaterial({ color: 0xcccccc }), layer: 0, ink: true };
       const mesh = new THREE.Mesh(geo, slot.material);
-      mesh.frustumCulled = false;
       mesh.castShadow = slot.layer !== 1;
       if (slot.layer === 1) mesh.layers.set(1);
       grp.add(mesh);
@@ -141,7 +140,6 @@ export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAn
         const edges = new THREE.EdgesGeometry(geo, inkAngle);
         if (edges.attributes.position.count > 0) {
           const lines = new THREE.LineSegments(edges, inkMaterial);
-          lines.frustumCulled = false;
           grp.add(lines);
         }
       }

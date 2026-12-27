@@ -7,6 +7,7 @@ registerThreeLoader();
 
 const THREE = await import('three');
 const { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, getShipClass, getShipTheme } = await import('../src/ships.js');
+const { parseGLB } = await import('../src/glbLoader.js');
 const { Builder } = await import('../src/builder.js');
 const { Controls } = await import('../src/controls.js');
 const { buildShip } = await import('../src/ship.js');
@@ -78,8 +79,11 @@ check('all 3 Blender starship GLBs load, hot-swap, update plumes, and leave cock
   const wings = { fighter: [-6, 7], explorer: [-4, 6], hauler: [-1, 7] };
 
   for (const id of SHIP_CLASS_IDS) {
+    assert.ok(parseGLB(glbBuffers[id]).root.children.length > 15, `${id} GLB should contain sculpted subparts`);
     const root = ship.loadFromBuffer(id, glbBuffers[id]);
-    assert.ok(root.children.length > 15, `${id} GLB should contain sculpted subparts`);
+    let surfaces = 0;
+    root.traverse((o) => { surfaces += o.isMesh ? 1 : 0; });
+    assert.ok(surfaces < 20, `${id} hull is merged by material (${surfaces} meshes)`);
     ship.setClass(id);
     assert.equal(ship.shipClass, id);
     assert.equal(ship.hullRoot.children[0], root);
@@ -109,7 +113,7 @@ check('all 3 Blender starship GLBs load, hot-swap, update plumes, and leave cock
     ship.hullRoot.traverse((o) => {
       if (o.isMesh && !o.material?.transparent && o.layers.mask === 1) opaqueMeshes.push(o);
     });
-    assert.ok(opaqueMeshes.length > 10, `${id} has opaque armor meshes`);
+    assert.ok(opaqueMeshes.length > 3, `${id} has opaque armor meshes (${opaqueMeshes.length})`);
 
     const ray = new THREE.Raycaster();
     const dir = new THREE.Vector3(-1, 0, 0);

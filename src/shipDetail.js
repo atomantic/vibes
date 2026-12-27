@@ -26,6 +26,39 @@ function mergeInk(root, bank) {
   for (const g of lines) g.dispose();
 }
 
+// Draw each rigid airframe surface with as few calls as its materials allow.
+// Run after bakeHull(); the shared materials stay, so themes still apply.
+export function mergeSurfaces(root) {
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const bins = new Map();
+  root.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const { index, attributes } = mesh.geometry;
+    const layout = Object.entries(attributes)
+      .map(([name, a]) => `${name}:${a.array.constructor.name}:${a.itemSize}:${a.normalized}`).sort();
+    const key = [mesh.material.uuid, mesh.layers.mask, mesh.castShadow, mesh.receiveShadow, !!index, ...layout].join('|');
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push(mesh);
+  });
+  for (const meshes of bins.values()) {
+    const merged = mergeGeometries(meshes.map((m) => m.geometry.applyMatrix4(m.matrixWorld.clone().premultiply(toRoot))));
+    const mesh = new THREE.Mesh(merged, meshes[0].material);
+    mesh.layers.mask = meshes[0].layers.mask;
+    mesh.castShadow = meshes[0].castShadow;
+    mesh.receiveShadow = meshes[0].receiveShadow;
+    for (const m of meshes) {
+      m.removeFromParent();
+      m.geometry.dispose();
+    }
+    root.add(mesh);
+  }
+  // Drop the part groups that held nothing but surfaces.
+  for (const part of [...root.children]) {
+    if (part.isGroup && !part.children.length) root.remove(part);
+  }
+}
+
 // An inset emitter, fluted heat jacket, ceramic thrust petals and hot pilot
 // flame around each hardpoint. Petal count gives every class a distinct drive.
 function engine(b, m, [x, y, z, scale], count, ion) {
