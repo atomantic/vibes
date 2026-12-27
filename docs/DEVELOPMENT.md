@@ -24,22 +24,28 @@ copy of every file so the game works offline and can be installed as an app.
 ```bash
 npm run check        # syntax check of every module
 npm test             # unit tests (Node) + full playthrough in headless Chrome
+npm test -- --unit   # pure-Node unit tests only (no Chrome)
 npm run test:headed  # the playthrough in a visible window
 ```
 
-`npm test` is two layers. The pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`,
-`test/toon.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs` and `test/audio.mjs` —
-run first and need no browser: they cover the seeded-noise primitives, the
-Field Survey Codex (including persistence round-trips and milestone rules),
-the campaign engine (chapters, contextual notes, ranks, MissionManager
-notifications), the way the goal marker leads, the captions, how the rover and
-the shuttle handle, and the fixed-step Sky Run simulation. The headless-Chrome
-playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — is last and
-needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere
-unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`,
-which loads `#/sky` and checks the picker, filters, hash routes, every twist's
-scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle,
-stepping the simulation rather than waiting on the clock.
+`npm test` runs `scripts/test.mjs` in two phases. First, it automatically
+discovers every `*.mjs` file directly in `test/` (excluding `test/speedrun.mjs`
+and `*E2E.mjs` helper modules) and runs those pure-Node unit tests in parallel
+in isolated child processes (defaulting to up to 4 workers; override with
+`TEST_CONCURRENCY`). Adding a new unit test file under `test/` is picked up
+automatically without editing `package.json`. Browser playthrough helpers
+imported by `test/speedrun.mjs` follow the `*E2E.mjs` suffix convention
+(`test/lifecycleE2E.mjs`, `test/skyRunE2E.mjs`, `test/frontierE2E.mjs`) so the
+unit pool skips them.
+
+After the unit tests finish, `scripts/test.mjs` runs the headless-Chrome
+playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — even if a unit
+test failed, so all failures surface in one run (pass `--unit` to skip the
+browser phase). It needs a local Chrome or Chromium; set `CHROME_PATH` if it is
+somewhere unusual. After the expedition it reuses the same Chrome for
+`test/skyRunE2E.mjs`, which loads `#/sky` and checks the picker, filters, hash
+routes, every twist's scenery kit and HUD gauge, and the finish, personal-best
+and ghost lifecycle, stepping the simulation rather than waiting on the clock.
 
 The lifecycle pass also runs `test/frontierE2E.mjs` with a synthetic
 standard-mapping DualSense. It starts Last Light, checks the pack, flies

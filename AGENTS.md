@@ -8,6 +8,11 @@ conventions before changing code.
 
 - Commit and push directly to `main`. Pull requests are not needed to merge.
 - Before pushing, run `npm run check` and `npm test`; both must pass.
+- `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
+  `test/*.mjs` file in parallel (skipping `test/speedrun.mjs` and `*E2E.mjs`
+  helper modules) and then runs `test/speedrun.mjs`; no `package.json` edit is
+  needed when adding a test file. Use `npm test -- --unit` for fast unit-only
+  runs during iteration.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 
