@@ -332,6 +332,27 @@ export class ToonPost {
     renderer.setRenderTarget(prev);
   }
 
+  // The normal/depth pass, also drawn by the warm-up: compile() does not build
+  // the normal or shadow-depth programs that live frames use.
+  drawNormals() {
+    const { renderer, scene, camera } = this;
+    const mask = camera.layers.mask;
+    camera.layers.set(0);
+    scene.overrideMaterial = this.normalMat;
+    renderer.setRenderTarget(this.normalRT);
+    renderer.setClearColor(this.clearNormal, 1);
+    renderer.clear();
+    renderer.render(scene, camera);
+    scene.overrideMaterial = null;
+    if (this.veiled) {
+      camera.layers.set(2);
+      renderer.autoClear = false;
+      renderer.render(scene, camera);
+      renderer.autoClear = true;
+    }
+    camera.layers.mask = mask;
+  }
+
   render(time) {
     const { renderer, scene, camera } = this;
     this.uniforms.uTime.value = time;
@@ -343,23 +364,7 @@ export class ToonPost {
     scene.matrixWorldAutoUpdate = false;
 
     // The normal/depth pass only feeds outline edges; skip it when outlines are off.
-    if (this.uniforms.uOutline.value > 0) {
-      const mask = camera.layers.mask;
-      camera.layers.set(0);
-      scene.overrideMaterial = this.normalMat;
-      renderer.setRenderTarget(this.normalRT);
-      renderer.setClearColor(this.clearNormal, 1);
-      renderer.clear();
-      renderer.render(scene, camera);
-      scene.overrideMaterial = null;
-      if (this.veiled) {
-        camera.layers.set(2);
-        renderer.autoClear = false;
-        renderer.render(scene, camera);
-        renderer.autoClear = true;
-      }
-      camera.layers.mask = mask;
-    }
+    if (this.uniforms.uOutline.value > 0) this.drawNormals();
 
     renderer.setRenderTarget(this.sceneRT);
     renderer.setClearColor(this.clearScene, 0);
