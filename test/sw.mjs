@@ -16,6 +16,8 @@ const ok = (c, m) => { if (!c) { failed++; console.error('FAIL', m); } };
 const cacheMatch = src.match(/const CACHE = '([^']+)';/);
 const fileCacheName = cacheMatch?.[1] || '';
 if (isRootSw) {
+  // GitHub Pages deploy stamps sw.js by replacing this exact cache marker.
+  ok(src.includes("const CACHE = 'solistation-dev';"), 'sw.js keeps deploy cache marker');
   ok(fileCacheName === 'solistation-dev', `root sw.js cache name is solistation-dev (got "${fileCacheName}")`);
 } else {
   ok(/^solistation-[0-9a-f]{12}$/.test(fileCacheName), `stamped sw.js cache name matches solistation-<12-hex> (got "${fileCacheName}")`);

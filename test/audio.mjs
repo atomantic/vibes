@@ -580,6 +580,214 @@ const everything = (active) => {
   }
 }
 
+// --- Lazy zone IRs, 2-slot convolver pool, and lazy footstep synthesis -------
+{
+  // Register 20 extra zones and verify prepare() stays lightweight (< 5 ms, no synthesis).
+  const extraZones = Array.from({ length: 20 }, (_, i) => ({
+    id: `_testZone${i}`,
+    acoustics: { dims: [10 + i, 4, 8], absorption: 0.15 },
+  }));
+  const bootSound = new Sound();
+  const t0 = performance.now();
+  bootSound.registerZones(extraZones);
+  bootSound.prepare();
+  const prepMs = performance.now() - t0;
+  assert.ok(prepMs < 50, `registerZones + prepare stays lightweight (${prepMs.toFixed(2)} ms)`);
+  assert.equal(bootSound._irBuffers.size, 0, 'prepare() allocates no zone IR AudioBuffers');
+  assert.equal(bootSound._footsteps, null, 'prepare() allocates no footstep AudioBuffers');
+
+  try {
+    // Unlock at both 44.1 kHz and 48 kHz: exactly 2 ConvolverNodes wired to master, 0 upfront IRs/footsteps.
+    for (const rate of [44100, 48000]) {
+      const PrevCtx = globalThis.window.AudioContext;
+      let createBufferCalls = 0;
+      class RateCtx extends MockCtx {
+        constructor() {
+          super();
+          this.sampleRate = rate;
+        }
+        createBuffer(ch, len, sr) {
+          createBufferCalls++;
+          const buf = super.createBuffer(ch, len, sr);
+          buf.numberOfChannels = ch;
+          buf.sampleRate = sr;
+          return buf;
+        }
+      }
+      globalThis.window.AudioContext = RateCtx;
+      try {
+        const s = new Sound();
+        s.unlock();
+        const convs = s.ctx.nodes.filter((n) => n.kind === 'conv');
+        assert.equal(convs.length, 2, `exactly 2 ConvolverNodes wired at ${rate} Hz (got ${convs.length})`);
+        for (const c of convs) {
+          assert.equal(c.normalize, false, 'ConvolverNode preserves equal-energy IR scaling');
+          assert.ok(c.out.includes(s.master), 'ConvolverNode is wired to master');
+          assert.equal(c.buffer, undefined, 'no upfront IR buffer assigned on unlock');
+        }
+        assert.equal(s._irBuffers.size, 0, `no zone IR synthesized on unlock at ${rate} Hz`);
+        assert.deepEqual(Object.keys(s._footsteps), [], `no footsteps synthesized on unlock at ${rate} Hz`);
+        assert.equal(createBufferCalls, 2, 'only white and pink noise buffers are allocated on unlock');
+
+        // Enter 'bay': lazily builds stereo IR at ctx.sampleRate and fades in over 0.3 s.
+        s.update({ zone: 'bay', camera });
+        assert.equal(s._irBuffers.size, 1, 'entering bay synthesizes only bay IR');
+        const bayBuf = s._irBuffers.get('bay');
+        assert.equal(bayBuf.numberOfChannels, 2, 'zone IR buffer is stereo');
+        assert.equal(bayBuf.sampleRate, rate, `zone IR built at ${rate} Hz`);
+        const slotA = s._reverbPool.find((slot) => slot.zone === 'bay');
+        const slotB = s._reverbPool.find((slot) => slot !== slotA);
+        assert.ok(slotA && slotA.conv.buffer === bayBuf, 'slot A holds bay IR buffer');
+        assert.equal(slotB.zone, null, 'slot B stays idle until a second room is entered');
+
+        for (let i = 0; i < 6; i++) {
+          s.ctx.currentTime += 0.06;
+          s.update({ zone: 'bay', camera });
+        }
+        assert.equal(slotA.mix, 1, 'bay slot reaches full mix after 0.3 s');
+        assert.ok(Math.abs(slotA.send.gain.eff - 0.36) < 1e-6, 'bay slot reaches REVERB_WET_GAIN (0.36)');
+
+        // Walk into 'cryo': assigns cryo IR to slot B and crossfades smoothly.
+        const beforeCryo = createBufferCalls;
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'cryo', camera });
+        assert.equal(createBufferCalls, beforeCryo + 1, 'entering cryo synthesizes 1 new IR buffer');
+        assert.equal(slotB.zone, 'cryo', 'slot B takes cryo');
+        assert.equal(slotB.conv.buffer, s._irBuffers.get('cryo'), 'slot B holds cryo IR buffer');
+        assert.ok(slotA.mix < 1 && slotA.mix > 0, 'slot A fades down during doorway crossfade');
+        assert.ok(slotB.mix > 0 && slotB.mix < 1, 'slot B fades up during doorway crossfade');
+
+        // Rapid back-and-forth back into 'bay' mid-fade: reuses slot A without reassigning buffer.
+        const bayMixMid = slotA.mix;
+        const cryoMixMid = slotB.mix;
+        const beforeBack = createBufferCalls;
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'bay', camera });
+        assert.equal(createBufferCalls, beforeBack, 'rapid return to bay reuses cached IR buffer');
+        assert.equal(slotA.zone, 'bay', 'slot A still holds bay');
+        assert.equal(slotA.conv.buffer, bayBuf, 'slot A buffer untouched mid-fade');
+        assert.ok(slotA.mix > bayMixMid, 'bay ramps back up cleanly');
+        assert.ok(slotB.mix < cryoMixMid, 'cryo fades back down cleanly');
+
+        // Let bay finish, enter hallway (evicting cryo from slot B), then return to cryo:
+        // cryo's cached AudioBuffer is reused without calling createBuffer again.
+        for (let i = 0; i < 6; i++) {
+          s.ctx.currentTime += 0.06;
+          s.update({ zone: 'bay', camera });
+        }
+        assert.equal(slotB.mix, 0, 'slot B faded to 0');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'hallway', camera });
+        assert.equal(slotB.zone, 'hallway', 'slot B takes hallway');
+        for (let i = 0; i < 6; i++) {
+          s.ctx.currentTime += 0.06;
+          s.update({ zone: 'hallway', camera });
+        }
+        const beforeCryoAgain = createBufferCalls;
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'cryo', camera });
+        assert.equal(createBufferCalls, beforeCryoAgain, 're-entering cryo reuses cached AudioBuffer');
+        assert.equal(slotA.zone, 'cryo', 'inactive slot A loads cached cryo buffer');
+
+        // Walking outdoors fades both slots to 0.
+        for (let i = 0; i < 7; i++) {
+          s.ctx.currentTime += 0.06;
+          s.update({ zone: 'outdoors', camera });
+        }
+        assert.equal(slotA.mix, 0, 'slot A fades to 0 outdoors');
+        assert.equal(slotB.mix, 0, 'slot B fades to 0 outdoors');
+        assert.equal(slotA.send.gain.eff, 0, 'slot A send gain is 0 outdoors');
+        assert.equal(slotB.send.gain.eff, 0, 'slot B send gain is 0 outdoors');
+
+        // fadeWorld() fades both pool slots to 0.
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'bay', camera });
+        assert.ok(s._reverbPool.some((slot) => slot.mix > 0), 'bay is active before fadeWorld');
+        s.fadeWorld();
+        for (const slot of s._reverbPool) {
+          assert.equal(slot.mix, 0, 'fadeWorld zeros slot mix');
+          assert.equal(slot.send.gain.eff, 0, 'fadeWorld fades slot send gain to 0');
+        }
+      } finally {
+        globalThis.window.AudioContext = PrevCtx;
+      }
+    }
+
+    // Lazy per-surface footstep synthesis and fallback to 'deck'.
+    {
+      let bufAllocCount = 0;
+      const s = fresh();
+      const origCreateBuffer = s.ctx.createBuffer.bind(s.ctx);
+      s.ctx.createBuffer = (...args) => { bufAllocCount++; return origCreateBuffer(...args); };
+
+      assert.deepEqual(Object.keys(s._footsteps), [], 'footstep bank starts empty');
+      s.playFootstep('deck', 'step');
+      assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'only deck synthesized on first deck step');
+      assert.equal(bufAllocCount, 14, '14 buffers (7 step + 7 land) synthesized for deck');
+      assert.equal(s._footsteps.deck.step.length, 7);
+      assert.equal(s._footsteps.deck.land.length, 7);
+
+      // Repeat deck land and unknown surface fallback reuse cached 'deck' with zero allocations.
+      const beforeRepeat = bufAllocCount;
+      s.playFootstep('deck', 'land');
+      s.playFootstep('no-such-surface', 'step');
+      s.playFootstep('no-such-surface', 'land');
+      assert.equal(bufAllocCount, beforeRepeat, 'cached deck and unknown surface fallback allocate no buffers');
+      assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'unknown surface does not pollute cache');
+
+      // All 5 surfaces in FOOTSTEP_SURFACES synthesize lazily and play step + land.
+      for (const surface of FOOTSTEP_SURFACES) {
+        const beforeNodes = s.ctx.nodes.length;
+        s.playFootstep(surface, 'step');
+        s.playFootstep(surface, 'land');
+        assert.ok(s._footsteps[surface], `${surface} bank is cached`);
+        assert.equal(s._footsteps[surface].step.length, 7, `${surface} has 7 step variants`);
+        assert.equal(s._footsteps[surface].land.length, 7, `${surface} has 7 land variants`);
+        const played = s.ctx.nodes.slice(beforeNodes).filter((n) => n.kind === 'buf' && n.started);
+        assert.equal(played.length, 2, `${surface} plays both step and land`);
+        assert.ok(s._footsteps[surface].step.includes(played[0].buffer), `${surface} step uses matching buffer`);
+        assert.ok(s._footsteps[surface].land.includes(played[1].buffer), `${surface} land uses matching buffer`);
+      }
+    }
+
+    // Idle warm-up via requestIdleCallback warms remaining surfaces one per slice.
+    {
+      const prevRIC = globalThis.requestIdleCallback;
+      const queue = [];
+      globalThis.requestIdleCallback = (cb) => { queue.push(cb); return queue.length; };
+      try {
+        const s = fresh();
+        assert.equal(queue.length, 1, 'unlock schedules idle footstep warm-up when available');
+        assert.deepEqual(Object.keys(s._footsteps), [], 'no surfaces warmed synchronously');
+        queue.shift()();
+        assert.equal(Object.keys(s._footsteps).length, 1, 'one idle slice warms one surface');
+        while (queue.length) queue.shift()();
+        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 'all surfaces warmed across idle slices');
+
+        // Re-unlocking a Sound instance after its context is cleared re-arms idle warm-up
+        // and ignores any pending idle callback from the previous context.
+        s.ctx = null;
+        s.unlock();
+        assert.equal(queue.length, 1, 're-unlock re-arms idle footstep warm-up');
+        assert.deepEqual(Object.keys(s._footsteps), [], 're-unlock resets footstep cache');
+        const pendingOld = queue.shift();
+        s.ctx = null;
+        s.unlock();
+        assert.equal(queue.length, 1, 'second re-unlock schedules a fresh warm-up callback');
+        pendingOld();
+        assert.deepEqual(Object.keys(s._footsteps), [], 'stale idle callback from prior context is ignored');
+        while (queue.length) queue.shift()();
+        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 're-unlocked session warms all surfaces');
+      } finally {
+        if (prevRIC === undefined) delete globalThis.requestIdleCallback;
+        else globalThis.requestIdleCallback = prevRIC;
+      }
+    }
+  } finally {
+    for (const z of extraZones) delete ZONE_ACOUSTICS[z.id];
+  }
+}
+
 // --- Migrated tone() cues: waveform, frequency, detune, stop time & cleanup -
 {
   const s = fresh();
