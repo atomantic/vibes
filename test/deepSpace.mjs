@@ -1,14 +1,8 @@
 // Headless Three scenes, real orbital weapon simulation and pack accounting.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const THREE = await import('three');
 const { STAR_SYSTEMS } = await import('../src/galaxyMap.js');
 const { DeepSpace, SURVEYS } = await import('../src/deepSpace.js');
@@ -17,12 +11,7 @@ const { FieldSurvey } = await import('../src/fieldSurvey.js');
 const { Pack, ITEMS } = await import('../src/inventory.js');
 const { Codex } = await import('../src/codex.js');
 
-const saved = new Map();
-globalThis.localStorage = {
-  getItem: key => saved.get(key) ?? null,
-  setItem: (key, value) => saved.set(key, String(value)),
-  removeItem: key => saved.delete(key),
-};
+mockLocalStorage();
 const scene = new THREE.Scene();
 const field = new DeepSpace(scene);
 const origin = new THREE.Vector3(0, 1100, 0);

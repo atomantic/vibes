@@ -1,14 +1,8 @@
 // Node test for mergeGeometries (src/builder.js).
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-const root = new URL('../vendor/three/', import.meta.url).href;
-registerHooks({
-  resolve(spec, ctx, next) {
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  },
-});
+registerThreeLoader();
 const THREE = await import('three');
 const { mergeGeometries, Builder } = await import('../src/builder.js');
 
