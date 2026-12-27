@@ -2261,21 +2261,74 @@ export class UI {
     this._renderHubControls(profile);
   }
 
+  _ensureHubControlsSwitcher(switcher) {
+    if (!switcher || switcher.dataset.hubControlsBound === '1') return;
+    switcher.dataset.hubControlsBound = '1';
+    switcher.innerHTML = '';
+    for (const m of INPUT_MODES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = `hubControlsTab-${m.id}`;
+      btn.setAttribute('role', 'tab');
+      btn.className = 'hub-ctrl-pill';
+      btn.setAttribute('aria-controls', 'hubControlsBody');
+      btn.setAttribute('aria-selected', 'false');
+      btn.tabIndex = -1;
+      btn.dataset.inputMode = m.id;
+      btn.textContent = m.label;
+      switcher.appendChild(btn);
+    }
+    const activate = (mode, { focus = false } = {}) => {
+      if (!mode) return;
+      this._hubControlsMode = mode;
+      this._renderHubControls(this.padProfile || 'xbox');
+      if (focus) switcher.querySelector(`[role="tab"][data-input-mode="${mode}"]`)?.focus();
+    };
+    switcher.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('[role="tab"][data-input-mode]');
+      if (!btn || !switcher.contains(btn)) return;
+      activate(btn.dataset.inputMode);
+    });
+    // WAI-ARIA tablist keyboard model: arrows/Home/End move focus and activate.
+    switcher.addEventListener('keydown', (e) => {
+      const tabs = [...switcher.querySelectorAll('[role="tab"][data-input-mode]')];
+      const idx = tabs.indexOf(e.target);
+      if (idx < 0) return;
+      const n = tabs.length;
+      let next;
+      if (e.key === 'ArrowRight') next = (idx + 1) % n;
+      else if (e.key === 'ArrowLeft') next = (idx - 1 + n) % n;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = n - 1;
+      else return;
+      e.preventDefault();
+      activate(tabs[next].dataset.inputMode, { focus: true });
+    });
+  }
+
   _renderHubControls(profile = this.padProfile || 'xbox') {
     const box = this.$('hubControlsBody');
     if (!box) return;
+    if (!box.hasAttribute('role')) box.setAttribute('role', 'tabpanel');
     const activeMode = this._hubControlsMode || (this.isTouch ? 'touch' : this.padPrompts ? 'controller' : 'keyboard');
     const switcher = this.$('hubControlsSwitcher');
     if (switcher) {
-      switcher.innerHTML = INPUT_MODES.map((m) => (
-        `<button type="button" role="tab" class="hub-ctrl-pill${m.id === activeMode ? ' active' : ''}" aria-selected="${m.id === activeMode}" data-input-mode="${m.id}">${m.label}</button>`
-      )).join('');
-      switcher.querySelectorAll('[data-input-mode]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this._hubControlsMode = btn.dataset.inputMode;
-          this._renderHubControls(profile);
-        });
-      });
+      this._ensureHubControlsSwitcher(switcher);
+      const focusedInside = switcher.contains(document.activeElement);
+      let activeBtn = null;
+      for (const btn of switcher.querySelectorAll('[role="tab"][data-input-mode]')) {
+        const active = btn.dataset.inputMode === activeMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
+        if (active) {
+          activeBtn = btn;
+          box.setAttribute('aria-labelledby', btn.id);
+        }
+      }
+      if (focusedInside && activeBtn && document.activeElement !== activeBtn) {
+        activeBtn.focus();
+      }
     }
     const renderBinding = (row) => {
       if (Array.isArray(row.keys)) {
@@ -2286,11 +2339,15 @@ export class UI {
       return `<span class="ctrl-key">${row.value}</span>`;
     };
     const cards = getHubControlCards(activeMode, profile);
-    box.innerHTML = cards.map((c) => (
+    const html = cards.map((c) => (
       `<div class="hub-card"><div class="hub-sec-kicker">${c.title}</div>${c.rows.map((r) => (
         `<div class="ctrl-row"><span>${r.action}</span>${renderBinding(r)}</div>`
       )).join('')}</div>`
     )).join('');
+    if (this._hubControlsHtml !== html) {
+      this._hubControlsHtml = html;
+      box.innerHTML = html;
+    }
   }
 
   renderHub(codex, { pack } = {}) {

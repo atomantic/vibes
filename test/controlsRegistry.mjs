@@ -128,6 +128,8 @@ const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'u
   const menu = readRepo('src/menu.js');
   assert.match(html, /id="panel"/, 'index.html preserves id="panel" for selectors');
   assert.match(html, /aria-label="Command Hub"/, 'index.html uses Command Hub aria-label');
+  assert.match(html, /id="hubControlsSwitcher"[^>]*role="tablist"/, 'index.html marks #hubControlsSwitcher as role="tablist"');
+  assert.match(html, /id="hubControlsBody"[^>]*role="tabpanel"[^>]*aria-labelledby="hubControlsTab-keyboard"/, 'index.html links #hubControlsBody as role="tabpanel"');
   assert.match(html, /id="pauseSettings"[^>]*>Command Hub</, 'Pause menu button is labeled Command Hub');
   for (const [name, src] of [['index.html', html], ['src/ui.js', ui], ['src/menu.js', menu]]) {
     assert.doesNotMatch(src, /Settings &amp; Fast Travel|Settings & Fast Travel|Settings Command Hub|Command Hub &amp; Settings|Solis Command Hub/, `${name} has no conflicting Command Hub alias`);
