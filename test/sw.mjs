@@ -8,19 +8,54 @@ const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(e));
 const ok = (c, m) => { if (!c) { failed++; console.error('FAIL', m); } };
 
-function boot({ openFails = false, putFails = false, cacheName = null, cached = null } = {}) {
-  const handlers = {};
+function createCacheStorage({ openFails = false, putFails = false, initial = null } = {}) {
+  const buckets = new Map();
+  if (initial) {
+    for (const [name, entries] of Object.entries(initial)) {
+      buckets.set(name, new Map(entries));
+    }
+  }
   const puts = [];
-  const store = cached ? new Map(cached) : new Map();
-  const cache = {
-    match: async (k) => store.get(typeof k === 'string' ? k : k.url),
-    put: async (k, v) => {
-      if (putFails) throw new Error('quota');
-      const key = String(k.url ?? k);
-      puts.push(key);
-      store.set(key, v);
-    },
+  const open = async (name) => {
+    if (openFails) throw new Error('SecurityError');
+    if (!buckets.has(name)) buckets.set(name, new Map());
+    const store = buckets.get(name);
+    return {
+      match: async (k, opts) => {
+        const raw = typeof k === 'string' ? k : k.url;
+        if (store.has(raw)) return store.get(raw);
+        if (opts?.ignoreSearch) {
+          const base = raw.split('?')[0];
+          for (const [key, val] of store.entries()) {
+            if (key.split('?')[0] === base) return val;
+          }
+        }
+        return undefined;
+      },
+      put: async (k, v) => {
+        if (putFails) throw new Error('quota');
+        const key = String(k.url ?? k);
+        puts.push(key);
+        store.set(key, v);
+      },
+    };
   };
+  const keys = async () => {
+    if (openFails) throw new Error('keys');
+    return [...buckets.keys()];
+  };
+  const del = async (name) => buckets.delete(name);
+  return { caches: { open, keys, delete: del }, buckets, puts };
+}
+
+function boot({ openFails = false, putFails = false, cacheName = null, cached = null, storage = null } = {}) {
+  const handlers = {};
+  const resolvedCache = cacheName || 'solistation-dev';
+  const backing = storage || createCacheStorage({
+    openFails,
+    putFails,
+    initial: cached ? { [resolvedCache]: cached } : null,
+  });
   const self = {
     location: { href: 'https://x.test/sw.js', origin: 'https://x.test' },
     addEventListener: (t, f) => { handlers[t] = f; },
@@ -28,16 +63,12 @@ function boot({ openFails = false, putFails = false, cacheName = null, cached = 
   };
   const ctx = {
     self, URL, Promise, Array, Set,
-    caches: {
-      open: async () => { if (openFails) throw new Error('SecurityError'); return cache; },
-      keys: async () => { if (openFails) throw new Error('keys'); return []; },
-      delete: async () => true,
-    },
+    caches: backing.caches,
     fetch: async (r) => ctx.nextRes,
   };
   const code = cacheName ? src.replace("const CACHE = 'solistation-dev';", `const CACHE = '${cacheName}';`) : src;
   vm.runInNewContext(code, ctx);
-  return { handlers, ctx, self, puts, store };
+  return { handlers, ctx, self, puts: backing.puts, buckets: backing.buckets };
 }
 const fetchEvt = (url = 'https://x.test/a.js', mode = 'cors') => {
   const waits = []; let p;
@@ -134,42 +165,115 @@ const res = (status, type = 'basic') => ({ status, type, ok: status >= 200 && st
   ok(await e.p === live, 'dev mode serves network-first over cached asset');
   await Promise.all(e.waits);
 }
-// Prod mode ('solistation-<sha>') uses stale-while-revalidate for non-navigation assets.
+// Regression: warm-client two-deployment transition must never mix Release A and Release B
+// unversioned JS modules while Worker A is still active before Worker B activates.
 {
-  const stale = res(200);
-  const fresh = res(200);
-  const h = boot({ cacheName: 'solistation-abc123456789', cached: [['https://x.test/app.js', stale]] });
-  let resolveNet;
-  h.ctx.fetch = () => new Promise((r) => { resolveNet = r; });
-  const e = fetchEvt('https://x.test/app.js', 'cors');
-  h.handlers.fetch(e);
-  const served = await e.p;
-  ok(served === stale, 'prod non-navigation returns cached response immediately (SWR)');
-  ok(e.waits.length === 1, 'prod SWR queues background revalidation via waitUntil');
-  resolveNet(fresh);
-  await Promise.all(e.waits);
-  ok(h.store.get('https://x.test/app.js') === fresh, 'prod SWR updates cache in background');
-}
-// Prod mode keeps navigation requests network-first even when cached.
-{
-  const staleDoc = res(200);
-  const liveDoc = res(200);
-  const h = boot({ cacheName: 'solistation-abc123456789', cached: [['https://x.test/', staleDoc]] });
-  h.ctx.nextRes = liveDoc;
-  const e = fetchEvt('https://x.test/', 'navigate');
-  h.handlers.fetch(e);
-  ok(await e.p === liveDoc, 'prod navigation stays network-first');
-  await Promise.all(e.waits);
-}
-// Prod mode offline SWR serves cached asset and swallows background fetch errors.
-{
-  const stale = res(200);
-  const h = boot({ cacheName: 'solistation-abc123456789', cached: [['https://x.test/app.js', stale]] });
-  h.ctx.fetch = async () => { throw new Error('offline'); };
-  const e = fetchEvt('https://x.test/app.js', 'cors');
-  h.handlers.fetch(e);
-  ok(await e.p === stale, 'prod offline SWR returns cached asset');
-  await Promise.all(e.waits);
+  const storage = createCacheStorage();
+  const tagged = (release, body) => ({ ...res(200), release, body });
+  const releaseA = new Map([
+    ['https://x.test/', tagged('A', '<html>v1</html>')],
+    ['https://x.test/src/main.js', tagged('A', 'import { legacy } from "./mod.js";')],
+    ['https://x.test/src/mod.js', tagged('A', 'export const legacy = 1;')],
+  ]);
+  const releaseB = new Map([
+    ['https://x.test/', tagged('B', '<html>v2</html>')],
+    ['https://x.test/src/main.js', tagged('B', 'import { next } from "./mod.js"; import "./newMod.js";')],
+    ['https://x.test/src/mod.js', tagged('B', 'export const next = 2;')],
+    ['https://x.test/src/newMod.js', tagged('B', 'export const added = true;')],
+  ]);
+
+  let server = releaseA;
+  let online = true;
+  const serve = async (reqOrUrl) => {
+    if (!online) throw new Error('offline');
+    const url = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
+    const hit = server.get(url);
+    if (!hit) return res(404);
+    return hit;
+  };
+
+  // 1. Warm client on Release A: Worker A is active and precaches Release A.
+  const workerA = boot({ cacheName: 'solistation-releaseA0001', storage });
+  workerA.ctx.fetch = serve;
+  const precacheA = [];
+  workerA.handlers.message({
+    data: { precache: [...releaseA.keys()] },
+    waitUntil: (p) => precacheA.push(p),
+  });
+  await Promise.all(precacheA);
+  const cacheA = storage.buckets.get('solistation-releaseA0001');
+  ok(cacheA?.size === 3, `Release A warm cache populated (${cacheA?.size})`);
+
+  // Offline fallback while on Release A serves consistent Release A HTML (ignoring search) and JS.
+  online = false;
+  const offNavA = fetchEvt('https://x.test/?resume=1', 'navigate');
+  const offModA = fetchEvt('https://x.test/src/mod.js', 'cors');
+  workerA.handlers.fetch(offNavA);
+  workerA.handlers.fetch(offModA);
+  ok((await offNavA.p).release === 'A', 'Release A offline navigation falls back to cached v1');
+  ok((await offModA.p).release === 'A', 'Release A offline module falls back to cached v1');
+  online = true;
+
+  // 2. Release B deploys while Worker A is STILL controlling the warm client (pre-activation).
+  server = releaseB;
+  const preActivateReqs = [
+    fetchEvt('https://x.test/', 'navigate'),
+    fetchEvt('https://x.test/src/main.js', 'cors'),
+    fetchEvt('https://x.test/src/mod.js', 'cors'),
+    fetchEvt('https://x.test/src/newMod.js', 'cors'),
+  ];
+  for (const e of preActivateReqs) workerA.handlers.fetch(e);
+  const preActivateRes = await Promise.all(preActivateReqs.map((e) => e.p));
+  await Promise.all(preActivateReqs.flatMap((e) => e.waits));
+  ok(
+    preActivateRes.every((r) => r.release === 'B'),
+    `warm client under Worker A loads consistent Release B graph (${preActivateRes.map((r) => r.release).join(',')})`,
+  );
+
+  // 3. Worker B activates, deletes Release A's cache bucket, claims clients, and precaches Release B.
+  const workerB = boot({ cacheName: 'solistation-releaseB0002', storage });
+  let inFlightB = 0;
+  let maxInFlightB = 0;
+  const modesB = [];
+  workerB.ctx.fetch = async (reqOrUrl, opts) => {
+    if (opts?.cache) {
+      inFlightB++;
+      if (inFlightB > maxInFlightB) maxInFlightB = inFlightB;
+      modesB.push(opts.cache);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlightB--;
+    }
+    return serve(reqOrUrl);
+  };
+  const activateWaits = [];
+  workerB.handlers.activate({ waitUntil: (p) => activateWaits.push(p) });
+  await Promise.all(activateWaits);
+  ok(workerB.self.claimed === true, 'Worker B claims clients on activate');
+  ok(!storage.buckets.has('solistation-releaseA0001'), 'Worker B deletes stale Release A cache bucket');
+
+  const precacheB = [];
+  workerB.handlers.message({
+    data: { precache: [...releaseB.keys()] },
+    waitUntil: (p) => precacheB.push(p),
+  });
+  await Promise.all(precacheB);
+  ok(storage.buckets.get('solistation-releaseB0002')?.size === 4, 'Worker B precaches all Release B assets');
+  ok(maxInFlightB <= 4 && modesB.every((m) => m === 'force-cache'), 'Worker B precache stays bounded and force-cache');
+
+  // 4. Going offline after Release B transition serves consistent Release B HTML and modules.
+  online = false;
+  const offBReqs = [
+    fetchEvt('https://x.test/?offline=1', 'navigate'),
+    fetchEvt('https://x.test/src/main.js', 'cors'),
+    fetchEvt('https://x.test/src/mod.js', 'cors'),
+    fetchEvt('https://x.test/src/newMod.js', 'cors'),
+  ];
+  for (const e of offBReqs) workerB.handlers.fetch(e);
+  const offBRes = await Promise.all(offBReqs.map((e) => e.p));
+  ok(
+    offBRes.every((r) => r.release === 'B'),
+    `offline fallback after transition serves consistent Release B graph (${offBRes.map((r) => r.release).join(',')})`,
+  );
 }
 // Prod mode cache miss respects 206 / opaque exclusion.
 {
