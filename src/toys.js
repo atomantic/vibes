@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp } from './util.js';
-import { ORBIT, DECK } from './starship.js';
+import { ORBIT } from './starship.js';
 import { ROOM } from './room.js';
 import { circuitMedal } from './circuitMedal.js';
 
@@ -8,7 +8,7 @@ import { circuitMedal } from './circuitMedal.js';
 // 1. HARMONIC GRAV-ORB TOY & FLOATING HOLO-HOOPS (Kestrel Bay, Shearwater Concourse & Mining Camp 04)
 // =============================================================================
 export class GravOrbSystem {
-  constructor(scene, starshipInterior, { mats, onBounce = () => {}, onScore = () => {}, camp = null, groundHeight = null } = {}) {
+  constructor(scene, starshipInterior, { onBounce = () => {}, onScore = () => {}, camp = null, groundHeight = null } = {}) {
     this.onBounce = onBounce;
     this.onScore = onScore;
     this.orbs = [];
@@ -728,11 +728,6 @@ export class HarmonicSynth {
     this._timers.push(t);
     return false;
   }
-
-  // Programmatic instant-calibration helper for testing/speedrun
-  solveStep(padIdx) {
-    return this.pressPad(padIdx);
-  }
 }
 
 // ============================================================================
@@ -909,7 +904,6 @@ export class SignalBell {
     this._shimmerDur = 1.15;
     this._strikes = 0;
     this._rung = new Set();
-    this.lastSpecies = null;
     this._full = false;
 
     const ox = origin?.x ?? 0;
@@ -1043,7 +1037,6 @@ export class SignalBell {
   // caller owns codex/milestone bookkeeping.
   ring(speciesIdx) {
     if (!Number.isInteger(speciesIdx) || speciesIdx < 0 || speciesIdx >= SIGNAL_BELL_SPECIES) return;
-    this.lastSpecies = speciesIdx;
     this._strikes += 1;
     this._swingT = 0;
     this._swingAmp = 0.5 + Math.random() * 0.18;
@@ -1067,7 +1060,6 @@ export class SignalBell {
     this._strikes = 0;
     this._rung = new Set();
     this._full = false;
-    this.lastSpecies = null;
     this._pivot.rotation.set(0, 0, 0);
     this._clapper.rotation.set(0, 0, 0);
     this._shimmer.visible = false;

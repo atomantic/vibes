@@ -7,8 +7,16 @@ conventions before changing code.
 ## Shipping
 
 - Commit and push directly to `main`. Pull requests are not needed to merge.
-- During iteration, run `npm run check` and `npm run test:unit` for fast pure-Node checks, or `npm run test:e2e` for the headless-Chrome playthrough.
-- Before pushing, run `npm run check` and `npm test` (which runs `test:unit` then `test:e2e`); both must pass. CI runs `unit` (`npm run check` + `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before deploying.
+- Before pushing, run `npm run check` and `npm test`; both must pass. CI runs
+  `unit` (`npm run check` + `npm run test:unit`) and `e2e` (`npm run test:e2e`)
+  in parallel before deploying.
+- `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
+  `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
+  `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
+  and subdirectories such as `test/helpers/`) and then runs `test/speedrun.mjs`;
+  no `package.json` edit is needed when adding a test file. Use
+  `npm run test:unit` for fast unit-only runs during iteration and
+  `npm run test:e2e` for the browser playthrough alone.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 
