@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp } from './util.js';
-import { ORBIT, DECK } from './starship.js';
+import { ORBIT } from './starship.js';
 import { ROOM } from './room.js';
 import { circuitMedal } from './circuitMedal.js';
 

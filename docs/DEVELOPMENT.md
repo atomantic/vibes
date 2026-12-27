@@ -22,24 +22,12 @@ copy of every file so the game works offline and can be installed as an app.
 ## Checks and tests
 
 ```bash
-npm run check        # syntax check of every module
-npm test             # unit tests (Node) + full playthrough in headless Chrome
+npm run check        # syntax, ES module imports, JSON/HTML assets, CSS, Python scripts & sw.js marker
+npm test             # 40 pure-Node unit tests + full playthrough in headless Chrome
 npm run test:headed  # the playthrough in a visible window
 ```
 
-`npm test` is two layers. The pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`,
-`test/toon.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs` and `test/audio.mjs` —
-run first and need no browser: they cover the seeded-noise primitives, the
-Field Survey Codex (including persistence round-trips and milestone rules),
-the campaign engine (chapters, contextual notes, ranks, MissionManager
-notifications), the way the goal marker leads, the captions, how the rover and
-the shuttle handle, and the fixed-step Sky Run simulation. The headless-Chrome
-playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — is last and
-needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere
-unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`,
-which loads `#/sky` and checks the picker, filters, hash routes, every twist's
-scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle,
-stepping the simulation rather than waiting on the clock.
+`npm test` is two layers. Forty pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`, `test/settings.mjs`, `test/controls.mjs`, `test/serve.mjs`, `test/toon.mjs`, `test/builder.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/landmarks.mjs`, `test/gamepad.mjs`, `test/toys.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs`, `test/spaceMining.mjs`, `test/spaceCombat.mjs`, `test/exo.mjs`, `test/frontier.mjs`, `test/weather.mjs`, `test/worldEvents.mjs`, `test/player.mjs`, `test/ships.mjs`, `test/visorScan.mjs`, `test/baseBuild.mjs`, `test/skills.mjs`, `test/galaxyMap.mjs`, `test/deepSpace.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/armory.mjs`, `test/pack.mjs`, `test/orbital.mjs`, `test/sentries.mjs`, `test/horizon.mjs`, `test/lastLight.mjs`, `test/canvasFilter.mjs`, `test/audio.mjs`, and `test/sw.mjs` (which runs last, after `test/speedrun.mjs`) — need no browser: they cover the seeded-noise primitives, the Field Survey Codex (including persistence round-trips and milestone rules), the campaign engine (chapters, contextual notes, ranks, MissionManager notifications), the way the goal marker leads, the captions, how the rover and the shuttle handle, the fixed-step Sky Run simulation, exo-suit/ship/skill/base-build/visor/frontier systems, and the service worker. The headless-Chrome playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`, which loads `#/sky` and checks the picker, filters, hash routes, every twist's scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle, stepping the simulation rather than waiting on the clock.
 
 The lifecycle pass also runs `test/frontierE2E.mjs` with a synthetic
 standard-mapping DualSense. It starts Last Light, checks the pack, flies
@@ -126,6 +114,14 @@ src/comms.js      captions and chapter cards, on the game clock
 src/companion.js  PIP-1 as company: what it says next, and showing the way on the first day
 src/guide.js      where the goal marker points: the router over doors, stairs, lift and pads, and the way round a hull (pure)
 src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
+src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
+src/shipHull.js   baked rigid shuttle airframe surface columns for walking under and landing on wings
+src/glbLoader.js  lightweight zero-dependency glTF 2.0 binary (.glb) loader mapped to toon mats
+src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
+src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
+src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
+src/baseBuild.js  deployable frontier base tech (beacons, shield pylons, auto-harvesters, jump-pads)
+src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig

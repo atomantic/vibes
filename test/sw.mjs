@@ -8,6 +8,9 @@ const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(e));
 const ok = (c, m) => { if (!c) { failed++; console.error('FAIL', m); } };
 
+// GitHub Pages deploy stamps sw.js by replacing this exact cache marker.
+ok(src.includes("const CACHE = 'solistation-dev';"), 'sw.js keeps deploy cache marker');
+
 function boot({ openFails = false, putFails = false } = {}) {
   const handlers = {};
   const puts = [];
