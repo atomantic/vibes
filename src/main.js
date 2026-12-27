@@ -4014,6 +4014,7 @@ function updateNavMarkers(now) {
 
 // The living surface: animals, the Leviathan, the grass and everything that
 // parts it, and the sun's shadows.
+const _faunaColliders = [];
 function updateSurface(dt, t) {
   const onSurface = camera.position.y < 260 && vault.level(controls.pos) !== 1;
   if (onSurface) {
@@ -4028,8 +4029,18 @@ function updateSurface(dt, t) {
   if (awake) leviathan.roam(dt);
   leviathan.meshes.visible = inAir;
   leviathan.shine(t, night);
-  fauna.update(awake ? dt : 0, t, {
-    visible: inAir, viewer: controls.pos, night, facing: controls.yaw, outdoors: inOpen(),
+  const faunaVisible = outside.group.visible;
+  const outdoors = inOpen();
+  const collide = faunaVisible && (outdoors || controls.mode === 'drive' || controls.mode === 'fly');
+  _faunaColliders.length = 0;
+  if (collide) {
+    if (outdoors) _faunaColliders.push(controls.pos);
+    if (controls.mode === 'drive' || Math.abs(rover.speed) > 0.05 || rover.airborne) _faunaColliders.push(rover.group.position);
+    if (controls.mode === 'fly' || !shuttle.landed) _faunaColliders.push(shuttle.group.position);
+  }
+  fauna.update(awake && faunaVisible ? dt : 0, t, {
+    visible: faunaVisible, viewer: controls.pos, night, facing: controls.yaw, outdoors,
+    collide, colliders: _faunaColliders,
     speed: controls.mode === 'walk' ? controls.vel.length() : 20,
     calm: leviathan.near && !riding, leader: leviathan.near ? leviathan : null,
   });
