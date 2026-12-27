@@ -30,7 +30,41 @@ assert.equal(space.vespera.group.userData.isRelay, true, 'Vespera Shard moonlet 
 assert.equal(space.halcyon.group.userData.isRelay, true, 'Cryo-Comet Halcyon is protected from mining');
 const oreKinds = new Set(space.crystalAsteroids.map((a) => a.userData.ore.item));
 assert.deepEqual([...oreKinds].sort(), ['beryl', 'quartz', 'sungold'], 'all three orbital crystal ores represented');
-assert.ok(space.crystalAsteroids.every((a) => a.children.length === 4), 'each crystal asteroid wears glowing spires');
+assert.equal(space.spireMesh?.isInstancedMesh, true, 'crystal spires are batched into an InstancedMesh');
+assert.equal(space.spireMesh.count, 88, '88 crystal spire instances across 22 crystal asteroids');
+assert.ok(space.crystalAsteroids.every((a) => a.userData.spireCount === 4), 'each crystal asteroid wears 4 glowing spires');
+
+// 1b. Regression guard: orbital space stays batched under draw-call and mesh budgets
+const layer0 = new THREE.Layers();
+layer0.set(0);
+const layer1 = new THREE.Layers();
+layer1.set(1);
+let totalMeshes = 0;
+let normalPassDraws = 0;
+let scenePassDraws = 0;
+space.group.traverse((obj) => {
+  if (!obj.isMesh) return;
+  totalMeshes += 1;
+  if (obj.layers.test(layer0)) normalPassDraws += 1;
+  if (obj.layers.test(layer0) || obj.layers.test(layer1)) scenePassDraws += 1;
+});
+const worstCaseTwoPassDraws = normalPassDraws + scenePassDraws;
+assert.ok(totalMeshes <= 27, `space.group should stay <= 27 meshes (got ${totalMeshes})`);
+assert.ok(worstCaseTwoPassDraws <= 45, `worst-case two-pass draw calls should stay <= 45 (got ${worstCaseTwoPassDraws})`);
+assert.ok(space.rockBatches.every((b) => b.isInstancedMesh && b.layers.test(layer0)), 'asteroid rock batches stay on layer 0 for toon outlines');
+
+// 1c. updateAsteroids skips instance matrix uploads when space.group.visible is false
+space.group.visible = false;
+const prevRockVersions = space.rockBatches.map((b) => b.instanceMatrix.version);
+const prevSpireVersion = space.spireMesh.instanceMatrix.version;
+space.updateAsteroids(1 / 30);
+assert.deepEqual(
+  space.rockBatches.map((b) => b.instanceMatrix.version),
+  prevRockVersions,
+  'skips rock instanceMatrix uploads when space.group is hidden',
+);
+assert.equal(space.spireMesh.instanceMatrix.version, prevSpireVersion, 'skips spire instanceMatrix uploads when space.group is hidden');
+space.group.visible = true;
 
 // 2. Targeting lock, twin pulse cannon fire, asteroid crack & Field Pack harvest
 const codex = new Codex();
@@ -87,6 +121,22 @@ assert.ok(events.some((e) => e.ev === 'asteroidCrack'), 'asteroidCrack event fir
 assert.equal(harvests.length, 1, 'onHarvest fired once');
 assert.ok(miner.shardMesh.count > 0 && miner.ringMesh.count > 0, 'fracture shards and shockwave ring spawned');
 
+const instMat = new THREE.Matrix4();
+const instPos = new THREE.Vector3();
+const instQuat = new THREE.Quaternion();
+const instScale = new THREE.Vector3();
+const instanceScaleMag = (mesh, idx) => {
+  mesh.getMatrixAt(idx, instMat);
+  instMat.decompose(instPos, instQuat, instScale);
+  return instScale.length();
+};
+
+space.updateAsteroids(1 / 30);
+assert.equal(instanceScaleMag(space.rockBatches[0], 0), 0, 'cracked asteroid rock instance collapses to zero scale');
+for (let k = 0; k < 4; k++) {
+  assert.equal(instanceScaleMag(space.spireMesh, k), 0, `cracked asteroid spire instance ${k} collapses to zero scale`);
+}
+
 // Relay remains immune even if bolts pass right through it
 const prevVisible = space.relay.visible;
 for (let i = 0; i < 20; i++) miner.update(1 / 30, { active: true, firing: true, shuttle: relayShuttle });
@@ -97,6 +147,10 @@ miner.reset();
 assert.equal(targetAst.userData.cracked, false, 'reset restores cracked flag');
 assert.equal(targetAst.visible, true, 'reset restores asteroid visibility');
 assert.equal(targetAst.userData.hp, targetAst.userData.maxHp, 'reset restores asteroid HP');
+assert.ok(instanceScaleMag(space.rockBatches[0], 0) > 0, 'reset immediately restores rock instance transform');
+for (let k = 0; k < 4; k++) {
+  assert.ok(instanceScaleMag(space.spireMesh, k) > 0, `reset immediately restores spire instance ${k} transform`);
+}
 assert.equal(miner.crackedCount, 0);
 assert.equal(miner.boltMesh.count, 0);
 assert.equal(miner.shardMesh.count, 0);
