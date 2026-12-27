@@ -205,7 +205,8 @@ const TOUCH_CONTROLS = [
   ['SURVEY', 'Field Survey Codex'],
   ['MAP', 'Survey Map'],
   ['HELP', 'Mission Help &amp; Hints'],
-  ['PAUSE', 'Settings, Synth &amp; Photo Mode'],
+  ['HUB', 'Skills, Galaxy, World, Synth &amp; Photo Mode'],
+  ['PAUSE', 'Resume, Settings, Controls &amp; Title'],
 ];
 const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
 
@@ -383,6 +384,7 @@ export class UI {
     bindClick('packClose', () => this.togglePack(false));
     this.packModal?.addEventListener('click', (e) => { if (e.target === this.packModal) this.togglePack(false); });
     bindClick('synthBtn', () => this.toggleSynth());
+    bindClick('openSynthPanel', () => { this.togglePanel(false); this.toggleSynth(true); });
     bindClick('synthClose', () => this.toggleSynth(false));
     bindClick('synthCalibrateBtn', () => {
       this._clearSynthChord();
@@ -401,6 +403,7 @@ export class UI {
     bindClick('codexBtn', () => this.toggleCodex());
     bindClick('codexClose', () => this.toggleCodex(false));
     bindClick('photoBtn', () => this.togglePhotoMode());
+    bindClick('openPhotoPanel', () => { this.togglePanel(false); this.togglePhotoMode(true); });
     const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     this.photoFilterBtn?.addEventListener('click', () => {

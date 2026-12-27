@@ -201,6 +201,20 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   })()`);
   check('lifecycle: closing Synth cancels all preview chord notes', chord.afterClose === 0, chord.afterClose);
   check('lifecycle: preview chord is ignored during calibration', chord.duringCalibration === 0, chord.duringCalibration);
+  // Touch / narrow-viewport path: Synth and Photo Mode reachable via Command Hub -> World & Travel without keyboard shortcuts.
+  await click('infoBtn');
+  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub via infoBtn');
+  await ev(`document.querySelector('[data-hub-tab="world"]').click()`);
+  await click('openSynthPanel');
+  check('lifecycle: Command Hub opens Crystal Synth and closes Hub', await visible('synthModal') && !(await visible('panel')));
+  await click('synthClose');
+  await click('infoBtn');
+  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub reopened via infoBtn');
+  await ev(`document.querySelector('[data-hub-tab="world"]').click()`);
+  await click('openPhotoPanel');
+  check('lifecycle: Command Hub opens Photo Mode and closes Hub', await ev(`document.body.classList.contains('photo-mode')`) && !(await visible('panel')));
+  await click('photoExitBtn');
+  check('lifecycle: Photo Mode exits cleanly via button', !(await ev(`document.body.classList.contains('photo-mode')`)));
   await ev(`document.getElementById('scene').focus()`);
   await ev(`(() => { const f = document.getElementById('fov'); f.value = '85'; f.dispatchEvent(new Event('input', { bubbles: true }));
     const music = document.getElementById('musicLevel'); music.value = '0.42'; music.dispatchEvent(new Event('input', { bubbles: true }));

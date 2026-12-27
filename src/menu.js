@@ -28,12 +28,12 @@ function controlRows(profile = 'xbox') {
     ['Fly · descend · brake', 'W A S D · Shift · X', `Left stick · ↓ · ${g.LT}`, 'Left thumb · DOWN'],
     ['Boost · barrel roll · light', 'R · Z · L', `${g.B} · ${g.RB} · ${g.L3}`, 'Push left thumb further'],
     ['Fire · missiles · swap weapon', 'Left / right mouse · C', `${g.RT} · ← · ${g.X}`, '—'],
-    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'Galaxy'],
+    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'HUB → Galaxy'],
     ['Survey map · select · pin', 'N · ←/→ · Enter', `← on surface · ${g.LB}/${g.RB} · ${g.X}`, 'MAP · tap'],
     ['Field Survey Codex', 'K', `Hold ${g.LT}, then ↑ outdoors`, 'SURVEY'],
-    ['Tracker · crystal synth', 'J · H', '↑ indoors · ↓ on foot', '◆ goal · pause menu'],
-    ['Photo · outside view', 'P · O', '→ · ← on Shearwater', 'Pause menu · Settings'],
-    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Hub'],
+    ['Tracker · crystal synth', 'J · H', '↑ indoors · ↓ on foot', '◆ goal · HUB → World'],
+    ['Photo · outside view', 'P · O', '→ · ← on Shearwater', 'HUB → World'],
+    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'HUB'],
     ['Mission help · pause', '? · Esc', 'Help · Pause', 'HELP · ❚❚'],
   ];
 }
