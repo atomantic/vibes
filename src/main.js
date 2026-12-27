@@ -3499,7 +3499,8 @@ async function build() {
   SunShadow.mark(biomes.group);
   baseBuild = new BaseBuilder(scene, {
     mats,
-    ground: groundHeight,
+    // Mesa summits included: the pads check height, and tech below the rock is lost.
+    ground: surfaceAt,
     persist: !speedrunActive,
   });
   visorScanner = new VisorScanner({

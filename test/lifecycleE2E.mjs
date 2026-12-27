@@ -68,6 +68,30 @@ function syncAcrossTabs(key) {
   return results;
 }
 
+// Run in the page. Stands on a mesa summit and deploys a jump-pad through the Field Pack.
+async function deployOnSummit() {
+  const { groundHeight } = await import('/src/outside.js');
+  const l = window.__lilac;
+  const { controls, outside, baseBuild, pack, ui, THREE } = l;
+  const mesa = outside.blockers.find((b) => b.mesa && outside.mesaTop(b.x, b.z) > groundHeight(b.x, b.z) + 6);
+  const top = outside.mesaTop(mesa.x, mesa.z);
+  const tick = (n) => { for (let i = 0; i < n; i++) l.tickWorld(1 / 30); };
+  l.intro.finish(true);
+  controls.teleport(new THREE.Vector3(mesa.x, top, mesa.z), 0, 0);
+  l.camera.position.set(mesa.x, top + 1.7, mesa.z);
+  tick(5);
+  pack.add('ferrite', 20);
+  pack.add('sungold', 10);
+  ui.togglePack(true);
+  document.querySelector('[data-pack-tab="tech"]').click();
+  document.querySelector('[data-deploy="jumppad"]').click();
+  const pad = baseBuild.items.at(-1);
+  if (pad?.kind !== 'jumppad') return { deployed: false, zone: controls.zone };
+  let peak = controls.pos.y;
+  for (let i = 0; i < 20; i++) { tick(1); peak = Math.max(peak, controls.pos.y); }
+  return { deployed: true, x: pad.pos.x, z: pad.pos.z, y: pad.pos.y, top: outside.mesaTop(pad.pos.x, pad.pos.z), rise: peak - top };
+}
+
 export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
@@ -637,5 +661,21 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
 
   checks.push(...await ev(`(${flyFrontier.toString()})()`));
   checks.push(...await ev(`(${syncAcrossTabs.toString()})(${JSON.stringify(CODEX_KEY)})`));
+
+  // Tech deployed on a mesa summit sits on the rock, launches, and stays there after a reload (#404).
+  // A fresh boot: the phases above can leave the player flying in space.
+  await boot();
+  await click(await visible('titleContinue') ? 'titleContinue' : 'titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading', 'play to start');
+  const summit = await ev(`(${deployOnSummit.toString()})()`);
+  check('lifecycle: a jump-pad deployed on a mesa summit sits on it and launches',
+    summit.deployed && Math.abs(summit.y - summit.top) < 0.01 && summit.rise > 5, JSON.stringify(summit));
+  await boot();
+  const reloadedPad = await ev(`(() => {
+    const pad = window.__lilac.baseBuild.items.find((o) => o.kind === 'jumppad');
+    return pad && { y: pad.pos.y, top: window.__lilac.outside.mesaTop(pad.pos.x, pad.pos.z) };
+  })()`);
+  check('lifecycle: after a reload the jump-pad is still on the summit',
+    reloadedPad && Math.abs(reloadedPad.y - reloadedPad.top) < 0.01, JSON.stringify(reloadedPad));
   return checks;
 }
