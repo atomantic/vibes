@@ -576,7 +576,7 @@ export class Gear {
 
   // How far the view ray runs before it meets the ground or a mesa.
   cover(origin, dir, range) {
-    return this.controls?.obstacles ? traceCover(this.controls.obstacles, origin, dir, range) : null;
+    return this.controls?.obstacles ? traceCover(this.controls._getObstacleIndex?.() ?? this.controls.obstacles, origin, dir, range) : null;
   }
 
   _reach(range, step = 0.75) {

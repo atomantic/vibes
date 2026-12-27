@@ -5,6 +5,19 @@
 import { trapFocus, releaseFocus } from './focusTrap.js';
 import { isTouch } from './touchText.js';
 import { getMenuControlRows } from './controlsRegistry.js';
+import { storage, STORAGE_STATES } from './storage.js';
+
+const STORAGE_BADGES = {
+  [STORAGE_STATES.OK]: 'LOCAL SAVE',
+  [STORAGE_STATES.UNAVAILABLE]: 'SESSION ONLY',
+  [STORAGE_STATES.QUOTA_EXCEEDED]: 'STORAGE FULL',
+  [STORAGE_STATES.CORRUPT]: 'SAVE CORRUPT',
+};
+
+const STORAGE_NOTES = {
+  [STORAGE_STATES.UNAVAILABLE]: 'Browser storage is blocked — progress lasts for this session only.',
+  [STORAGE_STATES.QUOTA_EXCEEDED]: 'Browser storage is full — new progress cannot be saved to disk.',
+};
 
 const MENU_ITEMS = 'button, a[href]';
 
@@ -15,14 +28,24 @@ export class Menu {
     this.titleEl = $('titleScreen');
     this.pauseEl = $('pauseMenu');
     this.titleStatus = $('titleStatus');
+    this.storageBadge = $('titleStorageBadge');
+    this.storageNote = $('titleStorageNote');
+    this.recoveryBanner = $('titleRecoveryBanner');
+    this.recoveryCopyBtn = $('titleRecoveryCopy');
+    this.recoveryDownloadBtn = $('titleRecoveryDownload');
+    this.recoveryResetBtn = $('titleRecoveryReset');
     this.continueBtn = $('titleContinue');
     this.newBtn = $('titleNew');
+    this.operationBtn = $('titleOperation');
     this.replayBtn = $('titleReplay');
     this.fullscreenBtns = [$('titleFullscreen'), $('pauseFullscreen')].filter(Boolean);
     this._confirmNew = false;
     this._hasSave = false;
     this._padProfile = 'xbox';
+    this._copyTimer = 0;
+    this._downloadTimer = 0;
     this._renderControlsTable();
+    this.setStorageStatus(storage.status);
 
     const on = (id, fn) => $(id)?.addEventListener('click', fn);
     this.newBtn.addEventListener('blur', () => {
@@ -31,8 +54,12 @@ export class Menu {
       this.newBtn.textContent = 'New expedition';
       this.newBtn.classList.remove('danger');
     });
-    on('titleContinue', () => handlers.onStart('continue'));
+    on('titleContinue', () => {
+      if (storage.writeLocked) return;
+      handlers.onStart('continue');
+    });
     on('titleNew', () => {
+      if (storage.writeLocked) return;
       if (this._hasSave && !this._confirmNew) {
         this._confirmNew = true;
         this.newBtn.textContent = 'Erase progress and start over?';
@@ -41,10 +68,22 @@ export class Menu {
       }
       handlers.onStart('new');
     });
-    on('titleOperation', () => handlers.onOperation());
-    on('titleReplay', () => handlers.onStart('replay'));
+    on('titleOperation', () => {
+      if (storage.writeLocked) return;
+      handlers.onOperation();
+    });
+    on('titleReplay', () => {
+      if (storage.writeLocked) return;
+      handlers.onStart('replay');
+    });
     on('titleHow', () => this._showTitleControls(true));
     on('titleClose', () => this._showTitleControls(false));
+    on('titleRecoveryCopy', () => this._copyCorruptBackup());
+    on('titleRecoveryDownload', () => this._downloadCorruptBackup());
+    on('titleRecoveryReset', () => {
+      handlers.onClearCorruptSave?.();
+      if (this.titleOpen) this.newBtn?.focus({ preventScroll: true });
+    });
     this.titleEl.addEventListener('keydown', e => {
       if (e.code === 'Escape' && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
       if (e.code.startsWith('Arrow')) {
@@ -135,6 +174,7 @@ export class Menu {
   showTitle(save) {
     if (!this.titleEl) return;
     this._renderSave(save);
+    this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
     if (this.pauseEl) {
       this.pauseEl.hidden = true;
@@ -143,7 +183,107 @@ export class Menu {
     this.titleEl.hidden = false;
     this.titleEl.classList.remove('leaving');
     this._sync();
-    trapFocus(this.titleEl, { initial: save ? this.continueBtn : this.newBtn, returnTo: null });
+    const initial = storage.writeLocked
+      ? (this.recoveryCopyBtn || this.recoveryResetBtn)
+      : (save ? this.continueBtn : this.newBtn);
+    trapFocus(this.titleEl, { initial, returnTo: null });
+  }
+
+  setStorageStatus(status = storage.status) {
+    const state = Object.hasOwn(STORAGE_BADGES, status) ? status : STORAGE_STATES.OK;
+    const locked = state === STORAGE_STATES.CORRUPT || storage.writeLocked;
+    if (this.storageBadge) {
+      this.storageBadge.textContent = STORAGE_BADGES[state];
+      this.storageBadge.dataset.status = state;
+    }
+    if (this.storageNote) {
+      const note = STORAGE_NOTES[state] || '';
+      this.storageNote.textContent = note;
+      this.storageNote.hidden = !note;
+    }
+    for (const btn of [this.continueBtn, this.newBtn, this.operationBtn, this.replayBtn]) {
+      if (!btn) continue;
+      btn.disabled = locked;
+      if (locked) btn.setAttribute('aria-disabled', 'true');
+      else btn.removeAttribute('aria-disabled');
+    }
+    if (locked && this._confirmNew && this.newBtn) {
+      this._confirmNew = false;
+      this.newBtn.textContent = this._hasSave ? 'New expedition' : 'Begin expedition';
+      this.newBtn.classList.remove('danger');
+    }
+    if (this.recoveryBanner) {
+      const wasVisible = !this.recoveryBanner.hidden;
+      const show = state === STORAGE_STATES.CORRUPT;
+      this.recoveryBanner.hidden = !show;
+      if (this.titleOpen) {
+        const active = document.activeElement;
+        if (locked && active?.disabled && this.titleEl.contains(active)) {
+          (this.recoveryCopyBtn || this.recoveryResetBtn)?.focus({ preventScroll: true });
+        } else if (wasVisible && !show && this.recoveryBanner.contains(active)) {
+          (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  _getCorruptBackup() {
+    return this.handlers.getCorruptBackup?.() ?? storage.corruptBackup ?? '';
+  }
+
+  _copyCorruptBackup() {
+    const btn = this.recoveryCopyBtn;
+    if (!btn) return;
+    const raw = this._getCorruptBackup();
+    const flash = (label) => {
+      btn.textContent = label;
+      clearTimeout(this._copyTimer);
+      this._copyTimer = setTimeout(() => { btn.textContent = 'Copy backup'; }, 2000);
+    };
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = raw;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand?.('copy');
+        ta.remove();
+        flash(ok ? 'Copied backup' : 'Copy failed');
+      } catch {
+        flash('Copy failed');
+      }
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(raw).then(() => flash('Copied backup'), fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
+  _downloadCorruptBackup() {
+    const btn = this.recoveryDownloadBtn;
+    const raw = this._getCorruptBackup();
+    try {
+      const blob = new Blob([raw], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'solistation-save-backup.txt';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (btn) {
+        btn.textContent = 'Downloaded';
+        clearTimeout(this._downloadTimer);
+        this._downloadTimer = setTimeout(() => { btn.textContent = 'Download backup'; }, 2000);
+      }
+    } catch {
+      if (btn) btn.textContent = 'Download failed';
+    }
   }
 
   // Another tab changed the stored expedition while the title is open: redraw
@@ -153,7 +293,12 @@ export class Menu {
     if (!this.titleOpen) return;
     const had = document.activeElement;
     this._renderSave(save);
-    if (had?.hidden && this.titleEl.contains(had)) this.newBtn.focus({ preventScroll: true });
+    if ((had?.hidden || had?.disabled) && this.titleEl.contains(had)) {
+      const target = storage.writeLocked
+        ? (this.recoveryCopyBtn || this.recoveryResetBtn)
+        : (this._hasSave ? this.continueBtn : this.newBtn);
+      target?.focus({ preventScroll: true });
+    }
   }
 
   _renderSave(save) {
@@ -216,9 +361,10 @@ export class Menu {
   activate() {
     const root = this.titleOpen ? this.titleEl : this.pauseOpen ? this.pauseEl : null;
     if (!root) return;
-    const el = root.contains(document.activeElement) && document.activeElement.matches(MENU_ITEMS)
-      ? document.activeElement
-      : root.querySelector('button:not([hidden])');
+    const active = document.activeElement;
+    const el = root.contains(active) && active.matches(MENU_ITEMS) && !active.disabled
+      ? active
+      : root.querySelector('button:not([hidden]):not(:disabled)');
     el?.click();
   }
 }

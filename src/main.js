@@ -27,6 +27,7 @@ import { UI, DEFAULTS, loadSettings, saveSettings, clearSettings, showFaultOverl
 import { Sound } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
+import { storage, STORAGE_STATES } from './storage.js';
 import { ScreenManager, createWorldScreens } from './screens.js';
 import { Interactables } from './interact.js';
 import { LivingWorld } from './life.js';
@@ -1057,22 +1058,21 @@ function setPaused(on, { lock = true } = {}) {
 
 // --- where you left off
 function savePosition() {
-  if (speedrunActive || debugNoSave || saveClearedExternally || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault.riding || intro.running) return;
   // A pagehide can beat another tab's storage events: read the codex now so a
   // new expedition started there (codex.onReload) stops this stale write.
   codex?.syncFromStorage();
   if (saveClearedExternally) return;
-  try {
-    const { x, y, z } = controls.pos;
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ x, y, z, yaw: controls.yaw, pitch: controls.pitch }));
-  } catch { /* storage unavailable */ }
+  const { x, y, z } = controls.pos;
+  storage.setJSON(SAVE_KEY, { x, y, z, yaw: controls.yaw, pitch: controls.pitch });
 }
 
 function loadPosition() {
   try {
-    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    const res = storage.getJSON(SAVE_KEY);
+    const d = res.ok ? res.value : null;
     if (!d || ![d.x, d.y, d.z, d.yaw, d.pitch].every(Number.isFinite)) return null;
     // Saves from before the wreck had a floor may be inside its buried bow.
     // Keep the original horizontal position and any open space under the stern.
@@ -1092,8 +1092,8 @@ function loadPosition() {
 function titleSummary() {
   const sum = codex.summary();
   // the bay is logged the moment the expedition is entered, so it alone is not progress
-  let hasPosition = false;
-  try { hasPosition = Boolean(localStorage.getItem(SAVE_KEY)); } catch { /* ignore */ }
+  const posRes = storage.getItem(SAVE_KEY);
+  const hasPosition = Boolean(posRes.ok && posRes.value);
   if (sum.score <= 1 && !hasPosition && !codex.gear.size && !codex.dispatches.size) return null;
   const st = missions.evaluate();
   return {
@@ -1212,6 +1212,7 @@ function parkVehicles() {
 }
 
 function resetExpedition() {
+  if (storage.writeLocked) return;
   ui.closeAllOverlays();
   intro?.stop();
   dawn?.stop();
@@ -1222,7 +1223,7 @@ function resetExpedition() {
   finale?.reset();
   sound?.setFinale?.(false);
   starship?.setHarmonicDawn(false);
-  if (!speedrunActive) try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+  if (!speedrunActive) storage.removeItem(SAVE_KEY);
   circuit?.reset();
   echoShards?.reset();
   bell?.reset();
@@ -1308,6 +1309,7 @@ function endEva({ instant = false } = {}) {
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
+  if (storage.writeLocked) return;
   const fresh = !titleSummary();
   if (fresh) {
     if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
@@ -1395,6 +1397,7 @@ function signalGoals(id, flying) {
 }
 
 function startExpedition(kind) {
+  if (storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind !== 'replay' && (firstEntry || left);
   firstEntry = false;
@@ -2560,8 +2563,8 @@ function registerWorldInteractables() {
 }
 
 async function build() {
-  codex = new Codex();
-  codex.persist = !speedrunActive;
+  if (!speedrunActive) storage.probe();
+  codex = new Codex({ persist: !speedrunActive });
   missions = new MissionManager(codex, {
     onChapterComplete: (ch, state, completed) => {
       const last = completed[completed.length - 1];
@@ -2722,6 +2725,7 @@ async function build() {
       clearSettings();
       if (skyRun) skyRun.clearSavedProgress();
       else clearSkyRunData();
+      if (storage.writeLocked) storage.clearCorrupt();
       resetExpedition();
       userSet.clear();
       ui.sync();
@@ -2737,6 +2741,12 @@ async function build() {
   menu = new Menu({
     onStart: startExpedition,
     onOperation: startOperation,
+    onClearCorruptSave: () => {
+      storage.clearCorrupt();
+      resetExpedition();
+      menu.setStorageStatus(storage.status);
+      menu.updateTitleSave(titleSummary());
+    },
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
     onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
@@ -2751,6 +2761,18 @@ async function build() {
     onTitle: () => { menu.showPause(false); openTitle(); },
     onChange: () => ui._notifyModal(),
   });
+  storage.subscribe(({ status }) => {
+    menu?.setStorageStatus(status);
+  });
+  storage.onWriteWarning(({ status }) => {
+    if (speedrunActive) return;
+    if (status === STORAGE_STATES.QUOTA_EXCEEDED) {
+      ui.showToast('STORAGE FULL', 'Browser storage is full — new progress is kept for this session only.', 'amber');
+    } else {
+      ui.showToast('SESSION ONLY', 'Browser storage is unavailable — progress lasts for this session only.', 'amber');
+    }
+  });
+  menu.setStorageStatus(storage.status);
 
   codex.onNotify = (kicker, body) => {
     const isMilestone = kicker.includes('MILESTONE');
@@ -3565,7 +3587,6 @@ async function build() {
     if (menu.pauseOpen) { setPaused(false, { lock: false }); return; }
     if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
     if (ui.photoMode) { ui.togglePhotoMode(false); return; }
-    if (!ui.panel.hidden) { ui.togglePanel(false); return; }
     setPaused(true);
   }, true);
   document.addEventListener('pointerlockchange', () => {
@@ -3731,7 +3752,7 @@ async function build() {
       get skyRun() { return skyRun; }, controls, renderer, scene, camera, settings, mats, toon, post, outside, space, orbitBackdrop, THREE,
       rover, shuttle, spaceMiner, spaceCombat, ship, starship, pod, vault, rideLift, intro, dawn, comms, pip, crew, wakeCrew, sound, codex, screens, interactables, life,
       missions, pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, deepSpace, fieldSurvey, exoFx, frontier, weather, worldEvents, trophies, kitHud, meadow, sunShadow, fauna, leviathan, leapOff, drawMap, getSun: sunNow,
-      orbs, circuit, finale, synth, echoShards, bell, ui, menu, gamepad, eva, setPaused, openTitle, beginEva, endEva,
+      orbs, circuit, finale, synth, echoShards, bell, ui, menu, storage, gamepad, eva, setPaused, openTitle, beginEva, endEva,
       goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle, triggerHarmonicDawn,
       updateGoal, get way() { return way; }, get pinned() { return pinned; },
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,

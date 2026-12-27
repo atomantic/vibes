@@ -6,8 +6,15 @@ conventions before changing code.
 
 ## Shipping
 
+- Activate local git hooks once per clone with `npm run hooks:install` (also
+  run automatically on `npm install` via `prepare`). `.githooks/pre-commit`
+  syntax-checks staged `.js`/`.mjs` files with `node --check`, and
+  `.githooks/pre-push` enforces CI parity (`.github/workflows/ci.yml`) by
+  running `npm run check` and `npm test` before pushes to `main` (and
+  `npm run check` on non-`main` branches).
 - Commit and push directly to `main`. Pull requests are not needed to merge.
-- Before pushing, run `npm run check` and `npm test`; both must pass.
+- Before pushing, run `npm run check` and `npm test`; both must pass
+  (enforced automatically by `.githooks/pre-push` when hooks are installed).
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
   `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
   `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
@@ -15,6 +22,7 @@ conventions before changing code.
   no `package.json` edit is needed when adding a test file. Use
   `npm run test:unit` for fast unit-only runs during iteration and
   `npm run test:e2e` for the browser playthrough alone.
+- To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 
