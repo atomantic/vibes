@@ -3077,7 +3077,6 @@ async function build() {
   if (faulted) return;
   sound = new Sound();
   sound.registerZones(ZONES);
-  sound.prepare();
   synth = new HarmonicSynth({
     sound,
     codex,
