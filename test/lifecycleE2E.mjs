@@ -474,11 +474,13 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   check('lifecycle: confirmation keeps progress and Title', (await store(SAVE_KEY)) !== null && await visible('titleScreen'));
 
   // The opening plays again over a saved expedition, and quitting it half way costs nothing.
-  const kept = () => ev(`JSON.stringify([window.__lilac.codex.summary().score, localStorage.getItem('${SAVE_KEY}')])`);
+  const kept = () => ev(`[window.__lilac.codex.summary().score, localStorage.getItem('${SAVE_KEY}')]`);
   const before = await kept();
   await click('titleReplay');
   await waitFor(`window.__lilac.intro.running && !window.__lilac.menu.titleOpen`, 'the opening to play again');
-  check('lifecycle: Replay intro wakes in the vault with all progress kept', await ev('window.__lilac.controls.pos.y < -7') && (await kept()) === before, `${before} -> ${await kept()}`);
+  const inVault = await ev('window.__lilac.controls.pos.y < -7'), replayed = await kept();
+  // The score may rise: an opening skipped before its first frame leaves the vault to be logged now.
+  check('lifecycle: Replay intro wakes in the vault with all progress kept', inVault && replayed[0] >= before[0] && replayed[1] === before[1], `${JSON.stringify(before)} -> ${JSON.stringify(replayed)}`);
   await ev('window.__lilac.openTitle()');
   await click('titleContinue');
   await waitFor(`!window.__lilac.menu.titleOpen`, 'Title to close on a replayed opening');
