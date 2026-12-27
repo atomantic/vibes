@@ -123,3 +123,23 @@ assert.ok(pulseRefilled >= 0.4, 'fracturing crystal asteroid recharges Pulse Eng
 console.log('spaceMining: pulse cannon, phase mining beam, Tritium fuel & asteroid harvest passed');
 
 console.log('spaceMining: crystalline asteroid & pulse cannon tests passed');
+
+// 5. A missile that leaves an asteroid intact produces a ring and no hit event.
+const missileAsteroid = new THREE.Group();
+missileAsteroid.position.set(70, 0, 0);
+missileAsteroid.userData = { r: 5, hp: 4, maxHp: 4 };
+const missileEvents = [];
+const missileMiner = new SpaceMiner(scene, {
+  space: { asteroids: [missileAsteroid] },
+  onEvent: (ev) => missileEvents.push(ev),
+});
+missileMiner.setShipSpec({ missiles: [[7.5, 0, 0]] });
+const missileShuttle = { group: new THREE.Group(), forward: shuttle.forward };
+missileMiner.update(0.25, { active: true, missile: true, shuttle: missileShuttle });
+assert.equal(missileAsteroid.userData.hp, 1, 'one missile deals three damage');
+assert.equal(missileAsteroid.visible, true, 'surviving asteroid stays visible');
+assert.equal(missileAsteroid.userData.hitFlash, undefined, 'missile does not flash the asteroid');
+assert.deepEqual(missileEvents, ['missile'], 'surviving missile hit has no asteroidHit event');
+assert.ok(missileMiner.ringMesh.count > 0, 'missile impact creates a ring');
+assert.equal(missileMiner.shardMesh.count, 0, 'surviving missile hit creates no shards');
+console.log('spaceMining: missile impact on a surviving asteroid passed');
