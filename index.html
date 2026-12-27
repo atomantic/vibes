@@ -32,7 +32,7 @@
         <span id="zoneTag" class="zone-tag">OBSERVATION BAY</span>
       </div>
       <div class="top-actions">
-        <button id="skillsBtn" class="pill-btn skills-pill" type="button" title="Exo-Suit Skills &amp; Command Hub (U)">
+        <button id="skillsBtn" class="pill-btn skills-pill" type="button" aria-expanded="false" title="Exo-Suit Skills &amp; Command Hub (U)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM7 13l5-6 5 6M9 17l3-4 3 4" /></svg><span>SKILLS</span><span id="skillsSpBadge" class="sp-badge" hidden>1 SP</span>
         </button>
         <button id="missionBtn" class="pill-btn mission-pill" type="button" aria-expanded="false" title="Toggle Mission Tracker (J)">
@@ -45,7 +45,7 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13.5c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5V20" /></svg>
           <span>SURVEY</span><span id="codexBadge">0/0</span>
         </button>
-        <button id="galaxyBtn" class="pill-btn galaxy-pill" type="button" title="Universe &amp; Galaxy Map (Y)">
+        <button id="galaxyBtn" class="pill-btn galaxy-pill" type="button" aria-expanded="false" title="Universe &amp; Galaxy Map (Y)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17C-5 10 14-1 20 7s-7 17-14 12c-6-5 2-13 8-10 5 3-2 8-4 4" /></svg><span>GALAXY</span>
         </button>
         <button id="mapBtn" class="pill-btn map-pill" type="button" title="Survey map (N)">
@@ -170,12 +170,12 @@
           </div>
           <nav class="hub-tabs" role="tablist" aria-label="Command Hub sections">
             <span class="hub-bumper pad-only" id="hubBumperL">L1</span>
-            <button class="hub-tab active" role="tab" aria-selected="true" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="starship" type="button">STARSHIP</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="settings" type="button">SETTINGS</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="controls" type="button">CONTROLS</button>
+            <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" aria-controls="hubPaneSkills" tabindex="0" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
+            <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubPaneStarship" tabindex="-1" data-hub-tab="starship" type="button">STARSHIP</button>
+            <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubPaneGalaxy" tabindex="-1" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
+            <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubPaneWorld" tabindex="-1" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
+            <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubPaneSettings" tabindex="-1" data-hub-tab="settings" type="button">SETTINGS</button>
+            <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubPaneControls" tabindex="-1" data-hub-tab="controls" type="button">CONTROLS</button>
             <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
           </nav>
           <div class="hub-head-actions">
@@ -189,7 +189,7 @@
 
         <div id="hubBody" class="hub-body">
           <!-- TAB 1: CHARACTER DEVELOPMENT, SKILL TREE & EXO-SUIT LOADOUT -->
-          <section class="hub-pane" data-hub-pane="skills">
+          <section id="hubPaneSkills" class="hub-pane" role="tabpanel" aria-labelledby="hubTabSkills" data-hub-pane="skills">
             <div class="hub-skills-layout">
               <div class="hub-skills-main">
                 <div class="hub-xp-card">
@@ -235,7 +235,7 @@
           </section>
 
           <!-- TAB 2: STARSHIP FLEET HANGAR, STATS & LIVERY -->
-          <section class="hub-pane" data-hub-pane="starship" hidden>
+          <section id="hubPaneStarship" class="hub-pane" role="tabpanel" aria-labelledby="hubTabStarship" data-hub-pane="starship" hidden>
             <div class="ship-hangar-layout">
               <div class="ship-hangar-main">
                 <div class="hub-card ship-hero-card">
@@ -295,7 +295,7 @@
           </section>
 
           <!-- TAB 3: INTERACTIVE 3D UNIVERSE & GALAXY MAP -->
-          <section class="hub-pane" data-hub-pane="galaxy" hidden>
+          <section id="hubPaneGalaxy" class="hub-pane" role="tabpanel" aria-labelledby="hubTabGalaxy" data-hub-pane="galaxy" hidden>
             <div class="galaxy-layout">
               <div class="galaxy-stage">
                 <div class="galaxy-bar">
@@ -329,7 +329,7 @@
           </section>
 
           <!-- TAB 3: WORLD, VEHICLES, FAST TRAVEL & TOOLS -->
-          <section class="hub-pane" data-hub-pane="world" hidden>
+          <section id="hubPaneWorld" class="hub-pane" role="tabpanel" aria-labelledby="hubTabWorld" data-hub-pane="world" hidden>
             <div class="hub-grid-3">
               <div class="hub-card">
                 <div class="hub-sec-kicker">VEHICLES &amp; TRANSIT</div>
@@ -399,7 +399,7 @@
           </section>
 
           <!-- TAB 3: AAA CATEGORIZED SETTINGS -->
-          <section class="hub-pane" data-hub-pane="settings" hidden>
+          <section id="hubPaneSettings" class="hub-pane" role="tabpanel" aria-labelledby="hubTabSettings" data-hub-pane="settings" hidden>
             <div class="hub-grid-2">
               <div class="hub-card">
                 <div class="hub-sec-kicker">GAMEPLAY &amp; CONTROLS</div>
@@ -519,7 +519,7 @@
           </section>
 
           <!-- TAB 4: BORDERLANDS 4 PS5 DUALSENSE / XBOX / KEYBOARD CONTROLS -->
-          <section class="hub-pane" data-hub-pane="controls" hidden>
+          <section id="hubPaneControls" class="hub-pane" role="tabpanel" aria-labelledby="hubTabControls" data-hub-pane="controls" hidden>
             <div id="hubControlsBody" class="hub-controls-grid"></div>
           </section>
         </div>
