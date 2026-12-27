@@ -286,6 +286,8 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
   Sound recordings and Blender-built models in `src/assets/` as the exceptions,
   and avoid other binary game assets.
 - Keep it dependency-free: no bundler, no npm runtime packages.
+- Switch a light off with intensity, not visibility: a change in the number of
+  visible lights rebuilds every lit shader in one frame.
 - New interactables should be reachable by the speedrun in `src/speedrun.js`
   so `npm test` keeps covering the whole world.
 - A new campaign task needs a line in `NEXT` (`src/story.js`) for PIP-1, and an

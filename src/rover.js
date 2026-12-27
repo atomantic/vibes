@@ -100,9 +100,11 @@ export function buildRover(scene, mats, at) {
     beam.layers.set(1);
     headlights.add(beam);
   }
-  const headLight = new THREE.PointLight(0xfff1d2, 26, 26, 1.8);
+  // Outside the hidden beam group and dark until switched on: a change in the
+  // number of visible lights rebuilds every lit shader mid-frame.
+  const headLight = new THREE.PointLight(0xfff1d2, 0, 26, 1.8);
   headLight.position.set(5.5, 1.4, 0);
-  headlights.add(headLight);
+  group.add(headLight);
   headlights.visible = false;
   group.add(headlights);
 
@@ -212,6 +214,7 @@ export function buildRover(scene, mats, at) {
     turretPitch,
     obstacle,
     headlights,
+    headLight,
     boostPlumes,
     boostOuterMat,
     jumpPlumes,

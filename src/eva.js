@@ -7,6 +7,7 @@ import { gap, misses, Detour } from './guide.js';
 // five hull sensor nodes around the ship can be recalibrated by hand.
 
 const SUIT_RADIUS = 0.75;
+const LAMP_OFFSET = new THREE.Vector3(0.4, -0.1, -0.4); // the lamp's light, from the helmet camera
 export const TETHER_MAX = 120;
 
 // Each node is placed by firing a ray at the hull from outside, so it always
@@ -76,8 +77,9 @@ export class EvaSystem {
 
     // --- helmet lamp: a volumetric beam plus a warm work light, mounted on a
     // group that tracks the camera every frame. The beam is layer 1 so the normal
-    // pass never inks it; the light is only on for the spacewalk, so it is
-    // invisible (and excluded from the shader) whenever the lamp is off.
+    // pass never inks it. The light stays in the scene, visible, and is switched
+    // by intensity: a change in the number of visible lights rebuilds every lit
+    // shader mid-frame.
     const lampGroup = new THREE.Group();
     const lampGeo = new THREE.ConeGeometry(2.4, 24, 14, 1, true);
     lampGeo.rotateZ(Math.PI / 2);
@@ -93,10 +95,9 @@ export class EvaSystem {
     // rotate so the +x-extending beam points along the camera's forward axis
     lampBeam.rotation.y = Math.PI / 2;
     const lampLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
-    lampLight.position.set(0.4, -0.1, -0.4);
-    lampGroup.add(lampBeam, lampLight);
+    lampGroup.add(lampBeam);
     lampGroup.visible = false;
-    if (scene) scene.add(lampGroup);
+    if (scene) scene.add(lampGroup, lampLight);
     this.lampGroup = lampGroup;
     this.lampBeam = lampBeam;
     this.lampLight = lampLight;
@@ -170,8 +171,7 @@ export class EvaSystem {
   setLamp(on) {
     this.lampOn = Boolean(on);
     this.lampGroup.visible = this.lampOn;
-    if (this.lampLight) this.lampLight.intensity = this.lampOn ? 26 : 0;
-    if (this.lampLight) this.lampLight.visible = this.lampOn;
+    this.lampLight.intensity = this.lampOn && this.active ? 26 : 0;
     return this.lampOn;
   }
 
@@ -262,7 +262,9 @@ export class EvaSystem {
     if (this.lampOn && active) {
       camera.getWorldPosition(this.lampGroup.position);
       camera.getWorldQuaternion(this.lampGroup.quaternion);
+      this.lampLight.position.copy(LAMP_OFFSET).applyQuaternion(this.lampGroup.quaternion).add(this.lampGroup.position);
     }
+    this.lampLight.intensity = active && this.lampOn ? 26 : 0;
     // The tether reads faintly glowing while slack and turns amber-hot when taut,
     // so the player can see the line snap before the suit starts tugging back.
     this.tether.material.color.setHex(this.taut ? 0xff9a6a : 0xffd9a0);
