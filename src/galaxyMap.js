@@ -466,6 +466,19 @@ export class GalaxyMap {
     this._t = 0;
     this._projected = []; // [{ id, x, y, r, z, label, sub }]
     this._drag = null;
+    this._motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    this.reducedMotion = Boolean(this._motionQuery?.matches);
+    this._onMotionChange = (e) => {
+      this.reducedMotion = Boolean(e?.matches);
+      if (this.reducedMotion) this._snapCamera();
+    };
+    if (this._motionQuery) {
+      if (typeof this._motionQuery.addEventListener === 'function') {
+        this._motionQuery.addEventListener('change', this._onMotionChange);
+      } else if (typeof this._motionQuery.addListener === 'function') {
+        this._motionQuery.addListener(this._onMotionChange);
+      }
+    }
 
     // 260 spiral-arm + deep-cosmos parallax background stars
     this._bgStars = Array.from({ length: 260 }, (_, i) => {
@@ -551,8 +564,18 @@ export class GalaxyMap {
     }, { passive: false });
   }
 
+  _snapCamera() {
+    this.yaw = this._targetYaw;
+    this.pitch = this._targetPitch;
+    this.zoom = this._targetZoom;
+    this._focus.x = this._targetFocus.x;
+    this._focus.y = this._targetFocus.y;
+    this._focus.z = this._targetFocus.z;
+  }
+
   zoomBy(factor) {
     this._targetZoom = Math.max(0.55, Math.min(2.25, this._targetZoom * factor));
+    if (this.reducedMotion) this._snapCamera();
   }
 
   resetCamera() {
@@ -560,6 +583,7 @@ export class GalaxyMap {
     this._targetPitch = this.view === 'galaxy' ? 0.36 : 0.54;
     this._targetZoom = this.view === 'galaxy' ? 0.56 : 0.92;
     this._targetFocus = { x: 0, y: 0, z: 0 };
+    if (this.reducedMotion) this._snapCamera();
   }
 
   markVisited(systemId) {
@@ -579,6 +603,7 @@ export class GalaxyMap {
     } else {
       this._targetFocus = { x: 0, y: 0, z: 0 };
     }
+    if (this.reducedMotion) this._snapCamera();
   }
 
   setView(view) {
@@ -681,15 +706,20 @@ export class GalaxyMap {
   }
 
   render(dt = 0.016, { shipPos = null } = {}) {
-    this._t += dt;
-    // Smooth damped camera & focus easing
-    const k = 1 - Math.exp(-8 * Math.min(0.05, dt));
-    this.yaw += (this._targetYaw - this.yaw) * k;
-    this.pitch += (this._targetPitch - this.pitch) * k;
-    this.zoom += (this._targetZoom - this.zoom) * k;
-    this._focus.x += (this._targetFocus.x - this._focus.x) * k;
-    this._focus.y += (this._targetFocus.y - this._focus.y) * k;
-    this._focus.z += (this._targetFocus.z - this._focus.z) * k;
+    if (this._motionQuery) this.reducedMotion = Boolean(this._motionQuery.matches);
+    if (this.reducedMotion) {
+      this._snapCamera();
+    } else {
+      this._t += dt;
+      // Smooth damped camera & focus easing
+      const k = 1 - Math.exp(-8 * Math.min(0.05, dt));
+      this.yaw += (this._targetYaw - this.yaw) * k;
+      this.pitch += (this._targetPitch - this.pitch) * k;
+      this.zoom += (this._targetZoom - this.zoom) * k;
+      this._focus.x += (this._targetFocus.x - this._focus.x) * k;
+      this._focus.y += (this._targetFocus.y - this._focus.y) * k;
+      this._focus.z += (this._targetFocus.z - this._focus.z) * k;
+    }
 
     if (!this.canvas) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);

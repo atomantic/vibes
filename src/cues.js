@@ -2980,8 +2980,6 @@ const ROVER_CUES = {
 };
 
 // Starship combat & flight cues live in COMBAT_FLIGHT_CUES above.
-const SHUTTLE_CUES = {};
-
 // Exo-suit tactical mobility: thruster dash, low-G power slide, slide-jump & kinetic ground slam.
 const EXO_CUES = {
   exoDash: { tones: [[0, 0.18, 0.24, 190, 560, 'triangle'], [0.02, 0.2, 0.14, 420, 880]], hiss: [[0, 0.24, 0.52, 950, 3400, 'bandpass', 1.4]] },
@@ -3117,7 +3115,7 @@ const HANDLERS = {
   print: printCue,
   holo: holoCue,
   ...COMBAT_FLIGHT_CUES,
-  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...SHUTTLE_CUES, ...EXO_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
+  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...EXO_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
 };
 
 export const CUES = Object.fromEntries(Object.entries(HANDLERS).map(([name, build]) => [name, (c) => {

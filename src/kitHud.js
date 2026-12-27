@@ -87,8 +87,6 @@ export class KitHud {
     set('tool', s.ready ? s.tool : null, (v) => {
       for (const b of this.belt.children) b.classList.toggle('on', b.dataset.tool === v);
       document.body.classList.toggle('tool-drawn', Boolean(v));
-      this.fire.hidden = !isTouch || !v;
-      this.fire.textContent = v === 'multitool' ? 'MINE' : v === 'grapple' ? 'HOOK' : 'FIRE';
     });
     const frame = s.ready && s.tool === 'blaster' ? s.frame : null;
     set('frame', frame, (f) => {
@@ -137,7 +135,7 @@ export class KitHud {
       color = a.primed ? '#7ef6ff' : a.charging ? '#ffe07a' : a.boss ? '#ffd97a' : a.state === 'hostile' ? '#ff6a5a' : a.state === 'wary' ? '#ffc864' : '#8ef4ff';
       bar = Math.max(0, Math.min(1, a.hp / a.maxHp));
     } else if (blocked) {
-      text = isTouch ? 'OVERHEAT · COOLING' : 'OVERHEAT · VENT';
+      text = 'OVERHEAT · VENT';
       color = '#ff9480';
     } else if (s.canVent && !a?.deposit) {
       text = isTouch ? 'VENT READY' : 'THERMAL VENT READY · OVERCLOCK';

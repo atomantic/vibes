@@ -364,4 +364,133 @@ function checkDisplacement(o, previous) {
   ctl.mesaTop = null;
   assert.equal(ctl.canStandAt(17, 0, 0), false, 'without the raster the circle still blocks');
 }
+
+// --- Regression: pause, hidden-realm, GPU dirty-flagging, and proximity hull culling.
+{
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 2600);
+  const fauna = new Fauna(new THREE.Scene(), { toon, ground, camera, field: { density: () => 1 }, mesas: [] });
+  const gpuBuffers = () => [
+    fauna.herd.body.instanceMatrix,
+    fauna.herd.lamps.instanceMatrix,
+    fauna.herd.neckSeg.instanceMatrix,
+    fauna.herd.head.instanceMatrix,
+    fauna.herd.jaw.instanceMatrix,
+    fauna.herd.sac.instanceMatrix,
+    fauna.herd.eyes.instanceMatrix,
+    fauna.herd.tailSeg.instanceMatrix,
+    fauna.herd.tailLantern.instanceMatrix,
+    fauna.herd.thigh.instanceMatrix,
+    fauna.herd.shin.instanceMatrix,
+    fauna.herd.kneeCap.instanceMatrix,
+    fauna.herd.hoof.instanceMatrix,
+    fauna.herd.dustMesh.instanceMatrix,
+    fauna.herd.lamps.instanceColor,
+    fauna.herd.eyes.instanceColor,
+    fauna.herd.tailLantern.instanceColor,
+    fauna.flock.body.instanceMatrix,
+    fauna.flock.body.geometry.attributes.aRayPhase,
+    fauna.warren.body.instanceMatrix,
+    fauna.warren.head.instanceMatrix,
+    fauna.warren.earL.instanceMatrix,
+    fauna.warren.earR.instanceMatrix,
+    fauna.warren.tail.instanceMatrix,
+    fauna.warren.lights.instanceMatrix,
+    fauna.warren.earLights.instanceMatrix,
+    fauna.warren.lights.instanceColor,
+    fauna.warren.earLights.instanceColor,
+  ];
+  const versions = () => gpuBuffers().map((b) => b.version);
+
+  // Instrument WildlifeHull.pose on this fauna's obstacles to count rebuilds.
+  let poseCalls = 0;
+  for (const o of fauna.obstacles) {
+    const orig = o.pose.bind(o);
+    o.pose = (box) => { poseCalls++; return orig(box); };
+  }
+
+  const ctx = { visible: true, viewer: new THREE.Vector3(), speed: 0, facing: 0, night: 0, outdoors: true };
+  // Initial visible pose
+  fauna.update(0.05, 1, ctx);
+  assert.ok(poseCalls > 0, 'initial visible pose builds hulls');
+
+  // Repeated paused (dt === 0) frames must not upload GPU buffers or rebuild hulls,
+  // while camera movement still toggles WildlifeDetail LoD.
+  const vPaused = versions();
+  poseCalls = 0;
+  const leadPos = fauna.herd.members[0].pos.clone();
+  const bodyBefore = fauna.herd.body.instanceMatrix.array.slice();
+  camera.position.copy(leadPos);
+  fauna.update(0, 1, ctx);
+  assert.equal(fauna.detail[0].far, false);
+  camera.position.set(0, 400, 0);
+  fauna.update(0, 1, ctx);
+  assert.equal(fauna.detail[0].far, true, 'camera motion toggles WildlifeDetail while paused');
+  camera.position.copy(leadPos);
+  fauna.update(0, 1, ctx);
+  assert.equal(fauna.detail[0].far, false, 'WildlifeDetail returns to near while paused');
+  assert.deepEqual(versions(), vPaused, 'zero GPU buffer uploads on paused dt === 0 frames');
+  assert.equal(poseCalls, 0, 'zero WildlifeHull.pose calls on paused dt === 0 frames');
+  assert.deepEqual(fauna.herd.body.instanceMatrix.array, bodyBefore, 'paused LoD switch does not mutate matrices');
+
+  // Hidden-realm gating (visible: false) hides hulls and performs zero work on subsequent ticks.
+  poseCalls = 0;
+  fauna.update(0.05, 2, { ...ctx, visible: false });
+  assert.equal(fauna.group.visible, false);
+  assert.ok(fauna.obstacles.every((o) => !o.active), 'hidden realm hides all hulls');
+  const vHidden = versions();
+  for (let i = 0; i < 5; i++) fauna.update(0.05, 2 + i * 0.05, { ...ctx, visible: false });
+  assert.deepEqual(versions(), vHidden, 'zero GPU uploads while hidden');
+  assert.equal(poseCalls, 0, 'zero hull pose calls while hidden');
+
+  // Reappearing at dt === 0 restores hulls with zero first-frame displacement.
+  fauna.update(0, 2.25, ctx);
+  assert.equal(fauna.group.visible, true);
+  assert.ok(fauna.obstacles.every(still), 'zero displacement on reappearance');
+
+  // Idle throat sac and dust buffers do not upload when inactive, and sac uploads when calling.
+  fauna.reset();
+  fauna.update(0.05, 0, ctx);
+  const sacV0 = fauna.herd.sac.instanceMatrix.version;
+  const dustV0 = fauna.herd.dustMesh.instanceMatrix.version;
+  fauna.update(0.05, 0.05, ctx);
+  assert.equal(fauna.herd.sac.instanceMatrix.version, sacV0, 'idle throat sac skips GPU upload');
+  assert.equal(fauna.herd.dustMesh.instanceMatrix.version, dustV0, 'idle dust skips GPU upload');
+  fauna.answer('strider');
+  fauna.update(0.05, 0.1, ctx);
+  assert.equal(fauna.herd.sac.visible, true);
+  assert.ok(fauna.herd.sac.instanceMatrix.version > sacV0, 'active throat sac uploads GPU buffer');
+  for (let i = 0; i < 80; i++) fauna.update(0.05, 0.15 + i * 0.05, ctx);
+  assert.equal(fauna.herd.sac.visible, false);
+  const sacAfter = fauna.herd.sac.instanceMatrix.version;
+  fauna.update(0.05, 5, ctx);
+  assert.equal(fauna.herd.sac.instanceMatrix.version, sacAfter, 'deflated throat sac stops uploading after transition');
+
+  // Indoor / collide: false keeps all 155 hulls hidden without calling pose.
+  poseCalls = 0;
+  fauna.update(0.05, 5.05, { ...ctx, collide: false, colliders: [] });
+  assert.ok(fauna.obstacles.every((o) => !o.active), 'collide: false hides all 155 hulls');
+  assert.equal(poseCalls, 0, 'collide: false skips all hull pose calls');
+
+  // Distant colliders keep all 155 hulls hidden without calling pose.
+  const farAway = new THREE.Vector3(900, 0, 900);
+  poseCalls = 0;
+  fauna.update(0.05, 5.1, { ...ctx, collide: true, colliders: [farAway] });
+  assert.ok(fauna.obstacles.every((o) => !o.active), 'distant collider keeps all hulls hidden');
+  assert.equal(poseCalls, 0, 'distant collider skips all hull pose calls');
+
+  // Approaching a Strider activates its hulls with zero first-frame displacement.
+  const nearLead = fauna.herd.members[0].pos.clone();
+  poseCalls = 0;
+  fauna.update(0.05, 5.15, { ...ctx, collide: true, colliders: [nearLead] });
+  const leadBody = fauna.obstacles.find((o) => o.species === 'strider' && o.part === 'body' && o.i === 0);
+  assert.ok(leadBody.active, 'nearby Strider hull activates on approach');
+  assert.ok(poseCalls > 0 && poseCalls < fauna.obstacles.length, 'only nearby animal hulls rebuild');
+  assert.ok(still(leadBody), 're-entering collision reach produces zero initial displacement');
+
+  // Moving away again hides hulls cleanly without further pose calls.
+  poseCalls = 0;
+  fauna.update(0.05, 5.2, { ...ctx, collide: true, colliders: [farAway] });
+  assert.ok(!leadBody.active, 'leaving collision reach hides Strider hull');
+  assert.equal(poseCalls, 0, 'leaving collision reach does not call pose');
+}
 console.log('wildlife tests passed');

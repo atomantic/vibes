@@ -516,6 +516,9 @@ class Herd {
     this.head = instanced(parent, g.head, skin, n);
     this.jaw = instanced(parent, g.jaw, skin, n);
     this.sac = instanced(parent, g.sac, this.sacMat, n, { shadow: false, layer: 1 });
+    this.sac.visible = false;
+    this._sacActive = new Uint8Array(n);
+    this._sacDirty = false;
     this.eyes = instanced(parent, g.eyes, this.glow, n, { shadow: false, layer: 1 });
     this.tailSeg = instanced(parent, g.tailSeg, skin, n * 4);
     this.tailLantern = instanced(parent, g.tailLantern, this.glow, n, { shadow: false, layer: 1 });
@@ -536,6 +539,9 @@ class Herd {
     dustGeo.rotateX(-Math.PI / 2);
     this.dustMat = new THREE.MeshBasicMaterial({ color: 0xe6d4f2, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide });
     this.dustMesh = instanced(parent, dustGeo, this.dustMat, DUST_MAX, { shadow: false, layer: 1 });
+    this.dustMesh.count = 0;
+    this.dustMesh.visible = false;
+    this._hasDust = false;
     this._dustIdx = 0;
     this._dust = Array.from({ length: DUST_MAX }, () => ({ life: 0, maxLife: 0.7, scale: 1, pos: new THREE.Vector3() }));
 
@@ -553,7 +559,17 @@ class Herd {
     this.rest = 0;
     this.graze = 0;
     for (const d of this._dust) d.life = 0;
+    this._hasDust = false;
     this.dustMesh.count = 0;
+    this.dustMesh.visible = false;
+    for (let i = 0; i < this._sacActive.length; i++) {
+      if (this._sacActive[i]) {
+        this.sac.setMatrixAt(i, ZERO);
+        this._sacActive[i] = 0;
+        this._sacDirty = true;
+      }
+    }
+    this.sac.visible = false;
     const [x0, z0] = ROUND[0], [x1, z1] = ROUND[1];
     const yaw = Math.atan2(-(z1 - z0), x1 - x0);
     for (const m of this.members) {
@@ -570,6 +586,7 @@ class Herd {
     d.pos.set(at.x, at.y + 0.08, at.z);
     d.scale = scale * 1.4;
     d.life = d.maxLife = 0.72;
+    this._hasDust = true;
   }
 
   // Where foot k wants to be: naturally tucked beneath its hip (not splayed like a spider!).
@@ -682,25 +699,28 @@ class Herd {
     }
 
     // Update footfall dust rings
-    let anyDust = false;
-    for (let i = 0; i < DUST_MAX; i++) {
-      const d = this._dust[i];
-      if (d.life > 0) {
-        anyDust = true;
-        d.life = Math.max(0, d.life - dt);
-        const u = 1 - d.life / d.maxLife;
-        const sc = d.scale * (0.45 + u * 1.45);
-        this.dustMesh.setMatrixAt(i, _m.makeScale(sc, 1, sc).setPosition(d.pos));
-      } else {
-        this.dustMesh.setMatrixAt(i, ZERO);
+    if (this._hasDust || this.dustMesh.visible) {
+      let anyDust = false;
+      for (let i = 0; i < DUST_MAX; i++) {
+        const d = this._dust[i];
+        if (d.life > 0) {
+          anyDust = true;
+          d.life = Math.max(0, d.life - dt);
+          const u = 1 - d.life / d.maxLife;
+          const sc = d.scale * (0.45 + u * 1.45);
+          this.dustMesh.setMatrixAt(i, _m.makeScale(sc, 1, sc).setPosition(d.pos));
+        } else {
+          this.dustMesh.setMatrixAt(i, ZERO);
+        }
       }
+      this._hasDust = anyDust;
+      this.dustMesh.count = anyDust ? DUST_MAX : 0;
+      this.dustMesh.visible = anyDust;
+      if (anyDust) this.dustMesh.instanceMatrix.needsUpdate = true;
     }
-    this.dustMesh.count = anyDust ? DUST_MAX : 0;
-    this.dustMesh.visible = anyDust;
-    if (anyDust) this.dustMesh.instanceMatrix.needsUpdate = true;
 
     for (const x of [
-      this.body, this.lamps, this.neckSeg, this.head, this.jaw, this.sac, this.eyes,
+      this.body, this.lamps, this.neckSeg, this.head, this.jaw, this.eyes,
       this.tailSeg, this.tailLantern, this.thigh, this.shin, this.kneeCap, this.hoof,
     ]) x.instanceMatrix.needsUpdate = true;
 
@@ -718,7 +738,12 @@ class Herd {
     this.eyes.instanceColor.needsUpdate = true;
     this.tailLantern.instanceColor.needsUpdate = true;
     const anyCalling = this.members.some((m) => m.call > 0.1);
-    this.sac.visible = this.members.some((m) => m.call > 0.02);
+    const anySac = this.members.some((m) => m.call > 0.02);
+    if (this._sacDirty || anySac || this.sac.visible) {
+      this.sac.instanceMatrix.needsUpdate = true;
+      this._sacDirty = false;
+    }
+    this.sac.visible = anySac;
     this.sacMat.color.setHex(anyCalling ? 0xff9ae4 : 0xd48ad6);
   }
 
@@ -775,7 +800,11 @@ class Herd {
     // Inflatable bioluminescent throat sac: tucked completely inside neck when idle,
     // blooming along the true ventral throat underside when calling!
     if (callK < 0.02) {
-      this.sac.setMatrixAt(i, ZERO);
+      if (this._sacActive[i]) {
+        this.sac.setMatrixAt(i, ZERO);
+        this._sacActive[i] = 0;
+        this._sacDirty = true;
+      }
     } else {
       const neckDir = _nrm.subVectors(headBase, midJoint).normalize();
       const ventral = _c.crossVectors(neckDir, _f.set(-ns, 0, -nc)).normalize();
@@ -784,6 +813,8 @@ class Herd {
       const sacInflate = (0.32 + callK * (0.86 + 0.16 * Math.sin(t * 8.5 + m.phase))) * s;
       _q.setFromEuler(_e.set(0, headYaw, headPitch * 0.5, 'YXZ'));
       this.sac.setMatrixAt(i, _m.compose(sacPos, _q, _s.set(sacInflate * 1.15, sacInflate, sacInflate * 0.88)));
+      this._sacActive[i] = 1;
+      this._sacDirty = true;
     }
 
     // --- 4-Segment Articulated Counterbalancing Whip Tail + Lantern Tip
@@ -1311,6 +1342,10 @@ class AnimalHull extends WildlifeHull {
   }
 
   update() {
+    if (this.part === 'sac' && !this.mesh.visible) {
+      if (this.posed) this.hide();
+      return;
+    }
     this.mesh.getMatrixAt(this.i, this.matrix);
     if (this.part === 'sac' && this.matrix.equals(ZERO)) {
       this.hide(); // deflated throat sac
@@ -1350,26 +1385,78 @@ export class Fauna {
       new WildlifeDetail(this.warren, glimmerGeometry(true), 32, 2.5),
     ];
     this.obstacles = [];
-    const cover = (part, mesh, flock) => {
+    const herdGroups = this.herd.members.map((member) => ({
+      member, reachSq: (26 * member.s + 18) ** 2, hulls: [], active: false,
+    }));
+    const flockGroups = this.flock.members.map((member) => ({
+      member, reachSq: (14 * member.size + 18) ** 2, hulls: [], active: false,
+    }));
+    this._hullGroups = [...herdGroups, ...flockGroups];
+    const cover = (part, mesh, groups, flock) => {
       const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
       const box = new THREE.Box3().setFromBufferAttribute(g.attributes.position);
       if (flock) box.expandByVector(new THREE.Vector3(0, 1.6, 0.65));
-      for (let i = 0; i < mesh.count; i++) this.obstacles.push(new AnimalHull(this.group, mesh, part, i, g, box, flock));
+      const per = mesh.count / groups.length;
+      for (let i = 0; i < mesh.count; i++) {
+        const hull = new AnimalHull(this.group, mesh, part, i, g, box, flock);
+        this.obstacles.push(hull);
+        groups[Math.floor(i / per)].hulls.push(hull);
+      }
     };
     for (const part of ['body', 'neckSeg', 'head', 'jaw', 'sac', 'tailSeg', 'tailLantern', 'thigh', 'shin', 'kneeCap', 'hoof']) {
-      cover(part, this.herd[part]);
+      cover(part, this.herd[part], herdGroups);
     }
-    cover('body', this.flock.body, this.flock);
+    cover('body', this.flock.body, flockGroups, this.flock);
     this.herd.onStep = (p, s) => on.step?.(p, s);
     this.on = on;
     this._spot = { strider: new THREE.Vector3(), skyray: new THREE.Vector3(), glimmer: new THREE.Vector3() };
     this._called = 9;
+    this._posed = false;
   }
 
   reset() {
     this.herd.reset(); this.flock.reset(); this.warren.reset();
     for (const o of this.obstacles) o.hide();
+    for (const g of this._hullGroups) g.active = false;
     this._called = 9;
+    this._posed = false;
+  }
+
+  _hideHulls() {
+    for (const g of this._hullGroups) {
+      if (!g.active) continue;
+      for (const o of g.hulls) o.hide();
+      g.active = false;
+    }
+  }
+
+  _updateHulls(ctx) {
+    if (ctx.collide === false) {
+      this._hideHulls();
+      return;
+    }
+    const colliders = ctx.colliders;
+    if (!colliders) {
+      for (const g of this._hullGroups) {
+        for (const o of g.hulls) o.update();
+        g.active = true;
+      }
+      return;
+    }
+    for (const g of this._hullGroups) {
+      let near = false;
+      const p = g.member.pos;
+      for (let i = 0; i < colliders.length; i++) {
+        if (p.distanceToSquared(colliders[i]) <= g.reachSq) { near = true; break; }
+      }
+      if (near) {
+        for (const o of g.hulls) o.update();
+        g.active = true;
+      } else if (g.active) {
+        for (const o of g.hulls) o.hide();
+        g.active = false;
+      }
+    }
   }
 
   // The animal a person looking along `dir` from `eye` most likely means.
@@ -1394,16 +1481,26 @@ export class Fauna {
   }
 
   update(dt, t, ctx) {
-    if (!ctx.visible && this.group.visible) for (const o of this.obstacles) o.hide();
-    this.group.visible = ctx.visible;
-    if (!ctx.visible) return;
-    this.herd.update(dt, t, ctx);
-    this.flock.update(dt, t, ctx);
-    this.warren.update(dt, t, ctx);
-    for (const o of this.obstacles) o.update();
+    const wasVisible = this.group.visible;
+    if (!ctx.visible) {
+      if (wasVisible) this._hideHulls();
+      this.group.visible = false;
+      return;
+    }
+    this.group.visible = true;
+    const step = dt > 0 || !this._posed || !wasVisible;
+    if (step) {
+      this.herd.update(dt, t, ctx);
+      this.flock.update(dt, t, ctx);
+      this.warren.update(dt, t, ctx);
+      this._updateHulls(ctx);
+      this._posed = true;
+    } else if (ctx.collide === false) {
+      this._hideHulls();
+    }
     const zoom = this.camera ? Math.max(1, 0.7 / Math.tan(this.camera.getEffectiveFOV() * Math.PI / 360)) : 1;
     for (const detail of this.detail) detail.update(this.camera?.position ?? ctx.viewer, zoom);
-    if ((this._called -= dt) <= 0) {
+    if (dt > 0 && (this._called -= dt) <= 0) {
       this._called = 9 + (Math.sin(t * 12.9898) * 0.5 + 0.5) * 12;
       const species = SONGS[Math.floor(t) % 3].id;
       const m = species === 'strider' ? this.herd.members[Math.floor(t * 7) % HERD.length] : species === 'skyray' ? this.flock.members[0] : this.warren.members[0];

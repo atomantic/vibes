@@ -1665,7 +1665,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null }, at = ORBI
   ];
   const bumpers = bumperSpecs.map(([bx, by, bz, br]) => ({
     position: new THREE.Vector3(ax + bx, ay + by, az + bz),
-    userData: { r: br, spin: new THREE.Vector3(), isShipHull: true },
+    userData: { r: br, spin: new THREE.Vector3() },
   }));
 
   // Docking corridor & autopilot waypoints (world-space)
