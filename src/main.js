@@ -23,7 +23,7 @@ import { buildStarship, ORBIT, DECK, ZONES } from './starship.js';
 import { Rover, Shuttle } from './vehicles.js';
 import { ToonPost } from './post.js';
 import { Controls } from './controls.js';
-import { UI, DEFAULTS, loadSettings, saveSettings, clearSettings, showFaultOverlay } from './ui.js';
+import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
 import { Sound } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
@@ -2786,8 +2786,7 @@ async function build() {
     },
     onResetAll: () => {
       if (fade) return;
-      clearSettings();
-      Object.assign(settings, loadSettings());
+      Object.assign(settings, resetSettings());
       persisted.sun = DEFAULTS.sun;
       persisted.resolution = DEFAULTS.resolution;
       if (skyRun) skyRun.clearSavedProgress();

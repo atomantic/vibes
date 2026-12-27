@@ -79,6 +79,7 @@ const ZONE_GROUPS = [
 ];
 
 const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const freshSettings = () => ({ ...DEFAULTS, headBob: !prefersReducedMotion() });
 
 // Arrow keys, Home and End move focus and activate tabs in either dialog.
 function bindTabs(strip, selector, activate) {
@@ -137,7 +138,7 @@ function sanitizeSetting(k, v) {
 export function loadSettings() {
   const res = storage.getJSON(STORAGE_KEY);
   if (!res.ok) return { ...DEFAULTS };
-  if (res.raw === null || res.raw === '') return { ...DEFAULTS, headBob: !prefersReducedMotion() };
+  if (res.raw === null || res.raw === '') return freshSettings();
   const parsed = res.value;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULTS };
   const out = { ...DEFAULTS };
@@ -147,8 +148,11 @@ export function loadSettings() {
 export function saveSettings(s) {
   storage.setJSON(STORAGE_KEY, s);
 }
-export function clearSettings() {
+export function resetSettings() {
+  // Clearing persisted settings is best effort. Reset the live session to fresh
+  // defaults even if storage is readable but refuses removal.
   storage.removeItem(STORAGE_KEY);
+  return freshSettings();
 }
 
 // Module-scoped so the fallback overlay (shown before UI exists) has working buttons;
