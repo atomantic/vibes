@@ -21,7 +21,7 @@ const CLEAR = 0.36; // how much of the glass has to be wiped before the pod open
 
 const COACH = {
   wipe: { touch: 'Wipe the glass with your finger', mouse: 'Move the mouse to wipe the glass', drag: 'Drag to wipe the glass', pad: 'Wipe the glass with the right stick' },
-  walk: { touch: 'Left thumb walks, right thumb looks', mouse: 'W A S D to walk, mouse to look', drag: 'W A S D to walk, drag to look', pad: 'Left stick walks, right stick looks' },
+  walk: { touch: 'Left thumb walks, right thumb looks', mouse: 'W A S D to walk, arrows or mouse to look', drag: 'W A S D to walk, arrows or drag to look', pad: 'Left stick walks, right stick looks' },
   lift: { touch: 'Step onto the lift' },
 };
 
@@ -182,7 +182,7 @@ export class Intro {
     this._faceFront(dt);
     // pushing forward is as good as pressing the button
     const { keys, joy, jumpQueued } = this.controls;
-    if (this.t > 1.2 && (jumpQueued || joy || keys.has('KeyW') || keys.has('ArrowUp'))) this._open();
+    if (this.t > 1.2 && (jumpQueued || joy || keys.has('KeyW'))) this._open();
   }
 
   // Wiping with a mouse or a stick swings the head round: bring it back.

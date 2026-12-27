@@ -40,7 +40,38 @@ events.update(0.1, 1.0, { enabled: true, visible: true, anchor: pod.pos.clone() 
 assert.equal(events.active, null, 'walking/driving up to Crash Pod claims it');
 assert.equal(events.completed, 2);
 
-// 3. Reset clears active state cleanly
+// 3. Ground Slam pays a Crash Pod once through the same complete handler as
+// proximity claims. The slam starts beyond the 4.2 m auto-claim range.
+const packItems = {};
+const pack = {
+  add(item, qty) {
+    packItems[item] = (packItems[item] || 0) + qty;
+    return qty;
+  },
+};
+const paidEvents = new WorldEvents(scene, {
+  ground: () => -2,
+  onEvent: (kind, data) => {
+    if (kind === 'complete' && data.event.kind === 'pod') {
+      for (const [item, qty] of Object.entries(data.rewards)) pack.add(item, qty);
+    }
+  },
+});
+const slammedPod = paidEvents.spawn('pod', anchor, { angle: 0, dist: 0 });
+assert.ok(Math.abs((slammedPod.pos.x + 6) - slammedPod.pos.x) > 4.2);
+assert.equal(paidEvents.shatterNear({ x: slammedPod.pos.x + 6, z: slammedPod.pos.z }, 5, 1, pack), 1);
+assert.deepEqual(packItems, { quartz: 20, sungold: 15, core: 1 }, 'a ground-slammed pod pays only through complete');
+
+// Proximity still pays once through complete, and a slammed Geode still pays
+// its reward through shatterNear.
+const approachedPod = paidEvents.spawn('pod', anchor, { angle: 0, dist: 0 });
+paidEvents.update(0.1, 1.0, { enabled: true, visible: true, anchor: approachedPod.pos.clone() });
+assert.deepEqual(packItems, { quartz: 40, sungold: 30, core: 2 }, 'proximity claim pays the pod once');
+const slammedGeode = paidEvents.spawn('geode', anchor, { angle: 0, dist: 0 });
+assert.equal(paidEvents.shatterNear(slammedGeode.pos, 5, 50, pack), 1);
+assert.deepEqual(packItems, { quartz: 40, sungold: 55, core: 3, beryl: 20 }, 'a slammed geode still pays its full reward');
+
+// 4. Reset clears active state cleanly
 events.spawn('geode', anchor);
 events.reset();
 assert.equal(events.active, null);

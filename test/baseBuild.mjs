@@ -7,7 +7,15 @@ registerThreeLoader();
 const THREE = await import('three');
 const { BaseBuilder, TECH_RECIPES } = await import('../src/baseBuild.js');
 
-mockLocalStorage();
+const store = mockLocalStorage();
+let writes = 0;
+const setItem = globalThis.localStorage.setItem;
+globalThis.localStorage.setItem = (k, v) => { writes++; setItem(k, v); };
+const storageListeners = [];
+globalThis.window = {
+  addEventListener: (type, listener) => { if (type === 'storage') storageListeners.push(listener); },
+  dispatchStorage: (key) => storageListeners.forEach((listener) => listener({ key })),
+};
 
 const inv = { ferrite: 100, quartz: 50, beryl: 50, sungold: 50 };
 const pack = {
@@ -53,4 +61,41 @@ assert.equal(reloaded.items.length, 4, 'All 4 deployed structures reload cleanly
 reloaded.clearAll();
 assert.equal(reloaded.items.length, 0, 'clearAll removes deployed base tech');
 
-console.log('baseBuild: deployable beacons, shield pylons, auto-harvesters, jump-pads & persistence passed');
+// Two tabs reconcile shared writes and expedition resets without storage writes from events.
+const tabA = new BaseBuilder(new THREE.Scene());
+const tabB = new BaseBuilder(new THREE.Scene());
+const beacon = tabA.deploy('beacon', new THREE.Vector3(1, 0, 2));
+window.dispatchStorage('solistation-base-v1');
+assert.equal(tabB.items.length, 1, 'a storage event loads a deployment from the other tab');
+tabA.deploy('pylon', new THREE.Vector3(2, 0, 3));
+const miner = tabB.deploy('miner', new THREE.Vector3(3, 0, 4));
+assert.ok(beacon && miner);
+assert.deepEqual(JSON.parse(store.get('solistation-base-v1')).map((item) => item.kind), ['beacon', 'pylon', 'miner'], 'deploy reads the latest list before its storage event arrives');
+
+miner.timer = 17;
+tabA.deploy('beacon', new THREE.Vector3(4, 0, 5));
+window.dispatchStorage('solistation-base-v1');
+assert.equal(tabB.items.length, 4);
+assert.equal(tabB.items[2], miner, 'sync keeps an existing rig and mesh');
+assert.equal(tabB.items[2].timer, 17, 'sync keeps harvesting progress');
+
+tabA.clearAll();
+const writesBeforeResetEvent = writes;
+window.dispatchStorage('solistation-base-v1');
+assert.equal(tabB.items.length, 0, 'a reset removes stale structures from the other tab');
+assert.equal(writes, writesBeforeResetEvent, 'a storage event never writes storage');
+tabB.deploy('jumppad', new THREE.Vector3(5, 0, 6));
+assert.deepEqual(JSON.parse(store.get('solistation-base-v1')).map((item) => item.kind), ['jumppad'], 'a later deploy does not restore reset structures');
+
+// Nonpersistent builders ignore both explicit syncs and storage notifications.
+store.set('solistation-base-v1', JSON.stringify([{ kind: 'beacon', x: 1, z: 2 }]));
+const beforeNonpersistentEvent = store.get('solistation-base-v1');
+const writesBeforeNonpersistentEvent = writes;
+const nonpersistent = new BaseBuilder(new THREE.Scene(), { persist: false });
+nonpersistent.syncFromStorage();
+window.dispatchStorage('solistation-base-v1');
+assert.equal(nonpersistent.items.length, 0, 'persist false ignores storage events and syncs');
+assert.equal(store.get('solistation-base-v1'), beforeNonpersistentEvent, 'persist false leaves storage unchanged');
+assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not write during storage sync');
+
+console.log('baseBuild: deployable beacons, shield pylons, auto-harvesters, jump-pads & cross-tab persistence passed');
