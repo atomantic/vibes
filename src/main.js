@@ -68,6 +68,9 @@ import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { EvaSystem, HULL_NODE_IDS, TETHER_MAX } from './eva.js';
 
+// This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
+window.removeEventListener('error', window.__solistationStartupGuard, true);
+
 const canvas = document.getElementById('scene');
 const settings = loadSettings();
 // Values written to storage. The live sun (day cycle) and the auto-quality

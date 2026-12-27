@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { createHandler } from '../serve-handler.js';
 import { runLifecycle } from './lifecycleE2E.mjs';
 import { runSkyRunE2E } from './skyRunE2E.mjs';
+import { runStartupFaultE2E } from './startupFaultE2E.mjs';
 import {
   buildDiagnosticsReport,
   captureFailureScreenshot,
@@ -458,6 +459,18 @@ async function main() {
       report.total += sky.checks.length;
       report.passed += sky.checks.filter((c) => c.ok).length;
       report.failed += sky.checks.filter((c) => !c.ok).length;
+    }
+    // A blocked startup module shows the error card; runs last because it reloads the page.
+    if (report.ok && skyOk && !pageErrors.length) {
+      const fault = await guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors }));
+      console.log(`\nStartup Fault Verification (${fault.elapsedMs} ms)\n${'─'.repeat(64)}`);
+      for (const c of fault.checks) {
+        console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
+      }
+      skyOk = skyOk && fault.checks.every((c) => c.ok);
+      report.total += fault.checks.length;
+      report.passed += fault.checks.filter((c) => c.ok).length;
+      report.failed += fault.checks.filter((c) => !c.ok).length;
     }
     phase = 'complete';
     // Non-200 asset responses count as page errors so they fail the run.
