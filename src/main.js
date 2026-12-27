@@ -2831,7 +2831,6 @@ async function build() {
   interactables = new Interactables(scene);
   life = new LivingWorld(scene, { mats, outside, pod, starship, skyRig: outside.skyRig, rng: rng(8080) });
   orbs = new GravOrbSystem(scene, starship.interior, {
-    mats,
     // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
     camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
     groundHeight,

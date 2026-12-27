@@ -311,11 +311,9 @@ export class UI {
     this.styleFeed = this.$('styleFeed');
     this.helpBody = this.$('helpBody');
     this._helpTaskId = null;
-    this._lastMissionState = null;
 
     this.padPrompts = false;
     this.padProfile = 'xbox';
-    this.isCoarse = matchMedia('(pointer: coarse)').matches;
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
@@ -1258,7 +1256,6 @@ export class UI {
     if (!this.missionCard) return;
     this.trackingSignal = !survey && Boolean(op?.tracking);
     this.missionCard.classList.toggle('tracking-signal', this.trackingSignal);
-    this._lastMissionState = state;
     this.missionCard.classList.toggle('finale-ready', !survey && !op?.tracking && state.finaleReady);
     this.missionCard.classList.toggle('completed', !survey && !op?.tracking && state.allDone);
     if (survey) {

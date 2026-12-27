@@ -833,8 +833,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null }, at = ORBI
       exclude: [[-1.6, 1.6, 5.2, 7.8], [-4.6, 4.6, 2.3, 6.3]],
     };
     decorateWall(b, mats, r, engWall, { density: 0.48, cell: 1.8 });
-    vent(b, mats, r, engWall, -3.2, 2.2, 1.8, 1.1);
-    vent(b, mats, r, engWall, 3.2, 2.2, 1.8, 1.1);
+    vent(b, mats, engWall, -3.2, 2.2, 1.8, 1.1);
+    vent(b, mats, engWall, 3.2, 2.2, 1.8, 1.1);
     conduit(b, mats, r, engWall, 0, 1.8);
     b.box(2.8, 0.16, 0.08, mats.stripes, -21.5, -3.2, sz * 5.26, { ink: false });
   }
