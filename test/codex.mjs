@@ -325,6 +325,12 @@ process.on('exit', () => clearStorage());
   saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.equal(Object.hasOwn(saved, 'futureSurvey'), false, 'reset drops unknown top-level fields');
   assert.deepEqual(saved.pack, {}, 'reset drops unknown pack items');
+
+  localStorage.setItem('solistation-codex-v1', JSON.stringify({ pack: [3, 7] }));
+  const malformed = new Codex();
+  malformed.visitZone('bay');
+  saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+  assert.deepEqual(saved.pack, {}, 'malformed pack arrays do not become numeric unknown item ids');
   clearStorage();
 }
 

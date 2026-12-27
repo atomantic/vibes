@@ -346,7 +346,13 @@ export class Codex {
       if (!raw) return;
       const d = JSON.parse(raw);
       if (!d || typeof d !== 'object' || Array.isArray(d)) return;
-      this._unknown = d;
+      const { pack: storedPack, ...unknown } = d;
+      this._unknown = {
+        ...unknown,
+        pack: storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)
+          ? Object.fromEntries(Object.entries(storedPack).filter(([id, count]) => !Object.hasOwn(ITEMS, id) && isCount(count)))
+          : {},
+      };
       if (typeof d.expedition === 'string') this._expedition = d.expedition;
       for (const k of ['visitedSystems', 'fieldSurveys']) {
         if (!Array.isArray(d[k])) continue;
@@ -395,8 +401,8 @@ export class Codex {
         this.milestones.delete('tinkerer');
       }
       if (Array.isArray(d.caches)) d.caches.forEach((v) => this.caches.add(v));
-      if (d.pack && typeof d.pack === 'object' && !Array.isArray(d.pack)) {
-        for (const id of Object.keys(ITEMS)) if (isCount(d.pack[id])) this.pack[id] = d.pack[id];
+      if (storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)) {
+        for (const id of Object.keys(ITEMS)) if (isCount(storedPack[id])) this.pack[id] = storedPack[id];
       }
       if (Array.isArray(d.gear)) d.gear.forEach((v) => this.gear.add(v));
       // The jetpack used to come with the suit: an expedition that had already
