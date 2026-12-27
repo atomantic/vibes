@@ -57,12 +57,12 @@ body.photo-mode .fps {
   font-size: 12px; letter-spacing: 0.16em; z-index: 6; user-select: none;
   transition: opacity 220ms ease;
 }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
 .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); flex-shrink: 0; }
 .zone-tag {
   font-size: 10px; letter-spacing: 0.14em; color: var(--teal);
   padding: 2px 8px; border-left: 1px solid var(--line); margin-left: 2px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .pill-btn {
@@ -71,12 +71,9 @@ body.photo-mode .fps {
   padding: 4px 10px; font: inherit; font-size: 10px; letter-spacing: 0.12em; cursor: pointer;
   white-space: nowrap; transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
 }
-.pill-btn:hover { border-color: var(--teal); color: var(--cyan); }
+.pill-btn:hover, .pill-btn[aria-expanded="true"] { border-color: var(--teal); color: var(--cyan); }
 .pill-btn.mission-pill.ready { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 12px rgba(245, 210, 122, 0.28); }
-.pill-btn.synth-pill:hover { border-color: var(--pink); color: var(--pink); }
-.pill-btn.help-pill { border-color: rgba(142, 244, 255, 0.35); }
-.pill-btn.help-pill:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 12px rgba(142, 244, 255, 0.22); }
-.pill-btn svg, #pauseBtn span { display: none; }
+.pill-btn svg { display: none; }
 .icon-btn { background: none; border: 0; color: var(--text); padding: 6px; cursor: pointer; border-radius: 6px; display: grid; place-items: center; }
 .icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--panel-2); }
 
@@ -889,9 +886,6 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
   .keys { display: none; }
   .hint { font-size: 10px; max-width: calc(100vw - 32px); }
   .bottom-left-hud { bottom: 12px; }
-  .zone-tag { display: none; }
-  .synth-pill { display: none; }
-  .mission-card { width: calc(100vw - 32px); right: 16px; top: 86px; }
   .compass { width: min(320px, 84vw); }
   .panel:not([hidden]) ~ .touch-btn { opacity: 0; pointer-events: none; }
   .codex-stats { grid-template-columns: repeat(3, 1fr); }
@@ -1725,7 +1719,9 @@ body.racing #titleScreen { display:none; }
 .skip-btn:hover { border-color: var(--cyan); color: var(--cyan); }
 .skip-btn kbd { margin-left: 6px; font-size: 10px; }
 body.cinema .topbar { background: none; border-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
-body.cinema #pauseBtn { pointer-events: auto; background: rgba(14, 12, 26, 0.6); border-radius: 999px; min-width: 40px; min-height: 40px; }
+body.cinema #pauseBtn { pointer-events: auto; background: rgba(14, 12, 26, 0.6); border: 0; border-radius: 999px; min-width: 40px; min-height: 40px; padding: 6px; justify-content: center; }
+body.cinema #pauseBtn svg { display: block; width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+body.cinema #pauseBtn span { display: none; }
 body.cinema :is(.brand, .top-actions > :not(#pauseBtn), .mission-card, .goal-bar, .compass, .bottom-left-hud, .keys, .toolbelt, .zone-banner, .toast, .jump, .scan, .fps) {
   opacity: 0 !important; pointer-events: none !important;
 }
@@ -1789,17 +1785,15 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .style-pop { animation-duration: 1.6s; }
 }
 
-/* The next goal, always in sight on a touch screen */
+/* The next goal, shown whenever the mission card auto-collapses on narrow or touch screens */
 .goal-bar { display: none; }
 
-/* Touch: one stack under the top bar (goal, compass, what is happening) leaves
-   the middle for the world and the bottom for the thumbs. */
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 760px) {
   .goal-bar:not([hidden]) {
     position: absolute; z-index: 5; left: calc(10px + var(--sl)); top: calc(var(--topbar-h) + var(--st) + 8px);
     display: flex; align-items: center; gap: 9px; min-height: 38px; max-width: calc(100vw - 20px - var(--sl) - var(--sr)); padding: 0 14px;
     border: 1px solid rgba(245, 210, 122, 0.5); border-radius: 999px; background: rgba(14, 12, 26, 0.84); color: #fffaf2;
-    font: 600 14px/1.2 system-ui, -apple-system, sans-serif; text-align: left;
+    font: 600 14px/1.2 system-ui, -apple-system, sans-serif; text-align: left; cursor: pointer;
   }
   .goal-bar i { flex: none; width: 9px; height: 9px; border: 2px solid var(--amber); transform: rotate(45deg); }
   .goal-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1813,6 +1807,12 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   body.cinema .feed { top: calc(64px + var(--st)); }
   .feed .zone-banner { position: static; margin: 0; transform: translateY(-4px); }
   .feed .zone-banner.show { transform: none; }
+  .mission-card { top: calc(var(--topbar-h) + 8px); left: calc(10px + var(--sl)); right: calc(10px + var(--sr)); margin-right: 0; width: auto; max-width: 420px; padding: 12px 14px; }
+}
+
+/* Touch: one stack under the top bar (goal, compass, what is happening) leaves
+   the middle for the world and the bottom for the thumbs. */
+@media (pointer: coarse) {
   /* talk keeps its place; finds line up under it, and over the chapter card */
   .caption { order: 1; }
   .toast { order: 2; }
@@ -1824,7 +1824,6 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .toast-body { font-size: 14px; }
   .zb-title { font-size: 13px; }
 
-  .mission-card { top: calc(var(--topbar-h) + 8px); left: calc(10px + var(--sl)); right: calc(10px + var(--sr)); margin-right: 0; width: auto; max-width: 420px; padding: 12px 14px; }
   .mc-kicker, .mc-foot, .mc-link { font-size: 11px; }
   .mc-title { font-size: 16px; }
   .mc-tasks { gap: 8px; }
@@ -1846,26 +1845,35 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
 
 @keyframes zone-fresh { 0%, 55% { color: #fffaf2; text-shadow: 0 0 12px rgba(142, 244, 255, 0.9); } }
 
-/* A phone's top bar: where you are, and four buttons a thumb can hit. The rest
-   lives in the pause menu. */
-@media (pointer: coarse) and (max-width: 1000px) {
+/* Compact four-button topbar: zone label on the left, four labeled thumb-sized
+   controls (SURVEY, MAP, PACK, PAUSE) on the right. Secondary tools live in Pause. */
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1000px) {
   :root { --topbar-h: 52px; }
-  #missionBtn, #synthBtn, #photoBtn, #infoBtn, #codexBadge, #mapBadge { display: none; }
-  .topbar { font-size: 0; }
-  .brand { gap: 9px; flex: 1 1 0; }
-  .brand .dot { margin-left: 8px; }
-  .zone-tag { display: block; min-width: 0; margin: 0; padding: 0; border: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; }
+  #missionBtn, #hubBtn, #codexBadge, #mapBadge { display: none; }
+  .topbar {
+    gap: 6px;
+    padding-left: max(10px, var(--sl));
+    padding-right: max(6px, var(--sr));
+  }
+  .brand { font-size: 0; gap: 7px; flex: 1 1 0; min-width: 0; }
+  .brand .dot { width: 8px; height: 8px; margin-left: 2px; }
+  .zone-tag {
+    display: block; min-width: 0; flex: 0 1 auto; margin: 0; padding: 0; border: 0;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .zone-tag.fresh { animation: zone-fresh 2.4s ease-out; }
   .feed .zone-banner { display: none; } /* the top bar says it */
-  .top-actions { gap: 0; }
-  .topbar .pill-btn, .topbar #pauseBtn {
-    display: grid; justify-items: center; align-content: center; gap: 2px; width: 54px; min-width: 0; height: 50px; padding: 0;
-    border: 0; border-radius: 10px; background: none; color: #d9d0ea; font: 600 10px/1 system-ui, -apple-system, sans-serif; letter-spacing: 0.04em;
+  .top-actions { gap: 2px; flex-shrink: 0; }
+  .topbar .pill-btn {
+    display: grid; justify-items: center; align-content: center; gap: 3px;
+    width: 48px; min-width: 44px; min-height: 44px; height: 46px; padding: 2px 0;
+    border: 0; border-radius: 10px; background: none; color: #d9d0ea;
+    font: 600 9.5px/1 system-ui, -apple-system, sans-serif; letter-spacing: 0.03em;
   }
-  .topbar :is(.pill-btn, #pauseBtn):active { background: var(--panel-2); color: var(--cyan); }
-  .topbar .pill-btn svg, .topbar #pauseBtn svg { display: block; width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-  .topbar #pauseBtn span { display: block; }
-  body.cinema .topbar #pauseBtn { width: 40px; height: 40px; margin: 6px 6px 0 0; border-radius: 999px; background: rgba(14, 12, 26, 0.6); }
+  .topbar .pill-btn:active { background: var(--panel-2); color: var(--cyan); }
+  .topbar .pill-btn svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  body.cinema .topbar #pauseBtn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 6px 6px 0 0; border-radius: 999px; background: rgba(14, 12, 26, 0.6); }
   body.cinema .topbar #pauseBtn span { display: none; }
 }
 /* A phone on its side has no height to spare: talk goes beside the goal, in the
@@ -2166,8 +2174,15 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   .top-actions .pill-btn { padding: 5px 10px; border-radius: 4px; gap: 6px; background-color: #211d30; }
   .top-actions .pill-btn svg { display: block; width: 15px; height: 15px; stroke: var(--cyan); stroke-width: 1.9; fill: none; stroke-linejoin: round; stroke-linecap: round; }
   #missionBtn svg { stroke: #ffbc85; }
-  #synthBtn svg { stroke: var(--pink); }
   #mapBtn svg { stroke: #c9a8ff; }
+  #packBtn svg { stroke: var(--teal); }
+  #hubBtn svg { stroke: var(--amber); }
+  #pauseBtn svg { stroke: var(--text); }
+}
+@media (min-width: 761px) and (max-width: 960px) {
+  .topbar { gap: 8px; padding-left: max(10px, var(--sl)); padding-right: max(8px, var(--sr)); }
+  .top-actions { gap: 4px; }
+  .top-actions .pill-btn { padding: 4px 7px; letter-spacing: 0.08em; }
 }
 .codex-head, .codex-tabs, .codex-stats { flex-shrink: 0; }
 .codex-body { scrollbar-color: #716390 #201a30; scrollbar-width: thin; }
@@ -2184,20 +2199,7 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   .feed > :not(.zone-banner) { max-width: 100%; }
 }
 @media (max-width: 850px) and (pointer: fine) {
-  .brand { font-size: 0; }
-  .zone-tag, .brand .dot, #mapBadge, #codexBadge, #skillsSpBadge { display: none; }
-  .top-actions { width: 100%; justify-content: space-between; gap: 2px; }
-  .top-actions .pill-btn { padding-inline: 5px; letter-spacing: 0; }
   .pad-pill { display: none !important; }
-}
-@media (max-width: 550px) and (pointer: fine) {
-  .top-actions .pill-btn { font-size: 0; gap: 0; padding: 5px; border-radius: 3px; }
-  .top-actions .pill-btn svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-}
-@media (max-width: 460px) and (pointer: coarse) {
-  .topbar .brand, #skillsSpBadge { display: none; }
-  .top-actions { width: 100%; justify-content: space-around; }
-  .topbar .pill-btn, .topbar #pauseBtn { width: 16%; }
 }
 @media (max-width: 530px) and (aspect-ratio < 1) {
   .title-inner .title-kicker { display: none; }
