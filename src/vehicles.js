@@ -306,8 +306,8 @@ export class Rover {
       this.onEvent?.('jump', { speed: this.speed });
     }
 
-    // --- Powerslide Drift & Handbrake (KeyX)
-    const handbrake = key(keys, 'KeyX');
+    // --- Powerslide Drift & Handbrake (KeyX / touch DRIFT)
+    const handbrake = key(keys, 'KeyX') || Boolean(input.drift);
     const wasDrifting = this.drifting;
     if (!this.airborne && handbrake && this.speed > 5.5) {
       this.drifting = true;

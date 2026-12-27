@@ -413,7 +413,7 @@ export class Gear {
     this._drawCaches(dt);
     this.paused = paused;
     if (paused) dt = 0;
-    if (!allowed) { this._letGo(); controls.triggerTouch = false; } // the FIRE button has gone from under the thumb
+    if (!allowed) { this._letGo(); if (controls.mode === 'walk') controls.triggerTouch = false; } // the FIRE button has gone from under the thumb
     camera.updateMatrixWorld();
     camera.getWorldDirection(this._dir);
     if (this.ready && assist && this.tool === 'blaster') this._assistAim();
@@ -424,7 +424,7 @@ export class Gear {
 
     const pull = this.ready && controls.trigger, pressed = pull && !this._was;
     this._was = pull;
-    const adsOn = this.ready && Boolean(controls.ads || controls.adsMouse);
+    const adsOn = this.ready && controls.adsActive;
     if (adsOn && !this._wasAds) this.sound.play('visorZoom', { gain: 0.45 });
     this._wasAds = adsOn;
     this._cool -= dt; this._lanceCool -= dt; this._fullT -= dt;
@@ -475,7 +475,8 @@ export class Gear {
     }
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
     const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= 0.42 || this.jammed);
-    const visorActive = Boolean(controls.ads || controls.adsMouse) && allowed;
+    this.canVent = canVent;
+    const visorActive = controls.adsActive && allowed;
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
       canVent, overclock: this._overclockT > 0 ? this._overclockT / 3.5 : 0,
