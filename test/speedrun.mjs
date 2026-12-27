@@ -7,9 +7,10 @@
 //   CHROME_PATH=/path/to/chrome npm test
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { createHandler } from '../serve-handler.js';
 import { runLifecycle } from './lifecycleE2E.mjs';
 import { runSkyRunE2E } from './skyRunE2E.mjs';
 
@@ -23,21 +24,6 @@ const SCREENSHOT_DIR = ssIdx >= 0 ? resolve(process.argv[ssIdx + 1] || 'screensh
 const TIMEOUT_MS = Number(process.env.SPEEDRUN_TIMEOUT_MS) || 180000;
 const CODEX_KEY = 'solistation-codex-v1';
 const BASE_KEY = 'solistation-base-v1';
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.mp3': 'audio/mpeg',
-  '.glb': 'model/gltf-binary',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
 
 function findChrome() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
@@ -55,35 +41,11 @@ function findChrome() {
 }
 
 function startServer() {
-  // Every 403/404 served during the run, so a missing stylesheet, icon or manifest fails the test.
+  // Every 403/404/500 served during the run, so a missing stylesheet, icon or manifest fails the test.
   const httpErrors = [];
-  const srv = http.createServer((req, res) => {
-    let path;
-    try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
-    if (path.includes('\0')) { res.writeHead(400); return res.end('Bad request'); }
-    if (path.endsWith('/')) path += 'index.html';
-    const file = resolve(ROOT, '.' + path);
-    const fail = (status, body) => {
-      httpErrors.push(`${status} ${path}`);
-      res.writeHead(status);
-      return res.end(body);
-    };
-    if (file !== ROOT && !file.startsWith(ROOT + sep)) return fail(403, 'Forbidden');
-    let st;
-    try { st = statSync(file); } catch { return fail(404, 'Not found'); }
-    if (!st.isFile()) return fail(404, 'Not found');
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': st.size,
-      'Cache-Control': 'no-store',
-    });
-    const stream = createReadStream(file);
-    stream.on('error', () => {
-      httpErrors.push(`500 ${path}`);
-      res.destroy();
-    });
-    stream.pipe(res);
-  });
+  const srv = http.createServer(createHandler(ROOT, {
+    onError: (status, path) => httpErrors.push(`${status} ${path}`),
+  }));
   return new Promise((res, rej) => {
     srv.once('error', rej);
     srv.listen(0, '127.0.0.1', () => {

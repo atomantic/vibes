@@ -7,7 +7,7 @@ const aw = AIRLOCK.x1 - AIRLOCK.x0;
 import { HALL } from './hallway.js';
 import { POD } from './annex.js';
 import { moteTexture } from './textures.js';
-import { mergeGeometries } from './builder.js';
+import { mergeGeometries, cloneUnitCone } from './builder.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
 import { FRONTIER_EXCLUSIONS } from './geysers.js';
@@ -4597,10 +4597,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     const mat = isCyan ? mats.crystalCyan : mats.crystal;
     const n = r.int(3, 6), track = [];
     for (let k = 0; k < n; k++) {
-      const cg = new THREE.ConeGeometry(r.range(0.25, 0.7), r.range(1.2, 3.4), 6);
-      cg.rotateX(r.range(-0.5, 0.5)); cg.rotateZ(r.range(-0.5, 0.5));
-      cg.translate(x + r.range(-1.2, 1.2), gy + 0.6, z + r.range(-1.2, 1.2));
-      pb.add(cg, mat, { angle: 10, track });
+      const rad = r.range(0.25, 0.7), h = r.range(1.2, 3.4);
+      const rotX = r.range(-0.5, 0.5), rotZ = r.range(-0.5, 0.5);
+      const dx = r.range(-1.2, 1.2), dz = r.range(-1.2, 1.2);
+      pb.cone(rad, h, 6, mat, x + dx, gy + 0.6, z + dz, { rotX, rotZ, angle: 10, track });
     }
     pb.cyl(1.6, 2.2, 0.8, 7, mats.rock, x, gy + 0.2, z, { angle: 50 });
     blockers.push({ x, z, r: 2.0 });
@@ -4670,12 +4670,21 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (let k = 0; k < blades; k++) {
       const lean = r.range(0.3, 0.62);
       const len = r.range(0.45, 0.95);
-      const gcone = new THREE.ConeGeometry(r.range(0.12, 0.24), len, 5);
+      const rad = r.range(0.12, 0.24);
+      const yaw = r.range(0, Math.PI * 2);
+      const tx = x + r.range(-0.5, 0.5), tz = z + r.range(-0.5, 0.5);
+      const { geometry: gcone, edges } = cloneUnitCone(rad, len, 5, { angle: 10 });
       gcone.translate(0, len / 2, 0);
       gcone.rotateZ(lean);
-      gcone.rotateY(r.range(0, Math.PI * 2));
-      gcone.translate(x + r.range(-0.5, 0.5), gy - 0.04, z + r.range(-0.5, 0.5));
-      pb.add(gcone, mat, { angle: 10 });
+      gcone.rotateY(yaw);
+      gcone.translate(tx, gy - 0.04, tz);
+      if (edges) {
+        edges.translate(0, len / 2, 0);
+        edges.rotateZ(lean);
+        edges.rotateY(yaw);
+        edges.translate(tx, gy - 0.04, tz);
+      }
+      pb.add(gcone, mat, { angle: 10, edges });
     }
   }
 

@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { clamp, damp, keyBlockedByTarget } from './util.js';
 import { ObstacleIndex } from './obstacleIndex.js';
 
-const TWO_PI = Math.PI * 2;
 const BODY_HEIGHT = 1.8, BODY_RADIUS = 0.35;
 const STEP = 0.7;
 const OUTSIDE_MAX_PITCH = (80 * Math.PI) / 180;
@@ -1030,9 +1029,10 @@ export class Controls {
         }
       }
 
-      let pullX = 0, pullY = 0, pullZ = 0;
+      let pullY = 0;
       if (line) {
-        pullX = line.x - this.pos.x; pullY = line.y - this.pos.y - 1.1; pullZ = line.z - this.pos.z;
+        let pullX = line.x - this.pos.x, pullZ = line.z - this.pos.z;
+        pullY = line.y - this.pos.y - 1.1;
         const d = Math.hypot(pullX, pullY, pullZ) || 1, reel = Math.min(this.reelSpeed, d * 4) / d;
         pullX *= reel; pullY *= reel; pullZ *= reel;
         this.vel.x = damp(this.vel.x, pullX + tx * 0.3, 5, dt);
