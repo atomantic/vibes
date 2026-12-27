@@ -138,7 +138,7 @@ glass gong.
   bands and bloom, all in custom shaders.
 - **A soundtrack that follows you.** Hear glass and piano in Kestrel,
   picked guitar on the plains, strings in orbit and a breakbeat in Sky Run.
-  Set music, ambience and effects separately under **Settings → Sound**.
+  Set music, ambience and effects separately in the Command Hub's **Settings** tab.
   Geometry, textures, lighting and spatial audio are generated in code.
   The game loads original recordings as you explore.
 - **A short campaign.** *Operation Harmonic Dawn* has seven chapters, a Field
@@ -216,7 +216,7 @@ npm run check   # syntax check every module
 npm test        # unit tests (Node) + the whole game played through in headless Chrome
 ```
 
-`npm test` runs the fast unit tests first — the 64 Sky Run courses, gamepad mapping, the seeded-noise primitives, the
+`npm test` runs the fast unit tests first — every Sky Run course, gamepad mapping, the seeded-noise primitives, the
 Field Survey Codex and the Operation Harmonic Dawn campaign engine — then
 drives a real playthrough with real movement and collisions: every
 zone, every interactable, the rover, the flight to orbit and docking, the
