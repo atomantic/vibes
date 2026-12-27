@@ -22,12 +22,30 @@ copy of every file so the game works offline and can be installed as an app.
 ## Checks and tests
 
 ```bash
-npm run check        # syntax check of every module
-npm test             # unit tests (Node) + full playthrough in headless Chrome
-npm run test:unit    # pure-Node unit tests only (no Chrome)
-npm run test:e2e     # headless Chrome playthrough only
-npm run test:headed  # the playthrough in a visible window
+npm run hooks:install # enable local .githooks/ (zero dependencies)
+npm run check         # syntax check of every module
+npm test              # unit tests (Node) + full playthrough in headless Chrome
+npm run test:unit     # pure-Node unit tests only (no Chrome)
+npm run test:e2e      # headless Chrome playthrough only
+npm run test:headed   # the playthrough in a visible window
 ```
+
+### Git hooks
+
+Run `npm run hooks:install` once after cloning (or `npm install`, which invokes
+the `prepare` script) to point Git's `core.hooksPath` at `.githooks/` via
+`scripts/install-hooks.mjs`. The installer uses only Node built-ins, exits
+cleanly in CI or outside a git working tree, and preserves any existing
+different `core.hooksPath` or active executable hooks in Git's default hooks
+directory unless you opt in with `npm run hooks:install -- --force`.
+
+- **`.githooks/pre-commit`**: runs `node --check` on staged `.js` and `.mjs`
+  files so syntax errors are caught before a commit is created.
+- **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
+  (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
+  available (failing with a reminder to set `CHROME_PATH` if missing) and run
+  both `npm run check` and `npm test`. Pushes to non-`main` branches run
+  `npm run check` to stay fast while still catching syntax errors.
 
 `npm test` runs `scripts/test.mjs` in two phases. First, it automatically
 discovers every `*.mjs` file directly in `test/` and runs those pure-Node unit
