@@ -340,6 +340,9 @@ function applyStationMood(mood) {
 }
 
 const inOpen = () => controls.zone === 'outdoors' || controls.zone === 'miningCamp';
+// Where the Analysis Visor can scan: on foot, outdoors, with the view free.
+const visorAllowed = () => controls.mode === 'walk' && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT;
+const ventTool = () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear) gear.thermalVent(); };
 const LEVIATHAN_SUN = 0.05;
 const sunNow = () => lerp(settings.sun, Math.min(settings.sun, LEVIATHAN_SUN), duskMix * duskMix * (3 - 2 * duskMix));
 
@@ -2693,7 +2696,8 @@ async function build() {
     onDescend: (on) => { if (controls) controls.touchDescend = on; },
     onDash: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.dashQueued = true; },
     onSlam: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.slamQueued = true; },
-    onVent: () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear) gear.thermalVent(); },
+    onVent: ventTool,
+    onVisor: () => { if (controls && !controls.frozen && visorAllowed()) controls.adsTouch = !controls.adsTouch; },
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
     onSwapWeapon: () => {
@@ -3253,6 +3257,7 @@ async function build() {
   });
 
   kitHud = new KitHud(pack, {
+    vent: ventTool,
     select: (id) => gear.select(id),
     pack: () => ui.togglePack(true),
     build: (id) => gear.build(id),
@@ -4350,7 +4355,7 @@ function updateSurface(dt, t) {
       ui.showStyle('AUTO-HARVESTER', '+5 QUARTZ · +5 GOLD', 'amber');
     },
   });
-  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && controls.adsActive;
+  const visorOn = visorAllowed() && awake && controls.adsActive;
   let bioHit = null;
   if (visorScanner) {
     camera.getWorldDirection(_camFwd);
@@ -4501,7 +4506,11 @@ function stepSimulation(dt, fadeDt, t) {
     && (controls.triggerMouse || controls.triggerTouch || controls.keys.has('Digit1'));
   const shuttleMissile = shuttleAirborne && !controls.frozen && !fade && !ui.photoMode
     && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
+  const visorReady = visorAllowed();
+  if (!visorReady) controls.adsTouch = false; // walked indoors, say: the button goes, so the visor closes with it
   ui.setTouchContext({
+    visorReady: visorReady && !controls.frozen,
+    visorOn: controls.adsTouch,
     exo: controls.exoAllowed && !controls.frozen && !fade && !ui.photoMode,
     airborne: !controls.grounded,
     canVent: Boolean(gear?.canVent) && !controls.frozen && !fade && !ui.photoMode,

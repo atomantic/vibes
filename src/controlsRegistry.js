@@ -161,16 +161,16 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Use tool · aim / visor',
       keyboard: 'Left mouse or X · right mouse, 4, or Alt',
       gamepad: (g) => `${g.RT} · ${g.LT}`,
-      touch: 'MINE · FIRE · HOOK',
+      touch: 'MINE · FIRE · HOOK · VISOR',
     },
     help: {
       keyboard: ['LMB · X / RMB · 4 · Alt', 'Use Held Tool / Analysis Visor & Aim'],
-      touch: ['MINE · FIRE · HOOK', 'Use Held Tool · Rover turret · Starship cannons'],
+      touch: ['MINE · FIRE · HOOK · VISOR', 'Use Held Tool · Rover turret · Starship cannons · VISOR scans outdoors'],
     },
     hub: {
       keyboard: { action: 'Use Tool / Visor', keys: ['LMB', 'X', '/', 'RMB', '4', 'Alt'] },
       controller: (g) => ({ action: 'Use Tool / Visor', value: `${g.RT} / ${g.LT}` }),
-      touch: { action: 'Use Tool', value: 'MINE · FIRE · HOOK' },
+      touch: { action: 'Use Tool / Visor', value: 'MINE · FIRE · HOOK · VISOR' },
     },
   },
   {

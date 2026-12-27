@@ -19,7 +19,7 @@ const SIGHTS = {
 const CHARGE_ARC = 'M-9 -9A12.73 12.73 0 1 0 9 -9';
 
 export class KitHud {
-  // on: { select(id), pack(), build(id), drop(item, n), deploy(id), trackLocker(id), fabricated() }
+  // on: { select(id), pack(), build(id), drop(item, n), deploy(id), trackLocker(id), fabricated(), vent() }
   constructor(pack, on) {
     this.pack = pack;
     this.on = on;
@@ -56,6 +56,12 @@ export class KitHud {
     this.aimBar.innerHTML = '<i></i>';
     this.aimBar.hidden = true;
     this.aimEl.replaceChildren(this.aimText, this.aimBar);
+    // On a touch screen the vent prompt is itself a button, as there is no R.
+    this.aimEl.addEventListener('pointerdown', (e) => {
+      if (!this.aimEl.classList.contains('tappable')) return;
+      e.preventDefault();
+      on.vent?.();
+    });
     this.belt.innerHTML = TOOLS.map((id) => `<button type="button" class="tool-slot" data-tool="${id}" tabindex="-1" title="${GEAR[id].name} (${GEAR[id].tool})"><kbd>${GEAR[id].tool}</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg></button>`).join('')
       + `<button type="button" class="tool-slot bag" data-tool="bag" tabindex="-1" title="Field pack (B)"><kbd>B</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.bag}</svg><b id="bagFill"></b></button>`;
     this.belt.addEventListener('pointerdown', (e) => {
@@ -117,7 +123,7 @@ export class KitHud {
     });
     const a = s.aim;
     const vs = s.visorScan;
-    let text = '', color = '', bar = null;
+    let text = '', color = '', bar = null, ventPrompt = false;
     if (vs?.spec && (!vs.scanned || s.tool !== 'blaster' || !a?.warden)) {
       const pct = Math.round((vs.progress ?? 0) * 100);
       const dist = `${Math.round(vs.dist ?? 0)}m`;
@@ -136,9 +142,11 @@ export class KitHud {
       bar = Math.max(0, Math.min(1, a.hp / a.maxHp));
     } else if (blocked) {
       text = 'OVERHEAT · VENT';
+      ventPrompt = s.canVent;
       color = '#ff9480';
     } else if (s.canVent && !a?.deposit) {
       text = isTouch ? 'VENT READY' : 'THERMAL VENT READY · OVERCLOCK';
+      ventPrompt = true;
       color = '#7ef6ff';
     } else if (s.overclock > 0.02 && !a?.deposit) {
       text = `OVERCLOCK +40% · ${(s.overclock * 3.5).toFixed(1)}s`;
@@ -156,6 +164,7 @@ export class KitHud {
       color = s.lanceReady ? '#ffe07a' : '#8ef4ff';
     }
     set('visor', Boolean(s.visor), (v) => this.reticle.classList.toggle('visor-active', v));
+    set('ventTap', isTouch && Boolean(ventPrompt), (v) => this.aimEl.classList.toggle('tappable', v));
     const aimKey = `${text}|${color}|${bar === null ? '' : Math.round(bar * 50)}`;
     set('aim', aimKey, () => {
       this.aimEl.hidden = !text;

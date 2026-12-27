@@ -77,6 +77,7 @@ export class Controls {
     this.adsMouse = false; // right mouse button precision zoom
     this.adsKey = false; // keyboard precision aim / Analysis Visor fallback (Alt)
     this.ads = false; // gamepad precision aim (L2)
+    this.adsTouch = false; // touch VISOR toggle; its own flag, as the gamepad rewrites ads every frame
     this.adsZoom = 0;
     this.lookDX = 0;
     this.lookDY = 0;
@@ -375,7 +376,7 @@ export class Controls {
   // Precision aim / Analysis Visor / starship missiles: gamepad LT, right mouse (locked or unlocked), Alt, or 4 outdoors on foot.
   get adsActive() {
     const keyboardAim = this.mode === 'walk' && this.canDrop && this.keys.has('Digit4');
-    return !this.frozen && Boolean(this.ads || this.adsMouse || this.adsKey || keyboardAim);
+    return !this.frozen && Boolean(this.ads || this.adsTouch || this.adsMouse || this.adsKey || keyboardAim);
   }
 
   get aiming() { return this.adsActive; }
@@ -418,7 +419,7 @@ export class Controls {
     if (this.vehicle) this.vehicle.facing = null;
     this.mode = mode;
     this.vehicle = vehicle;
-    this.triggerMouse = this.triggerTouch = this.adsMouse = this.adsKey = this.ads = false;
+    this.triggerMouse = this.triggerTouch = this.adsMouse = this.adsKey = this.ads = this.adsTouch = false;
     this.adsZoom = 0;
     this.padDrive = null;
     this.lookDX = 0; this.lookDY = 0;
@@ -466,6 +467,7 @@ export class Controls {
     this.adsMouse = false;
     this.adsKey = false;
     this.ads = false;
+    this.adsTouch = false;
     this.adsZoom = 0;
     this.pad = null;
     this.padDrive = null;
