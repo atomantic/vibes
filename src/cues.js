@@ -2,7 +2,7 @@
 // Each handler builds its short-lived Web Audio nodes from the shared play
 // context — ctx, now, vol (clamped gain), pitch, freq, delay, the cue name,
 // optional weapon frame ID, the looping noise buffers, connectOut (routes to
-// the panner or master plus the reverb send) and cleanup (disconnects nodes).
+// the cue output) and the nodes and lifetime owned by that cue.
 import { clamp } from './util.js';
 
 // Frequencies of the 5 crystal channels (Rose Selenite -> Choir Spire), used to
@@ -20,10 +20,33 @@ function automate(param, steps) {
   for (const [op, ...args] of steps) param[AUTOMATION[op]](...args);
 }
 
+// Older cues build their graphs directly. Track every scheduled source so
+// releasing a filter, envelope or panner waits for the whole cue.
+function trackSource({ lifetime }, source, end) {
+  if (end >= lifetime.end) {
+    lifetime.end = end;
+    lifetime.source = source;
+  }
+}
+
+function stopSource(c, source, end) {
+  source.stop(end);
+  trackSource(c, source, end);
+}
+
+function startNoise(c, source, start, offset, duration, stop) {
+  source.start(start, offset, duration);
+  if (stop !== undefined) source.stop(stop);
+  const remaining = Math.max(0, source.buffer.duration - offset);
+  const end = start + Math.min(duration, remaining);
+  trackSource(c, source, Math.min(end, stop ?? Infinity));
+}
+
 // One oscillator through its own envelope gain into the cue output, started
 // and stopped at the given times — the scaffold most tonal cues repeat.
 // Returns [osc, env] for cleanup bookkeeping.
-function tone({ ctx, connectOut }, type, freqSteps, gainSteps, start, stop) {
+function tone(c, type, freqSteps, gainSteps, start, stop) {
+  const { ctx, connectOut } = c;
   const osc = ctx.createOscillator();
   osc.type = type;
   automate(osc.frequency, freqSteps);
@@ -32,11 +55,12 @@ function tone({ ctx, connectOut }, type, freqSteps, gainSteps, start, stop) {
   osc.connect(env);
   connectOut(env);
   osc.start(start);
-  osc.stop(stop);
+  stopSource(c, osc, stop);
   return [osc, env];
 }
 
-function doorCue({ ctx, now, vol, noise, connectOut, cleanup }) {
+function doorCue(c) {
+  const { ctx, now, vol, noise, connectOut } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -53,12 +77,12 @@ function doorCue({ ctx, now, vol, noise, connectOut, cleanup }) {
 
   src.connect(filt).connect(env);
   connectOut(env);
-  src.onended = () => cleanup([src, filt, env]);
-  src.start(now, Math.random() * 2, 0.52);
+  c.nodes.push(src, filt, env);
+  startNoise(c, src, now, Math.random() * 2, 0.52);
 }
 
 function liftoffCue(c) {
-  const { ctx, now, vol, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, noise, connectOut } = c;
   const [osc, oEnv] = tone(c, 'sine',
     [['set', 112, now], ['exp', 32, now + 0.48]],
     [['set', 0.001, now], ['lin', 0.55 * vol, now + 0.025], ['exp', 0.0008, now + 0.52]],
@@ -77,13 +101,13 @@ function liftoffCue(c) {
   nEnv.gain.exponentialRampToValueAtTime(0.0008, now + 0.48);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, 0.4, 0.5);
+  startNoise(c, src, now, 0.4, 0.5);
 
-  osc.onended = () => cleanup([osc, oEnv, src, filt, nEnv]);
+  c.nodes.push(osc, oEnv, src, filt, nEnv);
 }
 
 function landingCue(c) {
-  const { ctx, now, vol, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, noise, connectOut } = c;
   const [osc, oEnv] = tone(c, 'triangle',
     [['set', 86, now], ['exp', 26, now + 0.24]],
     [['set', 0.001, now], ['lin', 0.52 * vol, now + 0.012], ['exp', 0.0008, now + 0.28]],
@@ -102,18 +126,18 @@ function landingCue(c) {
   nEnv.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, 1.1, 0.24);
+  startNoise(c, src, now, 1.1, 0.24);
 
-  osc.onended = () => cleanup([osc, oEnv, src, filt, nEnv]);
+  c.nodes.push(osc, oEnv, src, filt, nEnv);
 }
 
 // Autopilot engage: a soft ascending two-tone chime over a low rumble,
 // clearly distinct from the generic dock-door swoosh and from liftoff.
 function dockCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut } = c;
   const seq = [[440, 0], [554.37, 0.09], [659.25, 0.18]];
-  const nodes = [];
-  seq.forEach(([hz, delay], idx) => {
+  const { nodes } = c;
+  seq.forEach(([hz, delay]) => {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
     const st = now + delay;
@@ -125,22 +149,21 @@ function dockCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.52);
+    stopSource(c, osc, st + 0.52);
     nodes.push(osc, env);
-    if (idx === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
   const [rum, rEnv] = tone(c, 'triangle',
     [['set', 82, now], ['exp', 56, now + 0.5]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 0.62]],
     now, now + 0.64,
   );
-  rum.onended = () => cleanup([rum, rEnv]);
+  c.nodes.push(rum, rEnv);
 }
 
 // Photo-mode capture: a tight mechanical click (band-limited noise) with
 // a small reflective ping behind it — the soft "clack" of a shutter.
 function shutterCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -153,19 +176,20 @@ function shutterCue(c) {
   nEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.085);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random() * 2, 0.1);
+  startNoise(c, src, now, Math.random() * 2, 0.1);
 
   const [osc, oEnv] = tone(c, 'sine',
     [['set', 1480 * pitch, now + 0.05], ['exp', 920 * pitch, now + 0.15]],
     [['set', 0.0006, now + 0.05], ['lin', 0.1 * vol, now + 0.062], ['exp', 0.0006, now + 0.21]],
     now + 0.05, now + 0.23,
   );
-  osc.onended = () => cleanup([src, filt, nEnv, osc, oEnv]);
+  c.nodes.push(src, filt, nEnv, osc, oEnv);
 }
 
-function scanCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
+function scanCue(c) {
+  const { ctx, now, vol, pitch, name, connectOut } = c;
   const notes = name === 'gate' ? [392, 587.33, 784, 1174.66] : [330, 440, 554.37, 659.25];
-  const nodes = [];
+  const { nodes } = c;
   notes.forEach((hz, i) => {
     const osc = ctx.createOscillator();
     osc.type = i % 2 === 0 ? 'sine' : 'triangle';
@@ -178,13 +202,13 @@ function scanCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.55);
+    stopSource(c, osc, st + 0.55);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 }
 
-function chimeCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
+function chimeCue(c) {
+  const { ctx, now, vol, pitch, name, connectOut } = c;
   const osc = ctx.createOscillator();
   osc.type = name === 'coreShift' ? 'sawtooth' : 'triangle';
   const f0 = name === 'coreShift' ? 110 * pitch : name === 'alert' ? 440 : 620 * pitch;
@@ -202,14 +226,14 @@ function chimeCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
   osc.connect(filt).connect(env);
   connectOut(env);
   osc.start(now);
-  osc.stop(now + dur + 0.02);
-  osc.onended = () => cleanup([osc, filt, env]);
+  stopSource(c, osc, now + dur + 0.02);
+  c.nodes.push(osc, filt, env);
 }
 
 // Reversal field flip: two glassy partials sliding against each other
 // to make the half-cycle reversal legible as a sound, then settling.
 function flipCue(c) {
-  const { now, vol, pitch, cleanup } = c;
+  const { now, vol, pitch } = c;
   const gates = [[620, 880], [880, 620]];
   const [f0, f1] = gates[Math.floor(Math.random() * gates.length)];
   const dur = 0.3;
@@ -219,13 +243,14 @@ function flipCue(c) {
       [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.02], ['exp', 0.0006, now + dur]],
       now, now + dur + 0.02,
     );
-    osc.onended = () => cleanup([osc, env]);
+    c.nodes.push(osc, env);
   }
 }
 
 // Downdraft: a deep air-mass rumble — a heavy sine sagging downward
 // through a low-pass filter, like the air giving way under the kite.
-function sinkCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function sinkCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.9;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -241,15 +266,15 @@ function sinkCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   osc.connect(filt).connect(env);
   connectOut(env);
   osc.start(now);
-  osc.stop(now + dur + 0.02);
-  osc.onended = () => cleanup([osc, filt, env]);
+  stopSource(c, osc, now + dur + 0.02);
+  c.nodes.push(osc, filt, env);
 }
 
 // Echo: a taut glass pluck with the same line replayed a beat later,
 // quieter and slightly detuned — the stored command coming back out of
 // the field, like a tape's second pass over the same line.
 function echoCue(c) {
-  const { now, vol, pitch, delay, cleanup } = c;
+  const { now, vol, pitch, delay } = c;
   const dur = 0.24;
   for (const [delay, vel, detune] of [[0, .2, 1], [0.19, .1, .985]]) {
     const st = now + delay;
@@ -258,14 +283,15 @@ function echoCue(c) {
       [['set', 0.0008, st], ['lin', vel * vol, st + 0.012], ['exp', 0.0006, st + dur]],
       st, st + dur + 0.02,
     );
-    osc.onended = () => cleanup([osc, env]);
+    c.nodes.push(osc, env);
   }
 }
 
 // Glide: a soft, weightless swell — a glass tone that rises slowly and
 // hangs rather than striking, like the kite settling into a long, easy
 // slide instead of driving it hard.
-function glideCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function glideCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.7;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -282,8 +308,8 @@ function glideCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   osc.connect(filt).connect(env);
   connectOut(env);
   osc.start(now);
-  osc.stop(now + dur + 0.02);
-  osc.onended = () => cleanup([osc, filt, env]);
+  stopSource(c, osc, now + dur + 0.02);
+  c.nodes.push(osc, filt, env);
 }
 
 // Static: a crackling field-buzz — several short bursts of high-passed
@@ -292,8 +318,8 @@ function glideCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // (two glass partials) and 'echo' (a pluck replayed): this one is a
 // swarm of short crackles riding one thin, low-energy tone.
 function staticCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const dur = 0.6;
   for (let i = 0; i < 6; i++) {
     const st = now + i * 0.085;
@@ -309,8 +335,7 @@ function staticCue(c) {
     nEnv.gain.exponentialRampToValueAtTime(0.0006, st + 0.075);
     src.connect(filt).connect(nEnv);
     connectOut(nEnv);
-    src.start(st, Math.random() * 3, 0.08);
-    src.stop(st + 0.09);
+    startNoise(c, src, st, Math.random() * 3, 0.08, st + 0.09);
     nodes.push(src, filt, nEnv);
   }
   const [osc, toneEnv] = tone(c, 'sawtooth',
@@ -318,7 +343,7 @@ function staticCue(c) {
     [['set', 0.0006, now], ['lin', 0.045 * vol, now + 0.05], ['exp', 0.0006, now + dur]],
     now, now + dur + 0.02,
   );
-  osc.onended = () => cleanup([...nodes, osc, toneEnv]);
+  c.nodes.push(osc, toneEnv);
 }
 
 // Fray: a thin taut string fraying — a sine line sagging a fifth while
@@ -326,7 +351,8 @@ function staticCue(c) {
 // tension finally giving. Distinct from 'glide' (a soft weightless
 // swell) and 'static' (a swarm of crackles): this one is a single tight
 // tone with a faint fiber-like shimmer, the sound of a window pinching.
-function frayCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function frayCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.55;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -351,9 +377,9 @@ function frayCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   connectOut(env);
   osc.start(now);
   vib.start(now);
-  osc.stop(now + dur + 0.02);
-  vib.stop(now + dur + 0.02);
-  osc.onended = () => cleanup([osc, vib, vibGain, filt, env]);
+  stopSource(c, osc, now + dur + 0.02);
+  stopSource(c, vib, now + dur + 0.02);
+  c.nodes.push(osc, vib, vibGain, filt, env);
 }
 
 // Tether: a slack harness snapping taut — a low heavy sine sagging
@@ -363,7 +389,7 @@ function frayCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // elastic twang with a small plucked attack, the sound of a line drawn
 // tight around the kite.
 function tetherCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.62;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -388,14 +414,14 @@ function tetherCue(c) {
   connectOut(env);
   osc.start(now);
   vib.start(now);
-  osc.stop(now + dur + 0.02);
-  vib.stop(now + dur + 0.02);
+  stopSource(c, osc, now + dur + 0.02);
+  stopSource(c, vib, now + dur + 0.02);
   const [tick, tickEnv] = tone(c, 'triangle',
     [['set', 392 * pitch, now], ['exp', 262 * pitch, now + 0.09]],
     [['set', 0.0006, now], ['lin', 0.06 * vol, now + 0.008], ['exp', 0.0006, now + 0.16]],
     now, now + 0.18,
   );
-  osc.onended = () => cleanup([osc, vib, vibGain, filt, env, tick, tickEnv]);
+  c.nodes.push(osc, vib, vibGain, filt, env, tick, tickEnv);
 }
 
 // Thermal: a rising warm current — a stack of three low-energy tones
@@ -405,10 +431,10 @@ function tetherCue(c) {
 // and 'tether' (a deep elastic twang): this one rises and swells, it
 // never sinks.
 function thermalCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.9;
   const freqs = [392, 523.25, 659.25];
-  const nodes = [];
+  const { nodes } = c;
   freqs.forEach((f, i) => {
     const st = now + i * 0.055;
     const [osc, env] = tone(c, 'sine',
@@ -433,17 +459,18 @@ function thermalCue(c) {
   shimmer.connect(filt).connect(sEnv);
   connectOut(sEnv);
   shimmer.start(now);
-  shimmer.stop(now + dur + 0.02);
-  shimmer.onended = () => cleanup([...nodes, shimmer, filt, sEnv]);
+  stopSource(c, shimmer, now + dur + 0.02);
+  c.nodes.push(shimmer, filt, sEnv);
 }
 
 // Drain: a tank running down — a low sine line stepping down in three
 // detuning stages while a thin shimmer thins beneath, distinct from
 // 'fray' (one taut sag) and 'sink' (a single deep plunge): this one
 // descends in steps, the sound of a charge band emptying toward the finish.
-function drainCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function drainCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.9;
-  const nodes = [];
+  const { nodes } = c;
   const steps = [[330, 0.32], [262, 0.27], [196, 0.24]];
   steps.forEach(([f, span], i) => {
     const st = now + i * 0.09;
@@ -461,7 +488,7 @@ function drainCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
     osc.connect(filt).connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + span + 0.2);
+    stopSource(c, osc, st + span + 0.2);
     nodes.push(osc, filt, env);
   });
   // A thinning shimmer beneath the steps, fading with the tank.
@@ -480,8 +507,8 @@ function drainCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   shimmer.connect(filt2).connect(sEnv);
   connectOut(sEnv);
   shimmer.start(now);
-  shimmer.stop(now + dur + 0.02);
-  shimmer.onended = () => cleanup([...nodes, shimmer, filt2, sEnv]);
+  stopSource(c, shimmer, now + dur + 0.02);
+  c.nodes.push(shimmer, filt2, sEnv);
 }
 
 // Heat: the chain clicking into place — a warm sawtooth line climbing
@@ -490,9 +517,10 @@ function drainCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // from 'thermal' (a smooth warm arc of sines) and 'drain' (a descending
 // step-tone): this one climbs in steps and never crests, the sound of a
 // streak building.
-function heatCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function heatCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.9;
-  const nodes = [];
+  const { nodes } = c;
   const steps = [[330, 0.30], [415.5, 0.28], [494, 0.27], [622, 0.24]];
   steps.forEach(([f, span], i) => {
     const st = now + i * 0.075;
@@ -510,7 +538,7 @@ function heatCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
     osc.connect(filt).connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + span + 0.2);
+    stopSource(c, osc, st + span + 0.2);
     nodes.push(osc, filt, env);
   });
   // A soft shimmer swelling beneath the steps, brighter as the chain climbs.
@@ -529,8 +557,8 @@ function heatCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   shimmer.connect(filt2).connect(sEnv);
   connectOut(sEnv);
   shimmer.start(now);
-  shimmer.stop(now + dur + 0.02);
-  shimmer.onended = () => cleanup([...nodes, shimmer, filt2, sEnv]);
+  stopSource(c, shimmer, now + dur + 0.02);
+  c.nodes.push(shimmer, filt2, sEnv);
 }
 
 // Crescendo: an accelerando of bright ticks — short sawtooth blips
@@ -540,9 +568,9 @@ function heatCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // 'thermal' (a smooth warm arc of sines): this one races — the pace
 // builds the whole time, the sound of the course accelerating.
 function crescendoCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.62;
-  const nodes = [];
+  const { nodes } = c;
   const steps = [[523.25, 0.10, 0.13], [587.33, 0.085, 0.145], [659.25, 0.072, 0.16], [783.99, 0.062, 0.175], [987.77, 0.054, 0.19], [1174.66, 0.047, 0.205], [1396.91, 0.041, 0.22]];
   let tickAt = now;
   steps.forEach(([f, span, gain], i) => {
@@ -562,7 +590,7 @@ function crescendoCue(c) {
     osc.connect(filt).connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + span + 0.05);
+    stopSource(c, osc, st + span + 0.05);
     nodes.push(osc, filt, env);
   });
   const [riser, riserEnv] = tone(c, 'triangle',
@@ -570,7 +598,7 @@ function crescendoCue(c) {
     [['set', 0.0006, now], ['lin', 0.026 * vol, now + 0.28], ['exp', 0.0006, now + dur]],
     now, now + dur + 0.02,
   );
-  riser.onended = () => cleanup([...nodes, riser, riserEnv]);
+  c.nodes.push(riser, riserEnv);
 }
 
 // Swell: a slow rolling crest — a deep sine whose pitch rides a
@@ -579,7 +607,8 @@ function crescendoCue(c) {
 // single sag), 'thermal' (a rising arc) and 'glide' (a weightless
 // swell that hangs): this one rises and falls — the crest passes
 // through, then the swell eases back.
-function swellCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function swellCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 1.05;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -596,7 +625,7 @@ function swellCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   osc.connect(filt).connect(env);
   connectOut(env);
   osc.start(now);
-  osc.stop(now + dur + 0.02);
+  stopSource(c, osc, now + dur + 0.02);
   // A soft shimmer of high partials swelling with the crest and falling
   // behind it, like light breaking over the crest of the wave.
   const shimmer = ctx.createOscillator();
@@ -615,8 +644,8 @@ function swellCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   shimmer.connect(filt2).connect(sEnv);
   connectOut(sEnv);
   shimmer.start(now + dur * .15);
-  shimmer.stop(now + dur + 0.02);
-  shimmer.onended = () => cleanup([osc, filt, env, shimmer, filt2, sEnv]);
+  stopSource(c, shimmer, now + dur + 0.02);
+  c.nodes.push(osc, filt, env, shimmer, filt2, sEnv);
 }
 
 // Gyre: a slow turning — a low glass hum whose pitch sweeps a full
@@ -625,7 +654,8 @@ function swellCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // Distinct from 'flip' (two glassy partials sliding) and 'glide'
 // (a soft weightless rise that hangs): this one winds — the field
 // itself turns, like an arbor on a thread.
-function gyreCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function gyreCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.95;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -642,7 +672,7 @@ function gyreCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   osc.connect(filt).connect(env);
   connectOut(env);
   osc.start(now);
-  osc.stop(now + dur + 0.02);
+  stopSource(c, osc, now + dur + 0.02);
   // A thin spin arc — a bandpassed triangle sweeping upward over the
   // same arc, like a hairline of light being wound onto the spool.
   const spin = ctx.createOscillator();
@@ -660,8 +690,8 @@ function gyreCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   spin.connect(spinFilt).connect(spinEnv);
   connectOut(spinEnv);
   spin.start(now + dur * .12);
-  spin.stop(now + dur + 0.02);
-  spin.onended = () => cleanup([osc, filt, env, spin, spinFilt, spinEnv]);
+  stopSource(c, spin, now + dur + 0.02);
+  c.nodes.push(osc, filt, env, spin, spinFilt, spinEnv);
 }
 
 // Stall: a wing losing lift — a low warm tone sagging down through a
@@ -670,7 +700,8 @@ function gyreCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // read as one gesture. Distinct from 'sink' (a single sag that never
 // hangs and never recovers) and 'thermal' (a smooth warm rise, never
 // a drop): this one sags, hangs, and remembers.
-function stallCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function stallCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 1.05;
   const osc = ctx.createOscillator();
   osc.type = 'sine';
@@ -689,7 +720,7 @@ function stallCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   osc.connect(filt).connect(env);
   connectOut(env);
   osc.start(now);
-  osc.stop(now + dur + 0.02);
+  stopSource(c, osc, now + dur + 0.02);
   // A thin release-breath off the sag — a bandpassed triangle rising
   // out of the stall like a sigh getting air back.
   const breath = ctx.createOscillator();
@@ -707,8 +738,8 @@ function stallCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   breath.connect(breathFilt).connect(breathEnv);
   connectOut(breathEnv);
   breath.start(now + dur * .58);
-  breath.stop(now + dur + 0.02);
-  breath.onended = () => cleanup([osc, filt, env, breath, breathFilt, breathEnv]);
+  stopSource(c, breath, now + dur + 0.02);
+  c.nodes.push(osc, filt, env, breath, breathFilt, breathEnv);
 }
 
 // Snag: the line catching and ripping free — a bright, hard snap at
@@ -717,7 +748,8 @@ function stallCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // (a thin string sagging a fifth, no snap) and 'tether' (a deep
 // elastic twang that tightens): this one starts with the catch and
 // then lets go, so the whole gesture reads as the line giving.
-function snagCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function snagCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.72;
   // The snap — a fast, brief, high attack.
   const snap = ctx.createOscillator();
@@ -735,7 +767,7 @@ function snagCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   snap.connect(snapFilt).connect(snapEnv);
   connectOut(snapEnv);
   snap.start(now);
-  snap.stop(now + dur * .36);
+  stopSource(c, snap, now + dur * .36);
   // The taut line — a low triangle vibrating and dying away, like a
   // string going tight and then quiet.
   const taut = ctx.createOscillator();
@@ -752,7 +784,7 @@ function snagCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   taut.connect(tautFilt).connect(tautEnv);
   connectOut(tautEnv);
   taut.start(now + 0.02);
-  taut.stop(now + dur + 0.02);
+  stopSource(c, taut, now + dur + 0.02);
   // The rip — a thin bandpass flutter trailing off the line as it tears
   // away, the snag letting go.
   const rip = ctx.createOscillator();
@@ -770,8 +802,8 @@ function snagCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   rip.connect(ripFilt).connect(ripEnv);
   connectOut(ripEnv);
   rip.start(now + dur * .52);
-  rip.stop(now + dur + 0.02);
-  rip.onended = () => cleanup([snap, snapFilt, snapEnv, taut, tautFilt, tautEnv, rip, ripFilt, ripEnv]);
+  stopSource(c, rip, now + dur + 0.02);
+  c.nodes.push(snap, snapFilt, snapEnv, taut, tautFilt, tautEnv, rip, ripFilt, ripEnv);
 }
 
 // Knot: the line tangles and slips free — a low, straining creak
@@ -780,7 +812,8 @@ function snagCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // hang and back), 'snag' (a bright snap) and 'fray' (a thin string
 // sagging a fifth): this one is a deep strain-and-release, the kite
 // dragging like a dead weight and then snapping back.
-function knotCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function knotCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 1.0;
   // The catch — a deep sawtooth straining under the knot, wobbled
   // slowly, low-passed, like a line under lashing tension.
@@ -799,7 +832,7 @@ function knotCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   catch_.connect(catchFilt).connect(catchEnv);
   connectOut(catchEnv);
   catch_.start(now);
-  catch_.stop(now + dur * .8);
+  stopSource(c, catch_, now + dur * .8);
   // The slip — a thin high pluck of the knot letting go, a feathery
   // rise-and-let-go, like a line springing back off a snag.
   const slip = ctx.createOscillator();
@@ -817,8 +850,8 @@ function knotCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   slip.connect(slipFilt).connect(slipEnv);
   connectOut(slipEnv);
   slip.start(now + dur * .52);
-  slip.stop(now + dur + 0.02);
-  slip.onended = () => cleanup([catch_, catchFilt, catchEnv, slip, slipFilt, slipEnv]);
+  stopSource(c, slip, now + dur + 0.02);
+  c.nodes.push(catch_, catchFilt, catchEnv, slip, slipFilt, slipEnv);
 }
 
 // Spark: the flare igniting — a fast, bright zap of sawtooth sweeping
@@ -829,9 +862,10 @@ function knotCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // accelerando of ticks) and 'static' (a swarm of crackles sagging
 // under a thin sawtooth): this one snaps up fast and dies in a
 // flare, never a steady ladder or an accelerando.
-function sparkCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function sparkCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const dur = 0.62;
-  const nodes = [];
+  const { nodes } = c;
   // The zap — a sawtooth sweeping up fast, low-passed, like a spark
   // bursting outward.
   const zap = ctx.createOscillator();
@@ -849,7 +883,7 @@ function sparkCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   zap.connect(zapFilt).connect(zapEnv);
   connectOut(zapEnv);
   zap.start(now);
-  zap.stop(now + dur * .6);
+  stopSource(c, zap, now + dur * .6);
   nodes.push(zap, zapFilt, zapEnv);
   // The crackle — three short high-passed noise flicks scattering
   // over the zap, like sparks flinging off the flare.
@@ -867,8 +901,7 @@ function sparkCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
     nEnv.gain.exponentialRampToValueAtTime(0.0006, st + 0.055);
     src.connect(filt).connect(nEnv);
     connectOut(nEnv);
-    src.start(st, Math.random() * 3, 0.06);
-    src.stop(st + 0.065);
+    startNoise(c, src, st, Math.random() * 3, 0.06, st + 0.065);
     nodes.push(src, filt, nEnv);
   }
   // The bloom — a soft triangle shimmer that swells beneath the zap
@@ -888,8 +921,8 @@ function sparkCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   bloom.connect(bloomFilt).connect(bloomEnv);
   connectOut(bloomEnv);
   bloom.start(now);
-  bloom.stop(now + dur + 0.02);
-  bloom.onended = () => cleanup([...nodes, bloom, bloomFilt, bloomEnv]);
+  stopSource(c, bloom, now + dur + 0.02);
+  c.nodes.push(bloom, bloomFilt, bloomEnv);
 }
 
 // Dive: the kite leaving the cruise — a long, low sweep down through the
@@ -898,7 +931,8 @@ function sparkCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // sag that never falls far and never whistles) and 'thermal' (a warm
 // rise, never a fall): this one falls, and keeps falling — the kite
 // dropping out of the cruise and the pace settling into the drop.
-function diveCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function diveCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.78;
   // The fall — a sawtooth sweeping down fast, low-passed, like the kite
   // dropping off the cruise line.
@@ -916,7 +950,7 @@ function diveCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   fall.connect(fallFilt).connect(fallEnv);
   connectOut(fallEnv);
   fall.start(now);
-  fall.stop(now + dur + 0.02);
+  stopSource(c, fall, now + dur + 0.02);
   // The whistle — a thin bandpassed triangle galloping behind the fall,
   // like the line chirping in the dive.
   const whistle = ctx.createOscillator();
@@ -934,8 +968,8 @@ function diveCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   whistle.connect(whistleFilt).connect(whistleEnv);
   connectOut(whistleEnv);
   whistle.start(now);
-  whistle.stop(now + dur + 0.02);
-  whistle.onended = () => cleanup([fall, fallFilt, fallEnv, whistle, whistleFilt, whistleEnv]);
+  stopSource(c, whistle, now + dur + 0.02);
+  c.nodes.push(fall, fallFilt, fallEnv, whistle, whistleFilt, whistleEnv);
 }
 
 // Weight: the kite digging into the wind — a heavy thud with a low
@@ -944,7 +978,8 @@ function diveCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // long fall that keeps falling) and 'knot' (a tangled rattle): this one
 // is heavy and still — a slow thud the line drags after it, never a
 // flutter, never a lift.
-function weightCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function weightCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.66;
   const thud = ctx.createOscillator();
   thud.type = 'sine';
@@ -960,7 +995,7 @@ function weightCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   thud.connect(thudFilt).connect(thudEnv);
   connectOut(thudEnv);
   thud.start(now);
-  thud.stop(now + dur + 0.02);
+  stopSource(c, thud, now + dur + 0.02);
   // The groan — a thin triangle creaking down the line, like rope paying
   // out under load, faint enough to never overpower the thud.
   const groan = ctx.createOscillator();
@@ -978,8 +1013,8 @@ function weightCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   groan.connect(groanFilt).connect(groanEnv);
   connectOut(groanEnv);
   groan.start(now + .05);
-  groan.stop(now + dur + 0.02);
-  groan.onended = () => cleanup([thud, thudFilt, thudEnv, groan, groanFilt, groanEnv]);
+  stopSource(c, groan, now + dur + 0.02);
+  c.nodes.push(thud, thudFilt, thudEnv, groan, groanFilt, groanEnv);
 }
 
 // Latch: the line catching at the gate — a sharp metallic click of
@@ -990,9 +1025,9 @@ function weightCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // sagging to a hold and back): this one is bright and short — a
 // quick click of the jaws and a soft let-go, never a long rattle.
 function latchCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const dur = 0.5;
-  const nodes = [];
+  const { nodes } = c;
   // The click — a short high-passed noise flick at the tips, like the
   // jaws clamping home.
   const src = ctx.createBufferSource();
@@ -1007,8 +1042,7 @@ function latchCue(c) {
   clickEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.075);
   src.connect(clickFilt).connect(clickEnv);
   connectOut(clickEnv);
-  src.start(now, Math.random() * 3, 0.09);
-  src.stop(now + 0.095);
+  startNoise(c, src, now, Math.random() * 3, 0.09, now + 0.095);
   nodes.push(src, clickFilt, clickEnv);
   // The jaw — a short triangle tick falling home, like the latch
   // dropping the catch.
@@ -1035,8 +1069,8 @@ function latchCue(c) {
   rel.connect(relFilt).connect(relEnv);
   connectOut(relEnv);
   rel.start(now + 0.07);
-  rel.stop(now + dur + 0.02);
-  rel.onended = () => cleanup([...nodes, rel, relFilt, relEnv]);
+  stopSource(c, rel, now + dur + 0.02);
+  c.nodes.push(rel, relFilt, relEnv);
 }
 
 // Beat: the wind shove on a hard beat — a band-passed noise burst
@@ -1045,9 +1079,10 @@ function latchCue(c) {
 // crackles), 'stall' (a warm tone sagging under itself) and 'latch'
 // (a sharp click): this is one hard lateral shove with no click and
 // no sag, so the beat lands as a rhythm rather than a buzz.
-function beatCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function beatCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const dur = 0.62;
-  const nodes = [];
+  const { nodes } = c;
   // The gust — band-passed white noise swelling hard and then dying.
   const src = ctx.createBufferSource();
   src.buffer = noise.white;
@@ -1062,8 +1097,7 @@ function beatCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   env.gain.exponentialRampToValueAtTime(0.0006, now + dur);
   src.connect(filt).connect(env);
   connectOut(env);
-  src.start(now, Math.random() * 3, 1.4);
-  src.stop(now + dur + 0.02);
+  startNoise(c, src, now, Math.random() * 3, 1.4, now + dur + 0.02);
   nodes.push(src, filt, env);
   // The body — a low triangle riding under the shove, the gust's own
   // weight on the plane, dying as the gust lets go.
@@ -1081,8 +1115,8 @@ function beatCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   body.connect(bodyFilt).connect(bodyEnv);
   connectOut(bodyEnv);
   body.start(now);
-  body.stop(now + dur + 0.02);
-  body.onended = () => cleanup([...nodes, body, bodyFilt, bodyEnv]);
+  stopSource(c, body, now + dur + 0.02);
+  c.nodes.push(body, bodyFilt, bodyEnv);
 }
 
 // Spring: the elastic harness — a short pitched pluck with a fast
@@ -1091,9 +1125,10 @@ function beatCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // click) and 'beat' (a hard lateral shove): this is a soft twang,
 // never a tear, never a click, never a shove — a spring note riding
 // the line, so the flick reads as the ring rather than as a bang.
-function springCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function springCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const dur = 0.46;
-  const nodes = [];
+  const { nodes } = c;
   // The pluck — a sine that drops as the spring lets go, the ring itself.
   const body = ctx.createOscillator();
   body.type = 'sine';
@@ -1109,7 +1144,7 @@ function springCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   body.connect(bodyFilt).connect(bodyEnv);
   connectOut(bodyEnv);
   body.start(now);
-  body.stop(now + dur + 0.02);
+  stopSource(c, body, now + dur + 0.02);
   nodes.push(body, bodyFilt, bodyEnv);
   // The shimmer — a bright overtone riding the ring down, the spring's
   // own decay heard on the line rather than the pace.
@@ -1127,8 +1162,8 @@ function springCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   pad.connect(padFilt).connect(padEnv);
   connectOut(padEnv);
   pad.start(now);
-  pad.stop(now + dur * .58 + 0.02);
-  body.onended = () => cleanup([...nodes, pad, padFilt, padEnv]);
+  stopSource(c, pad, now + dur * .58 + 0.02);
+  c.nodes.push(pad, padFilt, padEnv);
 }
 
 // Siphon: the line is a siphon — the charge ripped from the kite.
@@ -1137,9 +1172,10 @@ function springCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // stages with a thinning shimmer) and 'fray' (one taut sag): this one
 // slides in a single whistle with a buzz underneath, a siphon drawing
 // through a line, never a ladder of steps, never a taut sag.
-function siphonCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function siphonCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.46;
-  const nodes = [];
+  const { nodes } = c;
   // The draw — a sawtooth whistle sliding down the line.
   const body = ctx.createOscillator();
   body.type = 'sawtooth';
@@ -1155,7 +1191,7 @@ function siphonCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   body.connect(bodyFilt).connect(bodyEnv);
   connectOut(bodyEnv);
   body.start(now);
-  body.stop(now + dur + 0.02);
+  stopSource(c, body, now + dur + 0.02);
   nodes.push(body, bodyFilt, bodyEnv);
   // The rattle — a low buzz ticking beneath the whistle, the drain's
   // own engine, steady and thin, never a step, never a shimmer.
@@ -1174,8 +1210,8 @@ function siphonCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   rattle.connect(rattleFilt).connect(rattleEnv);
   connectOut(rattleEnv);
   rattle.start(now);
-  rattle.stop(now + dur + 0.02);
-  rattle.onended = () => cleanup([...nodes, rattle, rattleFilt, rattleEnv]);
+  stopSource(c, rattle, now + dur + 0.02);
+  c.nodes.push(rattle, rattleFilt, rattleEnv);
 }
 
 // Bloom: the ring opening with the streak — a soft warm swell with a
@@ -1183,9 +1219,10 @@ function siphonCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // bursting) and 'heat' (a warm sawtooth line climbing in steps):
 // this is a slow opening breath, never a burst, never a ladder, so the
 // perfect pass reads as the window opening rather than a bang.
-function bloomCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function bloomCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.5;
-  const nodes = [];
+  const { nodes } = c;
   // The swell — a warm sine swelling in, the window opening.
   const body = ctx.createOscillator();
   body.type = 'sine';
@@ -1201,7 +1238,7 @@ function bloomCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   body.connect(bodyFilt).connect(bodyEnv);
   connectOut(bodyEnv);
   body.start(now);
-  body.stop(now + dur + 0.02);
+  stopSource(c, body, now + dur + 0.02);
   nodes.push(body, bodyFilt, bodyEnv);
   // The shimmer — a bright triangle riding the opening, the window's
   // own new light.
@@ -1220,8 +1257,8 @@ function bloomCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   pad.connect(padFilt).connect(padEnv);
   connectOut(padEnv);
   pad.start(now);
-  pad.stop(now + dur + 0.02);
-  body.onended = () => cleanup([...nodes, pad, padFilt, padEnv]);
+  stopSource(c, pad, now + dur + 0.02);
+  c.nodes.push(pad, padFilt, padEnv);
 }
 
 // Ledger: the clock is the streak — a soft register stamp, the banked
@@ -1230,9 +1267,9 @@ function bloomCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // this is a sharp, short tick — the register taking the credit — never
 // a burst, never a breath, never a ladder.
 function ledgerCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, connectOut } = c;
   const dur = 0.34;
-  const nodes = [];
+  const { nodes } = c;
   // The stamp — a short rising square chirp, the register taking the hit.
   const tick = ctx.createOscillator();
   tick.type = 'square';
@@ -1249,7 +1286,7 @@ function ledgerCue(c) {
   tick.connect(tickFilt).connect(tickEnv);
   connectOut(tickEnv);
   tick.start(now);
-  tick.stop(now + dur + 0.02);
+  stopSource(c, tick, now + dur + 0.02);
   nodes.push(tick, tickFilt, tickEnv);
   // The tape — a quiet low sine riding up under the stamp, the credit
   // settling in the time sheet.
@@ -1258,13 +1295,14 @@ function ledgerCue(c) {
     [['set', 0.0006, now], ['lin', 0.05 * vol, now + dur * .4], ['exp', 0.0006, now + dur]],
     now, now + dur + 0.02,
   );
-  tick.onended = () => cleanup([...nodes, tape, tapeEnv]);
+  c.nodes.push(tape, tapeEnv);
 }
 
-function droneCue({ ctx, now, vol, connectOut, cleanup }) {
+function droneCue(c) {
+  const { ctx, now, vol, connectOut } = c;
   const phrases = [[720, 960, 1180], [880, 660, 1040], [580, 820, 980, 1320]];
   const seq = phrases[Math.floor(Math.random() * phrases.length)];
-  const nodes = [];
+  const { nodes } = c;
   seq.forEach((hz, i) => {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -1278,23 +1316,23 @@ function droneCue({ ctx, now, vol, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.085);
+    stopSource(c, osc, st + 0.085);
     nodes.push(osc, env);
-    if (i === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
 }
 
 function radarCue(c) {
-  const { now, vol, cleanup } = c;
+  const { now, vol } = c;
   const [osc, env] = tone(c, 'sine',
     [['set', 520, now], ['exp', 140, now + 0.6]],
     [['set', 0.001, now], ['lin', 0.28 * vol, now + 0.02], ['exp', 0.0008, now + 0.72]],
     now, now + 0.76,
   );
-  osc.onended = () => cleanup([osc, env]);
+  c.nodes.push(osc, env);
 }
 
-function coffeeCue({ ctx, now, vol, name, noise, connectOut, cleanup }) {
+function coffeeCue(c) {
+  const { ctx, now, vol, name, noise, connectOut } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -1309,23 +1347,24 @@ function coffeeCue({ ctx, now, vol, name, noise, connectOut, cleanup }) {
   env.gain.exponentialRampToValueAtTime(0.0008, now + dur);
   src.connect(filt).connect(env);
   connectOut(env);
-  src.onended = () => cleanup([src, filt, env]);
-  src.start(now, Math.random() * 2, dur + 0.05);
+  c.nodes.push(src, filt, env);
+  startNoise(c, src, now, Math.random() * 2, dur + 0.05);
 }
 
 function knockCue(c) {
-  const { now, vol, cleanup } = c;
+  const { now, vol } = c;
   const [osc, env] = tone(c, 'triangle',
     [['set', 160, now], ['exp', 62, now + 0.14]],
     [['set', 0.001, now], ['lin', 0.42 * vol, now + 0.008], ['exp', 0.0008, now + 0.16]],
     now, now + 0.18,
   );
-  osc.onended = () => cleanup([osc, env]);
+  c.nodes.push(osc, env);
 }
 
-function relayCue({ ctx, now, vol, connectOut, cleanup }) {
+function relayCue(c) {
+  const { ctx, now, vol, connectOut } = c;
   const seq = [440, 523.25, 659.25, 523.25, 783.99];
-  const nodes = [];
+  const { nodes } = c;
   seq.forEach((hz, i) => {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -1338,9 +1377,8 @@ function relayCue({ ctx, now, vol, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.4);
+    stopSource(c, osc, st + 0.4);
     nodes.push(osc, env);
-    if (i === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
 }
 
@@ -1348,8 +1386,8 @@ function relayCue({ ctx, now, vol, connectOut, cleanup }) {
 // then a rising servo sweep and a glass ping — a deliberate landmark cue,
 // distinct from the generic survey chime and from the relay chirp.
 function signalCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 150 * pitch, now], ['exp', 64 * pitch, now + 0.16]],
     [['set', 0.001, now], ['lin', 0.34 * vol, now + 0.008], ['exp', 0.0008, now + 0.2]],
@@ -1370,7 +1408,7 @@ function signalCue(c) {
   sweepEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.36);
   src.connect(filt).connect(sweepEnv);
   connectOut(sweepEnv);
-  src.start(now, Math.random() * 2, 0.38);
+  startNoise(c, src, now, Math.random() * 2, 0.38);
   nodes.push(src, filt, sweepEnv);
 
   const st = now + 0.3;
@@ -1380,15 +1418,15 @@ function signalCue(c) {
     st, st + 0.78,
   );
   nodes.push(ping, pingEnv);
-  ping.onended = () => cleanup(nodes);
 }
 
 // Resonant Choir Spire: the full 5-species harmonic chord struck as one
 // toll — a slow-attack pad in the species frequencies (412 / 528 / 349.23 /
 // 659.25 / 784 Hz) with a faint glass tail, distinct from the beacon's
 // clunk/sweep/ping and the relay's chirp.
-function choirCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
-  const nodes = [];
+function choirCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const species = [412.0, 528.0, 349.23, 659.25, 784.0];
   species.forEach((hz, i) => {
     const st = now + i * 0.055;
@@ -1403,9 +1441,8 @@ function choirCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 2.3);
+    stopSource(c, osc, st + 2.3);
     nodes.push(osc, env);
-    if (i === species.length - 1) osc.onended = () => cleanup(nodes);
   });
 }
 
@@ -1414,8 +1451,8 @@ function choirCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // a deliberate "the landmark answers" cue, distinct from the beacon's
 // clunk/sweep/ping and the spire's five-species toll.
 function cavityCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 98 * pitch, now]],
     [['set', 0.0006, now], ['lin', 0.34 * vol, now + 0.1], ['exp', 0.0007, now + 1.5]],
@@ -1436,7 +1473,7 @@ function cavityCue(c) {
   sweepEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.68);
   src.connect(filt).connect(sweepEnv);
   connectOut(sweepEnv);
-  src.start(now + 0.05, Math.random() * 2, 0.66);
+  startNoise(c, src, now + 0.05, Math.random() * 2, 0.66);
   nodes.push(src, filt, sweepEnv);
 
   const st = now + 0.42;
@@ -1446,7 +1483,6 @@ function cavityCue(c) {
     st, st + 0.88,
   );
   nodes.push(ping, pingEnv);
-  ping.onended = () => cleanup(nodes);
 }
 
 // Meridian Lens survey: a low warm "thunk" as the instrument settles,
@@ -1455,8 +1491,8 @@ function cavityCue(c) {
 // and the spire's five-species toll. Kept bright and thin so the ridge
 // reads as an instrument rather than a waymark.
 function surveyCue(c) {
-  const { now, vol, pitch, cleanup } = c;
-  const nodes = [];
+  const { now, vol, pitch } = c;
+  const { nodes } = c;
   const [settle, settleEnv] = tone(c, 'triangle',
     [['set', 132 * pitch, now], ['exp', 74 * pitch, now + 0.12]],
     [['set', 0.001, now], ['lin', 0.26 * vol, now + 0.01], ['exp', 0.0007, now + 0.22]],
@@ -1478,7 +1514,6 @@ function surveyCue(c) {
     now + 0.18, now + 1.0,
   );
   nodes.push(anchor, anchorEnv);
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Windvane wind reading: a soft low notch as the vane settles, then a
@@ -1487,8 +1522,8 @@ function surveyCue(c) {
 // (heavier settle + glass chime) and the cavity's piezo sweep. Thin and
 // high so the ridge reads as a wind instrument, not a waymark.
 function vaneCue(c) {
-  const { now, vol, pitch, cleanup } = c;
-  const nodes = [];
+  const { now, vol, pitch } = c;
+  const { nodes } = c;
   const [settle, settleEnv] = tone(c, 'triangle',
     [['set', 185 * pitch, now], ['exp', 124 * pitch, now + 0.1]],
     [['set', 0.001, now], ['lin', 0.2 * vol, now + 0.012], ['exp', 0.0007, now + 0.2]],
@@ -1511,8 +1546,6 @@ function vaneCue(c) {
     st + 0.03, st + 0.38,
   );
   nodes.push(catch_, catchEnv);
-
-  whistle.onended = () => cleanup(nodes);
 }
 
 // Driftstones ring: a soft warm notch as the stones catch the air, then a
@@ -1521,8 +1554,8 @@ function vaneCue(c) {
 // cue, distinct from the vane's thin whistle, the hollow's thud-ratchet
 // and the lens's survey chime. Wider and gentler than every instrument cue.
 function driftstoneCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [settle, settleEnv] = tone(c, 'triangle',
     [['set', 156 * pitch, now], ['exp', 104 * pitch, now + 0.1]],
     [['set', 0.001, now], ['lin', 0.22 * vol, now + 0.012], ['exp', 0.0007, now + 0.2]],
@@ -1547,9 +1580,8 @@ function driftstoneCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.35);
+    stopSource(c, osc, st + 1.35);
     nodes.push(osc, env);
-    if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint breath shimmer at the ladder's top — the stones settling back
@@ -1567,7 +1599,7 @@ function driftstoneCue(c) {
   breathEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.46);
   src.connect(filt).connect(breathEnv);
   connectOut(breathEnv);
-  src.start(now + 0.12, Math.random() * 2, 0.34);
+  startNoise(c, src, now + 0.12, Math.random() * 2, 0.34);
   nodes.push(src, filt, breathEnv);
 }
 
@@ -1577,8 +1609,8 @@ function driftstoneCue(c) {
 // distinct from the driftstones' three-note ladder (warmer and lower)
 // and the hollow's thud-and-ratchet (no ratchet — the gate opens softly).
 function duskgateCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [notch, notchEnv] = tone(c, 'triangle',
     [['set', 98 * pitch, now], ['exp', 65 * pitch, now + 0.13]],
     [['set', 0.001, now], ['lin', 0.26 * vol, now + 0.012], ['exp', 0.0007, now + 0.24]],
@@ -1603,9 +1635,8 @@ function duskgateCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.45);
+    stopSource(c, osc, st + 1.45);
     nodes.push(osc, env);
-    if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint warm breath shimmer at the ladder's top — the dusk settling
@@ -1623,7 +1654,7 @@ function duskgateCue(c) {
   breathEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.5);
   src.connect(filt).connect(breathEnv);
   connectOut(breathEnv);
-  src.start(now + 0.12, Math.random() * 2, 0.36);
+  startNoise(c, src, now + 0.12, Math.random() * 2, 0.36);
   nodes.push(src, filt, breathEnv);
 }
 
@@ -1634,8 +1665,8 @@ function duskgateCue(c) {
 // thud-ratchet and the lens's survey chime. Warmer and quieter than every
 // ridge instrument.
 function shelterCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [settle, settleEnv] = tone(c, 'triangle',
     [['set', 138 * pitch, now], ['exp', 92 * pitch, now + 0.1]],
     [['set', 0.001, now], ['lin', 0.22 * vol, now + 0.012], ['exp', 0.0007, now + 0.2]],
@@ -1668,9 +1699,8 @@ function shelterCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.3);
+    stopSource(c, osc, st + 1.3);
     nodes.push(osc, env);
-    if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint warm breath shimmer at the ladder's top — the road settling
@@ -1688,7 +1718,7 @@ function shelterCue(c) {
   breathEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.55);
   src.connect(filt).connect(breathEnv);
   connectOut(breathEnv);
-  src.start(now + 0.2, Math.random() * 2, 0.36);
+  startNoise(c, src, now + 0.2, Math.random() * 2, 0.36);
   nodes.push(src, filt, breathEnv);
 }
 
@@ -1697,8 +1727,8 @@ function shelterCue(c) {
 // the shaft — a deliberate "the well answers" cue, distinct from the
 // shelter's warm lamp rest, the hollow's ratchet and the gate's notch.
 function wellCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 74 * pitch, now], ['exp', 41 * pitch, now + 0.18]],
     [['set', 0.001, now], ['lin', 0.30 * vol, now + 0.012], ['exp', 0.0007, now + 0.26]],
@@ -1729,9 +1759,8 @@ function wellCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.24);
+    stopSource(c, osc, st + 1.24);
     nodes.push(osc, env);
-    if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint glass echo up through the shaft — the well answering.
@@ -1749,8 +1778,8 @@ function wellCue(c) {
 // the beacon's clunk/sweep/ping, the lens's settle/chime and the vane's
 // whistle. Duller and colder than every engineered landmark.
 function hollowCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 96 * pitch, now], ['exp', 54 * pitch, now + 0.2]],
     [['set', 0.001, now], ['lin', 0.3 * vol, now + 0.01], ['exp', 0.0007, now + 0.26]],
@@ -1773,7 +1802,7 @@ function hollowCue(c) {
     clickEnv.gain.exponentialRampToValueAtTime(0.0006, st + 0.07);
     src.connect(filt).connect(clickEnv);
     connectOut(clickEnv);
-    src.start(st, Math.random() * 2, 0.09);
+    startNoise(c, src, st, Math.random() * 2, 0.09);
     nodes.push(src, filt, clickEnv);
   }
 
@@ -1790,7 +1819,7 @@ function hollowCue(c) {
   sweepEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.46);
   src.connect(filt).connect(sweepEnv);
   connectOut(sweepEnv);
-  src.start(now + 0.1, Math.random() * 2, 0.44);
+  startNoise(c, src, now + 0.1, Math.random() * 2, 0.44);
   nodes.push(src, filt, sweepEnv);
 
   const st = now + 0.36;
@@ -1800,7 +1829,6 @@ function hollowCue(c) {
     st, st + 0.76,
   );
   nodes.push(ping, pingEnv);
-  ping.onended = () => cleanup(nodes);
 }
 
 // Pale Crag read: a soft glassy chime as the quartz seam catches the
@@ -1808,8 +1836,8 @@ function hollowCue(c) {
 // deliberate "the stone answers" cue, distinct from the well's dry thud,
 // the shelter's warm lamp, the lens's settle chime and the hollow's ratchet.
 function cragCue(c) {
-  const { now, vol, pitch, cleanup } = c;
-  const nodes = [];
+  const { now, vol, pitch } = c;
+  const { nodes } = c;
   const [chime, chimeEnv] = tone(c, 'sine',
     [['set', 784 * pitch, now], ['exp', 880 * pitch, now + 0.30]],
     [['set', 0.0006, now], ['lin', 0.20 * vol, now + 0.025], ['exp', 0.0006, now + 0.85]],
@@ -1824,7 +1852,6 @@ function cragCue(c) {
     now + 0.10, now + 1.1,
   );
   nodes.push(anchor, anchorEnv);
-  anchor.onended = () => cleanup(nodes);
 
   // A faint dusk breath up through the seam — a soft, slow swell.
   const [breath, breathEnv] = tone(c, 'sine',
@@ -1841,8 +1868,8 @@ function cragCue(c) {
 // the spire's chorus, the lens's settle chime, the well's dry thud and
 // the hollow's cold ratchet.
 function hornCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [breath, breathEnv] = tone(c, 'triangle',
     [['set', 130.81 * pitch, now], ['exp', 196.0 * pitch, now + 0.34]],
     [['set', 0.001, now], ['lin', 0.20 * vol, now + 0.05], ['exp', 0.0007, now + 1.05]],
@@ -1863,7 +1890,7 @@ function hornCue(c) {
   nEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.62);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random() * 2, 0.66);
+  startNoise(c, src, now, Math.random() * 2, 0.66);
   nodes.push(src, filt, nEnv);
 
   const bell = ctx.createOscillator();
@@ -1876,7 +1903,7 @@ function hornCue(c) {
   bell.connect(bellEnv);
   connectOut(bellEnv);
   bell.start(now + 0.12);
-  bell.stop(now + 1.26);
+  stopSource(c, bell, now + 1.26);
   nodes.push(bell, bellEnv);
 
   const rumble = ctx.createOscillator();
@@ -1889,9 +1916,8 @@ function hornCue(c) {
   rumble.connect(rumbleEnv);
   connectOut(rumbleEnv);
   rumble.start(now);
-  rumble.stop(now + 0.82);
+  stopSource(c, rumble, now + 0.82);
   nodes.push(rumble, rumbleEnv);
-  bell.onended = () => cleanup(nodes);
 }
 
 // Windharp play: a glassy cascade of six rising reed tones — the
@@ -1899,8 +1925,8 @@ function hornCue(c) {
 // bottom and a faint slow swell beneath, distinct from the cairn's
 // three-note cascade, the dial's wood tick and the horn's brass breath.
 function harpCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const notes = [329.63, 392.0, 493.88, 659.25, 783.99, 987.77]; // E4 G4 B4 E5 G5 B5
   notes.forEach((hz, i) => {
     const st = now + i * 0.07;
@@ -1915,9 +1941,8 @@ function harpCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.5);
+    stopSource(c, osc, st + 1.5);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A low woody strike anchoring the bottom of the scale — the harp being
@@ -1933,7 +1958,7 @@ function harpCue(c) {
   anchor.connect(anchorEnv);
   connectOut(anchorEnv);
   anchor.start(now);
-  anchor.stop(now + 0.45);
+  stopSource(c, anchor, now + 0.45);
   nodes.push(anchor, anchorEnv);
 
   // A faint slow swell beneath the last note — the reeds breathing in.
@@ -1951,8 +1976,8 @@ function harpCue(c) {
 // separate from the horn's brass breath, the harp's six-note cascade
 // and the sunstalk's papery mint chime.
 function kiteCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   // A wide rising papery sweep — the kite lifting off the mast.
   const whooshSrc = ctx.createBufferSource();
   whooshSrc.buffer = noise.pink;
@@ -1969,7 +1994,7 @@ function kiteCue(c) {
   whooshSrc.connect(whooshFilter).connect(whooshEnv);
   connectOut(whooshEnv);
   whooshSrc.start(now);
-  whooshSrc.stop(now + 0.90);
+  stopSource(c, whooshSrc, now + 0.90);
   nodes.push(whooshSrc, whooshFilter, whooshEnv);
 
   // A bright three-note whistle cascade travelling up the tail — E6,
@@ -1983,7 +2008,6 @@ function kiteCue(c) {
       st, st + 0.75,
     );
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow swell beneath the last note — the tail settling in.
@@ -1997,7 +2021,7 @@ function kiteCue(c) {
   settle.connect(settleEnv);
   connectOut(settleEnv);
   settle.start(now + 0.34);
-  settle.stop(now + 1.0);
+  stopSource(c, settle, now + 1.0);
   nodes.push(settle, settleEnv);
 }
 
@@ -2006,8 +2030,8 @@ function kiteCue(c) {
 // a deliberate "the well answers" cue, distinct from the kite's papery
 // whistle, the well's dry rope-creak and the lagoon's glug.
 function starwellCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   // A faint airy sweep — a breath of cold night air rolling out of the mouth.
   const sweepSrc = ctx.createBufferSource();
   sweepSrc.buffer = noise.pink;
@@ -2023,7 +2047,7 @@ function starwellCue(c) {
   sweepEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.78);
   sweepSrc.connect(sweepFilter).connect(sweepEnv);
   connectOut(sweepEnv);
-  sweepSrc.start(now, Math.random(), 0.85);
+  startNoise(c, sweepSrc, now, Math.random(), 0.85);
   nodes.push(sweepSrc, sweepFilter, sweepEnv);
 
   // A three-note shimmer cascade past the rim — E6, G6, B6, glassy fins
@@ -2037,7 +2061,6 @@ function starwellCue(c) {
       st, st + 0.82,
     );
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow swell beneath the last note — the sky holding still.
@@ -2051,7 +2074,7 @@ function starwellCue(c) {
   swell.connect(swellEnv);
   connectOut(swellEnv);
   swell.start(now + 0.34);
-  swell.stop(now + 1.0);
+  stopSource(c, swell, now + 1.0);
   nodes.push(swell, swellEnv);
 }
 
@@ -2061,8 +2084,8 @@ function starwellCue(c) {
 // papery whistle, the starwell's starlight shimmer and the well's dry
 // rope-creak.
 function hourglassCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const now2 = now;
   // A warm woody chime — a slim bronze mallet tapping the waist.
   const bronze = ctx.createOscillator();
@@ -2076,7 +2099,7 @@ function hourglassCue(c) {
   bronze.connect(bronzeEnv);
   connectOut(bronzeEnv);
   bronze.start(now2);
-  bronze.stop(now2 + 0.60);
+  stopSource(c, bronze, now2 + 0.60);
   nodes.push(bronze, bronzeEnv);
 
   // A fine glassy tick cascade — the sand jumping chamber to chamber.
@@ -2089,7 +2112,6 @@ function hourglassCue(c) {
       st, st + 0.60,
     );
     nodes.push(tick, tickEnv);
-    if (i === ticks.length - 1) tick.onended = () => cleanup(nodes);
   });
 
   // A low slow breath beneath the last tick — the hour rolling on.
@@ -2103,7 +2125,7 @@ function hourglassCue(c) {
   breath.connect(breathEnv);
   connectOut(breathEnv);
   breath.start(now2 + 0.30);
-  breath.stop(now2 + 0.98);
+  stopSource(c, breath, now2 + 0.98);
   nodes.push(breath, breathEnv);
 }
 
@@ -2112,8 +2134,9 @@ function hourglassCue(c) {
 // the crown and a faint slow breath beneath — the sound of a living tree,
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the starwell's starlight shimmer.
-function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup }) {
-  const nodes = [];
+function sagetreeCue(c) {
+  const { ctx, now, vol, pitch, freq, noise, connectOut } = c;
+  const { nodes } = c;
   // A soft woody thunk at the base — the bark answering the touch.
   const thunk = ctx.createOscillator();
   thunk.type = 'triangle';
@@ -2126,7 +2149,7 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
   thunk.connect(thunkEnv);
   connectOut(thunkEnv);
   thunk.start(now);
-  thunk.stop(now + 0.42);
+  stopSource(c, thunk, now + 0.42);
   nodes.push(thunk, thunkEnv);
 
   // A papery leaf sweep as the crown shivers — a broad band passing
@@ -2144,7 +2167,7 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
   sweepEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.46);
   src.connect(bp).connect(sweepEnv);
   connectOut(sweepEnv);
-  src.start(now, Math.random(), 0.48);
+  startNoise(c, src, now, Math.random(), 0.48);
   nodes.push(src, bp, sweepEnv);
 
   // A warm wood cascade — three rising tones, like branches answering
@@ -2163,9 +2186,8 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
     tone.connect(toneEnv);
     connectOut(toneEnv);
     tone.start(st);
-    tone.stop(st + 1.02);
+    stopSource(c, tone, st + 1.02);
     nodes.push(tone, toneEnv);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the crown breathing in.
@@ -2179,7 +2201,7 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
   swell.connect(swellEnv);
   connectOut(swellEnv);
   swell.start(now + 0.10);
-  swell.stop(now + 1.16);
+  stopSource(c, swell, now + 1.16);
   nodes.push(swell, swellEnv);
 }
 
@@ -2189,8 +2211,9 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
 // cascade rising off the caps — a deliberate "the ring wakes" cue,
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the hourglass's sand cascade.
-function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
-  const nodes = [];
+function glowcapCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   // A low rounded pluck at the stem — the ring answering the touch.
   const pluck = ctx.createOscillator();
   pluck.type = 'triangle';
@@ -2203,7 +2226,7 @@ function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   pluck.connect(pluckEnv);
   connectOut(pluckEnv);
   pluck.start(now);
-  pluck.stop(now + 0.38);
+  stopSource(c, pluck, now + 0.38);
   nodes.push(pluck, pluckEnv);
 
   // A wide ivory breath stirring the night-light — a slow high shimmer
@@ -2222,7 +2245,7 @@ function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   sweepEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.86);
   sweepSrc.connect(sweepFilter).connect(sweepEnv);
   connectOut(sweepEnv);
-  sweepSrc.start(now + 0.06, Math.random(), 0.92);
+  startNoise(c, sweepSrc, now + 0.06, Math.random(), 0.92);
   nodes.push(sweepSrc, sweepFilter, sweepEnv);
 
   // A warm three-note cascade rising off the caps — C5, E5, G5, the
@@ -2241,9 +2264,8 @@ function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
     tone.connect(toneEnv);
     connectOut(toneEnv);
     tone.start(st);
-    tone.stop(st + 0.95);
+    stopSource(c, tone, st + 0.95);
     nodes.push(tone, toneEnv);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the ring holding its light.
@@ -2257,7 +2279,7 @@ function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   swell.connect(swellEnv);
   connectOut(swellEnv);
   swell.start(now + 0.30);
-  swell.stop(now + 1.10);
+  stopSource(c, swell, now + 1.10);
   nodes.push(swell, swellEnv);
 }
 
@@ -2266,8 +2288,8 @@ function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // rising off the moths — the sound of a living roost, distinct from the
 // glowcap's ivory breath, the hearth's crackle and the kite's lift-off.
 function roostCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   // A low rounded anchor at the post base — the roost settling under the touch.
   const [pluck, pluckEnv] = tone(c, 'triangle',
     [['set', 164.81 * pitch, now], ['exp', 82.41 * pitch, now + 0.20]],
@@ -2293,7 +2315,7 @@ function roostCue(c) {
     env.gain.exponentialRampToValueAtTime(0.0006, now + dt + 0.065);
     src.connect(bp).connect(env);
     connectOut(env);
-    src.start(now + dt, Math.random(), 0.08);
+    startNoise(c, src, now + dt, Math.random(), 0.08);
     nodes.push(src, bp, env);
   });
 
@@ -2313,9 +2335,8 @@ function roostCue(c) {
     tone.connect(env);
     connectOut(env);
     tone.start(st);
-    tone.stop(st + 0.95);
+    stopSource(c, tone, st + 0.95);
     nodes.push(tone, env);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the roost holding its light.
@@ -2332,8 +2353,8 @@ function roostCue(c) {
 // "the needle reads home" cue, distinct from the dial's pale-gold chime and the
 // cairn's amber cascade.
 function compassCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   // A soft brass tick at the foot — the needle catching its bearing.
   const [tick, tickEnv] = tone(c, 'triangle',
     [['set', 320 * pitch, now], ['exp', 185 * pitch, now + 0.085]],
@@ -2365,9 +2386,8 @@ function compassCue(c) {
     tone.connect(env);
     connectOut(env);
     tone.start(st);
-    tone.stop(st + 0.95);
+    stopSource(c, tone, st + 0.95);
     nodes.push(tone, env);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the needle holding its bearing.
@@ -2384,8 +2404,8 @@ function compassCue(c) {
 // "the planets pass" cue, distinct from the compass's two-note brass cascade,
 // the hourglass's sand cascade and the starwell's three-note shimmer.
 function orreryCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   // A soft clockwork tick at the foot — the sun catching its orbit.
   const [tick, tickEnv] = tone(c, 'triangle',
     [['set', 340 * pitch, now], ['exp', 195 * pitch, now + 0.085]],
@@ -2417,9 +2437,8 @@ function orreryCue(c) {
     tone.connect(env);
     connectOut(env);
     tone.start(st);
-    tone.stop(st + 0.95);
+    stopSource(c, tone, st + 0.95);
     nodes.push(tone, env);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the small sky holding still.
@@ -2437,8 +2456,8 @@ function orreryCue(c) {
 // the shelter's soft lamp breath, the hearth's low thud and the orrery's
 // clockwork tick.
 function lanternpostCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   // A soft brass knock at the foot — the lamp catching its first flame.
   const [knock, knockEnv] = tone(c, 'triangle',
     [['set', 262.5 * pitch, now], ['exp', 130.0 * pitch, now + 0.085]],
@@ -2468,9 +2487,8 @@ function lanternpostCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.84);
+    stopSource(c, osc, st + 0.84);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
   // A faint slow breath beneath the last note — the lamp holding the night.
   const [breath, breathEnv] = tone(c, 'sine',
@@ -2487,8 +2505,8 @@ function lanternpostCue(c) {
 // chimes" cue, distinct from the harp's bow-and-bend six-note cascade, the
 // orrery's clockwork tick and the lantern post's brass knock.
 function chimetreeCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   // A soft woody knock at the foot — the tree catching the wind.
   const [knock, knockEnv] = tone(c, 'triangle',
     [['set', 220.0 * pitch, now], ['exp', 110.0 * pitch, now + 0.085]],
@@ -2513,9 +2531,8 @@ function chimetreeCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.0);
+    stopSource(c, osc, st + 1.0);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint breeze sweeping through the chimes — the wind lifting and settling.
@@ -2532,7 +2549,7 @@ function chimetreeCue(c) {
   whooshEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.78);
   whooshSrc.connect(breeze).connect(whooshEnv);
   connectOut(whooshEnv);
-  whooshSrc.start(now, Math.random(), 0.82);
+  startNoise(c, whooshSrc, now, Math.random(), 0.82);
   nodes.push(whooshSrc, breeze, whooshEnv);
 
   // A slow low anchor beneath the last note — the tree holding its breath.
@@ -2549,8 +2566,8 @@ function chimetreeCue(c) {
 // — a cavernous breath, distinct from the chime tree's bright quartz and the
 // reeds' airy sweep.
 function ribcageCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   // A low hollow knock at the foot — the ribcage settling into the ground.
   const [knock, knockEnv] = tone(c, 'triangle',
     [['set', 164.81 * pitch, now], ['exp', 82.41 * pitch, now + 0.09]],
@@ -2575,9 +2592,8 @@ function ribcageCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.95);
+    stopSource(c, osc, st + 0.95);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint wind sweeping off the ridge — the deep time drifting through the old
@@ -2595,7 +2611,7 @@ function ribcageCue(c) {
   whooshEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.70);
   whooshSrc.connect(breeze).connect(whooshEnv);
   connectOut(whooshEnv);
-  whooshSrc.start(now, Math.random(), 0.74);
+  startNoise(c, whooshSrc, now, Math.random(), 0.74);
   nodes.push(whooshSrc, breeze, whooshEnv);
 
   // A slow low anchor beneath the last note — the bones holding their breath.
@@ -2612,8 +2628,8 @@ function ribcageCue(c) {
 // deliberate "the basin exhales" cue, distinct from the horn's brass
 // breath, the harp's six-note cascade and the well's rope-creak.
 function dustbellCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 128 * pitch, now], ['exp', 58 * pitch, now + 0.20]],
     [['set', 0.001, now], ['lin', 0.30 * vol, now + 0.014], ['exp', 0.0007, now + 0.30]],
@@ -2636,7 +2652,7 @@ function dustbellCue(c) {
   whooshEnv.gain.exponentialRampToValueAtTime(0.0007, now + 1.05);
   whooshSrc.connect(whooshFilter).connect(whooshEnv);
   connectOut(whooshEnv);
-  whooshSrc.start(now, Math.random(), 1.1);
+  startNoise(c, whooshSrc, now, Math.random(), 1.1);
   nodes.push(whooshSrc, whooshFilter, whooshEnv);
 
   // A faint dry low resonance — the basin itself ringing once, dull and
@@ -2647,8 +2663,6 @@ function dustbellCue(c) {
     now, now + 1.0,
   );
   nodes.push(ring, ringEnv);
-
-  whooshSrc.onended = () => cleanup(nodes);
 }
 
 // Hearth stoke: a low warm thud as the log takes the strike, a
@@ -2656,8 +2670,8 @@ function dustbellCue(c) {
 // beneath — the sound of a campfire held, distinct from the dustbell's
 // wide dust whoosh, the shelter's lamp breath and the lagoon's glug.
 function hearthCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 96 * pitch, now], ['exp', 44 * pitch, now + 0.24]],
     [['set', 0.001, now], ['lin', 0.28 * vol, now + 0.018], ['exp', 0.0007, now + 0.34]],
@@ -2682,9 +2696,8 @@ function hearthCue(c) {
     env.gain.exponentialRampToValueAtTime(0.0006, now + dt + 0.11);
     src.connect(bp).connect(env);
     connectOut(env);
-    src.start(now + dt, Math.random(), 0.12);
+    startNoise(c, src, now + dt, Math.random(), 0.12);
     nodes.push(src, bp, env);
-    if (i === tickTimes.length - 1) src.onended = () => cleanup(nodes);
   });
 
   // A faint warm swell beneath the last tick — the fire breathing in.
@@ -2702,8 +2715,8 @@ function hearthCue(c) {
 // of a living flower, distinct from the cairn's amber cascade, the
 // hearth's crackle and the crag's glass.
 function sunstalkCue(c) {
-  const { ctx, now, vol, pitch, freq, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, freq, noise, connectOut } = c;
+  const { nodes } = c;
   // The papery sweep — a broad noise band passing over the bloom as the
   // petals wake, like a leaf flexing in the wind.
   const src = ctx.createBufferSource();
@@ -2719,7 +2732,7 @@ function sunstalkCue(c) {
   env.gain.exponentialRampToValueAtTime(0.0006, now + 0.30);
   src.connect(bp).connect(env);
   connectOut(env);
-  src.start(now, Math.random(), 0.32);
+  startNoise(c, src, now, Math.random(), 0.32);
   nodes.push(src, bp, env);
 
   // The bloom cascade — three mint tones riding close together, like a
@@ -2737,7 +2750,7 @@ function sunstalkCue(c) {
     tone.connect(toneEnv);
     connectOut(toneEnv);
     tone.start(now + 0.03 + i * 0.05);
-    tone.stop(now + 0.98);
+    stopSource(c, tone, now + 0.98);
     nodes.push(tone, toneEnv);
   });
 
@@ -2747,7 +2760,6 @@ function sunstalkCue(c) {
     [['set', 0.0005, now + 0.08], ['lin', 0.075 * vol, now + 0.20], ['exp', 0.0005, now + 1.05]],
     now + 0.08, now + 1.10,
   );
-  swell.onended = () => cleanup(nodes);
   nodes.push(swell, swellEnv);
 }
 
@@ -2756,8 +2768,8 @@ function sunstalkCue(c) {
 // beneath — a deliberate "the cairn answers" cue, distinct from the crag's
 // single chime, the well's dry thud and the shelter's warm lamp.
 function cairnCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const notes = [523.25, 659.25, 783.99]; // C5 E5 G5 — a simple up-wedge
   notes.forEach((hz, i) => {
     const st = now + i * 0.09;
@@ -2772,9 +2784,8 @@ function cairnCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.05);
+    stopSource(c, osc, st + 1.05);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow swell beneath the last note — the seam breathing.
@@ -2791,8 +2802,8 @@ function cairnCue(c) {
 // reading the sun, distinct from the well's dry thud, the vane's whistle
 // and the cairn's amber cascade.
 function dialCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   // The tick: a short, low knock.
   const [knock, knockEnv] = tone(c, 'triangle',
     [['set', 392.0 * pitch, now], ['exp', 196.0 * pitch, now + 0.09]],
@@ -2816,9 +2827,8 @@ function dialCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.76);
+    stopSource(c, osc, st + 0.76);
     nodes.push(osc, env);
-    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint warm swell beneath — the ridge reading the sky.
@@ -2835,8 +2845,8 @@ function dialCue(c) {
 // deliberate "the mirror answers" cue, distinct from the well's dry thud,
 // the dial's knock and the cairn's amber cascade.
 function lagoonCue(c) {
-  const { now, vol, pitch, cleanup } = c;
-  const nodes = [];
+  const { now, vol, pitch } = c;
+  const { nodes } = c;
   // The rim settle: a low soft thud as the cup meets the still water.
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 112 * pitch, now], ['exp', 62 * pitch, now + 0.14]],
@@ -2869,25 +2879,24 @@ function lagoonCue(c) {
     now + 0.46, now + 0.70,
   );
   nodes.push(drip, dripEnv);
-
-  drip.onended = () => cleanup(nodes);
 }
 
 function orbBounceCue(c) {
-  const { now, vol, pitch, cleanup } = c;
+  const { now, vol, pitch } = c;
   const [osc, env] = tone(c, 'sine',
     [['set', 240 * pitch, now], ['exp', 110 * pitch, now + 0.14]],
     [['set', 0.001, now], ['lin', 0.28 * vol, now + 0.006], ['exp', 0.0008, now + 0.15]],
     now, now + 0.16,
   );
-  osc.onended = () => cleanup([osc, env]);
+  c.nodes.push(osc, env);
 }
 
-function goalScoreCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
+function goalScoreCue(c) {
+  const { ctx, now, vol, pitch, name, connectOut } = c;
   const seq = name === 'chapterComplete'
     ? [349.23, 440, 523.25, 659.25, 783.99]
     : [523.25, 659.25, 783.99, 1046.5];
-  const nodes = [];
+  const { nodes } = c;
   seq.forEach((hz, i) => {
     const osc = ctx.createOscillator();
     osc.type = i % 2 === 0 ? 'triangle' : 'sine';
@@ -2900,19 +2909,18 @@ function goalScoreCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.68);
+    stopSource(c, osc, st + 0.68);
     nodes.push(osc, env);
-    if (i === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
 }
 
 // Survey milestone fanfare: a low warm anchor, a gently rising arpeggio,
 // and a shimmering top octave — a deliberate "reward earned" motif, kept
 // distinct from the faster chapter-complete run and the quick goalScore
-// arpeggio. The anchor is the last node to stop, so cleanup waits for it.
+// arpeggio.
 function milestoneCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 196 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.45]],
@@ -2933,7 +2941,7 @@ function milestoneCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.58);
+    stopSource(c, osc, st + 0.58);
     nodes.push(osc, env);
   });
 
@@ -2948,19 +2956,17 @@ function milestoneCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.15);
+  stopSource(c, shimmer, shimmerAt + 1.15);
   nodes.push(shimmer, shimmerEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Personal-best fanfare: a sparkling four-note ascent built on a tight low
 // anchor, distinct from the slower milestone fanfare (a lower anchor, a
 // gentler arpeggio) and the quick goalScore run (a bright four-note arpeggio
-// with no anchor). The anchor is the last node to stop, so cleanup waits for it.
+// with no anchor).
 function newRecordCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 164.81 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.04], ['exp', 0.0006, now + 1.15]],
@@ -2981,7 +2987,7 @@ function newRecordCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.8);
+    stopSource(c, osc, st + 0.8);
     nodes.push(osc, env);
   });
 
@@ -2996,19 +3002,16 @@ function newRecordCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.0);
+  stopSource(c, shimmer, shimmerAt + 1.0);
   nodes.push(shimmer, shimmerEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Grav-Orb personal-best fanfare: a quick crystal-chime run over a soft
 // sine anchor — the orb's own record moment, distinct from the circuit's
 // newRecord (a tighter triangle ascent) and the plain goalScore run.
-// The anchor is the last node to stop, so cleanup waits for it.
 function orbBestCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.05], ['exp', 0.0006, now + 1.3]],
@@ -3030,7 +3033,7 @@ function orbBestCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 1.0);
+    stopSource(c, osc, st + 1.0);
     nodes.push(osc, env);
   });
 
@@ -3046,10 +3049,8 @@ function orbBestCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.9);
+  stopSource(c, shimmer, shimmerAt + 0.9);
   nodes.push(shimmer, shimmerEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Circuit medal stamp: a low warm anchor under a triple-ting ascent (three
@@ -3057,10 +3058,9 @@ function orbBestCue(c) {
 // a ceremony motif distinct from the four-note newRecord ascent (tighter
 // anchor, no triple-ting), the five-note solar golden flourish (warm brassy
 // anchor, longer decay) and the milestone anchor + gentle arpeggio.
-// The anchor is the last node to stop, so cleanup waits for it.
 function medalCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 146.83 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.05], ['exp', 0.0006, now + 1.25]],
@@ -3081,7 +3081,7 @@ function medalCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.6);
+    stopSource(c, osc, st + 0.6);
     nodes.push(osc, env);
   });
 
@@ -3096,10 +3096,8 @@ function medalCue(c) {
   sparkle.connect(sparkleEnv);
   connectOut(sparkleEnv);
   sparkle.start(sparkleAt);
-  sparkle.stop(sparkleAt + 0.9);
+  stopSource(c, sparkle, sparkleAt + 0.9);
   nodes.push(sparkle, sparkleEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Grav-Orb streak cascade: a rising pentatonic run that snaps in like a
@@ -3108,10 +3106,9 @@ function medalCue(c) {
 // the streak length so a long chain lands brighter than a short one.
 // Distinct from the bright goalScore run (no anchor, 4 notes), the
 // milestone anchor + gentle arpeggio and the newRecord sparkling ascent.
-// The anchor is the last node to stop, so cleanup waits for it.
 function streakCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.04], ['exp', 0.0006, now + 1.05]],
@@ -3132,7 +3129,7 @@ function streakCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.54);
+    stopSource(c, osc, st + 0.54);
     nodes.push(osc, env);
   });
 
@@ -3147,10 +3144,8 @@ function streakCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.92);
+  stopSource(c, shimmer, shimmerAt + 0.92);
   nodes.push(shimmer, shimmerEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Grav-Orb dynasty escalation (6+ streak): a grander seven-note cascade than
@@ -3159,10 +3154,9 @@ function streakCue(c) {
 // streak length so a longer chain lands brighter. Distinct from the streak
 // cascade (5 notes, one shimmer) and the overdrive chord-lock (5 crystal
 // frets in scramble order) — this is the capstone flourish for a long chain.
-// The anchor is the last node to stop, so cleanup waits for it.
 function dynastyCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 110 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.4]],
@@ -3183,7 +3177,7 @@ function dynastyCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.60);
+    stopSource(c, osc, st + 0.60);
     nodes.push(osc, env);
   });
 
@@ -3198,7 +3192,7 @@ function dynastyCue(c) {
   shimmerLow.connect(shimmerLowEnv);
   connectOut(shimmerLowEnv);
   shimmerLow.start(shimmerLowAt);
-  shimmerLow.stop(shimmerLowAt + 1.10);
+  stopSource(c, shimmerLow, shimmerLowAt + 1.10);
   nodes.push(shimmerLow, shimmerLowEnv);
 
   const shimmerHigh = ctx.createOscillator();
@@ -3212,10 +3206,8 @@ function dynastyCue(c) {
   shimmerHigh.connect(shimmerHighEnv);
   connectOut(shimmerHighEnv);
   shimmerHigh.start(shimmerHighAt);
-  shimmerHigh.stop(shimmerHighAt + 0.90);
+  stopSource(c, shimmerHigh, shimmerHighAt + 0.90);
   nodes.push(shimmerHigh, shimmerHighEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Golden Grav-Orb fanfare: a warm, brassy anchor under a bright five-note
@@ -3224,10 +3216,10 @@ function dynastyCue(c) {
 // shimmer above and a small sparkle at the top. Distinct from dynasty
 // (deeper anchor, 7-note pentatonic) and newRecord (tighter anchor, 4
 // notes) — the golden goal is a triumphant triple-point reward, not a
-// longer streak. The anchor is the last node to stop, so cleanup waits.
+// longer streak.
 function solarCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, delay, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 176 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.3]],
@@ -3248,7 +3240,7 @@ function solarCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.67);
+    stopSource(c, osc, st + 0.67);
     nodes.push(osc, env);
   });
 
@@ -3263,7 +3255,7 @@ function solarCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.10);
+  stopSource(c, shimmer, shimmerAt + 1.10);
   nodes.push(shimmer, shimmerEnv);
 
   const sparkle = ctx.createOscillator();
@@ -3277,10 +3269,8 @@ function solarCue(c) {
   sparkle.connect(sparkleEnv);
   connectOut(sparkleEnv);
   sparkle.start(sparkleAt);
-  sparkle.stop(sparkleAt + 0.77);
+  stopSource(c, sparkle, sparkleAt + 0.77);
   nodes.push(sparkle, sparkleEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Overdrive chord-lock fanfare: a low power anchor, a five-note ascent
@@ -3288,11 +3278,10 @@ function solarCue(c) {
 // shimmering top octave. Distinct from milestone (slower anchor + gentle
 // arpeggio) and newRecord (sparkling ascent, tighter anchor) — this one
 // lands harder and longer, like the synth's final Overdrive round
-// seizing the array. The anchor is the last node to stop, so cleanup
-// waits for it.
+// seizing the array.
 function overdriveCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 98 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.16 * vol, now + 0.05], ['exp', 0.0006, now + 1.6]],
@@ -3315,7 +3304,7 @@ function overdriveCue(c) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.5);
+    stopSource(c, osc, st + 0.5);
     nodes.push(osc, env);
   });
 
@@ -3330,10 +3319,8 @@ function overdriveCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.15);
+  stopSource(c, shimmer, shimmerAt + 1.15);
   nodes.push(shimmer, shimmerEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Crystal lattice answer to the radar pulse: the marked cluster's species
@@ -3341,17 +3328,17 @@ function overdriveCue(c) {
 // a slightly detuned overtone, with a gentle wobble on the fundamental so
 // it reads as a living vibrator rather than a pure tone. Panned to the
 // cluster, never to a centre speaker, so the pulse genuinely locates it.
-function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup }) {
+function crystalPingCue(c) {
+  const { ctx, now, vol, pitch, freq, delay, connectOut } = c;
   const t0 = now + (Number.isFinite(delay) ? Math.max(0, delay) : 0);
   const species = clamp(Number.isFinite(freq) && freq > 0 ? freq : 412, 40, 2000) * pitch;
-  const nodes = [];
+  const { nodes } = c;
   const voices = [
     { mult: 1.0, type: 'sine', gain: 0.20, decay: 0.9 },
     { mult: 2.76, type: 'sine', gain: 0.05, decay: 0.42 },
     { mult: 1.006, type: 'triangle', gain: 0.05, decay: 1.15 },
   ];
   let foundOsc = null;
-  let lastOsc = null;
   for (const v of voices) {
     const osc = ctx.createOscillator();
     osc.type = v.type;
@@ -3363,10 +3350,9 @@ function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup
     osc.connect(env);
     connectOut(env);
     osc.start(t0);
-    osc.stop(t0 + v.decay + 0.05);
+    stopSource(c, osc, t0 + v.decay + 0.05);
     nodes.push(osc, env);
     if (!foundOsc) foundOsc = osc;
-    lastOsc = osc;
   }
   // Gentle wobble on the fundamental so the ping never sounds like a tone.
   const lfo = ctx.createOscillator();
@@ -3376,11 +3362,9 @@ function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup
   lfo.connect(lfoGain);
   lfoGain.connect(foundOsc.frequency);
   lfo.start(t0);
-  lfo.stop(t0 + 1.2);
+  stopSource(c, lfo, t0 + 1.2);
   nodes.push(lfo, lfoGain);
 
-  // The detuned triangle is the longest voice, so it anchors cleanup.
-  lastOsc.onended = () => cleanup(nodes);
 }
 
 // Echo Shard recovery: a single bright glass-bell strike on the shard's own
@@ -3389,9 +3373,9 @@ function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup
 // pitches rather than one arpeggio. Distinct from crystalPing (a low hum
 // with wobble), crystal-chime record cues and the chime/alert pair.
 function shardCue(c) {
-  const { ctx, now, vol, pitch, freq, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, freq, connectOut } = c;
   const species = clamp(Number.isFinite(freq) && freq > 0 ? freq : 659.25, 40, 2000) * pitch;
-  const nodes = [];
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', species, now]],
     [['set', 0.0006, now], ['lin', 0.24 * vol, now + 0.025], ['exp', 0.0006, now + 1.15]],
@@ -3410,7 +3394,7 @@ function shardCue(c) {
   bell.connect(bellEnv);
   connectOut(bellEnv);
   bell.start(bellAt);
-  bell.stop(bellAt + 0.76);
+  stopSource(c, bell, bellAt + 0.76);
   nodes.push(bell, bellEnv);
 
   const shimmer = ctx.createOscillator();
@@ -3424,10 +3408,8 @@ function shardCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.9);
+  stopSource(c, shimmer, shimmerAt + 0.9);
   nodes.push(shimmer, shimmerEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Signal Bell strike: a deep glass gong, not a bright ping — a slowly
@@ -3436,9 +3418,9 @@ function shardCue(c) {
 // stays distinct from the echo shard's bright octave glass-bell and from
 // the short chime/alert pair.
 function bellCue(c) {
-  const { ctx, now, vol, pitch, freq, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, freq, noise, connectOut } = c;
   const species = clamp(Number.isFinite(freq) && freq > 0 ? freq : 528.0, 40, 2000) * pitch;
-  const nodes = [];
+  const { nodes } = c;
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', species, now]],
     [['set', 0.0005, now], ['lin', 0.20 * vol, now + 0.03], ['exp', 0.0005, now + 1.9]],
@@ -3455,7 +3437,7 @@ function bellCue(c) {
   partial.connect(partialEnv);
   connectOut(partialEnv);
   partial.start(partialAt);
-  partial.stop(partialAt + 0.68);
+  stopSource(c, partial, partialAt + 0.68);
 
   const rim = ctx.createOscillator();
   rim.type = 'triangle';
@@ -3468,7 +3450,7 @@ function bellCue(c) {
   rim.connect(rimEnv);
   connectOut(rimEnv);
   rim.start(rimAt);
-  rim.stop(rimAt + 0.36);
+  stopSource(c, rim, rimAt + 0.36);
 
   const transientSrc = ctx.createBufferSource();
   transientSrc.buffer = noise.pink;
@@ -3482,11 +3464,9 @@ function bellCue(c) {
   transientEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.12);
   transientSrc.connect(transientFilt).connect(transientEnv);
   connectOut(transientEnv);
-  transientSrc.onended = () => cleanup([transientSrc, transientFilt, transientEnv]);
-  transientSrc.start(now, Math.random() * 2, 0.14);
+  c.nodes.push(transientSrc, transientFilt, transientEnv);
+  startNoise(c, transientSrc, now, Math.random() * 2, 0.14);
   nodes.push(anchor, anchorEnv, partial, partialEnv, rim, rimEnv);
-
-  anchor.onended = () => cleanup(nodes);
 }
 
 // Orbital relay ping: a low, distant survey-station chirp — one soft
@@ -3495,7 +3475,7 @@ function bellCue(c) {
 // Distinct from the bell (a deep gong, no drift), the shard (a bright
 // octave strike) and the comet (a falling shimmer).
 function orbitPingCue(c) {
-  const { ctx, now, vol, pitch, freq, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, freq, connectOut } = c;
   // Warm, deeply low-passed distant deep-space telemetry resonance (subtle, never a loud bleep)
   const base = clamp(Number.isFinite(freq) && freq > 0 ? freq * 0.5 : 330, 80, 720) * pitch;
   const t0 = now;
@@ -3514,15 +3494,15 @@ function orbitPingCue(c) {
   env.gain.exponentialRampToValueAtTime(0.0003, t0 + 1.8);
   osc.connect(env).connect(filt);
   osc.start(t0);
-  osc.stop(t0 + 1.85);
-  osc.onended = () => cleanup([osc, env, filt]);
+  stopSource(c, osc, t0 + 1.85);
+  c.nodes.push(osc, env, filt);
 }
 
 // Shooting star: a soft, high-altitude atmospheric whisper-rush with a very gentle
 // warm harmonic sheen (eliminates piercing high-pitched falling whistles in flight).
 function cometCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3536,7 +3516,7 @@ function cometCue(c) {
   nEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.95);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random() * 2, 1.0);
+  startNoise(c, src, now, Math.random() * 2, 1.0);
   nodes.push(src, filt, nEnv);
 
   const [osc, oEnv] = tone(c, 'sine',
@@ -3545,7 +3525,6 @@ function cometCue(c) {
     now, now + 0.88,
   );
   nodes.push(osc, oEnv);
-  src.onended = () => cleanup(nodes);
 }
 
 // Starcatch: a falling star caught at the reticle — a bright glass arpeggio
@@ -3553,8 +3532,9 @@ function cometCue(c) {
 // comet settling into its etched constellation. Distinct from the quick
 // goalScore run (a bare 4-note arpeggio) and from the comet wake (a falling
 // glass shimmer) — this one rises, then breathes out.
-function starCatchCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
-  const nodes = [];
+function starCatchCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const ascent = [1046.5, 1318.5, 1567.98, 2093.0]; // C6 E6 G6 C7
   ascent.forEach((hz, i) => {
     const osc = ctx.createOscillator();
@@ -3568,7 +3548,7 @@ function starCatchCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.72);
+    stopSource(c, osc, st + 0.72);
     nodes.push(osc, env);
   });
   const tail = ctx.createOscillator();
@@ -3583,16 +3563,15 @@ function starCatchCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
   tail.connect(tailEnv);
   connectOut(tailEnv);
   tail.start(tailAt);
-  tail.stop(tailAt + 1.05);
+  stopSource(c, tail, tailAt + 1.05);
   nodes.push(tail, tailEnv);
-
-  tail.onended = () => cleanup(nodes);
 }
 
 // Shimmering 5-crystal Serath harmonic chord swell
-function finaleFanfareCue({ ctx, now, vol, connectOut, cleanup }) {
+function finaleFanfareCue(c) {
+  const { ctx, now, vol, connectOut } = c;
   const chord = [174.61, 261.63, 349.23, 412, 528, 659.25, 784];
-  const nodes = [];
+  const { nodes } = c;
   chord.forEach((hz, i) => {
     const osc = ctx.createOscillator();
     osc.type = i < 2 ? 'triangle' : 'sine';
@@ -3605,17 +3584,17 @@ function finaleFanfareCue({ ctx, now, vol, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 3.3);
+    stopSource(c, osc, st + 3.3);
     nodes.push(osc, env);
-    if (i === chord.length - 1) osc.onended = () => cleanup(nodes);
   });
 }
 
 // The valley sings back: the five crystals come in one by one as the aurora
 // climbs, each a slow swell of two voices just out of tune, over a low F.
 function dawnChorusCue(c) {
-  const { now, vol, delay, cleanup } = c;
-  const from = now + delay, end = from + 12.5, nodes = [];
+  const { now, vol, delay } = c;
+  const from = now + delay, end = from + 12.5;
+  const { nodes } = c;
   [174.61, 349.23, 412, 528, 659.25, 784].forEach((hz, i) => {
     const t = from + i * 0.8;
     for (const [k, gain] of [[0.9985, 0.04], [1.0015, 0.04], [2, 0.01]]) {
@@ -3624,13 +3603,13 @@ function dawnChorusCue(c) {
         t, end + 0.05));
     }
   });
-  nodes[0].onended = () => cleanup(nodes);
 }
 
 // Transit pad jump: a short rising airy whoosh with a two-note warm
 // chime — a soft "beam" cue distinct from the door swoosh, liftoff and
 // the docking chime. Quiet enough to sit under the world fade it accompanies.
-function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function transitCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3645,9 +3624,10 @@ function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   nEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.64);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random() * 2, 0.66);
+  startNoise(c, src, now, Math.random() * 2, 0.66);
 
-  const nodes = [src, filt, nEnv];
+  const { nodes } = c;
+  nodes.push(src, filt, nEnv);
   [[523.25, 0.07], [783.99, 0.19]].forEach(([hz, d]) => {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -3660,10 +3640,9 @@ function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.42);
+    stopSource(c, osc, st + 0.42);
     nodes.push(osc, env);
   });
-  src.onended = () => cleanup(nodes);
 }
 
 // Fast travel: a short falling "cut" — the same airy pink-noise family as
@@ -3671,7 +3650,8 @@ function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // pass-through), over a low warm anchor and one faint high shimmer. Distinct
 // from the rising transit cue and quiet enough to sit under the fade it
 // accompanies.
-function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function fastTravelCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3685,9 +3665,10 @@ function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   nEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.44);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random() * 2, 0.46);
+  startNoise(c, src, now, Math.random() * 2, 0.46);
 
-  const nodes = [src, filt, nEnv];
+  const { nodes } = c;
+  nodes.push(src, filt, nEnv);
   const anchor = ctx.createOscillator();
   anchor.type = 'sine';
   anchor.frequency.setValueAtTime(293.66 * pitch, now); // D4
@@ -3698,7 +3679,7 @@ function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   anchor.connect(anchorEnv);
   connectOut(anchorEnv);
   anchor.start(now);
-  anchor.stop(now + 0.34);
+  stopSource(c, anchor, now + 0.34);
   nodes.push(anchor, anchorEnv);
 
   const shimmer = ctx.createOscillator();
@@ -3712,16 +3693,15 @@ function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.34);
+  stopSource(c, shimmer, shimmerAt + 0.34);
   nodes.push(shimmer, shimmerEnv);
-
-  src.onended = () => cleanup(nodes);
 }
 
 // Botanical mist sprayers: a soft, low, airy hiss that swells slowly —
 // a hazy humidity cue, distinct from the crisp transit whoosh and the
 // coffee pour. Two faint droplet plinks ride above it.
-function mistCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function mistCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3735,9 +3715,10 @@ function mistCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   nEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.72);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random() * 2, 0.74);
+  startNoise(c, src, now, Math.random() * 2, 0.74);
 
-  const nodes = [src, filt, nEnv];
+  const { nodes } = c;
+  nodes.push(src, filt, nEnv);
   [[1318.52, 0.10, 0.05], [1567.98, 0.30, 0.04]].forEach(([hz, d, g]) => {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -3750,18 +3731,17 @@ function mistCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
     osc.connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.30);
+    stopSource(c, osc, st + 0.30);
     nodes.push(osc, env);
   });
-  src.onended = () => cleanup(nodes);
 }
 
 // Ration/meal printer: a short servo tick, a paper feed nudge, then a
 // soft completion beep — the mechanical rhythm of a unit warming up,
 // distinct from the coffee pour and the generic chime.
-function printCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
-  const nodes = [];
-  let lastOsc = null;
+function printCue(c) {
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const ticks = [
     { f: 440, at: 0.0, gain: 0.10 },
     { f: 660, at: 0.13, gain: 0.12 },
@@ -3782,19 +3762,17 @@ function printCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
     osc.connect(filt).connect(env);
     connectOut(env);
     osc.start(st);
-    osc.stop(st + 0.12);
+    stopSource(c, osc, st + 0.12);
     nodes.push(osc, filt, env);
-    lastOsc = osc;
   }
-  lastOsc.onended = () => cleanup(nodes);
 }
 
 // Holographic projector retune: a crisp rising zap over a soft shimmer
 // with a slow wobble — a "light refraction" feel, distinct from the
 // chime and the crystal ping.
 function holoCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
-  const nodes = [];
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const { nodes } = c;
   const [zap, zapEnv] = tone(c, 'triangle',
     [['set', 320 * pitch, now], ['exp', 880 * pitch, now + 0.16]],
     [['set', 0.0006, now], ['lin', 0.14 * vol, now + 0.03], ['exp', 0.0006, now + 0.26]],
@@ -3813,7 +3791,7 @@ function holoCue(c) {
   shimmer.connect(shimmerEnv);
   connectOut(shimmerEnv);
   shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.58);
+  stopSource(c, shimmer, shimmerAt + 0.58);
   nodes.push(shimmer, shimmerEnv);
 
   const wobble = ctx.createOscillator();
@@ -3823,18 +3801,15 @@ function holoCue(c) {
   wobble.connect(wobbleGain);
   wobbleGain.connect(shimmer.frequency);
   wobble.start(now);
-  wobble.stop(now + 0.6);
+  stopSource(c, wobble, now + 0.6);
   nodes.push(wobble, wobbleGain);
-
-  shimmer.onended = () => cleanup(nodes);
 }
 
 // One handler per cue name.
 // Several gliding voices under one release: the scaffold of every animal call.
 // Each voice is { type, path: [[seconds, hz], ...], peak, at, dur }.
 function glideVoices(c, voices) {
-  const nodes = [];
-  let last = null, end = 0;
+  const { nodes } = c;
   for (const v of voices) {
     const t0 = c.now + (v.at ?? 0), t1 = t0 + v.dur;
     const freqs = v.path.map(([s, hz], i) => [i ? 'exp' : 'set', hz * c.pitch, t0 + s]);
@@ -3842,9 +3817,7 @@ function glideVoices(c, voices) {
       ['set', 0.0005, t0], ['lin', v.peak * c.vol, t0 + v.dur * (v.swell ?? 0.3)], ['exp', 0.0005, t1],
     ], t0, t1 + 0.03);
     nodes.push(osc, env);
-    if (t1 > end) { end = t1; last = osc; }
   }
-  last.onended = () => c.cleanup(nodes);
 }
 
 // Strider: a long chest note that sags, rises and settles, with a reedy fifth.
@@ -3886,7 +3859,7 @@ function leviathanSongCue(c) {
 
 // A giant's foot: a deep soft thud with a little grit.
 function stompCue(c) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
   const [osc, env] = tone(c, 'sine',
     [['set', 74 * pitch, now], ['exp', 28 * pitch, now + 0.3]],
     [['set', 0.001, now], ['lin', 0.75 * vol, now + 0.012], ['exp', 0.0008, now + 0.5]], now, now + 0.52);
@@ -3899,8 +3872,8 @@ function stompCue(c) {
   automate(nEnv.gain, [['set', 0.001, now], ['lin', 0.3 * vol, now + 0.02], ['exp', 0.0008, now + 0.36]]);
   src.connect(filt).connect(nEnv);
   connectOut(nEnv);
-  src.start(now, Math.random(), 0.4);
-  osc.onended = () => cleanup([osc, env, src, filt, nEnv]);
+  startNoise(c, src, now, Math.random(), 0.4);
+  c.nodes.push(osc, env, src, filt, nEnv);
 }
 
 // The ride score (src/skySong.js): one harp pluck, one slow pad note.
@@ -3924,10 +3897,8 @@ function songPadCue(c) {
 // as [seconds in, seconds long, peak gain, from Hz, to Hz]. A tone adds its
 // waveform; noise adds its filter type and Q.
 function layered(c, { tones = [], hiss = [] }) {
-  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
-  const nodes = [];
-  let last = null, end = 0;
-  const track = (src, at, len) => { if (at + len >= end) { end = at + len; last = src; } };
+  const { ctx, now, vol, pitch, noise, connectOut } = c;
+  const { nodes } = c;
   for (const [at, len, gain, f0, f1, type = 'sine'] of tones) {
     const t = now + at;
     const [osc, env] = tone(c, type,
@@ -3935,7 +3906,6 @@ function layered(c, { tones = [], hiss = [] }) {
       [['set', 0.0008, t], ['lin', gain * vol, t + Math.min(0.012, len * 0.2)], ['exp', 0.0006, t + len]],
       t, t + len + 0.02);
     nodes.push(osc, env);
-    track(osc, at, len);
   }
   for (const [at, len, gain, f0, f1, type = 'bandpass', q = 1.2] of hiss) {
     const t = now + at, src = ctx.createBufferSource(), filt = ctx.createBiquadFilter(), env = ctx.createGain();
@@ -3946,11 +3916,9 @@ function layered(c, { tones = [], hiss = [] }) {
     automate(env.gain, [['set', 0.0008, t], ['lin', gain * vol, t + Math.min(0.01, len * 0.2)], ['exp', 0.0006, t + len]]);
     src.connect(filt).connect(env);
     connectOut(env);
-    src.start(t, Math.random() * 1.5, len + 0.02);
+    startNoise(c, src, t, Math.random() * 1.5, len + 0.02);
     nodes.push(src, filt, env);
-    track(src, at, len);
   }
-  last.onended = () => cleanup(nodes);
 }
 
 // --- AAA Procedural Combat & Spacecraft DSP Primitives -----------------------
@@ -4001,9 +3969,8 @@ function addSubKick(c, nodes, { at = 0, len = 0.24, gain = 0.42, f0 = 120, f1 = 
   }
   connectOut(env);
   osc.start(t);
-  osc.stop(t + len + 0.02);
+  stopSource(c, osc, t + len + 0.02);
   nodes.push(osc, lp, env);
-  return { src: osc, end: at + len + 0.02 };
 }
 
 function addFmPlasma(c, nodes, {
@@ -4050,10 +4017,9 @@ function addFmPlasma(c, nodes, {
   connectOut(env);
   car.start(t);
   mod.start(t);
-  car.stop(t + len + 0.02);
-  mod.stop(t + len + 0.02);
+  stopSource(c, car, t + len + 0.02);
+  stopSource(c, mod, t + len + 0.02);
   nodes.push(car, mod, modGain, filt, env);
-  return { src: car, end: at + len + 0.02 };
 }
 
 function addNoiseSnap(c, nodes, {
@@ -4081,15 +4047,9 @@ function addNoiseSnap(c, nodes, {
     src.connect(filt).connect(env);
   }
   connectOut(env);
-  src.start(t, Math.random() * 1.8, len + 0.025);
+  startNoise(c, src, t, Math.random() * 1.8, len + 0.025);
   nodes.push(src, filt, env);
   return { src, end: at + len + 0.025 };
-}
-
-function finishCue(nodes, trackers, cleanup) {
-  let last = trackers[0];
-  for (const tr of trackers) if (tr.end >= last.end) last = tr;
-  last.src.onended = () => cleanup(nodes);
 }
 
 // Route a local emitter through the same effects bus as the main impulse.
@@ -4107,11 +4067,9 @@ function panEmitter(c, nodes, side) {
 // the two pitch sweeps and their exhaust spread out across the wings.
 function shuttleCannonCue(c) {
   const { now, vol, pitch } = c;
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.28, gain: 0.35, f0: 107, f1: 25, drive: 3 }),
-    addFmPlasma(c, nodes, { len: 0.32, gain: 0.16, carF0: 335, carF1: 50, modF0: 191, modF1: 60, modDepth: 425, filtF0: 2490, filtF1: 140, filtQ: 1, drive: 4 }),
-  ];
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.28, gain: 0.35, f0: 107, f1: 25, drive: 3 });
+  addFmPlasma(c, nodes, { len: 0.32, gain: 0.16, carF0: 335, carF1: 50, modF0: 191, modF1: 60, modDepth: 425, filtF0: 2490, filtF1: 140, filtQ: 1, drive: 4 });
   const side = Math.random() < 0.5 ? -1 : 1;
   const stagger = 0.008 + Math.random() * 0.008;
   for (const [offset, direction, rate] of [[0, side, 1], [stagger, -side, 0.7]]) {
@@ -4122,103 +4080,78 @@ function shuttleCannonCue(c) {
       [['set', 0, t], ['lin', 0.2 * vol, t + 0.006], ['lin', 0.121 * vol, t + 0.058], ['exp', 0.0001, t + 0.25]],
       t, t + 0.26,
     ));
-    tr.push(addNoiseSnap(emitter, nodes, { at: offset, len: 0.17, gain: 0.42, color: 'white', f0: 3800, f1: 330, q: 0.85, attack: 0.002 }));
-    tr.push(addNoiseSnap(emitter, nodes, { at: offset + 0.005, len: 0.58, gain: 1.32, f0: 2520, f1: 130, q: 0.68, attack: 0.019 }));
+    addNoiseSnap(emitter, nodes, { at: offset, len: 0.17, gain: 0.42, color: 'white', f0: 3800, f1: 330, q: 0.85, attack: 0.002 });
+    addNoiseSnap(emitter, nodes, { at: offset + 0.005, len: 0.58, gain: 1.32, f0: 2520, f1: 130, q: 0.68, attack: 0.019 });
   }
-  finishCue(nodes, tr, c.cleanup);
 }
 
 // Hostile Sentinel Interceptor fire: sharper, menacing alien plasma whip (distinct from player)
 function raiderFireCue(c) {
-  const nodes = [];
-  const tr = [
-    addFmPlasma(c, nodes, { len: 0.14, gain: 0.26, carF0: 660, carF1: 125, carType: 'sawtooth', modF0: 420, modF1: 88, modDepth: 460, filtType: 'bandpass', filtF0: 2500, filtF1: 420, filtQ: 3.1, drive: 7 }),
-    addNoiseSnap(c, nodes, { len: 0.065, gain: 0.28, color: 'white', f0: 3900, f1: 1100, type: 'bandpass', q: 2.0, attack: 0.003 }),
-    addSubKick(c, nodes, { len: 0.09, gain: 0.22, f0: 160, f1: 52 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addFmPlasma(c, nodes, { len: 0.14, gain: 0.26, carF0: 660, carF1: 125, carType: 'sawtooth', modF0: 420, modF1: 88, modDepth: 460, filtType: 'bandpass', filtF0: 2500, filtF1: 420, filtQ: 3.1, drive: 7 });
+  addNoiseSnap(c, nodes, { len: 0.065, gain: 0.28, color: 'white', f0: 3900, f1: 1100, type: 'bandpass', q: 2.0, attack: 0.003 });
+  addSubKick(c, nodes, { len: 0.09, gain: 0.22, f0: 160, f1: 52 });
 }
 
 // Multi-stage starfighter / hull detonation (shockwave crack -> sub boom -> fireball -> debris pops)
 function raiderDownCue(c) {
-  const nodes = [];
-  const tr = [
-    addNoiseSnap(c, nodes, { len: 0.075, gain: 0.56, color: 'white', f0: 4200, f1: 560, type: 'bandpass', q: 0.9, drive: 5, attack: 0.002 }),
-    addSubKick(c, nodes, { at: 0.01, len: 0.65, gain: 0.62, f0: 112, f1: 22, drive: 4 }),
-    addNoiseSnap(c, nodes, { at: 0.02, len: 0.86, gain: 0.64, color: 'pink', f0: 1750, f1: 105, type: 'lowpass', q: 0.85, drive: 4, attack: 0.012 }),
-    addFmPlasma(c, nodes, { at: 0.015, len: 0.42, gain: 0.22, carF0: 220, carF1: 36, modF0: 140, modF1: 28, modDepth: 190, filtF0: 950, filtF1: 120, filtQ: 1.4, drive: 7 }),
-    addNoiseSnap(c, nodes, { at: 0.14, len: 0.18, gain: 0.34, color: 'white', f0: 1900, f1: 340, type: 'bandpass', q: 1.8, drive: 4 }),
-    addNoiseSnap(c, nodes, { at: 0.28, len: 0.24, gain: 0.26, color: 'pink', f0: 1100, f1: 190, type: 'lowpass', q: 1.0 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addNoiseSnap(c, nodes, { len: 0.075, gain: 0.56, color: 'white', f0: 4200, f1: 560, type: 'bandpass', q: 0.9, drive: 5, attack: 0.002 });
+  addSubKick(c, nodes, { at: 0.01, len: 0.65, gain: 0.62, f0: 112, f1: 22, drive: 4 });
+  addNoiseSnap(c, nodes, { at: 0.02, len: 0.86, gain: 0.64, color: 'pink', f0: 1750, f1: 105, type: 'lowpass', q: 0.85, drive: 4, attack: 0.012 });
+  addFmPlasma(c, nodes, { at: 0.015, len: 0.42, gain: 0.22, carF0: 220, carF1: 36, modF0: 140, modF1: 28, modDepth: 190, filtF0: 950, filtF1: 120, filtQ: 1.4, drive: 7 });
+  addNoiseSnap(c, nodes, { at: 0.14, len: 0.18, gain: 0.34, color: 'white', f0: 1900, f1: 340, type: 'bandpass', q: 1.8, drive: 4 });
+  addNoiseSnap(c, nodes, { at: 0.28, len: 0.24, gain: 0.26, color: 'pink', f0: 1100, f1: 190, type: 'lowpass', q: 1.0 });
 }
 
 // Afterburner / Pulse Ignition: deep turbine boom + broadband jet rush (ZERO rising pitch whistle)
 function shuttleBoostCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.42, gain: 0.52, f0: 84, f1: 32, drive: 3 }),
-    addNoiseSnap(c, nodes, { len: 0.54, gain: 0.52, color: 'pink', f0: 280, f1: 1350, type: 'bandpass', q: 0.95, drive: 2.5, attack: 0.025 }),
-    addNoiseSnap(c, nodes, { at: 0.06, len: 0.46, gain: 0.28, color: 'white', f0: 1900, f1: 680, type: 'bandpass', q: 1.3, attack: 0.03 }),
-    addFmPlasma(c, nodes, { len: 0.44, gain: 0.16, carF0: 76, carF1: 132, carType: 'sawtooth', modF0: 38, modF1: 66, modDepth: 48, filtF0: 380, filtF1: 520, filtQ: 1.0, drive: 3 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.42, gain: 0.52, f0: 84, f1: 32, drive: 3 });
+  addNoiseSnap(c, nodes, { len: 0.54, gain: 0.52, color: 'pink', f0: 280, f1: 1350, type: 'bandpass', q: 0.95, drive: 2.5, attack: 0.025 });
+  addNoiseSnap(c, nodes, { at: 0.06, len: 0.46, gain: 0.28, color: 'white', f0: 1900, f1: 680, type: 'bandpass', q: 1.3, attack: 0.03 });
+  addFmPlasma(c, nodes, { len: 0.44, gain: 0.16, carF0: 76, carF1: 132, carType: 'sawtooth', modF0: 38, modF1: 66, modDepth: 48, filtF0: 380, filtF1: 520, filtQ: 1.0, drive: 3 });
 }
 
 // Evasive Barrel Roll: crisp pneumatic RCS thruster whoosh + airframe pressure thump
 function shuttleRollCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.16, gain: 0.28, f0: 96, f1: 44 }),
-    addNoiseSnap(c, nodes, { len: 0.24, gain: 0.44, color: 'white', f0: 2100, f1: 520, type: 'bandpass', q: 1.4, attack: 0.015 }),
-    addNoiseSnap(c, nodes, { at: 0.14, len: 0.28, gain: 0.38, color: 'pink', f0: 480, f1: 1850, type: 'bandpass', q: 1.2, attack: 0.025 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.16, gain: 0.28, f0: 96, f1: 44 });
+  addNoiseSnap(c, nodes, { len: 0.24, gain: 0.44, color: 'white', f0: 2100, f1: 520, type: 'bandpass', q: 1.4, attack: 0.015 });
+  addNoiseSnap(c, nodes, { at: 0.14, len: 0.28, gain: 0.38, color: 'pink', f0: 480, f1: 1850, type: 'bandpass', q: 1.2, attack: 0.025 });
 }
 
 // Kinetic rock / hull strike (crunchy, zero cartoon rising bleep)
 function asteroidHitCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.13, gain: 0.36, f0: 148, f1: 48 }),
-    addNoiseSnap(c, nodes, { len: 0.15, gain: 0.42, color: 'pink', f0: 1350, f1: 310, type: 'bandpass', q: 1.1, drive: 2.5, attack: 0.004 }),
-    addNoiseSnap(c, nodes, { len: 0.055, gain: 0.28, color: 'white', f0: 3100, f1: 1200, type: 'bandpass', q: 2.2, attack: 0.003 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.13, gain: 0.36, f0: 148, f1: 48 });
+  addNoiseSnap(c, nodes, { len: 0.15, gain: 0.42, color: 'pink', f0: 1350, f1: 310, type: 'bandpass', q: 1.1, drive: 2.5, attack: 0.004 });
+  addNoiseSnap(c, nodes, { len: 0.055, gain: 0.28, color: 'white', f0: 3100, f1: 1200, type: 'bandpass', q: 2.2, attack: 0.003 });
 }
 
 // Deep tectonic crystalline asteroid split & shatter (ZERO coin arpeggio!)
 function asteroidCrackCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.44, gain: 0.56, f0: 96, f1: 26, drive: 3 }),
-    addNoiseSnap(c, nodes, { len: 0.58, gain: 0.58, color: 'pink', f0: 1450, f1: 130, type: 'lowpass', q: 0.9, drive: 3, attack: 0.006 }),
-    addNoiseSnap(c, nodes, { at: 0.03, len: 0.18, gain: 0.32, color: 'white', f0: 2900, f1: 1400, type: 'bandpass', q: 3.4, attack: 0.004 }),
-    addNoiseSnap(c, nodes, { at: 0.11, len: 0.20, gain: 0.26, color: 'white', f0: 3600, f1: 1800, type: 'bandpass', q: 4.0, attack: 0.004 }),
-    addNoiseSnap(c, nodes, { at: 0.19, len: 0.22, gain: 0.20, color: 'white', f0: 2300, f1: 980, type: 'bandpass', q: 3.2, attack: 0.005 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.44, gain: 0.56, f0: 96, f1: 26, drive: 3 });
+  addNoiseSnap(c, nodes, { len: 0.58, gain: 0.58, color: 'pink', f0: 1450, f1: 130, type: 'lowpass', q: 0.9, drive: 3, attack: 0.006 });
+  addNoiseSnap(c, nodes, { at: 0.03, len: 0.18, gain: 0.32, color: 'white', f0: 2900, f1: 1400, type: 'bandpass', q: 3.4, attack: 0.004 });
+  addNoiseSnap(c, nodes, { at: 0.11, len: 0.20, gain: 0.26, color: 'white', f0: 3600, f1: 1800, type: 'bandpass', q: 4.0, attack: 0.004 });
+  addNoiseSnap(c, nodes, { at: 0.19, len: 0.22, gain: 0.20, color: 'white', f0: 2300, f1: 980, type: 'bandpass', q: 3.2, attack: 0.005 });
 }
 
 // Deflector Shield Impact: bass impact + electromagnetic FM plasma ripple + static snap
 function shieldHitCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.26, gain: 0.48, f0: 145, f1: 36, drive: 3 }),
-    addFmPlasma(c, nodes, { len: 0.28, gain: 0.24, carF0: 310, carF1: 98, carType: 'triangle', modF0: 76, modF1: 26, modDepth: 210, filtF0: 1500, filtF1: 240, filtQ: 2.4, drive: 5 }),
-    addNoiseSnap(c, nodes, { len: 0.18, gain: 0.38, color: 'white', f0: 3200, f1: 720, type: 'bandpass', q: 1.5, attack: 0.003 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.26, gain: 0.48, f0: 145, f1: 36, drive: 3 });
+  addFmPlasma(c, nodes, { len: 0.28, gain: 0.24, carF0: 310, carF1: 98, carType: 'triangle', modF0: 76, modF1: 26, modDepth: 210, filtF0: 1500, filtF1: 240, filtQ: 2.4, drive: 5 });
+  addNoiseSnap(c, nodes, { len: 0.18, gain: 0.38, color: 'white', f0: 3200, f1: 720, type: 'bandpass', q: 1.5, attack: 0.003 });
 }
 
 // Barrel-Roll Deflector Ricochet: crisp plasma graze whip + pressurized cut
 function shieldDeflectCue(c) {
-  const nodes = [];
-  const tr = [
-    addFmPlasma(c, nodes, { len: 0.18, gain: 0.22, carF0: 540, carF1: 185, carType: 'triangle', modF0: 290, modF1: 95, modDepth: 240, filtType: 'bandpass', filtF0: 2400, filtF1: 780, filtQ: 2.6, drive: 3 }),
-    addNoiseSnap(c, nodes, { len: 0.20, gain: 0.34, color: 'white', f0: 3200, f1: 880, type: 'bandpass', q: 1.8, attack: 0.005 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addFmPlasma(c, nodes, { len: 0.18, gain: 0.22, carF0: 540, carF1: 185, carType: 'triangle', modF0: 290, modF1: 95, modDepth: 240, filtType: 'bandpass', filtF0: 2400, filtF1: 780, filtQ: 2.6, drive: 3 });
+  addNoiseSnap(c, nodes, { len: 0.20, gain: 0.34, color: 'white', f0: 3200, f1: 880, type: 'bandpass', q: 1.8, attack: 0.005 });
 }
 
 // The bend is the point at which the initial discharge settles into a tail.
@@ -4231,179 +4164,147 @@ function addBend(c, nodes, { at = 0, len, bend, gain, from, via, to, type = 'tri
     t, t + len + .01,
   );
   nodes.push(osc, env);
-  return { src: osc, end: at + len + .01 };
 }
 
 // One voice per trigger pull, regardless of pellet count. The attack and
 // mechanical response follow each frame's firing interval in armory.js.
 function blasterCue(c) {
-  const nodes = [], tr = [];
+  const { nodes } = c;
   switch (c.frame) {
     case 'finch': {
       // Scattergun. A broad, uneven pressure front, then the action cycles.
-      tr.push(addSubKick(c, nodes, { len: .43, gain: .48, f0: 168, f1: 38, drive: 4 }));
-      tr.push(addNoiseSnap(c, nodes, { len: .77, gain: .74, f0: 2200, f1: 165, type: 'lowpass', q: .8, drive: 3, attack: .008 }));
+      addSubKick(c, nodes, { len: .43, gain: .48, f0: 168, f1: 38, drive: 4 });
+      addNoiseSnap(c, nodes, { len: .77, gain: .74, f0: 2200, f1: 165, type: 'lowpass', q: .8, drive: 3, attack: .008 });
       for (const side of [-1, 1]) {
         const port = panEmitter(c, nodes, side * .64);
-        tr.push(addNoiseSnap(port, nodes, { at: side < 0 ? 0 : .008, len: .36, gain: .67, color: 'white', f0: 5850 + side * 880, f1: 670, q: .72, drive: 2, attack: .002 }));
+        addNoiseSnap(port, nodes, { at: side < 0 ? 0 : .008, len: .36, gain: .67, color: 'white', f0: 5850 + side * 880, f1: 670, q: .72, drive: 2, attack: .002 });
       }
       const slide = .165 + Math.random() * .028;
-      tr.push(addNoiseSnap(c, nodes, { at: slide, len: .21, gain: .42, color: 'white', f0: 860, f1: 5200, q: 2.6, drive: 3 }));
-      tr.push(addBend(c, nodes, { at: slide + .087, len: .10, bend: .014, gain: .23, from: 870, via: 355, to: 112 }));
-      tr.push(addNoiseSnap(c, nodes, { at: slide + .086, len: .125, gain: .48, color: 'white', f0: 5100, f1: 700, q: .85, attack: .002 }));
+      addNoiseSnap(c, nodes, { at: slide, len: .21, gain: .42, color: 'white', f0: 860, f1: 5200, q: 2.6, drive: 3 });
+      addBend(c, nodes, { at: slide + .087, len: .10, bend: .014, gain: .23, from: 870, via: 355, to: 112 });
+      addNoiseSnap(c, nodes, { at: slide + .086, len: .125, gain: .48, color: 'white', f0: 5100, f1: 700, q: .85, attack: .002 });
       break;
     }
     case 'ibis':
       // A hypersonic crack, then the coil rings up behind the slug.
-      tr.push(addSubKick(c, nodes, { len: .49, gain: .47, f0: 122, f1: 25, drive: 4 }));
-      tr.push(addNoiseSnap(c, nodes, { len: .28, gain: .73, drive: 2, color: 'white', f0: 5350, f1: 510, q: .7, attack: .002 }));
-      tr.push(addBend(c, nodes, { len: .26, bend: .026, gain: .236, from: 4390, via: 500, to: 83 }));
-      tr.push(addBend(c, nodes, { at: .035, len: .51, bend: .137, gain: .059, from: 1380, via: 1820, to: 930, type: 'sine' }));
-      tr.push(addNoiseSnap(c, nodes, { at: .034, len: .82, gain: 1.21, f0: 1150, f1: 140, q: .9, drive: 2, attack: .026 }));
+      addSubKick(c, nodes, { len: .49, gain: .47, f0: 122, f1: 25, drive: 4 });
+      addNoiseSnap(c, nodes, { len: .28, gain: .73, drive: 2, color: 'white', f0: 5350, f1: 510, q: .7, attack: .002 });
+      addBend(c, nodes, { len: .26, bend: .026, gain: .236, from: 4390, via: 500, to: 83 });
+      addBend(c, nodes, { at: .035, len: .51, bend: .137, gain: .059, from: 1380, via: 1820, to: 930, type: 'sine' });
+      addNoiseSnap(c, nodes, { at: .034, len: .82, gain: 1.21, f0: 1150, f1: 140, q: .9, drive: 2, attack: .026 });
       break;
     case 'shrike':
       // Each barrel gets its own chirp, but they share a single kick.
-      tr.push(addSubKick(c, nodes, { len: .22, gain: .44, f0: 104, f1: 31, drive: 2 }));
+      addSubKick(c, nodes, { len: .22, gain: .44, f0: 104, f1: 31, drive: 2 });
       for (const side of [-1, 1]) {
         const port = panEmitter(c, nodes, side * .5);
         const at = side < 0 ? 0 : .029 + Math.random() * .007;
-        tr.push(addBend(port, nodes, { at, len: .131, bend: .024, gain: .32, from: 1880 + 340 * side, via: 431 + 78 * side, to: 92 }));
-        tr.push(addNoiseSnap(port, nodes, { at, len: .215, gain: .57, color: 'white', f0: 2580, f1: 560, q: .75, attack: .002 }));
+        addBend(port, nodes, { at, len: .131, bend: .024, gain: .32, from: 1880 + 340 * side, via: 431 + 78 * side, to: 92 });
+        addNoiseSnap(port, nodes, { at, len: .215, gain: .57, color: 'white', f0: 2580, f1: 560, q: .75, attack: .002 });
       }
       break;
     case 'afterglow':
       // A plucked bowstring with two inharmonic overtones and an airy wake.
-      tr.push(addSubKick(c, nodes, { len: .34, gain: .37, f0: 158, f1: 40 }));
-      tr.push(addBend(c, nodes, { len: .32, bend: .057, gain: .307, from: 622, via: 285, to: 225 }));
+      addSubKick(c, nodes, { len: .34, gain: .37, f0: 158, f1: 40 });
+      addBend(c, nodes, { len: .32, bend: .057, gain: .307, from: 622, via: 285, to: 225 });
       for (const side of [-1, 1]) {
         const limb = panEmitter(c, nodes, side * .52);
-        tr.push(addBend(limb, nodes, { at: .012, len: .77, bend: .12, gain: .119, from: 1640 + 386 * side, via: 1286 + 256 * side, to: 1213 + 202 * side, type: 'sine' }));
+        addBend(limb, nodes, { at: .012, len: .77, bend: .12, gain: .119, from: 1640 + 386 * side, via: 1286 + 256 * side, to: 1213 + 202 * side, type: 'sine' });
       }
-      tr.push(addNoiseSnap(c, nodes, { len: .29, gain: .51, drive: 2, color: 'white', f0: 4600, f1: 820, q: 1.8, attack: .002 }));
-      tr.push(addNoiseSnap(c, nodes, { at: .015, len: .68, gain: 1.38, f0: 820, f1: 6400, q: 2.25, drive: 3, attack: .07 }));
+      addNoiseSnap(c, nodes, { len: .29, gain: .51, drive: 2, color: 'white', f0: 4600, f1: 820, q: 1.8, attack: .002 });
+      addNoiseSnap(c, nodes, { at: .015, len: .68, gain: 1.38, f0: 820, f1: 6400, q: 2.25, drive: 3, attack: .07 });
       break;
     default:
       // Rook pulse carbine and legacy rover emitter.
-      tr.push(addSubKick(c, nodes, { len: .26, gain: .395, f0: 136, f1: 34, drive: 3 }));
-      tr.push(addFmPlasma(c, nodes, { len: .234, gain: .22, carF0: 710, carF1: 88, modDepth: 278, filtF0: 3060, filtF1: 330, filtQ: 1.2, drive: 3 }));
-      tr.push(addBend(c, nodes, { len: .25, bend: .063, gain: .281, from: 2540, via: 407, to: 82 }));
-      tr.push(addNoiseSnap(c, nodes, { len: .2, gain: .49, color: 'white', f0: 4080, f1: 740, q: .82, attack: .002 }));
-      tr.push(addNoiseSnap(c, nodes, { at: .024, len: .58, gain: 1.18, f0: 1760, f1: 120, q: .71, drive: 2, attack: .029 }));
+      addSubKick(c, nodes, { len: .26, gain: .395, f0: 136, f1: 34, drive: 3 });
+      addFmPlasma(c, nodes, { len: .234, gain: .22, carF0: 710, carF1: 88, modDepth: 278, filtF0: 3060, filtF1: 330, filtQ: 1.2, drive: 3 });
+      addBend(c, nodes, { len: .25, bend: .063, gain: .281, from: 2540, via: 407, to: 82 });
+      addNoiseSnap(c, nodes, { len: .2, gain: .49, color: 'white', f0: 4080, f1: 740, q: .82, attack: .002 });
+      addNoiseSnap(c, nodes, { at: .024, len: .58, gain: 1.18, f0: 1760, f1: 120, q: .71, drive: 2, attack: .029 });
   }
-  finishCue(nodes, tr, c.cleanup);
 }
 
 // The common secondary vents in two stages as the lance burns out.
 function plasmaLanceCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: .48, gain: .36, f0: 109, f1: 24, drive: 4 }),
-    addFmPlasma(c, nodes, { len: .45, gain: .22, carF0: 830, carF1: 78, modF0: 488, modF1: 74, modDepth: 624, filtF0: 3910, filtF1: 290, filtQ: 1.6, drive: 5 }),
-    addBend(c, nodes, { len: .38, bend: .112, gain: .175, from: 1680, via: 331, to: 87 }),
-    addNoiseSnap(c, nodes, { len: .38, gain: .48, color: 'white', f0: 4750, f1: 360, q: .85, attack: .003 }),
-    addNoiseSnap(c, nodes, { at: .074, len: .71, gain: .68, f0: 2800, f1: 180, q: .62, drive: 2, attack: .04 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: .48, gain: .36, f0: 109, f1: 24, drive: 4 });
+  addFmPlasma(c, nodes, { len: .45, gain: .22, carF0: 830, carF1: 78, modF0: 488, modF1: 74, modDepth: 624, filtF0: 3910, filtF1: 290, filtQ: 1.6, drive: 5 });
+  addBend(c, nodes, { len: .38, bend: .112, gain: .175, from: 1680, via: 331, to: 87 });
+  addNoiseSnap(c, nodes, { len: .38, gain: .48, color: 'white', f0: 4750, f1: 360, q: .85, attack: .003 });
+  addNoiseSnap(c, nodes, { at: .074, len: .71, gain: .68, f0: 2800, f1: 180, q: .62, drive: 2, attack: .04 });
 }
 
 // Keep impacts shorter and higher than the weapon, so hits remain audible
 // through a burst. The split in the armor rings at two inharmonic frequencies.
 function boltHitCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: .138, gain: .25, f0: 174, f1: 65 }),
-    addBend(c, nodes, { len: .115, bend: .017, gain: .178, from: 1850, via: 872, to: 261 }),
-    addNoiseSnap(c, nodes, { len: .179, gain: .48, color: 'white', f0: 3240, f1: 715, q: .85, drive: 2, attack: .002 }),
-    addNoiseSnap(c, nodes, { at: .037, len: .26, gain: .25, color: 'white', f0: 5340, f1: 1130, q: .61, attack: .006 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: .138, gain: .25, f0: 174, f1: 65 });
+  addBend(c, nodes, { len: .115, bend: .017, gain: .178, from: 1850, via: 872, to: 261 });
+  addNoiseSnap(c, nodes, { len: .179, gain: .48, color: 'white', f0: 3240, f1: 715, q: .85, drive: 2, attack: .002 });
+  addNoiseSnap(c, nodes, { at: .037, len: .26, gain: .25, color: 'white', f0: 5340, f1: 1130, q: .61, attack: .006 });
 }
 
 function boltCritCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: .145, gain: .25, f0: 175, f1: 48, drive: 3 }),
-    addBend(c, nodes, { len: .21, bend: .045, gain: .113, from: 1750, via: 1830, to: 1850, type: 'sine' }),
-    addBend(c, nodes, { at: .012, len: .273, bend: .04, gain: .077, from: 2840, via: 2810, to: 2720, type: 'sine' }),
-    addNoiseSnap(c, nodes, { len: .25, gain: .49, color: 'white', f0: 4740, f1: 1180, q: 1.15, drive: 2, attack: .002 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: .145, gain: .25, f0: 175, f1: 48, drive: 3 });
+  addBend(c, nodes, { len: .21, bend: .045, gain: .113, from: 1750, via: 1830, to: 1850, type: 'sine' });
+  addBend(c, nodes, { at: .012, len: .273, bend: .04, gain: .077, from: 2840, via: 2810, to: 2720, type: 'sine' });
+  addNoiseSnap(c, nodes, { len: .25, gain: .49, color: 'white', f0: 4740, f1: 1180, q: 1.15, drive: 2, attack: .002 });
 }
 
 // Hostile Warden Plasma Mortar & Ominous Sentinel Warhorn
 function wardenShotCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.18, gain: 0.44, f0: 140, f1: 42, drive: 4 }),
-    addFmPlasma(c, nodes, { len: 0.22, gain: 0.30, carF0: 370, carF1: 72, modF0: 215, modF1: 44, modDepth: 280, filtF0: 1850, filtF1: 230, filtQ: 2.5, drive: 7 }),
-    addNoiseSnap(c, nodes, { len: 0.18, gain: 0.32, color: 'pink', f0: 1900, f1: 360, type: 'bandpass', q: 1.4, attack: 0.004 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.18, gain: 0.44, f0: 140, f1: 42, drive: 4 });
+  addFmPlasma(c, nodes, { len: 0.22, gain: 0.30, carF0: 370, carF1: 72, modF0: 215, modF1: 44, modDepth: 280, filtF0: 1850, filtF1: 230, filtQ: 2.5, drive: 7 });
+  addNoiseSnap(c, nodes, { len: 0.18, gain: 0.32, color: 'pink', f0: 1900, f1: 360, type: 'bandpass', q: 1.4, attack: 0.004 });
 }
 
 function wardenAlertCue(c) {
-  const nodes = [];
-  const tr = [
-    addFmPlasma(c, nodes, { len: 0.68, gain: 0.26, carF0: 96, carF1: 134, carType: 'sawtooth', modF0: 48, modF1: 67, modDepth: 55, filtF0: 460, filtF1: 860, filtQ: 2.0, drive: 5 }),
-    addFmPlasma(c, nodes, { at: 0.02, len: 0.66, gain: 0.20, carF0: 99, carF1: 138, carType: 'sawtooth', modF0: 50, modF1: 69, modDepth: 48, filtF0: 420, filtF1: 780, filtQ: 1.8, drive: 4 }),
-    addNoiseSnap(c, nodes, { len: 0.05, gain: 0.24, color: 'white', f0: 2800, f1: 1200, type: 'bandpass', q: 2.4, attack: 0.003 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addFmPlasma(c, nodes, { len: 0.68, gain: 0.26, carF0: 96, carF1: 134, carType: 'sawtooth', modF0: 48, modF1: 67, modDepth: 55, filtF0: 460, filtF1: 860, filtQ: 2.0, drive: 5 });
+  addFmPlasma(c, nodes, { at: 0.02, len: 0.66, gain: 0.20, carF0: 99, carF1: 138, carType: 'sawtooth', modF0: 50, modF1: 69, modDepth: 48, filtF0: 420, filtF1: 780, filtQ: 1.8, drive: 4 });
+  addNoiseSnap(c, nodes, { len: 0.05, gain: 0.24, color: 'white', f0: 2800, f1: 1200, type: 'bandpass', q: 2.4, attack: 0.003 });
 }
 
 function wardenDownCue(c) {
-  const nodes = [];
-  const tr = [
-    addNoiseSnap(c, nodes, { len: 0.08, gain: 0.50, color: 'white', f0: 3600, f1: 480, q: 1.0, drive: 4, attack: 0.002 }),
-    addSubKick(c, nodes, { at: 0.01, len: 0.62, gain: 0.56, f0: 118, f1: 24, drive: 4 }),
-    addFmPlasma(c, nodes, { at: 0.02, len: 0.58, gain: 0.24, carF0: 340, carF1: 42, modF0: 165, modF1: 22, modDepth: 220, filtF0: 1100, filtF1: 130, filtQ: 1.6, drive: 6 }),
-    addNoiseSnap(c, nodes, { at: 0.03, len: 0.82, gain: 0.60, color: 'pink', f0: 2000, f1: 120, type: 'lowpass', q: 0.85, drive: 3.5 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addNoiseSnap(c, nodes, { len: 0.08, gain: 0.50, color: 'white', f0: 3600, f1: 480, q: 1.0, drive: 4, attack: 0.002 });
+  addSubKick(c, nodes, { at: 0.01, len: 0.62, gain: 0.56, f0: 118, f1: 24, drive: 4 });
+  addFmPlasma(c, nodes, { at: 0.02, len: 0.58, gain: 0.24, carF0: 340, carF1: 42, modF0: 165, modF1: 22, modDepth: 220, filtF0: 1100, filtF1: 130, filtQ: 1.6, drive: 6 });
+  addNoiseSnap(c, nodes, { at: 0.03, len: 0.82, gain: 0.60, color: 'pink', f0: 2000, f1: 120, type: 'lowpass', q: 0.85, drive: 3.5 });
 }
 
 function bossDownCue(c) {
-  const nodes = [];
-  const tr = [
-    addNoiseSnap(c, nodes, { len: 0.10, gain: 0.62, color: 'white', f0: 4400, f1: 420, q: 0.9, drive: 6, attack: 0.002 }),
-    addSubKick(c, nodes, { at: 0.01, len: 0.95, gain: 0.68, f0: 98, f1: 18, drive: 5 }),
-    addNoiseSnap(c, nodes, { at: 0.02, len: 1.15, gain: 0.72, color: 'pink', f0: 2200, f1: 95, type: 'lowpass', q: 0.8, drive: 5 }),
-    addFmPlasma(c, nodes, { at: 0.04, len: 0.78, gain: 0.28, carF0: 240, carF1: 28, modF0: 120, modF1: 18, modDepth: 260, filtF0: 1200, filtF1: 100, filtQ: 1.5, drive: 7 }),
-    addNoiseSnap(c, nodes, { at: 0.22, len: 0.26, gain: 0.42, color: 'white', f0: 1800, f1: 260, type: 'bandpass', q: 1.4, drive: 4 }),
-    addSubKick(c, nodes, { at: 0.38, len: 0.55, gain: 0.44, f0: 78, f1: 22, drive: 3 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addNoiseSnap(c, nodes, { len: 0.10, gain: 0.62, color: 'white', f0: 4400, f1: 420, q: 0.9, drive: 6, attack: 0.002 });
+  addSubKick(c, nodes, { at: 0.01, len: 0.95, gain: 0.68, f0: 98, f1: 18, drive: 5 });
+  addNoiseSnap(c, nodes, { at: 0.02, len: 1.15, gain: 0.72, color: 'pink', f0: 2200, f1: 95, type: 'lowpass', q: 0.8, drive: 5 });
+  addFmPlasma(c, nodes, { at: 0.04, len: 0.78, gain: 0.28, carF0: 240, carF1: 28, modF0: 120, modF1: 18, modDepth: 260, filtF0: 1200, filtF1: 100, filtQ: 1.5, drive: 7 });
+  addNoiseSnap(c, nodes, { at: 0.22, len: 0.26, gain: 0.42, color: 'white', f0: 1800, f1: 260, type: 'bandpass', q: 1.4, drive: 4 });
+  addSubKick(c, nodes, { at: 0.38, len: 0.55, gain: 0.44, f0: 78, f1: 22, drive: 3 });
 }
 
 // Pressurized thermal vent hiss + mechanical vent latch (ZERO square-wave buzzers)
 function overheatCue(c) {
-  const nodes = [];
-  const tr = [
-    addSubKick(c, nodes, { len: 0.12, gain: 0.26, f0: 145, f1: 58 }),
-    addNoiseSnap(c, nodes, { len: 0.68, gain: 0.46, color: 'white', f0: 4600, f1: 980, type: 'highpass', q: 0.8, attack: 0.015 }),
-    addNoiseSnap(c, nodes, { at: 0.04, len: 0.52, gain: 0.28, color: 'pink', f0: 1800, f1: 420, type: 'bandpass', q: 1.6, attack: 0.02 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addSubKick(c, nodes, { len: 0.12, gain: 0.26, f0: 145, f1: 58 });
+  addNoiseSnap(c, nodes, { len: 0.68, gain: 0.46, color: 'white', f0: 4600, f1: 980, type: 'highpass', q: 0.8, attack: 0.015 });
+  addNoiseSnap(c, nodes, { at: 0.04, len: 0.52, gain: 0.28, color: 'pink', f0: 1800, f1: 420, type: 'bandpass', q: 1.6, attack: 0.02 });
 }
 
 // Deep industrial Phase Mining Laser hum + thermal rock sizzle (smooth overlapping pulse)
 function mineBeamCue(c) {
-  const nodes = [];
-  const tr = [
-    addFmPlasma(c, nodes, { len: 0.22, gain: 0.14, carF0: 112, carF1: 118, carType: 'sawtooth', modF0: 56, modF1: 59, modDepth: 34, filtF0: 520, filtF1: 620, filtQ: 1.8, drive: 3 }),
-    addNoiseSnap(c, nodes, { len: 0.20, gain: 0.16, color: 'pink', f0: 1950, f1: 2450, type: 'bandpass', q: 2.6, attack: 0.02 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addFmPlasma(c, nodes, { len: 0.22, gain: 0.14, carF0: 112, carF1: 118, carType: 'sawtooth', modF0: 56, modF1: 59, modDepth: 34, filtF0: 520, filtF1: 620, filtQ: 1.8, drive: 3 });
+  addNoiseSnap(c, nodes, { len: 0.20, gain: 0.16, color: 'pink', f0: 1950, f1: 2450, type: 'bandpass', q: 2.6, attack: 0.02 });
 }
 
 // Ultra-clean subtle tactical HUD confirmation tick (never a loud arcade bleep)
 function styleComboCue(c) {
-  const nodes = [];
-  const tr = [
-    addNoiseSnap(c, nodes, { len: 0.035, gain: 0.16, color: 'white', f0: 2600, f1: 1400, type: 'bandpass', q: 3.0, attack: 0.002 }),
-    addSubKick(c, nodes, { len: 0.075, gain: 0.12, f0: 220, f1: 140 }),
-  ];
-  finishCue(nodes, tr, c.cleanup);
+  const { nodes } = c;
+  addNoiseSnap(c, nodes, { len: 0.035, gain: 0.16, color: 'white', f0: 2600, f1: 1400, type: 'bandpass', q: 3.0, attack: 0.002 });
+  addSubKick(c, nodes, { len: 0.075, gain: 0.12, f0: 220, f1: 140 });
 }
 
 const COMBAT_FLIGHT_CUES = {
@@ -4497,7 +4398,7 @@ const FRONTIER_CUES = {
   slipstream: { tones: [[0, 0.24, 0.18, 440, 880, 'sine'], [0.05, 0.28, 0.14, 659.25, 1318.5, 'triangle']], hiss: [[0, 0.34, 0.42, 1200, 4200, 'bandpass', 1.8]] },
 };
 
-export const CUES = {
+const handlers = {
   striderCall: striderCallCue,
   skyrayCall: skyrayCallCue,
   glimmerCall: glimmerCallCue,
@@ -4605,3 +4506,10 @@ export const CUES = {
   ...COMBAT_FLIGHT_CUES,
   ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...SHUTTLE_CUES, ...EXO_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
 };
+
+export const CUES = Object.fromEntries(Object.entries(handlers).map(([name, build]) => [name, (c) => {
+  const nodes = [];
+  const lifetime = { source: null, end: -Infinity };
+  build({ ...c, nodes, lifetime });
+  if (lifetime.source) lifetime.source.onended = () => c.cleanup(nodes);
+}]));

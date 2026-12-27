@@ -446,6 +446,40 @@ const everything = (active) => {
   assert.ok(s._nodes.thrusterHP.frequency.eff > baseHP + 150, 'barrel roll sweeps shuttle thruster highpass');
 }
 
+// Every procedural cue releases its entire graph after the last source ends.
+{
+  const ctx = new MockCtx();
+  ctx.createStereoPanner = () => ctx._node('stereo', ['pan']);
+  ctx.createWaveShaper = () => ctx._node('drive');
+  const noise = {
+    pink: ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+    white: ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+  };
+  for (const [name, cue] of Object.entries(CUES)) {
+    const first = ctx.nodes.length;
+    cue({
+      ctx, name, noise, now: ctx.currentTime, vol: 1, pitch: 1, freq: null, delay: 0,
+      connectOut: node => node.connect(ctx.destination),
+      cleanup: nodes => nodes.forEach(node => node.disconnect()),
+    });
+    const nodes = ctx.nodes.slice(first);
+    const sources = nodes.filter(node => node.started);
+    const tail = sources.filter(node => node.onended);
+    const end = (node) => {
+      const [start, offset = 0, length = Infinity] = node.args;
+      const naturalEnd = node.kind === 'buf'
+        ? start + Math.min(length, Math.max(0, node.buffer.duration - offset))
+        : Infinity;
+      return Math.min(node.stopTime ?? Infinity, naturalEnd);
+    };
+    assert.equal(tail.length, 1, name + ' uses one cleanup');
+    assert.equal(end(tail[0]), Math.max(...sources.map(end)), name + ' lets the last source finish');
+    assert.ok(nodes.every(node => !node.disconnected), name + ' keeps nodes connected until then');
+    tail[0].onended();
+    assert.ok(nodes.every(node => node.disconnected), name + ' releases every node');
+  }
+}
+
 // --- The two pulse guns should sustain past the initial impact. -------------
 {
   const s = fresh();
