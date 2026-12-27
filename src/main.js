@@ -2778,10 +2778,10 @@ async function build() {
     },
     onResetAll: () => {
       if (fade) return;
-      Object.assign(settings, DEFAULTS);
+      clearSettings();
+      Object.assign(settings, loadSettings());
       persisted.sun = DEFAULTS.sun;
       persisted.resolution = DEFAULTS.resolution;
-      clearSettings();
       if (skyRun) skyRun.clearSavedProgress();
       else clearSkyRunData();
       if (storage.writeLocked) storage.clearCorrupt();
