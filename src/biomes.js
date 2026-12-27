@@ -7,11 +7,14 @@
 import * as THREE from 'three';
 import { Builder, noGlow } from './builder.js';
 import { shipNameTexture } from './textures.js';
-import { rng } from './util.js';
+import { rng, cameraZoomScale, inEffectRange } from './util.js';
 import { capCollider, stalkColliders } from './fungal.js';
 import { meshSolid } from './staticHull.js';
 
 const STALK_SIDES = 10, BURST_SPORES = 16, MAX_BURSTS = 8;
+const SPORE_ENTER = 105, SPORE_EXIT = 118;
+const SMOKE_ENTER = 135, SMOKE_EXIT = 150;
+const WRECK_DETAIL_ENTER = 90, WRECK_DETAIL_EXIT = 102;
 
 export const BIOME_SITES = {
   fungal: { x: -96, z: -96, name: 'Bioluminescent Fungal Grove' },
@@ -351,6 +354,9 @@ export class SerathBiomes {
     this._pulseColor = new THREE.Color();
     this._smoke = [];
     this._wreckLooted = false;
+    this._sporesActive = false;
+    this._smokeActive = false;
+    this._wreckDetailActive = false;
 
     const r = rng(7741);
     const darkMat = mats?.hullDark || new THREE.MeshBasicMaterial({ color: 0x262038 });
@@ -486,6 +492,7 @@ export class SerathBiomes {
     this.sporeMesh.count = 36;
     this.sporeMesh.layers.set(1);
     this.sporeMesh.boundingSphere = new THREE.Sphere(this.groveCenter, 48);
+    this.sporeMesh.visible = false;
     for (let i = 0; i < 36; i++) {
       this._spores.push({
         x: BIOME_SITES.fungal.x + r.range(-26, 26),
@@ -504,6 +511,7 @@ export class SerathBiomes {
     wreck.position.set(fx, fGround, fz);
     wreck.rotation.y = -0.55;
     this.wreck = wreck;
+    this.wreckCenter = new THREE.Vector3(fx, fGround + 6, fz);
 
     const wb = new WreckBuilder(wreck, this.obstacles);
     // Jagged scorched impact furrow & crater rocks
@@ -579,6 +587,7 @@ export class SerathBiomes {
     this.smokeMesh = new THREE.InstancedMesh(smokeGeo, new THREE.MeshBasicMaterial({ color: 0x3b2d4d, transparent: true, opacity: 0.42, depthWrite: false }), 16);
     this.smokeMesh.layers.set(1);
     this.smokeMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(-12, 15, 0), 18);
+    this.smokeMesh.visible = false;
     for (let i = 0; i < 16; i++) {
       this._smoke.push({ phase: i / 16, driftX: r.range(-1.8, 1.8), driftZ: r.range(-1.8, 1.8), rot: r.range(0, 6.28) });
     }
@@ -749,7 +758,7 @@ export class SerathBiomes {
   }
 
   // These bursts share the existing instanced spore draw and its depth test.
-  _bloom(dt) {
+  _bloom(dt, writeMatrices = true) {
     let n = this._spores.length;
     for (const [id, p] of this._blooms) {
       p.age += dt;
@@ -761,7 +770,7 @@ export class SerathBiomes {
       const u = p.age;
       const light = this._reducedMotion ? 0.2 * Math.sin(Math.PI * u) : (1 - u) ** 2;
       this._glow(id, light * p.power);
-      if (this._reducedMotion) continue;
+      if (this._reducedMotion || !writeMatrices) continue;
       const reach = Math.min(this._capProfiles[id].r, 2.5) * p.power;
       for (let i = 0; i < BURST_SPORES; i++) {
         const a = id + i * Math.PI * 2 / BURST_SPORES + u * 0.75;
@@ -781,11 +790,12 @@ export class SerathBiomes {
     this.sporeMesh.count = this._spores.length;
     this.setWreckSalvaged(false);
     this.groundLink = this.moths.visible = this.sparks.visible = false;
+    this._sporesActive = this._smokeActive = this._wreckDetailActive = false;
   }
 
-  _arc(t) {
+  _arc(t, active = true) {
     const burst = t % 4.9;
-    this.sparks.visible = !this.groundLink && burst < 1.25;
+    this.sparks.visible = active && !this.groundLink && burst < 1.25;
     if (!this.sparks.visible) return;
     let n = 0;
     for (let k = 0; k < 18; k++) {
@@ -806,9 +816,9 @@ export class SerathBiomes {
     this._q.identity();
   }
 
-  _roost(t, sun) {
-    this.moths.visible = this.groundLink;
-    if (!this.groundLink) return;
+  _roost(t, sun, active = true) {
+    this.moths.visible = active && this.groundLink;
+    if (!this.moths.visible) return;
     const dusk = 1 - THREE.MathUtils.smoothstep(sun, 0.06, 0.32);
     this.moths.material.color.setScalar(0.86 + dusk * 1.15);
     for (let i = 0; i < MOTHS; i++) {
@@ -833,8 +843,8 @@ export class SerathBiomes {
     this.moths.instanceMatrix.needsUpdate = true;
   }
 
-  _nursery(t) {
-    const active = this.roosts && this.roosts.size < 3 && this.camera &&
+  _nursery(t, outdoors = true) {
+    const active = outdoors && this.roosts && this.roosts.size < 3 && this.camera &&
       this.groveCenter.distanceToSquared(this.camera.position) < 85 ** 2;
     this.guides.visible = this.rings.visible = this.markers.visible = Boolean(active);
     if (!active) return;
@@ -880,14 +890,22 @@ export class SerathBiomes {
     this._q.identity();
   }
 
-  update(dt, t, visible = true, sun = 0.3) {
+  update(dt, t, visible = true, sun = 0.3, outdoors = true) {
     this.group.visible = visible;
     if (!visible) return;
-    this._arc(t);
-    this._roost(t, sun);
-    this._nursery(t);
+    const camPos = this.camera?.position ?? null;
+    const zoom = cameraZoomScale(this.camera);
+    this._wreckDetailActive = inEffectRange(camPos, this.wreckCenter, {
+      enter: WRECK_DETAIL_ENTER,
+      exit: WRECK_DETAIL_EXIT,
+      active: this._wreckDetailActive,
+      outdoors,
+      zoom,
+    });
+    this._arc(t, this._wreckDetailActive);
+    this._roost(t, sun, this._wreckDetailActive);
+    this._nursery(t, outdoors);
     if (this.camera) {
-      const zoom = Math.max(1, 0.7 / Math.tan(this.camera.getEffectiveFOV() * Math.PI / 360));
       const far = this.groveCenter.distanceToSquared(this.camera.position) > ((this.groveFar ? 97 : 108) * zoom) ** 2;
       if (far !== this.groveFar) {
         this.groveFar = far;
@@ -916,30 +934,52 @@ export class SerathBiomes {
       this.wreckPodRing.rotation.z = t * 1.6;
       this.wreckPodRing.scale.setScalar(1 + Math.sin(t * 3.2) * 0.12);
     }
+    this._smokeActive = inEffectRange(camPos, this.wreckCenter, {
+      enter: SMOKE_ENTER,
+      exit: SMOKE_EXIT,
+      active: this._smokeActive,
+      outdoors,
+      zoom,
+    });
     if (this.smokeMesh) {
-      for (let i = 0; i < this._smoke.length; i++) {
-        const sm = this._smoke[i];
-        const u = (t * 0.18 + sm.phase) % 1;
-        const sc = (0.7 + u * 2.8) * Math.sin(u * Math.PI);
-        this._v.set(-14.5 + sm.driftX * u * 3.2 + u * 4.5, 7.2 + u * 16.5, sm.driftZ * u * 3.2);
-        this._m.compose(this._v, this._q, this._s.setScalar(Math.max(0.01, sc)));
-        this.smokeMesh.setMatrixAt(i, this._m);
+      this.smokeMesh.visible = this._smokeActive;
+      if (this._smokeActive) {
+        for (let i = 0; i < this._smoke.length; i++) {
+          const sm = this._smoke[i];
+          const u = (t * 0.18 + sm.phase) % 1;
+          const sc = (0.7 + u * 2.8) * Math.sin(u * Math.PI);
+          this._v.set(-14.5 + sm.driftX * u * 3.2 + u * 4.5, 7.2 + u * 16.5, sm.driftZ * u * 3.2);
+          this._m.compose(this._v, this._q, this._s.setScalar(Math.max(0.01, sc)));
+          this.smokeMesh.setMatrixAt(i, this._m);
+        }
+        this.smokeMesh.instanceMatrix.needsUpdate = true;
       }
-      this.smokeMesh.instanceMatrix.needsUpdate = true;
     }
 
     // Drift glowing spores up through the Bioluminescent Fungal Grove
-    for (let i = 0; i < this._spores.length; i++) {
-      const sp = this._spores[i];
-      const u = ((t * sp.speed * 0.22 + sp.phase) % 1);
-      const y = sp.baseY + 0.8 + u * 11.5;
-      const x = sp.x + Math.sin(t * 0.8 + sp.phase) * 1.2;
-      const z = sp.z + Math.cos(t * 0.7 + sp.phase * 1.3) * 1.2;
-      const sc = Math.sin(u * Math.PI) * 1.2;
-      this._m.compose(this._v.set(x, y, z), this._q, this._s.setScalar(sc));
-      this.sporeMesh.setMatrixAt(i, this._m);
+    this._sporesActive = inEffectRange(camPos, this.groveCenter, {
+      enter: SPORE_ENTER,
+      exit: SPORE_EXIT,
+      active: this._sporesActive,
+      outdoors,
+      zoom,
+    });
+    this.sporeMesh.visible = this._sporesActive;
+    if (this._sporesActive) {
+      for (let i = 0; i < this._spores.length; i++) {
+        const sp = this._spores[i];
+        const u = ((t * sp.speed * 0.22 + sp.phase) % 1);
+        const y = sp.baseY + 0.8 + u * 11.5;
+        const x = sp.x + Math.sin(t * 0.8 + sp.phase) * 1.2;
+        const z = sp.z + Math.cos(t * 0.7 + sp.phase * 1.3) * 1.2;
+        const sc = Math.sin(u * Math.PI) * 1.2;
+        this._m.compose(this._v.set(x, y, z), this._q, this._s.setScalar(sc));
+        this.sporeMesh.setMatrixAt(i, this._m);
+      }
+      this._bloom(dt, true);
+      this.sporeMesh.instanceMatrix.needsUpdate = true;
+    } else if (this._blooms.size > 0) {
+      this._bloom(dt, false);
     }
-    this._bloom(dt);
-    this.sporeMesh.instanceMatrix.needsUpdate = true;
   }
 }

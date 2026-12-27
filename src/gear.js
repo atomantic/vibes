@@ -128,6 +128,7 @@ export class Gear {
     this.bitMesh = this._instances(new THREE.OctahedronGeometry(1, 0), glow(0xffffff), this.bits.length);
     this.bits.forEach((_, i) => this.bitMesh.setColorAt(i, COLORS.ferrite));
     this._bit = 0;
+    this._bitsActive = false;
     scene.add(this.hand, this.claw, this.beam, this.halo, this.arc, this.rope, this.spot);
 
     this._ray = new THREE.Raycaster();
@@ -463,8 +464,11 @@ export class Gear {
       this.ripple.scale.setScalar(SHATTER_RADIUS * (1 - u * u));
       this.rippleMat.opacity = u;
     }
-    if (visible) this._drawVaultLamps(t);
-    this._stepBits(dt);
+    this.bitMesh.visible = visible;
+    if (visible) {
+      this._drawVaultLamps(t);
+      this._stepBits(dt);
+    }
     this.deposits.update(dt, controls.pos);
     this._findAim(dt);
 
@@ -1205,6 +1209,8 @@ export class Gear {
 
   // --- sparks, and the chips that fly to the pack
   _burst(at, color, n, home = false) {
+    if (n <= 0) return;
+    this._bitsActive = true;
     for (let k = 0; k < n; k++) {
       const i = this._bit++ % this.bits.length, b = this.bits[i];
       b.span = b.life = home ? 1.1 : 0.35 + Math.random() * 0.4;
@@ -1218,11 +1224,12 @@ export class Gear {
   }
 
   _stepBits(dt) {
+    if (!this._bitsActive && this.bitMesh.count === 0) return;
     const p = this.controls.pos, eye = this.camera.position;
     let any = false;
-    this.bits.forEach((b, i) => {
+    for (let i = 0; i < this.bits.length; i++) {
+      const b = this.bits[i];
       if (b.life > 0) {
-        any = true;
         b.life -= dt;
         if (b.home && b.life < 0.75) {
           this._v.set(p.x - b.pos.x, p.y + 1.1 - b.pos.y, p.z - b.pos.z);
@@ -1231,11 +1238,13 @@ export class Gear {
           b.vel.lerp(this._v.multiplyScalar(26 / Math.max(d, 0.1)), 1 - Math.exp(-9 * dt));
         } else b.vel.y -= 12 * dt;
         b.pos.addScaledVector(b.vel, dt);
+        if (b.life > 0) any = true;
       }
       this.bitMesh.setMatrixAt(i, this._m.makeScale(1, 1, 1).scale(this._s.setScalar(b.life > 0 ? b.size * Math.min(1, b.life * 5, b.pos.distanceTo(eye) / 3) : 0)).setPosition(b.pos));
-    });
+    }
     this.bitMesh.count = any ? this.bits.length : 0;
     this.bitMesh.instanceMatrix.needsUpdate = true;
+    this._bitsActive = any;
   }
 
   reset() {
@@ -1255,6 +1264,8 @@ export class Gear {
     this.deposits.reset();
     this.wardens.reset();
     for (const b of [...this.bolts, ...this.bits]) b.life = 0;
+    this.bitMesh.count = 0;
+    this._bitsActive = false;
     this.refresh();
     this._drawCaches(0, true);
     this._drawVaultLamps(0);

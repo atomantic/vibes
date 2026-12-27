@@ -122,6 +122,8 @@ function checkDisplacement(o, previous) {
   camera.position.set(0, 1, 0);
   biomes.update(0, 1);
   assert.ok(cost() < near / 3);
+  camera.position.copy(biomes.wreckCenter);
+  biomes.update(0, 1);
   assert.equal(biomes.moths.visible, false);
   biomes.update(0, 0.34);
   assert.ok(biomes.sparks.visible && biomes.sparks.count > 0);

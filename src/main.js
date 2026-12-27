@@ -4259,8 +4259,11 @@ function updateSurface(dt, t) {
     sliding: controls.sliding,
     jetting: controls.jetting,
   });
+  const outdoorFx = outdoors || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride';
   frontier?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
+    outdoors: outdoorFx,
+    camera,
     controls: awake && !fade ? controls : null,
     rover: awake && !fade && controls.mode === 'drive' ? rover : null,
     onLaunch: (g) => {
@@ -4414,7 +4417,7 @@ function updateSurface(dt, t) {
   const live = awake && !fade && (controls.mode === 'walk' || controls.mode === 'drive' || controls.mode === 'ride');
   const wardenTarget = controls.mode === 'drive' ? rover.group.position : controls.pos;
   wardens.update(awake && !fade ? dt : 0, t, { target: wardenTarget, exposed: live && (controls.canDrop || controls.mode === 'drive'), visible: inAir });
-  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow());
+  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
     controls: awake && !fade ? controls : null,
