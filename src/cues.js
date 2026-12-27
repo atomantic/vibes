@@ -23,10 +23,11 @@ function automate(param, steps) {
 // One oscillator through its own envelope gain into the cue output, started
 // and stopped at the given times — the scaffold most tonal cues repeat.
 // Returns [osc, env] for cleanup bookkeeping.
-function tone({ ctx, connectOut }, type, freqSteps, gainSteps, start, stop) {
+function tone({ ctx, connectOut }, type, freqSteps, gainSteps, start, stop, detune) {
   const osc = ctx.createOscillator();
   osc.type = type;
   automate(osc.frequency, freqSteps);
+  if (detune !== undefined) osc.detune.setValueAtTime(detune, start);
   const env = ctx.createGain();
   automate(env.gain, gainSteps);
   osc.connect(env);
@@ -110,22 +111,16 @@ function landingCue(c) {
 // Autopilot engage: a soft ascending two-tone chime over a low rumble,
 // clearly distinct from the generic dock-door swoosh and from liftoff.
 function dockCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const seq = [[440, 0], [554.37, 0.09], [659.25, 0.18]];
   const nodes = [];
   seq.forEach(([hz, delay], idx) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.17 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.5);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.52);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.17 * vol, st + 0.02], ['exp', 0.0006, st + 0.5]],
+      st, st + 0.52,
+    );
     nodes.push(osc, env);
     if (idx === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -163,22 +158,17 @@ function shutterCue(c) {
   osc.onended = () => cleanup([src, filt, nEnv, osc, oEnv]);
 }
 
-function scanCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
+function scanCue(c) {
+  const { now, vol, pitch, name, cleanup } = c;
   const notes = name === 'gate' ? [392, 587.33, 784, 1174.66] : [330, 440, 554.37, 659.25];
   const nodes = [];
   notes.forEach((hz, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'sine' : 'triangle';
     const st = now + i * 0.065;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.16 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0005, st + 0.52);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.55);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'sine' : 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.16 * vol, st + 0.02], ['exp', 0.0005, st + 0.52]],
+      st, st + 0.55,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1261,24 +1251,18 @@ function ledgerCue(c) {
   tick.onended = () => cleanup([...nodes, tape, tapeEnv]);
 }
 
-function droneCue({ ctx, now, vol, connectOut, cleanup }) {
+function droneCue(c) {
+  const { now, vol, cleanup } = c;
   const phrases = [[720, 960, 1180], [880, 660, 1040], [580, 820, 980, 1320]];
   const seq = phrases[Math.floor(Math.random() * phrases.length)];
   const nodes = [];
   seq.forEach((hz, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
     const st = now + i * 0.075;
-    osc.frequency.setValueAtTime(hz, st);
-    osc.frequency.exponentialRampToValueAtTime(hz * 1.18, st + 0.06);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.001, st);
-    env.gain.linearRampToValueAtTime(0.18 * vol, st + 0.01);
-    env.gain.exponentialRampToValueAtTime(0.0008, st + 0.075);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.085);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz, st], ['exp', hz * 1.18, st + 0.06]],
+      [['set', 0.001, st], ['lin', 0.18 * vol, st + 0.01], ['exp', 0.0008, st + 0.075]],
+      st, st + 0.085,
+    );
     nodes.push(osc, env);
     if (i === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1323,22 +1307,17 @@ function knockCue(c) {
   osc.onended = () => cleanup([osc, env]);
 }
 
-function relayCue({ ctx, now, vol, connectOut, cleanup }) {
+function relayCue(c) {
+  const { now, vol, cleanup } = c;
   const seq = [440, 523.25, 659.25, 523.25, 783.99];
   const nodes = [];
   seq.forEach((hz, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
     const st = now + i * 0.14;
-    osc.frequency.setValueAtTime(hz, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.001, st);
-    env.gain.linearRampToValueAtTime(0.2 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0008, st + 0.36);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.4);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz, st]],
+      [['set', 0.001, st], ['lin', 0.2 * vol, st + 0.02], ['exp', 0.0008, st + 0.36]],
+      st, st + 0.4,
+    );
     nodes.push(osc, env);
     if (i === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1387,23 +1366,17 @@ function signalCue(c) {
 // toll — a slow-attack pad in the species frequencies (412 / 528 / 349.23 /
 // 659.25 / 784 Hz) with a faint glass tail, distinct from the beacon's
 // clunk/sweep/ping and the relay's chirp.
-function choirCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function choirCue(c) {
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const species = [412.0, 528.0, 349.23, 659.25, 784.0];
   species.forEach((hz, i) => {
     const st = now + i * 0.055;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 2) * 5, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.34 * vol / Math.sqrt(species.length), st + 0.24);
-    env.gain.exponentialRampToValueAtTime(0.0007, st + 2.0 + i * 0.08);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 2.3);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.34 * vol / Math.sqrt(species.length), st + 0.24], ['exp', 0.0007, st + 2.0 + i * 0.08]],
+      st, st + 2.3, (i - 2) * 5,
+    );
     nodes.push(osc, env);
     if (i === species.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1536,18 +1509,11 @@ function driftstoneCue(c) {
   const ladder = [523.25, 659.25, 784.0];
   ladder.forEach((hz, i) => {
     const st = now + 0.06 + i * 0.09;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 1) * 7, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.24 * vol / Math.sqrt(ladder.length), st + 0.05);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 1.0 + i * 0.14);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.35);
+    const [osc, env] = tone(c, 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.24 * vol / Math.sqrt(ladder.length), st + 0.05], ['exp', 0.0006, st + 1.0 + i * 0.14]],
+      st, st + 1.35, (i - 1) * 7,
+    );
     nodes.push(osc, env);
     if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1592,18 +1558,11 @@ function duskgateCue(c) {
   const ladder = [261.63, 392.0];
   ladder.forEach((hz, i) => {
     const st = now + 0.07 + i * 0.12;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 0.5) * 9, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.24 * vol / Math.sqrt(ladder.length), st + 0.05);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 1.05 + i * 0.18);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.45);
+    const [osc, env] = tone(c, 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.24 * vol / Math.sqrt(ladder.length), st + 0.05], ['exp', 0.0006, st + 1.05 + i * 0.18]],
+      st, st + 1.45, (i - 0.5) * 9,
+    );
     nodes.push(osc, env);
     if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1657,18 +1616,11 @@ function shelterCue(c) {
   const ladder = [174.61, 261.63];
   ladder.forEach((hz, i) => {
     const st = now + 0.16 + i * 0.14;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 0.5) * 6, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.26 * vol / Math.sqrt(ladder.length), st + 0.06);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 1.0 + i * 0.16);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.3);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.26 * vol / Math.sqrt(ladder.length), st + 0.06], ['exp', 0.0006, st + 1.0 + i * 0.16]],
+      st, st + 1.3, (i - 0.5) * 6,
+    );
     nodes.push(osc, env);
     if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1697,7 +1649,7 @@ function shelterCue(c) {
 // the shaft — a deliberate "the well answers" cue, distinct from the
 // shelter's warm lamp rest, the hollow's ratchet and the gate's notch.
 function wellCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [thud, thudEnv] = tone(c, 'triangle',
     [['set', 74 * pitch, now], ['exp', 41 * pitch, now + 0.18]],
@@ -1718,18 +1670,11 @@ function wellCue(c) {
   const ladder = [164.81, 246.94];
   ladder.forEach((hz, i) => {
     const st = now + 0.16 + i * 0.14;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 0.5) * 5, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.24 * vol / Math.sqrt(ladder.length), st + 0.06);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.95 + i * 0.14);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.24);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.24 * vol / Math.sqrt(ladder.length), st + 0.06], ['exp', 0.0006, st + 0.95 + i * 0.14]],
+      st, st + 1.24, (i - 0.5) * 5,
+    );
     nodes.push(osc, env);
     if (i === ladder.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -1866,30 +1811,18 @@ function hornCue(c) {
   src.start(now, Math.random() * 2, 0.66);
   nodes.push(src, filt, nEnv);
 
-  const bell = ctx.createOscillator();
-  bell.type = 'sine';
-  bell.frequency.setValueAtTime(659.25 * pitch, now + 0.12); // E5
-  const bellEnv = ctx.createGain();
-  bellEnv.gain.setValueAtTime(0.0005, now + 0.12);
-  bellEnv.gain.linearRampToValueAtTime(0.14 * vol, now + 0.16);
-  bellEnv.gain.exponentialRampToValueAtTime(0.0006, now + 1.24);
-  bell.connect(bellEnv);
-  connectOut(bellEnv);
-  bell.start(now + 0.12);
-  bell.stop(now + 1.26);
+  const [bell, bellEnv] = tone(c, 'sine',
+    [['set', 659.25 * pitch, now + 0.12]], // E5
+    [['set', 0.0005, now + 0.12], ['lin', 0.14 * vol, now + 0.16], ['exp', 0.0006, now + 1.24]],
+    now + 0.12, now + 1.26,
+  );
   nodes.push(bell, bellEnv);
 
-  const rumble = ctx.createOscillator();
-  rumble.type = 'sine';
-  rumble.frequency.setValueAtTime(65.41 * pitch, now); // C2
-  const rumbleEnv = ctx.createGain();
-  rumbleEnv.gain.setValueAtTime(0.001, now);
-  rumbleEnv.gain.linearRampToValueAtTime(0.10 * vol, now + 0.06);
-  rumbleEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.78);
-  rumble.connect(rumbleEnv);
-  connectOut(rumbleEnv);
-  rumble.start(now);
-  rumble.stop(now + 0.82);
+  const [rumble, rumbleEnv] = tone(c, 'sine',
+    [['set', 65.41 * pitch, now]], // C2
+    [['set', 0.001, now], ['lin', 0.10 * vol, now + 0.06], ['exp', 0.0005, now + 0.78]],
+    now, now + 0.82,
+  );
   nodes.push(rumble, rumbleEnv);
   bell.onended = () => cleanup(nodes);
 }
@@ -1899,41 +1832,27 @@ function hornCue(c) {
 // bottom and a faint slow swell beneath, distinct from the cairn's
 // three-note cascade, the dial's wood tick and the horn's brass breath.
 function harpCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const notes = [329.63, 392.0, 493.88, 659.25, 783.99, 987.77]; // E4 G4 B4 E5 G5 B5
   notes.forEach((hz, i) => {
     const st = now + i * 0.07;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 2.5) * 3.5, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.20 * vol / Math.sqrt(notes.length), st + 0.03);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 1.25 + i * 0.12);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.5);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.20 * vol / Math.sqrt(notes.length), st + 0.03], ['exp', 0.0006, st + 1.25 + i * 0.12]],
+      st, st + 1.5, (i - 2.5) * 3.5,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A low woody strike anchoring the bottom of the scale — the harp being
   // struck, not a bell tolling.
-  const anchor = ctx.createOscillator();
-  anchor.type = 'triangle';
-  anchor.frequency.setValueAtTime(196.0 * pitch, now); // G3
-  anchor.frequency.exponentialRampToValueAtTime(98.0 * pitch, now + 0.16);
-  const anchorEnv = ctx.createGain();
-  anchorEnv.gain.setValueAtTime(0.0006, now);
-  anchorEnv.gain.linearRampToValueAtTime(0.22 * vol, now + 0.015);
-  anchorEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.42);
-  anchor.connect(anchorEnv);
-  connectOut(anchorEnv);
-  anchor.start(now);
-  anchor.stop(now + 0.45);
+  const [anchor, anchorEnv] = tone(c, 'triangle',
+    [['set', 196.0 * pitch, now], ['exp', 98.0 * pitch, now + 0.16]], // G3
+    [['set', 0.0006, now], ['lin', 0.22 * vol, now + 0.015], ['exp', 0.0006, now + 0.42]],
+    now, now + 0.45,
+  );
   nodes.push(anchor, anchorEnv);
 
   // A faint slow swell beneath the last note — the reeds breathing in.
@@ -1987,17 +1906,11 @@ function kiteCue(c) {
   });
 
   // A faint slow swell beneath the last note — the tail settling in.
-  const settle = ctx.createOscillator();
-  settle.type = 'sine';
-  settle.frequency.setValueAtTime(659.25 * pitch, now + 0.34); // E5
-  const settleEnv = ctx.createGain();
-  settleEnv.gain.setValueAtTime(0.0005, now + 0.34);
-  settleEnv.gain.linearRampToValueAtTime(0.07 * vol, now + 0.44);
-  settleEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.95);
-  settle.connect(settleEnv);
-  connectOut(settleEnv);
-  settle.start(now + 0.34);
-  settle.stop(now + 1.0);
+  const [settle, settleEnv] = tone(c, 'sine',
+    [['set', 659.25 * pitch, now + 0.34]], // E5
+    [['set', 0.0005, now + 0.34], ['lin', 0.07 * vol, now + 0.44], ['exp', 0.0005, now + 0.95]],
+    now + 0.34, now + 1.0,
+  );
   nodes.push(settle, settleEnv);
 }
 
@@ -2041,17 +1954,11 @@ function starwellCue(c) {
   });
 
   // A faint slow swell beneath the last note — the sky holding still.
-  const swell = ctx.createOscillator();
-  swell.type = 'sine';
-  swell.frequency.setValueAtTime(659.25 * pitch, now + 0.34); // E5
-  const swellEnv = ctx.createGain();
-  swellEnv.gain.setValueAtTime(0.0005, now + 0.34);
-  swellEnv.gain.linearRampToValueAtTime(0.055 * vol, now + 0.44);
-  swellEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.98);
-  swell.connect(swellEnv);
-  connectOut(swellEnv);
-  swell.start(now + 0.34);
-  swell.stop(now + 1.0);
+  const [swell, swellEnv] = tone(c, 'sine',
+    [['set', 659.25 * pitch, now + 0.34]], // E5
+    [['set', 0.0005, now + 0.34], ['lin', 0.055 * vol, now + 0.44], ['exp', 0.0005, now + 0.98]],
+    now + 0.34, now + 1.0,
+  );
   nodes.push(swell, swellEnv);
 }
 
@@ -2061,22 +1968,15 @@ function starwellCue(c) {
 // papery whistle, the starwell's starlight shimmer and the well's dry
 // rope-creak.
 function hourglassCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const now2 = now;
   // A warm woody chime — a slim bronze mallet tapping the waist.
-  const bronze = ctx.createOscillator();
-  bronze.type = 'triangle';
-  bronze.frequency.setValueAtTime(392 * pitch, now2); // G4
-  bronze.frequency.exponentialRampToValueAtTime(196 * pitch, now2 + 0.20);
-  const bronzeEnv = ctx.createGain();
-  bronzeEnv.gain.setValueAtTime(0.001, now2);
-  bronzeEnv.gain.linearRampToValueAtTime(0.22 * vol, now2 + 0.04);
-  bronzeEnv.gain.exponentialRampToValueAtTime(0.0006, now2 + 0.55);
-  bronze.connect(bronzeEnv);
-  connectOut(bronzeEnv);
-  bronze.start(now2);
-  bronze.stop(now2 + 0.60);
+  const [bronze, bronzeEnv] = tone(c, 'triangle',
+    [['set', 392 * pitch, now2], ['exp', 196 * pitch, now2 + 0.20]], // G4
+    [['set', 0.001, now2], ['lin', 0.22 * vol, now2 + 0.04], ['exp', 0.0006, now2 + 0.55]],
+    now2, now2 + 0.60,
+  );
   nodes.push(bronze, bronzeEnv);
 
   // A fine glassy tick cascade — the sand jumping chamber to chamber.
@@ -2093,17 +1993,11 @@ function hourglassCue(c) {
   });
 
   // A low slow breath beneath the last tick — the hour rolling on.
-  const breath = ctx.createOscillator();
-  breath.type = 'sine';
-  breath.frequency.setValueAtTime(261.63 * pitch, now2 + 0.30); // C4
-  const breathEnv = ctx.createGain();
-  breathEnv.gain.setValueAtTime(0.0005, now2 + 0.30);
-  breathEnv.gain.linearRampToValueAtTime(0.055 * vol, now2 + 0.42);
-  breathEnv.gain.exponentialRampToValueAtTime(0.0005, now2 + 0.94);
-  breath.connect(breathEnv);
-  connectOut(breathEnv);
-  breath.start(now2 + 0.30);
-  breath.stop(now2 + 0.98);
+  const [breath, breathEnv] = tone(c, 'sine',
+    [['set', 261.63 * pitch, now2 + 0.30]], // C4
+    [['set', 0.0005, now2 + 0.30], ['lin', 0.055 * vol, now2 + 0.42], ['exp', 0.0005, now2 + 0.94]],
+    now2 + 0.30, now2 + 0.98,
+  );
   nodes.push(breath, breathEnv);
 }
 
@@ -2112,21 +2006,15 @@ function hourglassCue(c) {
 // the crown and a faint slow breath beneath — the sound of a living tree,
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the starwell's starlight shimmer.
-function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup }) {
+function sagetreeCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
   const nodes = [];
   // A soft woody thunk at the base — the bark answering the touch.
-  const thunk = ctx.createOscillator();
-  thunk.type = 'triangle';
-  thunk.frequency.setValueAtTime(140 * pitch, now); // low F
-  thunk.frequency.exponentialRampToValueAtTime(62 * pitch, now + 0.22);
-  const thunkEnv = ctx.createGain();
-  thunkEnv.gain.setValueAtTime(0.001, now);
-  thunkEnv.gain.linearRampToValueAtTime(0.24 * vol, now + 0.02);
-  thunkEnv.gain.exponentialRampToValueAtTime(0.0007, now + 0.38);
-  thunk.connect(thunkEnv);
-  connectOut(thunkEnv);
-  thunk.start(now);
-  thunk.stop(now + 0.42);
+  const [thunk, thunkEnv] = tone(c, 'triangle',
+    [['set', 140 * pitch, now], ['exp', 62 * pitch, now + 0.22]], // low F
+    [['set', 0.001, now], ['lin', 0.24 * vol, now + 0.02], ['exp', 0.0007, now + 0.38]],
+    now, now + 0.42,
+  );
   nodes.push(thunk, thunkEnv);
 
   // A papery leaf sweep as the crown shivers — a broad band passing
@@ -2152,34 +2040,21 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
   const notes = [392.0, 493.88, 587.33]; // G4 B4 D5
   notes.forEach((freq, i) => {
     const st = now + 0.06 + i * 0.09;
-    const tone = ctx.createOscillator();
-    tone.type = 'sine';
-    tone.frequency.setValueAtTime(freq * pitch, st);
-    tone.detune.value = (i - 1) * 5;
-    const toneEnv = ctx.createGain();
-    toneEnv.gain.setValueAtTime(0.0005, st);
-    toneEnv.gain.linearRampToValueAtTime((0.19 - i * 0.03) * vol, st + 0.06);
-    toneEnv.gain.exponentialRampToValueAtTime(0.0005, st + 0.86 + i * 0.08);
-    tone.connect(toneEnv);
-    connectOut(toneEnv);
-    tone.start(st);
-    tone.stop(st + 1.02);
-    nodes.push(tone, toneEnv);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
+    const [osc, toneEnv] = tone(c, 'sine',
+      [['set', freq * pitch, st]],
+      [['set', 0.0005, st], ['lin', (0.19 - i * 0.03) * vol, st + 0.06], ['exp', 0.0005, st + 0.86 + i * 0.08]],
+      st, st + 1.02, (i - 1) * 5,
+    );
+    nodes.push(osc, toneEnv);
+    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the crown breathing in.
-  const swell = ctx.createOscillator();
-  swell.type = 'sine';
-  swell.frequency.setValueAtTime(196.0 * pitch, now + 0.10); // G3
-  const swellEnv = ctx.createGain();
-  swellEnv.gain.setValueAtTime(0.0005, now + 0.10);
-  swellEnv.gain.linearRampToValueAtTime(0.075 * vol, now + 0.26);
-  swellEnv.gain.exponentialRampToValueAtTime(0.0005, now + 1.12);
-  swell.connect(swellEnv);
-  connectOut(swellEnv);
-  swell.start(now + 0.10);
-  swell.stop(now + 1.16);
+  const [swell, swellEnv] = tone(c, 'sine',
+    [['set', 196.0 * pitch, now + 0.10]], // G3
+    [['set', 0.0005, now + 0.10], ['lin', 0.075 * vol, now + 0.26], ['exp', 0.0005, now + 1.12]],
+    now + 0.10, now + 1.16,
+  );
   nodes.push(swell, swellEnv);
 }
 
@@ -2189,21 +2064,15 @@ function sagetreeCue({ ctx, now, vol, pitch, freq, noise, connectOut, cleanup })
 // cascade rising off the caps — a deliberate "the ring wakes" cue,
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the hourglass's sand cascade.
-function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function glowcapCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
   const nodes = [];
   // A low rounded pluck at the stem — the ring answering the touch.
-  const pluck = ctx.createOscillator();
-  pluck.type = 'triangle';
-  pluck.frequency.setValueAtTime(196.0 * pitch, now); // G3
-  pluck.frequency.exponentialRampToValueAtTime(82.41 * pitch, now + 0.22);
-  const pluckEnv = ctx.createGain();
-  pluckEnv.gain.setValueAtTime(0.001, now);
-  pluckEnv.gain.linearRampToValueAtTime(0.26 * vol, now + 0.025);
-  pluckEnv.gain.exponentialRampToValueAtTime(0.0007, now + 0.36);
-  pluck.connect(pluckEnv);
-  connectOut(pluckEnv);
-  pluck.start(now);
-  pluck.stop(now + 0.38);
+  const [pluck, pluckEnv] = tone(c, 'triangle',
+    [['set', 196.0 * pitch, now], ['exp', 82.41 * pitch, now + 0.22]], // G3
+    [['set', 0.001, now], ['lin', 0.26 * vol, now + 0.025], ['exp', 0.0007, now + 0.36]],
+    now, now + 0.38,
+  );
   nodes.push(pluck, pluckEnv);
 
   // A wide ivory breath stirring the night-light — a slow high shimmer
@@ -2230,34 +2099,21 @@ function glowcapCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   const notes = [523.25, 659.25, 783.99]; // C5 E5 G5
   notes.forEach((hz, i) => {
     const st = now + 0.10 + i * 0.10;
-    const tone = ctx.createOscillator();
-    tone.type = 'sine';
-    tone.frequency.setValueAtTime(hz * pitch, st);
-    tone.detune.value = (i - 1) * 4;
-    const toneEnv = ctx.createGain();
-    toneEnv.gain.setValueAtTime(0.0005, st);
-    toneEnv.gain.linearRampToValueAtTime(0.17 * vol / Math.sqrt(notes.length), st + 0.06);
-    toneEnv.gain.exponentialRampToValueAtTime(0.0005, st + 0.78 + i * 0.08);
-    tone.connect(toneEnv);
-    connectOut(toneEnv);
-    tone.start(st);
-    tone.stop(st + 0.95);
-    nodes.push(tone, toneEnv);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
+    const [osc, toneEnv] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.17 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.78 + i * 0.08]],
+      st, st + 0.95, (i - 1) * 4,
+    );
+    nodes.push(osc, toneEnv);
+    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the ring holding its light.
-  const swell = ctx.createOscillator();
-  swell.type = 'sine';
-  swell.frequency.setValueAtTime(261.63 * pitch, now + 0.30); // C4
-  const swellEnv = ctx.createGain();
-  swellEnv.gain.setValueAtTime(0.0005, now + 0.30);
-  swellEnv.gain.linearRampToValueAtTime(0.060 * vol, now + 0.46);
-  swellEnv.gain.exponentialRampToValueAtTime(0.0005, now + 1.05);
-  swell.connect(swellEnv);
-  connectOut(swellEnv);
-  swell.start(now + 0.30);
-  swell.stop(now + 1.10);
+  const [swell, swellEnv] = tone(c, 'sine',
+    [['set', 261.63 * pitch, now + 0.30]], // C4
+    [['set', 0.0005, now + 0.30], ['lin', 0.060 * vol, now + 0.46], ['exp', 0.0005, now + 1.05]],
+    now + 0.30, now + 1.10,
+  );
   nodes.push(swell, swellEnv);
 }
 
@@ -2302,20 +2158,13 @@ function roostCue(c) {
   const notes = [784.00, 987.77, 1174.66]; // G5 B5 D6
   notes.forEach((hz, i) => {
     const st = now + 0.16 + i * 0.12;
-    const tone = ctx.createOscillator();
-    tone.type = 'sine';
-    tone.frequency.setValueAtTime(hz * pitch, st);
-    tone.detune.value = (i - 1) * 5;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.135 * vol / Math.sqrt(notes.length), st + 0.06);
-    env.gain.exponentialRampToValueAtTime(0.0005, st + 0.82 + i * 0.10);
-    tone.connect(env);
-    connectOut(env);
-    tone.start(st);
-    tone.stop(st + 0.95);
-    nodes.push(tone, env);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.135 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.82 + i * 0.10]],
+      st, st + 0.95, (i - 1) * 5,
+    );
+    nodes.push(osc, env);
+    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the roost holding its light.
@@ -2332,7 +2181,7 @@ function roostCue(c) {
 // "the needle reads home" cue, distinct from the dial's pale-gold chime and the
 // cairn's amber cascade.
 function compassCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   // A soft brass tick at the foot — the needle catching its bearing.
   const [tick, tickEnv] = tone(c, 'triangle',
@@ -2354,20 +2203,13 @@ function compassCue(c) {
   const notes = [293.66, 440.0];
   notes.forEach((hz, i) => {
     const st = now + 0.15 + i * 0.16;
-    const tone = ctx.createOscillator();
-    tone.type = 'sine';
-    tone.frequency.setValueAtTime(hz * pitch, st);
-    tone.detune.value = (i - 0.5) * 6;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.15 * vol / Math.sqrt(notes.length), st + 0.06);
-    env.gain.exponentialRampToValueAtTime(0.0005, st + 0.88);
-    tone.connect(env);
-    connectOut(env);
-    tone.start(st);
-    tone.stop(st + 0.95);
-    nodes.push(tone, env);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.15 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.88]],
+      st, st + 0.95, (i - 0.5) * 6,
+    );
+    nodes.push(osc, env);
+    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the needle holding its bearing.
@@ -2384,7 +2226,7 @@ function compassCue(c) {
 // "the planets pass" cue, distinct from the compass's two-note brass cascade,
 // the hourglass's sand cascade and the starwell's three-note shimmer.
 function orreryCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   // A soft clockwork tick at the foot — the sun catching its orbit.
   const [tick, tickEnv] = tone(c, 'triangle',
@@ -2406,20 +2248,13 @@ function orreryCue(c) {
   const notes = [493.88, 587.33, 739.99];
   notes.forEach((hz, i) => {
     const st = now + 0.15 + i * 0.17;
-    const tone = ctx.createOscillator();
-    tone.type = 'sine';
-    tone.frequency.setValueAtTime(hz * pitch, st);
-    tone.detune.value = (i - 1) * 6;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.13 * vol / Math.sqrt(notes.length), st + 0.06);
-    env.gain.exponentialRampToValueAtTime(0.0005, st + 0.88);
-    tone.connect(env);
-    connectOut(env);
-    tone.start(st);
-    tone.stop(st + 0.95);
-    nodes.push(tone, env);
-    if (i === notes.length - 1) tone.onended = () => cleanup(nodes);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.13 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.88]],
+      st, st + 0.95, (i - 1) * 6,
+    );
+    nodes.push(osc, env);
+    if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
 
   // A faint slow breath beneath the last note — the small sky holding still.
@@ -2437,7 +2272,7 @@ function orreryCue(c) {
 // the shelter's soft lamp breath, the hearth's low thud and the orrery's
 // clockwork tick.
 function lanternpostCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   // A soft brass knock at the foot — the lamp catching its first flame.
   const [knock, knockEnv] = tone(c, 'triangle',
@@ -2457,18 +2292,11 @@ function lanternpostCue(c) {
   const notes = [220.0, 261.63, 329.63];
   notes.forEach((hz, i) => {
     const st = now + 0.14 + i * 0.16;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 1) * 5, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.12 * vol / Math.sqrt(notes.length), st + 0.06);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.78);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.84);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.12 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0006, st + 0.78]],
+      st, st + 0.84, (i - 1) * 5,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -2502,18 +2330,11 @@ function chimetreeCue(c) {
   const notes = [587.33, 880.0, 1174.66, 1568.0];
   notes.forEach((hz, i) => {
     const st = now + 0.12 + i * 0.13;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 1.5) * 6, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.13 * vol / Math.sqrt(notes.length), st + 0.035);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.72 + i * 0.18);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.0);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.13 * vol / Math.sqrt(notes.length), st + 0.035], ['exp', 0.0006, st + 0.72 + i * 0.18]],
+      st, st + 1.0, (i - 1.5) * 6,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -2564,18 +2385,11 @@ function ribcageCue(c) {
   const notes = [130.81, 164.81, 220.0, 293.66];
   notes.forEach((hz, i) => {
     const st = now + 0.11 + i * 0.12;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 1.5) * 5, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.12 * vol / Math.sqrt(notes.length), st + 0.04);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.66 + i * 0.16);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.95);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.12 * vol / Math.sqrt(notes.length), st + 0.04], ['exp', 0.0006, st + 0.66 + i * 0.16]],
+      st, st + 0.95, (i - 1.5) * 5,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -2726,19 +2540,13 @@ function sunstalkCue(c) {
   // chord rather than a ladder, detuned a breath off each other.
   const notes = [659.25 * pitch, 783.99 * pitch, 987.77 * pitch]; // E5, G5, B5
   notes.forEach((freq, i) => {
-    const tone = ctx.createOscillator();
-    tone.type = 'sine';
-    tone.frequency.setValueAtTime(freq, now + 0.03 + i * 0.05);
-    tone.detune.value = (i - 1) * 4;
-    const toneEnv = ctx.createGain();
-    toneEnv.gain.setValueAtTime(0.0005, now + 0.03 + i * 0.05);
-    toneEnv.gain.linearRampToValueAtTime((0.17 - i * 0.03) * vol, now + 0.08 + i * 0.05);
-    toneEnv.gain.exponentialRampToValueAtTime(0.0005, now + 0.92);
-    tone.connect(toneEnv);
-    connectOut(toneEnv);
-    tone.start(now + 0.03 + i * 0.05);
-    tone.stop(now + 0.98);
-    nodes.push(tone, toneEnv);
+    const st = now + 0.03 + i * 0.05;
+    const [osc, toneEnv] = tone(c, 'sine',
+      [['set', freq, st]],
+      [['set', 0.0005, st], ['lin', (0.17 - i * 0.03) * vol, now + 0.08 + i * 0.05], ['exp', 0.0005, now + 0.92]],
+      st, now + 0.98, (i - 1) * 4,
+    );
+    nodes.push(osc, toneEnv);
   });
 
   // A faint warm breath beneath the chime — the bloom breathing in.
@@ -2756,23 +2564,16 @@ function sunstalkCue(c) {
 // beneath — a deliberate "the cairn answers" cue, distinct from the crag's
 // single chime, the well's dry thud and the shelter's warm lamp.
 function cairnCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const notes = [523.25, 659.25, 783.99]; // C5 E5 G5 — a simple up-wedge
   notes.forEach((hz, i) => {
     const st = now + i * 0.09;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime((i - 1) * 4, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.22 * vol / Math.sqrt(notes.length), st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.85 + i * 0.10);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.05);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.22 * vol / Math.sqrt(notes.length), st + 0.02], ['exp', 0.0006, st + 0.85 + i * 0.10]],
+      st, st + 1.05, (i - 1) * 4,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -2791,7 +2592,7 @@ function cairnCue(c) {
 // reading the sun, distinct from the well's dry thud, the vane's whistle
 // and the cairn's amber cascade.
 function dialCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   // The tick: a short, low knock.
   const [knock, knockEnv] = tone(c, 'triangle',
@@ -2805,18 +2606,11 @@ function dialCue(c) {
   const notes = [659.25, 987.77]; // E5 B5
   notes.forEach((hz, i) => {
     const st = now + 0.10 + i * 0.12;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    osc.detune.setValueAtTime(i * 4, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.16 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.72);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.76);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.16 * vol, st + 0.02], ['exp', 0.0006, st + 0.72]],
+      st, st + 0.76, i * 4,
+    );
     nodes.push(osc, env);
     if (i === notes.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -2883,24 +2677,19 @@ function orbBounceCue(c) {
   osc.onended = () => cleanup([osc, env]);
 }
 
-function goalScoreCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
+function goalScoreCue(c) {
+  const { now, vol, pitch, name, cleanup } = c;
   const seq = name === 'chapterComplete'
     ? [349.23, 440, 523.25, 659.25, 783.99]
     : [523.25, 659.25, 783.99, 1046.5];
   const nodes = [];
   seq.forEach((hz, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
     const st = now + i * (name === 'chapterComplete' ? 0.095 : 0.055);
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0008, st);
-    env.gain.linearRampToValueAtTime(0.2 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.65);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.68);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'triangle' : 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0008, st], ['lin', 0.2 * vol, st + 0.02], ['exp', 0.0006, st + 0.65]],
+      st, st + 0.68,
+    );
     nodes.push(osc, env);
     if (i === seq.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -2911,7 +2700,7 @@ function goalScoreCue({ ctx, now, vol, pitch, name, connectOut, cleanup }) {
 // distinct from the faster chapter-complete run and the quick goalScore
 // arpeggio. The anchor is the last node to stop, so cleanup waits for it.
 function milestoneCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 196 * pitch, now]],
@@ -2922,33 +2711,21 @@ function milestoneCue(c) {
 
   const triad = [[392, 0.05], [523.25, 0.13], [659.25, 0.21]];
   triad.forEach(([hz, delay]) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.22 * vol, st + 0.025);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.55);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.58);
+    const [osc, env] = tone(c, 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.22 * vol, st + 0.025], ['exp', 0.0006, st + 0.55]],
+      st, st + 0.58,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.30;
-  shimmer.frequency.setValueAtTime(783.99 * pitch, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.11 * vol, shimmerAt + 0.18);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 1.1);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.15);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 783.99 * pitch, shimmerAt]],
+    [['set', 0.0006, shimmerAt], ['lin', 0.11 * vol, shimmerAt + 0.18], ['exp', 0.0006, shimmerAt + 1.1]],
+    shimmerAt, shimmerAt + 1.15,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -2959,7 +2736,7 @@ function milestoneCue(c) {
 // gentler arpeggio) and the quick goalScore run (a bright four-note arpeggio
 // with no anchor). The anchor is the last node to stop, so cleanup waits for it.
 function newRecordCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 164.81 * pitch, now]],
@@ -2970,33 +2747,21 @@ function newRecordCue(c) {
 
   const seq = [[392, 0.05], [523.25, 0.16], [659.25, 0.27], [987.77, 0.38]];
   seq.forEach(([hz, delay], i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.20 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.75);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.8);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'triangle' : 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.20 * vol, st + 0.02], ['exp', 0.0006, st + 0.75]],
+      st, st + 0.8,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.42;
-  shimmer.frequency.setValueAtTime(1174.66 * pitch, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.08 * vol, shimmerAt + 0.14);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 0.95);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.0);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 1174.66 * pitch, shimmerAt]],
+    [['set', 0.0006, shimmerAt], ['lin', 0.08 * vol, shimmerAt + 0.14], ['exp', 0.0006, shimmerAt + 0.95]],
+    shimmerAt, shimmerAt + 1.0,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3007,7 +2772,7 @@ function newRecordCue(c) {
 // newRecord (a tighter triangle ascent) and the plain goalScore run.
 // The anchor is the last node to stop, so cleanup waits for it.
 function orbBestCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
@@ -3019,34 +2784,21 @@ function orbBestCue(c) {
   // Pentatonic run with a rising shimmer, brighter the further up it climbs.
   const seq = [[523.25, 0.05], [659.25, 0.13], [783.99, 0.21], [1046.5, 0.29], [1318.51, 0.37]];
   seq.forEach(([hz, delay], i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'sine' : 'triangle';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.18 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.95);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 1.0);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'sine' : 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.18 * vol, st + 0.02], ['exp', 0.0006, st + 0.95]],
+      st, st + 1.0,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.44;
-  shimmer.frequency.setValueAtTime(2093.0 * pitch, shimmerAt);
-  shimmer.frequency.exponentialRampToValueAtTime(1567.98 * pitch, shimmerAt + 0.5);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.075 * vol, shimmerAt + 0.12);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 0.85);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.9);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 2093.0 * pitch, shimmerAt], ['exp', 1567.98 * pitch, shimmerAt + 0.5]],
+    [['set', 0.0006, shimmerAt], ['lin', 0.075 * vol, shimmerAt + 0.12], ['exp', 0.0006, shimmerAt + 0.85]],
+    shimmerAt, shimmerAt + 0.9,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3059,7 +2811,7 @@ function orbBestCue(c) {
 // anchor, longer decay) and the milestone anchor + gentle arpeggio.
 // The anchor is the last node to stop, so cleanup waits for it.
 function medalCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 146.83 * pitch, now]],
@@ -3070,33 +2822,21 @@ function medalCue(c) {
 
   const seq = [[1046.5, 0.05], [1318.51, 0.13], [1567.98, 0.21]];
   seq.forEach(([hz, delay], i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i === 2 ? 'sine' : 'triangle';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.21 * vol, st + 0.012);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.55);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.6);
+    const [osc, env] = tone(c, i === 2 ? 'sine' : 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.21 * vol, st + 0.012], ['exp', 0.0006, st + 0.55]],
+      st, st + 0.6,
+    );
     nodes.push(osc, env);
   });
 
-  const sparkle = ctx.createOscillator();
-  sparkle.type = 'sine';
   const sparkleAt = now + 0.32;
-  sparkle.frequency.setValueAtTime(2093 * pitch, sparkleAt);
-  const sparkleEnv = ctx.createGain();
-  sparkleEnv.gain.setValueAtTime(0.0006, sparkleAt);
-  sparkleEnv.gain.linearRampToValueAtTime(0.09 * vol, sparkleAt + 0.05);
-  sparkleEnv.gain.exponentialRampToValueAtTime(0.0006, sparkleAt + 0.85);
-  sparkle.connect(sparkleEnv);
-  connectOut(sparkleEnv);
-  sparkle.start(sparkleAt);
-  sparkle.stop(sparkleAt + 0.9);
+  const [sparkle, sparkleEnv] = tone(c, 'sine',
+    [['set', 2093 * pitch, sparkleAt]],
+    [['set', 0.0006, sparkleAt], ['lin', 0.09 * vol, sparkleAt + 0.05], ['exp', 0.0006, sparkleAt + 0.85]],
+    sparkleAt, sparkleAt + 0.9,
+  );
   nodes.push(sparkle, sparkleEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3110,7 +2850,7 @@ function medalCue(c) {
 // milestone anchor + gentle arpeggio and the newRecord sparkling ascent.
 // The anchor is the last node to stop, so cleanup waits for it.
 function streakCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
@@ -3121,33 +2861,21 @@ function streakCue(c) {
 
   const seq = [[523.25, 0.05], [587.33, 0.10], [698.46, 0.15], [783.99, 0.20], [1046.5, 0.25]];
   seq.forEach(([hz, delay], i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.19 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.5);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.54);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'triangle' : 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.19 * vol, st + 0.02], ['exp', 0.0006, st + 0.5]],
+      st, st + 0.54,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.32;
-  shimmer.frequency.setValueAtTime(1567.98 * pitch, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.085 * vol, shimmerAt + 0.12);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 0.88);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.92);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 1567.98 * pitch, shimmerAt]],
+    [['set', 0.0006, shimmerAt], ['lin', 0.085 * vol, shimmerAt + 0.12], ['exp', 0.0006, shimmerAt + 0.88]],
+    shimmerAt, shimmerAt + 0.92,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3161,7 +2889,7 @@ function streakCue(c) {
 // frets in scramble order) — this is the capstone flourish for a long chain.
 // The anchor is the last node to stop, so cleanup waits for it.
 function dynastyCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
     [['set', 110 * pitch, now]],
@@ -3172,47 +2900,29 @@ function dynastyCue(c) {
 
   const seq = [[523.25, 0.05], [587.33, 0.10], [659.25, 0.15], [783.99, 0.20], [880.0, 0.25], [1046.5, 0.30], [1174.66, 0.35]];
   seq.forEach(([hz, delay], i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.20 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.55);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.60);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'triangle' : 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.20 * vol, st + 0.02], ['exp', 0.0006, st + 0.55]],
+      st, st + 0.60,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmerLow = ctx.createOscillator();
-  shimmerLow.type = 'sine';
   const shimmerLowAt = now + 0.38;
-  shimmerLow.frequency.setValueAtTime(1567.98 * pitch, shimmerLowAt);
-  const shimmerLowEnv = ctx.createGain();
-  shimmerLowEnv.gain.setValueAtTime(0.0006, shimmerLowAt);
-  shimmerLowEnv.gain.linearRampToValueAtTime(0.10 * vol, shimmerLowAt + 0.14);
-  shimmerLowEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerLowAt + 1.05);
-  shimmerLow.connect(shimmerLowEnv);
-  connectOut(shimmerLowEnv);
-  shimmerLow.start(shimmerLowAt);
-  shimmerLow.stop(shimmerLowAt + 1.10);
+  const [shimmerLow, shimmerLowEnv] = tone(c, 'sine',
+    [['set', 1567.98 * pitch, shimmerLowAt]],
+    [['set', 0.0006, shimmerLowAt], ['lin', 0.10 * vol, shimmerLowAt + 0.14], ['exp', 0.0006, shimmerLowAt + 1.05]],
+    shimmerLowAt, shimmerLowAt + 1.10,
+  );
   nodes.push(shimmerLow, shimmerLowEnv);
 
-  const shimmerHigh = ctx.createOscillator();
-  shimmerHigh.type = 'sine';
   const shimmerHighAt = now + 0.44;
-  shimmerHigh.frequency.setValueAtTime(3135.96 * pitch, shimmerHighAt); // E7 — a true octave above the first shimmer
-  const shimmerHighEnv = ctx.createGain();
-  shimmerHighEnv.gain.setValueAtTime(0.0005, shimmerHighAt);
-  shimmerHighEnv.gain.linearRampToValueAtTime(0.055 * vol, shimmerHighAt + 0.12);
-  shimmerHighEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerHighAt + 0.85);
-  shimmerHigh.connect(shimmerHighEnv);
-  connectOut(shimmerHighEnv);
-  shimmerHigh.start(shimmerHighAt);
-  shimmerHigh.stop(shimmerHighAt + 0.90);
+  const [shimmerHigh, shimmerHighEnv] = tone(c, 'sine',
+    [['set', 3135.96 * pitch, shimmerHighAt]], // E7 — a true octave above the first shimmer
+    [['set', 0.0005, shimmerHighAt], ['lin', 0.055 * vol, shimmerHighAt + 0.12], ['exp', 0.0006, shimmerHighAt + 0.85]],
+    shimmerHighAt, shimmerHighAt + 0.90,
+  );
   nodes.push(shimmerHigh, shimmerHighEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3226,7 +2936,7 @@ function dynastyCue(c) {
 // notes) — the golden goal is a triumphant triple-point reward, not a
 // longer streak. The anchor is the last node to stop, so cleanup waits.
 function solarCue(c) {
-  const { ctx, now, vol, pitch, delay, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 176 * pitch, now]],
@@ -3237,47 +2947,29 @@ function solarCue(c) {
 
   const seq = [[523.25, 0.05], [659.25, 0.11], [783.99, 0.17], [1046.5, 0.23], [1318.51, 0.30]];
   seq.forEach(([hz, delay], i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
     const st = now + delay;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.21 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.62);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.67);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'triangle' : 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.21 * vol, st + 0.02], ['exp', 0.0006, st + 0.62]],
+      st, st + 0.67,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.38;
-  shimmer.frequency.setValueAtTime(2093.0 * pitch, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.10 * vol, shimmerAt + 0.16);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 1.05);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.10);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 2093.0 * pitch, shimmerAt]],
+    [['set', 0.0006, shimmerAt], ['lin', 0.10 * vol, shimmerAt + 0.16], ['exp', 0.0006, shimmerAt + 1.05]],
+    shimmerAt, shimmerAt + 1.10,
+  );
   nodes.push(shimmer, shimmerEnv);
 
-  const sparkle = ctx.createOscillator();
-  sparkle.type = 'sine';
   const sparkleAt = now + 0.46;
-  sparkle.frequency.setValueAtTime(2637.0 * pitch, sparkleAt);
-  const sparkleEnv = ctx.createGain();
-  sparkleEnv.gain.setValueAtTime(0.0005, sparkleAt);
-  sparkleEnv.gain.linearRampToValueAtTime(0.06 * vol, sparkleAt + 0.10);
-  sparkleEnv.gain.exponentialRampToValueAtTime(0.0006, sparkleAt + 0.72);
-  sparkle.connect(sparkleEnv);
-  connectOut(sparkleEnv);
-  sparkle.start(sparkleAt);
-  sparkle.stop(sparkleAt + 0.77);
+  const [sparkle, sparkleEnv] = tone(c, 'sine',
+    [['set', 2637.0 * pitch, sparkleAt]],
+    [['set', 0.0005, sparkleAt], ['lin', 0.06 * vol, sparkleAt + 0.10], ['exp', 0.0006, sparkleAt + 0.72]],
+    sparkleAt, sparkleAt + 0.77,
+  );
   nodes.push(sparkle, sparkleEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3291,7 +2983,7 @@ function solarCue(c) {
 // seizing the array. The anchor is the last node to stop, so cleanup
 // waits for it.
 function overdriveCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'triangle',
     [['set', 98 * pitch, now]],
@@ -3304,33 +2996,21 @@ function overdriveCue(c) {
   // calibration round demands — mapped onto the 5 crystal frequencies.
   const scramble = [3, 1, 4, 2, 0];
   scramble.forEach((chIdx, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
     const st = now + 0.04 + i * 0.085;
-    osc.frequency.setValueAtTime(SYNTH_OVERDRIVE_HZ[chIdx] * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.2 * vol, st + 0.025);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.46);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.5);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'triangle' : 'sine',
+      [['set', SYNTH_OVERDRIVE_HZ[chIdx] * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.2 * vol, st + 0.025], ['exp', 0.0006, st + 0.46]],
+      st, st + 0.5,
+    );
     nodes.push(osc, env);
   });
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.46;
-  shimmer.frequency.setValueAtTime(1567.98 * pitch, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.09 * vol, shimmerAt + 0.12);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 1.1);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 1.15);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 1567.98 * pitch, shimmerAt]],
+    [['set', 0.0006, shimmerAt], ['lin', 0.09 * vol, shimmerAt + 0.12], ['exp', 0.0006, shimmerAt + 1.1]],
+    shimmerAt, shimmerAt + 1.15,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3341,7 +3021,8 @@ function overdriveCue(c) {
 // a slightly detuned overtone, with a gentle wobble on the fundamental so
 // it reads as a living vibrator rather than a pure tone. Panned to the
 // cluster, never to a centre speaker, so the pulse genuinely locates it.
-function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup }) {
+function crystalPingCue(c) {
+  const { ctx, now, vol, pitch, freq, delay, cleanup } = c;
   const t0 = now + (Number.isFinite(delay) ? Math.max(0, delay) : 0);
   const species = clamp(Number.isFinite(freq) && freq > 0 ? freq : 412, 40, 2000) * pitch;
   const nodes = [];
@@ -3353,17 +3034,11 @@ function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup
   let foundOsc = null;
   let lastOsc = null;
   for (const v of voices) {
-    const osc = ctx.createOscillator();
-    osc.type = v.type;
-    osc.frequency.setValueAtTime(species * v.mult, t0);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, t0);
-    env.gain.linearRampToValueAtTime(v.gain * vol, t0 + 0.03);
-    env.gain.exponentialRampToValueAtTime(0.0006, t0 + v.decay);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(t0);
-    osc.stop(t0 + v.decay + 0.05);
+    const [osc, env] = tone(c, v.type,
+      [['set', species * v.mult, t0]],
+      [['set', 0.0005, t0], ['lin', v.gain * vol, t0 + 0.03], ['exp', 0.0006, t0 + v.decay]],
+      t0, t0 + v.decay + 0.05,
+    );
     nodes.push(osc, env);
     if (!foundOsc) foundOsc = osc;
     lastOsc = osc;
@@ -3389,7 +3064,7 @@ function crystalPingCue({ ctx, now, vol, pitch, freq, delay, connectOut, cleanup
 // pitches rather than one arpeggio. Distinct from crystalPing (a low hum
 // with wobble), crystal-chime record cues and the chime/alert pair.
 function shardCue(c) {
-  const { ctx, now, vol, pitch, freq, connectOut, cleanup } = c;
+  const { now, vol, pitch, freq, cleanup } = c;
   const species = clamp(Number.isFinite(freq) && freq > 0 ? freq : 659.25, 40, 2000) * pitch;
   const nodes = [];
   const [anchor, anchorEnv] = tone(c, 'sine',
@@ -3399,32 +3074,20 @@ function shardCue(c) {
   );
   nodes.push(anchor, anchorEnv);
 
-  const bell = ctx.createOscillator();
-  bell.type = 'sine';
   const bellAt = now + 0.02;
-  bell.frequency.setValueAtTime(species * 2.0, bellAt);
-  const bellEnv = ctx.createGain();
-  bellEnv.gain.setValueAtTime(0.0006, bellAt);
-  bellEnv.gain.linearRampToValueAtTime(0.15 * vol, bellAt + 0.012);
-  bellEnv.gain.exponentialRampToValueAtTime(0.0006, bellAt + 0.72);
-  bell.connect(bellEnv);
-  connectOut(bellEnv);
-  bell.start(bellAt);
-  bell.stop(bellAt + 0.76);
+  const [bell, bellEnv] = tone(c, 'sine',
+    [['set', species * 2.0, bellAt]],
+    [['set', 0.0006, bellAt], ['lin', 0.15 * vol, bellAt + 0.012], ['exp', 0.0006, bellAt + 0.72]],
+    bellAt, bellAt + 0.76,
+  );
   nodes.push(bell, bellEnv);
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.12;
-  shimmer.frequency.setValueAtTime(species * 3.01, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0005, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.075 * vol, shimmerAt + 0.1);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 0.85);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.9);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', species * 3.01, shimmerAt]],
+    [['set', 0.0005, shimmerAt], ['lin', 0.075 * vol, shimmerAt + 0.1], ['exp', 0.0006, shimmerAt + 0.85]],
+    shimmerAt, shimmerAt + 0.9,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   anchor.onended = () => cleanup(nodes);
@@ -3444,31 +3107,19 @@ function bellCue(c) {
     [['set', 0.0005, now], ['lin', 0.20 * vol, now + 0.03], ['exp', 0.0005, now + 1.9]],
     now, now + 1.95,
   );
-  const partial = ctx.createOscillator();
-  partial.type = 'sine';
   const partialAt = now + 0.02;
-  partial.frequency.setValueAtTime(species * 2.76, partialAt);
-  const partialEnv = ctx.createGain();
-  partialEnv.gain.setValueAtTime(0.0005, partialAt);
-  partialEnv.gain.linearRampToValueAtTime(0.085 * vol, partialAt + 0.014);
-  partialEnv.gain.exponentialRampToValueAtTime(0.0005, partialAt + 0.62);
-  partial.connect(partialEnv);
-  connectOut(partialEnv);
-  partial.start(partialAt);
-  partial.stop(partialAt + 0.68);
+  const [partial, partialEnv] = tone(c, 'sine',
+    [['set', species * 2.76, partialAt]],
+    [['set', 0.0005, partialAt], ['lin', 0.085 * vol, partialAt + 0.014], ['exp', 0.0005, partialAt + 0.62]],
+    partialAt, partialAt + 0.68,
+  );
 
-  const rim = ctx.createOscillator();
-  rim.type = 'triangle';
   const rimAt = now + 0.01;
-  rim.frequency.setValueAtTime(species * 4.05, rimAt);
-  const rimEnv = ctx.createGain();
-  rimEnv.gain.setValueAtTime(0.0006, rimAt);
-  rimEnv.gain.linearRampToValueAtTime(0.06 * vol, rimAt + 0.008);
-  rimEnv.gain.exponentialRampToValueAtTime(0.0006, rimAt + 0.34);
-  rim.connect(rimEnv);
-  connectOut(rimEnv);
-  rim.start(rimAt);
-  rim.stop(rimAt + 0.36);
+  const [rim, rimEnv] = tone(c, 'triangle',
+    [['set', species * 4.05, rimAt]],
+    [['set', 0.0006, rimAt], ['lin', 0.06 * vol, rimAt + 0.008], ['exp', 0.0006, rimAt + 0.34]],
+    rimAt, rimAt + 0.36,
+  );
 
   const transientSrc = ctx.createBufferSource();
   transientSrc.buffer = noise.pink;
@@ -3553,59 +3204,42 @@ function cometCue(c) {
 // comet settling into its etched constellation. Distinct from the quick
 // goalScore run (a bare 4-note arpeggio) and from the comet wake (a falling
 // glass shimmer) — this one rises, then breathes out.
-function starCatchCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
+function starCatchCue(c) {
+  const { now, vol, pitch, cleanup } = c;
   const nodes = [];
   const ascent = [1046.5, 1318.5, 1567.98, 2093.0]; // C6 E6 G6 C7
   ascent.forEach((hz, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i % 2 === 0 ? 'sine' : 'triangle';
     const st = now + i * 0.07;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0006, st);
-    env.gain.linearRampToValueAtTime(0.19 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.7);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.72);
+    const [osc, env] = tone(c, i % 2 === 0 ? 'sine' : 'triangle',
+      [['set', hz * pitch, st]],
+      [['set', 0.0006, st], ['lin', 0.19 * vol, st + 0.02], ['exp', 0.0006, st + 0.7]],
+      st, st + 0.72,
+    );
     nodes.push(osc, env);
   });
-  const tail = ctx.createOscillator();
-  tail.type = 'sine';
   const tailAt = now + 0.26;
-  tail.frequency.setValueAtTime(2637.0 * pitch, tailAt);
-  tail.frequency.exponentialRampToValueAtTime(1046.5 * pitch, tailAt + 0.9);
-  const tailEnv = ctx.createGain();
-  tailEnv.gain.setValueAtTime(0.0005, tailAt);
-  tailEnv.gain.linearRampToValueAtTime(0.09 * vol, tailAt + 0.12);
-  tailEnv.gain.exponentialRampToValueAtTime(0.0006, tailAt + 1.0);
-  tail.connect(tailEnv);
-  connectOut(tailEnv);
-  tail.start(tailAt);
-  tail.stop(tailAt + 1.05);
+  const [tail, tailEnv] = tone(c, 'sine',
+    [['set', 2637.0 * pitch, tailAt], ['exp', 1046.5 * pitch, tailAt + 0.9]],
+    [['set', 0.0005, tailAt], ['lin', 0.09 * vol, tailAt + 0.12], ['exp', 0.0006, tailAt + 1.0]],
+    tailAt, tailAt + 1.05,
+  );
   nodes.push(tail, tailEnv);
 
   tail.onended = () => cleanup(nodes);
 }
 
 // Shimmering 5-crystal Serath harmonic chord swell
-function finaleFanfareCue({ ctx, now, vol, connectOut, cleanup }) {
+function finaleFanfareCue(c) {
+  const { now, vol, cleanup } = c;
   const chord = [174.61, 261.63, 349.23, 412, 528, 659.25, 784];
   const nodes = [];
   chord.forEach((hz, i) => {
-    const osc = ctx.createOscillator();
-    osc.type = i < 2 ? 'triangle' : 'sine';
     const st = now + i * 0.12;
-    osc.frequency.setValueAtTime(hz, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.14 * vol, st + 0.35);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 3.2);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 3.3);
+    const [osc, env] = tone(c, i < 2 ? 'triangle' : 'sine',
+      [['set', hz, st]],
+      [['set', 0.0005, st], ['lin', 0.14 * vol, st + 0.35], ['exp', 0.0006, st + 3.2]],
+      st, st + 3.3,
+    );
     nodes.push(osc, env);
     if (i === chord.length - 1) osc.onended = () => cleanup(nodes);
   });
@@ -3630,7 +3264,8 @@ function dawnChorusCue(c) {
 // Transit pad jump: a short rising airy whoosh with a two-note warm
 // chime — a soft "beam" cue distinct from the door swoosh, liftoff and
 // the docking chime. Quiet enough to sit under the world fade it accompanies.
-function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function transitCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3649,18 +3284,12 @@ function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 
   const nodes = [src, filt, nEnv];
   [[523.25, 0.07], [783.99, 0.19]].forEach(([hz, d]) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
     const st = now + d;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0005, st);
-    env.gain.linearRampToValueAtTime(0.12 * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0006, st + 0.4);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.42);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0005, st], ['lin', 0.12 * vol, st + 0.02], ['exp', 0.0006, st + 0.4]],
+      st, st + 0.42,
+    );
     nodes.push(osc, env);
   });
   src.onended = () => cleanup(nodes);
@@ -3671,7 +3300,8 @@ function transitCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // pass-through), over a low warm anchor and one faint high shimmer. Distinct
 // from the rising transit cue and quiet enough to sit under the fade it
 // accompanies.
-function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function fastTravelCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3688,31 +3318,19 @@ function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
   src.start(now, Math.random() * 2, 0.46);
 
   const nodes = [src, filt, nEnv];
-  const anchor = ctx.createOscillator();
-  anchor.type = 'sine';
-  anchor.frequency.setValueAtTime(293.66 * pitch, now); // D4
-  const anchorEnv = ctx.createGain();
-  anchorEnv.gain.setValueAtTime(0.0006, now);
-  anchorEnv.gain.linearRampToValueAtTime(0.11 * vol, now + 0.02);
-  anchorEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.32);
-  anchor.connect(anchorEnv);
-  connectOut(anchorEnv);
-  anchor.start(now);
-  anchor.stop(now + 0.34);
+  const [anchor, anchorEnv] = tone(c, 'sine',
+    [['set', 293.66 * pitch, now]], // D4
+    [['set', 0.0006, now], ['lin', 0.11 * vol, now + 0.02], ['exp', 0.0006, now + 0.32]],
+    now, now + 0.34,
+  );
   nodes.push(anchor, anchorEnv);
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.14;
-  shimmer.frequency.setValueAtTime(587.33 * pitch, shimmerAt); // D5
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0006, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.06 * vol, shimmerAt + 0.03);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0006, shimmerAt + 0.32);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.34);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 587.33 * pitch, shimmerAt]], // D5
+    [['set', 0.0006, shimmerAt], ['lin', 0.06 * vol, shimmerAt + 0.03], ['exp', 0.0006, shimmerAt + 0.32]],
+    shimmerAt, shimmerAt + 0.34,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   src.onended = () => cleanup(nodes);
@@ -3721,7 +3339,8 @@ function fastTravelCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 // Botanical mist sprayers: a soft, low, airy hiss that swells slowly —
 // a hazy humidity cue, distinct from the crisp transit whoosh and the
 // coffee pour. Two faint droplet plinks ride above it.
-function mistCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
+function mistCue(c) {
+  const { ctx, now, vol, pitch, noise, connectOut, cleanup } = c;
   const src = ctx.createBufferSource();
   src.buffer = noise.pink;
   const filt = ctx.createBiquadFilter();
@@ -3739,18 +3358,12 @@ function mistCue({ ctx, now, vol, pitch, noise, connectOut, cleanup }) {
 
   const nodes = [src, filt, nEnv];
   [[1318.52, 0.10, 0.05], [1567.98, 0.30, 0.04]].forEach(([hz, d, g]) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
     const st = now + d;
-    osc.frequency.setValueAtTime(hz * pitch, st);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.0004, st);
-    env.gain.linearRampToValueAtTime(g * vol, st + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.0005, st + 0.28);
-    osc.connect(env);
-    connectOut(env);
-    osc.start(st);
-    osc.stop(st + 0.30);
+    const [osc, env] = tone(c, 'sine',
+      [['set', hz * pitch, st]],
+      [['set', 0.0004, st], ['lin', g * vol, st + 0.02], ['exp', 0.0005, st + 0.28]],
+      st, st + 0.30,
+    );
     nodes.push(osc, env);
   });
   src.onended = () => cleanup(nodes);
@@ -3793,7 +3406,7 @@ function printCue({ ctx, now, vol, pitch, connectOut, cleanup }) {
 // with a slow wobble — a "light refraction" feel, distinct from the
 // chime and the crystal ping.
 function holoCue(c) {
-  const { ctx, now, vol, pitch, connectOut, cleanup } = c;
+  const { ctx, now, vol, pitch, cleanup } = c;
   const nodes = [];
   const [zap, zapEnv] = tone(c, 'triangle',
     [['set', 320 * pitch, now], ['exp', 880 * pitch, now + 0.16]],
@@ -3802,18 +3415,12 @@ function holoCue(c) {
   );
   nodes.push(zap, zapEnv);
 
-  const shimmer = ctx.createOscillator();
-  shimmer.type = 'sine';
   const shimmerAt = now + 0.08;
-  shimmer.frequency.setValueAtTime(1760 * pitch, shimmerAt);
-  const shimmerEnv = ctx.createGain();
-  shimmerEnv.gain.setValueAtTime(0.0004, shimmerAt);
-  shimmerEnv.gain.linearRampToValueAtTime(0.07 * vol, shimmerAt + 0.06);
-  shimmerEnv.gain.exponentialRampToValueAtTime(0.0005, shimmerAt + 0.55);
-  shimmer.connect(shimmerEnv);
-  connectOut(shimmerEnv);
-  shimmer.start(shimmerAt);
-  shimmer.stop(shimmerAt + 0.58);
+  const [shimmer, shimmerEnv] = tone(c, 'sine',
+    [['set', 1760 * pitch, shimmerAt]],
+    [['set', 0.0004, shimmerAt], ['lin', 0.07 * vol, shimmerAt + 0.06], ['exp', 0.0005, shimmerAt + 0.55]],
+    shimmerAt, shimmerAt + 0.58,
+  );
   nodes.push(shimmer, shimmerEnv);
 
   const wobble = ctx.createOscillator();

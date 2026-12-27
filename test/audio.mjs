@@ -536,4 +536,87 @@ const everything = (active) => {
   }
 }
 
+// --- Migrated tone() cues: waveform, frequency, detune, stop time & cleanup -
+{
+  const s = fresh();
+  const { ctx } = s;
+  const playCue = (name, opts) => {
+    const start = ctx.nodes.length;
+    s.play(name, opts);
+    const nodes = ctx.nodes.slice(start);
+    return {
+      nodes,
+      oscs: nodes.filter((n) => n.kind === 'osc'),
+    };
+  };
+
+  // Non-detuned migrated cue: scan (4 alternating sine/triangle notes, no detune)
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('scan', { pitch: 1 });
+    assert.equal(oscs.length, 4, 'scan builds 4 tonal oscillators');
+    assert.deepEqual(oscs.map((o) => o.type), ['sine', 'triangle', 'sine', 'triangle'], 'scan alternates waveforms');
+    assert.deepEqual(oscs.map((o) => o.frequency.eff), [330, 440, 554.37, 659.25], 'scan schedules chord frequencies');
+    assert.ok(oscs.every((o) => o.detune.last === undefined && o.detune.eff === 0), 'scan omits detune scheduling');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 3 * 0.065 + 0.55)) < 1e-9, 'scan schedules final stop time');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'scan cleanup disconnects all nodes');
+  }
+
+  // Non-detuned migrated cue: dock (3 sine chimes + 1 triangle rumble)
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('dock', { pitch: 1 });
+    assert.equal(oscs.length, 4, 'dock builds 3 chime oscillators plus rumble');
+    assert.deepEqual(oscs.map((o) => o.type), ['sine', 'sine', 'sine', 'triangle'], 'dock preserves chime + rumble types');
+    assert.deepEqual(oscs.slice(0, 3).map((o) => o.frequency.eff), [440, 554.37, 659.25], 'dock chime frequencies match');
+    assert.ok(oscs.every((o) => o.detune.last === undefined), 'dock omits detune scheduling');
+    assert.ok(Math.abs(oscs[2].stopTime - (now + 0.18 + 0.52)) < 1e-9, 'dock chime stop time matches');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.64)) < 1e-9, 'dock rumble stop time matches');
+    oscs[2].onended();
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'dock cleanup disconnects all nodes');
+  }
+
+  // Detuned migrated cue (previously detune.setValueAtTime): choir
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('choir', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'choir builds 5 species voices');
+    assert.ok(oscs.every((o) => o.type === 'sine'), 'choir uses sine oscillators');
+    assert.deepEqual(oscs.map((o) => o.frequency.eff), [412.0, 528.0, 349.23, 659.25, 784.0], 'choir frequencies match');
+    assert.deepEqual(oscs.map((o) => o.detune.last), [-10, -5, 0, 5, 10], 'choir schedules exact cent detunes including 0');
+    assert.ok(Math.abs(oscs[4].stopTime - (now + 4 * 0.055 + 2.3)) < 1e-9, 'choir final stop time matches');
+    oscs[4].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'choir cleanup disconnects all nodes');
+  }
+
+  // Detuned migrated cues (previously detune.value with shadowed tone local): sagetree & roost
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('sagetree', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'sagetree builds thunk, 3 cascade voices, and swell');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine'], 'sagetree waveforms match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [392.0, 493.88, 587.33], 'sagetree cascade frequencies match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.last), [-5, 0, 5], 'sagetree schedules constant detune offsets via setValueAtTime');
+    assert.equal(oscs[0].detune.last, undefined, 'sagetree thunk omits detune');
+    assert.equal(oscs[4].detune.last, undefined, 'sagetree swell omits detune');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.06 + 2 * 0.09 + 1.02)) < 1e-9, 'sagetree cascade stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'sagetree cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('roost', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'roost builds pluck, 3 cascade voices, and breath');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine'], 'roost waveforms match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [784.00, 987.77, 1174.66], 'roost cascade frequencies match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.last), [-5, 0, 5], 'roost schedules constant detune offsets via setValueAtTime');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.16 + 2 * 0.12 + 0.95)) < 1e-9, 'roost cascade stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'roost cleanup disconnects all nodes');
+  }
+}
+
 console.log('audio: all ambient voice and cue tests passed');
