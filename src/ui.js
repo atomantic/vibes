@@ -12,6 +12,7 @@ import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
 import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
 import { SKILL_BRANCHES, SKILLS, computePilotProgress, skillState, computeSkillMods } from './skills.js';
+import { storage } from './storage.js';
 
 export const DEFAULTS = {
   mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
@@ -99,21 +100,20 @@ function sanitizeSetting(k, v) {
 }
 
 export function loadSettings() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULTS, headBob: !prefersReducedMotion() };
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULTS };
-    const out = { ...DEFAULTS };
-    for (const k of Object.keys(DEFAULTS)) if (k in parsed) out[k] = sanitizeSetting(k, parsed[k]);
-    return out;
-  } catch { return { ...DEFAULTS }; }
+  const res = storage.getJSON(STORAGE_KEY);
+  if (!res.ok) return { ...DEFAULTS };
+  if (res.raw === null || res.raw === '') return { ...DEFAULTS, headBob: !prefersReducedMotion() };
+  const parsed = res.value;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULTS };
+  const out = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS)) if (k in parsed) out[k] = sanitizeSetting(k, parsed[k]);
+  return out;
 }
 export function saveSettings(s) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch { /* storage unavailable */ }
+  storage.setJSON(STORAGE_KEY, s);
 }
 export function clearSettings() {
-  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  storage.removeItem(STORAGE_KEY);
 }
 
 // Module-scoped so the fallback overlay (shown before UI exists) has working buttons;
@@ -159,7 +159,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -197,7 +197,7 @@ const KEY_CONTROLS = [
   ['T', 'Orbital Transit Pad'],
   ['1 2 3', 'Mining Beam / Blaster / Grapple'],
   ['Click / X', 'Use the Held Tool'],
-  ['4 / Right mouse', 'Hold to Aim or Scan with Visor'],
+  ['Right-click / 4 / Alt', 'Analysis Visor / Precision Aim'],
   ['B', 'Field Pack &amp; Workbench'],
   ['H', 'Crystal Harmonic Synth'],
   ['J', 'Toggle Mission Card'],
@@ -212,18 +212,21 @@ const TOUCH_CONTROLS = [
   ['Tap a thing', 'Use it, scan it, get in'],
   ['OPEN · SCAN · …', 'Blue action button: the thing you are facing'],
   ['JUMP', 'Jump, then hold to fly with a jetpack'],
+  ['DASH · SLIDE / SLAM', 'Exo-dash · power slide or ground slam outdoors'],
   ['UP / DOWN', 'Lift off / Climb / Descend'],
   ['PING', 'Radar Pulse (ping crystals)'],
-  ['MINE · FIRE · HOOK', 'Use the Held Tool'],
+  ['MINE · FIRE · HOOK', 'Use the Held Tool · Rover turret · Starship cannons'],
+  ['VENT', 'Vent a hot tool to cool &amp; overclock'],
+  ['DRIFT · LIGHTS', 'Rover powerslide drift &amp; headlights'],
+  ['MISSILE · SWAP', 'Launch starship missiles &amp; swap cannon/beam'],
   ['Tool icons', 'Mining Beam / Blaster / Grapple'],
   ['Bag icon', 'Field Pack &amp; Workbench'],
   ['◆ Goal', 'Open the Mission Card'],
   ['SURVEY', 'Field Survey Codex'],
   ['MAP', 'Survey Map'],
-  ['HELP', 'Mission Help &amp; Hints'],
-  ['PAUSE', 'Settings, Synth &amp; Photo Mode'],
+  ['PACK', 'Field Pack &amp; Workbench'],
+  ['PAUSE', 'Skills, Galaxy, Synth, Help &amp; Settings'],
 ];
-const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
 
 export class UI {
   constructor(settings, handlers) {
@@ -231,7 +234,8 @@ export class UI {
     this.handlers = handlers;
     this.$ = (id) => document.getElementById(id);
     this.panel = this.$('panel');
-    this.infoBtn = this.$('infoBtn');
+    this.hubBtn = this.$('hubBtn');
+    this._availableSkillPoints = 0;
     this.hint = this.$('hint');
     this.statusEl = this.$('status');
     this.keysBox = this.$('keys');
@@ -313,11 +317,9 @@ export class UI {
     this.styleFeed = this.$('styleFeed');
     this.helpBody = this.$('helpBody');
     this._helpTaskId = null;
-    this._lastMissionState = null;
 
     this.padPrompts = false;
     this.padProfile = 'xbox';
-    this.isCoarse = matchMedia('(pointer: coarse)').matches;
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
@@ -388,8 +390,7 @@ export class UI {
     bindClick('mcHelp', () => this.trackingSignal ? this.openReceiver() : this.toggleHelp(true));
     bindClick('mcReceiver', () => this.openReceiver());
     bindClick('mcOpenCodex', () => { this.setCodexTab('missions'); this.toggleCodex(true); });
-    bindClick('helpBtn', () => this.toggleHelp());
-    bindClick('openHelpPanel', () => { this.togglePanel(false); this.toggleHelp(true); });
+    bindClick('openHelpPanel', () => this.toggleHelp(true));
     bindClick('helpClose', () => this.toggleHelp(false));
     this.helpModal?.addEventListener('click', (e) => {
       if (e.target === this.helpModal) this.toggleHelp(false);
@@ -397,11 +398,11 @@ export class UI {
     bindClick('mapBtn', () => this.toggleMap());
     bindClick('mapClose', () => this.toggleMap(false));
     this.mapModal?.addEventListener('click', (e) => { if (e.target === this.mapModal) this.toggleMap(false); });
+    bindClick('packBtn', () => this.togglePack());
     bindClick('packClose', () => this.togglePack(false));
-    bindClick('openPackPanel', () => { this.togglePanel(false); this.togglePack(true); });
+    bindClick('openPackPanel', () => this.togglePack(true));
     this.packModal?.addEventListener('click', (e) => { if (e.target === this.packModal) this.togglePack(false); });
-    bindClick('synthBtn', () => this.toggleSynth());
-    bindClick('openSynthPanel', () => { this.togglePanel(false); this.toggleSynth(true); });
+    bindClick('openSynthPanel', () => this.toggleSynth(true));
     bindClick('synthClose', () => this.toggleSynth(false));
     bindClick('synthCalibrateBtn', () => {
       this._clearSynthChord();
@@ -418,9 +419,8 @@ export class UI {
     });
 
     bindClick('codexBtn', () => this.toggleCodex());
-    bindClick('openCodexPanel', () => { this.togglePanel(false); this.toggleCodex(true); });
+    bindClick('openCodexPanel', () => this.toggleCodex(true));
     bindClick('codexClose', () => this.toggleCodex(false));
-    bindClick('photoBtn', () => this.togglePhotoMode());
     const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     this.photoFilterBtn?.addEventListener('click', () => {
@@ -495,19 +495,13 @@ export class UI {
       disarmResetAll();
       handlers.onResetAll();
     });
-    this.infoBtn.addEventListener('click', () => {
-      if (this.panel.hidden) this.openHub('settings');
-      else this.togglePanel(false);
-    });
-    this.$('skillsBtn')?.addEventListener('click', (e) => {
-      if (e.detail > 0) e.currentTarget.blur();
-      if (!this.panel.hidden && this.hubTab === 'skills') this.togglePanel(false);
-      else this.openHub('skills');
-    });
-    this.$('galaxyBtn')?.addEventListener('click', (e) => {
-      if (e.detail > 0) e.currentTarget.blur();
-      if (!this.panel.hidden && this.hubTab === 'galaxy') this.togglePanel(false);
-      else this.openHub('galaxy');
+    bindClick('hubBtn', () => {
+      if (!this.panel.hidden) {
+        this.togglePanel(false);
+      } else {
+        const targetTab = this._availableSkillPoints > 0 ? 'skills' : (this.hubTab || 'skills');
+        this.openHub(targetTab);
+      }
     });
     this.$('galViewSystem')?.addEventListener('click', () => this.handlers.onGalaxyView?.('system'));
     this.$('galViewGalaxy')?.addEventListener('click', () => this.handlers.onGalaxyView?.('galaxy'));
@@ -524,6 +518,26 @@ export class UI {
     this.panel?.querySelectorAll('.hub-tab').forEach((btn) => {
       btn.addEventListener('click', () => this.setHubTab(btn.dataset.hubTab));
     });
+    // WAI-ARIA tablist keyboard model: arrows/Home/End move focus and activate.
+    const hubTabsEl = this.panel?.querySelector('.hub-tabs');
+    const hubTabs = [...(hubTabsEl?.querySelectorAll('.hub-tab') ?? [])];
+    hubTabsEl?.addEventListener('keydown', (e) => {
+      const idx = hubTabs.indexOf(e.target);
+      if (idx < 0) return;
+      const n = hubTabs.length;
+      let next;
+      if (e.key === 'ArrowRight') next = (idx + 1) % n;
+      else if (e.key === 'ArrowLeft') next = (idx - 1 + n) % n;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = n - 1;
+      else return;
+      e.preventDefault();
+      const btn = hubTabs[next];
+      this.setHubTab(btn.dataset.hubTab);
+      btn.focus();
+    });
+    hubTabsEl?.addEventListener('scroll', () => this._syncHubTabFades(), { passive: true });
+    window.addEventListener('resize', () => this._syncHubTabFades());
     this.$('respecSkillsBtn')?.addEventListener('click', () => this.handlers.onRespecSkills?.());
     this.$('hubPauseMenuBtn')?.addEventListener('click', () => {
       this.togglePanel(false);
@@ -553,17 +567,39 @@ export class UI {
     this.goalDist = this.$('goalDist');
     bindClick('goalBar', () => this.toggleMissionCard(true));
     bindClick('panelClose', () => this.togglePanel(false));
-    if (this.isTouch) this.toggleMissionCard(false);
+    this._compactMq = window.matchMedia('(max-width: 760px)');
+    this._compactHud = this._isCompactHud();
+    if (this._compactHud) this.toggleMissionCard(false);
+    const syncCompactHud = () => {
+      const compact = this._isCompactHud();
+      if (compact && !this._compactHud) this.toggleMissionCard(false);
+      this._compactHud = compact;
+      this._showGoal();
+    };
+    this._compactMq.addEventListener?.('change', syncCompactHud);
+    window.addEventListener('resize', syncCompactHud);
     this.jumpBtn = this.$('jumpBtn');
     this.downBtn = this.$('downBtn');
     this.lampBtn = this.$('lampBtn');
     this.scanBtn = this.$('scanBtn');
+    this.fireBtn = this.$('fireBtn');
+    this.dashBtn = this.$('dashBtn');
+    this.slamBtn = this.$('slamBtn');
+    this.ventBtn = this.$('ventBtn');
+    this.driftBtn = this.$('driftBtn');
+    this.missileBtn = this.$('missileBtn');
+    this.swapWeaponBtn = this.$('swapWeaponBtn');
     this.actionBtn = this.$('actionBtn');
     this._lamp = false;
     this._action = null;
     this._mode = 'walk';
+    this._touchCtx = {};
+    this._releaseFire = () => {};
     this._releaseJump = this._bindHold(this.jumpBtn, () => { handlers.onClimb?.(true); handlers.onJump?.(); }, () => handlers.onClimb?.(false));
     this._releaseDown = this._bindHold(this.downBtn, () => handlers.onDescend?.(true), () => handlers.onDescend?.(false));
+    this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
+    this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
+    window.addEventListener('blur', () => this.releaseHeldTouch());
     this.lampBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const on = this.handlers.onLamp?.();
@@ -572,6 +608,22 @@ export class UI {
     this.scanBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       handlers.onScanPulse?.();
+    });
+    this.dashBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onDash?.();
+    });
+    this.slamBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onSlam?.();
+    });
+    this.ventBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onVent?.();
+    });
+    this.swapWeaponBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onSwapWeapon?.();
     });
     this.actionBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -583,7 +635,7 @@ export class UI {
 
     window.addEventListener('keydown', (e) => {
       if (this.faultEl && !this.faultEl.hidden) return;
-      if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (e.code !== 'Escape' && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
       if (document.body.classList.contains('menu-open') || document.body.classList.contains('arcade-station')) return;
 
       // Crystal Synth number key playing (1..5)
@@ -625,7 +677,14 @@ export class UI {
         return;
       }
 
-      if (!this.panel.hidden && !['KeyU','KeyI','KeyY','Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].includes(e.code)) return;
+      if (this.panel && !this.panel.hidden) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.togglePanel(false);
+          return;
+        }
+        if (!['KeyU','KeyI','KeyY','Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].includes(e.code)) return;
+      }
       if (e.code === 'KeyK' && !e.repeat) {
         e.preventDefault();
         this.toggleCodex();
@@ -689,7 +748,7 @@ export class UI {
         if (this.panel.hidden) this.openHub('settings');
         else this.togglePanel(false);
       }
-      if (e.code === 'KeyU' && !e.repeat && !this.hasOpenModal() && !this.photoMode) {
+      if (e.code === 'KeyU' && !e.repeat && !this.photoMode) {
         if (!this.panel.hidden && this.hubTab === 'skills') this.togglePanel(false);
         else this.openHub('skills');
         return;
@@ -725,6 +784,7 @@ export class UI {
   hasOpenModal() {
     return Boolean(
       document.body.classList.contains('menu-open')
+      || (this.panel && !this.panel.hidden)
       || (this.codexModal && !this.codexModal.hidden)
       || (this.synthModal && !this.synthModal.hidden)
       || (this.helpModal && !this.helpModal.hidden)
@@ -734,27 +794,33 @@ export class UI {
     );
   }
 
-  // Show or hide one of the HUD modals, moving keyboard focus with it.
-  // Opening one hides the others, and the new one inherits their saved
-  // trigger, so closing it returns focus to whatever opened the first.
-  _setModal(el, open) {
+  // Show or hide one of the HUD modals (including Command Hub), moving keyboard
+  // focus with it. Opening one hides the others, and the new one inherits their
+  // saved trigger, so closing it returns focus to whatever opened the first.
+  _setModal(el, open, { initial } = {}) {
     const wasOpen = !el.hidden;
     if (!open) {
       el.hidden = true;
       if (el === this.synthModal) this._stopSynth();
+      if (el === this.panel) this._disarmResetAll?.();
       if (wasOpen) releaseFocus(el);
       return;
     }
     let returnTo;
-    for (const m of [this.codexModal, this.synthModal, this.helpModal, this.mapModal, this.packModal, this.finaleModal]) {
+    for (const m of [this.codexModal, this.synthModal, this.helpModal, this.mapModal, this.packModal, this.finaleModal, this.panel]) {
       if (!m || m === el || m.hidden) continue;
       m.hidden = true;
       if (m === this.synthModal) this._stopSynth();
+      if (m === this.panel) {
+        this._disarmResetAll?.();
+        this._syncHubExpanded();
+        this.handlers.onPanel?.(false);
+      }
       returnTo ??= releaseFocus(m, { restore: false }) ?? undefined;
     }
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
     el.hidden = false;
-    if (!wasOpen) trapFocus(el, { returnTo });
+    if (!wasOpen) trapFocus(el, { initial, returnTo });
   }
 
   _notifyModal() {
@@ -1233,9 +1299,13 @@ export class UI {
     this._showGoal();
   }
 
+  _isCompactHud() {
+    return this.isTouch || this._compactMq?.matches || window.innerWidth <= 760;
+  }
+
   _showGoal() {
     if (!this.goalBar) return;
-    const hide = !this.isTouch || !this.goalText.textContent || !this.missionCard.hidden;
+    const hide = !this._isCompactHud() || !this.goalText.textContent || !this.missionCard.hidden;
     if (this.goalBar.hidden !== hide) this.goalBar.hidden = hide;
   }
 
@@ -1260,7 +1330,6 @@ export class UI {
     if (!this.missionCard) return;
     this.trackingSignal = !survey && Boolean(op?.tracking);
     this.missionCard.classList.toggle('tracking-signal', this.trackingSignal);
-    this._lastMissionState = state;
     this.missionCard.classList.toggle('finale-ready', !survey && !op?.tracking && state.finaleReady);
     this.missionCard.classList.toggle('completed', !survey && !op?.tracking && state.allDone);
     if (survey) {
@@ -1269,7 +1338,7 @@ export class UI {
       this.mcBarFill.style.width = `${100 * survey.count / survey.total}%`;
       this.mcTasks.innerHTML = '<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span></span></button></li>';
       this.mcTasks.querySelector('span:last-child').textContent = survey.objective;
-      this.mcTasks.querySelector('button').onclick = () => this.$('galaxyBtn').click();
+      this.mcTasks.querySelector('button').onclick = () => this.openHub('galaxy');
       return;
     }
     if (op?.tracking) {
@@ -1356,10 +1425,22 @@ export class UI {
     this.lampBtn?.setAttribute('aria-pressed', String(this._lamp));
   }
 
+  setFireRelease(fn) {
+    this._releaseFire = typeof fn === 'function' ? fn : () => {};
+  }
+
+  releaseHeldTouch() {
+    this._releaseJump?.();
+    this._releaseDown?.();
+    this._releaseDrift?.();
+    this._releaseMissile?.();
+    this._releaseFire?.();
+  }
+
   setMode(mode) {
     this._mode = mode;
-    this._releaseJump();
-    this._releaseDown();
+    this._touchCtx = {};
+    this.releaseHeldTouch();
     const controllable = mode === 'walk' || mode === 'drive' || mode === 'fly' || mode === 'eva' || mode === 'ride';
     const climbs = mode === 'fly' || mode === 'eva' || mode === 'ride';
     if (this.jumpBtn) {
@@ -1368,15 +1449,77 @@ export class UI {
     }
     if (this.downBtn) this.downBtn.hidden = !this.isTouch || !climbs;
     if (this.lampBtn) {
-      this.lampBtn.hidden = !this.isTouch || mode !== 'eva';
-      // never show a stale pressed state from a previous spacewalk
-      if (mode !== 'eva') this.setLampState(false);
+      const showLamp = this.isTouch && (mode === 'eva' || mode === 'drive');
+      this.lampBtn.hidden = !showLamp;
+      this.lampBtn.textContent = mode === 'drive' ? 'LIGHTS' : 'LAMP';
+      // never show a stale pressed state from a previous spacewalk or drive
+      if (!showLamp) this.setLampState(false);
+    }
+    if (this.driftBtn) this.driftBtn.hidden = !this.isTouch || mode !== 'drive';
+    if (this.dashBtn) this.dashBtn.hidden = true;
+    if (this.slamBtn) this.slamBtn.hidden = true;
+    if (this.ventBtn) this.ventBtn.hidden = true;
+    if (this.missileBtn) this.missileBtn.hidden = true;
+    if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
+    if (this.fireBtn && (!this.isTouch || (mode !== 'walk' && mode !== 'drive' && mode !== 'fly'))) {
+      this.fireBtn.hidden = true;
     }
     document.body.classList.toggle('eva-active', mode === 'eva');
+    document.body.classList.toggle('drive-active', mode === 'drive');
     if (this.scanBtn) this.scanBtn.hidden = !this.isTouch || !controllable;
     if (this.reticle) {
       this.reticle.classList.toggle('hidden', mode !== 'walk' && mode !== 'eva');
     }
+  }
+
+  // Updates mode-scoped touch buttons each frame, touching the DOM only on change.
+  setTouchContext({
+    exo = false,
+    airborne = false,
+    canVent = false,
+    tool = null,
+    roverLights = false,
+    shuttleAirborne = false,
+    shuttleWeapon = 'cannon',
+  } = {}) {
+    if (!this.isTouch) return;
+    const prev = this._touchCtx;
+    const set = (k, v, fn) => { if (prev[k] !== v) { prev[k] = v; fn(v); } };
+    const mode = this._mode;
+    const showExo = mode === 'walk' && Boolean(exo);
+    const showVent = mode === 'walk' && Boolean(canVent);
+    const showAir = mode === 'fly' && Boolean(shuttleAirborne);
+    const showFire = (mode === 'walk' && Boolean(tool)) || mode === 'drive' || showAir;
+    const fireLabel = mode === 'walk'
+      ? (tool === 'multitool' ? 'MINE' : tool === 'grapple' ? 'HOOK' : 'FIRE')
+      : (mode === 'fly' && shuttleWeapon === 'beam' ? 'BEAM' : 'FIRE');
+
+    set('exo', showExo, (v) => {
+      if (this.dashBtn) this.dashBtn.hidden = !v;
+      if (this.slamBtn) this.slamBtn.hidden = !v;
+    });
+    set('slamLabel', airborne ? 'SLAM' : 'SLIDE', (label) => {
+      if (this.slamBtn) this.slamBtn.textContent = label;
+    });
+    set('vent', showVent, (v) => {
+      if (this.ventBtn) this.ventBtn.hidden = !v;
+    });
+    set('air', showAir, (v) => {
+      if (this.missileBtn) this.missileBtn.hidden = !v;
+      if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;
+      if (!v) {
+        this._releaseMissile?.();
+        if (mode === 'fly') this._releaseFire?.();
+      }
+    });
+    set('fire', showFire, (v) => {
+      if (this.fireBtn) this.fireBtn.hidden = !v;
+      if (!v) this._releaseFire?.();
+    });
+    set('fireLabel', fireLabel, (label) => {
+      if (this.fireBtn) this.fireBtn.textContent = label;
+    });
+    if (mode === 'drive') this.setLampState(roverLights);
   }
 
   setAction(action) {
@@ -1864,6 +2007,39 @@ export class UI {
     }
   }
 
+  _syncHubExpanded() {
+    const open = Boolean(this.panel && !this.panel.hidden);
+    this.hubBtn?.setAttribute('aria-expanded', String(open));
+  }
+
+  _syncHubTabFades() {
+    const tabs = this.panel?.querySelector('.hub-tabs');
+    if (!tabs || this.panel.hidden) return;
+    const maxScroll = tabs.scrollWidth - tabs.clientWidth;
+    tabs.classList.toggle('fade-left', maxScroll > 2 && tabs.scrollLeft > 2);
+    tabs.classList.toggle('fade-right', maxScroll > 2 && tabs.scrollLeft < maxScroll - 2);
+  }
+
+  _scrollActiveHubTab({ instant = false } = {}) {
+    if (!this.panel || this.panel.hidden) return;
+    const btn = this.panel.querySelector('.hub-tab.active');
+    const tabs = btn?.parentElement;
+    if (!btn || !tabs) return;
+    const maxScroll = tabs.scrollWidth - tabs.clientWidth;
+    if (maxScroll > 1) {
+      const tabsRect = tabs.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      const target = tabs.scrollLeft + (btnRect.left - tabsRect.left) - (tabsRect.width - btnRect.width) / 2;
+      const left = Math.max(0, Math.min(maxScroll, target));
+      if (instant || prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
+        tabs.scrollLeft = left;
+      } else {
+        tabs.scrollTo({ left, behavior: 'smooth' });
+      }
+    }
+    this._syncHubTabFades();
+  }
+
   setHubTab(tab) {
     const valid = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
     if (!valid.includes(tab)) return;
@@ -1872,10 +2048,14 @@ export class UI {
       const active = btn.dataset.hubTab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active) this.$('hubBody')?.setAttribute('aria-labelledby', btn.id);
     });
     this.panel?.querySelectorAll('.hub-pane').forEach((pane) => {
       pane.hidden = pane.dataset.hubPane !== tab;
     });
+    this._syncHubExpanded();
+    this._scrollActiveHubTab();
     const body = this.$('hubBody');
     if (body) body.scrollTop = 0;
     if (tab === 'starship') this.renderStarshipHangar();
@@ -2177,6 +2357,7 @@ export class UI {
       spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} SP READY` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
       spEl.classList.toggle('sp', prog.availablePoints > 0);
     }
+    this._availableSkillPoints = prog.availablePoints;
     if (spTop) {
       spTop.hidden = prog.availablePoints <= 0;
       spTop.textContent = `${prog.availablePoints} SP`;
@@ -2262,19 +2443,18 @@ export class UI {
   }
 
   togglePanel(force) {
+    if (!this.panel) return;
     const open = force ?? this.panel.hidden;
     if (open && this.photoMode) this.togglePhotoMode(false);
-    const changed = this.panel.hidden === open;
-    this.panel.hidden = !open;
+    const wasOpen = !this.panel.hidden;
+    this._setModal(this.panel, open, { initial: this.panel.querySelector('.hub-tab.active') });
     if (open) {
       this._renderHubControls(this.padProfile);
       this.handlers.onRefreshHub?.();
-      if (changed) trapFocus(this.panel, { initial: this.panel.querySelector('.hub-tab.active') });
-    } else {
-      if (changed) releaseFocus(this.panel);
-      this._disarmResetAll?.();
+      this._scrollActiveHubTab({ instant: !wasOpen });
     }
-    this.infoBtn.setAttribute('aria-expanded', String(open));
+    this._syncHubExpanded();
+    this._notifyModal();
     this.handlers.onPanel?.(open);
   }
 

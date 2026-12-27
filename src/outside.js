@@ -7,7 +7,8 @@ const aw = AIRLOCK.x1 - AIRLOCK.x0;
 import { HALL } from './hallway.js';
 import { POD } from './annex.js';
 import { moteTexture } from './textures.js';
-import { mergeGeometries } from './builder.js';
+import { mergeGeometries, cloneUnitCone } from './builder.js';
+import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
 import { FRONTIER_EXCLUSIONS } from './geysers.js';
@@ -35,6 +36,60 @@ function referencedObjects(api) {
   return out;
 }
 
+// Every Material the outside API hands out directly or nested inside an entry
+// (e.g. { mesh, mat }, glassMat, rimMat). These stay independent so callers
+// and update closures never stomp on shared static materials.
+function referencedMaterials(api) {
+  const out = new Set();
+  const visit = (v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 6) return;
+    if (v.isMaterial) { out.add(v); return; }
+    if (v.isObject3D || v.isTexture || v.isBufferGeometry) return;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) visit(x, depth + 1);
+  };
+  visit(api, 0);
+  return out;
+}
+
+function attributeLayout(geometry) {
+  return Object.entries(geometry.attributes)
+    .map(([n, a]) => `${n}:${a.itemSize}:${a.array.constructor.name}`)
+    .sort()
+    .join(',');
+}
+
+function isFlatVertexColorCandidate(o, excludedMaterials) {
+  const m = o.material;
+  if (!m || Array.isArray(m) || excludedMaterials.has(m)) return false;
+  if (!m.isMeshToonMaterial || m.transparent || m.map || m.alphaMap || m.vertexColors) return false;
+  if (m.emissive && m.emissive.getHex() !== 0 && (m.emissiveIntensity ?? 1) > 0) return false;
+  if (m.side !== THREE.FrontSide || !m.depthWrite || !m.fog || m.wireframe || m.flatShading) return false;
+  return Boolean(o.geometry?.attributes?.position);
+}
+
+// Replaces redundant static material clones across `root` with canonical
+// instances from `registry`, skipping animated/referenced materials in `exclude`.
+function deduplicateStaticMaterials(root, registry, exclude, baseMats) {
+  const replaced = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+    if (exclude.has(o.material)) return;
+    const canon = registry.intern(o.material, { exclude });
+    if (canon !== o.material) {
+      replaced.add(o.material);
+      o.material = canon;
+    }
+  });
+  if (!replaced.size) return;
+  const stillUsed = new Set();
+  root.traverse((o) => {
+    if (o.material && !Array.isArray(o.material)) stillUsed.add(o.material);
+  });
+  for (const m of replaced) {
+    if (!stillUsed.has(m) && !baseMats.has(m) && !exclude.has(m)) m.dispose();
+  }
+}
+
 // Detaches merged parts and frees their geometry. A geometry can be shared
 // between parts (one prism shape for many), so it is only freed once nothing
 // left under the landmark still draws it.
@@ -54,24 +109,35 @@ function isFixedPart(o, root, pinned) {
   return true;
 }
 
-// Folds a landmark's static opaque meshes that share a material (and layer
-// and draw order) into one merged mesh, baked into root space.
-function mergeStaticMeshes(root, pinned) {
+// Folds static opaque meshes under `root` that share a canonical material
+// signature (and layer, draw order, and optional spatial quadrant) into merged
+// meshes baked into `root` space.
+function mergeStaticMeshes(root, pinned, { registry = null, exclude = null, quadrant = false, skipMaterial = null } = {}) {
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const bins = new Map();
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
   root.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
     // Translucent parts keep their own per-object depth sort.
     if (o.material.transparent) return;
+    if (skipMaterial && o.material === skipMaterial) return;
     if (o.children.length || !isFixedPart(o, root, pinned)) return;
+    const isExcluded = Boolean(exclude?.has(o.material));
+    const matKey = isExcluded ? `u:${o.material.uuid}` : (registry?.signatureOf(o.material) || `u:${o.material.uuid}`);
+    let qKey = '';
+    if (quadrant) {
+      m.multiplyMatrices(toRoot, o.matrixWorld);
+      pos.setFromMatrixPosition(m);
+      qKey = `${(pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0)}|`;
+    }
     // mergeGeometries needs one attribute layout, so the layout is part of the key.
-    const layout = Object.entries(o.geometry.attributes).map(([n, a]) => `${n}:${a.itemSize}:${a.array.constructor.name}`).sort().join(',');
-    const key = `${o.material.uuid}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
+    const layout = attributeLayout(o.geometry);
+    const key = `${qKey}${matKey}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
     if (!bins.has(key)) bins.set(key, []);
     bins.get(key).push(o);
   });
-  const m = new THREE.Matrix4();
   for (const list of bins.values()) {
     if (list.length < 2) continue;
     const baked = list.map((o) => {
@@ -90,18 +156,124 @@ function mergeStaticMeshes(root, pinned) {
   }
 }
 
-// Collapses each landmark's static ink and static meshes into a few merged
-// draw calls. `parts` holds [root, movingParts] pairs; anything the API hands
-// out is kept as its own object.
-function mergeLandmarks(parts, api) {
+// Bakes static, opaque, untextured flat MeshToonMaterial meshes across
+// stationary landmarks into vertex-colored geometry partitioned into 4 spatial
+// quadrants (matching the mesaBins pattern) so frustum culling stays effective.
+function mergeFlatToonByQuadrant(group, roots, pinned, excludedMaterials, vertexMat) {
+  if (!vertexMat) return;
+  group.updateMatrixWorld(true);
+  const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const bins = new Map();
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const seen = new Set();
+
+  for (const root of roots) {
+    root.traverse((o) => {
+      if (seen.has(o)) return;
+      seen.add(o);
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
+      if (o.children.length || !isFixedPart(o, group, pinned)) return;
+      if (!isFlatVertexColorCandidate(o, excludedMaterials)) return;
+      m.multiplyMatrices(toGroup, o.matrixWorld);
+      pos.setFromMatrixPosition(m);
+      const q = (pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0);
+      const layout = attributeLayout(o.geometry);
+      const key = `${q}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key).push(o);
+    });
+  }
+
+  for (const list of bins.values()) {
+    if (list.length < 1) continue;
+    const baked = list.map((o) => {
+      m.multiplyMatrices(toGroup, o.matrixWorld);
+      const g = o.geometry.clone().applyMatrix4(m);
+      const count = g.attributes.position.count;
+      const c = o.material.color;
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return g;
+    });
+    const merged = mergeGeometries(baked);
+    for (const g of baked) g.dispose();
+    if (!merged) continue;
+    removeParts(group, list);
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, vertexMat);
+    mesh.layers.mask = list[0].layers.mask;
+    mesh.renderOrder = list[0].renderOrder;
+    group.add(mesh);
+  }
+}
+
+// Collapses static ink and static meshes across landmarks into merged draw
+// calls. `parts` holds [root, movingParts] pairs; anything the API hands out
+// or animates is kept unmerged.
+function mergeLandmarks(parts, api, { group = null, mats = null, animatedMaterials = null, movingRoots = null } = {}) {
   const referenced = referencedObjects(api);
+  const excludedMaterials = new Set(referencedMaterials(api));
+  if (animatedMaterials) {
+    for (const mat of animatedMaterials) if (mat) excludedMaterials.add(mat);
+  }
+  const baseMats = new Set();
+  if (mats) {
+    for (const v of Object.values(mats)) {
+      if (Array.isArray(v)) {
+        for (const sub of v) if (sub?.isMaterial) baseMats.add(sub);
+      } else if (v?.isMaterial) {
+        baseMats.add(v);
+      }
+    }
+  }
+  const registry = createMaterialRegistry(mats ? Object.values(mats) : [], { exclude: excludedMaterials });
+
+  // Deduplicate static materials across the whole outside group before merging.
+  if (group) deduplicateStaticMaterials(group, registry, excludedMaterials, baseMats);
+
+  // Merge static ink per landmark first so ink children detach before mesh merging.
   for (const [root, moving] of parts) {
-    // Handed-out parts stay their own objects, but they hold still, so the
-    // ink on them can still be folded into the landmark's merged ink.
     mergeStaticInk(root, new Set(moving));
-    const pinned = new Set([...referenced, ...moving]);
-    pinned.delete(root);
-    mergeStaticMeshes(root, pinned);
+  }
+
+  // Merge any moving landmark roots (e.g. rotating vaneHead) locally in their own space.
+  const stationaryRoots = [];
+  const allMoving = new Set();
+  for (const [root, moving] of parts) {
+    for (const mv of moving) allMoving.add(mv);
+    if (movingRoots?.has(root)) {
+      const localPinned = new Set([...referenced, ...moving]);
+      localPinned.delete(root);
+      mergeStaticMeshes(root, localPinned, { registry, exclude: excludedMaterials });
+    } else {
+      stationaryRoots.push(root);
+    }
+  }
+
+  if (group) {
+    const pinned = new Set([...referenced, ...allMoving]);
+    pinned.delete(group);
+    for (const root of stationaryRoots) pinned.delete(root);
+    if (movingRoots) for (const mr of movingRoots) pinned.add(mr);
+
+    // 1. Bake static opaque untextured flat MeshToonMaterial meshes into 4 quadrant bins.
+    mergeFlatToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex);
+    // 2. Merge remaining static opaque meshes by canonical material signature & quadrant.
+    mergeStaticMeshes(group, pinned, { registry, exclude: excludedMaterials, quadrant: true, skipMaterial: mats?.mesaVertex });
+    // 3. Re-check and dispose any orphaned static materials left after vertex-color baking.
+    deduplicateStaticMaterials(group, registry, excludedMaterials, baseMats);
+  } else {
+    for (const [root, moving] of parts) {
+      const pinned = new Set([...referenced, ...moving]);
+      pinned.delete(root);
+      mergeStaticMeshes(root, pinned, { registry, exclude: excludedMaterials });
+    }
   }
 }
 
@@ -4597,10 +4769,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     const mat = isCyan ? mats.crystalCyan : mats.crystal;
     const n = r.int(3, 6), track = [];
     for (let k = 0; k < n; k++) {
-      const cg = new THREE.ConeGeometry(r.range(0.25, 0.7), r.range(1.2, 3.4), 6);
-      cg.rotateX(r.range(-0.5, 0.5)); cg.rotateZ(r.range(-0.5, 0.5));
-      cg.translate(x + r.range(-1.2, 1.2), gy + 0.6, z + r.range(-1.2, 1.2));
-      pb.add(cg, mat, { angle: 10, track });
+      const rad = r.range(0.25, 0.7), h = r.range(1.2, 3.4);
+      const rotX = r.range(-0.5, 0.5), rotZ = r.range(-0.5, 0.5);
+      const dx = r.range(-1.2, 1.2), dz = r.range(-1.2, 1.2);
+      pb.cone(rad, h, 6, mat, x + dx, gy + 0.6, z + dz, { rotX, rotZ, angle: 10, track });
     }
     pb.cyl(1.6, 2.2, 0.8, 7, mats.rock, x, gy + 0.2, z, { angle: 50 });
     blockers.push({ x, z, r: 2.0 });
@@ -4670,12 +4842,21 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (let k = 0; k < blades; k++) {
       const lean = r.range(0.3, 0.62);
       const len = r.range(0.45, 0.95);
-      const gcone = new THREE.ConeGeometry(r.range(0.12, 0.24), len, 5);
+      const rad = r.range(0.12, 0.24);
+      const yaw = r.range(0, Math.PI * 2);
+      const tx = x + r.range(-0.5, 0.5), tz = z + r.range(-0.5, 0.5);
+      const { geometry: gcone, edges } = cloneUnitCone(rad, len, 5, { angle: 10 });
       gcone.translate(0, len / 2, 0);
       gcone.rotateZ(lean);
-      gcone.rotateY(r.range(0, Math.PI * 2));
-      gcone.translate(x + r.range(-0.5, 0.5), gy - 0.04, z + r.range(-0.5, 0.5));
-      pb.add(gcone, mat, { angle: 10 });
+      gcone.rotateY(yaw);
+      gcone.translate(tx, gy - 0.04, tz);
+      if (edges) {
+        edges.translate(0, len / 2, 0);
+        edges.rotateZ(lean);
+        edges.rotateY(yaw);
+        edges.translate(tx, gy - 0.04, tz);
+      }
+      pb.add(gcone, mat, { angle: 10, edges });
     }
   }
 
@@ -4683,11 +4864,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // every landmark's own footprint.
   const field = bakeField({
     height: groundHeight,
-    clear: (x, z) => {
+    clear: (x, z, h) => {
       const apron = Math.max(-78 - x, x - 46, -50 - z, z - 34); // metres outside the apron
       if (apron < 0) return 0;
       const top = mesaTop(x, z);
-      if (top !== undefined && top > groundHeight(x, z)) return 0;
+      if (top !== undefined && top > h) return 0;
       const road = x > -10 && x < 170 && z > -290 && z < -30 ? smoothstep(3.2, 7, distToRoad(x, z)) : 1;
       return smoothstep(0, 9, apron) * road;
     },
@@ -4877,9 +5058,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       group: lensGroup,
       ring: lensPulse.ring,
       beam: lensPulse.beam,
-      glassMat: lensGlass,
-      rimMat: lensRim,
-      collarMat: lensCollar,
       daisRing: lensDaisRing,
       pulse: lensPulse.pulse,
       hold: lensPulse.hold,
@@ -4900,14 +5078,8 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: DIAL.x, y: dialY, z: DIAL.z,
       radius: DIAL.r,
       group: dialGroup,
-      face: dialFace,
-      ticks: dialTicks,
       gnomon: gnomonGroup,
       shadow: dialShadow,
-      band: dialBand,
-      bandMat: dialBandMat,
-      rim: dialRim,
-      rimMat: dialRimMat,
       ring: dialPulse.ring,
       pulse: pulseDial,
       reset: resetDial,
@@ -4917,10 +5089,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: DRIFT.x, y: driftY, z: DRIFT.z,
       radius: DRIFT.r,
       group: driftGroup,
-      stones: driftStoneMats,
-      hearth: driftHearth,
-      collar: driftCollar,
-      rim: driftRim,
       ring: driftPulse.ring,
       pulse: pulseDrift,
       reset: resetDrift,
@@ -4930,11 +5098,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: GATE.x, y: gateY, z: GATE.z,
       radius: GATE.r,
       group: gateGroup,
-      pillars: gatePillarMats,
-      lintel: gateLintel,
-      keystone: gateKeystone,
-      collar: gateCollar,
-      rim: gateRim,
       ring: gatePulse.ring,
       pulse: pulseGate,
       reset: resetGate,
@@ -4944,13 +5107,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: SHELTER.x, y: shelterY, z: SHELTER.z,
       radius: SHELTER.r,
       group: shelterGroup,
-      roof: shelterRoof,
-      posts: shelterPosts,
-      crates: [crate1, crate2],
-      basin: basin,
-      lantern: lanternGlass,
-      lanternMat: lanternMat,
-      rim: shelterRim,
       ring: shelterPulse.ring,
       pulse: pulseShelter,
       reset: resetShelter,
@@ -4960,15 +5116,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: WELL.x, y: wellY, z: WELL.z,
       radius: WELL.r,
       group: wellGroup,
-      shaft: shaft,
-      mouth: mouth,
-      rim: wellRim,
-      rimVeil: wellRimVeil,
-      post: wellPost,
       beam: wellBeam,
-      rope: wellRope,
-      bucket: wellBucket,
-      rimVeilMat: wellRimVeilMat,
       ring: wellPulse.ring,
       pulse: pulseWell,
       reset: resetWell,
@@ -4978,12 +5126,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: CRAG.x, y: cragY, z: CRAG.z,
       radius: CRAG.r,
       group: cragGroup,
-      slab: cragSlab,
-      shoulder: cragShoulder,
-      quartz: quartz,
-      quartzMat: quartzMat,
-      rim: cragRim,
-      rimMat: cragRimMat,
       ring: cragPulse.ring,
       pulse: pulseCrag,
       reset: resetCrag,
@@ -4993,10 +5135,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: CAIRN.x, y: cairnY, z: CAIRN.z,
       radius: CAIRN.r,
       group: cairnGroup,
-      slabs: cairnSlabs,
-      seamMat: cairnSeamMat,
-      rim: cairnRim,
-      rimMat: cairnRimMat,
       ring: cairnPulse.ring,
       pulse: pulseCairn,
       reset: resetCairn,
@@ -5006,11 +5144,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: HORN.x, y: hornY, z: HORN.z,
       radius: HORN.r,
       group: hornGroup,
-      post: hornPost,
-      bell: hornBell,
       lip: hornLip,
-      lipMat: hornLipMat,
-      rim: hornRim,
       rimMat: hornRimMat,
       ring: hornPulse.ring,
       pulse: pulseHorn,
@@ -5021,10 +5155,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: HARP.x, y: harpY, z: HARP.z,
       radius: HARP.r,
       group: harpGroup,
-      arms: harpArms,
-      cross: harpCross,
       reeds: reeds,
-      rim: harpRim,
       rimMat: harpRimMat,
       ring: harpPulse.ring,
       pulse: pulseHarp,
@@ -5036,8 +5167,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: BELL.r,
       group: bellGroup,
       tap: bellTap,
-      tapMat: bellTap.material,
-      rim: bellRim,
       rimMat: bellRimMat,
       ring: bellPulse.ring,
       motes: bellBurst.motes,
@@ -5050,10 +5179,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: HEARTH.r,
       group: hearthGroup,
       bowl: bowl,
-      ember: ember,
-      emberMat: emberMat,
       tongues: tongues,
-      rim: hearthRim,
       rimMat: hearthRimMat,
       ring: hearthPulse.ring,
       motes: hearthBurst.motes,
@@ -5067,10 +5193,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       group: sunstalkGroup,
       stalk: stalk,
       bloom: bloom,
-      heart: heart,
-      heartMat: heartMat,
       petals: petals,
-      rim: sunstalkRim,
       rimMat: sunstalkRimMat,
       ring: sunstalkPulse.ring,
       motes: sunstalkBurst.motes,
@@ -5083,16 +5206,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: KITE.r,
       group: kiteGroup,
       mast: mast,
-      capRing: capRing,
       canopy: canopy,
       canopyGroup: canopyGroup,
-      canopyMat: canopyMat,
-      strap: strap,
       tail: tailLinks,
       halo: kiteHalo,
       haloMat: kiteHaloMat,
-      rim: kiteRim,
-      rimMat: kiteRimMat,
       ring: kitePulse.ring,
       pulse: pulseKite,
       reset: resetKite,
@@ -5106,10 +5224,8 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       sky: starwellSky,
       stars: starwellStars,
       rim: starwellRim,
-      rimMat: starwellRimMat,
       rimVeil: starwellRimVeil,
       rimVeilMat: starwellRimVeilMat,
-      halo: starwellHalo,
       haloMat: starwellHaloMat,
       prisms: starwellPrisms,
       motes: starwellBurst.motes,
@@ -5126,13 +5242,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       upperBulb: hourUpperBulb,
       waist: hourWaist,
       collar: hourCollar,
-      collarMat: hourCollarMat,
       sandLower: hourSandLower,
-      sandLowerMat: hourSandLowerMat,
       sandUpper: hourSandUpper,
-      sandUpperMat: hourSandUpperMat,
       stream: hourStream,
-      streamMat: hourStreamMat,
       halo: hourHalo,
       haloMat: hourHaloMat,
       rimVeil: hourRim,
@@ -5148,7 +5260,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       radius: SAGE_TREE.r,
       group: treeGroup,
       trunk: trunk,
-      trunkMat: trunkMat,
       canopy: treeCanopy,
       blobs: canopyBlobs,
       halo: treeHalo,
@@ -5219,7 +5330,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       collar: orreryCollar,
       head: orreryHead,
       sun: orrerySun,
-      sunMat: orrerySunMat,
       arms: arms,
       halo: orreryHalo,
       haloMat: orreryHaloMat,
@@ -5240,7 +5350,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       cage: lampCage,
       cap: lampCap,
       finial: lampFinial,
-      glassMat: lampGlassMat,
       halo: lampHalo,
       haloMat: lampHaloMat,
       rimVeil: lampRim,
@@ -5257,9 +5366,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       trunk: chimeTrunk,
       collar: chimeCollar,
       crown: crownGroup,
-      crownMesh: chimeCrown,
       chimes: chimePivots,
-      chimeGlassMats: chimePivots.map((cp) => cp.glassMat),
       halo: chimeHalo,
       haloMat: chimeHaloMat,
       rimVeil: chimeRim,
@@ -5295,9 +5402,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       cup: { x: cupX, y: daisY + 1.95, z: cupZ },
       daisGroup,
       trough: trough,
-      troughLip,
       post: daisPost,
-      rimVeil: daisRim,
       rimVeilMat: daisRimMat,
       ring: lagoonPulse.ring,
       pulse: pulseLagoon,
@@ -5308,13 +5413,9 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       x: HOLLOW.x, y: hollowY, z: HOLLOW.z,
       radius: HOLLOW.r,
       group: hollowShaft,
-      shaft: hollowShaftMesh,
       ring: hollowPulse.ring,
       beam: hollowPulse.beam,
       collar: hollowDais,
-      shard: hollowShard,
-      shardMat: hollowShardMat,
-      daisMat: hollowDaisMat,
       pulse: pulseHollow,
       hold: hollowPulse.hold,
       isHeld: hollowPulse.isHeld,
@@ -5324,8 +5425,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     spire: {
       x: spire.x, y: spireY, z: spire.z,
       group: spireGroup,
-      crystalMat: spireCrystal,
-      daisRing: spireDaisRing,
       pulseRings: choirPulse.rings.map((r) => r.mesh),
       beam: choirPulse.beam,
       pulse: choirPulse.pulse,
@@ -5356,6 +5455,46 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     if (!world[def.key]) throw new Error(`landmark ${def.key} has no outside.${def.key} handle`);
     return { ...def, obj: world[def.key] };
   });
-  mergeLandmarks(landmarkParts, world);
+  const animatedMaterials = new Set([
+    groundMat,
+    tipMat,
+    cavityBeam.material,
+    pool.material,
+    cavityRing.material,
+    dialShadow.material,
+    driftHearth.material,
+    driftCollarMat,
+    driftRimMat,
+    gateLintel.material,
+    gateKeystone.material,
+    gateCollarMat,
+    gateRimMat,
+    shelterRimMat,
+    ...bellBurst.motes.map((m) => m.material),
+    ...tongues.map((t) => t.material),
+    ...hearthBurst.motes.map((m) => m.material),
+    ...petals.map((p) => p.material),
+    ...sunstalkBurst.motes.map((m) => m.material),
+    ...starwellBurst.motes.map((m) => m.material),
+    ...hourBurst.motes.map((m) => m.material),
+    ...canopyBlobs.map((b) => b.material),
+    ...treeBurst.motes.map((m) => m.material),
+    ...glowBurst.motes.map((m) => m.material),
+    ...chimePivots.map((cp) => cp.beadMat),
+  ]);
+  for (const l of world.landmarks) {
+    const obj = l.obj;
+    if (obj.ring?.material) animatedMaterials.add(obj.ring.material);
+    if (obj.beam?.material) animatedMaterials.add(obj.beam.material);
+    if (Array.isArray(obj.pulseRings)) {
+      for (const pr of obj.pulseRings) if (pr?.material) animatedMaterials.add(pr.material);
+    }
+  }
+  mergeLandmarks(landmarkParts, world, {
+    group,
+    mats,
+    animatedMaterials,
+    movingRoots: new Set([vaneHead]),
+  });
   return world;
 }

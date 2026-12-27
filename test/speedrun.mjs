@@ -7,11 +7,19 @@
 //   CHROME_PATH=/path/to/chrome npm test
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
+import { createHandler } from '../serve-handler.js';
 import { runLifecycle } from './lifecycleE2E.mjs';
 import { runSkyRunE2E } from './skyRunE2E.mjs';
+import {
+  buildDiagnosticsReport,
+  captureFailureScreenshot,
+  DEFAULT_FAILURE_SCREENSHOT_MS,
+  emitGitHubDiagnostics,
+  writeDiagnosticsJson,
+} from './speedrunDiagnostics.helper.mjs';
 
 const ROOT = resolve(process.cwd());
 const HEADED = process.argv.includes('--headed');
@@ -20,24 +28,12 @@ const WATCH = HEADED || process.argv.includes('--watch');
 const AUDIO = process.argv.includes('--audio');
 const ssIdx = process.argv.indexOf('--screenshots');
 const SCREENSHOT_DIR = ssIdx >= 0 ? resolve(process.argv[ssIdx + 1] || 'screenshots') : null;
+const rawDiagnosticsDir = (process.env.SPEEDRUN_DIAGNOSTICS_DIR || '').trim();
+const DIAGNOSTICS_DIR = rawDiagnosticsDir ? resolve(rawDiagnosticsDir) : null;
 const TIMEOUT_MS = Number(process.env.SPEEDRUN_TIMEOUT_MS) || 180000;
+const FAILURE_SCREENSHOT_MS = Number(process.env.SPEEDRUN_FAILURE_SCREENSHOT_MS) || DEFAULT_FAILURE_SCREENSHOT_MS;
 const CODEX_KEY = 'solistation-codex-v1';
 const BASE_KEY = 'solistation-base-v1';
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.mp3': 'audio/mpeg',
-  '.glb': 'model/gltf-binary',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-};
 
 function findChrome() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
@@ -55,35 +51,11 @@ function findChrome() {
 }
 
 function startServer() {
-  // Every 403/404 served during the run, so a missing stylesheet, icon or manifest fails the test.
+  // Every 403/404/500 served during the run, so a missing stylesheet, icon or manifest fails the test.
   const httpErrors = [];
-  const srv = http.createServer((req, res) => {
-    let path;
-    try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
-    if (path.includes('\0')) { res.writeHead(400); return res.end('Bad request'); }
-    if (path.endsWith('/')) path += 'index.html';
-    const file = resolve(ROOT, '.' + path);
-    const fail = (status, body) => {
-      httpErrors.push(`${status} ${path}`);
-      res.writeHead(status);
-      return res.end(body);
-    };
-    if (file !== ROOT && !file.startsWith(ROOT + sep)) return fail(403, 'Forbidden');
-    let st;
-    try { st = statSync(file); } catch { return fail(404, 'Not found'); }
-    if (!st.isFile()) return fail(404, 'Not found');
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': st.size,
-      'Cache-Control': 'no-store',
-    });
-    const stream = createReadStream(file);
-    stream.on('error', () => {
-      httpErrors.push(`500 ${path}`);
-      res.destroy();
-    });
-    stream.pipe(res);
-  });
+  const srv = http.createServer(createHandler(ROOT, {
+    onError: (status, path) => httpErrors.push(`${status} ${path}`),
+  }));
   return new Promise((res, rej) => {
     srv.once('error', rej);
     srv.listen(0, '127.0.0.1', () => {
@@ -150,6 +122,7 @@ function connectCDP(wsUrl) {
 }
 
 async function main() {
+  const runStart = Date.now();
   const chromeBin = findChrome();
   const { srv, port, httpErrors } = await startServer();
   const profileDir = mkdtempSync(join(tmpdir(), 'solistation-speedrun-'));
@@ -190,6 +163,10 @@ async function main() {
   const chrome = spawn(chromeBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   const chromeExited = new Promise((res) => chrome.once('exit', res));
   let cdp = null;
+  let phase = 'startup';
+  const pageErrors = [];
+  let report = null;
+  let skyChecks = [];
   // Bounded stderr tail kept for diagnostics once the DevTools banner has been seen.
   let stderrTail = '';
   chrome.stderr.on('data', (chunk) => { stderrTail = (stderrTail + chunk).slice(-4000); });
@@ -227,6 +204,37 @@ async function main() {
     }
     srv.close();
     try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ignore */ }
+  };
+
+  const recordFailureDiagnostics = async ({ reason, error = null }) => {
+    const { screenshot, screenshotError } = await captureFailureScreenshot({
+      cdp,
+      chrome,
+      chromeExited,
+      diagnosticsDir: DIAGNOSTICS_DIR,
+      timeoutMs: FAILURE_SCREENSHOT_MS,
+    });
+    if (screenshotError && DIAGNOSTICS_DIR) {
+      console.warn(`Warning: failure screenshot skipped (${screenshotError})`);
+    }
+    const payload = buildDiagnosticsReport({
+      reason,
+      phase,
+      error,
+      report,
+      skyChecks,
+      pageErrors,
+      httpErrors,
+      stderrTail,
+      elapsedMs: Date.now() - runStart,
+      screenshot,
+      screenshotError,
+    });
+    const jsonPath = writeDiagnosticsJson(DIAGNOSTICS_DIR, payload);
+    if (jsonPath) {
+      console.error(`Saved failure diagnostics to ${DIAGNOSTICS_DIR}`);
+    }
+    emitGitHubDiagnostics(payload);
   };
 
   try {
@@ -267,7 +275,6 @@ async function main() {
 
     // Listeners attach before the domains are enabled: enabling Runtime and Log
     // replays events that already happened.
-    const pageErrors = [];
     cdp.on('Runtime.exceptionThrown', (params) => {
       const ex = params.exceptionDetails;
       pageErrors.push(ex.exception?.description || ex.text || 'Uncaught exception');
@@ -297,6 +304,7 @@ async function main() {
     await cdp.send('Log.enable');
 
     // Page.navigate reports failures in errorText rather than rejecting.
+    phase = 'load';
     const nav = await cdp.send('Page.navigate', { url });
     if (nav.errorText) throw new Error(`Navigation to SoliStation failed: ${nav.errorText}`);
 
@@ -333,6 +341,7 @@ async function main() {
     }));
 
     // Run the in-world speedrun
+    phase = 'speedrun';
     const evalPromise = cdp.send('Runtime.evaluate', {
       expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
       awaitPromise: true,
@@ -350,7 +359,7 @@ async function main() {
     } finally {
       clearTimeout(timeoutTimer);
     }
-    const report = evalRes.result?.value;
+    report = evalRes.result?.value;
     if (!report || !Array.isArray(report.checks)) {
       throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
     }
@@ -374,6 +383,7 @@ async function main() {
     if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
 
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, in the same Chrome.
+    phase = 'lifecycle';
     try {
       const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
         loadMs: LOAD_MS,
@@ -416,10 +426,21 @@ async function main() {
     // Sky Run runs in the same Chrome after the expedition (its title is skipped by ?debug=1).
     let skyOk = true;
     if (report.ok && !pageErrors.length) {
-      const sky = await Promise.race([
-        runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors }),
-        new Promise((_, rej) => setTimeout(rej, TIMEOUT_MS, new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`))),
-      ]);
+      phase = 'skyrun';
+      let skyTimeoutTimer;
+      const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
+      const skyTimeoutPromise = new Promise((_, rej) => {
+        skyTimeoutTimer = setTimeout(() => rej(new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
+      });
+      skyPromise.catch(() => {});
+      skyTimeoutPromise.catch(() => {});
+      let sky;
+      try {
+        sky = await guard(Promise.race([skyPromise, skyTimeoutPromise]));
+      } finally {
+        clearTimeout(skyTimeoutTimer);
+      }
+      skyChecks = sky.checks;
       console.log(`\nSky Run Verification (${sky.elapsedMs} ms)\n${'─'.repeat(64)}`);
       for (const c of sky.checks) {
         console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
@@ -429,16 +450,17 @@ async function main() {
       report.passed += sky.checks.filter((c) => c.ok).length;
       report.failed += sky.checks.filter((c) => !c.ok).length;
     }
+    phase = 'complete';
     // Non-200 asset responses count as page errors so they fail the run.
-    pageErrors.push(...httpErrors.map((e) => `HTTP ${e}`));
-    if (pageErrors.length) {
-      console.log(`\n\x1b[31mPage/Console Errors (${pageErrors.length}):\x1b[0m`);
-      for (const e of pageErrors) console.log(`  - ${e}`);
+    const allPageErrors = [...pageErrors, ...httpErrors.map((e) => `HTTP ${e}`)];
+    if (allPageErrors.length) {
+      console.log(`\n\x1b[31mPage/Console Errors (${allPageErrors.length}):\x1b[0m`);
+      for (const e of allPageErrors) console.log(`  - ${e}`);
     }
     console.log(`${'─'.repeat(64)}`);
-    console.log(`Summary: ${report.passed}/${report.total} checks passed, ${report.failed} failed, ${pageErrors.length} page error(s).\n`);
+    console.log(`Summary: ${report.passed}/${report.total} checks passed, ${report.failed} failed, ${allPageErrors.length} page error(s).\n`);
 
-    const allOk = report.ok && skyOk && pageErrors.length === 0;
+    const allOk = report.ok && skyOk && allPageErrors.length === 0;
 
     if (SCREENSHOT_DIR && allOk) {
       const snap = async (file, setupExpr) => {
@@ -504,10 +526,17 @@ async function main() {
       console.log(`Saved 6 UI verification screenshots to ${SCREENSHOT_DIR}`);
     }
 
+    if (!allOk) {
+      await recordFailureDiagnostics({ reason: 'checks_failed' });
+    }
+
     await cleanup();
     process.exit(allOk ? 0 : 1);
   } catch (err) {
-    console.error('\nSpeedrun runner error:', err?.message || err);
+    const message = err?.message || String(err);
+    console.error('\nSpeedrun runner error:', message);
+    const reason = /timed out|did not start|failed to initialize/i.test(message) ? 'timeout' : 'error';
+    await recordFailureDiagnostics({ reason, error: message });
     await cleanup();
     process.exit(1);
   }

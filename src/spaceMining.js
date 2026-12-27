@@ -2,6 +2,7 @@
 // Pure Three.js + pack/event callbacks so Node unit tests exercise the full
 // targeting, projectile sweep, asteroid fracture and harvest loop without a DOM.
 import * as THREE from 'three';
+import { segSphereHit, updateOrientedInstances, updateExpandingRings } from './spaceUtil.js';
 
 const BOLT_MAX = 24;
 const BOLT_SPEED = 520;
@@ -17,22 +18,6 @@ const RING_MAX = 6;
 const UP = new THREE.Vector3(0, 1, 0);
 const ROCK_COLOR = new THREE.Color(0xc3b6d6);
 const DEFAULT_YIELD = { ferrite: 6 };
-
-// Distance along segment [p0, p0 + dir * len] where it first enters the sphere
-// (center, radius), or -1 on a miss.
-function segSphereHit(p0, dir, len, center, radius) {
-  const ocx = p0.x - center.x;
-  const ocy = p0.y - center.y;
-  const ocz = p0.z - center.z;
-  const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
-  const c = ocx * ocx + ocy * ocy + ocz * ocz - radius * radius;
-  if (c <= 0) return 0; // starts inside sphere
-  if (b > 0) return -1; // moving away
-  const disc = b * b - c;
-  if (disc < 0) return -1;
-  const t = -b - Math.sqrt(disc);
-  return t >= 0 && t <= len ? t : -1;
-}
 
 export class SpaceMiner {
   constructor(scene, { space, combat = null, pack = null, onEvent = null, onHarvest = null } = {}) {
@@ -139,7 +124,6 @@ export class SpaceMiner {
     this._w = new THREE.Vector3();
     this._m = new THREE.Matrix4();
     this._q = new THREE.Quaternion();
-    this._s = new THREE.Vector3();
     this._c = new THREE.Color();
   }
 
@@ -347,6 +331,32 @@ export class SpaceMiner {
     this.onEvent?.('asteroidCrack', { asteroid: a, ore, deposited, viaBeam: bonusYield > 1 });
   }
 
+  _nearestProjectileHit(pos, dir, step, raiderPadding, asteroidPadding, raiders, asteroids) {
+    let hitR = null;
+    let hitA = null;
+    let hitDist = step + 1;
+
+    // Check raiders first and keep the first target at any given distance.
+    for (const r of raiders) {
+      if (!r.alive || r.shielded) continue;
+      const tHit = segSphereHit(pos, dir, step, r.pos, r.hitRadius * raiderPadding);
+      if (tHit >= 0 && tHit < hitDist) {
+        hitDist = tHit;
+        hitR = r;
+      }
+    }
+    for (const a of asteroids) {
+      if (a.userData.isRelay || a.userData.cracked || a.visible === false) continue;
+      const tHit = segSphereHit(pos, dir, step, a.position, (a.userData.r || 10) * asteroidPadding);
+      if (tHit >= 0 && tHit < hitDist) {
+        hitDist = tHit;
+        hitA = a;
+        hitR = null;
+      }
+    }
+    return { hitR, hitA, hitDist };
+  }
+
   update(dt, { active = false, firing = false, missile = false, shuttle = null, camera = null } = {}) {
     if (dt <= 0) return;
     if (this._cool > 0) this._cool = Math.max(0, this._cool - dt);
@@ -438,32 +448,14 @@ export class SpaceMiner {
     }
 
     // Advance bolts & sweep Raider + asteroid hits
-    let anyBolt = false;
     const step = BOLT_SPEED * dt;
     const raiders = this.combat?.targets ?? this.combat?.raiders ?? [];
     for (let i = 0; i < BOLT_MAX; i++) {
       const b = this._bolts[i];
       if (b.life > 0) {
-        let hitA = null;
-        let hitR = null;
-        let hitDist = step + 1;
-        for (const r of raiders) {
-          if (!r.alive || r.shielded) continue;
-          const tHit = segSphereHit(b.pos, b.dir, step, r.pos, r.hitRadius * 1.25);
-          if (tHit >= 0 && tHit < hitDist) {
-            hitDist = tHit;
-            hitR = r;
-          }
-        }
-        for (const a of asteroids) {
-          if (a.userData.isRelay || a.userData.cracked || a.visible === false) continue;
-          const tHit = segSphereHit(b.pos, b.dir, step, a.position, (a.userData.r || 10) * 1.15);
-          if (tHit >= 0 && tHit < hitDist) {
-            hitDist = tHit;
-            hitA = a;
-            hitR = null;
-          }
-        }
+        const { hitR, hitA, hitDist } = this._nearestProjectileHit(
+          b.pos, b.dir, step, 1.25, 1.15, raiders, asteroids,
+        );
         if (hitR) {
           b.pos.addScaledVector(b.dir, hitDist);
           b.life = 0;
@@ -488,20 +480,10 @@ export class SpaceMiner {
           b.life = Math.max(0, b.life - dt);
         }
       }
-      if (b.life > 0) {
-        anyBolt = true;
-        this._q.setFromUnitVectors(UP, b.dir);
-        this._m.compose(b.pos, this._q, this._s.set(1, 1, 1));
-      } else {
-        this._m.makeScale(0, 0, 0);
-      }
-      this.boltMesh.setMatrixAt(i, this._m);
     }
-    this.boltMesh.count = anyBolt ? BOLT_MAX : 0;
-    if (anyBolt) this.boltMesh.instanceMatrix.needsUpdate = true;
+    updateOrientedInstances(this._bolts, this.boltMesh);
 
     // Advance homing micro-missiles (3 dmg + fracture ring + magenta trail sparks)
-    let anyMissile = false;
     const mStep = MISSILE_SPEED * dt;
     for (let i = 0; i < MISSILE_MAX; i++) {
       const m = this._missiles[i];
@@ -516,17 +498,9 @@ export class SpaceMiner {
           this._v.subVectors(goal, m.pos).normalize();
           m.dir.lerp(this._v, 1 - Math.exp(-16 * dt)).normalize();
         }
-        let hitR = null, hitA = null, hitDist = mStep + 1;
-        for (const r of raiders) {
-          if (!r.alive || r.shielded) continue;
-          const tHit = segSphereHit(m.pos, m.dir, mStep, r.pos, r.hitRadius * 1.95);
-          if (tHit >= 0 && tHit < hitDist) { hitDist = tHit; hitR = r; }
-        }
-        for (const a of asteroids) {
-          if (a.userData.isRelay || a.userData.cracked || a.visible === false) continue;
-          const tHit = segSphereHit(m.pos, m.dir, mStep, a.position, (a.userData.r || 10) * 1.35);
-          if (tHit >= 0 && tHit < hitDist) { hitDist = tHit; hitA = a; hitR = null; }
-        }
+        const { hitR, hitA, hitDist } = this._nearestProjectileHit(
+          m.pos, m.dir, mStep, 1.95, 1.35, raiders, asteroids,
+        );
         if (hitR) {
           m.pos.addScaledVector(m.dir, hitDist);
           m.life = 0;
@@ -539,23 +513,17 @@ export class SpaceMiner {
           m.life = 0;
           hitA.userData.hp = (hitA.userData.hp ?? 2) - (m.dmg ?? 3);
           if (hitA.userData.hp <= 0) this._crackAsteroid(hitA, { shuttle });
-          else this._spawnRing(m.pos, 12, 0xff6bd6);
+          else {
+            // A surviving asteroid gets only the missile impact ring, with no asteroidHit event or hit flash.
+            this._spawnRing(m.pos, 12, 0xff6bd6);
+          }
         } else {
           m.pos.addScaledVector(m.dir, mStep);
           m.life = Math.max(0, m.life - dt);
         }
       }
-      if (m.life > 0) {
-        anyMissile = true;
-        this._q.setFromUnitVectors(UP, m.dir);
-        this._m.compose(m.pos, this._q, this._s.set(1, 1, 1));
-      } else {
-        this._m.makeScale(0, 0, 0);
-      }
-      this.missileMesh.setMatrixAt(i, this._m);
     }
-    this.missileMesh.count = anyMissile ? MISSILE_MAX : 0;
-    if (anyMissile) this.missileMesh.instanceMatrix.needsUpdate = true;
+    updateOrientedInstances(this._missiles, this.missileMesh);
 
     // Update ore shards (burst outward, then tractor-pull toward the shuttle)
     let anyShard = false;
@@ -587,23 +555,7 @@ export class SpaceMiner {
     if (anyShard) this.shardMesh.instanceMatrix.needsUpdate = true;
 
     // Expanding fracture rings
-    let anyRing = false;
-    const faceQuat = camera ? camera.quaternion : this._q.identity();
-    for (let i = 0; i < RING_MAX; i++) {
-      const rg = this._rings[i];
-      if (rg.life > 0) {
-        anyRing = true;
-        rg.life = Math.max(0, rg.life - dt);
-        const u = 1 - rg.life / rg.maxLife;
-        const sc = rg.radius * (0.4 + u * 2.1);
-        this._m.compose(rg.pos, faceQuat, this._s.set(sc, sc, sc));
-      } else {
-        this._m.makeScale(0, 0, 0);
-      }
-      this.ringMesh.setMatrixAt(i, this._m);
-    }
-    this.ringMesh.count = anyRing ? RING_MAX : 0;
-    if (anyRing) this.ringMesh.instanceMatrix.needsUpdate = true;
+    updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.1);
   }
 
   reset() {

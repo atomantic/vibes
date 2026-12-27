@@ -1758,7 +1758,7 @@ function hearthCue(c) {
 // of a living flower, distinct from the cairn's amber cascade, the
 // hearth's crackle and the crag's glass.
 function sunstalkCue(c) {
-  const { now, vol, pitch, freq, noise } = c;
+  const { now, vol, pitch, noise } = c;
   // The papery sweep — a broad noise band passing over the bloom as the
   // petals wake, like a leaf flexing in the wind.
   noiseBurst(c, noise.pink,
@@ -1906,7 +1906,7 @@ function goalScoreCue(c) {
 // distinct from the faster chapter-complete run and the quick goalScore
 // arpeggio.
 function milestoneCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'sine',
     [['set', 196 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.45]],
@@ -1934,7 +1934,7 @@ function milestoneCue(c) {
 // gentler arpeggio) and the quick goalScore run (a bright four-note arpeggio
 // with no anchor).
 function newRecordCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'triangle',
     [['set', 164.81 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.04], ['exp', 0.0006, now + 1.15]],
@@ -1961,7 +1961,7 @@ function newRecordCue(c) {
 // sine anchor — the orb's own record moment, distinct from the circuit's
 // newRecord (a tighter triangle ascent) and the plain goalScore run.
 function orbBestCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.05], ['exp', 0.0006, now + 1.3]],
@@ -1991,7 +1991,7 @@ function orbBestCue(c) {
 // anchor, no triple-ting), the five-note solar golden flourish (warm brassy
 // anchor, longer decay) and the milestone anchor + gentle arpeggio.
 function medalCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'sine',
     [['set', 146.83 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.05], ['exp', 0.0006, now + 1.25]],
@@ -2021,7 +2021,7 @@ function medalCue(c) {
 // Distinct from the bright goalScore run (no anchor, 4 notes), the
 // milestone anchor + gentle arpeggio and the newRecord sparkling ascent.
 function streakCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'sine',
     [['set', 130.81 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.04], ['exp', 0.0006, now + 1.05]],
@@ -2051,7 +2051,7 @@ function streakCue(c) {
 // cascade (5 notes, one shimmer) and the overdrive chord-lock (5 crystal
 // frets in scramble order) — this is the capstone flourish for a long chain.
 function dynastyCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'sine',
     [['set', 110 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.4]],
@@ -2089,7 +2089,7 @@ function dynastyCue(c) {
 // notes) — the golden goal is a triumphant triple-point reward, not a
 // longer streak.
 function solarCue(c) {
-  const { now, vol, pitch, delay } = c;
+  const { now, vol, pitch } = c;
   tone(c, 'triangle',
     [['set', 176 * pitch, now]],
     [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.3]],
@@ -2980,8 +2980,6 @@ const ROVER_CUES = {
 };
 
 // Starship combat & flight cues live in COMBAT_FLIGHT_CUES above.
-const SHUTTLE_CUES = {};
-
 // Exo-suit tactical mobility: thruster dash, low-G power slide, slide-jump & kinetic ground slam.
 const EXO_CUES = {
   exoDash: { tones: [[0, 0.18, 0.24, 190, 560, 'triangle'], [0.02, 0.2, 0.14, 420, 880]], hiss: [[0, 0.24, 0.52, 950, 3400, 'bandpass', 1.4]] },
@@ -3117,7 +3115,7 @@ const HANDLERS = {
   print: printCue,
   holo: holoCue,
   ...COMBAT_FLIGHT_CUES,
-  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...SHUTTLE_CUES, ...EXO_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
+  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...EXO_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
 };
 
 export const CUES = Object.fromEntries(Object.entries(HANDLERS).map(([name, build]) => [name, (c) => {

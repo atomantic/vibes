@@ -10,7 +10,7 @@ npm run dev          # http://localhost:5173 (set PORT to change it)
 ```
 
 The page must be served over HTTP, not opened from `file://`, because it uses
-ES modules. Any static server works (`npx serve .`, `python3 -m http.server`).
+ES modules. `npm run dev` serves it with no packages to download.
 To run it under [PM2](https://pm2.keymetrics.io/), `pm2 start
 ecosystem.config.cjs` serves it on port 5573.
 
@@ -22,24 +22,51 @@ copy of every file so the game works offline and can be installed as an app.
 ## Checks and tests
 
 ```bash
-npm run check        # syntax check of every module
-npm test             # unit tests (Node) + full playthrough in headless Chrome
-npm run test:headed  # the playthrough in a visible window
+npm run hooks:install # enable local .githooks/ (zero dependencies)
+npm run check         # syntax check of every module
+npm test              # unit tests (Node) + full playthrough in headless Chrome
+npm run test:unit     # pure-Node unit tests only (no Chrome)
+npm run test:e2e      # headless Chrome playthrough only
+npm run test:headed   # the playthrough in a visible window
 ```
 
-`npm test` is two layers. The pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`,
-`test/toon.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs` and `test/audio.mjs` —
-run first and need no browser: they cover the seeded-noise primitives, the
-Field Survey Codex (including persistence round-trips and milestone rules),
-the campaign engine (chapters, contextual notes, ranks, MissionManager
-notifications), the way the goal marker leads, the captions, how the rover and
-the shuttle handle, and the fixed-step Sky Run simulation. The headless-Chrome
-playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — is last and
-needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere
-unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`,
-which loads `#/sky` and checks the picker, filters, hash routes, every twist's
-scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle,
-stepping the simulation rather than waiting on the clock.
+### Git hooks
+
+Run `npm run hooks:install` once after cloning (or `npm install`, which invokes
+the `prepare` script) to point Git's `core.hooksPath` at `.githooks/` via
+`scripts/install-hooks.mjs`. The installer uses only Node built-ins, exits
+cleanly in CI or outside a git working tree, and preserves any existing
+different `core.hooksPath` or active executable hooks in Git's default hooks
+directory unless you opt in with `npm run hooks:install -- --force`.
+
+- **`.githooks/pre-commit`**: runs `node --check` on staged `.js` and `.mjs`
+  files so syntax errors are caught before a commit is created.
+- **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
+  (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
+  available (failing with a reminder to set `CHROME_PATH` if missing) and run
+  both `npm run check` and `npm test`. Pushes to non-`main` branches run
+  `npm run check` to stay fast while still catching syntax errors.
+
+`npm test` runs `scripts/test.mjs` in two phases. First, it automatically
+discovers every `*.mjs` file directly in `test/` and runs those pure-Node unit
+tests in parallel in isolated child processes (defaulting to up to 4 workers;
+override with `TEST_CONCURRENCY`). Adding a new unit test file under `test/` is
+picked up automatically without editing `package.json`. Shared non-test helper
+modules are excluded from unit discovery so they are never executed or counted
+as passing tests: place helpers under a subdirectory such as `test/helpers/` or
+use the `*.helper.mjs`, `*-loader.mjs`, or `*E2E.mjs` suffix conventions
+(`test/speedrun.mjs`, `test/helpers.mjs`, and `test/three-loader.mjs` are also
+explicitly excluded).
+
+After the unit tests finish, `scripts/test.mjs` runs the headless-Chrome
+playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — even if a unit
+test failed, so all failures surface in one run (use `npm run test:unit` or
+`npm test -- --unit` to skip the browser phase, or `npm run test:e2e` to run
+only the browser phase). It needs a local Chrome or Chromium; set `CHROME_PATH`
+if it is somewhere unusual. After the expedition it reuses the same Chrome for
+`test/skyRunE2E.mjs`, which loads `#/sky` and checks the picker, filters, hash
+routes, every twist's scenery kit and HUD gauge, and the finish, personal-best
+and ghost lifecycle, stepping the simulation rather than waiting on the clock.
 
 The lifecycle pass also runs `test/frontierE2E.mjs` with a synthetic
 standard-mapping DualSense. It starts Last Light, checks the pack, flies
@@ -67,8 +94,10 @@ time budgets:
 | `SPEEDRUN_START_MS` | 30000 | Chrome starting its DevTools endpoint |
 | `SPEEDRUN_LOAD_MS` | 120000 | the scene loading |
 | `SPEEDRUN_TIMEOUT_MS` | 180000 | the in-world run |
+| `SPEEDRUN_DIAGNOSTICS_DIR` | _(unset)_ | directory for `failure.png` and `diagnostics.json` on E2E failure or timeout |
+| `SPEEDRUN_FAILURE_SCREENSHOT_MS` | 15000 | bounded timeout for best-effort failure screenshot capture |
 
-Set `SPEEDRUN_NO_SANDBOX=1` to launch Chrome with `--no-sandbox` (containers; it is implied in CI and as root). `node test/speedrun.mjs --watch` shows the run in a visible window, and `--screenshots <dir>` saves screenshots there.
+Set `SPEEDRUN_NO_SANDBOX=1` to launch Chrome with `--no-sandbox` (containers; it is implied in CI and as root). `node test/speedrun.mjs --watch` shows the run in a visible window, and `--screenshots <dir>` saves the six verification screenshots on a passing run. Set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` to capture `failure.png` and `diagnostics.json` whenever a check fails, a page/HTTP error occurs, or the run times out (CI sets this automatically and uploads the directory on failure, while also emitting `::error::` annotations and a Markdown summary to `$GITHUB_STEP_SUMMARY`).
 
 ```bash
 SPEEDRUN_START_MS=60000 SPEEDRUN_LOAD_MS=180000 SPEEDRUN_TIMEOUT_MS=600000 npm test

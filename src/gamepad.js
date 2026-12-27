@@ -280,7 +280,8 @@ export class GamepadInput {
     if (lx || ly || rx || ry || down.some(Boolean)) this._setActive(true);
 
     const menuOpen = this.menu.open;
-    const modalOpen = !menuOpen && this.ui.hasOpenModal();
+    const panelOpen = Boolean(this.ui.panel && !this.ui.panel.hidden);
+    const modalOpen = !menuOpen && !panelOpen && this.ui.hasOpenModal();
     this._navCooldown = Math.max(0, this._navCooldown - dt);
 
     if (menuOpen || modalOpen) this._releaseAll();
@@ -305,7 +306,7 @@ export class GamepadInput {
       if ((pressed(1) || pressed(9)) && this.menu.pauseOpen) this.onPause(false);
     } else if (modalOpen) {
       this._modal(pressed, lx, ly, ry, dt);
-    } else if (this.active && this.ui.panel && !this.ui.panel.hidden) {
+    } else if (this.active && panelOpen) {
       this._releaseAll();
       this._panel(pressed, lx, ly, ry, dt);
     } else {

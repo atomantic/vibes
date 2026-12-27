@@ -160,11 +160,11 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     controls, camera, starship, room, pod, ship, rover, shuttle, spaceMiner, sound,
     outside, space, interactables, life, codex, ui,
     missions, orbs, circuit, finale, synth, echoShards, bell, eva, settings,
-    fauna, leviathan, leapOff, getSun, pack, deposits, wardens, gear, exoFx, biomes,
+    fauna, leviathan, leapOff, getSun, pack, deposits, wardens, gear, exoFx, biomes, sunShadow,
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount,
     vault, rideLift, intro, comms, crew,
-    setRealm, tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
+    tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
   } = ctx;
 
   const hud = overlay ? createOverlay() : null;
@@ -433,7 +433,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     }
 
     let cueFailure = null;
-    let triggered = false;
+    let triggered;
     if (expectCue && sound && typeof sound.play === 'function') {
       const played = [];
       let pristine = false;
@@ -2296,6 +2296,70 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       ],
       { expectZone: 'outdoors', tol: 1.2 },
     );
+
+    // Real main.js -> SunShadow invalidation integration: stationary frames skip redraws,
+    // and one-frame caster edits on a throttled frame still trigger a shadow refresh.
+    if (sunShadow && outside?.sun?.shadow) {
+      for (let i = 0; i < sunShadow.every + 1; i++) tickWorld(0);
+      outside.sun.shadow.needsUpdate = false;
+      let stationaryRedrew = false;
+      for (let i = 0; i < sunShadow.every + 2; i++) {
+        tickWorld(0);
+        if (outside.sun.shadow.needsUpdate) stationaryRedrew = true;
+      }
+
+      // Align to a throttled frame, edit rover position for one frame only, then stay still.
+      while (sunShadow.every > 1 && (sunShadow.frame % sunShadow.every) === 0) {
+        outside.sun.shadow.needsUpdate = false;
+        tickWorld(0);
+      }
+      const origRoverX = rover.x;
+      outside.sun.shadow.needsUpdate = false;
+      rover.x = origRoverX + 0.5;
+      rover.place();
+      tickWorld(0);
+      const redrewOnThrottled = outside.sun.shadow.needsUpdate;
+      let redrewAfterThrottle = false;
+      for (let i = 0; i < sunShadow.every; i++) {
+        tickWorld(0);
+        if (outside.sun.shadow.needsUpdate) {
+          redrewAfterThrottle = true;
+          break;
+        }
+      }
+      rover.x = origRoverX;
+      rover.place();
+      for (let i = 0; i < sunShadow.every + 1; i++) tickWorld(0);
+      outside.sun.shadow.needsUpdate = false;
+      let redrewAfterSettle = false;
+      for (let i = 0; i < sunShadow.every + 2; i++) {
+        tickWorld(0);
+        if (outside.sun.shadow.needsUpdate) redrewAfterSettle = true;
+      }
+
+      // Same for a one-frame shuttle rotation edit on a throttled frame.
+      while (sunShadow.every > 1 && (sunShadow.frame % sunShadow.every) === 0) {
+        outside.sun.shadow.needsUpdate = false;
+        tickWorld(0);
+      }
+      const origShipRotY = ship.group.rotation.y;
+      outside.sun.shadow.needsUpdate = false;
+      ship.group.rotation.y = origShipRotY + 0.15;
+      tickWorld(0);
+      let shipRedrewAfterThrottle = outside.sun.shadow.needsUpdate;
+      for (let i = 0; i < sunShadow.every && !shipRedrewAfterThrottle; i++) {
+        tickWorld(0);
+        if (outside.sun.shadow.needsUpdate) shipRedrewAfterThrottle = true;
+      }
+      ship.group.rotation.y = origShipRotY;
+      for (let i = 0; i < sunShadow.every + 1; i++) tickWorld(0);
+
+      record(
+        'Shadows: stationary surface frames skip redraws and throttled caster edits refresh',
+        !stationaryRedrew && !redrewOnThrottled && redrewAfterThrottle && !redrewAfterSettle && shipRedrewAfterThrottle,
+        `stationary=${stationaryRedrew} throttled=${redrewOnThrottled} after=${redrewAfterThrottle} settle=${redrewAfterSettle} ship=${shipRedrewAfterThrottle}`,
+      );
+    }
 
     // Board Rover via gaze interactable, drive it, toggle headlights, exit
     const roverAct = actionFor();
@@ -5490,6 +5554,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         && Math.hypot(b.x - o.x, b.z - o.z) < o.r + b.r + 0.35));
       record('Jetpack: all mushroom crowns clear the landmarks', caps.length === 54 && !obstructed.length,
         `${caps.length} caps · blocked IDs [${obstructed.map((o) => o.mushroom).join(', ')}]`);
+      const lead = fauna.herd.members[0].pos;
+      controls.teleport(groundAt(lead.x + 16, lead.z), 0);
+      simStep(0.02);
       const strider = fauna.obstacles.find((o) => o.species === 'strider' && o.part === 'body');
       const blocked = !controls.canStandAt(strider.x, strider.y, strider.z);
       const back = controls.floorAt(strider.x, strider.z, { near: strider.y1 + 1 });

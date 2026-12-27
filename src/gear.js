@@ -286,6 +286,7 @@ export class Gear {
     const { pack, controls } = this;
     const sk = computeSkillMods(pack.codex);
     this.skillMods = sk;
+    controls.paceMul = sk.speedMul;
     controls.jetBurn = (pack.built('tanks') ? 6.4 : 3.6) * sk.jetMul;
     controls.jetPower = (pack.built('nozzles') ? 1.3 : 1) * (sk.jetMul > 1 ? 1.12 : 1);
     const phase = pack.built('phase');
@@ -413,7 +414,7 @@ export class Gear {
     this._drawCaches(dt);
     this.paused = paused;
     if (paused) dt = 0;
-    if (!allowed) { this._letGo(); controls.triggerTouch = false; } // the FIRE button has gone from under the thumb
+    if (!allowed) { this._letGo(); if (controls.mode === 'walk') controls.triggerTouch = false; } // the FIRE button has gone from under the thumb
     camera.updateMatrixWorld();
     camera.getWorldDirection(this._dir);
     if (this.ready && assist && this.tool === 'blaster') this._assistAim();
@@ -424,7 +425,7 @@ export class Gear {
 
     const pull = this.ready && controls.trigger, pressed = pull && !this._was;
     this._was = pull;
-    const adsOn = this.ready && controls.aiming;
+    const adsOn = this.ready && controls.adsActive;
     if (adsOn && !this._wasAds) this.sound.play('visorZoom', { gain: 0.45 });
     this._wasAds = adsOn;
     this._cool -= dt; this._lanceCool -= dt; this._fullT -= dt;
@@ -475,7 +476,8 @@ export class Gear {
     }
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
     const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= 0.42 || this.jammed);
-    const visorActive = controls.aiming && allowed;
+    this.canVent = canVent;
+    const visorActive = controls.adsActive && allowed;
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
       canVent, overclock: this._overclockT > 0 ? this._overclockT / 3.5 : 0,
@@ -574,7 +576,7 @@ export class Gear {
 
   // How far the view ray runs before it meets the ground or a mesa.
   cover(origin, dir, range) {
-    return this.controls?.obstacles ? traceCover(this.controls.obstacles, origin, dir, range) : null;
+    return this.controls?.obstacles ? traceCover(this.controls._getObstacleIndex?.() ?? this.controls.obstacles, origin, dir, range) : null;
   }
 
   _reach(range, step = 0.75) {

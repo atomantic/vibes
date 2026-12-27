@@ -5,6 +5,7 @@ import { SYSTEM_BY_ID } from './galaxyMap.js';
 import { loadDispatches } from './lastLight.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES } from './inventory.js';
+import { storage, CODEX_BACKUP_KEY } from './storage.js';
 
 const CODEX_KEY = 'solistation-codex-v1';
 
@@ -274,7 +275,7 @@ export class Codex {
     // Called by reload() before onChange so owners can re-sync derived state
     // (mission chapters) without replaying notifications for it.
     this.onReload = () => {};
-    this._load();
+    if (this.persist) this._load();
     // Another tab of this origin wrote or erased the codex: adopt its state so
     // this tab's next _save() does not overwrite newer progress with a stale
     // snapshot or resurrect an erased expedition. key === null is clear().
@@ -294,6 +295,7 @@ export class Codex {
       else this[k] = new Set();
     }
     this._expedition = null; // id of the stored expedition; reset() starts a new one
+    this._unknown = {};
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
     loadDispatches(this);
@@ -333,19 +335,20 @@ export class Codex {
   // _save() builds on it instead of overwriting it with a stale snapshot.
   syncFromStorage() {
     if (!this.persist) return;
-    let raw;
-    try { raw = localStorage.getItem(CODEX_KEY); } catch { return; }
-    if (raw !== this._stored) this.reload();
+    const res = storage.getItem(CODEX_KEY, { suppressStatus: true });
+    if (!res.ok) return;
+    if (res.value !== this._stored) this.reload();
   }
 
   _load() {
-    try {
-      const raw = localStorage.getItem(CODEX_KEY);
-      this._stored = raw; // what syncFromStorage() compares the store against
-      if (!raw) return;
-      const d = JSON.parse(raw);
-      if (!d || typeof d !== 'object') return;
-      if (typeof d.expedition === 'string') this._expedition = d.expedition;
+    const res = storage.getJSON(CODEX_KEY, { quarantine: true, backupKey: CODEX_BACKUP_KEY });
+    this._stored = res.raw; // what syncFromStorage() compares the store against
+    if (!res.ok || !res.value || typeof res.value !== 'object' || Array.isArray(res.value)) return;
+    const d = res.value;
+    // Carry future fields through saves without exposing unknown items to gameplay.
+    const { pack: storedPack, ...fields } = d;
+    this._unknown = { ...fields, pack: {} };
+    if (typeof d.expedition === 'string') this._expedition = d.expedition;
       for (const k of ['visitedSystems', 'fieldSurveys']) {
         if (!Array.isArray(d[k])) continue;
         for (const id of d[k]) {
@@ -393,7 +396,11 @@ export class Codex {
         this.milestones.delete('tinkerer');
       }
       if (Array.isArray(d.caches)) d.caches.forEach((v) => this.caches.add(v));
-      if (d.pack && typeof d.pack === 'object') for (const id of Object.keys(ITEMS)) if (isCount(d.pack[id])) this.pack[id] = d.pack[id];
+      if (storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)) {
+        this._unknown.pack = Object.fromEntries(Object.entries(storedPack).filter(([id, count]) =>
+          !Object.hasOwn(ITEMS, id) && isCount(count)));
+        for (const id of Object.keys(ITEMS)) if (isCount(storedPack[id])) this.pack[id] = storedPack[id];
+      }
       if (Array.isArray(d.gear)) d.gear.forEach((v) => this.gear.add(v));
       // The jetpack used to come with the suit: an expedition that had already
       // been outside keeps it.
@@ -406,60 +413,57 @@ export class Codex {
       if (d.medScanned) this.medScanned = true;
       if (d.hydroMisted) this.hydroMisted = true;
       if (d.wreckSalvaged) this.wreckSalvaged = true;
-      this.armory = readArmory(d.armory);
-      loadDispatches(this, d);
-    } catch { /* ignore storage errors */ }
+    this.armory = readArmory(d.armory);
+    loadDispatches(this, d);
   }
 
   _save() {
     if (!this.persist) return;
-    try {
-      // Saves from before expedition ids get one on their first write.
-      this._expedition ??= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-      const raw = JSON.stringify({
-        expedition: this._expedition,
-        zones: [...this.zones],
-        crystals: [...this.crystals],
-        crystalTypes: [...this.crystalTypes],
-        logs: [...this.logs],
-        milestones: [...this.milestones],
-        gates: [...this.gates],
-        hullNodes: [...this.hullNodes],
-        lastCrystal: this.lastCrystal,
-        orbBest: this.orbBest,
-        orbBestStreak: this.orbBestStreak,
-        goldenGoals: this.goldenGoals,
-        roverBestSec: this.roverBestSec,
-        circuitMedals: [...this.circuitMedals],
-        echoShards: [...this.echoShards],
-        starCatches: [...this.starCatches],
-        resonance: [...this.resonance],
-        songs: [...this.songs],
-        heard: [...this.heard],
-        scannedBio: [...this.scannedBio],
-        skills: [...this.skills],
-        gear: [...this.gear],
-        upgrades: [...this.upgrades],
-        caches: [...this.caches],
-        pack: this.pack,
-        armory: this.armory,
-        dispatches: [...this.dispatches],
-        dials: this.dials,
-        visitedSystems: [...this.visitedSystems],
-        fieldSurveys: [...this.fieldSurveys],
-        roosts: [...this.roosts],
-        bellStrikes: this.bellStrikes,
-        synthCalibrated: this.synthCalibrated,
-        finaleCompleted: this.finaleCompleted,
-        crewMet: this.crewMet,
-        podHoloCycled: this.podHoloCycled,
-        medScanned: this.medScanned,
-        hydroMisted: this.hydroMisted,
-        wreckSalvaged: this.wreckSalvaged,
-      });
-      localStorage.setItem(CODEX_KEY, raw);
-      this._stored = raw;
-    } catch { /* ignore */ }
+    // Saves from before expedition ids get one on their first write.
+    this._expedition ??= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const res = storage.setJSON(CODEX_KEY, {
+      ...this._unknown,
+      expedition: this._expedition,
+      zones: [...this.zones],
+      crystals: [...this.crystals],
+      crystalTypes: [...this.crystalTypes],
+      logs: [...this.logs],
+      milestones: [...this.milestones],
+      gates: [...this.gates],
+      hullNodes: [...this.hullNodes],
+      lastCrystal: this.lastCrystal,
+      orbBest: this.orbBest,
+      orbBestStreak: this.orbBestStreak,
+      goldenGoals: this.goldenGoals,
+      roverBestSec: this.roverBestSec,
+      circuitMedals: [...this.circuitMedals],
+      echoShards: [...this.echoShards],
+      starCatches: [...this.starCatches],
+      resonance: [...this.resonance],
+      songs: [...this.songs],
+      heard: [...this.heard],
+      scannedBio: [...this.scannedBio],
+      skills: [...this.skills],
+      gear: [...this.gear],
+      upgrades: [...this.upgrades],
+      caches: [...this.caches],
+      pack: { ...this._unknown.pack, ...this.pack },
+      armory: this.armory,
+      dispatches: [...this.dispatches],
+      dials: this.dials,
+      visitedSystems: [...this.visitedSystems],
+      fieldSurveys: [...this.fieldSurveys],
+      roosts: [...this.roosts],
+      bellStrikes: this.bellStrikes,
+      synthCalibrated: this.synthCalibrated,
+      finaleCompleted: this.finaleCompleted,
+      crewMet: this.crewMet,
+      podHoloCycled: this.podHoloCycled,
+      medScanned: this.medScanned,
+      hydroMisted: this.hydroMisted,
+      wreckSalvaged: this.wreckSalvaged,
+    });
+    if (res.ok) this._stored = res.raw;
   }
 
   markHeard(id) {
@@ -502,7 +506,8 @@ export class Codex {
     this.pinnedWaypoint = null;
     this.orbScore = 0;
     if (this.persist) {
-      try { localStorage.removeItem(CODEX_KEY); this._stored = null; } catch { /* ignore */ }
+      const res = storage.removeItem(CODEX_KEY);
+      if (res.ok) this._stored = null;
     }
     this.onChange();
   }

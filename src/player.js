@@ -383,17 +383,14 @@ export class PlayerRig {
     this._aimBlend = 0;
     this._scanPing = 0;
     this._recoil = 0;
-    this._tmpTip = new THREE.Vector3();
 
     scene?.add(this.root);
 
     // Asynchronously upgrade procedural meshes with our Blender-sculpted AAA GLB when in browser!
     if (glbUrl && typeof fetch === 'function' && typeof window !== 'undefined') {
-      this._glbReady = loadGLB(glbUrl, this._glbOpts())
+      loadGLB(glbUrl, this._glbOpts())
         .then((res) => this._mountGLBParts(res.parts))
         .catch(() => false);
-    } else {
-      this._glbReady = Promise.resolve(false);
     }
   }
 

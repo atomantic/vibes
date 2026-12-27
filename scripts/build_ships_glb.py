@@ -25,9 +25,16 @@ Interior Walkability & Cockpit Screen Clearance Guarantee:
 """
 import math
 import os
+import sys
 import bpy
 import bmesh
 from mathutils import Vector, Matrix, Euler
+
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from blender_glb_helpers import export_glb, link_and_finalize, make_mat
 
 ASSETS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "src", "assets")
@@ -44,53 +51,9 @@ def reset_scene():
         "accent": make_mat("ship_accent", (0.22, 0.78, 0.74, 1.0), metallic=0.22, roughness=0.36),
         "metal": make_mat("ship_metal", (0.58, 0.61, 0.70, 1.0), metallic=0.82, roughness=0.26),
         "canopy": make_mat("ship_canopy", (0.38, 0.85, 0.96, 0.24), metallic=0.10, roughness=0.08),
-        "glow": make_mat("ship_glow", (0.49, 0.96, 1.0, 1.0), metallic=0.0, roughness=0.1, emission=(0.49, 0.96, 1.0, 1.0)),
+        "glow": make_mat("ship_glow", (0.49, 0.96, 1.0, 1.0), metallic=0.0, roughness=0.1, emission=(0.49, 0.96, 1.0, 1.0), emission_strength=3.0),
     }
     return scene, mats
-
-
-def make_mat(name, rgba, metallic=0.1, roughness=0.4, emission=None):
-    m = bpy.data.materials.new(name=name)
-    m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = rgba
-    bsdf.inputs["Metallic"].default_value = metallic
-    bsdf.inputs["Roughness"].default_value = roughness
-    if rgba[3] < 0.99:
-        bsdf.inputs["Alpha"].default_value = rgba[3]
-        if hasattr(m, "blend_method"):
-            m.blend_method = "BLEND"
-    if emission:
-        bsdf.inputs["Emission Color"].default_value = emission
-        bsdf.inputs["Emission Strength"].default_value = 3.0
-    return m
-
-
-def link_and_finalize(scene, name, bm, mat, bevel=0.0, subdiv=0, smooth=True):
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    obj = bpy.data.objects.new(name, mesh)
-    scene.collection.objects.link(obj)
-    obj.data.materials.append(mat)
-    if bevel > 0:
-        mod = obj.modifiers.new("Bevel", "BEVEL")
-        mod.width = bevel
-        mod.segments = 2
-        mod.limit_method = "ANGLE"
-        mod.angle_limit = math.radians(30)
-    if subdiv > 0:
-        mod = obj.modifiers.new("Subsurf", "SUBSURF")
-        mod.levels = subdiv
-        mod.render_levels = subdiv
-    bpy.context.view_layer.objects.active = obj
-    for mod in list(obj.modifiers):
-        bpy.ops.object.modifier_apply(modifier=mod.name)
-    if smooth:
-        for p in obj.data.polygons:
-            p.use_smooth = True
-    return obj
 
 
 def make_box(scene, name, size, loc, rot=(0, 0, 0), mat=None, bevel=0.06, taper_x=1.0, taper_y=1.0, smooth=True):
@@ -107,7 +70,7 @@ def make_box(scene, name, size, loc, rot=(0, 0, 0), mat=None, bevel=0.06, taper_
     mat_rot = Euler(rot, "XYZ").to_matrix().to_4x4()
     mat_tr = Matrix.Translation(loc)
     bmesh.ops.transform(bm, matrix=mat_tr @ mat_rot, verts=bm.verts)
-    return link_and_finalize(scene, name, bm, mat, bevel=bevel, smooth=smooth)
+    return link_and_finalize(scene, name, bm, mat, bevel=bevel, smooth=smooth, bevel_angle_deg=30)
 
 
 def make_loft_x(scene, name, stations, mat, cap_front=True, cap_back=True, bevel=0.0, subdiv=0, smooth=True):
@@ -129,7 +92,7 @@ def make_loft_x(scene, name, stations, mat, cap_front=True, cap_back=True, bevel
         bm.faces.new(list(reversed(rings[0])))
     if cap_front:
         bm.faces.new(rings[-1])
-    return link_and_finalize(scene, name, bm, mat, bevel=bevel, subdiv=subdiv, smooth=smooth)
+    return link_and_finalize(scene, name, bm, mat, bevel=bevel, subdiv=subdiv, smooth=smooth, bevel_angle_deg=30)
 
 
 def oct_profile(x, half_w, z_bot, z_top, cham_b=0.25, cham_t=0.35, y_off=0.0):
@@ -169,7 +132,7 @@ def make_cyl_x(scene, name, x0, x1, r0, r1, y=0.0, z=0.0, segs=18, mat=None, cap
         bm.faces.new(list(reversed(ring0)))
     if cap1:
         bm.faces.new(ring1)
-    return link_and_finalize(scene, name, bm, mat, bevel=bevel, smooth=True)
+    return link_and_finalize(scene, name, bm, mat, bevel=bevel, smooth=True, bevel_angle_deg=30)
 
 
 def make_ring_x(scene, name, x, r_outer, r_inner, depth, y=0.0, z=0.0, segs=24, mat=None, tilt_y=0.0, tilt_x=0.0):
@@ -392,7 +355,7 @@ def build_fighter():
             bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
         bm.faces.new(list(reversed(r0)))
         bm.faces.new(r1)
-        link_and_finalize(scene, f"ftr_canard_{'p' if side > 0 else 's'}", bm, mats["accent"], bevel=0.03)
+        link_and_finalize(scene, f"ftr_canard_{'p' if side > 0 else 's'}", bm, mats["accent"], bevel=0.03, bevel_angle_deg=30)
 
     # Curved teardrop bubble canopy (cleanly clear of cockpit interior!)
     make_curved_canopy(scene, mats, "ftr", x0=3.0, x1=9.05, half_w=2.86, z_base=2.25, z_peak=4.42, style="fighter")
@@ -444,7 +407,7 @@ def build_fighter():
                 bm.faces.new((a[i], a[j], b[j], b[i]))
         bm.faces.new(list(reversed(rings[0])))
         bm.faces.new(rings[-1])
-        link_and_finalize(scene, f"ftr_wing_{'p' if side > 0 else 's'}", bm, mats["hull"], bevel=0.04)
+        link_and_finalize(scene, f"ftr_wing_{'p' if side > 0 else 's'}", bm, mats["hull"], bevel=0.04, bevel_angle_deg=30)
 
         # Accent wing chevron panel
         make_box(scene, f"ftr_wing_accent_{'p' if side > 0 else 's'}",
@@ -462,7 +425,7 @@ def build_fighter():
             bmf.faces.new((rb[i], rb[j], rt[j], rt[i]))
         bmf.faces.new(list(reversed(rb)))
         bmf.faces.new(rt)
-        link_and_finalize(scene, f"ftr_tipfin_{'p' if side > 0 else 's'}", bmf, mats["accent"], bevel=0.03)
+        link_and_finalize(scene, f"ftr_tipfin_{'p' if side > 0 else 's'}", bmf, mats["accent"], bevel=0.03, bevel_angle_deg=30)
         make_box(scene, f"ftr_nav_{'p' if side > 0 else 's'}", (1.6, 0.14, 0.14), (-8.4, side * 10.58, 2.95), mat=mats["glow"], bevel=0.01)
 
         # Wing-mounted Twin Pulse Cannon pod & barrel (matches cannons: [7.2, 1.35, +-5.8])
@@ -482,7 +445,7 @@ def build_fighter():
         bmt.faces.new((tb[i], tb[j], tt[j], tt[i]))
     bmt.faces.new(list(reversed(tb)))
     bmt.faces.new(tt)
-    link_and_finalize(scene, "ftr_dorsal_fin", bmt, mats["accent"], bevel=0.03)
+    link_and_finalize(scene, "ftr_dorsal_fin", bmt, mats["accent"], bevel=0.03, bevel_angle_deg=30)
     make_box(scene, "ftr_fin_beacon", (0.55, 0.16, 0.16), (-9.8, 0.0, 6.68), mat=mats["glow"], bevel=0.01)
 
     # Triple Vector Afterburner Array (matches plumes in src/ships.js!)
@@ -491,7 +454,8 @@ def build_fighter():
     make_thruster(scene, mats, "ftr_eng_stbd",   -10.25, -2.35, 1.55, radius=0.88, length=1.55)
 
     out = os.path.join(ASSETS_DIR, "ship_fighter.glb")
-    export_glb(out)
+    stats = export_glb(out)
+    print(f"Exported {os.path.basename(out)}: {stats['mesh_count']} meshes, {stats['poly_count']} polys, {stats['size_kb']:.1f} KB")
     return out
 
 
@@ -554,7 +518,7 @@ def build_explorer():
                 bm.faces.new((a[i], a[j], b[j], b[i]))
         bm.faces.new(list(reversed(rings[0])))
         bm.faces.new(rings[-1])
-        link_and_finalize(scene, f"exp_arm_{'p' if side > 0 else 's'}", bm, mats["hull"], bevel=0.05)
+        link_and_finalize(scene, f"exp_arm_{'p' if side > 0 else 's'}", bm, mats["hull"], bevel=0.05, bevel_angle_deg=30)
 
         # Cylindrical wingtip Solar Stabilizer Pod
         py = side * 8.8
@@ -611,7 +575,8 @@ def build_explorer():
     make_box(scene, "exp_tail_bridge", (1.2, 5.4, 0.42), (-9.4, 0.0, 2.95), mat=mats["accent"], bevel=0.05)
 
     out = os.path.join(ASSETS_DIR, "ship_explorer.glb")
-    export_glb(out)
+    stats = export_glb(out)
+    print(f"Exported {os.path.basename(out)}: {stats['mesh_count']} meshes, {stats['poly_count']} polys, {stats['size_kb']:.1f} KB")
     return out
 
 
@@ -738,7 +703,7 @@ def build_hauler():
             bmt.faces.new((r0[i], r0[j], r1[j], r1[i]))
         bmt.faces.new(list(reversed(r0)))
         bmt.faces.new(r1)
-        link_and_finalize(scene, f"hlr_tailfin_{sfx}", bmt, mats["accent"], bevel=0.04)
+        link_and_finalize(scene, f"hlr_tailfin_{sfx}", bmt, mats["accent"], bevel=0.04, bevel_angle_deg=30)
         make_box(scene, f"hlr_tail_glow_{sfx}", (0.55, 0.16, 0.16), (-10.0, side * 4.02, 6.18), mat=mats["glow"], bevel=0.01)
 
     # Quad Heavy Thruster Bank (2x2 stacked, matches plumes in src/ships.js!)
@@ -748,23 +713,9 @@ def build_hauler():
     make_thruster(scene, mats, "hlr_eng_tr", -10.8, -1.85, 2.70, radius=0.82, length=1.95)
 
     out = os.path.join(ASSETS_DIR, "ship_hauler.glb")
-    export_glb(out)
+    stats = export_glb(out)
+    print(f"Exported {os.path.basename(out)}: {stats['mesh_count']} meshes, {stats['poly_count']} polys, {stats['size_kb']:.1f} KB")
     return out
-
-
-def export_glb(path):
-    bpy.ops.export_scene.gltf(
-        filepath=path,
-        export_format="GLB",
-        export_yup=True,
-        export_apply=True,
-        export_materials="EXPORT",
-        export_normals=True,
-    )
-    size_kb = os.path.getsize(path) / 1024.0
-    objs = [o for o in bpy.data.objects if o.type == "MESH"]
-    tris = sum(len(o.data.polygons) for o in objs)
-    print(f"Exported {os.path.basename(path)}: {len(objs)} meshes, {tris} polys, {size_kb:.1f} KB")
 
 
 if __name__ == "__main__":

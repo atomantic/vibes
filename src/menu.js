@@ -5,6 +5,19 @@
 import { trapFocus, releaseFocus } from './focusTrap.js';
 import { isTouch } from './touchText.js';
 import { PAD_GLYPHS } from './gamepad.js';
+import { storage, STORAGE_STATES } from './storage.js';
+
+const STORAGE_BADGES = {
+  [STORAGE_STATES.OK]: 'LOCAL SAVE',
+  [STORAGE_STATES.UNAVAILABLE]: 'SESSION ONLY',
+  [STORAGE_STATES.QUOTA_EXCEEDED]: 'STORAGE FULL',
+  [STORAGE_STATES.CORRUPT]: 'SAVE CORRUPT',
+};
+
+const STORAGE_NOTES = {
+  [STORAGE_STATES.UNAVAILABLE]: 'Browser storage is blocked — progress lasts for this session only.',
+  [STORAGE_STATES.QUOTA_EXCEEDED]: 'Browser storage is full — new progress cannot be saved to disk.',
+};
 
 // Action, keyboard, gamepad builder(g), touch. The table shows touch or keyboard, never both.
 function controlRows(profile = 'xbox') {
@@ -13,10 +26,10 @@ function controlRows(profile = 'xbox') {
     ['Move · sprint', 'W A S D · Shift', `Left stick · ${g.L3}`, 'Push left thumb further'],
     ['Look · change view', 'Mouse or arrows · V', `Right stick · ${g.R3}`, 'Right thumb'],
     ['Jump · jetpack · climb', 'Space (hold for jets)', `${g.A} (hold for jets)`, 'JUMP · UP'],
-    ['Exo-dash · slide or slam', 'Z · C', `${g.RB} · ${g.B} outdoors`, '—'],
+    ['Exo-dash · slide or slam', 'Z · C', `${g.RB} · ${g.B} outdoors`, 'DASH · SLIDE / SLAM'],
     ['Draw or holster tool', '1 · 2 · 3 · wheel', `${g.Y} outdoors · ${g.B} indoors`, 'Tool icons'],
-    ['Vent hot tool / cycle', 'R', `${g.Y} outdoors`, '—'],
-    ['Use tool · aim / visor', 'Left mouse or X · right mouse or 4', `${g.RT} · ${g.LT}`, 'MINE · FIRE · HOOK'],
+    ['Vent hot tool / cycle', 'R', `${g.Y} outdoors`, 'VENT (when hot) · Tool icons'],
+    ['Use tool · aim / visor', 'Left mouse or X · right mouse, 4, or Alt', `${g.RT} · ${g.LT}`, 'MINE · FIRE · HOOK'],
     ['Field pack · change tabs', 'B · arrows', `↑ outdoors or ${g.LT} inside · ${g.LB}/${g.RB}`, 'Bag icon'],
     ['Interact · scan · rover · arcade', 'E', g.X, 'Tap it, or the blue button'],
     ['Pilot seat · dock', 'F', g.Y, 'SEAT · DOCK'],
@@ -24,17 +37,17 @@ function controlRows(profile = 'xbox') {
     ['Starcatch (reticle on comet head)', 'G', g.R3, 'STARCATCH'],
     ['Transit · EVA lamp', 'T · L', `${g.RB} on pad or in EVA`, 'TRANSIT · LAMP'],
     ['Rover drive / turbo · reverse', 'W / Shift · S', `${g.RT} / full pull · ${g.LT}`, 'Push left thumb further'],
-    ['Rover drift · turret · lights', 'X · mouse or 1 · L', `${g.B} · ${g.RB} · ${g.Y}`, '—'],
+    ['Rover drift · turret · lights', 'X · mouse or 1 · L', `${g.B} · ${g.RB} · ${g.Y}`, 'DRIFT · FIRE · LIGHTS'],
     ['Fly · descend · brake', 'W A S D · Shift · X', `Left stick · ↓ · ${g.LT}`, 'Left thumb · DOWN'],
     ['Boost · barrel roll · light', 'R · Z · L', `${g.B} · ${g.RB} · ${g.L3}`, 'Push left thumb further'],
-    ['Fire · missiles · swap weapon', 'Left / right mouse · C', `${g.RT} · ← · ${g.X}`, '—'],
-    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'Galaxy'],
+    ['Fire · missiles · swap weapon', 'Left / right mouse · C', `${g.RT} · ← · ${g.X}`, 'FIRE · MISSILE · SWAP'],
+    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'Pause menu'],
     ['Survey map · select · pin', 'N · ←/→ · Enter', `← on surface · ${g.LB}/${g.RB} · ${g.X}`, 'MAP · tap'],
     ['Field Survey Codex', 'K', `Hold ${g.LT}, then ↑ outdoors`, 'SURVEY'],
     ['Tracker · crystal synth', 'J · H', '↑ indoors · ↓ on foot', '◆ goal · pause menu'],
     ['Photo · outside view', 'P · O', '→ · ← on Shearwater', 'Pause menu · Settings'],
-    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Hub'],
-    ['Mission help · pause', '? · Esc', 'Hub → World · Hub → Pause', 'HELP · ❚❚'],
+    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Pause menu'],
+    ['Mission help · pause', '? · Esc', 'Hub → World · Hub → Pause', 'Pause menu · ❚❚'],
   ];
 }
 
@@ -47,14 +60,24 @@ export class Menu {
     this.titleEl = $('titleScreen');
     this.pauseEl = $('pauseMenu');
     this.titleStatus = $('titleStatus');
+    this.storageBadge = $('titleStorageBadge');
+    this.storageNote = $('titleStorageNote');
+    this.recoveryBanner = $('titleRecoveryBanner');
+    this.recoveryCopyBtn = $('titleRecoveryCopy');
+    this.recoveryDownloadBtn = $('titleRecoveryDownload');
+    this.recoveryResetBtn = $('titleRecoveryReset');
     this.continueBtn = $('titleContinue');
     this.newBtn = $('titleNew');
+    this.operationBtn = $('titleOperation');
     this.replayBtn = $('titleReplay');
     this.fullscreenBtns = [$('titleFullscreen'), $('pauseFullscreen')].filter(Boolean);
     this._confirmNew = false;
     this._hasSave = false;
     this._padProfile = 'xbox';
+    this._copyTimer = 0;
+    this._downloadTimer = 0;
     this._renderControlsTable();
+    this.setStorageStatus(storage.status);
 
     const on = (id, fn) => $(id)?.addEventListener('click', fn);
     this.newBtn.addEventListener('blur', () => {
@@ -63,8 +86,12 @@ export class Menu {
       this.newBtn.textContent = 'New expedition';
       this.newBtn.classList.remove('danger');
     });
-    on('titleContinue', () => handlers.onStart('continue'));
+    on('titleContinue', () => {
+      if (storage.writeLocked) return;
+      handlers.onStart('continue');
+    });
     on('titleNew', () => {
+      if (storage.writeLocked) return;
       if (this._hasSave && !this._confirmNew) {
         this._confirmNew = true;
         this.newBtn.textContent = 'Erase progress and start over?';
@@ -73,10 +100,22 @@ export class Menu {
       }
       handlers.onStart('new');
     });
-    on('titleOperation', () => handlers.onOperation());
-    on('titleReplay', () => handlers.onStart('replay'));
+    on('titleOperation', () => {
+      if (storage.writeLocked) return;
+      handlers.onOperation();
+    });
+    on('titleReplay', () => {
+      if (storage.writeLocked) return;
+      handlers.onStart('replay');
+    });
     on('titleHow', () => this._showTitleControls(true));
     on('titleClose', () => this._showTitleControls(false));
+    on('titleRecoveryCopy', () => this._copyCorruptBackup());
+    on('titleRecoveryDownload', () => this._downloadCorruptBackup());
+    on('titleRecoveryReset', () => {
+      handlers.onClearCorruptSave?.();
+      if (this.titleOpen) this.newBtn?.focus({ preventScroll: true });
+    });
     this.titleEl.addEventListener('keydown', e => {
       if (e.code === 'Escape' && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
       if (e.code.startsWith('Arrow')) {
@@ -91,8 +130,11 @@ export class Menu {
     on('pauseCodex', () => handlers.onCodex());
     on('pauseOperation', () => handlers.onReceiver());
     on('pausePack', () => handlers.onPack());
+    on('pauseSkills', () => handlers.onSkills?.());
+    on('pauseGalaxy', () => handlers.onGalaxy?.());
     on('pauseSynth', () => handlers.onSynth());
     on('pausePhoto', () => handlers.onPhoto());
+    on('pauseHelp', () => handlers.onHelp?.());
     on('pauseBay', () => handlers.onBay());
     on('pauseTitle', () => handlers.onTitle());
     for (const btn of this.fullscreenBtns) btn.addEventListener('click', () => this.toggleFullscreen());
@@ -164,6 +206,7 @@ export class Menu {
   showTitle(save) {
     if (!this.titleEl) return;
     this._renderSave(save);
+    this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
     if (this.pauseEl) {
       this.pauseEl.hidden = true;
@@ -172,7 +215,107 @@ export class Menu {
     this.titleEl.hidden = false;
     this.titleEl.classList.remove('leaving');
     this._sync();
-    trapFocus(this.titleEl, { initial: save ? this.continueBtn : this.newBtn, returnTo: null });
+    const initial = storage.writeLocked
+      ? (this.recoveryCopyBtn || this.recoveryResetBtn)
+      : (save ? this.continueBtn : this.newBtn);
+    trapFocus(this.titleEl, { initial, returnTo: null });
+  }
+
+  setStorageStatus(status = storage.status) {
+    const state = Object.hasOwn(STORAGE_BADGES, status) ? status : STORAGE_STATES.OK;
+    const locked = state === STORAGE_STATES.CORRUPT || storage.writeLocked;
+    if (this.storageBadge) {
+      this.storageBadge.textContent = STORAGE_BADGES[state];
+      this.storageBadge.dataset.status = state;
+    }
+    if (this.storageNote) {
+      const note = STORAGE_NOTES[state] || '';
+      this.storageNote.textContent = note;
+      this.storageNote.hidden = !note;
+    }
+    for (const btn of [this.continueBtn, this.newBtn, this.operationBtn, this.replayBtn]) {
+      if (!btn) continue;
+      btn.disabled = locked;
+      if (locked) btn.setAttribute('aria-disabled', 'true');
+      else btn.removeAttribute('aria-disabled');
+    }
+    if (locked && this._confirmNew && this.newBtn) {
+      this._confirmNew = false;
+      this.newBtn.textContent = this._hasSave ? 'New expedition' : 'Begin expedition';
+      this.newBtn.classList.remove('danger');
+    }
+    if (this.recoveryBanner) {
+      const wasVisible = !this.recoveryBanner.hidden;
+      const show = state === STORAGE_STATES.CORRUPT;
+      this.recoveryBanner.hidden = !show;
+      if (this.titleOpen) {
+        const active = document.activeElement;
+        if (locked && active?.disabled && this.titleEl.contains(active)) {
+          (this.recoveryCopyBtn || this.recoveryResetBtn)?.focus({ preventScroll: true });
+        } else if (wasVisible && !show && this.recoveryBanner.contains(active)) {
+          (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  _getCorruptBackup() {
+    return this.handlers.getCorruptBackup?.() ?? storage.corruptBackup ?? '';
+  }
+
+  _copyCorruptBackup() {
+    const btn = this.recoveryCopyBtn;
+    if (!btn) return;
+    const raw = this._getCorruptBackup();
+    const flash = (label) => {
+      btn.textContent = label;
+      clearTimeout(this._copyTimer);
+      this._copyTimer = setTimeout(() => { btn.textContent = 'Copy backup'; }, 2000);
+    };
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = raw;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand?.('copy');
+        ta.remove();
+        flash(ok ? 'Copied backup' : 'Copy failed');
+      } catch {
+        flash('Copy failed');
+      }
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(raw).then(() => flash('Copied backup'), fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
+  _downloadCorruptBackup() {
+    const btn = this.recoveryDownloadBtn;
+    const raw = this._getCorruptBackup();
+    try {
+      const blob = new Blob([raw], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'solistation-save-backup.txt';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (btn) {
+        btn.textContent = 'Downloaded';
+        clearTimeout(this._downloadTimer);
+        this._downloadTimer = setTimeout(() => { btn.textContent = 'Download backup'; }, 2000);
+      }
+    } catch {
+      if (btn) btn.textContent = 'Download failed';
+    }
   }
 
   // Another tab changed the stored expedition while the title is open: redraw
@@ -182,7 +325,12 @@ export class Menu {
     if (!this.titleOpen) return;
     const had = document.activeElement;
     this._renderSave(save);
-    if (had?.hidden && this.titleEl.contains(had)) this.newBtn.focus({ preventScroll: true });
+    if ((had?.hidden || had?.disabled) && this.titleEl.contains(had)) {
+      const target = storage.writeLocked
+        ? (this.recoveryCopyBtn || this.recoveryResetBtn)
+        : (this._hasSave ? this.continueBtn : this.newBtn);
+      target?.focus({ preventScroll: true });
+    }
   }
 
   _renderSave(save) {
@@ -245,9 +393,10 @@ export class Menu {
   activate() {
     const root = this.titleOpen ? this.titleEl : this.pauseOpen ? this.pauseEl : null;
     if (!root) return;
-    const el = root.contains(document.activeElement) && document.activeElement.matches(MENU_ITEMS)
-      ? document.activeElement
-      : root.querySelector('button:not([hidden])');
+    const active = document.activeElement;
+    const el = root.contains(active) && active.matches(MENU_ITEMS) && !active.disabled
+      ? active
+      : root.querySelector('button:not([hidden]):not(:disabled)');
     el?.click();
   }
 }

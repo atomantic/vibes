@@ -6,6 +6,8 @@ import { flyFrontier } from './frontierE2E.mjs';
 const SETTINGS_KEY = 'lilac-frontier-settings-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const CODEX_KEY = 'solistation-codex-v1';
+const CODEX_BACKUP_KEY = 'solistation-codex-v1-backup';
+const BASE_KEY = 'solistation-base-v1';
 const SKY_RECORD = 'solistation-kite-v1-0';
 const SKY_HISTORICAL_RECORD = 'solistation-kite-v1-999';
 const SKY_FILTERS = 'solistation-kite-filters';
@@ -44,7 +46,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], KeyK: [75, 'k'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -140,16 +142,41 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
   await waitFor(`!document.getElementById('codexModal').hidden`, 'Codex via K');
-  check('lifecycle: Codex opened by K takes focus', await focusIn('codexModal'), await focused());
+  check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
+  await key('Tab');
+  const codexTabFocus = await focused();
+  await key('Tab');
+  const codexBodyFocus = await focused();
+  const codexScroll = await ev(`(() => {
+    const body = document.getElementById('codexBody');
+    const before = body.scrollTop;
+    const focusVisible = document.activeElement === body && body.matches(':focus-visible');
+    return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
+  })()`);
+  await key('PageDown');
+  await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
+  const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
+  check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
   check('lifecycle: closing the Codex returns focus to the world', !(await visible('codexModal')) && (await focused()) === 'scene', await focused());
-  for (const [btn, modal] of [['helpBtn', 'helpModal'], ['synthBtn', 'synthModal'], ['codexBtn', 'codexModal']]) {
+  for (const [btn, modal] of [['packBtn', 'packModal'], ['mapBtn', 'mapModal'], ['codexBtn', 'codexModal']]) {
     // The last input was a key, so this focus counts as keyboard focus (:focus-visible).
     await ev(`document.getElementById(${JSON.stringify(btn)}).focus()`);
     const at = await ev(`document.activeElement.matches(':focus-visible') && document.activeElement.id`);
     await click(btn);
+    check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
+    wrap = await wraps(modal);
+    check(`lifecycle: Tab wraps inside ${modal}`, wrap.ok, wrap.detail);
+    await key('Escape');
+    check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
+  }
+  // Help and Synth modals via keyboard shortcuts (? and H)
+  for (const [code, modal] of [['Slash', 'helpModal'], ['KeyH', 'synthModal']]) {
+    await ev(`document.getElementById('scene').focus()`);
+    await key(code);
+    await waitFor(`!document.getElementById(${JSON.stringify(modal)}).hidden`, `${modal} via ${code}`);
     check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
     wrap = await wraps(modal);
     check(`lifecycle: Tab wraps inside ${modal}`, wrap.ok, wrap.detail);
@@ -169,19 +196,19 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       check('lifecycle: Help keeps focus when survey progress re-renders it', kept.same && kept.rebuilt && kept.moved, JSON.stringify(kept));
     }
     await key('Escape');
-    check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
+    check(`lifecycle: closing ${modal} returns focus to the world`, !(await visible(modal)) && (await focused()) === 'scene', await focused());
   }
-  for (const [button, modal] of [['codexBtn', 'codexClose'], ['helpBtn', 'helpClose']]) {
-    await click('synthBtn');
+  for (const [openOther, closeBtn] of [[() => click('codexBtn'), 'codexClose'], [() => ev(`window.__lilac.ui.toggleHelp(true)`), 'helpClose']]) {
+    await ev(`window.__lilac.ui.toggleSynth(true)`);
     await click('synthCalibrateBtn');
     const playing = await ev(`window.__lilac.synth.mode === 'playing' && window.__lilac.synth._timers.length > 0`);
-    await click(button);
+    await openOther();
     const stopped = await ev(`window.__lilac.synth.mode === 'free' && window.__lilac.synth._timers.length === 0`);
-    check(`lifecycle: opening ${button} cancels synth calibration`, playing && stopped);
-    await click(modal);
+    check(`lifecycle: opening ${closeBtn} cancels synth calibration`, playing && stopped);
+    await click(closeBtn);
   }
   const chord = await ev(`(async () => {
-    document.getElementById('synthBtn').click();
+    window.__lilac.ui.toggleSynth(true);
     const synth = window.__lilac.synth;
     const press = synth.pressPad;
     let presses = 0;
@@ -191,7 +218,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       document.getElementById('synthClose').click();
       await new Promise(r => setTimeout(r, 300));
       const afterClose = presses;
-      document.getElementById('synthBtn').click();
+      window.__lilac.ui.toggleSynth(true);
       document.getElementById('synthCalibrateBtn').click();
       synth.mode = 'listening';
       document.getElementById('synthChordBtn').click();
@@ -307,6 +334,109 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   // reappear after the reload; what must be gone is the survey progress.
   const fresh = await ev(`window.__lilac.codex.summary().score`);
   check('lifecycle: reload after Reset all starts with no survey progress', fresh <= 1, fresh);
+
+  // 5. Corrupt Codex + valid surviving position and deployed-base saves:
+  //    quarantine must gate ordinary start actions in both UI and handlers so
+  //    surviving saves are never deleted until the user chooses Recovery Reset.
+  const corruptCodex = '{corrupt-codex-json';
+  const survivingPos = JSON.stringify({ x: 1.5, y: 0, z: 3.5, yaw: 0.4, pitch: -0.1 });
+  const survivingBase = JSON.stringify([{ id: 'b-corrupt-1', kind: 'beacon', x: 12, y: 0, z: -8, rotY: 0.5 }]);
+  await ev(`(() => {
+    localStorage.clear();
+    localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(corruptCodex)});
+    localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(survivingPos)});
+    localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(survivingBase)});
+  })()`);
+  await boot();
+  const corruptBoot = await ev(`({
+    status: window.__lilac.storage.status,
+    writeLocked: window.__lilac.storage.writeLocked,
+    badgeText: document.getElementById('titleStorageBadge')?.textContent,
+    badgeState: document.getElementById('titleStorageBadge')?.dataset.status,
+    bannerHidden: document.getElementById('titleRecoveryBanner')?.hidden,
+    focusedId: document.activeElement?.id,
+    continueDisabled: document.getElementById('titleContinue')?.disabled,
+    newDisabled: document.getElementById('titleNew')?.disabled,
+    opDisabled: document.getElementById('titleOperation')?.disabled,
+    replayDisabled: document.getElementById('titleReplay')?.disabled,
+    backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
+    baseItems: window.__lilac.baseBuild.items.length,
+  })`);
+  check('lifecycle: corrupt Codex with surviving saves shows recovery banner and disables ordinary starts',
+    corruptBoot.status === 'corrupt'
+    && corruptBoot.writeLocked
+    && corruptBoot.badgeText === 'SAVE CORRUPT'
+    && corruptBoot.badgeState === 'corrupt'
+    && corruptBoot.bannerHidden === false
+    && corruptBoot.focusedId === 'titleRecoveryCopy'
+    && corruptBoot.continueDisabled && corruptBoot.newDisabled && corruptBoot.opDisabled && corruptBoot.replayDisabled
+    && corruptBoot.backup === corruptCodex
+    && corruptBoot.baseItems === 1,
+    JSON.stringify(corruptBoot));
+
+  // Attempt both normal UI click and direct/bypassed handler invocations while quarantined.
+  const afterGatedAttempts = await ev(`(() => {
+    const newBtn = document.getElementById('titleNew');
+    newBtn.click();
+    newBtn.disabled = false;
+    newBtn.click();
+    newBtn.click();
+    newBtn.disabled = true;
+    window.__lilac.menu.handlers.onStart('new');
+    window.__lilac.menu.handlers.onStart('continue');
+    window.__lilac.menu.handlers.onStart('replay');
+    window.__lilac.menu.handlers.onOperation();
+    window.__lilac.resetExpedition();
+    return {
+      titleOpen: window.__lilac.menu.titleOpen,
+      writeLocked: window.__lilac.storage.writeLocked,
+      codex: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+      backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
+      pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
+      base: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+      baseItems: window.__lilac.baseBuild.items.length,
+    };
+  })()`);
+  check('lifecycle: ordinary start/reset actions while quarantined preserve surviving position and base saves',
+    afterGatedAttempts.titleOpen
+    && afterGatedAttempts.writeLocked
+    && afterGatedAttempts.codex === corruptCodex
+    && afterGatedAttempts.backup === corruptCodex
+    && afterGatedAttempts.pos === survivingPos
+    && afterGatedAttempts.base === survivingBase
+    && afterGatedAttempts.baseItems === 1,
+    JSON.stringify(afterGatedAttempts));
+
+  // Explicit Recovery Reset clears corrupt Codex + backup + surviving saves and re-enables starts.
+  await click('titleRecoveryReset');
+  const afterRecoveryReset = await ev(`({
+    status: window.__lilac.storage.status,
+    writeLocked: window.__lilac.storage.writeLocked,
+    badgeText: document.getElementById('titleStorageBadge')?.textContent,
+    bannerHidden: document.getElementById('titleRecoveryBanner')?.hidden,
+    newDisabled: document.getElementById('titleNew')?.disabled,
+    opDisabled: document.getElementById('titleOperation')?.disabled,
+    focusedId: document.activeElement?.id,
+    codex: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+    backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
+    pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
+    base: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+    baseItems: window.__lilac.baseBuild.items.length,
+  })`);
+  check('lifecycle: explicit Recovery Reset clears quarantined and surviving saves and re-enables starts',
+    afterRecoveryReset.status === 'ok'
+    && !afterRecoveryReset.writeLocked
+    && afterRecoveryReset.badgeText === 'LOCAL SAVE'
+    && afterRecoveryReset.bannerHidden === true
+    && afterRecoveryReset.newDisabled === false
+    && afterRecoveryReset.opDisabled === false
+    && afterRecoveryReset.focusedId === 'titleNew'
+    && pristineCodex(afterRecoveryReset.codex)
+    && afterRecoveryReset.backup === null
+    && afterRecoveryReset.pos === null
+    && afterRecoveryReset.base === null
+    && afterRecoveryReset.baseItems === 0,
+    JSON.stringify(afterRecoveryReset));
 
   checks.push(...await ev(`(${flyFrontier.toString()})()`));
   return checks;
