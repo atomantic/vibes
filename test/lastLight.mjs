@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { Codex } from '../src/codex.js';
 import { operation, dispatch, turnDial, SIGNALS, DIALS } from '../src/lastLight.js';
 import { frameUnlocked } from '../src/armory.js';
+import { mockLocalStorage } from './helpers.mjs';
 
-let saved = null;
-globalThis.localStorage = { getItem: () => saved, setItem: (_, v) => { saved = v; }, removeItem: () => { saved = null; } };
+const store = mockLocalStorage();
 const c = new Codex();
 assert.equal(operation(c).next.id, 'locker');
-assert.equal(saved, null, 'viewing a mission never writes a save');
+assert.equal(store.size, 0, 'viewing a mission never writes a save');
 assert.equal(dispatch(c, 'bellwether'), true);
 assert.equal(dispatch(c, 'bellwether'), false);
 assert.equal(dispatch(c, 'tracking'), true);
@@ -47,7 +47,7 @@ assert.ok(!copy.dispatches.has('ground-link') && frameUnlocked(copy, 'afterglow'
 assert.equal(turnDial(copy, 0), false);
 copy.reset();
 assert.equal(dispatch(c, 'ground-link'), false, 'another tab erased the expedition');
-saved = JSON.stringify({ dispatches: ['bad', 'last-light', 'orbit-link'], dials: [-1, 7, '1'] });
+store.set('solistation-codex-v1', JSON.stringify({ dispatches: ['bad', 'last-light', 'orbit-link'], dials: [-1, 7, '1'] }));
 const clean = new Codex();
 assert.deepEqual([...clean.dispatches], []);
 assert.deepEqual(clean.dials, [0, 0, 0]);

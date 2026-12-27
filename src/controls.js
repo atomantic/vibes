@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, keyBlockedByTarget } from './util.js';
 
-const TWO_PI = Math.PI * 2;
 const BODY_HEIGHT = 1.8, BODY_RADIUS = 0.35;
 const STEP = 0.7;
 const OUTSIDE_MAX_PITCH = (80 * Math.PI) / 180;
@@ -34,6 +33,7 @@ export class Controls {
     this.vel = new THREE.Vector3();
     this.eye = 1.65;
     this.pace = 3.4;
+    this.paceMul = 1;
     this.fov = 70;
     this.mode = 'walk';
 
@@ -881,7 +881,7 @@ export class Controls {
       const len = Math.hypot(f, s);
       if (len > 1) { f /= len; s /= len; }
       const hurrying = k.has('ShiftLeft') || k.has('ShiftRight') || this.hurry || Boolean(this.joy?.run);
-      const speed = this.pace * (this.jetFlight ? 2.7 * this.jetPower : 1) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
+      const speed = this.pace * (this.jetFlight ? 2.7 * this.jetPower : this.paceMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
       const tx = (-sy * f + cy * s) * speed;
       const tz = (-cy * f - sy * s) * speed;
@@ -965,9 +965,10 @@ export class Controls {
         }
       }
 
-      let pullX = 0, pullY = 0, pullZ = 0;
+      let pullY = 0;
       if (line) {
-        pullX = line.x - this.pos.x; pullY = line.y - this.pos.y - 1.1; pullZ = line.z - this.pos.z;
+        let pullX = line.x - this.pos.x, pullZ = line.z - this.pos.z;
+        pullY = line.y - this.pos.y - 1.1;
         const d = Math.hypot(pullX, pullY, pullZ) || 1, reel = Math.min(this.reelSpeed, d * 4) / d;
         pullX *= reel; pullY *= reel; pullZ *= reel;
         this.vel.x = damp(this.vel.x, pullX + tx * 0.3, 5, dt);

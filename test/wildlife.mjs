@@ -1,16 +1,9 @@
 // Unit tests for the living plains: the baked field, the animals, the
 // Leviathan's flight and the jetpack. No browser needed.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 globalThis.matchMedia ??= () => ({ matches: false });
 const THREE = await import('three');
 const { Fauna, SONGS } = await import('../src/fauna.js');

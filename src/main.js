@@ -1802,7 +1802,6 @@ function syncSkills() {
     visorScanner.skillYieldMul = sk.yieldMul;
   }
   if (weather) weather.skillBonus = sk.stormMul;
-  if (controls) controls.speed = settings.pace * sk.speedMul;
   ui.renderHub(codex, { pack });
 }
 
@@ -2711,7 +2710,10 @@ async function build() {
     onOperation: startOperation,
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
-    onSettings: () => { menu.showPause(false); ui.togglePanel(true); },
+    onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
+    onSkills: () => { menu.showPause(false); ui.openHub('skills'); },
+    onGalaxy: () => { menu.showPause(false); ui.openHub('galaxy'); },
+    onHelp: () => { menu.showPause(false); ui.toggleHelp(true); },
     onCodex: () => { menu.showPause(false); ui.setCodexTab('missions'); ui.toggleCodex(true); },
     onPack: () => { menu.showPause(false); ui.togglePack(true); },
     onSynth: () => { menu.showPause(false); ui.toggleSynth(true); },
@@ -3958,7 +3960,7 @@ function updateNavMarkers(now) {
   }
   const flying = controls.mode === 'fly', orbital = flying && shuttle.space > 0.35;
   // A closed mission card hides the guide too, except where the goal line stands in for it.
-  const wanted = settings.guide && (isTouch || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
+  const wanted = settings.guide && (isTouch || !ui.goalBar?.hidden || intro.running || controls.mode === 'eva' || !ui.missionCard.hidden);
   // What the prompt already offers needs no marker.
   const inHand = (t) => interactables.active?.id === t.id || ((t.id === 'pad' || t.id === 'lift') && !intro.running && activePad());
   const targets = [];

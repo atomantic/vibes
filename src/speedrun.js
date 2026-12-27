@@ -164,7 +164,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount,
     vault, rideLift, intro, comms, crew,
-    setRealm, tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
+    tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
   } = ctx;
 
   const hud = overlay ? createOverlay() : null;
@@ -433,7 +433,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     }
 
     let cueFailure = null;
-    let triggered = false;
+    let triggered;
     if (expectCue && sound && typeof sound.play === 'function') {
       const played = [];
       let pristine = false;

@@ -278,7 +278,7 @@ export class SerathWeather {
     if (dt > 0) this._cycleT += dt;
 
     // Determine target intensity from mode or natural 180s weather cycle
-    let target = 0;
+    let target;
     if (this.mode === 'clear') {
       target = 0;
     } else if (this.mode === 'squall') {
