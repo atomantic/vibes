@@ -287,14 +287,17 @@ export class Gear {
     const sk = computeSkillMods(pack.codex);
     this.skillMods = sk;
     controls.paceMul = sk.speedMul;
-    controls.jetBurn = (pack.built('tanks') ? JET_BURN_SECONDS.tanks : JET_BURN_SECONDS.base) * sk.jetMul;
+    // main.js scales these two by the weather every frame, so it reads them from here.
+    this.jetBurn = (pack.built('tanks') ? JET_BURN_SECONDS.tanks : JET_BURN_SECONDS.base) * sk.jetMul;
+    controls.jetBurn = this.jetBurn;
     controls.jetPower = (pack.built('nozzles') ? 1.3 : 1) * (sk.jetMul > 1 ? 1.12 : 1);
     const phase = pack.built('phase');
     const prevMax = controls.dashMax ?? 2;
     controls.dashMax = phase ? 3 : 2;
     if (controls.dashMax > prevMax) controls.dashCharges = Math.min(controls.dashMax, (controls.dashCharges ?? 2) + (controls.dashMax - prevMax));
     else if (controls.dashCharges > controls.dashMax) controls.dashCharges = controls.dashMax;
-    controls.dashRecharge = (phase ? 0.95 : pack.built('tanks') ? 1.15 : 1.65) * sk.dashCdMul;
+    this.dashRecharge = (phase ? 0.95 : pack.built('tanks') ? 1.15 : 1.65) * sk.dashCdMul;
+    controls.dashRecharge = this.dashRecharge;
     controls.exoPower = (pack.built('nozzles') ? 1.22 : 1) * (phase ? 1.08 : 1) * sk.speedMul;
     this.beamRate = BEAM_RATE * (pack.built('lens') ? 1.8 : 1) * sk.miningSpeedMul * (pack.codex.dispatches?.has('ground-link') ? 1.2 : 1);
     this.boltDamage = baseDamage(pack.codex, sk);

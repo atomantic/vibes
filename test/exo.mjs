@@ -337,6 +337,8 @@ function makeControls({ floorFn = () => 0 } = {}) {
   codex.upgrades.add('nozzles');
   g2.refresh();
   assert.equal(ctl.dashRecharge, 1.15, 'Twin Tanks speeds up Exo-Dash recharge');
+  assert.equal(g2.dashRecharge, ctl.dashRecharge, 'main.js reads the dash rate from Gear for weather scaling');
+  assert.equal(g2.jetBurn, ctl.jetBurn, 'main.js reads the burn time from Gear for weather scaling');
   assert.equal(ctl.exoPower, 1.22, 'Sungold Nozzles boosts Exo-Suit maneuver power');
 }
 
