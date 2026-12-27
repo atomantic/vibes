@@ -17,7 +17,7 @@ const pristineCodex = (raw) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -44,7 +44,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -71,9 +71,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   };
 
 
-  // Land on the app origin, then wipe storage so the next boot is a cold one.
+  // Load the title page before clearing storage. Callers can inspect an existing
+  // save here; the next navigation below is still a clean cold-title boot.
   await cdp.send('Page.navigate', { url: baseUrl });
-  await sleep(500);
+  await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'initial Title screen', loadMs);
+  if (onInitialTitleReady) await onInitialTitleReady({ ev, check, store });
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
@@ -128,6 +130,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   // A new expedition wakes up in the cryo vault. Enter skips to the bay.
   await waitFor(`window.__lilac.intro.running`, 'the opening');
   check('lifecycle: a new expedition wakes in the cryo vault', await ev(`window.__lilac.controls.mode === 'sit' && window.__lilac.controls.pos.y < -7`) && await visible('skipIntro'));
+  await waitFor(`window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be ready for input');
   await ev(`document.getElementById('scene').focus()`);
   await key('Enter');
   await waitFor(`!window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be skipped', 60000);
@@ -137,7 +140,21 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
   await waitFor(`!document.getElementById('codexModal').hidden`, 'Codex via K');
-  check('lifecycle: Codex opened by K takes focus', await focusIn('codexModal'), await focused());
+  check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
+  await key('Tab');
+  const codexTabFocus = await focused();
+  await key('Tab');
+  const codexBodyFocus = await focused();
+  const codexScroll = await ev(`(() => {
+    const body = document.getElementById('codexBody');
+    const before = body.scrollTop;
+    const focusVisible = document.activeElement === body && body.matches(':focus-visible');
+    return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
+  })()`);
+  await key('PageDown');
+  await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
+  const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
+  check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');

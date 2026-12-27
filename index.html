@@ -153,12 +153,12 @@
           </div>
           <nav class="hub-tabs" role="tablist" aria-label="Command Hub sections">
             <span class="hub-bumper pad-only" id="hubBumperL">L1</span>
-            <button class="hub-tab active" role="tab" aria-selected="true" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="starship" type="button">STARSHIP</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="settings" type="button">SETTINGS</button>
-            <button class="hub-tab" role="tab" aria-selected="false" data-hub-tab="controls" type="button">CONTROLS</button>
+            <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
+            <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="starship" type="button">STARSHIP</button>
+            <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
+            <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
+            <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="settings" type="button">SETTINGS</button>
+            <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="controls" type="button">CONTROLS</button>
             <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
           </nav>
           <div class="hub-head-actions">
@@ -170,7 +170,7 @@
           </div>
         </header>
 
-        <div id="hubBody" class="hub-body">
+        <div id="hubBody" class="hub-body" role="tabpanel" aria-labelledby="hubTabSkills" tabindex="0">
           <!-- TAB 1: CHARACTER DEVELOPMENT, SKILL TREE & EXO-SUIT LOADOUT -->
           <section class="hub-pane" data-hub-pane="skills">
             <div class="hub-skills-layout">
@@ -556,7 +556,7 @@
           <button id="codexTabArchive" class="codex-tab" data-tab="archive" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Logs &amp; Crystals</button>
           <button id="codexTabToys" class="codex-tab" data-tab="toys" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Toys &amp; Records</button>
         </div>
-        <div id="codexBody" class="codex-body" role="tabpanel" aria-labelledby="codexTabMissions"></div>
+        <div id="codexBody" class="codex-body" role="tabpanel" aria-labelledby="codexTabMissions" tabindex="0"></div>
       </div>
     </div>
 
