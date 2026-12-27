@@ -536,4 +536,27 @@ const everything = (active) => {
   }
 }
 
+// --- Missing standard AudioContext disables cleanly -------------------------
+{
+  const savedWindow = globalThis.window;
+  const savedWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  try {
+    globalThis.window = { webkitAudioContext: MockCtx };
+    const s = new Sound();
+    s.unlock();
+    assert.equal(s.disabled, true, 'Sound disables when window.AudioContext is undefined');
+    assert.equal(s.ctx, null, 'no AudioContext is created without standard AudioContext');
+    assert.equal(s.unlocked, false, 'Sound does not unlock without standard AudioContext');
+    assert.equal(warnings.length, 1, 'warns once when Web Audio is unavailable');
+    s.update({ zone: 'bay', camera });
+    s.play('scan');
+    assert.equal(warnings.length, 1, 'subsequent calls stay silent after disabling');
+  } finally {
+    globalThis.window = savedWindow;
+    console.warn = savedWarn;
+  }
+}
+
 console.log('audio: all ambient voice and cue tests passed');

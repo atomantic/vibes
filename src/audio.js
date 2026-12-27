@@ -327,26 +327,18 @@ function countCreated(ctx, counts, build) {
 }
 
 function setNodePos(node, x, y, z, t) {
-  if (node.positionX) {
-    node.positionX.setValueAtTime(x, t);
-    node.positionY.setValueAtTime(y, t);
-    node.positionZ.setValueAtTime(z, t);
-  } else if (typeof node.setPosition === 'function') {
-    node.setPosition(x, y, z);
-  }
+  node.positionX.setValueAtTime(x, t);
+  node.positionY.setValueAtTime(y, t);
+  node.positionZ.setValueAtTime(z, t);
 }
 
 function setListenerOrientation(listener, fx, fy, fz, ux, uy, uz, t) {
-  if (listener.forwardX) {
-    listener.forwardX.setValueAtTime(fx, t);
-    listener.forwardY.setValueAtTime(fy, t);
-    listener.forwardZ.setValueAtTime(fz, t);
-    listener.upX.setValueAtTime(ux, t);
-    listener.upY.setValueAtTime(uy, t);
-    listener.upZ.setValueAtTime(uz, t);
-  } else if (typeof listener.setOrientation === 'function') {
-    listener.setOrientation(fx, fy, fz, ux, uy, uz);
-  }
+  listener.forwardX.setValueAtTime(fx, t);
+  listener.forwardY.setValueAtTime(fy, t);
+  listener.forwardZ.setValueAtTime(fz, t);
+  listener.upX.setValueAtTime(ux, t);
+  listener.upY.setValueAtTime(uy, t);
+  listener.upZ.setValueAtTime(uz, t);
 }
 
 export class Sound {
@@ -439,7 +431,7 @@ export class Sound {
 
   _init() {
     if (this.ctx || this.disabled) return Boolean(this.ctx);
-    const Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    const Ctx = typeof window !== 'undefined' && window.AudioContext;
     if (!Ctx) {
       this._fail(new Error('AudioContext not supported'));
       return false;
