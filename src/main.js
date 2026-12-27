@@ -67,6 +67,7 @@ import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { EvaSystem, HULL_NODE_IDS, TETHER_MAX } from './eva.js';
+import { keepOffline } from './offline.js';
 
 const canvas = document.getElementById('scene');
 const settings = loadSettings();
@@ -3842,17 +3843,17 @@ function finalizeStartup() {
 // the list of files it took during idle time so startup stays uncontended.
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || params.get('nosw') === '1' || params.get('debug') === '1') return;
-  navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then((reg) => {
-    const sendPrecache = () => {
-      const urls = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map((e) => e.name)];
-      reg.active?.postMessage({ precache: [...new Set(urls.filter((u) => u.startsWith(location.origin)))] });
-    };
-    const scheduleIdle = () => {
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(sendPrecache, { timeout: 2000 });
-      else setTimeout(sendPrecache, 200);
-    };
-    requestAnimationFrame(() => requestAnimationFrame(scheduleIdle));
-  }).catch(() => { /* offline support is optional */ });
+  const listUrls = () => {
+    const urls = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map((e) => e.name)];
+    return [...new Set(urls.filter((u) => u.startsWith(location.origin)))];
+  };
+  const scheduleIdle = (run) => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
+    else setTimeout(run, 200);
+  };
+  keepOffline(navigator.serviceWorker, listUrls, (run) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => scheduleIdle(run)));
+  });
 }
 
 let lastLanded = true;
