@@ -84,9 +84,9 @@ const ENUMS = {
   mode: ['walk', 'cinematic', 'gaze'],
   stationMood: ['standard', 'amber', 'night'],
   weather: ['auto', 'clear', 'squall', 'storm'],
-  suitTheme: ['kestrel', 'vanguard', 'solar', 'aurora', 'nomad'],
-  shipClass: ['fighter', 'explorer', 'hauler'],
-  shipTheme: ['kestrel', 'crimson', 'solar', 'cobalt', 'emerald'],
+  suitTheme: SUIT_PRESET_IDS,
+  shipClass: SHIP_CLASS_IDS,
+  shipTheme: SHIP_THEME_IDS,
 };
 const RANGES = {
   pace: [1, 6], exposure: [-2, 2], sun: [0, 1], outline: [0, 1], lineWeight: [0.5, 3],

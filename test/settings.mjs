@@ -4,7 +4,9 @@ import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
 registerThreeLoader();
 const store = mockLocalStorage();
-const { loadSettings, DEFAULTS } = await import('../src/ui.js');
+const { loadSettings, saveSettings, DEFAULTS } = await import('../src/ui.js');
+const { SUIT_PRESET_IDS } = await import('../src/player.js');
+const { SHIP_CLASS_IDS, SHIP_THEME_IDS } = await import('../src/ships.js');
 const KEY = 'lilac-frontier-settings-v1';
 const load = (v) => { store.set(KEY, typeof v === 'string' ? v : JSON.stringify(v)); return loadSettings(); };
 
@@ -30,5 +32,11 @@ for (const key of ['musicLevel', 'effectsLevel', 'ambienceLevel']) {
 assert.equal(load({ music: false }).music, false);
 for (const bad of ['null', '42', '"x"', '[1,2]', '{oops']) {
   assert.deepEqual(load(bad), { ...DEFAULTS }, `non-object ${bad} falls back to defaults`);
+}
+for (const [key, ids] of [['suitTheme', SUIT_PRESET_IDS], ['shipClass', SHIP_CLASS_IDS], ['shipTheme', SHIP_THEME_IDS]]) {
+  for (const id of ids) {
+    saveSettings({ ...DEFAULTS, [key]: id });
+    assert.equal(loadSettings()[key], id, `${key} ${id} survives a reload`);
+  }
 }
 console.log('settings tests passed');
