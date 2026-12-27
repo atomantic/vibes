@@ -313,6 +313,24 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     check(`lifecycle: O leaves the player at the destination after ${destination}`, stayed);
   }
 
+  // The pause menu's Settings button is labelled Command Hub and opens the Settings tab.
+  const openPauseSettings = async () => {
+    await press('Escape');
+    await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu for Settings');
+    await click('pauseSettings');
+    // Both overlays are position: fixed, so visible() (offsetParent) cannot see them.
+    return ev(`document.getElementById('pauseMenu').hidden && !document.getElementById('panel').hidden
+      && document.getElementById('fov').offsetParent !== null
+      && document.getElementById('hubTabSettings').getAttribute('aria-selected') === 'true'`);
+  };
+  check('lifecycle: Pause menu Command Hub opens Settings on first use', await openPauseSettings());
+  await click('hubTabWorld');
+  check('lifecycle: World & Travel is selected before reopening Settings from Command Hub',
+    await ev(`document.getElementById('hubTabWorld').getAttribute('aria-selected') === 'true'`));
+  await click('panelClose');
+  check('lifecycle: Pause menu Command Hub opens Settings after World & Travel', await openPauseSettings());
+  await click('panelClose');
+
   // Modal focus in the world (issue #165): entry, wrap, and restoration on close.
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
