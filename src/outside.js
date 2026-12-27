@@ -5030,7 +5030,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       tail: tailLinks,
       halo: kiteHalo,
       haloMat: kiteHaloMat,
-      rimMat: kiteRimMat,
       ring: kitePulse.ring,
       pulse: pulseKite,
       reset: resetKite,
