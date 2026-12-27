@@ -44,7 +44,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], KeyK: [75, 'k'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -140,7 +140,21 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
   await waitFor(`!document.getElementById('codexModal').hidden`, 'Codex via K');
-  check('lifecycle: Codex opened by K takes focus', await focusIn('codexModal'), await focused());
+  check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
+  await key('Tab');
+  const codexTabFocus = await focused();
+  await key('Tab');
+  const codexBodyFocus = await focused();
+  const codexScroll = await ev(`(() => {
+    const body = document.getElementById('codexBody');
+    const before = body.scrollTop;
+    const focusVisible = document.activeElement === body && body.matches(':focus-visible');
+    return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
+  })()`);
+  await key('PageDown');
+  await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
+  const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
+  check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');

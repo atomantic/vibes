@@ -407,7 +407,7 @@ const mat = () => new THREE.MeshBasicMaterial();
     const c = Object.create(Controls.prototype);
     Object.assign(c, {
       camera: new THREE.PerspectiveCamera(), mode: 'walk', frozen: false, keys: new Set(), pos: new THREE.Vector3(0, 0, 0), vel: new THREE.Vector3(), vy: 0,
-      yaw: 0, pitch: 0, pace: 3.4, grounded: true, obstacles: [], tether: null, reelSpeed: 24, jetFuel: 1, jetBurn: 3.6, jetPower: 1, jetAllowed: false, canDrop: true, mesaTop,
+      yaw: 0, pitch: 0, pace: 3.4, paceMul: 1, grounded: true, obstacles: [], tether: null, reelSpeed: 24, jetFuel: 1, jetBurn: 3.6, jetPower: 1, jetAllowed: false, canDrop: true, mesaTop,
       bobPhase: 0, headBob: false, fov: 70, onStep() {}, onStateChange() {},
     });
     c.floorAt = floor;
