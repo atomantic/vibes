@@ -14,6 +14,7 @@ import { createHandler } from '../serve-handler.js';
 import { runLifecycle } from './lifecycleE2E.mjs';
 import { runSkyRunE2E } from './skyRunE2E.mjs';
 import { runStartupFaultE2E } from './startupFaultE2E.mjs';
+import { runTouch } from './touchE2E.mjs';
 import {
   buildDiagnosticsReport,
   captureFailureScreenshot,
@@ -464,6 +465,11 @@ async function main() {
       report.checks.push({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });
       report.total++; report.failed++; report.ok = false;
     }
+
+    // Touch play: stick, look, tap and on-screen buttons, as a phone held sideways.
+    phase = 'touch';
+    const touch = await guard(runTouch(cdp, url, { loadMs: LOAD_MS }));
+    for (const c of touch) { report.checks.push(c); report.total++; if (c.ok) report.passed++; else { report.failed++; report.ok = false; } }
 
     // Print full results
     console.log(`\nSoliStation Speedrun Verification (${report.elapsedMs} ms)\n${'─'.repeat(64)}`);

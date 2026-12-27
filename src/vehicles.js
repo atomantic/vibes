@@ -42,6 +42,7 @@ const PLUME_GOLD = new THREE.Color(0xffcf6e);
 export class Rover {
   constructor(group, wheels, world, {
     headlightGroup = null,
+    headLight = null,
     steerPivots = [],
     boostPlumes = null,
     boostOuterMat = null,
@@ -56,6 +57,7 @@ export class Rover {
     this.steerPivots = steerPivots;
     this.world = world; // { floorAt(x, z, near?), free(x, z, margin, skipFrame) }
     this.headlightGroup = headlightGroup;
+    this.headLight = headLight;
     this.boostPlumes = boostPlumes;
     this.boostOuterMat = boostOuterMat;
     this.jumpPlumes = jumpPlumes;
@@ -118,9 +120,14 @@ export class Rover {
   get forward() { return new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading)); }
 
   toggleHeadlights() {
-    this.headlights = !this.headlights;
-    if (this.headlightGroup) this.headlightGroup.visible = this.headlights;
+    this._setHeadlights(!this.headlights);
     return this.headlights;
+  }
+
+  _setHeadlights(on) {
+    this.headlights = on;
+    if (this.headlightGroup) this.headlightGroup.visible = on;
+    if (this.headLight) this.headLight.intensity = on ? 26 : 0;
   }
 
   // Refills boost fuel and kicks a short afterburner surge (used by Circuit
@@ -163,8 +170,7 @@ export class Rover {
   // so it must restore everything visible: position, heading, speed, and
   // headlights — anything else left behind is a stale vehicle in the world.
   reset() {
-    this.headlights = false;
-    if (this.headlightGroup) this.headlightGroup.visible = false;
+    this._setHeadlights(false);
     this.x = this.home.x;
     this.z = this.home.z;
     this.heading = 0;

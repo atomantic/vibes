@@ -74,6 +74,12 @@ to the Empty Arch, returns to KSO-R4, destroys the flagship, tunes both
 links and equips Afterglow. The main campaign run tests aiming against
 moving Wardens. The lifecycle test uses the damage callbacks for that step.
 
+Then `test/touchE2E.mjs` reloads the game as a phone held sideways and drives
+it with real CDP touch input: the stick, look, tap and on-screen buttons. It
+draws frames only when asked (`window.__frame()`), because a software-rendered
+frame takes seconds; call `frame()` before reading anything the render loop
+draws, such as markers or the ACTION button.
+
 Test runs are muted. Add `--audio` to hear one, for example
 `node test/speedrun.mjs --headed --audio`.
 
@@ -286,6 +292,8 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
   Sound recordings and Blender-built models in `src/assets/` as the exceptions,
   and avoid other binary game assets.
 - Keep it dependency-free: no bundler, no npm runtime packages.
+- Switch a light off with intensity, not visibility: a change in the number of
+  visible lights rebuilds every lit shader in one frame.
 - New interactables should be reachable by the speedrun in `src/speedrun.js`
   so `npm test` keeps covering the whole world.
 - A new campaign task needs a line in `NEXT` (`src/story.js`) for PIP-1, and an
@@ -300,6 +308,9 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
 - A new surface landmark gets one row in `LANDMARK_EXCLUSIONS` in
   `src/outside.js`. Every placement pass (mesas, crystals, boulders, plains
   sage) then keeps clear of it, and the speedrun checks that no mesa buries it.
+  It also gets one row in `SURFACE_LANDMARKS` in `src/speedrun.js`, which drives
+  its wiring, hum, visit and New-Expedition reset checks. Name each resting
+  value in the row's `rest`, so a renamed field fails the run.
 - CI renders on a software GPU about ten times slower than a laptop, so never
   bound a test wait by wall-clock time; bound it by simulation steps instead.
 - Every layer-0 mesh is drawn twice a frame (the normal/depth pass and the lit

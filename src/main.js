@@ -3209,6 +3209,7 @@ async function build() {
   };
   rover = new Rover(roverParts.group, roverParts.wheels, world, {
     headlightGroup: roverParts.headlights,
+    headLight: roverParts.headLight,
     steerPivots: roverParts.steerPivots,
     boostPlumes: roverParts.boostPlumes,
     boostOuterMat: roverParts.boostOuterMat,
@@ -3810,6 +3811,31 @@ function openInitialTitle() {
   skyRun?.route();
 }
 
+// Compile the setups the player only reaches later, so none of them builds its
+// shaders inside one frame of play: the climb (see-through ground), orbital
+// flight and the outside view. Switches are put back afterwards, since a title
+// screen runs neither setRealm() nor the frame loop.
+function warmRealms() {
+  if (faulted || contextLost) return;
+  const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, starship.interior, ship.group, orbitBackdrop, space.group];
+  const was = toggled.map((o) => o.visible);
+  const compile = (shown, visibleOnly = true) => {
+    for (const o of toggled) o.visible = shown.includes(o);
+    post.compile({ visibleOnly });
+  };
+  const surface = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group];
+  outside.setSurfaceFade(0.5);
+  compile(surface);
+  const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
+  // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
+  // on the first arrival.
+  compile([...orbit, ship.group], false);
+  compiledRealms.add('orbit');
+  compile(orbit);
+  outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+  toggled.forEach((o, i) => { o.visible = was[i]; });
+}
+
 // One-shot post-build setup; deferred to webglcontextrestored if the context was lost mid-build.
 function finalizeStartup() {
   if (startupFinalized) return;
@@ -3843,6 +3869,7 @@ function finalizeStartup() {
     addEventListener('hashchange', followRoute);
   }
   registerServiceWorker();
+  setTimeout(warmRealms, 0);
 }
 
 // Offline play: once the world has rendered its first frame, hand the worker
