@@ -713,9 +713,13 @@ export class SerathBiomes {
 
   claimWreckSalvage() {
     if (this._wreckLooted) return false;
-    this._wreckLooted = true;
-    this.wreckPodMat.color.setHex(0x7ef6ff);
+    this.setWreckSalvaged(true);
     return true;
+  }
+
+  setWreckSalvaged(on) {
+    this._wreckLooted = Boolean(on);
+    this.wreckPodMat.color.setHex(this._wreckLooted ? 0x7ef6ff : 0xffd24a);
   }
 
   // A footfall or a shot wakes the connected gills. Pellets hitting
@@ -775,9 +779,8 @@ export class SerathBiomes {
     for (const id of this._blooms.keys()) this._glow(id, 0);
     this._blooms.clear();
     this.sporeMesh.count = this._spores.length;
-    this._wreckLooted = false;
+    this.setWreckSalvaged(false);
     this.groundLink = this.moths.visible = this.sparks.visible = false;
-    this.wreckPodMat.color.setHex(0xffd24a);
   }
 
   _arc(t) {

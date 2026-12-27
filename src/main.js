@@ -1219,6 +1219,38 @@ function setRelayRecovered(on) {
   ru.beaconRing.material.color.setHex(on ? 0x8ef4ff : 0xff6a6a);
 }
 
+// Every world object that keeps its own copy of something saved in the codex,
+// switched on or off to match it. build() restores a saved expedition with this
+// and codex.onReload adopts another tab's saves, several times a second while
+// that tab mines: it replays no fanfare and leaves a matching object alone.
+// Optional chaining covers a reload that lands while the world is still building.
+function syncWorldFromCodex() {
+  missions.syncFromCodex();
+  eva?.setDone(codex.hullNodes);
+  bell?.setRungs(codex.resonance);
+  gear?.refresh();
+  if (crew) wakeCrew();
+  echoShards?.setCollected(codex.echoShards);
+  if (circuit) circuit.bestSec = codex.roverBestSec;
+  for (const lm of outside?.landmarks ?? []) {
+    if (lm.persistent) lm.obj.hold(codex.milestones.has(lm.milestone));
+  }
+  setRelayRecovered(codex.logs.has('relay'));
+  space?.vespera?.setSynced(codex.logs.has('vespera'));
+  space?.halcyon?.setSynced(codex.logs.has('halcyon'));
+  frontier?.setAwakened(codex.logs.has('monolith'));
+  frontier?.setObservatoryAwake(codex.logs.has('observatory'));
+  biomes?.setWreckSalvaged(codex.wreckSalvaged);
+  // Harmonic Dawn restarts its own animation and music, so only on a change.
+  const dawned = codex.finaleCompleted;
+  if (finale && finale.active !== dawned) {
+    if (dawned) finale.ignite();
+    else finale.reset();
+  }
+  if (starship && starship.harmonicDawn !== dawned) starship.setHarmonicDawn(dawned);
+  if (sound && sound.finaleActive !== dawned) sound.setFinale?.(dawned, { restored: true });
+}
+
 // Vehicles must be put back where they parked at boot — a New expedition that
 // leaves the shuttle mid-air (or the rover on the far side of the apron with
 // its headlights on) is worse than a missing reset, not better.
@@ -1847,14 +1879,16 @@ function taskChanged(was) {
 
 function triggerHarmonicDawn({ showModal = true } = {}) {
   if (!finale || !starship || !codex) return;
+  // Record first here and in the discoveries below: a record can adopt another
+  // tab's save, and syncWorldFromCodex would switch an unrecorded object off.
+  codex.markFlag('finaleCompleted');
+  codex.unlockMilestone('finale');
   finale.ignite();
   starship.setHarmonicDawn(true);
   sound.setFinale?.(true);
   sound.play('finaleFanfare', { gain: 0.95 });
   interactables.triggerPulse(new THREE.Vector3(ORBIT.x + 24.0, ORBIT.y + 0.6, ORBIT.z), { space: true });
   interactables.triggerScanBeam(new THREE.Vector3(ORBIT.x + 24.0, ORBIT.y + 0.6, ORBIT.z), 0xf5d27a);
-  codex.markFlag('finaleCompleted');
-  codex.unlockMilestone('finale');
   screenMgr.markAllDirty();
   refreshProgress();
   // The sky goes first, seen from outside, and the summary waits until it is over.
@@ -2057,9 +2091,9 @@ function registerWorldInteractables() {
       onInteract: () => {
         sound.play(it.cue, { gain: it.gain });
         lm.obj.pulse();
-        if (lm.persistent) lm.obj.hold(true);
         for (const key of it.answers ?? []) outside[key]?.pulse?.();
         const isNew = codex.unlockMilestone(lm.milestone);
+        if (lm.persistent) lm.obj.hold(true);
         const flash = it.onInteract?.({ life, codex }, isNew);
         if (lm.key === 'well') pip?.react('wellMystery');
         if (lm.key === 'spire' && callLeviathan()) return;
@@ -2120,9 +2154,9 @@ function registerWorldInteractables() {
     label: 'DOWNLOAD KSO-R4 BLACK-BOX TELEMETRY', action: 'LINK',
     onInteract: () => {
       sound.play('relay', { gain: 1.0 });
-      setRelayRecovered(true);
       codex.unlockLog('relay');
       if (codex.unlockMilestone('relay')) hearSignal('relay');
+      setRelayRecovered(true);
       screenMgr.markAllDirty();
       ui.showToast('KSO-R4 SIGNAL RECOVERED', 'Black-box archive decoded — read full entry in Codex (K)');
     },
@@ -2139,11 +2173,11 @@ function registerWorldInteractables() {
         const claim = claimDiscovery((c) => c.milestones.has('vespera'), { sungold: 25, beryl: 20 });
         if (claim === 'full') return;
         const fresh = claim === 'paid';
+        codex.unlockLog('vespera');
+        codex.unlockMilestone('vespera');
         space.vespera.setSynced(true);
         sound.play('vesperaSync', { gain: 1.0 });
         gamepad?.rumble(0.45, 0.75, 220);
-        codex.unlockLog('vespera');
-        codex.unlockMilestone('vespera');
         screenMgr.markAllDirty();
         refreshProgress();
         pip?.react('vespera');
@@ -2163,11 +2197,11 @@ function registerWorldInteractables() {
         const claim = claimDiscovery((c) => c.milestones.has('halcyon'), { beryl: 25, sungold: 15 });
         if (claim === 'full') return;
         const fresh = claim === 'paid';
+        codex.unlockLog('halcyon');
+        codex.unlockMilestone('halcyon');
         space.halcyon.setSynced(true);
         sound.play('halcyonScan', { gain: 1.0 });
         gamepad?.rumble(0.45, 0.72, 210);
-        codex.unlockLog('halcyon');
-        codex.unlockMilestone('halcyon');
         screenMgr.markAllDirty();
         refreshProgress();
         pip?.react('halcyon');
@@ -2187,14 +2221,14 @@ function registerWorldInteractables() {
         const claim = claimDiscovery((c) => c.milestones.has('monolith'), { sungold: 15, quartz: 15 });
         if (claim === 'full') return;
         const fresh = claim === 'paid';
+        codex.unlockLog('monolith');
+        codex.unlockMilestone('monolith');
         frontier.awaken();
         sound.play('monolithWake', { gain: 1.0 });
         gamepad?.rumble(0.6, 0.8, 240);
         shake = Math.max(shake, 0.22);
         gear.shield = gear.shieldMax;
         controls.dashCharges = controls.dashMax;
-        codex.unlockLog('monolith');
-        codex.unlockMilestone('monolith');
         const nearCache = gear.nearestCache(controls.pos, 400);
         if (nearCache) codex.pinnedWaypoint = `gear:${nearCache.id}`;
         triggerRadarPulse();
@@ -2220,13 +2254,13 @@ function registerWorldInteractables() {
         const claim = claimDiscovery((c) => c.milestones.has('observatory'), { quartz: 15, sungold: 5 });
         if (claim === 'full') return;
         const fresh = claim === 'paid';
+        codex.unlockLog('observatory');
+        codex.unlockMilestone('observatory');
         frontier.awakenObservatory();
         sound.play('observatorySync', { gain: 0.95 });
         gamepad?.rumble(0.35, 0.65, 180);
         controls.dashCharges = controls.dashMax;
         controls.jetFuel = 1;
-        codex.unlockLog('observatory');
-        codex.unlockMilestone('observatory');
         refreshProgress();
         pip?.react('observatory');
         ui.showToast(
@@ -2248,8 +2282,9 @@ function registerWorldInteractables() {
         label: 'SALVAGE KSS ALBATROSS CARGO POD', action: 'SALVAGE',
         onInteract: () => {
           if (claimDiscovery((c) => c.wreckSalvaged, { ferrite: 25, core: 2 }) !== 'paid') return;
+          const logged = codex.markFlag('wreckSalvaged');
           biomes.claimWreckSalvage();
-          if (codex.markFlag('wreckSalvaged')) hearSignal('wreck');
+          if (logged) hearSignal('wreck');
           sound.play('asteroidCrack', { gain: 0.9 });
           gamepad?.rumble(0.6, 0.75, 200);
           ui.showStyle('WRECK SALVAGED', '+25 FERRITE · +2 CORES', 'amber');
@@ -2797,17 +2832,13 @@ async function build() {
   };
   codex.onChange = () => refreshProgress();
   // Another tab rewrote or erased the codex (Codex.reload ran): adopt its
-  // chapters silently, re-sync the world's mirrors of the codex and refresh the
+  // chapters and world state silently (syncWorldFromCodex) and refresh the
   // title's Continue summary; onChange then refreshes the HUD and Codex panel.
   // An erase means a new expedition began elsewhere: removing an already absent
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
     if (erased && !speedrunActive) saveClearedExternally = true;
-    missions.syncFromCodex();
-    eva?.setDone(codex.hullNodes);
-    bell?.setRungs(codex.resonance);
-    gear?.refresh();
-    if (crew) wakeCrew();
+    syncWorldFromCodex();
     screenMgr?.markAllDirty();
     if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
   };
@@ -2964,9 +2995,6 @@ async function build() {
       );
     },
   });
-  // Carry the persisted best lap into the circuit, so the HUD shows the target
-  // time and its medal before the first lap of an expedition is ever run.
-  circuit.bestSec = codex.roverBestSec ?? null;
   echoShards = new EchoShardSystem(scene, {
     onCollect: (shard) => {
       const res = codex.recordEchoShard(shard.id);
@@ -3091,12 +3119,6 @@ async function build() {
     onState: (ev) => ui.updateSynthUI(ev),
   });
   ui.bindSynth(synth);
-  if (codex.finaleCompleted) {
-    wakeCrew();
-    finale.ignite();
-    starship.setHarmonicDawn(true);
-    sound.setFinale?.(true, { restored: true });
-  }
 
   const hw = ROOM.W / 2, hd = ROOM.D / 2;
   controls = new Controls(camera, canvas, {
@@ -3138,17 +3160,6 @@ async function build() {
   controls.onTap = tap;
   vault.settle();
   eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene });
-  eva.setDone(codex.hullNodes);
-  // Restore the rest of the persisted world state: recovered echo shards, the
-  // signal bell tally, the held landmarks and the recovered relay beacon.
-  echoShards.setCollected(codex.echoShards);
-  bell.setRungs(codex.resonance);
-  for (const lm of outside.landmarks) {
-    if (lm.persistent && codex.milestones.has(lm.milestone)) lm.obj.hold(true);
-  }
-  if (codex.logs.has('relay')) setRelayRecovered(true);
-  if (codex.logs.has('vespera')) space.vespera?.setSynced(true);
-  if (codex.logs.has('halcyon')) space.halcyon?.setSynced(true);
   controls.eva = eva;
   controls.mesaTop = outside.mesaTop;
   worldMap = new WorldMap({
@@ -3479,7 +3490,6 @@ async function build() {
     ground: groundHeight,
     isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 4),
   });
-  if (codex.wreckSalvaged) biomes.claimWreckSalvage();
   flightObstacles.push(...biomes.obstacles.filter((o) => o.fungal || o.wreck));
   controls.obstacles.push(...biomes.obstacles, ...wildlife);
   SunShadow.mark(biomes.group);
@@ -3504,8 +3514,6 @@ async function build() {
       refreshProgress();
     },
   });
-  if (codex.logs.has('monolith')) frontier.awaken();
-  if (codex.logs.has('observatory')) frontier.awakenObservatory();
   deepSpace = new DeepSpace(scene);
   fieldSurvey = new FieldSurvey(deepSpace, pack);
   galaxyMap = new GalaxyMap(document.getElementById('galaxyCanvas'), {
@@ -3746,6 +3754,8 @@ async function build() {
     stopLoop: () => stopLoop(),
     restartLoop: () => scheduleLoop(),
   });
+
+  syncWorldFromCodex(); // restore the saved expedition
 
   if (params.get('debug') === '1') {
     window.__lilac = {

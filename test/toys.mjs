@@ -5,7 +5,7 @@ import { registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 const THREE = await import('three');
-const { GravOrbSystem, RoverCircuit, EchoShardSystem } = await import('../src/toys.js');
+const { GravOrbSystem, RoverCircuit, EchoShardSystem, ECHO_SHARD_COLORS } = await import('../src/toys.js');
 
 // --- Rover Circuit ----------------------------------------------------------
 {
@@ -56,7 +56,7 @@ const { GravOrbSystem, RoverCircuit, EchoShardSystem } = await import('../src/to
   assert.ok(o.goldenT < 5, 'resumed: goldenT ticks down');
 }
 
-// --- Echo shards: boot hydration ---------------------------------------------
+// --- Echo shards: matching the saved record ---------------------------------------------
 {
   let calls = 0;
   const sys = new EchoShardSystem(new THREE.Scene(), { onCollect: () => calls++ });
@@ -65,8 +65,27 @@ const { GravOrbSystem, RoverCircuit, EchoShardSystem } = await import('../src/to
   assert.equal(sys.nextOpen().id, 'echo-1', 'nav marker skips recovered shards');
   assert.equal(sys.shards[0].pillarMat.opacity, 0, 'husk has no pillar');
   assert.equal(calls, 0, 'hydration does not fire onCollect');
+  const [first, second] = sys.shards;
+  first.collectFlash = 0.5;
+  sys.setCollected(['echo-0']);
+  assert.equal(sys.collectedCount, 1, 'shards missing from the record reopen');
+  assert.equal(first.collectFlash, 0.5, 'a matching shard keeps its pickup burst');
+  sys.setCollected([]);
+  assert.equal(first.collected, false);
+  assert.equal(sys.nextOpen().id, 'echo-0', 'nav marker returns to a reopened shard');
+  assert.equal(first.coreMat.color.getHex(), ECHO_SHARD_COLORS[0]);
+  assert.equal(first.pillarMat.opacity, second.pillarMat.opacity, 'reopened shard has its pillar back');
+  assert.ok(first.pillarMat.opacity > 0);
+  sys.setCollected(['echo-1']);
   sys.reset();
   assert.equal(sys.collectedCount, 0, 'reset clears hydrated shards');
+
+  // Recording a pickup can adopt a save that does not list the shard yet.
+  sys.onCollect = () => sys.setCollected([]);
+  const shuttle = { landed: false, group: { position: sys.shards[0].group.position } };
+  sys.update(0, 0, { shuttle });
+  assert.equal(sys.shards[0].collected, true, 'a fresh pickup stays collected');
+  assert.equal(sys.shards[0].collectFlash, 1, 'and keeps its burst');
 }
 
 console.log('toys tests passed');
