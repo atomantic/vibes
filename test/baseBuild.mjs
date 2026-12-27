@@ -76,9 +76,17 @@ const tabB = new BaseBuilder(new THREE.Scene());
 const beacon = tabA.deploy('beacon', new THREE.Vector3(1, 0, 2));
 window.dispatchStorage('solistation-base-v1');
 assert.equal(tabB.items.length, 1, 'a storage event loads a deployment from the other tab');
+tabA.deploy('pylon', new THREE.Vector3(2, 0, 3));
 const miner = tabB.deploy('miner', new THREE.Vector3(3, 0, 4));
 assert.ok(beacon && miner);
-assert.deepEqual(JSON.parse(store.get('solistation-base-v1')).map((item) => item.kind), ['beacon', 'miner'], 'deploy merges the latest shared list before saving');
+assert.deepEqual(JSON.parse(store.get('solistation-base-v1')).map((item) => item.kind), ['beacon', 'pylon', 'miner'], 'deploy reads the latest list before its storage event arrives');
+
+miner.timer = 17;
+tabA.deploy('beacon', new THREE.Vector3(4, 0, 5));
+window.dispatchStorage('solistation-base-v1');
+assert.equal(tabB.items.length, 4);
+assert.equal(tabB.items[2], miner, 'sync keeps an existing rig and mesh');
+assert.equal(tabB.items[2].timer, 17, 'sync keeps harvesting progress');
 
 tabA.clearAll();
 const writesBeforeResetEvent = writes;

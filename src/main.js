@@ -397,7 +397,7 @@ function hintText() {
   if (isTouch) return `Left thumb walks, push further to run · right thumb looks · ${!inOpen() ? 'tap a thing to use it' : fly ? 'JUMP, then hold to fly' : 'PING finds crystals'}`;
   if (controls.locked) return inOpen() ? `WASD move · arrows look · Space jump${fly ? ', hold to fly' : ''} · E interact / board · B pack · Q radar · N map · ? help` : 'WASD move · arrows look · E interact / board · Q radar · N map · J missions · ? help · K codex · Esc release';
   if (controls.lockUnavailable) return 'Arrows or drag to look · WASD move · E interact · Q radar · ? help · K codex';
-  return 'WASD move · arrows or mouse look · E interact · N map · ? help · K codex';
+  return 'Click for mouse look · arrows look · WASD move · E interact · N map · ? help · K codex';
 }
 
 function apply(key, value, { persist = true } = {}) {
