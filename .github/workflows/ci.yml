@@ -47,6 +47,8 @@ jobs:
           node-version: 22
       - name: Syntax check
         run: npm run check
+      - name: Build and verify site bundle
+        run: npm run verify:site
       - name: Speedrun playthrough (headless Chrome)
         run: npm test
         env:
@@ -76,18 +78,11 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Collect the site files
-        run: |
-          mkdir _site
-          cp -r index.html styles.css sw.js manifest.webmanifest icon.svg LICENSE src vendor _site/
-          # Stamp the service-worker cache name with this commit so every deploy rotates it.
-          grep -q "const CACHE = 'solistation-dev';" _site/sw.js
-          sed -i "s/const CACHE = 'solistation-dev';/const CACHE = 'solistation-${GITHUB_SHA:0:12}';/" _site/sw.js
-          grep -q "const CACHE = 'solistation-${GITHUB_SHA:0:12}';" _site/sw.js
-          node --check _site/sw.js
-          # Inject modulepreload hints for vendor/three and the static src/main.js import graph.
-          node scripts/inject-modulepreload.mjs _site
-          grep -q 'rel="modulepreload" href="./vendor/three/three.module.min.js"' _site/index.html
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build and verify site bundle
+        run: npm run verify:site
       - name: Generate SHA-256 checksums
         run: |
           set -euo pipefail
@@ -114,3 +109,8 @@ jobs:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Post-deploy live smoke test
+        run: node scripts/smoke-live.mjs
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED_SHA: ${{ github.sha }}

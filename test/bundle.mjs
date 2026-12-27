@@ -1,0 +1,316 @@
+// Pure-Node checks for site packaging, pre-upload verification, and live smoke test.
+import { spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { buildSite, REPO_ROOT } from '../scripts/build-site.mjs';
+import { verifySite } from '../scripts/verify-site.mjs';
+import { smokeLive } from '../scripts/smoke-live.mjs';
+
+let failed = 0;
+const ok = (cond, msg) => {
+  if (!cond) {
+    failed++;
+    console.error('FAIL', msg);
+  }
+};
+
+async function expectReject(fn, pattern, msg) {
+  let err = null;
+  try {
+    await fn();
+  } catch (e) {
+    err = e;
+  }
+  ok(Boolean(err) && pattern.test(err.message), `${msg} (got: ${err ? err.message : 'resolved'})`);
+}
+
+const tmp = mkdtempSync(join(tmpdir(), 'solistation-bundle-test-'));
+const testSha = 'a1b2c3d4e5f67890abcdef1234567890abcdef12';
+const shortSha = testSha.slice(0, 12);
+
+try {
+  // 1. Clean build and verification succeed.
+  const siteDir = join(tmp, '_site');
+  const built = buildSite({ outDir: siteDir, sha: testSha });
+  ok(built.cacheName === `solistation-${shortSha}`, `buildSite stamps cache (${built.cacheName})`);
+  ok(
+    built.modulePreloads.includes('./vendor/three/three.module.min.js') &&
+      readFileSync(join(siteDir, 'index.html'), 'utf8').includes(
+        'rel="modulepreload" href="./vendor/three/three.module.min.js"'
+      ),
+    'buildSite injects modulepreload hints into _site/index.html'
+  );
+  const verified = await verifySite({ siteDir, expectedSha: testSha });
+  ok(verified.checkedAssets >= 5, `verifySite checked referenced assets (${verified.checkedAssets})`);
+
+  // 2. Missing asset referenced in index.html fails verification.
+  const missingHtmlDir = join(tmp, 'missing-html-asset');
+  buildSite({ outDir: missingHtmlDir, sha: testSha });
+  rmSync(join(missingHtmlDir, 'styles.css'));
+  await expectReject(
+    () => verifySite({ siteDir: missingHtmlDir, expectedSha: testSha }),
+    /styles\.css/,
+    'verifySite fails when index.html asset styles.css is omitted'
+  );
+
+  // 3. Missing asset referenced in manifest.webmanifest fails verification.
+  const missingManifestDir = join(tmp, 'missing-manifest-asset');
+  buildSite({ outDir: missingManifestDir, sha: testSha });
+  rmSync(join(missingManifestDir, 'icon.svg'));
+  await expectReject(
+    () => verifySite({ siteDir: missingManifestDir, expectedSha: testSha }),
+    /icon\.svg/,
+    'verifySite fails when manifest.webmanifest asset icon.svg is omitted'
+  );
+
+  // 4. Root-absolute URL in index.html fails verification.
+  const absHtmlDir = join(tmp, 'abs-html-url');
+  buildSite({ outDir: absHtmlDir, sha: testSha });
+  const htmlPath = join(absHtmlDir, 'index.html');
+  writeFileSync(htmlPath, readFileSync(htmlPath, 'utf8').replace('./styles.css', '/styles.css'), 'utf8');
+  await expectReject(
+    () => verifySite({ siteDir: absHtmlDir, expectedSha: testSha }),
+    /Root-absolute URL.*\/styles\.css/,
+    'verifySite fails on root-absolute URL in index.html'
+  );
+
+  // 5. Root-absolute URL in manifest.webmanifest fails verification.
+  const absManifestDir = join(tmp, 'abs-manifest-url');
+  buildSite({ outDir: absManifestDir, sha: testSha });
+  const manifestPath = join(absManifestDir, 'manifest.webmanifest');
+  writeFileSync(manifestPath, readFileSync(manifestPath, 'utf8').replace('./icon.svg', '/icon.svg'), 'utf8');
+  await expectReject(
+    () => verifySite({ siteDir: absManifestDir, expectedSha: testSha }),
+    /Root-absolute URL.*\/icon\.svg/,
+    'verifySite fails on root-absolute URL in manifest.webmanifest'
+  );
+
+  // 6. Live smoke test: immediate success, retry after transient stale CDN response, and bounded failure.
+  let mode = 'ok';
+  let swHits = 0;
+  const server = http.createServer((req, res) => {
+    const url = req.url || '/';
+    if (url === '/solistation/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<!doctype html><title>SoliStation</title>');
+    }
+    if (url === '/solistation/manifest.webmanifest') {
+      res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+      return res.end('{"name":"SoliStation"}');
+    }
+    if (url === '/solistation/styles.css') {
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+      return res.end('body{}');
+    }
+    if (url === '/solistation/sw.js') {
+      swHits++;
+      if (mode === 'transient' && swHits < 3) {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+        return res.end("const CACHE = 'solistation-000000000000';");
+      }
+      if (mode === 'stale') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+        return res.end("const CACHE = 'solistation-000000000000';");
+      }
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      return res.end(`const CACHE = 'solistation-${shortSha}';`);
+    }
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/solistation`;
+  const silent = () => {};
+
+  try {
+    const res1 = await smokeLive({
+      url: baseUrl,
+      sha: testSha,
+      maxAttempts: 3,
+      initialDelayMs: 10,
+      maxDelayMs: 20,
+      requestTimeoutMs: 1000,
+      totalTimeoutMs: 5000,
+      log: silent,
+    });
+    ok(res1.attempts === 1, `smokeLive succeeds on first attempt (${res1.attempts})`);
+
+    mode = 'transient';
+    swHits = 0;
+    const res2 = await smokeLive({
+      url: baseUrl,
+      sha: testSha,
+      maxAttempts: 4,
+      initialDelayMs: 10,
+      maxDelayMs: 20,
+      requestTimeoutMs: 1000,
+      totalTimeoutMs: 5000,
+      log: silent,
+    });
+    ok(res2.attempts === 3, `smokeLive retries until CDN propagates (${res2.attempts})`);
+
+    mode = 'stale';
+    swHits = 0;
+    await expectReject(
+      () => smokeLive({
+        url: baseUrl,
+        sha: testSha,
+        maxAttempts: 3,
+        initialDelayMs: 10,
+        maxDelayMs: 20,
+        requestTimeoutMs: 1000,
+        totalTimeoutMs: 5000,
+        log: silent,
+      }),
+      /expected cache "solistation-a1b2c3d4e5f6"/,
+      'smokeLive fails after bounded retries when live sw.js stays stale'
+    );
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+
+  // 7. Disposable fixture data-safety tests for buildSite.
+  const fixtureWorkspace = join(tmp, 'safety-workspace');
+  const fixtureRoot = join(fixtureWorkspace, 'repo');
+  const fixtureSibling = join(fixtureWorkspace, 'sibling-project');
+  mkdirSync(join(fixtureRoot, 'src'), { recursive: true });
+  mkdirSync(join(fixtureRoot, 'vendor', 'three'), { recursive: true });
+  mkdirSync(join(fixtureRoot, 'docs'), { recursive: true });
+  mkdirSync(join(fixtureRoot, '.git'), { recursive: true });
+  mkdirSync(fixtureSibling, { recursive: true });
+
+  writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><head><title>Fixture</title></head>', 'utf8');
+  writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
+  writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'solistation-dev';\n", 'utf8');
+  writeFileSync(join(fixtureRoot, 'manifest.webmanifest'), '{"name":"Fixture"}', 'utf8');
+  writeFileSync(join(fixtureRoot, 'icon.svg'), '<svg></svg>', 'utf8');
+  writeFileSync(join(fixtureRoot, 'LICENSE'), 'MIT', 'utf8');
+  writeFileSync(join(fixtureRoot, 'src', 'main.js'), 'export const ok = true;\n', 'utf8');
+  writeFileSync(join(fixtureRoot, 'vendor', 'three', 'three.module.min.js'), 'export {};\n', 'utf8');
+  writeFileSync(join(fixtureRoot, 'docs', 'notes.txt'), 'do not delete', 'utf8');
+  writeFileSync(join(fixtureRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+  writeFileSync(join(fixtureSibling, 'important.txt'), 'sibling project file', 'utf8');
+  symlinkSync(join(fixtureRoot, 'docs'), join(fixtureRoot, 'out-link'));
+
+  // 7a. Reject rootDir itself (--out .) and ancestor (--out ..).
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureRoot, sha: testSha }),
+    /cannot be the repository root or an ancestor/,
+    'buildSite rejects outDir equal to rootDir'
+  );
+  ok(existsSync(join(fixtureRoot, 'src', 'main.js')), 'fixture src/main.js survives rejected rootDir build');
+
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureWorkspace, sha: testSha }),
+    /cannot be the repository root or an ancestor/,
+    'buildSite rejects outDir ancestor of rootDir'
+  );
+  ok(existsSync(join(fixtureSibling, 'important.txt')), 'sibling project survives rejected ancestor build');
+
+  // 7b. Reject output root outside rootDir and os.tmpdir() (e.g., sibling of REPO_ROOT).
+  await expectReject(
+    () => buildSite({ rootDir: REPO_ROOT, outDir: resolve(REPO_ROOT, '..', 'solistation-outside-sibling'), sha: testSha }),
+    /must be strictly inside/,
+    'buildSite rejects outDir outside allowed roots'
+  );
+
+  // 7c. Reject source entry overlaps (--out src, --out src/nested) and .git overlap.
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'src'), sha: testSha }),
+    /overlaps protected source path "src"/,
+    'buildSite rejects outDir overlapping src'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'src', 'nested'), sha: testSha }),
+    /overlaps protected source path "src"/,
+    'buildSite rejects outDir nested inside src'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, '.git'), sha: testSha }),
+    /overlaps protected source path "\.git"/,
+    'buildSite rejects outDir overlapping .git'
+  );
+  ok(existsSync(join(fixtureRoot, 'src', 'main.js')), 'fixture src/main.js intact after overlap rejections');
+  ok(existsSync(join(fixtureRoot, '.git', 'HEAD')), 'fixture .git/HEAD intact after overlap rejection');
+
+  // 7d. Reject unrelated non-empty directories, symlinks, and regular files.
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'docs'), sha: testSha }),
+    /unrelated non-empty directory/,
+    'buildSite rejects unrelated non-empty directory inside rootDir'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureSibling, sha: testSha }),
+    /unrelated non-empty directory/,
+    'buildSite rejects unrelated non-empty sibling directory'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'out-link'), sha: testSha }),
+    /symlinks are not allowed/,
+    'buildSite rejects symlink output path'
+  );
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: join(fixtureRoot, 'LICENSE'), sha: testSha }),
+    /not a directory/,
+    'buildSite rejects existing regular file as outDir'
+  );
+  ok(existsSync(join(fixtureRoot, 'docs', 'notes.txt')), 'docs/notes.txt survives unrelated dir & symlink rejections');
+  ok(existsSync(join(fixtureSibling, 'important.txt')), 'sibling file survives unrelated dir rejection');
+
+  // 7e. CLI --out ., --out src, --out .. fail non-zero without erasing fixture files.
+  const buildScript = join(REPO_ROOT, 'scripts', 'build-site.mjs');
+  for (const unsafeArg of ['.', 'src', '..']) {
+    const cli = spawnSync(
+      process.execPath,
+      [buildScript, '--root', fixtureRoot, '--out', unsafeArg, '--sha', testSha],
+      { cwd: fixtureRoot, encoding: 'utf8' }
+    );
+    ok(cli.status !== 0, `CLI build-site rejects --out ${unsafeArg} (exit=${cli.status})`);
+  }
+  ok(existsSync(join(fixtureRoot, 'src', 'main.js')), 'CLI rejections leave fixture src/main.js intact');
+  ok(existsSync(join(fixtureSibling, 'important.txt')), 'CLI rejections leave sibling project intact');
+
+  // 7f. Valid build and rebuild into _site succeed; pre-deletion validation preserves existing _site on failure.
+  const fixtureOut = join(fixtureRoot, '_site');
+  const firstBuild = buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha });
+  ok(firstBuild.cacheName === `solistation-${shortSha}`, 'fixture initial build succeeds');
+
+  const testSha2 = 'fedcba0987654321fedcba0987654321fedcba09';
+  const secondBuild = buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha2 });
+  ok(secondBuild.cacheName === `solistation-${testSha2.slice(0, 12)}`, 'fixture rebuild into existing _site succeeds');
+
+  // Missing entry must fail before deleting existing _site.
+  rmSync(join(fixtureRoot, 'styles.css'));
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha }),
+    /Missing required site entry: styles\.css/,
+    'buildSite fails when a required entry is missing'
+  );
+  ok(
+    existsSync(join(fixtureOut, 'index.html')) &&
+      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`solistation-${testSha2.slice(0, 12)}`),
+    'existing _site is preserved when source entry validation fails'
+  );
+
+  // Invalid sw.js must also fail before deleting existing _site.
+  writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
+  writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'unexpected';\n", 'utf8');
+  await expectReject(
+    () => buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha }),
+    /Expected exactly 1 occurrence/,
+    'buildSite fails when sw.js lacks dev cache line'
+  );
+  ok(
+    existsSync(join(fixtureOut, 'index.html')) &&
+      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`solistation-${testSha2.slice(0, 12)}`),
+    'existing _site is preserved when sw.js validation fails'
+  );
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
+
+if (failed) process.exit(1);
+console.log('bundle ok');

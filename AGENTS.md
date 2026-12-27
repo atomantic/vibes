@@ -13,8 +13,11 @@ conventions before changing code.
   running `npm run check` and `npm test` before pushes to `main` (and
   `npm run check` on non-`main` branches).
 - Commit and push directly to `main`. Pull requests are not needed to merge.
-- Before pushing, run `npm run check` (syntax, ES module imports, JSON/HTML assets, CSS, Python scripts, and `sw.js` deploy marker) and `npm test`; both must pass
-  (enforced automatically by `.githooks/pre-push` when hooks are installed).
+- Before pushing, run `npm run check` (syntax, ES module imports, JSON/HTML
+  assets, CSS, Python scripts, and `sw.js` deploy marker), `npm test`, and
+  `npm run verify:site`; all three must pass (the first two are enforced
+  automatically by `.githooks/pre-push` on pushes to `main` when hooks are
+  installed).
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
   `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
   `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
