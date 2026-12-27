@@ -424,7 +424,6 @@ function hintText() {
 }
 
 function apply(key, value, { persist = true } = {}) {
-  if (fade && key === 'mode') return;
   switch (key) {
     case 'mode':
       if (controls.mode === 'fly' && !shuttle.landed) {
@@ -2638,7 +2637,16 @@ async function build() {
     },
   });
   ui = new UI(settings, {
-    onChange: (k, v) => { userSet.add(k); apply(k, v); },
+    onChange: (k, v) => {
+      if (fade && k === 'mode') {
+        const mode = controls.mode;
+        settings.mode = mode === 'cinematic' || mode === 'gaze' ? mode : 'walk';
+        ui.sync();
+        return;
+      }
+      userSet.add(k);
+      apply(k, v);
+    },
     onGo: goTo,
     onOutside: toggleOutsideView,
     onScanPulse: triggerRadarPulse,

@@ -262,6 +262,57 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await waitFor(`!window.__lilac.intro.running && !window.__lilac.fading`, 'the opening to be skipped', 60000);
   check('lifecycle: Enter skips the opening', await ev(`window.__lilac.controls.mode === 'walk' && window.__lilac.controls.pos.y === 0 && window.__lilac.vault.power`) && !(await visible('skipIntro')));
 
+  const selectMode = `(value) => {
+    const select = document.getElementById('mode');
+    select.value = value;
+    select.dispatchEvent(new Event('input', { bubbles: true }));
+  }`;
+  const walkMode = `window.__lilac.controls.mode === 'walk' &&
+    window.__lilac.settings.mode === 'walk' && document.getElementById('mode').value === 'walk'`;
+  const arrival = `window.__lilac.controls.pos.distanceTo(window.__lilac.starship.arrival.pos) < 0.5`;
+
+  for (const [mode, destination] of [['gaze', 'enterPod'], ['cinematic', 'pauseBay']]) {
+    await click('hubBtn');
+    await click('hubTabWorld');
+    // Start transit and attempt a second mode change in the same browser turn.
+    const modeRestored = await ev(`(() => {
+      const setMode = ${selectMode};
+      setMode('${mode}');
+      document.getElementById('transitShip').click();
+      setMode('walk');
+      const { controls, settings, fading } = window.__lilac;
+      return fading && controls.mode === '${mode}' && settings.mode === '${mode}'
+        && document.getElementById('mode').value === '${mode}';
+    })()`);
+    check(`lifecycle: a view change during transit restores ${mode}`, modeRestored);
+    await waitFor('!window.__lilac.fading', 'transit to the Shearwater');
+    check(`lifecycle: transit from ${mode} arrives in the concourse on foot`, await ev(`${walkMode} && ${arrival}`));
+
+    await press('KeyO');
+    check('lifecycle: O enters the outside view aboard the Shearwater', await ev(`window.__lilac.controls.mode === 'outside'`));
+    if (destination === 'enterPod') {
+      await click('hubBtn');
+      await click('hubTabWorld');
+    } else {
+      await click('pauseBtn');
+    }
+    await click(destination);
+    await waitFor('!window.__lilac.fading', 'return to the surface');
+    const target = destination === 'enterPod'
+      ? `import('/src/annex.js').then(({ POD }) => ({ x: POD.cx + 3.2, y: 0, z: POD.cz }))`
+      : 'window.__lilac.controls.start.pos';
+    check(`lifecycle: outside view travel via ${destination} arrives on foot`, await ev(`(async () =>
+      ${walkMode} && window.__lilac.controls.pos.distanceTo(await (${target})) < 0.5)()`));
+
+    const stayed = await ev(`(() => {
+      const { controls } = window.__lilac;
+      const before = controls.pos.clone();
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyO', bubbles: true, cancelable: true }));
+      return controls.mode === 'walk' && controls.pos.equals(before);
+    })()`);
+    check(`lifecycle: O leaves the player at the destination after ${destination}`, stayed);
+  }
+
   // Modal focus in the world (issue #165): entry, wrap, and restoration on close.
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
