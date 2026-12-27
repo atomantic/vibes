@@ -6,7 +6,7 @@ registerThreeLoader();
 
 const THREE = await import('three');
 const { VisorScanner, BIO_SPECIES, BIO_TOTAL } = await import('../src/visorScan.js');
-const { SerathBiomes, BIOME_SITES } = await import('../src/biomes.js');
+const { SerathBiomes } = await import('../src/biomes.js');
 const { Controls } = await import('../src/controls.js');
 const { traceCover } = await import('../src/cover.js');
 

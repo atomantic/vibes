@@ -223,7 +223,6 @@ const TOUCH_CONTROLS = [
   ['PACK', 'Field Pack &amp; Workbench'],
   ['PAUSE', 'Skills, Galaxy, Synth, Help &amp; Settings'],
 ];
-const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
 
 export class UI {
   constructor(settings, handlers) {

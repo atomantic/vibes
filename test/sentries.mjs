@@ -224,7 +224,7 @@ for (const distance of [0, 3.17, 6.4]) {
 }
 
 for (const jump of [true, false]) {
-  const { wardens, site, team: [boss], target, tick, hits, phases, waves } = patrol(true);
+  const { wardens, team: [boss], target, tick, hits, phases, waves } = patrol(true);
   wardens.damage(boss, boss.maxHp * 0.4);
   assert.equal(boss.phase, 2);
   boss.wait = 0.48;
