@@ -382,6 +382,42 @@ async function main() {
     report.total++;
     if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
 
+    // Another star system has nowhere to land: every exit names the map, and Help leads back (#422).
+    const stranded = await guard(cdp.send('Runtime.evaluate', {
+      expression: `(async () => {
+        const l = window.__lilac;
+        const said = () => l.ui.statusEl.textContent;
+        const run = (until) => { for (let i = 0; i < 600 && !until(); i++) l.tickWorld(1 / 30); return until(); };
+        const help = () => { l.ui.toggleHelp(true); return l.ui.helpBody; };
+        const out = {};
+        run(() => !l.fading && !l.shuttle.warp);
+        l.ui.handlers.onGalaxyWarp({ view: 'galaxy', item: { id: 'vespera-prime', name: 'Vespera Prime' } });
+        out.arrived = run(() => l.deepSpace.active && !l.shuttle.warp);
+        out.flashes = [() => l.goTo('bay'), () => l.goTo('hall'), () => l.leaveVehicle()].map((go) => { go(); return said(); });
+        const body = help();
+        out.helpFirst = body.firstElementChild.textContent.replace(/\\s+/g, ' ').trim();
+        body.querySelector('[data-help-cmd="galaxy"]').click();
+        out.tab = l.ui.hubTab;
+        document.getElementById('galViewSystem').click();
+        l.galaxyMap.select('serath-orbit');
+        document.getElementById('galWarpBtn').click();
+        out.home = run(() => !l.deepSpace.active && !l.shuttle.warp);
+        l.goTo('bay');
+        out.serathFlash = said();
+        return JSON.stringify(out);
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    }));
+    const away = JSON.parse(stranded.result?.value || 'null');
+    const strandedOk = Boolean(away?.arrived && away.home && away.tab === 'galaxy') &&
+      away.flashes.every((t) => t === 'Return to Serath first · press Y for the Galaxy map') &&
+      /Vespera Prime.*crystal asteroid.*choose Serath System and jump/.test(away.helpFirst) &&
+      away.serathFlash === 'Land or dock the shuttle first';
+    report.checks.push({ name: 'another star system names the way home and Help leads back to Serath', ok: strandedOk, detail: strandedOk ? undefined : JSON.stringify(away ?? stranded) });
+    report.total++;
+    if (strandedOk) report.passed++; else { report.failed++; report.ok = false; }
+
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, in the same Chrome.
     phase = 'lifecycle';
     try {
