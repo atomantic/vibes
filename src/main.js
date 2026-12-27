@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng, damp, lerp, clamp } from './util.js';
+import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import { Toon, Builder } from './builder.js';
 import { createMaterials } from './materials.js';
 import { buildRoom, ROOM, AIRLOCK, DOOR } from './room.js';
@@ -3639,7 +3639,8 @@ async function build() {
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || fade) return;
     if (skyRun?.inStation && skyRun.mode !== 'title') return;
     if (ui.hasOpenModal() || !ui.panel.hidden || e.defaultPrevented) return;
-    if (e.code === 'Enter' && !e.repeat) intro.skip();
+    // Enter skips the opening unless it is aimed at a button (Pause, Skip) that will take it.
+    if (e.code === 'Enter' && !e.repeat && !keyBlockedByTarget(e.target, e.code)) intro.skip();
     if (e.code === 'KeyE' && !e.repeat) {
       if (intro.use()) return;
       if (controls.mode === 'sit') { controls.standUp(); return; }

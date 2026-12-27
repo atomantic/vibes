@@ -1959,6 +1959,13 @@ export class UI {
   togglePhotoMode(force) {
     this.photoMode = force ?? !this.photoMode;
     document.body.classList.toggle('photo-mode', this.photoMode);
+    // Photo Mode hides the HUD with visibility, so a focused HUD button would
+    // strand focus on an invisible element. Move it to the scene instead.
+    const active = document.activeElement;
+    if (this.photoMode && active && active !== document.body && getComputedStyle(active).visibility === 'hidden') {
+      active.blur();
+      this.$('scene')?.focus();
+    }
     if (this.photoCaptureStrip) this.photoCaptureStrip.setAttribute('aria-hidden', String(!this.photoMode));
     for (const id of ['photoCaptureBtn', 'photoExitBtn', 'photoFilterBtn', 'photoSun', 'photoFov']) {
       const el = this.$(id);
