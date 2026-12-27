@@ -27,40 +27,22 @@ npm test             # unit tests (Node) + full playthrough in headless Chrome
 npm run test:headed  # the playthrough in a visible window
 ```
 
-`npm test` is two layers. The pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`,
-`test/toon.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs` and `test/audio.mjs` —
-run first and need no browser: they cover the seeded-noise primitives, the
-Field Survey Codex (including persistence round-trips and milestone rules),
-the campaign engine (chapters, contextual notes, ranks, MissionManager
-notifications), the way the goal marker leads, the captions, how the rover and
-the shuttle handle, and the fixed-step Sky Run simulation. The headless-Chrome
-playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — is last and
-needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere
-unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`,
-which loads `#/sky` and checks the picker, filters, hash routes, every twist's
-scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle,
-stepping the simulation rather than waiting on the clock.
-
-The lifecycle pass also runs `test/frontierE2E.mjs` with a synthetic
-standard-mapping DualSense. It starts Last Light, checks the pack, flies
-to the Empty Arch, returns to KSO-R4, destroys the flagship, tunes both
-links and equips Afterglow. The main campaign run tests aiming against
-moving Wardens. The lifecycle test uses the damage callbacks for that step.
-
-Test runs are muted. Add `--audio` to hear one, for example
+`npm test` follows the command in `package.json`, so the test list stays
+authoritative as new coverage is added. It runs the Node unit tests first, then
+the headless-Chrome playthroughs and the service-worker test. The browser runs
+cover every Sky Run course, the campaign zones and interactables, the rover,
+orbital flight and docking, the spacewalk, the finale and geometry clipping.
+The playthrough needs a local Chrome or Chromium; set `CHROME_PATH` if it is
+somewhere unusual. Test runs are muted. Add `--audio` to hear one, for example
 `node test/speedrun.mjs --headed --audio`.
 
-
-`npm test` checks perfect runs, boost, ghost samples, penalties and each twist on all sixty-four Sky Run courses, then plays the campaign end to end with real movement and collisions:
-every zone on the surface and on both decks of the *Shearwater*, every
-interactable, the rover, the flight to orbit and docking, the spacewalk (hull
-collision, tether and all five sensor nodes) and the campaign finale. It needs
-a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. The run
-also fails if any geometry clips within 0.5 m in front of a screen.
-
-GitHub Actions runs `npm run check` and `npm test` on every push to `main` and
-on every pull request. On slow, software-rendered machines raise the runner's
-time budgets:
+GitHub Actions runs `npm run check` and `npm test` on pushes to `main` and
+pull requests when the changed paths are included in the workflow. Changes
+limited to `README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+`CODE_OF_CONDUCT.md`, `SECURITY.md`, `docs/**`, `media/**`,
+`.quality.json`, `.github/ISSUE_TEMPLATE/**`, or
+`.github/PULL_REQUEST_TEMPLATE.md` skip the CI job.
+On slow, software-rendered machines raise the runner's time budgets:
 
 | Variable | Default | Bounds |
 | --- | --- | --- |
@@ -104,6 +86,17 @@ index.html        page shell, import map, HUD, panel & codex markup
 styles.css        UI, compass, reticle, codex & photo-mode styling
 serve.js          zero-dependency static dev server
 src/main.js       bootstraps renderer, builds world, runs loop & interactions
+src/baseBuild.js  deployable frontier base tech and placement persistence
+src/frameModels.js interchangeable foundry weapon-frame geometry
+src/lanternMoths.js Bellwether orbital moth-swarm instances and escorts
+src/lockerModels.js Kestrel supply-case geometry and markings
+src/packArt.js    equipment plate and pickup-ticker SVG schematics
+src/player.js     playable exosuit character rig and held tools
+src/shipHull.js   fitted shuttle-hull collision baking and queries
+src/ships.js      starship catalog, ratings and gameplay modifiers
+src/skills.js     exosuit skill-tree progression and modifiers
+src/visorScan.js  analysis-visor scans, discoveries and rewards
+src/worldEvents.js dynamic geode and crash-pod salvage events
 src/glbLoader.js  loads the committed glTF models in src/assets/
 src/assets/       Blender-built exosuit and ship models used by the game
 scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender

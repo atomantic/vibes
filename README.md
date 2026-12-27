@@ -223,7 +223,11 @@ drives a real playthrough with real movement and collisions: every
 zone, every interactable, the rover, the flight to orbit and docking, the
 spacewalk and the finale. It needs a local Chrome or Chromium for the
 playthrough (set `CHROME_PATH` if it is somewhere unusual). CI runs the same
-checks on every push to `main` and every pull request.
+checks on pushes to `main` and pull requests when the changed paths are included
+in the workflow. Changes limited to `README.md`, `AGENTS.md`, `CONTRIBUTING.md`,
+`CODE_OF_CONDUCT.md`, `SECURITY.md`, `docs/**`, `media/**`, `.quality.json`,
+`.github/ISSUE_TEMPLATE/**`, or `.github/PULL_REQUEST_TEMPLATE.md` skip the CI
+job.
 
 See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for debug URL parameters,
 test tuning, the project layout and conventions.
