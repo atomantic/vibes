@@ -180,6 +180,71 @@ function addRingPulse(group, x, y, z, { color, inner, outer, segs, lift, dur, gr
   };
 }
 
+// A one-shot additive mote burst anchored at local origin [ox, oy, oz] inside
+// `parent`, fired by pulse(): each sprite rises on a ballistic arc with its
+// own duration, spin and opacity flicker, then hides once it settles.
+function addMoteBurst(parent, {
+  count, map = moteTexture(), color, origin = [0, 0, 0], seedStep,
+  dur, durStep, spread, jitter, rise, riseStep,
+  freqX = 1.9, freqZ1 = 1.37, freqZ2 = 0.77,
+  spin, spinStep, gravity, scale, scaleGrow, opacity, flickerHz,
+}) {
+  const [ox, oy, oz] = origin;
+  const motes = [];
+  for (let i = 0; i < count; i++) {
+    const moteMat = new THREE.SpriteMaterial({ map, color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    const mote = new THREE.Sprite(moteMat);
+    mote.layers.set(1);
+    mote.visible = false;
+    const seed = i * seedStep;
+    mote.userData = {
+      age: 99,
+      dur: dur + (i % 4) * durStep,
+      vel: new THREE.Vector3(Math.cos(seed) * spread + Math.sin(seed * freqX) * jitter, rise + (i % 3) * riseStep, Math.sin(seed * freqZ1) * spread + Math.cos(seed * freqZ2) * jitter),
+      spin: (i % 2 === 0 ? 1 : -1) * (spin + (i % 3) * spinStep),
+    };
+    parent.add(mote);
+    motes.push(mote);
+  }
+  let time = 0;
+  return {
+    motes,
+    pulse() {
+      for (const mote of motes) {
+        const u = mote.userData;
+        u.age = 0;
+        mote.visible = true;
+        mote.position.set(ox, oy, oz);
+        mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
+        mote.material.opacity = opacity;
+      }
+    },
+    reset() {
+      time = 0;
+      for (const mote of motes) {
+        mote.userData.age = 99;
+        mote.visible = false;
+        mote.material.opacity = 0;
+      }
+    },
+    update(dt) {
+      time += dt;
+      for (const mote of motes) {
+        const u = mote.userData;
+        if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
+        u.age += dt;
+        const t01 = Math.min(1, u.age / u.dur);
+        mote.position.set(ox + u.vel.x * u.age, oy + u.vel.y * u.age - gravity * u.age * u.age, oz + u.vel.z * u.age);
+        const sc = scale + t01 * scaleGrow;
+        mote.scale.set(sc, sc, 1);
+        mote.material.opacity = (1 - t01) * opacity * (0.5 + 0.5 * Math.sin(time * flickerHz + u.spin));
+        mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
+        if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
+      }
+    },
+  };
+}
+
 // A held signal: a slow additive pillar (an open cylinder centred lift above
 // y) that eases in over fade seconds once hold(true) is called and stays lit,
 // breathing (base + flicker) and swaying, until hold(false) or reset(). The
@@ -2535,26 +2600,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The exhale: a pool of fine dust motes that rise and drift outward off
   // the basin the moment the surveyor taps it — a transient burst, never a
   // stored hold, animated on the frame clock and hidden once they settle.
-  const bellMotes = [];
-  const puffTex = moteTexture();
-  for (let i = 0; i < 14; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: puffTex, color: 0xe8d2b0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.391;
-    mote.userData = {
-      age: 99,
-      dur: 1.35 + (i % 4) * 0.22,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.15 + Math.sin(seed * 1.7) * 0.7, 1.35 + (i % 3) * 0.42, Math.sin(seed * 1.31) * 1.15 + Math.cos(seed * 0.83) * 0.7),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.6 + (i % 3) * 0.5),
-    };
-    bellGroup.add(mote);
-    bellMotes.push(mote);
-  }
+  const bellBurst = addMoteBurst(bellGroup, {
+    count: 14, color: 0xe8d2b0, origin: [0, 0.45, 0], seedStep: 2.391,
+    dur: 1.35, durStep: 0.22, spread: 1.15, jitter: 0.7, rise: 1.35, riseStep: 0.42,
+    freqX: 1.7, freqZ1: 1.31, freqZ2: 0.83, spin: 1.6, spinStep: 0.5,
+    gravity: 0.35, scale: 1.5, scaleGrow: 4.6, opacity: 0.32, flickerHz: 9.0,
+  });
   setLandmarkLayers(bellGroup);
   landmarkParts.push([bellGroup, []]);
-  for (const mote of bellMotes) mote.layers.set(1);
   group.add(bellGroup);
   const bellPulse = addRingPulse(group, BELL.x, bellY, BELL.z, { color: 0xffd8a8, inner: 2.2, outer: 2.95, segs: 64, lift: 0.30, dur: 3.0, grow: 6.0, opacity: 0.38 });
   // Keep the tap stone clear of the player's approach — the bell is a quiet
@@ -2565,49 +2618,24 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // the tap stone as the player nears — derived, never stored — and the
   // one-shot pulse sweeps across the plains and the exhale rises on a tap.
   let bellGlow = 0;
-  let bellTime = 0;
   const updateBell = (dt, shimmer = 0) => {
     bellPulse.update(dt);
-    bellTime += dt;
     const target = clamp(shimmer, 0, 1);
     bellGlow = damp(bellGlow, target, 2.2, dt);
     bellRimMat.opacity = 0.12 + bellGlow * 0.38;
     bellTap.material.emissive.setHex(0xffb968).multiplyScalar(0.30 + bellGlow * 0.62);
-    for (const mote of bellMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.45 + u.vel.y * u.age - 0.35 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.5 + t01 * 4.6;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.32 * (0.5 + 0.5 * Math.sin(bellTime * 9.0 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    bellBurst.update(dt);
   };
   const pulseBell = () => {
     bellPulse.pulse();
-    for (const mote of bellMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.45, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.32;
-    }
+    bellBurst.pulse();
   };
   const resetBell = () => {
     bellPulse.reset?.();
     bellGlow = 0;
-    bellTime = 0;
     bellRimMat.opacity = 0.12;
     bellTap.material.emissive.setHex(0xffb968).multiplyScalar(0.30);
-    for (const mote of bellMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    bellBurst.reset();
   };
 
   // --- The Hearth: a cold fire ring on the open western plains, the one
@@ -2703,25 +2731,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The stoke burst: a pool of fine embers that rise off the bed the moment
   // the surveyor stokes the fire — a transient of light, never a stored hold,
   // animated on the frame clock and hidden once they settle.
-  const embers = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: emberTex, color: 0xffd9a8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.53;
-    mote.userData = {
-      age: 99,
-      dur: 1.15 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.05 + Math.sin(seed * 1.9) * 0.62, 1.55 + (i % 3) * 0.52, Math.sin(seed * 1.37) * 1.05 + Math.cos(seed * 0.77) * 0.62),
-      spin: (i % 2 === 0 ? 1 : -1) * (2.1 + (i % 3) * 0.6),
-    };
-    hearthGroup.add(mote);
-    embers.push(mote);
-  }
+  const hearthBurst = addMoteBurst(hearthGroup, {
+    count: 12, map: emberTex, color: 0xffd9a8, origin: [0, 0.45, 0], seedStep: 2.53,
+    dur: 1.15, durStep: 0.26, spread: 1.05, jitter: 0.62, rise: 1.55, riseStep: 0.52,
+    spin: 2.1, spinStep: 0.6, gravity: 0.42, scale: 1.35, scaleGrow: 3.9,
+    opacity: 0.34, flickerHz: 10.0,
+  });
   setLandmarkLayers(hearthGroup);
   landmarkParts.push([hearthGroup, [...tongues]]);
-  for (const mote of embers) mote.layers.set(1);
   group.add(hearthGroup);
   const hearthPulse = addRingPulse(group, HEARTH.x, hearthY, HEARTH.z, { color: 0xffc98a, inner: 1.6, outer: 2.2, segs: 56, lift: 0.26, dur: 2.4, grow: 5.5, opacity: 0.34 });
   // Keep the fire bowl clear of the player's approach — the hearth is a
@@ -2751,29 +2768,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       tongue.scale.set(0.72 + 0.16 * Math.sin(hearthTime * 7.3 + i * 1.9), Math.max(0.05, base * flick), 0.72 + 0.16 * Math.sin(hearthTime * 6.1 + i * 2.3));
       tongue.material.emissive.setHex(0xffb968).multiplyScalar(0.32 + hearthGlow * 0.80 + 0.16 * Math.sin(phase * 1.7));
     }
-    for (const mote of embers) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.45 + u.vel.y * u.age - 0.42 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.35 + t01 * 3.9;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.34 * (0.5 + 0.5 * Math.sin(hearthTime * 10.0 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    hearthBurst.update(dt);
   };
   const pulseHearth = () => {
     hearthPulse.pulse();
-    for (const mote of embers) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.45, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.34;
-    }
+    hearthBurst.pulse();
   };
   const resetHearth = () => {
     hearthPulse.reset?.();
@@ -2787,11 +2786,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       tongues[i].scale.set(0.72, 0.22, 0.72);
       tongues[i].material.emissive.setHex(0xffb968).multiplyScalar(0.32);
     }
-    for (const mote of embers) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    hearthBurst.reset();
   };
 
   // --- The Sunstalk: a living bloom on the open western plains — the one
@@ -2900,25 +2895,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The pinch burst: a pool of fine pale pollen motes that rise off the
   // bloom the moment the surveyor pinches it — a transient of light, never a
   // stored hold, animated on the frame clock and hidden once they settle.
-  const pollen = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: sunstalkTex, color: 0xe8f5b0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.53;
-    mote.userData = {
-      age: 99,
-      dur: 1.15 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.05 + Math.sin(seed * 1.9) * 0.62, 1.55 + (i % 3) * 0.52, Math.sin(seed * 1.37) * 1.05 + Math.cos(seed * 0.77) * 0.62),
-      spin: (i % 2 === 0 ? 1 : -1) * (2.1 + (i % 3) * 0.6),
-    };
-    sunstalkGroup.add(mote);
-    pollen.push(mote);
-  }
+  const sunstalkBurst = addMoteBurst(sunstalkGroup, {
+    count: 12, map: sunstalkTex, color: 0xe8f5b0, origin: [-0.14, 2.48, 0], seedStep: 2.53,
+    dur: 1.15, durStep: 0.26, spread: 1.05, jitter: 0.62, rise: 1.55, riseStep: 0.52,
+    spin: 2.1, spinStep: 0.6, gravity: 0.55, scale: 1.15, scaleGrow: 3.2,
+    opacity: 0.30, flickerHz: 9.0,
+  });
   setLandmarkLayers(sunstalkGroup);
   landmarkParts.push([sunstalkGroup, [bloom]]);
-  for (const mote of pollen) mote.layers.set(1);
   group.add(sunstalkGroup);
   const sunstalkPulse = addRingPulse(group, SUNSTALK.x, sunstalkY, SUNSTALK.z, { color: 0xd7f0a2, inner: 1.5, outer: 2.1, segs: 56, lift: 0.28, dur: 2.4, grow: 5.5, opacity: 0.30 });
   // Keep the stalk and bloom clear of the player's approach — the sunstalk
@@ -2950,29 +2934,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     // The bloom nods with the wind on its own clock, never stored.
     bloom.rotation.x = 0.06 + 0.07 * Math.sin(sunstalkTime * 1.7);
     bloom.rotation.z = 0.05 + 0.06 * Math.sin(sunstalkTime * 1.3 + 2.1);
-    for (const mote of pollen) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(-0.14 + u.vel.x * u.age, 2.48 + u.vel.y * u.age - 0.55 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.15 + t01 * 3.2;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(sunstalkTime * 9.0 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    sunstalkBurst.update(dt);
   };
   const pulseSunstalk = () => {
     sunstalkPulse.pulse();
-    for (const mote of pollen) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(-0.14, 2.48, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    sunstalkBurst.pulse();
   };
   const resetSunstalk = () => {
     sunstalkPulse.reset?.();
@@ -2988,11 +2954,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     }
     bloom.rotation.x = 0.06;
     bloom.rotation.z = 0.05;
-    for (const mote of pollen) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    sunstalkBurst.reset();
   };
 
   // --- The Survey Kite: a tall wind-kite on a slim lattice mast on the open
@@ -3297,26 +3259,15 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The look burst: a pool of pale star motes that rise out of the pool the
   // moment the surveyor looks in — a transient of light, never a stored hold,
   // animated on the frame clock and hidden once they settle.
-  const starwellMotes = [];
-  for (let i = 0; i < 10; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: moteTexture(), color: 0xdfe6ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 3.71;
-    mote.userData = {
-      age: 99,
-      dur: 1.45 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 0.72 + Math.sin(seed * 1.9) * 0.42, 1.42 + (i % 3) * 0.44, Math.sin(seed * 1.37) * 0.72 + Math.cos(seed * 0.77) * 0.42),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 0.55),
-    };
-    starwellGroup.add(mote);
-    starwellMotes.push(mote);
-  }
+  const starwellBurst = addMoteBurst(starwellGroup, {
+    count: 10, color: 0xdfe6ff, origin: [0, 0.62, 0], seedStep: 3.71,
+    dur: 1.45, durStep: 0.26, spread: 0.72, jitter: 0.42, rise: 1.42, riseStep: 0.44,
+    spin: 1.8, spinStep: 0.55, gravity: 0.45, scale: 1.05, scaleGrow: 2.6,
+    opacity: 0.30, flickerHz: 8.6,
+  });
   setLandmarkLayers(starwellGroup);
   landmarkParts.push([starwellGroup, []]);
   for (const star of starwellStars) star.sprite.layers.set(1);
-  for (const mote of starwellMotes) mote.layers.set(1);
   starwellHalo.layers.set(1);
   group.add(starwellGroup);
   const starwellPulse = addRingPulse(group, STARWELL.x, starwellY, STARWELL.z, { color: 0xc9b8ff, inner: 1.55, outer: 2.05, segs: 52, lift: 0.26, dur: 2.4, grow: 5.6, opacity: 0.30 });
@@ -3349,29 +3300,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       const phase = starwellTime * 4.4 + prism.phase;
       prism.mat.emissive.setHex(0xa8c8ff).multiplyScalar(0.40 + starwellGlow * 0.62 + 0.08 * Math.sin(phase));
     }
-    for (const mote of starwellMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.62 + u.vel.y * u.age - 0.45 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.05 + t01 * 2.6;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(starwellTime * 8.6 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    starwellBurst.update(dt);
   };
   const pulseStarwell = () => {
     starwellPulse.pulse();
-    for (const mote of starwellMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.62, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    starwellBurst.pulse();
   };
   const resetStarwell = () => {
     starwellPulse.reset?.();
@@ -3388,11 +3321,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (let i = 0; i < starwellPrisms.length; i++) {
       starwellPrisms[i].mat.emissive.setHex(0xa8c8ff).multiplyScalar(0.40);
     }
-    for (const mote of starwellMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    starwellBurst.reset();
   };
 
   // --- The Hourglass: a tall glass measuring instrument on the open western
@@ -3494,25 +3423,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The read burst: a pool of fine amber motes that rise off the bulb the
   // moment the surveyor reads the instrument — a transient of light, never a
   // stored hold, animated on the frame clock and hidden once they settle.
-  const hourMotes = [];
-  for (let i = 0; i < 10; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: hourTex, color: 0xffd27e, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 3.71;
-    mote.userData = {
-      age: 99,
-      dur: 1.45 + (i % 4) * 0.26,
-      vel: new THREE.Vector3(Math.cos(seed) * 0.72 + Math.sin(seed * 1.9) * 0.42, 1.42 + (i % 3) * 0.44, Math.sin(seed * 1.37) * 0.72 + Math.cos(seed * 0.77) * 0.42),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 0.55),
-    };
-    hourGroup.add(mote);
-    hourMotes.push(mote);
-  }
+  const hourBurst = addMoteBurst(hourGroup, {
+    count: 10, map: hourTex, color: 0xffd27e, origin: [0, 0.75, 0], seedStep: 3.71,
+    dur: 1.45, durStep: 0.26, spread: 0.72, jitter: 0.42, rise: 1.42, riseStep: 0.44,
+    spin: 1.8, spinStep: 0.55, gravity: 0.45, scale: 1.10, scaleGrow: 2.6,
+    opacity: 0.30, flickerHz: 8.6,
+  });
   setLandmarkLayers(hourGroup);
   landmarkParts.push([hourGroup, [hourSandLower, hourSandUpper]]);
-  for (const mote of hourMotes) mote.layers.set(1);
   hourHalo.layers.set(1);
   group.add(hourGroup);
   const hourPulse = addRingPulse(group, HOURGLASS.x, hourglassY, HOURGLASS.z, { color: 0xffa860, inner: 1.28, outer: 1.82, segs: 56, lift: 0.24, dur: 2.6, grow: 5.4, opacity: 0.32 });
@@ -3545,29 +3463,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     // The stream: a slim filament brightening on a slow tick-beat.
     const beat = Math.pow(Math.max(0, Math.sin(hourTime * 2.3)), 7);
     hourStreamMat.emissive.setHex(0xffd27e).multiplyScalar(0.55 + hourGlow * 0.45 + beat * 0.55);
-    for (const mote of hourMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 0.75 + u.vel.y * u.age - 0.45 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.10 + t01 * 2.6;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(hourTime * 8.6 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    hourBurst.update(dt);
   };
   const pulseHourglass = () => {
     hourPulse.pulse();
-    for (const mote of hourMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 0.75, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    hourBurst.pulse();
   };
   const resetHourglass = () => {
     hourPulse.reset?.();
@@ -3582,11 +3482,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     hourSandLowerMat.emissive.setHex(0xe8a94e).multiplyScalar(0.34);
     hourSandUpperMat.emissive.setHex(0xf2c265).multiplyScalar(0.34);
     hourStreamMat.emissive.setHex(0xffd27e).multiplyScalar(0.55);
-    for (const mote of hourMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    hourBurst.reset();
   };
 
   // --- The Sage Tree: a lone tall tree on the open western plains — the one
@@ -3697,25 +3593,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The stir burst: a pool of fine pale-mint leaf motes that rise off the
   // crown the moment the surveyor stirs the tree — a transient of light,
   // never a stored hold, animated on the frame clock and hidden once settled.
-  const leafMotes = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: treeTex, color: 0xc8f0c0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.31;
-    mote.userData = {
-      age: 99,
-      dur: 1.55 + (i % 4) * 0.30,
-      vel: new THREE.Vector3(Math.cos(seed) * 1.15 + Math.sin(seed * 1.9) * 0.72, 1.55 + (i % 3) * 0.46, Math.sin(seed * 1.37) * 1.15 + Math.cos(seed * 0.77) * 0.72),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.9 + (i % 3) * 0.55),
-    };
-    treeGroup.add(mote);
-    leafMotes.push(mote);
-  }
+  const treeBurst = addMoteBurst(treeGroup, {
+    count: 12, map: treeTex, color: 0xc8f0c0, origin: [-0.44, 5.55, 0], seedStep: 2.31,
+    dur: 1.55, durStep: 0.30, spread: 1.15, jitter: 0.72, rise: 1.55, riseStep: 0.46,
+    spin: 1.9, spinStep: 0.55, gravity: 0.5, scale: 1.15, scaleGrow: 2.9,
+    opacity: 0.30, flickerHz: 8.2,
+  });
   setLandmarkLayers(treeGroup);
   landmarkParts.push([treeGroup, [treeCanopy]]);
-  for (const mote of leafMotes) mote.layers.set(1);
   treeHalo.layers.set(1);
   group.add(treeGroup);
   const treePulse = addRingPulse(group, SAGE_TREE.x, sageY, SAGE_TREE.z, { color: 0x9fe0a8, inner: 1.9, outer: 2.5, segs: 56, lift: 0.22, dur: 2.8, grow: 4.9, opacity: 0.30 });
@@ -3748,29 +3633,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     const haloScale = 5.6 + treeGlow * 0.95;
     treeHalo.scale.set(haloScale, haloScale, 1);
     treeRimMat.opacity = 0.12 + treeGlow * 0.38;
-    for (const mote of leafMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(-0.44 + u.vel.x * u.age, 5.55 + u.vel.y * u.age - 0.5 * u.age * u.age, u.vel.z * u.age);
-      const sc = 1.15 + t01 * 2.9;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(treeTime * 8.2 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    treeBurst.update(dt);
   };
   const pulseSageTree = () => {
     treePulse.pulse();
-    for (const mote of leafMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(-0.44, 5.55, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    treeBurst.pulse();
   };
   const resetSageTree = () => {
     treePulse.reset?.();
@@ -3784,11 +3651,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (const blob of canopyBlobs) {
       blob.material.emissive.setHex(0x1f5a3e).multiplyScalar(0.22);
     }
-    for (const mote of leafMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    treeBurst.reset();
   };
 
   // --- The Glowcap Ring: a ring of pale-teal bioluminescent caps around a
@@ -3885,25 +3748,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // The wake burst: a pool of fine pale-teal spore motes that rise off the
   // caps the moment the surveyor wakes the ring — a transient of light,
   // never a stored hold, animated on the frame clock and hidden once settled.
-  const glowMotes = [];
-  for (let i = 0; i < 12; i++) {
-    const moteMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xbffbe8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mote = new THREE.Sprite(moteMat);
-    mote.layers.set(1);
-    mote.visible = false;
-    const seed = i * 2.71;
-    mote.userData = {
-      age: 99,
-      dur: 1.5 + (i % 4) * 0.27,
-      vel: new THREE.Vector3(Math.cos(seed) * 0.72 + Math.sin(seed * 1.9) * 0.44, 1.35 + (i % 3) * 0.46, Math.sin(seed * 1.37) * 0.72 + Math.cos(seed * 0.77) * 0.44),
-      spin: (i % 2 === 0 ? 1 : -1) * (1.7 + (i % 3) * 0.55),
-    };
-    glowGroup.add(mote);
-    glowMotes.push(mote);
-  }
+  const glowBurst = addMoteBurst(glowGroup, {
+    count: 12, map: glowTex, color: 0xbffbe8, origin: [0, 1.05, 0], seedStep: 2.71,
+    dur: 1.5, durStep: 0.27, spread: 0.72, jitter: 0.44, rise: 1.35, riseStep: 0.46,
+    spin: 1.7, spinStep: 0.55, gravity: 0.45, scale: 0.85, scaleGrow: 2.4,
+    opacity: 0.30, flickerHz: 8.8,
+  });
   setLandmarkLayers(glowGroup);
   landmarkParts.push([glowGroup, []]);
-  for (const mote of glowMotes) mote.layers.set(1);
   glowHalo.layers.set(1);
   group.add(glowGroup);
   const glowPulse = addRingPulse(group, GLOWCAP.x, glowcapY, GLOWCAP.z, { color: 0x8ff0d8, inner: 1.55, outer: 2.05, segs: 52, lift: 0.24, dur: 2.5, grow: 5.2, opacity: 0.32 });
@@ -3928,29 +3780,11 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     glowHaloMat.opacity = 0.10 + glowGlow * 0.24 + 0.045 * Math.sin(glowTime * 6.2);
     const haloScale = 2.35 + glowGlow * 0.55;
     glowHalo.scale.set(haloScale, haloScale, 1);
-    for (const mote of glowMotes) {
-      const u = mote.userData;
-      if (u.age >= u.dur) { if (mote.visible) { mote.visible = false; mote.material.opacity = 0; } continue; }
-      u.age += dt;
-      const t01 = Math.min(1, u.age / u.dur);
-      mote.position.set(u.vel.x * u.age, 1.05 + u.vel.y * u.age - 0.45 * u.age * u.age, u.vel.z * u.age);
-      const sc = 0.85 + t01 * 2.4;
-      mote.scale.set(sc, sc, 1);
-      mote.material.opacity = (1 - t01) * 0.30 * (0.5 + 0.5 * Math.sin(glowTime * 8.8 + u.spin));
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x) + t01 * u.spin;
-      if (t01 >= 1) { mote.visible = false; mote.material.opacity = 0; }
-    }
+    glowBurst.update(dt);
   };
   const pulseGlowcap = () => {
     glowPulse.pulse();
-    for (const mote of glowMotes) {
-      const u = mote.userData;
-      u.age = 0;
-      mote.visible = true;
-      mote.position.set(0, 1.05, 0);
-      mote.material.rotation = Math.atan2(u.vel.z, u.vel.x);
-      mote.material.opacity = 0.30;
-    }
+    glowBurst.pulse();
   };
   const resetGlowcap = () => {
     glowPulse.reset?.();
@@ -3962,11 +3796,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     for (const cap of caps) {
       cap.mat.emissive.setHex(0x7fe0c8).multiplyScalar(0.34);
     }
-    for (const mote of glowMotes) {
-      mote.userData.age = 99;
-      mote.visible = false;
-      mote.material.opacity = 0;
-    }
+    glowBurst.reset();
   };
 
   // --- The Moth Roost: a quiet cedar post on the open western plains,
@@ -5334,7 +5164,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       rim: bellRim,
       rimMat: bellRimMat,
       ring: bellPulse.ring,
-      motes: bellMotes,
+      motes: bellBurst.motes,
       pulse: pulseBell,
       reset: resetBell,
       update: updateBell,
@@ -5350,7 +5180,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       rim: hearthRim,
       rimMat: hearthRimMat,
       ring: hearthPulse.ring,
-      motes: embers,
+      motes: hearthBurst.motes,
       pulse: pulseHearth,
       reset: resetHearth,
       update: updateHearth,
@@ -5367,7 +5197,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       rim: sunstalkRim,
       rimMat: sunstalkRimMat,
       ring: sunstalkPulse.ring,
-      motes: pollen,
+      motes: sunstalkBurst.motes,
       pulse: pulseSunstalk,
       reset: resetSunstalk,
       update: updateSunstalk,
@@ -5406,7 +5236,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       halo: starwellHalo,
       haloMat: starwellHaloMat,
       prisms: starwellPrisms,
-      motes: starwellMotes,
+      motes: starwellBurst.motes,
       ring: starwellPulse.ring,
       pulse: pulseStarwell,
       reset: resetStarwell,
@@ -5431,7 +5261,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       haloMat: hourHaloMat,
       rimVeil: hourRim,
       rimVeilMat: hourRimMat,
-      motes: hourMotes,
+      motes: hourBurst.motes,
       ring: hourPulse.ring,
       pulse: pulseHourglass,
       reset: resetHourglass,
@@ -5449,7 +5279,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       haloMat: treeHaloMat,
       rimVeil: treeRim,
       rimVeilMat: treeRimMat,
-      motes: leafMotes,
+      motes: treeBurst.motes,
       ring: treePulse.ring,
       pulse: pulseSageTree,
       reset: resetSageTree,
@@ -5466,7 +5296,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       haloMat: glowHaloMat,
       rimVeil: glowRim,
       rimVeilMat: glowRimMat,
-      motes: glowMotes,
+      motes: glowBurst.motes,
       ring: glowPulse.ring,
       pulse: pulseGlowcap,
       reset: resetGlowcap,
