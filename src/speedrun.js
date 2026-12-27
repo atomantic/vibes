@@ -222,7 +222,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount,
     vault, rideLift, intro, comms, crew,
-    tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop,
+    tickWorld, isFading, resetExpedition, triggerHarmonicDawn, stopLoop, restartLoop, setRealm, stationLights,
   } = ctx;
 
   const hud = overlay ? createOverlay() : null;
@@ -2703,6 +2703,8 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       [[outside.camp.x - 6.5, outside.camp.z - 4.0]],
       { expectZone: 'miningCamp', tol: 1.2 },
     );
+    setRealm(camera.position.y);
+    record('World: station lights are out at Mining Camp 04', !stationLights.visible);
     await interactWith('miningRig', {
       verify: () => (life.miningActive && codex.milestones.has('mining')) || 'mining rig did not activate',
     });

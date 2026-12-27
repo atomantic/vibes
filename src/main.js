@@ -3755,7 +3755,7 @@ async function build() {
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount: () => photoCount,
     resetExpedition,
-    setRealm,
+    setRealm, stationLights,
     tickWorld: (dt) => {
       simTime += dt;
       stepSimulation(dt, dt, simTime);
@@ -3814,9 +3814,9 @@ function openInitialTitle() {
 }
 
 // Compile the setups the player only reaches later, so none of them builds its
-// shaders inside one frame of play: the climb (see-through ground), orbital
-// flight and the outside view. Switches are put back afterwards, since a title
-// screen runs neither setRealm() nor the frame loop.
+// shaders inside one frame of play: the surface away from the station, the climb
+// (see-through ground), orbital flight and the outside view. Switches are put
+// back afterwards, since a title screen runs neither setRealm() nor the frame loop.
 function warmRealms() {
   if (faulted || contextLost) return;
   const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, starship.interior, ship.group, orbitBackdrop, space.group];
@@ -3825,9 +3825,16 @@ function warmRealms() {
     for (const o of toggled) o.visible = shown.includes(o);
     post.compile({ visibleOnly });
   };
-  const surface = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group];
+  // Far from the station its lamps are out, a different light count.
+  outside.setSurfaceFade(0);
+  compile([outside.group, outside.skyRig, roverParts.group, ship.group, space.group]);
+  outside.sun.shadow.needsUpdate = true;
+  post.drawNormals();
+  renderer.setRenderTarget(null);
+  sunShadow.markDirty();
+  // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
   outside.setSurfaceFade(0.5);
-  compile(surface);
+  compile([outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group]);
   const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
   // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
   // on the first arrival.
