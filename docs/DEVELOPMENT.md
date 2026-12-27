@@ -32,8 +32,9 @@ npm run test:headed   # the playthrough in a visible window
 
 Run `npm run hooks:install` once after cloning (or `npm install`, which invokes
 the `prepare` script) to point Git's `core.hooksPath` at `.githooks/` via
-`scripts/install-hooks.mjs`. The installer uses only Node built-ins and exits
-cleanly in CI or outside a git working tree.
+`scripts/install-hooks.mjs`. The installer uses only Node built-ins, exits
+cleanly in CI or outside a git working tree, and preserves any existing
+different `core.hooksPath` unless you opt in with `npm run hooks:install -- --force`.
 
 - **`.githooks/pre-commit`**: runs `node --check` on staged `.js` and `.mjs`
   files so syntax errors are caught before a commit is created.

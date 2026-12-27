@@ -18,7 +18,15 @@ const INSTALLER = join(ROOT, 'scripts', 'install-hooks.mjs');
 const PRE_COMMIT_SRC = join(ROOT, '.githooks', 'pre-commit');
 const PRE_PUSH_SRC = join(ROOT, '.githooks', 'pre-push');
 
-const cleanEnv = { ...process.env };
+const base = mkdtempSync(join(tmpdir(), 'solistation-hooks-'));
+const emptyGlobalConfig = join(base, 'empty.gitconfig');
+writeFileSync(emptyGlobalConfig, '');
+
+const cleanEnv = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: emptyGlobalConfig,
+};
 delete cleanEnv.CI;
 delete cleanEnv.GITHUB_ACTIONS;
 delete cleanEnv.CHROME_PATH;
@@ -41,8 +49,6 @@ const check = (name, ok, detail = '') => {
   if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail ? ` — ${detail}` : ''}`);
 };
-
-const base = mkdtempSync(join(tmpdir(), 'solistation-hooks-'));
 
 try {
   // 1. Installer exits 0 in CI without touching git config
@@ -88,6 +94,61 @@ try {
     `status=${installRes.status} hooksPath=${hooksPath}`
   );
 
+  // 3b. Installer preserves an existing different local core.hooksPath unless --force is passed
+  const customLocalRepo = join(base, 'custom-local-repo');
+  mkdirSync(join(customLocalRepo, '.githooks'), { recursive: true });
+  git(customLocalRepo, ['init', '-b', 'main']);
+  git(customLocalRepo, ['config', 'core.hooksPath', '.custom-hooks']);
+  const keepLocalRes = run(process.execPath, [INSTALLER], { cwd: customLocalRepo });
+  const keptLocalPath = git(customLocalRepo, ['config', '--get', 'core.hooksPath']).stdout.trim();
+  check(
+    'installer retains existing different local core.hooksPath by default',
+    keepLocalRes.status === 0 && keptLocalPath === '.custom-hooks' && keepLocalRes.stderr.includes('--force'),
+    `status=${keepLocalRes.status} hooksPath=${keptLocalPath} stderr=${keepLocalRes.stderr}`
+  );
+  const forceLocalRes = run(process.execPath, [INSTALLER, '--force'], { cwd: customLocalRepo });
+  const forcedLocalPath = git(customLocalRepo, ['config', '--get', 'core.hooksPath']).stdout.trim();
+  check(
+    'installer replaces existing core.hooksPath when --force is passed',
+    forceLocalRes.status === 0 && forcedLocalPath === '.githooks',
+    `status=${forceLocalRes.status} hooksPath=${forcedLocalPath}`
+  );
+
+  // 3c. Installer preserves an existing different global core.hooksPath unless --force is passed
+  const customGlobalCfg = join(base, 'custom-global.gitconfig');
+  writeFileSync(customGlobalCfg, '[core]\n\thooksPath = /etc/security-hooks\n');
+  const customGlobalEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: customGlobalCfg };
+  const customGlobalRepo = join(base, 'custom-global-repo');
+  mkdirSync(join(customGlobalRepo, '.githooks'), { recursive: true });
+  git(customGlobalRepo, ['init', '-b', 'main'], { env: customGlobalEnv });
+  const keepGlobalRes = run(process.execPath, [INSTALLER], {
+    cwd: customGlobalRepo,
+    env: customGlobalEnv,
+  });
+  const keptGlobalLocal = git(customGlobalRepo, ['config', '--local', '--get', 'core.hooksPath'], {
+    env: customGlobalEnv,
+  });
+  const keptGlobalEffective = git(customGlobalRepo, ['config', '--get', 'core.hooksPath'], {
+    env: customGlobalEnv,
+  }).stdout.trim();
+  check(
+    'installer retains existing global core.hooksPath by default',
+    keepGlobalRes.status === 0 && keptGlobalLocal.status !== 0 && keptGlobalEffective === '/etc/security-hooks',
+    `status=${keepGlobalRes.status} effective=${keptGlobalEffective}`
+  );
+  const forceGlobalRes = run(process.execPath, [INSTALLER, '--force'], {
+    cwd: customGlobalRepo,
+    env: customGlobalEnv,
+  });
+  const forcedGlobalEffective = git(customGlobalRepo, ['config', '--get', 'core.hooksPath'], {
+    env: customGlobalEnv,
+  }).stdout.trim();
+  check(
+    'installer overrides global core.hooksPath locally when --force is passed',
+    forceGlobalRes.status === 0 && forcedGlobalEffective === '.githooks',
+    `status=${forceGlobalRes.status} effective=${forcedGlobalEffective}`
+  );
+
   // 4. pre-commit passes on valid .js/.mjs and non-JS files
   const writePkg = (checkCmd, testCmd) => {
     writeFileSync(
@@ -109,6 +170,31 @@ try {
   check('pre-commit blocks staged syntax error', badCommit.status !== 0);
   git(repo, ['reset', 'HEAD', 'broken.js']);
   rmSync(join(repo, 'broken.js'));
+
+  // 5b. pre-commit checks staged index blob (invalid staged + valid worktree must fail)
+  writeFileSync(join(repo, 'partial-bad.js'), 'export const broken = (\n');
+  git(repo, ['add', 'partial-bad.js']);
+  writeFileSync(join(repo, 'partial-bad.js'), 'export const broken = 1;\n');
+  const partialBadCommit = git(repo, ['commit', '-m', 'test: invalid staged blob with valid worktree']);
+  check(
+    'pre-commit blocks invalid staged JS even when worktree is valid',
+    partialBadCommit.status !== 0,
+    partialBadCommit.stderr
+  );
+  git(repo, ['reset', 'HEAD', 'partial-bad.js']);
+  rmSync(join(repo, 'partial-bad.js'));
+
+  // 5c. pre-commit checks staged index blob (valid staged + invalid worktree must pass)
+  writeFileSync(join(repo, 'partial-good.js'), 'export const good = 1;\n');
+  git(repo, ['add', 'partial-good.js']);
+  writeFileSync(join(repo, 'partial-good.js'), 'export const good = (\n');
+  const partialGoodCommit = git(repo, ['commit', '-m', 'test: valid staged blob with invalid worktree']);
+  check(
+    'pre-commit allows valid staged JS even when worktree has syntax error',
+    partialGoodCommit.status === 0,
+    partialGoodCommit.stderr
+  );
+  git(repo, ['checkout', '--', 'partial-good.js']);
 
   // 6. pre-push fails loudly on main when CHROME_PATH is missing
   const missingChrome = git(repo, ['push', 'origin', 'main'], {
