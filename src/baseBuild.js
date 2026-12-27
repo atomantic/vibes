@@ -142,6 +142,10 @@ function buildTechMesh(kind, mats) {
   return g;
 }
 
+function storedTech({ kind, pos }) {
+  return { kind, x: +pos.x.toFixed(2), z: +pos.z.toFixed(2) };
+}
+
 export class BaseBuilder {
   constructor(scene, { mats = null, ground = () => 0, persist = true, onEvent = null } = {}) {
     this.mats = mats;
@@ -152,7 +156,13 @@ export class BaseBuilder {
     scene?.add(this.group);
     this.items = []; // { id, kind, pos, mesh, timer, cool }
     this._padCool = 0;
-    this._load();
+    this._nextId = 0;
+    this.syncFromStorage();
+    if (this.persist && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', (event) => {
+        if (event.key === STORAGE_KEY || event.key === null) this.syncFromStorage();
+      });
+    }
   }
 
   canAfford(kind, pack) {
@@ -164,6 +174,7 @@ export class BaseBuilder {
   deploy(kind, pos, pack = null) {
     const r = TECH_RECIPES[kind];
     if (!r) return null;
+    this.syncFromStorage();
     if (pack) {
       if (!this.canAfford(kind, pack)) return null;
       for (const [it, qty] of Object.entries(r.cost)) {
@@ -176,44 +187,72 @@ export class BaseBuilder {
       const old = this.items.shift();
       this.group.remove(old.mesh);
     }
-    const y = this.ground(pos.x, pos.z);
-    const at = new THREE.Vector3(pos.x, y, pos.z);
-    const mesh = buildTechMesh(kind, this.mats);
-    mesh.position.copy(at);
-    this.group.add(mesh);
-    const rec = { id: `${kind}-${Date.now().toString(36)}`, kind, pos: at, mesh, timer: 0 };
+    const rec = this._buildItem(kind, pos.x, pos.z);
+    this.group.add(rec.mesh);
     this.items.push(rec);
     this._save();
     this.onEvent?.('deploy', rec);
     return rec;
   }
 
-  _save() {
-    if (!this.persist) return;
-    const data = this.items.map((o) => ({ kind: o.kind, x: +o.pos.x.toFixed(2), z: +o.pos.z.toFixed(2) }));
-    storage.setJSON(STORAGE_KEY, data);
+  _buildItem(kind, x, z) {
+    const pos = new THREE.Vector3(x, this.ground(x, z), z);
+    const mesh = buildTechMesh(kind, this.mats);
+    mesh.position.copy(pos);
+    return { id: `${kind}-${this._nextId++}`, kind, pos, mesh, timer: 0 };
   }
 
-  _load() {
+  _save() {
     if (!this.persist) return;
-    const res = storage.getJSON(STORAGE_KEY);
-    if (!res.ok || !Array.isArray(res.value)) return;
-    const arr = res.value;
-    for (const d of arr.slice(0, MAX_ITEMS)) {
-      if (!TECH_RECIPES[d?.kind] || !Number.isFinite(d.x) || !Number.isFinite(d.z)) continue;
-      const y = this.ground(d.x, d.z);
-      const at = new THREE.Vector3(d.x, y, d.z);
-      const mesh = buildTechMesh(d.kind, this.mats);
-      mesh.position.copy(at);
-      this.group.add(mesh);
-      this.items.push({ id: `${d.kind}-saved-${this.items.length}`, kind: d.kind, pos: at, mesh, timer: 0 });
+    const data = this.items.map(storedTech);
+    const res = storage.setJSON(STORAGE_KEY, data);
+    if (res.ok) this._stored = res.raw;
+  }
+
+  syncFromStorage() {
+    if (!this.persist) return;
+    const rawRes = storage.getItem(STORAGE_KEY);
+    if (!rawRes.ok) return;
+    const raw = rawRes.value;
+    if (raw === this._stored) return;
+    let saved = [];
+    if (raw) {
+      try {
+        saved = JSON.parse(raw);
+      } catch {
+        return;
+      }
     }
+    if (!Array.isArray(saved)) return;
+
+    // Match each saved entry once so existing rigs keep their progress, even
+    // when several structures share the same kind and position.
+    const remaining = this.items.map((item) => ({ item, ...storedTech(item) }));
+    const next = [];
+    for (const data of saved.slice(0, MAX_ITEMS)) {
+      if (!TECH_RECIPES[data?.kind] || !Number.isFinite(data.x) || !Number.isFinite(data.z)) continue;
+      const match = remaining.findIndex(({ kind, x, z }) => kind === data.kind && x === data.x && z === data.z);
+      if (match !== -1) {
+        next.push(remaining.splice(match, 1)[0].item);
+        continue;
+      }
+      next.push(this._buildItem(data.kind, data.x, data.z));
+    }
+    for (const { item } of remaining) this.group.remove(item.mesh);
+    for (const item of next) {
+      if (item.mesh.parent !== this.group) this.group.add(item.mesh);
+    }
+    this.items.splice(0, this.items.length, ...next);
+    this._stored = raw;
   }
 
   clearAll() {
     for (const o of this.items) this.group.remove(o.mesh);
     this.items.length = 0;
-    if (this.persist) storage.removeItem(STORAGE_KEY);
+    if (this.persist) {
+      const res = storage.removeItem(STORAGE_KEY);
+      if (res.ok) this._stored = null;
+    }
   }
 
   update(dt, t, { visible = true, controls = null, gear = null, rover = null, pack = null, onLaunch = null, onHarvest = null } = {}) {

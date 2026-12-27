@@ -185,6 +185,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
 // Help's control list, for a keyboard and for the on-screen buttons.
 const KEY_CONTROLS = [
   ['W A S D', 'Move / Drive / Thrust'],
+  ['Arrow keys', 'Look on foot or during a spacewalk'],
   ['E', 'Interact / Scan / Board'],
   ['F', 'Pilot / Dock / Disembark'],
   ['Space', 'Jump / Lift off / Climb'],
@@ -196,6 +197,7 @@ const KEY_CONTROLS = [
   ['T', 'Orbital Transit Pad'],
   ['1 2 3', 'Mining Beam / Blaster / Grapple'],
   ['Click / X', 'Use the Held Tool'],
+  ['4 / Right mouse', 'Hold to Aim or Scan with Visor'],
   ['B', 'Field Pack &amp; Workbench'],
   ['H', 'Crystal Harmonic Synth'],
   ['J', 'Toggle Mission Card'],
@@ -2140,7 +2142,8 @@ export class UI {
       ]),
       card('KEYBOARD & MOUSE', [
         ['Move / Sprint / Jump-Jet', 'WASD / Shift / Space'],
-        ['Fire / Aim & Analysis Visor', 'LMB / RMB'],
+        ['Look on foot or during a spacewalk', 'Arrow keys or mouse'],
+        ['Fire / Aim & Analysis Visor', 'LMB or X / RMB or 4'],
         ['Exo-Dash / Slide & Slam', 'Z / C'],
         ['Toggle 1st / 3rd-Person View', 'V'],
         ['Interact / Radar / Tools', 'E / Q / 1–3'],
