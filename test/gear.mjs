@@ -394,6 +394,26 @@ const mat = () => new THREE.MeshBasicMaterial();
   assert.equal(gun.aim?.warden, w0, 'unobstructed Warden appears on aim HUD');
 }
 
+// --- Frontier Yield: ore from a lode banks 35% more; the lode loses the base amount.
+{
+  const mine = (yieldMul, { n = 5, chips = 20, held = 0 } = {}) => {
+    const pack = new Pack(new Codex({ persist: false })), ticker = [];
+    if (held) { pack.add('quartz', held); pack.add('ferrite', 10_000); }
+    const lode = { item: 'quartz', left: 500, vault: null }, gun = Object.create(Gear.prototype);
+    Object.assign(gun, {
+      pack, skillMods: { yieldMul }, _at: new THREE.Vector3(), _burst() {}, sound: { play() {} }, on: { milestone() {} },
+      hud: { gain: (item, took) => ticker.push(took) },
+      deposits: { take: (d, q) => { d.left -= q; return q; } },
+    });
+    for (let i = 0; i < chips; i++) gun._chip(lode, n);
+    return { banked: pack.count('quartz') - held, shown: ticker.reduce((a, b) => a + b, 0), taken: 500 - lode.left };
+  };
+  assert.deepEqual(mine(1), { banked: 100, shown: 100, taken: 100 });
+  assert.deepEqual(mine(1.35), { banked: 135, shown: 135, taken: 100 });
+  assert.deepEqual(mine(1.35, { n: 2, chips: 50 }), { banked: 135, shown: 135, taken: 100 }, 'the fraction carries between small chips');
+  assert.deepEqual(mine(1.35, { chips: 1, held: STACK - 3 }), { banked: 3, shown: 3, taken: 5 }, 'a full pack caps the bonus');
+}
+
 // --- The grappling hook pulls a walker over open ground, up a wall and lets go.
 {
   const make = (floor, mesaTop) => {

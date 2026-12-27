@@ -4271,8 +4271,7 @@ function updateSurface(dt, t) {
         if (take > 0) {
           const got = deposits.take(dep, take);
           if (got > 0) {
-            pack.add(dep.item, got);
-            kitHud?.gain?.(dep.item, got);
+            gear.bankOre(dep.item, got);
             sound.play('mineChip', { gain: 0.55, pitch: 1.05 });
           }
         }
