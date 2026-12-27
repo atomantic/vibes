@@ -3587,7 +3587,6 @@ async function build() {
     if (menu.pauseOpen) { setPaused(false, { lock: false }); return; }
     if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
     if (ui.photoMode) { ui.togglePhotoMode(false); return; }
-    if (!ui.panel.hidden) { ui.togglePanel(false); return; }
     setPaused(true);
   }, true);
   document.addEventListener('pointerlockchange', () => {
