@@ -1778,6 +1778,10 @@ body.racing #titleScreen { display:none; }
   #mapModal { overflow-y: auto; align-items: start; }
   .map-card { max-height: none; overflow: visible; }
 }
+/* Short screens scroll the window anyway, so give the map the height under the top bar. */
+@media (max-height: 520px) {
+  .map-frame canvas { width: min(100%, calc(100dvh - 72px)); }
+}
 
 /* iPhone and iPad: keep the HUD clear of the notch, the rounded corners and the
    home bar. The insets are zero everywhere else. */

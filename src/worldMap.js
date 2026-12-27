@@ -13,7 +13,10 @@ import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsReg
 const VIEW = { x: 2, z: -112, half: 234 }; // include the rim and its salvage pods
 const SIZE = 720;
 const RELIEF = 360;
-const LABEL_FONT = '600 13px system-ui, sans-serif';
+const LABEL_PX = 13;
+const MIN_SCREEN_LABEL = 11; // CSS px
+const HIT_RADIUS = 20;
+const MIN_SCREEN_HIT = 22; // CSS px
 const SELECTION_RING_OUTER = 16; // 13px radius + 3px half-stroke of 6px outer outline
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -32,6 +35,7 @@ export function placeLabels(labels, obstacles = [], opts = {}) {
   const h = opts.labelHeight ?? 15;
   const labelMargin = opts.labelMargin ?? 2;
   const farStep = opts.farStep ?? 14;
+  const gapScale = opts.gapScale ?? 1;
   const ordered = labels.map((item, idx) => ({ item, idx }))
     .sort((a, b) => (a.item.priority ?? 5) - (b.item.priority ?? 5) || a.idx - b.idx);
   const placedBoxes = [];
@@ -40,7 +44,7 @@ export function placeLabels(labels, obstacles = [], opts = {}) {
   for (const { item } of ordered) {
     const w = item.width ?? 0;
     const baseR = Math.max(item.radius ?? 6, 6);
-    const nearGap = baseR + (baseR >= SELECTION_RING_OUTER ? 6 : 4);
+    const nearGap = baseR + (baseR >= SELECTION_RING_OUTER ? 6 : 4) * gapScale;
     const farGap = nearGap + farStep;
     const rings = [
       { gap: nearGap, outer: false },
@@ -133,10 +137,16 @@ export class WorldMap {
         if (!e.repeat && this.spots.some((s) => s.id === this.hover)) onPin(this.hover);
       }
     });
+    // A rotated or resized window changes the label scale; repaint at once.
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (this._frame && canvas.clientWidth && canvas.clientWidth !== this._width) this.draw(this._frame);
+      }).observe(canvas);
+    }
     const hit = (e) => {
       const r = canvas.getBoundingClientRect();
       const mx = ((e.clientX - r.left) / r.width) * SIZE, my = ((e.clientY - r.top) / r.height) * SIZE;
-      let best = null, d = 20;
+      let best = null, d = Math.max(HIT_RADIUS, MIN_SCREEN_HIT * this._scale());
       for (const s of this.spots) { const k = Math.hypot(s.x - mx, s.y - my); if (k < d) { d = k; best = s; } }
       return best;
     };
@@ -153,6 +163,11 @@ export class WorldMap {
       const b = e.target.closest('[data-track]');
       if (b) onPin(b.getAttribute('data-track'));
     });
+  }
+
+  // Canvas units per CSS pixel: the 720 px canvas is scaled down by CSS.
+  _scale() {
+    return this.canvas.clientWidth ? SIZE / this.canvas.clientWidth : 1;
   }
 
   _read(s) {
@@ -208,7 +223,13 @@ export class WorldMap {
     this.relief = c;
   }
 
-  draw({ player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens, pinned }) {
+  draw(frame) {
+    const { player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens, pinned } = frame;
+    this._frame = frame;
+    this._width = this.canvas.clientWidth;
+    const labelPx = Math.max(LABEL_PX, MIN_SCREEN_LABEL * this._scale());
+    const ratio = labelPx / LABEL_PX;
+    const labelFont = `600 ${labelPx}px system-ui, sans-serif`;
     if (!this.relief) this._paintRelief();
     const { ctx: g, outside } = this;
     g.imageSmoothingEnabled = true;
@@ -222,7 +243,7 @@ export class WorldMap {
     const obstacles = [];
     const pendingLabels = [];
     const addObstacle = (px, py, r) => obstacles.push({ x0: px - r, y0: py - r, x1: px + r, y1: py + r });
-    g.font = LABEL_FONT;
+    g.font = labelFont;
     const queueLabel = (text, px, py, color = '#efe8ff', meta = {}) => {
       pendingLabels.push({
         id: meta.id ?? null,
@@ -342,8 +363,9 @@ export class WorldMap {
     g.fillStyle = '#fff'; g.strokeStyle = '#17111f'; g.lineWidth = 2.5;
     g.beginPath(); g.moveTo(0, -13); g.lineTo(8, 9); g.lineTo(0, 4); g.lineTo(-8, 9); g.closePath(); g.stroke(); g.fill(); g.restore();
     obstacles.push({ x0: ux - 10, y0: uy - 14, x1: ux + 10, y1: uy + 11 });
-    g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#efe8ff'; g.fillText('N', SIZE / 2, 16);
-    obstacles.push({ x0: SIZE / 2 - 8, y0: 8, x1: SIZE / 2 + 8, y1: 24 });
+    const north = 16 * ratio;
+    g.font = `700 ${labelPx}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#efe8ff'; g.fillText('N', SIZE / 2, north);
+    obstacles.push({ x0: SIZE / 2 - 8 * ratio, y0: north - 8 * ratio, x1: SIZE / 2 + 8 * ratio, y1: north + 8 * ratio });
     this.pinned = pinned;
     const [px, py] = toMap(player.x, player.z);
     for (const s of this.spots) s.distance = Math.round(Math.hypot(s.x - px, s.y - py) * VIEW.half * 2 / SIZE);
@@ -363,7 +385,9 @@ export class WorldMap {
       if (item.id && (item.id === selected?.id || item.id === pinned)) item.priority = 0;
       if (item.id && item.id === selected?.id) item.radius = SELECTION_RING_OUTER;
     }
-    const placed = placeLabels(pendingLabels, obstacles);
+    const placed = placeLabels(pendingLabels, obstacles, {
+      labelHeight: 15 * ratio, labelMargin: 2 * ratio, farStep: 14 * ratio, gapScale: ratio,
+    });
     g.save();
     g.lineWidth = 1.25;
     g.lineCap = 'round';
@@ -381,10 +405,10 @@ export class WorldMap {
         g.stroke();
       }
     }
-    g.font = LABEL_FONT;
+    g.font = labelFont;
     g.textBaseline = 'middle';
     g.textAlign = 'left';
-    g.lineWidth = 4;
+    g.lineWidth = 4 * ratio;
     g.strokeStyle = 'rgba(14,11,26,0.85)';
     g.lineJoin = 'round';
     for (const item of placed) {
