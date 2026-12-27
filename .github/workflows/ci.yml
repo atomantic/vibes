@@ -18,17 +18,13 @@ on:
     # `closed` only exists to enter the concurrency group below and cancel the
     # in-flight PR run once the PR merges; the test job skips it.
     types: [opened, synchronize, reopened, closed]
-    paths-ignore:
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'CONTRIBUTING.md'
-      - 'CODE_OF_CONDUCT.md'
-      - 'SECURITY.md'
-      - 'docs/**'
-      - 'media/**'
-      - '.quality.json'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy to GitHub Pages (only runs on main)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +54,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
