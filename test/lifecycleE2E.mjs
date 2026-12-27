@@ -76,6 +76,7 @@ async function deployOnSummit() {
   const mesa = outside.blockers.find((b) => b.mesa && outside.mesaTop(b.x, b.z) > groundHeight(b.x, b.z) + 6);
   const top = outside.mesaTop(mesa.x, mesa.z);
   const tick = (n) => { for (let i = 0; i < n; i++) l.tickWorld(1 / 30); };
+  l.intro.finish(true);
   controls.teleport(new THREE.Vector3(mesa.x, top, mesa.z), 0, 0);
   l.camera.position.set(mesa.x, top + 1.7, mesa.z);
   tick(5);
@@ -660,6 +661,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   checks.push(...await ev(`(${syncAcrossTabs.toString()})(${JSON.stringify(CODEX_KEY)})`));
 
   // Tech deployed on a mesa summit sits on the rock, launches, and stays there after a reload (#404).
+  // A fresh boot: the phases above can leave the player flying in space.
+  await boot();
+  await click(await visible('titleContinue') ? 'titleContinue' : 'titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading', 'play to start');
   const summit = await ev(`(${deployOnSummit.toString()})()`);
   check('lifecycle: a jump-pad deployed on a mesa summit sits on it and launches',
     summit.deployed && Math.abs(summit.y - summit.top) < 0.01 && summit.rise > 5, JSON.stringify(summit));
