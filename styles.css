@@ -470,6 +470,22 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
 .suit-stat-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--teal), var(--cyan)); }
 
 /* Controls Reference Grid inside Command Hub */
+.hub-controls-switcher {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px; margin-bottom: 16px; border-radius: 10px;
+  background: rgba(15, 20, 32, 0.8); border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.hub-ctrl-pill {
+  background: transparent; color: var(--muted); border: 1px solid transparent;
+  border-radius: 7px; padding: 6px 14px;
+  font: inherit; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+.hub-ctrl-pill:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+.hub-ctrl-pill.active {
+  background: rgba(142, 244, 255, 0.13); color: var(--cyan);
+  border-color: rgba(142, 244, 255, 0.5); box-shadow: 0 0 12px rgba(142, 244, 255, 0.15);
+}
 .hub-controls-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .ctrl-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -477,6 +493,8 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   font-family: system-ui, -apple-system, sans-serif; font-size: 12px; letter-spacing: 0;
 }
 .ctrl-row:last-child { border-bottom: 0; }
+.ctrl-keys { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+.ctrl-sep { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; }
 .ctrl-key {
   font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700; color: var(--cyan);
   background: rgba(142, 244, 255, 0.1); border: 1px solid rgba(142, 244, 255, 0.3);

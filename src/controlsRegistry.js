@@ -1,0 +1,664 @@
+// Single source of truth for SoliStation controls, canonical menu labels,
+// and input-aware hint strings. Pure and DOM-free so Node tests import it directly.
+import { PAD_GLYPHS } from './gamepad.js';
+
+export const MENU_LABELS = Object.freeze({
+  commandHub: 'Command Hub',
+  skillsHub: 'Skills Hub',
+  galaxyMap: 'Galaxy Map',
+  surveyMap: 'Survey Map',
+  fieldPack: 'Field Pack',
+  codex: 'Field Survey Codex',
+  missionTracker: 'Mission Tracker',
+  crystalSynth: 'Crystal Harmonic Synth',
+  photoMode: 'Photo Mode',
+  outsideView: 'Outside View',
+  missionHelp: 'Mission Help & Hints',
+  pauseMenu: 'Pause Menu',
+});
+
+export const INPUT_MODES = Object.freeze([
+  { id: 'keyboard', label: 'KEYBOARD & MOUSE' },
+  { id: 'controller', label: 'CONTROLLER' },
+  { id: 'touch', label: 'TOUCH' },
+]);
+
+const padGlyphs = (profile = 'xbox') => PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
+
+// Canonical registry of every active control in SoliStation.
+// Each entry has a unique id, category ('foot' | 'vehicles' | 'menus'),
+// guideKeys (active keyboard tokens verified against docs/GUIDE.md),
+// and representations for Menu/Pause table, Mission Help, and Command Hub cards.
+export const CONTROL_ENTRIES = Object.freeze([
+  // --- ON FOOT ---
+  {
+    id: 'move-sprint',
+    category: 'foot',
+    action: 'Move / Sprint',
+    guideKeys: ['W', 'A', 'S', 'D', 'Shift'],
+    menu: {
+      action: 'Move · sprint',
+      keyboard: 'W A S D · Shift',
+      gamepad: (g) => `Left stick · ${g.L3}`,
+      touch: 'Push left thumb further',
+    },
+    help: {
+      keyboard: ['W A S D', 'Move / Drive / Thrust'],
+      touch: ['Left thumb', 'Move / Drive / Thrust'],
+    },
+    hub: {
+      keyboard: { action: 'Move / Sprint', keys: ['WASD', '/', 'Shift'] },
+      controller: (g) => ({ action: 'Move / Sprint', value: `Left Stick / ${g.L3}` }),
+      touch: { action: 'Move / Sprint', value: 'Left thumb / push further' },
+    },
+  },
+  {
+    id: 'look-view',
+    category: 'foot',
+    action: 'Look / Change View',
+    guideKeys: ['V'],
+    menu: {
+      action: 'Look · change view',
+      keyboard: 'Mouse · V',
+      gamepad: (g) => `Right stick · ${g.R3}`,
+      touch: 'Right thumb',
+    },
+    help: {
+      touch: ['Right thumb', 'Look / Aim / Flight Pitch'],
+    },
+    hub: {
+      keyboard: { action: 'Change View', keys: ['V'] },
+      controller: (g) => ({ action: 'Look / Change View', value: `Right Stick / ${g.R3}` }),
+      touch: { action: 'Look / Aim', value: 'Right thumb' },
+    },
+  },
+  {
+    id: 'jump-jetpack',
+    category: 'foot',
+    action: 'Jump / Jetpack / Climb',
+    guideKeys: ['Space'],
+    menu: {
+      action: 'Jump · jetpack · climb',
+      keyboard: 'Space (hold for jets)',
+      gamepad: (g) => `${g.A} (hold for jets)`,
+      touch: 'JUMP · UP',
+    },
+    help: {
+      keyboard: ['Space', 'Jump / Jetpack / Lift off / Climb'],
+      touch: ['JUMP', 'Jump, then hold to fly with a jetpack'],
+    },
+    hub: {
+      keyboard: { action: 'Jump / Jetpack', keys: ['Space'] },
+      controller: (g) => ({ action: 'Jump / Jetpack', value: g.A }),
+      touch: { action: 'Jump / Jetpack', value: 'JUMP (hold)' },
+    },
+  },
+  {
+    id: 'dash-slide',
+    category: 'foot',
+    action: 'Exo-Dash / Slide & Slam',
+    guideKeys: ['Z', 'C'],
+    menu: {
+      action: 'Exo-dash · slide or slam',
+      keyboard: 'Z · C',
+      gamepad: (g) => `${g.RB} · ${g.B} outdoors`,
+      touch: '—',
+    },
+    help: {
+      keyboard: ['Z / C', 'Exo-Dash / Slide & Ground Slam'],
+    },
+    hub: {
+      keyboard: { action: 'Exo-Dash / Slide & Slam', keys: ['Z', '/', 'C'] },
+      controller: (g) => ({ action: 'Exo-Dash / Slide & Slam', value: `${g.RB} / ${g.B}` }),
+      touch: null,
+    },
+  },
+  {
+    id: 'tools-select',
+    category: 'foot',
+    action: 'Draw or Holster Tool',
+    guideKeys: ['1', '2', '3'],
+    menu: {
+      action: 'Draw or holster tool',
+      keyboard: '1 · 2 · 3 · wheel',
+      gamepad: (g) => `${g.Y} outdoors · ${g.B} indoors`,
+      touch: 'Tool icons',
+    },
+    help: {
+      keyboard: ['1 2 3', 'Mining Beam / Blaster / Grapple'],
+      touch: ['Tool icons', 'Mining Beam / Blaster / Grapple'],
+    },
+    hub: {
+      keyboard: { action: 'Tools', keys: ['1', '2', '3'] },
+      controller: (g) => ({ action: 'Cycle Tool / Interact', value: `${g.Y} / ${g.X}` }),
+      touch: { action: 'Tools', value: 'Tool icons' },
+    },
+  },
+  {
+    id: 'tool-vent',
+    category: 'foot',
+    action: 'Vent Hot Tool / Cycle',
+    guideKeys: ['R'],
+    menu: {
+      action: 'Vent hot tool / cycle',
+      keyboard: 'R',
+      gamepad: (g) => `${g.Y} outdoors`,
+      touch: '—',
+    },
+    help: null,
+    hub: null,
+  },
+  {
+    id: 'tool-use-visor',
+    category: 'foot',
+    action: 'Use Tool / Aim & Visor',
+    guideKeys: ['X'],
+    menu: {
+      action: 'Use tool · aim / visor',
+      keyboard: 'Left mouse or X · right mouse',
+      gamepad: (g) => `${g.RT} · ${g.LT}`,
+      touch: 'MINE · FIRE · HOOK',
+    },
+    help: {
+      keyboard: ['LMB / RMB', 'Use Held Tool (or X) / Aim & Visor'],
+      touch: ['MINE · FIRE · HOOK', 'Use the Held Tool'],
+    },
+    hub: {
+      keyboard: { action: 'Use Tool / Visor', keys: ['LMB', '/', 'RMB'] },
+      controller: (g) => ({ action: 'Use Tool / Visor', value: `${g.RT} / ${g.LT}` }),
+      touch: { action: 'Use Tool', value: 'MINE · FIRE · HOOK' },
+    },
+  },
+  {
+    id: 'interact-radar',
+    category: 'foot',
+    action: 'Interact / Radar Pulse',
+    guideKeys: ['E', 'Q'],
+    menu: {
+      action: 'Interact · scan · rover · arcade',
+      keyboard: 'E',
+      gamepad: (g) => g.X,
+      touch: 'Tap it, or the blue button',
+    },
+    help: {
+      keyboard: ['E / Q', 'Interact & Scan / Radar Pulse'],
+      touch: ['Tap · Action', 'Use, scan, or board the targeted object'],
+    },
+    hub: {
+      keyboard: { action: 'Interact / Radar', keys: ['E', '/', 'Q'] },
+      controller: (g) => ({ action: 'Radar Pulse', value: g.LB }),
+      touch: { action: 'Interact / Radar', value: 'Tap target / PING' },
+    },
+  },
+  {
+    id: 'radar-pulse',
+    category: 'foot',
+    action: 'Radar Pulse',
+    guideKeys: ['Q'],
+    menu: {
+      action: 'Radar pulse',
+      keyboard: 'Q',
+      gamepad: (g) => g.LB,
+      touch: 'PING',
+    },
+    help: {
+      touch: ['PING', 'Radar Pulse (ping crystals)'],
+    },
+    hub: null,
+  },
+  {
+    id: 'starcatch',
+    category: 'foot',
+    action: 'Starcatch',
+    guideKeys: ['G'],
+    menu: {
+      action: 'Starcatch (reticle on comet head)',
+      keyboard: 'G',
+      gamepad: (g) => g.R3,
+      touch: 'STARCATCH',
+    },
+    help: null,
+    hub: null,
+  },
+  {
+    id: 'transit-lamp',
+    category: 'foot',
+    action: 'Transit / EVA Lamp',
+    guideKeys: ['T', 'L'],
+    menu: {
+      action: 'Transit · EVA lamp',
+      keyboard: 'T · L',
+      gamepad: (g) => `${g.RB} on pad or in EVA`,
+      touch: 'TRANSIT · LAMP',
+    },
+    help: {
+      keyboard: ['T / L', 'Orbital Transit Pad / Lights & Lamp'],
+    },
+    hub: {
+      touch: { action: 'EVA Helmet Lamp', value: 'LAMP' },
+    },
+  },
+
+  // --- VEHICLES & SHUTTLE ---
+  {
+    id: 'rover-drive-boost',
+    category: 'vehicles',
+    action: 'Rover Drive / Boost',
+    guideKeys: ['W', 'S', 'Shift'],
+    menu: {
+      action: 'Rover drive / turbo · reverse',
+      keyboard: 'W / Shift · S',
+      gamepad: (g) => `${g.RT} / full pull · ${g.LT}`,
+      touch: 'Push left thumb further',
+    },
+    help: {
+      keyboard: ['Shift', 'Sprint / Rover Boost / Ship & EVA Descend'],
+      touch: ['Left thumb, further', 'Run / Rover Boost'],
+    },
+    hub: {
+      keyboard: { action: 'Rover Drive / Boost', keys: ['W', '/', 'Shift'] },
+      controller: (g) => ({ action: 'Rover Drive / Reverse', value: `${g.RT} / ${g.LT}` }),
+      touch: { action: 'Rover Drive / Boost', value: 'Left thumb / push further' },
+    },
+  },
+  {
+    id: 'rover-drift-lights',
+    category: 'vehicles',
+    action: 'Rover Drift / Lights',
+    guideKeys: ['X', 'L'],
+    menu: {
+      action: 'Rover drift · turret · lights',
+      keyboard: 'X · mouse or 1 · L',
+      gamepad: (g) => `${g.B} · ${g.RB} · ${g.Y}`,
+      touch: '—',
+    },
+    help: null,
+    hub: {
+      keyboard: { action: 'Rover Drift / Lights', keys: ['X', '/', 'L'] },
+      controller: (g) => ({ action: 'Rover Drift / Turret / Lights', value: `${g.B} / ${g.RB} / ${g.Y}` }),
+      touch: { action: 'Rover Exit', value: 'EXIT' },
+    },
+  },
+  {
+    id: 'ship-climb-descend',
+    category: 'vehicles',
+    action: 'Ship Climb / Descend',
+    guideKeys: ['Space', 'Shift'],
+    menu: {
+      action: 'Fly · descend · brake',
+      keyboard: 'W A S D · Shift · X',
+      gamepad: (g) => `Left stick · ↓ · ${g.LT}`,
+      touch: 'Left thumb · DOWN',
+    },
+    help: {
+      touch: ['UP / DOWN', 'Lift off / Climb / Descend'],
+    },
+    hub: {
+      keyboard: { action: 'Ship Climb / Descend', keys: ['Space', '/', 'Shift'] },
+      controller: (g) => ({ action: 'Ship Climb / Descend', value: `${g.A} / ↓` }),
+      touch: { action: 'Ship Climb / Descend', value: 'UP / DOWN' },
+    },
+  },
+  {
+    id: 'ship-hover-brake',
+    category: 'vehicles',
+    action: 'Ship Hover-Brake',
+    guideKeys: ['X'],
+    menu: null,
+    help: {
+      keyboard: ['↑ ↓ / X', 'Flight Pitch / Hover-Brake'],
+    },
+    hub: {
+      keyboard: { action: 'Ship Hover-Brake', keys: ['X'] },
+      controller: (g) => ({ action: 'Ship Hover-Brake', value: g.LT }),
+      touch: { action: 'Ship Thrust / Aim', value: 'Left thumb / Right thumb' },
+    },
+  },
+  {
+    id: 'ship-weapons-swap',
+    category: 'vehicles',
+    action: 'Fire / Missiles / Swap Weapon',
+    guideKeys: ['C'],
+    menu: {
+      action: 'Fire · missiles · swap weapon',
+      keyboard: 'Left / right mouse · C',
+      gamepad: (g) => `${g.RT} · ← · ${g.X}`,
+      touch: '—',
+    },
+    help: {
+      keyboard: ['C (in flight)', 'Swap Shuttle Cannon & Mining Beam'],
+    },
+    hub: {
+      keyboard: { action: 'Fire / Missiles / Swap Weapon', keys: ['LMB', '/', 'RMB', '/', 'C'] },
+      controller: (g) => ({ action: 'Fire / Missiles / Swap Weapon', value: `${g.RT} / ← / ${g.X}` }),
+      touch: { action: 'Steer to Marker', value: 'Tap marker' },
+    },
+  },
+  {
+    id: 'ship-boost-roll',
+    category: 'vehicles',
+    action: 'Pulse Boost / Barrel Roll',
+    guideKeys: ['R', 'Z'],
+    menu: {
+      action: 'Boost · barrel roll · light',
+      keyboard: 'R · Z · L',
+      gamepad: (g) => `${g.B} · ${g.RB} · ${g.L3}`,
+      touch: 'Push left thumb further',
+    },
+    help: {
+      keyboard: ['R / Z', 'Shuttle Pulse Boost / Barrel Roll'],
+    },
+    hub: {
+      keyboard: { action: 'Pulse Boost / Barrel Roll', keys: ['R', '/', 'Z'] },
+      controller: (g) => ({ action: 'Pulse Boost / Barrel Roll', value: `${g.B} / ${g.RB}` }),
+      touch: { action: 'Transit / Starcatch', value: 'TRANSIT · STARCATCH' },
+    },
+  },
+  {
+    id: 'pilot-dock',
+    category: 'vehicles',
+    action: 'Pilot Seat / Dock',
+    guideKeys: ['F'],
+    menu: {
+      action: 'Pilot seat · dock',
+      keyboard: 'F',
+      gamepad: (g) => g.Y,
+      touch: 'SEAT · DOCK',
+    },
+    help: {
+      keyboard: ['F', 'Pilot Seat / Dock / Disembark'],
+    },
+    hub: {
+      keyboard: { action: 'Pilot Seat / Dock', keys: ['F'] },
+      controller: (g) => ({ action: 'Pilot Seat / Dock', value: g.Y }),
+      touch: { action: 'Pilot Seat / Dock', value: 'SEAT · DOCK' },
+    },
+  },
+
+  // --- MENUS & MAPS ---
+  {
+    id: 'command-hub',
+    category: 'menus',
+    action: MENU_LABELS.commandHub,
+    guideKeys: ['I'],
+    menu: {
+      action: `${MENU_LABELS.commandHub} · ${MENU_LABELS.skillsHub}`,
+      keyboard: 'I · U',
+      gamepad: (g) => `${g.Menu} · ${g.View}`,
+      touch: MENU_LABELS.commandHub,
+    },
+    help: {
+      keyboard: ['I / U', `${MENU_LABELS.commandHub} / ${MENU_LABELS.skillsHub}`],
+      touch: ['Gear / SKILLS', `${MENU_LABELS.commandHub} / ${MENU_LABELS.skillsHub}`],
+    },
+    hub: {
+      keyboard: { action: MENU_LABELS.commandHub, keys: ['I'] },
+      controller: (g) => ({ action: MENU_LABELS.commandHub, value: g.Menu }),
+      touch: { action: MENU_LABELS.commandHub, value: 'Gear icon' },
+    },
+  },
+  {
+    id: 'skills-hub',
+    category: 'menus',
+    action: MENU_LABELS.skillsHub,
+    guideKeys: ['U'],
+    menu: null,
+    help: null,
+    hub: {
+      keyboard: { action: MENU_LABELS.skillsHub, keys: ['U'] },
+      controller: (g) => ({ action: MENU_LABELS.skillsHub, value: g.View }),
+      touch: { action: MENU_LABELS.skillsHub, value: 'SKILLS button' },
+    },
+  },
+  {
+    id: 'galaxy-map',
+    category: 'menus',
+    action: MENU_LABELS.galaxyMap,
+    guideKeys: ['Y'],
+    menu: {
+      action: MENU_LABELS.galaxyMap,
+      keyboard: 'Y',
+      gamepad: (g, profile) => (profile === 'playstation' ? `${g.Touch} in flight` : `${MENU_LABELS.commandHub} → Galaxy`),
+      touch: 'GALAXY',
+    },
+    help: {
+      keyboard: ['Y / N', `${MENU_LABELS.galaxyMap} / ${MENU_LABELS.surveyMap}`],
+      touch: ['GALAXY / MAP', `${MENU_LABELS.galaxyMap} / ${MENU_LABELS.surveyMap}`],
+    },
+    hub: {
+      keyboard: { action: MENU_LABELS.galaxyMap, keys: ['Y'] },
+      controller: (g, profile) => ({
+        action: MENU_LABELS.galaxyMap,
+        value: profile === 'playstation' ? g.Touch : `${MENU_LABELS.commandHub} → Galaxy`,
+      }),
+      touch: { action: MENU_LABELS.galaxyMap, value: 'GALAXY button' },
+    },
+  },
+  {
+    id: 'survey-map',
+    category: 'menus',
+    action: MENU_LABELS.surveyMap,
+    guideKeys: ['N'],
+    menu: {
+      action: 'Survey map · select · pin',
+      keyboard: 'N · ←/→ · Enter',
+      gamepad: (g) => `← on surface · ${g.LB}/${g.RB} · ${g.X}`,
+      touch: 'MAP · tap',
+    },
+    help: null,
+    hub: {
+      keyboard: { action: MENU_LABELS.surveyMap, keys: ['N'] },
+      controller: (g, profile) => ({
+        action: MENU_LABELS.surveyMap,
+        value: profile === 'playstation' ? g.Touch : '← on surface',
+      }),
+      touch: { action: MENU_LABELS.surveyMap, value: 'MAP · tap to pin' },
+    },
+  },
+  {
+    id: 'field-pack',
+    category: 'menus',
+    action: MENU_LABELS.fieldPack,
+    guideKeys: ['B'],
+    menu: {
+      action: 'Field pack · change tabs',
+      keyboard: 'B · arrows',
+      gamepad: (g) => `↑ outdoors or ${g.LT} inside · ${g.LB}/${g.RB}`,
+      touch: 'Bag icon',
+    },
+    help: {
+      keyboard: ['B', 'Field Pack & Workbench'],
+      touch: ['Bag icon', 'Field Pack & Workbench'],
+    },
+    hub: {
+      keyboard: { action: MENU_LABELS.fieldPack, keys: ['B'] },
+      controller: () => ({ action: MENU_LABELS.fieldPack, value: '↑' }),
+      touch: { action: MENU_LABELS.fieldPack, value: 'Bag icon' },
+    },
+  },
+  {
+    id: 'codex',
+    category: 'menus',
+    action: MENU_LABELS.codex,
+    guideKeys: ['K', 'Tab'],
+    menu: {
+      action: MENU_LABELS.codex,
+      keyboard: 'K · Tab (pointer lock)',
+      gamepad: (g) => `Hold ${g.LT}, then ↑ outdoors`,
+      touch: 'SURVEY',
+    },
+    help: {
+      keyboard: ['K / Tab', `${MENU_LABELS.codex} (Tab under pointer lock)`],
+      touch: ['SURVEY', MENU_LABELS.codex],
+    },
+    hub: {
+      keyboard: { action: MENU_LABELS.codex, keys: ['K', '/', 'Tab'] },
+      controller: (g) => ({ action: MENU_LABELS.codex, value: `Hold ${g.LT} + ↑` }),
+      touch: { action: MENU_LABELS.codex, value: 'SURVEY' },
+    },
+  },
+  {
+    id: 'tracker-synth',
+    category: 'menus',
+    action: 'Mission Tracker / Synth',
+    guideKeys: ['J', 'H'],
+    menu: {
+      action: 'Tracker · crystal synth',
+      keyboard: 'J · H',
+      gamepad: () => '↑ indoors · ↓ on foot',
+      touch: '◆ Goal · PAUSE menu',
+    },
+    help: {
+      keyboard: ['J / H', 'Mission Tracker / Crystal Harmonic Synth'],
+      touch: ['◆ Goal', 'Open the Mission Card'],
+    },
+    hub: {
+      keyboard: { action: 'Mission Tracker / Synth', keys: ['J', '/', 'H'] },
+      controller: () => ({ action: 'Mission Tracker / Synth', value: '↑ indoors / ↓ on foot' }),
+      touch: { action: 'Mission Tracker / Synth', value: '◆ Goal / PAUSE menu' },
+    },
+  },
+  {
+    id: 'photo-outside',
+    category: 'menus',
+    action: 'Photo Mode / Outside View',
+    guideKeys: ['P', 'O'],
+    menu: {
+      action: 'Photo · outside view',
+      keyboard: 'P · O',
+      gamepad: () => '→ · ← on Shearwater',
+      touch: 'Camera · PAUSE menu',
+    },
+    help: {
+      keyboard: ['P / O / M', 'Photo Mode / Outside View / Mute Sound'],
+    },
+    hub: {
+      keyboard: { action: 'Photo Mode / Outside View', keys: ['P', '/', 'O'] },
+      controller: () => ({ action: 'Photo Mode / Outside View', value: '→ / ← aboard' }),
+      touch: { action: 'Photo Mode', value: 'Camera icon' },
+    },
+  },
+  {
+    id: 'mute-sound',
+    category: 'menus',
+    action: 'Mute / Unmute Sound',
+    guideKeys: ['M'],
+    menu: {
+      action: 'Mute / unmute sound',
+      keyboard: 'M',
+      gamepad: () => `${MENU_LABELS.commandHub} → Settings`,
+      touch: 'PAUSE → Command Hub',
+    },
+    help: null,
+    hub: null,
+  },
+  {
+    id: 'help-pause',
+    category: 'menus',
+    action: 'Mission Help / Pause',
+    guideKeys: ['?', 'Esc'],
+    menu: {
+      action: 'Mission help · pause',
+      keyboard: '? · Esc',
+      gamepad: () => `${MENU_LABELS.commandHub} → World · Pause`,
+      touch: 'HELP · ❚❚',
+    },
+    help: {
+      keyboard: ['? / Esc', `${MENU_LABELS.missionHelp} / ${MENU_LABELS.pauseMenu}`],
+      touch: ['HELP / PAUSE', `${MENU_LABELS.missionHelp} / ${MENU_LABELS.pauseMenu}`],
+    },
+    hub: {
+      keyboard: { action: 'Mission Help / Pause', keys: ['?', '/', 'Esc'] },
+      controller: (g) => ({ action: 'Switch Tabs / Close', value: `${g.LB}–${g.RB} / ${g.B}` }),
+      touch: { action: 'Mission Help / Pause', value: 'HELP / PAUSE' },
+    },
+  },
+]);
+
+export function getMenuControlRows(profile = 'xbox') {
+  const g = padGlyphs(profile);
+  const rows = [];
+  for (const entry of CONTROL_ENTRIES) {
+    if (!entry.menu) continue;
+    rows.push([
+      entry.menu.action,
+      entry.menu.keyboard,
+      entry.menu.gamepad(g, profile),
+      entry.menu.touch,
+    ]);
+  }
+  return rows;
+}
+
+export function getHelpControlRows(inputMode = 'keyboard') {
+  const mode = inputMode === 'touch' ? 'touch' : 'keyboard';
+  const rows = [];
+  for (const entry of CONTROL_ENTRIES) {
+    const row = entry.help?.[mode];
+    if (row) rows.push(row);
+  }
+  return rows;
+}
+
+const HUB_CATEGORIES = Object.freeze([
+  { id: 'foot', title: 'ON FOOT' },
+  { id: 'vehicles', title: 'VEHICLES & SHUTTLE' },
+  { id: 'menus', title: 'MENUS & MAPS' },
+]);
+
+export function getHubControlCards(inputMode = 'keyboard', profile = 'xbox') {
+  const mode = inputMode === 'touch' ? 'touch' : inputMode === 'controller' ? 'controller' : 'keyboard';
+  const g = padGlyphs(profile);
+  return HUB_CATEGORIES.map(({ id, title }) => {
+    const rows = [];
+    for (const entry of CONTROL_ENTRIES) {
+      if (entry.category !== id || !entry.hub?.[mode]) continue;
+      const spec = entry.hub[mode];
+      const item = typeof spec === 'function' ? spec(g, profile) : spec;
+      if (item) rows.push(item);
+    }
+    return { id, title, rows };
+  });
+}
+
+export function getInitialHint(inputMode = 'keyboard', profile = 'xbox') {
+  if (inputMode === 'touch') {
+    return 'Left thumb walks · right thumb looks · tap a thing to use it · PING finds crystals';
+  }
+  if (inputMode === 'gamepad' || inputMode === 'controller') {
+    const g = padGlyphs(profile);
+    return `Left stick move · right stick look · ${g.X} interact · ${g.LB} radar · ${g.View} skills · ${g.Menu} ${MENU_LABELS.commandHub}`;
+  }
+  return 'Click to explore · WASD + mouse · E interact · Q radar · ? help · K codex';
+}
+
+export function getGalaxyHint(inputMode = 'keyboard', profile = 'xbox') {
+  if (inputMode === 'touch') {
+    return 'Drag to orbit · Pinch to zoom · Tap a destination · Double-tap to jump';
+  }
+  if (inputMode === 'gamepad' || inputMode === 'controller') {
+    const g = padGlyphs(profile);
+    return `${g.X} change view · ${g.LT} / ${g.RT} select destination · ${g.A} jump`;
+  }
+  return 'Drag to orbit · Scroll to zoom · Click a destination · Double-click to jump';
+}
+
+export function getSurveyMapAriaLabel(inputMode = 'keyboard', profile = 'xbox') {
+  if (inputMode === 'touch') {
+    return 'Survey map. Tap a signal to toggle its compass pin.';
+  }
+  if (inputMode === 'gamepad' || inputMode === 'controller') {
+    const g = padGlyphs(profile);
+    return `Survey map. Choose a signal with ${g.LB} or ${g.RB} and press ${g.X} to toggle its compass pin.`;
+  }
+  return 'Survey map. Choose a signal with left or right and press Enter to toggle its compass pin.';
+}
+
+export function getSurveyMapNavigationHint(inputMode = 'keyboard', profile = 'xbox') {
+  if (inputMode === 'touch') return 'Tap to pin';
+  if (inputMode === 'gamepad' || inputMode === 'controller') {
+    const g = padGlyphs(profile);
+    return `${g.LB}/${g.RB} select · ${g.X} pin`;
+  }
+  return '←/→ select · Enter to pin';
+}

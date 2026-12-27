@@ -6,6 +6,8 @@ import { SONGS } from './fauna.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
 import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './geysers.js';
+import { isTouch } from './touchText.js';
+import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
 
 const VIEW = { x: 2, z: -112, half: 234 }; // include the rim and its salvage pods
 const SIZE = 720;
@@ -27,7 +29,7 @@ export class WorldMap {
     canvas.width = canvas.height = SIZE;
     canvas.tabIndex = 0;
     canvas.setAttribute('role', 'button');
-    canvas.setAttribute('aria-label', 'Survey map. Choose a signal with left or right and press Enter to toggle its compass pin.');
+    canvas.setAttribute('aria-label', getSurveyMapAriaLabel(isTouch ? 'touch' : 'keyboard'));
     canvas.setAttribute('aria-describedby', readout.id);
     canvas.addEventListener('focus', () => {
       const spot = this.spots.find((s) => s.id === this.hover) ?? this.spots.find((s) => s.id === this.pinned) ?? this.spots[0];
@@ -73,7 +75,8 @@ export class WorldMap {
 
   _read(s) {
     const title = s ? `${s.id === this.pinned ? '◆ ' : ''}${s.name} · ${s.distance} m` : 'Survey signals';
-    const text = `${title} · ${this.canvas.dataset.navigation}`;
+    const nav = this.canvas.dataset.navigation || getSurveyMapNavigationHint(isTouch ? 'touch' : 'keyboard');
+    const text = `${title} · ${nav}`;
     if (this.readout.textContent !== text) this.readout.textContent = text;
   }
 

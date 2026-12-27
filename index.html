@@ -32,7 +32,7 @@
         <span id="zoneTag" class="zone-tag">OBSERVATION BAY</span>
       </div>
       <div class="top-actions">
-        <button id="skillsBtn" class="pill-btn skills-pill" type="button" title="Exo-Suit Skills &amp; Command Hub (U)">
+        <button id="skillsBtn" class="pill-btn skills-pill" type="button" title="Skills Hub (U)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM7 13l5-6 5 6M9 17l3-4 3 4" /></svg><span>SKILLS</span><span id="skillsSpBadge" class="sp-badge" hidden>1 SP</span>
         </button>
         <button id="missionBtn" class="pill-btn mission-pill" type="button" aria-expanded="false" title="Toggle Mission Tracker (J)">
@@ -67,7 +67,7 @@
           </svg>
           <span>PAUSE</span>
         </button>
-        <button id="infoBtn" class="icon-btn" type="button" aria-label="Command Hub &amp; Settings" aria-expanded="false" title="Command Hub &amp; Settings (I)">
+        <button id="infoBtn" class="icon-btn" type="button" aria-label="Command Hub" aria-expanded="false" title="Command Hub (I)">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3.2" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -157,7 +157,7 @@
     </div>
 
 
-    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Solis Command Hub" hidden>
+    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Command Hub" hidden>
       <div class="hub-shell">
         <header class="hub-head">
           <div class="hub-brand">
@@ -518,14 +518,15 @@
             </div>
           </section>
 
-          <!-- TAB 4: BORDERLANDS 4 PS5 DUALSENSE / XBOX / KEYBOARD CONTROLS -->
+          <!-- TAB 4: CONTROLS REFERENCE -->
           <section class="hub-pane" data-hub-pane="controls" hidden>
+            <div id="hubControlsSwitcher" class="hub-controls-switcher" role="tablist" aria-label="Input device"></div>
             <div id="hubControlsBody" class="hub-controls-grid"></div>
           </section>
         </div>
 
         <footer class="hub-foot">
-          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to resume expedition</span>
+          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to close Command Hub</span>
           <span class="pad-only" id="hubFootPad">L1 / R1 Switch Tabs · × Select / Unlock · ○ / Options / Create Resume</span>
           <button id="hubPauseMenuBtn" class="hub-foot-btn" type="button">PAUSE &amp; TITLE MENU</button>
         </footer>
@@ -868,7 +869,7 @@
           <button id="pausePack" class="btn menu-btn" type="button">Field pack</button>
           <button id="pauseSynth" class="btn menu-btn" type="button">Crystal synth</button>
           <button id="pausePhoto" class="btn menu-btn" type="button">Photo mode</button>
-          <button id="pauseSettings" class="btn menu-btn" type="button">Settings</button>
+          <button id="pauseSettings" class="btn menu-btn" type="button">Command Hub</button>
           <button id="pauseBay" class="btn menu-btn" type="button">Return to the bay</button>
           <button id="pauseFullscreen" class="btn menu-btn" type="button">Full screen</button>
           <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false">Controls</button>

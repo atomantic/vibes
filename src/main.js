@@ -370,8 +370,8 @@ function hintText() {
       if (padZone === 'lift') return `${g.RB} to ride the lift ${vault.below ? 'up to the bay' : 'down to the cryo vault'}`;
       if (gear?.ready) return `${TOOL_HINT[gear.tool][0](g)} · ${g.Y} vent/swap · ${g.RB} dash · ${g.B} slide/slam · ↑ pack · ${g.LT} + ↑ codex`;
       return inOpen()
-        ? `Left stick move · ${g.L3} sprint · ${g.A} jump/jet · ${g.RB} dash · ${g.B} slide · ${g.X} interact · ${g.R3} view · ${g.View} skills · ${g.Menu} settings`
-        : `Left stick move · ${g.L3} sprint · ${g.R3} view · ${g.X} interact · ${g.LB} radar · ${g.View} skills · ${g.Menu} settings`;
+        ? `Left stick move · ${g.L3} sprint · ${g.A} jump/jet · ${g.RB} dash · ${g.B} slide · ${g.X} interact · ${g.R3} view · ${g.View} skills · ${g.Menu} Command Hub`
+        : `Left stick move · ${g.L3} sprint · ${g.R3} view · ${g.X} interact · ${g.LB} radar · ${g.View} skills · ${g.Menu} Command Hub`;
     }
   }
   if (m === 'sit') return isTouch ? 'Command Chair · drag to look · STAND to get up' : 'Command Chair · drag or move mouse to look · WASD or E to stand up';

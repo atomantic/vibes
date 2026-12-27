@@ -4,39 +4,7 @@
 
 import { trapFocus, releaseFocus } from './focusTrap.js';
 import { isTouch } from './touchText.js';
-import { PAD_GLYPHS } from './gamepad.js';
-
-// Action, keyboard, gamepad builder(g), touch. The table shows touch or keyboard, never both.
-function controlRows(profile = 'xbox') {
-  const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
-  return [
-    ['Move · sprint', 'W A S D · Shift', `Left stick · ${g.L3}`, 'Push left thumb further'],
-    ['Look · change view', 'Mouse · V', `Right stick · ${g.R3}`, 'Right thumb'],
-    ['Jump · jetpack · climb', 'Space (hold for jets)', `${g.A} (hold for jets)`, 'JUMP · UP'],
-    ['Exo-dash · slide or slam', 'Z · C', `${g.RB} · ${g.B} outdoors`, '—'],
-    ['Draw or holster tool', '1 · 2 · 3 · wheel', `${g.Y} outdoors · ${g.B} indoors`, 'Tool icons'],
-    ['Vent hot tool / cycle', 'R', `${g.Y} outdoors`, '—'],
-    ['Use tool · aim / visor', 'Left mouse or X · right mouse', `${g.RT} · ${g.LT}`, 'MINE · FIRE · HOOK'],
-    ['Field pack · change tabs', 'B · arrows', `↑ outdoors or ${g.LT} inside · ${g.LB}/${g.RB}`, 'Bag icon'],
-    ['Interact · scan · rover · arcade', 'E', g.X, 'Tap it, or the blue button'],
-    ['Pilot seat · dock', 'F', g.Y, 'SEAT · DOCK'],
-    ['Radar pulse', 'Q', g.LB, 'PING'],
-    ['Starcatch (reticle on comet head)', 'G', g.R3, 'STARCATCH'],
-    ['Transit · EVA lamp', 'T · L', `${g.RB} on pad or in EVA`, 'TRANSIT · LAMP'],
-    ['Rover drive / turbo · reverse', 'W / Shift · S', `${g.RT} / full pull · ${g.LT}`, 'Push left thumb further'],
-    ['Rover drift · turret · lights', 'X · mouse or 1 · L', `${g.B} · ${g.RB} · ${g.Y}`, '—'],
-    ['Fly · descend · brake', 'W A S D · Shift · X', `Left stick · ↓ · ${g.LT}`, 'Left thumb · DOWN'],
-    ['Boost · barrel roll · light', 'R · Z · L', `${g.B} · ${g.RB} · ${g.L3}`, 'Push left thumb further'],
-    ['Fire · missiles · swap weapon', 'Left / right mouse · C', `${g.RT} · ← · ${g.X}`, '—'],
-    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'Galaxy'],
-    ['Survey map · select · pin', 'N · ←/→ · Enter', `← on surface · ${g.LB}/${g.RB} · ${g.X}`, 'MAP · tap'],
-    ['Field Survey Codex', 'K', `Hold ${g.LT}, then ↑ outdoors`, 'SURVEY'],
-    ['Tracker · crystal synth', 'J · H', '↑ indoors · ↓ on foot', '◆ goal · pause menu'],
-    ['Photo · outside view', 'P · O', '→ · ← on Shearwater', 'Pause menu · Settings'],
-    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Hub'],
-    ['Mission help · pause', '? · Esc', 'Hub → World · Hub → Pause', 'HELP · ❚❚'],
-  ];
-}
+import { getMenuControlRows } from './controlsRegistry.js';
 
 const MENU_ITEMS = 'button, a[href]';
 
@@ -103,7 +71,7 @@ export class Menu {
 
   _renderControlsTable() {
     const padCol = this._padProfile === 'playstation' ? 'PS5 DualSense' : this._padProfile === 'nintendo' ? 'Nintendo Pad' : 'Gamepad';
-    const rows = controlRows(this._padProfile);
+    const rows = getMenuControlRows(this._padProfile);
     for (const id of ['titleControls', 'pauseControls']) {
       const el = document.getElementById(id);
       if (!el) continue;

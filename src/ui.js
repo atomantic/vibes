@@ -12,6 +12,16 @@ import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
 import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
 import { SKILL_BRANCHES, SKILLS, computePilotProgress, skillState, computeSkillMods } from './skills.js';
+import {
+  INPUT_MODES,
+  MENU_LABELS,
+  getHelpControlRows,
+  getHubControlCards,
+  getInitialHint,
+  getGalaxyHint,
+  getSurveyMapAriaLabel,
+  getSurveyMapNavigationHint,
+} from './controlsRegistry.js';
 
 export const DEFAULTS = {
   mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
@@ -182,45 +192,6 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
   }
 }
 
-// Help's control list, for a keyboard and for the on-screen buttons.
-const KEY_CONTROLS = [
-  ['W A S D', 'Move / Drive / Thrust'],
-  ['E', 'Interact / Scan / Board'],
-  ['F', 'Pilot / Dock / Disembark'],
-  ['Space', 'Jump / Lift off / Climb'],
-  ['Shift', 'Hurry / Boost / Descend'],
-  ['Z / C', 'Exo-Dash / Slide &amp; Ground Slam'],
-  ['↑ ↓ / X', 'Flight Pitch / Hover-Brake'],
-  ['R / Z', 'Shuttle Pulse Boost / Barrel Roll'],
-  ['Q', 'Radar Pulse (ping crystals)'],
-  ['T', 'Orbital Transit Pad'],
-  ['1 2 3', 'Mining Beam / Blaster / Grapple'],
-  ['Click / X', 'Use the Held Tool'],
-  ['B', 'Field Pack &amp; Workbench'],
-  ['H', 'Crystal Harmonic Synth'],
-  ['J', 'Toggle Mission Card'],
-  ['K', 'Field Survey Codex'],
-  ['?', 'Mission Help &amp; Hints'],
-  ['I', 'Settings &amp; Fast Travel'],
-];
-const TOUCH_CONTROLS = [
-  ['Left thumb', 'Move / Drive / Thrust'],
-  ['Left thumb, further', 'Run / Rover Boost'],
-  ['Right thumb', 'Look / Aim / Flight Pitch'],
-  ['Tap a thing', 'Use it, scan it, get in'],
-  ['OPEN · SCAN · …', 'Blue action button: the thing you are facing'],
-  ['JUMP', 'Jump, then hold to fly with a jetpack'],
-  ['UP / DOWN', 'Lift off / Climb / Descend'],
-  ['PING', 'Radar Pulse (ping crystals)'],
-  ['MINE · FIRE · HOOK', 'Use the Held Tool'],
-  ['Tool icons', 'Mining Beam / Blaster / Grapple'],
-  ['Bag icon', 'Field Pack &amp; Workbench'],
-  ['◆ Goal', 'Open the Mission Card'],
-  ['SURVEY', 'Field Survey Codex'],
-  ['MAP', 'Survey Map'],
-  ['HELP', 'Mission Help &amp; Hints'],
-  ['PAUSE', 'Settings, Synth &amp; Photo Mode'],
-];
 const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
 
 export class UI {
@@ -529,6 +500,11 @@ export class UI {
     });
 
     this.isTouch = isTouch;
+    this._hubControlsMode = null;
+    const initMode = isTouch ? 'touch' : 'keyboard';
+    if (this.hint) this.hint.textContent = getInitialHint(initMode);
+    const initGalHint = this.panel?.querySelector('.galaxy-canvas-hint');
+    if (initGalHint) initGalHint.textContent = getGalaxyHint(initMode);
     if (isTouch) {
       // Buttons written as "Field Pack (B)" and the like lose their key.
       for (const el of document.querySelectorAll('#panel .btn, #synthStatus')) {
@@ -863,8 +839,9 @@ export class UI {
     this._setModal(this.mapModal, open);
     if (open) {
       const canvas = this.$('mapCanvas');
-      const g = PAD_GLYPHS[this.padProfile] || PAD_GLYPHS.xbox;
-      canvas.dataset.navigation = this.padPrompts ? `${g.LB}/${g.RB} select · ${g.X} pin` : isTouch ? 'Tap to pin' : '←/→ select · Enter to pin';
+      const mode = this.padPrompts ? 'gamepad' : isTouch ? 'touch' : 'keyboard';
+      canvas.dataset.navigation = getSurveyMapNavigationHint(mode, this.padProfile);
+      canvas.setAttribute('aria-label', getSurveyMapAriaLabel(mode, this.padProfile));
       this.handlers.onMapOpen?.();
       canvas.focus({ preventScroll: true });
     }
@@ -1135,15 +1112,15 @@ export class UI {
           <div class="help-tile">
             <div class="help-tile-title">TRANSIT PADS &amp; FAST TRAVEL</div>
             ${isTouch
-              ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and tap <strong>TRANSIT</strong> to beam between planet and orbit. You can also travel from <strong>PAUSE</strong>, then Settings, or from the <strong>SURVEY</strong> codex.`
-              : `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and press <strong>T</strong> to beam between planet and orbit. You can also jump directly from Panel (<strong>I</strong>) or Codex (<strong>K</strong>).`}
+              ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and tap <strong>TRANSIT</strong> to beam between planet and orbit. You can also travel from <strong>${MENU_LABELS.commandHub}</strong> or from the <strong>SURVEY</strong> codex.`
+              : `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and press <strong>T</strong> to beam between planet and orbit. You can also jump directly from <strong>${MENU_LABELS.commandHub}</strong> (<strong>I</strong>) or Codex (<strong>K</strong>).`}
           </div>
         </div>
       </div>
       <div class="codex-sec">
         <h3>Essential Controls</h3>
         <div class="help-keys">
-          ${(isTouch ? TOUCH_CONTROLS : KEY_CONTROLS).map(([key, what]) => `<div class="help-key-row"><kbd>${key}</kbd><span>${what}</span></div>`).join('')}
+          ${getHelpControlRows(isTouch ? 'touch' : 'keyboard').map(([key, what]) => `<div class="help-key-row"><kbd>${key}</kbd><span>${what}</span></div>`).join('')}
         </div>
       </div>
     `;
@@ -1989,10 +1966,10 @@ export class UI {
     if (!gal) return;
     const isSys = gal.view === 'system';
     const hint = this.panel.querySelector('.galaxy-canvas-hint');
-    const g = PAD_GLYPHS[this.padProfile] || PAD_GLYPHS.xbox;
-    if (hint) hint.textContent = this.padPrompts
-      ? `${g.X} change view · ${g.LT} / ${g.RT} select destination · ${g.A} jump`
-      : 'Drag to orbit · Scroll to zoom · Click a destination · Double-click to jump';
+    if (hint) {
+      const mode = this.padPrompts ? 'gamepad' : this.isTouch ? 'touch' : 'keyboard';
+      hint.textContent = getGalaxyHint(mode, this.padProfile);
+    }
     this.$('galViewSystem')?.classList.toggle('active', isSys);
     this.$('galViewGalaxy')?.classList.toggle('active', !isSys);
     const filtGrp = this.$('galFilterGroup');
@@ -2091,7 +2068,7 @@ export class UI {
     const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
     const name = profile === 'playstation' ? 'PS5 DUALSENSE' : profile === 'nintendo' ? 'PRO CONTROLLER' : 'XBOX CONTROLLER';
     const pill = this.$('padPillText');
-    if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} SETTINGS · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
+    if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} COMMAND HUB · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
     const closeGlyph = this.$('hubCloseGlyph');
     if (closeGlyph) closeGlyph.textContent = g.B;
     const bL = this.$('hubBumperL');
@@ -2106,54 +2083,33 @@ export class UI {
   _renderHubControls(profile = this.padProfile || 'xbox') {
     const box = this.$('hubControlsBody');
     if (!box) return;
-    const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
-    const padLabel = profile === 'playstation' ? 'PS5 DUALSENSE' : profile === 'nintendo' ? 'NINTENDO CONTROLLER' : 'XBOX CONTROLLER';
-    const card = (title, rows) => `<div class="hub-card"><div class="hub-sec-kicker">${title}</div>${rows.map(([a, k]) => `<div class="ctrl-row"><span>${a}</span><span class="ctrl-key">${k}</span></div>`).join('')}</div>`;
-    box.innerHTML = [
-      card(`${padLabel} · ON FOOT`, [
-        ['Move / Sprint', `Left Stick / ${g.L3}`],
-        ['Look / Toggle 1st–3rd View', `Right Stick / ${g.R3}`],
-        ['Fire / Mine / Grapple', g.RT],
-        ['Aim Down Sights / Visor Scan', g.LT],
-        ['Jump / Hold Jetpack Glide', g.A],
-        ['Slide / Ground Slam', g.B],
-        ['Interact / Scan / Board', g.X],
-        ['Cycle Tool / Pilot Seat', g.Y],
-        ['Exo-Dash / Transit Pad', g.RB],
-        ['Radar Pulse / Echo Ping', g.LB],
-      ]),
-      card(`${padLabel} · VEHICLES & MENUS`, [
-        ['Rover Accelerate & Turbo', g.RT],
-        ['Rover Brake / Reverse', g.LT],
-        ['Rover Drift / Jump / Exit', `${g.B} / ${g.A} / ${g.X}`],
-        ['Rover Mining Turret / Lights', `${g.RB} / ${g.Y}`],
-        ['Ibis-7 Cannon / Boost / Roll', `${g.RT} / ${g.B} / ${g.RB}`],
-        ['Ship rise / dive / brake', `${g.A} / ↓ / ${g.LT}`],
-        ['Missiles / link or swap', `← / ${g.X}`],
-        ['Galaxy / change views', `${profile === 'playstation' ? g.Touch : 'Galaxy tab'} / ${g.X}`],
-        ['Choose jump / engage', `${g.LT}–${g.RT} / ${g.A}`],
-        ['Codex outdoors', `Hold ${g.LT} then ↑`],
-        ['Settings & Command Hub', g.Menu],
-        ['Skills Tree & Exo-Suit', g.View],
-        ['Survey Map / Field Pack', `${profile === 'playstation' ? g.Touch : 'D-Pad ←'} / D-Pad ↑`],
-        ['Switch Hub Tabs / Close', `${g.LB}–${g.RB} / ${g.B}`],
-      ]),
-      card('KEYBOARD & MOUSE', [
-        ['Move / Sprint / Jump-Jet', 'WASD / Shift / Space'],
-        ['Fire / Aim & Analysis Visor', 'LMB / RMB'],
-        ['Exo-Dash / Slide & Slam', 'Z / C'],
-        ['Toggle 1st / 3rd-Person View', 'V'],
-        ['Interact / Radar / Tools', 'E / Q / 1–3'],
-        ['Field pack / Codex', 'B / K'],
-        ['Ship ascend / dive / brake', 'Space / Shift / X'],
-        ['Cannon / missile / swap', 'LMB / RMB / C'],
-        ['Pulse boost / barrel roll', 'R / Z'],
-        ['Skills Hub / Galaxy Map', 'U / Y'],
-        ['Settings Command Hub', 'I'],
-        ['Field Pack / Codex / Map', 'B / K / N'],
-        ['Pause Menu / Close Overlay', 'Esc'],
-      ]),
-    ].join('');
+    const activeMode = this._hubControlsMode || (this.isTouch ? 'touch' : this.padPrompts ? 'controller' : 'keyboard');
+    const switcher = this.$('hubControlsSwitcher');
+    if (switcher) {
+      switcher.innerHTML = INPUT_MODES.map((m) => (
+        `<button type="button" role="tab" class="hub-ctrl-pill${m.id === activeMode ? ' active' : ''}" aria-selected="${m.id === activeMode}" data-input-mode="${m.id}">${m.label}</button>`
+      )).join('');
+      switcher.querySelectorAll('[data-input-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._hubControlsMode = btn.dataset.inputMode;
+          this._renderHubControls(profile);
+        });
+      });
+    }
+    const renderBinding = (row) => {
+      if (Array.isArray(row.keys)) {
+        return `<span class="ctrl-keys">${row.keys.map((tok) => (
+          tok === '/' ? '<span class="ctrl-sep">/</span>' : `<kbd class="ctrl-key">${tok}</kbd>`
+        )).join('')}</span>`;
+      }
+      return `<span class="ctrl-key">${row.value}</span>`;
+    };
+    const cards = getHubControlCards(activeMode, profile);
+    box.innerHTML = cards.map((c) => (
+      `<div class="hub-card"><div class="hub-sec-kicker">${c.title}</div>${c.rows.map((r) => (
+        `<div class="ctrl-row"><span>${r.action}</span>${renderBinding(r)}</div>`
+      )).join('')}</div>`
+    )).join('');
   }
 
   renderHub(codex, { pack } = {}) {
@@ -2268,6 +2224,7 @@ export class UI {
       this.handlers.onRefreshHub?.();
       if (changed) trapFocus(this.panel, { initial: this.panel.querySelector('.hub-tab.active') });
     } else {
+      this._hubControlsMode = null;
       if (changed) releaseFocus(this.panel);
       this._disarmResetAll?.();
     }

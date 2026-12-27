@@ -18,7 +18,7 @@ For a short overview see the [README](../README.md).
 - [Last Light](#last-light)
 - [First Choir surveys](#first-choir-surveys)
 - [Field kit](#field-kit)
-- [Panel](#panel)
+- [Command Hub](#command-hub)
 - [Sound](#sound)
 
 ## Controls
@@ -46,16 +46,17 @@ For a short overview see the [README](../README.md).
 | O | Toggle outside view of the *Shearwater* (while aboard; Esc also returns) | | | |
 | V | Change view | | Toggle cockpit and chase view | Change view |
 | N | Survey Map | Survey Map | Survey Map | Survey Map |
-| K | Open / close Field Survey Codex & Crew Logs | Open / close Codex | Open / close Codex | Open / close Codex |
+| K / Tab | Open / close Field Survey Codex & Crew Logs (Tab under pointer lock) | Open / close Codex | Open / close Codex | Open / close Codex |
 | P | Toggle Photo Mode (hides HUD chrome) | Toggle Photo Mode | Toggle Photo Mode | Toggle Photo Mode |
 | Enter | Skip the [opening](#waking-up); capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode |
 | M | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound |
-| I | Panel | Panel | Panel | Panel |
+| I | Command Hub | Command Hub | Command Hub | Command Hub |
+| U | Skills Hub | Skills Hub | Skills Hub | Skills Hub |
 | H | Crystal Harmonic Synth (Esc or H closes) | | | |
 | J | Mission Tracker | Mission Tracker | Mission Tracker | Mission Tracker |
 | ? / F1 | Mission Help & Hints | Mission Help & Hints | Mission Help & Hints | Mission Help & Hints |
 | ↑ / ↓ | | | Pitch | |
-| X / C | | | Hover-brake / descend | |
+| X | | | Hover-brake | |
 | Esc | Pause menu (resume, codex, settings, full screen, quit to title) | Pause menu | Pause menu | Pause menu |
 | Left thumb (touch) | Walk; push it further to run | Drive / steer | Thrust / turn | Thrust |
 | Right thumb (touch) | Look | Orbit the camera | Pitch and turn | Look |
@@ -319,15 +320,15 @@ between the local system and the cluster. Step through destinations with
 In menus the D-pad or left stick moves the highlight, A selects and B backs out
 (B first closes the Controls list on the title screen or Pause menu). The same
 works in the Codex, Mission Help, the Crystal Synth, the finale card and the
-Settings panel opened from Pause: the D-pad or left stick moves between
+Command Hub opened from Pause: the D-pad or left stick moves between
 buttons, A presses the highlighted one, the right stick scrolls long pages, and
 B, Menu or View closes the window. In the Codex, LB / RB (or D-pad left / right
 on a tab) switch tabs. In the Crystal Synth the face buttons keep playing the
 pads; press the D-pad to reach *Start Signal Calibration* or *Play Serath
 Harmony Chord*, and A starts it. Once calibration begins, or when you step
 the D-pad past the first or last button, A plays its pad again.
-In the Settings panel, D-pad left / right moves sliders and cycles dropdowns, A
-ticks checkboxes and opens sections, and B closes the panel. In Sky Run, Menu
+In the Command Hub, D-pad left / right moves sliders and cycles dropdowns, A
+ticks checkboxes and opens sections, and B closes the Command Hub. In Sky Run, Menu
 pauses a race and resumes it.
 
 ## Spacewalk
@@ -1135,7 +1136,7 @@ put at least 68 m between you and the vault for three seconds.
 Gear, upgrades and the pack are saved with the expedition. An expedition from
 before the field kit that had already been outside keeps its jetpack.
 
-## Panel
+## Command Hub
 
 - **Explore**: View mode (*Walk*, *Cinematic drift*, *Window gaze*), Station
   mood, **Living sky cycle**, Sun height, Walking pace, Exposure, Transit to
@@ -1338,7 +1339,7 @@ rim reads as the frontier's own lamp burning in the dark, not a tone. The **Chim
   bright crystal-chime record fanfare for plain grav-orb goals that set a new
   best score, a
   rising whoosh for the Pod/Concourse
-  transit pads, a falling swipe for fast travel from the panel and mission guides,
+  transit pads, a falling swipe for fast travel from the Command Hub and mission guides,
   a bright solar fanfare (an anchored five-note major ascent with a wide shimmer
   and a sparkling top) for golden grav-orb bonus goals, and distinct cues for
   the Pod holo projector, the Wardroom galley printer and
