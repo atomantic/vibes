@@ -13,9 +13,16 @@ Coordinate note:
 """
 import math
 import os
+import sys
 import bpy
 import bmesh
 from mathutils import Vector, Matrix, Euler
+
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from blender_glb_helpers import export_glb, finalize_obj, make_mat
 
 OUT_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "src", "assets", "exosuit.glb")
@@ -27,46 +34,11 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
 # Create semantic materials (colors are defaults for Kestrel White; runtime maps them to toon mats)
-def make_mat(name, rgba, metallic=0.0, roughness=0.45, emission=None):
-    m = bpy.data.materials.new(name=name)
-    m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = rgba
-    bsdf.inputs["Metallic"].default_value = metallic
-    bsdf.inputs["Roughness"].default_value = roughness
-    if emission:
-        bsdf.inputs["Emission Color"].default_value = emission
-        bsdf.inputs["Emission Strength"].default_value = 2.5
-    return m
-
 MAT_PRIMARY = make_mat("suit_primary", (0.92, 0.90, 0.95, 1.0), metallic=0.12, roughness=0.38)
 MAT_DARK    = make_mat("suit_dark",    (0.15, 0.12, 0.22, 1.0), metallic=0.18, roughness=0.62)
 MAT_ACCENT  = make_mat("suit_accent",  (0.30, 0.78, 0.73, 1.0), metallic=0.20, roughness=0.35)
-MAT_VISOR   = make_mat("suit_visor",   (0.49, 0.96, 1.00, 1.0), metallic=0.05, roughness=0.12, emission=(0.49, 0.96, 1.00, 1.0))
+MAT_VISOR   = make_mat("suit_visor",   (0.49, 0.96, 1.00, 1.0), metallic=0.05, roughness=0.12, emission=(0.49, 0.96, 1.00, 1.0), emission_strength=2.5)
 MAT_METAL   = make_mat("suit_metal",   (0.55, 0.56, 0.64, 1.0), metallic=0.78, roughness=0.28)
-
-def finalize_obj(obj, mat, bevel=0.0, subdiv=0, smooth=True):
-    if obj.data.materials:
-        obj.data.materials[0] = mat
-    else:
-        obj.data.materials.append(mat)
-    if bevel > 0:
-        mod = obj.modifiers.new("Bevel", "BEVEL")
-        mod.width = bevel
-        mod.segments = 2
-        mod.limit_method = "ANGLE"
-        mod.angle_limit = math.radians(32)
-    if subdiv > 0:
-        mod = obj.modifiers.new("Subsurf", "SUBSURF")
-        mod.levels = subdiv
-        mod.render_levels = subdiv
-    bpy.context.view_layer.objects.active = obj
-    for mod in list(obj.modifiers):
-        bpy.ops.object.modifier_apply(modifier=mod.name)
-    if smooth:
-        for p in obj.data.polygons:
-            p.use_smooth = True
-    return obj
 
 def create_loft(name, rings, mat, cap_bottom=True, cap_top=True, subdiv=1, smooth=True):
     """
@@ -105,7 +77,7 @@ def create_loft(name, rings, mat, cap_bottom=True, cap_top=True, subdiv=1, smoot
     bm.free()
     obj = bpy.data.objects.new(name, mesh)
     scene.collection.objects.link(obj)
-    return finalize_obj(obj, mat, subdiv=subdiv, smooth=smooth)
+    return finalize_obj(obj, mat, subdiv=subdiv, smooth=smooth, bevel_angle_deg=32)
 
 def create_box(name, size, loc, rot=(0, 0, 0), mat=MAT_PRIMARY, bevel=0.008, subdiv=0, taper_top=1.0, smooth=True):
     bm = bmesh.new()
@@ -123,7 +95,7 @@ def create_box(name, size, loc, rot=(0, 0, 0), mat=MAT_PRIMARY, bevel=0.008, sub
     obj.location = loc
     obj.rotation_euler = rot
     scene.collection.objects.link(obj)
-    return finalize_obj(obj, mat, bevel=bevel, subdiv=subdiv, smooth=smooth)
+    return finalize_obj(obj, mat, bevel=bevel, subdiv=subdiv, smooth=smooth, bevel_angle_deg=32)
 
 def create_cyl(name, r1, r2, depth, loc, rot=(0, 0, 0), segs=16, mat=MAT_METAL, bevel=0.004, smooth=True):
     bm = bmesh.new()
@@ -135,7 +107,7 @@ def create_cyl(name, r1, r2, depth, loc, rot=(0, 0, 0), segs=16, mat=MAT_METAL, 
     obj.location = loc
     obj.rotation_euler = rot
     scene.collection.objects.link(obj)
-    return finalize_obj(obj, mat, bevel=bevel, smooth=smooth)
+    return finalize_obj(obj, mat, bevel=bevel, smooth=smooth, bevel_angle_deg=32)
 
 def create_sphere(name, radius, scale, loc, rot=(0, 0, 0), mat=MAT_PRIMARY, u_segs=18, v_segs=12, smooth=True):
     bm = bmesh.new()
@@ -151,7 +123,7 @@ def create_sphere(name, radius, scale, loc, rot=(0, 0, 0), mat=MAT_PRIMARY, u_se
     obj.location = loc
     obj.rotation_euler = rot
     scene.collection.objects.link(obj)
-    return finalize_obj(obj, mat, smooth=smooth)
+    return finalize_obj(obj, mat, smooth=smooth, bevel_angle_deg=32)
 
 def create_torus(name, major_r, minor_r, loc, rot=(0, 0, 0), major_seg=24, minor_seg=10, mat=MAT_VISOR):
     bpy.ops.mesh.primitive_torus_add(
@@ -161,7 +133,7 @@ def create_torus(name, major_r, minor_r, loc, rot=(0, 0, 0), major_seg=24, minor
     )
     obj = bpy.context.active_object
     obj.name = name
-    return finalize_obj(obj, mat, smooth=True)
+    return finalize_obj(obj, mat, smooth=True, bevel_angle_deg=32)
 
 def join_into_part(part_name, objs):
     """Join list of mesh objects into one multi-material mesh object with origin at (0,0,0)."""
@@ -511,13 +483,5 @@ build_shin(+1)
 build_fp_arms()
 
 # Export clean binary GLB (Y-up standard glTF 2.0, normals + materials preserved, no Draco needed)
-bpy.ops.export_scene.gltf(
-    filepath=OUT_PATH,
-    export_format="GLB",
-    export_yup=True,
-    export_normals=True,
-    export_materials="EXPORT",
-    export_apply=True,
-)
-size_kb = os.path.getsize(OUT_PATH) / 1024.0
-print(f"Exported {OUT_PATH} ({size_kb:.1f} KB), {len(bpy.data.objects)} articulated parts")
+stats = export_glb(OUT_PATH)
+print(f"Exported {OUT_PATH} ({stats['size_kb']:.1f} KB), {stats['object_count']} articulated parts")

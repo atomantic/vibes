@@ -41,13 +41,13 @@ function controlRows(profile = 'xbox') {
     ['Fly · descend · brake', 'W A S D · Shift · X', `Left stick · ↓ · ${g.LT}`, 'Left thumb · DOWN'],
     ['Boost · barrel roll · light', 'R · Z · L', `${g.B} · ${g.RB} · ${g.L3}`, 'Push left thumb further'],
     ['Fire · missiles · swap weapon', 'Left / right mouse · C', `${g.RT} · ← · ${g.X}`, '—'],
-    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'Galaxy'],
+    ['Galaxy map', 'Y', profile === 'playstation' ? `${g.Touch} in flight` : 'Hub → Galaxy', 'Pause menu'],
     ['Survey map · select · pin', 'N · ←/→ · Enter', `← on surface · ${g.LB}/${g.RB} · ${g.X}`, 'MAP · tap'],
     ['Field Survey Codex', 'K', `Hold ${g.LT}, then ↑ outdoors`, 'SURVEY'],
     ['Tracker · crystal synth', 'J · H', '↑ indoors · ↓ on foot', '◆ goal · pause menu'],
     ['Photo · outside view', 'P · O', '→ · ← on Shearwater', 'Pause menu · Settings'],
-    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Hub'],
-    ['Mission help · pause', '? · Esc', 'Hub → World · Hub → Pause', 'HELP · ❚❚'],
+    ['Settings · skills', 'I · U', `${g.Menu} · ${g.View}`, 'Pause menu'],
+    ['Mission help · pause', '? · Esc', 'Hub → World · Hub → Pause', 'Pause menu · ❚❚'],
   ];
 }
 
@@ -130,8 +130,11 @@ export class Menu {
     on('pauseCodex', () => handlers.onCodex());
     on('pauseOperation', () => handlers.onReceiver());
     on('pausePack', () => handlers.onPack());
+    on('pauseSkills', () => handlers.onSkills?.());
+    on('pauseGalaxy', () => handlers.onGalaxy?.());
     on('pauseSynth', () => handlers.onSynth());
     on('pausePhoto', () => handlers.onPhoto());
+    on('pauseHelp', () => handlers.onHelp?.());
     on('pauseBay', () => handlers.onBay());
     on('pauseTitle', () => handlers.onTitle());
     for (const btn of this.fullscreenBtns) btn.addEventListener('click', () => this.toggleFullscreen());

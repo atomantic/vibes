@@ -320,7 +320,7 @@ export class Leviathan {
     const f = this.forward.clone();
     for (let d = 0; d <= LENGTH + 24; d += TRAIL_STEP) this.trail.push({ p: this.pos.clone().addScaledVector(f, -d), roll: 0 });
     this.gapToTrail = 0;
-    this._pose(0);
+    this._pose();
   }
 
   _enter(state) { this.state = state; this.stateTime = 0; }
@@ -445,7 +445,7 @@ export class Leviathan {
       this.trail.unshift(last);
       this.gapToTrail = this.pos.distanceTo(last.p);
     }
-    this._pose(dt);
+    this._pose();
 
     if ((this.songIn -= dt) <= 0) {
       this.songIn = this.near ? 15 : 34 + Math.sin(this.time) * 10;
@@ -492,7 +492,7 @@ export class Leviathan {
     return out;
   }
 
-  _pose(dt) {
+  _pose() {
     const { bones } = this;
     for (let i = 0; i < SPINE; i++) this._frame(i * GAP, bones[i].matrixWorld);
     const speedK = clamp((this.speed || 22) / 30, 0.75, 1.55);

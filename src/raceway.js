@@ -866,7 +866,6 @@ export class Raceway {
     this.root.add(...this.blocks);
     this.streaks.material.dispose();
     this.streaks.material = solid(canyon.streak);
-    this.courseIndex = index;
     this.air.set(0, 0);
     this.clock = 0;
   }

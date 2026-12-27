@@ -1,26 +1,16 @@
 // Field Pack economy, multi-tab editing and presentation contracts.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 import { Codex } from '../src/codex.js';
 import { Pack, STACK, ITEMS, REFINERY } from '../src/inventory.js';
 import { LOCKERS, PODS } from '../src/gearSites.js';
 import { FRAMES } from '../src/armory.js';
 import { frameArt, itemArt } from '../src/packArt.js';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    if (spec === 'three') return { url: ${JSON.stringify(new URL('../vendor/three/three.module.min.js', import.meta.url).href)}, shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 const { packPage } = await import('../src/packView.js');
 
-const store = new Map();
-globalThis.localStorage = {
-  getItem: (key) => store.get(key) ?? null,
-  setItem: (key, value) => store.set(key, String(value)),
-  removeItem: (key) => store.delete(key),
-};
+mockLocalStorage();
 const fresh = () => new Pack(new Codex({ persist: false }));
 
 // A batch may use the slot it empties, never a ninth slot.
