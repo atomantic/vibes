@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Builder } from './builder.js';
 import { Bellwether } from './bellwether.js';
 import { LanternMoths } from './lanternMoths.js';
+import { segSphereHit, updateOrientedInstances, updateExpandingRings } from './spaceUtil.js';
 
 export const RAIDER_HP = 4;
 export const ACE_HP = 10;
@@ -19,20 +20,6 @@ const REWARD = { sungold: 12, core: 1 };
 const ACE_REWARD = { sungold: 25, core: 2 };
 const FLAGSHIP_REWARD = { sungold: 45, core: 4 };
 const UP = new THREE.Vector3(0, 1, 0);
-
-function segSphereHit(p0, dir, len, center, radius) {
-  const ocx = p0.x - center.x;
-  const ocy = p0.y - center.y;
-  const ocz = p0.z - center.z;
-  const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
-  const c = ocx * ocx + ocy * ocy + ocz * ocz - radius * radius;
-  if (c <= 0) return 0;
-  if (b > 0) return -1;
-  const disc = b * b - c;
-  if (disc < 0) return -1;
-  const t = -b - Math.sqrt(disc);
-  return t >= 0 && t <= len ? t : -1;
-}
 
 // +Z is the nose. Split scissor wings and a ring around the rail optic echo
 // the silhouette of their flagship. The ace carries a gold twin boom instead.
@@ -189,9 +176,6 @@ export class SpaceCombat {
 
     this._v = new THREE.Vector3();
     this._w = new THREE.Vector3();
-    this._m = new THREE.Matrix4();
-    this._q = new THREE.Quaternion();
-    this._s = new THREE.Vector3();
     this._color = new THREE.Color();
   }
 
@@ -427,7 +411,6 @@ export class SpaceCombat {
     this.engaged = anyEngaged;
 
     // Advance enemy plasma bolts & check hits / barrel-roll evades against the shuttle
-    let anyBolt = false;
     const step = ENEMY_BOLT_SPEED * dt;
     for (let i = 0; i < ENEMY_BOLT_MAX; i++) {
       const b = this._bolts[i];
@@ -446,17 +429,8 @@ export class SpaceCombat {
           b.life = Math.max(0, b.life - dt);
         }
       }
-      if (b.life > 0) {
-        anyBolt = true;
-        this._q.setFromUnitVectors(UP, b.dir);
-        this._m.compose(b.pos, this._q, this._s.set(1, 1, 1));
-      } else {
-        this._m.makeScale(0, 0, 0);
-      }
-      this.boltMesh.setMatrixAt(i, this._m);
     }
-    this.boltMesh.count = anyBolt ? ENEMY_BOLT_MAX : 0;
-    if (anyBolt) this.boltMesh.instanceMatrix.needsUpdate = true;
+    updateOrientedInstances(this._bolts, this.boltMesh);
 
     this.deflectTime = shipPos ? Math.max(0, this.deflectTime - dt) : 0;
     this.deflector.visible = this.deflectTime > 0 && !shuttle.cockpit;
@@ -469,23 +443,7 @@ export class SpaceCombat {
     }
 
     // Expanding explosion rings
-    let anyRing = false;
-    const faceQuat = camera ? camera.quaternion : this._q.identity();
-    for (let i = 0; i < this._rings.length; i++) {
-      const rg = this._rings[i];
-      if (rg.life > 0) {
-        anyRing = true;
-        rg.life = Math.max(0, rg.life - dt);
-        const u = 1 - rg.life / rg.maxLife;
-        const sc = rg.size * (0.4 + u * 2.8);
-        this._m.compose(rg.pos, faceQuat, this._s.set(sc, sc, sc));
-      } else {
-        this._m.makeScale(0, 0, 0);
-      }
-      this.ringMesh.setMatrixAt(i, this._m);
-    }
-    this.ringMesh.count = anyRing ? this._rings.length : 0;
-    if (anyRing) this.ringMesh.instanceMatrix.needsUpdate = true;
+    updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.8);
   }
 
   reset() {
