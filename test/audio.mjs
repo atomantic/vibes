@@ -719,6 +719,21 @@ const everything = (active) => {
         assert.equal(Object.keys(s._footsteps).length, 1, 'one idle slice warms one surface');
         while (queue.length) queue.shift()();
         assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 'all surfaces warmed across idle slices');
+
+        // Re-unlocking a Sound instance after its context is cleared re-arms idle warm-up
+        // and ignores any pending idle callback from the previous context.
+        s.ctx = null;
+        s.unlock();
+        assert.equal(queue.length, 1, 're-unlock re-arms idle footstep warm-up');
+        assert.deepEqual(Object.keys(s._footsteps), [], 're-unlock resets footstep cache');
+        const pendingOld = queue.shift();
+        s.ctx = null;
+        s.unlock();
+        assert.equal(queue.length, 1, 'second re-unlock schedules a fresh warm-up callback');
+        pendingOld();
+        assert.deepEqual(Object.keys(s._footsteps), [], 'stale idle callback from prior context is ignored');
+        while (queue.length) queue.shift()();
+        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 're-unlocked session warms all surfaces');
       } finally {
         if (prevRIC === undefined) delete globalThis.requestIdleCallback;
         else globalThis.requestIdleCallback = prevRIC;

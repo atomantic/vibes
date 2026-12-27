@@ -472,6 +472,7 @@ export class Sound {
       };
       this._irBuffers.clear();
       this._footsteps = Object.create(null);
+      this._footstepWarmupScheduled = false;
       this._nodes = countCreated(ctx, this._bedCounts, () => this._buildGraph(ctx, master, this._noise));
       for (const [channel, bus] of Object.entries(this.mix)) {
         bus.gain.value = channel === 'music' && !this.musicEnabled ? 0 : this.levels[channel + 'Level'];
@@ -520,10 +521,12 @@ export class Sound {
 
   _scheduleFootstepWarmup() {
     if (this._footstepWarmupScheduled || typeof requestIdleCallback !== 'function') return;
+    const ctx = this.ctx;
+    if (!ctx) return;
     this._footstepWarmupScheduled = true;
     let idx = 0;
     const warmNext = () => {
-      if (this.disabled || !this.ctx || this.ctx.state === 'closed') return;
+      if (this.disabled || this.ctx !== ctx || ctx.state === 'closed') return;
       while (idx < FOOTSTEP_SURFACES.length && this._footsteps?.[FOOTSTEP_SURFACES[idx]]) {
         idx++;
       }
