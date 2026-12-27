@@ -404,7 +404,7 @@ export class WorldMap {
       <h3>${met ? 'She knows your voice' : all ? 'Sing at the Choir Spire' : 'Something vast is singing'}</h3>
       <p>${met ? 'Ring the Choir Spire whenever you want to fly with her again.' : all ? 'You carry the whole song. Play it at the Choir Spire and watch the sky.' : 'Three animals of the plains each carry a part of its song. Record all three.'}</p>
       <ul>${rows}</ul>${all ? `<button class="btn accent" type="button" data-track="lm:spire">${pinned === 'lm:spire' ? 'Choir Spire pinned' : 'Pin the Choir Spire'}</button>` : ''}`;
-    if (html !== this._html) { this._html = html; this.songsEl.innerHTML = html; }
+    if (html !== this._html) { this._html = html; keepFocus(this.songsEl, () => { this.songsEl.innerHTML = html; }); }
   }
 }
 

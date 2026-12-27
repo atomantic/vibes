@@ -22,6 +22,33 @@ function keyboardFocused(el) {
   try { return el.matches(':focus-visible'); } catch { return false; }
 }
 
+// Runs a redraw of part of a panel that may delete or disable the focused
+// control (innerHTML), which would drop focus to <body>. Focus goes to the same
+// control, matched by id or its first data-* attribute, else to the first
+// tabbable element in the nearest surviving container, up to the dialog.
+// Does nothing when focus is outside root.
+export function keepFocus(root, render) {
+  const el = document.activeElement;
+  if (!root?.contains(el)) return render();
+  const name = el.id ? 'id' : [...el.attributes].find((a) => a.name.startsWith('data-'))?.name;
+  const value = name && el.getAttribute(name);
+  const panel = root.closest('[role="dialog"]') ?? root;
+  const containers = [];
+  for (let c = el.parentElement; c && panel.contains(c); c = c.parentElement) containers.push(c);
+  // Carried over so a mouse click does not gain a focus ring.
+  const focusVisible = keyboardFocused(el);
+  const result = render();
+  const now = document.activeElement;
+  if (now && now !== document.body && now !== el) return result; // the redraw moved focus itself
+  if (el.isConnected && !el.matches(':disabled')) return result;
+  let next = name && [...root.querySelectorAll(`[${name}]`)].find((n) => n.getAttribute(name) === value && !n.matches(':disabled'));
+  for (let i = 0; !next && i < containers.length; i++) {
+    if (containers[i].isConnected) next = focusableIn(containers[i])[0];
+  }
+  focusEl(next, { focusVisible });
+  return result;
+}
+
 const traps = []; // { root, returnTo }
 let lastInputWasKeyboard = false;
 

@@ -1,4 +1,5 @@
 import { operation, CHANNELS, SIGNALS, DIALS, STOPS } from './lastLight.js';
+import { keepFocus } from './focusTrap.js';
 
 // Original flight-recorder seal. The five lit windows tally recovered bursts.
 export function emblem(count) {
@@ -40,7 +41,6 @@ export function renderReceiver(body, codex, onCommand) {
   const { received, next, channel, complete, tracking } = operation(codex);
   const canTune = next.id === 'dial';
   const inSync = DIALS.every((v, i) => v === codex.dials[i]);
-  const index = body.contains(document.activeElement) ? document.activeElement.dataset.dial : null;
   const links = CHANNELS.map((ch) =>
     `<button type="button" data-link="${ch.id}" aria-pressed="${ch === channel}">${ch.name}<span>${ch.perk}</span></button>`).join('');
   const adjust = canTune && !complete ? `<div class="ll-dials">${codex.dials.map(dial).join('')}</div>` : '';
@@ -51,7 +51,7 @@ export function renderReceiver(body, codex, onCommand) {
   const rows = SIGNALS.map((s, i) => `<li class="${received.includes(s) ? 'heard' : s === next ? 'incoming' : ''}">
     <i>0${i+1}</i><div><b>${s.title} <small>${s.place}</small></b>
     ${received.includes(s) ? `<p>“${s.message}”</p><small>${s.source}</small>` : `<p>${s.objective}</p>`}</div></li>`).join('');
-  body.innerHTML = `<article class="receiver">
+  keepFocus(body, () => { body.innerHTML = `<article class="receiver">
     <header>${emblem(received.length)}
       <div><small>Field operation &nbsp; / &nbsp; ${received.length} of ${SIGNALS.length} signals</small>
       <h3>Last Light</h3>
@@ -63,15 +63,11 @@ export function renderReceiver(body, codex, onCommand) {
       <footer><b>${complete ? 'Unlocked' : 'Reward'} · Afterglow <span>Starburst bow</span></b>${resume}</footer>
     </section>
     <ol>${rows}</ol>
-    </article>`;
+    </article>`; });
   for (const btn of body.querySelectorAll('[data-dial]')) {
     btn.onclick = () => onCommand('dial', Number(btn.dataset.dial));
   }
   for (const btn of body.querySelectorAll('[data-link]')) btn.onclick = () => onCommand(btn.dataset.link);
   const track = body.querySelector('[data-track]');
   if (track) track.onclick = () => onCommand(tracking ? 'stop' : 'tracking');
-  if (index != null) {
-    const again = body.querySelector(`[data-dial="${index}"]:enabled`) ?? body.querySelector('[data-dial]:enabled, [data-link]');
-    again?.focus({ preventScroll: true });
-  }
 }

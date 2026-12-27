@@ -53,6 +53,12 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   };
+  // Enter with its character, which is what makes the browser press a focused button.
+  const activate = async () => {
+    const base = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...base });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  };
   const focused = () => ev('document.activeElement?.id || document.activeElement?.tagName');
   const focusIn = (id) => ev(`document.getElementById(${JSON.stringify(id)}).contains(document.activeElement)`);
   // Tab from the overlay's last tabbable element (as focusTrap.js sees them) wraps to the first,
@@ -231,6 +237,41 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   })()`);
   check('lifecycle: closing Synth cancels all preview chord notes', chord.afterClose === 0, chord.afterClose);
   check('lifecycle: preview chord is ignored during calibration', chord.duringCalibration === 0, chord.duringCalibration);
+  // Panels that redraw with innerHTML keep keyboard focus (issue #349).
+  await ev(`window.__lilac.ui.openHub('skills')`);
+  const skill = await ev(`(() => {
+    const b = document.querySelector('#skillTreeGrid .skill-node.available');
+    b?.focus();
+    window.__pressed = b;
+    return b?.dataset.skillId;
+  })()`);
+  await activate();
+  const unlocked = await ev(`(() => { const a = document.activeElement; return { id: a?.dataset.skillId, rebuilt: !window.__pressed.isConnected, on: window.__lilac.codex.skills.has(a?.dataset.skillId) }; })()`);
+  check('lifecycle: a skill unlock keeps focus on its node', skill && unlocked.id === skill && unlocked.rebuilt && unlocked.on, JSON.stringify({ skill, ...unlocked }));
+  await ev(`document.getElementById('respecSkillsBtn').focus()`);
+  await activate();
+  const respec = await ev(`(() => { const a = document.activeElement; return { disabled: document.getElementById('respecSkillsBtn').disabled, inside: document.getElementById('panel').contains(a) && !a.matches(':disabled'), el: a?.id || a?.tagName }; })()`);
+  check('lifecycle: respec moves focus to another Hub control when its button disables', respec.disabled && respec.inside, JSON.stringify(respec));
+  await ev(`window.__lilac.ui.togglePanel(false)`);
+  await ev(`document.getElementById('scene').focus()`);
+  await ev(`window.__lilac.codex.onChange()`);
+  check('lifecycle: a redraw leaves focus outside the panel alone', (await focused()) === 'scene', await focused());
+
+  await ev(`window.__lilac.ui.toggleCodex(true)`);
+  await ev(`window.__lilac.ui.setCodexTab('zones')`);
+  const wp = await ev(`(() => {
+    const b = document.querySelector('#codexBody [data-wp]');
+    b?.focus();
+    window.__pressed = b;
+    return b?.dataset.wp;
+  })()`);
+  await activate();
+  const pinned = await ev(`({ wp: document.activeElement?.dataset.wp, rebuilt: !window.__pressed.isConnected, pinned: window.__lilac.codex.pinnedWaypoint })`);
+  check('lifecycle: pinning a Codex waypoint keeps focus on it', wp && pinned.wp === wp && pinned.pinned === wp && pinned.rebuilt, JSON.stringify({ expected: wp, ...pinned }));
+  await activate(); // unpin
+  await ev(`window.__lilac.ui.setCodexTab('missions')`);
+  await ev(`window.__lilac.ui.toggleCodex(false)`);
+
   await ev(`document.getElementById('scene').focus()`);
   await ev(`(() => { const f = document.getElementById('fov'); f.value = '85'; f.dispatchEvent(new Event('input', { bubbles: true }));
     const music = document.getElementById('musicLevel'); music.value = '0.42'; music.dispatchEvent(new Event('input', { bubbles: true }));
