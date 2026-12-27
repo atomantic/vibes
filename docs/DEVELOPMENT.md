@@ -24,25 +24,28 @@ copy of every file so the game works offline and can be installed as an app.
 ```bash
 npm run check        # syntax check of every module
 npm test             # unit tests (Node) + full playthrough in headless Chrome
-npm test -- --unit   # pure-Node unit tests only (no Chrome)
+npm run test:unit    # pure-Node unit tests only (no Chrome)
+npm run test:e2e     # headless Chrome playthrough only
 npm run test:headed  # the playthrough in a visible window
 ```
 
 `npm test` runs `scripts/test.mjs` in two phases. First, it automatically
-discovers every `*.mjs` file directly in `test/` (excluding `test/speedrun.mjs`
-and `*E2E.mjs` helper modules) and runs those pure-Node unit tests in parallel
-in isolated child processes (defaulting to up to 4 workers; override with
-`TEST_CONCURRENCY`). Adding a new unit test file under `test/` is picked up
-automatically without editing `package.json`. Browser playthrough helpers
-imported by `test/speedrun.mjs` follow the `*E2E.mjs` suffix convention
-(`test/lifecycleE2E.mjs`, `test/skyRunE2E.mjs`, `test/frontierE2E.mjs`) so the
-unit pool skips them.
+discovers every `*.mjs` file directly in `test/` and runs those pure-Node unit
+tests in parallel in isolated child processes (defaulting to up to 4 workers;
+override with `TEST_CONCURRENCY`). Adding a new unit test file under `test/` is
+picked up automatically without editing `package.json`. Shared non-test helper
+modules are excluded from unit discovery so they are never executed or counted
+as passing tests: place helpers under a subdirectory such as `test/helpers/` or
+use the `*.helper.mjs`, `*-loader.mjs`, or `*E2E.mjs` suffix conventions
+(`test/speedrun.mjs`, `test/helpers.mjs`, and `test/three-loader.mjs` are also
+explicitly excluded).
 
 After the unit tests finish, `scripts/test.mjs` runs the headless-Chrome
 playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — even if a unit
-test failed, so all failures surface in one run (pass `--unit` to skip the
-browser phase). It needs a local Chrome or Chromium; set `CHROME_PATH` if it is
-somewhere unusual. After the expedition it reuses the same Chrome for
+test failed, so all failures surface in one run (use `npm run test:unit` or
+`npm test -- --unit` to skip the browser phase, or `npm run test:e2e` to run
+only the browser phase). It needs a local Chrome or Chromium; set `CHROME_PATH`
+if it is somewhere unusual. After the expedition it reuses the same Chrome for
 `test/skyRunE2E.mjs`, which loads `#/sky` and checks the picker, filters, hash
 routes, every twist's scenery kit and HUD gauge, and the finish, personal-best
 and ghost lifecycle, stepping the simulation rather than waiting on the clock.

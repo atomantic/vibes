@@ -5,13 +5,63 @@ import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const TEST_DIR = join(ROOT, 'test');
+const DEFAULT_TEST_DIR = join(ROOT, 'test');
 
-const args = process.argv.slice(2);
-const unitOnly = args.includes('--unit');
-const speedrunArgs = args.filter((arg) => arg !== '--unit');
+// Non-test modules placed directly in test/ that must never be executed or
+// counted as unit test suites. Shared helpers should live under test/helpers/
+// or use the *.helper.mjs, *-loader.mjs, or *E2E.mjs filename suffixes.
+export const EXCLUDED_UNIT_FILES = new Set([
+  'speedrun.mjs',
+  'helpers.mjs',
+  'three-loader.mjs',
+]);
+
+export const EXCLUDED_UNIT_SUFFIXES = [
+  'E2E.mjs',
+  '.helper.mjs',
+  '-loader.mjs',
+];
+
+export function isUnitTestFile(name) {
+  if (!name.endsWith('.mjs')) return false;
+  if (EXCLUDED_UNIT_FILES.has(name)) return false;
+  return !EXCLUDED_UNIT_SUFFIXES.some((suffix) => name.endsWith(suffix));
+}
+
+export function discoverUnitTests(testDir = DEFAULT_TEST_DIR) {
+  return readdirSync(testDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && isUnitTestFile(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function parseArgs(argv) {
+  let unitOnly = false;
+  let testDir = DEFAULT_TEST_DIR;
+  const speedrunArgs = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--unit') {
+      unitOnly = true;
+    } else if (arg === '--test-dir') {
+      const next = argv[++i];
+      if (!next) throw new Error('--test-dir requires a directory path');
+      testDir = resolve(next);
+    } else if (arg.startsWith('--test-dir=')) {
+      const value = arg.slice('--test-dir='.length);
+      if (!value) throw new Error('--test-dir requires a directory path');
+      testDir = resolve(value);
+    } else {
+      speedrunArgs.push(arg);
+    }
+  }
+
+  return { unitOnly, testDir, speedrunArgs };
+}
 
 function resolveConcurrency() {
   const raw = process.env.TEST_CONCURRENCY?.trim();
@@ -28,10 +78,10 @@ function formatFailure(result) {
   return `exit ${result.code}`;
 }
 
-function runUnitTest(file) {
+function runUnitTest(testDir, file) {
   return new Promise((resolveRun) => {
     const start = performance.now();
-    const child = spawn(process.execPath, [join(TEST_DIR, file)], {
+    const child = spawn(process.execPath, [join(testDir, file)], {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -62,14 +112,14 @@ function runUnitTest(file) {
   });
 }
 
-async function runUnitPool(files, concurrency) {
+async function runUnitPool(testDir, files, concurrency) {
   const results = [];
   let nextIndex = 0;
 
   async function worker() {
     while (nextIndex < files.length) {
       const file = files[nextIndex++];
-      const result = await runUnitTest(file);
+      const result = await runUnitTest(testDir, file);
       results.push(result);
       if (result.ok) {
         console.log(`PASS test/${result.file} (${result.durationMs}ms)`);
@@ -84,10 +134,10 @@ async function runUnitPool(files, concurrency) {
   return results;
 }
 
-function runSpeedrun(extraArgs) {
+function runSpeedrun(testDir, extraArgs) {
   return new Promise((resolveRun) => {
     const start = performance.now();
-    const child = spawn(process.execPath, [join(TEST_DIR, 'speedrun.mjs'), ...extraArgs], {
+    const child = spawn(process.execPath, [join(testDir, 'speedrun.mjs'), ...extraArgs], {
       cwd: ROOT,
       stdio: 'inherit',
     });
@@ -111,53 +161,60 @@ function runSpeedrun(extraArgs) {
   });
 }
 
-const unitFiles = readdirSync(TEST_DIR, { withFileTypes: true })
-  .filter((entry) => entry.isFile() && entry.name.endsWith('.mjs'))
-  .map((entry) => entry.name)
-  .filter((name) => name !== 'speedrun.mjs' && !name.endsWith('E2E.mjs'))
-  .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+async function main() {
+  const { unitOnly, testDir, speedrunArgs } = parseArgs(process.argv.slice(2));
+  const unitFiles = discoverUnitTests(testDir);
 
-const concurrency = resolveConcurrency();
-console.log(`Running ${unitFiles.length} unit tests (concurrency ${concurrency})...`);
+  const concurrency = resolveConcurrency();
+  console.log(`Running ${unitFiles.length} unit tests (concurrency ${concurrency})...`);
 
-const unitStart = performance.now();
-const unitResults = await runUnitPool(unitFiles, concurrency);
-const unitElapsedMs = Math.round(performance.now() - unitStart);
+  const unitStart = performance.now();
+  const unitResults = await runUnitPool(testDir, unitFiles, concurrency);
+  const unitElapsedMs = Math.round(performance.now() - unitStart);
 
-const failedUnits = unitResults
-  .filter((result) => !result.ok)
-  .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  const failedUnits = unitResults
+    .filter((result) => !result.ok)
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 
-for (const result of failedUnits) {
-  console.error(`\n--- FAIL test/${result.file} (${formatFailure(result)}, ${result.durationMs}ms) ---`);
-  if (result.stdout) process.stderr.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
-  if (result.stderr) process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`);
-}
-
-const passedUnits = unitFiles.length - failedUnits.length;
-console.log(
-  `${passedUnits}/${unitFiles.length} unit tests passed in ${(unitElapsedMs / 1000).toFixed(2)}s`,
-);
-
-const failedSuites = failedUnits.map((result) => `test/${result.file}`);
-
-if (!unitOnly) {
-  console.log('\nRunning test/speedrun.mjs...');
-  const e2eResult = await runSpeedrun(speedrunArgs);
-  if (e2eResult.ok) {
-    console.log(`PASS test/speedrun.mjs (${(e2eResult.durationMs / 1000).toFixed(2)}s)`);
-  } else {
-    console.error(
-      `FAIL test/speedrun.mjs (${formatFailure(e2eResult)}, ${(e2eResult.durationMs / 1000).toFixed(2)}s)`,
-    );
-    failedSuites.push('test/speedrun.mjs');
+  for (const result of failedUnits) {
+    console.error(`\n--- FAIL test/${result.file} (${formatFailure(result)}, ${result.durationMs}ms) ---`);
+    if (result.stdout) process.stderr.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
+    if (result.stderr) process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`);
   }
+
+  const passedUnits = unitFiles.length - failedUnits.length;
+  console.log(
+    `${passedUnits}/${unitFiles.length} unit tests passed in ${(unitElapsedMs / 1000).toFixed(2)}s`,
+  );
+
+  const failedSuites = failedUnits.map((result) => `test/${result.file}`);
+
+  if (!unitOnly) {
+    console.log('\nRunning test/speedrun.mjs...');
+    const e2eResult = await runSpeedrun(testDir, speedrunArgs);
+    if (e2eResult.ok) {
+      console.log(`PASS test/speedrun.mjs (${(e2eResult.durationMs / 1000).toFixed(2)}s)`);
+    } else {
+      console.error(
+        `FAIL test/speedrun.mjs (${formatFailure(e2eResult)}, ${(e2eResult.durationMs / 1000).toFixed(2)}s)`,
+      );
+      failedSuites.push('test/speedrun.mjs');
+    }
+  }
+
+  if (failedSuites.length > 0) {
+    console.error(`\nFailed suites (${failedSuites.length}):`);
+    for (const suite of failedSuites) console.error(`- ${suite}`);
+    process.exit(1);
+  }
+
+  process.exit(0);
 }
 
-if (failedSuites.length > 0) {
-  console.error(`\nFailed suites (${failedSuites.length}):`);
-  for (const suite of failedSuites) console.error(`- ${suite}`);
-  process.exit(1);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((error) => {
+    console.error(error?.message || error);
+    process.exit(1);
+  });
 }
-
-process.exit(0);
