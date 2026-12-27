@@ -577,10 +577,13 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await click('resetAll');
   const armed = await ev(`document.getElementById('resetAll').classList.contains('danger')`);
   check('lifecycle: Reset all asks for confirmation first', armed && (await ev('window.__lilac.settings.fov')) === 85);
-  for (let i = 0; i < 100 && (await ev('window.__lilac.settings.fov')) !== 70; i++) {
-    await click('resetAll');
-    await sleep(200);
-  }
+  const finishReset = async () => {
+    for (let i = 0; i < 100 && (await ev('window.__lilac.settings.fov')) !== 70; i++) {
+      await click('resetAll');
+      await sleep(200);
+    }
+  };
+  await finishReset();
   const after = await ev(`({ settings: JSON.stringify(window.__lilac.settings) })`);
   const defaults = await ev(`import('/src/ui.js').then((m) => JSON.stringify(m.DEFAULTS))`);
   const live = JSON.parse(after.settings);
@@ -601,6 +604,33 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   // reappear after the reload; what must be gone is the survey progress.
   const fresh = await ev(`window.__lilac.codex.summary().score`);
   check('lifecycle: reload after Reset all starts with no survey progress', fresh <= 1, fresh);
+
+  await cdp.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+  try {
+    await ev(`localStorage.setItem('${SETTINGS_KEY}', JSON.stringify({ fov: 85, headBob: true }))`);
+    await boot();
+    await click('titleContinue');
+    await waitFor('!window.__lilac.menu.titleOpen', 'Title to close before reduced-motion reset');
+    await ev('window.__lilac.ui.togglePanel(true)');
+    await click('resetAll');
+    await finishReset();
+    const bobOff = () => ev('window.__lilac.settings.headBob === false && window.__lilac.controls.headBob === false');
+    check('lifecycle: Reset all turns camera bob off under reduced motion', await bobOff());
+    await ev(`(() => {
+      const music = document.getElementById('musicLevel');
+      music.value = '0.42';
+      music.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const reducedSettings = JSON.parse(await store(SETTINGS_KEY));
+    await boot();
+    check('lifecycle: camera bob stays off after saving another setting and reloading',
+      reducedSettings?.musicLevel === 0.42 && reducedSettings.headBob === false && await bobOff(),
+      JSON.stringify(reducedSettings));
+  } finally {
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+  }
 
   // 5. Corrupt Codex + valid surviving position and deployed-base saves:
   //    quarantine must gate ordinary start actions in both UI and handlers so
