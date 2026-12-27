@@ -178,9 +178,8 @@ For a fast start on a DualSense, press a button to activate it. Choose
 **L2** to aim. Press **D-pad ↑** for your pack outdoors, then **R1** to
 compare weapon frames. See the [controller guide](docs/GUIDE.md#gamepad).
 
-Any static file server works instead of `npm run dev` (for example
-`npx serve .`), but the page has to be served over HTTP rather than opened as a
-`file://` URL, because it uses ES modules.
+The page has to be served over HTTP rather than opened as a `file://` URL,
+because it uses ES modules. `npm run dev` does that with no packages to download.
 
 ## Controls
 
@@ -188,9 +187,11 @@ Any static file server works instead of `npm run dev` (for example
 | --- | --- | --- | --- | --- |
 | W A S D | Walk and strafe | Drive and steer | Thrust and turn | Thrust and strafe |
 | Mouse | Look | Orbit the camera | Pitch and turn | Look |
+| Arrow keys | Look | Drive and steer | Turn and pitch | Look |
 | N | Survey map | Survey map | Survey map | Survey map |
 | Space / Shift | Jump, hold to fly / run | Boost (Shift) | Climb / descend | Up / down |
 | 1 2 3 | Draw or holster a tool | | Fire / missiles (1 / 2) | |
+| 4 (hold) | Aim or scan with visor outdoors | | | |
 | Left / right mouse | Fire / aim | Turret (left) | Fire / missiles | |
 | Z / C | Dash / slide or slam | | Roll / swap weapon | |
 | R / X | Vent or cycle / use tool | Drift (X) | Boost / brake | |
