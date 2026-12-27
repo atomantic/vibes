@@ -140,7 +140,7 @@
     </div>
 
 
-    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Solis Command Hub" hidden>
+    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Command Hub" hidden>
       <div class="hub-shell">
         <header class="hub-head">
           <div class="hub-brand">
@@ -501,14 +501,15 @@
             </div>
           </section>
 
-          <!-- TAB 4: BORDERLANDS 4 PS5 DUALSENSE / XBOX / KEYBOARD CONTROLS -->
+          <!-- TAB 4: CONTROLS REFERENCE -->
           <section class="hub-pane" data-hub-pane="controls" hidden>
-            <div id="hubControlsBody" class="hub-controls-grid"></div>
+            <div id="hubControlsSwitcher" class="hub-controls-switcher" role="tablist" aria-label="Input device"></div>
+            <div id="hubControlsBody" class="hub-controls-grid" role="tabpanel" aria-labelledby="hubControlsTab-keyboard"></div>
           </section>
         </div>
 
         <footer class="hub-foot">
-          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to resume expedition</span>
+          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to close Command Hub</span>
           <span class="pad-only" id="hubFootPad">L1 / R1 Switch Tabs · × Select / Unlock · ○ / Options / Create Resume</span>
           <button id="hubPauseMenuBtn" class="hub-foot-btn" type="button">PAUSE &amp; TITLE MENU</button>
         </footer>
@@ -883,7 +884,7 @@
           <button id="pauseSynth" class="btn menu-btn" type="button">Crystal synth</button>
           <button id="pausePhoto" class="btn menu-btn" type="button">Photo mode</button>
           <button id="pauseHelp" class="btn menu-btn" type="button">Help</button>
-          <button id="pauseSettings" class="btn menu-btn" type="button">Settings</button>
+          <button id="pauseSettings" class="btn menu-btn" type="button">Command Hub</button>
           <button id="pauseBay" class="btn menu-btn" type="button">Return to the bay</button>
           <button id="pauseFullscreen" class="btn menu-btn" type="button">Full screen</button>
           <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false">Controls</button>

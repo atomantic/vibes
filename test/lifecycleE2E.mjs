@@ -46,7 +46,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], PageDown: [34, 'PageDown'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -198,6 +198,102 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await key('Escape');
     check(`lifecycle: closing ${modal} returns focus to the world`, !(await visible(modal)) && (await focused()) === 'scene', await focused());
   }
+
+  // Command Hub Controls Input Device switcher: stable tab nodes, roving tabIndex,
+  // Arrow/Home/End keyboard navigation, tabpanel linkage, and focus retention across rerenders.
+  await ev(`document.getElementById('scene').focus()`);
+  await key('KeyI');
+  await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub via I');
+  await click('hubTabControls');
+  const switcherInit = await ev(`(() => {
+    const sw = document.getElementById('hubControlsSwitcher');
+    const body = document.getElementById('hubControlsBody');
+    const tabs = [...sw.querySelectorAll('[role="tab"][data-input-mode]')];
+    return {
+      tablist: sw.getAttribute('role') === 'tablist',
+      tabpanel: body.getAttribute('role') === 'tabpanel',
+      labelledBy: body.getAttribute('aria-labelledby'),
+      controls: tabs.every((t) => t.getAttribute('aria-controls') === 'hubControlsBody'),
+      tabIndices: tabs.map((t) => t.tabIndex),
+      selected: tabs.map((t) => t.getAttribute('aria-selected')),
+    };
+  })()`);
+  check(
+    'lifecycle: Command Hub Controls switcher uses WAI-ARIA tablist, tabpanel, and roving tabIndex',
+    switcherInit.tablist
+      && switcherInit.tabpanel
+      && switcherInit.labelledBy === 'hubControlsTab-keyboard'
+      && switcherInit.controls
+      && JSON.stringify(switcherInit.tabIndices) === '[0,-1,-1]'
+      && JSON.stringify(switcherInit.selected) === '["true","false","false"]',
+    JSON.stringify(switcherInit),
+  );
+  await ev(`(() => {
+    window.__touchTab = document.getElementById('hubControlsTab-touch');
+    window.__touchTab.focus();
+  })()`);
+  await click('hubControlsTab-touch');
+  const afterTouch = await ev(`(() => {
+    const sw = document.getElementById('hubControlsSwitcher');
+    const body = document.getElementById('hubControlsBody');
+    const tabs = [...sw.querySelectorAll('[role="tab"][data-input-mode]')];
+    return {
+      connected: window.__touchTab.isConnected,
+      sameActive: document.activeElement === window.__touchTab,
+      selected: window.__touchTab.getAttribute('aria-selected'),
+      labelledBy: body.getAttribute('aria-labelledby'),
+      tabIndices: tabs.map((t) => t.tabIndex),
+    };
+  })()`);
+  await key('Tab');
+  const afterTab = await focused();
+  check(
+    'lifecycle: activating Touch input mode keeps focus on stable tab node and preserves Tab order',
+    afterTouch.connected
+      && afterTouch.sameActive
+      && afterTouch.selected === 'true'
+      && afterTouch.labelledBy === 'hubControlsTab-touch'
+      && JSON.stringify(afterTouch.tabIndices) === '[-1,-1,0]'
+      && afterTab === 'hubPauseMenuBtn',
+    JSON.stringify({ ...afterTouch, afterTab }),
+  );
+  await ev(`document.getElementById('hubControlsTab-touch').focus()`);
+  await key('ArrowLeft');
+  const afterLeft = await ev(`({ active: document.activeElement?.id, selected: document.activeElement?.getAttribute('aria-selected'), labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
+  await key('Home');
+  const afterHome = await ev(`({ active: document.activeElement?.id, labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
+  await key('End');
+  const afterEnd = await ev(`({ active: document.activeElement?.id, labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
+  await key('ArrowRight');
+  const afterRightWrap = await ev(`({ active: document.activeElement?.id, labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
+  check(
+    'lifecycle: Input Device switcher supports ArrowLeft, Home, End, and wrapping ArrowRight',
+    afterLeft.active === 'hubControlsTab-controller' && afterLeft.selected === 'true' && afterLeft.labelledBy === 'hubControlsTab-controller'
+      && afterHome.active === 'hubControlsTab-keyboard' && afterHome.labelledBy === 'hubControlsTab-keyboard'
+      && afterEnd.active === 'hubControlsTab-touch' && afterEnd.labelledBy === 'hubControlsTab-touch'
+      && afterRightWrap.active === 'hubControlsTab-keyboard' && afterRightWrap.labelledBy === 'hubControlsTab-keyboard',
+    JSON.stringify({ afterLeft, afterHome, afterEnd, afterRightWrap }),
+  );
+  await key('ArrowRight');
+  const afterRerender = await ev(`(() => {
+    const btn = document.getElementById('hubControlsTab-controller');
+    const { ui, codex } = window.__lilac;
+    ui.updatePadProfileUI('playstation');
+    codex.onChange();
+    return {
+      connected: btn.isConnected,
+      sameActive: document.activeElement === btn,
+      selected: btn.getAttribute('aria-selected'),
+      tabIndex: btn.tabIndex,
+    };
+  })()`);
+  check(
+    'lifecycle: Input Device switcher retains focus across profile and progress rerenders',
+    afterRerender.connected && afterRerender.sameActive && afterRerender.selected === 'true' && afterRerender.tabIndex === 0,
+    JSON.stringify(afterRerender),
+  );
+  await key('Escape');
+  check('lifecycle: closing Command Hub returns focus to the world', !(await visible('panel')) && (await focused()) === 'scene', await focused());
   for (const [openOther, closeBtn] of [[() => click('codexBtn'), 'codexClose'], [() => ev(`window.__lilac.ui.toggleHelp(true)`), 'helpClose']]) {
     await ev(`window.__lilac.ui.toggleSynth(true)`);
     await click('synthCalibrateBtn');
