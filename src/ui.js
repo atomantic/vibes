@@ -12,6 +12,7 @@ import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
 import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
 import { SKILL_BRANCHES, SKILLS, computePilotProgress, skillState, computeSkillMods } from './skills.js';
+import { storage } from './storage.js';
 
 export const DEFAULTS = {
   mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
@@ -99,21 +100,20 @@ function sanitizeSetting(k, v) {
 }
 
 export function loadSettings() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULTS, headBob: !prefersReducedMotion() };
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULTS };
-    const out = { ...DEFAULTS };
-    for (const k of Object.keys(DEFAULTS)) if (k in parsed) out[k] = sanitizeSetting(k, parsed[k]);
-    return out;
-  } catch { return { ...DEFAULTS }; }
+  const res = storage.getJSON(STORAGE_KEY);
+  if (!res.ok) return { ...DEFAULTS };
+  if (res.raw === null || res.raw === '') return { ...DEFAULTS, headBob: !prefersReducedMotion() };
+  const parsed = res.value;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULTS };
+  const out = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS)) if (k in parsed) out[k] = sanitizeSetting(k, parsed[k]);
+  return out;
 }
 export function saveSettings(s) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch { /* storage unavailable */ }
+  storage.setJSON(STORAGE_KEY, s);
 }
 export function clearSettings() {
-  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  storage.removeItem(STORAGE_KEY);
 }
 
 // Module-scoped so the fallback overlay (shown before UI exists) has working buttons;
@@ -159,7 +159,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -197,7 +197,7 @@ const KEY_CONTROLS = [
   ['T', 'Orbital Transit Pad'],
   ['1 2 3', 'Mining Beam / Blaster / Grapple'],
   ['Click / X', 'Use the Held Tool'],
-  ['4 / Right mouse', 'Hold to Aim or Scan with Visor'],
+  ['Right-click / 4 / Alt', 'Analysis Visor / Precision Aim'],
   ['B', 'Field Pack &amp; Workbench'],
   ['H', 'Crystal Harmonic Synth'],
   ['J', 'Toggle Mission Card'],
@@ -212,9 +212,13 @@ const TOUCH_CONTROLS = [
   ['Tap a thing', 'Use it, scan it, get in'],
   ['OPEN · SCAN · …', 'Blue action button: the thing you are facing'],
   ['JUMP', 'Jump, then hold to fly with a jetpack'],
+  ['DASH · SLIDE / SLAM', 'Exo-dash · power slide or ground slam outdoors'],
   ['UP / DOWN', 'Lift off / Climb / Descend'],
   ['PING', 'Radar Pulse (ping crystals)'],
-  ['MINE · FIRE · HOOK', 'Use the Held Tool'],
+  ['MINE · FIRE · HOOK', 'Use the Held Tool · Rover turret · Starship cannons'],
+  ['VENT', 'Vent a hot tool to cool &amp; overclock'],
+  ['DRIFT · LIGHTS', 'Rover powerslide drift &amp; headlights'],
+  ['MISSILE · SWAP', 'Launch starship missiles &amp; swap cannon/beam'],
   ['Tool icons', 'Mining Beam / Blaster / Grapple'],
   ['Bag icon', 'Field Pack &amp; Workbench'],
   ['◆ Goal', 'Open the Mission Card'],
@@ -313,11 +317,9 @@ export class UI {
     this.styleFeed = this.$('styleFeed');
     this.helpBody = this.$('helpBody');
     this._helpTaskId = null;
-    this._lastMissionState = null;
 
     this.padPrompts = false;
     this.padProfile = 'xbox';
-    this.isCoarse = matchMedia('(pointer: coarse)').matches;
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
@@ -560,12 +562,24 @@ export class UI {
     this.downBtn = this.$('downBtn');
     this.lampBtn = this.$('lampBtn');
     this.scanBtn = this.$('scanBtn');
+    this.fireBtn = this.$('fireBtn');
+    this.dashBtn = this.$('dashBtn');
+    this.slamBtn = this.$('slamBtn');
+    this.ventBtn = this.$('ventBtn');
+    this.driftBtn = this.$('driftBtn');
+    this.missileBtn = this.$('missileBtn');
+    this.swapWeaponBtn = this.$('swapWeaponBtn');
     this.actionBtn = this.$('actionBtn');
     this._lamp = false;
     this._action = null;
     this._mode = 'walk';
+    this._touchCtx = {};
+    this._releaseFire = () => {};
     this._releaseJump = this._bindHold(this.jumpBtn, () => { handlers.onClimb?.(true); handlers.onJump?.(); }, () => handlers.onClimb?.(false));
     this._releaseDown = this._bindHold(this.downBtn, () => handlers.onDescend?.(true), () => handlers.onDescend?.(false));
+    this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
+    this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
+    window.addEventListener('blur', () => this.releaseHeldTouch());
     this.lampBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const on = this.handlers.onLamp?.();
@@ -574,6 +588,22 @@ export class UI {
     this.scanBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       handlers.onScanPulse?.();
+    });
+    this.dashBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onDash?.();
+    });
+    this.slamBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onSlam?.();
+    });
+    this.ventBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onVent?.();
+    });
+    this.swapWeaponBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onSwapWeapon?.();
     });
     this.actionBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -1266,7 +1296,6 @@ export class UI {
     if (!this.missionCard) return;
     this.trackingSignal = !survey && Boolean(op?.tracking);
     this.missionCard.classList.toggle('tracking-signal', this.trackingSignal);
-    this._lastMissionState = state;
     this.missionCard.classList.toggle('finale-ready', !survey && !op?.tracking && state.finaleReady);
     this.missionCard.classList.toggle('completed', !survey && !op?.tracking && state.allDone);
     if (survey) {
@@ -1362,10 +1391,22 @@ export class UI {
     this.lampBtn?.setAttribute('aria-pressed', String(this._lamp));
   }
 
+  setFireRelease(fn) {
+    this._releaseFire = typeof fn === 'function' ? fn : () => {};
+  }
+
+  releaseHeldTouch() {
+    this._releaseJump?.();
+    this._releaseDown?.();
+    this._releaseDrift?.();
+    this._releaseMissile?.();
+    this._releaseFire?.();
+  }
+
   setMode(mode) {
     this._mode = mode;
-    this._releaseJump();
-    this._releaseDown();
+    this._touchCtx = {};
+    this.releaseHeldTouch();
     const controllable = mode === 'walk' || mode === 'drive' || mode === 'fly' || mode === 'eva' || mode === 'ride';
     const climbs = mode === 'fly' || mode === 'eva' || mode === 'ride';
     if (this.jumpBtn) {
@@ -1374,15 +1415,77 @@ export class UI {
     }
     if (this.downBtn) this.downBtn.hidden = !this.isTouch || !climbs;
     if (this.lampBtn) {
-      this.lampBtn.hidden = !this.isTouch || mode !== 'eva';
-      // never show a stale pressed state from a previous spacewalk
-      if (mode !== 'eva') this.setLampState(false);
+      const showLamp = this.isTouch && (mode === 'eva' || mode === 'drive');
+      this.lampBtn.hidden = !showLamp;
+      this.lampBtn.textContent = mode === 'drive' ? 'LIGHTS' : 'LAMP';
+      // never show a stale pressed state from a previous spacewalk or drive
+      if (!showLamp) this.setLampState(false);
+    }
+    if (this.driftBtn) this.driftBtn.hidden = !this.isTouch || mode !== 'drive';
+    if (this.dashBtn) this.dashBtn.hidden = true;
+    if (this.slamBtn) this.slamBtn.hidden = true;
+    if (this.ventBtn) this.ventBtn.hidden = true;
+    if (this.missileBtn) this.missileBtn.hidden = true;
+    if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
+    if (this.fireBtn && (!this.isTouch || (mode !== 'walk' && mode !== 'drive' && mode !== 'fly'))) {
+      this.fireBtn.hidden = true;
     }
     document.body.classList.toggle('eva-active', mode === 'eva');
+    document.body.classList.toggle('drive-active', mode === 'drive');
     if (this.scanBtn) this.scanBtn.hidden = !this.isTouch || !controllable;
     if (this.reticle) {
       this.reticle.classList.toggle('hidden', mode !== 'walk' && mode !== 'eva');
     }
+  }
+
+  // Updates mode-scoped touch buttons each frame, touching the DOM only on change.
+  setTouchContext({
+    exo = false,
+    airborne = false,
+    canVent = false,
+    tool = null,
+    roverLights = false,
+    shuttleAirborne = false,
+    shuttleWeapon = 'cannon',
+  } = {}) {
+    if (!this.isTouch) return;
+    const prev = this._touchCtx;
+    const set = (k, v, fn) => { if (prev[k] !== v) { prev[k] = v; fn(v); } };
+    const mode = this._mode;
+    const showExo = mode === 'walk' && Boolean(exo);
+    const showVent = mode === 'walk' && Boolean(canVent);
+    const showAir = mode === 'fly' && Boolean(shuttleAirborne);
+    const showFire = (mode === 'walk' && Boolean(tool)) || mode === 'drive' || showAir;
+    const fireLabel = mode === 'walk'
+      ? (tool === 'multitool' ? 'MINE' : tool === 'grapple' ? 'HOOK' : 'FIRE')
+      : (mode === 'fly' && shuttleWeapon === 'beam' ? 'BEAM' : 'FIRE');
+
+    set('exo', showExo, (v) => {
+      if (this.dashBtn) this.dashBtn.hidden = !v;
+      if (this.slamBtn) this.slamBtn.hidden = !v;
+    });
+    set('slamLabel', airborne ? 'SLAM' : 'SLIDE', (label) => {
+      if (this.slamBtn) this.slamBtn.textContent = label;
+    });
+    set('vent', showVent, (v) => {
+      if (this.ventBtn) this.ventBtn.hidden = !v;
+    });
+    set('air', showAir, (v) => {
+      if (this.missileBtn) this.missileBtn.hidden = !v;
+      if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;
+      if (!v) {
+        this._releaseMissile?.();
+        if (mode === 'fly') this._releaseFire?.();
+      }
+    });
+    set('fire', showFire, (v) => {
+      if (this.fireBtn) this.fireBtn.hidden = !v;
+      if (!v) this._releaseFire?.();
+    });
+    set('fireLabel', fireLabel, (label) => {
+      if (this.fireBtn) this.fireBtn.textContent = label;
+    });
+    if (mode === 'drive') this.setLampState(roverLights);
   }
 
   setAction(action) {

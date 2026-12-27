@@ -18,17 +18,13 @@ on:
     # `closed` only exists to enter the concurrency group below and cancel the
     # in-flight PR run once the PR merges; the test job skips it.
     types: [opened, synchronize, reopened, closed]
-    paths-ignore:
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'CONTRIBUTING.md'
-      - 'CODE_OF_CONDUCT.md'
-      - 'SECURITY.md'
-      - 'docs/**'
-      - 'media/**'
-      - '.quality.json'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy to GitHub Pages (only runs on main)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +54,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -80,6 +76,9 @@ jobs:
           sed -i "s/const CACHE = 'solistation-dev';/const CACHE = 'solistation-${GITHUB_SHA:0:12}';/" _site/sw.js
           grep -q "const CACHE = 'solistation-${GITHUB_SHA:0:12}';" _site/sw.js
           node --check _site/sw.js
+          # Inject modulepreload hints for vendor/three and the static src/main.js import graph.
+          node scripts/inject-modulepreload.mjs _site
+          grep -q 'rel="modulepreload" href="./vendor/three/three.module.min.js"' _site/index.html
       - name: Generate SHA-256 checksums
         run: |
           set -euo pipefail
