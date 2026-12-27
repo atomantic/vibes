@@ -192,8 +192,6 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
   }
 }
 
-const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
-
 export class UI {
   constructor(settings, handlers) {
     this.settings = settings;

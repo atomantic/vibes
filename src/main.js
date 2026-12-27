@@ -37,7 +37,7 @@ import { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSy
 import { SkyRun, clearSkyRunData } from './skyRun.js';
 import { parseSkyRoute } from './flight.js';
 import { Menu } from './menu.js';
-import { GamepadInput, PAD_GLYPHS } from './gamepad.js';
+import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { Meadow } from './flora.js';
 import { SunShadow, createDynamicCasterTracker } from './sunShadow.js';
 import { Fauna, SONGS } from './fauna.js';
@@ -371,7 +371,7 @@ function hintText() {
       if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
       if (shuttle.landed) return shuttle.docked ? `Docked aboard Shearwater · ${g.A} to undock · ${g.Y} to disembark` : `${g.A} to lift off · ${g.Y} to leave the pilot seat`;
       if (shuttle.inDockCorridor()) return `Shearwater Flight Deck corridor · press ${g.Y} to engage docking autopilot`;
-      return `Left stick fly · ${g.A}/↓ climb/dive · ${g.LT} brake · ${g.B} boost · ${g.RB} roll · ${g.RT} fire · ← missile · ${g.X} link/swap · ${g.Touch} galaxy`;
+      return `Left stick fly · ${g.A}/↓ climb/dive · ${g.LT} brake · ${g.B} boost · ${g.RB} roll · ${g.RT} fire · ← missile · ${g.X} link/swap · ${gamepad.profile === 'playstation' ? `${g.Touch} galaxy` : `${g.View} hub`}`;
     }
     if (m === 'eva') return `Left stick thrust · right stick look · ${g.A}/${g.RT} up · ${g.LT} down · ${g.RB} lamp · ${g.X} align · ${g.LB} ping · ${g.Y} airlock`;
     if (m === 'outside') return `Outside view · right stick to orbit · ${g.B} to go back inside`;
@@ -672,7 +672,7 @@ function leapOff() {
   controls.setMode('walk');
   controls.launch(p, Math.atan2(-f.x, -f.z) + leviathan.lookYaw, f.x * 14, 5, f.z * 14);
   sound.play('gate', { gain: 0.6, pitch: 0.7 });
-  if (pack.has('jetpack')) ui.flash(gamepad?.active ? 'Hold A to slow your fall' : isTouch ? 'Hold JUMP to slow your fall' : 'Hold Space to slow your fall');
+  if (pack.has('jetpack')) ui.flash(gamepad?.active ? `Hold ${padPromptKey('Space', gamepad.profile)} to slow your fall` : isTouch ? 'Hold JUMP to slow your fall' : 'Hold Space to slow your fall');
   ui.setHint(hintText());
 }
 const inOutpost = (x, z) => x > HALL.x0 - 24 && x < ROOM.W / 2 + 14 && z > -ROOM.D / 2 - 12 && z < ROOM.D / 2 + 14;
@@ -842,7 +842,7 @@ function catchMeteor() {
 }
 
 // Fallback prompts that name a second key, reworded for a pad or the touch buttons.
-const padKeys = (label, touch = keyText(label)) => (gamepad?.active ? label.replace('(OR E)', '(OR X)').replace('(OR F)', '(OR Y)').replace('SPACE TO UNDOCK', 'A TO UNDOCK').replace('F TO EXIT', 'Y TO EXIT') : touch);
+const padKeys = (label, touch = keyText(label)) => (gamepad?.active ? padSeatLabel(label, gamepad.profile) : touch);
 
 function fallbackPrompt() {
   if (!controls || fade || ui?.hasOpenModal()) return null;
@@ -2568,7 +2568,7 @@ function registerWorldInteractables() {
     radius: 2.5, maxDist: 6.0, minDot: 0.65, modes: ['walk'],
     enabled: () => Boolean(ship?.group?.visible && controls && inShip() && Math.abs(controls.pos.y - ship.group.position.y) < 10),
     key: 'E',
-    get label() { return gamepad?.active ? 'PILOT IBIS-7 SHUTTLE (OR Y)' : keyText('PILOT IBIS-7 SHUTTLE (OR F)'); }, action: 'SEAT',
+    get label() { return padKeys('PILOT IBIS-7 SHUTTLE (OR F)'); }, action: 'SEAT',
     onInteract: () => takeControls(),
   });
 }
@@ -3050,7 +3050,7 @@ async function build() {
   leviathan = new Leviathan(scene, {
     toon, mats, surfaceAt,
     on: {
-      arrive: () => ui.showToast('THE LEVIATHAN', isTouch ? 'She has come. Look up at her and tap RIDE.' : 'She has come. Look up at her and press E to ride.', 'amber'),
+      arrive: () => ui.showToast('THE LEVIATHAN', gamepad?.active ? `She has come. Look up at her and press ${padPromptKey('E', gamepad.profile)} to ride.` : isTouch ? 'She has come. Look up at her and tap RIDE.' : 'She has come. Look up at her and press E to ride.', 'amber'),
       leave: () => ui.flash('The Leviathan turns for the horizon. Sing at the Choir Spire to call her again.'),
       song: (p, near) => {
         if (camera.position.y > SPACE_AT) return;
@@ -3058,7 +3058,7 @@ async function build() {
         if (!near && !songHinted && inOpen() && !codex.milestones.has('leviathan')) {
           songHinted = true;
           pip?.react('leviathanDistant');
-          ui.showToast('A SONG BEYOND THE MESAS', `Something vast is singing out there. ${isTouch ? 'Open the MAP' : 'Press N for the survey map'} to follow it.`, 'cyan');
+          ui.showToast('A SONG BEYOND THE MESAS', `Something vast is singing out there. ${gamepad?.active ? `Press ${padPromptKey('N', gamepad.profile)} for the survey map` : isTouch ? 'Open the MAP' : 'Press N for the survey map'} to follow it.`, 'cyan');
         }
       },
       ripple: (p) => meadow.ripple(p.x, p.z, { reach: 260, speed: 58, strength: 1 }),
