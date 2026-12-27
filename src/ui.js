@@ -627,6 +627,8 @@ export class UI {
       e.preventDefault();
       handlers.onRoll?.();
     });
+    // Keyboard and screen-reader activation arrive as a click with no pointer press.
+    this.rollBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onRoll?.(); });
     this.actionBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this._action?.run();
