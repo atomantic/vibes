@@ -6,6 +6,42 @@ import * as THREE from 'three';
 const RADIUS = 92;
 const DISTANCE = 420;
 
+export function createDynamicCasterTracker(casters, { posEpsSq = 1e-4, rotDotEps = 1e-7 } = {}) {
+  const entries = casters.map((obj) => ({
+    obj,
+    initialized: false,
+    pos: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+  }));
+
+  return {
+    poll() {
+      let moved = false;
+      for (const entry of entries) {
+        const { obj, pos, quat } = entry;
+        if (!entry.initialized) {
+          pos.copy(obj.position);
+          quat.copy(obj.quaternion);
+          entry.initialized = true;
+          moved = true;
+          continue;
+        }
+        const posMoved = obj.position.distanceToSquared(pos) > posEpsSq;
+        const rotMoved = 1 - Math.abs(obj.quaternion.dot(quat)) > rotDotEps;
+        if (posMoved || rotMoved) {
+          pos.copy(obj.position);
+          quat.copy(obj.quaternion);
+          moved = true;
+        }
+      }
+      return moved;
+    },
+    reset() {
+      for (const entry of entries) entry.initialized = false;
+    },
+  };
+}
+
 export class SunShadow {
   constructor(renderer, sun, { size = 2048, every = 2 } = {}) {
     this.sun = sun;
@@ -19,6 +55,7 @@ export class SunShadow {
     this._lastB = NaN;
     this._wasActive = false;
     this.dirty = true;
+    this._dynamicDirty = false;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     sun.castShadow = true;
@@ -54,6 +91,7 @@ export class SunShadow {
   // shadow enable/active state, or dynamic casters change.
   update(focus, dir, { active = true, strength = 1, dynamicMoved = false } = {}) {
     const { sun, right, up } = this;
+    if (dynamicMoved) this._dynamicDirty = true;
     if (!sun.castShadow || !active) {
       this._wasActive = false;
       return;
@@ -73,11 +111,12 @@ export class SunShadow {
       Math.abs(dir.y - this._lastDir.y) > 1e-4 ||
       Math.abs(dir.z - this._lastDir.z) > 1e-4;
     const texelChanged = a !== this._lastA || b !== this._lastB;
-    if (!force && !dynamicMoved && !dirChanged && !texelChanged) return;
+    if (!force && !this._dynamicDirty && !dirChanged && !texelChanged) return;
     this._lastA = a;
     this._lastB = b;
     this._lastDir.copy(dir);
     this.dirty = false;
+    this._dynamicDirty = false;
     this.focus.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(dir, focus.dot(dir));
     sun.target.position.copy(this.focus);
     sun.position.copy(this.focus).addScaledVector(dir, DISTANCE);

@@ -38,7 +38,7 @@ import { parseSkyRoute } from './flight.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS } from './gamepad.js';
 import { Meadow } from './flora.js';
-import { SunShadow } from './sunShadow.js';
+import { SunShadow, createDynamicCasterTracker } from './sunShadow.js';
 import { Fauna, SONGS } from './fauna.js';
 import { Leviathan } from './leviathan.js';
 import { SkySong } from './skySong.js';
@@ -102,10 +102,7 @@ let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap;
 const compiledRealms = new Set();
 let bootCompiled = false;
-const _lastRoverPos = new THREE.Vector3(NaN, NaN, NaN);
-const _lastShipPos = new THREE.Vector3(NaN, NaN, NaN);
-let _lastRoverRotY = NaN;
-let _lastShipRotY = NaN;
+let dynamicShadowCasters;
 let nurseryHinted = false;
 let pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
@@ -2968,6 +2965,7 @@ async function build() {
   if (faulted) return;
   meadow = new Meadow(scene, toon, outside.fieldUniforms);
   sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
+  dynamicShadowCasters = createDynamicCasterTracker([roverParts.group, ship.group]);
   for (const root of [roomGroup, vault.lift, hallGroup, propsGroup, outside.group, ship.group, roverParts.group, ...room.doors.map((d) => d.mesh)]) SunShadow.mark(root);
   outside.ground.castShadow = false;
 
@@ -4364,23 +4362,7 @@ function updateSurface(dt, t) {
   if (held !== toolHinted && !controls.frozen) { toolHinted = held; ui.setHint(hintText()); }
 
   meadow.update(dt, { camera, sun: sunNow(), gust: clamp((life?.windSwellT ?? 0) / 2.2, 0, 1), visible: onSurface });
-  let dynamicMoved = false;
-  if (onSurface) {
-    const rp = roverParts.group.position;
-    const sp = ship.group.position;
-    if (
-      rp.distanceToSquared(_lastRoverPos) > 1e-4 ||
-      Math.abs(roverParts.group.rotation.y - _lastRoverRotY) > 1e-3 ||
-      sp.distanceToSquared(_lastShipPos) > 1e-4 ||
-      Math.abs(ship.group.rotation.y - _lastShipRotY) > 1e-3
-    ) {
-      dynamicMoved = true;
-      _lastRoverPos.copy(rp);
-      _lastRoverRotY = roverParts.group.rotation.y;
-      _lastShipPos.copy(sp);
-      _lastShipRotY = ship.group.rotation.y;
-    }
-  }
+  const dynamicMoved = onSurface && dynamicShadowCasters ? dynamicShadowCasters.poll() : false;
   sunShadow.update(camera.position, outside.lightDir, {
     active: onSurface,
     strength: clamp(0.35 + sunNow() * 5, 0, 1),

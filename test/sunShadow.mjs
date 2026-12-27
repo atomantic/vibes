@@ -12,7 +12,7 @@ registerHooks({
 });
 
 const THREE = await import('three');
-const { SunShadow } = await import('../src/sunShadow.js');
+const { SunShadow, createDynamicCasterTracker } = await import('../src/sunShadow.js');
 const { Toon } = await import('../src/builder.js');
 const { materialSignature, createMaterialRegistry } = await import('../src/materials.js');
 
@@ -76,6 +76,95 @@ const { materialSignature, createMaterialRegistry } = await import('../src/mater
   shadow.setEnabled(true);
   assert.equal(sun.castShadow, true);
   assert.equal(sun.shadow.needsUpdate, true, 're-enabling shadows flags needsUpdate');
+}
+
+// --- Dynamic caster tracker & throttled SunShadow invalidation integration ---
+{
+  const renderer = { shadowMap: { enabled: false, type: null } };
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  const shadow = new SunShadow(renderer, sun, { size: 2048, every: 2 });
+  const roverGroup = new THREE.Group();
+  const shipGroup = new THREE.Group();
+  roverGroup.position.set(8, -2.25, -22);
+  shipGroup.position.set(-4, -2.25, -33);
+  const tracker = createDynamicCasterTracker([roverGroup, shipGroup]);
+  const focus = new THREE.Vector3(10, 0, -20);
+  const dir = new THREE.Vector3(0.4, 0.8, 0.44).normalize();
+
+  // First sample initializes cached poses (never stuck at NaN) and initial update redraws.
+  sun.shadow.needsUpdate = false;
+  assert.equal(tracker.poll(), true, 'first poll initializes samples and reports moved');
+  shadow.update(focus, dir, { active: true, strength: 1, dynamicMoved: true });
+  assert.equal(sun.shadow.needsUpdate, true, 'initial active update redraws');
+
+  // Stationary frames report no movement and do not redraw.
+  sun.shadow.needsUpdate = false;
+  for (let i = 0; i < 4; i++) {
+    const moved = tracker.poll();
+    assert.equal(moved, false, 'stationary caster poll returns false');
+    shadow.update(focus, dir, { active: true, strength: 1, dynamicMoved: moved });
+  }
+  assert.equal(sun.shadow.needsUpdate, false, 'stationary frames do not redraw');
+
+  // Advance until the next frame is a throttled frame (frame % every !== 0).
+  while ((shadow.frame % shadow.every) === 0) {
+    shadow.update(focus, dir, { active: true, strength: 1, dynamicMoved: tracker.poll() });
+  }
+  assert.notEqual(shadow.frame % shadow.every, 0, 'aligned to a throttled frame');
+
+  // One-frame rover position edit on a throttled frame must be latched and refresh on the next unthrottled frame.
+  sun.shadow.needsUpdate = false;
+  roverGroup.position.x += 0.5;
+  const movedOnThrottled = tracker.poll();
+  assert.equal(movedOnThrottled, true, 'rover position edit detected after initialization');
+  shadow.update(focus, dir, { active: true, strength: 1, dynamicMoved: movedOnThrottled });
+  assert.equal(sun.shadow.needsUpdate, false, 'throttled frame itself skips redraw while latching movement');
+
+  // Rover is now stationary again, camera & sun unchanged -> next unthrottled frame MUST redraw.
+  const movedNext = tracker.poll();
+  assert.equal(movedNext, false, 'no further rover movement on next frame');
+  shadow.update(focus, dir, { active: true, strength: 1, dynamicMoved: movedNext });
+  assert.equal(sun.shadow.needsUpdate, true, 'latched movement triggers redraw on next unthrottled frame');
+
+  // Once refreshed, subsequent stationary frames stop redrawing.
+  sun.shadow.needsUpdate = false;
+  for (let i = 0; i < 4; i++) {
+    shadow.update(focus, dir, { active: true, strength: 1, dynamicMoved: tracker.poll() });
+  }
+  assert.equal(sun.shadow.needsUpdate, false, 'latch clears after shadow refresh');
+
+  // One-frame ship rotation edit (yaw and pitch) on a throttled frame with every: 3.
+  const sun3 = new THREE.DirectionalLight(0xffffff, 1);
+  const shadow3 = new SunShadow(renderer, sun3, { size: 1024, every: 3 });
+  shadow3.update(focus, dir, { active: true, strength: 1, dynamicMoved: tracker.poll() });
+  sun3.shadow.needsUpdate = false;
+  // Frame 0 (unthrottled) -> advances frame to 1 (throttled).
+  shadow3.update(focus, dir, { active: true, strength: 1, dynamicMoved: tracker.poll() });
+  assert.equal(shadow3.frame % shadow3.every, 1, 'aligned to throttled frame 1 of 3');
+
+  shipGroup.rotation.y += 0.1;
+  const rotMoved = tracker.poll();
+  assert.equal(rotMoved, true, 'ship yaw edit detected');
+  shadow3.update(focus, dir, { active: true, strength: 1, dynamicMoved: rotMoved });
+  assert.equal(sun3.shadow.needsUpdate, false, 'frame 1 of 3 throttled');
+
+  // Frame 2 of 3 (still throttled), no new movement.
+  shadow3.update(focus, dir, { active: true, strength: 1, dynamicMoved: tracker.poll() });
+  assert.equal(sun3.shadow.needsUpdate, false, 'frame 2 of 3 still throttled');
+
+  // Frame 3 of 3 (unthrottled), unchanged camera/sun -> latched rotation edit triggers refresh.
+  shadow3.update(focus, dir, { active: true, strength: 1, dynamicMoved: tracker.poll() });
+  assert.equal(sun3.shadow.needsUpdate, true, 'latched ship rotation refreshes on unthrottled frame');
+
+  // Pitch/roll edits are also detected via quaternion tracking.
+  shipGroup.rotation.x += 0.08;
+  assert.equal(tracker.poll(), true, 'ship pitch edit detected via quaternion');
+
+  // Sub-threshold increments accumulate against the last recorded pose until exceeding threshold.
+  roverGroup.position.z += 0.005;
+  assert.equal(tracker.poll(), false, 'sub-threshold movement ignored');
+  roverGroup.position.z += 0.006;
+  assert.equal(tracker.poll(), true, 'accumulated movement crossing threshold triggers invalidation');
 }
 
 // --- Material signature & registry ---
