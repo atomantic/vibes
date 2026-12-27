@@ -7,7 +7,8 @@ conventions before changing code.
 ## Shipping
 
 - Commit and push directly to `main`. Pull requests are not needed to merge.
-- Before pushing, run `npm run check` and `npm test`; both must pass.
+- During iteration, run `npm run check` and `npm run test:unit` for fast pure-Node checks, or `npm run test:e2e` for the headless-Chrome playthrough.
+- Before pushing, run `npm run check` and `npm test` (which runs `test:unit` then `test:e2e`); both must pass. CI runs `unit` (`npm run check` + `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before deploying.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
 

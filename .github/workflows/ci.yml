@@ -16,7 +16,7 @@ on:
       - '.github/PULL_REQUEST_TEMPLATE.md'
   pull_request:
     # `closed` only exists to enter the concurrency group below and cancel the
-    # in-flight PR run once the PR merges; the test job skips it.
+    # in-flight PR run once the PR merges; the unit and e2e jobs skip it.
     types: [opened, synchronize, reopened, closed]
     paths-ignore:
       - 'README.md'
@@ -40,7 +40,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  unit:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Syntax check
+        run: npm run check
+      - name: Unit and service worker tests
+        run: npm run test:unit
+
+  e2e:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -49,15 +63,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Syntax check
-        run: npm run check
       - name: Speedrun playthrough (headless Chrome)
-        run: npm test
+        run: npm run test:e2e
         env:
           SPEEDRUN_TIMEOUT_MS: 600000
 
   deploy:
-    needs: test
+    needs: [unit, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

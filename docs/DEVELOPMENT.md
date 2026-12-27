@@ -23,20 +23,27 @@ copy of every file so the game works offline and can be installed as an app.
 
 ```bash
 npm run check        # syntax check of every module
-npm test             # unit tests (Node) + full playthrough in headless Chrome
+npm run test:unit    # pure-Node unit and service worker tests (no browser)
+npm run test:e2e     # full playthrough in headless Chrome
+npm test             # test:unit followed by test:e2e
 npm run test:headed  # the playthrough in a visible window
 ```
 
-`npm test` is two layers. The pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`,
-`test/toon.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs` and `test/audio.mjs` —
-run first and need no browser: they cover the seeded-noise primitives, the
-Field Survey Codex (including persistence round-trips and milestone rules),
-the campaign engine (chapters, contextual notes, ranks, MissionManager
-notifications), the way the goal marker leads, the captions, how the rover and
-the shuttle handle, and the fixed-step Sky Run simulation. The headless-Chrome
-playthrough — `test/speedrun.mjs` driving `src/speedrun.js` — is last and
-needs a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere
-unusual. After the expedition it reuses the same Chrome for `test/skyRunE2E.mjs`,
+`npm test` runs `npm run test:unit` first and `npm run test:e2e` second. The
+pure-Node unit and service worker tests (`npm run test:unit`) — including
+`test/flight.mjs`, `test/util.mjs`, `test/toon.mjs`, `test/codex.mjs`,
+`test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`,
+`test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`,
+`test/handling.mjs`, `test/audio.mjs`, `test/sw.mjs`, and the rest of the
+pure-Node suite — run first and need no browser: they cover the seeded-noise
+primitives, the Field Survey Codex (including persistence round-trips and
+milestone rules), the campaign engine (chapters, contextual notes, ranks,
+MissionManager notifications), the way the goal marker leads, the captions, how
+the rover and the shuttle handle, the fixed-step Sky Run simulation, and service
+worker cache resilience. The headless-Chrome playthrough (`npm run test:e2e`) —
+`test/speedrun.mjs` driving `src/speedrun.js` — runs second and needs a local
+Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. After the
+expedition it reuses the same Chrome for `test/skyRunE2E.mjs`,
 which loads `#/sky` and checks the picker, filters, hash routes, every twist's
 scenery kit and HUD gauge, and the finish, personal-best and ghost lifecycle,
 stepping the simulation rather than waiting on the clock.
@@ -58,9 +65,11 @@ collision, tether and all five sensor nodes) and the campaign finale. It needs
 a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. The run
 also fails if any geometry clips within 0.5 m in front of a screen.
 
-GitHub Actions runs `npm run check` and `npm test` on every push to `main` and
-on every pull request. On slow, software-rendered machines raise the runner's
-time budgets:
+GitHub Actions runs two parallel CI jobs on every push to `main` and on every
+pull request: `unit` (`npm run check` and `npm run test:unit`) and `e2e`
+(`npm run test:e2e`). On pushes to `main`, `deploy` waits for both `unit` and
+`e2e` to pass. On slow, software-rendered machines raise the runner's time
+budgets:
 
 | Variable | Default | Bounds |
 | --- | --- | --- |
