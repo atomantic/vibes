@@ -1802,7 +1802,6 @@ function syncSkills() {
     visorScanner.skillYieldMul = sk.yieldMul;
   }
   if (weather) weather.skillBonus = sk.stormMul;
-  if (controls) controls.speed = settings.pace * sk.speedMul;
   ui.renderHub(codex, { pack });
 }
 
