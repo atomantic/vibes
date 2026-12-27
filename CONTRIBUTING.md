@@ -22,9 +22,14 @@ to pick up than big ones.
 
 ## Sending a pull request
 
-1. Fork the repository and create a branch from `main`.
+1. Fork the repository, create a branch from `main`, and activate the
+   zero-dependency local git hooks with `npm run hooks:install` (also runs
+   automatically on `npm install` via `prepare`).
 2. Run the game with `npm run dev` and try your change in a browser.
-3. Run `npm run check` and `npm test` and make sure both pass.
+3. Run `npm run check` and `npm test` and make sure both pass. With hooks
+   installed, `.githooks/pre-commit` syntax-checks staged `.js`/`.mjs` files
+   and `.githooks/pre-push` matches CI by running `npm run check` on feature
+   branches and both `npm run check` and `npm test` before pushes to `main`.
 4. Keep the pull request focused on one change and describe how you tested it.
 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers the project layout, debug URL

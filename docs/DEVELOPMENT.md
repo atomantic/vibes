@@ -22,10 +22,26 @@ copy of every file so the game works offline and can be installed as an app.
 ## Checks and tests
 
 ```bash
-npm run check        # syntax check of every module
-npm test             # unit tests (Node) + full playthrough in headless Chrome
-npm run test:headed  # the playthrough in a visible window
+npm run hooks:install # enable local .githooks/ (zero dependencies)
+npm run check         # syntax check of every module
+npm test              # unit tests (Node) + full playthrough in headless Chrome
+npm run test:headed   # the playthrough in a visible window
 ```
+
+### Git hooks
+
+Run `npm run hooks:install` once after cloning (or `npm install`, which invokes
+the `prepare` script) to point Git's `core.hooksPath` at `.githooks/` via
+`scripts/install-hooks.mjs`. The installer uses only Node built-ins and exits
+cleanly in CI or outside a git working tree.
+
+- **`.githooks/pre-commit`**: runs `node --check` on staged `.js` and `.mjs`
+  files so syntax errors are caught before a commit is created.
+- **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
+  (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
+  available (failing with a reminder to set `CHROME_PATH` if missing) and run
+  both `npm run check` and `npm test`. Pushes to non-`main` branches run
+  `npm run check` to stay fast while still catching syntax errors.
 
 `npm test` is two layers. The pure-Node unit tests — `test/flight.mjs`, `test/util.mjs`,
 `test/toon.mjs`, `test/codex.mjs`, `test/missions.mjs`, `test/touchText.mjs`, `test/wildlife.mjs`, `test/gear.mjs`, `test/gamepad.mjs`, `test/controls.mjs`, `test/guide.mjs`, `test/story.mjs`, `test/handling.mjs` and `test/audio.mjs` —
