@@ -294,6 +294,7 @@ export class Codex {
       else this[k] = new Set();
     }
     this._expedition = null; // id of the stored expedition; reset() starts a new one
+    this._unknown = {};
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
     loadDispatches(this);
@@ -344,7 +345,8 @@ export class Codex {
       this._stored = raw; // what syncFromStorage() compares the store against
       if (!raw) return;
       const d = JSON.parse(raw);
-      if (!d || typeof d !== 'object') return;
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+      this._unknown = d;
       if (typeof d.expedition === 'string') this._expedition = d.expedition;
       for (const k of ['visitedSystems', 'fieldSurveys']) {
         if (!Array.isArray(d[k])) continue;
@@ -393,7 +395,9 @@ export class Codex {
         this.milestones.delete('tinkerer');
       }
       if (Array.isArray(d.caches)) d.caches.forEach((v) => this.caches.add(v));
-      if (d.pack && typeof d.pack === 'object') for (const id of Object.keys(ITEMS)) if (isCount(d.pack[id])) this.pack[id] = d.pack[id];
+      if (d.pack && typeof d.pack === 'object' && !Array.isArray(d.pack)) {
+        for (const id of Object.keys(ITEMS)) if (isCount(d.pack[id])) this.pack[id] = d.pack[id];
+      }
       if (Array.isArray(d.gear)) d.gear.forEach((v) => this.gear.add(v));
       // The jetpack used to come with the suit: an expedition that had already
       // been outside keeps it.
@@ -417,6 +421,7 @@ export class Codex {
       // Saves from before expedition ids get one on their first write.
       this._expedition ??= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       const raw = JSON.stringify({
+        ...this._unknown,
         expedition: this._expedition,
         zones: [...this.zones],
         crystals: [...this.crystals],
@@ -441,7 +446,10 @@ export class Codex {
         gear: [...this.gear],
         upgrades: [...this.upgrades],
         caches: [...this.caches],
-        pack: this.pack,
+        pack: {
+          ...Object.fromEntries(Object.entries(this._unknown.pack ?? {}).filter(([id, count]) => !Object.hasOwn(ITEMS, id) && isCount(count))),
+          ...this.pack,
+        },
         armory: this.armory,
         dispatches: [...this.dispatches],
         dials: this.dials,

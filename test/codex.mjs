@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Codex, CRYSTAL_TYPES, CRYSTAL_HZ, CREW_LOGS, MILESTONES, ZONE_TITLES } from '../src/codex.js';
+import { Pack } from '../src/inventory.js';
 import { CIRCUIT_MEDALS, circuitMedal } from '../src/circuitMedal.js';
 
 // --- in-memory localStorage shim (restorable) ------------------------------
@@ -295,6 +296,35 @@ process.on('exit', () => clearStorage());
   mem.persist = true;
   mem.reset();
   assert.equal(localStorage.getItem('solistation-codex-v1'), null, 'persist true removes the key');
+  clearStorage();
+}
+
+// --- newer save fields survive an older tab write, but reset clears them ----
+{
+  useStorage();
+  localStorage.setItem('solistation-codex-v1', JSON.stringify({
+    zones: ['stale-zone'],
+    pack: { ferrite: 20, futureOre: 7, invalidFutureOre: -1 },
+    futureSurvey: { completed: true },
+  }));
+  const c = new Codex();
+  assert.deepEqual(c.pack, { ferrite: 20 }, 'unknown pack ids stay out of current inventory state');
+  const pack = new Pack(c);
+  assert.deepEqual(pack.slots, [{ id: 'ferrite', n: 20 }], 'unknown pack ids do not occupy slots');
+
+  c.pack.ferrite = 0;
+  c.visitZone('bay');
+  let saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+  assert.deepEqual(saved.futureSurvey, { completed: true }, 'unknown top-level field survives save');
+  assert.deepEqual(saved.zones, ['stale-zone', 'bay'], 'known fields are written from current state');
+  assert.deepEqual(saved.pack, { ferrite: 0, futureOre: 7 }, 'known zero overrides old value and valid unknown item survives');
+  assert.equal(pack.slots.length, 0, 'spent known item no longer occupies a slot');
+
+  c.reset();
+  c.visitZone('pod');
+  saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+  assert.equal(Object.hasOwn(saved, 'futureSurvey'), false, 'reset drops unknown top-level fields');
+  assert.deepEqual(saved.pack, {}, 'reset drops unknown pack items');
   clearStorage();
 }
 
