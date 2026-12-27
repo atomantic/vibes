@@ -230,6 +230,27 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // Keep these in the sky rig all the way to orbit. Scale the whole group so
   // a distant world keeps its rings and moons in proportion. A small sphere
   // on the far side of the sky can skip both its shader and its draw call.
+  const SKY_WORLD_VERTEX_SHADER = /* glsl */ `
+      varying vec3 vN;
+      varying vec3 vLocal;
+      void main() {
+        vN = normalize(normalMatrix * normal);
+        vLocal = normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`;
+  function createSkyWorldMaterial(fragmentShader) {
+    const uniforms = { uTime: { value: 0 } };
+    const material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: true,
+      fog: false,
+      uniforms,
+      vertexShader: SKY_WORLD_VERTEX_SHADER,
+      fragmentShader,
+    });
+    return { material, uniforms };
+  }
+
   const drifters = [];
   function createSkyWorld({ mesh, uniforms, extras = [], position, parent = skyRig, bob, spin, scale = 1 }) {
     mesh.layers.set(1);
@@ -268,21 +289,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // shimmer and a slow self-rotation. Layer 1 like the Giant so it rides the
   // same additive pass, and never doubles as surfaceVista (which fades in
   // orbit).
-  const lanternUniforms = { uTime: { value: 0 } };
-  const lanternMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: lanternUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: lanternMat, uniforms: lanternUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -302,8 +309,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cAmber, band(y, -0.36, 0.18, 0.08));
         col = mix(cNight, col * 1.04, lit);
         gl_FragColor = vec4(col, mix(0.34, 0.86, lit));
-      }`,
-  });
+      }`);
   const lanternMesh = new THREE.Mesh(new THREE.SphereGeometry(30, 30, 22), lanternMat);
   const lanternGroup = createSkyWorld({ mesh: lanternMesh, uniforms: lanternUniforms, position: [-520, 185, -620], scale: 0.4, bob: [0.07, 4.2], spin: 0.018 });
 
@@ -318,21 +324,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // Layer 1 like the Giant so it rides the same additive pass. Its dusk-deepening
   // voice is the sound (a cold shimmer that rises as the sun sinks), never a
   // stored hold.
-  const frostUniforms = { uTime: { value: 0 } };
-  const frostMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: frostUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: frostMat, uniforms: frostUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -357,8 +349,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cPale, sash * (0.55 + 0.35 * sin(uTime * 0.23)));
         col = mix(cNight, col * 1.05, lit);
         gl_FragColor = vec4(col, mix(0.30, 0.82, lit));
-      }`,
-  });
+      }`);
   const frostMesh = new THREE.Mesh(new THREE.SphereGeometry(24, 30, 22), frostMat);
   const frostGroup = createSkyWorld({ mesh: frostMesh, uniforms: frostUniforms, position: [795, 215, -100], scale: 0.31, bob: [0.085, 3.6], spin: 0.011 });
 
@@ -371,21 +362,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // lit from the horizon. A long-lived sky landmark like the rest, riding the
   // same camera-following sky rig, never doubling as surfaceVista (which
   // fades in orbit).
-  const saltUniforms = { uTime: { value: 0 } };
-  const saltMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: saltUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: saltMat, uniforms: saltUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -411,8 +388,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cVein, vein * (0.55 + 0.30 * sin(uTime * 0.19)));
         col = mix(cNight, col * 1.05, lit);
         gl_FragColor = vec4(col, mix(0.30, 0.82, lit));
-      }`,
-  });
+      }`);
   const saltMesh = new THREE.Mesh(new THREE.SphereGeometry(30, 30, 22), saltMat);
   saltMesh.scale.set(1.5, 0.85, 1.0);
   const saltGroup = createSkyWorld({ mesh: saltMesh, uniforms: saltUniforms, position: [-655, 137, 355], scale: 0.18, bob: [0.075, 3.2], spin: 0.01 });
@@ -426,21 +402,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // sky rig, never doubling as surfaceVista. Layer 1 like the rest so it rides
   // the additive pass. Its shimmer is derived from the sun (a low heat-rise
   // breath that breathes as the dusk deepens), never a stored hold.
-  const duneUniforms = { uTime: { value: 0 } };
-  const duneMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: duneUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: duneMat, uniforms: duneUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -466,8 +428,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cSeam, seam * (0.50 + 0.30 * sin(uTime * 0.21)));
         col = mix(cNight, col * 1.05, lit);
         gl_FragColor = vec4(col, mix(0.30, 0.82, lit));
-      }`,
-  });
+      }`);
   const duneMesh = new THREE.Mesh(new THREE.SphereGeometry(31, 30, 22), duneMat);
   duneMesh.scale.set(1.5, 0.82, 1.0);
   const duneGroup = createSkyWorld({ mesh: duneMesh, uniforms: duneUniforms, position: [-90, 155, 739], scale: 0.22, bob: [0.078, 3.5], spin: 0.009 });
@@ -482,21 +443,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // riding the same camera-following sky rig, layer 1 so it rides the additive
   // pass. Its shimmer is derived from the sun (a deep hot breath that pulses
   // as the dusk deepens), never a stored hold.
-  const riftUniforms = { uTime: { value: 0 } };
-  const riftMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: riftUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: riftMat, uniforms: riftUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -529,8 +476,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cRift, rift * breath);
         col = mix(cNight, col * 1.06, lit);
         gl_FragColor = vec4(col, mix(0.30, 0.82, lit));
-      }`,
-  });
+      }`);
   const riftMesh = new THREE.Mesh(new THREE.SphereGeometry(36, 30, 22), riftMat);
   riftMesh.scale.set(1.5, 0.84, 1.0);
   const riftGroup = createSkyWorld({ mesh: riftMesh, uniforms: riftUniforms, position: [325, 185, 694], scale: 0.18, bob: [0.082, 3.4], spin: 0.008 });
@@ -544,21 +490,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // doubling as surfaceVista (which fades in orbit). Its shimmer is derived
   // from the sun (a wide low lapping breath that rises as the dusk deepens),
   // never a stored hold.
-  const tideUniforms = { uTime: { value: 0 } };
-  const tideMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: tideUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: tideMat, uniforms: tideUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -586,8 +518,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cSeam, (seam * 0.85 + halo) * (0.58 + 0.34 * sin(uTime * 0.19)));
         col = mix(cNight, col * 1.05, lit);
         gl_FragColor = vec4(col, mix(0.32, 0.84, lit));
-      }`,
-  });
+      }`);
   const tideMesh = new THREE.Mesh(new THREE.SphereGeometry(33, 30, 22), tideMat);
   tideMesh.scale.set(1.5, 0.78, 1.0);
   const tideGroup = createSkyWorld({ mesh: tideMesh, uniforms: tideUniforms, position: [690, 160, 314], scale: 0.2, bob: [0.076, 3.5], spin: 0.007 });
@@ -603,21 +534,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // never doubling as surfaceVista (which fades in orbit). Its shimmer is
   // derived from the sun (a cool glass breath that rises as the dusk deepens),
   // never a stored hold.
-  const shardUniforms = { uTime: { value: 0 } };
-  const shardMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: shardUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: shardMat, uniforms: shardUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -648,8 +565,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cSeam, (seam * 0.85 + halo) * breath);
         col = mix(cNight, col * 1.07, lit);
         gl_FragColor = vec4(col, mix(0.34, 0.86, lit));
-      }`,
-  });
+      }`);
   // PolyhedronGeometry builds triangles non-indexed, so a single flat
   // computeVertexNormals pass is what turns the facets into hard ones.
   const shardGeo = new THREE.IcosahedronGeometry(26, 1);
@@ -665,21 +581,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // its own copy of the math. Layer 1 and depth-writing like the rest so it
   // depth-sorts cleanly against the Giant. Its shimmer is derived from the sun,
   // never a stored hold.
-  const umbralUniforms = { uTime: { value: 0 } };
-  const umbralMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: umbralUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: umbralMat, uniforms: umbralUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -703,8 +605,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cRim, rim * (0.72 + 0.22 * sin(uTime * 0.23)));
         col = mix(cNight, col * 1.05, lit);
         gl_FragColor = vec4(col, mix(0.34, 0.88, lit));
-      }`,
-  });
+      }`);
   const umbralMesh = new THREE.Mesh(new THREE.SphereGeometry(16, 28, 20), umbralMat);
   const umbralGroup = createSkyWorld({ mesh: umbralMesh, uniforms: umbralUniforms, parent: giantGroup, spin: 0.02 });
   const umbralRadius = 16;
@@ -721,22 +622,8 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // like the pans so it depth-sorts cleanly against them. Its shimmer is
   // derived from the sun (a high bright bell that rises as the dusk deepens),
   // never a stored hold.
-  const ringmereUniforms = { uTime: { value: 0 } };
   const ringmereRingUniforms = { uTime: { value: 0 } };
-  const ringmereMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: ringmereUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: ringmereMat, uniforms: ringmereUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -758,8 +645,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cSeam, seam * (0.48 + 0.28 * sin(uTime * 0.19)));
         col = mix(cNight, col * 1.06, lit);
         gl_FragColor = vec4(col, mix(0.30, 0.84, lit));
-      }`,
-    });
+      }`);
   const ringmereMesh = new THREE.Mesh(new THREE.SphereGeometry(20, 30, 22), ringmereMat);
   // The ring: a broad flat band with a soft radial gradient and a thin gap,
   // tilting slightly so it reads as a ring seen edge-on at a low angle,
@@ -808,21 +694,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // answers the live sky, the same rule the Lantern Dwarf and the Umbral Moon
   // follow. Layer 1 and depth-writing like the rest, so it depth-sorts cleanly
   // against the pans.
-  const vigilUniforms = { uTime: { value: 0 } };
-  const vigilMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: vigilUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: vigilMat, uniforms: vigilUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -854,8 +726,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cBeacon * 0.70, rim * 0.38);
         col = mix(cNight, col * 1.06, lit);
         gl_FragColor = vec4(col, mix(0.30, 0.84, lit + sweep * 0.35));
-      }`,
-  });
+      }`);
   const vigilMesh = new THREE.Mesh(new THREE.SphereGeometry(22, 30, 22), vigilMat);
   // A warm halo that pulses with the sweep and rides the equator in step with
   // the beacon arc — the flash reads where the light actually is, sweeping
@@ -885,21 +756,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // slowly on the shader clock. A slow drift and a very slow self-rotation.
   // Never a stored hold, never interactive, in the same camera-following
   // sky rig as every other body.
-  const stormUniforms = { uTime: { value: 0 } };
-  const stormMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: stormUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: stormMat, uniforms: stormUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -955,8 +812,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cWarm * 0.85, rim * 0.46);
         col = mix(cNight, col * 1.06, lit);
         gl_FragColor = vec4(col, mix(0.32, 0.86, lit));
-      }`,
-  });
+      }`);
   const stormMesh = new THREE.Mesh(new THREE.SphereGeometry(46, 42, 30), stormMat);
   const stormGroup = createSkyWorld({ mesh: stormMesh, uniforms: stormUniforms, position: [-685, 546, 202], scale: 0.38, bob: [0.074, 3.6], spin: 0.01 });
   const stormRadius = 46;
@@ -969,21 +825,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // itself sliding slowly around the body on the shader clock. Slow drift,
   // slow self-rotation, never a stored hold, never interactive — in the same
   // camera-following sky rig as every other body.
-  const phaseUniforms = { uTime: { value: 0 } };
-  const phaseMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: phaseUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: phaseMat, uniforms: phaseUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -1010,8 +852,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         col = mix(col, cRim, rim * 0.85);
         col = mix(cNight, col * 1.06, day);
         gl_FragColor = vec4(col, mix(0.32, 0.86, day));
-      }`,
-  });
+      }`);
   const phaseMesh = new THREE.Mesh(new THREE.SphereGeometry(26, 30, 22), phaseMat);
   const phaseGroup = createSkyWorld({ mesh: phaseMesh, uniforms: phaseUniforms, position: [607, 320, 684], scale: 0.36, bob: [0.076, 3.4], spin: 0.011 });
   const phaseRadius = 26;
@@ -1079,21 +920,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   // gold — each in its own plane and each sweeping on its own clock, never a
   // stored hold, never interactive, in the same camera-following sky rig as
   // every other body.
-  const armillaryUniforms = { uTime: { value: 0 } };
-  const armillaryMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: true,
-    fog: false,
-    uniforms: armillaryUniforms,
-    vertexShader: /* glsl */ `
-      varying vec3 vN;
-      varying vec3 vLocal;
-      void main() {
-        vN = normalize(normalMatrix * normal);
-        vLocal = normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
+  const { material: armillaryMat, uniforms: armillaryUniforms } = createSkyWorldMaterial(/* glsl */ `
       uniform float uTime;
       varying vec3 vN;
       varying vec3 vLocal;
@@ -1106,8 +933,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
         float heart = 0.78 + 0.22 * sin(uTime * 0.9 + vLocal.y * 2.0);
         vec3 col = mix(cNight, cAmber * heart, lit);
         gl_FragColor = vec4(col, mix(0.34, 0.94, lit));
-      }`,
-  });
+      }`);
   const armillaryMesh = new THREE.Mesh(new THREE.SphereGeometry(9.6, 26, 18), armillaryMat);
   // Three perpendicular rings: each torus is pre-rotated into its own plane at
   // build time so the frame reads as an orbit set rather than three copies of
