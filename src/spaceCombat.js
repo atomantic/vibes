@@ -2,6 +2,7 @@
 // Three.js so Node can exercise the full dogfight loop without a DOM.
 import * as THREE from 'three';
 import { Builder } from './builder.js';
+import { segSphereHit } from './spaceMining.js';
 import { Bellwether } from './bellwether.js';
 import { LanternMoths } from './lanternMoths.js';
 
@@ -19,20 +20,6 @@ const REWARD = { sungold: 12, core: 1 };
 const ACE_REWARD = { sungold: 25, core: 2 };
 const FLAGSHIP_REWARD = { sungold: 45, core: 4 };
 const UP = new THREE.Vector3(0, 1, 0);
-
-function segSphereHit(p0, dir, len, center, radius) {
-  const ocx = p0.x - center.x;
-  const ocy = p0.y - center.y;
-  const ocz = p0.z - center.z;
-  const b = ocx * dir.x + ocy * dir.y + ocz * dir.z;
-  const c = ocx * ocx + ocy * ocy + ocz * ocz - radius * radius;
-  if (c <= 0) return 0;
-  if (b > 0) return -1;
-  const disc = b * b - c;
-  if (disc < 0) return -1;
-  const t = -b - Math.sqrt(disc);
-  return t >= 0 && t <= len ? t : -1;
-}
 
 // +Z is the nose. Split scissor wings and a ring around the rail optic echo
 // the silhouette of their flagship. The ace carries a gold twin boom instead.
