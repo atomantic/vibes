@@ -185,6 +185,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
 // Help's control list, for a keyboard and for the on-screen buttons.
 const KEY_CONTROLS = [
   ['W A S D', 'Move / Drive / Thrust'],
+  ['Arrow keys', 'Look on foot or during a spacewalk'],
   ['E', 'Interact / Scan / Board'],
   ['F', 'Pilot / Dock / Disembark'],
   ['Space', 'Jump / Lift off / Climb'],
@@ -196,6 +197,7 @@ const KEY_CONTROLS = [
   ['T', 'Orbital Transit Pad'],
   ['1 2 3', 'Mining Beam / Blaster / Grapple'],
   ['Click / X', 'Use the Held Tool'],
+  ['4 / Right mouse', 'Hold to Aim or Scan with Visor'],
   ['B', 'Field Pack &amp; Workbench'],
   ['H', 'Crystal Harmonic Synth'],
   ['J', 'Toggle Mission Card'],
@@ -218,10 +220,9 @@ const TOUCH_CONTROLS = [
   ['◆ Goal', 'Open the Mission Card'],
   ['SURVEY', 'Field Survey Codex'],
   ['MAP', 'Survey Map'],
-  ['HELP', 'Mission Help &amp; Hints'],
-  ['PAUSE', 'Settings, Synth &amp; Photo Mode'],
+  ['PACK', 'Field Pack &amp; Workbench'],
+  ['PAUSE', 'Skills, Galaxy, Synth, Help &amp; Settings'],
 ];
-const PAD_PROMPT_KEYS = { E: 'X', F: 'Y', T: 'RB', Space: 'A', G: 'R3' };
 
 export class UI {
   constructor(settings, handlers) {
@@ -229,7 +230,8 @@ export class UI {
     this.handlers = handlers;
     this.$ = (id) => document.getElementById(id);
     this.panel = this.$('panel');
-    this.infoBtn = this.$('infoBtn');
+    this.hubBtn = this.$('hubBtn');
+    this._availableSkillPoints = 0;
     this.hint = this.$('hint');
     this.statusEl = this.$('status');
     this.keysBox = this.$('keys');
@@ -311,11 +313,9 @@ export class UI {
     this.styleFeed = this.$('styleFeed');
     this.helpBody = this.$('helpBody');
     this._helpTaskId = null;
-    this._lastMissionState = null;
 
     this.padPrompts = false;
     this.padProfile = 'xbox';
-    this.isCoarse = matchMedia('(pointer: coarse)').matches;
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
@@ -386,7 +386,6 @@ export class UI {
     bindClick('mcHelp', () => this.trackingSignal ? this.openReceiver() : this.toggleHelp(true));
     bindClick('mcReceiver', () => this.openReceiver());
     bindClick('mcOpenCodex', () => { this.setCodexTab('missions'); this.toggleCodex(true); });
-    bindClick('helpBtn', () => this.toggleHelp());
     bindClick('openHelpPanel', () => { this.togglePanel(false); this.toggleHelp(true); });
     bindClick('helpClose', () => this.toggleHelp(false));
     this.helpModal?.addEventListener('click', (e) => {
@@ -395,10 +394,10 @@ export class UI {
     bindClick('mapBtn', () => this.toggleMap());
     bindClick('mapClose', () => this.toggleMap(false));
     this.mapModal?.addEventListener('click', (e) => { if (e.target === this.mapModal) this.toggleMap(false); });
+    bindClick('packBtn', () => this.togglePack());
     bindClick('packClose', () => this.togglePack(false));
     bindClick('openPackPanel', () => { this.togglePanel(false); this.togglePack(true); });
     this.packModal?.addEventListener('click', (e) => { if (e.target === this.packModal) this.togglePack(false); });
-    bindClick('synthBtn', () => this.toggleSynth());
     bindClick('openSynthPanel', () => { this.togglePanel(false); this.toggleSynth(true); });
     bindClick('synthClose', () => this.toggleSynth(false));
     bindClick('synthCalibrateBtn', () => {
@@ -418,7 +417,6 @@ export class UI {
     bindClick('codexBtn', () => this.toggleCodex());
     bindClick('openCodexPanel', () => { this.togglePanel(false); this.toggleCodex(true); });
     bindClick('codexClose', () => this.toggleCodex(false));
-    bindClick('photoBtn', () => this.togglePhotoMode());
     const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     this.photoFilterBtn?.addEventListener('click', () => {
@@ -493,19 +491,13 @@ export class UI {
       disarmResetAll();
       handlers.onResetAll();
     });
-    this.infoBtn.addEventListener('click', () => {
-      if (this.panel.hidden) this.openHub('settings');
-      else this.togglePanel(false);
-    });
-    this.$('skillsBtn')?.addEventListener('click', (e) => {
-      if (e.detail > 0) e.currentTarget.blur();
-      if (!this.panel.hidden && this.hubTab === 'skills') this.togglePanel(false);
-      else this.openHub('skills');
-    });
-    this.$('galaxyBtn')?.addEventListener('click', (e) => {
-      if (e.detail > 0) e.currentTarget.blur();
-      if (!this.panel.hidden && this.hubTab === 'galaxy') this.togglePanel(false);
-      else this.openHub('galaxy');
+    bindClick('hubBtn', () => {
+      if (!this.panel.hidden) {
+        this.togglePanel(false);
+      } else {
+        const targetTab = this._availableSkillPoints > 0 ? 'skills' : (this.hubTab || 'skills');
+        this.openHub(targetTab);
+      }
     });
     this.$('galViewSystem')?.addEventListener('click', () => this.handlers.onGalaxyView?.('system'));
     this.$('galViewGalaxy')?.addEventListener('click', () => this.handlers.onGalaxyView?.('galaxy'));
@@ -551,7 +543,17 @@ export class UI {
     this.goalDist = this.$('goalDist');
     bindClick('goalBar', () => this.toggleMissionCard(true));
     bindClick('panelClose', () => this.togglePanel(false));
-    if (this.isTouch) this.toggleMissionCard(false);
+    this._compactMq = window.matchMedia('(max-width: 760px)');
+    this._compactHud = this._isCompactHud();
+    if (this._compactHud) this.toggleMissionCard(false);
+    const syncCompactHud = () => {
+      const compact = this._isCompactHud();
+      if (compact && !this._compactHud) this.toggleMissionCard(false);
+      this._compactHud = compact;
+      this._showGoal();
+    };
+    this._compactMq.addEventListener?.('change', syncCompactHud);
+    window.addEventListener('resize', syncCompactHud);
     this.jumpBtn = this.$('jumpBtn');
     this.downBtn = this.$('downBtn');
     this.lampBtn = this.$('lampBtn');
@@ -1231,9 +1233,13 @@ export class UI {
     this._showGoal();
   }
 
+  _isCompactHud() {
+    return this.isTouch || this._compactMq?.matches || window.innerWidth <= 760;
+  }
+
   _showGoal() {
     if (!this.goalBar) return;
-    const hide = !this.isTouch || !this.goalText.textContent || !this.missionCard.hidden;
+    const hide = !this._isCompactHud() || !this.goalText.textContent || !this.missionCard.hidden;
     if (this.goalBar.hidden !== hide) this.goalBar.hidden = hide;
   }
 
@@ -1258,7 +1264,6 @@ export class UI {
     if (!this.missionCard) return;
     this.trackingSignal = !survey && Boolean(op?.tracking);
     this.missionCard.classList.toggle('tracking-signal', this.trackingSignal);
-    this._lastMissionState = state;
     this.missionCard.classList.toggle('finale-ready', !survey && !op?.tracking && state.finaleReady);
     this.missionCard.classList.toggle('completed', !survey && !op?.tracking && state.allDone);
     if (survey) {
@@ -1267,7 +1272,7 @@ export class UI {
       this.mcBarFill.style.width = `${100 * survey.count / survey.total}%`;
       this.mcTasks.innerHTML = '<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span></span></button></li>';
       this.mcTasks.querySelector('span:last-child').textContent = survey.objective;
-      this.mcTasks.querySelector('button').onclick = () => this.$('galaxyBtn').click();
+      this.mcTasks.querySelector('button').onclick = () => this.openHub('galaxy');
       return;
     }
     if (op?.tracking) {
@@ -1870,6 +1875,7 @@ export class UI {
       const active = btn.dataset.hubTab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
+      if (active) this.$('hubBody')?.setAttribute('aria-labelledby', btn.id);
     });
     this.panel?.querySelectorAll('.hub-pane').forEach((pane) => {
       pane.hidden = pane.dataset.hubPane !== tab;
@@ -2140,7 +2146,8 @@ export class UI {
       ]),
       card('KEYBOARD & MOUSE', [
         ['Move / Sprint / Jump-Jet', 'WASD / Shift / Space'],
-        ['Fire / Aim & Analysis Visor', 'LMB / RMB'],
+        ['Look on foot or during a spacewalk', 'Arrow keys or mouse'],
+        ['Fire / Aim & Analysis Visor', 'LMB or X / RMB or 4'],
         ['Exo-Dash / Slide & Slam', 'Z / C'],
         ['Toggle 1st / 3rd-Person View', 'V'],
         ['Interact / Radar / Tools', 'E / Q / 1–3'],
@@ -2174,6 +2181,7 @@ export class UI {
       spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} SP READY` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
       spEl.classList.toggle('sp', prog.availablePoints > 0);
     }
+    this._availableSkillPoints = prog.availablePoints;
     if (spTop) {
       spTop.hidden = prog.availablePoints <= 0;
       spTop.textContent = `${prog.availablePoints} SP`;
@@ -2271,7 +2279,7 @@ export class UI {
       if (changed) releaseFocus(this.panel);
       this._disarmResetAll?.();
     }
-    this.infoBtn.setAttribute('aria-expanded', String(open));
+    this.hubBtn?.setAttribute('aria-expanded', String(open));
     this.handlers.onPanel?.(open);
   }
 

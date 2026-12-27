@@ -1,21 +1,9 @@
 // Unit tests for loadSettings() validation of persisted settings.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
-const store = new Map();
-globalThis.localStorage = {
-  getItem: (k) => (store.has(k) ? store.get(k) : null),
-  setItem: (k, v) => store.set(k, String(v)),
-  removeItem: (k) => store.delete(k),
-};
+registerThreeLoader();
+const store = mockLocalStorage();
 const { loadSettings, DEFAULTS } = await import('../src/ui.js');
 const KEY = 'lilac-frontier-settings-v1';
 const load = (v) => { store.set(KEY, typeof v === 'string' ? v : JSON.stringify(v)); return loadSettings(); };

@@ -246,7 +246,6 @@ export class Vault {
     this.pad = this.toon.make({ color: 0xcfd8e6 });
     this.board = display(640, 384, drawBoard);
     this.plates = BERTHS.map((_, i) => display(288, 128, (ctx, w, h, state) => drawPlate(ctx, w, h, i, state)));
-    this.screenOff = lamp(0x141826);
   }
 
   _room(b) {
@@ -317,8 +316,8 @@ export class Vault {
         b.box(3.0, 1.86, 0.16, mats.screenBody, 0, 2.25, 0.08, { matrix: m });
         b.plane(2.8, 1.68, this.board.material, 0, 2.25, 0.166, { matrix: m });
         b.box(2.2, 0.12, 0.5, mats.ledge, 0, 1.18, 0.25, { matrix: m });
-        vent(b, mats, r, wall, -0.9, 0.7, 0.9, 0.5);
-        vent(b, mats, r, wall, 0.9, 0.7, 0.9, 0.5);
+        vent(b, mats, wall, -0.9, 0.7, 0.9, 0.5);
+        vent(b, mats, wall, 0.9, 0.7, 0.9, 0.5);
       } else {
         for (const u of [-1.15, 0, 1.15]) for (const v of [0.95, 2.15, 3.25]) if (r.chance(0.75)) plate(b, mats, r, wall, u + r.range(-0.08, 0.08), v, r.range(0.7, 1.0), r.range(0.6, 0.9));
         conduit(b, mats, r, wall, r.range(-0.4, 0.4), 2.9);
@@ -339,7 +338,6 @@ export class Vault {
     }
 
     // the breaker, on the far side of the lift from the surveyor's pod
-    this.breakerAngle = Math.PI;
     const bm = facingIn(Math.PI, 2.42);
     b.box(0.92, 0.92, 0.4, mats.shipHullDark, 0, 0.46, -0.2, { matrix: bm });
     b.box(1.0, 0.1, 0.52, mats.frame, 0, 0.96, -0.2, { matrix: bm });
@@ -366,7 +364,6 @@ export class Vault {
     this.group.add(pivot);
     this.breaker = new THREE.Vector3(x, y + 1.42, z - 2.36);
 
-    this.boardAt = around(Math.PI, flat - 0.2, 2.2);
     for (const o of obstacles) { o.y0 = y - 0.5; o.y1 = y + 3; }
   }
 
