@@ -165,7 +165,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     },
     help: {
       keyboard: ['LMB · X / RMB · 4 · Alt', 'Use Held Tool / Analysis Visor & Aim'],
-      touch: ['MINE · FIRE · HOOK', 'Use Held Tool · Rover turret · Starship cannons'],
+      touch: ['MINE · FIRE · HOOK', 'Use Held Tool · Rover turret · Starship cannons (BEAM when mining)'],
     },
     hub: {
       keyboard: { action: 'Use Tool / Visor', keys: ['LMB', 'X', '/', 'RMB', '4', 'Alt'] },
@@ -350,10 +350,11 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Boost · barrel roll · light',
       keyboard: 'R · Z · L',
       gamepad: (g) => `${g.B} · ${g.RB} · ${g.L3}`,
-      touch: 'Push left thumb further',
+      touch: 'Push left thumb further · ROLL',
     },
     help: {
       keyboard: ['R / Z', 'Shuttle Pulse Boost / Barrel Roll'],
+      touch: ['ROLL', 'Barrel roll in flight to dodge the railgun'],
     },
     hub: {
       keyboard: { action: 'Pulse Boost / Barrel Roll', keys: ['R', '/', 'Z'] },

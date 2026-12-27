@@ -1047,10 +1047,12 @@ body.drive-active .lamp { right: 104px; bottom: 190px; }
 .drift { right: 104px; bottom: 108px; border-color: var(--amber); color: var(--amber); }
 .missile { right: 104px; bottom: 190px; border-color: #ff7a8a; color: #ff9eaa; font-weight: 700; }
 .swap-weapon { right: 104px; bottom: 272px; border-color: var(--cyan); color: var(--cyan); }
+.roll { right: 22px; bottom: 272px; border-color: var(--pink); color: var(--pink); } /* flight only, where VENT sits on foot */
 .panel:not([hidden]) ~ .jump,
 .panel:not([hidden]) ~ .down,
 .panel:not([hidden]) ~ .lamp,
-.panel:not([hidden]) ~ .vent { right: 270px; }
+.panel:not([hidden]) ~ .vent,
+.panel:not([hidden]) ~ .roll { right: 270px; }
 .panel:not([hidden]) ~ .action,
 .panel:not([hidden]) ~ .scan,
 .panel:not([hidden]) ~ .dash,
@@ -2151,7 +2153,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .jump, .action { bottom: 16px; }
   .down, .scan, .dash, .drift { bottom: 80px; }
   .lamp, body.drive-active .lamp, .fire, .missile { bottom: 144px; }
-  .vent, .slam, .swap-weapon { bottom: 208px; }
+  .vent, .slam, .swap-weapon, .roll { bottom: 208px; }
   .action, .dash, .drift, .slam, .missile, .swap-weapon, body.drive-active .lamp, .down:not([hidden]) ~ .scan { right: 86px; }
 }
 

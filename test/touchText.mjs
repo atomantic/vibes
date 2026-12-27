@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { touchText, keyText, isTouch } from '../src/touchText.js';
 import { CHAPTERS } from '../src/missions.js';
 
-const KEY = /\[[A-Z?]\]|\([A-Z?]\)|\(OR [A-Z]\)|\b[Pp]ress(?:ing)? (?:[A-Z?](?![\w-])|Space|Shift|Esc|Enter)|\b(?:Space|Shift|WASD|[Mm]ouse|[Cc]lick(?:ing)?)\b|\b[WA]\/[SD]\b|\bkeys\b/;
+const KEY = /\[[A-Z?]\]|\([A-Z?]\)|\(OR [A-Z]\)|\b[Pp]ress(?:ing)? (?:[A-Z?](?![\w-])|Space|Shift|Esc|Enter)|\b(?:Space|Shift|WASD|LMB|RMB|[Mm]ouse|[Cc]lick(?:ing)?)\b|\b[WA]\/[SD]\b|\bkeys\b/;
 const clean = (text) => {
   const out = touchText(text);
   assert.doesNotMatch(out, KEY, `still names a key: ${out}`);
@@ -19,10 +19,10 @@ for (const ch of CHAPTERS) {
     for (const text of [t.label, t.guide.where, ...t.guide.steps, ...t.guide.actions.map((a) => a.label)]) { clean(text); n++; }
   }
 }
-// The "right now" notes, flashes and toasts are written inline in these modules.
+// The "right now" notes, flashes, toasts and arrival banners are written inline in these modules.
 for (const file of ['missions.js', 'main.js']) {
   const src = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
-  const calls = file === 'missions.js' ? /return '([^'\n]{20,})'/g : /(?:flash|showToast)\([^\n]*/g;
+  const calls = file === 'missions.js' ? /return '([^'\n]{20,})'/g : /(?:flash|showToast)\([^\n]*|arrivalSub = [^\n]*/g;
   for (const m of src.matchAll(calls)) {
     if (/isTouch/.test(m[0])) continue; // already has its own touch wording
     clean((m[1] ?? m[0]).replace(/\$\{[^}]*\}/g, 'x')); // code inside a template is not text
