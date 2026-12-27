@@ -286,6 +286,7 @@ export class Gear {
     const { pack, controls } = this;
     const sk = computeSkillMods(pack.codex);
     this.skillMods = sk;
+    controls.paceMul = sk.speedMul;
     controls.jetBurn = (pack.built('tanks') ? 6.4 : 3.6) * sk.jetMul;
     controls.jetPower = (pack.built('nozzles') ? 1.3 : 1) * (sk.jetMul > 1 ? 1.12 : 1);
     const phase = pack.built('phase');

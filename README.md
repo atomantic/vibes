@@ -178,9 +178,8 @@ For a fast start on a DualSense, press a button to activate it. Choose
 **L2** to aim. Press **D-pad ↑** for your pack outdoors, then **R1** to
 compare weapon frames. See the [controller guide](docs/GUIDE.md#gamepad).
 
-Any static file server works instead of `npm run dev` (for example
-`npx serve .`), but the page has to be served over HTTP rather than opened as a
-`file://` URL, because it uses ES modules.
+The page has to be served over HTTP rather than opened as a `file://` URL,
+because it uses ES modules. `npm run dev` does that with no packages to download.
 
 ## Controls
 
