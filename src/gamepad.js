@@ -57,6 +57,16 @@ export function padPromptKey(key, profile = 'xbox') {
   }
 }
 
+// Pilot-seat prompts name a second keyboard key; reword it for the controller.
+export function padSeatLabel(label, profile = 'xbox') {
+  const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
+  return label
+    .replace('(OR E)', `(OR ${g.X})`)
+    .replace('(OR F)', `(OR ${g.Y})`)
+    .replace('SPACE TO UNDOCK', `${g.A} TO UNDOCK`)
+    .replace('F TO EXIT', `${g.Y} TO EXIT`);
+}
+
 // button index -> key code, per controls mode. Holdable keys get a keyup on release.
 const COMMON = {
   2: 'KeyE', // □ / X — interact, scan, board, exit rover
