@@ -80,6 +80,31 @@ const ZONE_GROUPS = [
 
 const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// Arrow keys, Home and End move focus and activate tabs in either dialog.
+function bindTabs(strip, selector, activate) {
+  if (!strip) return;
+  const tabs = [...strip.querySelectorAll(selector)];
+  for (const tab of tabs) tab.addEventListener('click', () => activate(tab));
+  strip.addEventListener('keydown', (e) => {
+    const index = tabs.indexOf(e.target);
+    if (index < 0) return;
+    let next;
+    if (e.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    activate(tabs[next]);
+    tabs[next].focus();
+  });
+}
+
+function setPressed(button, pressed) {
+  button?.classList.toggle('active', pressed);
+  button?.setAttribute('aria-pressed', String(pressed));
+}
+
 const ENUMS = {
   mode: ['walk', 'cinematic', 'gaze'],
   stationMood: ['standard', 'amber', 'night'],
@@ -408,26 +433,8 @@ export class UI {
     this.codexModal?.addEventListener('click', (e) => {
       if (e.target === this.codexModal) this.toggleCodex(false);
     });
-    document.querySelectorAll('.codex-tab').forEach((btn) => {
-      btn.addEventListener('click', () => this.setCodexTab(btn.getAttribute('data-tab')));
-    });
-    // WAI-ARIA tablist keyboard model: arrows/Home/End move focus and activate.
-    const codexTabs = [...document.querySelectorAll('.codex-tab')];
-    document.querySelector('.codex-tabs')?.addEventListener('keydown', (e) => {
-      const idx = codexTabs.indexOf(e.target);
-      if (idx < 0) return;
-      const n = codexTabs.length;
-      let next;
-      if (e.key === 'ArrowRight') next = (idx + 1) % n;
-      else if (e.key === 'ArrowLeft') next = (idx - 1 + n) % n;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = n - 1;
-      else return;
-      e.preventDefault();
-      const btn = codexTabs[next];
-      this.setCodexTab(btn.getAttribute('data-tab'));
-      btn.focus();
-    });
+    bindTabs(document.querySelector('.codex-tabs'), '.codex-tab',
+      (btn) => this.setCodexTab(btn.dataset.tab));
 
     bindClick('finaleContinue', () => this.toggleFinale(false));
     bindClick('finaleReplay', () => handlers.onReplayFinale?.());
@@ -480,27 +487,8 @@ export class UI {
     this.panel?.addEventListener('click', (e) => {
       if (e.target === this.panel) this.togglePanel(false);
     });
-    this.panel?.querySelectorAll('.hub-tab').forEach((btn) => {
-      btn.addEventListener('click', () => this.setHubTab(btn.dataset.hubTab));
-    });
-    // WAI-ARIA tablist keyboard model: arrows/Home/End move focus and activate.
     const hubTabsEl = this.panel?.querySelector('.hub-tabs');
-    const hubTabs = [...(hubTabsEl?.querySelectorAll('.hub-tab') ?? [])];
-    hubTabsEl?.addEventListener('keydown', (e) => {
-      const idx = hubTabs.indexOf(e.target);
-      if (idx < 0) return;
-      const n = hubTabs.length;
-      let next;
-      if (e.key === 'ArrowRight') next = (idx + 1) % n;
-      else if (e.key === 'ArrowLeft') next = (idx - 1 + n) % n;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = n - 1;
-      else return;
-      e.preventDefault();
-      const btn = hubTabs[next];
-      this.setHubTab(btn.dataset.hubTab);
-      btn.focus();
-    });
+    bindTabs(hubTabsEl, '.hub-tab', (btn) => this.setHubTab(btn.dataset.hubTab));
     hubTabsEl?.addEventListener('scroll', () => this._syncHubTabFades(), { passive: true });
     window.addEventListener('resize', () => this._syncHubTabFades());
     this.$('respecSkillsBtn')?.addEventListener('click', () => this.handlers.onRespecSkills?.());
@@ -1209,7 +1197,7 @@ export class UI {
       const ctxNote = getContextualNote(task.id, { zone, mode, aboard, shuttleDocked });
       const pillsHtml = ch.tasks.length > 1
         ? `<div class="help-task-pills">${ch.tasks.map((t) => `
-            <button class="help-task-pill${t.id === task.id ? ' active' : ''}${t.done ? ' done' : ''}" data-help-task="${t.id}" type="button">
+            <button class="help-task-pill${t.id === task.id ? ' active' : ''}${t.done ? ' done' : ''}" aria-pressed="${t.id === task.id}" data-help-task="${t.id}" type="button">
               ${t.done ? '✓ ' : '○ '}${t.label}${t.progress ? ` (${t.progress})` : ''}
             </button>`).join('')}</div>`
         : '';
@@ -2181,19 +2169,25 @@ export class UI {
     const valid = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
     if (!valid.includes(tab)) return;
     this.hubTab = tab;
+    const focusedTab = document.activeElement?.closest('.hub-tab');
+    const body = this.$('hubBody');
     this.panel?.querySelectorAll('.hub-tab').forEach((btn) => {
       const active = btn.dataset.hubTab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
       btn.tabIndex = active ? 0 : -1;
-      if (active) this.$('hubBody')?.setAttribute('aria-labelledby', btn.id);
+      if (active) {
+        body?.setAttribute('aria-labelledby', btn.id);
+        if (focusedTab && this.panel.contains(focusedTab)) btn.focus({ preventScroll: true });
+      }
     });
     this.panel?.querySelectorAll('.hub-pane').forEach((pane) => {
       pane.hidden = pane.dataset.hubPane !== tab;
     });
     this._syncHubExpanded();
     this._scrollActiveHubTab();
-    const body = this.$('hubBody');
+    const shell = this.panel?.querySelector('.hub-shell');
+    if (shell) shell.scrollTop = 0;
     if (body) body.scrollTop = 0;
     if (tab === 'starship') this.renderStarshipHangar();
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
@@ -2290,7 +2284,7 @@ export class UI {
     if (sw) {
       sw.innerHTML = SHIP_THEME_IDS.map((id) => {
         const t = SHIP_THEMES[id];
-        return `<button type="button" class="suit-swatch ${id === curTheme ? 'active' : ''}" data-ship-theme="${id}" title="${t.name}" aria-label="${t.name}">
+        return `<button type="button" class="suit-swatch ${id === curTheme ? 'active' : ''}" aria-pressed="${id === curTheme}" data-ship-theme="${id}" title="${t.name}" aria-label="${t.name}">
           <i style="background:${t.swatch[0]}"></i>
           <i style="background:${t.swatch[1]}"></i>
           <i style="background:${t.swatch[2]}"></i>
@@ -2316,12 +2310,12 @@ export class UI {
       const mode = this.padPrompts ? 'gamepad' : this.isTouch ? 'touch' : 'keyboard';
       hint.textContent = getGalaxyHint(mode, this.padProfile);
     }
-    this.$('galViewSystem')?.classList.toggle('active', isSys);
-    this.$('galViewGalaxy')?.classList.toggle('active', !isSys);
+    setPressed(this.$('galViewSystem'), isSys);
+    setPressed(this.$('galViewGalaxy'), !isSys);
     const filtGrp = this.$('galFilterGroup');
     if (filtGrp) filtGrp.hidden = isSys;
     this.panel?.querySelectorAll('[data-gal-filter]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.galFilter === gal.filter);
+      setPressed(b, b.dataset.galFilter === gal.filter);
     });
 
     const sel = gal.getSelected();
@@ -2380,7 +2374,7 @@ export class UI {
           : isSys
             ? o.kind.split('·')[0].trim()
             : `${visited ? '✓ ' : ''}${o.ly} LY`;
-        return `<button type="button" class="gal-quick-btn ${active ? 'active' : ''}" data-gal-id="${o.id}">
+        return `<button type="button" class="gal-quick-btn ${active ? 'active' : ''}" aria-pressed="${active}" data-gal-id="${o.id}">
           <span>${o.name}</span><small>${tag}</small>
         </button>`;
       }).join('');
@@ -2593,7 +2587,7 @@ export class UI {
       sw.innerHTML = SUIT_PRESET_IDS.map((id) => {
         const p = SUIT_PRESETS[id];
         const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
-        return `<button type="button" class="suit-swatch ${id === cur ? 'active' : ''}" data-suit-preset="${id}" title="${p.name}" aria-label="${p.name}">
+        return `<button type="button" class="suit-swatch ${id === cur ? 'active' : ''}" aria-pressed="${id === cur}" data-suit-preset="${id}" title="${p.name}" aria-label="${p.name}">
           <i style="background:${hex(p.primary)}"></i>
           <i style="background:${hex(p.accent)}"></i>
           <i style="background:${hex(p.visor)}"></i>
