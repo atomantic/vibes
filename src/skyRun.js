@@ -1508,25 +1508,6 @@ const SILHOUETTES = {
       fill(pal.streak, () => { ctx.arc(x + .8, y + len + 2.2, 1.15, 0, tau); });
     }
   },
-  slipstreams(c) {
-    const { ctx, r, pal, w, h, ground, fill } = c;
-    drawMastRow(c, 11, [.12, .45], [9, 19], (x, top, s, i) => {
-      ctx.save();
-      ctx.strokeStyle = hex(i % 2 ? pal.crystal : pal.cap);
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(x - s * .38, top + 1.2);
-      ctx.lineTo(x, top - 4.2);
-      ctx.lineTo(x + s * .38, top + 1.2);
-      ctx.stroke();
-      ctx.restore();
-      fill(pal.streak, () => ctx.arc(x, top - 4.2, 1.5, 0, tau));
-    });
-    for (let i = 0; i < 20; i++) {
-      const x = r.range(0, w), y = ground + r.range(2, h - ground - 2);
-      fill(i % 2 ? pal.streak : pal.crystal, () => ctx.rect(x, y, 6, 1.4));
-    }
-  },
   ledgers(c) {
     const { ctx, r, pal, w, h, side, ground, fill } = c;
     // A time ledger — a rimmed gauge dial hugging the spine with a fine hand

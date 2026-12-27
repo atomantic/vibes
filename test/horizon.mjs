@@ -67,4 +67,26 @@ sky.update(1 / 60, 0, 1, 0.87);
 assert.ok(!clouds.parent.visible && clouds.material.opacity === 0, 'surface clouds clear in orbit');
 assert.equal(uniforms.uAir.value, 0, 'no atmospheric haze in orbit');
 assert.equal(uniforms.uSun.value, 0.87, 'the light follows the sun');
+
+const skyWorldKeys = [
+  'lantern', 'frostmere', 'saltmere', 'dunemere', 'riftmere', 'tidemere',
+  'shardmere', 'moonlet', 'ringmere', 'vigil', 'stormmere', 'phasemere', 'armillary',
+];
+const seenUniforms = new Set();
+const seenUTime = new Set();
+sky.update(1 / 60, 4.25, 0, 0.3);
+for (const key of skyWorldKeys) {
+  const mat = sky[key].mesh.material;
+  assert.equal(mat.transparent, true, key + ' keeps transparent: true');
+  assert.equal(mat.depthWrite, true, key + ' keeps depthWrite: true');
+  assert.equal(mat.fog, false, key + ' keeps fog: false');
+  assert.ok(!seenUniforms.has(mat.uniforms), key + ' has its own uniforms object');
+  assert.ok(!seenUTime.has(mat.uniforms.uTime), key + ' has its own uTime uniform');
+  seenUniforms.add(mat.uniforms);
+  seenUTime.add(mat.uniforms.uTime);
+  assert.equal(mat.uniforms.uTime.value, 4.25, key + ' uTime updates on sky.update');
+}
+for (const key of ['stormmere', 'phasemere', 'armillary']) {
+  assert.equal(sky[key].uniforms, sky[key].mesh.material.uniforms, key + ' exposes its material uniforms');
+}
 console.log('horizon: angular clearance, moon orbit and atmospheric transition passed');
