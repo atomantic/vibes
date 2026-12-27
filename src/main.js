@@ -2696,6 +2696,7 @@ async function build() {
     onVent: () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear) gear.thermalVent(); },
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
+    onRoll: () => { if (controls?.mode === 'fly' && !controls.frozen) shuttle?.startRoll(); },
     onSwapWeapon: () => {
       if (controls?.mode === 'fly' && !controls.frozen && !shuttle?.landed && spaceMiner) {
         const w = spaceMiner.toggleWeapon();
@@ -3303,7 +3304,7 @@ async function build() {
       } else if (ev === 'railCharge') {
         sound.play('wardenAlert', { at: data.pos, ref: 300, gain: 0.9, pitch: 1.5 });
         gamepad?.rumble(0.65, 0.45, 200);
-        ui.showStyle('RAILGUN LOCK', gamepad?.active ? `${PAD_GLYPHS[gamepad.profile].RB} · ROLL NOW` : 'Z · ROLL NOW', 'crimson');
+        ui.showStyle('RAILGUN LOCK', gamepad?.active ? `${PAD_GLYPHS[gamepad.profile].RB} · ROLL NOW` : isTouch ? 'ROLL NOW' : 'Z · ROLL NOW', 'crimson');
       } else if (ev === 'raiderFire') {
         sound?.play('raiderFire', { at: data.pos, ref: 65, gain: 0.55 });
       } else if (ev === 'raiderHit') {
