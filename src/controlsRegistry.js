@@ -56,18 +56,19 @@ export const CONTROL_ENTRIES = Object.freeze([
     id: 'look-view',
     category: 'foot',
     action: 'Look / Change View',
-    guideKeys: ['V'],
+    guideKeys: ['Arrow keys', 'V'],
     menu: {
       action: 'Look · change view',
-      keyboard: 'Mouse · V',
+      keyboard: 'Mouse or arrows · V',
       gamepad: (g) => `Right stick · ${g.R3}`,
       touch: 'Right thumb',
     },
     help: {
+      keyboard: ['Arrows / V', 'Look on Foot & EVA / Change View'],
       touch: ['Right thumb', 'Look / Aim / Flight Pitch'],
     },
     hub: {
-      keyboard: { action: 'Change View', keys: ['V'] },
+      keyboard: { action: 'Look / Change View', keys: ['Arrows', '/', 'V'] },
       controller: (g) => ({ action: 'Look / Change View', value: `Right Stick / ${g.R3}` }),
       touch: { action: 'Look / Aim', value: 'Right thumb' },
     },
@@ -152,19 +153,19 @@ export const CONTROL_ENTRIES = Object.freeze([
     id: 'tool-use-visor',
     category: 'foot',
     action: 'Use Tool / Aim & Visor',
-    guideKeys: ['X'],
+    guideKeys: ['X', '4'],
     menu: {
       action: 'Use tool · aim / visor',
-      keyboard: 'Left mouse or X · right mouse',
+      keyboard: 'Left mouse or X · right mouse or 4',
       gamepad: (g) => `${g.RT} · ${g.LT}`,
       touch: 'MINE · FIRE · HOOK',
     },
     help: {
-      keyboard: ['LMB / RMB', 'Use Held Tool (or X) / Aim & Visor'],
+      keyboard: ['LMB · X / RMB · 4', 'Use Held Tool / Hold to Aim & Visor'],
       touch: ['MINE · FIRE · HOOK', 'Use the Held Tool'],
     },
     hub: {
-      keyboard: { action: 'Use Tool / Visor', keys: ['LMB', '/', 'RMB'] },
+      keyboard: { action: 'Use Tool / Visor', keys: ['LMB', 'X', '/', 'RMB', '4'] },
       controller: (g) => ({ action: 'Use Tool / Visor', value: `${g.RT} / ${g.LT}` }),
       touch: { action: 'Use Tool', value: 'MINE · FIRE · HOOK' },
     },
@@ -629,7 +630,7 @@ export function getInitialHint(inputMode = 'keyboard', profile = 'xbox') {
     const g = padGlyphs(profile);
     return `Left stick move · right stick look · ${g.X} interact · ${g.LB} radar · ${g.View} skills · ${g.Menu} ${MENU_LABELS.commandHub}`;
   }
-  return 'Click to explore · WASD + mouse · E interact · Q radar · ? help · K codex';
+  return 'Click for mouse look · arrows look · WASD move · E interact · N map · ? help · K codex';
 }
 
 export function getGalaxyHint(inputMode = 'keyboard', profile = 'xbox') {

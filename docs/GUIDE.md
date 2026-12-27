@@ -28,11 +28,13 @@ For a short overview see the [README](../README.md).
 | W / S | Walk (or stand up when seated) | Drive / reverse | Thrust forward / back | Thrust forward / back |
 | A / D | Strafe | Steer | Turn | Strafe |
 | Mouse or drag | Look | Orbit the camera | Pitch and turn | Look |
+| Arrow keys | Look, including while seated | Drive and steer | Turn and pitch | Look |
 | Space | Jump; hold it in the air outdoors for the jetpack, once found | | Lift off / undock, then climb | Go up |
 | Shift | Hurry | Boost | Descend | Go down |
 | 1 / 2 / 3 | Hold the mining beam, blaster or grappling hook (again puts it away); the wheel or R steps through them | | | |
 | Left mouse or X | Use the held tool outdoors | Fire turret (left mouse) / drift (X) | Fire (left mouse) / brake (X) | |
 | Right mouse | Aim or scan with visor | | Launch missiles | |
+| 4 (hold) | Aim or scan with visor outdoors | | | |
 | Z / C | Dash / slide or slam | | Barrel roll / swap cannon and mining beam | |
 | R | Vent while hot, otherwise cycle tools | | Pulse boost | |
 | Y | Galaxy map | Galaxy map | Galaxy map | Galaxy map |
@@ -336,7 +338,8 @@ pauses a race and resumes it.
 On Deck 02 of the *Shearwater*, walk into **Life Support & EVA** and use the
 airlock hatch (**E**) to suit up and float out on a 120 m tether. The thruster
 pack follows your view: **W / S** thrust forward and back, **A / D** strafe,
-**Space / Shift** go up and down, and the suit slows itself when you let go. The
+**Space / Shift** go up and down, and the **arrow keys** look around. The suit
+slows itself when you let go of the thrust controls. The
 hull is solid. Five amber sensor nodes sit around the ship (dorsal spine, bow,
 port flank, keel and the engineering block); fly up to each and press **E** to
 recalibrate it. **Q** pings the nearest one you have not done, **L** toggles the
@@ -1080,7 +1083,7 @@ vaults are on the Survey Map.
 | --- | --- |
 | Mining Beam (1) | Breaks crystals, boulders and lodes into resources. It overheats after about six seconds of use. |
 | Jetpack | Jump, then hold to fly. |
-| Blaster (2) | Fit a frame in the Armory. Fire with the left mouse button or R2. Hold the right mouse button or L2 while firing for a plasma lance. The arc around your sight shows when the next lance is ready. |
+| Blaster (2) | Fit a frame in the Armory. Fire with X, the left mouse button or R2. Hold 4, the right mouse button or L2 while firing for a plasma lance. The arc around your sight shows when the next lance is ready. |
 | Grappling Hook (3) | Hold to reel in to anything solid within 45 m, let go to fling yourself onward. It climbs rock faces to a mesa's rim. The reticle turns gold when rock is in range. |
 
 Tools work on foot and outdoors; elsewhere they stay holstered.
