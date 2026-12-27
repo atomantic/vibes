@@ -1705,13 +1705,6 @@ body.racing #titleScreen { display:none; }
 }
 @media (pointer: coarse) and (max-height: 520px) and (orientation: landscape) {
   .toolbelt { right: 186px; bottom: 30px; }
-  .touch-btn { width: 54px; height: 54px; font-size: 10px; }
-  .action { width: 58px; height: 58px; }
-  .jump, .action { bottom: 16px; }
-  .down, .scan, .dash, .drift { bottom: 80px; }
-  .lamp, .fire, .missile { bottom: 144px; }
-  .vent, .slam, .swap-weapon { bottom: 208px; }
-  .action, .dash, .drift, .slam, .missile, .swap-weapon, body.drive-active .lamp, .down:not([hidden]) ~ .scan { right: 86px; }
 }
 @media (pointer: coarse), (max-width: 1100px) {
   .shield { bottom: auto; top: 104px; margin-top: var(--st); }
@@ -1913,6 +1906,13 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   body.cinema .title-card { top: auto; bottom: 9%; left: 0; right: 45%; }
   body.cinema .title-card h2 { font-size: 40px; }
   .coach { bottom: 16%; }
+  .touch-btn { width: 54px; height: 54px; font-size: 10px; }
+  .action { width: 58px; height: 58px; }
+  .jump, .action { bottom: 16px; }
+  .down, .scan, .dash, .drift { bottom: 80px; }
+  .lamp, body.drive-active .lamp, .fire, .missile { bottom: 144px; }
+  .vent, .slam, .swap-weapon { bottom: 208px; }
+  .action, .dash, .drift, .slam, .missile, .swap-weapon, body.drive-active .lamp, .down:not([hidden]) ~ .scan { right: 86px; }
 }
 
 /* --- Starship Fleet Hangar & Stats Inspector (Command Hub) --- */
