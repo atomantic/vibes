@@ -95,6 +95,7 @@ const nextFrame = () => new Promise((r) => {
   setTimeout(finish, 50);
 });
 const SPACE_AT = 300;
+const STATION_LIGHT_RANGE = 160; // metres from the bay, across or up, at which its lamps go out
 const ABOARD_AT = 2000;
 const SAVE_MAX_RADIUS = 1500; // saved surface positions farther from the origin are rejected
 const FADE_DUR = 0.45;
@@ -276,7 +277,10 @@ function setRealm(camY) {
   crew.group.visible = bayVis && crew.up;
   hallGroup.visible = bayVis;
   propsGroup.visible = bayVis;
-  stationLights.visible = surfaceVis; // the vault borrows these
+  // Their longest range is 18 m, so far from the station they only cost frame time.
+  // The vault borrows them, and the lit bay shows through its windows from nearby.
+  stationLights.visible = surfaceVis && camY < STATION_LIGHT_RANGE
+    && Math.hypot(camera.position.x, camera.position.z) < STATION_LIGHT_RANGE;
   for (const dr of room.doors) dr.mesh.visible = bayVis;
   pod.holo.visible = bayVis;
   outside.group.visible = outVis;
