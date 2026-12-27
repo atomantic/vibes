@@ -552,7 +552,10 @@ export class GalaxyMap {
       }
     };
     canvas.addEventListener('pointerup', end);
-    canvas.addEventListener('pointercancel', end);
+    // A touch swipe the browser takes over to scroll is cancelled, never a tap.
+    canvas.addEventListener('pointercancel', (e) => {
+      if (this._drag?.id === e.pointerId) this._drag = null;
+    });
     canvas.addEventListener('dblclick', (e) => {
       const rect = canvas.getBoundingClientRect();
       const hitId = this.pickAt(e.clientX - rect.left, e.clientY - rect.top);
