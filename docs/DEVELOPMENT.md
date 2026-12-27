@@ -302,6 +302,9 @@ in sync with any edits. The Chrome lifecycle test decodes all eight files.
 - A new surface landmark gets one row in `LANDMARK_EXCLUSIONS` in
   `src/outside.js`. Every placement pass (mesas, crystals, boulders, plains
   sage) then keeps clear of it, and the speedrun checks that no mesa buries it.
+  It also gets one row in `SURFACE_LANDMARKS` in `src/speedrun.js`, which drives
+  its wiring, hum, visit and New-Expedition reset checks. Name each resting
+  value in the row's `rest`, so a renamed field fails the run.
 - CI renders on a software GPU about ten times slower than a laptop, so never
   bound a test wait by wall-clock time; bound it by simulation steps instead.
 - Every layer-0 mesh is drawn twice a frame (the normal/depth pass and the lit
