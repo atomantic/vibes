@@ -4504,8 +4504,8 @@ function stepSimulation(dt, fadeDt, t) {
     }
   }
 
-  // Living day/night cycle if enabled
-  if (settings.dayCycle) {
+  // Pause the living sky while Photo Mode overrides the lighting.
+  if (settings.dayCycle && !photoOverrides) {
     dayPhase += dt * 0.055;
     const sunVal = 0.04 + 0.88 * (0.5 + 0.5 * Math.sin(dayPhase));
     settings.sun = Math.round(sunVal * 100) / 100;
