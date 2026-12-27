@@ -109,9 +109,6 @@ export class Rover {
       vel: new THREE.Vector3(),
     }));
     this._m = new THREE.Matrix4();
-    this._q = new THREE.Quaternion();
-    this._s = new THREE.Vector3();
-    this._v = new THREE.Vector3();
     this._c = new THREE.Color();
     this.cam = new ChaseCam();
     this.euler = new THREE.Euler();

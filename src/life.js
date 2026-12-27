@@ -44,7 +44,7 @@ function buildDroneMesh(mats, accentMat) {
 }
 
 // Build 4 switchable 3D holographic models for the Observation Pod holo table.
-export function buildInteractiveHolo(podHoloGroup, r) {
+export function buildInteractiveHolo(podHoloGroup) {
   // Mode 0: Keep the existing mesa topography inside sub-group 0
   const modes = [];
   const mode0 = new THREE.Group();
@@ -1488,7 +1488,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
 }
 
 // 6 luminous holographic Orbital Telemetry Gates rising through the asteroid belt toward the Shearwater!
-export function buildOrbitalGates(scene, mats) {
+export function buildOrbitalGates(scene) {
   const group = new THREE.Group();
   const gates = [];
   const coords = [
@@ -1545,10 +1545,10 @@ export class LivingWorld {
     this.cosmicSky = buildCosmicSky(skyRig, r, outside.sunDir);
 
     // 2. Interactive 4-mode Pod Hologram
-    this.podHolo = buildInteractiveHolo(pod.holo, r);
+    this.podHolo = buildInteractiveHolo(pod.holo);
 
     // 3. Orbital Telemetry Gates leading up to the Shearwater
-    this.orbitalGates = buildOrbitalGates(scene, mats);
+    this.orbitalGates = buildOrbitalGates(scene);
 
     // 4. Four Autonomous Drones
     this.surfaceGroup = new THREE.Group();
