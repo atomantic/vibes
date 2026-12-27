@@ -1,6 +1,8 @@
 // Prompts and guides are written for the keyboard. On a touch device there is no
 // keyboard, so touchText() rewords them for the on-screen buttons, and keyText()
-// does so only where it is needed. Pure apart from the isTouch lookup.
+// does so only where it is needed. padText() does the same for a controller.
+// Pure apart from the isTouch lookup.
+import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
 
 export const isTouch = globalThis.matchMedia?.('(pointer: coarse)').matches ?? false;
 
@@ -43,3 +45,46 @@ const RULES = [
 
 export const touchText = (text) => RULES.reduce((s, [from, to]) => s.replace(from, to), text);
 export const keyText = (text) => (isTouch ? touchText(text) : text);
+
+// Controller wording. {X}, {Guide} … are PAD_GLYPHS names and {key:E} is the
+// button that sends that key, so a button name is never read back as a key.
+// In order: whole phrases first, then single keys.
+const PAD_RULES = [
+  [/W\/S drive, A\/D steer, Shift boost, E exit/g, 'left stick steers, {RT} drives, a full pull boosts, {X} exits'],
+  [/W\/S thrust, A\/D turn, mouse or ↑\/↓ pitch, Space\/Shift climb\/descend, X brake\/hover-stop, V cockpit view/g, 'left stick thrusts and turns, right stick aims, {A} climbs, D-pad {DDown} descends, {LT} brakes, {R3} changes view'],
+  [/([Hh])old Space (?:and|\+) W to climb/g, '$1old {A} and push the left stick forward to climb'],
+  [/Anywhere via \[H\] key \/ topbar SYNTH button/g, 'Anywhere, with D-pad {DDown}'],
+  [/ \(or click SYNTH in the top bar\)/g, ''],
+  [/with keys 1–5 or by clicking the pads/g, 'with {X}, {Y}, {A}, {LB} and {RB}'],
+  [/press keys 1–5 or click pads/g, 'play the pads with {X}, {Y}, {A}, {LB} and {RB}'],
+  [/\bClick "/g, 'Choose "'],
+  [/LMB \/ R2/g, '{RT}'],
+  [/\(or press \? for Help\)/g, '(or press {Guide} for Help)'],
+  [/press \? for Mission Help/g, 'press {Guide} for Mission Help'],
+  [/\b([Pp])ress (E or F|F or E)\b/g, (_, p, keys) => `${p}ress {key:${keys[0]}} or {key:${keys.at(-1)}}`],
+  [/\(or E to exit\)/g, '(or {X} to exit)'],
+  [/, E to align it, and F to return/g, ', {X} to align it, and {Y} to return'],
+  [/\(F returns you/g, '({Y} returns you'],
+  [/\bQ pings\b/g, '{LB} pings'],
+  [/pack \(B\)/g, 'pack (D-pad {DUp})'],
+  [/\[L\] LIGHTS/g, '[{Y}] LIGHTS'],
+  [/\[L\] OFF/g, '[{RB}] OFF'],
+  [/\(E\/F\)/g, '({X}/{Y})'],
+  [/\(([EFQTH])\)/g, '({key:$1})'],
+  [/\(OR ([EF])\)/g, '(OR {key:$1})'],
+  [/\[([EFQTH])\]/g, '[{key:$1}]'],
+  // Only letters that no controller uses as a button name (not A, B, X, Y, L, R).
+  [/\b([Pp]ress(?:ing)?|[Hh]old) (<(?:b|strong)>)?(Space|[EFQTHNGVZCJKP])(?![\w-])/g, (_, verb, tag = '', key) => `${verb} ${tag}{key:${key}}`],
+];
+
+const padButton = (key, profile) => {
+  const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
+  const extra = { H: `D-pad ${g.DDown}`, J: `D-pad ${g.DUp}`, K: `${g.LT} + D-pad ${g.DUp}`, P: `D-pad ${g.DRight}` };
+  return extra[key] || padPromptKey(key, profile);
+};
+
+export function padText(text, profile = 'xbox') {
+  const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
+  return PAD_RULES.reduce((s, [from, to]) => s.replace(from, to), text)
+    .replace(/\{(?:key:(\w+)|(\w+))\}/g, (token, key, name) => (key ? padButton(key, profile) : g[name] ?? token));
+}

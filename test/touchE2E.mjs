@@ -132,8 +132,13 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
           if (Math.abs(x - innerWidth / 2) > 130 && document.elementFromPoint(x, y) === a.renderer.domElement) return { x, y };
         }
       }
-      return null;`);
-    if (!marker) throw new Error('no marker in view to tap');
+      c.yaw = home; a.tickWorld(${DT}); window.__frame();
+      return { none: { modal: a.ui.hasOpenModal(), photo: a.ui.photoMode, mode: c.mode, size: [innerWidth, innerHeight],
+        markers: [...document.querySelectorAll('.nav-marker')].map((el) => {
+          const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+          return [el.textContent, el.hidden, el.className, Math.round(x), Math.round(y), hit?.id || hit?.className || hit?.tagName];
+        }) } };`);
+    if (marker.none) throw new Error(`no marker in view to tap: ${JSON.stringify(marker.none)}`);
     const unturned = await player();
     await tap(marker);
     const facing = await until('a.controls.facing === null', 0) === false;
