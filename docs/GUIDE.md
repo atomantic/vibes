@@ -1110,6 +1110,11 @@ deflect shots harmlessly.
 Deposits grow back a few minutes after you leave them, and a mined crystal can
 still be scanned.
 
+The Vespera Shard, Comet Halcyon, the Obsidian Monolith, the Sunken
+Observatory and the *Albatross* cargo pod each pay a reward once per
+expedition. If the whole reward does not fit, the discovery stays unclaimed.
+Make room in the pack and come back.
+
 **Field Pack (B).** Inspect cargo, track missing gear, compare frames,
 build ten permanent upgrades, refine supplies and deploy equipment. The
 pack starts with eight slots. The Pack Frame adds six more. Switching to a
