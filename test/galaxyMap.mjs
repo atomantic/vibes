@@ -61,4 +61,44 @@ for (const s of STAR_SYSTEMS) {
 }
 assert.deepEqual(GALAXY_FILTERS, ['all', 'choir', 'economy', 'peaceful']);
 
+// Reduced motion: freezes orbital time, snaps camera easing, and responds live to toggles.
+{
+  const listeners = [];
+  const mq = {
+    matches: true,
+    addEventListener(type, fn) { if (type === 'change') listeners.push(fn); },
+  };
+  const prevMatchMedia = globalThis.matchMedia;
+  globalThis.matchMedia = () => mq;
+  try {
+    const rmMap = new GalaxyMap(null);
+    assert.equal(rmMap.reducedMotion, true);
+    rmMap.setView('galaxy');
+    rmMap.select('galactic-core');
+    assert.deepEqual(rmMap._focus, rmMap._targetFocus, 'reduced motion snaps focus immediately');
+    rmMap.zoomBy(1.25);
+    assert.equal(rmMap.zoom, rmMap._targetZoom, 'reduced motion snaps zoom immediately');
+    rmMap.render(0.5);
+    assert.equal(rmMap._t, 0, 'orbital time stays frozen under reduced motion');
+
+    // Toggle reduced motion off live (without reload)
+    mq.matches = false;
+    for (const fn of listeners) fn({ matches: false });
+    assert.equal(rmMap.reducedMotion, false);
+    rmMap.render(0.5);
+    assert.equal(rmMap._t, 0.5, 'orbital time resumes immediately when reduced motion is disabled');
+
+    // Toggle reduced motion back on live
+    rmMap._targetZoom = 1.6;
+    mq.matches = true;
+    for (const fn of listeners) fn({ matches: true });
+    assert.equal(rmMap.reducedMotion, true);
+    assert.equal(rmMap.zoom, 1.6, 'camera snaps immediately when reduced motion is enabled live');
+    rmMap.render(0.5);
+    assert.equal(rmMap._t, 0.5, 'orbital time freezes immediately again');
+  } finally {
+    globalThis.matchMedia = prevMatchMedia;
+  }
+}
+
 console.log('galaxyMap: 3D system orrery, 14-star galaxy cluster, BFS routes, filters & selection passed');

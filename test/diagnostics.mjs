@@ -12,7 +12,7 @@ import {
   formatAnnotations,
   formatStepSummary,
   writeDiagnosticsJson,
-} from './speedrunDiagnostics.mjs';
+} from './speedrunDiagnostics.helper.mjs';
 
 const workDir = mkdtempSync(join(tmpdir(), 'solistation-diag-test-'));
 
