@@ -102,13 +102,20 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   assert.equal(c.adsKey, false);
   assert.equal(c.adsActive, false);
 
+  // The touch VISOR toggle aims like any other, and closes with the mode or a modal.
+  c.adsTouch = true;
+  assert.equal(c.adsActive, true);
+  c.resetInput();
+  assert.equal(c.adsTouch, false, 'resetInput closes the touch visor');
+  c.adsTouch = true;
+
   // Mode change and resetInput clear held touch and keyboard aim states.
   c.adsKey = true;
   c.touchDrift = true;
   c.touchMissile = true;
   c.triggerTouch = true;
   c.setMode('drive', { group: { position: new THREE.Vector3() }, update() {} });
-  assert.equal(c.adsKey || c.touchDrift || c.touchMissile || c.triggerTouch, false, 'setMode resets held touch and keyboard aim');
+  assert.equal(c.adsKey || c.adsTouch || c.touchDrift || c.touchMissile || c.triggerTouch, false, 'setMode resets held touch and keyboard aim');
 
   let seenDrift = false;
   c.vehicle = { group: { position: new THREE.Vector3() }, update(_dt, input) { seenDrift = Boolean(input.drift); } };

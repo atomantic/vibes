@@ -169,7 +169,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -585,6 +585,7 @@ export class UI {
     this.missileBtn = this.$('missileBtn');
     this.swapWeaponBtn = this.$('swapWeaponBtn');
     this.rollBtn = this.$('rollBtn');
+    this.visorBtn = this.$('visorBtn');
     this.actionBtn = this.$('actionBtn');
     this._lamp = false;
     this._action = null;
@@ -616,6 +617,10 @@ export class UI {
     this.ventBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       handlers.onVent?.();
+    });
+    this.visorBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onVisor?.();
     });
     this.swapWeaponBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -1536,6 +1541,7 @@ export class UI {
     if (this.missileBtn) this.missileBtn.hidden = true;
     if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
     if (this.rollBtn) this.rollBtn.hidden = true;
+    if (this.visorBtn) this.visorBtn.hidden = true;
     if (this.fireBtn && (!this.isTouch || (mode !== 'walk' && mode !== 'drive' && mode !== 'fly'))) {
       this.fireBtn.hidden = true;
     }
@@ -1552,6 +1558,8 @@ export class UI {
     exo = false,
     airborne = false,
     canVent = false,
+    visorReady = false,
+    visorOn = false,
     tool = null,
     roverLights = false,
     shuttleAirborne = false,
@@ -1579,6 +1587,10 @@ export class UI {
     set('vent', showVent, (v) => {
       if (this.ventBtn) this.ventBtn.hidden = !v;
     });
+    set('visor', mode === 'walk' && Boolean(visorReady), (v) => {
+      if (this.visorBtn) this.visorBtn.hidden = !v;
+    });
+    set('visorOn', Boolean(visorOn), (v) => this.visorBtn?.setAttribute('aria-pressed', String(v)));
     set('air', showAir, (v) => {
       if (this.missileBtn) this.missileBtn.hidden = !v;
       if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;

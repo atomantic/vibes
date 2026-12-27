@@ -69,6 +69,9 @@ For a short overview see the [README](../README.md).
 | Tool strip and MINE / FIRE / HOOK (touch) | Tap a tool to hold it, hold the orange button to use it and drag on it to aim; the bag opens the Field Pack | | | |
 | FIRE (touch) | | Fire the roof turret, drag on it to aim | Fire in flight (reads BEAM with the mining beam), drag on it to aim | |
 | ROLL (touch) | | | Barrel roll in flight, to dodge the railgun | |
+| VISOR (touch) | Outdoors, open or close the Analysis Visor and hold the view on a creature or wonder to scan it; with the blaster drawn, FIRE shoots the Plasma Lance | | | |
+| DASH and SLIDE / SLAM (touch) | Outdoors, dash; slide on the ground, slam when high in the air | | | |
+| VENT, or tap VENT READY / the heat bar (touch) | Vent a hot tool and overclock it | | | |
 | LAMP (touch) | | | | Toggle helmet lamp |
 | ACTION (touch) | Context action for whatever the reticle is on; the label changes with the target (SCAN, USE, SIT, STAND, BOARD, RING, PLAY, and so on) | SCAN or EXIT | DOCK, LINK, or LEAVE | ALIGN or AIRLOCK |
 
