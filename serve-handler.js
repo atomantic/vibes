@@ -2,6 +2,7 @@
 import { createReadStream, realpathSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
+import { createGzip } from 'node:zlib';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -19,6 +20,33 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
 };
+
+const COMPRESSIBLE = new Set([
+  'text/html; charset=utf-8',
+  'text/javascript; charset=utf-8',
+  'text/css; charset=utf-8',
+  'application/json; charset=utf-8',
+  'application/manifest+json; charset=utf-8',
+  'image/svg+xml',
+  'model/gltf-binary',
+  'text/plain; charset=utf-8',
+  'text/markdown; charset=utf-8',
+]);
+
+function acceptsGzip(header) {
+  if (!header) return false;
+  for (const part of String(header).split(',')) {
+    const [rawEnc, ...params] = part.trim().split(';');
+    if (rawEnc.trim().toLowerCase() !== 'gzip') continue;
+    let q = 1;
+    for (const p of params) {
+      const m = p.trim().match(/^q\s*=\s*([0-9.]+)$/i);
+      if (m) q = Number(m[1]);
+    }
+    if (q > 0) return true;
+  }
+  return false;
+}
 
 const inside = (root, p) => p === root || p.startsWith(root + sep);
 
@@ -104,22 +132,30 @@ export function createHandler(root = process.cwd(), options = {}) {
       return send(res, 302, '', { Location: loc });
     }
     if (!st.isFile()) return sendError(res, 403, 'Forbidden', path);
+    const contentType = MIME[extname(file).toLowerCase()] || 'application/octet-stream';
+    const compressible = COMPRESSIBLE.has(contentType);
+    const useGzip = compressible && acceptsGzip(req.headers['accept-encoding']);
 
     const headers = {
-      'Content-Type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': st.size,
+      'Content-Type': contentType,
       'Cache-Control': 'no-store',
     };
+    if (compressible) headers['Vary'] = 'Accept-Encoding';
+    if (useGzip) headers['Content-Encoding'] = 'gzip';
+    else headers['Content-Length'] = st.size;
+
     if (req.method === 'HEAD') { res.writeHead(200, headers); return res.end(); }
 
     const stream = createReadStream(real);
+    let gz = null;
     let closed = false;
     const cleanup = () => {
       if (closed) return;
       closed = true;
       stream.destroy();
+      if (gz) gz.destroy();
     };
-    stream.on('error', () => {
+    const onStreamError = () => {
       cleanup();
       if (!res.headersSent && !res.destroyed && !res.writableEnded) {
         sendError(res, 500, 'Server error', path);
@@ -127,11 +163,18 @@ export function createHandler(root = process.cwd(), options = {}) {
         reportError(500, path);
         if (!res.destroyed) res.destroy();
       }
-    });
+    };
+    stream.on('error', onStreamError);
     stream.once('open', () => {
       if (res.destroyed || res.writableEnded || req.aborted) return cleanup();
       res.writeHead(200, headers);
-      stream.pipe(res);
+      if (useGzip) {
+        gz = createGzip();
+        gz.on('error', onStreamError);
+        stream.pipe(gz).pipe(res);
+      } else {
+        stream.pipe(res);
+      }
     });
     res.once('close', cleanup);
   };

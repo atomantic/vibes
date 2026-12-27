@@ -27,6 +27,7 @@ import { UI, DEFAULTS, loadSettings, saveSettings, clearSettings, showFaultOverl
 import { Sound } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
+import { storage, STORAGE_STATES } from './storage.js';
 import { ScreenManager, createWorldScreens } from './screens.js';
 import { Interactables } from './interact.js';
 import { LivingWorld } from './life.js';
@@ -38,7 +39,7 @@ import { parseSkyRoute } from './flight.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS } from './gamepad.js';
 import { Meadow } from './flora.js';
-import { SunShadow } from './sunShadow.js';
+import { SunShadow, createDynamicCasterTracker } from './sunShadow.js';
 import { Fauna, SONGS } from './fauna.js';
 import { Leviathan } from './leviathan.js';
 import { SkySong } from './skySong.js';
@@ -100,6 +101,9 @@ let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, s
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap;
+const compiledRealms = new Set();
+let bootCompiled = false;
+let dynamicShadowCasters;
 let nurseryHinted = false;
 let pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
@@ -296,6 +300,14 @@ function setRealm(camY) {
   orbitBackdrop.visible = home && (camY > 180);
   starship.group.visible = home && (camY > SPACE_AT);
   starship.interior.visible = aboard && controls?.mode !== 'outside' && controls?.mode !== 'fly' && controls?.mode !== 'eva';
+
+  if (bootCompiled && post) {
+    const realmKey = aboard ? 'aboard' : camY >= 540 ? 'orbit' : 'surface';
+    if (!compiledRealms.has(realmKey)) {
+      compiledRealms.add(realmKey);
+      post.compile();
+    }
+  }
 }
 
 function toggleOutsideView() {
@@ -1046,6 +1058,8 @@ function setPaused(on, { lock = true } = {}) {
   if (on && fade) return;
   if (on) {
     savePosition();
+    controls?.resetInput();
+    ui?.releaseHeldTouch();
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   }
   document.getElementById('pauseBay').textContent = intro.running ? 'Skip to the bay' : 'Return to the bay';
@@ -1055,22 +1069,21 @@ function setPaused(on, { lock = true } = {}) {
 
 // --- where you left off
 function savePosition() {
-  if (speedrunActive || debugNoSave || saveClearedExternally || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault.riding || intro.running) return;
   // A pagehide can beat another tab's storage events: read the codex now so a
   // new expedition started there (codex.onReload) stops this stale write.
   codex?.syncFromStorage();
   if (saveClearedExternally) return;
-  try {
-    const { x, y, z } = controls.pos;
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ x, y, z, yaw: controls.yaw, pitch: controls.pitch }));
-  } catch { /* storage unavailable */ }
+  const { x, y, z } = controls.pos;
+  storage.setJSON(SAVE_KEY, { x, y, z, yaw: controls.yaw, pitch: controls.pitch });
 }
 
 function loadPosition() {
   try {
-    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    const res = storage.getJSON(SAVE_KEY);
+    const d = res.ok ? res.value : null;
     if (!d || ![d.x, d.y, d.z, d.yaw, d.pitch].every(Number.isFinite)) return null;
     // Saves from before the wreck had a floor may be inside its buried bow.
     // Keep the original horizontal position and any open space under the stern.
@@ -1090,8 +1103,8 @@ function loadPosition() {
 function titleSummary() {
   const sum = codex.summary();
   // the bay is logged the moment the expedition is entered, so it alone is not progress
-  let hasPosition = false;
-  try { hasPosition = Boolean(localStorage.getItem(SAVE_KEY)); } catch { /* ignore */ }
+  const posRes = storage.getItem(SAVE_KEY);
+  const hasPosition = Boolean(posRes.ok && posRes.value);
   if (sum.score <= 1 && !hasPosition && !codex.gear.size && !codex.dispatches.size) return null;
   const st = missions.evaluate();
   return {
@@ -1210,6 +1223,7 @@ function parkVehicles() {
 }
 
 function resetExpedition() {
+  if (storage.writeLocked) return;
   ui.closeAllOverlays();
   intro?.stop();
   dawn?.stop();
@@ -1220,7 +1234,7 @@ function resetExpedition() {
   finale?.reset();
   sound?.setFinale?.(false);
   starship?.setHarmonicDawn(false);
-  if (!speedrunActive) try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+  if (!speedrunActive) storage.removeItem(SAVE_KEY);
   circuit?.reset();
   echoShards?.reset();
   bell?.reset();
@@ -1306,6 +1320,7 @@ function endEva({ instant = false } = {}) {
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
+  if (storage.writeLocked) return;
   const fresh = !titleSummary();
   if (fresh) {
     if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
@@ -1393,6 +1408,7 @@ function signalGoals(id, flying) {
 }
 
 function startExpedition(kind) {
+  if (storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind !== 'replay' && (firstEntry || left);
   firstEntry = false;
@@ -1744,10 +1760,16 @@ function cacheOpened(cache, fresh) {
 function bindFireButton() {
   const btn = document.getElementById('fireBtn');
   let id = null, x = 0, y = 0;
+  const release = () => {
+    if (id !== null) id = null;
+    btn.classList.remove('pressed');
+    if (controls) controls.triggerTouch = false;
+  };
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    btn.setPointerCapture(e.pointerId);
+    try { btn.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     id = e.pointerId; x = e.clientX; y = e.clientY;
+    btn.classList.add('pressed');
     if (!controls.frozen) controls.triggerTouch = true;
   });
   btn.addEventListener('pointermove', (e) => {
@@ -1755,8 +1777,9 @@ function bindFireButton() {
     if (!controls.frozen) controls._look(e.clientX - x, e.clientY - y, 0.005);
     x = e.clientX; y = e.clientY;
   });
-  const up = (e) => { if (e.pointerId === id) { id = null; controls.triggerTouch = false; } };
+  const up = (e) => { if (e.pointerId === id) release(); };
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(type, up);
+  ui?.setFireRelease?.(release);
 }
 
 function renderHelpState() {
@@ -2551,8 +2574,8 @@ function registerWorldInteractables() {
 }
 
 async function build() {
-  codex = new Codex();
-  codex.persist = !speedrunActive;
+  if (!speedrunActive) storage.probe();
+  codex = new Codex({ persist: !speedrunActive });
   missions = new MissionManager(codex, {
     onChapterComplete: (ch, state, completed) => {
       const last = completed[completed.length - 1];
@@ -2657,9 +2680,29 @@ async function build() {
       if (controls.mode === 'drive') leaveVehicle();
       else controls.jump();
     },
-    onLamp: () => toggleHelmetLamp(),
+    onLamp: () => {
+      if (controls?.mode === 'drive' && rover) {
+        const on = rover.toggleHeadlights();
+        sound.play('chime', { gain: 0.5, pitch: on ? 1.2 : 0.8 });
+        ui.flash(on ? 'Rover headlights ON' : 'Rover headlights OFF');
+        return on;
+      }
+      return toggleHelmetLamp();
+    },
     onClimb: (on) => { if (controls) controls.touchClimb = on; },
     onDescend: (on) => { if (controls) controls.touchDescend = on; },
+    onDash: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.dashQueued = true; },
+    onSlam: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.slamQueued = true; },
+    onVent: () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear) gear.thermalVent(); },
+    onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
+    onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
+    onSwapWeapon: () => {
+      if (controls?.mode === 'fly' && !controls.frozen && !shuttle?.landed && spaceMiner) {
+        const w = spaceMiner.toggleWeapon();
+        sound.play('toolReady', { gain: 0.42, pitch: w === 'beam' ? 1.12 : 0.94 });
+        ui.showStyle(w === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON', w === 'beam' ? '+50% ORE YIELD · TRITIUM REFILL' : 'HIGH-RATE ORBITAL COMBAT', w === 'beam' ? 'amber' : 'cyan');
+      }
+    },
     onResetPos: () => goTo('bay'),
     onCapture: () => capturePhoto(),
     onPhotoStudio: (action, value) => {
@@ -2693,6 +2736,7 @@ async function build() {
       clearSettings();
       if (skyRun) skyRun.clearSavedProgress();
       else clearSkyRunData();
+      if (storage.writeLocked) storage.clearCorrupt();
       resetExpedition();
       userSet.clear();
       ui.sync();
@@ -2708,6 +2752,12 @@ async function build() {
   menu = new Menu({
     onStart: startExpedition,
     onOperation: startOperation,
+    onClearCorruptSave: () => {
+      storage.clearCorrupt();
+      resetExpedition();
+      menu.setStorageStatus(storage.status);
+      menu.updateTitleSave(titleSummary());
+    },
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
     onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
@@ -2722,6 +2772,18 @@ async function build() {
     onTitle: () => { menu.showPause(false); openTitle(); },
     onChange: () => ui._notifyModal(),
   });
+  storage.subscribe(({ status }) => {
+    menu?.setStorageStatus(status);
+  });
+  storage.onWriteWarning(({ status }) => {
+    if (speedrunActive) return;
+    if (status === STORAGE_STATES.QUOTA_EXCEEDED) {
+      ui.showToast('STORAGE FULL', 'Browser storage is full — new progress is kept for this session only.', 'amber');
+    } else {
+      ui.showToast('SESSION ONLY', 'Browser storage is unavailable — progress lasts for this session only.', 'amber');
+    }
+  });
+  menu.setStorageStatus(storage.status);
 
   codex.onNotify = (kicker, body) => {
     const isMilestone = kicker.includes('MILESTONE');
@@ -2925,6 +2987,7 @@ async function build() {
   if (faulted) return;
   meadow = new Meadow(scene, toon, outside.fieldUniforms);
   sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
+  dynamicShadowCasters = createDynamicCasterTracker([roverParts.group, ship.group]);
   for (const root of [roomGroup, vault.lift, hallGroup, propsGroup, outside.group, ship.group, roverParts.group, ...room.doors.map((d) => d.mesh)]) SunShadow.mark(root);
   outside.ground.castShadow = false;
 
@@ -3536,7 +3599,6 @@ async function build() {
     if (menu.pauseOpen) { setPaused(false, { lock: false }); return; }
     if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
     if (ui.photoMode) { ui.togglePhotoMode(false); return; }
-    if (!ui.panel.hidden) { ui.togglePanel(false); return; }
     setPaused(true);
   }, true);
   document.addEventListener('pointerlockchange', () => {
@@ -3649,30 +3711,16 @@ async function build() {
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
-  // Precompile aboard, orbital flight and surface light configs against ToonPost's
-  // render targets (not the canvas) so cached programs match live frames.
-  camera.position.copy(starship.arrival.pos);
-  camera.rotation.set(-0.4, starship.arrival.yaw, 0, 'YXZ');
-  camera.updateMatrixWorld(true);
-  outside.skyRig.position.copy(camera.position);
-  outside.setSpace(1);
-  setRealm(camera.position.y);
-  post.compile();
-
-  // Precompile orbital flight with shuttle visible at y = 2400
-  const savedShipVis = ship.group.visible;
-  ship.group.visible = true;
-  camera.position.set(0, 2400, 60);
-  camera.lookAt(0, ORBIT.y, 0);
-  camera.updateMatrixWorld(true);
-  post.compile();
-  ship.group.visible = savedShipVis;
-
+  // Precompile the active starting realm once against ToonPost's render targets
+  // (not the canvas) so cached programs match live frames. Other realms compile
+  // lazily on first entry via setRealm() with their exact active light setup.
   outside.setSpace(0);
   controls.update(0);
   outside.skyRig.position.copy(camera.position);
   setRealm(camera.position.y);
+  compiledRealms.add(camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface');
   post.compile();
+  bootCompiled = true;
   renderer.setRenderTarget(null);
 
   speedrunCtx = () => ({
@@ -3702,7 +3750,7 @@ async function build() {
       get skyRun() { return skyRun; }, controls, renderer, scene, camera, settings, mats, toon, post, outside, space, orbitBackdrop, THREE,
       rover, shuttle, spaceMiner, spaceCombat, ship, starship, pod, vault, rideLift, intro, dawn, comms, pip, crew, wakeCrew, sound, codex, screens, interactables, life,
       missions, pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, deepSpace, fieldSurvey, exoFx, frontier, weather, worldEvents, trophies, kitHud, meadow, sunShadow, fauna, leviathan, leapOff, drawMap, getSun: sunNow,
-      orbs, circuit, finale, synth, echoShards, bell, ui, menu, gamepad, eva, setPaused, openTitle, beginEva, endEva,
+      orbs, circuit, finale, synth, echoShards, bell, ui, menu, storage, gamepad, eva, setPaused, openTitle, beginEva, endEva,
       goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle, triggerHarmonicDawn,
       updateGoal, get way() { return way; }, get pinned() { return pinned; },
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,
@@ -3776,12 +3824,20 @@ function finalizeStartup() {
   registerServiceWorker();
 }
 
-// Offline play: once the world has loaded, hand the worker the list of files it took.
+// Offline play: once the world has rendered its first frame, hand the worker
+// the list of files it took during idle time so startup stays uncontended.
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || params.get('nosw') === '1' || params.get('debug') === '1') return;
   navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then((reg) => {
-    const urls = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map((e) => e.name)];
-    reg.active?.postMessage({ precache: [...new Set(urls.filter((u) => u.startsWith(location.origin)))] });
+    const sendPrecache = () => {
+      const urls = [location.href.split('#')[0], ...performance.getEntriesByType('resource').map((e) => e.name)];
+      reg.active?.postMessage({ precache: [...new Set(urls.filter((u) => u.startsWith(location.origin)))] });
+    };
+    const scheduleIdle = () => {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(sendPrecache, { timeout: 2000 });
+      else setTimeout(sendPrecache, 200);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(scheduleIdle));
   }).catch(() => { /* offline support is optional */ });
 }
 
@@ -4295,7 +4351,7 @@ function updateSurface(dt, t) {
       ui.showStyle('AUTO-HARVESTER', '+5 QUARTZ · +5 GOLD', 'amber');
     },
   });
-  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && controls.aiming;
+  const visorOn = controls.mode === 'walk' && awake && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT && controls.adsActive;
   let bioHit = null;
   if (visorScanner) {
     camera.getWorldDirection(_camFwd);
@@ -4319,7 +4375,7 @@ function updateSurface(dt, t) {
       thirdPerson: controls.thirdPerson,
       visible: showRig && !fade && !intro.running,
       tool: gear.ready ? gear.tool : null,
-      ads: controls.aiming,
+      ads: controls.adsActive,
       recoil: gear._kick || 0,
       shieldFrac: gear.shield / Math.max(1, gear.shieldMax),
       fuelFrac: controls.jetFuel ?? 1,
@@ -4335,7 +4391,12 @@ function updateSurface(dt, t) {
   if (held !== toolHinted && !controls.frozen) { toolHinted = held; ui.setHint(hintText()); }
 
   meadow.update(dt, { camera, sun: sunNow(), gust: clamp((life?.windSwellT ?? 0) / 2.2, 0, 1), visible: onSurface });
-  sunShadow.update(camera.position, outside.lightDir, { active: onSurface, strength: clamp(0.35 + sunNow() * 5, 0, 1) });
+  const dynamicMoved = onSurface && dynamicShadowCasters ? dynamicShadowCasters.poll() : false;
+  sunShadow.update(camera.position, outside.lightDir, {
+    active: onSurface,
+    strength: clamp(0.35 + sunNow() * 5, 0, 1),
+    dynamicMoved,
+  });
 }
 
 function stepSimulation(dt, fadeDt, t) {
@@ -4440,7 +4501,16 @@ function stepSimulation(dt, fadeDt, t) {
   const shuttleFiring = shuttleAirborne && !controls.frozen && !fade && !ui.photoMode
     && (controls.triggerMouse || controls.triggerTouch || controls.keys.has('Digit1'));
   const shuttleMissile = shuttleAirborne && !controls.frozen && !fade && !ui.photoMode
-    && (controls.adsMouse || controls.ads || controls.keys.has('Digit2'));
+    && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
+  ui.setTouchContext({
+    exo: controls.exoAllowed && !controls.frozen && !fade && !ui.photoMode,
+    airborne: !controls.grounded,
+    canVent: Boolean(gear?.canVent) && !controls.frozen && !fade && !ui.photoMode,
+    tool: gear?.ready ? gear.tool : null,
+    roverLights: Boolean(rover?.headlights),
+    shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
+    shuttleWeapon: spaceMiner?.weapon || 'cannon',
+  });
   if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
   spaceCombat.update(live, {
     active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,

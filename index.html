@@ -153,12 +153,12 @@
           </div>
           <nav class="hub-tabs" role="tablist" aria-label="Command Hub sections">
             <span class="hub-bumper pad-only" id="hubBumperL">L1</span>
-            <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
-            <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="starship" type="button">STARSHIP</button>
-            <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
-            <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
-            <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="settings" type="button">SETTINGS</button>
-            <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" data-hub-tab="controls" type="button">CONTROLS</button>
+            <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" aria-controls="hubBody" tabindex="0" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
+            <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="starship" type="button">STARSHIP</button>
+            <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
+            <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
+            <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="settings" type="button">SETTINGS</button>
+            <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="controls" type="button">CONTROLS</button>
             <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
           </nav>
           <div class="hub-head-actions">
@@ -726,6 +726,12 @@
     <button id="lampBtn" class="touch-btn lamp" type="button" aria-pressed="false" hidden>LAMP</button>
     <button id="scanBtn" class="touch-btn scan" type="button" hidden>PING</button>
     <button id="fireBtn" class="touch-btn fire" type="button" hidden>FIRE</button>
+    <button id="dashBtn" class="touch-btn dash" type="button" hidden>DASH</button>
+    <button id="slamBtn" class="touch-btn slam" type="button" hidden>SLIDE</button>
+    <button id="ventBtn" class="touch-btn vent" type="button" hidden>VENT</button>
+    <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
+    <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
+    <button id="swapWeaponBtn" class="touch-btn swap-weapon" type="button" hidden>SWAP</button>
     <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
 
     <section class="flight" id="flight" hidden aria-label="Sky Run">
@@ -813,6 +819,16 @@
           </svg>
         </h1>
         <p id="titleStatus" class="title-status"></p>
+        <p id="titleStorageNote" class="title-storage-note" role="status" hidden></p>
+        <div id="titleRecoveryBanner" class="title-recovery" role="alert" hidden>
+          <div class="title-recovery-head">SAVE DATA UNREADABLE</div>
+          <p id="titleRecoveryMsg" class="title-recovery-msg">Expedition save is unreadable and write-locked to protect surviving data. Start actions are disabled until you clear or repair it.</p>
+          <div class="title-recovery-actions">
+            <button id="titleRecoveryCopy" class="title-recovery-btn" type="button">Copy backup</button>
+            <button id="titleRecoveryDownload" class="title-recovery-btn" type="button">Download backup</button>
+            <button id="titleRecoveryReset" class="title-recovery-btn danger" type="button">Clear &amp; start fresh</button>
+          </div>
+        </div>
         <div class="title-actions">
           <button id="titleContinue" class="launch accent" type="button" hidden>Continue expedition</button>
           <button id="titleNew" class="launch" type="button">Begin expedition</button>
@@ -845,7 +861,7 @@
           </a>
         </div>
       </div>
-      <div class="title-foot"><span>LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
+      <div class="title-foot"><span id="titleStorageBadge" class="title-storage-badge" data-status="ok">LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
       <div class="title-controls">
         <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         <h2>Expedition controls</h2>
