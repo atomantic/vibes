@@ -366,48 +366,34 @@ async function main() {
     report.total++;
     if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
 
-    // Reload the same debug URL: the original expedition and deployed item
-    // should load, and normal persistence should work again in this page.
-    await cdp.send('Page.reload', { ignoreCache: true });
-    const reloadStart = Date.now();
-    let restored = null;
-    while (Date.now() - reloadStart < LOAD_MS) {
-      const res = await guard(cdp.send('Runtime.evaluate', {
-        expression: `window.__lilac?.codex ? JSON.stringify({
-          expedition: window.__lilac.codex._expedition,
-          zone: window.__lilac.codex.zones.has('outdoors'),
-          baseItems: window.__lilac.baseBuild.items.length,
-          codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
-          baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
-        }) : null`,
-        returnByValue: true,
-      }));
-      if (res.result?.value) { restored = JSON.parse(res.result.value); break; }
-      if (pageErrors.length) break;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    const reloadRestored = restored?.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
-      restored.codexRaw === seeded.codex && restored.baseRaw === seeded.base;
-    report.checks.push({ name: 'reload restores the original expedition and deployed tech', ok: reloadRestored });
-    report.total++;
-    if (reloadRestored) report.passed++; else { report.failed++; report.ok = false; }
-    if (reloadRestored) {
-      const savedAgain = await guard(cdp.send('Runtime.evaluate', {
-        expression: `window.__lilac.codex.recordStarCatch();
-          window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
-          JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) })`,
-        returnByValue: true,
-      }));
-      const data = JSON.parse(savedAgain.result?.value || 'null');
-      const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
-      report.checks.push({ name: 'reload resumes expedition and deployed tech persistence', ok: resumedPersistence });
-      report.total++;
-      if (resumedPersistence) report.passed++; else { report.failed++; report.ok = false; }
-    }
-
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, in the same Chrome.
     try {
-      const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), { loadMs: LOAD_MS });
+      const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+        loadMs: LOAD_MS,
+        onInitialTitleReady: async ({ ev, check }) => {
+          const restored = JSON.parse(await ev(`JSON.stringify({
+            expedition: window.__lilac.codex._expedition,
+            zone: window.__lilac.codex.zones.has('outdoors'),
+            baseItems: window.__lilac.baseBuild.items.length,
+            codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+            baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+          })`));
+          const reloadRestored = restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
+            restored.codexRaw === seeded.codex && restored.baseRaw === seeded.base;
+          check('debug reload restores the original expedition and deployed tech', reloadRestored, JSON.stringify(restored));
+          if (!reloadRestored) {
+            check('debug reload resumes expedition and deployed tech persistence', false, 'saved records were not restored');
+            return;
+          }
+          const data = JSON.parse(await ev(`(() => {
+            window.__lilac.codex.recordStarCatch();
+            window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+            return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
+          })()`));
+          const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
+          check('debug reload resumes expedition and deployed tech persistence', resumedPersistence, JSON.stringify(data));
+        },
+      });
       for (const c of lifecycle) { report.checks.push(c); report.total++; if (c.ok) report.passed++; else { report.failed++; report.ok = false; } }
     } catch (err) {
       report.checks.push({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });

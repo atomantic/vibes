@@ -17,7 +17,7 @@ const pristineCodex = (raw) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -71,9 +71,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000 } = {}) {
   };
 
 
-  // Land on the app origin, then wipe storage so the next boot is a cold one.
+  // Load the title page before clearing storage. Callers can inspect an existing
+  // save here; the next navigation below is still a clean cold-title boot.
   await cdp.send('Page.navigate', { url: baseUrl });
-  await sleep(500);
+  await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'initial Title screen', loadMs);
+  if (onInitialTitleReady) await onInitialTitleReady({ ev, check, store });
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
