@@ -204,6 +204,50 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   })()`);
   check('lifecycle: all soundtrack and foley files decode', audio === 'ok', audio);
 
+  // Each route starts in a fresh pod. Advance the normal simulation past the
+  // point where a stranded opening would try to move the missing seat.
+  for (const mode of ['walk', 'cinematic', 'gaze']) {
+    const combat = mode === 'walk';
+    const route = combat ? 'Combat start' : mode === 'cinematic' ? 'Cinematic drift' : 'Window gaze';
+    await click('titleNew');
+    await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route);
+    if (combat) {
+      await press('Escape');
+      await waitFor('window.__lilac.menu.pauseOpen', 'Pause during the opening');
+      await click('pauseTitle');
+      await waitFor('window.__lilac.menu.titleOpen', 'Title during the opening');
+      check('lifecycle: fresh Last Light offers Combat start', (await text('titleOperation')).includes('Combat start'));
+      await click('titleOperation');
+      check('lifecycle: Combat start spawns beside the blaster locker', await ev(`(() => {
+        const { gear, controls } = window.__lilac;
+        const locker = gear.caches.find(c => c.gear === 'blaster');
+        return Math.hypot(controls.pos.x - locker.x, controls.pos.z - locker.z) < 4;
+      })()`));
+    } else {
+      await press('KeyI');
+      await waitFor("!document.getElementById('panel').hidden", 'Command Hub during the opening');
+      await click('hubTabWorld');
+      await ev(`(() => {
+        const select = document.getElementById('mode');
+        select.value = ${JSON.stringify(mode)};
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await click('panelClose');
+    }
+    check(`lifecycle: ${route} immediately ends the opening`,
+      await ev(`!window.__lilac.intro.running && window.__lilac.controls.mode === ${JSON.stringify(mode)}`)
+      && !(await visible('wake')) && !(await visible('coach')) && !(await visible('skipIntro')));
+    const frame = await ev(`(() => {
+      const { renderer, controls, tickWorld } = window.__lilac;
+      if (controls.frozen) throw new Error('Opening exit left the world frozen');
+      for (let i = 0; i < 1200; i++) tickWorld(0.05);
+      return renderer.info.render.frame;
+    })()`);
+    await waitFor(`window.__lilac.renderer.info.render.frame > ${frame}`, 'a rendered frame after 60 simulation seconds on ' + route);
+    await ev('localStorage.clear(), sessionStorage.clear(), true');
+    await boot();
+  }
+
   // 2. Begin, change settings, save position, reload
   await click('titleNew');
   await waitFor(`!window.__lilac.menu.titleOpen`, 'Title to close');

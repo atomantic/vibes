@@ -436,6 +436,7 @@ function apply(key, value, { persist = true } = {}) {
       if (controls.mode === 'eva') endEva({ instant: true });
       if (controls.mode === 'drive' || controls.mode === 'fly') leaveVehicle();
       if (controls.mode === 'ride') leapOff();
+      if (intro?.running) intro.finish(true);
       if (controls.mode === 'sit') controls.standUp();
       controls.setMode(value);
       break;
@@ -1371,6 +1372,7 @@ function startOperation() {
   if (storage.writeLocked) return;
   const fresh = !titleSummary();
   if (fresh) {
+    intro.stop();
     if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
     const cache = gear.caches.find((c) => c.gear === 'blaster');
     const x = cache.x - 2.2, z = cache.z + 2.2;
