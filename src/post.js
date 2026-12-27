@@ -314,18 +314,21 @@ export class ToonPost {
 
   // Compile scene programs against the render targets live frames use, so the
   // program cache keys (which include output color space) match render().
-  compile() {
+  // `visibleOnly` skips hidden objects, so the programs match a setup that is
+  // staged by hiding what it does not draw.
+  compile({ visibleOnly = false } = {}) {
     const { renderer, scene, camera } = this;
+    const target = visibleOnly ? { traverse: (f) => scene.traverseVisible(f), traverseVisible() {} } : scene;
     const prev = renderer.getRenderTarget();
     const mask = camera.layers.mask;
     camera.layers.set(0);
     scene.overrideMaterial = this.normalMat;
     renderer.setRenderTarget(this.normalRT);
-    renderer.compile(scene, camera);
+    renderer.compile(target, camera, scene);
     scene.overrideMaterial = null;
     camera.layers.mask = mask;
     renderer.setRenderTarget(this.sceneRT);
-    renderer.compile(scene, camera);
+    renderer.compile(target, camera, scene);
     renderer.setRenderTarget(prev);
   }
 
