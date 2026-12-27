@@ -1276,7 +1276,7 @@ export class UI {
             ${pad
               ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and press <strong>${pad.RB}</strong> to beam between planet and orbit. You can also jump directly from <strong>${MENU_LABELS.commandHub}</strong> (<strong>${pad.Menu}</strong>) or the Codex (<strong>${pad.LT} + D-pad ${pad.DUp}</strong> outdoors).`
               : isTouch
-              ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and tap <strong>TRANSIT</strong> to beam between planet and orbit. You can also travel from <strong>${MENU_LABELS.commandHub}</strong> or from the <strong>SURVEY</strong> codex.`
+              ? `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and tap <strong>TRANSIT</strong> to beam between planet and orbit. You can also travel from <strong>PAUSE</strong>, then <strong>${MENU_LABELS.commandHub}</strong>, then <strong>WORLD &amp; TRAVEL</strong>, or from the <strong>SURVEY</strong> codex.`
               : `Step onto the glowing teal pad in the <strong>Observation Pod</strong> (west hallway from Bay) or <strong>Shearwater Concourse</strong> and press <strong>T</strong> to beam between planet and orbit. You can also jump directly from <strong>${MENU_LABELS.commandHub}</strong> (<strong>I</strong>) or Codex (<strong>K</strong>).`}
           </div>
         </div>
