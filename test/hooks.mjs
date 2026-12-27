@@ -149,6 +149,67 @@ try {
     `status=${forceGlobalRes.status} effective=${forcedGlobalEffective}`
   );
 
+  // 3d. Installer preserves active executable hooks in Git's default hooks dir unless --force is passed
+  const defaultHooksRepo = join(base, 'default-hooks-repo');
+  mkdirSync(join(defaultHooksRepo, '.githooks'), { recursive: true });
+  git(defaultHooksRepo, ['init', '-b', 'main']);
+  const defaultPreCommit = join(defaultHooksRepo, '.git', 'hooks', 'pre-commit');
+  writeFileSync(defaultPreCommit, '#!/usr/bin/env sh\nexit 0\n');
+  if (process.platform !== 'win32') chmodSync(defaultPreCommit, 0o755);
+  const keepDefaultRes = run(process.execPath, [INSTALLER], { cwd: defaultHooksRepo });
+  const keptDefaultCfg = git(defaultHooksRepo, ['config', '--local', '--get', 'core.hooksPath']);
+  check(
+    'installer retains active executable hooks in default .git/hooks by default',
+    keepDefaultRes.status === 0 &&
+      keptDefaultCfg.status !== 0 &&
+      keepDefaultRes.stderr.includes('pre-commit') &&
+      keepDefaultRes.stderr.includes('--force'),
+    `status=${keepDefaultRes.status} cfgStatus=${keptDefaultCfg.status} stderr=${keepDefaultRes.stderr}`
+  );
+  const forceDefaultRes = run(process.execPath, [INSTALLER, '--force'], { cwd: defaultHooksRepo });
+  const forcedDefaultPath = git(defaultHooksRepo, ['config', '--get', 'core.hooksPath']).stdout.trim();
+  check(
+    'installer switches to .githooks over active default hooks when --force is passed',
+    forceDefaultRes.status === 0 && forcedDefaultPath === '.githooks',
+    `status=${forceDefaultRes.status} hooksPath=${forcedDefaultPath}`
+  );
+
+  // 3e. Installer ignores non-executable files (and .sample files) in Git's default hooks dir
+  if (process.platform !== 'win32') {
+    const nonExecHooksRepo = join(base, 'non-exec-default-hooks-repo');
+    mkdirSync(join(nonExecHooksRepo, '.githooks'), { recursive: true });
+    git(nonExecHooksRepo, ['init', '-b', 'main']);
+    const disabledHook = join(nonExecHooksRepo, '.git', 'hooks', 'pre-commit');
+    writeFileSync(disabledHook, '#!/usr/bin/env sh\nexit 0\n');
+    chmodSync(disabledHook, 0o644);
+    const nonExecRes = run(process.execPath, [INSTALLER], { cwd: nonExecHooksRepo });
+    const nonExecPath = git(nonExecHooksRepo, ['config', '--get', 'core.hooksPath']).stdout.trim();
+    check(
+      'installer ignores non-executable files and .sample files in default .git/hooks',
+      nonExecRes.status === 0 && nonExecPath === '.githooks',
+      `status=${nonExecRes.status} hooksPath=${nonExecPath} stderr=${nonExecRes.stderr}`
+    );
+  }
+
+  // 3f. Installer fails closed on unexpected git config read errors
+  const brokenCfg = join(base, 'broken.gitconfig');
+  writeFileSync(brokenCfg, '[core\n\thooksPath = broken\n');
+  const brokenCfgRepo = join(base, 'broken-cfg-repo');
+  mkdirSync(join(brokenCfgRepo, '.githooks'), { recursive: true });
+  git(brokenCfgRepo, ['init', '-b', 'main']);
+  const brokenCfgRes = run(process.execPath, [INSTALLER], {
+    cwd: brokenCfgRepo,
+    env: { ...cleanEnv, GIT_CONFIG: brokenCfg },
+  });
+  const brokenLocalCfg = git(brokenCfgRepo, ['config', '--local', '--get', 'core.hooksPath']);
+  check(
+    'installer fails closed on unexpected git config read error',
+    brokenCfgRes.status !== 0 &&
+      brokenLocalCfg.status !== 0 &&
+      brokenCfgRes.stderr.includes('Failed to read git core.hooksPath'),
+    `status=${brokenCfgRes.status} localCfgStatus=${brokenLocalCfg.status} stderr=${brokenCfgRes.stderr}`
+  );
+
   // 4. pre-commit passes on valid .js/.mjs and non-JS files
   const writePkg = (checkCmd, testCmd) => {
     writeFileSync(
