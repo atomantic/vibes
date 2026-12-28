@@ -187,9 +187,20 @@ function rig({ mode = 'walk', menu = { open: false }, modal = false, arcade = nu
   assert.equal(steps.at(-1), 0, 'held stick navigation is suppressed during the repeat delay');
   r.hold(12); r.step(0.016);
   assert.equal(steps.at(-1), -1, 'a D-pad up edge navigates immediately during the delay');
+  r.hold(13); r.step(0.016);
+  assert.equal(steps.at(-1), 1, 'D-pad down overrides an opposing held up stick');
   r.hold(); r.step(0.25);
-  r.stick(0, -1, 0, 0); r.step();
   assert.equal(steps.at(-1), -1, 'held stick navigation repeats after the delay expires');
+}
+// Stick repeat is available on the exact frame the cooldown reaches zero.
+{
+  const steps = [];
+  const r = rig({ arcade: (...args) => { steps.push(args[4]); return true; } });
+  r.stick(0, -1, 0, 0); r.step();
+  r.step(0.11);
+  assert.equal(steps.at(-1), 0);
+  r.step(0.11);
+  assert.equal(steps.at(-1), -1, 'the cooldown expiry frame emits the held stick step');
 }
 // Normal gameplay leaves the arcade navigation cooldown untouched.
 {
