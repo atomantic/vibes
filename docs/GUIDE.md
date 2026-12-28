@@ -971,9 +971,10 @@ milestone.
 
 ## Photo Mode
 
-Press **P** (or the camera button in the top bar) to hide the HUD and enter
-Photo Mode. Press **Enter** (or click **CAPTURE**) to save a PNG of the current
-view to your downloads folder, with the full toon shading, glow and grain; the
+Press **P**, choose **Photo Mode** from the pause menu, or press **D-pad →** on
+a gamepad to hide the HUD and enter Photo Mode. Press **Enter** (or click
+**CAPTURE**) to save a PNG of the current view to your downloads folder, with
+the full toon shading, glow and grain; the
 photo count shows next to the button. Press **P** again to bring the interface
 back, or tap/click **EXIT** in the capture strip. On a gamepad, **A** captures
 and **B** exits.
@@ -1257,8 +1258,9 @@ or **I** to close it.
 - **Controls**: a control reference for keyboard, gamepad and touch, with
   the layout for each device.
 
-Pause with **Esc** (or **Menu** on a gamepad) to reach the pause menu, which
-also lists every control and the quit to title option.
+Pause with **Esc** to reach the pause menu, which also lists every control and
+the quit to title option. On a gamepad, press **Menu** to open the Command Hub,
+then choose **PAUSE & TITLE MENU**.
 
 Confirming **Reset all saved data** clears settings, expedition progress, and Sky
 Run records and filters. **New expedition** leaves Sky Run records intact.
