@@ -2206,11 +2206,30 @@ export class UI {
     const hidingPrev = Boolean(prevBtn && !canLeft && (active === prevBtn || prevBtn.contains?.(active)));
     const hidingNext = Boolean(nextBtn && !canRight && (active === nextBtn || nextBtn.contains?.(active)));
     if (hidingPrev || hidingNext) {
+      const isTabVisible = (tab) => {
+        if (!tab || tab.hidden || tab.disabled) return false;
+        if (typeof tabs.getBoundingClientRect !== 'function' || typeof tab.getBoundingClientRect !== 'function') {
+          return false;
+        }
+        const tabsRect = tabs.getBoundingClientRect();
+        const tabRect = tab.getBoundingClientRect();
+        if (tabsRect.width <= 0 || tabsRect.height <= 0 || tabRect.width <= 0 || tabRect.height <= 0) return false;
+        if (tabRect.left < tabsRect.left - 1 || tabRect.right > tabsRect.right + 1) return false;
+        if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+          return tabRect.left >= 0 && tabRect.right <= window.innerWidth
+            && tabRect.top >= 0 && tabRect.bottom <= window.innerHeight;
+        }
+        return true;
+      };
       const selectedTab = tabs.querySelector('.hub-tab[aria-selected="true"]') || tabs.querySelector('.hub-tab.active');
-      const opposite = hidingPrev ? (canRight ? nextBtn : null) : (canLeft ? prevBtn : null);
-      const target = (selectedTab && !selectedTab.hidden && !selectedTab.disabled)
-        ? selectedTab
-        : (opposite || this.$('panelClose') || this.panel);
+      const opposite = hidingPrev
+        ? (canRight && nextBtn && !nextBtn.hidden && !nextBtn.disabled ? nextBtn : null)
+        : (canLeft && prevBtn && !prevBtn.hidden && !prevBtn.disabled ? prevBtn : null);
+      const target = (isTabVisible(selectedTab) ? selectedTab : null)
+        || opposite
+        || Array.from(tabs.querySelectorAll?.('.hub-tab') || []).find(isTabVisible)
+        || this.$('panelClose')
+        || this.panel;
       target?.focus?.({ preventScroll: true });
     }
     if (prevBtn && !canLeft) prevBtn.hidden = true;

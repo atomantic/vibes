@@ -72,13 +72,13 @@ assert.match(css, /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{
 assert.match(css, /\.scroll-fade\.fade-top\s*\{[^}]*--fade-top:/, '.scroll-fade.fade-top must define --fade-top');
 assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll-fade.fade-bottom must define --fade-bottom');
 
-// 4. _syncHubTabFades transfers focus before hiding a focused stepper button
+// 4. _syncHubTabFades transfers focus to a visible control before hiding a focused stepper button
 {
   const { UI } = await import('../src/ui.js');
   const origDoc = globalThis.document;
   try {
     const events = [];
-    const makeBtn = (id, { hidden = false, selected = false } = {}) => {
+    const makeBtn = (id, { hidden = false, selected = false, rect = { left: 0, right: 80, top: 0, bottom: 32, width: 80, height: 32 } } = {}) => {
       let _hidden = hidden;
       const btn = {
         id,
@@ -89,6 +89,7 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
           events.push(`${id}.hidden=${_hidden}`);
         },
         contains(node) { return node === btn; },
+        getBoundingClientRect() { return typeof rect === 'function' ? rect() : rect; },
         focus(opts) {
           if (_hidden) throw new Error(`focused hidden element ${id}`);
           globalThis.document.activeElement = btn;
@@ -99,17 +100,32 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
       return btn;
     };
 
-    const selectedTab = makeBtn('hubTabSkills', { selected: true });
-    const prevBtn = makeBtn('hubTabPrev', { hidden: true });
-    const nextBtn = makeBtn('hubTabNext', { hidden: false });
-    const closeBtn = makeBtn('panelClose');
+    const tabsRect = { left: 40, right: 360, top: 60, bottom: 96, width: 320, height: 36 };
+    let scrollLeft = 320;
+    const skillsTab = makeBtn('hubTabSkills', {
+      selected: true,
+      rect: () => ({ left: 40 - scrollLeft, right: 140 - scrollLeft, top: 60, bottom: 96, width: 100, height: 36 }),
+    });
+    const settingsTab = makeBtn('hubTabSettings', {
+      rect: () => ({ left: 440 - scrollLeft, right: 560 - scrollLeft, top: 60, bottom: 96, width: 120, height: 36 }),
+    });
+    const controlsTab = makeBtn('hubTabControls', {
+      rect: () => ({ left: 560 - scrollLeft, right: 680 - scrollLeft, top: 60, bottom: 96, width: 120, height: 36 }),
+    });
+    let currentSelected = skillsTab;
+    const allTabs = [skillsTab, settingsTab, controlsTab];
+    const prevBtn = makeBtn('hubTabPrev', { hidden: true, rect: { left: 8, right: 36, top: 60, bottom: 96, width: 28, height: 36 } });
+    const nextBtn = makeBtn('hubTabNext', { hidden: false, rect: { left: 364, right: 392, top: 60, bottom: 96, width: 28, height: 36 } });
+    const closeBtn = makeBtn('panelClose', { rect: { left: 360, right: 392, top: 12, bottom: 44, width: 32, height: 32 } });
     const track = { hidden: false };
     const thumb = { style: { width: '', left: '' } };
     const tabClasses = new Set();
     const tabs = {
       scrollWidth: 640,
       clientWidth: 320,
-      scrollLeft: 320, // at right limit -> canRight = false, canLeft = true
+      get scrollLeft() { return scrollLeft; },
+      set scrollLeft(v) { scrollLeft = v; },
+      getBoundingClientRect() { return tabsRect; },
       classList: {
         toggle(name, force) {
           if (force) tabClasses.add(name);
@@ -117,8 +133,12 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
         },
       },
       querySelector(sel) {
-        if (sel.includes('aria-selected="true"') || sel.includes('.hub-tab.active')) return selectedTab;
+        if (sel.includes('aria-selected="true"') || sel.includes('.hub-tab.active')) return currentSelected;
         return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.hub-tab') return allTabs;
+        return [];
       },
     };
     const panel = {
@@ -129,27 +149,43 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     const byId = { hubTabPrev: prevBtn, hubTabNext: nextBtn, hubTabsTrack: track, hubTabsThumb: thumb, panelClose: closeBtn };
     const fakeUi = { panel, $(id) { return byId[id] || null; } };
 
-    // Reaching right limit while #hubTabNext has focus moves focus to selected tab BEFORE hiding #hubTabNext.
+    // Reaching right limit while selected Skills is off-screen left moves focus to visible #hubTabPrev BEFORE hiding #hubTabNext.
     globalThis.document = { activeElement: nextBtn };
     UI.prototype._syncHubTabFades.call(fakeUi);
-    assert.equal(globalThis.document.activeElement, selectedTab, 'focus moves to selected tab before hiding next stepper');
+    assert.equal(globalThis.document.activeElement, prevBtn, 'focus moves to visible opposite stepper when selected tab is off-screen');
+    assert.equal(tabs.scrollLeft, 320, 'scroll position is preserved when transferring focus');
     assert.equal(nextBtn.hidden, true, 'next stepper is hidden at right limit');
     assert.equal(prevBtn.hidden, false, 'prev stepper is visible at right limit');
     assert.ok(
-      events.indexOf('hubTabSkills.focus(true)') < events.indexOf('hubTabNext.hidden=true'),
+      events.indexOf('hubTabPrev.focus(true)') < events.indexOf('hubTabNext.hidden=true'),
       `focus must transfer before hiding nextBtn: ${events.join(', ')}`,
     );
 
-    // Reaching left limit while #hubTabPrev has focus moves focus to selected tab BEFORE hiding #hubTabPrev.
+    // Reaching left limit while selected Skills IS fully visible moves focus to Skills BEFORE hiding #hubTabPrev.
     events.length = 0;
     tabs.scrollLeft = 0;
     globalThis.document = { activeElement: prevBtn };
     UI.prototype._syncHubTabFades.call(fakeUi);
-    assert.equal(globalThis.document.activeElement, selectedTab, 'focus moves to selected tab before hiding prev stepper');
+    assert.equal(globalThis.document.activeElement, skillsTab, 'focus moves to fully visible selected tab before hiding prev stepper');
+    assert.equal(tabs.scrollLeft, 0, 'scroll position remains at left limit');
     assert.equal(prevBtn.hidden, true, 'prev stepper is hidden at left limit');
     assert.equal(nextBtn.hidden, false, 'next stepper is visible at left limit');
     assert.ok(
       events.indexOf('hubTabSkills.focus(true)') < events.indexOf('hubTabPrev.hidden=true'),
+      `focus must transfer before hiding prevBtn: ${events.join(', ')}`,
+    );
+
+    // Reaching left limit while selected Controls is off-screen right moves focus to visible #hubTabNext BEFORE hiding #hubTabPrev.
+    events.length = 0;
+    currentSelected = controlsTab;
+    tabs.scrollLeft = 0;
+    prevBtn.hidden = false;
+    nextBtn.hidden = true;
+    globalThis.document = { activeElement: prevBtn };
+    UI.prototype._syncHubTabFades.call(fakeUi);
+    assert.equal(globalThis.document.activeElement, nextBtn, 'focus moves to visible opposite stepper when selected right tab is off-screen');
+    assert.ok(
+      events.indexOf('hubTabNext.focus(true)') < events.indexOf('hubTabPrev.hidden=true'),
       `focus must transfer before hiding prevBtn: ${events.join(', ')}`,
     );
 

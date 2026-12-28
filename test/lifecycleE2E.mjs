@@ -558,26 +558,52 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await key('KeyI');
     await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub at narrow viewport');
     await waitFor(`(() => { const t = document.querySelector('#panel .hub-tabs'); return t && t.scrollWidth > t.clientWidth + 4 && !document.getElementById('hubTabNext').hidden; })()`, 'Command Hub tab overflow and next stepper');
+    const focusedVisibleInViewport = () => ev(`(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body) return { ok: false, reason: 'body' };
+      const r = a.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const intersectsViewport = r.width > 0 && r.height > 0 && r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh;
+      const tabs = document.querySelector('#panel .hub-tabs');
+      let intersectsTabs = true;
+      if (tabs && tabs.contains(a)) {
+        const tr = tabs.getBoundingClientRect();
+        intersectsTabs = r.left >= tr.left - 1 && r.right <= tr.right + 1;
+      }
+      return {
+        ok: intersectsViewport && intersectsTabs,
+        id: a.id || a.tagName,
+        rect: { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) },
+        viewport: { vw, vh },
+        scrollLeft: tabs ? Math.round(tabs.scrollLeft) : null,
+        maxScroll: tabs ? Math.round(tabs.scrollWidth - tabs.clientWidth) : null,
+        intersectsViewport,
+        intersectsTabs,
+      };
+    })()`);
     await stepHubTabsToLimit('hubTabNext', activate, 1);
     await waitFor(`document.getElementById('hubTabNext').hidden && !document.getElementById('hubTabPrev').hidden`, 'hubTabNext hidden at right overflow limit', 8000);
     const rightFocusIn = await focusIn('panel');
     const rightFocused = await focused();
+    const rightVis = await focusedVisibleInViewport();
     const rightWrap = await wraps('panel');
     check(
-      'lifecycle: stepping hubTabNext to right limit with Enter keeps focus in Hub and preserves Tab wrap',
-      rightFocusIn && rightFocused !== 'BODY' && rightFocused !== 'hubTabNext' && rightWrap.ok,
-      JSON.stringify({ rightFocusIn, rightFocused, rightWrap }),
+      'lifecycle: stepping hubTabNext to right limit with Enter keeps visible focus in Hub and preserves Tab wrap',
+      rightFocusIn && rightFocused !== 'BODY' && rightFocused !== 'hubTabNext' && rightVis.ok && rightVis.scrollLeft >= rightVis.maxScroll - 2 && rightWrap.ok,
+      JSON.stringify({ rightFocusIn, rightFocused, rightVis, rightWrap }),
     );
 
     await stepHubTabsToLimit('hubTabPrev', spaceActivate, -1);
     await waitFor(`document.getElementById('hubTabPrev').hidden && !document.getElementById('hubTabNext').hidden`, 'hubTabPrev hidden at left overflow limit', 8000);
     const leftFocusIn = await focusIn('panel');
     const leftFocused = await focused();
+    const leftVis = await focusedVisibleInViewport();
     const leftWrap = await wraps('panel');
     check(
-      'lifecycle: stepping hubTabPrev to left limit with Space keeps focus in Hub and preserves Tab wrap',
-      leftFocusIn && leftFocused !== 'BODY' && leftFocused !== 'hubTabPrev' && leftWrap.ok,
-      JSON.stringify({ leftFocusIn, leftFocused, leftWrap }),
+      'lifecycle: stepping hubTabPrev to left limit with Space keeps visible focus in Hub and preserves Tab wrap',
+      leftFocusIn && leftFocused !== 'BODY' && leftFocused !== 'hubTabPrev' && leftVis.ok && leftVis.scrollLeft <= 2 && leftWrap.ok,
+      JSON.stringify({ leftFocusIn, leftFocused, leftVis, leftWrap }),
     );
 
     await key('Escape');
