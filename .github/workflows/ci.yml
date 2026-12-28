@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    # Keep in sync with the ignored path patterns in deploy's `Check commit freshness` step.
     paths-ignore:
       - 'README.md'
       - 'AGENTS.md'
@@ -82,6 +83,7 @@ jobs:
     concurrency:
       group: pages-deploy
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -95,30 +97,69 @@ jobs:
     steps:
       - name: Check commit freshness
         id: freshness
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Failed to resolve refs/heads/main SHA (got: '${head_sha}')"
-            exit 1
-          fi
-          if [ "$head_sha" != "$GITHUB_SHA" ]; then
-            msg="Skipping deploy: commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha})."
+          skip_deploy() {
+            local msg="$1"
             echo "$msg"
             if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
               echo "$msg" >> "$GITHUB_STEP_SUMMARY"
             fi
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-          else
+            exit 0
+          }
+          head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Failed to resolve refs/heads/main SHA (got: '${head_sha}')"
+            exit 1
+          fi
+          if [ "$head_sha" = "$GITHUB_SHA" ]; then
             echo "Commit ${GITHUB_SHA} matches refs/heads/main; proceeding with deploy."
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # main advanced past GITHUB_SHA. Check whether any intervening change is
+          # deploy-relevant (i.e. outside on.push.paths-ignore); if only ignored
+          # docs/metadata files changed, no newer push workflow will deploy them.
+          compare_out="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${head_sha}" --jq '
+            "\(.status)\t\(.ahead_by)\t\(.total_commits)\t\(.files | length)",
+            (.files[]? | .filename, (.previous_filename // empty))
+          ')"
+          IFS=$'\t' read -r status ahead_by total_commits files_count <<< "$(printf '%s\n' "$compare_out" | head -n 1)"
+          if [[ ! "$ahead_by" =~ ^[0-9]+$ || ! "$total_commits" =~ ^[0-9]+$ || ! "$files_count" =~ ^[0-9]+$ ]]; then
+            echo "::error::Failed to parse compare response for ${GITHUB_SHA}...${head_sha}"
+            exit 1
+          fi
+          if [ "$status" != "ahead" ]; then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha}; status: ${status})."
+          fi
+          if (( total_commits > 250 || files_count >= 300 )); then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is too far behind refs/heads/main (${head_sha}; ${total_commits} commits, ${files_count} files)."
+          fi
+          if (( files_count == 0 )); then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}) with no net file diff across ${ahead_by} newer commit(s)."
+          fi
+          deploy_relevant_file=""
+          while IFS= read -r changed_path; do
+            [ -z "$changed_path" ] && continue
+            # Keep in sync with on.push.paths-ignore at the top of this workflow.
+            case "$changed_path" in
+              README.md|AGENTS.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|.quality.json|.github/PULL_REQUEST_TEMPLATE.md|docs/*|media/*|.github/ISSUE_TEMPLATE/*)
+                ;;
+              *)
+                deploy_relevant_file="$changed_path"
+                break
+                ;;
+            esac
+          done < <(printf '%s\n' "$compare_out" | tail -n +2)
+          if [ -n "$deploy_relevant_file" ]; then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind deploy-relevant changes on refs/heads/main (${head_sha}; e.g. ${deploy_relevant_file})."
+          fi
+          echo "Commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}), but only paths-ignore files changed; proceeding with deploy."
+          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: steps.freshness.outputs.should_deploy == 'true'
