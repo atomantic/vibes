@@ -835,9 +835,17 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 700, deviceScaleFactor: 1, mobile: false });
   try {
     await click('pauseControlsBtn');
-    check('lifecycle: Pause Controls drawer opens and focuses Back',
-      await ev(`document.getElementById('pauseMenu').classList.contains('show-controls')`) && (await focused()) === 'pauseControlsBack',
+    check('lifecycle: Pause Controls drawer opens at the top and focuses its scroll region',
+      await ev(`document.getElementById('pauseMenu').classList.contains('show-controls')
+        && document.getElementById('pauseMenu').scrollTop === 0
+        && document.getElementById('pauseControls').scrollTop === 0`) && (await focused()) === 'pauseControls',
       await focused());
+    await key('PageDown');
+    check('lifecycle: Pause Controls scrolls by keyboard',
+      await ev(`document.getElementById('pauseControls').scrollTop > 0`),
+      await ev(`String(document.getElementById('pauseControls').scrollTop)`));
+    await key('Tab');
+    check('lifecycle: Pause Controls Back is reachable by Tab', (await focused()) === 'pauseControlsBack', await focused());
     await key('Escape');
     check('lifecycle: Escape closes Pause Controls before unpausing',
       await ev(`window.__lilac.menu.pauseOpen && !document.getElementById('pauseMenu').classList.contains('show-controls')`)
