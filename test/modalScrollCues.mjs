@@ -201,11 +201,27 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
 }
 
 // 5. Landscape Pause Controls keeps scroll at top and orders Back button first
-assert.match(
-  css,
-  /@media\s*\(max-height:\s*520px\)\s*\{[\s\S]*?\.pause-menu\.show-controls\s+\.pause-controls-back\s*\{\s*display:\s*block;\s*order:\s*-1;\s*\}/,
-  'short/landscape viewports must order #pauseControlsBack above the controls table',
-);
+{
+  const mediaStart = css.indexOf('@media (max-height: 520px)');
+  assert.notEqual(mediaStart, -1, 'missing @media (max-height: 520px) block');
+  const openBrace = css.indexOf('{', mediaStart);
+  let depth = 0;
+  let mediaEnd = -1;
+  for (let i = openBrace; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}') {
+      depth--;
+      if (depth === 0) { mediaEnd = i; break; }
+    }
+  }
+  assert.notEqual(mediaEnd, -1, 'unclosed @media (max-height: 520px) block');
+  const shortViewportCss = css.slice(openBrace + 1, mediaEnd);
+  assert.match(
+    shortViewportCss,
+    /\.pause-menu\.show-controls\s+\.pause-controls-back\s*\{\s*display:\s*block;\s*order:\s*-1;\s*\}/,
+    'short/landscape viewports must order #pauseControlsBack above the controls table',
+  );
+}
 {
   const { Menu } = await import('../src/menu.js');
   const origDoc = globalThis.document;
@@ -251,7 +267,7 @@ assert.match(
     Menu.prototype._showPauseControls.call(fakeMenu, false);
     assert.equal(pauseClasses.has('show-controls'), false, 'closing controls removes show-controls class');
     assert.equal(attrs.get('aria-expanded'), false, 'closing controls sets aria-expanded=false');
-    assert.deepEqual(focusCalls[1], { id: 'pauseControlsBtn', opts: { preventScroll: true } }, 'closing controls focuses Controls button with preventScroll: true');
+    assert.deepEqual(focusCalls[1], { id: 'pauseControlsBtn', opts: undefined }, 'closing controls focuses Controls button without preventScroll so it scrolls into view');
   } finally {
     globalThis.document = origDoc;
   }
