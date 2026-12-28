@@ -18,15 +18,19 @@ conventions before changing code.
   `npm run verify:site`; all three must pass (the first two are enforced
   automatically by `.githooks/pre-push` on pushes to `main` when hooks are
   installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
-  `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before
-  deploying.
+  `npm run test:unit`) in parallel with a `fail-fast: false` `e2e` matrix
+  across four shards (`speedrun`, `lifecycle`, `touch`, and `skyrun-fault`
+  running `skyrun,startup-fault`) before `deploy` runs (`needs: [unit, e2e]`).
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
   `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
   `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
-  and subdirectories such as `test/helpers/`) and then runs `test/speedrun.mjs`;
-  no `package.json` edit is needed when adding a test file. Use
-  `npm run test:unit` for fast unit-only runs during iteration and
-  `npm run test:e2e` for the browser playthrough alone.
+  and subdirectories such as `test/helpers/`) and then runs `test/speedrun.mjs`
+  across all five browser suites by default; no `package.json` edit is needed
+  when adding a test file. Use `npm run test:unit` for fast unit-only runs
+  during iteration, `npm run test:e2e` to run all five browser suites locally,
+  or `npm run test:e2e -- --suite <name>` (or `E2E_SUITE=<name>`) to run one
+  or more comma-separated suites (`speedrun`, `lifecycle`, `touch`, `skyrun`,
+  `startup-fault`, or `all`).
 - To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.

@@ -56,23 +56,45 @@ jobs:
 
   e2e:
     if: github.event.action != 'closed'
+    name: E2E (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: speedrun
+            suite: speedrun
+            timeout_minutes: 12
+            speedrun_timeout_ms: 480000
+          - shard: lifecycle
+            suite: lifecycle
+            timeout_minutes: 12
+            speedrun_timeout_ms: 480000
+          - shard: touch
+            suite: touch
+            timeout_minutes: 8
+            speedrun_timeout_ms: 240000
+          - shard: skyrun-fault
+            suite: skyrun,startup-fault
+            timeout_minutes: 8
+            speedrun_timeout_ms: 240000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Speedrun playthrough (headless Chrome)
-        run: npm run test:e2e
+      - name: Run E2E shard (${{ matrix.shard }})
+        run: npm run test:e2e -- --suite ${{ matrix.suite }}
         env:
-          SPEEDRUN_TIMEOUT_MS: 600000
+          E2E_SHARD: ${{ matrix.shard }}
+          SPEEDRUN_TIMEOUT_MS: ${{ matrix.speedrun_timeout_ms }}
           SPEEDRUN_DIAGNOSTICS_DIR: ${{ runner.temp }}/speedrun-diagnostics
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: speedrun-failure-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: speedrun-failure-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/speedrun-diagnostics
           if-no-files-found: ignore
           retention-days: 14

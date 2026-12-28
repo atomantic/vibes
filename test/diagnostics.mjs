@@ -7,11 +7,14 @@ import {
   buildDiagnosticsReport,
   captureFailureScreenshot,
   describeDownstreamSkipReason,
+  E2E_SUITES,
   emitGitHubDiagnostics,
   escapeAnnotationMessage,
   escapeAnnotationProperty,
   formatAnnotations,
   formatStepSummary,
+  formatSuiteLabel,
+  parseSuiteSelection,
   runRequiredDownstreamSuites,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
@@ -297,7 +300,57 @@ try {
     /skipped: 1 page error\(s\) recorded/
   );
 
-  console.log('PASS: diagnostics helpers (14/14 checks)');
+  // 15. Suite selection CLI & E2E_SUITE env parsing
+  assert.deepEqual(parseSuiteSelection([], {}), { suites: E2E_SUITES, suiteArg: 'all', isAll: true });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun'], {}), { suites: ['speedrun'], suiteArg: 'speedrun', isAll: false });
+  assert.deepEqual(parseSuiteSelection(['--suite=touch'], {}), { suites: ['touch'], suiteArg: 'touch', isAll: false });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'skyrun,startup-fault'], {}), {
+    suites: ['skyrun', 'startup-fault'],
+    suiteArg: 'skyrun,startup-fault',
+    isAll: false,
+  });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'skyrun', '--suite=startup-fault', '--suite', 'skyrun'], {}), {
+    suites: ['skyrun', 'startup-fault'],
+    suiteArg: 'skyrun,startup-fault',
+    isAll: false,
+  });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'all'], {}), { suites: E2E_SUITES, suiteArg: 'all', isAll: true });
+  assert.deepEqual(parseSuiteSelection([], { E2E_SUITE: 'lifecycle' }), {
+    suites: ['lifecycle'],
+    suiteArg: 'lifecycle',
+    isAll: false,
+  });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'touch'], { E2E_SUITE: 'lifecycle' }), {
+    suites: ['touch'],
+    suiteArg: 'touch',
+    isAll: false,
+  });
+  assert.throws(() => parseSuiteSelection(['--suite'], {}), /--suite requires a value/);
+  assert.throws(() => parseSuiteSelection(['--suite='], {}), /--suite requires a value/);
+  assert.throws(() => parseSuiteSelection(['--suite', '--headed'], {}), /--suite requires a value/);
+  assert.throws(() => parseSuiteSelection(['--suite', 'unknown-suite'], {}), /Unknown E2E suite "unknown-suite"/);
+  assert.throws(() => parseSuiteSelection(['--suite', 'speedrun,'], {}), /Invalid empty suite/);
+
+  // 16. Shard and suite labels appear in diagnostics JSON and step summary
+  assert.equal(formatSuiteLabel({ shard: 'skyrun-fault', suite: 'skyrun,startup-fault' }), 'skyrun-fault (skyrun,startup-fault)');
+  assert.equal(formatSuiteLabel({ shard: 'speedrun', suite: 'speedrun' }), 'speedrun');
+  assert.equal(formatSuiteLabel({ shard: null, suite: 'touch' }), 'touch');
+  const shardPayload = buildDiagnosticsReport({
+    reason: 'checks_failed',
+    phase: 'skyrun',
+    shard: 'skyrun-fault',
+    suite: 'skyrun,startup-fault',
+    report: { checks: [], total: 1, passed: 0, failed: 1 },
+    skyChecks: [{ name: 'Sky Run: picker', ok: false, detail: 'missing card' }],
+    elapsedMs: 900,
+  });
+  assert.equal(shardPayload.shard, 'skyrun-fault');
+  assert.equal(shardPayload.suite, 'skyrun,startup-fault');
+  const shardSummary = formatStepSummary(shardPayload);
+  assert.match(shardSummary, /## SoliStation E2E Failure Summary \(skyrun-fault \(skyrun,startup-fault\)\)/);
+  assert.match(shardSummary, /- \*\*Shard \/ Suite:\*\* `skyrun-fault \(skyrun,startup-fault\)`/);
+
+  console.log('PASS: diagnostics helpers (16/16 checks)');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

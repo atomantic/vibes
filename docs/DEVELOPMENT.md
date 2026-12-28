@@ -96,13 +96,18 @@ collision, tether and all five sensor nodes) and the campaign finale. It needs
 a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. The run
 also fails if any geometry clips within 0.5 m in front of a screen.
 
-GitHub Actions runs two parallel CI jobs on every pull request and on pushes to
+GitHub Actions runs parallel CI jobs on every pull request and on pushes to
 `main` that change files outside the `paths-ignore` list in
 [the workflow](../.github/workflows/ci.yml) (docs, media and issue templates
 are skipped): `unit` (`npm run check`, `npm run verify:site`, and
-`npm run test:unit`) and `e2e` (`npm run test:e2e`). On pushes to `main`,
-`deploy` waits for both `unit` and `e2e` to pass. On slow, software-rendered
-machines raise the runner's time budgets:
+`npm run test:unit`) and an `e2e` matrix (`fail-fast: false`) sharded across
+`speedrun`, `lifecycle`, `touch`, and `skyrun-fault` (`skyrun,startup-fault`).
+On pushes to `main`, `deploy` waits for `unit` and every `e2e` shard to pass.
+Locally, run all five browser suites with `npm run test:e2e`, or isolate one
+or more suites with `npm run test:e2e -- --suite <name>` (accepting `all` or
+comma-separated `speedrun`, `lifecycle`, `touch`, `skyrun`, `startup-fault`,
+with `E2E_SUITE` env fallback). On slow, software-rendered machines raise the
+runner's time budgets:
 
 | Variable | Default | Bounds |
 | --- | --- | --- |

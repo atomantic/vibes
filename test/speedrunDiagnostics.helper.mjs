@@ -6,7 +6,79 @@ import { join } from 'node:path';
 
 export const DEFAULT_FAILURE_SCREENSHOT_MS = 15000;
 export const MAX_GITHUB_ANNOTATIONS = 10;
+export const E2E_SUITES = ['speedrun', 'lifecycle', 'touch', 'skyrun', 'startup-fault'];
+const VALID_SUITE_SET = new Set(E2E_SUITES);
 const MAX_SUMMARY_ITEMS = 50;
+
+/**
+ * Parses `--suite <value>` / `--suite=<value>` CLI arguments with an `E2E_SUITE`
+ * environment variable fallback. Supports `all` (default) or a comma-separated
+ * list of suite names (`speedrun`, `lifecycle`, `touch`, `skyrun`, `startup-fault`).
+ */
+export function parseSuiteSelection(argv = [], env = {}) {
+  const rawTokens = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--suite') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) {
+        throw new Error(`--suite requires a value (all or comma-separated: ${E2E_SUITES.join(', ')})`);
+      }
+      rawTokens.push(next);
+    } else if (arg.startsWith('--suite=')) {
+      const value = arg.slice('--suite='.length);
+      if (!value.trim()) {
+        throw new Error(`--suite requires a value (all or comma-separated: ${E2E_SUITES.join(', ')})`);
+      }
+      rawTokens.push(value);
+    }
+  }
+
+  if (rawTokens.length === 0) {
+    const envRaw = String(env?.E2E_SUITE || '').trim();
+    if (!envRaw) {
+      return { suites: [...E2E_SUITES], suiteArg: 'all', isAll: true };
+    }
+    rawTokens.push(envRaw);
+  }
+
+  const names = [];
+  let includeAll = false;
+  for (const token of rawTokens) {
+    const parts = token.split(',').map((s) => s.trim().toLowerCase());
+    for (const part of parts) {
+      if (!part) {
+        throw new Error(`Invalid empty suite in --suite value "${token}" (valid: all, ${E2E_SUITES.join(', ')})`);
+      }
+      if (part === 'all') {
+        includeAll = true;
+      } else if (VALID_SUITE_SET.has(part)) {
+        if (!names.includes(part)) names.push(part);
+      } else {
+        throw new Error(`Unknown E2E suite "${part}" (valid: all, ${E2E_SUITES.join(', ')})`);
+      }
+    }
+  }
+
+  if (includeAll || names.length === 0) {
+    return { suites: [...E2E_SUITES], suiteArg: 'all', isAll: true };
+  }
+  const isAll = names.length === E2E_SUITES.length && E2E_SUITES.every((s) => names.includes(s));
+  return {
+    suites: names,
+    suiteArg: isAll ? 'all' : names.join(','),
+    isAll,
+  };
+}
+
+export function formatSuiteLabel({ shard = null, suite = null } = {}) {
+  const cleanShard = shard ? String(shard).trim() : '';
+  const cleanSuite = suite ? String(suite).trim() : '';
+  if (cleanShard && cleanSuite && cleanShard !== cleanSuite) {
+    return `${cleanShard} (${cleanSuite})`;
+  }
+  return cleanShard || cleanSuite || '';
+}
 
 export function escapeAnnotationMessage(value) {
   return String(value ?? '')
@@ -189,6 +261,8 @@ export async function captureFailureScreenshot({
 export function buildDiagnosticsReport({
   reason = 'checks_failed',
   phase = 'unknown',
+  suite = null,
+  shard = null,
   error = null,
   report = null,
   skyChecks = [],
@@ -207,11 +281,15 @@ export function buildDiagnosticsReport({
   const total = typeof report?.total === 'number' ? report.total : allChecks.length;
   const passed = typeof report?.passed === 'number' ? report.passed : allChecks.filter((c) => c.ok).length;
   const failed = typeof report?.failed === 'number' ? report.failed : failedChecks.length;
+  const cleanSuite = suite ? String(suite).trim() : null;
+  const cleanShard = shard ? String(shard).trim() : null;
 
   return {
     ok: false,
     reason,
     phase,
+    ...(cleanShard ? { shard: cleanShard } : {}),
+    ...(cleanSuite ? { suite: cleanSuite } : {}),
     timestamp: new Date().toISOString(),
     elapsedMs: Math.max(0, Math.round(elapsedMs)),
     error: error ? String(error) : null,
@@ -291,9 +369,14 @@ function formatBulletList(items, formatItem) {
 }
 
 export function formatStepSummary(payload) {
+  const label = formatSuiteLabel({ shard: payload.shard, suite: payload.suite });
+  const heading = label
+    ? `## SoliStation E2E Failure Summary (${label})`
+    : '## SoliStation E2E Failure Summary';
   const lines = [
-    '## SoliStation E2E Failure Summary',
+    heading,
     '',
+    ...(label ? [`- **Shard / Suite:** \`${label}\``] : []),
     `- **Reason:** \`${payload.reason}\` (phase: \`${payload.phase}\`)`,
     `- **Elapsed:** ${payload.elapsedMs} ms`,
     `- **Checks:** ${payload.summary.passed}/${payload.summary.total} passed, ${payload.summary.failed} failed`,
