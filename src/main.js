@@ -5182,9 +5182,12 @@ function stepSimulation(dt, fadeDt, t) {
     && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
   const visorReady = visorAllowed();
   if (!visorReady) controls.adsTouch = false; // walked indoors, say: the button goes, so the visor closes with it
-  if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
-  spaceCombat.update(live, {
-    active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,
+  // Update combat once before deriving the touch context (the orbital
+  // subsystem is absent on a cold surface boot). Keep the current-frame
+  // combat state for the missile/docking affordances.
+  if (deepSpace?.active) flySurvey(shuttleAirborne ? live : 0, t);
+  spaceCombat?.update(live, {
+    active: shuttleAirborne && !deepSpace?.active && !aboard && shuttle.space > 0.35,
     shuttle,
     camera,
   });
@@ -5200,12 +5203,6 @@ function stepSimulation(dt, fadeDt, t) {
     shuttleWeapon: spaceMiner?.weapon || 'cannon',
     shuttleCockpit: Boolean(shuttle?.cockpit),
     shuttleCombat: Boolean(spaceCombat?.engaged),
-  });
-  if (deepSpace?.active) flySurvey(shuttleAirborne ? live : 0, t);
-  spaceCombat?.update(live, {
-    active: shuttleAirborne && !deepSpace?.active && !aboard && shuttle.space > 0.35,
-    shuttle,
-    camera,
   });
   if (spaceCombat?.engaged && !spaceCombat.flagship.engaged) pip?.react('raiderAlert');
   spaceMiner?.update(live, {

@@ -2,11 +2,7 @@
 // is on, and the pack window (B) with its slots and workbench.
 import { isTouch } from './touchText.js';
 import { GEAR, ITEMS, TOOLS } from './inventory.js';
-let packViewPromise = null;
-const loadPackView = () => (packViewPromise ??= import('./packView.js').catch((err) => {
-  packViewPromise = null;
-  throw err;
-}));
+import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { itemArt, frameArt } from './packArt.js';
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +51,12 @@ export class KitHud {
     this.fire = $('fireBtn');
     this.view = null;
     this._packArgs = [$('packBody'), pack, on];
+    this._loadPackView = createTerminalLoader(async () => {
+      const { PackView } = await import('./packView.js');
+      return new PackView(...this._packArgs);
+    }, 'Field Pack');
+    this._packUnavailable = false;
+    this._packRenderPromise = null;
     this.aimText = document.createElement('span');
     this.aimBar = document.createElement('span');
     this.aimBar.className = 'aim-bar';
@@ -248,21 +250,38 @@ export class KitHud {
   }
 
   preload() {
+    if (this._packUnavailable) return Promise.resolve(null);
     if (this.view) return Promise.resolve(this.view);
-    return loadPackView().then(({ PackView }) => {
-      this.view ??= new PackView(...this._packArgs);
-      return this.view;
+    return this._loadPackView().then((view) => {
+      if (view) this.view = view;
+      else this._packUnavailable = true;
+      return view;
     });
   }
 
   render() {
-    if (this.view) {
-      this.view.open();
-      return;
-    }
-    this.preload().then((view) => {
-      if (!$('packModal').hidden) view.open();
-    });
+    const body = this._packArgs[0];
+    const unavailable = 'Field Pack unavailable. Reload SoliStation to try again.';
+    const fail = (err) => {
+      if (!this._packUnavailable && err) console.warn('Field Pack render unavailable:', err);
+      this._packUnavailable = true;
+      this.view = null;
+      renderOptionalStatus(body, unavailable);
+    };
+    const open = () => {
+      try { this.view.open(); }
+      catch (err) { fail(err); }
+    };
+    if (this._packUnavailable) { renderOptionalStatus(body, unavailable); return; }
+    if (this.view) { open(); return; }
+    renderOptionalStatus(body, 'Loading Field Pack…');
+    if (this._packRenderPromise) return this._packRenderPromise;
+    this._packRenderPromise = this.preload().then((view) => {
+      if ($('packModal')?.hidden !== false) return;
+      if (view) open();
+      else fail();
+    }).finally(() => { this._packRenderPromise = null; });
+    return this._packRenderPromise;
   }
 }
 

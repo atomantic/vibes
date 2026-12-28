@@ -146,3 +146,16 @@ export function releaseFocus(root, { restore = true } = {}) {
   }
   return returnTo;
 }
+
+// Toggle .fade-top and .fade-bottom classes on a vertically scrollable container
+// based on whether content extends past its visible top or bottom edges.
+export function syncScrollFade(el) {
+  if (!el) return { canUp: false, canDown: false };
+  const maxScroll = el.scrollHeight - el.clientHeight;
+  const canUp = maxScroll > 2 && el.scrollTop > 2;
+  const canDown = maxScroll > 2 && el.scrollTop < maxScroll - 2;
+  el.classList.toggle('fade-top', canUp);
+  el.classList.toggle('fade-bottom', canDown);
+  return { canUp, canDown };
+}
+

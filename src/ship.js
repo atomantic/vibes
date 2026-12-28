@@ -372,8 +372,9 @@ export function buildShip(scene, {
         const contour = new THREE.LineSegments(mergeGeometries(lines), bank.ink);
         contour.layers.set(1);
         root.add(contour);
-        for (const g of lines) g.dispose();
-      });
+      }).catch((err) => {
+        console.warn('Optional ship ink unavailable; keeping the hull:', err);
+      }).finally(() => { for (const g of lines) g.dispose(); });
     }
     modelCache.set(classId, root);
     if (classId === activeClassId) {

@@ -67,23 +67,32 @@ export function scheduleInkEdges(tasks, { budgetMs = 4, onEdge = null } = {}) {
   if (!tasks.length) return Promise.resolve();
   return new Promise((resolve) => {
     let idx = 0;
+    let warned = false;
     const runSlice = () => {
       const start = performance.now();
       while (idx < tasks.length) {
         const task = tasks[idx++];
-        const edges = new THREE.EdgesGeometry(task.geo, task.inkAngle);
-        if (task.disposeGeo) task.geo.dispose();
-        if (edges.attributes.position.count > 0) {
-          if (task.matrix) edges.applyMatrix4(task.matrix);
-          if (onEdge) {
-            onEdge(edges, task);
-          } else {
-            const lines = new THREE.LineSegments(edges, task.inkMaterial);
-            if (task.layer !== undefined) lines.layers.set(task.layer);
-            task.target.add(lines);
+        let edges = null;
+        try {
+          try { edges = new THREE.EdgesGeometry(task.geo, task.inkAngle); }
+          finally { if (task.disposeGeo) task.geo.dispose(); }
+          if (edges.attributes.position.count > 0) {
+            if (task.matrix) edges.applyMatrix4(task.matrix);
+            if (onEdge) {
+              onEdge(edges, task);
+            } else {
+              const lines = new THREE.LineSegments(edges, task.inkMaterial);
+              if (task.layer !== undefined) lines.layers.set(task.layer);
+              task.target.add(lines);
+            }
+            edges = null; // ownership transferred to the renderer/collector
           }
-        } else {
-          edges.dispose();
+        } catch (err) {
+          // A failed optional contour in an rAF callback must not leave the
+          // enclosing promise pending or stop the scene. Keep the solid model.
+          if (!warned) { warned = true; console.warn('Optional GLB ink unavailable:', err); }
+        } finally {
+          edges?.dispose();
         }
         if (idx < tasks.length && performance.now() - start >= budgetMs) {
           nextSlice(runSlice);

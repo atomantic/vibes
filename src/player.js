@@ -399,8 +399,10 @@ export class PlayerRig {
     }
     this._glbPromise = loadGLB(this._glbUrl, this._glbOpts())
       .then((res) => this._mountGLBParts(res.parts))
-      .catch(() => {
-        this._glbPromise = null;
+      .catch((err) => {
+        // Keep the settled promise: update() runs every frame. A permanently
+        // unavailable model retains the procedural suit until a full reload.
+        console.warn('Exo-Suit GLB unavailable; using procedural suit:', err);
         return false;
       });
     return this._glbPromise;

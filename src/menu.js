@@ -2,7 +2,7 @@
 // rendering behind them. While either is open the body carries `menu-open`,
 // which the rest of the UI treats like an open modal.
 
-import { trapFocus, releaseFocus } from './focusTrap.js';
+import { trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
 import { getMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -115,6 +115,14 @@ export class Menu {
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
     });
+    this._pauseControlsEl = $('pauseControls');
+    this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
+    this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
+    window.addEventListener('resize', this._syncPauseControlsFade);
+    if (typeof ResizeObserver !== 'undefined' && this._pauseControlsEl) {
+      this._pauseControlsRO = new ResizeObserver(this._syncPauseControlsFade);
+      this._pauseControlsRO.observe(this._pauseControlsEl);
+    }
   }
 
   _renderControlsTable() {
@@ -126,6 +134,7 @@ export class Menu {
       el.innerHTML = `<table><thead><tr><th scope="col">Action</th><th scope="col">${isTouch ? 'Touch' : 'Keyboard'}</th><th scope="col">${padCol}</th></tr></thead><tbody>${
         rows.map(([a, k, g, t]) => `<tr><td>${a}</td><td>${isTouch ? t : k}</td><td>${g}</td></tr>`).join('')}</tbody></table>`;
     }
+    this._syncPauseControlsFade?.();
   }
 
   setPadProfile(profile, name = '') {
@@ -155,6 +164,11 @@ export class Menu {
     this.pauseEl.classList.toggle('show-controls', on);
     document.getElementById('pauseControlsBtn').setAttribute('aria-expanded', on);
     document.getElementById(on ? 'pauseControlsBack' : 'pauseControlsBtn').focus();
+    if (on) {
+      if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
+      this._syncPauseControlsFade?.();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
+    }
   }
 
   // Gamepad B: close whichever Controls drawer is showing, returning focus to
@@ -341,7 +355,12 @@ export class Menu {
     this.pauseEl.classList.remove('show-controls');
     document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', 'false');
     this._sync();
-    if (on) trapFocus(this.pauseEl, { initial: document.getElementById('pauseResume') });
+    if (on) {
+      if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
+      trapFocus(this.pauseEl, { initial: document.getElementById('pauseResume') });
+      this._syncPauseControlsFade?.();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
+    }
     else releaseFocus(this.pauseEl);
   }
 
