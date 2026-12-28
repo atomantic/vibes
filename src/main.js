@@ -791,21 +791,29 @@ function toggleVehicle(kind) {
 }
 
 function capturePhoto({ download = true } = {}) {
-  if (!renderer || !post || faulted || contextLost) return null;
+  const fail = (reason) => {
+    ui?.showToast?.('PHOTO CAPTURE FAILED', reason, 'amber');
+    return null;
+  };
+  if (!renderer || !post || faulted || contextLost) {
+    return fail('Graphics renderer is unavailable right now');
+  }
   try {
     post.render(simTime);
   } catch (err) {
     console.warn('Photo capture render failed', err);
-    return null;
+    return fail('Could not render the frame for capture');
   }
   let url;
   try {
     url = canvas.toDataURL('image/png');
   } catch (err) {
     console.warn('Photo capture failed', err);
-    return null;
+    return fail('Could not export the canvas image');
   }
-  if (typeof url !== 'string' || !url.startsWith('data:image/png')) return null;
+  if (typeof url !== 'string' || !url.startsWith('data:image/png')) {
+    return fail('Canvas returned an invalid PNG image');
+  }
   photoCount += 1;
   ui?.setPhotoCount?.(photoCount);
   sound?.play('shutter', { gain: 0.9 });
@@ -992,7 +1000,8 @@ function startFade(teleport) {
   if (fade) return;
   fade = { phase: 'out', t: 0, teleport };
   controls.frozen = true;
-  controls.keys.clear();
+  controls?.resetInput();
+  ui?.releaseHeldTouch();
 }
 
 const STARCATCH_ACTION = { label: 'STARCATCH', run: () => catchMeteor() };
@@ -3655,7 +3664,11 @@ async function build() {
     // Closing Pause with Esc must not request pointer lock: Esc is also the
     // browser's own pointer-lock exit key, so requesting lock here races with
     // Chromium dropping lock and firing pointerlockchange -> setPaused(true).
-    if (menu.pauseOpen) { setPaused(false, { lock: false }); return; }
+    if (menu.pauseOpen) {
+      if (menu.closeControls()) { e.preventDefault(); return; }
+      setPaused(false, { lock: false });
+      return;
+    }
     if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
     if (ui.photoMode) { ui.togglePhotoMode(false); return; }
     setPaused(true);
