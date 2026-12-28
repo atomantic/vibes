@@ -916,6 +916,7 @@ await withFixture(
 if (process.platform !== 'win32') {
   await withFixture(
     {
+      'package.json': JSON.stringify({ type: 'module' }),
       'broken.js': 'export const x = (\n',
       'valid.js': 'export const x = 1;\n',
     },
