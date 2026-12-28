@@ -399,30 +399,12 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       delete window.__codexPagesCleanup;
     };
   })()`);
-  let codexAfterDown = codexBefore;
-  let codexAttempts = 0;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    codexAttempts = attempt;
-    if (attempt > 1) await waitForFrames(1);
-    const current = await readCodexState();
-    if (!current.modalVisible || current.activeElement !== 'codexBody' || !current.overflow) {
-      codexAfterDown = current;
-      continue;
-    }
-    await ev(`window.__codexPages = []`);
-    await key('PageDown');
-    codexAfterDown = await readCodexState();
-    if (codexAfterDown.scrollTop <= codexBefore.scrollTop) {
-      await waitForFrames(1);
-      codexAfterDown = await readCodexState();
-    }
-    if (codexAfterDown.scrollTop > codexBefore.scrollTop) break;
-  }
+  await key('PageDown');
+  const codexAfterDown = await readCodexState();
   const codexScrollDetail = JSON.stringify({
     codexTabFocus,
     codexBodyFocus,
     ready: codexReady,
-    attempts: codexAttempts,
     before: codexBefore.scrollTop,
     activeElement: codexAfterDown.activeElement,
     focusVisible: codexBefore.focusVisible,
