@@ -2747,6 +2747,10 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   .topbar { gap: 8px; padding-left: max(10px, var(--sl)); padding-right: max(8px, var(--sr)); }
   .top-actions { gap: 4px; }
   .top-actions .pill-btn { padding: 4px 7px; letter-spacing: 0.08em; }
+  #app:has(.mission-card:not([hidden])) .zone-banner {
+    left: calc((100vw - min(272px, 30vw) - 16px) / 2);
+    max-width: calc(100vw - min(272px, 30vw) - 48px);
+  }
 }
 .codex-head, .codex-tabs, .codex-stats { flex-shrink: 0; }
 .codex-body { scrollbar-color: #716390 #201a30; scrollbar-width: thin; }
