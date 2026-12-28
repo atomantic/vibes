@@ -2813,19 +2813,20 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       if (!dustFront) {
         record('World: Serath Wind Drift streams across the open frontier', false, 'dust layer missing');
       } else {
-        const snapshot = dustFront.geometry.attributes.position.array.slice();
+        const beforeDrift = life.dustDriftT ?? 0;
+        const beforeX = life.dustFrontX?.(0);
         simStep(0.05);
         await nextFrame();
-        const live = dustFront.geometry.attributes.position.array;
+        const afterDrift = life.dustDriftT ?? 0;
+        const afterX = life.dustFrontX?.(0);
         // Require the x drift specifically — the gentle vertical bob alone
         // must not satisfy the guard (a frozen drift behind a living bob is
         // what the guard exists to catch).
-        let moved = false;
-        for (let i = 0; i < live.length; i += 3) if (Math.abs(live[i] - snapshot[i]) > 1e-6) { moved = true; break; }
+        const moved = afterDrift > beforeDrift + 1e-6 && Number.isFinite(afterX) && Math.abs(afterX - beforeX) > 1e-6;
         record(
           'World: Serath Wind Drift streams across the open frontier',
           dustFront.visible && (life?.dustFrontOpacity ?? 0) > 0.12 && moved,
-          `opacity=${(life?.dustFrontOpacity ?? 0).toFixed(2)} visible=${dustFront.visible} moved=${moved}`,
+          `opacity=${(life?.dustFrontOpacity ?? 0).toFixed(2)} visible=${dustFront.visible} drift=${(afterDrift - beforeDrift).toFixed(4)} moved=${moved}`,
         );
       }
     } catch (err) {

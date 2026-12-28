@@ -1058,14 +1058,30 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // dust motes drifting in the window light
   const moteCount = 360;
   const motePos = new Float32Array(moteCount * 3);
+  const moteIdx = new Float32Array(moteCount);
   for (let i = 0; i < moteCount; i++) {
     motePos[i * 3] = r.range(-7, 7);
     motePos[i * 3 + 1] = r.range(0.6, 4.6);
     motePos[i * 3 + 2] = r.range(-7.6, -2.2);
+    moteIdx[i] = i;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-  const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({ color: 0xf6eefc, size: 0.05, map: moteTexture(), transparent: true, opacity: 0.55, depthWrite: false, alphaTest: 0.02 }));
+  moteGeo.setAttribute('aIndex', new THREE.BufferAttribute(moteIdx, 1));
+  const moteUniforms = { uTime: { value: 0 } };
+  const moteMat = new THREE.PointsMaterial({ color: 0xf6eefc, size: 0.05, map: moteTexture(), transparent: true, opacity: 0.55, depthWrite: false, alphaTest: 0.02 });
+  moteMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, moteUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aIndex;\nuniform float uTime;')
+      .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+        transformed.x += sin(uTime * 0.3 + aIndex) * 0.25;
+        transformed.y += sin(uTime * 0.5 + aIndex * 1.7) * 0.18;
+        transformed.z += cos(uTime * 0.27 + aIndex * 0.6) * 0.25;`);
+  };
+  moteMat.customProgramCacheKey = () => 'ambient-bay-motes';
+  const motes = new THREE.Points(moteGeo, moteMat);
+  motes.userData.uniforms = moteUniforms;
   motes.layers.set(1);
   motes.frustumCulled = false;
   group.add(motes);
