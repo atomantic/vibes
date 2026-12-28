@@ -2428,6 +2428,9 @@ export class UI {
   setHubTab(tab) {
     const valid = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
     if (!valid.includes(tab)) return;
+    if (tab !== 'settings') this._disarmResetAll?.();
+    const focusedPane = document.activeElement?.closest('.hub-pane');
+    const focusLeavesPane = focusedPane && focusedPane.dataset.hubPane !== tab;
     this.hubTab = tab;
     const focusedTab = document.activeElement?.closest('.hub-tab');
     const body = this.$('hubBody');
@@ -2438,7 +2441,9 @@ export class UI {
       btn.tabIndex = active ? 0 : -1;
       if (active) {
         body?.setAttribute('aria-labelledby', btn.id);
-        if (focusedTab && this.panel.contains(focusedTab)) btn.focus({ preventScroll: true });
+        if ((focusedTab && this.panel.contains(focusedTab)) || focusLeavesPane) {
+          btn.focus({ preventScroll: true });
+        }
       }
     });
     this.panel?.querySelectorAll('.hub-pane').forEach((pane) => {
