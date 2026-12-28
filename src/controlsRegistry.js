@@ -568,7 +568,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: 'Mission help · pause',
       keyboard: '? · Esc',
-      gamepad: () => `${MENU_LABELS.commandHub} → World · Pause`,
+      gamepad: (g) => `${g.Guide} · ${MENU_LABELS.commandHub} → Pause & Title Menu`,
       touch: 'Pause menu · ❚❚',
     },
     help: {

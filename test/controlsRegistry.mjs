@@ -67,6 +67,13 @@ const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'u
   assert.equal(menuActions.size, menuRows.length, 'menu control rows have unique actions');
   assert.ok(menuRows.some(([, k]) => /\bTab\b/.test(k)), 'menu controls list Tab for Codex');
   assert.ok(menuRows.some(([a, k]) => a.includes('Command Hub') && /\bI\b/.test(k)), 'menu controls list I as Command Hub');
+  const helpPauseRow = menuRows.find(([action]) => action === 'Mission help · pause');
+  assert.ok(helpPauseRow, 'menu controls include Mission help and pause');
+  for (const [profile, glyph] of [['xbox', 'Guide'], ['playstation', 'PS'], ['nintendo', 'Home']]) {
+    const row = getMenuControlRows(profile).find(([action]) => action === 'Mission help · pause');
+    assert.ok(row?.[2].includes(glyph), `${profile} Mission help row includes its Guide glyph`);
+    assert.ok(row?.[2].includes('Command Hub → Pause & Title Menu'), `${profile} Mission help row names the Pause menu path`);
+  }
 
   const helpKb = getHelpControlRows('keyboard');
   const helpTouch = getHelpControlRows('touch');

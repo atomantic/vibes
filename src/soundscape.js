@@ -58,7 +58,7 @@ export class Soundscape {
     this.pending.set(name, task);
   }
 
-  shot(name, level, rate = 1, dest = this.mix.effects) {
+  shot(name, level, rate = 1, dest = this.mix.effects, onEnded = null) {
     const buffer = this.buffers.get('foley');
     if (!buffer || level <= 0) return false;
     const slice = typeof name === 'number' ? BOOTS[name] : SHOTS[name];
@@ -70,7 +70,11 @@ export class Soundscape {
     src.buffer = buffer;
     src.playbackRate.value = rate;
     src.connect(gain).connect(dest);
-    src.onended = () => { src.disconnect(); gain.disconnect(); };
+    src.onended = () => {
+      src.disconnect();
+      gain.disconnect();
+      onEnded?.();
+    };
     src.start(this.ctx.currentTime, start, duration);
     return true;
   }

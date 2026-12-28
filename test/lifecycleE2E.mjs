@@ -219,8 +219,23 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   for (const mode of ['walk', 'cinematic', 'gaze']) {
     const combat = mode === 'walk';
     const route = combat ? 'Combat start' : mode === 'cinematic' ? 'Cinematic drift' : 'Window gaze';
+    if (combat) {
+      const lazyBase = await ev(`!window.__lilac.baseBuild`);
+      check('lifecycle: cold Title leaves BaseBuilder unloaded', lazyBase);
+      await ev(`localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(JSON.stringify([{ kind: 'beacon', x: 10, z: 12 }]))})`);
+    }
     await click('titleNew');
     await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route, loadMs);
+    if (combat) {
+      const resetBase = await ev(`({
+        saved: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+        loaded: Boolean(window.__lilac.baseBuild),
+        items: window.__lilac.baseBuild?.items.length ?? null,
+      })`);
+      check('lifecycle: New clears base tech written after lazy Title boot',
+        resetBase.saved === null && resetBase.loaded && resetBase.items === 0,
+        JSON.stringify(resetBase));
+    }
     if (combat) {
       await press('Escape');
       await waitFor('window.__lilac.menu.pauseOpen', 'Pause during the opening');
@@ -1426,21 +1441,24 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       && afterFail.faultHidden,
       JSON.stringify({ bayBeforeFail, failedStarshipHits, afterFail }));
 
-    // Retry the exact same transit; now starship.js succeeds and player arrives aboard Shearwater.
+    // Let the destination finish loading, then drive the fade in simulation steps.
     await ev(`window.__lilac.goTo('starship')`);
-    await waitFor('!window.__lilac.fading && window.__lilac.controls.pos.y > 2000 && window.__lilac.controls.zone === "concourse"', 'retry transit to Shearwater');
+    await waitFor('Boolean(window.__lilac.starship)', 'Shearwater assets after retry', loadMs);
     const afterRetry = await ev(`(() => {
-      const { controls, starship } = window.__lilac;
+      const l = window.__lilac;
+      for (let i = 0; i < 120 && l.fading; i++) l.tickWorld(1 / 30);
       return {
-        y: controls.pos.y,
-        zone: controls.zone,
-        starship: Boolean(starship),
+        y: l.controls.pos.y,
+        zone: l.controls.zone,
+        starship: Boolean(l.starship),
+        fading: l.fading,
         faultHidden: Boolean(document.getElementById('fault')?.hidden),
       };
     })()`);
     check('lifecycle: retrying transit after transient import failure succeeds',
       allowedStarshipHits >= 1
       && afterRetry.starship
+      && !afterRetry.fading
       && afterRetry.y > 2000
       && afterRetry.zone === 'concourse'
       && afterRetry.faultHidden,

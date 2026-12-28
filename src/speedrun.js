@@ -4333,6 +4333,8 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         failed.length === 0 && hadDirtyState,
         failed.length ? `post-reset: ${failed.join(', ')}` : hadDirtyState ? 'torn down: codex/finale/toys/life' : 'already pristine (nothing to reset!)',
       );
+    } else {
+      record('Reset: New expedition section present', false, 'resetExpedition missing from speedrun context');
     }
 
     // =========================================================================

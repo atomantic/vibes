@@ -188,6 +188,7 @@ let arcadeCam = null; // { pos, look } while seated at an in-station arcade cabi
 let saveAcc = 0;
 let saveClearedExternally = false; // another tab erased the expedition: see codex.onReload and build()'s storage listener
 const SAVE_KEY = 'solistation-save-v1';
+const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, trophyLight, evaLampLight;
 let rover, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
@@ -1936,7 +1937,8 @@ function resetExpedition() {
   biomes?.reset();
   nurseryHinted = false;
   visorScanner?.reset();
-  baseBuild?.clearAll();
+  if (baseBuild) baseBuild.clearAll();
+  else if (!speedrunActive) storage.removeItem(BASE_SAVE_KEY);
   roverTurretCool = 0;
   roverRamCool = 0;
   ui?.setWeather?.(null);
@@ -4263,7 +4265,7 @@ async function build() {
 
   syncWorldFromCodex(); // restore the saved expedition
   if (codex.dispatches.has('tracking')) loadLastLight().then((loaded) => { if (loaded) refreshProgress(); });
-  if (!speedrunActive && storage.getItem('solistation-base-v1').value) {
+  if (!speedrunActive && storage.getItem(BASE_SAVE_KEY).value) {
     await ensureBaseBuild();
   }
 
