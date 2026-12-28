@@ -157,6 +157,10 @@ index.html        page shell, import map, HUD, panel & codex markup
 styles.css        UI, compass, reticle, codex & photo-mode styling
 serve.js          zero-dependency static dev server
 src/main.js       bootstraps renderer, builds world, runs loop & interactions
+src/worldData.js  lightweight world constants and zone tables, so boot avoids heavy modules
+src/warmup.js     frame-budgeted shader warmup queue
+src/optionalView.js  load-once wrapper and fallback status for optional UI modules
+src/positionRestore.js  locks input and saving until a saved position is restored
 src/glbLoader.js  loads the committed glTF models in src/assets/
 src/assets/       Blender-built exosuit and ship models used by the game
 scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender
@@ -249,6 +253,7 @@ src/post.js       normal/depth pass plus ink, masked bloom, vignette, exposure, 
 src/controls.js   walking, seated view, vehicle modes, storey-aware collision
 src/controlsRegistry.js  control labels, menu names and input-aware hint strings
 src/ui.js         panel, reticle, compass, zone banner, codex modal, touch HUD
+src/notifications.js  game-clock HUD notice timing, priorities and photo capture
 src/audio.js      Web Audio mixer, room reverb, generated beds, footsteps, synth pad and cue routing
 src/soundscape.js demand loading, scene transitions, music levels, looping beds and foley playback
 src/sound/        optional music, environmental loops and a mono effects reel
