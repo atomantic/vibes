@@ -614,7 +614,7 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   border-color: var(--branch-color, var(--cyan));
 }
 .skill-node.locked, .skill-node.need-sp { opacity: 0.62; cursor: default; }
-.sn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .sn-name { font-size: 12px; font-weight: 700; font-family: system-ui, -apple-system, sans-serif; letter-spacing: 0.01em; color: var(--text); }
 .sn-badge {
   font-size: 9px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 6px; border-radius: 4px;
@@ -2396,7 +2396,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
 }
 .scc-mini-row {
   display: grid;
-  grid-template-columns: 38px 1fr 24px;
+  grid-template-columns: 56px 1fr 24px;
   align-items: center;
   gap: 6px;
   font: 600 10px/1 ui-monospace, "SF Mono", Menlo, monospace;

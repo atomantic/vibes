@@ -2881,7 +2881,13 @@ async function build() {
   progress(0.05, 'Warming up the renderer…');
   await nextFrame();
   if (faulted) return;
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: params.get('nomsaa') !== '1', powerPreference: 'high-performance' });
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: params.get('nomsaa') !== '1', powerPreference: 'high-performance' });
+  } catch (err) {
+    const webglErr = err instanceof Error ? err : new Error(String(err));
+    webglErr.isWebGLInitError = true;
+    throw webglErr;
+  }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.info.autoReset = false;
@@ -5205,6 +5211,9 @@ function loop(now) {
     faulted = true;
     stopLoop();
     cancelWarmup();
+    controls?.resetInput();
+    ui?.releaseHeldTouch();
+    sound?.fadeWorld();
     console.error(err);
     showFault(
       'The scene stopped after an error',
@@ -5222,6 +5231,9 @@ canvas?.addEventListener('webglcontextlost', (e) => {
   stopLoop();
   cancelWarmup();
   compiledRealms.clear(); // WebGL context loss invalidates cached GPU programs
+  controls?.resetInput();
+  ui?.releaseHeldTouch();
+  sound?.fadeWorld();
   if (faulted) return;
   showFault(
     'The graphics device was lost',
@@ -5234,6 +5246,7 @@ canvas?.addEventListener('webglcontextrestored', () => {
   contextLost = false;
   // A mid-build compile can have marked a realm after the loss event.
   compiledRealms.clear();
+  sunShadow?.markDirty();
   if (faulted) return;
   ui?.clearFault();
   if (stage === 'running') {
@@ -5246,12 +5259,26 @@ canvas?.addEventListener('webglcontextrestored', () => {
   }
 });
 
+function isWebGLStartupFault(err, webgl2) {
+  if (err?.isWebGLInitError) return true;
+  if (!renderer && !webgl2) return true;
+  return /\bwebgl\b/i.test(String(err?.message || err || ''));
+}
+
 function handleStartupFault(err) {
   console.error(err);
   if (stage === 'running' || faulted) return;
   faulted = true;
   stopLoop();
   cancelWarmup();
+  const webgl2 = hasWebGL2();
+  if (isWebGLStartupFault(err, webgl2)) {
+    const message = webgl2
+      ? 'SoliStation could not initialize WebGL graphics. Enable hardware acceleration in your browser settings, close other 3D tabs, or try another browser.'
+      : 'WebGL is unavailable in this browser. Enable hardware acceleration in your browser settings or try another browser.';
+    showFault('WebGL is unavailable', err, message);
+    return;
+  }
   showFault(
     'SoliStation could not start',
     err,
