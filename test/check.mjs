@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkEsModules } from '../scripts/check.mjs';
+import {
+  checkCssFile,
+  checkEsModules,
+  checkJsonFile,
+  checkPythonFiles,
+  validateFiles,
+} from '../scripts/check.mjs';
 
 async function withFixture(files, run) {
   const root = mkdtempSync(join(tmpdir(), 'solistation-check-'));
@@ -144,6 +150,72 @@ await withFixture(
   ({ root, paths }) => {
     const errs = checkEsModules(paths, {}, { root });
     assert.deepEqual(errs, [], `ambiguous browser callback must preserve used exports:\n${errs.join('\n')}`);
+  },
+);
+
+// 7. Shared single-file validators (JSON, CSS, Python, and combined validateFiles)
+await withFixture(
+  {
+    'ok.json': '{"valid": true}\n',
+    'bad.json': '{"valid": }\n',
+    'ok.webmanifest': '{"name": "Test"}\n',
+    'ok.css': '/* comment */ body { content: "hi"; }\n',
+    'bad-brace.css': 'body { color: red;\n',
+    'bad-close.css': 'body { color: red; }}\n',
+    'bad-comment.css': '/* unclosed\n',
+    'bad-string.css': 'body { content: "unclosed\n; }\n',
+    'ok.cjs': 'module.exports = { ok: true };\n',
+    'bad.cjs': 'module.exports = {\n',
+    'ok.py': 'def ok():\n    return 42\n',
+    'bad.py': 'def bad(:\n    pass\n',
+  },
+  async ({ root }) => {
+    // JSON
+    const okJson = checkJsonFile(join(root, 'ok.json'), { root });
+    assert.deepEqual(okJson.errors, []);
+    assert.equal(okJson.parsed.valid, true);
+    const badJson = checkJsonFile(join(root, 'bad.json'), { root });
+    assert.equal(badJson.parsed, null);
+    assert.equal(badJson.errors.length, 1);
+    assert.ok(badJson.errors[0].includes('invalid JSON'), badJson.errors[0]);
+
+    // CSS
+    assert.deepEqual(checkCssFile(join(root, 'ok.css'), { root }), []);
+    assert.ok(checkCssFile(join(root, 'bad-brace.css'), { root })[0].includes('unclosed CSS brace'));
+    assert.ok(checkCssFile(join(root, 'bad-close.css'), { root })[0].includes('unexpected closing brace'));
+    assert.ok(checkCssFile(join(root, 'bad-comment.css'), { root })[0].includes('unclosed CSS comment'));
+    assert.ok(checkCssFile(join(root, 'bad-string.css'), { root })[0].includes('unclosed CSS string'));
+
+    // Python missing binary handling
+    const missingNonCi = checkPythonFiles([join(root, 'ok.py')], {
+      root,
+      env: { ...process.env, CI: '' },
+      pythonBin: 'solistation-no-such-python3',
+      pycachePrefix: join(root, '.pycache'),
+    });
+    assert.deepEqual(missingNonCi.errors, []);
+
+    const missingCi = checkPythonFiles([join(root, 'ok.py')], {
+      root,
+      env: { ...process.env, CI: 'true' },
+      pythonBin: 'solistation-no-such-python3',
+      pycachePrefix: join(root, '.pycache'),
+    });
+    assert.equal(missingCi.errors.length, 1);
+    assert.ok(missingCi.errors[0].includes('python3 failed to run'));
+
+    // Combined validateFiles
+    const validErrs = await validateFiles(
+      ['ok.cjs', 'ok.json', 'ok.webmanifest', 'ok.css', 'ok.py'].map((f) => join(root, f)),
+      { root, pycachePrefix: join(root, '.pycache') },
+    );
+    assert.deepEqual(validErrs, []);
+
+    const invalidErrs = await validateFiles(
+      ['bad.cjs', 'bad.json', 'bad-brace.css', 'bad.py'].map((f) => join(root, f)),
+      { root, pycachePrefix: join(root, '.pycache') },
+    );
+    assert.equal(invalidErrs.length, 4, `expected 4 errors, got:\n${invalidErrs.join('\n')}`);
   },
 );
 

@@ -8,10 +8,11 @@ conventions before changing code.
 
 - Activate local git hooks once per clone with `npm run hooks:install` (also
   run automatically on `npm install` via `prepare`). `.githooks/pre-commit`
-  syntax-checks staged `.js`/`.mjs` files with `node --check`, and
-  `.githooks/pre-push` enforces CI parity (`.github/workflows/ci.yml`) by
-  running `npm run check` and `npm test` before pushes to `main` (and
-  `npm run check` on non-`main` branches).
+  syntax-checks staged `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`, `.css`,
+  and `.py` files via shared validators in `scripts/check.mjs` (plus staged
+  `.githooks/*` scripts via `sh -n`), and `.githooks/pre-push` enforces CI
+  parity (`.github/workflows/ci.yml`) by running `npm run check` and `npm test`
+  before pushes to `main` (and `npm run check` on non-`main` branches).
 - Commit and push directly to `main`. Pull requests are not needed to merge.
 - Before pushing, run `npm run check` (syntax, ES module imports, JSON/HTML
   assets, CSS, Python scripts, and `sw.js` deploy marker), `npm test`, and

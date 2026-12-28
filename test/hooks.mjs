@@ -8,13 +8,15 @@ import {
   mkdtempSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const INSTALLER = join(ROOT, 'scripts', 'install-hooks.mjs');
+const CHECK_SRC = join(ROOT, 'scripts', 'check.mjs');
 const PRE_COMMIT_SRC = join(ROOT, '.githooks', 'pre-commit');
 const PRE_PUSH_SRC = join(ROOT, '.githooks', 'pre-push');
 
@@ -72,8 +74,10 @@ try {
   const repo = join(base, 'repo');
   const remote = join(base, 'remote.git');
   mkdirSync(join(repo, '.githooks'), { recursive: true });
+  mkdirSync(join(repo, 'scripts'), { recursive: true });
   copyFileSync(PRE_COMMIT_SRC, join(repo, '.githooks', 'pre-commit'));
   copyFileSync(PRE_PUSH_SRC, join(repo, '.githooks', 'pre-push'));
+  copyFileSync(CHECK_SRC, join(repo, 'scripts', 'check.mjs'));
   if (process.platform !== 'win32') {
     chmodSync(join(repo, '.githooks', 'pre-commit'), 0o644);
     chmodSync(join(repo, '.githooks', 'pre-push'), 0o644);
@@ -256,6 +260,148 @@ try {
     partialGoodCommit.stderr
   );
   git(repo, ['checkout', '--', 'partial-good.js']);
+
+  // 5d. pre-commit validates non-JS files (.cjs, .json, .webmanifest, .css, .py, .githooks/*)
+  //     including valid, invalid, and both partial-staging directions
+  const nonJsCases = [
+    {
+      label: '.cjs',
+      filePath: 'ecosystem.config.cjs',
+      valid: 'module.exports = { apps: [] };\n',
+      invalid: 'module.exports = {\n',
+    },
+    {
+      label: '.json',
+      filePath: '.quality.json',
+      valid: '{"ok": true}\n',
+      invalid: '{"ok": }\n',
+    },
+    {
+      label: '.webmanifest',
+      filePath: 'manifest.webmanifest',
+      valid: '{"name": "Hook Test", "start_url": "./"}\n',
+      invalid: '{"name": "Hook Test",}\n',
+    },
+    {
+      label: '.css',
+      filePath: 'src/sample.css',
+      valid: 'body { color: #fff; }\n',
+      invalid: 'body { color: #fff;\n',
+    },
+    {
+      label: '.py',
+      filePath: 'scripts/sample.py',
+      valid: 'def ok():\n    return 1\n',
+      invalid: 'def broken(:\n    pass\n',
+    },
+    {
+      label: '.githooks/*',
+      filePath: '.githooks/custom-hook',
+      valid: '#!/usr/bin/env sh\necho ok\n',
+      invalid: '#!/usr/bin/env sh\nif [ 1 = 1 ]; then\n',
+    },
+  ];
+
+  for (const tc of nonJsCases) {
+    const absPath = join(repo, tc.filePath);
+    mkdirSync(dirname(absPath), { recursive: true });
+
+    // Invalid staged file must fail
+    writeFileSync(absPath, tc.invalid);
+    git(repo, ['add', tc.filePath]);
+    const invalidRes = git(repo, ['commit', '-m', `test: invalid ${tc.label}`]);
+    check(
+      `pre-commit blocks invalid staged ${tc.label}`,
+      invalidRes.status !== 0 && invalidRes.stderr.includes('pre-commit: syntax check failed'),
+      `status=${invalidRes.status} stderr=${invalidRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', tc.filePath]);
+
+    // Valid staged file must succeed
+    writeFileSync(absPath, tc.valid);
+    git(repo, ['add', tc.filePath]);
+    const validRes = git(repo, ['commit', '-m', `test: valid ${tc.label}`]);
+    check(
+      `pre-commit allows valid staged ${tc.label}`,
+      validRes.status === 0,
+      `status=${validRes.status} stderr=${validRes.stderr}`
+    );
+
+    // Partial staging: invalid staged + valid worktree must fail
+    writeFileSync(absPath, tc.invalid);
+    git(repo, ['add', tc.filePath]);
+    writeFileSync(absPath, tc.valid);
+    const partialInvalidRes = git(repo, ['commit', '-m', `test: partial invalid ${tc.label}`]);
+    check(
+      `pre-commit blocks invalid staged ${tc.label} even when worktree is valid`,
+      partialInvalidRes.status !== 0,
+      `status=${partialInvalidRes.status} stderr=${partialInvalidRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', tc.filePath]);
+
+    // Partial staging: valid staged + invalid worktree must pass
+    writeFileSync(absPath, `${tc.valid}\n`);
+    git(repo, ['add', tc.filePath]);
+    writeFileSync(absPath, tc.invalid);
+    const partialValidRes = git(repo, ['commit', '-m', `test: partial valid ${tc.label}`]);
+    check(
+      `pre-commit allows valid staged ${tc.label} even when worktree is invalid`,
+      partialValidRes.status === 0,
+      `status=${partialValidRes.status} stderr=${partialValidRes.stderr}`
+    );
+    git(repo, ['checkout', '--', tc.filePath]);
+  }
+
+  // Python commits must never leave __pycache__ in the working tree
+  check(
+    'pre-commit Python validation leaves no __pycache__ in working tree',
+    !existsSync(join(repo, 'scripts', '__pycache__')) && !existsSync(join(repo, '__pycache__'))
+  );
+
+  // 5e. Missing python3 warns without failing outside CI, and fails when CI is set
+  if (process.platform !== 'win32') {
+    const noPyBin = join(base, 'no-py-bin');
+    mkdirSync(noPyBin, { recursive: true });
+    const requiredTools = ['git', 'sh', 'mktemp', 'mkdir', 'dirname', 'rm'];
+    let symlinksReady = true;
+    symlinkSync(process.execPath, join(noPyBin, 'node'));
+    for (const tool of requiredTools) {
+      const found = run('sh', ['-c', `command -v ${tool}`]);
+      const resolvedTool = found.stdout.trim();
+      if (found.status !== 0 || !resolvedTool) {
+        symlinksReady = false;
+        break;
+      }
+      symlinkSync(resolvedTool, join(noPyBin, tool));
+    }
+    if (symlinksReady) {
+      const noPyEnv = { ...cleanEnv, PATH: noPyBin };
+      const pyNoBinFile = join(repo, 'scripts', 'no_py_test.py');
+      writeFileSync(pyNoBinFile, 'x = 1\n');
+      git(repo, ['add', 'scripts/no_py_test.py']);
+      const warnCommit = git(repo, ['commit', '-m', 'test: python3 missing outside CI'], {
+        env: noPyEnv,
+      });
+      check(
+        'pre-commit warns and passes when python3 is missing outside CI',
+        warnCommit.status === 0 && warnCommit.stderr.includes('python3 not found'),
+        `status=${warnCommit.status} stderr=${warnCommit.stderr}`
+      );
+
+      writeFileSync(pyNoBinFile, 'x = 2\n');
+      git(repo, ['add', 'scripts/no_py_test.py']);
+      const ciFailCommit = git(repo, ['commit', '-m', 'test: python3 missing in CI'], {
+        env: { ...noPyEnv, CI: 'true' },
+      });
+      check(
+        'pre-commit fails when python3 is missing in CI',
+        ciFailCommit.status !== 0 && ciFailCommit.stderr.includes('python3'),
+        `status=${ciFailCommit.status} stderr=${ciFailCommit.stderr}`
+      );
+      git(repo, ['reset', 'HEAD', 'scripts/no_py_test.py']);
+      git(repo, ['checkout', '--', 'scripts/no_py_test.py']);
+    }
+  }
 
   // 6. pre-push fails loudly on main when CHROME_PATH is missing
   const missingChrome = git(repo, ['push', 'origin', 'main'], {
