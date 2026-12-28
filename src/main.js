@@ -58,6 +58,7 @@ import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
 import { createWarmupQueue } from './warmup.js';
 import { createPositionRestoreGate } from './positionRestore.js';
+import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
 window.removeEventListener('error', window.__solistationStartupGuard, true);
@@ -120,6 +121,27 @@ let lastLightMod = null, lastLightPromise = null;
 let skyRunPromise = null, orbitalPromise = null, vaultPromise = null, worldMapPromise = null;
 let galaxyMapPromise = null, leviathanPromise = null, skySongPromise = null, trophiesPromise = null, baseBuildPromise = null;
 let hangarPreloaded = false, exteriorTriggered = false;
+// Background and optional UI callers may keep playing without these features.
+// Cache the failed attempt for the document, instead of retrying rejected
+// imports every frame. Required restore/transit/build paths keep using the
+// rejecting ensure* functions so missing realms or saved data cannot be ignored.
+const unavailableMessage = (label) => `${label} unavailable. Reload SoliStation to try again.`;
+const optionalLoader = (factory, label, onUnavailable = () => ui?.flash(unavailableMessage(label))) =>
+  createTerminalLoader(factory, label, onUnavailable);
+const loadLeviathan = optionalLoader(ensureLeviathan, 'Leviathan');
+const loadSkySong = optionalLoader(ensureSkySong, 'Sky song');
+const loadBaseBuild = optionalLoader(ensureBaseBuild, 'Field tech');
+const loadOrbital = optionalLoader(ensureOrbital, 'Orbital systems');
+const loadTrophies = optionalLoader(ensureTrophies, 'Expedition relics');
+const loadLastLight = optionalLoader(ensureLastLight, 'Last Light');
+const loadWorldMap = optionalLoader(ensureWorldMap, 'Survey map', () => {
+  const readout = document.getElementById('mapReadout');
+  if (readout) readout.textContent = unavailableMessage('Survey map');
+});
+const loadGalaxyMap = optionalLoader(ensureGalaxyMap, 'Galaxy map', () => {
+  renderOptionalStatus(document.getElementById('galaxyInspect'), unavailableMessage('Galaxy map'));
+});
+
 const getLastLightOp = () => {
   if (lastLightMod) return lastLightMod.operation(codex);
   return {
@@ -143,7 +165,7 @@ async function ensureLastLight() {
 }
 function withLastLight(fn) {
   if (lastLightMod) return fn(lastLightMod);
-  return ensureLastLight().then(fn);
+  return loadLastLight().then((mod) => { if (mod) return fn(mod); });
 }
 const compiledRealms = new Set();
 let bootCompiled = false;
@@ -588,9 +610,9 @@ function triggerExteriorAssets() {
   if (exteriorTriggered) return;
   exteriorTriggered = true;
   ship?.ensureClassLoaded(settings.shipClass);
-  ensureLeviathan();
-  ensureSkySong();
-  ensureBaseBuild();
+  loadLeviathan();
+  loadSkySong();
+  loadBaseBuild();
   kitHud?.preload?.();
 }
 
@@ -619,7 +641,7 @@ function nearShipOutside(maxDist = 14) {
 }
 function takeControls() {
   ship?.ensureClassLoaded(settings.shipClass);
-  ensureOrbital();
+  loadOrbital();
   settings.mode = 'walk'; ui.sync();
   controls.setMode('fly', shuttle);
   ui.setHint(hintText());
@@ -808,7 +830,10 @@ function songSource(id) {
 function callLeviathan() {
   if (codex.songs.size < SONGS.length || leviathan?.near) return false;
   if (!leviathan) {
-    ensureLeviathan().then(() => callLeviathan());
+    loadLeviathan().then((loaded) => {
+      if (loaded) callLeviathan();
+      else ui.flash(unavailableMessage('Leviathan'));
+    });
     return true;
   }
   leviathan.summon(controls.pos);
@@ -823,7 +848,7 @@ const _orbitCenterFallback = new THREE.Vector3(ORBIT.x, ORBIT.y + 0.5, ORBIT.z +
 function drawMap() {
   if (!ui.mapModal || ui.mapModal.hidden) return;
   if (!worldMap) {
-    ensureWorldMap();
+    loadWorldMap();
     return;
   }
   const aboard = controls.pos.y > ABOARD_AT;
@@ -1429,7 +1454,7 @@ async function ensureLeviathan() {
     wildlife?.push(...leviathan.obstacles);
     flightObstacles?.push(...leviathan.obstacles);
     controls?.obstacles.push(...leviathan.obstacles);
-    ensureSkySong().catch(() => {});
+    loadSkySong();
     return leviathan;
   }).catch((err) => {
     leviathanPromise = null;
@@ -2065,7 +2090,7 @@ function signalGoals(id, flying) {
     case 'relay':
     case 'bellwether':
       if (!flying) return [place('shuttlePilot', ship.spec.shortName.toUpperCase())];
-      if (!space || !spaceCombat) { ensureOrbital(); return []; }
+      if (!space || !spaceCombat) { loadOrbital(); return []; }
       return id === 'relay'
         ? [{ id, name: 'RELAY KSO-R4', pos: space.relay.position }]
         : [{ id, name: 'BELLWETHER', pos: spaceCombat.flagship.pos }];
@@ -2116,7 +2141,7 @@ async function startExpedition(kind) {
     if (settings.mode !== 'walk') { settings.mode = 'walk'; ui.sync(); }
     controls.reset();
   }
-  await Promise.allSettled([ensureBaseBuild(), kitHud?.preload?.(), ensureWorldMap()]);
+  await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
   menu.hideTitle();
   lastZoneId = null;
   if (kind === 'continue') {
@@ -2656,7 +2681,10 @@ function registerWorldInteractables() {
         ui.showToast('EXPEDITION RELIC PEDESTAL', tr.summary(), tr.unlockedCount > 0 ? 'amber' : 'cyan');
       };
       if (trophies) inspect(trophies);
-      else ensureTrophies().then(inspect);
+      else loadTrophies().then((loaded) => {
+        if (loaded) inspect(loaded);
+        else ui.flash(unavailableMessage('Expedition relics'));
+      });
     },
   });
 
@@ -3216,7 +3244,7 @@ async function build() {
         ui.renderGalaxyInspector(galaxyMap);
         galaxyMap.render(0.016, { shipPos: shuttle?.group?.position });
       } else {
-        ensureGalaxyMap();
+        loadGalaxyMap();
       }
     },
     onGalaxyView: (v) => {
@@ -4187,7 +4215,7 @@ async function build() {
   });
 
   syncWorldFromCodex(); // restore the saved expedition
-  if (codex.dispatches.has('tracking')) ensureLastLight().then(() => refreshProgress());
+  if (codex.dispatches.has('tracking')) loadLastLight().then((loaded) => { if (loaded) refreshProgress(); });
   if (!speedrunActive && storage.getItem('solistation-base-v1').value) {
     await ensureBaseBuild();
   }
@@ -5114,13 +5142,12 @@ function stepSimulation(dt, fadeDt, t) {
   // Lazy-trigger deferred assets & subsystems as the player approaches them.
   if (!exteriorTriggered && (controls.zone === 'airlock' || inOpen())) {
     triggerExteriorAssets();
-    if (!leviathan) ensureLeviathan().catch(() => {});
   }
   if (!starship && !orbitalPromise && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {
-    ensureOrbital().catch(() => {});
+    loadOrbital();
   }
   if (!trophies && !trophiesPromise && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
-    ensureTrophies().catch(() => {});
+    loadTrophies();
   }
 
   // Zone transitions & Codex discovery tracking

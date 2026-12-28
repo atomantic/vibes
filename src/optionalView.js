@@ -1,10 +1,11 @@
 // Optional UI module/asset construction is terminal for this document. The
 // browser can cache a failed module fetch, so a render loop must not retry it
 // (or keep creating rejected promises). A full reload starts a fresh attempt.
-export function createTerminalLoader(factory, label) {
+export function createTerminalLoader(factory, label, onUnavailable) {
   let pending = null;
   return () => (pending ??= Promise.resolve().then(factory).catch((err) => {
     console.warn(`${label} unavailable:`, err);
+    onUnavailable?.();
     return null;
   }));
 }

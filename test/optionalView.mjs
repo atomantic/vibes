@@ -6,7 +6,7 @@ const THREE = await import('three');
 const { PlayerRig } = await import('../src/player.js');
 const { KitHud } = await import('../src/kitHud.js');
 const { UI } = await import('../src/ui.js');
-const { createTerminalLoader } = await import('../src/optionalView.js');
+const { createTerminalLoader, renderOptionalStatus } = await import('../src/optionalView.js');
 const { scheduleInkEdges } = await import('../src/glbLoader.js');
 
 class El {
@@ -188,3 +188,85 @@ try {
   assert.equal(surveyCalls, 1, 'deep-space survey ticks exactly once');
 }
 console.log('optionalView: terminal GLB/module failures, visible fallback, healthy opens, stale tab guard, async contour failure and cold orbital tick verified');
+
+// The actual main.js optional wiring must absorb rejected imports even when
+// invoked fire-and-forget by the exterior trigger, map UI and every frame.
+// Required restore/debug startup paths must still call rejecting ensure*.
+{
+  const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const piece = (start, end) => {
+    const a = src.indexOf(start), b = src.indexOf(end, a);
+    assert.ok(a >= 0 && b > a, `production block ${start}`);
+    return src.slice(a, b);
+  };
+  const names = ['Leviathan', 'SkySong', 'BaseBuild', 'Orbital', 'Trophies', 'LastLight', 'WorldMap', 'GalaxyMap'];
+  const attempts = Object.fromEntries(names.map(name => [name, 0]));
+  const pending = Object.fromEntries(names.map(name => [name, deferred()]));
+  const ensure = Object.fromEntries(names.map(name => [name, () => { attempts[name]++; return pending[name].promise; }]));
+  const alerts = [], warnings = [], unhandled = [];
+  const world = new El(), galaxy = new El();
+  const doc = { createElement: () => new El(), getElementById: id => id === 'mapReadout' ? world : galaxy };
+  const original = { document: globalThis.document, warn: console.warn };
+  globalThis.document = doc;
+  console.warn = (...args) => warnings.push(args);
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const wire = new Function('createTerminalLoader', 'renderOptionalStatus', 'ui', 'document',
+      ...names.map(name => 'ensure' + name),
+      `let exteriorTriggered = false, ship = null, kitHud = null, settings = {}, worldMap = null,
+        lastLightMod = null;
+        ${piece('const unavailableMessage =', 'const getLastLightOp =')}
+        ${piece('function triggerExteriorAssets()', 'function boardShip()')}
+        ${piece('function drawMap()', '// The helmet lamp toggle')}
+        ${piece('function withLastLight(fn)', 'const compiledRealms')}
+        return { triggerExteriorAssets, drawMap, withLastLight,
+          ${names.map(name => 'load' + name).join(',')} };`);
+    const ui = { mapModal: { hidden: false }, flash: message => alerts.push(message) };
+    const wired = wire(createTerminalLoader, renderOptionalStatus, ui, doc, ...names.map(name => ensure[name]));
+    wired.triggerExteriorAssets(); // no awaiting or caller-installed catch
+    wired.drawMap();
+    wired.loadGalaxyMap();
+    wired.loadOrbital();
+    wired.loadTrophies();
+    let receiverAction = 0;
+    wired.withLastLight(() => receiverAction++);
+    await Promise.resolve();
+    for (const name of names) pending[name].reject(new Error(name + ' module missing'));
+    await tick();
+    // Real frame/UI callers repeat after permanent failure; no new import,
+    // duplicate failure notice, unhandled rejection, or callback on null.
+    for (let frame = 0; frame < 60; frame++) {
+      wired.triggerExteriorAssets();
+      wired.drawMap();
+      wired.loadOrbital();
+      wired.loadTrophies();
+      wired.loadGalaxyMap();
+    }
+    await tick();
+    assert.deepEqual(Object.values(attempts), names.map(() => 1));
+    assert.equal(warnings.length, names.length);
+    assert.equal(alerts.length, names.length - 2);
+    assert.equal(receiverAction, 0);
+    assert.deepEqual(unhandled, []);
+    assert.match(world.textContent, /Survey map unavailable.*Reload/);
+    expectStatus(galaxy, /Galaxy map unavailable.*Reload/);
+    for (const name of names) assert.equal(await wired['load' + name](), null);
+    // Healthy completion still returns actual module instance, no failure UI.
+    const healthy = {};
+    const load = createTerminalLoader(async () => healthy, 'healthy', () => assert.fail('healthy loader failed'));
+    assert.equal(await load(), healthy);
+    assert.equal(await load(), healthy);
+    // Required orbital saved-position restoration and persisted base mount
+    // intentionally still reject; only the optional background call is safe.
+    assert.match(piece('async function ensureRealmForPosition(', '\n}'), /await ensureOrbital\(\)/);
+    assert.match(src, /if \(!speedrunActive && storage\.getItem\('solistation-base-v1'\)\.value\) \{\s*await ensureBaseBuild\(\)/);
+    await assert.rejects(ensure.Orbital(), /module missing/);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    console.warn = original.warn;
+    if (original.document === undefined) delete globalThis.document;
+    else globalThis.document = original.document;
+  }
+}
+console.log('optionalView: actual exterior/map/optional preloads have terminal failure and no unhandled rejections; required restore remains rejecting');
