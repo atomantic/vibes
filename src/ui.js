@@ -202,7 +202,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'touchCluster', 'touchUtility', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -1577,11 +1577,23 @@ export class UI {
     }
   }
 
-  _syncMissileVisibility() {
-    if (!this.missileBtn) return;
-    const show = Boolean(this._touchCtx.air) && (!this.actionBtn || this.actionBtn.hidden);
-    if (this.missileBtn.hidden === show) this.missileBtn.hidden = !show;
-    if (!show) this._releaseMissile?.();
+  _syncFlyActionSlot() {
+    const air = this._mode === 'fly' && Boolean(this._touchCtx.air);
+    const action = this.isTouch ? this._action : null;
+    // Keep MISSILE available during active orbital combat unless docking in the corridor.
+    const keepMissile = air && Boolean(this._touchCtx.combat) && action?.label !== 'DOCK';
+    const showAction = Boolean(action) && !keepMissile;
+    if (this.actionBtn) {
+      if (this.actionBtn.hidden === showAction) this.actionBtn.hidden = !showAction;
+      if (showAction && this.actionBtn.textContent !== action.label) this.actionBtn.textContent = action.label;
+    }
+    if (this.missileBtn) {
+      const showMissile = air && !showAction;
+      if (this.missileBtn.hidden === showMissile) {
+        this.missileBtn.hidden = !showMissile;
+        if (!showMissile) this._releaseMissile?.();
+      }
+    }
   }
 
   // Updates mode-scoped touch buttons each frame, touching the DOM only on change.
@@ -1596,6 +1608,7 @@ export class UI {
     shuttleAirborne = false,
     shuttleWeapon = 'cannon',
     shuttleCockpit = false,
+    shuttleCombat = false,
   } = {}) {
     if (!this.isTouch) return;
     const prev = this._touchCtx;
@@ -1624,10 +1637,13 @@ export class UI {
     });
     set('visorOn', Boolean(visorOn), (v) => this.visorBtn?.setAttribute('aria-pressed', String(v)));
     set('air', showAir, (v) => {
-      this._syncMissileVisibility();
+      this._syncFlyActionSlot();
       if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;
       if (this.rollBtn) this.rollBtn.hidden = !v;
       if (!v && mode === 'fly') this._releaseFire?.();
+    });
+    set('combat', showAir && Boolean(shuttleCombat), () => {
+      this._syncFlyActionSlot();
     });
     set('shuttleCockpit', mode === 'fly' && Boolean(shuttleCockpit), (v) => {
       this.camBtn?.setAttribute('aria-pressed', String(v));
@@ -1645,17 +1661,15 @@ export class UI {
   setAction(action) {
     this._action = action;
     if (!this.actionBtn) return;
-    if (!this.isTouch || !action || (this._mode === 'drive' && action.label === 'EXIT')) { // JUMP already says EXIT
-      if (!this.actionBtn.hidden) {
-        this.actionBtn.hidden = true;
-        if (this._mode === 'fly') this._syncMissileVisibility();
-      }
+    if (this._mode === 'fly') {
+      this._syncFlyActionSlot();
       return;
     }
-    if (this.actionBtn.hidden) {
-      this.actionBtn.hidden = false;
-      if (this._mode === 'fly') this._syncMissileVisibility();
+    if (!this.isTouch || !action || (this._mode === 'drive' && action.label === 'EXIT')) { // JUMP already says EXIT
+      if (!this.actionBtn.hidden) this.actionBtn.hidden = true;
+      return;
     }
+    if (this.actionBtn.hidden) this.actionBtn.hidden = false;
     if (this.actionBtn.textContent !== action.label) this.actionBtn.textContent = action.label;
   }
 

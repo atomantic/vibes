@@ -4699,6 +4699,12 @@ function stepSimulation(dt, fadeDt, t) {
     && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
   const visorReady = visorAllowed();
   if (!visorReady) controls.adsTouch = false; // walked indoors, say: the button goes, so the visor closes with it
+  if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
+  spaceCombat.update(live, {
+    active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,
+    shuttle,
+    camera,
+  });
   ui.setTouchContext({
     visorReady: visorReady && !controls.frozen,
     visorOn: controls.adsTouch,
@@ -4710,12 +4716,7 @@ function stepSimulation(dt, fadeDt, t) {
     shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
     shuttleWeapon: spaceMiner?.weapon || 'cannon',
     shuttleCockpit: Boolean(shuttle?.cockpit),
-  });
-  if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
-  spaceCombat.update(live, {
-    active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,
-    shuttle,
-    camera,
+    shuttleCombat: Boolean(spaceCombat?.engaged),
   });
   if (spaceCombat.engaged && !spaceCombat.flagship.engaged) pip?.react('raiderAlert');
   spaceMiner.update(live, {
