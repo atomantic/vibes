@@ -20,6 +20,7 @@ import {
   captureFailureScreenshot,
   DEFAULT_FAILURE_SCREENSHOT_MS,
   emitGitHubDiagnostics,
+  runRequiredDownstreamSuites,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
 
@@ -477,45 +478,51 @@ async function main() {
       const mark = c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
       console.log(`  [${mark}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
     }
-    // Sky Run runs in the same Chrome after the expedition (its title is skipped by ?debug=1).
-    let skyOk = true;
-    if (report.ok && !pageErrors.length) {
-      phase = 'skyrun';
-      let skyTimeoutTimer;
-      const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
-      const skyTimeoutPromise = new Promise((_, rej) => {
-        skyTimeoutTimer = setTimeout(() => rej(new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
-      });
-      skyPromise.catch(() => {});
-      skyTimeoutPromise.catch(() => {});
-      let sky;
-      try {
-        sky = await guard(Promise.race([skyPromise, skyTimeoutPromise]));
-      } finally {
-        clearTimeout(skyTimeoutTimer);
-      }
-      skyChecks = sky.checks;
-      console.log(`\nSky Run Verification (${sky.elapsedMs} ms)\n${'─'.repeat(64)}`);
-      for (const c of sky.checks) {
-        console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
-      }
-      skyOk = sky.checks.every((c) => c.ok);
-      report.total += sky.checks.length;
-      report.passed += sky.checks.filter((c) => c.ok).length;
-      report.failed += sky.checks.filter((c) => !c.ok).length;
-    }
-    // A blocked startup module shows the error card; runs last because it reloads the page.
-    if (report.ok && skyOk && !pageErrors.length) {
-      const fault = await guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors }));
-      console.log(`\nStartup Fault Verification (${fault.elapsedMs} ms)\n${'─'.repeat(64)}`);
-      for (const c of fault.checks) {
-        console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
-      }
-      skyOk = skyOk && fault.checks.every((c) => c.ok);
-      report.total += fault.checks.length;
-      report.passed += fault.checks.filter((c) => c.ok).length;
-      report.failed += fault.checks.filter((c) => !c.ok).length;
-    }
+    // Required downstream suites run in the same Chrome after lifecycle and touch.
+    // Completion is tracked explicitly so a dead browser or page error never skips them silently.
+    const downstream = await runRequiredDownstreamSuites({
+      chrome,
+      pageErrors,
+      report,
+      onPhase: (nextPhase) => { phase = nextPhase; },
+      onSuiteResult: ({ suite, completed, checks, elapsedMs }) => {
+        skyChecks = [...skyChecks, ...checks];
+        const header = completed
+          ? `\n${suite.label} Verification (${elapsedMs} ms)\n${'─'.repeat(64)}`
+          : `\n${suite.label} Verification (SKIPPED)\n${'─'.repeat(64)}`;
+        console.log(header);
+        for (const c of checks) {
+          console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
+        }
+      },
+      suites: [
+        {
+          id: 'skyrun',
+          label: 'Sky Run',
+          phase: 'skyrun',
+          run: async () => {
+            let skyTimeoutTimer;
+            const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
+            const skyTimeoutPromise = new Promise((_, rej) => {
+              skyTimeoutTimer = setTimeout(() => rej(new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
+            });
+            skyPromise.catch(() => {});
+            skyTimeoutPromise.catch(() => {});
+            try {
+              return await guard(Promise.race([skyPromise, skyTimeoutPromise]));
+            } finally {
+              clearTimeout(skyTimeoutTimer);
+            }
+          },
+        },
+        {
+          id: 'startup-fault',
+          label: 'Startup Fault',
+          phase: 'startup-fault',
+          run: () => guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors })),
+        },
+      ],
+    });
     phase = 'complete';
     // Non-200 asset responses count as page errors so they fail the run.
     const allPageErrors = [...pageErrors, ...httpErrors.map((e) => `HTTP ${e}`)];
@@ -526,7 +533,7 @@ async function main() {
     console.log(`${'─'.repeat(64)}`);
     console.log(`Summary: ${report.passed}/${report.total} checks passed, ${report.failed} failed, ${allPageErrors.length} page error(s).\n`);
 
-    const allOk = report.ok && skyOk && allPageErrors.length === 0;
+    const allOk = report.ok && downstream.allCompleted && downstream.ok && allPageErrors.length === 0;
 
     if (SCREENSHOT_DIR && allOk) {
       const snap = async (file, setupExpr) => {

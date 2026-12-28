@@ -25,6 +25,115 @@ export function isChromeAlive(chrome) {
   return Boolean(chrome && chrome.exitCode === null && chrome.signalCode === null);
 }
 
+export function describeDownstreamSkipReason({ chrome, pageErrors = [] } = {}) {
+  const reasons = [];
+  if (!isChromeAlive(chrome)) {
+    if (!chrome) {
+      reasons.push('Chrome process unavailable');
+    } else if (chrome.signalCode) {
+      reasons.push(`Chrome exited with signal ${chrome.signalCode}`);
+    } else {
+      reasons.push(`Chrome exited with code ${chrome.exitCode}`);
+    }
+  }
+  if (pageErrors.length > 0) {
+    reasons.push(`${pageErrors.length} page error(s) recorded`);
+  }
+  return reasons.length ? `skipped: ${reasons.join('; ')}` : null;
+}
+
+/**
+ * Runs required downstream E2E suites (Sky Run, Startup Fault) when Chrome is
+ * alive and no page errors were recorded. Explicitly tracks completion for each
+ * required suite so any skipped or empty suite is recorded as a failure with
+ * its skip reason rather than silently passing.
+ */
+export async function runRequiredDownstreamSuites({
+  suites = [],
+  chrome,
+  pageErrors = [],
+  report = null,
+  onPhase = () => {},
+  onSuiteResult = () => {},
+}) {
+  const checks = [];
+  const suiteStatus = {};
+  let allSuitesOk = true;
+
+  for (const suite of suites) {
+    const skipReason = describeDownstreamSkipReason({ chrome, pageErrors });
+    if (skipReason) {
+      const skippedCheck = {
+        name: `${suite.label}: suite completed`,
+        ok: false,
+        detail: skipReason,
+      };
+      checks.push(skippedCheck);
+      if (report) {
+        report.total += 1;
+        report.failed += 1;
+      }
+      suiteStatus[suite.id] = {
+        completed: false,
+        ok: false,
+        skipReason,
+        checks: [skippedCheck],
+      };
+      allSuitesOk = false;
+      onSuiteResult({
+        suite,
+        completed: false,
+        ok: false,
+        skipReason,
+        checks: [skippedCheck],
+        elapsedMs: 0,
+      });
+      continue;
+    }
+
+    onPhase(suite.phase);
+    const result = await suite.run();
+    const suiteChecks = Array.isArray(result?.checks) ? result.checks : [];
+    const hasChecks = suiteChecks.length > 0;
+    const recordedChecks = hasChecks
+      ? suiteChecks
+      : [{ name: `${suite.label}: suite completed`, ok: false, detail: 'suite returned no checks' }];
+    const passedCount = recordedChecks.filter((c) => c.ok).length;
+    const failedCount = recordedChecks.length - passedCount;
+    const suiteOk = hasChecks && failedCount === 0;
+
+    checks.push(...recordedChecks);
+    if (report) {
+      report.total += recordedChecks.length;
+      report.passed += passedCount;
+      report.failed += failedCount;
+    }
+    suiteStatus[suite.id] = {
+      completed: hasChecks,
+      ok: suiteOk,
+      skipReason: hasChecks ? null : 'suite returned no checks',
+      checks: recordedChecks,
+    };
+    if (!suiteOk) allSuitesOk = false;
+    onSuiteResult({
+      suite,
+      completed: hasChecks,
+      ok: suiteOk,
+      skipReason: hasChecks ? null : 'suite returned no checks',
+      checks: recordedChecks,
+      elapsedMs: result?.elapsedMs ?? 0,
+    });
+  }
+
+  const allCompleted = suites.every((suite) => suiteStatus[suite.id]?.completed === true);
+  return {
+    ok: allCompleted && allSuitesOk,
+    allCompleted,
+    checks,
+    suiteStatus,
+  };
+}
+
 /**
  * Best-effort PNG screenshot via CDP with a strict timeout.
  * Never throws and never hangs teardown if Chrome exited or is wedged.
