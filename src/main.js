@@ -114,7 +114,7 @@ const LANDMARK_HUM_RANGE = Object.fromEntries(LANDMARK_HUM_DEFS.map((d) => [d.id
 
 let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, space, starship, orbitBackdrop, post, controls, ui, sound;
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
-let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew;
+let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let terrainAtFn, surfaceAtFn;
 let lastLightMod = null, lastLightPromise = null;
@@ -543,6 +543,7 @@ function apply(key, value, { persist = true } = {}) {
     case 'musicLevel': case 'effectsLevel': case 'ambienceLevel': sound.setLevel(key, value); break;
     case 'muted':
       sound.setMuted(value);
+      syncTitleSoundButton();
       skyRun?.syncSound();
       break;
     case 'fov': controls.fov = value; break;
@@ -1273,7 +1274,25 @@ function titleSummary() {
 
 function onAudioUnavailable(reason) {
   ui?.setAudioAvailable(false, reason);
+  syncTitleSoundButton();
   skyRun?.syncSound();
+}
+
+function syncTitleSoundButton() {
+  const button = document.getElementById('titleSound');
+  if (!button) return;
+  const unavailable = Boolean(sound?.disabled);
+  const reason = sound?.unavailableReason || '';
+  button.disabled = unavailable;
+  if (unavailable) {
+    button.removeAttribute('aria-pressed');
+    button.setAttribute('aria-label', 'Audio unavailable');
+    button.title = reason ? `Audio unavailable (${reason})` : 'Audio unavailable';
+  } else {
+    button.setAttribute('aria-pressed', String(!sound?.muted));
+    button.setAttribute('aria-label', 'Sound');
+    button.title = 'Toggle sound (M)';
+  }
 }
 
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
@@ -1286,15 +1305,7 @@ async function ensureSkyRun() {
     skyRun ??= new SkyRun(
       renderer,
       sound,
-      createSoundToggle({
-        sound,
-        settings,
-        applyMuted: (muted) => apply('muted', muted),
-        syncUI: () => ui.sync(),
-        syncSkyRun: () => skyRun?.syncSound(),
-        onUnavailable: onAudioUnavailable,
-        flash: (msg) => ui?.flash(msg),
-      }),
+      toggleSound,
       (s, w, d) => gamepad?.rumble(s, w, d),
     );
     skyRun.syncSound();
@@ -1838,7 +1849,7 @@ function openTitle({ initial = false } = {}) {
   sound.fadeWorld();
   controls.resetInput();
   menu.showTitle(titleSummary());
-  document.getElementById('titleSound')?.setAttribute('aria-pressed', String(!sound.muted));
+  syncTitleSoundButton();
   return ensureSkyRun().then(() => undefined, (err) => {
     console.warn('Sky Run title load failed:', err);
   });
@@ -3673,6 +3684,27 @@ async function build() {
   sound = new Sound();
   sound.setUnavailableHandler(onAudioUnavailable);
   if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
+  toggleSound = createSoundToggle({
+    sound,
+    settings,
+    applyMuted: (muted) => apply('muted', muted),
+    syncUI: () => ui.sync(),
+    syncSkyRun: () => {
+      syncTitleSoundButton();
+      skyRun?.syncSound();
+    },
+    onUnavailable: onAudioUnavailable,
+    flash: (msg) => ui?.flash(msg),
+  });
+  document.getElementById('titleSound').onclick = toggleSound;
+  document.getElementById('titleRun').onclick = () => {
+    const openPicker = (sr) => { if (menu?.titleOpen) sr.show('select'); };
+    if (skyRun) openPicker(skyRun);
+    else ensureSkyRun().then(openPicker, (err) => {
+      console.warn('Sky Run load failed:', err);
+      ui.flash('Could not load Sky Run — try again.');
+    });
+  };
   sound.registerZones(ZONES);
   synth = new HarmonicSynth({
     sound,
