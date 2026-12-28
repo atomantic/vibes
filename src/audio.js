@@ -1420,3 +1420,37 @@ export class Sound {
     src.start(now);
   }
 }
+
+export function ensureAudioAvailable(sound, onUnavailable = null) {
+  if (!sound) return true;
+  if (!sound.ctx && !sound.disabled) sound.unlock();
+  if (sound.disabled) {
+    onUnavailable?.(sound.unavailableReason);
+    return false;
+  }
+  return true;
+}
+
+export function createSoundToggle({
+  sound,
+  settings,
+  applyMuted,
+  syncUI,
+  syncSkyRun,
+  onUnavailable,
+  flash,
+} = {}) {
+  return () => {
+    if (!ensureAudioAvailable(sound, onUnavailable)) {
+      syncSkyRun?.();
+      flash?.('Audio unavailable');
+      return false;
+    }
+    settings.muted = !settings.muted;
+    applyMuted?.(settings.muted);
+    syncUI?.();
+    syncSkyRun?.();
+    return true;
+  };
+}
+
