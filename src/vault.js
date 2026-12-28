@@ -31,7 +31,7 @@ const around = (a, r, y = 0) => new THREE.Vector3(VAULT.x + Math.sin(a) * r, VAU
 const facingIn = (a, r, y = 0) => wallFrame(around(a, r, y), a + Math.PI);
 
 // A flat slab in the shape of a ring, or of a slice of one; its top is at y = h.
-export function ringSlab(r0, r1, h, a0 = 0, a1 = TAU, curveSegments = 40) {
+function ringSlab(r0, r1, h, a0 = 0, a1 = TAU, curveSegments = 40) {
   const s = new THREE.Shape();
   if (a1 - a0 >= TAU) {
     s.absarc(0, 0, r1, 0, TAU, false);

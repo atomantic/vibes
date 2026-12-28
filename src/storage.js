@@ -11,9 +11,9 @@ export const STORAGE_STATES = Object.freeze({
 
 export const CODEX_BACKUP_KEY = 'solistation-codex-v1-backup';
 export const PROBE_KEY = 'solistation-storage-probe-v1';
-export const WARN_COOLDOWN_MS = 12000;
+const WARN_COOLDOWN_MS = 12000;
 
-export function isQuotaError(err) {
+function isQuotaError(err) {
   if (!err || typeof err !== 'object') return false;
   if (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED') return true;
   if (err.code === 22 || err.code === 1014) return true;

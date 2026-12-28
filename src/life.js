@@ -44,7 +44,7 @@ function buildDroneMesh(mats, accentMat) {
 }
 
 // Build 4 switchable 3D holographic models for the Observation Pod holo table.
-export function buildInteractiveHolo(podHoloGroup) {
+function buildInteractiveHolo(podHoloGroup) {
   // Mode 0: Keep the existing mesa topography inside sub-group 0
   const modes = [];
   const mode0 = new THREE.Group();

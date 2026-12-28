@@ -21,7 +21,7 @@ export const CEILING = 232; // riders stay under the edge of the atmosphere
 
 // half-width of the body along its length
 const GIRTH = [[0, 0.03], [0.025, 5], [0.08, 9.2], [0.18, 12.6], [0.32, 13.6], [0.46, 11.8], [0.62, 7.6], [0.78, 4], [0.91, 2], [1, 0.9]];
-export function girth(u) {
+function girth(u) {
   for (let i = 1; i < GIRTH.length; i++) {
     const [u1, w1] = GIRTH[i], [u0, w0] = GIRTH[i - 1];
     if (u <= u1) { const t = (u - u0) / (u1 - u0); return lerp(w0, w1, t * t * (3 - 2 * t)); }
