@@ -12,7 +12,7 @@ function rock(r, radius, detail, index) {
     v.multiplyScalar(1 + (n - 0.5) * 0.7);
     p.setXYZ(i, v.x, v.y, v.z);
   }
-  g.scale(r.range(0.7, 1.4), r.range(0.6, 1.2), r.range(0.7, 1.4));
+  if (r) g.scale(r.range(0.7, 1.4), r.range(0.6, 1.2), r.range(0.7, 1.4));
   g.computeVertexNormals();
   return g;
 }
@@ -33,7 +33,6 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   const asteroids = [];
   const crystalAsteroids = [];
   const oreRng = makeRng(4409);
-  const geoRng = makeRng(9007);
   const shardMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
   const spireGeo = new THREE.ConeGeometry(0.28, 1.0, 5);
   spireGeo.translate(0, 0.45, 0);
@@ -49,11 +48,12 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
 
   // Shared procedural rock geometry pool: 4 medium variants (detail 1) and
-  // 2 large variants (detail 2), scaled per-instance by each asteroid's radius.
+  // 2 large variants (detail 2), stretched per-instance by each asteroid's
+  // radius and per-asteroid RNG axis scale.
   const MEDIUM_VARIANTS = 4;
   const LARGE_VARIANTS = 2;
-  const mediumGeos = Array.from({ length: MEDIUM_VARIANTS }, (_, v) => rock(geoRng, 1, 1, v));
-  const largeGeos = Array.from({ length: LARGE_VARIANTS }, (_, v) => rock(geoRng, 1, 2, 100 + v));
+  const mediumGeos = Array.from({ length: MEDIUM_VARIANTS }, (_, v) => rock(null, 1, 1, v));
+  const largeGeos = Array.from({ length: LARGE_VARIANTS }, (_, v) => rock(null, 1, 2, 100 + v));
   const mediumBuckets = Array.from({ length: MEDIUM_VARIANTS }, () => []);
   const largeBuckets = Array.from({ length: LARGE_VARIANTS }, () => []);
   const asteroidRecords = [];
@@ -63,6 +63,10 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   let mediumCount = 0;
   let largeCount = 0;
   const add = (radius, detail, x, y, z, i, allowCrystal = false) => {
+    // Preserve exact shared-RNG draw order from rock(r, ...) before rotation/spin.
+    const sx = r.range(0.7, 1.4);
+    const sy = r.range(0.6, 1.2);
+    const sz = r.range(0.7, 1.4);
     const proxy = {
       position: new THREE.Vector3(x, y, z),
       rotation: new THREE.Euler(r.range(0, 6), r.range(0, 6), r.range(0, 6)),
@@ -80,7 +84,7 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
     };
     const rec = {
       proxy,
-      radius,
+      baseScale: new THREE.Vector3(radius * sx, radius * sy, radius * sz),
       batch: null,
       batchIdx: -1,
       instanceId: -1,
@@ -383,7 +387,11 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
       return;
     }
     tmpQuat.setFromEuler(a.rotation);
-    tmpScale.set(rec.radius * a.scale.x, rec.radius * a.scale.y, rec.radius * a.scale.z);
+    tmpScale.set(
+      rec.baseScale.x * a.scale.x,
+      rec.baseScale.y * a.scale.y,
+      rec.baseScale.z * a.scale.z,
+    );
     tmpMat.compose(a.position, tmpQuat, tmpScale);
     rec.batch.setMatrixAt(rec.instanceId, tmpMat);
     if (rec.spires) {

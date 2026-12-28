@@ -66,6 +66,95 @@ assert.deepEqual(
 assert.equal(space.spireMesh.instanceMatrix.version, prevSpireVersion, 'skips spire instanceMatrix uploads when space.group is hidden');
 space.group.visible = true;
 
+// 1d. Fixed-seed deterministic equivalence: every asteroid's position, collision
+// radius, rotation, spin, and per-instance rock stretch match the original
+// pre-instancing shared-RNG stream for seed 9001.
+{
+  const refRng = rng(9001);
+  const floor = 480;
+  const ceiling = 1000;
+  const expected = [];
+  const pushRef = (radius, x, y, z) => {
+    const sx = refRng.range(0.7, 1.4);
+    const sy = refRng.range(0.6, 1.2);
+    const sz = refRng.range(0.7, 1.4);
+    const rot = [refRng.range(0, 6), refRng.range(0, 6), refRng.range(0, 6)];
+    const spin = [refRng.range(-0.1, 0.1), refRng.range(-0.1, 0.1), refRng.range(-0.1, 0.1)];
+    expected.push({ pos: [x, y, z], r: radius * 1.3, rot, spin, scale: [radius * sx, radius * sy, radius * sz] });
+  };
+  for (let i = 0; i < 70; i++) {
+    const a = refRng.range(0, Math.PI * 2), d = refRng.range(80, 700);
+    pushRef(refRng.range(5, 22), Math.cos(a) * d, refRng.range(floor, ceiling), Math.sin(a) * d);
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = refRng.range(0, Math.PI * 2), d = refRng.range(200, 650);
+    pushRef(refRng.range(40, 85), Math.cos(a) * d, refRng.range(floor + 100, ceiling), Math.sin(a) * d);
+  }
+  expected.push({ pos: [260, floor + 220, -340], r: 18, rot: [0.4, 0.3, 0.2], spin: [0.02, 0.05, 0], scale: null });
+  expected.push({ pos: [-340, floor + 800, -280], r: 56, rot: [0, 0, 0], spin: [0, 0.015, 0], scale: null });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.5;
+    pushRef(11 + (i % 2) * 3, -340 + Math.cos(a) * 105, floor + 800 + (i % 2 === 0 ? 18 : -16), -280 + Math.sin(a) * 105);
+  }
+  expected.push({ pos: [420, floor + 1200, -360], r: 44, rot: [0, 0, 0], spin: [0.01, 0.022, 0.008], scale: null });
+
+  assert.equal(space.asteroids.length, expected.length, 'expected 85 deterministic space entries');
+  for (let i = 0; i < expected.length; i++) {
+    const a = space.asteroids[i];
+    const exp = expected[i];
+    assert.deepEqual([a.position.x, a.position.y, a.position.z], exp.pos, `asteroid[${i}] position matches fixed-seed stream`);
+    assert.equal(a.userData.r, exp.r, `asteroid[${i}] collision radius matches fixed-seed stream`);
+    assert.deepEqual([a.rotation.x, a.rotation.y, a.rotation.z], exp.rot, `asteroid[${i}] rotation matches fixed-seed stream`);
+    assert.deepEqual([a.userData.spin.x, a.userData.spin.y, a.userData.spin.z], exp.spin, `asteroid[${i}] spin matches fixed-seed stream`);
+  }
+
+  // Pinned seed-9001 snapshots (first/last medium belt, first/last large belt, first/last Vespera ore)
+  const near = (actual, target, msg) => assert.ok(Math.abs(actual - target) < 1e-12, `${msg} (${actual} vs ${target})`);
+  const checkSnap = (idx, snap) => {
+    const a = space.asteroids[idx];
+    near(a.position.x, snap.pos[0], `snap[${idx}].pos.x`);
+    near(a.position.y, snap.pos[1], `snap[${idx}].pos.y`);
+    near(a.position.z, snap.pos[2], `snap[${idx}].pos.z`);
+    near(a.userData.r, snap.r, `snap[${idx}].r`);
+    near(a.rotation.x, snap.rot[0], `snap[${idx}].rot.x`);
+    near(a.rotation.y, snap.rot[1], `snap[${idx}].rot.y`);
+    near(a.rotation.z, snap.rot[2], `snap[${idx}].rot.z`);
+    near(a.userData.spin.x, snap.spin[0], `snap[${idx}].spin.x`);
+    near(a.userData.spin.y, snap.spin[1], `snap[${idx}].spin.y`);
+    near(a.userData.spin.z, snap.spin[2], `snap[${idx}].spin.z`);
+  };
+  checkSnap(0, {
+    pos: [229.94203764952474, 689.0512317232788, -253.22121220454332],
+    r: 18.19589288039133,
+    rot: [1.0014409613795578, 2.908042862545699, 5.331843385007232],
+    spin: [-0.04168871236033738, 0.05071556367911398, 0.019319045823067427],
+  });
+  checkSnap(70, {
+    pos: [-290.5968047989778, 629.9734531110153, 43.3544068369728],
+    r: 79.01834823016543,
+    rot: [1.6469822097569704, 1.4347062762826681, 5.226613868493587],
+    spin: [-0.030939148552715776, -0.03508787681348623, 0.0014663204085081788],
+  });
+  checkSnap(80, {
+    pos: [-247.85383100151086, 1298, -229.66031844655868],
+    r: 14.3,
+    rot: [1.74121117265895, 4.642604535911232, 2.244036194868386],
+    spin: [-0.02938985214568675, -0.059775979910045865, -0.02341761128045619],
+  });
+
+  // Verify rock instance matrix carries the per-asteroid axis stretch directly
+  // (instanceMatrix is stored in Float32Array, so allow Float32 precision).
+  const m = new THREE.Matrix4();
+  const p = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3();
+  space.rockBatches[0].getMatrixAt(0, m);
+  m.decompose(p, q, s);
+  assert.ok(Math.abs(s.x - expected[0].scale[0]) < 1e-5, `rockBatches[0][0].scale.x (${s.x} vs ${expected[0].scale[0]})`);
+  assert.ok(Math.abs(s.y - expected[0].scale[1]) < 1e-5, `rockBatches[0][0].scale.y (${s.y} vs ${expected[0].scale[1]})`);
+  assert.ok(Math.abs(s.z - expected[0].scale[2]) < 1e-5, `rockBatches[0][0].scale.z (${s.z} vs ${expected[0].scale[2]})`);
+}
+
 // 2. Targeting lock, twin pulse cannon fire, asteroid crack & Field Pack harvest
 const codex = new Codex();
 codex.persist = false;
