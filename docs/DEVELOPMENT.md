@@ -40,8 +40,12 @@ cleanly in CI or outside a git working tree, and preserves any existing
 different `core.hooksPath` or active executable hooks in Git's default hooks
 directory unless you opt in with `npm run hooks:install -- --force`.
 
-- **`.githooks/pre-commit`**: runs `node --check` on staged `.js` and `.mjs`
-  files so syntax errors are caught before a commit is created.
+- **`.githooks/pre-commit`**: validates staged index blobs for `.js`, `.mjs`,
+  `.cjs`, `.json`, `.webmanifest`, `.css`, and `.py` files using the shared
+  single-file validators in `scripts/check.mjs` (`node --check`, `JSON.parse`,
+  static CSS checks, and `python3 -m py_compile`), plus staged `.githooks/*`
+  shell scripts with `sh -n`, so syntax errors are caught before a commit is
+  created.
 - **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
   (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
   available (failing with a reminder to set `CHROME_PATH` if missing) and run

@@ -11,7 +11,17 @@
 // - Shell hook and script syntax validation (`sh -n`) for .githooks/* and *.sh
 // - .editorconfig formatting validation across non-binary text files
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -327,15 +337,20 @@ export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inher
   async function worker() {
     while (idx < files.length) {
       const file = files[idx++];
-      if (!isContainedRegularFile(file, root)) continue;
+      const absFile = resolve(root, file);
+      if (!isContainedRegularFile(absFile, root)) {
+        failed++;
+        onFail(absFile, 'JavaScript file does not exist or is not a contained regular file');
+        continue;
+      }
       const status = await new Promise((res) => {
-        const child = spawn(process.execPath, ['--check', file], { stdio });
+        const child = spawn(process.execPath, ['--check', absFile], { stdio });
         child.on('close', (code) => res(code ?? 1));
         child.on('error', () => res(1));
       });
       if (status !== 0) {
         failed++;
-        onFail(file, 'JavaScript syntax check failed');
+        onFail(absFile, 'JavaScript syntax check failed');
       }
     }
   }
@@ -405,6 +420,22 @@ export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
 }
 
 // 3. Validate JSON files and manifest.webmanifest local asset paths.
+export function checkJsonFile(filePath, { root = ROOT, report } = {}) {
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const absFile = resolve(root, filePath);
+  if (!isContainedRegularFile(absFile, root)) {
+    onFail(absFile, 'JSON file does not exist or is not a contained regular file');
+    return { parsed: null, errors: localErrors };
+  }
+  try {
+    return { parsed: JSON.parse(readFileSync(absFile, 'utf8')), errors: localErrors };
+  } catch (err) {
+    onFail(absFile, `invalid JSON: ${err.message}`);
+    return { parsed: null, errors: localErrors };
+  }
+}
+
 export function checkJsonAndManifest({ root = ROOT, report, requiredFiles = REQUIRED_JSON_FILES } = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
@@ -428,13 +459,8 @@ export function checkJsonAndManifest({ root = ROOT, report, requiredFiles = REQU
   for (const filePath of jsonFiles) {
     if (!isRegularFile(filePath)) continue;
     const name = relative(root, filePath);
-    let parsed;
-    try {
-      parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-    } catch (err) {
-      onFail(filePath, `invalid JSON: ${err.message}`);
-      continue;
-    }
+    const { parsed } = checkJsonFile(filePath, { root, report: onFail });
+    if (parsed === null) continue;
 
     if (name === 'manifest.webmanifest' && parsed && typeof parsed === 'object') {
       const refs = [];
@@ -948,6 +974,88 @@ function checkServiceWorkerMarker() {
 }
 
 // 6. Static CSS validation: unmatched braces, unclosed comments, unclosed strings.
+export function checkCssFile(file, { root = ROOT, report } = {}) {
+  const localErrors = [];
+  const onFail = report || ((f, msg) => localErrors.push(`${relative(root, f)}: ${msg}`));
+  const absFile = resolve(root, file);
+  if (!isContainedRegularFile(absFile, root)) {
+    onFail(absFile, 'CSS file does not exist or is not a contained regular file');
+    return localErrors;
+  }
+  const css = readFileSync(absFile, 'utf8');
+  let depth = 0;
+  let i = 0;
+  const n = css.length;
+
+  while (i < n) {
+    const ch = css[i];
+    const next = css[i + 1];
+
+    // Comment
+    if (ch === '/' && next === '*') {
+      const start = i;
+      i += 2;
+      let closed = false;
+      while (i < n) {
+        if (css[i] === '*' && css[i + 1] === '/') {
+          i += 2;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        onFail(absFile, `line ${lineAt(css, start)}: unclosed CSS comment`);
+        break;
+      }
+      continue;
+    }
+
+    // String literal
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const start = i;
+      i++;
+      let closed = false;
+      while (i < n) {
+        if (css[i] === '\\' && i + 1 < n) {
+          i += 2;
+          continue;
+        }
+        if (css[i] === quote) {
+          i++;
+          closed = true;
+          break;
+        }
+        if (css[i] === '\n') {
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        onFail(absFile, `line ${lineAt(css, start)}: unclosed CSS string`);
+      }
+      continue;
+    }
+
+    if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth < 0) {
+        onFail(absFile, `line ${lineAt(css, i)}: unexpected closing brace "}"`);
+        depth = 0;
+      }
+    }
+    i++;
+  }
+
+  if (depth > 0) {
+    onFail(absFile, `unclosed CSS brace (${depth} unclosed "{")`);
+  }
+  return localErrors;
+}
+
 function checkCssFiles() {
   const cssFiles = [
     join(ROOT, 'styles.css'),
@@ -955,116 +1063,73 @@ function checkCssFiles() {
   ];
 
   for (const file of cssFiles) {
-    if (!isRegularFile(file)) {
-      fail(file, 'CSS file does not exist or is not a regular file');
-      continue;
-    }
-    const css = readFileSync(file, 'utf8');
-    let depth = 0;
-    let i = 0;
-    const n = css.length;
-
-    while (i < n) {
-      const ch = css[i];
-      const next = css[i + 1];
-
-      // Comment
-      if (ch === '/' && next === '*') {
-        const start = i;
-        i += 2;
-        let closed = false;
-        while (i < n) {
-          if (css[i] === '*' && css[i + 1] === '/') {
-            i += 2;
-            closed = true;
-            break;
-          }
-          i++;
-        }
-        if (!closed) {
-          fail(file, `line ${lineAt(css, start)}: unclosed CSS comment`);
-          break;
-        }
-        continue;
-      }
-
-      // String literal
-      if (ch === "'" || ch === '"') {
-        const quote = ch;
-        const start = i;
-        i++;
-        let closed = false;
-        while (i < n) {
-          if (css[i] === '\\' && i + 1 < n) {
-            i += 2;
-            continue;
-          }
-          if (css[i] === quote) {
-            i++;
-            closed = true;
-            break;
-          }
-          if (css[i] === '\n') {
-            break;
-          }
-          i++;
-        }
-        if (!closed) {
-          fail(file, `line ${lineAt(css, start)}: unclosed CSS string`);
-        }
-        continue;
-      }
-
-      if (ch === '{') {
-        depth++;
-      } else if (ch === '}') {
-        depth--;
-        if (depth < 0) {
-          fail(file, `line ${lineAt(css, i)}: unexpected closing brace "}"`);
-          depth = 0;
-        }
-      }
-      i++;
-    }
-
-    if (depth > 0) {
-      fail(file, `unclosed CSS brace (${depth} unclosed "{")`);
-    }
+    checkCssFile(file, { root: ROOT, report: fail });
   }
   return cssFiles.length;
 }
 
-// 7. Python syntax check via `python3 -m py_compile`.
-export function checkPythonFiles({ root = ROOT, report, ci = Boolean(process.env.CI) } = {}) {
+// 7. Python syntax check via isolated `python3 -I -S -X pycache_prefix=... -m py_compile`.
+export function checkPythonFiles(pyFilesOrOpts, maybeOpts) {
+  const hasExplicitFiles = Array.isArray(pyFilesOrOpts);
+  const opts = hasExplicitFiles ? (maybeOpts || {}) : (pyFilesOrOpts || {});
+  const {
+    root = ROOT,
+    report,
+    pycachePrefix,
+    env = process.env,
+    ci = Boolean(env.CI),
+    pythonBin = 'python3',
+  } = opts;
   const localErrors = [];
-  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
-  const pyFiles = walkFiles(root, /\.py$/).sort();
+  const onFail = report || ((f, msg) => localErrors.push(`${relative(root, f)}: ${msg}`));
+  const pyFiles = hasExplicitFiles ? pyFilesOrOpts : walkFiles(root, /\.py$/).sort();
   if (pyFiles.length === 0) return { count: 0, errors: localErrors };
 
-  const pycachePrefix = join(process.env.TMPDIR || '/tmp', 'solistation-pycache');
-  const env = { ...process.env, PYTHONPYCACHEPREFIX: pycachePrefix };
-  for (const pyFile of pyFiles) {
-    if (!isContainedRegularFile(pyFile, root)) continue;
-    const res = spawnSync('python3', ['-m', 'py_compile', pyFile], {
-      encoding: 'utf8',
-      env,
-    });
+  const ownedPycache = !pycachePrefix;
+  const effectivePycache = pycachePrefix
+    ? resolve(pycachePrefix)
+    : mkdtempSync(join(tmpdir(), 'solistation-pycache-'));
+  if (!ownedPycache) {
+    mkdirSync(effectivePycache, { recursive: true });
+  }
 
-    if (res.error) {
-      if (res.error.code === 'ENOENT' && !ci) {
-        console.warn('WARN: python3 not found; skipping Python syntax check outside CI');
-        return { count: 0, errors: localErrors };
+  try {
+    for (const pyFile of pyFiles) {
+      const absPyFile = resolve(root, pyFile);
+      if (!isContainedRegularFile(absPyFile, root)) {
+        onFail(absPyFile, 'Python file does not exist or is not a contained regular file');
+        continue;
       }
-      onFail(pyFile, `python3 failed to run: ${res.error.message}`);
-      return { count: pyFiles.length, errors: localErrors };
-    }
+      const res = spawnSync(
+        pythonBin,
+        ['-I', '-S', '-X', `pycache_prefix=${effectivePycache}`, '-m', 'py_compile', absPyFile],
+        {
+          cwd: effectivePycache,
+          encoding: 'utf8',
+          env,
+        },
+      );
 
-    if (res.status !== 0) {
-      const detail = (res.stderr || res.stdout || 'py_compile failed').trim();
-      onFail(pyFile, `Python syntax error:\n${detail}`);
+      if (res.error) {
+        if (res.error.code === 'ENOENT' && !ci) {
+          console.warn('WARN: python3 not found; skipping Python syntax check outside CI');
+          return { count: 0, errors: localErrors };
+        }
+        onFail(absPyFile, `python3 failed to run: ${res.error.message}`);
+        return { count: pyFiles.length, errors: localErrors };
+      }
+
+      if (res.status !== 0) {
+        const detail = (res.stderr || res.stdout || 'py_compile failed').trim();
+        onFail(absPyFile, `Python syntax error:\n${detail}`);
+      }
+    }
+    return { count: pyFiles.length, errors: localErrors };
+  } finally {
+    if (ownedPycache) {
+      rmSync(effectivePycache, { recursive: true, force: true });
     }
   }
-  return { count: pyFiles.length, errors: localErrors };
 }
 
 // 8. Shell hook and script syntax check via `sh -n`.
@@ -1076,7 +1141,7 @@ export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.
 
   for (const shellFile of shellFiles) {
     if (!isContainedRegularFile(shellFile, root)) continue;
-    const res = spawnSync(shellBin, ['-n', shellFile], {
+    const res = spawnSync(shellBin, ['-n', '--', shellFile], {
       encoding: 'utf8',
     });
 
@@ -1323,6 +1388,300 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
   return { count: checkedCount, errors: localErrors };
 }
 
+// 10. Shared single-file dispatcher and staged-only pre-commit validator.
+export async function validateFiles(
+  files,
+  {
+    root = ROOT,
+    report,
+    pycachePrefix,
+    env = process.env,
+    pythonBin = 'python3',
+  } = {},
+) {
+  const localErrors = [];
+  const onFail = report || ((f, msg) => localErrors.push(`${relative(root, f)}: ${msg}`));
+
+  const jsList = [];
+  const jsonList = [];
+  const cssList = [];
+  const pyList = [];
+
+  for (const file of files) {
+    const lower = file.toLowerCase();
+    if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
+      jsList.push(file);
+    } else if (lower.endsWith('.json') || lower.endsWith('.webmanifest')) {
+      jsonList.push(file);
+    } else if (lower.endsWith('.css')) {
+      cssList.push(file);
+    } else if (lower.endsWith('.py')) {
+      pyList.push(file);
+    }
+  }
+
+  if (jsList.length > 0) {
+    await checkJsSyntax(jsList, { root, report: onFail });
+  }
+  for (const file of jsonList) {
+    checkJsonFile(file, { root, report: onFail });
+  }
+  for (const file of cssList) {
+    checkCssFile(file, { root, report: onFail });
+  }
+  if (pyList.length > 0) {
+    checkPythonFiles(pyList, { root, report: onFail, pycachePrefix, env, pythonBin });
+  }
+
+  return localErrors;
+}
+
+const STAGED_PATHSPECS = [
+  '*.js',
+  '*.mjs',
+  '*.cjs',
+  '*.json',
+  '*.webmanifest',
+  '*.css',
+  '*.py',
+  '.githooks/*',
+];
+export const STAGED_VALIDATOR_PROTOCOL = 'SOLISTATION_STAGED_VALIDATOR_V1';
+const REGULAR_FILE_MODES = new Set(['100644', '100755']);
+
+function splitNulBuffer(buf) {
+  const out = [];
+  let start = 0;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 0) {
+      if (i > start) out.push(buf.subarray(start, i).toString('utf8'));
+      start = i + 1;
+    }
+  }
+  if (start < buf.length) out.push(buf.subarray(start).toString('utf8'));
+  return out;
+}
+
+function resolveInside(baseDir, relPath) {
+  const target = resolve(baseDir, relPath);
+  const relPathFromBase = relative(baseDir, target);
+  if (!relPathFromBase || relPathFromBase.startsWith('..') || isAbsolute(relPathFromBase)) {
+    return null;
+  }
+  return target;
+}
+
+export async function checkStagedFiles({
+  cwd = process.cwd(),
+  env = process.env,
+  pythonBin = 'python3',
+  shBin = 'sh',
+} = {}) {
+  const localErrors = [];
+
+  const topRes = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+    cwd,
+    encoding: 'utf8',
+    env,
+  });
+  if (topRes.error || topRes.status !== 0) {
+    const detail = topRes.error
+      ? topRes.error.message
+      : (topRes.stderr || 'git rev-parse --show-toplevel failed').trim();
+    return [`git: ${detail}`];
+  }
+  const repoRoot = topRes.stdout.trim();
+
+  const diffRes = spawnSync(
+    'git',
+    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTU', '--', ...STAGED_PATHSPECS],
+    {
+      cwd: repoRoot,
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  if (diffRes.error || diffRes.status !== 0) {
+    const detail = diffRes.error
+      ? diffRes.error.message
+      : (diffRes.stderr?.toString('utf8') || 'git diff --cached failed').trim();
+    return [`git: ${detail}`];
+  }
+
+  const stagedPaths = [];
+  const stagedPathSet = new Set();
+  for (const p of splitNulBuffer(diffRes.stdout)) {
+    if (!stagedPathSet.has(p)) {
+      stagedPathSet.add(p);
+      stagedPaths.push(p);
+    }
+  }
+  if (stagedPaths.length === 0) return localErrors;
+
+  const lsRes = spawnSync('git', ['ls-files', '-s', '-z'], {
+    cwd: repoRoot,
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (lsRes.error || lsRes.status !== 0) {
+    const detail = lsRes.error
+      ? lsRes.error.message
+      : (lsRes.stderr?.toString('utf8') || 'git ls-files -s failed').trim();
+    return [`git: ${detail}`];
+  }
+
+  const indexMap = new Map();
+  for (const record of splitNulBuffer(lsRes.stdout)) {
+    const tabIdx = record.indexOf('\t');
+    if (tabIdx === -1) continue;
+    const meta = record.slice(0, tabIdx).split(' ');
+    if (meta.length < 3) continue;
+    const [mode, oid, stage] = meta;
+    const entryPath = record.slice(tabIdx + 1);
+    let list = indexMap.get(entryPath);
+    if (!list) {
+      list = [];
+      indexMap.set(entryPath, list);
+    }
+    list.push({ mode, oid, stage });
+  }
+
+  const readBlob = (oid) => {
+    const catRes = spawnSync('git', ['cat-file', 'blob', oid], {
+      cwd: repoRoot,
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (catRes.error || catRes.status !== 0) {
+      const detail = catRes.error
+        ? catRes.error.message
+        : (catRes.stderr?.toString('utf8') || `git cat-file blob ${oid} failed`).trim();
+      return { ok: false, data: null, error: detail };
+    }
+    return { ok: true, data: catRes.stdout, error: '' };
+  };
+
+  const stagedDir = mkdtempSync(join(tmpdir(), 'solistation-staged-'));
+  try {
+    // Preserve index package.json for Node ESM/CJS resolution when not already staged.
+    // If package.json is present in the index with an invalid mode, unmerged state, or
+    // unreadable blob, fail closed rather than silently dropping ESM context.
+    if (!stagedPathSet.has('package.json')) {
+      const pkgEntries = indexMap.get('package.json');
+      if (pkgEntries && pkgEntries.length > 0) {
+        if (pkgEntries.length !== 1 || pkgEntries[0].stage !== '0') {
+          localErrors.push('package.json: unmerged index entry (resolve conflicts before committing)');
+          return localErrors;
+        }
+        const { mode, oid } = pkgEntries[0];
+        if (!REGULAR_FILE_MODES.has(mode)) {
+          localErrors.push(`package.json: unsupported index mode ${mode} (expected regular file 100644 or 100755)`);
+          return localErrors;
+        }
+        const blob = readBlob(oid);
+        if (!blob.ok) {
+          localErrors.push(`package.json: failed to read index blob ${oid}: ${blob.error}`);
+          return localErrors;
+        }
+        writeFileSync(join(stagedDir, 'package.json'), blob.data);
+      }
+    }
+
+    const targetsToValidate = [];
+
+    for (const relPath of stagedPaths) {
+      const entries = indexMap.get(relPath);
+      if (!entries || entries.length === 0) {
+        localErrors.push(`${relPath}: missing from git index`);
+        continue;
+      }
+      if (entries.length !== 1 || entries[0].stage !== '0') {
+        localErrors.push(`${relPath}: unmerged index entry (resolve conflicts before committing)`);
+        continue;
+      }
+      const { mode, oid } = entries[0];
+      if (!REGULAR_FILE_MODES.has(mode)) {
+        localErrors.push(`${relPath}: unsupported index mode ${mode} (expected regular file 100644 or 100755)`);
+        continue;
+      }
+
+      const target = resolveInside(stagedDir, relPath);
+      if (!target) {
+        localErrors.push(`${relPath}: unsafe staged path`);
+        continue;
+      }
+
+      const blob = readBlob(oid);
+      if (!blob.ok) {
+        localErrors.push(`${relPath}: failed to read index blob ${oid}: ${blob.error}`);
+        continue;
+      }
+
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, blob.data);
+
+      if (relPath.startsWith('.githooks/')) {
+        const shRes = spawnSync(shBin, ['-n', '--', target], {
+          encoding: 'utf8',
+          env,
+        });
+        if (shRes.error || shRes.status !== 0) {
+          const detail = shRes.error
+            ? shRes.error.message
+            : (shRes.stderr || shRes.stdout || '').trim();
+          localErrors.push(`${relPath}: shell syntax check failed${detail ? `\n${detail}` : ''}`);
+        }
+      } else {
+        targetsToValidate.push(target);
+      }
+    }
+
+    if (targetsToValidate.length > 0) {
+      const report = (file, msg) => localErrors.push(`${relative(stagedDir, file)}: ${msg}`);
+      await validateFiles(targetsToValidate, {
+        root: stagedDir,
+        report,
+        env,
+        pythonBin,
+      });
+    }
+
+    return localErrors;
+  } finally {
+    rmSync(stagedDir, { recursive: true, force: true });
+  }
+}
+
+async function runFilesMode(args) {
+  const rootDir = args[0];
+  if (!rootDir) {
+    console.error('Usage: node scripts/check.mjs --files <rootDir> [--] <file...>');
+    process.exit(2);
+  }
+  const resolvedRoot = resolve(rootDir);
+  let rest = args.slice(1);
+  if (rest[0] === '--') rest = rest.slice(1);
+  const absFiles = rest.map((f) => resolve(resolvedRoot, f));
+  const localErrors = [];
+  const report = (file, msg) => localErrors.push(`${relative(resolvedRoot, file)}: ${msg}`);
+  await validateFiles(absFiles, {
+    root: resolvedRoot,
+    report,
+  });
+  if (localErrors.length > 0) {
+    for (const err of localErrors) console.error(`FAIL ${err}`);
+    process.exit(1);
+  }
+}
+
+async function runStagedMode() {
+  const localErrors = await checkStagedFiles();
+  if (localErrors.length > 0) {
+    for (const err of localErrors) console.error(`FAIL ${err}`);
+    process.exit(1);
+  }
+}
+
 // Execute all checks when invoked as a CLI script
 async function main() {
   const { jsFiles } = discoverJsFiles(ROOT);
@@ -1352,5 +1711,11 @@ async function main() {
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  await main();
+  if (process.argv[2] === '--files') {
+    await runFilesMode(process.argv.slice(3));
+  } else if (process.argv[2] === '--staged') {
+    await runStagedMode();
+  } else {
+    await main();
+  }
 }

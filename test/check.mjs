@@ -1,23 +1,28 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  checkCssFile,
   checkEditorConfig,
   checkEsModules,
   checkIndexHtmlAndImportMap,
   checkJsonAndManifest,
+  checkJsonFile,
   checkJsSyntax,
   checkPythonFiles,
   checkShellFiles,
+  checkStagedFiles,
   discoverJsFiles,
   discoverJsonFiles,
   discoverShellFiles,
   matchEditorConfigGlob,
   parseEditorConfig,
   resolveEditorConfigRules,
+  STAGED_VALIDATOR_PROTOCOL,
+  validateFiles,
 } from '../scripts/check.mjs';
 
 async function withFixture(files, run) {
@@ -554,7 +559,240 @@ if (process.platform !== 'win32') {
   );
 }
 
-// 17. ES module import and re-export resolution requires root-contained paths with no symlinked ancestors
+// 17. Shared single-file validators (JSON, CSS, Python, and combined validateFiles)
+await withFixture(
+  {
+    'ok.json': '{"valid": true}\n',
+    'bad.json': '{"valid": }\n',
+    'ok.webmanifest': '{"name": "Test"}\n',
+    'ok.css': '/* comment */ body { content: "hi"; }\n',
+    'bad-brace.css': 'body { color: red;\n',
+    'bad-close.css': 'body { color: red; }}\n',
+    'bad-comment.css': '/* unclosed\n',
+    'bad-string.css': 'body { content: "unclosed\n; }\n',
+    'ok.cjs': 'module.exports = { ok: true };\n',
+    'bad.cjs': 'module.exports = {\n',
+    'ok.py': 'def ok():\n    return 42\n',
+    'bad.py': 'def bad(:\n    pass\n',
+  },
+  async ({ root }) => {
+    // JSON
+    const okJson = checkJsonFile(join(root, 'ok.json'), { root });
+    assert.deepEqual(okJson.errors, []);
+    assert.equal(okJson.parsed.valid, true);
+    const badJson = checkJsonFile(join(root, 'bad.json'), { root });
+    assert.equal(badJson.parsed, null);
+    assert.equal(badJson.errors.length, 1);
+    assert.ok(badJson.errors[0].includes('invalid JSON'), badJson.errors[0]);
+
+    // CSS
+    assert.deepEqual(checkCssFile(join(root, 'ok.css'), { root }), []);
+    assert.ok(checkCssFile(join(root, 'bad-brace.css'), { root })[0].includes('unclosed CSS brace'));
+    assert.ok(checkCssFile(join(root, 'bad-close.css'), { root })[0].includes('unexpected closing brace'));
+    assert.ok(checkCssFile(join(root, 'bad-comment.css'), { root })[0].includes('unclosed CSS comment'));
+    assert.ok(checkCssFile(join(root, 'bad-string.css'), { root })[0].includes('unclosed CSS string'));
+
+    // Python missing binary handling
+    const missingNonCi = checkPythonFiles([join(root, 'ok.py')], {
+      root,
+      env: { ...process.env, CI: '' },
+      pythonBin: 'solistation-no-such-python3',
+      pycachePrefix: join(root, '.pycache'),
+    });
+    assert.deepEqual(missingNonCi.errors, []);
+
+    const missingCi = checkPythonFiles([join(root, 'ok.py')], {
+      root,
+      env: { ...process.env, CI: 'true' },
+      pythonBin: 'solistation-no-such-python3',
+      pycachePrefix: join(root, '.pycache'),
+    });
+    assert.equal(missingCi.errors.length, 1);
+    assert.ok(missingCi.errors[0].includes('python3 failed to run'));
+
+    // Combined validateFiles
+    const validErrs = await validateFiles(
+      ['ok.cjs', 'ok.json', 'ok.webmanifest', 'ok.css', 'ok.py'].map((f) => join(root, f)),
+      { root, pycachePrefix: join(root, '.pycache') },
+    );
+    assert.deepEqual(validErrs, []);
+
+    const invalidErrs = await validateFiles(
+      ['bad.cjs', 'bad.json', 'bad-brace.css', 'bad.py'].map((f) => join(root, f)),
+      { root, pycachePrefix: join(root, '.pycache') },
+    );
+    assert.equal(invalidErrs.length, 4, `expected 4 errors, got:\n${invalidErrs.join('\n')}`);
+  },
+);
+
+// 18. Python isolated mode (-I -S) sentinel, flags verification, and separately owned pycache prefix
+await withFixture(
+  {
+    'py_compile.py': 'raise RuntimeError("shadow executed")\n',
+    'ok.py': 'def ok():\n    return 1\n',
+  },
+  ({ root }) => {
+    const sentinel = join(root, 'shadow-ran');
+    writeFileSync(
+      join(root, 'py_compile.py'),
+      `import pathlib\npathlib.Path(${JSON.stringify(sentinel)}).write_text("ran")\nraise RuntimeError("shadow")\n`,
+    );
+    const prevCwd = process.cwd();
+    process.chdir(root);
+    try {
+      const res = checkPythonFiles([join(root, 'ok.py')], {
+        root,
+        env: { ...process.env, PYTHONPATH: root, PYTHONSTARTUP: join(root, 'py_compile.py') },
+      });
+      assert.deepEqual(res.errors, []);
+      assert.equal(existsSync(sentinel), false, 'shadow py_compile.py must not execute');
+      assert.equal(existsSync(join(root, '__pycache__')), false, 'must not create __pycache__ in root');
+      assert.equal(existsSync(join(root, '.pycache')), false, 'must not create .pycache in root');
+
+      if (process.platform !== 'win32') {
+        const argsLog = join(root, 'py-args.txt');
+        const pyWrapper = join(root, 'py-wrapper.sh');
+        writeFileSync(
+          pyWrapper,
+          `#!/usr/bin/env sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsLog)}\nexec python3 "$@"\n`,
+        );
+        chmodSync(pyWrapper, 0o755);
+        const wrapRes = checkPythonFiles([join(root, 'ok.py')], {
+          root,
+          pythonBin: pyWrapper,
+        });
+        assert.deepEqual(wrapRes.errors, []);
+        const loggedArgs = spawnSync('cat', [argsLog], { encoding: 'utf8' }).stdout.trim().split('\n');
+        assert.equal(loggedArgs[0], '-I', `expected -I flag, got ${loggedArgs.join(' ')}`);
+        assert.equal(loggedArgs[1], '-S', `expected -S flag, got ${loggedArgs.join(' ')}`);
+      }
+    } finally {
+      process.chdir(prevCwd);
+    }
+  },
+);
+
+// 19. STAGED_VALIDATOR_PROTOCOL marker & fail-closed unreadable index package.json blob
+assert.equal(STAGED_VALIDATOR_PROTOCOL, 'SOLISTATION_STAGED_VALIDATOR_V1');
+{
+  const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-badpkg-'));
+  try {
+    const g = (args) =>
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: gitRoot,
+        encoding: 'utf8',
+      });
+    assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, 'package.json'), '{"type":"module"}\n');
+    assert.equal(g(['add', 'package.json']).status, 0);
+    assert.equal(g(['commit', '-m', 'init']).status, 0);
+    // Delete the loose object for committed package.json so it is present in the index
+    // (not in git diff --cached) but unreadable via git cat-file blob.
+    const pkgOid = g(['rev-parse', 'HEAD:package.json']).stdout.trim();
+    const looseObj = join(gitRoot, '.git', 'objects', pkgOid.slice(0, 2), pkgOid.slice(2));
+    rmSync(looseObj, { force: true });
+
+    writeFileSync(join(gitRoot, 'staged.js'), 'export const ok = 1;\n');
+    assert.equal(g(['add', 'staged.js']).status, 0);
+    const errs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      errs.some((e) => e.includes('package.json:') && e.includes('failed to read index blob')),
+      `expected fail-closed unreadable package.json error, got:\n${errs.join('\n')}`,
+    );
+  } finally {
+    rmSync(gitRoot, { recursive: true, force: true });
+  }
+}
+
+// 20. Importing check.mjs or invoking --files mode must not eagerly walk unrelated checkout directories
+if (process.platform !== 'win32') {
+  const iso = mkdtempSync(join(tmpdir(), 'solistation-check-lazy-'));
+  const unreadableSrc = join(iso, 'src', 'unreadable');
+  try {
+    mkdirSync(join(iso, 'scripts'), { recursive: true });
+    mkdirSync(unreadableSrc, { recursive: true });
+    mkdirSync(join(iso, 'staged'), { recursive: true });
+    copyFileSync(resolve(import.meta.dirname, '..', 'scripts', 'check.mjs'), join(iso, 'scripts', 'check.mjs'));
+    writeFileSync(join(iso, 'staged', 'ok.js'), 'export const a = 1;\n');
+    chmodSync(unreadableSrc, 0o000);
+
+    const res = spawnSync(
+      process.execPath,
+      [join(iso, 'scripts', 'check.mjs'), '--files', join(iso, 'staged'), '--', 'ok.js'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(
+      res.status,
+      0,
+      `--files mode must not eagerly walk sibling src/: status=${res.status} stderr=${res.stderr}`,
+    );
+  } finally {
+    chmodSync(unreadableSrc, 0o755);
+    rmSync(iso, { recursive: true, force: true });
+  }
+}
+
+// 21. Shared single-file validators reject symlinks, FIFOs, and outside-root paths fail-closed
+//     without following symlinks or blocking on named pipes.
+await withFixture(
+  {
+    'outside.js': 'export const ok = 1;\n',
+    'outside.json': '{"ok": true}\n',
+    'outside.css': 'body { color: red; }\n',
+    'outside.py': 'def ok():\n    return 1\n',
+  },
+  async ({ root: outsideRoot }) => {
+    await withFixture(
+      {
+        'ok.js': 'export const ok = 1;\n',
+      },
+      async ({ root }) => {
+        symlinkSync(join(outsideRoot, 'outside.js'), join(root, 'sym.js'));
+        symlinkSync(join(outsideRoot, 'outside.json'), join(root, 'sym.json'));
+        symlinkSync(join(outsideRoot, 'outside.css'), join(root, 'sym.css'));
+        symlinkSync(join(outsideRoot, 'outside.py'), join(root, 'sym.py'));
+
+        const symErrs = await validateFiles(
+          ['sym.js', 'sym.json', 'sym.css', 'sym.py'].map((f) => join(root, f)),
+          { root },
+        );
+        assert.equal(symErrs.length, 4, `expected 4 symlink containment errors, got:\n${symErrs.join('\n')}`);
+        for (const err of symErrs) {
+          assert.ok(err.includes('not a contained regular file'), err);
+        }
+
+        const outsideErrs = await validateFiles(
+          [
+            join(outsideRoot, 'outside.js'),
+            join(outsideRoot, 'outside.json'),
+            join(outsideRoot, 'outside.css'),
+            join(outsideRoot, 'outside.py'),
+          ],
+          { root },
+        );
+        assert.equal(outsideErrs.length, 4, `expected 4 outside-root containment errors, got:\n${outsideErrs.join('\n')}`);
+        for (const err of outsideErrs) {
+          assert.ok(err.includes('not a contained regular file'), err);
+        }
+
+        if (process.platform !== 'win32') {
+          const fifoFiles = ['pipe.js', 'pipe.json', 'pipe.css', 'pipe.py'].map((f) => join(root, f));
+          for (const fifoPath of fifoFiles) {
+            const mk = spawnSync('mkfifo', [fifoPath], { encoding: 'utf8' });
+            assert.equal(mk.status, 0, `mkfifo failed for ${fifoPath}: ${mk.stderr}`);
+          }
+          const fifoErrs = await validateFiles(fifoFiles, { root });
+          assert.equal(fifoErrs.length, 4, `expected 4 FIFO containment errors, got:\n${fifoErrs.join('\n')}`);
+          for (const err of fifoErrs) {
+            assert.ok(err.includes('not a contained regular file'), err);
+          }
+        }
+      },
+    );
+  },
+);
+
+// 22. ES module import and re-export resolution requires root-contained paths with no symlinked ancestors
 //     and never opens outside targets (including regular children behind a symlinked directory or ../ escapes).
 await withFixture(
   {
@@ -596,7 +834,6 @@ await withFixture(
         jsFiles.map((p) => p.slice(root.length + 1)),
         ['src/importer.js', 'src/reexporter.js'],
       );
-
       const errs = checkEsModules(jsFiles, {}, { root });
       assert.ok(
         errs.some((e) => e.includes('src/importer.js') && e.includes('broken relative import "./linked/child.js"')),
