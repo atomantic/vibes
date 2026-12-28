@@ -120,7 +120,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], PageUp: [33, 'PageUp'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -346,10 +346,27 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const focusVisible = document.activeElement === body && body.matches(':focus-visible');
     return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
   })()`);
+  // Observe real, trusted input at the window (after the target handler), not
+  // an animated compositor scroll that may wait behind WebGL frames.
+  await ev(`(() => {
+    window.__codexPages = [];
+    const capturePage = (e) => {
+      if (e.target.id !== 'codexBody' || !['PageDown', 'PageUp'].includes(e.key)) return;
+      window.__codexPages.push({ key: e.key, trusted: e.isTrusted, top: e.target.scrollTop });
+      if (window.__codexPages.length === 2) window.removeEventListener('keydown', capturePage);
+    };
+    window.addEventListener('keydown', capturePage);
+  })()`);
   await key('PageDown');
-  await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
   const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
   check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
+  await key('PageUp');
+  const codexReturned = await ev(`document.getElementById('codexBody').scrollTop`);
+  const pages = await ev(`window.__codexPages`);
+  check('lifecycle: trusted Codex PageDown and PageUp scroll immediately in both directions',
+    pages.length === 2 && pages.every(p => p.trusted) && pages[0].key === 'PageDown' && pages[0].top > codexScroll.before
+      && pages[1].key === 'PageUp' && pages[1].top < pages[0].top && codexReturned === codexScroll.before
+      && await focused() === 'codexBody', JSON.stringify({ pages, before: codexScroll.before, after: codexReturned }));
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
