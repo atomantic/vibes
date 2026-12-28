@@ -509,7 +509,8 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    bindClick('photoExitBtn', () => this.togglePhotoMode(false));
+    // The Photo Mode exit must see which control owned focus before it hides the strip.
+    this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
@@ -2226,11 +2227,10 @@ export class UI {
   }
 
   togglePhotoMode(force) {
+    const active = document.activeElement;
     this.photoMode = force ?? !this.photoMode;
     document.body.classList.toggle('photo-mode', this.photoMode);
-    // Photo Mode hides the HUD with visibility, and exiting hides #photoCapture;
-    // move focus to the scene before hiding so focus is never stranded on an invisible control.
-    const active = document.activeElement;
+    // Move focus to the scene if the active HUD or Photo Mode control was hidden.
     if (this.photoMode && active && active !== document.body && getComputedStyle(active).visibility === 'hidden') {
       active.blur();
       this.$('scene')?.focus({ preventScroll: true });

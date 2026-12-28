@@ -109,8 +109,8 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     }
     throw new Error(`lifecycle: timed out waiting for ${label}`);
   };
-  const boot = async () => {
-    const nav = await cdp.send('Page.navigate', { url: baseUrl });
+  const boot = async (url = baseUrl) => {
+    const nav = await cdp.send('Page.navigate', { url });
     if (nav.errorText) throw new Error(`lifecycle navigation failed: ${nav.errorText}`);
     await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'Title screen', loadMs);
   };
@@ -1472,7 +1472,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     localStorage.removeItem(${JSON.stringify(CODEX_BACKUP_KEY)});
     localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ mode: 'cinematic' }));
   })()`);
-  await boot();
+  // The cryo intro temporarily seats the player, so measure the selected movement mode without it.
+  const noIntro = new URL(baseUrl);
+  noIntro.searchParams.set('intro', '0');
+  await boot(noIntro.href);
   await click('titleNew');
   await waitFor('!window.__lilac.menu.titleOpen', 'New expedition after saved cinematic mode');
   const freshModeState = await ev(`(() => ({
