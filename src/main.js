@@ -24,7 +24,7 @@ import { Rover, Shuttle } from './vehicles.js';
 import { ToonPost } from './post.js';
 import { Controls } from './controls.js';
 import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
-import { Sound } from './audio.js';
+import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -385,7 +385,7 @@ function hintText() {
     if (m === 'drive') return `Left stick steer · ${g.RT} accel/turbo · ${g.LT} brake · ${g.B} drift · ${g.A} jump · ${g.RB} turret · ${g.X} exit`;
     if (m === 'fly') {
       if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
-      if (shuttle.landed) return shuttle.docked ? `Docked aboard Shearwater · ${g.A} to undock · ${g.Y} to disembark` : `${g.A} to lift off · ${g.Y} to leave the pilot seat`;
+      if (shuttle.landed) return '';
       if (shuttle.inDockCorridor()) return `Shearwater Flight Deck corridor · press ${g.Y} to engage docking autopilot`;
       return `Left stick fly · ${g.A}/↓ climb/dive · ${g.LT} brake · ${g.B} boost · ${g.RB} roll · ${g.RT} fire · ← missile · ${g.X} link/swap · ${gamepad.profile === 'playstation' ? `${g.Touch} galaxy` : `${g.View} hub`}`;
     }
@@ -406,7 +406,7 @@ function hintText() {
   if (m === 'drive') return isTouch ? 'Left thumb drives, push further to boost · tap a marker to steer for it · EXIT to get out' : 'W/S drive · A/D steer · Shift turbo · X drift · Space jump · Q radar · L lights · E exit';
   if (m === 'fly') {
     if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
-    if (shuttle.landed) return isTouch ? 'UP to lift off · LEAVE to exit pilot seat' : (shuttle.docked ? 'Docked aboard Shearwater · Space to undock · F to disembark onto Flight Deck' : 'Space to lift off · F to leave the pilot seat');
+    if (shuttle.landed) return '';
     if (shuttle.inDockCorridor()) return 'Shearwater Flight Deck corridor · press F to engage docking autopilot';
     return isTouch
       ? 'Left thumb flies, push further to boost · right thumb aims · tap a marker to turn to it · PING marks what is near'
@@ -476,7 +476,10 @@ function apply(key, value, { persist = true } = {}) {
     case 'volume': sound.setVolume(value); break;
     case 'music': sound.setMusic(value); break;
     case 'musicLevel': case 'effectsLevel': case 'ambienceLevel': sound.setLevel(key, value); break;
-    case 'muted': sound.setMuted(value); break;
+    case 'muted':
+      sound.setMuted(value);
+      skyRun?.syncSound();
+      break;
     case 'fov': controls.fov = value; break;
     case 'resolution': persisted.resolution = value; resize(); break;
     case 'fps': ui.showFps(value); break;
@@ -523,8 +526,6 @@ function applyShipClass(classId, { notify = false } = {}) {
   if (flyBtn) flyBtn.textContent = `Fly ${spec.shortName}`;
   const boardBtn = document.getElementById('boardShip');
   if (boardBtn) boardBtn.textContent = `Board ${spec.shortName}`;
-  const ckShip = document.getElementById('ckShipName');
-  if (ckShip) ckShip.textContent = `${spec.shortName.toUpperCase()} // COCKPIT HUD`;
   if (notify && ui) {
     sound?.play('craft', { gain: 0.72, pitch: 1.05 });
     ui.showToast('STARSHIP COMMISSIONED', `${spec.name} · ${spec.classLabel}`, 'cyan');
@@ -791,21 +792,29 @@ function toggleVehicle(kind) {
 }
 
 function capturePhoto({ download = true } = {}) {
-  if (!renderer || !post || faulted || contextLost) return null;
+  const fail = (reason) => {
+    ui?.showToast?.('PHOTO CAPTURE FAILED', reason, 'amber');
+    return null;
+  };
+  if (!renderer || !post || faulted || contextLost) {
+    return fail('Graphics renderer is unavailable right now');
+  }
   try {
     post.render(simTime);
   } catch (err) {
     console.warn('Photo capture render failed', err);
-    return null;
+    return fail('Could not render the frame for capture');
   }
   let url;
   try {
     url = canvas.toDataURL('image/png');
   } catch (err) {
     console.warn('Photo capture failed', err);
-    return null;
+    return fail('Could not export the canvas image');
   }
-  if (typeof url !== 'string' || !url.startsWith('data:image/png')) return null;
+  if (typeof url !== 'string' || !url.startsWith('data:image/png')) {
+    return fail('Canvas returned an invalid PNG image');
+  }
   photoCount += 1;
   ui?.setPhotoCount?.(photoCount);
   sound?.play('shutter', { gain: 0.9 });
@@ -864,7 +873,7 @@ function catchMeteor() {
 }
 
 // Fallback prompts that name a second key, reworded for a pad or the touch buttons.
-const padKeys = (label, touch = keyText(label)) => (gamepad?.active ? padSeatLabel(label, gamepad.profile) : touch);
+const padKeys = (label, touch) => (gamepad?.active ? padSeatLabel(label, gamepad.profile) : (isTouch && touch ? touch : keyText(label)));
 
 function fallbackPrompt() {
   if (!controls || fade || ui?.hasOpenModal()) return null;
@@ -883,9 +892,10 @@ function fallbackPrompt() {
     return null;
   }
   if (controls.mode === 'fly' && !shuttle.autopilot) {
-    if (shuttle.inDockCorridor()) return { key: 'F', label: 'ENGAGE SHEARWATER DOCKING AUTOPILOT' };
-    if (shuttle.landed && shuttle.docked) return { key: 'F', label: padKeys('DISEMBARK TO FLIGHT DECK · SPACE TO UNDOCK', 'LEAVE TO DISEMBARK · UP TO UNDOCK') };
-    if (shuttle.landed) return { key: 'Space', label: padKeys('LIFT OFF · F TO EXIT PILOT SEAT', 'UP TO LIFT OFF · LEAVE TO EXIT PILOT SEAT') };
+    const touchOnly = isTouch && !gamepad?.active;
+    if (shuttle.inDockCorridor()) return { key: touchOnly ? null : 'F', label: 'ENGAGE SHEARWATER DOCKING AUTOPILOT' };
+    if (shuttle.landed && shuttle.docked) return { key: touchOnly ? null : 'F', label: padKeys('DISEMBARK TO FLIGHT DECK · SPACE TO UNDOCK', 'LEAVE TO DISEMBARK · UP TO UNDOCK') };
+    if (shuttle.landed) return { key: touchOnly ? null : 'Space', label: padKeys('LIFT OFF · F TO EXIT PILOT SEAT', 'UP TO LIFT OFF · LEAVE TO EXIT PILOT SEAT') };
   }
   return null;
 }
@@ -991,7 +1001,8 @@ function startFade(teleport) {
   if (fade) return;
   fade = { phase: 'out', t: 0, teleport };
   controls.frozen = true;
-  controls.keys.clear();
+  controls?.resetInput();
+  ui?.releaseHeldTouch();
 }
 
 const STARCATCH_ACTION = { label: 'STARCATCH', run: () => catchMeteor() };
@@ -1139,16 +1150,25 @@ function titleSummary() {
   };
 }
 
+function onAudioUnavailable(reason) {
+  ui?.setAudioAvailable(false, reason);
+  skyRun?.syncSound();
+}
+
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
 function ensureSkyRun() {
   skyRun ??= new SkyRun(
     renderer,
     sound,
-    () => {
-      settings.muted = !settings.muted;
-      apply('muted', settings.muted);
-      ui.sync();
-    },
+    createSoundToggle({
+      sound,
+      settings,
+      applyMuted: (muted) => apply('muted', muted),
+      syncUI: () => ui.sync(),
+      syncSkyRun: () => skyRun?.syncSound(),
+      onUnavailable: onAudioUnavailable,
+      flash: (msg) => ui?.flash(msg),
+    }),
     (s, w, d) => gamepad?.rumble(s, w, d),
   );
   skyRun.syncSound();
@@ -2673,6 +2693,7 @@ async function build() {
     },
     onRefreshHub: () => syncSkills(),
     onOpenPause: () => { if (!fade) setPaused(true); },
+    onCheckAudio: () => ensureAudioAvailable(sound, onAudioUnavailable),
     onUnlockSkill: (id) => {
       if (!unlockSkill(codex, id)) return;
       const sk = SKILL_BY_ID[id];
@@ -3148,6 +3169,8 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   sound = new Sound();
+  sound.setUnavailableHandler(onAudioUnavailable);
+  if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
   sound.registerZones(ZONES);
   synth = new HarmonicSynth({
     sound,
@@ -3654,7 +3677,11 @@ async function build() {
     // Closing Pause with Esc must not request pointer lock: Esc is also the
     // browser's own pointer-lock exit key, so requesting lock here races with
     // Chromium dropping lock and firing pointerlockchange -> setPaused(true).
-    if (menu.pauseOpen) { setPaused(false, { lock: false }); return; }
+    if (menu.pauseOpen) {
+      if (menu.closeControls()) { e.preventDefault(); return; }
+      setPaused(false, { lock: false });
+      return;
+    }
     if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
     if (ui.photoMode) { ui.togglePhotoMode(false); return; }
     setPaused(true);
@@ -4787,10 +4814,6 @@ function stepSimulation(dt, fadeDt, t) {
   ui.setCockpitHud(controls.mode === 'fly' && shuttle.cockpit && !ui.photoMode ? {
     roll: shuttle.roll,
     pitch: shuttle.pitch,
-    speed: shuttle.speed,
-    alt: shuttle.altitude,
-    weapon: spaceMiner.weapon,
-    fuel: shuttle.boostFuel,
   } : null);
   if (galaxyMap && ui.panel && !ui.panel.hidden && ui.hubTab === 'galaxy') {
     galaxyMap.render(dt, { shipPos: shuttle.group.position });
@@ -5144,13 +5167,7 @@ function loop(now) {
       if (controls.mode === 'fly') {
         const tag = shuttle.autopilot
           ? (shuttle.autopilot.kind === 'dock' ? ' · DOCKING' : ' · UNDOCKING')
-          : shuttle.docked
-            ? ' · DOCKED'
-            : shuttle.inDockCorridor()
-              ? ' · [F] DOCK READY'
-              : shuttle.landed
-                ? ' · LANDED'
-                : sm > 0.5 ? ' · ORBIT' : '';
+          : '';
         const echoRemaining = echoShards ? echoShards.shards.filter((s) => !s.collected).length : 0;
         const echoTag = echoRemaining > 0 ? ` · ECHO ${5 - echoRemaining}/5` : '';
         if (deepSpace.active) {

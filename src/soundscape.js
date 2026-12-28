@@ -138,7 +138,7 @@ export class Soundscape {
         const pos = now - v.started;
         this.offsets.set(name, pos < v.src.buffer.duration - 4 ? pos : 0);
       }
-      const fade = stopAll ? .035 : v.src.loop ? .08 : .32;
+      const fade = stopAll ? .035 : v.src.loop ? (name === 'slip' ? .045 : .08) : .32;
       v.gain.gain.setTargetAtTime(0, now, fade);
       v.src.stop(now + fade * 7);
     }
@@ -165,13 +165,14 @@ export class Soundscape {
     const flying = shuttle && !shuttle.landed && (zone === 'cockpit' || zone === 'space');
     const theme = orbit ? 'orbit' : open || flying ? 'plains' : 'glass';
     const alt = camera?.position?.y ?? 0;
+    const ambDuck = paused ? .25 : 1;
     if (open && !orbit) {
       const birds = clamp(sun / .28, .14, 1) * clamp(1 - alt / 75, 0, 1);
-      this.drive('meadow', .19 * birds, this.mix.ambience, .95 + .1 * gust);
+      this.drive('meadow', .19 * birds * ambDuck, this.mix.ambience, .95 + .1 * gust);
     } else if (!suit && zone !== 'space' && zone !== 'cockpit' && !open) {
-      this.drive('hull', aboard ? .32 : .24, this.mix.ambience, aboard ? .82 : 1);
+      this.drive('hull', (aboard ? .32 : .24) * ambDuck, this.mix.ambience, aboard ? .82 : 1);
     }
-    if (jetting || riding || (flying && !orbit)) {
+    if (!paused && (jetting || riding || (flying && !orbit))) {
       const power = jetting ? 1 : riding ? .35 : clamp(shuttle.thrust, 0, 1);
       this.drive('slip', (.12 + .32 * power) * (1 - spaceMix), this.mix.effects, .68 + power * .45);
     }

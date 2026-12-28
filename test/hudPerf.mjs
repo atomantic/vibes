@@ -154,8 +154,9 @@ reg('panel', 'div', true);
 reg('hubBtn', 'button');
 reg('reticle', 'div');
 const interactPrompt = reg('interactPrompt', 'div', true);
-reg('promptKey', 'kbd');
-reg('promptText', 'span');
+const promptKey = reg('promptKey', 'kbd');
+const promptText = reg('promptText', 'span');
+const hint = reg('hint', 'div');
 const compass = reg('compass', 'div', true);
 const compassTrack = reg('compassTrack', 'div');
 reg('navMarkers', 'div');
@@ -181,10 +182,6 @@ const flightLockTag = reg('flightLockTag', 'div');
 
 const cockpitHud = reg('cockpitHud', 'div', true);
 const ckHorizon = reg('ckHorizon', 'div');
-const ckSpeed = reg('ckSpeed', 'strong');
-const ckAlt = reg('ckAlt', 'span');
-const ckWeapon = reg('ckWeapon', 'strong');
-const ckFuel = reg('ckFuel', 'span');
 
 globalThis.ResizeObserver = MockResizeObserver;
 globalThis.matchMedia = () => ({ matches: false });
@@ -374,16 +371,12 @@ assert.equal(flightWeapon.textContent, 'PHASE BEAM · COOLING');
 assert.equal(flightAlt.hidden, true);
 
 // ---------------------------------------------------------------------------
-// 5. setCockpitHud: dirty-checking hidden, transform, and all four readouts
+// 5. setCockpitHud: dirty-checking hidden and artificial horizon transform
 // ---------------------------------------------------------------------------
-const ckState = { roll: 0.1, pitch: -0.05, speed: 48.2, alt: 320.4, weapon: 'pulse', fuel: 0.75 };
+const ckState = { roll: 0.1, pitch: -0.05 };
 resetCounters();
 ui.setCockpitHud(ckState);
 assert.equal(cockpitHud.hidden, false);
-assert.equal(ckSpeed.textContent, '48 m/s');
-assert.equal(ckAlt.textContent, 'ALT 320 m');
-assert.equal(ckWeapon.textContent, 'TWIN PULSE CANNON');
-assert.equal(ckFuel.textContent, 'PULSE 75%');
 assert.ok(ckHorizon.style.transform.includes('translateY('));
 
 // Identical cockpit state -> ZERO DOM writes
@@ -399,5 +392,23 @@ assert.equal(cockpitHud.hidden, true);
 resetCounters();
 ui.setCockpitHud(null);
 assert.equal(counters.hiddenWrites, 0);
+
+// ---------------------------------------------------------------------------
+// 6. setInteractPrompt key omission & setHint empty hiding
+// ---------------------------------------------------------------------------
+ui.setInteractPrompt({ key: null, label: 'UP TO LIFT OFF · LEAVE TO EXIT PILOT SEAT' });
+assert.equal(interactPrompt.hidden, false);
+assert.equal(promptKey.hidden, true);
+assert.equal(promptText.textContent, 'UP TO LIFT OFF · LEAVE TO EXIT PILOT SEAT');
+
+ui.setInteractPrompt({ key: 'Space', label: 'LIFT OFF · F TO EXIT PILOT SEAT' });
+assert.equal(promptKey.hidden, false);
+assert.equal(promptKey.textContent, 'Space');
+
+ui.setHint('');
+assert.equal(hint.hidden, true);
+ui.setHint('WASD fly');
+assert.equal(hint.hidden, false);
+assert.equal(hint.textContent, 'WASD fly');
 
 console.log('hudPerf: all HUD DOM optimization assertions passed');
