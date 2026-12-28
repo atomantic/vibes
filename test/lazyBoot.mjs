@@ -8,12 +8,20 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const mainSource = readFileSync(resolve(ROOT, 'src/main.js'), 'utf8');
 const THREE = await import('three');
 const { parseGLB, loadGLB } = await import('../src/glbLoader.js');
 const { PlayerRig } = await import('../src/player.js');
 const { buildShip } = await import('../src/ship.js');
 const { Builder } = await import('../src/builder.js');
 const { rng } = await import('../src/util.js');
+
+// The title controls are bound from the static boot graph so they remain live
+// while SkyRun is downloading or after a rejected lazy import.
+assert.match(mainSource, /document\.getElementById\('titleSound'\)\.onclick = toggleSound/);
+assert.match(mainSource, /document\.getElementById\('titleRun'\)\.onclick = \(\) => \{[\s\S]*?ensureSkyRun\(\)\.then\(openPicker, \(err\) => \{[\s\S]*?Could not load Sky Run — try again\./);
+assert.match(mainSource, /function syncTitleSoundButton\(\)[\s\S]*?button\.disabled = unavailable;[\s\S]*?button\.removeAttribute\('aria-pressed'\)/);
+assert.match(mainSource, /syncTitleSoundButton\(\);\s*skyRun\?\.syncSound\(\);/);
 
 const STATIC_IMPORT_RE = /(?:^|[\r\n])\s*import\s+(?:[\s\S]*?\s+from\s+)?['"](\.\.?\/[^'"]+)['"]/g;
 const STATIC_REEXPORT_RE = /(?:^|[\r\n])\s*export\s+(?:\*|\{[\s\S]*?\})\s+from\s+['"](\.\.?\/[^'"]+)['"]/g;
