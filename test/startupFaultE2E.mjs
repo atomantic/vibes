@@ -41,6 +41,7 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
           loadingHidden: Boolean(document.getElementById('loading')?.hidden),
           hasReload: Boolean(document.getElementById('faultReload')),
           hasCopy: Boolean(document.getElementById('faultCopy')),
+          activeId: document.activeElement?.id || '',
         };
       })()`);
       if (shown) break;
@@ -52,7 +53,37 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
       check('Startup fault: card names the missing game file', /did not arrive/.test(shown.message), shown.message);
       check('Startup fault: loading screen is hidden behind the card', shown.loadingHidden);
       check('Startup fault: card has a Reload button', shown.hasReload);
+      check('Startup fault: #faultReload receives focus automatically', shown.activeId === 'faultReload', shown.activeId);
       check('Startup fault: #faultDetail is populated with diagnostics', shown.detail.trim().length > 0, shown.detail);
+      if (shown.hasReload && shown.hasCopy) {
+        const sendTab = async (shift = false) => {
+          await cdp.send('Input.dispatchKeyEvent', {
+            type: 'keyDown',
+            key: 'Tab',
+            code: 'Tab',
+            windowsVirtualKeyCode: 9,
+            nativeVirtualKeyCode: 9,
+            modifiers: shift ? 8 : 0,
+          });
+          await cdp.send('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'Tab',
+            code: 'Tab',
+            windowsVirtualKeyCode: 9,
+            nativeVirtualKeyCode: 9,
+            modifiers: shift ? 8 : 0,
+          });
+          return ev('document.activeElement?.id || ""');
+        };
+        const afterTab1 = await sendTab(false);
+        const afterTab2 = await sendTab(false);
+        const afterShiftTab = await sendTab(true);
+        check(
+          'Startup fault: Tab and Shift+Tab trap focus between #faultReload and #faultCopy',
+          afterTab1 === 'faultCopy' && afterTab2 === 'faultReload' && afterShiftTab === 'faultCopy',
+          `tab1=${afterTab1}, tab2=${afterTab2}, shiftTab=${afterShiftTab}`,
+        );
+      }
       if (shown.hasCopy) {
         const copyLabel = await ev(`(async () => {
           const btn = document.getElementById('faultCopy');

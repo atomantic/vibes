@@ -163,14 +163,17 @@ export class Menu {
 
   _showPauseControls(on) {
     this.pauseEl.classList.toggle('show-controls', on);
-    document.getElementById('pauseControlsBtn').setAttribute('aria-expanded', on);
+    const opener = document.getElementById('pauseControlsBtn');
+    opener?.setAttribute('aria-expanded', on);
     if (on) {
       this.pauseEl.scrollTop = 0;
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
-      (this._pauseControlsEl || document.getElementById('pauseControlsBack')).focus({ preventScroll: true });
+      (this._pauseControlsEl || document.getElementById('pauseControlsBack'))?.focus({ preventScroll: true });
       this._syncPauseControlsFade?.();
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
-    } else document.getElementById('pauseControlsBtn').focus();
+    } else {
+      opener?.focus();
+    }
   }
 
   // Gamepad B: close whichever Controls drawer is showing, returning focus to

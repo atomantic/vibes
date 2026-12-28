@@ -307,8 +307,8 @@
                     <button class="gal-chip" data-gal-filter="peaceful" aria-pressed="false" type="button">LOW CONFLICT</button>
                   </div>
                   <div class="galaxy-cam-group">
-                    <button id="galZoomIn" class="gal-chip" type="button" title="Zoom in">+</button>
-                    <button id="galZoomOut" class="gal-chip" type="button" title="Zoom out">−</button>
+                    <button id="galZoomIn" class="gal-chip" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                    <button id="galZoomOut" class="gal-chip" type="button" title="Zoom out" aria-label="Zoom out">−</button>
                     <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
                   </div>
                 </div>
@@ -1003,6 +1003,26 @@
             }
           });
         }
+        if (document.addEventListener) {
+          document.addEventListener('keydown', function (ev) {
+            var fault = document.getElementById('fault');
+            if (!fault || fault.hidden || ev.key !== 'Tab') return;
+            var targets = [reload, faultCopy].filter(Boolean);
+            if (!targets.length) return;
+            var first = targets[0];
+            var last = targets[targets.length - 1];
+            var inFault = typeof fault.contains === 'function' ? fault.contains(document.activeElement) : false;
+            if (ev.shiftKey) {
+              if (document.activeElement === first || !inFault) {
+                ev.preventDefault();
+                if (last.focus) last.focus();
+              }
+            } else if (document.activeElement === last || !inFault) {
+              ev.preventDefault();
+              if (first.focus) first.focus();
+            }
+          });
+        }
       }
       function onStartupError(e) {
         // The module tag is not parsed yet, so recognize it from the event itself.
@@ -1031,6 +1051,8 @@
         bindGuardFaultActions();
         var fault = document.getElementById('fault');
         if (fault) fault.hidden = false;
+        var reload = document.getElementById('faultReload');
+        if (reload && reload.focus) reload.focus();
       }
       window.addEventListener('error', onStartupError, true);
       window.__solistationStartupGuard = onStartupError;

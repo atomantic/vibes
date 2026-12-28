@@ -322,6 +322,16 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await press('KeyO');
     check('lifecycle: O enters the outside view aboard the Shearwater', await ev(`window.__lilac.controls.mode === 'outside'`));
     if (destination === 'enterPod') {
+      await ev(`window.__lilac.ui.togglePhotoMode(true)`);
+      await press('Escape');
+      const afterFirstEsc = await ev(`({ mode: window.__lilac.controls.mode, photo: window.__lilac.ui.photoMode })`);
+      check('lifecycle: Escape in Outside view exits Photo Mode before leaving Outside view',
+        afterFirstEsc.mode === 'outside' && !afterFirstEsc.photo, JSON.stringify(afterFirstEsc));
+      await press('Escape');
+      const afterSecondEsc = await ev(`({ mode: window.__lilac.controls.mode, photo: window.__lilac.ui.photoMode })`);
+      check('lifecycle: second Escape leaves Outside view for walk mode',
+        afterSecondEsc.mode === 'walk' && !afterSecondEsc.photo, JSON.stringify(afterSecondEsc));
+      await press('KeyO');
       await click('hubBtn');
       await click('hubTabWorld');
     } else {
@@ -842,7 +852,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       await focused());
     await key('PageDown');
     check('lifecycle: Pause Controls scrolls by keyboard',
-      await ev(`document.getElementById('pauseControls').scrollTop > 0`),
+      await waitFor(`document.getElementById('pauseControls').scrollTop > 0`, 'Pause Controls to scroll'),
       await ev(`String(document.getElementById('pauseControls').scrollTop)`));
     await key('Tab');
     check('lifecycle: Pause Controls Back is reachable by Tab', (await focused()) === 'pauseControlsBack', await focused());
