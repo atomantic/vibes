@@ -1490,6 +1490,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
 // 6 luminous holographic Orbital Telemetry Gates rising through the asteroid belt toward the Shearwater!
 export function buildOrbitalGates(scene) {
   const group = new THREE.Group();
+  group.visible = false;
   const gates = [];
   const coords = [
     [10, 560, -110],
@@ -1624,26 +1625,35 @@ export class LivingWorld {
     const cList = outside.crystals || [];
     const sparkCount = cList.length * 4;
     const sparkPos = new Float32Array(sparkCount * 3);
-    this._sparkBase = [];
+    const sparkIdx = new Float32Array(sparkCount);
     for (let i = 0; i < cList.length; i++) {
       const c = cList[i];
       for (let k = 0; k < 4; k++) {
         const idx = i * 4 + k;
-        const bx = c.x + (r.next() - 0.5) * 2.6;
-        const by = c.y + 1.0 + r.next() * 2.4;
-        const bz = c.z + (r.next() - 0.5) * 2.6;
-        sparkPos[idx * 3] = bx;
-        sparkPos[idx * 3 + 1] = by;
-        sparkPos[idx * 3 + 2] = bz;
-        this._sparkBase.push(bx, by, bz);
+        sparkPos[idx * 3] = c.x + (r.next() - 0.5) * 2.6;
+        sparkPos[idx * 3 + 1] = c.y + 1.0 + r.next() * 2.4;
+        sparkPos[idx * 3 + 2] = c.z + (r.next() - 0.5) * 2.6;
+        sparkIdx[idx] = idx;
       }
     }
     const sparkGeo = new THREE.BufferGeometry();
     sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
-    this.crystalSparks = new THREE.Points(
-      sparkGeo,
-      new THREE.PointsMaterial({ color: 0xffc6f4, size: 0.22, map: moteTexture(), transparent: true, opacity: 0.72, depthWrite: false, alphaTest: 0.02 }),
-    );
+    sparkGeo.setAttribute('aIndex', new THREE.BufferAttribute(sparkIdx, 1));
+    this._sparkUniforms = { uTime: { value: 0 } };
+    const sparkMat = new THREE.PointsMaterial({ color: 0xffc6f4, size: 0.22, map: moteTexture(), transparent: true, opacity: 0.72, depthWrite: false, alphaTest: 0.02 });
+    sparkMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this._sparkUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aIndex;\nuniform float uTime;')
+        .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+          float rise = fract(uTime * 0.45 + aIndex * 0.37);
+          transformed.x += sin(uTime * 1.2 + aIndex) * 0.22;
+          transformed.y += rise * 2.2;
+          transformed.z += cos(uTime * 1.1 + aIndex) * 0.22;`);
+    };
+    sparkMat.customProgramCacheKey = () => 'ambient-crystal-sparks';
+    this.crystalSparks = new THREE.Points(sparkGeo, sparkMat);
+    this.crystalSparks.userData.uniforms = this._sparkUniforms;
     this.crystalSparks.layers.set(1);
     this.crystalSparks.frustumCulled = false;
     this.surfaceGroup.add(this.crystalSparks);
@@ -1671,22 +1681,34 @@ export class LivingWorld {
     const dustCount = 190;
     const dustBox = { half: 46, minY: 0.3, maxY: 7.0 };
     const dustPos = new Float32Array(dustCount * 3);
-    this._dustFrontMotes = [];
+    const dustSpeed = new Float32Array(dustCount);
+    const dustPhase = new Float32Array(dustCount);
     for (let i = 0; i < dustCount; i++) {
-      const bx = (r.next() - 0.5) * 2 * dustBox.half;
-      const by = dustBox.minY + r.next() * (dustBox.maxY - dustBox.minY);
-      const bz = (r.next() - 0.5) * 2 * dustBox.half;
-      dustPos[i * 3] = bx;
-      dustPos[i * 3 + 1] = by;
-      dustPos[i * 3 + 2] = bz;
-      this._dustFrontMotes.push({ x: bx, y: by, z: bz, speed: 2.2 + r.next() * 3.4, phase: r.next() * Math.PI * 2 });
+      dustPos[i * 3] = (r.next() - 0.5) * 2 * dustBox.half;
+      dustPos[i * 3 + 1] = dustBox.minY + r.next() * (dustBox.maxY - dustBox.minY);
+      dustPos[i * 3 + 2] = (r.next() - 0.5) * 2 * dustBox.half;
+      dustSpeed[i] = 2.2 + r.next() * 3.4;
+      dustPhase[i] = r.next() * Math.PI * 2;
     }
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-    this.dustFront = new THREE.Points(
-      dustGeo,
-      new THREE.PointsMaterial({ color: 0xffe6c4, size: 0.17, map: moteTexture(), transparent: true, opacity: 0, depthWrite: false, alphaTest: 0.02, blending: THREE.AdditiveBlending }),
-    );
+    dustGeo.setAttribute('aSpeed', new THREE.BufferAttribute(dustSpeed, 1));
+    dustGeo.setAttribute('aPhase', new THREE.BufferAttribute(dustPhase, 1));
+    this.dustDriftT = 0;
+    this._dustUniforms = { uTime: { value: 0 }, uDriftT: { value: 0 } };
+    const dustMat = new THREE.PointsMaterial({ color: 0xffe6c4, size: 0.17, map: moteTexture(), transparent: true, opacity: 0, depthWrite: false, alphaTest: 0.02, blending: THREE.AdditiveBlending });
+    dustMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this._dustUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aSpeed;\nattribute float aPhase;\nuniform float uTime;\nuniform float uDriftT;')
+        .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+          transformed.x = mod(position.x + 0.68 * aSpeed * uDriftT + 46.0, 92.0) - 46.0;
+          transformed.y = position.y + sin(uTime * 0.9 + aPhase) * 0.45;
+          transformed.z = mod(position.z - 0.73 * aSpeed * uDriftT + 46.0, 92.0) - 46.0;`);
+    };
+    dustMat.customProgramCacheKey = () => 'ambient-dust-front';
+    this.dustFront = new THREE.Points(dustGeo, dustMat);
+    this.dustFront.userData.uniforms = this._dustUniforms;
     this.dustFront.layers.set(1);
     this.dustFront.frustumCulled = false;
     this.dustFront.visible = false;
@@ -1740,22 +1762,31 @@ export class LivingWorld {
     // 10. Hydroponics Botanical Mist Cloud (Lower Deck Hydroponics)
     const mistCount = 60;
     const mistPos = new Float32Array(mistCount * 3);
-    this._mistBase = [];
+    const mistIdx = new Float32Array(mistCount);
     for (let i = 0; i < mistCount; i++) {
-      const mx = 13.8 + r.next() * 5.2;
-      const my = -4.3 + r.next() * 2.6;
-      const mz = -3.6 + r.next() * 2.1;
-      mistPos[i * 3] = mx;
-      mistPos[i * 3 + 1] = my;
-      mistPos[i * 3 + 2] = mz;
-      this._mistBase.push(mx, my, mz);
+      mistPos[i * 3] = 13.8 + r.next() * 5.2;
+      mistPos[i * 3 + 1] = -4.3 + r.next() * 2.6;
+      mistPos[i * 3 + 2] = -3.6 + r.next() * 2.1;
+      mistIdx[i] = i;
     }
     const mistGeo = new THREE.BufferGeometry();
     mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
-    this.hydroMist = new THREE.Points(
-      mistGeo,
-      new THREE.PointsMaterial({ color: 0xc2ffe8, size: 0.22, map: moteTexture(), transparent: true, opacity: 0.22, depthWrite: false, alphaTest: 0.02 }),
-    );
+    mistGeo.setAttribute('aIndex', new THREE.BufferAttribute(mistIdx, 1));
+    this._mistUniforms = { uTime: { value: 0 }, uSpeed: { value: 0.18 } };
+    const mistMat = new THREE.PointsMaterial({ color: 0xc2ffe8, size: 0.22, map: moteTexture(), transparent: true, opacity: 0.22, depthWrite: false, alphaTest: 0.02 });
+    mistMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this._mistUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aIndex;\nuniform float uTime;\nuniform float uSpeed;')
+        .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+          float phase = uTime * uSpeed;
+          transformed.x += sin(phase + aIndex) * 0.25;
+          transformed.y += sin(phase * 1.3 + aIndex * 2.0) * 0.2;
+          transformed.z += cos(phase + aIndex) * 0.2;`);
+    };
+    mistMat.customProgramCacheKey = () => 'ambient-hydro-mist';
+    this.hydroMist = new THREE.Points(mistGeo, mistMat);
+    this.hydroMist.userData.uniforms = this._mistUniforms;
     this.hydroMist.layers.set(1);
     this.hydroMist.frustumCulled = false;
     this.aboardGroup.add(this.hydroMist);
@@ -1799,6 +1830,7 @@ export class LivingWorld {
     this.bioscanTimer = 0;
     this.bioscanBeam.visible = false;
     this.mistTimer = 0;
+    this._mistUniforms.uSpeed.value = 0.18;
     for (const d of this.drones) d.greetT = 0;
     this.errand = null;
     this.podHolo.reset();
@@ -1807,6 +1839,18 @@ export class LivingWorld {
     this.dustFrontOpacity = 0;
     this.dustFront.visible = false;
     this.windSwellT = 0;
+    this.dustDriftT = 0;
+    this._dustUniforms.uDriftT.value = 0;
+  }
+
+  // Deterministic horizontal x coordinate for a dustFront mote, matching the
+  // GPU vertex shader's wrapped drift calculation.
+  dustFrontX(index = 0) {
+    const pos = this.dustFront.geometry.attributes.position;
+    const speed = this.dustFront.geometry.attributes.aSpeed;
+    if (!pos || !speed || index < 0 || index >= pos.count) return NaN;
+    const x = pos.getX(index) + 0.68 * speed.getX(index) * this._dustUniforms.uDriftT.value;
+    return ((((x + 46) % 92) + 92) % 92) - 46;
   }
 
   // The Gale Horn blows a single gust out across the plains: the dust drift
@@ -1853,7 +1897,7 @@ export class LivingWorld {
 
   update(dt, t, { aboard, spaceMix, sunHeight, rover, shuttle, visibleZones, onGatePass, onMeteor, playerPos = null, groundY = 0, surface = false, zone = null }) {
     this.surfaceGroup.visible = !aboard;
-    this.orbitalGates.group.visible = !aboard || spaceMix > 0.4;
+    this.orbitalGates.group.visible = spaceMix > 0;
 
     // 1. Cosmic sky
     this.cosmicSky.update(dt, t, spaceMix, sunHeight, { onMeteor });
@@ -1970,15 +2014,7 @@ export class LivingWorld {
       // skipped in the windowless hallway and above SPACE_AT.
       const sparksSeen = !aboard && spaceMix < 0.5 && (surface || zone === 'bay' || zone === 'pod');
       this.crystalSparks.visible = sparksSeen;
-      const sp = this.crystalSparks.geometry.attributes.position;
-      if (sparksSeen) for (let i = 0; i < sp.count; i++) {
-        const bx = this._sparkBase[i * 3];
-        const by = this._sparkBase[i * 3 + 1];
-        const bz = this._sparkBase[i * 3 + 2];
-        const rise = ((t * 0.45 + i * 0.37) % 1);
-        sp.setXYZ(i, bx + Math.sin(t * 1.2 + i) * 0.22, by + rise * 2.2, bz + Math.cos(t * 1.1 + i) * 0.22);
-      }
-      if (sparksSeen) sp.needsUpdate = true;
+      if (sparksSeen) this._sparkUniforms.uTime.value = t;
       this.crystalSparks.material.opacity = lerp(0.95, 0.55, sunHeight);
 
       // Rover dust puffs
@@ -2009,20 +2045,12 @@ export class LivingWorld {
     this.dustFrontOpacity = damp(this.dustFrontOpacity, wantDust ? 0.34 * (1 + swell * 0.75) : 0, 1.4, dt);
     this.dustFront.visible = this.dustFrontOpacity > 0.01;
     if (this.dustFront.visible) {
-      this.dustFront.position.set(playerPos.x, groundY, playerPos.z);
+      if (playerPos) this.dustFront.position.set(playerPos.x, groundY, playerPos.z);
       this.dustFront.material.opacity = this.dustFrontOpacity;
-      const pos = this.dustFront.geometry.attributes.position;
       const windMul = 1 + swell * 1.15;
-      for (let i = 0; i < this._dustFrontMotes.length; i++) {
-        const m = this._dustFrontMotes[i];
-        m.x += 0.68 * m.speed * windMul * dt;
-        m.z -= 0.73 * m.speed * windMul * dt;
-        if (m.x > 46) m.x -= 92;
-        if (m.z > 46) m.z -= 92;
-        if (m.z < -46) m.z += 92;
-        pos.setXYZ(i, m.x, m.y + Math.sin(t * 0.9 + m.phase) * 0.45, m.z);
-      }
-      pos.needsUpdate = true;
+      this.dustDriftT += windMul * dt;
+      this._dustUniforms.uTime.value = t;
+      this._dustUniforms.uDriftT.value = this.dustDriftT;
     }
 
     // 6. Aboard animated effects (Coffee steam, Assay beam, Bioscan, Hydro Mist)
@@ -2049,40 +2077,40 @@ export class LivingWorld {
       this.hydroMist.visible = hydroVis;
       if (hydroVis) {
         if (this.mistTimer > 0) this.mistTimer = Math.max(0, this.mistTimer - dt);
-        const mp = this.hydroMist.geometry.attributes.position;
-        const spd = this.mistTimer > 0 ? 0.65 : 0.18;
-        for (let i = 0; i < mp.count; i++) {
-          const bx = this._mistBase[i * 3];
-          const by = this._mistBase[i * 3 + 1];
-          const bz = this._mistBase[i * 3 + 2];
-          mp.setXYZ(i, bx + Math.sin(t * spd + i) * 0.25, by + Math.sin(t * spd * 1.3 + i * 2) * 0.2, bz + Math.cos(t * spd + i) * 0.2);
-        }
-        mp.needsUpdate = true;
+        this._mistUniforms.uTime.value = t;
+        this._mistUniforms.uSpeed.value = this.mistTimer > 0 ? 0.65 : 0.18;
         this.hydroMist.material.opacity = damp(this.hydroMist.material.opacity, this.mistTimer > 0 ? 0.72 : 0.2, 3, dt);
       }
     }
 
     // 7. Orbital Telemetry Gates (check shuttle pass-through!)
-    for (const gate of this.orbitalGates.gates) {
-      gate.group.rotation.z += dt * (gate.passed ? 0.9 : 0.35);
-      if (gate.cooldown > 0) gate.cooldown = Math.max(0, gate.cooldown - dt);
-      if (gate.flash > 0) {
-        gate.flash = Math.max(0, gate.flash - dt);
-        const sc = 1 + gate.flash * 0.35;
-        gate.group.scale.setScalar(sc);
-      } else {
-        gate.group.scale.setScalar(1);
-      }
-      if (shuttle && !shuttle.landed && gate.cooldown <= 0) {
-        const d = shuttle.group.position.distanceTo(gate.pos);
-        if (d < 24) {
-          gate.passed = true;
-          gate.flash = 1.0;
-          gate.cooldown = 4.0;
-          gate.outerMat.color.setHex(0x6cff8a);
-          gate.innerMat.color.setHex(0x8ef4ff);
-          onGatePass?.(gate);
+    if (this.orbitalGates.group.visible) {
+      for (const gate of this.orbitalGates.gates) {
+        gate.group.rotation.z += dt * (gate.passed ? 0.9 : 0.35);
+        if (gate.cooldown > 0) gate.cooldown = Math.max(0, gate.cooldown - dt);
+        if (gate.flash > 0) {
+          gate.flash = Math.max(0, gate.flash - dt);
+          const sc = 1 + gate.flash * 0.35;
+          gate.group.scale.setScalar(sc);
+        } else {
+          gate.group.scale.setScalar(1);
         }
+        if (shuttle && !shuttle.landed && gate.cooldown <= 0) {
+          const d = shuttle.group.position.distanceTo(gate.pos);
+          if (d < 24) {
+            gate.passed = true;
+            gate.flash = 1.0;
+            gate.cooldown = 4.0;
+            gate.outerMat.color.setHex(0x6cff8a);
+            gate.innerMat.color.setHex(0x8ef4ff);
+            onGatePass?.(gate);
+          }
+        }
+      }
+    } else {
+      for (const gate of this.orbitalGates.gates) {
+        if (gate.cooldown > 0) gate.cooldown = Math.max(0, gate.cooldown - dt);
+        if (gate.flash > 0) gate.flash = Math.max(0, gate.flash - dt);
       }
     }
   }

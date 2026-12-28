@@ -295,14 +295,17 @@ function setRealm(camY) {
   if (worldEvents) worldEvents.group.visible = outVis;
   if (biomes) biomes.group.visible = outVis;
   if (baseBuild) baseBuild.group.visible = outVis;
-  space.group.visible = home && (!aboard);
+  const orbitVis = home && !aboard && camY > SPACE_AT;
+  space.group.visible = orbitVis;
   if (spaceMiner) {
-    spaceMiner.boltMesh.visible = !aboard;
-    spaceMiner.shardMesh.visible = !aboard;
-    spaceMiner.ringMesh.visible = !aboard;
+    const minerVis = !aboard && (camY > SPACE_AT || spaceMiner.hasActiveEffects);
+    spaceMiner.boltMesh.visible = minerVis;
+    spaceMiner.missileMesh.visible = minerVis;
+    spaceMiner.shardMesh.visible = minerVis;
+    spaceMiner.ringMesh.visible = minerVis;
     if (aboard && spaceMiner.beamGroup) spaceMiner.beamGroup.visible = false;
   }
-  if (spaceCombat) spaceCombat.group.visible = home && (!aboard);
+  if (spaceCombat) spaceCombat.group.visible = orbitVis;
 
   const shuttleHigh = ship.group.position.y > ABOARD_AT;
   ship.group.visible = controls?.mode === 'fly' || (aboard ? shuttleHigh : !shuttleHigh && (!surfaceVis || outVis));
@@ -3545,7 +3548,9 @@ async function build() {
   galaxyMap.fieldSurveys = codex.fieldSurveys;
   galaxyMap.surveys = SURVEYS;
   ui.renderGalaxyInspector(galaxyMap);
-  weather = new SerathWeather(scene, { ground: groundHeight });
+  weather = new SerathWeather(scene, {
+    ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+  });
   exoFx = new ExoFx(scene);
   controls.onExo = (ev, data) => {
     if (ev === 'dash') {
@@ -4011,7 +4016,6 @@ function registerServiceWorker() {
 
 let lastLanded = true;
 let last = performance.now(), simTime = last / 1000, fpsAcc = 0, fpsFrames = 0, qualityAcc = 0, qualityFrames = 0, qualityChecks = 0, hudAcc = 0;
-const motePos = [];
 const darkSky = new THREE.Color(0x0b0914);
 const fogColor = new THREE.Color();
 const _camFwd = new THREE.Vector3();
@@ -4341,8 +4345,11 @@ function updateSurface(dt, t) {
     sliding: controls.sliding,
     jetting: controls.jetting,
   });
+  const outdoorFx = outdoors || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride';
   frontier?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
+    outdoors: outdoorFx,
+    camera,
     controls: awake && !fade ? controls : null,
     rover: awake && !fade && controls.mode === 'drive' ? rover : null,
     onLaunch: (g) => {
@@ -4495,8 +4502,16 @@ function updateSurface(dt, t) {
   // The field kit & Wardens (Wardens engage both on foot AND when you roll up in the Exocraft Rover!)
   const live = awake && !fade && (controls.mode === 'walk' || controls.mode === 'drive' || controls.mode === 'ride');
   const wardenTarget = controls.mode === 'drive' ? rover.group.position : controls.pos;
-  wardens.update(awake && !fade ? dt : 0, t, { target: wardenTarget, exposed: live && (controls.canDrop || controls.mode === 'drive'), visible: inAir });
-  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow());
+  const wardensInRealm = inAir && !deepSpace?.active;
+  const wardensVisible = outside.group.visible;
+  wardens.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+    target: wardenTarget,
+    exposed: live && (controls.canDrop || controls.mode === 'drive'),
+    visible: wardensVisible,
+    simulate: wardensInRealm,
+    outdoors: outdoors || controls.mode !== 'walk',
+  });
+  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
     controls: awake && !fade ? controls : null,
@@ -4696,6 +4711,12 @@ function stepSimulation(dt, fadeDt, t) {
     shuttle,
     camera,
   });
+  if (!aboard && spaceMiner.hasActiveEffects && !spaceMiner.boltMesh.visible) {
+    spaceMiner.boltMesh.visible = true;
+    spaceMiner.missileMesh.visible = true;
+    spaceMiner.shardMesh.visible = true;
+    spaceMiner.ringMesh.visible = true;
+  }
 
   // Project 3D target lock-on HUD bracket for Raiders & crystalline asteroids
   if (shuttleAirborne && !aboard && spaceMiner.target && !ui.photoMode) {
@@ -4769,35 +4790,29 @@ function stepSimulation(dt, fadeDt, t) {
     if (outside.group.visible) {
       pod.holo.rotation.y = t * 0.25;
       pod.holo.position.y = 1.05 + Math.sin(t * 1.3) * 0.03;
-      // Kestrel Bay's window dust only reads near the bay; skip the 360-vertex
-      // trig loop and GPU upload anywhere else.
+      // Kestrel Bay's window dust only reads near the bay; skip updating and
+      // drawing anywhere else.
       const nearBay = Math.abs(controls.pos.x) < 24 && controls.pos.z > -26 && controls.pos.z < 20;
       outside.motes.visible = nearBay;
-      if (nearBay) {
-        const mp = outside.motes.geometry.attributes.position;
-        if (!motePos.length) for (let i = 0; i < mp.count; i++) motePos.push(mp.getX(i), mp.getY(i), mp.getZ(i));
-        for (let i = 0; i < mp.count; i++) {
-          const ox = motePos[i * 3], oy = motePos[i * 3 + 1], oz = motePos[i * 3 + 2];
-          mp.setXYZ(i, ox + Math.sin(t * 0.3 + i) * 0.25, oy + Math.sin(t * 0.5 + i * 1.7) * 0.18, oz + Math.cos(t * 0.27 + i * 0.6) * 0.25);
-        }
-        mp.needsUpdate = true;
-      }
+      if (nearBay) outside.motes.userData.uniforms.uTime.value = t;
     }
-    for (const a of space.asteroids) { a.rotation.x += a.userData.spin.x * dt; a.rotation.y += a.userData.spin.y * dt; a.rotation.z += a.userData.spin.z * dt; }
-    space.vespera?.update(dt, t);
-    space.halcyon?.update(dt, t);
+    if (space.group.visible) {
+      space.updateAsteroids(dt);
+      space.vespera?.update(dt, t);
+      space.halcyon?.update(dt, t);
 
-    // Derelict relay KSO-R4: the lamp blinks and the beacon ring breathes. A
-    // frozen SOS reads as a crash, not a derelict — and the screens list R4 as
-    // SOS until its black-box is recovered (the lamp then turns cyan and still
-    // blinks, so the beacon keeps reading as a live signal).
-    if (space.relay) {
-      const ru = space.relay.userData;
-      const rPulse = 0.5 + 0.5 * Math.sin(t * 2.4);
-      if (ru.lampMat) ru.lampMat.opacity = 0.25 + 0.75 * Math.pow(rPulse, 2.5);
-      if (ru.beaconRing) {
-        ru.beaconRing.material.opacity = 0.14 + rPulse * 0.3;
-        ru.beaconRing.scale.setScalar(1 + rPulse * 0.35);
+      // Derelict relay KSO-R4: the lamp blinks and the beacon ring breathes. A
+      // frozen SOS reads as a crash, not a derelict — and the screens list R4 as
+      // SOS until its black-box is recovered (the lamp then turns cyan and still
+      // blinks, so the beacon keeps reading as a live signal).
+      if (space.relay) {
+        const ru = space.relay.userData;
+        const rPulse = 0.5 + 0.5 * Math.sin(t * 2.4);
+        if (ru.lampMat) ru.lampMat.opacity = 0.25 + 0.75 * Math.pow(rPulse, 2.5);
+        if (ru.beaconRing) {
+          ru.beaconRing.material.opacity = 0.14 + rPulse * 0.3;
+          ru.beaconRing.scale.setScalar(1 + rPulse * 0.35);
+        }
       }
     }
   }
