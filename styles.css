@@ -1560,7 +1560,7 @@ body.title-open .fps {
   .pause-controls-btn { display: block; }
   .pause-menu.show-controls .pause-col { display: none; }
   .pause-menu.show-controls .ctl-table { display: block; }
-  .pause-menu.show-controls .pause-controls-back { display: block; }
+  .pause-menu.show-controls .pause-controls-back { display: block; order: -1; }
   .pause-col { grid-template-columns: 1fr 1fr; }
   .pause-col .codex-kicker, .pause-col h2 { grid-column: 1 / -1; margin-bottom: 0; }
   .menu-btn { padding: 9px 10px; }
