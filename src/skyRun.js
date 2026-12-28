@@ -276,7 +276,15 @@ export class SkyRun {
     $('resumeRun').onclick = () => this.show('race');
     $('retry').onclick = () => this.start(this.index);
 
+    const RACE_KEYS = new Set([
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+      'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'Space', 'ShiftLeft', 'ShiftRight', 'KeyR',
+    ]);
     window.addEventListener('keydown', e => {
+      const fault = $('fault');
+      if (fault && !fault.hidden) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (this.mode === 'title') {
         if (!$('titleScreen').hidden && e.code === 'KeyM' && !e.repeat) $('titleSound').click();
         return;
@@ -287,6 +295,7 @@ export class SkyRun {
         if (this.mode === 'race') this.pause();
         else this.show(this.mode === 'paused' ? 'race' : 'title');
       } else if (this.mode === 'race') {
+        if (!RACE_KEYS.has(e.code)) return;
         e.preventDefault();
         this.keys.add(e.code);
         if (e.code === 'KeyR' && !e.repeat) this.start(this.index);

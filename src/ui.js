@@ -426,14 +426,12 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
-    this.photoFilterBtn?.addEventListener('click', () => {
+    bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
       this.photoFilterBtn.textContent = `FILTER: ${names[this.photoFilter]}`;
       this.handlers.onPhotoStudio?.('filter', this.photoFilter);
-      this.photoFilterBtn.blur();
     });
     this.photoSunInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('sun', parseFloat(this.photoSunInput.value));
@@ -441,9 +439,8 @@ export class UI {
     this.photoFovInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('fov', parseFloat(this.photoFovInput.value));
     });
-    photoCaptureBtn?.addEventListener('click', () => {
+    bindClick('photoCaptureBtn', () => {
       this.handlers.onCapture?.();
-      photoCaptureBtn.blur();
     });
     this.codexModal?.addEventListener('click', (e) => {
       if (e.target === this.codexModal) this.toggleCodex(false);
@@ -738,9 +735,9 @@ export class UI {
         return;
       }
       if (e.code === 'Enter' && this.photoMode && !e.repeat) {
-        // Let a dedicated (tab-focused) capture button handle Enter itself;
+        // Let focused Photo Mode buttons handle Enter themselves;
         // everywhere else capture through the handler exactly once.
-        if (e.target && e.target.id === 'photoCaptureBtn') return;
+        if (e.target?.closest?.('#photoCapture button')) return;
         e.preventDefault();
         this.handlers.onCapture?.();
         return;
