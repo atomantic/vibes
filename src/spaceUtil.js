@@ -28,9 +28,18 @@ export function segSphereHit(p0, dir, len, center, radius) {
 export function updateOrientedInstances(items, mesh) {
   let any = false;
   for (let i = 0; i < items.length; i++) {
+    if (items[i].life > 0) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) {
+    mesh.count = 0;
+    return;
+  }
+  for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item.life > 0) {
-      any = true;
       _q.setFromUnitVectors(UP, item.dir);
       _m.compose(item.pos, _q, _s.set(1, 1, 1));
     } else {
@@ -38,19 +47,28 @@ export function updateOrientedInstances(items, mesh) {
     }
     mesh.setMatrixAt(i, _m);
   }
-  mesh.count = any ? items.length : 0;
-  if (any) mesh.instanceMatrix.needsUpdate = true;
+  mesh.count = items.length;
+  mesh.instanceMatrix.needsUpdate = true;
 }
 
 // Advance expanding shockwave/fracture rings, billboard them toward the camera,
 // and sync the InstancedMesh count and matrix buffer.
 export function updateExpandingRings(rings, mesh, dt, camera, growth) {
   let any = false;
+  for (let i = 0; i < rings.length; i++) {
+    if (rings[i].life > 0) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) {
+    mesh.count = 0;
+    return;
+  }
   const faceQuat = camera ? camera.quaternion : _q.identity();
   for (let i = 0; i < rings.length; i++) {
     const rg = rings[i];
     if (rg.life > 0) {
-      any = true;
       rg.life = Math.max(0, rg.life - dt);
       const u = 1 - rg.life / rg.maxLife;
       const sc = (rg.radius ?? rg.size) * (0.4 + u * growth);
@@ -60,6 +78,6 @@ export function updateExpandingRings(rings, mesh, dt, camera, growth) {
     }
     mesh.setMatrixAt(i, _m);
   }
-  mesh.count = any ? rings.length : 0;
-  if (any) mesh.instanceMatrix.needsUpdate = true;
+  mesh.count = rings.length;
+  mesh.instanceMatrix.needsUpdate = true;
 }

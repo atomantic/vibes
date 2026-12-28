@@ -1490,6 +1490,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
 // 6 luminous holographic Orbital Telemetry Gates rising through the asteroid belt toward the Shearwater!
 export function buildOrbitalGates(scene) {
   const group = new THREE.Group();
+  group.visible = false;
   const gates = [];
   const coords = [
     [10, 560, -110],
@@ -1853,7 +1854,7 @@ export class LivingWorld {
 
   update(dt, t, { aboard, spaceMix, sunHeight, rover, shuttle, visibleZones, onGatePass, onMeteor, playerPos = null, groundY = 0, surface = false, zone = null }) {
     this.surfaceGroup.visible = !aboard;
-    this.orbitalGates.group.visible = !aboard || spaceMix > 0.4;
+    this.orbitalGates.group.visible = spaceMix > 0;
 
     // 1. Cosmic sky
     this.cosmicSky.update(dt, t, spaceMix, sunHeight, { onMeteor });
@@ -2063,25 +2064,27 @@ export class LivingWorld {
     }
 
     // 7. Orbital Telemetry Gates (check shuttle pass-through!)
-    for (const gate of this.orbitalGates.gates) {
-      gate.group.rotation.z += dt * (gate.passed ? 0.9 : 0.35);
-      if (gate.cooldown > 0) gate.cooldown = Math.max(0, gate.cooldown - dt);
-      if (gate.flash > 0) {
-        gate.flash = Math.max(0, gate.flash - dt);
-        const sc = 1 + gate.flash * 0.35;
-        gate.group.scale.setScalar(sc);
-      } else {
-        gate.group.scale.setScalar(1);
-      }
-      if (shuttle && !shuttle.landed && gate.cooldown <= 0) {
-        const d = shuttle.group.position.distanceTo(gate.pos);
-        if (d < 24) {
-          gate.passed = true;
-          gate.flash = 1.0;
-          gate.cooldown = 4.0;
-          gate.outerMat.color.setHex(0x6cff8a);
-          gate.innerMat.color.setHex(0x8ef4ff);
-          onGatePass?.(gate);
+    if (this.orbitalGates.group.visible) {
+      for (const gate of this.orbitalGates.gates) {
+        gate.group.rotation.z += dt * (gate.passed ? 0.9 : 0.35);
+        if (gate.cooldown > 0) gate.cooldown = Math.max(0, gate.cooldown - dt);
+        if (gate.flash > 0) {
+          gate.flash = Math.max(0, gate.flash - dt);
+          const sc = 1 + gate.flash * 0.35;
+          gate.group.scale.setScalar(sc);
+        } else {
+          gate.group.scale.setScalar(1);
+        }
+        if (shuttle && !shuttle.landed && gate.cooldown <= 0) {
+          const d = shuttle.group.position.distanceTo(gate.pos);
+          if (d < 24) {
+            gate.passed = true;
+            gate.flash = 1.0;
+            gate.cooldown = 4.0;
+            gate.outerMat.color.setHex(0x6cff8a);
+            gate.innerMat.color.setHex(0x8ef4ff);
+            onGatePass?.(gate);
+          }
         }
       }
     }
