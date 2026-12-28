@@ -465,10 +465,8 @@ export class Gear {
       this.rippleMat.opacity = u;
     }
     this.bitMesh.visible = visible;
-    if (visible) {
-      this._drawVaultLamps(t);
-      this._stepBits(dt);
-    }
+    if (visible) this._drawVaultLamps(t);
+    this._stepBits(dt, visible);
     this.deposits.update(dt, controls.pos);
     this._findAim(dt);
 
@@ -1223,8 +1221,9 @@ export class Gear {
     this.bitMesh.instanceColor.needsUpdate = true;
   }
 
-  _stepBits(dt) {
-    if (!this._bitsActive && this.bitMesh.count === 0) return;
+  _stepBits(dt, visible = true) {
+    if (!this._bitsActive && (!visible || this.bitMesh.count === 0)) return;
+    if (!visible && dt <= 0) return;
     const p = this.controls.pos, eye = this.camera.position;
     let any = false;
     for (let i = 0; i < this.bits.length; i++) {
@@ -1240,10 +1239,12 @@ export class Gear {
         b.pos.addScaledVector(b.vel, dt);
         if (b.life > 0) any = true;
       }
-      this.bitMesh.setMatrixAt(i, this._m.makeScale(1, 1, 1).scale(this._s.setScalar(b.life > 0 ? b.size * Math.min(1, b.life * 5, b.pos.distanceTo(eye) / 3) : 0)).setPosition(b.pos));
+      if (visible) {
+        this.bitMesh.setMatrixAt(i, this._m.makeScale(1, 1, 1).scale(this._s.setScalar(b.life > 0 ? b.size * Math.min(1, b.life * 5, b.pos.distanceTo(eye) / 3) : 0)).setPosition(b.pos));
+      }
     }
     this.bitMesh.count = any ? this.bits.length : 0;
-    this.bitMesh.instanceMatrix.needsUpdate = true;
+    if (visible) this.bitMesh.instanceMatrix.needsUpdate = true;
     this._bitsActive = any;
   }
 

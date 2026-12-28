@@ -1,10 +1,16 @@
 // Pure-Node unit tests for idle dirty-flag gating, pooled ExoFx scratch vectors,
 // and indoor/distance/zoom-scaled culling in SerathBiomes and FrontierWonders.
 import assert from 'node:assert/strict';
-import { registerThreeLoader } from './helpers.mjs';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
 registerThreeLoader();
+mockLocalStorage();
+globalThis.matchMedia ??= () => ({ matches: false });
 const THREE = await import('three');
+const { Codex } = await import('../src/codex.js');
+const { Pack } = await import('../src/inventory.js');
+const { Deposits } = await import('../src/deposits.js');
+const { Wardens } = await import('../src/wardens.js');
 const { ExoFx } = await import('../src/exoFx.js');
 const { Gear } = await import('../src/gear.js');
 const { SerathBiomes } = await import('../src/biomes.js');
@@ -239,6 +245,79 @@ function instrumentMesh(mesh) {
   }
   assert.equal(transitionUploads, 1, 'Gear._stepBits uploads once on the single transition frame when last bit expires');
   assert.equal(postExpiryUploads, 0, 'Gear._stepBits performs 0 uploads on subsequent idle frames');
+}
+
+// 4b. Real Gear.update hidden->visible regression: bits age out while hidden with 0 matrix writes/uploads
+{
+  const mats = {};
+  for (const key of ['shipHullDark', 'rust', 'suitWhite', 'screenBody', 'dark', 'shipTeal', 'hullDark', 'crystalCyan', 'hull', 'wall2', 'frame', 'sungold', 'rock']) {
+    mats[key] = new THREE.MeshBasicMaterial();
+  }
+  const scene = new THREE.Scene(), ground = () => 0;
+  const outside = { crystals: [], boulders: [], blockers: [], mesaTop: () => undefined };
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 300);
+  camera.position.set(0, 4, 0);
+  const controls = { pos: new THREE.Vector3(0, 2, 0), tether: null, trigger: false };
+  const codex = new Codex({ persist: false }), pack = new Pack(codex);
+  const deposits = new Deposits(scene, { mats, outside, ground });
+  const wardens = new Wardens(scene, { mats, surfaceAt: ground, on: { down() {} } });
+  const gear = new Gear(scene, {
+    pack, camera, controls, outside, ground, mats, deposits, wardens,
+    hud: { frameGain() {}, refresh() {}, gain() {}, hitMark() {}, update() {}, hurt() {} },
+    sound: { play() {} }, flash() {},
+    on: { haptic() {}, opened() {}, milestone() {} },
+  });
+  const m = instrumentMesh(gear.bitMesh);
+
+  // Spawn 4 homing mining/impact bits (max lifespan 1.1s), render once visible, then hide for 2.0s (20 * 0.1s)
+  gear._burst(new THREE.Vector3(10, 2, 10), new THREE.Color(0x8ef4ff), 4, true);
+  gear.update(0.05, 0.05, { allowed: true, visible: true, paused: false, assist: false });
+  assert.equal(gear.bitMesh.visible, true);
+  assert.equal(gear.bitMesh.count, 140);
+  assert.equal(m.uploads, 1);
+
+  m.reset();
+  for (let i = 0; i < 20; i++) {
+    gear.update(0.1, 0.15 + i * 0.1, { allowed: false, visible: false, paused: false, assist: false });
+  }
+  assert.equal(gear.bitMesh.visible, false, 'bitMesh stays hidden while visible=false');
+  assert.equal(gear.bits.filter((b) => b.life > 0).length, 0, 'all 4 bits expire after 2s of hidden unpaused updates');
+  assert.equal(gear.bitMesh.count, 0, 'bitMesh.count clears to 0 once hidden bits expire');
+  assert.equal(gear._bitsActive, false, '_bitsActive clears once hidden bits expire');
+  assert.equal(m.writes, 0, 'hidden bit aging writes 0 matrices');
+  assert.equal(m.uploads, 0, 'hidden bit aging triggers 0 GPU uploads');
+
+  // Returning to visible must not pop stale particles back into view or trigger an upload
+  gear.update(0.05, 2.5, { allowed: true, visible: true, paused: false, assist: false });
+  assert.equal(gear.bitMesh.visible, true);
+  assert.equal(gear.bitMesh.count, 0, 'no stale particles pop back into view on hidden->visible transition');
+  assert.equal(m.writes, 0, 'expired bits write 0 matrices on return to visibility');
+  assert.equal(m.uploads, 0, 'expired bits trigger 0 uploads on return to visibility');
+
+  // Partial hidden aging: bits still live after 0.3s hidden resume with aged lifetimes on visible=true
+  gear._burst(new THREE.Vector3(15, 2, 15), new THREE.Color(0x8ef4ff), 4, true);
+  m.reset();
+  for (let i = 0; i < 3; i++) {
+    gear.update(0.1, 3.0 + i * 0.1, { allowed: false, visible: false, paused: false, assist: false });
+  }
+  const liveAfterShortHide = gear.bits.filter((b) => b.life > 0);
+  assert.equal(liveAfterShortHide.length, 4, 'bits remain live after 0.3s hidden');
+  assert.ok(liveAfterShortHide.every((b) => b.life <= 0.8 + 1e-6), 'bit lifetimes advance while hidden');
+  assert.equal(m.writes, 0, 'short hidden aging writes 0 matrices');
+  assert.equal(m.uploads, 0, 'short hidden aging triggers 0 GPU uploads');
+
+  // Paused while hidden does not advance lifetimes or upload matrices
+  const livesBeforePause = liveAfterShortHide.map((b) => b.life);
+  gear.update(0.5, 3.5, { allowed: false, visible: false, paused: true, assist: false });
+  assert.deepEqual(liveAfterShortHide.map((b) => b.life), livesBeforePause, 'paused hidden update freezes bit lifetimes');
+  assert.equal(m.writes, 0);
+  assert.equal(m.uploads, 0);
+
+  // Returning to visible uploads fresh matrices for remaining live bits
+  gear.update(0.05, 3.55, { allowed: true, visible: true, paused: false, assist: false });
+  assert.equal(gear.bitMesh.visible, true);
+  assert.equal(gear.bitMesh.count, 140);
+  assert.equal(m.uploads, 1, 'remaining live bits upload fresh matrices on hidden->visible transition');
 }
 
 // 5. SerathBiomes indoor gating, distance hysteresis, FOV zoom scaling, and bloom expiry while culled
