@@ -911,4 +911,46 @@ await withFixture(
   },
 );
 
+// CLI invocation through a symlinked directory path must still trigger isMain
+// (e.g. macOS /tmp -> /private/tmp or /var -> /private/var).
+if (process.platform !== 'win32') {
+  await withFixture(
+    {
+      'broken.js': 'export const x = (\n',
+      'valid.js': 'export const x = 1;\n',
+    },
+    ({ root }) => {
+      const scriptsLink = join(root, 'scripts-link');
+      symlinkSync(resolve(import.meta.dirname, '..', 'scripts'), scriptsLink);
+      const linkedChecker = join(scriptsLink, 'check.mjs');
+
+      const brokenRes = spawnSync(
+        process.execPath,
+        [linkedChecker, '--files', root, '--', 'broken.js'],
+        { cwd: root, encoding: 'utf8' },
+      );
+      assert.equal(
+        brokenRes.status,
+        1,
+        `expected symlinked check.mjs --files to reject broken.js, got status=${brokenRes.status} stderr=${brokenRes.stderr}`,
+      );
+      assert.ok(
+        brokenRes.stderr.includes('broken.js') && brokenRes.stderr.includes('JavaScript syntax check failed'),
+        `expected syntax error output for broken.js, got:\n${brokenRes.stderr}`,
+      );
+
+      const validRes = spawnSync(
+        process.execPath,
+        [linkedChecker, '--files', root, '--', 'valid.js'],
+        { cwd: root, encoding: 'utf8' },
+      );
+      assert.equal(
+        validRes.status,
+        0,
+        `expected symlinked check.mjs --files to accept valid.js, got status=${validRes.status} stderr=${validRes.stderr}`,
+      );
+    },
+  );
+}
+
 console.log('check.mjs static checker tests ok');
