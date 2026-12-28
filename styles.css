@@ -735,6 +735,15 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
 .row select { grid-column: 2; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font: inherit; font-size: 11px; }
 .row.slider output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .row.slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 2px 0 4px; }
+.row.slider input:disabled { opacity: 0.45; cursor: default; }
+.hub-card.is-disabled .row { opacity: 0.55; }
+.hub-card.is-disabled .row.check { cursor: default; }
+.audio-status-note {
+  margin: 0 0 10px; padding: 8px 10px; border-radius: 6px;
+  background: rgba(255, 196, 107, 0.12); border: 1px solid rgba(255, 196, 107, 0.35);
+  color: var(--amber); font-size: 11px; letter-spacing: 0.03em; line-height: 1.45;
+}
+.audio-status-note[hidden] { display: none; }
 .row.check { grid-template-columns: auto 1fr; gap: 10px; cursor: pointer; color: var(--text); }
 .row.check input {
   appearance: none;
@@ -1208,7 +1217,7 @@ body.title-open .fps {
 .utilities a:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .utilities svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; }
 #titleSound { padding: 10px; margin: -10px; }
-#titleSound[aria-pressed="true"] .silent, #titleSound[aria-pressed="false"] .waves { display: none; }
+#titleSound[aria-pressed="true"] .silent, #titleSound[aria-pressed="false"] .waves, #titleSound:disabled .waves { display: none; }
 #titleGithub svg { stroke-linecap: round; stroke-linejoin: round; }
 .utilities :is(button, a):hover { color: var(--cyan); }
 .title-foot { bottom: 5vh; justify-content: space-between; font-size: 10px; color: var(--muted); }
@@ -1559,6 +1568,7 @@ body.racing #titleScreen { display:none; }
 #twistTip { position:absolute; left:50%; top:33%; transform:translateX(-50%); width:min(90vw,520px); text-align:center; font:600 16px/1.4 system-ui,sans-serif; color:#fffad9; }
 .flight-actions { display:flex; justify-content:space-between; margin:8px 0 auto; }
 .flight .back { font:600 15px system-ui,sans-serif; text-align:left; padding:8px 0; }
+.flight .back:disabled { opacity: 0.48; cursor: not-allowed; pointer-events: none; }
 .telemetry { position:absolute; inset:0; pointer-events:none; text-shadow:0 2px 8px #100929; background:linear-gradient(#0b102bcc,transparent 22%,transparent 76%,#100928a1); }
 .telemetry small { font: bold 12px monospace; letter-spacing:.16em; }
 .telemetry strong { display:block; font:italic 900 clamp(22px,3vw,46px)/1.2 system-ui,sans-serif; font-variant-numeric:tabular-nums; letter-spacing:-.045em; }

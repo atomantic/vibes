@@ -411,8 +411,9 @@
                 </label>
               </div>
 
-              <div class="hub-card">
+              <div class="hub-card" id="audioMixCard">
                 <div class="hub-sec-kicker">AUDIO MIX</div>
+                <p class="audio-status-note" id="audioUnavailableNote" role="status" hidden>Browser audio is unavailable in this session.</p>
                 <div class="row slider">
                   <label for="volume">Master volume</label><output id="volume-out" for="volume">60%</output>
                   <input id="volume" type="range" min="0" max="1" step="0.01" value="0.6" />

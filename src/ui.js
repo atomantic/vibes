@@ -48,6 +48,7 @@ const FORMAT = {
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
 const STORAGE_KEY = 'lilac-frontier-settings-v1';
+const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
 
 const ZONE_GO_MAP = {
   bay: 'bay',
@@ -331,6 +332,9 @@ export class UI {
     this._synthRef = null;
     this._synthPhase = 0;
     this._lastCodexArgs = null;
+    this.audioUnavailable = false;
+    this.audioMixCard = this.$('audioMixCard');
+    this.audioUnavailableNote = this.$('audioUnavailableNote');
 
     this.inputs = {};
     for (const key of Object.keys(DEFAULTS)) {
@@ -338,6 +342,7 @@ export class UI {
       if (!el) continue;
       this.inputs[key] = el;
       el.addEventListener('input', () => {
+        if (el.disabled) return;
         const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value);
         this.settings[key] = v;
         this._refreshOutput(key);
@@ -770,10 +775,15 @@ export class UI {
         return;
       }
       if (e.code === 'KeyM' && !e.repeat) {
-        this.settings.muted = !this.settings.muted;
-        this.sync();
-        handlers.onChange('muted', this.settings.muted);
-        this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        if (this.audioUnavailable || handlers.onCheckAudio?.() === false) {
+          if (!this.audioUnavailable) this.setAudioAvailable(false);
+          this.flash('Audio unavailable');
+        } else {
+          this.settings.muted = !this.settings.muted;
+          this.sync();
+          handlers.onChange('muted', this.settings.muted);
+          this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        }
       }
       const k = this.keysBox.querySelector(`[data-key="${e.code}"]`);
       if (k) k.classList.add('on');
@@ -2144,10 +2154,26 @@ export class UI {
     if (out && FORMAT[key]) out.value = FORMAT[key](this.settings[key]);
   }
 
+  setAudioAvailable(available, reason = '') {
+    this.audioUnavailable = !available;
+    if (this.audioUnavailableNote) {
+      this.audioUnavailableNote.hidden = available;
+      this.audioUnavailableNote.textContent = reason
+        ? `Browser audio is unavailable in this session (${reason}).`
+        : 'Browser audio is unavailable in this session.';
+    }
+    this.audioMixCard?.classList.toggle('is-disabled', this.audioUnavailable);
+    for (const key of AUDIO_INPUT_KEYS) {
+      const el = this.inputs[key];
+      if (el) el.disabled = this.audioUnavailable;
+    }
+  }
+
   sync() {
     for (const [key, el] of Object.entries(this.inputs)) {
       if (el.type === 'checkbox') el.checked = !!this.settings[key];
       else el.value = String(this.settings[key]);
+      if (AUDIO_INPUT_KEYS.includes(key)) el.disabled = this.audioUnavailable;
       this._refreshOutput(key);
     }
   }
@@ -2211,6 +2237,7 @@ export class UI {
     if (body) body.scrollTop = 0;
     if (tab === 'starship') this.renderStarshipHangar();
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
+    if (tab === 'settings') this.handlers.onCheckAudio?.();
   }
 
   openHub(tab = 'skills') {

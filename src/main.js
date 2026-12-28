@@ -24,7 +24,7 @@ import { Rover, Shuttle } from './vehicles.js';
 import { ToonPost } from './post.js';
 import { Controls } from './controls.js';
 import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
-import { Sound } from './audio.js';
+import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -476,7 +476,10 @@ function apply(key, value, { persist = true } = {}) {
     case 'volume': sound.setVolume(value); break;
     case 'music': sound.setMusic(value); break;
     case 'musicLevel': case 'effectsLevel': case 'ambienceLevel': sound.setLevel(key, value); break;
-    case 'muted': sound.setMuted(value); break;
+    case 'muted':
+      sound.setMuted(value);
+      skyRun?.syncSound();
+      break;
     case 'fov': controls.fov = value; break;
     case 'resolution': persisted.resolution = value; resize(); break;
     case 'fps': ui.showFps(value); break;
@@ -1137,16 +1140,25 @@ function titleSummary() {
   };
 }
 
+function onAudioUnavailable(reason) {
+  ui?.setAudioAvailable(false, reason);
+  skyRun?.syncSound();
+}
+
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
 function ensureSkyRun() {
   skyRun ??= new SkyRun(
     renderer,
     sound,
-    () => {
-      settings.muted = !settings.muted;
-      apply('muted', settings.muted);
-      ui.sync();
-    },
+    createSoundToggle({
+      sound,
+      settings,
+      applyMuted: (muted) => apply('muted', muted),
+      syncUI: () => ui.sync(),
+      syncSkyRun: () => skyRun?.syncSound(),
+      onUnavailable: onAudioUnavailable,
+      flash: (msg) => ui?.flash(msg),
+    }),
     (s, w, d) => gamepad?.rumble(s, w, d),
   );
   skyRun.syncSound();
@@ -2671,6 +2683,7 @@ async function build() {
     },
     onRefreshHub: () => syncSkills(),
     onOpenPause: () => { if (!fade) setPaused(true); },
+    onCheckAudio: () => ensureAudioAvailable(sound, onAudioUnavailable),
     onUnlockSkill: (id) => {
       if (!unlockSkill(codex, id)) return;
       const sk = SKILL_BY_ID[id];
@@ -3134,6 +3147,8 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   sound = new Sound();
+  sound.setUnavailableHandler(onAudioUnavailable);
+  if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
   sound.registerZones(ZONES);
   synth = new HarmonicSynth({
     sound,
