@@ -38,7 +38,7 @@ export const SKILLS = [
   {
     id: 'van_bolts', branch: 'vanguard', tier: 2, requires: 'van_plating',
     name: 'Overclocked Bolts',
-    short: '+30% Blaster DMG',
+    short: '+30% Blaster Damage',
     desc: 'Overvolts plasma chamber rails for +30% Blaster bolt damage against Wardens and Overlords.',
   },
   {
@@ -51,7 +51,7 @@ export const SKILLS = [
     id: 'van_lance', branch: 'vanguard', tier: 4, requires: 'van_siphon',
     name: 'Apex Lance',
     short: '+45% Lance & Slam',
-    desc: 'Supercharges ADS Plasma Lance shots and aerial Ground-Slam shockwaves by +45% damage.',
+    desc: 'Supercharges aimed Plasma Lance shots and aerial Ground-Slam shockwaves by +45% damage.',
   },
 
   // --- SURVEYOR (Mobility & Traversal) ---

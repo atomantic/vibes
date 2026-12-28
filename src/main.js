@@ -385,7 +385,7 @@ function hintText() {
     if (m === 'drive') return `Left stick steer · ${g.RT} accel/turbo · ${g.LT} brake · ${g.B} drift · ${g.A} jump · ${g.RB} turret · ${g.X} exit`;
     if (m === 'fly') {
       if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
-      if (shuttle.landed) return shuttle.docked ? `Docked aboard Shearwater · ${g.A} to undock · ${g.Y} to disembark` : `${g.A} to lift off · ${g.Y} to leave the pilot seat`;
+      if (shuttle.landed) return '';
       if (shuttle.inDockCorridor()) return `Shearwater Flight Deck corridor · press ${g.Y} to engage docking autopilot`;
       return `Left stick fly · ${g.A}/↓ climb/dive · ${g.LT} brake · ${g.B} boost · ${g.RB} roll · ${g.RT} fire · ← missile · ${g.X} link/swap · ${gamepad.profile === 'playstation' ? `${g.Touch} galaxy` : `${g.View} hub`}`;
     }
@@ -406,7 +406,7 @@ function hintText() {
   if (m === 'drive') return isTouch ? 'Left thumb drives, push further to boost · tap a marker to steer for it · EXIT to get out' : 'W/S drive · A/D steer · Shift turbo · X drift · Space jump · Q radar · L lights · E exit';
   if (m === 'fly') {
     if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
-    if (shuttle.landed) return isTouch ? 'UP to lift off · LEAVE to exit pilot seat' : (shuttle.docked ? 'Docked aboard Shearwater · Space to undock · F to disembark onto Flight Deck' : 'Space to lift off · F to leave the pilot seat');
+    if (shuttle.landed) return '';
     if (shuttle.inDockCorridor()) return 'Shearwater Flight Deck corridor · press F to engage docking autopilot';
     return isTouch
       ? 'Left thumb flies, push further to boost · right thumb aims · tap a marker to turn to it · PING marks what is near'
@@ -522,8 +522,6 @@ function applyShipClass(classId, { notify = false } = {}) {
   if (flyBtn) flyBtn.textContent = `Fly ${spec.shortName}`;
   const boardBtn = document.getElementById('boardShip');
   if (boardBtn) boardBtn.textContent = `Board ${spec.shortName}`;
-  const ckShip = document.getElementById('ckShipName');
-  if (ckShip) ckShip.textContent = `${spec.shortName.toUpperCase()} // COCKPIT HUD`;
   if (notify && ui) {
     sound?.play('craft', { gain: 0.72, pitch: 1.05 });
     ui.showToast('STARSHIP COMMISSIONED', `${spec.name} · ${spec.classLabel}`, 'cyan');
@@ -863,7 +861,7 @@ function catchMeteor() {
 }
 
 // Fallback prompts that name a second key, reworded for a pad or the touch buttons.
-const padKeys = (label, touch = keyText(label)) => (gamepad?.active ? padSeatLabel(label, gamepad.profile) : touch);
+const padKeys = (label, touch) => (gamepad?.active ? padSeatLabel(label, gamepad.profile) : (isTouch && touch ? touch : keyText(label)));
 
 function fallbackPrompt() {
   if (!controls || fade || ui?.hasOpenModal()) return null;
@@ -882,9 +880,10 @@ function fallbackPrompt() {
     return null;
   }
   if (controls.mode === 'fly' && !shuttle.autopilot) {
-    if (shuttle.inDockCorridor()) return { key: 'F', label: 'ENGAGE SHEARWATER DOCKING AUTOPILOT' };
-    if (shuttle.landed && shuttle.docked) return { key: 'F', label: padKeys('DISEMBARK TO FLIGHT DECK · SPACE TO UNDOCK', 'LEAVE TO DISEMBARK · UP TO UNDOCK') };
-    if (shuttle.landed) return { key: 'Space', label: padKeys('LIFT OFF · F TO EXIT PILOT SEAT', 'UP TO LIFT OFF · LEAVE TO EXIT PILOT SEAT') };
+    const touchOnly = isTouch && !gamepad?.active;
+    if (shuttle.inDockCorridor()) return { key: touchOnly ? null : 'F', label: 'ENGAGE SHEARWATER DOCKING AUTOPILOT' };
+    if (shuttle.landed && shuttle.docked) return { key: touchOnly ? null : 'F', label: padKeys('DISEMBARK TO FLIGHT DECK · SPACE TO UNDOCK', 'LEAVE TO DISEMBARK · UP TO UNDOCK') };
+    if (shuttle.landed) return { key: touchOnly ? null : 'Space', label: padKeys('LIFT OFF · F TO EXIT PILOT SEAT', 'UP TO LIFT OFF · LEAVE TO EXIT PILOT SEAT') };
   }
   return null;
 }
@@ -2868,7 +2867,13 @@ async function build() {
   progress(0.05, 'Warming up the renderer…');
   await nextFrame();
   if (faulted) return;
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: params.get('nomsaa') !== '1', powerPreference: 'high-performance' });
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: params.get('nomsaa') !== '1', powerPreference: 'high-performance' });
+  } catch (err) {
+    const webglErr = err instanceof Error ? err : new Error(String(err));
+    webglErr.isWebGLInitError = true;
+    throw webglErr;
+  }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.info.autoReset = false;
@@ -4768,10 +4773,6 @@ function stepSimulation(dt, fadeDt, t) {
   ui.setCockpitHud(controls.mode === 'fly' && shuttle.cockpit && !ui.photoMode ? {
     roll: shuttle.roll,
     pitch: shuttle.pitch,
-    speed: shuttle.speed,
-    alt: shuttle.altitude,
-    weapon: spaceMiner.weapon,
-    fuel: shuttle.boostFuel,
   } : null);
   if (galaxyMap && ui.panel && !ui.panel.hidden && ui.hubTab === 'galaxy') {
     galaxyMap.render(dt, { shipPos: shuttle.group.position });
@@ -5125,13 +5126,7 @@ function loop(now) {
       if (controls.mode === 'fly') {
         const tag = shuttle.autopilot
           ? (shuttle.autopilot.kind === 'dock' ? ' · DOCKING' : ' · UNDOCKING')
-          : shuttle.docked
-            ? ' · DOCKED'
-            : shuttle.inDockCorridor()
-              ? ' · [F] DOCK READY'
-              : shuttle.landed
-                ? ' · LANDED'
-                : sm > 0.5 ? ' · ORBIT' : '';
+          : '';
         const echoRemaining = echoShards ? echoShards.shards.filter((s) => !s.collected).length : 0;
         const echoTag = echoRemaining > 0 ? ` · ECHO ${5 - echoRemaining}/5` : '';
         if (deepSpace.active) {
@@ -5192,6 +5187,9 @@ function loop(now) {
     faulted = true;
     stopLoop();
     cancelWarmup();
+    controls?.resetInput();
+    ui?.releaseHeldTouch();
+    sound?.fadeWorld();
     console.error(err);
     showFault(
       'The scene stopped after an error',
@@ -5209,6 +5207,9 @@ canvas?.addEventListener('webglcontextlost', (e) => {
   stopLoop();
   cancelWarmup();
   compiledRealms.clear(); // WebGL context loss invalidates cached GPU programs
+  controls?.resetInput();
+  ui?.releaseHeldTouch();
+  sound?.fadeWorld();
   if (faulted) return;
   showFault(
     'The graphics device was lost',
@@ -5221,6 +5222,7 @@ canvas?.addEventListener('webglcontextrestored', () => {
   contextLost = false;
   // A mid-build compile can have marked a realm after the loss event.
   compiledRealms.clear();
+  sunShadow?.markDirty();
   if (faulted) return;
   ui?.clearFault();
   if (stage === 'running') {
@@ -5233,12 +5235,26 @@ canvas?.addEventListener('webglcontextrestored', () => {
   }
 });
 
+function isWebGLStartupFault(err, webgl2) {
+  if (err?.isWebGLInitError) return true;
+  if (!renderer && !webgl2) return true;
+  return /\bwebgl\b/i.test(String(err?.message || err || ''));
+}
+
 function handleStartupFault(err) {
   console.error(err);
   if (stage === 'running' || faulted) return;
   faulted = true;
   stopLoop();
   cancelWarmup();
+  const webgl2 = hasWebGL2();
+  if (isWebGLStartupFault(err, webgl2)) {
+    const message = webgl2
+      ? 'SoliStation could not initialize WebGL graphics. Enable hardware acceleration in your browser settings, close other 3D tabs, or try another browser.'
+      : 'WebGL is unavailable in this browser. Enable hardware acceleration in your browser settings or try another browser.';
+    showFault('WebGL is unavailable', err, message);
+    return;
+  }
   showFault(
     'SoliStation could not start',
     err,

@@ -3,6 +3,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { syncScrollFade } from '../src/focusTrap.js';
+import { registerThreeLoader } from './helpers.mjs';
+
+registerThreeLoader();
 
 function fakeScrollable({ scrollHeight, clientHeight, scrollTop = 0 }) {
   const classes = new Set();
@@ -69,4 +72,96 @@ assert.match(css, /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{
 assert.match(css, /\.scroll-fade\.fade-top\s*\{[^}]*--fade-top:/, '.scroll-fade.fade-top must define --fade-top');
 assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll-fade.fade-bottom must define --fade-bottom');
 
-console.log('modalScrollCues: scroll fades, tab steppers, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');
+// 4. _syncHubTabFades transfers focus before hiding a focused stepper button
+{
+  const { UI } = await import('../src/ui.js');
+  const origDoc = globalThis.document;
+  try {
+    const events = [];
+    const makeBtn = (id, { hidden = false, selected = false } = {}) => {
+      let _hidden = hidden;
+      const btn = {
+        id,
+        disabled: false,
+        get hidden() { return _hidden; },
+        set hidden(v) {
+          _hidden = Boolean(v);
+          events.push(`${id}.hidden=${_hidden}`);
+        },
+        contains(node) { return node === btn; },
+        focus(opts) {
+          if (_hidden) throw new Error(`focused hidden element ${id}`);
+          globalThis.document.activeElement = btn;
+          events.push(`${id}.focus(${Boolean(opts?.preventScroll)})`);
+        },
+        selected,
+      };
+      return btn;
+    };
+
+    const selectedTab = makeBtn('hubTabSkills', { selected: true });
+    const prevBtn = makeBtn('hubTabPrev', { hidden: true });
+    const nextBtn = makeBtn('hubTabNext', { hidden: false });
+    const closeBtn = makeBtn('panelClose');
+    const track = { hidden: false };
+    const thumb = { style: { width: '', left: '' } };
+    const tabClasses = new Set();
+    const tabs = {
+      scrollWidth: 640,
+      clientWidth: 320,
+      scrollLeft: 320, // at right limit -> canRight = false, canLeft = true
+      classList: {
+        toggle(name, force) {
+          if (force) tabClasses.add(name);
+          else tabClasses.delete(name);
+        },
+      },
+      querySelector(sel) {
+        if (sel.includes('aria-selected="true"') || sel.includes('.hub-tab.active')) return selectedTab;
+        return null;
+      },
+    };
+    const panel = {
+      hidden: false,
+      querySelector(sel) { return sel === '.hub-tabs' ? tabs : null; },
+      focus() { globalThis.document.activeElement = panel; },
+    };
+    const byId = { hubTabPrev: prevBtn, hubTabNext: nextBtn, hubTabsTrack: track, hubTabsThumb: thumb, panelClose: closeBtn };
+    const fakeUi = { panel, $(id) { return byId[id] || null; } };
+
+    // Reaching right limit while #hubTabNext has focus moves focus to selected tab BEFORE hiding #hubTabNext.
+    globalThis.document = { activeElement: nextBtn };
+    UI.prototype._syncHubTabFades.call(fakeUi);
+    assert.equal(globalThis.document.activeElement, selectedTab, 'focus moves to selected tab before hiding next stepper');
+    assert.equal(nextBtn.hidden, true, 'next stepper is hidden at right limit');
+    assert.equal(prevBtn.hidden, false, 'prev stepper is visible at right limit');
+    assert.ok(
+      events.indexOf('hubTabSkills.focus(true)') < events.indexOf('hubTabNext.hidden=true'),
+      `focus must transfer before hiding nextBtn: ${events.join(', ')}`,
+    );
+
+    // Reaching left limit while #hubTabPrev has focus moves focus to selected tab BEFORE hiding #hubTabPrev.
+    events.length = 0;
+    tabs.scrollLeft = 0;
+    globalThis.document = { activeElement: prevBtn };
+    UI.prototype._syncHubTabFades.call(fakeUi);
+    assert.equal(globalThis.document.activeElement, selectedTab, 'focus moves to selected tab before hiding prev stepper');
+    assert.equal(prevBtn.hidden, true, 'prev stepper is hidden at left limit');
+    assert.equal(nextBtn.hidden, false, 'next stepper is visible at left limit');
+    assert.ok(
+      events.indexOf('hubTabSkills.focus(true)') < events.indexOf('hubTabPrev.hidden=true'),
+      `focus must transfer before hiding prevBtn: ${events.join(', ')}`,
+    );
+
+    // When focus is on another Hub control (e.g. #394 switcher), _syncHubTabFades leaves focus untouched.
+    const otherControl = makeBtn('hubControlsTab-controller');
+    globalThis.document = { activeElement: otherControl };
+    tabs.scrollLeft = 320;
+    UI.prototype._syncHubTabFades.call(fakeUi);
+    assert.equal(globalThis.document.activeElement, otherControl, 'non-stepper focus is preserved');
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
+console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');

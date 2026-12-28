@@ -504,6 +504,70 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   );
   await key('Escape');
   check('lifecycle: closing Command Hub returns focus to the world', !(await visible('panel')) && (await focused()) === 'scene', await focused());
+
+  // Command Hub tab steppers under horizontal overflow: trusted Enter/Space smooth-scrolling
+  // to both limits must keep focus inside #panel, preserve Tab/Shift+Tab wrap, and restore focus on close.
+  const spaceActivate = async () => {
+    const base = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', ...base });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  };
+  const stepHubTabsToLimit = async (btnId, pressFn, dir) => {
+    await ev(`document.getElementById(${JSON.stringify(btnId)}).focus()`);
+    for (let i = 0; i < 8; i++) {
+      if (await ev(`document.getElementById(${JSON.stringify(btnId)}).hidden`)) break;
+      const before = await ev(`document.querySelector('#panel .hub-tabs').scrollLeft`);
+      await ev(`(() => {
+        window.__hubScrollDone = false;
+        const t = document.querySelector('#panel .hub-tabs');
+        t.addEventListener('scrollend', () => { window.__hubScrollDone = true; }, { once: true });
+      })()`);
+      await pressFn();
+      await waitFor(`(() => {
+        const b = document.getElementById(${JSON.stringify(btnId)});
+        const t = document.querySelector('#panel .hub-tabs');
+        const moved = ${dir > 0 ? `t.scrollLeft > ${before} + 2` : `t.scrollLeft < ${before} - 2`};
+        return b.hidden || (window.__hubScrollDone && moved);
+      })()`, `${btnId} smooth scroll step`, 12000);
+    }
+  };
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await ev(`document.getElementById('scene').focus()`);
+    await key('KeyI');
+    await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub at narrow viewport');
+    await waitFor(`(() => { const t = document.querySelector('#panel .hub-tabs'); return t && t.scrollWidth > t.clientWidth + 4 && !document.getElementById('hubTabNext').hidden; })()`, 'Command Hub tab overflow and next stepper');
+    await stepHubTabsToLimit('hubTabNext', activate, 1);
+    await waitFor(`document.getElementById('hubTabNext').hidden && !document.getElementById('hubTabPrev').hidden`, 'hubTabNext hidden at right overflow limit', 8000);
+    const rightFocusIn = await focusIn('panel');
+    const rightFocused = await focused();
+    const rightWrap = await wraps('panel');
+    check(
+      'lifecycle: stepping hubTabNext to right limit with Enter keeps focus in Hub and preserves Tab wrap',
+      rightFocusIn && rightFocused !== 'BODY' && rightFocused !== 'hubTabNext' && rightWrap.ok,
+      JSON.stringify({ rightFocusIn, rightFocused, rightWrap }),
+    );
+
+    await stepHubTabsToLimit('hubTabPrev', spaceActivate, -1);
+    await waitFor(`document.getElementById('hubTabPrev').hidden && !document.getElementById('hubTabNext').hidden`, 'hubTabPrev hidden at left overflow limit', 8000);
+    const leftFocusIn = await focusIn('panel');
+    const leftFocused = await focused();
+    const leftWrap = await wraps('panel');
+    check(
+      'lifecycle: stepping hubTabPrev to left limit with Space keeps focus in Hub and preserves Tab wrap',
+      leftFocusIn && leftFocused !== 'BODY' && leftFocused !== 'hubTabPrev' && leftWrap.ok,
+      JSON.stringify({ leftFocusIn, leftFocused, leftWrap }),
+    );
+
+    await key('Escape');
+    check(
+      'lifecycle: closing Command Hub after stepper overflow restores focus to the world',
+      !(await visible('panel')) && (await focused()) === 'scene',
+      await focused(),
+    );
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+  }
   for (const [openOther, closeBtn] of [[() => click('codexBtn'), 'codexClose'], [() => ev(`window.__lilac.ui.toggleHelp(true)`), 'helpClose']]) {
     await ev(`window.__lilac.ui.toggleSynth(true)`);
     await click('synthCalibrateBtn');
