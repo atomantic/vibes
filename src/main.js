@@ -4261,8 +4261,11 @@ function updateSurface(dt, t) {
     sliding: controls.sliding,
     jetting: controls.jetting,
   });
+  const outdoorFx = outdoors || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride';
   frontier?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
+    outdoors: outdoorFx,
+    camera,
     controls: awake && !fade ? controls : null,
     rover: awake && !fade && controls.mode === 'drive' ? rover : null,
     onLaunch: (g) => {
@@ -4424,7 +4427,7 @@ function updateSurface(dt, t) {
     simulate: wardensInRealm,
     outdoors: outdoors || controls.mode !== 'walk',
   });
-  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow());
+  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
     controls: awake && !fade ? controls : null,

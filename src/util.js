@@ -60,3 +60,22 @@ export function keyBlockedByTarget(el, code) {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) return true;
   return tag === 'BUTTON' && (code === 'Space' || code === 'Enter');
 }
+
+// Camera FOV zoom factor for distance-based LOD and effect culling (>= 1).
+// Matches the 70-degree baseline FOV used by groveFar in src/biomes.js.
+export function cameraZoomScale(camera) {
+  if (!camera?.getEffectiveFOV) return 1;
+  return Math.max(1, 0.7 / Math.tan((camera.getEffectiveFOV() * Math.PI) / 360));
+}
+
+// Hysteresis squared-distance gate for distant instanced effects.
+// Returns true while outdoors and within the zoom-scaled enter/exit radius.
+export function inEffectRange(anchor, target, { enter, exit, active = false, outdoors = true, zoom = 1 } = {}) {
+  if (!outdoors) return false;
+  if (!anchor) return true;
+  const r = (active ? exit : enter) * zoom;
+  const dx = anchor.x - target.x;
+  const dy = (anchor.y ?? 0) - (target.y ?? 0);
+  const dz = anchor.z - target.z;
+  return dx * dx + dy * dy + dz * dz <= r * r;
+}

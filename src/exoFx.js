@@ -67,10 +67,13 @@ export class ExoFx {
 
     this._cursor = 0;
     this._emitAcc = 0;
+    this._hasActive = false;
     this.slam = null; // { age, dur, radius, x, y, z }
     this._m = new THREE.Matrix4();
     this._q = new THREE.Quaternion();
     this._s = new THREE.Vector3();
+    this._p = new THREE.Vector3();
+    this._v = new THREE.Vector3();
 
     this.group.add(this.innerRing, this.outerRing, this.disc, this.mesh);
     if (scene) scene.add(this.group);
@@ -85,27 +88,31 @@ export class ExoFx {
     p.life = life;
     p.maxLife = life;
     p.gravity = gravity;
+    this._hasActive = true;
     this.mesh.setColorAt(idx, color);
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
   triggerDash(pos, dirX, dirZ) {
-    const origin = new THREE.Vector3(pos.x, pos.y + 0.9, pos.z);
-    const vel = new THREE.Vector3();
+    const baseX = pos.x - dirX * 0.4;
+    const baseY = pos.y + 0.9;
+    const baseZ = pos.z - dirZ * 0.4;
     for (let i = 0; i < 16; i++) {
       const spread = (i / 16) * Math.PI * 2;
       const r = 0.35 + (i % 3) * 0.16;
-      const ox = origin.x - dirX * 0.4 + Math.cos(spread) * r;
-      const oz = origin.z - dirZ * 0.4 + Math.sin(spread) * r;
-      const oy = origin.y + ((i % 5) - 2) * 0.14;
-      vel.set(
+      this._p.set(
+        baseX + Math.cos(spread) * r,
+        baseY + ((i % 5) - 2) * 0.14,
+        baseZ + Math.sin(spread) * r,
+      );
+      this._v.set(
         -dirX * (6 + (i % 4) * 2.2) + Math.cos(spread) * 2.2,
         0.5 + (i % 3) * 0.5,
         -dirZ * (6 + (i % 4) * 2.2) + Math.sin(spread) * 2.2,
       );
       this._spawn(
-        new THREE.Vector3(ox, oy, oz),
-        vel,
+        this._p,
+        this._v,
         { color: i % 4 === 0 ? COL_SPARK : COL_DASH, size: 0.08 + (i % 3) * 0.03, life: 0.28 + (i % 3) * 0.08, gravity: 3.5 },
       );
     }
@@ -123,16 +130,14 @@ export class ExoFx {
     this.innerRing.visible = this.outerRing.visible = this.disc.visible = true;
 
     const count = Math.min(36, Math.round(20 + power * 10));
-    const p = new THREE.Vector3();
-    const v = new THREE.Vector3();
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + (i % 3) * 0.11;
       const ring = 0.6 + (i % 4) * 0.35;
-      p.set(pos.x + Math.cos(a) * ring, pos.y + 0.2, pos.z + Math.sin(a) * ring);
+      this._p.set(pos.x + Math.cos(a) * ring, pos.y + 0.2, pos.z + Math.sin(a) * ring);
       const out = (5.5 + (i % 5) * 1.6) * clamp(power, 0.7, 1.5);
-      v.set(Math.cos(a) * out, 3.2 + (i % 4) * 1.4, Math.sin(a) * out);
+      this._v.set(Math.cos(a) * out, 3.2 + (i % 4) * 1.4, Math.sin(a) * out);
       const col = i % 3 === 0 ? COL_SLAM_CORE : i % 3 === 1 ? COL_DUST : COL_SPARK;
-      this._spawn(p, v, { color: col, size: 0.11 + (i % 3) * 0.05, life: 0.45 + (i % 4) * 0.12, gravity: 14 });
+      this._spawn(this._p, this._v, { color: col, size: 0.11 + (i % 3) * 0.05, life: 0.45 + (i % 4) * 0.12, gravity: 14 });
     }
   }
 
@@ -148,9 +153,9 @@ export class ExoFx {
         this._emitAcc -= rate;
         if (sliding && vel) {
           const side = (this._cursor % 2 === 0 ? 1 : -1) * 0.36;
-          const sp = new THREE.Vector3(pos.x + side, pos.y + 0.16, pos.z + (this._cursor % 3 - 1) * 0.25);
-          const sv = new THREE.Vector3(-vel.x * 0.28 + side * 2.5, 1.4 + (this._cursor % 3) * 0.5, -vel.z * 0.28);
-          this._spawn(sp, sv, {
+          this._p.set(pos.x + side, pos.y + 0.16, pos.z + (this._cursor % 3 - 1) * 0.25);
+          this._v.set(-vel.x * 0.28 + side * 2.5, 1.4 + (this._cursor % 3) * 0.5, -vel.z * 0.28);
+          this._spawn(this._p, this._v, {
             color: this._cursor % 3 === 0 ? COL_SPARK : COL_DUST,
             size: this._cursor % 3 === 0 ? 0.07 : 0.15,
             life: 0.34,
@@ -159,9 +164,9 @@ export class ExoFx {
         }
         if (jetting) {
           const a = (this._cursor * 1.7) % (Math.PI * 2);
-          const jp = new THREE.Vector3(pos.x + Math.cos(a) * 0.28, pos.y + 0.55, pos.z + Math.sin(a) * 0.28);
-          const jv = new THREE.Vector3(Math.cos(a) * 1.2, -5.5 - (this._cursor % 3) * 1.2, Math.sin(a) * 1.2);
-          this._spawn(jp, jv, {
+          this._p.set(pos.x + Math.cos(a) * 0.28, pos.y + 0.55, pos.z + Math.sin(a) * 0.28);
+          this._v.set(Math.cos(a) * 1.2, -5.5 - (this._cursor % 3) * 1.2, Math.sin(a) * 1.2);
+          this._spawn(this._p, this._v, {
             color: this._cursor % 2 === 0 ? COL_DASH : COL_SPARK,
             size: 0.09 + (this._cursor % 2) * 0.04,
             life: 0.26,
@@ -192,6 +197,7 @@ export class ExoFx {
     }
 
     // Step pooled particles
+    if (!this._hasActive) return;
     let alive = 0;
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       const p = this.particles[i];
@@ -215,12 +221,14 @@ export class ExoFx {
     }
     this.mesh.count = alive > 0 ? PARTICLE_COUNT : 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this._hasActive = alive > 0;
   }
 
   reset() {
     this.slam = null;
     this.innerRing.visible = this.outerRing.visible = this.disc.visible = false;
     this._emitAcc = 0;
+    this._hasActive = false;
     for (const p of this.particles) p.life = 0;
     this.mesh.count = 0;
   }
