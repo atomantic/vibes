@@ -1396,5 +1396,31 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       }
     }
   }
+
+  // 8. Fresh expedition on initial load resets a saved cinematic/gaze mode to walk and persists it (issue #513).
+  await ev(`(() => {
+    localStorage.removeItem(${JSON.stringify(SAVE_KEY)});
+    localStorage.removeItem(${JSON.stringify(CODEX_KEY)});
+    localStorage.removeItem(${JSON.stringify(CODEX_BACKUP_KEY)});
+    localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ mode: 'cinematic' }));
+  })()`);
+  await boot();
+  await click('titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen', 'New expedition after saved cinematic mode');
+  const freshModeState = await ev(`(() => ({
+    controlMode: window.__lilac.controls.mode,
+    settingMode: window.__lilac.settings.mode,
+    uiMode: document.getElementById('mode')?.value ?? null,
+    storedMode: JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}) || '{}').mode ?? null,
+  }))()`);
+  check(
+    'lifecycle: New expedition on initial load starts in walk mode and persists walk even when cinematic was saved',
+    freshModeState.controlMode === 'walk'
+      && freshModeState.settingMode === 'walk'
+      && freshModeState.uiMode === 'walk'
+      && freshModeState.storedMode === 'walk',
+    JSON.stringify(freshModeState),
+  );
+
   return checks;
 }
