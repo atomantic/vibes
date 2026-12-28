@@ -148,13 +148,20 @@ export async function playActions() {
     canvas.addEventListener(type, () => setTimeout(resolve, 0), { once: true });
     setTimeout(resolve, 10000);
   });
+  const oldWarmup = a.warmup;
   const lost = event('webglcontextlost');
   lose?.loseContext();
   if (lose) await lost;
   const down = !byId('fault').hidden;
+  check('graphics loss invalidates warmed realms and cancels old queue',
+    Boolean(oldWarmup?.cancelled) && a.compiledRealms.size === 0,
+    JSON.stringify({ cancelled: oldWarmup?.cancelled, compiled: [...a.compiledRealms] }));
   const restored = event('webglcontextrestored');
   lose?.restoreContext();
   if (lose) await restored;
+  check('restored graphics context starts a fresh warmup queue',
+    Boolean(a.warmup && a.warmup !== oldWarmup && !a.warmup.cancelled),
+    JSON.stringify({ fresh: a.warmup !== oldWarmup, cancelled: a.warmup?.cancelled }));
   const frame = renderer.info.render.frame;
   for (let i = 0; i < 200 && renderer.info.render.frame < frame + 5; i++) await sleep(50);
   check('the main loop runs again after a lost graphics context is restored', down && byId('fault').hidden && renderer.info.render.frame >= frame + 5,
