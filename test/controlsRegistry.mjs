@@ -73,9 +73,17 @@ const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'u
   assert.ok(helpKb.length >= 14 && helpKb.length <= 22, `keyboard Mission Help stays compact (${helpKb.length})`);
   assert.ok(helpTouch.length >= 10 && helpTouch.length <= 20, `touch Mission Help stays compact (${helpTouch.length})`);
   const helpKbText = helpKb.map(([k, v]) => `${k} ${v}`).join('\n');
+  const lookView = CONTROL_ENTRIES.find((entry) => entry.id === 'look-view');
+  assert.match(lookView.menu.touch, /\bCAM\b/, 'look-view menu touch row lists CAM');
+  assert.ok(lookTouchRow(helpTouch), 'Mission Help touch row lists CAM');
+  assert.match(getHubControlCards('touch').flatMap((card) => card.rows).find((row) => /Look \/ Aim/.test(row.action)).value, /\bCAM\b/, 'Command Hub look-view touch card lists CAM');
   for (const token of ['Tab', 'U', 'Y', 'N', 'P', 'C (in flight)', 'Shift', 'Command Hub']) {
     assert.ok(helpKbText.includes(token), `Mission Help includes ${token}`);
   }
+}
+
+function lookTouchRow(rows) {
+  return rows.some(([label, value]) => /\bCAM\b/.test(`${label} ${value}`));
 }
 
 // 4. docs/GUIDE.md parity check

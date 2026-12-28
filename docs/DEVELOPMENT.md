@@ -23,7 +23,7 @@ copy of every file so the game works offline and can be installed as an app.
 
 ```bash
 npm run hooks:install # enable local .githooks/ (zero dependencies)
-npm run check         # syntax, ES module imports, JSON/HTML assets, CSS, Python scripts & sw.js marker
+npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell, formatting & deploy marker
 npm run verify:site   # build _site/, verify referenced assets & stamped sw.js (no Chrome)
 npm test              # unit tests (Node + Python) + full playthrough in headless Chrome
 npm run test:unit     # Node + Python unit tests only (no Chrome)
@@ -92,15 +92,9 @@ frame takes seconds; call `frame()` before reading anything the render loop
 draws, such as markers or the ACTION button.
 
 Test runs are muted. Add `--audio` to hear one, for example
-`node test/speedrun.mjs --headed --audio`.
+`node test/speedrun.mjs --headed --audio`. The full playthrough also fails if
+any geometry clips within 0.5 m in front of a screen.
 
-
-`npm test` checks perfect runs, boost, ghost samples, penalties and each twist on every Sky Run course, then plays the campaign end to end with real movement and collisions:
-every zone on the surface and on both decks of the *Shearwater*, every
-interactable, the rover, the flight to orbit and docking, the spacewalk (hull
-collision, tether and all five sensor nodes) and the campaign finale. It needs
-a local Chrome or Chromium; set `CHROME_PATH` if it is somewhere unusual. The run
-also fails if any geometry clips within 0.5 m in front of a screen.
 
 GitHub Actions runs parallel CI jobs on every pull request and on pushes to
 `main` that change files outside the `paths-ignore` list in
@@ -172,6 +166,7 @@ src/materials.js  violet & starship toon/emissive palette
 src/textures.js   procedural canvas textures: speckle, decals, emblem, motes, cloud wisps
 src/screens.js    throttled live canvas displays, nameplates & deck directories
 src/codex.js      Field Survey Codex, original lore, milestones & persistence
+src/notifications.js  prioritized, game-clock HUD notices and hint timing
 src/storage.js    browser storage checks, write warnings and Codex backup
 src/interact.js   analytical gaze targeting, 3D radar pulse & scan beams
 src/life.js       autonomous drones (PIP-1, TERN-2, VESK-4, GULL-3), 4-mode holo, mining rig, cosmic sky (ring, moon, Indigo Giant, the Umbral Moon orbiting it, Lantern Dwarf, Frostmere, Saltmere, Dunemere, Riftmere, Tidemere, the Shardmere, the Ringmere, the Vigil sweeping its beacon light, the Stormmere with its storm-eye spot, the Phasemere sliding its terminator across the eastern sky, the Halomere's bands sweeping around its ring, the Armillary's three rings sweeping around its amber heart, the Aurora veiling the high sky, Ember Comet, clouds, meteors), gates, Serath wind drift (steady wash + the Gale Horn's swell, which the Windharp's reeds bow with)
@@ -188,6 +183,8 @@ src/dawn.js       the finale, seen from outside the ship
 src/story.js      every line PIP-1 and the crew say (text only)
 src/comms.js      captions and chapter cards, on the game clock
 src/companion.js  PIP-1 as company: what it says next, and showing the way on the first day
+src/optionalView.js  terminal loading and visible fallback states for optional modules
+src/positionRestore.js  saved expedition position restoration
 src/guide.js      where the goal marker points: the router over doors, stairs, lift and pads, and the way round a hull (pure)
 src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
 src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
@@ -218,7 +215,10 @@ src/lastLight.js  operation evidence, receiver state, reversible links and save 
 src/receiver.js   flight recorder, five transmissions and phase dials, styled by receiver.css
 src/inventory.js  pack transactions, field reserves, refinery recipes and upgrades
 src/packView.js   equipment, cargo, crafting and deployment with packArt.js and pack.css
+src/packArt.js    Field Pack item and equipment illustrations
 src/armory.js     weapon stats and unlocks, with models in frameModels.js and lockerModels.js
+src/frameModels.js  procedural geometry for the five held tool frames
+src/lockerModels.js  locker equipment and gear display models
 src/gearSites.js  where lockers, salvage pods and Warden vaults stand
 src/gear.js       lockers and the held tools: mining beam, blaster (+ Charged Plasma Lance alt-fire), grappling hook, suit shield
 src/cover.js      shared projectile and sight tests against outdoor collision profiles
@@ -254,6 +254,7 @@ src/soundscape.js demand loading, scene transitions, music levels, looping beds 
 src/sound/        optional music, environmental loops and a mono effects reel
 src/cues.js       one-shot sound cues: the CUES map from every play() name to its handler, plus the shared tone()/automate() helpers
 src/ambientVoices.js declarative tables (SKY_SHIMMER_DEFS, LANDMARK_HUM_DEFS) for every sky-body shimmer and landmark hum, plus the factory that builds a voice only while it is audible
+src/lanternMoths.js  moths that gather around the Bellwether's lanterns
 src/menu.js       title screen and pause menu
 src/touchText.js  rewords keyboard prompts for on-screen buttons on touch, and for controller buttons
 src/focusTrap.js  focus entry, Tab wrapping and focus return for modal overlays
@@ -273,6 +274,8 @@ src/circuitMedal.js  Rover Circuit medal thresholds and lookup (pure, shared by 
 src/speedrun.js   in-page automated playthrough used by the test runner
 src/util.js       seeded RNG and value noise
 src/offline.js    registers sw.js and sends it the loaded files, again when a new worker takes over
+src/warmup.js     renderer and shader warmup before play
+src/worldData.js  shared world locations and survey data
 sw.js             network-first service worker for offline play (revalidates every file)
 vendor/three/     bundled three.js 0.170 (MIT)
 ```
