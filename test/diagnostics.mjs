@@ -15,6 +15,7 @@ import {
   formatStepSummary,
   formatSuiteLabel,
   parseSuiteSelection,
+  requireSuiteChecks,
   runRequiredDownstreamSuites,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
@@ -316,8 +317,8 @@ try {
   });
   assert.deepEqual(parseSuiteSelection(['--suite', 'all'], {}), { suites: E2E_SUITES, suiteArg: 'all', isAll: true });
   assert.deepEqual(parseSuiteSelection([], { E2E_SUITE: 'lifecycle' }), {
-    suites: ['lifecycle'],
-    suiteArg: 'lifecycle',
+    suites: ['speedrun', 'lifecycle'],
+    suiteArg: 'speedrun,lifecycle',
     isAll: false,
   });
   assert.deepEqual(parseSuiteSelection(['--suite', 'touch'], { E2E_SUITE: 'lifecycle' }), {
@@ -330,6 +331,42 @@ try {
   assert.throws(() => parseSuiteSelection(['--suite', '--headed'], {}), /--suite requires a value/);
   assert.throws(() => parseSuiteSelection(['--suite', 'unknown-suite'], {}), /Unknown E2E suite "unknown-suite"/);
   assert.throws(() => parseSuiteSelection(['--suite', 'speedrun,'], {}), /Invalid empty suite/);
+  assert.deepEqual(parseSuiteSelection(['--suite', 'lifecycle,speedrun'], {}), {
+    suites: ['speedrun', 'lifecycle'], suiteArg: 'speedrun,lifecycle', isAll: false,
+  });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'all'], { E2E_SUITE: 'touch' }), {
+    suites: E2E_SUITES, suiteArg: 'all', isAll: true,
+  });
+
+  // Every selected primary suite requires real, nonempty checks. Truthy but
+  // malformed results are not enough; downstream uses the same validation.
+  for (const suite of ['speedrun', 'lifecycle', 'touch']) {
+    for (const invalid of [null, [], new Array(1), [{}], [{ name: 'wrong', ok: 'true' }]]) {
+      assert.throws(() => requireSuiteChecks(suite, invalid), /suite returned no valid checks/);
+    }
+    const valid = [{ name: 'real check', ok: false }];
+    assert.equal(requireSuiteChecks(suite, valid), valid);
+  }
+
+
+  // A stable required-check job must aggregate the matrix rather than
+  // silently changing the existing e2e context to one context per shard.
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const shardBlock = workflow.slice(workflow.indexOf('  e2e-shards:'), workflow.indexOf('  e2e:\n'));
+  const aggregateBlock = workflow.slice(workflow.indexOf('  e2e:\n'), workflow.indexOf('\n  deploy:\n'));
+  const shardSuites = [...shardBlock.matchAll(/^\s+suite: ([^\n]+)$/gm)].flatMap((m) => m[1].split(','));
+  assert.deepEqual(shardSuites, E2E_SUITES);
+  assert.match(shardBlock, /suite: speedrun,lifecycle/);
+  assert.match(shardBlock, /fail-fast: false/);
+  assert.match(aggregateBlock, /needs: \[e2e-shards\]/);
+  assert.match(aggregateBlock, /always\(\)/);
+  assert.match(aggregateBlock, /run: test "\$SHARDS_RESULT" = success/);
+  assert.match(workflow, /deploy:\n *needs: \[unit, e2e-shards, e2e\]/);
+  const runnerSource = readFileSync(new URL('./speedrun.mjs', import.meta.url), 'utf8');
+  const lifecycleBlock = runnerSource.slice(runnerSource.indexOf("if (SELECTED_SUITES.has('lifecycle'))"), runnerSource.indexOf("if (SELECTED_SUITES.has('touch'))"));
+  assert.doesNotMatch(lifecycleBlock, /localStorage\.setItem|Page\.addScriptToEvaluateOnNewDocument/);
+  assert.match(lifecycleBlock, /debug reload restores the original expedition/);
+  assert.match(lifecycleBlock, /debug reload resumes expedition and deployed tech persistence/);
 
   // 16. Shard and suite labels appear in diagnostics JSON and step summary
   assert.equal(formatSuiteLabel({ shard: 'skyrun-fault', suite: 'skyrun,startup-fault' }), 'skyrun-fault (skyrun,startup-fault)');

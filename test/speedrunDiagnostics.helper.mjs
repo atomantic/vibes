@@ -63,12 +63,31 @@ export function parseSuiteSelection(argv = [], env = {}) {
   if (includeAll || names.length === 0) {
     return { suites: [...E2E_SUITES], suiteArg: 'all', isAll: true };
   }
+  // Reload/restore checks must follow the actual speedrun in the same
+  // browser. A lifecycle selection implicitly requires that prerequisite.
+  if (names.includes('lifecycle')) {
+    const at = names.indexOf('speedrun');
+    if (at >= 0) names.splice(at, 1);
+    names.splice(names.indexOf('lifecycle'), 0, 'speedrun');
+  }
   const isAll = names.length === E2E_SUITES.length && E2E_SUITES.every((s) => names.includes(s));
   return {
     suites: names,
     suiteArg: isAll ? 'all' : names.join(','),
     isAll,
   };
+}
+
+// Primary and downstream suites must return concrete, well-formed checks.
+export function hasSuiteChecks(checks) {
+  return Array.isArray(checks) && checks.length > 0 &&
+    Array.from(checks).every((check) => check && typeof check.name === 'string' && check.name.length > 0 &&
+      typeof check.ok === 'boolean');
+}
+
+export function requireSuiteChecks(suite, checks) {
+  if (!hasSuiteChecks(checks)) throw new Error(`${suite}: suite returned no valid checks`);
+  return checks;
 }
 
 export function formatSuiteLabel({ shard = null, suite = null } = {}) {
@@ -166,7 +185,7 @@ export async function runRequiredDownstreamSuites({
     onPhase(suite.phase);
     const result = await suite.run();
     const suiteChecks = Array.isArray(result?.checks) ? result.checks : [];
-    const hasChecks = suiteChecks.length > 0;
+    const hasChecks = hasSuiteChecks(suiteChecks);
     const recordedChecks = hasChecks
       ? suiteChecks
       : [{ name: `${suite.label}: suite completed`, ok: false, detail: 'suite returned no checks' }];

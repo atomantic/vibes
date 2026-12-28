@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -54,7 +56,7 @@ jobs:
       - name: Unit and service worker tests
         run: npm run test:unit
 
-  e2e:
+  e2e-shards:
     if: github.event.action != 'closed'
     name: E2E (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -63,14 +65,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: speedrun
-            suite: speedrun
-            timeout_minutes: 12
-            speedrun_timeout_ms: 480000
-          - shard: lifecycle
-            suite: lifecycle
-            timeout_minutes: 12
-            speedrun_timeout_ms: 480000
+          # Keep the real speedrun and its subsequent reload/restore in one
+          # Chrome profile; a synthetic standalone lifecycle cannot replace it.
+          - shard: speedrun-lifecycle
+            suite: speedrun,lifecycle
+            timeout_minutes: 15
+            speedrun_timeout_ms: 600000
           - shard: touch
             suite: touch
             timeout_minutes: 8
@@ -81,6 +81,8 @@ jobs:
             speedrun_timeout_ms: 240000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -99,8 +101,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Preserve the existing required check context even though browser suites
+  # now run as matrix jobs. Canceled, failed, or skipped shards cannot pass it.
+  e2e:
+    if: ${{ always() && github.event.action != 'closed' }}
+    needs: [e2e-shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all browser shards
+        env:
+          SHARDS_RESULT: ${{ needs.e2e-shards.result }}
+        run: test "$SHARDS_RESULT" = success
+
   deploy:
-    needs: [unit, e2e]
+    needs: [unit, e2e-shards, e2e]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
     concurrency:
       group: pages-deploy
@@ -190,6 +205,8 @@ jobs:
           echo "should_deploy=true" >> "$GITHUB_OUTPUT"
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -218,16 +235,19 @@ jobs:
         if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-sha256sums
+          name: pages-sha256sums-${{ github.run_id }}-${{ github.run_attempt }}
           path: SHA256SUMS
           if-no-files-found: error
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: _site
       - id: deployment
         if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Post-deploy live smoke test
         if: steps.freshness.outputs.should_deploy == 'true'
         run: node scripts/smoke-live.mjs

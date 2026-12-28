@@ -24,6 +24,7 @@ import {
   emitGitHubDiagnostics,
   formatSuiteLabel,
   parseSuiteSelection,
+  requireSuiteChecks,
   runRequiredDownstreamSuites,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
@@ -396,8 +397,12 @@ async function main() {
         clearTimeout(timeoutTimer);
       }
       report = evalRes.result?.value;
-      if (!report || !Array.isArray(report.checks)) {
-        throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
+      if (!report) throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
+      requireSuiteChecks('speedrun', report.checks);
+      const actualPassed = report.checks.filter((c) => c.ok).length;
+      if (report.total !== report.checks.length || report.passed !== actualPassed ||
+          report.failed !== report.total - actualPassed || report.ok !== (report.failed === 0)) {
+        throw new Error('Speedrun returned inconsistent check counts');
       }
 
       const afterRun = await guard(cdp.send('Runtime.evaluate', {
@@ -456,30 +461,14 @@ async function main() {
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all.
     if (SELECTED_SUITES.has('lifecycle')) {
       phase = 'lifecycle';
-      let seedScriptId = null;
-      const removeSeedScript = async () => {
-        if (!seedScriptId) return;
-        const id = seedScriptId;
-        seedScriptId = null;
-        await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id }).catch(() => {});
-      };
+      // Suite selection ensures speedrun has executed first in this profile.
+      // Never seed replacement records here: the original test proves the
+      // actual debug expedition did not corrupt persistence on reload.
       try {
-        // When lifecycle runs standalone in a fresh Chrome, seed saved expedition and
-        // deployed tech records before the initial title navigation so the debug-reload
-        // restoration and resumed-persistence checks stay self-contained.
-        if (!SELECTED_SUITES.has('speedrun')) {
-          ({ identifier: seedScriptId } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-            source: `if (location.protocol.startsWith('http')) {
-              localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(SEEDED_STORAGE.codex)});
-              localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(SEEDED_STORAGE.base)});
-            }`,
-          }));
-        }
         const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
           loadMs: LOAD_MS,
           pageErrors,
           onInitialTitleReady: async ({ ev, check }) => {
-            await removeSeedScript();
             const restored = JSON.parse(await ev(`JSON.stringify({
               expedition: window.__lilac.codex._expedition,
               zone: window.__lilac.codex.zones.has('outdoors'),
@@ -503,11 +492,9 @@ async function main() {
             check('debug reload resumes expedition and deployed tech persistence', resumedPersistence, JSON.stringify(data));
           },
         });
-        for (const c of lifecycle) recordCheck(c);
+        for (const c of requireSuiteChecks('lifecycle', lifecycle)) recordCheck(c);
       } catch (err) {
         recordCheck({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });
-      } finally {
-        await removeSeedScript();
       }
     }
 
@@ -515,7 +502,7 @@ async function main() {
     if (SELECTED_SUITES.has('touch')) {
       phase = 'touch';
       const touch = await guard(runTouch(cdp, url, { loadMs: LOAD_MS }));
-      for (const c of touch) recordCheck(c);
+      for (const c of requireSuiteChecks('touch', touch)) recordCheck(c);
     }
 
     // Print primary suite results when any ran.

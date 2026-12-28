@@ -5,6 +5,7 @@
 ## How it was tested
 
 - [ ] `npm run check` passes
+- [ ] `npm run verify:site` passes
 - [ ] `npm test` passes
 - [ ] Tried in a browser (which one?)
 
