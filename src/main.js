@@ -380,7 +380,10 @@ function setRealm(camY) {
     const realmKey = aboard ? 'aboard' : camY >= 540 ? 'orbit' : 'surface';
     if (!compiledRealms.has(realmKey)) {
       compiledRealms.add(realmKey);
-      post.compile();
+      const skip = new Set();
+      if (starship?.interior && !starship.interior.visible) skip.add(starship.interior);
+      if (orbitBackdrop && !orbitBackdrop.visible) skip.add(orbitBackdrop);
+      post.compile({ visibleRoots: true, skip });
     }
   }
 }
@@ -4353,13 +4356,33 @@ function cancelWarmup() {
 function startWarmup() {
   cancelWarmup();
   if (faulted || contextLost) return;
+  const stationGroups = [
+    roomGroup, hallGroup, propsGroup,
+    ...(room?.doors ?? []).map((dr) => dr.mesh),
+    trophies?.group, crew?.group, pod?.holo,
+  ].filter(Boolean);
+  const surfaceGroups = [
+    outside.group, roverParts.group, roverParts.dustMesh,
+    biomes?.group, fauna?.group, wardens?.meshes, meadow?.group,
+    frontier?.group, weather?.group, worldEvents?.group, exoFx?.group,
+    baseBuild?.group, leviathan?.meshes,
+  ].filter(Boolean);
+  const minerMeshes = spaceMiner
+    ? [spaceMiner.boltMesh, spaceMiner.missileMesh, spaceMiner.shardMesh, spaceMiner.ringMesh].filter(Boolean)
+    : [];
+  const orbitalGroups = [
+    space?.group, spaceCombat?.group, ...minerMeshes, spaceMiner?.beamGroup,
+  ].filter(Boolean);
   const toggled = [
-    outside.group, outside.skyRig, stationLights, roverParts.group,
-    starship?.group, starship?.interior, ship.group, orbitBackdrop, space?.group,
+    ...stationGroups,
+    ...surfaceGroups,
+    ...orbitalGroups,
+    outside.skyRig, stationLights, starship?.group, starship?.interior, ship.group, orbitBackdrop,
   ].filter(Boolean);
 
   const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
     const was = toggled.map((o) => o.visible);
+    const shownSet = new Set(shown);
     const prevRT = renderer.getRenderTarget();
     const prevFace = renderer.getActiveCubeFace();
     const prevMip = renderer.getActiveMipmapLevel();
@@ -4375,7 +4398,7 @@ function startWarmup() {
           o.frustumCulled = false;
         });
       }
-      for (const o of toggled) o.visible = shown.includes(o);
+      for (const o of toggled) o.visible = shownSet.has(o);
       if (veiled !== undefined) post.veiled = veiled;
       return fn();
     } finally {
@@ -4389,14 +4412,16 @@ function startWarmup() {
     }
   };
 
-  const makeCompileStage = ({ name, shown, visibleOnly = true, surfaceFade, vaultAllVisible = false, realmKey, onComplete }) => {
+  const makeCompileStage = ({ name, shown, visibleOnly = true, visibleRoots = false, surfaceFade, vaultAllVisible = false, realmKey, onComplete }) => {
     let batch = null;
+    const shownSet = new Set(shown);
+    const skip = visibleRoots ? new Set(toggled.filter((o) => !shownSet.has(o))) : null;
     return {
       name,
       realmKey,
       step(opts) {
         return withStagedState({ shown, surfaceFade, vaultAllVisible }, () => {
-          if (!batch) batch = post.createCompileBatch({ visibleOnly });
+          if (!batch) batch = post.createCompileBatch({ visibleOnly, visibleRoots, skip });
           return post.compileSlice(batch, opts);
         });
       },
@@ -4404,7 +4429,7 @@ function startWarmup() {
     };
   };
 
-  const surfaceFar = [outside.group, outside.skyRig, roverParts.group, ship.group, space?.group].filter(Boolean);
+  const surfaceFar = [...stationGroups, ...surfaceGroups, outside.skyRig, ship.group];
   const stages = [
     // Far from the station its lamps are out, a different light count.
     makeCompileStage({ name: 'surface-far-compile', shown: surfaceFar, surfaceFade: 0, visibleOnly: true, realmKey: 'surface-far' }),
@@ -4423,7 +4448,7 @@ function startWarmup() {
   ];
 
   if (vault) {
-    const vaultShown = [stationLights, space?.group].filter(Boolean);
+    const vaultShown = [stationLights];
     stages.push(
       // Sealed in the vault, the ship's and rover's lamps are out, another light
       // count. Show everything down there, its steam and the glove too. The veils
@@ -4445,15 +4470,16 @@ function startWarmup() {
   }
 
   if (starship && space && orbitBackdrop) {
-    const climbShown = [outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group];
-    const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
+    const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group, ...minerMeshes].filter(Boolean);
+    const orbitAll = [...orbit, ship.group, spaceMiner?.beamGroup].filter(Boolean);
+    const climbShown = [...stationGroups, ...surfaceGroups, ...orbit, ship.group];
     const aboardShown = [outside.skyRig, starship.group, starship.interior, orbitBackdrop];
     stages.push(
       // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
       makeCompileStage({ name: 'climb-compile', shown: climbShown, surfaceFade: 0.5, visibleOnly: true, realmKey: 'orbit' }),
-      // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
-      // on the first arrival.
-      makeCompileStage({ name: 'orbit-all-compile', shown: [...orbit, ship.group], visibleOnly: false, realmKey: 'orbit' }),
+      // Hidden descendants inside active orbital roots too (raiders, bolts, beam),
+      // in place of setRealm()'s own compile on the first arrival.
+      makeCompileStage({ name: 'orbit-all-compile', shown: orbitAll, visibleOnly: false, visibleRoots: true, realmKey: 'orbit' }),
       makeCompileStage({
         name: 'orbit-compile',
         shown: orbit,
@@ -4467,6 +4493,7 @@ function startWarmup() {
         name: 'aboard-compile',
         shown: aboardShown,
         visibleOnly: false,
+        visibleRoots: true,
         realmKey: 'aboard',
         onComplete: () => compiledRealms.add('aboard'),
       }),
