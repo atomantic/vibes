@@ -879,9 +879,10 @@ try {
     const symlinkTmpCommit = git(repo, ['commit', '-m', 'test: broken js under symlinked TMPDIR'], {
       env: { ...cleanEnv, TMPDIR: linkTmp },
     });
+    const symlinkTmpOutput = `${symlinkTmpCommit.stdout}\n${symlinkTmpCommit.stderr}`;
     check(
       'pre-commit blocks staged syntax error when TMPDIR traverses a symlink',
-      symlinkTmpCommit.status !== 0,
+      symlinkTmpCommit.status !== 0 && symlinkTmpOutput.includes('broken-symlink-tmp.js'),
       `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
     );
     git(repo, ['reset', 'HEAD', '--', 'broken-symlink-tmp.js']);
