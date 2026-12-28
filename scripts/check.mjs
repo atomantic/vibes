@@ -455,7 +455,6 @@ function checkEsModules(files, importMap) {
     for (const m of masked.matchAll(stmtRe)) {
       const kind = m[1];
       const clauseRaw = m[2];
-      const quote = m[3];
       const maskedSpec = m[4];
       const fullStart = m.index;
       const fullEnd = m.index + m[0].length;

@@ -158,7 +158,7 @@ reg('promptKey', 'kbd');
 reg('promptText', 'span');
 const compass = reg('compass', 'div', true);
 const compassTrack = reg('compassTrack', 'div');
-const navMarkers = reg('navMarkers', 'div');
+reg('navMarkers', 'div');
 
 const flightGauge = reg('flightGauge', 'div', true);
 const flightBoostWrap = new MockElement('span');
@@ -169,7 +169,7 @@ const flightShieldWrap = reg('flightShieldWrap', 'span', true);
 const flightShieldLabel = new MockElement('b');
 flightShieldLabel._textContent = 'SHIELD';
 flightShieldWrap.appendChild(flightShieldLabel);
-const flightShieldFill = reg('flightShieldFill', 'i');
+reg('flightShieldFill', 'i');
 const flightSpeed = reg('flightSpeed', 'span');
 const flightAlt = reg('flightAlt', 'span');
 const flightWeapon = reg('flightWeapon', 'span');

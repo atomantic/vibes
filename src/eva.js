@@ -99,7 +99,6 @@ export class EvaSystem {
     lampGroup.visible = false;
     if (scene) scene.add(lampGroup, lampLight);
     this.lampGroup = lampGroup;
-    this.lampBeam = lampBeam;
     this.lampLight = lampLight;
     this.lampOn = false;
 

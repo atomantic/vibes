@@ -1603,7 +1603,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   dialBand.position.y = 0.42 + 2.35 + 0.10;
   dialGroup.add(dialBand);
   // A thin warm rim-veil at the dais edge, brightening as the dial shimmers.
-  const { mesh: dialRim, mat: dialRimMat } = addRimVeil(dialGroup, {
+  const { mat: dialRimMat } = addRimVeil(dialGroup, {
     light: mats.light, color: 0xffe2a8, opacity: 0.12, radius: 3.12, tube: 0.06, segments: 46, y: 0.46,
   });
   // The gnomon: a slim post with a light arm and a small tip, parked at the
@@ -1813,7 +1813,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   daisGroup.add(troughLip);
   // A thin teal rim-veil hugging the mound at its foot, brightening as the
   // lagoon reads.
-  const { mesh: daisRim, mat: daisRimMat } = addRimVeil(daisGroup, {
+  const { mat: daisRimMat } = addRimVeil(daisGroup, {
     light: mats.light, color: 0x8fd8f0, opacity: 0.12, radius: 1.42, tube: 0.045, segments: 40, y: -0.42,
   });
   setLandmarkLayers(daisGroup);
@@ -1981,7 +1981,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   driftGroup.add(driftCollar);
   // Frost-vein band on the rim dais — a thin lavender torus that brightens as
   // the circle reads the drift, not a waymark.
-  const { mesh: driftRim, mat: driftRimMat } = addRimVeil(driftGroup, {
+  const { mat: driftRimMat } = addRimVeil(driftGroup, {
     light: mats.light, opacity: 0.14, radius: 8.35, tube: 0.075, segments: 52, y: 0.02,
   });
   setLandmarkLayers(driftGroup);
@@ -2067,7 +2067,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   gateGroup.add(gateCollar);
   // A warm veil of dais rim — a faint amber torus that brightens as the gate
   // reads the dusk, the landmark's equivalent of the driftstones' frost band.
-  const { mesh: gateRim, mat: gateRimMat } = addRimVeil(gateGroup, {
+  const { mat: gateRimMat } = addRimVeil(gateGroup, {
     light: mats.light, opacity: 0.12, radius: 6.5, tube: 0.065, segments: 52, y: 0.06,
   });
   setLandmarkLayers(gateGroup);
@@ -2184,7 +2184,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   lanternCap.position.set(-1.30, 2.45, 2.18);
   shelterGroup.add(lanternGlass, lanternCap);
   // A honey rim-veil at the dais edge, brightening as the rest shimmers.
-  const { mesh: shelterRim, mat: shelterRimMat } = addRimVeil(shelterGroup, {
+  const { mat: shelterRimMat } = addRimVeil(shelterGroup, {
     light: mats.light, opacity: 0.12, radius: 4.95, tube: 0.06, segments: 44, y: 0.08,
   });
   setLandmarkLayers(shelterGroup);
@@ -2299,7 +2299,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   wellBucket.add(wellBucketInk);
   wellGroup.add(wellBucket);
   // A cool teal rim-veil at the dais edge, brightening as the well breathes.
-  const { mesh: wellRimVeil, mat: wellRimVeilMat } = addRimVeil(wellGroup, {
+  const { mat: wellRimVeilMat } = addRimVeil(wellGroup, {
     light: mats.light, color: 0x6fe3d0, opacity: 0.12, radius: 4.45, tube: 0.06, segments: 44, y: 0.1,
   });
   setLandmarkLayers(wellGroup);
@@ -2383,7 +2383,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   quartz.rotation.x = 0.04;
   cragGroup.add(quartz);
   // A thin rose rim-veil at the dais edge, brightening as the crag shimmers.
-  const { mesh: cragRim, mat: cragRimMat } = addRimVeil(cragGroup, {
+  const { mat: cragRimMat } = addRimVeil(cragGroup, {
     light: mats.light, color: 0xffd0e0, opacity: 0.12, radius: 4.05, tube: 0.06, segments: 44, y: 0.08,
   });
   setLandmarkLayers(cragGroup);
@@ -2474,7 +2474,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     cairnRimY += def.h + 0.04;
   }
   // A thin amber rim-veil at the dais edge, brightening as the cairn shimmers.
-  const { mesh: cairnRim, mat: cairnRimMat } = addRimVeil(cairnGroup, {
+  const { mat: cairnRimMat } = addRimVeil(cairnGroup, {
     light: mats.light, color: 0xffd9a0, opacity: 0.12, radius: 3.85, tube: 0.06, segments: 44, y: 0.08,
   });
   setLandmarkLayers(cairnGroup);
@@ -2567,7 +2567,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   hornLip.position.set(0, 6.7, 2.75);
   hornGroup.add(hornLip);
   // A thin mint rim-veil at the dais edge, brightening as the horn shimmers.
-  const { mesh: hornRim, mat: hornRimMat } = addRimVeil(hornGroup, {
+  const { mat: hornRimMat } = addRimVeil(hornGroup, {
     light: mats.light, color: 0xa9e8d0, opacity: 0.12, radius: 3.05, tube: 0.06, segments: 52, y: 0.08,
   });
   setLandmarkLayers(hornGroup);
@@ -2664,7 +2664,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
   // A thin pale-violet rim-veil at the dais edge, brightening as the harp
   // shimmers and swells.
-  const { mesh: harpRim, mat: harpRimMat } = addRimVeil(harpGroup, {
+  const { mat: harpRimMat } = addRimVeil(harpGroup, {
     light: mats.light, color: 0xcabdf3, opacity: 0.12, radius: 3.3, tube: 0.06, segments: 52, y: 0.08,
   });
   setLandmarkLayers(harpGroup);
@@ -2760,7 +2760,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   bellGroup.add(bellTap);
   // A thin warm rim-veil hugging the dais edge, brightening as the basin
   // breathes as you near — the one light the dust bell holds.
-  const { mesh: bellRim, mat: bellRimMat } = addRimVeil(bellGroup, {
+  const { mat: bellRimMat } = addRimVeil(bellGroup, {
     light: mats.light, color: 0xffd8a8, opacity: 0.12, radius: 5.0, tube: 0.07, segments: 64, y: 0.08,
   });
   // The exhale: a pool of fine dust motes that rise and drift outward off
@@ -2888,7 +2888,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     map: emberTex, color: 0xffa14d, opacity: 0.10, y: 0.95, size: 2.6,
   });
   // A warm rim-veil hugging the dais edge, brightening as the hearth breathes.
-  const { mesh: hearthRim, mat: hearthRimMat } = addRimVeil(hearthGroup, {
+  const { mat: hearthRimMat } = addRimVeil(hearthGroup, {
     light: mats.light, color: 0xffc98a, opacity: 0.12, radius: 4.5, tube: 0.06, segments: 64, y: 0.08,
   });
   // The stoke burst: a pool of fine embers that rise off the bed the moment
@@ -3047,7 +3047,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     map: sunstalkTex, color: 0xd7f0a2, opacity: 0.10, x: -0.14, y: 2.56, size: 2.4,
   });
   // A faint rim-veil hugging the dais edge, brightening as the bloom breathes.
-  const { mesh: sunstalkRim, mat: sunstalkRimMat } = addRimVeil(sunstalkGroup, {
+  const { mat: sunstalkRimMat } = addRimVeil(sunstalkGroup, {
     light: mats.light, color: 0xd7f0a2, opacity: 0.12, radius: 1.9, tube: 0.06, segments: 64, y: 0.06,
   });
   // The pinch burst: a pool of fine pale pollen motes that rise off the
@@ -3224,7 +3224,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     map: tailTex, color: 0xaff0ff, opacity: 0.10, x: -0.20, y: 4.86, size: 2.0,
   });
   // A faint sky-cyan rim-veil hugging the dais edge, brightening with the shimmer.
-  const { mesh: kiteRim, mat: kiteRimMat } = addRimVeil(kiteGroup, {
+  const { mat: kiteRimMat } = addRimVeil(kiteGroup, {
     light: mats.light, color: 0x9fe0ee, opacity: 0.12, radius: 2.2, tube: 0.06, segments: 52, y: 0.06,
   });
   setLandmarkLayers(kiteGroup);
