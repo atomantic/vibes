@@ -93,6 +93,46 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     }
     check('the page plays as a touch device', await game('return a.controls.isTouch && !a.ui.hasOpenModal();'));
 
+    await ev(`document.getElementById('hubBtn').click();
+      document.getElementById('hubTabControls').click();`);
+    check('Hub Controls defaults to Touch', await ev(`document.getElementById('hubControlsTab-touch').getAttribute('aria-selected') === 'true'`));
+    for (const [width, height, mobile] of [
+      [360, 640, true], [390, 844, true], [WIDTH, HEIGHT, true],
+      [1024, 768, false], [1280, 720, false],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: 5 });
+      for (const mode of ['touch', 'controller', 'keyboard']) {
+        const layout = await ev(`(() => {
+          const tab = document.getElementById('hubControlsTab-${mode}');
+          tab.click();
+          const hub = document.getElementById('hubBody');
+          const keys = [...hub.querySelectorAll('.ctrl-key')];
+          const clipped = keys.filter((key) => {
+            const rect = key.getBoundingClientRect();
+            const card = key.closest('.hub-card').getBoundingClientRect();
+            return rect.width === 0 || rect.left < Math.max(0, card.left)
+              || rect.right > Math.min(document.documentElement.clientWidth, card.right)
+              || key.scrollWidth > key.clientWidth;
+          }).map((key) => key.textContent);
+          const pills = keys.filter((key) => key.matches('kbd'));
+          return {
+            selected: tab.getAttribute('aria-selected') === 'true',
+            overflow: hub.scrollWidth - hub.clientWidth,
+            count: keys.length,
+            clipped,
+            singleLine: pills.length > 0 && pills.every((key) => getComputedStyle(key).whiteSpace === 'nowrap'),
+          };
+        })()`);
+        check(`Hub ${mode} fits at ${width}×${height}`,
+          layout.selected && layout.overflow <= 0 && layout.count > 0 && !layout.clipped.length
+            && (mode !== 'keyboard' || layout.singleLine), JSON.stringify(layout));
+      }
+    }
+    await ev("document.getElementById('panelClose').click()");
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+
     // The blaster locker stands in open ground: room to walk, and a thing to use.
     const locker = `a.gear.caches.find((c) => c.id === 'blaster')`;
     await standBefore(locker, 14, 0);
