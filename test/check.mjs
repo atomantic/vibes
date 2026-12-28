@@ -125,4 +125,26 @@ await withFixture(
   },
 );
 
+// 6. Browser-evaluated code can contain a template with literal commas or
+//    parentheses inside a promise callback. The lightweight callback scanner
+//    must not truncate at that punctuation and declare used exports dead.
+await withFixture(
+  {
+    'src/numbers.js': 'export const first = 1;\nexport const second = 2;\n',
+    'src/nestedTemplate.js': 'export const first = 1;\nexport const second = 2;\n',
+    'src/regex.js': 'export const first = 1;\nexport const second = 2;\n',
+    'test/consumer.mjs': [
+      'export const ev = (code) => code;',
+      `ev("import('/src/numbers.js').then(mod => \`\${mod.first}, \${mod.second}\`)");`,
+      `ev("import('/src/nestedTemplate.js').then(mod => \`\${mod.first}) (, \${mod.second}\`)");`,
+      `ev("import('/src/regex.js').then(mod => mod.first + /[,)]/.source.length + mod.second)");`,
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `ambiguous browser callback must preserve used exports:\n${errs.join('\n')}`);
+  },
+);
+
 console.log('check.mjs static export checker regressions ok');

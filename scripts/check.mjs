@@ -547,6 +547,14 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
         }
         continue;
       }
+      // The raw browser-eval path can contain template/regex punctuation that
+      // looks like callback delimiters. Rather than infer a partial body and
+      // misclassify a live export, conservatively consider the namespace used.
+      // A slash may instead be division; wildcard is safe in that case too.
+      if (ch === '`' || ch === '/') {
+        markWildcard(target);
+        return;
+      }
       if (ch === '(') depth++;
       else if (ch === ')') {
         depth--;
