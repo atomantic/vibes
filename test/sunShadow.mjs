@@ -70,6 +70,19 @@ const { materialSignature, createMaterialRegistry } = await import('../src/mater
   shadow.setEnabled(true);
   assert.equal(sun.castShadow, true);
   assert.equal(sun.shadow.needsUpdate, true, 're-enabling shadows flags needsUpdate');
+
+  // markDirty() forces a shadow redraw on a stationary frame (e.g. after WebGL context restore).
+  const throttledSun = new THREE.DirectionalLight(0xffffff, 1);
+  const throttledShadow = new SunShadow(renderer, throttledSun, { size: 1024, every: 3 });
+  throttledShadow.update(movedFocus, newDir, { active: true, strength: 1 });
+  throttledSun.shadow.needsUpdate = false;
+  throttledShadow.update(movedFocus, newDir, { active: true, strength: 1 });
+  assert.equal(throttledSun.shadow.needsUpdate, false, 'stationary frame skips redraw before markDirty');
+  throttledShadow.markDirty();
+  assert.equal(throttledShadow.dirty, true, 'markDirty sets dirty flag');
+  throttledShadow.update(movedFocus, newDir, { active: true, strength: 1 });
+  assert.equal(throttledSun.shadow.needsUpdate, true, 'markDirty forces immediate redraw even on stationary throttled frame');
+  assert.equal(throttledShadow.dirty, false, 'dirty flag clears after forced redraw');
 }
 
 // --- Dynamic caster tracker & throttled SunShadow invalidation integration ---

@@ -37,8 +37,10 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
         return {
           title: document.getElementById('faultTitle')?.textContent || '',
           message: document.getElementById('faultMessage')?.textContent || '',
+          detail: document.getElementById('faultDetail')?.textContent || '',
           loadingHidden: Boolean(document.getElementById('loading')?.hidden),
           hasReload: Boolean(document.getElementById('faultReload')),
+          hasCopy: Boolean(document.getElementById('faultCopy')),
         };
       })()`);
       if (shown) break;
@@ -50,6 +52,16 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
       check('Startup fault: card names the missing game file', /did not arrive/.test(shown.message), shown.message);
       check('Startup fault: loading screen is hidden behind the card', shown.loadingHidden);
       check('Startup fault: card has a Reload button', shown.hasReload);
+      check('Startup fault: #faultDetail is populated with diagnostics', shown.detail.trim().length > 0, shown.detail);
+      if (shown.hasCopy) {
+        const copyLabel = await ev(`(async () => {
+          const btn = document.getElementById('faultCopy');
+          btn.click();
+          await new Promise((r) => setTimeout(r, 60));
+          return btn.textContent || '';
+        })()`);
+        check('Startup fault: Copy details button responds with Copied or Selected', copyLabel === 'Copied' || copyLabel === 'Selected', copyLabel);
+      }
     }
   } finally {
     await cdp.send('Fetch.disable').catch(() => {});

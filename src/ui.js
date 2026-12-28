@@ -160,12 +160,16 @@ export function resetSettings() {
 let faultActionsBound = false;
 let copyTimer = 0;
 function bindFaultActions() {
-  if (faultActionsBound) return;
+  if (faultActionsBound || (typeof window !== 'undefined' && window.__solistationFaultActionsBound)) {
+    faultActionsBound = true;
+    return;
+  }
   const byId = (id) => document.getElementById(id);
   const reload = byId('faultReload');
   const faultCopy = byId('faultCopy');
   if (!reload && !faultCopy) return;
   faultActionsBound = true;
+  if (typeof window !== 'undefined') window.__solistationFaultActionsBound = true;
   reload?.addEventListener('click', () => location.reload());
   faultCopy?.addEventListener('click', () => {
     const pre = byId('faultDetail');
@@ -2745,7 +2749,10 @@ export class UI {
   }
   clearFault() {
     const faultEl = this.$?.('fault') || this.faultEl;
-    if (faultEl) faultEl.hidden = true;
+    if (faultEl) {
+      faultEl.hidden = true;
+      releaseFocus(faultEl);
+    }
     this.setMode(this._mode || 'walk');
     this.setAction(this._action);
   }
