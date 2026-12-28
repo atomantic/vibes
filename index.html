@@ -401,10 +401,6 @@
               <div class="hub-card">
                 <div class="hub-sec-kicker">GAMEPLAY &amp; CONTROLS</div>
                 <div class="row slider">
-                  <label for="pace">Walking pace</label><output id="pace-out" for="pace">3.4</output>
-                  <input id="pace" type="range" min="1" max="6" step="0.1" value="3.4" />
-                </div>
-                <div class="row slider">
                   <label for="sensitivity">Look sensitivity</label><output id="sensitivity-out" for="sensitivity">1.00</output>
                   <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1" />
                 </div>
@@ -412,18 +408,20 @@
                   <label for="deadzone">Stick deadzone</label><output id="deadzone-out" for="deadzone">0.16</output>
                   <input id="deadzone" type="range" min="0.05" max="0.35" step="0.01" value="0.16" />
                 </div>
-                <label class="row check">
-                  <input id="invertY" type="checkbox" /><span>Invert vertical look</span>
-                </label>
-                <label class="row check">
-                  <input id="vibration" type="checkbox" checked /><span>Controller vibration (DualSense / Pad)</span>
-                </label>
-                <label class="row check">
-                  <input id="headBob" type="checkbox" checked /><span>Head bob while walking</span>
-                </label>
-                <label class="row check">
-                  <input id="guide" type="checkbox" checked /><span>Marker on the next goal</span>
-                </label>
+                <div class="hub-card-checks">
+                  <label class="row check">
+                    <input id="invertY" type="checkbox" /><span>Invert vertical look</span>
+                  </label>
+                  <label class="row check">
+                    <input id="vibration" type="checkbox" checked /><span>Controller vibration (DualSense / Pad)</span>
+                  </label>
+                  <label class="row check">
+                    <input id="headBob" type="checkbox" checked /><span>Head bob while walking</span>
+                  </label>
+                  <label class="row check">
+                    <input id="guide" type="checkbox" checked /><span>Marker on the next goal</span>
+                  </label>
+                </div>
               </div>
 
               <div class="hub-card" id="audioMixCard">
@@ -445,52 +443,35 @@
                   <label for="musicLevel">Music</label><output id="musicLevel-out" for="musicLevel">80%</output>
                   <input id="musicLevel" type="range" min="0" max="1" step="0.01" value="0.8" />
                 </div>
-                <label class="row check">
-                  <input id="music" type="checkbox" checked /><span>Play music</span>
-                </label>
-                <label class="row check">
-                  <input id="muted" type="checkbox" /><span>Mute all</span>
-                </label>
+                <div class="hub-card-checks">
+                  <label class="row check">
+                    <input id="music" type="checkbox" checked /><span>Play music</span>
+                  </label>
+                  <label class="row check">
+                    <input id="muted" type="checkbox" /><span>Mute all</span>
+                  </label>
+                </div>
               </div>
 
-              <div class="hub-card">
-                <div class="hub-sec-kicker">VISUAL STYLE &amp; CEL SHADER</div>
-                <div class="row slider">
+              <div class="hub-card hub-visual-card">
+                <div class="hub-sec-kicker hub-kicker-row">
+                  <span>VISUAL STYLE</span>
+                  <span id="visualPresetCustom" class="hub-preset-custom" hidden>CUSTOM</span>
+                </div>
+                <div id="visualPresetGrid" class="hub-preset-grid" role="group" aria-label="Visual style presets">
+                  <button class="hub-preset-btn active" type="button" data-visual-preset="classic-cel" aria-pressed="true">Classic Cel</button>
+                  <button class="hub-preset-btn" type="button" data-visual-preset="crisp-ink" aria-pressed="false">Crisp Ink</button>
+                  <button class="hub-preset-btn" type="button" data-visual-preset="soft-atmospheric" aria-pressed="false">Soft Atmospheric</button>
+                  <button class="hub-preset-btn" type="button" data-visual-preset="high-contrast" aria-pressed="false">High Contrast</button>
+                </div>
+                <div class="row slider hub-exposure-row">
                   <label for="exposure">Exposure</label><output id="exposure-out" for="exposure">0.00</output>
                   <input id="exposure" type="range" min="-2" max="2" step="0.05" value="0" />
                 </div>
-                <div class="row slider">
-                  <label for="outline">Outline strength</label><output id="outline-out" for="outline">0.85</output>
-                  <input id="outline" type="range" min="0" max="1" step="0.01" value="0.85" />
-                </div>
-                <div class="row slider">
-                  <label for="lineWeight">Line weight</label><output id="lineWeight-out" for="lineWeight">1.2</output>
-                  <input id="lineWeight" type="range" min="0.5" max="3" step="0.1" value="1.2" />
-                </div>
-                <div class="row slider">
-                  <label for="steps">Toon steps</label><output id="steps-out" for="steps">3</output>
-                  <input id="steps" type="range" min="2" max="5" step="1" value="3" />
-                </div>
-                <div class="row slider">
-                  <label for="halftone">Halftone</label><output id="halftone-out" for="halftone">0.30</output>
-                  <input id="halftone" type="range" min="0" max="1" step="0.01" value="0.3" />
-                </div>
-                <div class="row slider">
-                  <label for="glow">Glow</label><output id="glow-out" for="glow">0.70</output>
-                  <input id="glow" type="range" min="0" max="1.5" step="0.05" value="0.7" />
-                </div>
-                <div class="row slider">
-                  <label for="vignette">Vignette</label><output id="vignette-out" for="vignette">0.22</output>
-                  <input id="vignette" type="range" min="0" max="0.6" step="0.01" value="0.22" />
-                </div>
-                <div class="row slider">
-                  <label for="grain">Grain</label><output id="grain-out" for="grain">0.02</output>
-                  <input id="grain" type="range" min="0" max="0.12" step="0.005" value="0.02" />
-                </div>
               </div>
 
               <div class="hub-card">
-                <div class="hub-sec-kicker">DISPLAY, PERFORMANCE &amp; SAVE DATA</div>
+                <div class="hub-sec-kicker">DISPLAY &amp; SAVE DATA</div>
                 <div class="row slider">
                   <label for="fov">Field of view</label><output id="fov-out" for="fov">70</output>
                   <input id="fov" type="range" min="50" max="100" step="1" value="70" />
@@ -509,11 +490,57 @@
                 <label class="row check">
                   <input id="fps" type="checkbox" /><span>Show frame rate</span>
                 </label>
-                <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--line);">
-                  <button id="resetAll" class="btn" type="button">Reset all saved data</button>
+                <div class="hub-save-actions">
+                  <button id="resetSettings" class="btn hub-reset-btn" type="button">Reset settings to defaults</button>
+                  <button id="resetAll" class="btn hub-danger-btn" type="button">Erase all saved data</button>
                 </div>
               </div>
             </div>
+
+            <details id="advancedShaderDrawer" class="hub-details">
+              <summary class="hub-details-summary">
+                <span class="hub-details-title">Advanced shader &amp; debug</span>
+                <span class="hub-details-meta">
+                  <span>7 sliders · telemetry</span>
+                  <span class="hub-details-chev" aria-hidden="true">▾</span>
+                </span>
+              </summary>
+              <div class="hub-details-body">
+                <div class="hub-grid-2 hub-details-grid">
+                  <div class="row slider">
+                    <label for="outline">Outline strength</label><output id="outline-out" for="outline">0.85</output>
+                    <input id="outline" type="range" min="0" max="1" step="0.01" value="0.85" />
+                  </div>
+                  <div class="row slider">
+                    <label for="lineWeight">Line weight</label><output id="lineWeight-out" for="lineWeight">1.2</output>
+                    <input id="lineWeight" type="range" min="0.5" max="3" step="0.1" value="1.2" />
+                  </div>
+                  <div class="row slider">
+                    <label for="steps">Toon steps</label><output id="steps-out" for="steps">3</output>
+                    <input id="steps" type="range" min="2" max="5" step="1" value="3" />
+                  </div>
+                  <div class="row slider">
+                    <label for="halftone">Halftone</label><output id="halftone-out" for="halftone">0.30</output>
+                    <input id="halftone" type="range" min="0" max="1" step="0.01" value="0.3" />
+                  </div>
+                  <div class="row slider">
+                    <label for="glow">Glow</label><output id="glow-out" for="glow">0.70</output>
+                    <input id="glow" type="range" min="0" max="1.5" step="0.05" value="0.7" />
+                  </div>
+                  <div class="row slider">
+                    <label for="vignette">Vignette</label><output id="vignette-out" for="vignette">0.22</output>
+                    <input id="vignette" type="range" min="0" max="0.6" step="0.01" value="0.22" />
+                  </div>
+                  <div class="row slider">
+                    <label for="grain">Grain</label><output id="grain-out" for="grain">0.020</output>
+                    <input id="grain" type="range" min="0" max="0.12" step="0.005" value="0.02" />
+                  </div>
+                  <label class="row check hub-telemetry-row">
+                    <input id="devTelemetry" type="checkbox" /><span>Developer telemetry</span>
+                  </label>
+                </div>
+              </div>
+            </details>
           </section>
 
           <!-- TAB 4: CONTROLS REFERENCE -->
@@ -731,20 +758,25 @@
     </div>
 
     <div id="joystick" class="joystick" hidden><div class="knob"></div></div>
-    <button id="jumpBtn" class="touch-btn jump" type="button" hidden>JUMP</button>
-    <button id="downBtn" class="touch-btn down" type="button" hidden>DOWN</button>
-    <button id="lampBtn" class="touch-btn lamp" type="button" aria-pressed="false" hidden>LAMP</button>
-    <button id="scanBtn" class="touch-btn scan" type="button" hidden>PING</button>
-    <button id="fireBtn" class="touch-btn fire" type="button" hidden>FIRE</button>
-    <button id="dashBtn" class="touch-btn dash" type="button" hidden>DASH</button>
-    <button id="slamBtn" class="touch-btn slam" type="button" hidden>SLIDE</button>
-    <button id="ventBtn" class="touch-btn vent" type="button" hidden>VENT</button>
-    <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
-    <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
-    <button id="visorBtn" class="touch-btn visor" type="button" aria-pressed="false" hidden>VISOR</button>
-    <button id="swapWeaponBtn" class="touch-btn swap-weapon" type="button" hidden>SWAP</button>
-    <button id="rollBtn" class="touch-btn roll" type="button" hidden>ROLL</button>
-    <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
+    <div id="touchUtility" class="touch-utility" role="toolbar" aria-label="Secondary touch controls">
+      <button id="camBtn" class="touch-pill cam" type="button" aria-pressed="false" hidden>CAM</button>
+      <button id="swapWeaponBtn" class="touch-pill swap-weapon" type="button" hidden>SWAP</button>
+      <button id="rollBtn" class="touch-pill roll" type="button" hidden>ROLL</button>
+      <button id="visorBtn" class="touch-pill visor" type="button" aria-pressed="false" hidden>VISOR</button>
+      <button id="lampBtn" class="touch-pill lamp" type="button" aria-pressed="false" hidden>LAMP</button>
+      <button id="slamBtn" class="touch-pill slam" type="button" hidden>SLIDE</button>
+      <button id="ventBtn" class="touch-pill vent" type="button" hidden>VENT</button>
+      <button id="scanBtn" class="touch-pill scan" type="button" hidden>PING</button>
+    </div>
+    <div id="touchCluster" class="touch-cluster" role="group" aria-label="Primary touch controls">
+      <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
+      <button id="dashBtn" class="touch-btn dash" type="button" hidden>DASH</button>
+      <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
+      <button id="fireBtn" class="touch-btn fire" type="button" hidden>FIRE</button>
+      <button id="downBtn" class="touch-btn down" type="button" hidden>DOWN</button>
+      <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
+      <button id="jumpBtn" class="touch-btn jump" type="button" hidden>JUMP</button>
+    </div>
 
     <section class="flight" id="flight" hidden aria-label="Sky Run">
       <div class="telemetry" hidden>

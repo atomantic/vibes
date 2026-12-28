@@ -32,11 +32,40 @@ export const DEFAULTS = {
   pace: 3.4, exposure: 0, sun: 0.3,
   outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, grain: 0.02, glow: 0.7, vignette: 0.22,
   volume: 0.6, ...MIX_LEVELS, music: true, muted: false,
-  fov: 70, resolution: 1, fps: false,
+  fov: 70, resolution: 1, fps: false, devTelemetry: false,
   sensitivity: 1, invertY: false, headBob: true, guide: true,
   deadzone: 0.16, vibration: true,
   shadows: true, meadow: 1,
 };
+
+export const VISUAL_PRESET_KEYS = ['outline', 'lineWeight', 'steps', 'halftone', 'glow', 'vignette', 'grain'];
+export const VISUAL_PRESETS = {
+  'classic-cel': {
+    label: 'Classic Cel',
+    values: { outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, glow: 0.7, vignette: 0.22, grain: 0.02 },
+  },
+  'crisp-ink': {
+    label: 'Crisp Ink',
+    values: { outline: 1, lineWeight: 1.8, steps: 2, halftone: 0.45, glow: 0.35, vignette: 0.18, grain: 0.01 },
+  },
+  'soft-atmospheric': {
+    label: 'Soft Atmospheric',
+    values: { outline: 0.4, lineWeight: 0.8, steps: 5, halftone: 0.05, glow: 1.15, vignette: 0.28, grain: 0.03 },
+  },
+  'high-contrast': {
+    label: 'High Contrast',
+    values: { outline: 1, lineWeight: 2.2, steps: 2, halftone: 0.65, glow: 0.95, vignette: 0.42, grain: 0.045 },
+  },
+};
+
+export function detectVisualPreset(s) {
+  if (!s) return 'custom';
+  for (const [id, preset] of Object.entries(VISUAL_PRESETS)) {
+    const matches = VISUAL_PRESET_KEYS.every((k) => Math.abs((s[k] ?? DEFAULTS[k]) - preset.values[k]) < 1e-4);
+    if (matches) return id;
+  }
+  return 'custom';
+}
 const percent = (v) => Math.round(v * 100) + '%';
 const FORMAT = {
   pace: (v) => v.toFixed(1), exposure: (v) => v.toFixed(2), sun: (v) => v.toFixed(2),
@@ -204,7 +233,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -369,7 +398,26 @@ export class UI {
         const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value);
         this.settings[key] = v;
         this._refreshOutput(key);
+        if (VISUAL_PRESET_KEYS.includes(key)) this._syncVisualPreset();
         handlers.onChange(key, v);
+      });
+    }
+    this.visualPresetGrid = this.$('visualPresetGrid');
+    this.visualPresetCustom = this.$('visualPresetCustom');
+    this.visualPresetButtons = [...(this.visualPresetGrid?.querySelectorAll('[data-visual-preset]') ?? [])];
+    for (const btn of this.visualPresetButtons) {
+      btn.addEventListener('click', () => {
+        const preset = VISUAL_PRESETS[btn.dataset.visualPreset];
+        if (!preset) return;
+        for (const key of VISUAL_PRESET_KEYS) {
+          const val = preset.values[key];
+          this.settings[key] = val;
+          const input = this.inputs[key];
+          if (input) input.value = String(val);
+          this._refreshOutput(key);
+          handlers.onChange(key, val);
+        }
+        this._syncVisualPreset();
       });
     }
 
@@ -507,6 +555,10 @@ export class UI {
       disarmResetAll();
       handlers.onResetAll();
     });
+    bindClick('resetSettings', () => {
+      disarmResetAll();
+      handlers.onResetSettings?.();
+    });
     bindClick('hubBtn', () => {
       if (!this.panel.hidden) {
         this.togglePanel(false);
@@ -623,6 +675,7 @@ export class UI {
     window.addEventListener('resize', syncCompactHud);
     this.jumpBtn = this.$('jumpBtn');
     this.downBtn = this.$('downBtn');
+    this.camBtn = this.$('camBtn');
     this.lampBtn = this.$('lampBtn');
     this.scanBtn = this.$('scanBtn');
     this.fireBtn = this.$('fireBtn');
@@ -680,6 +733,11 @@ export class UI {
     });
     // Keyboard and screen-reader activation arrive as a click with no pointer press.
     this.rollBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onRoll?.(); });
+    this.camBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onCam?.();
+    });
+    this.camBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onCam?.(); });
     this.actionBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this._action?.run();
@@ -1596,6 +1654,11 @@ export class UI {
       this.jumpBtn.textContent = mode === 'drive' ? 'EXIT' : climbs ? 'UP' : 'JUMP';
     }
     if (this.downBtn) this.downBtn.hidden = !this.isTouch || !climbs;
+    if (this.camBtn) {
+      const showCam = this.isTouch && mode === 'fly';
+      this.camBtn.hidden = !showCam;
+      if (!showCam) this.camBtn.setAttribute('aria-pressed', 'false');
+    }
     if (this.lampBtn) {
       const showLamp = this.isTouch && (mode === 'eva' || mode === 'drive');
       this.lampBtn.hidden = !showLamp;
@@ -1622,6 +1685,25 @@ export class UI {
     }
   }
 
+  _syncFlyActionSlot() {
+    const air = this._mode === 'fly' && Boolean(this._touchCtx.air);
+    const action = this.isTouch ? this._action : null;
+    // Keep MISSILE available during active orbital combat unless docking in the corridor.
+    const keepMissile = air && Boolean(this._touchCtx.combat) && action?.label !== 'DOCK';
+    const showAction = Boolean(action) && !keepMissile;
+    if (this.actionBtn) {
+      if (this.actionBtn.hidden === showAction) this.actionBtn.hidden = !showAction;
+      if (showAction && this.actionBtn.textContent !== action.label) this.actionBtn.textContent = action.label;
+    }
+    if (this.missileBtn) {
+      const showMissile = air && !showAction;
+      if (this.missileBtn.hidden === showMissile) {
+        this.missileBtn.hidden = !showMissile;
+        if (!showMissile) this._releaseMissile?.();
+      }
+    }
+  }
+
   // Updates mode-scoped touch buttons each frame, touching the DOM only on change.
   setTouchContext({
     exo = false,
@@ -1633,6 +1715,8 @@ export class UI {
     roverLights = false,
     shuttleAirborne = false,
     shuttleWeapon = 'cannon',
+    shuttleCockpit = false,
+    shuttleCombat = false,
   } = {}) {
     if (!this.isTouch) return;
     const prev = this._touchCtx;
@@ -1661,13 +1745,16 @@ export class UI {
     });
     set('visorOn', Boolean(visorOn), (v) => this.visorBtn?.setAttribute('aria-pressed', String(v)));
     set('air', showAir, (v) => {
-      if (this.missileBtn) this.missileBtn.hidden = !v;
+      this._syncFlyActionSlot();
       if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;
       if (this.rollBtn) this.rollBtn.hidden = !v;
-      if (!v) {
-        this._releaseMissile?.();
-        if (mode === 'fly') this._releaseFire?.();
-      }
+      if (!v && mode === 'fly') this._releaseFire?.();
+    });
+    set('combat', showAir && Boolean(shuttleCombat), () => {
+      this._syncFlyActionSlot();
+    });
+    set('shuttleCockpit', mode === 'fly' && Boolean(shuttleCockpit), (v) => {
+      this.camBtn?.setAttribute('aria-pressed', String(v));
     });
     set('fire', showFire, (v) => {
       if (this.fireBtn) this.fireBtn.hidden = !v;
@@ -1682,6 +1769,10 @@ export class UI {
   setAction(action) {
     this._action = action;
     if (!this.actionBtn) return;
+    if (this._mode === 'fly') {
+      this._syncFlyActionSlot();
+      return;
+    }
     if (!this.isTouch || !action || (this._mode === 'drive' && action.label === 'EXIT')) { // JUMP already says EXIT
       if (!this.actionBtn.hidden) this.actionBtn.hidden = true;
       return;
@@ -2148,6 +2239,15 @@ export class UI {
     if (out && FORMAT[key]) out.value = FORMAT[key](this.settings[key]);
   }
 
+  _syncVisualPreset() {
+    const active = detectVisualPreset(this.settings);
+    if (this.visualPresetGrid) this.visualPresetGrid.dataset.activePreset = active;
+    if (this.visualPresetCustom) this.visualPresetCustom.hidden = active !== 'custom';
+    for (const btn of this.visualPresetButtons ?? []) {
+      setPressed(btn, btn.dataset.visualPreset === active);
+    }
+  }
+
   setAudioAvailable(available, reason = '') {
     this.audioUnavailable = !available;
     if (this.audioUnavailableNote) {
@@ -2170,6 +2270,7 @@ export class UI {
       if (AUDIO_INPUT_KEYS.includes(key)) el.disabled = this.audioUnavailable;
       this._refreshOutput(key);
     }
+    this._syncVisualPreset();
   }
 
   _syncHubExpanded() {
@@ -2840,7 +2941,15 @@ export class UI {
     if (this.hud.textContent !== text) { this.hud.textContent = text; this.hud.hidden = !text; }
   }
   showFps(on) { this.fpsBox.hidden = !on; }
-  setFps(n, calls) { void calls; this.fpsBox.textContent = `${Math.round(n)} fps`; }
+  setFps(n, calls) {
+    this._lastFps = n;
+    this._lastCalls = calls;
+    const base = `${Math.round(n)} fps`;
+    this.fpsBox.textContent = this.settings?.devTelemetry ? `${base} · ${calls} draw calls` : base;
+  }
+  refreshFps() {
+    if (this._lastFps !== undefined) this.setFps(this._lastFps, this._lastCalls ?? 0);
+  }
   flash(text) {
     this.notifications.flash(text, (worded, opts) => this.setHint(worded, opts));
   }
