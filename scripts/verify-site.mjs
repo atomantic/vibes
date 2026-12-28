@@ -5,7 +5,7 @@
 // then serves _site/ under /solistation/ and verifies HTTP 200 responses and
 // expected Content-Type headers for core entrypoints and referenced assets.
 import http from 'node:http';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHandler } from '../serve-handler.js';
@@ -295,7 +295,14 @@ function parseArgs(argv) {
   return opts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const canonicalPath = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
   try {
     const result = await verifySite(parseArgs(process.argv.slice(2)));
     console.log(`verify-site ok (${result.siteDir} under ${result.subpath}/, ${result.checkedAssets} referenced assets verified)`);

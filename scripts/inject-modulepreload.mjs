@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Zero-dependency deploy helper: walks static ES module imports from src/main.js
 // and injects <link rel="modulepreload"> hints into index.html (e.g. _site/index.html).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -122,7 +122,14 @@ export function injectIntoSite(siteDir, entryRel = 'src/main.js') {
   return hrefs;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const canonicalPath = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
   const siteDir = process.argv[2] || '_site';
   const entryRel = process.argv[3] || 'src/main.js';
   const hrefs = injectIntoSite(siteDir, entryRel);

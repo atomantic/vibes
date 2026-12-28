@@ -214,7 +214,14 @@ function parseArgs(argv) {
   return opts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const canonicalPath = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
   try {
     const result = buildSite(parseArgs(process.argv.slice(2)));
     console.log(`Built ${result.outDir} (${result.entries.length} entries, cache=${result.cacheName})`);
