@@ -293,14 +293,17 @@ function setRealm(camY) {
   if (worldEvents) worldEvents.group.visible = outVis;
   if (biomes) biomes.group.visible = outVis;
   if (baseBuild) baseBuild.group.visible = outVis;
-  space.group.visible = home && (!aboard);
+  const orbitVis = home && !aboard && camY > SPACE_AT;
+  space.group.visible = orbitVis;
   if (spaceMiner) {
-    spaceMiner.boltMesh.visible = !aboard;
-    spaceMiner.shardMesh.visible = !aboard;
-    spaceMiner.ringMesh.visible = !aboard;
+    const minerVis = !aboard && (camY > SPACE_AT || spaceMiner.hasActiveEffects);
+    spaceMiner.boltMesh.visible = minerVis;
+    spaceMiner.missileMesh.visible = minerVis;
+    spaceMiner.shardMesh.visible = minerVis;
+    spaceMiner.ringMesh.visible = minerVis;
     if (aboard && spaceMiner.beamGroup) spaceMiner.beamGroup.visible = false;
   }
-  if (spaceCombat) spaceCombat.group.visible = home && (!aboard);
+  if (spaceCombat) spaceCombat.group.visible = orbitVis;
 
   const shuttleHigh = ship.group.position.y > ABOARD_AT;
   ship.group.visible = controls?.mode === 'fly' || (aboard ? shuttleHigh : !shuttleHigh && (!surfaceVis || outVis));
@@ -4627,6 +4630,12 @@ function stepSimulation(dt, fadeDt, t) {
     shuttle,
     camera,
   });
+  if (!aboard && spaceMiner.hasActiveEffects && !spaceMiner.boltMesh.visible) {
+    spaceMiner.boltMesh.visible = true;
+    spaceMiner.missileMesh.visible = true;
+    spaceMiner.shardMesh.visible = true;
+    spaceMiner.ringMesh.visible = true;
+  }
 
   // Project 3D target lock-on HUD bracket for Raiders & crystalline asteroids
   if (shuttleAirborne && !aboard && spaceMiner.target && !ui.photoMode) {
@@ -4714,21 +4723,23 @@ function stepSimulation(dt, fadeDt, t) {
         mp.needsUpdate = true;
       }
     }
-    space.updateAsteroids(dt);
-    space.vespera?.update(dt, t);
-    space.halcyon?.update(dt, t);
+    if (space.group.visible) {
+      space.updateAsteroids(dt);
+      space.vespera?.update(dt, t);
+      space.halcyon?.update(dt, t);
 
-    // Derelict relay KSO-R4: the lamp blinks and the beacon ring breathes. A
-    // frozen SOS reads as a crash, not a derelict — and the screens list R4 as
-    // SOS until its black-box is recovered (the lamp then turns cyan and still
-    // blinks, so the beacon keeps reading as a live signal).
-    if (space.relay) {
-      const ru = space.relay.userData;
-      const rPulse = 0.5 + 0.5 * Math.sin(t * 2.4);
-      if (ru.lampMat) ru.lampMat.opacity = 0.25 + 0.75 * Math.pow(rPulse, 2.5);
-      if (ru.beaconRing) {
-        ru.beaconRing.material.opacity = 0.14 + rPulse * 0.3;
-        ru.beaconRing.scale.setScalar(1 + rPulse * 0.35);
+      // Derelict relay KSO-R4: the lamp blinks and the beacon ring breathes. A
+      // frozen SOS reads as a crash, not a derelict — and the screens list R4 as
+      // SOS until its black-box is recovered (the lamp then turns cyan and still
+      // blinks, so the beacon keeps reading as a live signal).
+      if (space.relay) {
+        const ru = space.relay.userData;
+        const rPulse = 0.5 + 0.5 * Math.sin(t * 2.4);
+        if (ru.lampMat) ru.lampMat.opacity = 0.25 + 0.75 * Math.pow(rPulse, 2.5);
+        if (ru.beaconRing) {
+          ru.beaconRing.material.opacity = 0.14 + rPulse * 0.3;
+          ru.beaconRing.scale.setScalar(1 + rPulse * 0.35);
+        }
       }
     }
   }
