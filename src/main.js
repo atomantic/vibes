@@ -2101,8 +2101,8 @@ function signalGoals(id, flying) {
 async function startExpedition(kind) {
   if (positionRestore.blocked || storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
-  const restore = kind !== 'replay' && (firstEntry || left);
-  if (restore && settings.mode === 'walk' && kind === 'continue') {
+  const restore = kind === 'continue' && (firstEntry || left);
+  if (restore && settings.mode === 'walk') {
     const rawSaved = readSavedPosition();
     if (savedPositionNeedsRealm(rawSaved)) {
       try {
@@ -2127,7 +2127,7 @@ async function startExpedition(kind) {
   if (restore) {
     controls.setMode(settings.mode);
     if (settings.mode === 'walk') {
-      const saved = kind === 'continue' ? loadPosition() : null;
+      const saved = loadPosition();
       if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
       else controls.reset();
     }
@@ -2138,7 +2138,11 @@ async function startExpedition(kind) {
     if (controls.mode === 'eva') endEva({ instant: true });
     // cinematic/gaze have no in-world exit, so a fresh run always starts on foot.
     if (controls.mode !== 'walk') controls.setMode('walk');
-    if (settings.mode !== 'walk') { settings.mode = 'walk'; ui.sync(); }
+    if (settings.mode !== 'walk') {
+      settings.mode = 'walk';
+      ui.sync();
+      if (!speedrunActive) saveSettings({ ...settings, ...persisted });
+    }
     controls.reset();
   }
   await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
