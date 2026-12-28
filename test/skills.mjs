@@ -68,7 +68,10 @@ for (const s of SKILLS) {
 }
 const uiSrc = await readFile(new URL('../src/ui.js', import.meta.url), 'utf8');
 assert.ok(!/NEW GRAV-ORB RECORD!\s*toast/i.test(uiSrc), 'Codex toy copy omits "toast" UI jargon');
-assert.ok(!/draw calls/i.test(uiSrc), 'FPS readout omits renderer draw calls');
+assert.ok(
+  !/draw calls/i.test(uiSrc) || /devTelemetry\s*\?[^;]*draw calls/i.test(uiSrc),
+  'Default FPS readout omits renderer draw calls unless devTelemetry is enabled',
+);
 assert.ok(!/REQ T\$\{/.test(uiSrc) && !/\bREQ T\d/.test(uiSrc), 'Skill tree badges omit terse REQ T codes');
 assert.ok(!/log\.id\.toUpperCase\(\)/.test(uiSrc), 'Locked crew log hints omit raw log.id.toUpperCase()');
 for (const code of ['DMG', 'SHD', 'WRP', 'AGI', 'CRG']) {
