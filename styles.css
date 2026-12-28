@@ -1593,11 +1593,11 @@ body.photo-mode #app::after, body.title-open #app::after { opacity: 0; }
   background: rgba(11, 10, 14, 0.82); backdrop-filter: blur(10px);
   border: 1px solid rgba(142, 244, 255, 0.38); border-radius: 999px;
   padding: 6px 8px 6px 14px; user-select: none;
-  opacity: 0; pointer-events: none; transition: opacity 220ms ease;
+  opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 220ms ease;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
 }
 .photo-capture[hidden] { display: none; }
-body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; }
+body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; visibility: visible; }
 .photo-count {
   font-size: 10px; letter-spacing: 0.18em; color: var(--muted);
   font-variant-numeric: tabular-nums; white-space: nowrap;

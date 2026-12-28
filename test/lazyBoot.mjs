@@ -307,3 +307,65 @@ function countTypes(root) {
   }
   console.log('PASS: async ship mount preserves consolidated ink LineSegments parity across all 3 classes');
 }
+
+// 7. TrophyPedestal and EvaSystem adopt pre-allocated point lights without adding new lights.
+{
+  const { TrophyPedestal } = await import('../src/trophies.js');
+  const { EvaSystem } = await import('../src/eva.js');
+
+  const countPointLights = (root) => {
+    let n = 0;
+    root.traverse((o) => { if (o.isPointLight) n++; });
+    return n;
+  };
+
+  // TrophyPedestal adopts injected light without adding to lights group or scene.
+  const trophyScene = new THREE.Scene();
+  const stationLights = new THREE.Group();
+  const preallocatedTrophyLight = new THREE.PointLight(0x8ef4ff, 0, 4.8, 2);
+  stationLights.add(preallocatedTrophyLight);
+  trophyScene.add(stationLights);
+  const beforeTrophyLights = countPointLights(trophyScene);
+
+  const pedestal = new TrophyPedestal(trophyScene, {
+    lights: stationLights,
+    light: preallocatedTrophyLight,
+  });
+  assert.equal(pedestal.light, preallocatedTrophyLight, 'TrophyPedestal must adopt injected light');
+  assert.equal(preallocatedTrophyLight.intensity, 2.2, 'TrophyPedestal must initialize adopted light intensity to 2.2');
+  assert.equal(
+    countPointLights(trophyScene),
+    beforeTrophyLights,
+    'TrophyPedestal must not add new PointLights when light is injected',
+  );
+
+  // EvaSystem adopts injected lampLight without adding a duplicate light to scene.
+  const evaScene = new THREE.Scene();
+  const preallocatedEvaLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
+  evaScene.add(preallocatedEvaLight);
+  const beforeEvaLights = countPointLights(evaScene);
+
+  const m = (color = 0x9999aa) => new THREE.MeshBasicMaterial({ color });
+  const mats = new Proxy({ beam: new THREE.MeshBasicMaterial({ color: 0xffe6c0, transparent: true, opacity: 0.2 }) }, {
+    get(target, prop) {
+      if (!(prop in target)) target[prop] = m();
+      return target[prop];
+    },
+  });
+  const starshipStub = { group: new THREE.Group(), interior: new THREE.Group() };
+  const eva = new EvaSystem(starshipStub, {
+    mats,
+    origin: { x: 0, y: 0, z: 0 },
+    hatchLocal: { x: 0, y: 0, z: 0 },
+    scene: evaScene,
+    lampLight: preallocatedEvaLight,
+  });
+  assert.equal(eva.lampLight, preallocatedEvaLight, 'EvaSystem must adopt injected lampLight');
+  assert.equal(preallocatedEvaLight.intensity, 0, 'EvaSystem must keep adopted lampLight intensity at 0 while inactive');
+  assert.equal(
+    countPointLights(evaScene),
+    beforeEvaLights,
+    'EvaSystem must not add new PointLights when lampLight is injected',
+  );
+  console.log('PASS: TrophyPedestal and EvaSystem adopt pre-allocated point lights without adding new lights');
+}
