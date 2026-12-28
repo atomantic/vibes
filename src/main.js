@@ -3846,6 +3846,8 @@ function startWarmup() {
   const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
     const was = toggled.map((o) => o.visible);
     const prevRT = renderer.getRenderTarget();
+    const prevFace = renderer.getActiveCubeFace();
+    const prevMip = renderer.getActiveMipmapLevel();
     const prevVeiled = post.veiled;
     let vaultWas = null;
     try {
@@ -3862,7 +3864,7 @@ function startWarmup() {
       if (veiled !== undefined) post.veiled = veiled;
       return fn();
     } finally {
-      renderer.setRenderTarget(prevRT);
+      renderer.setRenderTarget(prevRT, prevFace, prevMip);
       if (veiled !== undefined) post.veiled = prevVeiled;
       if (vaultWas) {
         for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
@@ -3901,8 +3903,7 @@ function startWarmup() {
       step() {
         withStagedState({ shown: surfaceFar, surfaceFade: 0 }, () => {
           outside.sun.shadow.needsUpdate = true;
-          post.drawNormals();
-          sunShadow.markDirty();
+          try { post.drawNormals(); } finally { sunShadow.markDirty(); }
         });
         return true;
       },
@@ -3916,8 +3917,7 @@ function startWarmup() {
       step() {
         withStagedState({ shown: vaultShown, vaultAllVisible: true, veiled: true }, () => {
           outside.sun.shadow.needsUpdate = true; // the ride down casts shadows by these lamps
-          post.drawNormals();
-          sunShadow.markDirty();
+          try { post.drawNormals(); } finally { sunShadow.markDirty(); }
         });
         return true;
       },
@@ -5193,6 +5193,7 @@ canvas?.addEventListener('webglcontextlost', (e) => {
   contextLost = true;
   stopLoop();
   cancelWarmup();
+  compiledRealms.clear(); // WebGL context loss invalidates cached GPU programs
   if (faulted) return;
   showFault(
     'The graphics device was lost',
@@ -5203,6 +5204,8 @@ canvas?.addEventListener('webglcontextlost', (e) => {
 
 canvas?.addEventListener('webglcontextrestored', () => {
   contextLost = false;
+  // A mid-build compile can have marked a realm after the loss event.
+  compiledRealms.clear();
   if (faulted) return;
   ui?.clearFault();
   if (stage === 'running') {
@@ -5211,7 +5214,7 @@ canvas?.addEventListener('webglcontextrestored', () => {
     scheduleLoop();
     const wasFinalized = startupFinalized;
     finalizeStartup();
-    if (wasFinalized && (!warmupQueue || !warmupQueue.done)) startWarmup();
+    if (wasFinalized) startWarmup(); // even a completed queue belonged to the old context
   }
 });
 

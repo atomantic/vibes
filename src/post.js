@@ -203,6 +203,7 @@ export class ToonPost {
     this.quadScene.add(this.quad);
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.clearNormal = new THREE.Color(0.5, 0.5, 1.0);
+    this._normalClearBefore = new THREE.Color();
     this.clearScene = new THREE.Color(0xd3c2ec);
   }
 
@@ -367,6 +368,8 @@ export class ToonPost {
         traverseVisible() {},
       };
       const prev = renderer.getRenderTarget();
+      const prevFace = renderer.getActiveCubeFace();
+      const prevMip = renderer.getActiveMipmapLevel();
       const mask = camera.layers.mask;
       const prevOverride = scene.overrideMaterial;
       try {
@@ -382,7 +385,7 @@ export class ToonPost {
       } finally {
         scene.overrideMaterial = prevOverride;
         camera.layers.mask = mask;
-        renderer.setRenderTarget(prev);
+        renderer.setRenderTarget(prev, prevFace, prevMip);
       }
     };
 
@@ -410,20 +413,33 @@ export class ToonPost {
   drawNormals() {
     const { renderer, scene, camera } = this;
     const mask = camera.layers.mask;
-    camera.layers.set(0);
-    scene.overrideMaterial = this.normalMat;
-    renderer.setRenderTarget(this.normalRT);
-    renderer.setClearColor(this.clearNormal, 1);
-    renderer.clear();
-    renderer.render(scene, camera);
-    scene.overrideMaterial = null;
-    if (this.veiled) {
-      camera.layers.set(2);
-      renderer.autoClear = false;
+    const priorOverride = scene.overrideMaterial;
+    const priorRT = renderer.getRenderTarget();
+    const priorFace = renderer.getActiveCubeFace();
+    const priorMip = renderer.getActiveMipmapLevel();
+    const priorClear = renderer.getClearColor(this._normalClearBefore);
+    const priorAlpha = renderer.getClearAlpha();
+    const priorAutoClear = renderer.autoClear;
+    try {
+      camera.layers.set(0);
+      scene.overrideMaterial = this.normalMat;
+      renderer.setRenderTarget(this.normalRT);
+      renderer.setClearColor(this.clearNormal, 1);
+      renderer.clear();
       renderer.render(scene, camera);
-      renderer.autoClear = true;
+      scene.overrideMaterial = null;
+      if (this.veiled) {
+        camera.layers.set(2);
+        renderer.autoClear = false;
+        renderer.render(scene, camera);
+      }
+    } finally {
+      camera.layers.mask = mask;
+      scene.overrideMaterial = priorOverride;
+      renderer.autoClear = priorAutoClear;
+      renderer.setRenderTarget(priorRT, priorFace, priorMip);
+      renderer.setClearColor(priorClear, priorAlpha);
     }
-    camera.layers.mask = mask;
   }
 
   render(time) {

@@ -271,6 +271,8 @@ function createFakeScheduler({ withRic = true } = {}) {
   fakePost.normalMat = normalMat;
   fakePost.renderer = {
     getRenderTarget: () => currentRT,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
     setRenderTarget: (rt) => { currentRT = rt; },
     compile(target, cam, targetScene) {
       assert.equal(targetScene, scene);
@@ -311,6 +313,119 @@ function createFakeScheduler({ withRic = true } = {}) {
   assert.equal(allBatch.objects.length, 7);
 }
 
+// Normal/veil pass must leave all caller state intact, even when renderer.render
+// fails and the background queue catches that failure instead of stopping play.
+{
+  for (const veiled of [false, true]) {
+    for (const throwOn of [0, 1, ...(veiled ? [2] : [])]) {
+      for (const initialAutoClear of [true, false]) {
+        const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+        camera.layers.enable(1);
+        const priorMask = camera.layers.mask;
+        const priorOverride = new THREE.MeshBasicMaterial();
+        scene.overrideMaterial = priorOverride;
+        const priorRT = { name: 'callerRT' }, normalRT = { name: 'normalRT' };
+        const priorClear = new THREE.Color(0x123456), clearNormal = new THREE.Color(0x8080ff);
+        const clearColor = priorClear.clone();
+        let rt = priorRT, face = 4, mip = 2, alpha = 0.35, renders = 0, clears = 0;
+        const renderer = {
+          autoClear: initialAutoClear,
+          getRenderTarget: () => rt,
+          getActiveCubeFace: () => face,
+          getActiveMipmapLevel: () => mip,
+          setRenderTarget(target, activeFace = 0, activeMip = 0) {
+            rt = target; face = activeFace; mip = activeMip;
+          },
+          getClearColor(target) { return target.copy(clearColor); },
+          getClearAlpha: () => alpha,
+          setClearColor(color, value) { clearColor.copy(color); alpha = value; },
+          clear() {
+            clears++;
+            assert.equal(rt, normalRT);
+            assert.ok(clearColor.equals(clearNormal));
+            assert.equal(alpha, 1);
+          },
+          render(renderScene, renderCamera) {
+            assert.equal(renderScene, scene);
+            assert.equal(renderCamera, camera);
+            assert.equal(rt, normalRT);
+            renders++;
+            if (renders === 1) {
+              assert.equal(camera.layers.mask, 1);
+              assert.equal(scene.overrideMaterial, post.normalMat);
+            } else {
+              assert.equal(camera.layers.mask, 4);
+              assert.equal(scene.overrideMaterial, null);
+              assert.equal(renderer.autoClear, false);
+            }
+            if (renders === throwOn) throw new Error('synthetic render failure');
+          },
+        };
+        const post = Object.assign(Object.create(ToonPost.prototype), {
+          renderer, scene, camera, normalRT, veiled, clearNormal,
+          normalMat: new THREE.MeshNormalMaterial(), _normalClearBefore: new THREE.Color(),
+        });
+        if (throwOn) assert.throws(() => post.drawNormals(), /synthetic render failure/);
+        else post.drawNormals();
+        assert.equal(renders, throwOn || (veiled ? 2 : 1));
+        assert.equal(clears, 1);
+        assert.equal(rt, priorRT);
+        assert.equal(face, 4);
+        assert.equal(mip, 2);
+        assert.equal(camera.layers.mask, priorMask);
+        assert.equal(scene.overrideMaterial, priorOverride);
+        assert.equal(renderer.autoClear, initialAutoClear);
+        assert.ok(clearColor.equals(priorClear));
+        assert.equal(alpha, 0.35);
+      }
+    }
+  }
+}
+
+// A context loss cancels the old queue and discards realm completion records.
+// Even an already-dispatched stale idle callback must not mark the fresh
+// context compiled, and a previously finished queue does not suppress replay.
+{
+  const sched = createFakeScheduler({ withRic: true });
+  const compiledRealms = new Set();
+  const runs = [];
+  const makeQueue = () => createWarmupQueue({
+    compiledRealms,
+    raf: sched.raf,
+    cancelRaf: sched.cancelRaf,
+    ric: sched.ric,
+    cancelRic: sched.cancelRic,
+    stages: [{
+      name: 'orbit', realmKey: 'orbit',
+      step() { runs.push('orbit'); return true; },
+      onComplete() { compiledRealms.add('orbit'); },
+    }],
+  });
+  const old = makeQueue();
+  old.start();
+  for (const cb of sched.rafs.values()) cb();
+  sched.rafs.clear();
+  const stale = [...sched.rics.values()][0];
+  old.cancel();
+  compiledRealms.clear();
+  const fresh = makeQueue();
+  fresh.start();
+  stale({ didTimeout: false, timeRemaining: () => 10 });
+  assert.deepEqual(runs, []);
+  assert.equal(compiledRealms.size, 0);
+  sched.flushOneFrame();
+  assert.equal(fresh.done, true);
+  assert.deepEqual(runs, ['orbit']);
+  // Restore again after completion: the old Set records are GPU-context-local.
+  fresh.cancel();
+  compiledRealms.clear();
+  const replay = makeQueue();
+  replay.start();
+  sched.flushOneFrame();
+  assert.equal(replay.done, true);
+  assert.deepEqual(runs, ['orbit', 'orbit']);
+}
+
 // 6. Static contract on src/main.js for incremental warmup, 'aboard' stage, and lifecycle hooks.
 {
   const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -320,6 +435,11 @@ function createFakeScheduler({ withRic = true } = {}) {
   assert.ok(main.includes("compiledRealms.add('aboard')"), 'aboard warmup stage records aboard in compiledRealms');
   assert.ok(main.includes('consumeSliceRan()'), 'loop() pauses autoQuality accumulation on warmup slices');
   assert.ok(main.includes('cancelWarmup()'), 'faulted and webglcontextlost cancel pending warmup');
+  const lossHandler = main.slice(main.indexOf("canvas?.addEventListener('webglcontextlost'"), main.indexOf("canvas?.addEventListener('webglcontextrestored'"));
+  const restoreHandler = main.slice(main.indexOf("canvas?.addEventListener('webglcontextrestored'"), main.indexOf('function handleStartupFault'));
+  assert.ok(lossHandler.includes('compiledRealms.clear()'), 'loss invalidates compiled realm records');
+  assert.ok(restoreHandler.includes('compiledRealms.clear()'), 'restore invalidates records possibly added during build');
+  assert.ok(restoreHandler.includes('if (wasFinalized) startWarmup()'), 'restoration replays warmup even when old queue completed');
 }
 
 console.log('warmup tests passed');
