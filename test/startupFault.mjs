@@ -3,6 +3,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { registerThreeLoader } from './helpers.mjs';
+
+registerThreeLoader();
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -12,30 +15,241 @@ const moduleAt = html.indexOf('<script type="module" src="./src/main.js"></scrip
 assert.ok(guardAt > 0, 'index.html registers the startup error listener in capture phase');
 assert.ok(moduleAt > guardAt, 'the startup guard runs before the module entry script');
 assert.match(html, /window\.__solistationStartupGuard = onStartupError;/, 'guard handler is exposed for main.js to remove');
-for (const id of ['loading', 'faultTitle', 'faultMessage', 'faultReload', 'fault']) {
+for (const id of ['loading', 'faultTitle', 'faultMessage', 'faultDetail', 'faultReload', 'faultCopy', 'fault']) {
   assert.ok(html.includes(`getElementById('${id}')`), `guard uses #${id}`);
 }
 
 // Run the guard as the parser would, with no module tag in the document yet.
 const guard = html.slice(html.lastIndexOf('<script>', guardAt) + '<script>'.length, html.indexOf('</script>', guardAt));
-const shownFor = (target) => {
+const createGuardHarness = ({ clipboard } = {}) => {
   const nodes = {};
-  const node = (id) => (nodes[id] ??= { hidden: id === 'fault', addEventListener() {} });
+  const node = (id) => (nodes[id] ??= {
+    id,
+    hidden: id === 'fault',
+    textContent: '',
+    listeners: {},
+    addEventListener(type, fn) {
+      (this.listeners[type] ??= []).push(fn);
+    },
+    click() {
+      for (const fn of this.listeners.click || []) fn();
+    },
+  });
   let listener;
-  const window = { addEventListener: (_type, f) => { listener = f; } };
-  const document = { getElementById: node, querySelector: () => null };
-  vm.runInNewContext(guard, { window, document, location: {} });
-  listener({ target: target === 'window' ? window : target });
-  return !node('fault').hidden;
+  let selectedNode = null;
+  let addedRange = null;
+  let reloadCount = 0;
+  const window = {
+    addEventListener: (_type, f) => { listener = f; },
+    getSelection: () => ({
+      removeAllRanges() { addedRange = null; },
+      addRange(r) { addedRange = r; },
+    }),
+  };
+  const document = {
+    getElementById: node,
+    querySelector: () => null,
+    createRange: () => ({
+      selectNodeContents(el) { selectedNode = el; },
+    }),
+  };
+  const location = { reload() { reloadCount++; } };
+  const sandbox = { window, document, location };
+  if (clipboard !== undefined) sandbox.navigator = { userAgent: 'TestAgent/1.0', clipboard };
+  vm.runInNewContext(guard, sandbox);
+  return {
+    window,
+    document,
+    node,
+    fire: (ev) => listener(ev),
+    getSelectedNode: () => selectedNode,
+    getAddedRange: () => addedRange,
+    getReloadCount: () => reloadCount,
+  };
+};
+
+const shownFor = (target) => {
+  const h = createGuardHarness();
+  h.fire({ target: target === 'window' ? h.window : target });
+  return !h.node('fault').hidden;
 };
 assert.ok(shownFor({ tagName: 'SCRIPT', type: 'module' }), 'a module that fails to download shows the card');
 assert.ok(shownFor('window'), 'a module that fails to link shows the card');
 assert.ok(!shownFor({ tagName: 'IMG' }), 'an unrelated resource error does not');
 
+// Module download error populates #faultDetail with script URL and wires #faultCopy (clipboard path).
+{
+  let copied = null;
+  const h = createGuardHarness({
+    clipboard: {
+      writeText(text) {
+        copied = text;
+        return Promise.resolve();
+      },
+    },
+  });
+  h.fire({ target: { tagName: 'SCRIPT', type: 'module', src: 'https://example.test/src/main.js' } });
+  const detailText = h.node('faultDetail').textContent;
+  assert.match(detailText, /https:\/\/example\.test\/src\/main\.js/, 'script URL is recorded in #faultDetail');
+  assert.equal(h.window.__solistationFaultActionsBound, true, 'guard marks fault actions as bound');
+  h.node('faultCopy').click();
+  await Promise.resolve();
+  assert.equal(copied, detailText, '#faultCopy copies #faultDetail text via clipboard');
+  assert.equal(h.node('faultCopy').textContent, 'Copied', '#faultCopy flashes Copied feedback');
+
+  // Second error must not attach duplicate click listeners.
+  h.fire({ target: h.window, message: 'Duplicate error', filename: 'https://example.test/src/fauna.js', lineno: 12, colno: 3 });
+  assert.match(h.node('faultDetail').textContent, /Duplicate error/, 'window error message is recorded in #faultDetail');
+  assert.match(h.node('faultDetail').textContent, /fauna\.js:12:3/, 'window error location is recorded in #faultDetail');
+  assert.equal(h.node('faultReload').listeners.click.length, 1, 'repeated startup errors do not duplicate #faultReload listener');
+  assert.equal(h.node('faultCopy').listeners.click.length, 1, 'repeated startup errors do not duplicate #faultCopy listener');
+  h.node('faultReload').click();
+  assert.equal(h.getReloadCount(), 1, 'clicking #faultReload reloads once');
+}
+
+// Selection fallback works when navigator.clipboard is unavailable.
+{
+  const h = createGuardHarness();
+  h.fire({ target: h.window, message: 'SyntaxError: Unexpected token' });
+  assert.match(h.node('faultDetail').textContent, /Unexpected token/, 'error message is written to #faultDetail');
+  h.node('faultCopy').click();
+  assert.equal(h.getSelectedNode(), h.node('faultDetail'), 'selection fallback selects #faultDetail');
+  assert.ok(h.getAddedRange(), 'selection fallback adds range to selection');
+  assert.equal(h.node('faultCopy').textContent, 'Selected', '#faultCopy flashes Selected on fallback');
+}
+
+// UI.clearFault() releases the #fault focus trap and restores focus off document.body,
+// and bindFaultActions() does not double-bind when the startup guard already bound the buttons.
+{
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  try {
+    const body = {
+      id: 'body',
+      isConnected: true,
+      classList: { contains: () => false },
+      contains(el) { return el === body; },
+    };
+    const makeEl = (id, { parent = null } = {}) => {
+      const el = {
+        id,
+        hidden: id === 'fault',
+        isConnected: true,
+        tabIndex: 0,
+        dataset: {},
+        textContent: '',
+        listeners: {},
+        children: [],
+        addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+        hasAttribute: () => true,
+        setAttribute() {},
+        matches: () => false,
+        closest: () => null,
+        checkVisibility() { return !this.hidden; },
+        querySelectorAll() { return this.children; },
+        contains(target) { return target === this || this.children.includes(target); },
+        focus() { globalThis.document.activeElement = this; },
+      };
+      if (parent) parent.children.push(el);
+      return el;
+    };
+    const faultEl = makeEl('fault');
+    const faultReload = makeEl('faultReload', { parent: faultEl });
+    const faultCopy = makeEl('faultCopy', { parent: faultEl });
+    const faultTitle = makeEl('faultTitle', { parent: faultEl });
+    const faultMessage = makeEl('faultMessage', { parent: faultEl });
+    const faultDetail = makeEl('faultDetail', { parent: faultEl });
+    const sceneEl = makeEl('scene');
+    const byIdMap = {
+      fault: faultEl,
+      faultReload,
+      faultCopy,
+      faultTitle,
+      faultMessage,
+      faultDetail,
+      scene: sceneEl,
+    };
+
+    // Simulate the inline guard already having bound #faultReload and #faultCopy.
+    faultReload.addEventListener('click', () => {});
+    faultCopy.addEventListener('click', () => {});
+
+    globalThis.window = {
+      __solistationFaultActionsBound: true,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    globalThis.document = {
+      body,
+      activeElement: body,
+      getElementById: (id) => byIdMap[id] || null,
+    };
+
+    const { UI, showFaultOverlay } = await import('../src/ui.js');
+    showFaultOverlay('The graphics device was lost', 'detail', 'msg');
+    assert.equal(faultEl.hidden, false, 'showFaultOverlay displays #fault');
+    assert.equal(globalThis.document.activeElement, faultReload, 'showFaultOverlay traps focus on #faultReload');
+    assert.equal(faultReload.listeners.click.length, 1, 'bindFaultActions does not duplicate #faultReload listener');
+    assert.equal(faultCopy.listeners.click.length, 1, 'bindFaultActions does not duplicate #faultCopy listener');
+
+    // Simulate browser dropping focus to body when #fault is hidden before releaseFocus runs.
+    Object.defineProperty(faultEl, 'hidden', {
+      get() { return this._hidden; },
+      set(v) {
+        this._hidden = Boolean(v);
+        if (this._hidden && faultEl.contains(globalThis.document.activeElement)) {
+          globalThis.document.activeElement = body;
+        }
+      },
+      configurable: true,
+    });
+    faultEl._hidden = false;
+
+    UI.prototype.clearFault.call({
+      $: (id) => byIdMap[id] || null,
+      _mode: 'walk',
+      _action: null,
+      setMode() {},
+      setAction() {},
+    });
+    assert.equal(faultEl.hidden, true, 'clearFault hides #fault');
+    assert.equal('focusQuiet' in faultEl.dataset, false, 'clearFault clears dataset.focusQuiet via releaseFocus');
+    assert.equal(globalThis.document.activeElement, sceneEl, 'clearFault restores focus off body to #scene');
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+  }
+}
+
+// Static contracts for src/main.js recovery handlers.
 const lastImport = main.lastIndexOf('\nimport ');
 const removeAt = main.indexOf("window.removeEventListener('error', window.__solistationStartupGuard, true);");
 assert.ok(removeAt > lastImport, 'main.js removes the guard after its imports');
 assert.ok(main.slice(lastImport, removeAt).split('\n').slice(1).every((l) => l.trim() === '' || l.startsWith('//') || l.startsWith('import ')),
   'main.js removes the guard before any other statement');
+
+const lostIdx = main.indexOf("canvas?.addEventListener('webglcontextlost'");
+const restoredIdx = main.indexOf("canvas?.addEventListener('webglcontextrestored'");
+const startupIdx = main.indexOf('function handleStartupFault(err)');
+assert.ok(lostIdx > 0 && restoredIdx > lostIdx && startupIdx > restoredIdx, 'recovery handlers exist in expected order');
+
+const lostBlock = main.slice(lostIdx, restoredIdx);
+for (const call of ['controls?.resetInput()', 'ui?.releaseHeldTouch()', 'sound?.fadeWorld()']) {
+  assert.ok(lostBlock.includes(call), `webglcontextlost invokes ${call}`);
+}
+
+const catchIdx = main.lastIndexOf('} catch (err) {', lostIdx);
+const catchBlock = main.slice(catchIdx, lostIdx);
+for (const call of ['controls?.resetInput()', 'ui?.releaseHeldTouch()', 'sound?.fadeWorld()']) {
+  assert.ok(catchBlock.includes(call), `render-loop catch invokes ${call}`);
+}
+
+const restoredBlock = main.slice(restoredIdx, startupIdx);
+assert.ok(restoredBlock.includes('sunShadow?.markDirty()'), 'webglcontextrestored marks sunShadow dirty');
+
+const startupBlock = main.slice(startupIdx);
+assert.ok(startupBlock.includes('hasWebGL2()'), 'handleStartupFault classifies WebGL errors using hasWebGL2()');
+assert.match(startupBlock, /hardware acceleration/i, 'handleStartupFault provides hardware-acceleration guidance');
+assert.match(main, /isWebGLInitError\s*=\s*true/, 'WebGLRenderer init errors are tagged for startup classification');
 
 console.log('startupFault tests passed');
