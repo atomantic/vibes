@@ -306,10 +306,6 @@ export class UI {
     this.flightTarget = this.$('flightTarget');
     this.cockpitHud = this.$('cockpitHud');
     this.ckHorizon = this.$('ckHorizon');
-    this.ckSpeed = this.$('ckSpeed');
-    this.ckAlt = this.$('ckAlt');
-    this.ckWeapon = this.$('ckWeapon');
-    this.ckFuel = this.$('ckFuel');
     this.flightLock = this.$('flightLock');
     this.flightLockTag = this.$('flightLockTag');
     this.styleFeed = this.$('styleFeed');
@@ -1666,11 +1662,14 @@ export class UI {
     this.reticle.classList.remove('hidden');
     this.reticle.classList.add('targeted');
     this.interactPrompt.hidden = false;
-    // On touch the action button beside it already names the action.
-    this.promptKey.hidden = this.isTouch && !this.padPrompts;
-    const key = this.padPrompts ? padPromptKey(target.key || 'E', this.padProfile) : (target.key || 'E');
-    if (this.promptKey.textContent !== key) this.promptKey.textContent = key;
-    this.promptKey.classList.toggle('ps-glyph', Boolean(this.padPrompts && this.padProfile === 'playstation'));
+    // On touch the action button beside it already names the action; explicit null/empty key also omits the keycap.
+    const hideKey = target.key === null || target.key === '' || (this.isTouch && !this.padPrompts);
+    this.promptKey.hidden = hideKey;
+    if (!hideKey) {
+      const key = this.padPrompts ? padPromptKey(target.key || 'E', this.padProfile) : (target.key || 'E');
+      if (this.promptKey.textContent !== key) this.promptKey.textContent = key;
+      this.promptKey.classList.toggle('ps-glyph', Boolean(this.padPrompts && this.padProfile === 'playstation'));
+    }
     if (this.promptText.textContent !== target.label) this.promptText.textContent = target.label;
   }
 
@@ -2428,22 +2427,6 @@ export class UI {
         ck.horizon = transform;
       }
     }
-    if (this.ckSpeed) {
-      const text = `${Math.round(data.speed || 0)} m/s`;
-      if (ck.speed !== text) { this.ckSpeed.textContent = text; ck.speed = text; }
-    }
-    if (this.ckAlt) {
-      const text = `ALT ${Math.round(data.alt || 0)} m`;
-      if (ck.alt !== text) { this.ckAlt.textContent = text; ck.alt = text; }
-    }
-    if (this.ckWeapon) {
-      const text = data.weapon === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON';
-      if (ck.weapon !== text) { this.ckWeapon.textContent = text; ck.weapon = text; }
-    }
-    if (this.ckFuel) {
-      const text = `PULSE ${Math.round((data.fuel ?? 1) * 100)}%`;
-      if (ck.fuel !== text) { this.ckFuel.textContent = text; ck.fuel = text; }
-    }
   }
 
   updatePadProfileUI(profile = 'xbox') {
@@ -2715,9 +2698,11 @@ export class UI {
   // been read. New words bring it back; the same ones do not.
   setHint(text, { passing = false } = {}) {
     text = this.words(text);
+    const hide = !text;
+    if (this.hint.hidden !== hide) this.hint.hidden = hide;
     if (this.hint.textContent === text) return;
     this.hint.textContent = text;
-    if (!this.isTouch) return;
+    if (!this.isTouch || hide) return;
     const read = !passing && text === this._readHint;
     this.hint.classList.toggle('faded', read);
     clearTimeout(this._hintTimer);
