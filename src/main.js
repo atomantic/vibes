@@ -4051,8 +4051,9 @@ async function build() {
       setPaused(false, { lock: false });
       return;
     }
-    if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
-    if (ui.photoMode) { ui.togglePhotoMode(false); return; }
+    if (ui.hasOpenModal() || fade) return;
+    if (ui.photoMode) { e.preventDefault(); ui.togglePhotoMode(false); return; }
+    if (controls.mode === 'outside') return;
     setPaused(true);
   }, true);
   document.addEventListener('pointerlockchange', () => {
