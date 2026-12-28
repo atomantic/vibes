@@ -742,20 +742,25 @@
     </div>
 
     <div id="joystick" class="joystick" hidden><div class="knob"></div></div>
-    <button id="jumpBtn" class="touch-btn jump" type="button" hidden>JUMP</button>
-    <button id="downBtn" class="touch-btn down" type="button" hidden>DOWN</button>
-    <button id="lampBtn" class="touch-btn lamp" type="button" aria-pressed="false" hidden>LAMP</button>
-    <button id="scanBtn" class="touch-btn scan" type="button" hidden>PING</button>
-    <button id="fireBtn" class="touch-btn fire" type="button" hidden>FIRE</button>
-    <button id="dashBtn" class="touch-btn dash" type="button" hidden>DASH</button>
-    <button id="slamBtn" class="touch-btn slam" type="button" hidden>SLIDE</button>
-    <button id="ventBtn" class="touch-btn vent" type="button" hidden>VENT</button>
-    <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
-    <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
-    <button id="visorBtn" class="touch-btn visor" type="button" aria-pressed="false" hidden>VISOR</button>
-    <button id="swapWeaponBtn" class="touch-btn swap-weapon" type="button" hidden>SWAP</button>
-    <button id="rollBtn" class="touch-btn roll" type="button" hidden>ROLL</button>
-    <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
+    <div id="touchUtility" class="touch-utility" role="toolbar" aria-label="Secondary touch controls">
+      <button id="camBtn" class="touch-pill cam" type="button" aria-pressed="false" hidden>CAM</button>
+      <button id="swapWeaponBtn" class="touch-pill swap-weapon" type="button" hidden>SWAP</button>
+      <button id="rollBtn" class="touch-pill roll" type="button" hidden>ROLL</button>
+      <button id="visorBtn" class="touch-pill visor" type="button" aria-pressed="false" hidden>VISOR</button>
+      <button id="lampBtn" class="touch-pill lamp" type="button" aria-pressed="false" hidden>LAMP</button>
+      <button id="slamBtn" class="touch-pill slam" type="button" hidden>SLIDE</button>
+      <button id="ventBtn" class="touch-pill vent" type="button" hidden>VENT</button>
+      <button id="scanBtn" class="touch-pill scan" type="button" hidden>PING</button>
+    </div>
+    <div id="touchCluster" class="touch-cluster" role="group" aria-label="Primary touch controls">
+      <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>
+      <button id="dashBtn" class="touch-btn dash" type="button" hidden>DASH</button>
+      <button id="driftBtn" class="touch-btn drift" type="button" hidden>DRIFT</button>
+      <button id="fireBtn" class="touch-btn fire" type="button" hidden>FIRE</button>
+      <button id="downBtn" class="touch-btn down" type="button" hidden>DOWN</button>
+      <button id="actionBtn" class="touch-btn action" type="button" hidden></button>
+      <button id="jumpBtn" class="touch-btn jump" type="button" hidden>JUMP</button>
+    </div>
 
     <section class="flight" id="flight" hidden aria-label="Sky Run">
       <div class="telemetry" hidden>

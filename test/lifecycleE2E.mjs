@@ -116,7 +116,17 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
   const press = (code) => ev(`window.dispatchEvent(new KeyboardEvent('keydown', { code: ${JSON.stringify(code)}, bubbles: true, cancelable: true }))`);
   const click = (id) => ev(`document.getElementById(${JSON.stringify(id)}).click()`);
-  const visible = (id) => ev(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return Boolean(e) && !e.hidden && e.offsetParent !== null; })()`);
+  const isVisibleExpr = (elExpr) => `(() => {
+    const e = ${elExpr};
+    if (!e || e.hidden) return false;
+    const style = getComputedStyle(e);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const rects = e.getClientRects();
+    if (!rects.length) return false;
+    const rect = e.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  })()`;
+  const visible = (id) => ev(isVisibleExpr(`document.getElementById(${JSON.stringify(id)})`));
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
@@ -353,41 +363,110 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await click('panelClose');
 
   // Modal focus in the world (issue #165): entry, wrap, and restoration on close.
+  const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
+    let left = ${count};
+    const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  })`);
+  const readCodexState = () => ev(`(() => {
+    const modal = document.getElementById('codexModal');
+    const body = document.getElementById('codexBody');
+    const active = document.activeElement;
+    const selectedTab = document.querySelector('#codexModal [role="tab"][aria-selected="true"]');
+    return {
+      modalVisible: ${isVisibleExpr('modal')},
+      activeElement: active?.id || active?.tagName || null,
+      focusVisible: Boolean(body) && active === body && body.matches(':focus-visible'),
+      scrollTop: body ? body.scrollTop : 0,
+      scrollHeight: body ? body.scrollHeight : 0,
+      clientHeight: body ? body.clientHeight : 0,
+      overflow: Boolean(body) && body.scrollHeight > body.clientHeight,
+      activeTab: selectedTab?.dataset?.tab || selectedTab?.id || window.__lilac?.ui?.codexTab || null,
+    };
+  })()`);
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
-  await waitFor(`!document.getElementById('codexModal').hidden`, 'Codex via K');
+  await waitFor(isVisibleExpr("document.getElementById('codexModal')"), 'Codex via K');
   check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
   await key('Tab');
   const codexTabFocus = await focused();
   await key('Tab');
-  const codexBodyFocus = await focused();
-  const codexScroll = await ev(`(() => {
-    const body = document.getElementById('codexBody');
-    const before = body.scrollTop;
-    const focusVisible = document.activeElement === body && body.matches(':focus-visible');
-    return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
-  })()`);
+  let codexBefore = await readCodexState();
+  const readyDeadline = Date.now() + 5000;
+  let codexReady = codexBefore.modalVisible && codexBefore.activeElement === 'codexBody' && codexBefore.overflow;
+  while (!codexReady && Date.now() < readyDeadline) {
+    await sleep(50);
+    codexBefore = await readCodexState();
+    codexReady = codexBefore.modalVisible && codexBefore.activeElement === 'codexBody' && codexBefore.overflow;
+  }
+  if (codexReady) {
+    await waitForFrames(2);
+    codexBefore = await readCodexState();
+    codexReady = codexBefore.modalVisible && codexBefore.activeElement === 'codexBody' && codexBefore.overflow;
+  }
+  const codexBodyFocus = codexBefore.activeElement;
   // Observe real, trusted input at the window (after the target handler), not
   // an animated compositor scroll that may wait behind WebGL frames.
   await ev(`(() => {
+    window.__codexPagesCleanup?.();
     window.__codexPages = [];
     const capturePage = (e) => {
       if (e.target.id !== 'codexBody' || !['PageDown', 'PageUp'].includes(e.key)) return;
       window.__codexPages.push({ key: e.key, trusted: e.isTrusted, top: e.target.scrollTop });
-      if (window.__codexPages.length === 2) window.removeEventListener('keydown', capturePage);
     };
     window.addEventListener('keydown', capturePage);
+    window.__codexPagesCleanup = () => {
+      window.removeEventListener('keydown', capturePage);
+      delete window.__codexPagesCleanup;
+    };
   })()`);
   await key('PageDown');
-  const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
-  check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
+  const codexAfterDown = await readCodexState();
+  const codexScrollDetail = JSON.stringify({
+    codexTabFocus,
+    codexBodyFocus,
+    ready: codexReady,
+    before: codexBefore.scrollTop,
+    activeElement: codexAfterDown.activeElement,
+    focusVisible: codexBefore.focusVisible,
+    scrollTop: codexAfterDown.scrollTop,
+    scrollHeight: codexAfterDown.scrollHeight,
+    clientHeight: codexAfterDown.clientHeight,
+    activeTab: codexAfterDown.activeTab,
+  });
+  check(
+    'lifecycle: Tab reaches the Codex and PageDown scrolls it',
+    codexTabFocus === 'codexTabMissions'
+      && codexBodyFocus === 'codexBody'
+      && codexBefore.focusVisible
+      && codexBefore.overflow
+      && codexAfterDown.scrollTop > codexBefore.scrollTop,
+    codexScrollDetail,
+  );
   await key('PageUp');
-  const codexReturned = await ev(`document.getElementById('codexBody').scrollTop`);
-  const pages = await ev(`window.__codexPages`);
-  check('lifecycle: trusted Codex PageDown and PageUp scroll immediately in both directions',
-    pages.length === 2 && pages.every(p => p.trusted) && pages[0].key === 'PageDown' && pages[0].top > codexScroll.before
-      && pages[1].key === 'PageUp' && pages[1].top < pages[0].top && codexReturned === codexScroll.before
-      && await focused() === 'codexBody', JSON.stringify({ pages, before: codexScroll.before, after: codexReturned }));
+  const codexAfterUp = await readCodexState();
+  const pages = await ev(`(() => {
+    const recorded = Array.isArray(window.__codexPages) ? [...window.__codexPages] : [];
+    window.__codexPagesCleanup?.();
+    return recorded;
+  })()`);
+  check(
+    'lifecycle: trusted Codex PageDown and PageUp scroll immediately in both directions',
+    pages.length === 2 && pages.every((p) => p.trusted) && pages[0].key === 'PageDown' && pages[0].top > codexBefore.scrollTop
+      && pages[1].key === 'PageUp' && pages[1].top < pages[0].top && codexAfterUp.scrollTop === codexBefore.scrollTop
+      && codexAfterUp.activeElement === 'codexBody',
+    JSON.stringify({
+      pages,
+      before: codexBefore.scrollTop,
+      after: codexAfterUp.scrollTop,
+      activeElement: codexAfterUp.activeElement,
+      focusVisible: codexAfterUp.focusVisible,
+      scrollTop: codexAfterUp.scrollTop,
+      scrollHeight: codexAfterUp.scrollHeight,
+      clientHeight: codexAfterUp.clientHeight,
+      activeTab: codexAfterUp.activeTab,
+    }),
+  );
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
@@ -1019,6 +1098,97 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     && Math.hypot(coldVault.x - vaultSpot.x, coldVault.y - vaultSpot.y, coldVault.z - vaultSpot.z) < 0.5
     && coldVault.zone === 'cryo',
     JSON.stringify({ coldVaultBefore, coldVault }));
+
+  // 6b. Real title=0 (not debug) must retain its save while a realm module is
+  // held across autosave time and pagehide; a failed fetch stays recoverable by
+  // reload without overwriting the original location. This is a fresh browser
+  // document and the fixture owns all of its localStorage.
+  const titleSkipped = new URL(baseUrl);
+  titleSkipped.searchParams.delete('debug');
+  titleSkipped.searchParams.set('title', '0');
+  titleSkipped.searchParams.set('nosw', '1');
+  const savedShearwater = JSON.stringify(shearwaterSpot);
+  const title0Errors = pageErrors?.length ?? 0;
+  let title0Intercept = false;
+  let heldRequest = null;
+  cdp.on('Fetch.requestPaused', (e) => {
+    if (!title0Intercept) return;
+    if (!heldRequest && /\/src\/starship\.js(\?|$)/.test(e.request.url)) heldRequest = e.requestId;
+    else cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
+  });
+  const openTitle0 = async () => {
+    heldRequest = null;
+    title0Intercept = true;
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*src/starship.js*', requestStage: 'Request' }] });
+    const nav = await cdp.send('Page.navigate', { url: titleSkipped.href });
+    if (nav.errorText) throw new Error(`title=0 navigation failed: ${nav.errorText}`);
+    await waitFor(`document.getElementById('loadingText')?.textContent.includes('Restoring saved location')`, 'title=0 delayed saved realm', loadMs);
+    if (!heldRequest) throw new Error('title=0 starship fetch was not intercepted');
+  };
+  const trySaveDuringBoot = async () => ev(`(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', key: 'i', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new Event('pagehide'));
+    return { pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}), loading: !document.getElementById('loading')?.hidden && !document.getElementById('loading')?.classList.contains('done'), panelHidden: document.getElementById('panel')?.hidden };
+  })()`);
+  const releaseHeld = async (fail = false) => {
+    const requestId = heldRequest;
+    heldRequest = null;
+    title0Intercept = false;
+    if (fail) await cdp.send('Fetch.failRequest', { requestId, errorReason: 'ConnectionReset' });
+    else await cdp.send('Fetch.continueRequest', { requestId });
+    await cdp.send('Fetch.disable');
+  };
+  const waitForTitle0Ready = () => waitFor(`(() => { const l = document.getElementById('loading'); return (!l || l.classList.contains('done')) && document.getElementById('fault').hidden; })()`, 'title=0 restored and ready', loadMs);
+  const savedAfterPagehide = async () => ev(`(() => { window.dispatchEvent(new Event('pagehide')); return JSON.parse(localStorage.getItem(${JSON.stringify(SAVE_KEY)})); })()`);
+  const matchesShearwater = (p) => p && Math.hypot(p.x - shearwaterSpot.x, p.y - shearwaterSpot.y, p.z - shearwaterSpot.z) < 0.5 && Math.abs(p.yaw - shearwaterSpot.yaw) < 0.01;
+  try {
+    await ev(`(() => {
+      window.__lilac.openTitle();
+      localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(savedShearwater)});
+      const cfg = JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}) || '{}');
+      localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ ...cfg, mode: 'walk' }));
+    })()`);
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+    await openTitle0();
+    await sleep(3600);
+    const pending = await trySaveDuringBoot();
+    check('lifecycle: title=0 delayed realm gates movement, UI and pagehide/autosave without replacing saved coordinates',
+      pending.pos === savedShearwater && pending.loading && pending.panelHidden, JSON.stringify(pending));
+    await releaseHeld();
+    await waitForTitle0Ready();
+    const arrived = await savedAfterPagehide();
+    check('lifecycle: title=0 completes delayed realm restore at saved coordinates', matchesShearwater(arrived), JSON.stringify(arrived));
+
+    await openTitle0();
+    const beforeFailedBoot = await store(SAVE_KEY);
+    await releaseHeld(true);
+    await waitFor(`!document.getElementById('fault').hidden && /saved location was not replaced/.test(document.getElementById('faultMessage').textContent)`, 'title=0 failed realm recovery', loadMs);
+    await sleep(3600);
+    const failed = await trySaveDuringBoot();
+    check('lifecycle: title=0 failed realm leaves original saved location and offers reload without autosaving the bay',
+      failed.pos === beforeFailedBoot && matchesShearwater(JSON.parse(failed.pos)), JSON.stringify(failed));
+
+    // A fresh module map after a real reload can retry the same URL. This does
+    // not depend on clearing a failed dynamic-import promise in the old page.
+    const failedOrigin = await ev('performance.timeOrigin');
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitFor(`performance.timeOrigin !== ${failedOrigin}`, 'title=0 fresh retry document', loadMs);
+    await waitForTitle0Ready();
+    const recovered = await savedAfterPagehide();
+    check('lifecycle: title=0 reload after realm fetch failure restores the surviving saved location', matchesShearwater(recovered), JSON.stringify(recovered));
+  } finally {
+    title0Intercept = false;
+    if (heldRequest) await cdp.send('Fetch.continueRequest', { requestId: heldRequest }).catch(() => {});
+    await cdp.send('Fetch.disable').catch(() => {});
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }).catch(() => {});
+    if (pageErrors) {
+      for (let i = pageErrors.length - 1; i >= title0Errors; i--) {
+        if (/starship\.js/.test(pageErrors[i]) && /ERR_CONNECTION_RESET|ConnectionReset/.test(pageErrors[i])) pageErrors.splice(i, 1);
+      }
+    }
+  }
+  await boot();
 
   // 7. Transient optional-module fetch failure during transit:
   //    keep current location, unwind fade, surface failure, and succeed on retry.

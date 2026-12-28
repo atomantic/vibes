@@ -57,6 +57,7 @@ import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
 import { createWarmupQueue } from './warmup.js';
+import { createPositionRestoreGate } from './positionRestore.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
 window.removeEventListener('error', window.__solistationStartupGuard, true);
@@ -72,6 +73,25 @@ const srMode = params.get('speedrun');
 let speedrunActive = srMode === '1' || srMode === 'fast';
 // Diagnostic ?debug=1 visits start in the bay and must not overwrite a player's saved position.
 const debugNoSave = params.get('debug') === '1' && params.get('title') !== '1';
+const positionRestore = createPositionRestoreGate(
+  params.get('title') === '0' && !srMode && params.get('debug') !== '1' && settings.mode === 'walk',
+);
+// The loading overlay covers pointer input, but global UI/keyboard handlers
+// can otherwise fire while the destination module is still being downloaded.
+// Keep the fault's reload/copy controls usable; browser reload shortcuts retain
+// their default behavior even while world input is gated.
+if (positionRestore.pending) {
+  const blockRestoreInput = (e) => {
+    if (!positionRestore.blocked) return;
+    const fault = document.getElementById('fault');
+    if (fault && !fault.hidden && e.target?.nodeType && fault.contains(e.target)) return;
+    e.stopImmediatePropagation();
+    if (!(e.type === 'keydown' && (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)))) e.preventDefault();
+  };
+  for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'click', 'wheel']) {
+    window.addEventListener(type, blockRestoreInput, { capture: true, passive: false });
+  }
+}
 const autoQuality = params.get('autoquality') !== '0';
 const renderScaleParam = clamp(parseFloat(params.get('renderscale')) || 1, 0.1, 1);
 // rAF is suspended in hidden tabs, so boot would stall forever there; yield via
@@ -1143,7 +1163,7 @@ function relock() {
 }
 
 function setPaused(on, { lock = true } = {}) {
-  if (!menu || menu.titleOpen || faulted || menu.pauseOpen === on) return;
+  if (positionRestore.blocked || !menu || menu.titleOpen || faulted || menu.pauseOpen === on) return;
   if (skyRun?.inStation && skyRun.mode !== 'title') return;
   if (on && fade) return;
   if (on) {
@@ -1159,7 +1179,7 @@ function setPaused(on, { lock = true } = {}) {
 
 // --- where you left off
 function savePosition() {
-  if (speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault?.riding || intro.running) return;
   // A pagehide can beat another tab's storage events: read the codex now so a
@@ -1170,9 +1190,8 @@ function savePosition() {
   storage.setJSON(SAVE_KEY, { x, y, z, yaw: controls.yaw, pitch: controls.pitch });
 }
 
-function readSavedPosition() {
+function readSavedPosition(res = storage.getJSON(SAVE_KEY)) {
   try {
-    const res = storage.getJSON(SAVE_KEY);
     const d = res.ok ? res.value : null;
     if (!d || ![d.x, d.y, d.z, d.yaw, d.pitch].every(Number.isFinite)) return null;
     return d;
@@ -1192,9 +1211,8 @@ async function ensureRealmForPosition(d) {
   else if (realm === 'vault') await ensureVault();
 }
 
-function loadPosition() {
+function loadPosition(d = readSavedPosition()) {
   try {
-    const d = readSavedPosition();
     if (!d) return null;
     // Saves from before the wreck had a floor may be inside its buried bow.
     // Keep the original horizontal position and any open space under the stern.
@@ -1787,7 +1805,7 @@ function openArcadeCabinet(locationName, camTarget = null) {
 
 // The title and arcade render their own scene while the expedition stays frozen.
 function openTitle({ initial = false } = {}) {
-  if (fade || !menu) return;
+  if (positionRestore.blocked || fade || !menu) return;
   if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   if (!initial) savePosition();
   firstEntry = initial;
@@ -1854,7 +1872,7 @@ function parkVehicles() {
 }
 
 function resetExpedition() {
-  if (storage.writeLocked) return;
+  if (positionRestore.blocked || storage.writeLocked) return;
   ui.closeAllOverlays();
   intro?.stop();
   dawn?.stop();
@@ -2056,7 +2074,7 @@ function signalGoals(id, flying) {
 }
 
 async function startExpedition(kind) {
-  if (storage.writeLocked) return;
+  if (positionRestore.blocked || storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind !== 'replay' && (firstEntry || left);
   if (restore && settings.mode === 'walk' && kind === 'continue') {
@@ -2276,7 +2294,7 @@ function engageGalaxyJump(sel) {
 }
 
 function goTo(dest) {
-  if (fade) return;
+  if (positionRestore.blocked || fade) return;
   intro.finish(true);
   dawn.stop();
   if (controls.mode === 'sit') controls.standUp();
@@ -3266,6 +3284,14 @@ async function build() {
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
     onRoll: () => { if (controls?.mode === 'fly' && !controls.frozen) shuttle?.startRoll(); },
+    onCam: () => {
+      if (controls?.mode === 'fly' && !controls.frozen && shuttle) {
+        shuttle.cockpit = !shuttle.cockpit;
+        shuttle.cam.reset();
+        sound.play('shutter', { gain: 0.35, pitch: shuttle.cockpit ? 1.08 : 0.92 });
+        ui.flash(shuttle.cockpit ? `${ship.spec.shortName} Cockpit View` : `${ship.spec.shortName} Chase Cam`);
+      }
+    },
     onSwapWeapon: () => {
       if (controls?.mode === 'fly' && !controls.frozen && !shuttle?.landed && spaceMiner) {
         const w = spaceMiner.toggleWeapon();
@@ -4207,6 +4233,40 @@ async function build() {
       },
     };
   }
+  // Restore before the first simulation frame, while loading still covers
+  // the world. Visibility/pagehide handlers are already bound; the gate was
+  // armed before build began, so none may save default bay coordinates.
+  if (positionRestore.pending) {
+    controls.frozen = true;
+    controls.resetInput();
+    ui.releaseHeldTouch();
+    progress(0.99, 'Restoring saved location…');
+    const raw = storage.getJSON(SAVE_KEY);
+    const captured = readSavedPosition(raw);
+    try {
+      await positionRestore.restore(captured, {
+        needsRealm: savedPositionNeedsRealm,
+        ensureRealm: ensureRealmForPosition,
+        isCurrent: () => {
+          const current = storage.getItem(SAVE_KEY);
+          return !faulted && !storage.writeLocked && !saveClearedExternally
+            && raw.ok && current.ok && raw.raw === current.value;
+        },
+        validate: loadPosition,
+        teleport: (saved) => controls.teleport(saved.pos, saved.yaw, saved.pitch),
+      });
+    } catch (err) {
+      console.warn('Could not restore saved destination:', err);
+      faulted = true;
+      stopLoop();
+      cancelWarmup();
+      showFault('Could not restore saved destination', err,
+        'Your saved location was not replaced. Reload to retry, or open SoliStation without title=0 to return to the title screen.');
+      return;
+    }
+    controls.resetInput();
+    controls.frozen = false;
+  }
   progress(1, 'Ready');
   await nextFrame();
   if (faulted) return;
@@ -4386,7 +4446,7 @@ function startWarmup() {
 
 // One-shot post-build setup; deferred to webglcontextrestored if the context was lost mid-build.
 function finalizeStartup() {
-  if (startupFinalized) return;
+  if (startupFinalized || positionRestore.blocked) return;
   startupFinalized = true;
   ui.finishLoading();
   // A context lost mid-build skipped the early title in build(): open it now,
@@ -4396,23 +4456,6 @@ function finalizeStartup() {
   if (!menu.titleOpen) canvas.focus(); // the title focuses its own first button
   if (srMode === '1' || srMode === 'fast') {
     ensureAllSubsystems().then(() => import('./speedrun.js')).then((m) => m.runSpeedrun(speedrunCtx(), { fast: srMode === 'fast', overlay: true }));
-  }
-  if (params.get('title') === '0' && !srMode && params.get('debug') !== '1' && controls.mode === 'walk') {
-    // Skipping the title must not discard the saved spot: restore it as Continue would.
-    const rawSaved = readSavedPosition();
-    if (savedPositionNeedsRealm(rawSaved)) {
-      ensureRealmForPosition(rawSaved).then(() => {
-        if (controls.mode !== 'walk') return;
-        const saved = loadPosition();
-        if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
-      }).catch((err) => {
-        console.warn('Could not load saved realm:', err);
-        ui.flash('Could not load saved destination.');
-      });
-    } else {
-      const saved = loadPosition();
-      if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
-    }
   }
   if (showTitle) {
     // Arcade links (#/sky, #/sky/<course>) and Back/Forward drive Sky Run.
@@ -5139,6 +5182,12 @@ function stepSimulation(dt, fadeDt, t) {
     && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
   const visorReady = visorAllowed();
   if (!visorReady) controls.adsTouch = false; // walked indoors, say: the button goes, so the visor closes with it
+  if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
+  spaceCombat.update(live, {
+    active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,
+    shuttle,
+    camera,
+  });
   ui.setTouchContext({
     visorReady: visorReady && !controls.frozen,
     visorOn: controls.adsTouch,
@@ -5149,6 +5198,8 @@ function stepSimulation(dt, fadeDt, t) {
     roverLights: Boolean(rover?.headlights),
     shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
     shuttleWeapon: spaceMiner?.weapon || 'cannon',
+    shuttleCockpit: Boolean(shuttle?.cockpit),
+    shuttleCombat: Boolean(spaceCombat?.engaged),
   });
   if (deepSpace?.active) flySurvey(shuttleAirborne ? live : 0, t);
   spaceCombat?.update(live, {
@@ -5376,7 +5427,7 @@ function stepSimulation(dt, fadeDt, t) {
 
 function loop(now) {
   rafId = 0;
-  if (faulted || contextLost) return;
+  if (faulted || contextLost || positionRestore.blocked) return;
   const warmupSliceRan = Boolean(warmupQueue?.consumeSliceRan());
   try {
     const rawDt = Math.max(0, (now - last) / 1000);
