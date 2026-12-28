@@ -685,6 +685,32 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     return sky.best.every(b => b === null) && Object.values(sky.filters).every(v => v === 'all');
   })()`));
   check('lifecycle: Reset all starts the story over', await ev('window.__lilac.intro.running && window.__lilac.controls.pos.y < -7') && !(await visible('panel')));
+  // Resetting settings mid-intro (while walking in the cryo vault) must restore defaults without calling intro.finish().
+  await ev(`(() => {
+    const l = window.__lilac;
+    l.intro._open();
+    for (let i = 0; i < 40 && l.intro.stage !== 'breaker'; i++) l.intro.update(0.1, i * 0.1);
+    l.ui.openHub('settings');
+    const fov = document.getElementById('fov');
+    fov.value = '88';
+    fov.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await click('resetSettings');
+  const midIntro = await ev(`(() => {
+    const l = window.__lilac;
+    return {
+      fov: l.settings.fov,
+      running: l.intro.running,
+      stage: l.intro.stage,
+      mode: l.controls.mode,
+      y: l.controls.pos.y,
+    };
+  })()`);
+  check(
+    'lifecycle: Reset settings mid-intro restores defaults without finishing the intro',
+    midIntro.fov === 70 && midIntro.running && midIntro.stage === 'breaker' && midIntro.mode === 'walk' && midIntro.y < -7,
+    JSON.stringify(midIntro),
+  );
   await boot();
   // Leaving the world saves the player's position (pagehide), so Continue may legitimately
   // reappear after the reload; what must be gone is the survey progress.

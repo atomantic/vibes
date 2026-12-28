@@ -440,7 +440,7 @@ function apply(key, value, { persist = true } = {}) {
       if (controls.mode === 'eva') endEva({ instant: true });
       if (controls.mode === 'drive' || controls.mode === 'fly') leaveVehicle();
       if (controls.mode === 'ride') leapOff();
-      if (intro?.running) intro.finish(true);
+      if (intro?.running && value !== controls.mode) intro.finish(true);
       if (controls.mode === 'sit') controls.standUp();
       controls.setMode(value);
       break;
@@ -2797,7 +2797,7 @@ async function build() {
       userSet.clear();
       ui.sync();
       for (const k of Object.keys(DEFAULTS)) {
-        if (k === 'mode' && !['walk', 'cinematic', 'gaze'].includes(controls.mode)) continue;
+        if (k === 'mode' && (intro?.running || !['walk', 'cinematic', 'gaze'].includes(controls.mode))) continue;
         apply(k, settings[k], { persist: false });
       }
       ui.flash('Settings restored to defaults');

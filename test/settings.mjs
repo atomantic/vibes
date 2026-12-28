@@ -1,5 +1,6 @@
 // Unit tests for loadSettings() validation of persisted settings.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
 registerThreeLoader();
@@ -95,4 +96,19 @@ try {
   if (initialMatchMedia === undefined) delete globalThis.matchMedia;
   else globalThis.matchMedia = initialMatchMedia;
 }
+
+// Regression contract: resetting settings mid-intro must not call intro.finish().
+const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const modeBlock = mainSrc.slice(mainSrc.indexOf("case 'mode':"), mainSrc.indexOf("case 'stationMood':"));
+assert.match(
+  modeBlock,
+  /if\s*\(\s*intro\?\.running\s*&&\s*value\s*!==\s*controls\.mode\s*\)\s*intro\.finish\(true\)/,
+  "apply('mode') only calls intro.finish(true) when actually switching away from the current mode",
+);
+const resetBlock = mainSrc.slice(mainSrc.indexOf('onResetSettings:'), mainSrc.indexOf('onResetAll:'));
+assert.match(
+  resetBlock,
+  /k\s*===\s*'mode'\s*&&\s*\(\s*intro\?\.running\s*\|\|/,
+  'onResetSettings skips mode application while intro.running is true',
+);
 console.log('settings tests passed');
