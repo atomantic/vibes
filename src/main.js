@@ -3934,7 +3934,6 @@ function registerServiceWorker() {
 
 let lastLanded = true;
 let last = performance.now(), simTime = last / 1000, fpsAcc = 0, fpsFrames = 0, qualityAcc = 0, qualityFrames = 0, qualityChecks = 0, hudAcc = 0;
-const motePos = [];
 const darkSky = new THREE.Color(0x0b0914);
 const fogColor = new THREE.Color();
 const _camFwd = new THREE.Vector3();
@@ -4709,19 +4708,11 @@ function stepSimulation(dt, fadeDt, t) {
     if (outside.group.visible) {
       pod.holo.rotation.y = t * 0.25;
       pod.holo.position.y = 1.05 + Math.sin(t * 1.3) * 0.03;
-      // Kestrel Bay's window dust only reads near the bay; skip the 360-vertex
-      // trig loop and GPU upload anywhere else.
+      // Kestrel Bay's window dust only reads near the bay; skip updating and
+      // drawing anywhere else.
       const nearBay = Math.abs(controls.pos.x) < 24 && controls.pos.z > -26 && controls.pos.z < 20;
       outside.motes.visible = nearBay;
-      if (nearBay) {
-        const mp = outside.motes.geometry.attributes.position;
-        if (!motePos.length) for (let i = 0; i < mp.count; i++) motePos.push(mp.getX(i), mp.getY(i), mp.getZ(i));
-        for (let i = 0; i < mp.count; i++) {
-          const ox = motePos[i * 3], oy = motePos[i * 3 + 1], oz = motePos[i * 3 + 2];
-          mp.setXYZ(i, ox + Math.sin(t * 0.3 + i) * 0.25, oy + Math.sin(t * 0.5 + i * 1.7) * 0.18, oz + Math.cos(t * 0.27 + i * 0.6) * 0.25);
-        }
-        mp.needsUpdate = true;
-      }
+      if (nearBay) outside.motes.userData.uniforms.uTime.value = t;
     }
     if (space.group.visible) {
       space.updateAsteroids(dt);
