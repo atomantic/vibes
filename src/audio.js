@@ -1323,7 +1323,9 @@ export class Sound {
     }
 
     const take = RECORDINGS[name];
-    if (take && this.soundscape.shot(take[0], vol * take[1], pitch * take[2], dest)) return;
+    if (take && this.soundscape.shot(take[0], vol * take[1], pitch * take[2], dest, panner ? () => {
+      try { panner.disconnect(); } catch { /* ignore */ }
+    } : null)) return;
     if (name === 'scan' || name === 'dock') this.playEffect('lock', .26 * vol, pitch);
     if (name === 'transit' || name === 'fastTravel') this.playEffect('rush', .28 * vol);
     const connectOut = (node) => node.connect(dest);
