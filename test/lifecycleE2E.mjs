@@ -275,16 +275,37 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await click('hubBtn');
     await click('hubTabWorld');
     // Start transit and attempt a second mode change in the same browser turn.
-    const modeRestored = await ev(`(() => {
+    const transitRes = await ev(`(() => {
       const setMode = ${selectMode};
-      setMode('${mode}');
-      document.getElementById('transitShip').click();
-      setMode('walk');
-      const { controls, settings, fading } = window.__lilac;
-      return fading && controls.mode === '${mode}' && settings.mode === '${mode}'
-        && document.getElementById('mode').value === '${mode}';
+      const { controls, settings, ui } = window.__lilac;
+      controls.keys.add('KeyW');
+      controls.triggerMouse = true;
+      controls.triggerTouch = true;
+      controls.touchClimb = true;
+      controls.touchDrift = true;
+      controls.drag = { id: 1, x: 0, y: 0 };
+      controls.joy = { id: 2, x: 0, y: 0, dx: 0.5, dy: 0.5 };
+      let releasedTouch = false;
+      const origRelease = ui.releaseHeldTouch.bind(ui);
+      ui.releaseHeldTouch = () => { releasedTouch = true; origRelease(); };
+      try {
+        setMode('${mode}');
+        document.getElementById('transitShip').click();
+        setMode('walk');
+      } finally {
+        ui.releaseHeldTouch = origRelease;
+      }
+      const { fading } = window.__lilac;
+      return {
+        modeRestored: fading && controls.mode === '${mode}' && settings.mode === '${mode}'
+          && document.getElementById('mode').value === '${mode}',
+        inputsCleared: controls.keys.size === 0 && !controls.triggerMouse && !controls.triggerTouch
+          && !controls.touchClimb && !controls.touchDrift && controls.drag === null && controls.joy === null
+          && releasedTouch,
+      };
     })()`);
-    check(`lifecycle: a view change during transit restores ${mode}`, modeRestored);
+    check(`lifecycle: a view change during transit restores ${mode}`, transitRes.modeRestored);
+    check(`lifecycle: realm fade clears held mouse, drag, joystick, and touch inputs (${mode})`, transitRes.inputsCleared);
     await waitFor('!window.__lilac.fading', 'transit to the Shearwater');
     check(`lifecycle: transit from ${mode} arrives in the concourse on foot`, await ev(`${walkMode} && ${arrival}`));
 
@@ -613,10 +634,92 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu after Continue');
   check('lifecycle: Pause menu visible', await visible('pauseMenu'));
   check('lifecycle: Pause menu takes focus', (await focused()) === 'pauseResume', await focused());
+  await key('ArrowDown');
+  const pauseAfterDown = await focused();
+  await key('ArrowUp');
+  const pauseAfterUp = await focused();
+  check('lifecycle: Arrow keys navigate Pause menu buttons',
+    pauseAfterDown !== 'pauseResume' && Boolean(pauseAfterDown) && await focusIn('pauseMenu') && pauseAfterUp === 'pauseResume',
+    `${pauseAfterDown} -> ${pauseAfterUp}`);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 700, deviceScaleFactor: 1, mobile: false });
+  try {
+    await click('pauseControlsBtn');
+    check('lifecycle: Pause Controls drawer opens and focuses Back',
+      await ev(`document.getElementById('pauseMenu').classList.contains('show-controls')`) && (await focused()) === 'pauseControlsBack',
+      await focused());
+    await key('Escape');
+    check('lifecycle: Escape closes Pause Controls before unpausing',
+      await ev(`window.__lilac.menu.pauseOpen && !document.getElementById('pauseMenu').classList.contains('show-controls')`)
+        && (await focused()) === 'pauseControlsBtn',
+      await focused());
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+  }
   wrap = await wraps('pauseMenu');
   check('lifecycle: Tab wraps inside the Pause menu', wrap.ok, wrap.detail);
   await key('Escape');
   check('lifecycle: Escape closes Pause and returns focus to the world', !(await visible('pauseMenu')) && (await focused()) === 'scene', await focused());
+
+  // Photo Mode: keyboard activation keeps button focus, pointer click blurs, and capture errors show in #photoStatus while keeping #toast hidden.
+  await ev(`window.__lilac.ui.togglePhotoMode(true)`);
+  await ev(`document.getElementById('photoFilterBtn').focus()`);
+  await activate();
+  const filterAfterKey = await ev(`({
+    active: document.activeElement?.id,
+    label: document.getElementById('photoFilterBtn')?.textContent,
+  })`);
+  const filterAfterPointer = await ev(`(() => {
+    const btn = document.getElementById('photoFilterBtn');
+    btn.focus();
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    return document.activeElement?.id || document.activeElement?.tagName;
+  })()`);
+  check('lifecycle: Photo Mode filter button keeps keyboard focus and blurs on pointer click',
+    filterAfterKey.active === 'photoFilterBtn' && filterAfterKey.label !== 'FILTER: STANDARD' && filterAfterPointer !== 'photoFilterBtn',
+    JSON.stringify({ filterAfterKey, filterAfterPointer }));
+  await ev(`(() => {
+    const canvas = document.getElementById('scene');
+    window.__origToDataURL = canvas.toDataURL;
+    canvas.toDataURL = () => { throw new Error('simulated export failure'); };
+    window.__lilac.ui.clearToasts();
+    window.__lilac.ui.clearPhotoStatus();
+    document.getElementById('photoCaptureBtn').focus();
+  })()`);
+  await activate();
+  const captureFailure = await ev(`(() => {
+    const canvas = document.getElementById('scene');
+    const toast = document.getElementById('toast');
+    const status = document.getElementById('photoStatus');
+    const res = {
+      activeAfterKey: document.activeElement?.id,
+      throwShown: !status.hidden,
+      throwError: status.classList.contains('is-error'),
+      throwText: status.textContent,
+      throwToastHidden: toast.hidden,
+    };
+    canvas.toDataURL = () => 'data:text/plain;base64,';
+    window.__lilac.ui.clearPhotoStatus();
+    const btn = document.getElementById('photoCaptureBtn');
+    btn.focus();
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    res.activeAfterPointer = document.activeElement?.id || document.activeElement?.tagName;
+    res.invalidShown = !status.hidden;
+    res.invalidError = status.classList.contains('is-error');
+    res.invalidText = status.textContent;
+    res.invalidToastHidden = toast.hidden;
+    canvas.toDataURL = window.__origToDataURL;
+    delete window.__origToDataURL;
+    window.__lilac.ui.clearPhotoStatus();
+    window.__lilac.ui.clearToasts();
+    window.__lilac.ui.togglePhotoMode(false);
+    return res;
+  })()`);
+  check('lifecycle: Photo Mode capture button keeps keyboard focus, blurs on pointer click, and shows #photoStatus errors on failure',
+    captureFailure.activeAfterKey === 'photoCaptureBtn'
+      && captureFailure.activeAfterPointer !== 'photoCaptureBtn'
+      && captureFailure.throwShown && captureFailure.throwError && captureFailure.throwText === 'CAPTURE FAILED' && captureFailure.throwToastHidden
+      && captureFailure.invalidShown && captureFailure.invalidError && captureFailure.invalidText === 'CAPTURE FAILED' && captureFailure.invalidToastHidden,
+    JSON.stringify(captureFailure));
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu to reopen');
   await click('pauseResume');

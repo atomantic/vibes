@@ -49,6 +49,7 @@ const FORMAT = {
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
 const STORAGE_KEY = 'lilac-frontier-settings-v1';
+const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
 
 const ZONE_GO_MAP = {
   bay: 'bay',
@@ -161,12 +162,16 @@ export function resetSettings() {
 let faultActionsBound = false;
 let copyTimer = 0;
 function bindFaultActions() {
-  if (faultActionsBound) return;
+  if (faultActionsBound || (typeof window !== 'undefined' && window.__solistationFaultActionsBound)) {
+    faultActionsBound = true;
+    return;
+  }
   const byId = (id) => document.getElementById(id);
   const reload = byId('faultReload');
   const faultCopy = byId('faultCopy');
   if (!reload && !faultCopy) return;
   faultActionsBound = true;
+  if (typeof window !== 'undefined') window.__solistationFaultActionsBound = true;
   reload?.addEventListener('click', () => location.reload());
   faultCopy?.addEventListener('click', () => {
     const pre = byId('faultDetail');
@@ -304,10 +309,6 @@ export class UI {
     this.flightTarget = this.$('flightTarget');
     this.cockpitHud = this.$('cockpitHud');
     this.ckHorizon = this.$('ckHorizon');
-    this.ckSpeed = this.$('ckSpeed');
-    this.ckAlt = this.$('ckAlt');
-    this.ckWeapon = this.$('ckWeapon');
-    this.ckFuel = this.$('ckFuel');
     this.flightLock = this.$('flightLock');
     this.flightLockTag = this.$('flightLockTag');
     this.styleFeed = this.$('styleFeed');
@@ -354,6 +355,9 @@ export class UI {
     this._synthRef = null;
     this._synthPhase = 0;
     this._lastCodexArgs = null;
+    this.audioUnavailable = false;
+    this.audioMixCard = this.$('audioMixCard');
+    this.audioUnavailableNote = this.$('audioUnavailableNote');
 
     this.inputs = {};
     for (const key of Object.keys(DEFAULTS)) {
@@ -361,6 +365,7 @@ export class UI {
       if (!el) continue;
       this.inputs[key] = el;
       el.addEventListener('input', () => {
+        if (el.disabled) return;
         const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value);
         this.settings[key] = v;
         this._refreshOutput(key);
@@ -449,14 +454,12 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
-    this.photoFilterBtn?.addEventListener('click', () => {
+    bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
       this.photoFilterBtn.textContent = `FILTER: ${names[this.photoFilter]}`;
       this.handlers.onPhotoStudio?.('filter', this.photoFilter);
-      this.photoFilterBtn.blur();
     });
     this.photoSunInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('sun', parseFloat(this.photoSunInput.value));
@@ -464,9 +467,8 @@ export class UI {
     this.photoFovInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('fov', parseFloat(this.photoFovInput.value));
     });
-    photoCaptureBtn?.addEventListener('click', () => {
+    bindClick('photoCaptureBtn', () => {
       this.handlers.onCapture?.();
-      photoCaptureBtn.blur();
     });
     this.codexModal?.addEventListener('click', (e) => {
       if (e.target === this.codexModal) this.toggleCodex(false);
@@ -761,9 +763,9 @@ export class UI {
         return;
       }
       if (e.code === 'Enter' && this.photoMode && !e.repeat) {
-        // Let a dedicated (tab-focused) capture button handle Enter itself;
+        // Let focused Photo Mode buttons handle Enter themselves;
         // everywhere else capture through the handler exactly once.
-        if (e.target && e.target.id === 'photoCaptureBtn') return;
+        if (e.target?.closest?.('#photoCapture button')) return;
         e.preventDefault();
         this.handlers.onCapture?.();
         return;
@@ -793,10 +795,15 @@ export class UI {
         return;
       }
       if (e.code === 'KeyM' && !e.repeat) {
-        this.settings.muted = !this.settings.muted;
-        this.sync();
-        handlers.onChange('muted', this.settings.muted);
-        this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        if (this.audioUnavailable || handlers.onCheckAudio?.() === false) {
+          if (!this.audioUnavailable) this.setAudioAvailable(false);
+          this.flash('Audio unavailable');
+        } else {
+          this.settings.muted = !this.settings.muted;
+          this.sync();
+          handlers.onChange('muted', this.settings.muted);
+          this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        }
       }
       const k = this.keysBox.querySelector(`[data-key="${e.code}"]`);
       if (k) k.classList.add('on');
@@ -1691,11 +1698,14 @@ export class UI {
     this.reticle.classList.remove('hidden');
     this.reticle.classList.add('targeted');
     this.interactPrompt.hidden = false;
-    // On touch the action button beside it already names the action.
-    this.promptKey.hidden = this.isTouch && !this.padPrompts;
-    const key = this.padPrompts ? padPromptKey(target.key || 'E', this.padProfile) : (target.key || 'E');
-    if (this.promptKey.textContent !== key) this.promptKey.textContent = key;
-    this.promptKey.classList.toggle('ps-glyph', Boolean(this.padPrompts && this.padProfile === 'playstation'));
+    // On touch the action button beside it already names the action; explicit null/empty key also omits the keycap.
+    const hideKey = target.key === null || target.key === '' || (this.isTouch && !this.padPrompts);
+    this.promptKey.hidden = hideKey;
+    if (!hideKey) {
+      const key = this.padPrompts ? padPromptKey(target.key || 'E', this.padProfile) : (target.key || 'E');
+      if (this.promptKey.textContent !== key) this.promptKey.textContent = key;
+      this.promptKey.classList.toggle('ps-glyph', Boolean(this.padPrompts && this.padProfile === 'playstation'));
+    }
     if (this.promptText.textContent !== target.label) this.promptText.textContent = target.label;
   }
 
@@ -1948,7 +1958,9 @@ export class UI {
       };
       const renderLog = (log) => {
         const found = codex.logs.has(log.id);
-        const hint = fieldHints[log.id] || (log.id === 'relay' ? 'Recover Derelict Relay KSO-R4 in the belt' : `Explore Shearwater ${log.id.toUpperCase()} to recover`);
+        const zoneTitle = ZONE_TITLES[log.id]?.title;
+        const cabinHint = zoneTitle ? `Explore Shearwater ${zoneTitle} to recover` : 'Explore Shearwater Crew Quarters to recover';
+        const hint = fieldHints[log.id] || (log.id === 'relay' ? 'Recover Derelict Relay KSO-R4 in the belt' : cabinHint);
         return `<div class="codex-item ${found ? 'found' : 'locked'}">
           <div class="codex-item-title">${found ? log.title : (crewIds.has(log.id) ? 'ENCRYPTED CREW LOG' : 'UNLOGGED FIELD ARCHIVE')}</div>
           <div class="codex-item-sub">${found ? `${log.author} · ${log.role}` : hint}</div>
@@ -1992,7 +2004,7 @@ export class UI {
           <div class="codex-item found">
             <div class="codex-item-title">HARMONIC GRAV-ORBS</div>
             <div class="codex-item-sub">BEST SCORE: ${codex.orbBest} GOAL${codex.orbBest === 1 ? '' : 'S'} · BEST STREAK: ×${codex.orbBestStreak} · GOLDEN: ×${codex.goldenGoals}</div>
-            <p>Walk into or press E to launch the glowing 0.72G orbs in Kestrel Bay, the Shearwater Concourse or Mining Camp 04 through the floating holo-hoops. Chain goals without the orb settling to build a streak — ×3 earns the streak cascade, ×6 the grand dynasty flourish. A plain goal that sets a new personal best earns its own crystal-chime record fanfare and a NEW GRAV-ORB RECORD! toast. Break the chain and the next goal is worth triple in a golden window.</p>
+            <p>Walk into or press E to launch the glowing 0.72G orbs in Kestrel Bay, the Shearwater Concourse or Mining Camp 04 through the floating holo-hoops. Chain goals without the orb settling to build a streak — ×3 earns the streak cascade, ×6 the grand dynasty flourish. A plain goal that sets a new personal best earns its own crystal-chime record fanfare and a NEW GRAV-ORB RECORD! banner. Break the chain and the next goal is worth triple in a golden window.</p>
           </div>
           <div class="codex-item found">
             <div class="codex-item-title">FIELD KIT</div>
@@ -2113,10 +2125,26 @@ export class UI {
     if (out && FORMAT[key]) out.value = FORMAT[key](this.settings[key]);
   }
 
+  setAudioAvailable(available, reason = '') {
+    this.audioUnavailable = !available;
+    if (this.audioUnavailableNote) {
+      this.audioUnavailableNote.hidden = available;
+      this.audioUnavailableNote.textContent = reason
+        ? `Browser audio is unavailable in this session (${reason}).`
+        : 'Browser audio is unavailable in this session.';
+    }
+    this.audioMixCard?.classList.toggle('is-disabled', this.audioUnavailable);
+    for (const key of AUDIO_INPUT_KEYS) {
+      const el = this.inputs[key];
+      if (el) el.disabled = this.audioUnavailable;
+    }
+  }
+
   sync() {
     for (const [key, el] of Object.entries(this.inputs)) {
       if (el.type === 'checkbox') el.checked = !!this.settings[key];
       else el.value = String(this.settings[key]);
+      if (AUDIO_INPUT_KEYS.includes(key)) el.disabled = this.audioUnavailable;
       this._refreshOutput(key);
     }
   }
@@ -2180,6 +2208,7 @@ export class UI {
     if (body) body.scrollTop = 0;
     if (tab === 'starship') this.renderStarshipHangar();
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
+    if (tab === 'settings') this.handlers.onCheckAudio?.();
   }
 
   openHub(tab = 'skills') {
@@ -2215,22 +2244,27 @@ export class UI {
 
     const grid = this.$('shipClassGrid');
     if (grid) {
+      const shortStatLabels = {
+        damage: 'Damage',
+        shield: 'Shield',
+        hyperdrive: 'Warp',
+        maneuver: 'Agility',
+        cargo: 'Cargo',
+      };
       grid.innerHTML = SHIP_CLASS_IDS.map((id) => {
         const sc = SHIP_CLASSES[id];
         const active = id === curClass;
-        const mini = [
-          ['DMG', sc.stats.damage, '#ff6f80'],
-          ['SHD', sc.stats.shield, '#6ee7ff'],
-          ['WRP', sc.stats.hyperdrive, '#c08dff'],
-          ['AGI', sc.stats.maneuver, '#6ff0b4'],
-          ['CRG', sc.stats.cargo, '#ffd166'],
-        ].map(([lbl, val, col]) => `
-          <div class="scc-mini-row">
+        const mini = SHIP_STAT_META.map((m) => {
+          const lbl = shortStatLabels[m.key] || m.label;
+          const val = sc.stats[m.key] ?? 0;
+          return `
+          <div class="scc-mini-row" title="${m.label}: ${val} / 100" aria-label="${m.label}: ${val} out of 100">
             <span>${lbl}</span>
-            <span class="scc-mini-track"><i style="width:${val}%;background:${col}"></i></span>
+            <span class="scc-mini-track" aria-hidden="true"><i style="width:${val}%;background:${m.color}"></i></span>
             <span>${val}</span>
           </div>
-        `).join('');
+        `;
+        }).join('');
         return `<button type="button" class="ship-class-card ${active ? 'active' : ''}" data-ship-class="${id}">
           <div class="scc-top">
             <span class="scc-badge ${sc.classCode === 'A' ? 'rank-a' : ''}">${sc.classCode}</span>
@@ -2322,7 +2356,7 @@ export class UI {
         ? [
           ['CLASS', it.kind],
           ['THREAT', it.threat],
-          ['DRIVE', `${shipSpec.shortName} · WRP ${shipSpec.stats.hyperdrive}`],
+          ['DRIVE', `${shipSpec.shortName} · Warp ${shipSpec.stats.hyperdrive}`],
         ]
         : [
           ['DISTANCE', it.ly === 0 ? 'HOME SYSTEM' : `${it.ly} LY`],
@@ -2390,22 +2424,6 @@ export class UI {
         this.ckHorizon.style.transform = transform;
         ck.horizon = transform;
       }
-    }
-    if (this.ckSpeed) {
-      const text = `${Math.round(data.speed || 0)} m/s`;
-      if (ck.speed !== text) { this.ckSpeed.textContent = text; ck.speed = text; }
-    }
-    if (this.ckAlt) {
-      const text = `ALT ${Math.round(data.alt || 0)} m`;
-      if (ck.alt !== text) { this.ckAlt.textContent = text; ck.alt = text; }
-    }
-    if (this.ckWeapon) {
-      const text = data.weapon === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON';
-      if (ck.weapon !== text) { this.ckWeapon.textContent = text; ck.weapon = text; }
-    }
-    if (this.ckFuel) {
-      const text = `PULSE ${Math.round((data.fuel ?? 1) * 100)}%`;
-      if (ck.fuel !== text) { this.ckFuel.textContent = text; ck.fuel = text; }
     }
   }
 
@@ -2533,14 +2551,15 @@ export class UI {
 
     if (rankEl) rankEl.textContent = prog.rank;
     if (lvlEl) lvlEl.textContent = `LVL ${prog.level}`;
+    const ptUnit = prog.availablePoints === 1 ? 'Skill Pt' : 'Skill Pts';
     if (spEl) {
-      spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} SP READY` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
+      spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} ${ptUnit} Ready` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
       spEl.classList.toggle('sp', prog.availablePoints > 0);
     }
     this._availableSkillPoints = prog.availablePoints;
     if (spTop) {
       spTop.hidden = prog.availablePoints <= 0;
-      spTop.textContent = `${prog.availablePoints} SP`;
+      spTop.textContent = `${prog.availablePoints} ${ptUnit}`;
     }
     if (xpTxt) xpTxt.textContent = `${prog.xpInLevel} / ${prog.xpForNext} XP (${prog.xp} TOTAL)`;
     if (xpFill) xpFill.style.width = `${Math.min(100, Math.round((prog.xpInLevel / Math.max(1, prog.xpForNext)) * 100))}%`;
@@ -2552,9 +2571,16 @@ export class UI {
       grid.innerHTML = SKILL_BRANCHES.map((br) => {
         const nodes = SKILLS.filter((s) => s.branch === br.id).map((s) => {
           const st = skillState(codex, s.id);
-          const badge = st === 'unlocked' ? 'ACTIVE' : st === 'available' ? 'UNLOCK · 1 SP' : st === 'need-sp' ? 'NEED 1 SP' : `REQ T${s.tier - 1}`;
+          const badge = st === 'unlocked' ? 'ACTIVE' : st === 'available' ? 'UNLOCK · 1 PT' : st === 'need-sp' ? 'NEED 1 PT' : `REQUIRES TIER ${s.tier - 1}`;
+          const badgeAria = st === 'unlocked'
+            ? 'Skill unlocked'
+            : st === 'available'
+              ? 'Unlock for 1 skill point'
+              : st === 'need-sp'
+                ? 'Requires 1 skill point'
+                : `Requires Tier ${s.tier - 1} skill in ${br.name}`;
           return `<button type="button" class="skill-node ${st}" data-skill-id="${s.id}" ${st === 'locked' || st === 'need-sp' ? 'aria-disabled="true"' : ''}>
-            <div class="sn-top"><span class="sn-name">${s.name}</span><span class="sn-badge">${badge}</span></div>
+            <div class="sn-top"><span class="sn-name">${s.name}</span><span class="sn-badge" aria-label="${badgeAria}">${badge}</span></div>
             <div class="sn-short">${s.short}</div>
             <div class="sn-desc">${s.desc}</div>
           </button>`;
@@ -2670,9 +2696,11 @@ export class UI {
   // been read. New words bring it back; the same ones do not.
   setHint(text, { passing = false } = {}) {
     text = this.words(text);
+    const hide = !text;
+    if (this.hint.hidden !== hide) this.hint.hidden = hide;
     if (this.hint.textContent === text) return;
     this.hint.textContent = text;
-    if (!this.isTouch) return;
+    if (!this.isTouch || hide) return;
     const read = !passing && text === this._readHint;
     this.hint.classList.toggle('faded', read);
     this.notifications.cancelHintFade();
@@ -2692,7 +2720,7 @@ export class UI {
     if (this.hud.textContent !== text) { this.hud.textContent = text; this.hud.hidden = !text; }
   }
   showFps(on) { this.fpsBox.hidden = !on; }
-  setFps(n, calls) { this.fpsBox.textContent = `${Math.round(n)} fps · ${calls} draw calls`; }
+  setFps(n, calls) { void calls; this.fpsBox.textContent = `${Math.round(n)} fps`; }
   flash(text) {
     this.notifications.flash(text, (worded, opts) => this.setHint(worded, opts));
   }
@@ -2724,7 +2752,10 @@ export class UI {
   }
   clearFault() {
     const faultEl = this.$?.('fault') || this.faultEl;
-    if (faultEl) faultEl.hidden = true;
+    if (faultEl) {
+      faultEl.hidden = true;
+      releaseFocus(faultEl);
+    }
     this.setMode(this._mode || 'walk');
     this.setAction(this._action);
   }

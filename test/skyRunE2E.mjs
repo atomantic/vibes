@@ -203,6 +203,50 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     pb ? `${pb.time.toFixed(2)}s, ${pb.samples.length} samples` : 'missing');
   check('Sky Run: replay activates the ghost from the saved best', life.ghostLoaded && life.ghostVisible);
 
+  // 6. Race keydown guards: pass through Tab, F5, modifier shortcuts, and ignore keys when #fault is visible.
+  const keyGuards = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const fire = (init) => {
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    sr.start(0);
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    for (let i = 0; i < 10; i++) sr.fly(1 / 60);
+    const elapsedBefore = sr.run.elapsed;
+    const tabPrevented = fire({ code: 'Tab', key: 'Tab' });
+    const f5Prevented = fire({ code: 'F5', key: 'F5' });
+    const ctrlRPrevented = fire({ code: 'KeyR', key: 'r', ctrlKey: true });
+    const metaRPrevented = fire({ code: 'KeyR', key: 'r', metaKey: true });
+    const notRestarted = sr.countdown <= 0 && sr.run.elapsed === elapsedBefore && sr.mode === 'race';
+    const nonRaceNotRecorded = !sr.keys.has('Tab') && !sr.keys.has('F5') && !sr.keys.has('KeyR');
+    const spacePrevented = fire({ code: 'Space', key: ' ' });
+    const spaceRecorded = sr.keys.has('Space');
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+    const fault = document.getElementById('fault');
+    let faultIgnored = false;
+    if (fault) {
+      fault.hidden = false;
+      try {
+        const escPrevented = fire({ code: 'Escape', key: 'Escape' });
+        const rightPrevented = fire({ code: 'ArrowRight', key: 'ArrowRight' });
+        faultIgnored = !escPrevented && !rightPrevented && sr.mode === 'race' && !sr.keys.has('ArrowRight');
+      } finally {
+        fault.hidden = true;
+      }
+    }
+    sr.show('select');
+    return { tabPrevented, f5Prevented, ctrlRPrevented, metaRPrevented, notRestarted, nonRaceNotRecorded, spacePrevented, spaceRecorded, faultIgnored };
+  })()`);
+  check('Sky Run: race passes through Tab, F5, and Ctrl/Meta+R without restarting',
+    !keyGuards.tabPrevented && !keyGuards.f5Prevented && !keyGuards.ctrlRPrevented && !keyGuards.metaRPrevented
+      && keyGuards.notRestarted && keyGuards.nonRaceNotRecorded,
+    JSON.stringify(keyGuards));
+  check('Sky Run: race still captures active control keys and ignores keys while #fault is shown',
+    keyGuards.spacePrevented && keyGuards.spaceRecorded && keyGuards.faultIgnored,
+    JSON.stringify(keyGuards));
+
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };
 }

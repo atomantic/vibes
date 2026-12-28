@@ -268,25 +268,35 @@ export class SkyRun {
     $('exitRun').onclick = () => this.show('title');
     if ($('arcadeStepAway')) $('arcadeStepAway').onclick = () => this.show('title');
     $('routes').onclick = () => this.show('select');
-    $('titleSound').onclick = $('raceSound').onclick = () => {
+    const onToggleSound = () => {
       toggleSound();
       this.syncSound();
     };
+    $('titleSound').onclick = $('raceSound').onclick = onToggleSound;
     $('hold').onclick = () => this.pause();
     $('resumeRun').onclick = () => this.show('race');
     $('retry').onclick = () => this.start(this.index);
 
+    const RACE_KEYS = new Set([
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+      'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'Space', 'ShiftLeft', 'ShiftRight', 'KeyR',
+    ]);
     window.addEventListener('keydown', e => {
+      const fault = $('fault');
+      if (fault && !fault.hidden) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (this.mode === 'title') {
-        if (!$('titleScreen').hidden && e.code === 'KeyM' && !e.repeat) $('titleSound').click();
+        if (!$('titleScreen').hidden && e.code === 'KeyM' && !e.repeat) onToggleSound();
         return;
       }
       if (e.code === 'KeyM' && !e.repeat) {
-        $('raceSound').click();
+        onToggleSound();
       } else if (e.code === 'Escape' && !e.repeat) {
         if (this.mode === 'race') this.pause();
         else this.show(this.mode === 'paused' ? 'race' : 'title');
       } else if (this.mode === 'race') {
+        if (!RACE_KEYS.has(e.code)) return;
         e.preventDefault();
         this.keys.add(e.code);
         if (e.code === 'KeyR' && !e.repeat) this.start(this.index);
@@ -320,9 +330,35 @@ export class SkyRun {
   }
 
   syncSound() {
-    $('titleSound').setAttribute('aria-pressed', String(!this.sound.muted));
-    $('raceSound').textContent = this.sound.muted ? 'Sound off' : 'Sound on';
-    $('raceSound').setAttribute('aria-pressed', String(!this.sound.muted));
+    const titleBtn = $('titleSound');
+    const raceBtn = $('raceSound');
+    const unavailable = Boolean(this.sound?.disabled);
+    const reason = this.sound?.unavailableReason || '';
+    const unavailableTitle = reason ? `Audio unavailable (${reason})` : 'Audio unavailable';
+    if (titleBtn) {
+      titleBtn.disabled = unavailable;
+      if (unavailable) {
+        titleBtn.removeAttribute('aria-pressed');
+        titleBtn.setAttribute('aria-label', 'Audio unavailable');
+        titleBtn.title = unavailableTitle;
+      } else {
+        titleBtn.setAttribute('aria-pressed', String(!this.sound.muted));
+        titleBtn.setAttribute('aria-label', 'Sound');
+        titleBtn.title = 'Toggle sound (M)';
+      }
+    }
+    if (raceBtn) {
+      raceBtn.disabled = unavailable;
+      if (unavailable) {
+        raceBtn.textContent = 'Audio unavailable';
+        raceBtn.removeAttribute('aria-pressed');
+        raceBtn.title = unavailableTitle;
+      } else {
+        raceBtn.textContent = this.sound.muted ? 'Sound off' : 'Sound on';
+        raceBtn.setAttribute('aria-pressed', String(!this.sound.muted));
+        raceBtn.title = 'Toggle sound (M)';
+      }
+    }
   }
 
   focusStep(dir) {
