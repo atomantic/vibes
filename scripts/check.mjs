@@ -11,6 +11,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git']);
@@ -360,18 +361,19 @@ function parseNamedList(listText) {
 
 function parseDestructuredProps(listText) {
   const names = [];
-  let hasRest = false;
+  let hasDynamic = false;
   for (const raw of listText.split(',')) {
     const part = raw.trim();
     if (!part) continue;
     if (part.startsWith('...')) {
-      hasRest = true;
+      hasDynamic = true;
       continue;
     }
-    const propMatch = part.match(/^([A-Za-z_$][\w$]*)(?:\s*[:=]|\s*$)/);
+    const propMatch = part.match(/^([A-Za-z_$][\w$]*)(?:\s*:\s*[A-Za-z_$][\w$]*)?(?:\s*=[\s\S]*)?$/);
     if (propMatch) names.push(propMatch[1]);
+    else hasDynamic = true;
   }
-  return { names, hasRest };
+  return { names, hasDynamic };
 }
 
 function stripJsComments(src) {
@@ -506,19 +508,22 @@ function escapeRegExp(s) {
 
 function recordDynamicImport(code, matchStart, matchEnd, target, markExport, markWildcard) {
   const before = code.slice(Math.max(0, matchStart - 1000), matchStart);
-  const destrMatch = before.match(/\{([^{}]*)\}\s*=\s*(?:await\s+)?$/);
-  if (destrMatch) {
-    const { names, hasRest } = parseDestructuredProps(destrMatch[1]);
-    if (hasRest || names.length === 0) markWildcard(target);
-    else for (const name of names) markExport(target, name);
-    return;
+  const after = code.slice(matchEnd);
+  const hasChainedAccess = /^\s*(?:\??\.|\[)/.test(after);
+  if (!hasChainedAccess) {
+    const destrMatch = before.match(/\{([^{}]*)\}\s*=\s*(?:await\s+)?$/);
+    if (destrMatch) {
+      const { names, hasDynamic } = parseDestructuredProps(destrMatch[1]);
+      if (hasDynamic || names.length === 0) markWildcard(target);
+      else for (const name of names) markExport(target, name);
+      return;
+    }
   }
 
-  const after = code.slice(matchEnd);
-  const thenDestr = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)/);
+  const thenDestr = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)\s*=>/);
   if (thenDestr) {
-    const { names, hasRest } = parseDestructuredProps(thenDestr[1]);
-    if (hasRest || names.length === 0) markWildcard(target);
+    const { names, hasDynamic } = parseDestructuredProps(thenDestr[1]);
+    if (hasDynamic || names.length === 0) markWildcard(target);
     else for (const name of names) markExport(target, name);
     return;
   }
@@ -528,18 +533,57 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
     const param = thenParam[1] || thenParam[2];
     const openIdx = after.indexOf('(');
     let depth = 0;
-    let endIdx = after.length;
+    let braceDepth = 0;
+    let bracketDepth = 0;
+    let endIdx = -1;
     for (let i = openIdx; i < after.length; i++) {
-      if (after[i] === '(') depth++;
-      else if (after[i] === ')') {
+      const ch = after[i];
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        i++;
+        while (i < after.length && after[i] !== quote) {
+          if (after[i] === '\\' && i + 1 < after.length) i += 2;
+          else i++;
+        }
+        continue;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')') {
         depth--;
         if (depth === 0) { endIdx = i; break; }
+      } else if (depth === 1) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}') braceDepth--;
+        else if (ch === '[') bracketDepth++;
+        else if (ch === ']') bracketDepth--;
+        else if (ch === ',' && braceDepth === 0 && bracketDepth === 0) {
+          endIdx = i;
+          break;
+        }
       }
     }
+    if (endIdx === -1) {
+      markWildcard(target);
+      return;
+    }
     const body = after.slice(thenParam[0].length, endIdx);
-    const propRe = new RegExp(`(?<![.\\w$])${escapeRegExp(param)}\\.([A-Za-z_$][\\w$]*)`, 'g');
-    const props = [...body.matchAll(propRe)].map((pm) => pm[1]);
-    if (props.length > 0) {
+    // Match every identifier reference to `param` (including `...param`), excluding property accesses like `obj.param`.
+    const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(param)}(?![\\w$])`, 'g');
+    const props = [];
+    let allSimpleDot = true;
+    let matchCount = 0;
+    for (const pm of body.matchAll(refRe)) {
+      matchCount++;
+      const rest = body.slice(pm.index + param.length);
+      const dotMatch = rest.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
+      if (dotMatch) {
+        props.push(dotMatch[1]);
+      } else {
+        allSimpleDot = false;
+        break;
+      }
+    }
+    if (matchCount > 0 && allSimpleDot) {
       for (const p of props) markExport(target, p);
     } else {
       markWildcard(target);
@@ -550,8 +594,12 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
   markWildcard(target);
 }
 
-function checkEsModules(files, importMap) {
-  const srcRoot = join(ROOT, 'src') + '/';
+export function checkEsModules(files, importMap = {}, { root = ROOT, report } = {}) {
+  fileCache.clear();
+  exportCache.clear();
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const srcRoot = join(root, 'src') + '/';
   const importMapKeys = Object.keys(importMap);
   const referencedExports = new Map();
   const wildcardReferenced = new Set();
@@ -575,7 +623,7 @@ function checkEsModules(files, importMap) {
     if (spec.startsWith('./') || spec.startsWith('../')) {
       resolved = resolve(dirname(file), spec);
     } else if (spec.startsWith('/src/')) {
-      resolved = resolve(ROOT, spec.slice(1));
+      resolved = resolve(root, spec.slice(1));
     }
     if (resolved && existsSync(resolved) && statSync(resolved).isFile()) return resolved;
     return null;
@@ -626,17 +674,17 @@ function checkEsModules(files, importMap) {
       if (spec.startsWith('./') || spec.startsWith('../')) {
         const resolved = resolve(dirname(file), spec);
         if (!existsSync(resolved) || !statSync(resolved).isFile()) {
-          fail(file, `line ${line}: broken relative ${kind} "${spec}"`);
+          onFail(file, `line ${line}: broken relative ${kind} "${spec}"`);
         } else {
           localTarget = resolved;
         }
       } else if (!isBareAllowed(spec, isBrowserModule)) {
-        fail(file, `line ${line}: unmapped bare specifier "${spec}"`);
+        onFail(file, `line ${line}: unmapped bare specifier "${spec}"`);
       }
 
       // Extract named imports / re-exports from `{ ... }`
       const clause = clauseRaw.replace(/\bfrom\s*$/, '').trim();
-      if (localTarget && clause.startsWith('*')) {
+      if (localTarget && /(?:^|,)\s*\*/.test(clause)) {
         markWildcard(localTarget, file);
       }
       const braceMatch = clause.match(/\{([\s\S]*?)\}/);
@@ -650,7 +698,7 @@ function checkEsModules(files, importMap) {
               ? targetExports.hasDefault
               : targetExports.names.has(item.exported) || targetExports.hasDynamicStar;
             if (!exists) {
-              fail(file, `line ${line}: "${spec}" does not export "${item.exported}"`);
+              onFail(file, `line ${line}: "${spec}" does not export "${item.exported}"`);
             }
           }
         }
@@ -666,7 +714,7 @@ function checkEsModules(files, importMap) {
         markExport(localTarget, 'default', file);
         const targetExports = getModuleExports(localTarget);
         if (!targetExports.hasDefault) {
-          fail(file, `line ${line}: "${spec}" does not have a default export`);
+          onFail(file, `line ${line}: "${spec}" does not have a default export`);
         }
       }
     }
@@ -719,7 +767,7 @@ function checkEsModules(files, importMap) {
         // Match identifier references (including `...ident`), excluding property accesses like `obj.ident`
         const usageRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(b.local)}(?![\\w$])`);
         if (!usageRe.test(body)) {
-          fail(file, `line ${b.line}: unused named import "${b.local}" from "${b.spec}"`);
+          onFail(file, `line ${b.line}: unused named import "${b.local}" from "${b.spec}"`);
         }
       }
     }
@@ -734,14 +782,16 @@ function checkEsModules(files, importMap) {
     for (const name of exports.names) {
       if (!refs || !refs.has(name)) {
         const line = exports.lines.get(name);
-        fail(file, `${line ? `line ${line}: ` : ''}unreferenced export "${name}"`);
+        onFail(file, `${line ? `line ${line}: ` : ''}unreferenced export "${name}"`);
       }
     }
     if (exports.hasDefault && (!refs || !refs.has('default'))) {
       const line = exports.lines.get('default');
-      fail(file, `${line ? `line ${line}: ` : ''}unreferenced default export`);
+      onFail(file, `${line ? `line ${line}: ` : ''}unreferenced default export`);
     }
   }
+
+  return localErrors;
 }
 
 // 5. Service worker deploy cache marker check.
@@ -870,23 +920,30 @@ function checkPythonFiles() {
   return pyFiles.length;
 }
 
-// Execute all checks
-const syntaxFailed = await checkJsSyntax(jsFiles);
-const importMap = checkIndexHtmlAndImportMap();
-checkJsonAndManifest();
-checkEsModules(jsFiles, importMap);
-checkServiceWorkerMarker();
-const cssCount = checkCssFiles();
-const pyCount = checkPythonFiles();
+// Execute all checks when invoked as a CLI script
+async function main() {
+  const syntaxFailed = await checkJsSyntax(jsFiles);
+  const importMap = checkIndexHtmlAndImportMap();
+  checkJsonAndManifest();
+  checkEsModules(jsFiles, importMap, { root: ROOT, report: fail });
+  checkServiceWorkerMarker();
+  const cssCount = checkCssFiles();
+  const pyCount = checkPythonFiles();
 
-if (errors.length > 0) {
-  for (const err of errors) console.error(`FAIL ${err}`);
-  console.error(`Static check failed with ${errors.length} error(s)`);
-  process.exit(1);
+  if (errors.length > 0) {
+    for (const err of errors) console.error(`FAIL ${err}`);
+    console.error(`Static check failed with ${errors.length} error(s)`);
+    process.exit(1);
+  }
+
+  console.log(
+    `${jsFiles.length - syntaxFailed}/${jsFiles.length} JS/MJS files, `
+    + `${JSON_FILES.length} JSON files, ${cssCount} CSS files, ${pyCount} Python files, `
+    + `HTML/manifest assets, and sw.js deploy marker passed static checks`,
+  );
 }
 
-console.log(
-  `${jsFiles.length - syntaxFailed}/${jsFiles.length} JS/MJS files, `
-  + `${JSON_FILES.length} JSON files, ${cssCount} CSS files, ${pyCount} Python files, `
-  + `HTML/manifest assets, and sw.js deploy marker passed static checks`,
-);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  await main();
+}
