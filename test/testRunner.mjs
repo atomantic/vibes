@@ -43,9 +43,19 @@ try {
 
   // Helper modules matching PR #384 and the documented helper contract.
   // Each throws if executed directly as a top-level script, so accidental execution fails loudly.
-  const guardMain = `import { resolve } from 'node:path';
+  const guardMain = `import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMainEntry = (argv1, metaUrl) => {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(metaUrl);
+  try {
+    return realpathSync(argv1) === realpathSync(selfPath);
+  } catch {
+    return resolve(argv1) === selfPath;
+  }
+};
+if (isMainEntry(process.argv[1], import.meta.url)) {
   throw new Error('Helper module must not be executed as a standalone test');
 }
 `;

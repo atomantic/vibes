@@ -214,7 +214,17 @@ function parseArgs(argv) {
   return opts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMainEntry = (argv1, metaUrl) => {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(metaUrl);
+  try {
+    return realpathSync(argv1) === realpathSync(selfPath);
+  } catch {
+    return resolve(argv1) === selfPath;
+  }
+};
+
+if (isMainEntry(process.argv[1], import.meta.url)) {
   try {
     const result = buildSite(parseArgs(process.argv.slice(2)));
     console.log(`Built ${result.outDir} (${result.entries.length} entries, cache=${result.cacheName})`);
