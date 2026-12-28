@@ -1,0 +1,222 @@
+// Regression tests for cold-startup lazy loading, GLB deferral, and async incremental ink edges.
+import { registerThreeLoader } from './helpers.mjs';
+registerThreeLoader();
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const THREE = await import('three');
+const { parseGLB, loadGLB } = await import('../src/glbLoader.js');
+const { PlayerRig } = await import('../src/player.js');
+const { buildShip } = await import('../src/ship.js');
+const { Builder } = await import('../src/builder.js');
+const { rng } = await import('../src/util.js');
+
+const STATIC_IMPORT_RE = /(?:^|[\r\n])\s*import\s+(?:[\s\S]*?\s+from\s+)?['"](\.\.?\/[^'"]+)['"]/g;
+const STATIC_REEXPORT_RE = /(?:^|[\r\n])\s*export\s+(?:\*|\{[\s\S]*?\})\s+from\s+['"](\.\.?\/[^'"]+)['"]/g;
+
+function collectStaticGraph(entryRel) {
+  const visited = new Set();
+  const queue = [resolve(ROOT, entryRel)];
+  while (queue.length) {
+    const file = queue.pop();
+    const rel = file.slice(ROOT.length + 1).replace(/\\/g, '/');
+    if (visited.has(rel)) continue;
+    visited.add(rel);
+    let src;
+    try {
+      src = readFileSync(file, 'utf8');
+    } catch {
+      continue;
+    }
+    for (const re of [STATIC_IMPORT_RE, STATIC_REEXPORT_RE]) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(src))) {
+        const next = resolve(dirname(file), m[1]);
+        if (next.startsWith(ROOT)) queue.push(next);
+      }
+    }
+  }
+  return visited;
+}
+
+// 1. Static import graph from src/main.js must exclude deferred optional/orbital/modal modules.
+{
+  const graph = collectStaticGraph('src/main.js');
+  const mustBeDeferred = [
+    'src/space.js',
+    'src/spaceMining.js',
+    'src/spaceCombat.js',
+    'src/deepSpace.js',
+    'src/eva.js',
+    'src/fieldSurvey.js',
+    'src/worldMap.js',
+    'src/leviathan.js',
+    'src/trophies.js',
+    'src/skySong.js',
+    'src/skyRun.js',
+    'src/flight.js',
+    'src/starship.js',
+    'src/galaxyMap.js',
+    'src/vault.js',
+    'src/baseBuild.js',
+    'src/lastLight.js',
+    'src/receiver.js',
+    'src/packView.js',
+  ];
+  const leaked = mustBeDeferred.filter((m) => graph.has(m));
+  assert.deepEqual(
+    leaked,
+    [],
+    `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
+  );
+  console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static files)`);
+}
+
+// Helper: count meshes and LineSegments in an Object3D subtree.
+function countTypes(root) {
+  let meshes = 0;
+  let lines = 0;
+  root.traverse((o) => {
+    if (o.isMesh) meshes++;
+    if (o.isLineSegments) lines++;
+  });
+  return { meshes, lines };
+}
+
+// 2. parseGLB mounts meshes synchronously and schedules EdgesGeometry ink asynchronously,
+//    while syncInk: true attaches ink synchronously.
+{
+  const glbFiles = [
+    'src/assets/ship_fighter.glb',
+    'src/assets/ship_explorer.glb',
+    'src/assets/ship_hauler.glb',
+    'src/assets/exosuit.glb',
+  ];
+  const inkMaterial = new THREE.LineBasicMaterial({ color: 0x111111 });
+  let totalSyncMs = 0;
+
+  for (const rel of glbFiles) {
+    const raw = readFileSync(resolve(ROOT, rel));
+    const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const t0 = performance.now();
+    const res = parseGLB(buf, { inkMaterial });
+    totalSyncMs += performance.now() - t0;
+
+    const before = countTypes(res.root);
+    assert.ok(before.meshes > 0, `${rel}: expected mounted meshes immediately`);
+    assert.equal(before.lines, 0, `${rel}: expected 0 synchronous ink LineSegments before async inkReady`);
+    assert.equal(typeof res.inkReady?.then, 'function', `${rel}: expected inkReady promise`);
+
+    await res.inkReady;
+    const after = countTypes(res.root);
+    assert.ok(after.lines > 0, `${rel}: expected ink LineSegments after inkReady (got ${after.lines})`);
+  }
+  assert.ok(
+    totalSyncMs < 200,
+    `Expected fast synchronous GLB mesh mount across all 4 GLBs (<200ms), got ${totalSyncMs.toFixed(1)}ms`,
+  );
+
+  // syncInk: true attaches ink outlines synchronously.
+  const exoRaw = readFileSync(resolve(ROOT, 'src/assets/exosuit.glb'));
+  const exoBuf = exoRaw.buffer.slice(exoRaw.byteOffset, exoRaw.byteOffset + exoRaw.byteLength);
+  const syncRes = parseGLB(exoBuf, { inkMaterial, syncInk: true });
+  const syncCounts = countTypes(syncRes.root);
+  assert.ok(syncCounts.meshes > 0 && syncCounts.lines > 0, 'syncInk: true must attach meshes and ink synchronously');
+  console.log(`PASS: parseGLB async ink mounts all 4 GLBs in ${totalSyncMs.toFixed(1)}ms and attaches ink via inkReady`);
+}
+
+// 3. PlayerRig defers exosuit.glb fetch until ensureGLBLoaded() is called.
+{
+  const fetched = [];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+  const exoRaw = readFileSync(resolve(ROOT, 'src/assets/exosuit.glb'));
+  const exoBuf = exoRaw.buffer.slice(exoRaw.byteOffset, exoRaw.byteOffset + exoRaw.byteLength);
+  globalThis.window = {};
+  globalThis.fetch = async (url) => {
+    fetched.push(String(url));
+    return { ok: true, arrayBuffer: async () => exoBuf.slice(0) };
+  };
+  try {
+    const scene = new THREE.Scene();
+    const rig = new PlayerRig(scene, {});
+    assert.equal(fetched.length, 0, `PlayerRig constructor must not fetch GLBs, fetched: ${fetched.join(', ')}`);
+    const p1 = rig.ensureGLBLoaded();
+    const p2 = rig.ensureGLBLoaded();
+    await Promise.all([p1, p2]);
+    assert.equal(fetched.length, 1, `Expected exactly 1 deduplicated exosuit.glb fetch, got ${fetched.length}`);
+    assert.ok(fetched[0].includes('exosuit.glb'), `Expected exosuit.glb fetch, got ${fetched[0]}`);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+  }
+  console.log('PASS: PlayerRig defers exosuit.glb until ensureGLBLoaded()');
+}
+
+// 4. buildShip with autoLoad: false defers all ship GLB fetches until ensureClassLoaded().
+{
+  const fetched = [];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+  const shipRaw = readFileSync(resolve(ROOT, 'src/assets/ship_fighter.glb'));
+  const shipBuf = shipRaw.buffer.slice(shipRaw.byteOffset, shipRaw.byteOffset + shipRaw.byteLength);
+  globalThis.window = {};
+  globalThis.fetch = async (url) => {
+    fetched.push(String(url));
+    return { ok: true, arrayBuffer: async () => shipBuf.slice(0) };
+  };
+  try {
+    const m = (color = 0x9999aa) => new THREE.MeshBasicMaterial({ color });
+    const mats = new Proxy({ screens: [m(0x33ccff), m(0x33ffcc), m(0xffcc33)] }, {
+      get(target, prop) {
+        if (!(prop in target)) target[prop] = m();
+        return target[prop];
+      },
+    });
+    const scene = new THREE.Scene();
+    const ship = buildShip(scene, {
+      builder: new Builder(),
+      mats,
+      rng: rng(2024),
+      autoLoad: false,
+    }, new THREE.Vector3(0, 0, 0));
+    assert.equal(fetched.length, 0, `buildShip(autoLoad:false) must not fetch GLBs, fetched: ${fetched.join(', ')}`);
+    await ship.ensureClassLoaded('fighter');
+    assert.equal(fetched.length, 1, `Expected 1 ship_fighter.glb fetch after ensureClassLoaded, got ${fetched.length}`);
+    assert.ok(fetched[0].includes('ship_fighter.glb'), `Expected ship_fighter.glb fetch, got ${fetched[0]}`);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+  }
+  console.log('PASS: buildShip({ autoLoad: false }) defers ship GLBs until ensureClassLoaded()');
+}
+
+// 5. loadGLB deduplicates concurrent fetches for the same URL.
+{
+  let fetchCalls = 0;
+  const origFetch = globalThis.fetch;
+  const exoRaw = readFileSync(resolve(ROOT, 'src/assets/exosuit.glb'));
+  const exoBuf = exoRaw.buffer.slice(exoRaw.byteOffset, exoRaw.byteOffset + exoRaw.byteLength);
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    await new Promise((r) => setTimeout(r, 10));
+    return { ok: true, arrayBuffer: async () => exoBuf.slice(0) };
+  };
+  try {
+    const url = 'src/assets/dedup-test-exosuit.glb';
+    const [a, b] = await Promise.all([loadGLB(url), loadGLB(url)]);
+    assert.equal(fetchCalls, 1, `Expected concurrent loadGLB to share 1 fetch, got ${fetchCalls}`);
+    assert.ok(a.root && b.root && a.root !== b.root, 'Concurrent loadGLB calls should still return distinct scene groups');
+    await Promise.all([a.inkReady, b.inkReady]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  console.log('PASS: loadGLB deduplicates concurrent fetches per URL');
+}

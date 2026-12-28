@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { fbm, noise2, clamp, lerp, damp } from './util.js';
-import { ROOM, AIRLOCK } from './room.js';
-import { slabWithShaft } from './vault.js';
+import { ROOM, AIRLOCK, slabWithShaft } from './room.js';
 const AIRLOCK_X = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
 const aw = AIRLOCK.x1 - AIRLOCK.x0;
 import { HALL } from './hallway.js';
@@ -17,6 +16,25 @@ import { createFieldUniforms, tintGround } from './flora.js';
 import { paintRidges } from './horizon.js';
 
 export const PAD = { x: -4, z: -33, top: -2.25, r: 9 };
+
+export function buildStars(rng) {
+  const n = 2600;
+  const pos = new Float32Array(n * 3);
+  const nadirCut = -0.75; // ~41.4 deg from nadir
+  for (let i = 0; i < n; i++) {
+    let u;
+    do { u = rng.range(-1, 1); } while (u < nadirCut);
+    const t = rng.range(0, Math.PI * 2), rr = Math.sqrt(1 - u * u) * 880;
+    pos[i * 3] = Math.cos(t) * rr; pos[i * 3 + 1] = u * 880; pos[i * 3 + 2] = Math.sin(t) * rr;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2ecff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+  stars.layers.set(1);
+  stars.frustumCulled = false;
+  stars.renderOrder = -2;
+  return stars;
+}
 
 // One ink material shared by every landmark outline in the house ink colour.
 const LANDMARK_INK_MAT = new THREE.LineBasicMaterial({ color: 0x241c2e });

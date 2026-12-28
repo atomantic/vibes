@@ -2,7 +2,8 @@
 // is on, and the pack window (B) with its slots and workbench.
 import { isTouch } from './touchText.js';
 import { GEAR, ITEMS, TOOLS } from './inventory.js';
-import { PackView } from './packView.js';
+let packViewPromise = null;
+const loadPackView = () => (packViewPromise ??= import('./packView.js'));
 import { itemArt, frameArt } from './packArt.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +50,8 @@ export class KitHud {
     this.aimEl = $('gearAim');
     this.hurtEl = $('hurt');
     this.fire = $('fireBtn');
-    this.view = new PackView($('packBody'), pack, on);
+    this.view = null;
+    this._packArgs = [$('packBody'), pack, on];
     this.aimText = document.createElement('span');
     this.aimBar = document.createElement('span');
     this.aimBar.className = 'aim-bar';
@@ -82,7 +84,7 @@ export class KitHud {
     const cells = pack.count('cell');
     if (cells) this.shieldEl.dataset.cells = cells;
     else delete this.shieldEl.dataset.cells;
-    if (!$('packModal').hidden) this.view.draw();
+    if (!$('packModal').hidden) this.view?.draw();
   }
 
   // Every frame; touches the DOM only for what changed.
@@ -242,8 +244,22 @@ export class KitHud {
     setTimeout(() => row.remove(), 4600);
   }
 
+  preload() {
+    if (this.view) return Promise.resolve(this.view);
+    return loadPackView().then(({ PackView }) => {
+      this.view ??= new PackView(...this._packArgs);
+      return this.view;
+    });
+  }
+
   render() {
-    this.view.open();
+    if (this.view) {
+      this.view.open();
+      return;
+    }
+    this.preload().then((view) => {
+      if (!$('packModal').hidden) view.open();
+    });
   }
 }
 

@@ -2,8 +2,9 @@
 // showcase that visibly evolves as the player conquers major milestones across
 // Serath, orbit, and the Sky Run arcade.
 import * as THREE from 'three';
+import { TROPHY_POS } from './worldData.js';
 
-export const TROPHY_POS = { x: -5.0, y: 0, z: 7.25 };
+export { TROPHY_POS };
 
 export const TROPHY_SPECS = [
   { id: 'vespera', name: 'Vespera Moonlet', color: 0xffa6e6, check: (c) => c.milestones.has('vespera') },

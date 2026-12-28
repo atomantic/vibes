@@ -385,18 +385,32 @@ export class PlayerRig {
 
     scene?.add(this.root);
 
-    // Asynchronously upgrade procedural meshes with our Blender-sculpted AAA GLB when in browser!
-    if (glbUrl && typeof fetch === 'function' && typeof window !== 'undefined') {
-      loadGLB(glbUrl, this._glbOpts())
-        .then((res) => this._mountGLBParts(res.parts))
-        .catch(() => false);
-    }
+    // Defer fetching the sculpted Exo-Suit GLB until third-person view, photo mode,
+    // or a first-person tool needs suit_fp_arms; procedural fallback meshes cover the meantime.
+    this._glbUrl = glbUrl;
+    this._glbPromise = null;
   }
 
-  _glbOpts() {
+  ensureGLBLoaded() {
+    if (this.glbLoaded) return Promise.resolve(true);
+    if (this._glbPromise) return this._glbPromise;
+    if (!this._glbUrl || typeof fetch !== 'function' || typeof window === 'undefined') {
+      return Promise.resolve(false);
+    }
+    this._glbPromise = loadGLB(this._glbUrl, this._glbOpts())
+      .then((res) => this._mountGLBParts(res.parts))
+      .catch(() => {
+        this._glbPromise = null;
+        return false;
+      });
+    return this._glbPromise;
+  }
+
+  _glbOpts({ syncInk = false } = {}) {
     return {
       inkMaterial: this._toon?.ink || null,
       inkAngle: 46,
+      syncInk,
       materialMap: (name) => {
         if (name.includes('visor')) return { material: this.mats.visorGlow, layer: 1, ink: false };
         if (name.includes('accent')) return { material: this.mats.accent, layer: 0, ink: true };
@@ -409,7 +423,7 @@ export class PlayerRig {
 
   /** Synchronously parse & mount an already-loaded GLB ArrayBuffer (used by tests or custom rigs). */
   loadFromBuffer(buffer) {
-    const res = parseGLB(buffer, this._glbOpts());
+    const res = parseGLB(buffer, this._glbOpts({ syncInk: true }));
     return this._mountGLBParts(res.parts);
   }
 
@@ -509,6 +523,10 @@ export class PlayerRig {
     this.root.visible = showWhole || showLowerFp;
     this.upperBody.visible = showWhole;
     this.fpArms.visible = visible && controls.mode === 'walk' && !thirdPerson && Boolean(tool);
+
+    if ((showWhole || this.fpArms.visible) && !this.glbLoaded && !this._glbPromise) {
+      this.ensureGLBLoaded();
+    }
 
     if (!this.root.visible) return;
 

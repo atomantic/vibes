@@ -1,8 +1,52 @@
 import * as THREE from 'three';
 import { wallFrame, decorateWall, screen, pipeH } from './greebles.js';
-import { LIFT, slabWithShaft, hatchFloor } from './vault.js';
+import { LIFT, SHAFT_R } from './worldData.js';
 import { arcadeCabinet } from './props.js';
 import { placard } from './kestrel.js';
+
+const TAU = Math.PI * 2;
+
+// A flat slab in the shape of a ring, or of a slice of one; its top is at y = h.
+export function ringSlab(r0, r1, h, a0 = 0, a1 = TAU, curveSegments = 40) {
+  const s = new THREE.Shape();
+  if (a1 - a0 >= TAU) {
+    s.absarc(0, 0, r1, 0, TAU, false);
+    if (r0 > 0) s.holes.push(new THREE.Path().absarc(0, 0, r0, 0, TAU, true));
+  } else {
+    s.absarc(0, 0, r1, a0, a1, false);
+    if (r0 > 0) s.absarc(0, 0, r0, a1, a0, true);
+  }
+  const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments });
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+
+// A rectangular slab with the lift shaft cut through it; its top is at y = top.
+export function slabWithShaft(w, d, h, top, r = SHAFT_R + 0.3) {
+  const s = new THREE.Shape([new THREE.Vector2(-w / 2, -d / 2), new THREE.Vector2(w / 2, -d / 2), new THREE.Vector2(w / 2, d / 2), new THREE.Vector2(-w / 2, d / 2)]);
+  s.holes.push(new THREE.Path().absarc(LIFT.x, -LIFT.z, r, 0, TAU, true));
+  const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 40 });
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, top - h, 0);
+  return g;
+}
+
+// The bay floor around the lift: four plates cut to the shaft, and a collar.
+export function hatchFloor(b, mats) {
+  const cut = SHAFT_R + 0.32, a0 = Math.asin(0.04 / cut);
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    const pts = [[0.04, 2.96], [2.96, 2.96], [2.96, 0.04]];
+    for (let k = 0; k <= 12; k++) { const a = a0 + (Math.PI / 2 - 2 * a0) * k / 12; pts.push([Math.cos(a) * cut, Math.sin(a) * cut]); }
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x * sx, y * sy))), { depth: 0.12, bevelEnabled: false });
+    g.rotateX(-Math.PI / 2);
+    b.add(g.translate(LIFT.x, -0.12, LIFT.z), mats.floor, { angle: 30 });
+  }
+  b.add(ringSlab(LIFT.r + 0.02, cut - 0.03, 0.12).translate(LIFT.x, -0.115, LIFT.z), mats.frame, { angle: 50 });
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 + 0.35;
+    b.add(ringSlab(LIFT.r + 0.1, cut - 0.12, 0.012, a, a + 0.87, 10).translate(LIFT.x, 0.005, LIFT.z), mats.stripes, { ink: false });
+  }
+}
 
 export const ROOM = { W: 18, D: 16, H: 5.2, T: 0.4 };
 export const DOOR = { z0: 1.0, z1: 3.4, h: 2.8, x: -9 };

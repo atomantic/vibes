@@ -1,7 +1,12 @@
 import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
 import { SYNTH_CHANNELS } from './toys.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
-import { renderReceiver } from './receiver.js';
+let renderReceiverFn = null;
+let receiverModPromise = null;
+const loadReceiver = () => (receiverModPromise ??= import('./receiver.js').then((m) => {
+  renderReceiverFn = m.renderReceiver;
+  return m;
+}));
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
 import { trapFocus, releaseFocus, keepFocus } from './focusTrap.js';
@@ -1383,6 +1388,10 @@ export class UI {
     if (this.goalBar.hidden !== hide) this.goalBar.hidden = hide;
   }
 
+  preloadReceiver() {
+    return loadReceiver();
+  }
+
   openReceiver() {
     this.setCodexTab('lastLight');
     this.toggleCodex(true);
@@ -1885,7 +1894,15 @@ export class UI {
     ].map(([a, b, lbl]) => `<div class="stat-box"><div class="stat-num">${a}/${b}</div><div class="stat-lbl">${lbl}</div></div>`).join('');
 
     if (this.codexTab === 'lastLight') {
-      renderReceiver(this.codexBody, codex, this.handlers.onReceiver);
+      if (renderReceiverFn) {
+        renderReceiverFn(this.codexBody, codex, this.handlers.onReceiver);
+      } else {
+        loadReceiver().then(({ renderReceiver }) => {
+          if (this.codexTab === 'lastLight' && this.codexModal && !this.codexModal.hidden) {
+            renderReceiver(this.codexBody, codex, this.handlers.onReceiver);
+          }
+        });
+      }
       return;
     }
     if (this.codexTab === 'missions' && missionState) {
@@ -2193,7 +2210,10 @@ export class UI {
     const shell = this.panel?.querySelector('.hub-shell');
     if (shell) shell.scrollTop = 0;
     if (body) body.scrollTop = 0;
-    if (tab === 'starship') this.renderStarshipHangar();
+    if (tab === 'starship') {
+      this.renderStarshipHangar();
+      this.handlers.onHangarOpen?.();
+    }
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
   }
 

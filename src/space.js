@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { noise2, rng as makeRng } from './util.js';
+import { buildStars } from './outside.js';
+
+export { buildStars };
 
 function rock(r, radius, detail, index) {
   let g = new THREE.IcosahedronGeometry(radius, detail);
@@ -328,24 +331,7 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
 
 // Stars that live inside the sky rig so they follow the camera.
 // Skips stars within ~40 deg of the nadir so none ever draw over Serath.
-export function buildStars(rng) {
-  const n = 2600;
-  const pos = new Float32Array(n * 3);
-  const nadirCut = -0.75; // ~41.4 deg from nadir
-  for (let i = 0; i < n; i++) {
-    let u;
-    do { u = rng.range(-1, 1); } while (u < nadirCut);
-    const t = rng.range(0, Math.PI * 2), rr = Math.sqrt(1 - u * u) * 880;
-    pos[i * 3] = Math.cos(t) * rr; pos[i * 3 + 1] = u * 880; pos[i * 3 + 2] = Math.sin(t) * rr;
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const stars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2ecff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
-  stars.layers.set(1);
-  stars.frustumCulled = false;
-  stars.renderOrder = -2;
-  return stars;
-}
+// Stars now live in src/outside.js and are re-exported above.
 
 function planetTexture(r) {
   const w = 512, h = 256;

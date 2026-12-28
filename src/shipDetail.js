@@ -28,7 +28,7 @@ function mergeInk(root, bank) {
 
 // Draw each rigid airframe surface with as few calls as its materials allow.
 // Run after bakeHull(); the shared materials stay, so themes still apply.
-export function mergeSurfaces(root) {
+export function mergeSurfaces(root, { keepGeometries = null } = {}) {
   root.updateMatrixWorld(true);
   const toRoot = root.matrixWorld.clone().invert();
   const bins = new Map();
@@ -42,14 +42,16 @@ export function mergeSurfaces(root) {
     bins.get(key).push(mesh);
   });
   for (const meshes of bins.values()) {
-    const merged = mergeGeometries(meshes.map((m) => m.geometry.applyMatrix4(m.matrixWorld.clone().premultiply(toRoot))));
+    const transformed = meshes.map((m) => m.geometry.clone().applyMatrix4(m.matrixWorld.clone().premultiply(toRoot)));
+    const merged = mergeGeometries(transformed);
+    for (const g of transformed) g.dispose();
     const mesh = new THREE.Mesh(merged, meshes[0].material);
     mesh.layers.mask = meshes[0].layers.mask;
     mesh.castShadow = meshes[0].castShadow;
     mesh.receiveShadow = meshes[0].receiveShadow;
     for (const m of meshes) {
       m.removeFromParent();
-      m.geometry.dispose();
+      if (!keepGeometries || !keepGeometries.has(m.geometry)) m.geometry.dispose();
     }
     root.add(mesh);
   }

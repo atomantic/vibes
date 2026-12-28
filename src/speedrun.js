@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import { ROOM, DOOR, AIRLOCK } from './room.js';
 import { HALL } from './hallway.js';
 import { POD } from './annex.js';
-import { ORBIT, DECK, ZONES } from './starship.js';
+import { ORBIT, DECK, ZONES, VAULT, LIFT } from './worldData.js';
 import { PAD, LANDMARK_EXCLUSIONS, groundHeight } from './outside.js';
-import { VAULT, LIFT } from './vault.js';
 import { CRYSTAL_HZ } from './codex.js';
 import { CALIBRATION_ROUNDS } from './toys.js';
 

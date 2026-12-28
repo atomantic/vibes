@@ -7,40 +7,12 @@
 // Pure Three.js + optional localStorage persistence with zero runtime deps.
 import * as THREE from 'three';
 import { storage } from './storage.js';
+import { TECH_RECIPES } from './worldData.js';
+
+export { TECH_RECIPES };
 
 const STORAGE_KEY = 'solistation-base-v1';
 const MAX_ITEMS = 12;
-
-export const TECH_RECIPES = {
-  beacon: {
-    id: 'beacon',
-    name: 'Waypoint Beacon',
-    note: 'Tall sky-flare marker shown on your compass.',
-    cost: { ferrite: 15 },
-    color: 0x8ef4ff,
-  },
-  pylon: {
-    id: 'pylon',
-    name: 'Solar Shield Pylon',
-    note: '16 m dome rapidly recharging shield, jetpack & Exo-Dash.',
-    cost: { ferrite: 20, quartz: 15 },
-    color: 0x7fffe0,
-  },
-  miner: {
-    id: 'miner',
-    name: 'Auto-Harvester Rig',
-    note: 'Passively extracts Quartz & Sungold whenever you pass by.',
-    cost: { ferrite: 25, beryl: 15 },
-    color: 0xffd24a,
-  },
-  jumppad: {
-    id: 'jumppad',
-    name: 'Portable Jump-Pad',
-    note: 'Launches Exo-Suit or Rover skyward anywhere on Serath.',
-    cost: { ferrite: 20, sungold: 10 },
-    color: 0xff8ad8,
-  },
-};
 
 function buildTechMesh(kind, mats) {
   const g = new THREE.Group();

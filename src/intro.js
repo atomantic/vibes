@@ -2,7 +2,7 @@
 // glass, puts the power back on and rides the lift up into the bay. It runs on
 // the game clock from stepSimulation(), so pausing holds it.
 import * as THREE from 'three';
-import { VAULT, LIFT } from './vault.js';
+import { VAULT, LIFT } from './worldData.js';
 import { TERMINAL, WAKING } from './story.js';
 import { clamp, damp, lerp } from './util.js';
 

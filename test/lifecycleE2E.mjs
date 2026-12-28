@@ -804,6 +804,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     && afterRecoveryReset.baseItems === 0,
     JSON.stringify(afterRecoveryReset));
 
+  await ev('window.__lilac.ensureAllSubsystems?.()');
   checks.push(...await ev(`(${flyFrontier.toString()})()`));
   checks.push(...await ev(`(${syncAcrossTabs.toString()})(${JSON.stringify(CODEX_KEY)})`));
 

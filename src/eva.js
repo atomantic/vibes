@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { noGlow } from './builder.js';
 import { gap, misses, Detour } from './guide.js';
+import { TETHER_MAX, HULL_NODE_IDS } from './worldData.js';
+
+export { TETHER_MAX, HULL_NODE_IDS };
 
 // Spacewalk outside the Shearwater. The suit is a free-flying thruster pack on a
 // tether: collisions are ray tests against the real exterior hull meshes, and
@@ -8,7 +11,6 @@ import { gap, misses, Detour } from './guide.js';
 
 const SUIT_RADIUS = 0.75;
 const LAMP_OFFSET = new THREE.Vector3(0.4, -0.1, -0.4); // the lamp's light, from the helmet camera
-export const TETHER_MAX = 120;
 
 // Each node is placed by firing a ray at the hull from outside, so it always
 // sits on the actual surface whatever the hull geometry is.
@@ -19,7 +21,6 @@ const NODE_SPECS = [
   { id: 'keel', name: 'Ventral Keel', from: [2, -40, 0.5], dir: [0, 1, 0] },
   { id: 'aft', name: 'Engineering Block', from: [-21.5, 2, 40], dir: [0, 0, -1] },
 ];
-export const HULL_NODE_IDS = NODE_SPECS.map((n) => n.id);
 
 // The ship as two boxes, the hull and the flight deck on its starboard side, and
 // points in the open all round them, for finding a way from one side to another.

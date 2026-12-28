@@ -351,12 +351,14 @@ export class WorldMap {
       addObstacle(wx, wy, 5);
       queueLabel('Glimmers', wx, wy, '#ffe58a', { priority: 5, radius: 5 });
     }
-    const [lx, ly] = toMap(leviathan.pos.x, leviathan.pos.z);
-    if (lx > 0 && ly > 0 && lx < SIZE && ly < SIZE) {
-      g.save(); g.translate(lx, ly); g.rotate(-leviathan.yaw);
-      g.fillStyle = '#ffb2df'; g.beginPath(); g.ellipse(-30, 0, 44, 9, 0, 0, Math.PI * 2); g.fill();
-      g.beginPath(); g.moveTo(-6, 0); g.lineTo(-36, 34); g.lineTo(-26, 0); g.lineTo(-36, -34); g.fill(); g.restore();
-      queueLabel('The Leviathan', lx, ly, '#ffd3ee', { priority: 5, radius: 8 });
+    if (leviathan) {
+      const [lx, ly] = toMap(leviathan.pos.x, leviathan.pos.z);
+      if (lx > 0 && ly > 0 && lx < SIZE && ly < SIZE) {
+        g.save(); g.translate(lx, ly); g.rotate(-leviathan.yaw);
+        g.fillStyle = '#ffb2df'; g.beginPath(); g.ellipse(-30, 0, 44, 9, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.moveTo(-6, 0); g.lineTo(-36, 34); g.lineTo(-26, 0); g.lineTo(-36, -34); g.fill(); g.restore();
+        queueLabel('The Leviathan', lx, ly, '#ffd3ee', { priority: 5, radius: 8 });
+      }
     }
     const [ux, uy] = toMap(clamp(player.x, VIEW.x - VIEW.half + 8, VIEW.x + VIEW.half - 8), clamp(player.z, VIEW.z - VIEW.half + 8, VIEW.z + VIEW.half - 8));
     g.save(); g.translate(ux, uy); g.rotate(-yaw);
