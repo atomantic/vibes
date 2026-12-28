@@ -509,7 +509,7 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
+    bindClick('photoExitBtn', () => this.togglePhotoMode(false));
     bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
@@ -2228,12 +2228,15 @@ export class UI {
   togglePhotoMode(force) {
     this.photoMode = force ?? !this.photoMode;
     document.body.classList.toggle('photo-mode', this.photoMode);
-    // Photo Mode hides the HUD with visibility, so a focused HUD button would
-    // strand focus on an invisible element. Move it to the scene instead.
+    // Photo Mode hides the HUD with visibility, and exiting hides #photoCapture;
+    // move focus to the scene before hiding so focus is never stranded on an invisible control.
     const active = document.activeElement;
     if (this.photoMode && active && active !== document.body && getComputedStyle(active).visibility === 'hidden') {
       active.blur();
-      this.$('scene')?.focus();
+      this.$('scene')?.focus({ preventScroll: true });
+    } else if (!this.photoMode && active && this.photoCaptureStrip?.contains(active)) {
+      active.blur();
+      this.$('scene')?.focus({ preventScroll: true });
     }
     if (this.photoCaptureStrip) this.photoCaptureStrip.setAttribute('aria-hidden', String(!this.photoMode));
     for (const id of ['photoCaptureBtn', 'photoExitBtn', 'photoFilterBtn', 'photoSun', 'photoFov']) {

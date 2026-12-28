@@ -921,6 +921,56 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       && captureFailure.throwShown && captureFailure.throwError && captureFailure.throwText === 'CAPTURE FAILED' && captureFailure.throwToastHidden
       && captureFailure.invalidShown && captureFailure.invalidError && captureFailure.invalidText === 'CAPTURE FAILED' && captureFailure.invalidToastHidden,
     JSON.stringify(captureFailure));
+
+  // Photo Mode exit: adjusting #photoSun then pressing Escape releases focus to #scene and restores movement keys.
+  await ev(`(() => {
+    window.__lilac.ui.togglePhotoMode(true);
+    const sun = document.getElementById('photoSun');
+    sun.focus();
+    sun.value = '0.85';
+    sun.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await key('Escape');
+  const afterSunExit = await ev(`(() => {
+    const strip = document.getElementById('photoCapture');
+    const target = document.activeElement || window;
+    target.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+    const wDown = window.__lilac.controls.keys.has('KeyW');
+    target.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+    return {
+      photoMode: window.__lilac.ui.photoMode,
+      active: document.activeElement?.id,
+      ariaHidden: strip?.getAttribute('aria-hidden'),
+      visibility: strip ? getComputedStyle(strip).visibility : '',
+      wDown,
+    };
+  })()`);
+  check('lifecycle: exiting Photo Mode via Escape from #photoSun restores focus to #scene and movement keys',
+    !afterSunExit.photoMode && afterSunExit.active === 'scene'
+      && afterSunExit.ariaHidden === 'true' && afterSunExit.visibility === 'hidden' && afterSunExit.wDown,
+    JSON.stringify(afterSunExit));
+
+  // Photo Mode exit: clicking #photoExitBtn blurs it, focuses #scene, and lets Space queue a jump.
+  const afterBtnExit = await ev(`(() => {
+    window.__lilac.ui.togglePhotoMode(true);
+    const btn = document.getElementById('photoExitBtn');
+    btn.focus();
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    window.__lilac.controls.jumpQueued = false;
+    const target = document.activeElement || window;
+    target.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+    const jumped = window.__lilac.controls.jumpQueued;
+    target.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+    window.__lilac.controls.jumpQueued = false;
+    return {
+      photoMode: window.__lilac.ui.photoMode,
+      active: document.activeElement?.id,
+      jumped,
+    };
+  })()`);
+  check('lifecycle: clicking #photoExitBtn releases focus to #scene and lets Space jump',
+    !afterBtnExit.photoMode && afterBtnExit.active === 'scene' && afterBtnExit.jumped,
+    JSON.stringify(afterBtnExit));
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu to reopen');
   await click('pauseResume');
