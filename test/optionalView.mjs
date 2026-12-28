@@ -260,7 +260,7 @@ console.log('optionalView: terminal GLB/module failures, visible fallback, healt
     // Required orbital saved-position restoration and persisted base mount
     // intentionally still reject; only the optional background call is safe.
     assert.match(piece('async function ensureRealmForPosition(', '\n}'), /await ensureOrbital\(\)/);
-    assert.match(src, /if \(!speedrunActive && storage\.getItem\('solistation-base-v1'\)\.value\) \{\s*await ensureBaseBuild\(\)/);
+    assert.match(src, /if \(!speedrunActive && storage\.getItem\(BASE_SAVE_KEY\)\.value\) \{\s*await ensureBaseBuild\(\)/);
     await assert.rejects(ensure.Orbital(), /module missing/);
   } finally {
     process.off('unhandledRejection', onUnhandled);

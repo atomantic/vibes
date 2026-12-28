@@ -265,7 +265,6 @@ function makeDomError(name, message = name) {
   const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(source, /const BASE_SAVE_KEY = 'solistation-base-v1';/);
   assert.match(source, /if \(baseBuild\) baseBuild\.clearAll\(\);\s*else if \(!speedrunActive\) storage\.removeItem\(BASE_SAVE_KEY\);/);
-  assert.match(source, /storage\.getItem\(BASE_SAVE_KEY\)\.value/);
 }
 
 // --- 9. Static markup contract for dynamic badge & recovery banner -----------
