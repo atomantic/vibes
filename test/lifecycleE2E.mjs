@@ -116,7 +116,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
   const press = (code) => ev(`window.dispatchEvent(new KeyboardEvent('keydown', { code: ${JSON.stringify(code)}, bubbles: true, cancelable: true }))`);
   const click = (id) => ev(`document.getElementById(${JSON.stringify(id)}).click()`);
-  const visible = (id) => ev(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return Boolean(e) && !e.hidden && e.offsetParent !== null; })()`);
+  const visible = (id) => ev(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return Boolean(e) && !e.hidden && (e.checkVisibility ? e.checkVisibility({ visibilityProperty: true }) : e.getClientRects().length > 0); })()`);
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
@@ -582,12 +582,34 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
         intersectsTabs,
       };
     })()`);
+    const wrapsPanel = async () => {
+      const n = await ev(`import('/src/focusTrap.js').then((m) => {
+        const f = m.focusableIn(document.getElementById('panel'));
+        window.__ends = [f[0], f[f.length - 1]];
+        f[f.length - 1]?.focus();
+        return f.length;
+      })`);
+      const at = (i) => ev(`(() => { const a = document.activeElement; return { ok: a === window.__ends[${i}], el: a?.id || a?.tagName }; })()`);
+      await key('Tab');
+      const fwd = await at(0);
+      // Focusing an off-screen selected tab scrolls .hub-tabs and can reveal #hubTabPrev
+      // ahead of it in document order; settle scroll listeners and re-anchor Shift+Tab on f[0].
+      await ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+      await ev(`import('/src/focusTrap.js').then((m) => {
+        const f = m.focusableIn(document.getElementById('panel'));
+        window.__ends[1] = f[f.length - 1];
+        f[0]?.focus({ preventScroll: true });
+      })`);
+      await key('Tab', { shift: true });
+      const back = await at(1);
+      return { ok: n > 1 && fwd.ok && back.ok, detail: `${n} tabbable: Tab -> ${fwd.el}, Shift+Tab -> ${back.el}` };
+    };
     await stepHubTabsToLimit('hubTabNext', activate, 1);
     await waitFor(`document.getElementById('hubTabNext').hidden && !document.getElementById('hubTabPrev').hidden`, 'hubTabNext hidden at right overflow limit', 8000);
     const rightFocusIn = await focusIn('panel');
     const rightFocused = await focused();
     const rightVis = await focusedVisibleInViewport();
-    const rightWrap = await wraps('panel');
+    const rightWrap = await wrapsPanel();
     check(
       'lifecycle: stepping hubTabNext to right limit with Enter keeps visible focus in Hub and preserves Tab wrap',
       rightFocusIn && rightFocused !== 'BODY' && rightFocused !== 'hubTabNext' && rightVis.ok && rightVis.scrollLeft >= rightVis.maxScroll - 2 && rightWrap.ok,
@@ -599,7 +621,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const leftFocusIn = await focusIn('panel');
     const leftFocused = await focused();
     const leftVis = await focusedVisibleInViewport();
-    const leftWrap = await wraps('panel');
+    const leftWrap = await wrapsPanel();
     check(
       'lifecycle: stepping hubTabPrev to left limit with Space keeps visible focus in Hub and preserves Tab wrap',
       leftFocusIn && leftFocused !== 'BODY' && leftFocused !== 'hubTabPrev' && leftVis.ok && leftVis.scrollLeft <= 2 && leftWrap.ok,
