@@ -2067,7 +2067,7 @@ export class UI {
 
     if (this.codexTab === 'zones') {
       const wpHtml = waypoints.map((w) =>
-        `<button class="wp-btn${codex.pinnedWaypoint === w.id ? ' active' : ''}" data-wp="${w.id}" type="button">${codex.pinnedWaypoint === w.id ? '★ ' : ''}${w.label}</button>`
+        `<button class="wp-btn${codex.pinnedWaypoint === w.id ? ' active' : ''}" data-wp="${w.id}" aria-pressed="${codex.pinnedWaypoint === w.id}" type="button">${codex.pinnedWaypoint === w.id ? '★ ' : ''}${w.label}</button>`
       ).join('');
       const groupsHtml = ZONE_GROUPS.map((grp) => {
         const chips = grp.ids.map((id) => {
