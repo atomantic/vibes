@@ -868,6 +868,94 @@ const everything = (active) => {
     oscs[3].onended();
     assert.ok(nodes.every((n) => n.disconnected), 'roost cleanup disconnects all nodes');
   }
+
+  // Refactored helper families: chimetree, compass, driftstone, milestone, kite, goalScore
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('chimetree', { pitch: 1 });
+    assert.equal(oscs.length, 6, 'chimetree builds knock, 4 cascade voices, and low anchor');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'sine', 'sine', 'sine', 'triangle'], 'chimetree waveforms match');
+    assert.deepEqual(oscs.slice(1, 5).map((o) => o.frequency.eff), [587.33, 880.0, 1174.66, 1568.0], 'chimetree cascade frequencies match');
+    assert.deepEqual(oscs.slice(1, 5).map((o) => o.detune.last), [-9, -3, 3, 9], 'chimetree schedules exact set detune automation');
+    assert.ok(oscs[0].detune.last === undefined && oscs[5].detune.last === undefined, 'chimetree knock and anchor omit detune');
+    assert.ok(Math.abs(oscs[4].stopTime - (now + 0.12 + 3 * 0.13 + 1.0)) < 1e-9, 'chimetree cascade stop time matches');
+    oscs[4].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'chimetree cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('compass', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'compass builds tick, anchor, 2 cascade voices, and breath');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'triangle', 'sine', 'sine', 'sine'], 'compass waveforms match');
+    assert.deepEqual(oscs.slice(2, 4).map((o) => o.frequency.eff), [293.66, 440.0], 'compass cascade frequencies match');
+    assert.deepEqual(oscs.slice(2, 4).map((o) => o.detune.eff), [-3, 3], 'compass applies constant numeric detune offsets');
+    assert.ok(oscs.slice(2, 4).every((o) => o.detune.last === undefined), 'compass does not schedule set detune automation');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.15 + 0.16 + 0.95)) < 1e-9, 'compass cascade stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'compass cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('driftstone', { pitch: 1 });
+    assert.equal(oscs.length, 4, 'driftstone builds notch and 3 triangle ladder voices');
+    assert.ok(oscs.every((o) => o.type === 'triangle'), 'driftstone uses triangle oscillators');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.frequency.eff), [523.25, 659.25, 784.0], 'driftstone ladder frequencies match');
+    assert.deepEqual(oscs.slice(1, 4).map((o) => o.detune.last), [-7, 0, 7], 'driftstone schedules exact set detune automation');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 0.06 + 2 * 0.09 + 1.35)) < 1e-9, 'driftstone ladder stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'driftstone cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('milestone', { pitch: 1 });
+    assert.equal(oscs.length, 5, 'milestone builds anchor, 3 triad voices, and shimmer');
+    assert.deepEqual(oscs.map((o) => o.type), ['sine', 'triangle', 'triangle', 'triangle', 'sine'], 'milestone waveforms match');
+    assert.deepEqual(oscs.map((o) => o.frequency.eff), [196, 392, 523.25, 659.25, 783.99], 'milestone frequencies match');
+    assert.ok(oscs.every((o) => o.detune.last === undefined && o.detune.eff === 0), 'milestone omits detune');
+    assert.ok(Math.abs(oscs[0].stopTime - (now + 1.5)) < 1e-9, 'milestone anchor stop time matches');
+    assert.ok(Math.abs(oscs[4].stopTime - (now + 0.30 + 1.15)) < 1e-9, 'milestone shimmer stop time matches');
+    oscs[0].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'milestone cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('kite', { pitch: 1 });
+    const bufs = nodes.filter((n) => n.kind === 'buf');
+    assert.equal(oscs.length, 4, 'kite builds 3 whistle cascade voices and swell');
+    assert.ok(oscs.every((o) => o.type === 'sine'), 'kite uses sine oscillators');
+    assert.deepEqual(oscs.slice(0, 3).map((o) => o.frequency.eff), [1318.5 * 1.5, 1760.0 * 1.5, 2637.0 * 1.5], 'kite whistle pitch sweeps match');
+    assert.equal(oscs[3].frequency.eff, 659.25, 'kite swell frequency matches');
+    assert.ok(oscs.every((o) => o.detune.last === undefined && o.detune.eff === 0), 'kite omits detune');
+    assert.equal(bufs.length, 1, 'kite builds one pink-noise sweep');
+    assert.ok(Math.abs(bufs[0].stopTime - (now + 0.90)) < 1e-9, 'kite preserves explicit noise stop time');
+    assert.ok(Math.abs(oscs[2].stopTime - (now + 0.10 + 2 * 0.09 + 0.75)) < 1e-9, 'kite cascade stop time matches');
+    oscs[2].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'kite cleanup disconnects all nodes');
+  }
+
+  {
+    const now = ctx.currentTime;
+    const { nodes, oscs } = playCue('goalScore', { pitch: 1 });
+    assert.equal(oscs.length, 4, 'goalScore builds 4 arpeggio voices');
+    assert.deepEqual(oscs.map((o) => o.type), ['triangle', 'sine', 'triangle', 'sine'], 'goalScore alternates triangle/sine');
+    assert.deepEqual(oscs.map((o) => o.frequency.eff), [523.25, 659.25, 783.99, 1046.5], 'goalScore frequencies match');
+    assert.ok(oscs.every((o) => o.detune.last === undefined && o.detune.eff === 0), 'goalScore omits detune');
+    assert.ok(Math.abs(oscs[3].stopTime - (now + 3 * 0.055 + 0.68)) < 1e-9, 'goalScore final stop time matches');
+    oscs[3].onended();
+    assert.ok(nodes.every((n) => n.disconnected), 'goalScore cleanup disconnects all nodes');
+
+    const ch = playCue('chapterComplete', { pitch: 1 });
+    assert.equal(ch.oscs.length, 5, 'chapterComplete builds 5 arpeggio voices');
+    assert.deepEqual(ch.oscs.map((o) => o.type), ['triangle', 'sine', 'triangle', 'sine', 'triangle'], 'chapterComplete alternates triangle/sine');
+    assert.deepEqual(ch.oscs.map((o) => o.frequency.eff), [349.23, 440, 523.25, 659.25, 783.99], 'chapterComplete frequencies match');
+    assert.ok(Math.abs(ch.oscs[4].stopTime - (now + 4 * 0.095 + 0.68)) < 1e-9, 'chapterComplete final stop time matches');
+    ch.oscs[4].onended();
+    assert.ok(ch.nodes.every((n) => n.disconnected), 'chapterComplete cleanup disconnects all nodes');
+  }
 }
 
 // --- Web Audio compatibility fallbacks & graceful disable -------------------
