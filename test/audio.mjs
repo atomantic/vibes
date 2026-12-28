@@ -1061,18 +1061,218 @@ const everything = (active) => {
     // 4. Missing both AudioContext and webkitAudioContext disables cleanly
     globalThis.window = {};
     const missing = new Sound();
+    const missingReasons = [];
+    missing.setUnavailableHandler((reason) => missingReasons.push(reason));
     missing.unlock();
     assert.equal(missing.disabled, true, 'Sound disables when no AudioContext is available');
     assert.equal(missing.ctx, null, 'no AudioContext is created when Web Audio is unavailable');
     assert.equal(missing.unlocked, false, 'Sound does not unlock without Web Audio');
+    assert.equal(missing.unavailableReason, 'AudioContext not supported', 'exposes unavailableReason');
+    assert.deepEqual(missingReasons, ['AudioContext not supported'], 'notifies unavailable handler once');
     assert.equal(warnings.length, 1, 'warns once when Web Audio is unavailable');
+    missing.unlock();
     missing.update({ zone: 'bay', camera: testCam });
     missing.play('scan');
     assert.equal(warnings.length, 1, 'subsequent calls stay silent after disabling');
+    assert.equal(missingReasons.length, 1, 'unavailable handler is not re-fired');
+
+    // 5. AudioContext constructor throwing disables cleanly and never retries
+    let attempts = 0;
+    globalThis.window = {
+      AudioContext: class BrokenCtx {
+        constructor() {
+          attempts++;
+          throw new Error('Hardware audio blocked');
+        }
+      },
+    };
+    const broken = new Sound();
+    const brokenReasons = [];
+    broken.setUnavailableHandler((reason) => brokenReasons.push(reason));
+    broken.unlock();
+    broken.unlock();
+    broken.update({ zone: 'bay', camera: testCam });
+    assert.equal(attempts, 1, 'failed AudioContext is never re-created');
+    assert.equal(broken.disabled, true, 'Sound disables when AudioContext throws');
+    assert.equal(broken.unavailableReason, 'Hardware audio blocked', 'captures thrown error reason');
+    assert.deepEqual(brokenReasons, ['Hardware audio blocked'], 'notifies unavailable handler on throw');
+    // Late handler registration still receives the already-disabled state.
+    const lateReasons = [];
+    broken.setUnavailableHandler((reason) => lateReasons.push(reason));
+    assert.deepEqual(lateReasons, ['Hardware audio blocked'], 'late handler receives current unavailable state');
   } finally {
     globalThis.window = savedWindow;
     console.warn = savedWarn;
   }
+}
+
+// --- Pause ducking: propulsion silences, ambience & music duck, menu cues work ---
+{
+  const s = fresh();
+  const rover = { speed: 18, throttle: 0.9, boosting: true, drifting: false, airborne: false };
+  const shuttle = { thrust: 0.85, space: 0.1, landed: false, boosting: true, cockpit: false };
+  const crystal = { dist: 5, scanned: false, freq: 440, x: 1, y: 1, z: 1 };
+  const horn = { active: true, dist: 5, x: 2, y: 0, z: 2 };
+  const frost = { active: true, fade: 0.9 };
+
+  // Build up active beds, vehicles, EVA, lazy voices, and fallback pad across frames
+  for (let i = 0; i < 40; i++) {
+    s.ctx.currentTime += 1 / 30;
+    s.update({
+      zone: 'outdoors',
+      camera,
+      rover,
+      shuttle,
+      evaThrust: 0.8,
+      crystal,
+      horn,
+      frost,
+      paused: false,
+    });
+  }
+  const activeWind = s._nodes.windBus.gain.eff;
+  const activeRover = s._nodes.roverBus.gain.eff;
+  const activeThruster = s._nodes.thrusterBus.gain.eff;
+  const activeEva = s._nodes.evaBus.gain.eff;
+  const activePad = s._nodes.musicBus.gain.eff;
+  const activeCrystal = s.crystalHum.gain;
+  const activeHorn = s.hornHum.gain;
+  const activeFrost = s.frostHum.gain;
+  assert.ok(activeWind > 0.1, 'wind bed is active before pause');
+  assert.ok(activeRover > 0.1, 'rover motor is active before pause');
+  assert.ok(activeThruster > 0.1, 'shuttle thruster is active before pause');
+  assert.ok(activeEva > 0.1, 'EVA pack is active before pause');
+  assert.ok(activePad > 0.05, 'fallback music pad is active before pause');
+  assert.ok(activeCrystal > 0.02 && activeHorn > 0.005 && activeFrost > 0.005, 'lazy voices are active before pause');
+
+  // Pause: vehicle/thruster/EVA buses ramp to 0; ambience, lazy voices & pad duck
+  s.ctx.currentTime += 1 / 30;
+  s.update({
+    zone: 'outdoors',
+    camera,
+    rover,
+    shuttle,
+    evaThrust: 0.8,
+    crystal,
+    horn,
+    frost,
+    paused: true,
+  });
+  assert.equal(s._nodes.roverBus.gain.eff, 0, 'roverBus ramps to 0 while paused');
+  assert.equal(s._nodes.thrusterBus.gain.eff, 0, 'thrusterBus ramps to 0 while paused');
+  assert.equal(s._nodes.evaBus.gain.eff, 0, 'evaBus ramps to 0 while paused');
+  assert.ok(s._nodes.windBus.gain.eff > 0 && s._nodes.windBus.gain.eff < activeWind * 0.5, 'windBus ducks while paused');
+  assert.ok(s._nodes.musicBus.gain.eff > 0 && s._nodes.musicBus.gain.eff < activePad * 0.5, 'fallback musicBus pad ducks while paused');
+  assert.ok(s.crystalHum.gain < activeCrystal * 0.5, 'crystal hum ducks while paused');
+  assert.ok(s.hornHum.gain < activeHorn * 0.5, 'landmark hum ducks while paused');
+  assert.ok(s.frostHum.gain < activeFrost * 0.5, 'sky shimmer ducks while paused');
+  assert.equal(s.ctx.state, 'running', 'AudioContext stays running while paused');
+
+  // Menu cues still play while paused
+  s.soundscape.buffers.set('foley', { duration: 20 });
+  const nodesBeforeCue = s.ctx.nodes.length;
+  assert.equal(s.playEffect('click', 0.16), true, 'menu click effect plays while paused');
+  s.play('chime', { gain: 0.5 });
+  assert.ok(s.ctx.nodes.length > nodesBeforeCue, 'menu cues still play while paused');
+
+  // Resume restores gains smoothly
+  s.ctx.currentTime += 1 / 30;
+  s.update({
+    zone: 'outdoors',
+    camera,
+    rover,
+    shuttle,
+    evaThrust: 0.8,
+    crystal,
+    horn,
+    frost,
+    paused: false,
+  });
+  assert.ok(s._nodes.roverBus.gain.eff > 0.1, 'roverBus restores on resume');
+  assert.ok(s._nodes.thrusterBus.gain.eff > 0.1, 'thrusterBus restores on resume');
+  assert.ok(s._nodes.evaBus.gain.eff > 0.1, 'evaBus restores on resume');
+  assert.ok(s._nodes.windBus.gain.eff > activeWind * 0.8, 'windBus restores on resume');
+  assert.ok(s._nodes.musicBus.gain.eff > activePad * 0.8, 'fallback musicBus pad restores on resume');
+
+  // Station, cabin, suit, core, and orbit beds also duck while paused, and orbitPing is skipped
+  const s2 = fresh();
+  s2.registerZones([{ id: 'engineering' }]);
+  for (let i = 0; i < 40; i++) {
+    s2.ctx.currentTime += 1 / 30;
+    s2.update({ zone: 'engineering', camera, aboard: true, coreMode: 'OVERDRIVE', paused: false });
+  }
+  const activeStation = s2._nodes.stationBus.gain.eff;
+  const activeCore = s2._voices.get('core').bus.gain.eff;
+  assert.ok(activeStation > 0.1, 'stationBus is active before pause');
+  assert.ok(activeCore > 0.05, 'core voice is active before pause');
+  s2.ctx.currentTime += 1 / 30;
+  s2.update({ zone: 'engineering', camera, aboard: true, coreMode: 'OVERDRIVE', paused: true });
+  assert.ok(s2._nodes.stationBus.gain.eff > 0 && s2._nodes.stationBus.gain.eff < activeStation * 0.5, 'stationBus ducks while paused');
+  assert.ok(s2._voices.get('core').bus.gain.eff > 0 && s2._voices.get('core').bus.gain.eff < activeCore * 0.5, 'core voice ducks while paused');
+
+  // Cabin and suit beds duck while paused
+  const sCabin = fresh();
+  for (let i = 0; i < 40; i++) {
+    sCabin.ctx.currentTime += 1 / 30;
+    sCabin.update({ zone: 'cabin', camera, paused: false });
+  }
+  const activeCabin = sCabin._nodes.cabinBus.gain.eff;
+  assert.ok(activeCabin > 0.1, 'cabinBus is active before pause');
+  sCabin.ctx.currentTime += 1 / 30;
+  sCabin.update({ zone: 'cabin', camera, paused: true });
+  assert.ok(sCabin._nodes.cabinBus.gain.eff > 0 && sCabin._nodes.cabinBus.gain.eff < activeCabin * 0.5, 'cabinBus ducks while paused');
+
+  const sSuit = fresh();
+  for (let i = 0; i < 40; i++) {
+    sSuit.ctx.currentTime += 1 / 30;
+    sSuit.update({ zone: 'eva', camera, spaceMix: 0.95, paused: false });
+  }
+  const activeSuit = sSuit._nodes.suitBus.gain.eff;
+  const activeOrbit = sSuit.orbitHum.gain;
+  assert.ok(activeSuit > 0.1, 'suitBus is active before pause');
+  assert.ok(activeOrbit > 0.01, 'orbitHum is active before pause');
+  sSuit.ctx.currentTime += 1 / 30;
+  sSuit.update({ zone: 'eva', camera, spaceMix: 0.95, paused: true });
+  assert.ok(sSuit._nodes.suitBus.gain.eff > 0 && sSuit._nodes.suitBus.gain.eff < activeSuit * 0.5, 'suitBus ducks while paused');
+  assert.ok(sSuit.orbitHum.gain < activeOrbit * 0.5, 'orbitHum ducks while paused');
+
+  // Deep orbit: orbitPing must not fire while paused even if timer is at 0
+  const s3 = fresh();
+  s3._orbitPingTimer = 0.001;
+  s3.ctx.currentTime += 1 / 30;
+  s3.update({ zone: 'eva', camera, spaceMix: 0.95, paused: true });
+  const nodesAfterPausedOrbit = s3.ctx.nodes.length;
+  s3.ctx.currentTime += 1 / 30;
+  s3.update({ zone: 'eva', camera, spaceMix: 0.95, paused: true });
+  assert.equal(s3.ctx.nodes.length, nodesAfterPausedOrbit, 'orbitPing does not fire while paused');
+  assert.ok(s3._orbitPingTimer > 0, 'orbitPing timer does not count down while paused');
+}
+
+// --- Soundscape.world() stops slip foley and ducks meadow/hull loops on pause ---
+{
+  const s = fresh();
+  const scene = s.soundscape;
+  // Pre-seed decoded buffers so soundscape.world() starts loops synchronously
+  for (const name of ['meadow', 'hull', 'slip', 'plains', 'glass']) {
+    scene.buffers.set(name, { duration: 60.2 });
+  }
+  const shuttle = { landed: false, thrust: 0.7 };
+  scene.world({ zone: 'outdoors', camera, shuttle, sun: 0.4, jetting: true, paused: false }, true);
+  assert.ok(scene.live.has('meadow'), 'meadow loop starts outdoors');
+  assert.ok(scene.live.has('slip'), 'slip foley starts while jetting');
+  const meadowActive = scene.live.get('meadow').level;
+  const slipVoice = scene.live.get('slip');
+
+  scene.world({ zone: 'outdoors', camera, shuttle, sun: 0.4, jetting: true, paused: true }, true);
+  assert.equal(scene.live.has('slip'), false, 'slip foley stops during pause');
+  assert.equal(slipVoice.gain.gain.eff, 0, 'slip foley gain ramps to 0 on pause');
+  assert.ok(scene.live.get('meadow').level < meadowActive * 0.5, 'meadow loop ducks during pause');
+  assert.equal(scene.live.get('plains').level, 0.14, 'recorded score ducks during pause');
+
+  scene.world({ zone: 'bay', camera, paused: false }, true);
+  const hullActive = scene.live.get('hull').level;
+  scene.world({ zone: 'bay', camera, paused: true }, true);
+  assert.ok(scene.live.get('hull').level < hullActive * 0.5, 'hull loop ducks during pause');
 }
 
 console.log('audio: all ambient voice and cue tests passed');

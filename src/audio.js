@@ -374,6 +374,8 @@ export class Sound {
     this.soundscape = null;
     this.unlocked = false;
     this.disabled = false;
+    this.unavailableReason = null;
+    this._onUnavailable = null;
     this._warned = false;
     this._lastTime = 0;
     this._lastLanded = null;
@@ -431,12 +433,20 @@ export class Sound {
     return { sampleRate };
   }
 
+  setUnavailableHandler(fn) {
+    this._onUnavailable = typeof fn === 'function' ? fn : null;
+    if (this.disabled && this._onUnavailable) this._onUnavailable(this.unavailableReason);
+  }
+
   _fail(err) {
+    const wasDisabled = this.disabled;
     this.disabled = true;
+    this.unavailableReason = err?.message || 'Web Audio unavailable';
     if (!this._warned) {
       this._warned = true;
       console.warn('Sound disabled (Web Audio unavailable):', err);
     }
+    if (!wasDisabled) this._onUnavailable?.(this.unavailableReason, err);
   }
 
   _init() {
@@ -1026,7 +1036,7 @@ export class Sound {
   }
 
   update(opts = {}) {
-    const { zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE', aboard = false, evaThrust = 0, crystal = null } = opts;
+    const { zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE', aboard = false, evaThrust = 0, crystal = null, paused = false } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
     if (this.muted || this.ctx.state !== 'running') {
       if (shuttle) this._lastLanded = shuttle.landed;
@@ -1037,6 +1047,9 @@ export class Sound {
     const dt = this._lastTime ? clamp(now - this._lastTime, 0, 0.1) : 1 / 60;
     this._lastTime = now;
     const n = this._nodes;
+    const isPaused = Boolean(paused);
+    const ambientDuck = isPaused ? 0.25 : 1;
+    const musicDuck = isPaused ? 0.25 : 1;
 
     this._updateListener(camera, now);
 
@@ -1060,7 +1073,7 @@ export class Sound {
     }
 
     const stCfg = STATION_ZONES[zone] || STATION_ZONES.bay;
-    const stGain = Math.sin(this._bedMix.station * Math.PI * 0.5) * stCfg.level;
+    const stGain = Math.sin(this._bedMix.station * Math.PI * 0.5) * stCfg.level * ambientDuck;
     n.stationBus.gain.setTargetAtTime(stGain, now, 0.03);
     n.stationFilter.frequency.setTargetAtTime(stCfg.freq, now, 0.18);
     n.stBuzzGain.gain.setTargetAtTime(stCfg.buzz, now, 0.18);
@@ -1068,16 +1081,16 @@ export class Sound {
     const alt = Math.max(0, camera?.position?.y ?? 0);
     const altBoost = 1 + clamp(alt / 200, 0, 1) * 0.7;
     const atmo = clamp(1 - spaceMix, 0, 1);
-    const windGain = Math.sin(this._bedMix.wind * Math.PI * 0.5) * 0.65 * altBoost * atmo;
+    const windGain = Math.sin(this._bedMix.wind * Math.PI * 0.5) * 0.65 * altBoost * atmo * ambientDuck;
     n.windBus.gain.setTargetAtTime(windGain * (1 + .55 * (opts.gust ?? 0)), now, 0.04);
     n.windFilter.frequency.setTargetAtTime(260 + clamp(alt / 250, 0, 1) * 180, now, 0.15);
 
     const cabinLevel = zone === 'space' ? 0.48 : 0.55;
-    const cabinGain = Math.sin(this._bedMix.cabin * Math.PI * 0.5) * cabinLevel;
+    const cabinGain = Math.sin(this._bedMix.cabin * Math.PI * 0.5) * cabinLevel * ambientDuck;
     n.cabinBus.gain.setTargetAtTime(cabinGain, now, 0.03);
 
     // --- Suit interior bed: quiet and warm, replacing the space-flight cabin hum
-    const suitGain = Math.sin(this._bedMix.suit * Math.PI * 0.5) * 0.34;
+    const suitGain = Math.sin(this._bedMix.suit * Math.PI * 0.5) * 0.34 * ambientDuck;
     n.suitBus?.gain.setTargetAtTime(suitGain, now, 0.04);
 
     // --- 2-slot reverb pool crossfade (~0.3 s); outdoors & space fade both slots to 0 (dry)
@@ -1124,7 +1137,7 @@ export class Sound {
     n.roverFilter.frequency.setTargetAtTime(220 + speed * 45 + throttle * 140 + (boosting ? 420 : 0), now, 0.05);
     n.roverNoiseFilter.frequency.setTargetAtTime(280 + speed * 28 + (drifting ? 620 : 0) + (boosting ? 240 : 0), now, 0.05);
     n.roverNoiseGain.gain.setTargetAtTime(airborne ? 0.03 : drifting ? 0.34 : boosting ? 0.2 : 0.12, now, 0.05);
-    const rGain = parked ? 0 : clamp(0.12 + speed * 0.016 + throttle * 0.18 + (boosting ? 0.12 : 0) + (drifting ? 0.06 : 0), 0, 0.62);
+    const rGain = (isPaused || parked) ? 0 : clamp(0.12 + speed * 0.016 + throttle * 0.18 + (boosting ? 0.12 : 0) + (drifting ? 0.06 : 0), 0, 0.62);
     n.roverBus.gain.setTargetAtTime(rGain, now, 0.05);
 
     // --- Shuttle thruster + lift-off / landing cues
@@ -1136,12 +1149,12 @@ export class Sound {
       const rolling = (shuttle.rollTimer || 0) > 0;
       n.thrusterLP.frequency.setTargetAtTime(240 + thrust * 1100 + (hot ? 560 : 0), now, 0.05);
       n.thrusterHP.frequency.setTargetAtTime(lerp(40, 420, sp) + (rolling ? 260 : 0), now, 0.08);
-      const tGain = (landed && thrust < 0.01)
+      const tGain = isPaused || (landed && thrust < 0.01)
         ? 0
         : (landed ? thrust * 0.48 : 0.05 + thrust * 0.45 + (hot ? 0.14 : 0)) * lerp(1, 0.65, sp);
       n.thrusterBus.gain.setTargetAtTime(tGain, now, 0.04);
 
-      if (this._lastLanded !== null && this._lastLanded !== landed) {
+      if (!isPaused && this._lastLanded !== null && this._lastLanded !== landed) {
         this.play(landed ? 'landing' : 'liftoff');
       }
       this._lastLanded = landed;
@@ -1149,9 +1162,9 @@ export class Sound {
 
     // --- EVA thruster pack: propulsion hiss + rumble fade in with thrust
     if (n.evaBus) {
-      const t = clamp(evaThrust, 0, 1);
+      const t = isPaused ? 0 : clamp(evaThrust, 0, 1);
       const eGain = t <= 0.02 ? 0 : 0.035 + t * 0.33;
-      n.evaBus.gain.setTargetAtTime(eGain, now, 0.07);
+      n.evaBus.gain.setTargetAtTime(eGain, now, isPaused ? 0.05 : 0.07);
       n.evaFilter.frequency.setTargetAtTime(620 + t * 620, now, 0.09);
       n.evaHissFilter.frequency.setTargetAtTime(1200 + t * 900, now, 0.09);
       n.evaRumble.frequency.setTargetAtTime(46 + t * 22, now, 0.1);
@@ -1162,7 +1175,7 @@ export class Sound {
       const coreZoneGain = !aboard ? 0 : (zone === 'engineering' ? 0.092 : zone === 'concourse' || zone === 'hangar' ? 0.035 : 0.012);
       const modeFreq = coreMode === 'OVERDRIVE' ? 82.4 : coreMode === 'STANDBY' ? 55.0 : 65.4;
       const modeMult = coreMode === 'OVERDRIVE' ? 1.35 : coreMode === 'STANDBY' ? 0.55 : 1.0;
-      const v = this._driveVoice(CORE_VOICE, coreZoneGain * modeMult, now);
+      const v = this._driveVoice(CORE_VOICE, coreZoneGain * modeMult * ambientDuck, now);
       if (v) {
         setVoiceParam(v, v.oscs[0].frequency, modeFreq, now, 0.35);
         setVoiceParam(v, v.oscs[1].frequency, modeFreq * 2.0, now, 0.35);
@@ -1176,7 +1189,7 @@ export class Sound {
       const d = Number.isFinite(crystal.dist) ? crystal.dist : 0;
       const closeness = clamp(1 - d / 40, 0, 1);
       const scanned = Boolean(crystal.scanned);
-      const target = closeness * (scanned ? 0.42 : 1) * 0.11;
+      const target = closeness * (scanned ? 0.42 : 1) * 0.11 * ambientDuck;
       const freq = Number.isFinite(crystal.freq) ? crystal.freq : 412;
       const v = this._driveVoice(CRYSTAL_VOICE, target, now);
       if (v) {
@@ -1202,7 +1215,7 @@ export class Sound {
         : clamp(1 - dist / def.range, 0, 1);
       const m = def.mod ? def.mod(input, now) : 0;
       const scale = def.scale ? def.scale(m) : def.mod ? m : 1;
-      const target = input?.active === true ? x * def.level * scale * air : 0;
+      const target = input?.active === true ? x * def.level * scale * air * ambientDuck : 0;
       const v = this._driveVoice(def, target, now);
       if (!v) {
         this[def.hum] = null;
@@ -1225,21 +1238,23 @@ export class Sound {
       const orbitalness = clamp((spaceMix - 0.42) / 0.5, 0, 1);
       const ease = orbitalness * orbitalness * (3 - 2 * orbitalness);
       const flyingCockpit = Boolean(shuttle && !shuttle.landed && shuttle.cockpit);
-      const target = ease * (aboard || inSuit || flyingCockpit ? .055 : .14);
+      const target = ease * (aboard || inSuit || flyingCockpit ? .055 : .14) * ambientDuck;
       this._driveVoice(ORBIT_VOICE, target, now); // no retune: a fixed drone
       this.orbitHum = target > 0.004 ? { gain: target, spaceMix: clamp(spaceMix, 0, 1) } : null;
 
       // Sparse distant relay echo: quiet warm pulse every ~26–44 s while drifting
       // calmly in deep orbit (never interrupts active boost or dogfight flight).
-      this._orbitPingTimer -= dt;
-      if (this._orbitPingTimer <= 0) {
-        const calmDrift = !shuttle || shuttle.landed || (!shuttle.boosting && (shuttle.thrust ?? 0) < 0.35);
-        if (orbitalness > 0.7 && calmDrift && !this.muted && !this.disabled && this.unlocked && this.ctx.state === 'running') {
-          const scale = [329.63, 392.0, 440.0, 523.25];
-          const hz = scale[Math.floor(Math.random() * scale.length)];
-          this.play('orbitPing', { gain: 0.22, freq: hz });
+      if (!isPaused) {
+        this._orbitPingTimer -= dt;
+        if (this._orbitPingTimer <= 0) {
+          const calmDrift = !shuttle || shuttle.landed || (!shuttle.boosting && (shuttle.thrust ?? 0) < 0.35);
+          if (orbitalness > 0.7 && calmDrift && !this.muted && !this.disabled && this.unlocked && this.ctx.state === 'running') {
+            const scale = [329.63, 392.0, 440.0, 523.25];
+            const hz = scale[Math.floor(Math.random() * scale.length)];
+            this.play('orbitPing', { gain: 0.22, freq: hz });
+          }
+          this._orbitPingTimer = 26 + Math.random() * 18;
         }
-        this._orbitPingTimer = 26 + Math.random() * 18;
       }
     }
 
@@ -1248,8 +1263,8 @@ export class Sound {
     const recorded = this.soundscape.world(opts, this.wantsMusic && now >= this._finaleUntil);
     if (n.musicBus) {
       const pad = this.wantsMusic && !opts.listening && !recorded;
-      const wantMusic = pad ? (this.finaleActive ? 0.09 : 0.075) : 0;
-      n.musicBus.gain.setTargetAtTime(wantMusic, now, pad ? .8 : .18);
+      const wantMusic = pad ? (this.finaleActive ? 0.09 : 0.075) * musicDuck : 0;
+      n.musicBus.gain.setTargetAtTime(wantMusic, now, pad ? (isPaused ? .12 : .8) : .18);
       if (this.musicEnabled && now >= this._musicNextAt) {
         // The finale keeps a tighter breathing rhythm (~6.5 s vs ~9.5 s) so the
         // aurora reads as a live spectacle, not a set piece.
@@ -1405,3 +1420,37 @@ export class Sound {
     src.start(now);
   }
 }
+
+export function ensureAudioAvailable(sound, onUnavailable = null) {
+  if (!sound) return true;
+  if (!sound.ctx && !sound.disabled) sound.unlock();
+  if (sound.disabled) {
+    onUnavailable?.(sound.unavailableReason);
+    return false;
+  }
+  return true;
+}
+
+export function createSoundToggle({
+  sound,
+  settings,
+  applyMuted,
+  syncUI,
+  syncSkyRun,
+  onUnavailable,
+  flash,
+} = {}) {
+  return () => {
+    if (!ensureAudioAvailable(sound, onUnavailable)) {
+      syncSkyRun?.();
+      flash?.('Audio unavailable');
+      return false;
+    }
+    settings.muted = !settings.muted;
+    applyMuted?.(settings.muted);
+    syncUI?.();
+    syncSkyRun?.();
+    return true;
+  };
+}
+

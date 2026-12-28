@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    # Keep in sync with the ignored path patterns in deploy's `Check commit freshness` step.
     paths-ignore:
       - 'README.md'
       - 'AGENTS.md'
@@ -30,9 +31,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A closed PR's ref is its base branch, so key PR runs by number: keyed by ref,
-  # merging a PR cancelled the main run that deploys it.
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # PR runs share a per-PR group (including `closed` events so merging cancels
+  # in-flight PR checks). Non-PR runs (`push` and `workflow_dispatch`) get a
+  # unique per-run group so `main` builds never block or cancel each other.
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -78,6 +80,10 @@ jobs:
   deploy:
     needs: [unit, e2e]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -89,13 +95,88 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Check commit freshness
+        id: freshness
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          skip_deploy() {
+            local msg="$1"
+            echo "$msg"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Failed to resolve refs/heads/main SHA (got: '${head_sha}')"
+            exit 1
+          fi
+          if [ "$head_sha" = "$GITHUB_SHA" ]; then
+            echo "Commit ${GITHUB_SHA} matches refs/heads/main; proceeding with deploy."
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # main advanced past GITHUB_SHA. Fetch commit/tree metadata (no blobs)
+          # and compare the exact final trees with a two-dot diff (matching
+          # GitHub Actions' on.push path-filtering semantics:
+          # https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/triggering-a-workflow#using-filters)
+          # without Compare API file/commit truncation limits. If the net diff
+          # is empty or only touches paths-ignore files (e.g., a combined push
+          # where B changes code and C reverts B plus edits README.md), GitHub
+          # does not trigger a workflow for head_sha, so this run must still
+          # deploy.
+          server_url="${GITHUB_SERVER_URL:-https://github.com}"
+          repo_url="${server_url}/${GITHUB_REPOSITORY}.git"
+          basic_auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          tmp_git="$(mktemp -d)"
+          trap 'rm -rf "$tmp_git"' EXIT
+          git init --bare -q "$tmp_git"
+          git -C "$tmp_git" remote add origin "$repo_url"
+          GIT_TERMINAL_PROMPT=0 \
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.${server_url}/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}" \
+            git -C "$tmp_git" fetch --quiet --no-tags --filter=blob:none origin "$head_sha"
+          if ! git -C "$tmp_git" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null \
+            || ! git -C "$tmp_git" merge-base --is-ancestor "$GITHUB_SHA" "$head_sha"; then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha})."
+          fi
+          paths_file="${tmp_git}/changed_paths.nul"
+          git -C "$tmp_git" diff --name-only --no-renames -z "$GITHUB_SHA" "$head_sha" > "$paths_file"
+          deploy_relevant_file=""
+          while IFS= read -r -d '' changed_path; do
+            [ -z "$changed_path" ] && continue
+            # Keep in sync with on.push.paths-ignore at the top of this workflow.
+            case "$changed_path" in
+              README.md|AGENTS.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|.quality.json|.github/PULL_REQUEST_TEMPLATE.md|docs/*|media/*|.github/ISSUE_TEMPLATE/*)
+                ;;
+              *)
+                deploy_relevant_file="$changed_path"
+                break
+                ;;
+            esac
+          done < "$paths_file"
+          if [ -n "$deploy_relevant_file" ]; then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind deploy-relevant changes on refs/heads/main (${head_sha}; e.g. ${deploy_relevant_file})."
+          fi
+          echo "Commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}), but no deploy-relevant files changed; proceeding with deploy."
+          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+      - if: steps.freshness.outputs.should_deploy == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.freshness.outputs.should_deploy == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Build and verify site bundle
+        if: steps.freshness.outputs.should_deploy == 'true'
         run: npm run verify:site
       - name: Generate SHA-256 checksums
+        if: steps.freshness.outputs.should_deploy == 'true'
         run: |
           set -euo pipefail
           (
@@ -105,23 +186,28 @@ jobs:
           test -s SHA256SUMS
           (cd _site && sha256sum -c ../SHA256SUMS --quiet)
       - name: Attest build provenance
+        if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             SHA256SUMS
             _site/**
       - name: Upload SHA-256 checksums artifact
+        if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pages-sha256sums
           path: SHA256SUMS
           if-no-files-found: error
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+      - if: steps.freshness.outputs.should_deploy == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
       - id: deployment
+        if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Post-deploy live smoke test
+        if: steps.freshness.outputs.should_deploy == 'true'
         run: node scripts/smoke-live.mjs
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}

@@ -8,15 +8,23 @@ const CARD_SEC = 4.6, CARD_FADE = 0.8;
 
 export class Comms {
   // `voice(line, first)` makes the sound of someone talking.
-  constructor({ voice = () => {}, instant = false } = {}) {
+  constructor({ voice = () => {}, instant = false, onCaptionChange = null } = {}) {
     this.voice = voice;
     this.instant = instant; // reduced motion: show whole lines
+    this.onCaptionChange = onCaptionChange;
     this.box = document.getElementById('caption');
     this.name = this.box.querySelector('b');
     this.said = this.box.querySelector('.said');
     this.rest = this.box.querySelector('.rest');
     this.live = document.getElementById('captionLive');
     this.card = document.getElementById('chapterCard');
+    this.dismissBtn = this.box.querySelector?.('.hud-dismiss') ?? null;
+    this.dismissBtn?.addEventListener?.('pointerdown', (e) => e.stopPropagation());
+    this.dismissBtn?.addEventListener?.('click', (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) e.currentTarget.blur?.();
+      this.dismiss();
+    });
     this.queue = [];
     this.line = null;
     this.pause = 0;
@@ -44,6 +52,7 @@ export class Comms {
     } else {
       this.queue.push(entry);
     }
+    this.onCaptionChange?.();
   }
 
   clear() {
@@ -51,6 +60,28 @@ export class Comms {
     this.line = null;
     this.pause = 0;
     this.box.classList.remove('show');
+    this.onCaptionChange?.();
+  }
+
+  // Dismiss the active caption immediately and advance to the next ready line.
+  dismiss() {
+    if (!this.line && this.box.hidden && !this.box.classList.contains('show')) return false;
+    this.line = null;
+    this.pause = 0;
+    while (this.queue.length) {
+      const next = this.queue[0];
+      if ((next.wait ?? 0) > 0 || (!this.card.hidden && !next.now)) break;
+      this.queue.shift();
+      if (next.still && !next.still()) continue;
+      this._begin(next);
+      this.onCaptionChange?.();
+      return true;
+    }
+    this.box.classList.remove('show');
+    this.box.hidden = true;
+    this.pause = -0.5;
+    this.onCaptionChange?.();
+    return true;
   }
 
   // Clear, and take the chapter card down with it.
@@ -59,6 +90,7 @@ export class Comms {
     this.cardT = -CARD_FADE;
     this.card.classList.remove('show');
     this.card.hidden = true;
+    this.onCaptionChange?.();
   }
 
   // Whether everything has been said, bar lines on one topic.
@@ -66,6 +98,14 @@ export class Comms {
 
   // While the card is up the markers make way for it.
   get carding() { return this.cardT > 0; }
+
+  // True whenever a caption is currently visible on screen (or actively playing).
+  get captionActive() { return Boolean(this.line || !this.box.hidden || this.box.classList.contains('show')); }
+
+  // True when a queued line is ready to display immediately (no wait delay).
+  get captionPending() {
+    return this.queue.some((l) => (l.wait ?? 0) <= 0 && (this.card.hidden || l.now) && (!l.still || l.still()));
+  }
 
   announce(kicker, title, text) {
     const [k, h, p] = this.card.children;
@@ -76,6 +116,7 @@ export class Comms {
     void this.card.offsetWidth; // so that it fades in
     this.card.classList.add('show');
     this.cardT = CARD_SEC;
+    this.onCaptionChange?.();
   }
 
   _begin(line) {
@@ -88,6 +129,7 @@ export class Comms {
     this.live.textContent = `${line.who}: ${line.text}`;
     if (this.box.hidden) { this.box.hidden = false; void this.box.offsetWidth; }
     this.box.classList.add('show');
+    this.onCaptionChange?.();
   }
 
   update(dt) {
@@ -100,7 +142,10 @@ export class Comms {
       this.pause -= dt;
       const next = this.queue[0];
       if (!next) {
-        if (this.pause < -0.4 && !this.box.hidden) this.box.hidden = true;
+        if (this.pause < -0.4 && !this.box.hidden) {
+          this.box.hidden = true;
+          this.onCaptionChange?.();
+        }
         return;
       }
       next.wait -= dt;
