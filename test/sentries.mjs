@@ -387,5 +387,85 @@ for (const jump of [true, false]) {
   wardens.update(0.05, 315.05, { visible: true, exposed: true, outdoors: true, target: farAway });
   assert.equal(surfaceCalls, 0);
   assert.deepEqual(snap(allAttrs), before, 'post-respawn distant frame returns to zero uploads');
+
+  // 6. Chase -> cool -> return regression: a displaced warden stays active after
+  // the site cools down until it returns within the patrol envelope, then goes idle.
+  {
+    const home = site.home;
+    const escaped = home.clone().add(new THREE.Vector3(150, 0, 0));
+    const [chaser] = team;
+    wardens.provoke(site.id);
+    chaser.pos.set(home.x + 60, home.y + 3.4, home.z);
+    let simT = 400;
+    // Advance past the 3 s leash cooldown while player stays 150 m away.
+    for (let i = 0; i < 62; i++) {
+      simT += 0.05;
+      wardens.update(0.05, simT, { visible: true, exposed: true, outdoors: true, target: escaped });
+    }
+    assert.equal(site.hostile, false, 'site cools down after 3 s past leash');
+    const distAtCool = Math.hypot(chaser.pos.x - home.x, chaser.pos.z - home.z);
+    assert.ok(distAtCool > 80, `chaser was displaced outward during cooldown (${distAtCool.toFixed(2)} m)`);
+
+    // Advance 10 s: chaser must actively fly back toward home rather than stranding.
+    for (let i = 0; i < 200; i++) {
+      simT += 0.05;
+      wardens.update(0.05, simT, { visible: true, exposed: true, outdoors: true, target: escaped });
+    }
+    const distAfter10s = Math.hypot(chaser.pos.x - home.x, chaser.pos.z - home.z);
+    assert.ok(distAfter10s < 35, `displaced warden returns toward home over 10 s (got ${distAfter10s.toFixed(2)} m)`);
+
+    // Advance another 10 s: all members settle back inside the patrol envelope, then go idle.
+    for (let i = 0; i < 200; i++) {
+      simT += 0.05;
+      wardens.update(0.05, simT, { visible: true, exposed: true, outdoors: true, target: escaped });
+    }
+    for (const w of team) {
+      const d = Math.hypot(w.pos.x - home.x, w.pos.z - home.z);
+      assert.ok(d <= 8, `returning warden settled inside patrol envelope (${d.toFixed(2)} m)`);
+    }
+    surfaceCalls = 0;
+    before = snap(allAttrs);
+    simT += 0.05;
+    wardens.update(0.05, simT, { visible: true, exposed: true, outdoors: true, target: escaped });
+    assert.equal(surfaceCalls, 0, 'settled distant site returns to zero surfaceAt queries');
+    assert.deepEqual(snap(allAttrs), before, 'settled distant site returns to zero GPU uploads');
+  }
+
+  // 7. Shaft-level (level 2) cooldown/heal semantics: hidden render visibility
+  // (visible: false) with simulate: true hides meshes and skips GPU uploads while
+  // preserving the 3 s cooldown/heal timer rather than immediately calming.
+  {
+    const [w] = team;
+    wardens.damage(w, 40);
+    assert.equal(site.hostile, true);
+    assert.equal(w.hp, w.maxHp - 40);
+    let simT = 500;
+    before = snap(allAttrs);
+    // 2 s in lift shaft level 2: still hostile, not healed yet, meshes hidden, 0 GPU uploads.
+    for (let i = 0; i < 40; i++) {
+      simT += 0.05;
+      wardens.update(0.05, simT, { visible: false, simulate: true, exposed: false, outdoors: false, target: station });
+    }
+    assert.equal(wardens.meshes.visible, false, 'shaft level 2 hides Warden meshes');
+    assert.equal(site.hostile, true, 'shaft level 2 does not immediately calm before 3 s');
+    assert.equal(w.hp, w.maxHp - 40, 'shaft level 2 does not heal before 3 s cooldown');
+    assert.deepEqual(snap(allAttrs), before, 'shaft level 2 skips GPU uploads while hidden');
+
+    // Past 3 s in lift shaft level 2: cools down and heals via _rearm, still 0 GPU uploads.
+    for (let i = 0; i < 25; i++) {
+      simT += 0.05;
+      wardens.update(0.05, simT, { visible: false, simulate: true, exposed: false, outdoors: false, target: station });
+    }
+    assert.equal(site.hostile, false, 'shaft level 2 cools down after 3 s');
+    assert.equal(w.hp, w.maxHp, 'shaft level 2 heals living Wardens on cooldown');
+    assert.deepEqual(snap(allAttrs), before, 'still zero GPU uploads while hidden');
+
+    // Rising back into view (visible: true) flushes deferred draw once.
+    const bodyBeforeReveal = wardens.body.instanceMatrix.version;
+    simT += 0.05;
+    wardens.update(0.05, simT, { visible: true, simulate: true, exposed: false, outdoors: false, target: station });
+    assert.equal(wardens.meshes.visible, true);
+    assert.equal(wardens.body.instanceMatrix.version, bodyBeforeReveal + 1, 'revealing after hidden simulation flushes one draw');
+  }
 }
 console.log('sentries: tactics, locks, interrupts, piercing, cover, armor reactions, vault dials, Sovereign phases, nova timing and gating passed');

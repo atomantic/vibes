@@ -15,6 +15,7 @@ export const WARDEN_CRIT_MULT = 1.75;
 const PER_VAULT = 3;
 const LEASH = 68;
 const ACTIVE_RADIUS = 110;
+const PATROL_ENVELOPE = 8;
 const RESPAWN = 300;
 const CRIT_CHARGE = 0.25;
 const EYE_FORWARD = 0.62;
@@ -254,6 +255,8 @@ export class Wardens {
     // Tumbling metallic/plasma death-shatter debris shards
     this._shardIdx = 0;
     this._shardsActive = false;
+    this._drawDirty = false;
+    this._bossDrawDirty = false;
     this._shards = Array.from({ length: SHARD_MAX }, () => ({
       life: 0, maxLife: 1, pos: new THREE.Vector3(), vel: new THREE.Vector3(), rot: new THREE.Vector3(), spin: new THREE.Vector3(), size: 0.3,
     }));
@@ -433,15 +436,22 @@ export class Wardens {
     }
   }
 
-  update(dt, t, { target, exposed, visible, outdoors = true }) {
+  update(dt, t, { target, exposed, visible, outdoors = true, simulate = visible }) {
     this.meshes.visible = visible;
-    if (!visible) {
+    if (!simulate) {
       // Returning from orbit should never resume an unseen attack.
       if (this.fighting || this.shardMesh.count || this.boltMesh.count || this.nova.active || this.members.some((w) => w.impact.age < Infinity)) this.calm();
       return;
     }
     // Paused gameplay can still be rendered. Don't lose a lock or take a hit.
-    if (dt <= 0) return;
+    if (dt <= 0) {
+      if (visible && this._drawDirty) {
+        const updateBoss = this._bossDrawDirty;
+        this._drawDirty = this._bossDrawDirty = false;
+        this._draw(t, updateBoss);
+      }
+      return;
+    }
     let anyActive = false;
     let bossActive = false;
     let respawned = false;
@@ -466,12 +476,13 @@ export class Wardens {
         if (s.boss) bossActive = true;
       }
     }
-    let anyImpact = false;
+    let anyStepped = false;
     for (const w of this.members) {
       const s = w.site;
       const hasEffect = w.impact.age < Infinity || (!w.dead && (w.flash > 0 || w.surge > 0 || w.stagger > 0 || w.recoilKick > 0));
-      if (s.active || hasEffect) {
-        if (hasEffect) anyImpact = true;
+      const returning = !w.dead && (Math.hypot(w.pos.x - s.home.x, w.pos.z - s.home.z) > PATROL_ENVELOPE || w.vel.lengthSq() > 4);
+      if (s.active || hasEffect || returning) {
+        anyStepped = true;
         if (s.boss) bossActive = true;
         this._step(w, dt, t, target, exposed);
       } else if (w.dead) {
@@ -493,7 +504,20 @@ export class Wardens {
       novaRan = true;
       if (this.nova.step(dt, target)) this.on.hit?.(20, this.nova.origin);
     }
-    if (anyActive || anyImpact || novaRan || respawned) this._draw(t, bossActive);
+    if (anyActive || anyStepped || novaRan || respawned) {
+      if (visible) {
+        this._draw(t, bossActive || this._bossDrawDirty);
+        this._drawDirty = false;
+        this._bossDrawDirty = false;
+      } else {
+        this._drawDirty = true;
+        if (bossActive) this._bossDrawDirty = true;
+      }
+    } else if (visible && this._drawDirty) {
+      this._draw(t, this._bossDrawDirty);
+      this._drawDirty = false;
+      this._bossDrawDirty = false;
+    }
   }
 
   _launchNova(w) {
@@ -817,6 +841,8 @@ export class Wardens {
     for (const sh of this._shards) sh.life = 0;
     this.shardMesh.count = 0;
     this._shardsActive = false;
+    this._drawDirty = false;
+    this._bossDrawDirty = false;
     this.nova.stop();
     this.boltMesh.count = 0;
     this._draw(0);
