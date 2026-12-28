@@ -72,11 +72,15 @@ For a short overview see the [README](../README.md).
 | Tap a marker or an arrow (touch) | Turn to it | Steer for it | Steer for it, and slow down on the way in | Turn to it |
 | Tool strip and MINE / FIRE / HOOK (touch) | Tap a tool to hold it, hold the orange button to use it and drag on it to aim; the bag opens the Field Pack | | | |
 | FIRE (touch) | | Fire the roof turret, drag on it to aim | Fire in flight (reads BEAM with the mining beam), drag on it to aim | |
+| CAM (touch) | | | Toggle Shuttle cockpit and chase view | |
+| DRIFT (touch) | | Drift in the rover | | |
+| MISSILE (touch) | | | Hold to fire Shuttle missiles | |
+| SWAP (touch) | | | Swap the pulse cannon and mining beam | |
 | ROLL (touch) | | | Barrel roll in flight, to dodge the railgun | |
 | VISOR (touch) | Outdoors, open or close the Analysis Visor and hold the view on a creature or wonder to scan it; with the blaster drawn, FIRE shoots the Plasma Lance | | | |
 | DASH and SLIDE / SLAM (touch) | Outdoors, dash; slide on the ground, slam when high in the air | | | |
 | VENT, or tap VENT READY / the heat bar (touch) | Vent a hot tool and overclock it | | | |
-| LAMP (touch) | | | | Toggle helmet lamp |
+| LIGHTS / LAMP (touch) | | Toggle rover headlights | | Toggle helmet lamp |
 | ACTION (touch) | Context action for whatever the reticle is on; the label changes with the target (SCAN, USE, SIT, STAND, BOARD, RING, PLAY, and so on) | SCAN or EXIT | DOCK, LINK, or LEAVE | ALIGN or AIRLOCK |
 
 Click the scene to capture the mouse; Esc releases it and opens the pause menu,
@@ -1221,8 +1225,9 @@ the oldest, even if it’s a different kind.
 
 ## Command Hub
 
-Press **I** to open the Command Hub, or use the Hub button. It opens on
-Settings. **U** opens the Skills & Suit tab and **Y** opens the Galaxy Map.
+Press **I** to open the Command Hub directly on **Settings**. The Hub button
+opens **Skills & Suit** when skill points are available; otherwise it reopens
+the last-used tab. **U** opens Skills & Suit and **Y** opens the Galaxy Map.
 Press **1** to **6** (or L1 and R1 on a gamepad) to switch tabs, and **Esc**
 or **I** to close it.
 
@@ -1246,22 +1251,23 @@ or **I** to close it.
   Pack, Field Survey Codex, Crystal Harmonic Synth and Mission Help), fast
   travel to each area, and the environment settings: view mode, station mood,
   Serath weather, the living sky cycle and sun height.
-- **Settings**: four groups. *Gameplay & Controls* holds walking pace, look
-  sensitivity, stick deadzone, invert vertical look, controller vibration, head
-  bob and **Marker on the next goal**. *Audio Mix* holds master volume, effects,
-  ambience, music, **Play music** and **Mute all**. *Visual Style & Cel Shader*
-  holds exposure, outline, line weight, toon steps, halftone, glow, vignette and
-  grain. *Display, Performance & Save Data* holds field of view, render scale,
-  sun shadows, meadow density, the frame-rate readout and **Reset all saved
-  data**.
+- **Settings**: *Gameplay & Controls* holds look sensitivity, stick deadzone,
+  invert vertical look, controller vibration, head bob and **Marker on the next
+  goal**. *Audio Mix* holds master volume, effects, ambience, music, **Play
+  music** and **Mute all**. *Visual Style* offers **Classic Cel**, **Crisp Ink**,
+  **Soft Atmospheric** and **High Contrast**, plus **Exposure**. The collapsible
+  **Advanced shader & debug** drawer holds the seven shader sliders and
+  **Developer telemetry**. *Display & Save Data* holds field of view, render
+  scale, sun shadows, meadow density, the frame-rate readout, **Reset settings to
+  defaults** (which keeps progress) and **Erase all saved data** (which clears
+  progress, settings and Sky Run records).
 - **Controls**: a control reference for keyboard, gamepad and touch, with
   the layout for each device.
 
 Pause with **Esc** (or **Menu** on a gamepad) to reach the pause menu, which
 also lists every control and the quit to title option.
 
-Confirming **Reset all saved data** clears settings, expedition progress, and Sky
-Run records and filters. **New expedition** leaves Sky Run records intact.
+**New expedition** leaves Sky Run records intact.
 
 Settings and Codex progress persist in `localStorage` per browser. Tabs of the
 same browser share one expedition: progress made in one tab shows up in the

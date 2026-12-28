@@ -212,8 +212,8 @@ world are in the **[player guide](docs/GUIDE.md)**.
 
 ```bash
 npm run dev     # serve on http://localhost:5173
-npm run check   # syntax check every module
-npm test        # unit tests (Node) + the whole game played through in headless Chrome
+npm run check   # syntax/imports, JSON/HTML, CSS/Python/shell, formatting & deploy marker
+npm test        # Node + Python unit tests and the whole game in headless Chrome
 ```
 
 `npm test` runs the fast unit tests first — every Sky Run course, gamepad mapping, the seeded-noise primitives, the
