@@ -2087,6 +2087,11 @@ export class LivingWorld {
           }
         }
       }
+    } else {
+      for (const gate of this.orbitalGates.gates) {
+        if (gate.cooldown > 0) gate.cooldown = Math.max(0, gate.cooldown - dt);
+        if (gate.flash > 0) gate.flash = Math.max(0, gate.flash - dt);
+      }
     }
   }
 }

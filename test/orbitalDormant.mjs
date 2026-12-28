@@ -12,7 +12,7 @@ const { buildSpace } = await import('../src/space.js');
 const { SpaceCombat, SHIELD_MAX, HULL_MAX } = await import('../src/spaceCombat.js');
 const { SpaceMiner } = await import('../src/spaceMining.js');
 const { updateOrientedInstances, updateExpandingRings } = await import('../src/spaceUtil.js');
-const { buildOrbitalGates } = await import('../src/life.js');
+const { buildOrbitalGates, LivingWorld } = await import('../src/life.js');
 
 function countSetMatrixAt(meshes) {
   let writes = 0;
@@ -165,11 +165,126 @@ const space = buildSpace(scene, { mats, rng: rng(9001), floor: 480, ceiling: 100
   spy.restore();
 }
 
-// 4. Orbital telemetry gates start hidden below SPACE_AT
+// 4. Orbital telemetry gates: start hidden, skip render updates while hidden,
+//    still expire active cooldown/flash timers, and allow re-pass on return
 {
-  const gates = buildOrbitalGates(new THREE.Scene());
-  assert.equal(gates.group.visible, false, 'orbitalGates group starts hidden');
-  assert.equal(gates.gates.length, 6, 'all 6 orbital gates built');
+  const gateScene = new THREE.Scene();
+  const orbitalGates = buildOrbitalGates(gateScene);
+  assert.equal(orbitalGates.group.visible, false, 'orbitalGates group starts hidden');
+  assert.equal(orbitalGates.gates.length, 6, 'all 6 orbital gates built');
+
+  const livingWorld = Object.create(LivingWorld.prototype);
+  livingWorld.surfaceGroup = new THREE.Group();
+  livingWorld.orbitalGates = orbitalGates;
+  livingWorld.cosmicSky = { update() {} };
+  livingWorld.podHolo = { update() {} };
+  livingWorld.outside = {};
+  livingWorld.starship = {};
+  livingWorld.drones = [];
+  livingWorld.miningActive = false;
+  livingWorld.miningRig = { oreBlocks: [], phase: 0 };
+  livingWorld.crystalSparks = {
+    visible: false,
+    geometry: { attributes: { position: { count: 0 } } },
+    material: { opacity: 0 },
+  };
+  livingWorld.dustPuffs = [];
+  livingWorld.windSwellT = 0;
+  livingWorld.dustFrontOpacity = 0;
+  livingWorld.dustFront = { visible: false };
+
+  const gate0 = orbitalGates.gates[0];
+  let passCount = 0;
+  const onGatePass = (g) => {
+    assert.equal(g, gate0);
+    passCount += 1;
+  };
+  const shuttleAtGate = { landed: false, group: { position: gate0.pos.clone() } };
+
+  // First pass while visible sets cooldown=4, flash=1 and fires onGatePass
+  livingWorld.update(0.05, 1.0, {
+    aboard: false,
+    spaceMix: 1,
+    sunHeight: 0.5,
+    shuttle: shuttleAtGate,
+    onGatePass,
+  });
+  assert.equal(orbitalGates.group.visible, true, 'orbitalGates visible when spaceMix > 0');
+  assert.equal(passCount, 1, 'initial gate pass fires onGatePass');
+  assert.equal(gate0.passed, true);
+  assert.equal(gate0.cooldown, 4.0);
+  assert.equal(gate0.flash, 1.0);
+
+  // One visible tick away from gate applies flash scale > 1 and advances rotation
+  const rotAfterPass = gate0.group.rotation.z;
+  livingWorld.update(0.05, 1.05, {
+    aboard: false,
+    spaceMix: 1,
+    sunHeight: 0.5,
+    shuttle: null,
+    onGatePass,
+  });
+  assert.ok(gate0.group.rotation.z > rotAfterPass, 'visible gate rotates');
+  assert.ok(gate0.group.scale.x > 1.2, 'visible gate scales during active flash');
+
+  // Hide for 6.0s (120 * 0.05s) with spaceMix=0 and shuttle absent:
+  // render transforms stay frozen while cooldown & flash expire to 0
+  const rotBeforeHide = gate0.group.rotation.z;
+  const scaleBeforeHide = gate0.group.scale.x;
+  let t = 1.1;
+  for (let i = 0; i < 120; i++) {
+    t += 0.05;
+    livingWorld.update(0.05, t, {
+      aboard: false,
+      spaceMix: 0,
+      sunHeight: 0.5,
+      shuttle: null,
+      onGatePass,
+    });
+  }
+  assert.equal(orbitalGates.group.visible, false, 'orbitalGates hidden when spaceMix === 0');
+  assert.equal(gate0.group.rotation.z, rotBeforeHide, 'hidden gate skips rotation updates');
+  assert.equal(gate0.group.scale.x, scaleBeforeHide, 'hidden gate skips scale render updates');
+  assert.equal(gate0.cooldown, 0, 'gate cooldown expires while hidden');
+  assert.equal(gate0.flash, 0, 'gate flash expires while hidden');
+
+  // Return to gate: stale flash scale resets to 1, rotation resumes, and second pass succeeds
+  livingWorld.update(0.05, t + 0.05, {
+    aboard: false,
+    spaceMix: 1,
+    sunHeight: 0.5,
+    shuttle: shuttleAtGate,
+    onGatePass,
+  });
+  assert.equal(orbitalGates.group.visible, true, 'orbitalGates visible again on return');
+  assert.ok(gate0.group.rotation.z > rotBeforeHide, 'gate rotation resumes when visible');
+  assert.equal(gate0.group.scale.x, 1, 'expired flash scale resets cleanly on first visible frame');
+  assert.equal(passCount, 2, 'returning after 6s hidden grants another pass/boost');
+  assert.equal(gate0.cooldown, 4.0);
+  assert.equal(gate0.flash, 1.0);
+
+  // Partial hide (1.0s): flash expires, cooldown decays to ~3.0s, early return still respects cooldown
+  for (let i = 0; i < 20; i++) {
+    t += 0.05;
+    livingWorld.update(0.05, t, {
+      aboard: false,
+      spaceMix: 0,
+      sunHeight: 0.5,
+      shuttle: null,
+      onGatePass,
+    });
+  }
+  assert.equal(gate0.flash, 0, 'flash expires after 1s hidden');
+  assert.ok(Math.abs(gate0.cooldown - 3.0) < 1e-6, 'cooldown decays accurately during partial hide');
+  livingWorld.update(0.05, t + 0.05, {
+    aboard: false,
+    spaceMix: 1,
+    sunHeight: 0.5,
+    shuttle: shuttleAtGate,
+    onGatePass,
+  });
+  assert.equal(passCount, 2, 'early return before cooldown expires does not double-trigger');
+  assert.equal(gate0.group.scale.x, 1, 'scale stays at 1 when flash expired during partial hide');
 }
 
 console.log('orbitalDormant: all dormant orbital zero-write & timer regression tests passed');
