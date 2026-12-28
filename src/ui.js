@@ -318,6 +318,8 @@ export class UI {
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
     this.photoCaptureStrip = this.$('photoCapture');
+    this.photoFeedback = this.$('photoFeedback');
+    this._photoErrorTimer = null;
     this.photoFilterBtn = this.$('photoFilterBtn');
     this.photoSunInput = this.$('photoSun');
     this.photoFovInput = this.$('photoFov');
@@ -2106,6 +2108,7 @@ export class UI {
       if (this.photoFovInput) this.photoFovInput.value = String(this.settings.fov);
       this.showToast('PHOTO MODE', this.isTouch ? 'HUD hidden · adjust Filter, Sun or Lens · CAPTURE takes a photo' : 'HUD hidden · adjust Filter, Sun or Lens · Enter captures · P exits', 'cyan');
     } else {
+      this.clearPhotoError();
       this.photoFilter = 0;
       if (this.photoFilterBtn) this.photoFilterBtn.textContent = 'FILTER: STANDARD';
       this.handlers.onPhotoStudio?.('reset', 0);
@@ -2116,6 +2119,27 @@ export class UI {
     const count = Math.max(0, Math.round(Number(n) || 0));
     if (!this.photoCount) return;
     this.photoCount.textContent = `${count} ${count === 1 ? 'PHOTO' : 'PHOTOS'}`;
+  }
+
+  showPhotoError(reason) {
+    const msg = this.words(reason || 'Could not capture photo');
+    if (this.photoMode && this.photoFeedback) {
+      clearTimeout(this._photoErrorTimer);
+      this.photoFeedback.textContent = `PHOTO CAPTURE FAILED · ${msg}`;
+      this.photoFeedback.hidden = false;
+      this._photoErrorTimer = setTimeout(() => this.clearPhotoError(), 4200);
+      return;
+    }
+    this.showToast('PHOTO CAPTURE FAILED', msg, 'amber');
+  }
+
+  clearPhotoError() {
+    clearTimeout(this._photoErrorTimer);
+    this._photoErrorTimer = null;
+    if (this.photoFeedback) {
+      this.photoFeedback.hidden = true;
+      this.photoFeedback.textContent = '';
+    }
   }
 
   setOutsideState(enabled, active) {

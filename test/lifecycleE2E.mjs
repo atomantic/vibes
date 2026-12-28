@@ -660,7 +660,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await key('Escape');
   check('lifecycle: Escape closes Pause and returns focus to the world', !(await visible('pauseMenu')) && (await focused()) === 'scene', await focused());
 
-  // Photo Mode: keyboard activation keeps button focus, pointer click blurs, and capture errors show an amber toast.
+  // Photo Mode: keyboard activation keeps button focus, pointer click blurs, and capture errors show visible photo-specific feedback.
   await ev(`window.__lilac.ui.togglePhotoMode(true)`);
   await ev(`document.getElementById('photoFilterBtn').focus()`);
   await activate();
@@ -682,39 +682,52 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     window.__origToDataURL = canvas.toDataURL;
     canvas.toDataURL = () => { throw new Error('simulated export failure'); };
     window.__lilac.ui.clearToasts();
+    window.__lilac.ui.clearPhotoError();
     document.getElementById('photoCaptureBtn').focus();
   })()`);
   await activate();
   const captureFailure = await ev(`(() => {
     const canvas = document.getElementById('scene');
+    const feedback = document.getElementById('photoFeedback');
     const toast = document.getElementById('toast');
+    const isVis = (el) => {
+      if (!el || el.hidden) return false;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0 && r.width > 0 && r.height > 0;
+    };
     const res = {
       activeAfterKey: document.activeElement?.id,
-      throwShown: !toast.hidden,
-      throwAmber: toast.classList.contains('tone-amber'),
-      throwKicker: document.getElementById('toastKicker')?.textContent,
-      throwBody: document.getElementById('toastBody')?.textContent,
+      role: feedback?.getAttribute('role'),
+      throwVisible: isVis(feedback),
+      throwText: feedback?.textContent || '',
     };
     canvas.toDataURL = () => 'data:text/plain;base64,';
-    window.__lilac.ui.clearToasts();
     const btn = document.getElementById('photoCaptureBtn');
     btn.focus();
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
     res.activeAfterPointer = document.activeElement?.id || document.activeElement?.tagName;
-    res.invalidShown = !toast.hidden;
-    res.invalidAmber = toast.classList.contains('tone-amber');
-    res.invalidKicker = document.getElementById('toastKicker')?.textContent;
+    res.invalidVisible = isVis(feedback);
+    res.invalidText = feedback?.textContent || '';
+    window.__lilac.ui.togglePhotoMode(false);
+    res.clearedOnExit = Boolean(feedback?.hidden);
+    window.__lilac.ui.clearToasts();
+    window.__lilac.capturePhoto({ download: false });
+    res.fallbackToastShown = !toast.hidden && toast.classList.contains('tone-amber')
+      && document.getElementById('toastKicker')?.textContent === 'PHOTO CAPTURE FAILED';
     canvas.toDataURL = window.__origToDataURL;
     delete window.__origToDataURL;
     window.__lilac.ui.clearToasts();
-    window.__lilac.ui.togglePhotoMode(false);
     return res;
   })()`);
-  check('lifecycle: Photo Mode capture button keeps keyboard focus, blurs on pointer click, and shows amber error toasts on failure',
+  check('lifecycle: Photo Mode capture button keeps keyboard focus, blurs on pointer click, and shows visible photo-specific failure feedback',
     captureFailure.activeAfterKey === 'photoCaptureBtn'
       && captureFailure.activeAfterPointer !== 'photoCaptureBtn'
-      && captureFailure.throwShown && captureFailure.throwAmber && captureFailure.throwKicker === 'PHOTO CAPTURE FAILED'
-      && captureFailure.invalidShown && captureFailure.invalidAmber && captureFailure.invalidKicker === 'PHOTO CAPTURE FAILED',
+      && captureFailure.role === 'alert'
+      && captureFailure.throwVisible && captureFailure.throwText.includes('PHOTO CAPTURE FAILED') && captureFailure.throwText.includes('export')
+      && captureFailure.invalidVisible && captureFailure.invalidText.includes('PHOTO CAPTURE FAILED') && captureFailure.invalidText.includes('PNG')
+      && captureFailure.clearedOnExit
+      && captureFailure.fallbackToastShown,
     JSON.stringify(captureFailure));
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu to reopen');

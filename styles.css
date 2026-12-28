@@ -1338,6 +1338,17 @@ body.photo-mode #app::after, body.title-open #app::after { opacity: 0; }
 }
 .photo-capture[hidden] { display: none; }
 body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; }
+.photo-feedback {
+  position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
+  width: max-content; max-width: min(460px, 88vw);
+  padding: 7px 14px; border-radius: 10px;
+  background: rgba(24, 16, 12, 0.94); border: 1px solid rgba(245, 210, 122, 0.72);
+  border-left: 3px solid var(--amber); color: #fff0c2;
+  font-size: 11px; letter-spacing: 0.08em; line-height: 1.35; text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+.photo-feedback[hidden] { display: none; }
 .photo-count {
   font-size: 10px; letter-spacing: 0.18em; color: var(--muted);
   font-variant-numeric: tabular-nums; white-space: nowrap;

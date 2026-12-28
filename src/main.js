@@ -791,7 +791,8 @@ function toggleVehicle(kind) {
 
 function capturePhoto({ download = true } = {}) {
   const fail = (reason) => {
-    ui?.showToast?.('PHOTO CAPTURE FAILED', reason, 'amber');
+    if (ui?.showPhotoError) ui.showPhotoError(reason);
+    else ui?.showToast?.('PHOTO CAPTURE FAILED', reason, 'amber');
     return null;
   };
   if (!renderer || !post || faulted || contextLost) {
@@ -815,6 +816,7 @@ function capturePhoto({ download = true } = {}) {
   }
   photoCount += 1;
   ui?.setPhotoCount?.(photoCount);
+  ui?.clearPhotoError?.();
   sound?.play('shutter', { gain: 0.9 });
   let saved = false;
   if (download) {
