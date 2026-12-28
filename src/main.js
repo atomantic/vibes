@@ -658,7 +658,7 @@ function enterRover() {
 }
 // Other star systems have nowhere to land or dock: the only way back is the map.
 function wayHomeText() {
-  const open = gamepad?.active ? 'open Galaxy in the Hub' : isTouch ? 'tap GALAXY' : 'press Y for the Galaxy map';
+  const open = gamepad?.active ? 'open Galaxy in the Hub' : isTouch ? 'tap PAUSE, then Galaxy' : 'press Y for the Galaxy map';
   return `Return to Serath first · ${open}`;
 }
 function leaveVehicle() {

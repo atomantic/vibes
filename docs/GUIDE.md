@@ -1115,12 +1115,12 @@ or roll through their pulse. Make room in the pack if the reward will not
 fit. The chart keeps each discovery and its observation across reloads,
 and each expedition can claim the cargo once per relic.
 
-**To get home**, open the Galaxy map (**Y** on a keyboard, **Galaxy** in the
-Hub on touch or gamepad), choose **Serath System** and jump. There is nowhere
-to land or dock out here, so bay and Hub travel wait until you are back, and
-the in-game **Help** shows the survey step and this route. You can also choose
-another star to travel on. Passing
-455 m from the entry point automatically sends the ship back to Serath.
+**To get home**, open the Galaxy map (**Y** on a keyboard, **PAUSE → Galaxy**
+on touch, or **Galaxy** in the Hub on a gamepad), choose **Serath System** and
+jump. There is nowhere to land or dock out here, so bay and Hub travel wait
+until you are back, and the in-game **Help** shows the survey step and this
+route. You can also choose another star to travel on. Passing 455 m from the
+entry point automatically sends the ship back to Serath.
 For dogfights, choose a ship in **Starship**. A well-timed roll returns
 fire in the fighter, clears incoming fire and jams guns in the explorer,
 or repairs 36 shield and 9 hull in the hauler.
