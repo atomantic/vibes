@@ -19,6 +19,7 @@ export const STYLE_POP_SEC = 2.15;
 export const FLASH_SEC = 4.0;
 export const HINT_FADE_WALK_SEC = 7.0;
 export const HINT_FADE_OTHER_SEC = 14.0;
+export const PHOTO_STATUS_SEC = 3.2;
 const TOAST_QUEUE_MAX = 4;
 
 export class HudNotificationCoordinator {
@@ -33,6 +34,7 @@ export class HudNotificationCoordinator {
     styleFeed = null,
     hint = null,
     statusEl = null,
+    photoStatus = null,
     words = (t) => t,
     isPhotoMode = () => false,
     onHintExpire = null,
@@ -48,6 +50,7 @@ export class HudNotificationCoordinator {
     this.styleFeed = styleFeed;
     this.hint = hint;
     this.statusEl = statusEl;
+    this.photoStatus = photoStatus;
     this.words = words;
     this.isPhotoMode = isPhotoMode;
     this.onHintExpire = onHintExpire;
@@ -68,6 +71,7 @@ export class HudNotificationCoordinator {
     this._hintTimer = 0;
     this._hintPendingText = null;
     this._onHintRead = null;
+    this._photoStatusTimer = 0;
   }
 
   attachComms(comms) {
@@ -265,6 +269,33 @@ export class HudNotificationCoordinator {
     return true;
   }
 
+  // Photo-specific capture feedback rendered inside the existing #photoCapture
+  // strip so the canvas stays clean while Photo Mode still reports success and
+  // failure via aria-live.
+  showPhotoStatus(message, { error = false } = {}) {
+    if (!this.photoStatus) return false;
+    const text = String(message ?? '').trim();
+    if (!text) {
+      this.clearPhotoStatus();
+      return false;
+    }
+    this.photoStatus.textContent = text;
+    this.photoStatus.classList.toggle('is-error', Boolean(error));
+    if (this.photoStatus.dataset) this.photoStatus.dataset.status = error ? 'error' : 'ok';
+    this.photoStatus.hidden = false;
+    this._photoStatusTimer = PHOTO_STATUS_SEC;
+    return true;
+  }
+
+  clearPhotoStatus() {
+    this._photoStatusTimer = 0;
+    if (!this.photoStatus) return;
+    this.photoStatus.hidden = true;
+    this.photoStatus.textContent = '';
+    this.photoStatus.classList.remove('is-error');
+    if (this.photoStatus.dataset) delete this.photoStatus.dataset.status;
+  }
+
   update(dt) {
     const paused = !(dt > 0);
     if (this.styleFeed && this._stylePaused !== paused) {
@@ -363,5 +394,88 @@ export class HudNotificationCoordinator {
         cb?.(text);
       }
     }
+
+    // 6. Photo capture strip status timer
+    if (this._photoStatusTimer > 0) {
+      this._photoStatusTimer -= dt;
+      if (this._photoStatusTimer <= 0) {
+        this.clearPhotoStatus();
+      }
+    }
   }
+}
+
+// Executes a photo capture and download while keeping photoCount accurate
+// (incremented only when capture succeeds and, if requested, download succeeds)
+// and routing feedback to the Photo Mode capture strip when photoMode is active
+// or to a toast otherwise.
+export function performPhotoCapture({
+  ready = true,
+  render,
+  toDataURL,
+  download = true,
+  downloadUrl,
+  onSuccess,
+  ui = null,
+} = {}) {
+  const reportFailure = (stripMsg, toastBody) => {
+    if (ui?.photoMode) {
+      ui.showPhotoStatus?.(stripMsg, { error: true });
+    } else {
+      ui?.showToast?.('PHOTO FAILED', toastBody, 'amber');
+    }
+  };
+
+  if (!ready) {
+    reportFailure('CAPTURE FAILED', 'Photo capture is unavailable right now');
+    return null;
+  }
+
+  try {
+    render?.();
+  } catch (err) {
+    console.warn('Photo capture render failed', err);
+    reportFailure('CAPTURE FAILED', 'Could not capture the current frame');
+    return null;
+  }
+
+  let url;
+  try {
+    url = toDataURL?.();
+  } catch (err) {
+    console.warn('Photo capture failed', err);
+    reportFailure('CAPTURE FAILED', 'Could not capture the current frame');
+    return null;
+  }
+
+  if (typeof url !== 'string' || !url.startsWith('data:image/png')) {
+    reportFailure('CAPTURE FAILED', 'Could not encode the current frame');
+    return null;
+  }
+
+  let saved = false;
+  if (download) {
+    try {
+      const ok = downloadUrl?.(url);
+      saved = ok !== false;
+    } catch {
+      saved = false;
+    }
+    if (!saved) {
+      reportFailure('DOWNLOAD FAILED', 'Download unavailable in this context');
+      return url;
+    }
+  }
+
+  onSuccess?.();
+  if (ui?.photoMode) {
+    ui.showPhotoStatus?.(saved ? 'SAVED' : 'CAPTURED', { error: false });
+  } else {
+    ui?.showToast?.(
+      'PHOTO SAVED',
+      saved ? 'Saved to your downloads folder' : 'Captured — download unavailable in this context',
+      'cyan',
+    );
+  }
+  return url;
 }

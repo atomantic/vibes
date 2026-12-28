@@ -1374,6 +1374,17 @@ body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; }
   font-size: 10px; letter-spacing: 0.18em; color: var(--muted);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.photo-status {
+  font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--cyan); background: rgba(142, 244, 255, 0.12);
+  border: 1px solid rgba(142, 244, 255, 0.36); border-radius: 999px;
+  padding: 4px 10px; white-space: nowrap;
+}
+.photo-status[hidden] { display: none; }
+.photo-status.is-error {
+  color: var(--amber); background: rgba(245, 210, 122, 0.14);
+  border-color: rgba(245, 210, 122, 0.5);
+}
 .photo-studio-btn {
   font: inherit; font-size: 10px; letter-spacing: 0.14em; color: var(--amber);
   background: rgba(245, 210, 122, 0.12); border: 1px solid rgba(245, 210, 122, 0.42);

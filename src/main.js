@@ -24,6 +24,7 @@ import { Rover, Shuttle } from './vehicles.js';
 import { ToonPost } from './post.js';
 import { Controls } from './controls.js';
 import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
+import { performPhotoCapture } from './notifications.js';
 import { Sound } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
@@ -790,27 +791,12 @@ function toggleVehicle(kind) {
 }
 
 function capturePhoto({ download = true } = {}) {
-  if (!renderer || !post || faulted || contextLost) return null;
-  try {
-    post.render(simTime);
-  } catch (err) {
-    console.warn('Photo capture render failed', err);
-    return null;
-  }
-  let url;
-  try {
-    url = canvas.toDataURL('image/png');
-  } catch (err) {
-    console.warn('Photo capture failed', err);
-    return null;
-  }
-  if (typeof url !== 'string' || !url.startsWith('data:image/png')) return null;
-  photoCount += 1;
-  ui?.setPhotoCount?.(photoCount);
-  sound?.play('shutter', { gain: 0.9 });
-  let saved = false;
-  if (download) {
-    try {
+  return performPhotoCapture({
+    ready: Boolean(renderer && post && !faulted && !contextLost),
+    render: () => post.render(simTime),
+    toDataURL: () => canvas.toDataURL('image/png'),
+    download,
+    downloadUrl: (url) => {
       const a = document.createElement('a');
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       a.href = url;
@@ -819,15 +805,15 @@ function capturePhoto({ download = true } = {}) {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      saved = true;
-    } catch {
-      saved = false;
-    }
-  }
-  if (!ui?.photoMode) {
-    ui?.showToast('PHOTO SAVED', saved ? 'Saved to your downloads folder' : 'Captured — download unavailable in this context', 'cyan');
-  }
-  return url;
+      return true;
+    },
+    onSuccess: () => {
+      photoCount += 1;
+      ui?.setPhotoCount?.(photoCount);
+      sound?.play('shutter', { gain: 0.9 });
+    },
+    ui,
+  });
 }
 
 // Starcatch: while a shooting star is live, the reticle on its head offers the

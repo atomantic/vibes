@@ -76,6 +76,7 @@ function makeHarness() {
     styleFeed: new MockEl('div', 'styleFeed'),
     hint: new MockEl('div', 'hint'),
     status: new MockEl('div', 'status'),
+    photoStatus: new MockEl('span', 'photoStatus'),
   };
   els.chapterCard.children = [new MockEl('div'), new MockEl('h2'), new MockEl('p')];
   els.styleFeed.hidden = false;
@@ -106,6 +107,7 @@ function makeHarness() {
     styleFeed: els.styleFeed,
     hint: els.hint,
     statusEl: els.status,
+    photoStatus: els.photoStatus,
     isPhotoMode: () => photoMode,
     onHintExpire: () => { hintExpired++; },
     comms,
@@ -138,12 +140,14 @@ function makeHarness() {
 const { Comms } = await import('../src/comms.js');
 const {
   HudNotificationCoordinator,
+  performPhotoCapture,
   ZONE_HOLD_SEC,
   ZONE_FADE_SEC,
   TOAST_HOLD_SINGLE_SEC,
   TOAST_FADE_SEC,
   STYLE_POP_SEC,
   FLASH_SEC,
+  PHOTO_STATUS_SEC,
 } = await import('../src/notifications.js');
 
 // 1. Game-clock timers freeze while controls.frozen (dt = 0) and resume on unpause
@@ -296,9 +300,10 @@ const {
   assert.equal(els.toastKicker.textContent, 'AFTER COMMS');
 }
 
-// 6. Photo Mode suppresses new non-photo popups
+// 6. Photo Mode suppresses non-photo popups while showing scoped photo capture
+//    results (including download/capture failures) in the capture strip.
 {
-  const { els, coordinator, setPhotoMode } = makeHarness();
+  const { els, coordinator, setPhotoMode, tick, tickFrozen } = makeHarness();
   setPhotoMode(true);
   assert.equal(coordinator.showToast('SUPPRESSED', 'Should not appear', 'cyan'), false);
   assert.equal(els.toast.hidden, true);
@@ -311,6 +316,117 @@ const {
   assert.equal(els.styleFeed.children.length, 0);
 
   assert.equal(coordinator.flash('Ignored flash'), false);
+
+  const mockUi = {
+    get photoMode() { return true; },
+    showPhotoStatus: (msg, opts) => coordinator.showPhotoStatus(msg, opts),
+    showToast: (k, b, t) => coordinator.showToast(k, b, t),
+  };
+
+  let photoCount = 0;
+  let shutterCount = 0;
+  const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+
+  // 6a. Download failure in Photo Mode: does NOT increment photoCount, shows error in #photoStatus
+  const failedDlUrl = performPhotoCapture({
+    ready: true,
+    render: () => {},
+    toDataURL: () => fakePng,
+    download: true,
+    downloadUrl: () => { throw new Error('download blocked'); },
+    onSuccess: () => { photoCount += 1; shutterCount += 1; },
+    ui: mockUi,
+  });
+  assert.equal(failedDlUrl, fakePng, 'data URL still returned on download failure');
+  assert.equal(photoCount, 0, 'photoCount does not increment when download fails');
+  assert.equal(shutterCount, 0, 'shutter does not fire when download fails');
+  assert.equal(els.photoStatus.hidden, false, 'photo capture strip shows failure status in Photo Mode');
+  assert.equal(els.photoStatus.textContent, 'DOWNLOAD FAILED');
+  assert.ok(els.photoStatus.classList.contains('is-error'), 'failure status has error styling');
+  assert.equal(els.photoStatus.dataset.status, 'error');
+  assert.equal(els.toast.hidden, true, 'canvas toast stays hidden in Photo Mode');
+
+  // Non-photo popups remain suppressed while photo failure status is visible
+  assert.equal(coordinator.showToast('DISCOVERY', 'Still suppressed', 'cyan'), false);
+  assert.equal(coordinator.showStyle('COMBO', '+50', 'cyan'), false);
+  assert.equal(els.toast.hidden, true);
+  assert.equal(els.styleFeed.children.length, 0);
+
+  // 6b. Render/encode failure in Photo Mode: returns null, does NOT increment photoCount, shows error
+  const failedCap = performPhotoCapture({
+    ready: true,
+    render: () => {},
+    toDataURL: () => { throw new Error('tainted canvas'); },
+    download: true,
+    downloadUrl: () => true,
+    onSuccess: () => { photoCount += 1; shutterCount += 1; },
+    ui: mockUi,
+  });
+  assert.equal(failedCap, null);
+  assert.equal(photoCount, 0, 'photoCount does not increment on capture failure');
+  assert.equal(els.photoStatus.hidden, false);
+  assert.equal(els.photoStatus.textContent, 'CAPTURE FAILED');
+  assert.ok(els.photoStatus.classList.contains('is-error'));
+
+  // 6c. Successful download in Photo Mode: increments photoCount, shows ok status, expires on game clock
+  const savedUrl = performPhotoCapture({
+    ready: true,
+    render: () => {},
+    toDataURL: () => fakePng,
+    download: true,
+    downloadUrl: () => true,
+    onSuccess: () => { photoCount += 1; shutterCount += 1; },
+    ui: mockUi,
+  });
+  assert.equal(savedUrl, fakePng);
+  assert.equal(photoCount, 1, 'photoCount increments only after download succeeds');
+  assert.equal(shutterCount, 1);
+  assert.equal(els.photoStatus.hidden, false);
+  assert.equal(els.photoStatus.textContent, 'SAVED');
+  assert.ok(!els.photoStatus.classList.contains('is-error'), 'success status clears error styling');
+  assert.equal(els.photoStatus.dataset.status, 'ok');
+  assert.equal(els.toast.hidden, true, 'canvas toast still hidden in Photo Mode');
+
+  // Photo status freezes on dt = 0 and expires on game clock
+  tickFrozen(60);
+  assert.equal(els.photoStatus.hidden, false, 'photo status does not expire while frozen');
+  tick(PHOTO_STATUS_SEC + 0.1);
+  assert.equal(els.photoStatus.hidden, true, 'photo status clears after game-clock timer');
+
+  // 6d. Outside Photo Mode: download failure shows amber toast without incrementing count;
+  //     download: false increments count and fires shutter (speedrun contract)
+  setPhotoMode(false);
+  const outsideUi = {
+    get photoMode() { return false; },
+    showPhotoStatus: (msg, opts) => coordinator.showPhotoStatus(msg, opts),
+    showToast: (k, b, t) => coordinator.showToast(k, b, t),
+  };
+  performPhotoCapture({
+    ready: true,
+    render: () => {},
+    toDataURL: () => fakePng,
+    download: true,
+    downloadUrl: () => false,
+    onSuccess: () => { photoCount += 1; shutterCount += 1; },
+    ui: outsideUi,
+  });
+  assert.equal(photoCount, 1, 'outside Photo Mode, failed download also does not increment photoCount');
+  assert.equal(els.toast.hidden, false);
+  assert.equal(els.toastKicker.textContent, 'PHOTO FAILED');
+  assert.ok(els.toast.classList.contains('tone-amber'));
+
+  coordinator.clearToasts();
+  performPhotoCapture({
+    ready: true,
+    render: () => {},
+    toDataURL: () => fakePng,
+    download: false,
+    onSuccess: () => { photoCount += 1; shutterCount += 1; },
+    ui: outsideUi,
+  });
+  assert.equal(photoCount, 2, 'download: false capture increments photoCount');
+  assert.equal(shutterCount, 2, 'download: false capture fires shutter');
+  assert.equal(els.toastKicker.textContent, 'PHOTO SAVED');
 }
 
 console.log('notifications: game-clock timers, priority lanes, dedup, dismiss, and Photo Mode pass');

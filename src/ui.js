@@ -319,6 +319,7 @@ export class UI {
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
+    this.photoStatus = this.$('photoStatus');
     this.photoCaptureStrip = this.$('photoCapture');
     this.photoFilterBtn = this.$('photoFilterBtn');
     this.photoSunInput = this.$('photoSun');
@@ -339,6 +340,7 @@ export class UI {
       styleFeed: this.styleFeed,
       hint: this.hint,
       statusEl: this.statusEl,
+      photoStatus: this.photoStatus,
       words: (t) => this.words(t),
       isPhotoMode: () => this.photoMode,
       onHintExpire: () => this.handlers.onHintExpire?.(),
@@ -2072,10 +2074,19 @@ export class UI {
       if (this.photoSunInput) this.photoSunInput.value = String(this.settings.sun);
       if (this.photoFovInput) this.photoFovInput.value = String(this.settings.fov);
     } else {
+      this.clearPhotoStatus();
       this.photoFilter = 0;
       if (this.photoFilterBtn) this.photoFilterBtn.textContent = 'FILTER: STANDARD';
       this.handlers.onPhotoStudio?.('reset', 0);
     }
+  }
+
+  showPhotoStatus(message, opts) {
+    return this.notifications.showPhotoStatus(message, opts);
+  }
+
+  clearPhotoStatus() {
+    this.notifications.clearPhotoStatus();
   }
 
   setPhotoCount(n) {
