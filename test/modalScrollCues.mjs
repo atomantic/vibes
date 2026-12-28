@@ -200,6 +200,40 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
+// Opening Controls at the right edge must account for the newly visible previous stepper.
+{
+  const { UI } = await import('../src/ui.js');
+  const steppers = { hubTabPrev: { hidden: true }, hubTabNext: { hidden: true } };
+  const tabs = {
+    scrollWidth: 640,
+    scrollLeft: 0,
+    get clientWidth() {
+      return 340 - (steppers.hubTabPrev.hidden ? 0 : 30) - (steppers.hubTabNext.hidden ? 0 : 30);
+    },
+    getBoundingClientRect() { return { left: 0, width: this.clientWidth }; },
+    classList: { toggle() {} },
+  };
+  const controls = {
+    parentElement: tabs,
+    getBoundingClientRect() { return { left: 548 - tabs.scrollLeft, width: 92 }; },
+  };
+  const ui = Object.create(UI.prototype);
+  ui.panel = {
+    hidden: false,
+    querySelector(selector) { return selector === '.hub-tabs' ? tabs : controls; },
+  };
+  ui.$ = (id) => steppers[id];
+
+  ui._scrollActiveHubTab({ instant: true });
+
+  assert.equal(steppers.hubTabPrev.hidden, false);
+  assert.equal(tabs.clientWidth, 310);
+  assert.equal(tabs.scrollLeft, 330, 'Controls aligns with the new right scroll limit');
+  assert.equal(steppers.hubTabNext.hidden, true);
+  ui._syncHubTabFades();
+  assert.equal(steppers.hubTabNext.hidden, true, 'a later fade sync keeps the next stepper hidden');
+}
+
 // 5. Landscape Pause Controls keeps scroll at top and orders Back button first
 {
   const mediaStart = css.indexOf('@media (max-height: 520px)');
