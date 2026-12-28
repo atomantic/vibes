@@ -3,7 +3,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkEsModules } from '../scripts/check.mjs';
+import {
+  checkEditorConfig,
+  checkEsModules,
+  checkIndexHtmlAndImportMap,
+  checkJsonAndManifest,
+  checkJsSyntax,
+  checkPythonFiles,
+  checkShellFiles,
+  discoverJsFiles,
+  discoverJsonFiles,
+  discoverShellFiles,
+  matchEditorConfigGlob,
+  parseEditorConfig,
+  resolveEditorConfigRules,
+} from '../scripts/check.mjs';
 
 async function withFixture(files, run) {
   const root = mkdtempSync(join(tmpdir(), 'solistation-check-'));
@@ -12,7 +26,8 @@ async function withFixture(files, run) {
     for (const [relPath, content] of Object.entries(files)) {
       const absPath = join(root, relPath);
       mkdirSync(join(absPath, '..'), { recursive: true });
-      writeFileSync(absPath, content, 'utf8');
+      if (Buffer.isBuffer(content)) writeFileSync(absPath, content);
+      else writeFileSync(absPath, content, 'utf8');
       paths.push(absPath);
     }
     return await run({ root, paths });
@@ -147,4 +162,246 @@ await withFixture(
   },
 );
 
-console.log('check.mjs static export checker regressions ok');
+// 7. Dynamic discovery finds root JS/MJS/CJS, nested .cjs, root JSON/webmanifest, and shell scripts,
+//    while skipping vendor/, node_modules/, .git/, and _site/.
+await withFixture(
+  {
+    'custom-root.mjs': 'export const ok = 1;\n',
+    'root-cjs.cjs': 'module.exports = 1;\n',
+    'extra.json': '{"ok": true}\n',
+    'manifest.webmanifest': '{"name": "Test"}\n',
+    'src/nested.cjs': 'module.exports = 2;\n',
+    'test/helper.cjs': 'module.exports = 3;\n',
+    'scripts/tool.cjs': 'module.exports = 4;\n',
+    '.githooks/pre-commit': '#!/usr/bin/env sh\nexit 0\n',
+    '.githooks/pre-push': '#!/usr/bin/env sh\nexit 0\n',
+    'scripts/deploy.sh': '#!/usr/bin/env sh\necho ok\n',
+    'vendor/ignored.js': 'syntax error ((\n',
+    '_site/ignored.sh': 'if [;\n',
+    'node_modules/pkg/index.cjs': 'module.exports = 0;\n',
+  },
+  ({ root }) => {
+    const { rootJsFiles, nestedJsFiles, jsFiles } = discoverJsFiles(root);
+    assert.deepEqual(
+      rootJsFiles.map((p) => p.slice(root.length + 1)),
+      ['custom-root.mjs', 'root-cjs.cjs'],
+    );
+    assert.deepEqual(
+      nestedJsFiles.map((p) => p.slice(root.length + 1)),
+      ['scripts/tool.cjs', 'src/nested.cjs', 'test/helper.cjs'],
+    );
+    assert.equal(jsFiles.length, 5);
+
+    const jsonFiles = discoverJsonFiles(root);
+    assert.deepEqual(
+      jsonFiles.map((p) => p.slice(root.length + 1)),
+      ['extra.json', 'manifest.webmanifest'],
+    );
+    const jsonCheck = checkJsonAndManifest({ root });
+    assert.equal(jsonCheck.count, 2);
+    assert.deepEqual(jsonCheck.errors, []);
+
+    const shellFiles = discoverShellFiles(root);
+    assert.deepEqual(
+      shellFiles.map((p) => p.slice(root.length + 1)),
+      ['.githooks/pre-commit', '.githooks/pre-push', 'scripts/deploy.sh'],
+    );
+  },
+);
+
+// 8. Nested .cjs syntax errors are caught by checkJsSyntax with the failing file path.
+await withFixture(
+  {
+    'src/broken.cjs': 'module.exports = (\n',
+  },
+  async ({ root }) => {
+    const { jsFiles } = discoverJsFiles(root);
+    const { failed, errors } = await checkJsSyntax(jsFiles, { root, stdio: 'ignore' });
+    assert.equal(failed, 1);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('src/broken.cjs'), errors[0]);
+  },
+);
+
+// 9. Python discovery checks test/*.py and scripts/*.py and reports syntax errors with file path.
+await withFixture(
+  {
+    'scripts/ok.py': 'def ok():\n    return 1\n',
+    'test/test_broken.py': 'def broken(:\n    pass\n',
+    'vendor/ignored.py': 'def ignored(:\n',
+  },
+  ({ root }) => {
+    const { count, errors } = checkPythonFiles({ root, ci: true });
+    assert.equal(count, 2);
+    assert.equal(errors.length, 1, `expected 1 Python error, got:\n${errors.join('\n')}`);
+    assert.ok(errors[0].includes('test/test_broken.py'), errors[0]);
+  },
+);
+
+// 10. Shell hook check validates .githooks/* and *.sh with `sh -n`, catches syntax errors, and fails in CI if sh is missing.
+await withFixture(
+  {
+    '.githooks/pre-commit': '#!/usr/bin/env sh\nset -eu\necho ok\n',
+    '.githooks/pre-push': '#!/usr/bin/env sh\nif [ -n "x" ]; then\n  echo ok\nfi\n',
+  },
+  ({ root }) => {
+    const okRes = checkShellFiles({ root, ci: true });
+    assert.equal(okRes.count, 2);
+    assert.deepEqual(okRes.errors, []);
+
+    const missingBinRes = checkShellFiles({ root, ci: true, shellBin: 'nonexistent-sh-binary-xyz' });
+    assert.equal(missingBinRes.errors.length, 1);
+    assert.ok(missingBinRes.errors[0].includes('failed to run'), missingBinRes.errors[0]);
+  },
+);
+
+await withFixture(
+  {
+    '.githooks/pre-commit': '#!/usr/bin/env sh\nif [ -n "x" ]; then\n  echo missing fi\n',
+  },
+  ({ root }) => {
+    const badRes = checkShellFiles({ root, ci: true });
+    assert.equal(badRes.count, 1);
+    assert.equal(badRes.errors.length, 1);
+    assert.ok(badRes.errors[0].includes('.githooks/pre-commit'), badRes.errors[0]);
+  },
+);
+
+// 11. checkIndexHtmlAndImportMap handles missing, null, and non-object `imports` with structured errors (no TypeError).
+await withFixture(
+  {
+    'index.html': '<!doctype html><script type="importmap">{}</script>\n',
+  },
+  ({ root }) => {
+    const { errors } = checkIndexHtmlAndImportMap({ root });
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('missing a valid "imports" object'), errors[0]);
+  },
+);
+
+await withFixture(
+  {
+    'index.html': '<!doctype html><script type="importmap">{"imports": null}</script>\n',
+  },
+  ({ root }) => {
+    const { errors } = checkIndexHtmlAndImportMap({ root });
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('missing a valid "imports" object'), errors[0]);
+    assert.ok(!errors[0].includes('TypeError') && !errors[0].includes('Cannot convert'), errors[0]);
+  },
+);
+
+await withFixture(
+  {
+    'index.html': '<!doctype html><script type="importmap">{"imports": ["three"]}</script>\n',
+  },
+  ({ root }) => {
+    const { errors } = checkIndexHtmlAndImportMap({ root });
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('missing a valid "imports" object'), errors[0]);
+  },
+);
+
+// 12. checkEsModules classifies root sw.js as a browser module and rejects `node:*` imports,
+//     while allowing `node:*` imports in Node scripts like serve.js.
+await withFixture(
+  {
+    'sw.js': "import fs from 'node:fs';\nconsole.log(fs);\n",
+    'serve.js': "import fs from 'node:fs';\nconsole.log(fs);\n",
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 error for sw.js node:fs import, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('sw.js') && errs[0].includes('unmapped bare specifier "node:fs"'), errs[0]);
+  },
+);
+
+// 13. .editorconfig parser, glob matching, rule precedence, and formatting violation checks.
+{
+  const parsed = parseEditorConfig([
+    'root = true',
+    '# comment',
+    '[*]',
+    'charset = utf-8',
+    'end_of_line = lf',
+    'insert_final_newline = true',
+    'trim_trailing_whitespace = true',
+    '[*.{js,mjs,cjs}]',
+    'indent_style = space',
+    'indent_size = 2',
+    '[*.md]',
+    'trim_trailing_whitespace = false',
+  ].join('\n'));
+  assert.equal(matchEditorConfigGlob('*', 'src/main.js'), true);
+  assert.equal(matchEditorConfigGlob('*.{js,mjs,cjs}', 'scripts/check.mjs'), true);
+  assert.equal(matchEditorConfigGlob('*.{js,mjs,cjs}', 'README.md'), false);
+  assert.equal(matchEditorConfigGlob('*.md', 'docs/DEVELOPMENT.md'), true);
+
+  const mdRules = resolveEditorConfigRules(parsed, 'docs/DEVELOPMENT.md');
+  assert.equal(mdRules.trim_trailing_whitespace, 'false');
+  assert.equal(mdRules.end_of_line, 'lf');
+  const jsRules = resolveEditorConfigRules(parsed, 'src/main.js');
+  assert.equal(jsRules.trim_trailing_whitespace, 'true');
+  assert.equal(jsRules.indent_style, 'space');
+}
+
+const SAMPLE_EDITORCONFIG = [
+  'root = true',
+  '',
+  '[*]',
+  'charset = utf-8',
+  'end_of_line = lf',
+  'insert_final_newline = true',
+  'trim_trailing_whitespace = true',
+  '',
+  '[*.{js,mjs,cjs,css,html,json,webmanifest,yml,yaml}]',
+  'indent_style = space',
+  'indent_size = 2',
+  '',
+  '[*.py]',
+  'indent_style = space',
+  'indent_size = 4',
+  '',
+  '[*.md]',
+  'trim_trailing_whitespace = false',
+  '',
+].join('\n');
+
+await withFixture(
+  {
+    '.editorconfig': SAMPLE_EDITORCONFIG,
+    'src/clean.js': 'export const ok = 1;\n',
+    'README.md': 'Line with markdown hard break  \n',
+    'media/model.glb': Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x00, 0xff]),
+    'vendor/dirty.js': '\tbad\r\n',
+    '_site/dirty.js': '\tbad\r\n',
+  },
+  ({ root }) => {
+    const { count, errors } = checkEditorConfig({ root });
+    assert.equal(count, 3);
+    assert.deepEqual(errors, [], `expected 0 errors for clean fixture, got:\n${errors.join('\n')}`);
+  },
+);
+
+await withFixture(
+  {
+    '.editorconfig': SAMPLE_EDITORCONFIG,
+    'src/crlf.js': 'const a = 1;\r\nconst b = 2;\n',
+    'src/no-newline.js': 'const a = 1;\nconst b = 2;',
+    'src/trailing.js': 'const a = 1;\nconst b = 2;   \n',
+    'src/tabs.py': 'def ok():\n\treturn 1\n',
+    'src/bad-utf8.txt': Buffer.from([0xff, 0xfe, 0x80]),
+    'src/bom.js': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('const a = 1;\n')]),
+  },
+  ({ root }) => {
+    const { errors } = checkEditorConfig({ root });
+    assert.ok(errors.some((e) => e.includes('src/crlf.js: line 1: CRLF line ending')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('src/no-newline.js: line 2: missing final newline')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('src/trailing.js: line 2: trailing whitespace')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('src/tabs.py: line 2: tab indentation')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('src/bad-utf8.txt: invalid UTF-8 encoding')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('src/bom.js: line 1: unexpected UTF-8 BOM')), errors.join('\n'));
+  },
+);
+
+console.log('check.mjs static checker tests ok');

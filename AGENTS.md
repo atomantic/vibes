@@ -13,8 +13,10 @@ conventions before changing code.
   running `npm run check` and `npm test` before pushes to `main` (and
   `npm run check` on non-`main` branches).
 - Commit and push directly to `main`. Pull requests are not needed to merge.
-- Before pushing, run `npm run check` (syntax, ES module imports, JSON/HTML
-  assets, CSS, Python scripts, and `sw.js` deploy marker), `npm test`, and
+- Before pushing, run `npm run check` (dynamic root and nested JS/MJS/CJS
+  syntax, ES module imports/exports, JSON/HTML assets, CSS, Python scripts and
+  tests across the repo, `.githooks/` and shell scripts via `sh -n`,
+  `.editorconfig` formatting rules, and `sw.js` deploy marker), `npm test`, and
   `npm run verify:site`; all three must pass (the first two are enforced
   automatically by `.githooks/pre-push` on pushes to `main` when hooks are
   installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
