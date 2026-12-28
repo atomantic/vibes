@@ -251,6 +251,26 @@ try {
   git(repo, ['reset', 'HEAD', 'broken.js']);
   rmSync(join(repo, 'broken.js'));
 
+  // 5a. pre-commit blocks staged syntax error when TMPDIR traverses a symlink
+  if (process.platform !== 'win32') {
+    const realTmp = join(base, 'real-tmp');
+    const symlinkTmp = join(base, 'symlink-tmp');
+    mkdirSync(realTmp, { recursive: true });
+    symlinkSync(realTmp, symlinkTmp);
+    writeFileSync(join(repo, 'broken-symlink-tmp.js'), 'export const x = (\n');
+    git(repo, ['add', 'broken-symlink-tmp.js']);
+    const symlinkTmpCommit = git(repo, ['commit', '-m', 'test: broken syntax under symlink TMPDIR'], {
+      env: { ...cleanEnv, TMPDIR: symlinkTmp },
+    });
+    check(
+      'pre-commit blocks staged syntax error when TMPDIR is a symlink',
+      symlinkTmpCommit.status !== 0,
+      `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'broken-symlink-tmp.js']);
+    rmSync(join(repo, 'broken-symlink-tmp.js'));
+  }
+
   // 5b. pre-commit checks staged index blob (invalid staged + valid worktree must fail)
   writeFileSync(join(repo, 'partial-bad.js'), 'export const broken = (\n');
   git(repo, ['add', 'partial-bad.js']);
