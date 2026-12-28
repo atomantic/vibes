@@ -15,56 +15,50 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-validator="$tmp_dir/check.mjs"
-validator_entry=$(git -C "$repo_root" ls-files -s -- scripts/check.mjs)
-if [ -n "$validator_entry" ]; then
-  case "$validator_entry" in
-    *'
+if ! git -C "$repo_root" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+  printf '%s\n' 'FAIL scripts/check.mjs: trusted committed validator missing (HEAD does not exist)' >&2
+  printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+  exit 1
+fi
+
+head_entry=$(git -C "$repo_root" ls-tree HEAD -- scripts/check.mjs 2>/dev/null || true)
+if [ -z "$head_entry" ]; then
+  printf '%s\n' 'FAIL scripts/check.mjs: trusted committed validator missing from HEAD' >&2
+  printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+  exit 1
+fi
+case "$head_entry" in
+  *'
 '*)
-      printf '%s\n' 'FAIL scripts/check.mjs: unmerged or multiple index entries' >&2
-      printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
-      exit 1
-      ;;
-  esac
-  set -f
-  set -- $validator_entry
-  set +f
-  v_mode=${1:-}
-  v_oid=${2:-}
-  v_stage=${3:-}
-  if [ "$v_stage" != "0" ] || { [ "$v_mode" != "100644" ] && [ "$v_mode" != "100755" ]; }; then
-    printf '%s\n' "FAIL scripts/check.mjs: unsupported index entry (mode=${v_mode:-missing} stage=${v_stage:-missing})" >&2
+    printf '%s\n' 'FAIL scripts/check.mjs: unexpected multiple HEAD entries' >&2
     printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
     exit 1
-  fi
-  if ! git -C "$repo_root" cat-file blob "$v_oid" > "$validator"; then
-    printf '%s\n' 'FAIL scripts/check.mjs: failed to read staged validator blob' >&2
-    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
-    exit 1
-  fi
-else
-  head_entry=$(git -C "$repo_root" ls-tree HEAD -- scripts/check.mjs 2>/dev/null || true)
-  if [ -z "$head_entry" ]; then
-    printf '%s\n' 'FAIL scripts/check.mjs: validator blob missing from git index and HEAD' >&2
-    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
-    exit 1
-  fi
-  set -f
-  set -- $head_entry
-  set +f
-  h_mode=${1:-}
-  h_type=${2:-}
-  h_oid=${3:-}
-  if [ "$h_type" != "blob" ] || { [ "$h_mode" != "100644" ] && [ "$h_mode" != "100755" ]; }; then
-    printf '%s\n' "FAIL scripts/check.mjs: unsupported HEAD entry (mode=${h_mode:-missing} type=${h_type:-missing})" >&2
-    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
-    exit 1
-  fi
-  if ! git -C "$repo_root" cat-file blob "$h_oid" > "$validator"; then
-    printf '%s\n' 'FAIL scripts/check.mjs: failed to read HEAD validator blob' >&2
-    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
-    exit 1
-  fi
+    ;;
+esac
+
+set -f
+set -- $head_entry
+set +f
+h_mode=${1:-}
+h_type=${2:-}
+h_oid=${3:-}
+if [ "$h_type" != "blob" ] || { [ "$h_mode" != "100644" ] && [ "$h_mode" != "100755" ]; }; then
+  printf '%s\n' "FAIL scripts/check.mjs: unsupported HEAD entry (mode=${h_mode:-missing} type=${h_type:-missing})" >&2
+  printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+  exit 1
+fi
+
+validator="$tmp_dir/check.mjs"
+if ! git -C "$repo_root" cat-file blob "$h_oid" > "$validator"; then
+  printf '%s\n' 'FAIL scripts/check.mjs: failed to read HEAD validator blob' >&2
+  printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+  exit 1
+fi
+
+if ! node -e 'process.exit(require("node:fs").readFileSync(process.argv[1], "utf8").includes("SOLISTATION_STAGED_VALIDATOR_V1") ? 0 : 1);' "$validator"; then
+  printf '%s\n' 'FAIL scripts/check.mjs: committed HEAD validator is incompatible with --staged mode' >&2
+  printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+  exit 1
 fi
 
 if ! node "$validator" --staged; then

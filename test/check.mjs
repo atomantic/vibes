@@ -9,6 +9,8 @@ import {
   checkEsModules,
   checkJsonFile,
   checkPythonFiles,
+  checkStagedFiles,
+  STAGED_VALIDATOR_PROTOCOL,
   validateFiles,
 } from '../scripts/check.mjs';
 
@@ -220,7 +222,7 @@ await withFixture(
   },
 );
 
-// 8. Python isolated mode (-I) sentinel and separately owned pycache prefix
+// 8. Python isolated mode (-I -S) sentinel, flags verification, and separately owned pycache prefix
 await withFixture(
   {
     'py_compile.py': 'raise RuntimeError("shadow executed")\n',
@@ -243,11 +245,61 @@ await withFixture(
       assert.equal(existsSync(sentinel), false, 'shadow py_compile.py must not execute');
       assert.equal(existsSync(join(root, '__pycache__')), false, 'must not create __pycache__ in root');
       assert.equal(existsSync(join(root, '.pycache')), false, 'must not create .pycache in root');
+
+      if (process.platform !== 'win32') {
+        const argsLog = join(root, 'py-args.txt');
+        const pyWrapper = join(root, 'py-wrapper.sh');
+        writeFileSync(
+          pyWrapper,
+          `#!/usr/bin/env sh\nprintf '%s\\n' "$@" > ${JSON.stringify(argsLog)}\nexec python3 "$@"\n`,
+        );
+        chmodSync(pyWrapper, 0o755);
+        const wrapRes = checkPythonFiles([join(root, 'ok.py')], {
+          root,
+          pythonBin: pyWrapper,
+        });
+        assert.deepEqual(wrapRes.errors, []);
+        const loggedArgs = spawnSync('cat', [argsLog], { encoding: 'utf8' }).stdout.trim().split('\n');
+        assert.equal(loggedArgs[0], '-I', `expected -I flag, got ${loggedArgs.join(' ')}`);
+        assert.equal(loggedArgs[1], '-S', `expected -S flag, got ${loggedArgs.join(' ')}`);
+      }
     } finally {
       process.chdir(prevCwd);
     }
   },
 );
+
+// 8b. STAGED_VALIDATOR_PROTOCOL marker & fail-closed unreadable index package.json blob
+assert.equal(STAGED_VALIDATOR_PROTOCOL, 'SOLISTATION_STAGED_VALIDATOR_V1');
+{
+  const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-badpkg-'));
+  try {
+    const g = (args) =>
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: gitRoot,
+        encoding: 'utf8',
+      });
+    assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, 'package.json'), '{"type":"module"}\n');
+    assert.equal(g(['add', 'package.json']).status, 0);
+    assert.equal(g(['commit', '-m', 'init']).status, 0);
+    // Delete the loose object for committed package.json so it is present in the index
+    // (not in git diff --cached) but unreadable via git cat-file blob.
+    const pkgOid = g(['rev-parse', 'HEAD:package.json']).stdout.trim();
+    const looseObj = join(gitRoot, '.git', 'objects', pkgOid.slice(0, 2), pkgOid.slice(2));
+    rmSync(looseObj, { force: true });
+
+    writeFileSync(join(gitRoot, 'staged.js'), 'export const ok = 1;\n');
+    assert.equal(g(['add', 'staged.js']).status, 0);
+    const errs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      errs.some((e) => e.includes('package.json:') && e.includes('failed to read index blob')),
+      `expected fail-closed unreadable package.json error, got:\n${errs.join('\n')}`,
+    );
+  } finally {
+    rmSync(gitRoot, { recursive: true, force: true });
+  }
+}
 
 // 9. Importing check.mjs or invoking --files mode must not eagerly walk unrelated checkout directories
 if (process.platform !== 'win32') {

@@ -215,7 +215,7 @@ try {
     `status=${brokenCfgRes.status} localCfgStatus=${brokenLocalCfg.status} stderr=${brokenCfgRes.stderr}`
   );
 
-  // 4. pre-commit passes on valid .js/.mjs and non-JS files
+  // 4. pre-commit fails closed on unborn repo (no HEAD validator), then passes on valid staged .mjs
   const writePkg = (checkCmd, testCmd) => {
     writeFileSync(
       join(repo, 'package.json'),
@@ -223,10 +223,20 @@ try {
     );
   };
   writePkg('node -e "process.exit(0)"', 'node -e "process.exit(0)"');
-  writeFileSync(join(repo, 'ok.mjs'), 'export const answer = 42;\n');
   writeFileSync(join(repo, 'README.md'), '# test\n');
-  git(repo, ['add', 'package.json', 'ok.mjs', 'README.md', '.githooks', 'scripts/check.mjs']);
-  const okCommit = git(repo, ['commit', '-m', 'chore: initial commit']);
+  git(repo, ['add', 'package.json', 'README.md', '.githooks', 'scripts/check.mjs']);
+  const unbornCommit = git(repo, ['commit', '-m', 'chore: unborn commit must fail closed']);
+  check(
+    'pre-commit fails closed when HEAD does not exist yet',
+    unbornCommit.status !== 0 && unbornCommit.stderr.includes('HEAD does not exist'),
+    `status=${unbornCommit.status} stderr=${unbornCommit.stderr}`
+  );
+  const bootstrapCommit = git(repo, ['commit', '--no-verify', '-m', 'chore: bootstrap committed validator']);
+  check('bootstrap initial commit succeeds with --no-verify', bootstrapCommit.status === 0, bootstrapCommit.stderr);
+
+  writeFileSync(join(repo, 'ok.mjs'), 'export const answer = 42;\n');
+  git(repo, ['add', 'ok.mjs']);
+  const okCommit = git(repo, ['commit', '-m', 'chore: add valid ok.mjs']);
   check('pre-commit allows valid staged .mjs files', okCommit.status === 0, okCommit.stderr);
 
   // 5. pre-commit blocks staged .js/.mjs syntax error
@@ -406,6 +416,124 @@ try {
     git(repo, ['checkout', '--', 'scripts/check.mjs']);
   }
 
+  // 5d-2b. Staged-checker sentinel regression: never execute candidate staged scripts/check.mjs;
+  //        syntax-check it as data and fail closed if HEAD validator is missing/incompatible/non-regular.
+  const stagedCheckerSentinel = join(base, 'staged-checker-ran');
+  const maliciousChecker = [
+    "import { writeFileSync } from 'node:fs';",
+    `writeFileSync(${JSON.stringify(stagedCheckerSentinel)}, 'ran');`,
+    'process.exit(0);',
+    '',
+  ].join('\n');
+
+  // Staging a malicious bypass checker alongside a broken JS file must NOT execute the staged checker
+  // and must still block the broken JS file using the trusted committed HEAD validator.
+  writeFileSync(join(repo, 'scripts', 'check.mjs'), maliciousChecker);
+  writeFileSync(join(repo, 'broken-with-staged-checker.js'), 'export const bad = (\n');
+  git(repo, ['add', 'scripts/check.mjs', 'broken-with-staged-checker.js']);
+  const stagedBypassRes = git(repo, ['commit', '-m', 'test: staged checker bypass attempt']);
+  check(
+    'pre-commit never executes staged scripts/check.mjs and still blocks invalid staged files',
+    stagedBypassRes.status !== 0 && !existsSync(stagedCheckerSentinel),
+    `status=${stagedBypassRes.status} sentinel=${existsSync(stagedCheckerSentinel)} stderr=${stagedBypassRes.stderr}`
+  );
+  git(repo, ['reset', 'HEAD', 'broken-with-staged-checker.js']);
+  rmSync(join(repo, 'broken-with-staged-checker.js'));
+
+  // Staging a syntactically valid modified scripts/check.mjs alone is syntax-checked as data
+  // without executing it.
+  const stagedCheckerValidRes = git(repo, ['commit', '-m', 'test: staged checker syntax-checked as data']);
+  check(
+    'pre-commit syntax-checks valid staged scripts/check.mjs as data without executing it',
+    stagedCheckerValidRes.status === 0 && !existsSync(stagedCheckerSentinel),
+    `status=${stagedCheckerValidRes.status} sentinel=${existsSync(stagedCheckerSentinel)} stderr=${stagedCheckerValidRes.stderr}`
+  );
+  // Restore HEAD to the real committed validator
+  git(repo, ['reset', '--hard', 'HEAD~1']);
+
+  // Staging a syntax-broken scripts/check.mjs must be rejected by HEAD validator's node --check.
+  writeFileSync(join(repo, 'scripts', 'check.mjs'), 'export const broken = (\n');
+  git(repo, ['add', 'scripts/check.mjs']);
+  const stagedCheckerBrokenRes = git(repo, ['commit', '-m', 'test: staged broken checker']);
+  check(
+    'pre-commit rejects syntactically invalid staged scripts/check.mjs',
+    stagedCheckerBrokenRes.status !== 0,
+    `status=${stagedCheckerBrokenRes.status} stderr=${stagedCheckerBrokenRes.stderr}`
+  );
+  git(repo, ['reset', 'HEAD', 'scripts/check.mjs']);
+  git(repo, ['checkout', '--', 'scripts/check.mjs']);
+
+  // Missing committed HEAD validator must fail closed even if scripts/check.mjs is staged.
+  const missingHeadRepo = join(base, 'missing-head-validator');
+  mkdirSync(join(missingHeadRepo, '.githooks'), { recursive: true });
+  mkdirSync(join(missingHeadRepo, 'scripts'), { recursive: true });
+  copyFileSync(PRE_COMMIT_SRC, join(missingHeadRepo, '.githooks', 'pre-commit'));
+  if (process.platform !== 'win32') chmodSync(join(missingHeadRepo, '.githooks', 'pre-commit'), 0o755);
+  git(missingHeadRepo, ['init', '-b', 'main']);
+  git(missingHeadRepo, ['config', 'core.hooksPath', '.githooks']);
+  writeFileSync(join(missingHeadRepo, 'README.md'), '# init\n');
+  git(missingHeadRepo, ['add', 'README.md', '.githooks/pre-commit']);
+  git(missingHeadRepo, ['commit', '--no-verify', '-m', 'chore: init without validator']);
+  copyFileSync(CHECK_SRC, join(missingHeadRepo, 'scripts', 'check.mjs'));
+  writeFileSync(join(missingHeadRepo, 'a.js'), 'export const a = 1;\n');
+  git(missingHeadRepo, ['add', 'scripts/check.mjs', 'a.js']);
+  const missingHeadRes = git(missingHeadRepo, ['commit', '-m', 'test: missing HEAD validator']);
+  check(
+    'pre-commit fails closed when scripts/check.mjs is missing from HEAD',
+    missingHeadRes.status !== 0 && missingHeadRes.stderr.includes('missing from HEAD'),
+    `status=${missingHeadRes.status} stderr=${missingHeadRes.stderr}`
+  );
+
+  // Incompatible committed HEAD validator (no SOLISTATION_STAGED_VALIDATOR_V1 marker) must fail closed
+  // without executing it.
+  const incompatRepo = join(base, 'incompat-head-validator');
+  const incompatSentinel = join(base, 'incompat-head-ran');
+  mkdirSync(join(incompatRepo, '.githooks'), { recursive: true });
+  mkdirSync(join(incompatRepo, 'scripts'), { recursive: true });
+  copyFileSync(PRE_COMMIT_SRC, join(incompatRepo, '.githooks', 'pre-commit'));
+  if (process.platform !== 'win32') chmodSync(join(incompatRepo, '.githooks', 'pre-commit'), 0o755);
+  writeFileSync(
+    join(incompatRepo, 'scripts', 'check.mjs'),
+    `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(incompatSentinel)}, 'ran');\nprocess.exit(0);\n`
+  );
+  git(incompatRepo, ['init', '-b', 'main']);
+  git(incompatRepo, ['config', 'core.hooksPath', '.githooks']);
+  git(incompatRepo, ['add', '.githooks/pre-commit', 'scripts/check.mjs']);
+  git(incompatRepo, ['commit', '--no-verify', '-m', 'chore: incompatible old validator']);
+  writeFileSync(join(incompatRepo, 'a.js'), 'export const a = 1;\n');
+  git(incompatRepo, ['add', 'a.js']);
+  const incompatRes = git(incompatRepo, ['commit', '-m', 'test: incompatible HEAD validator']);
+  check(
+    'pre-commit fails closed without executing incompatible committed HEAD validator',
+    incompatRes.status !== 0 &&
+      incompatRes.stderr.includes('incompatible with --staged mode') &&
+      !existsSync(incompatSentinel),
+    `status=${incompatRes.status} sentinel=${existsSync(incompatSentinel)} stderr=${incompatRes.stderr}`
+  );
+
+  // Non-regular committed HEAD validator (symlink mode 120000) must fail closed.
+  if (process.platform !== 'win32') {
+    const symlinkHeadRepo = join(base, 'symlink-head-validator');
+    mkdirSync(join(symlinkHeadRepo, '.githooks'), { recursive: true });
+    mkdirSync(join(symlinkHeadRepo, 'scripts'), { recursive: true });
+    copyFileSync(PRE_COMMIT_SRC, join(symlinkHeadRepo, '.githooks', 'pre-commit'));
+    chmodSync(join(symlinkHeadRepo, '.githooks', 'pre-commit'), 0o755);
+    writeFileSync(join(symlinkHeadRepo, 'real.mjs'), 'export const ok = 1;\n');
+    symlinkSync('../real.mjs', join(symlinkHeadRepo, 'scripts', 'check.mjs'));
+    git(symlinkHeadRepo, ['init', '-b', 'main']);
+    git(symlinkHeadRepo, ['config', 'core.hooksPath', '.githooks']);
+    git(symlinkHeadRepo, ['add', '.githooks/pre-commit', 'real.mjs', 'scripts/check.mjs']);
+    git(symlinkHeadRepo, ['commit', '--no-verify', '-m', 'chore: symlink validator in HEAD']);
+    writeFileSync(join(symlinkHeadRepo, 'a.js'), 'export const a = 1;\n');
+    git(symlinkHeadRepo, ['add', 'a.js']);
+    const symlinkHeadRes = git(symlinkHeadRepo, ['commit', '-m', 'test: symlink HEAD validator']);
+    check(
+      'pre-commit fails closed when HEAD scripts/check.mjs is a symlink (mode 120000)',
+      symlinkHeadRes.status !== 0 && symlinkHeadRes.stderr.includes('unsupported HEAD entry'),
+      `status=${symlinkHeadRes.status} stderr=${symlinkHeadRes.stderr}`
+    );
+  }
+
   // 5d-3. Python isolated mode (-I) sentinel: repo-root py_compile.py / PYTHONPATH must not execute
   const pyShadowSentinel = join(base, 'py-shadow-ran');
   const shadowCode = [
@@ -543,6 +671,48 @@ try {
         `status=${goodUnusual.status} stderr=${goodUnusual.stderr}`
       );
     }
+
+    // 5d-4b. Fail closed when index package.json has invalid mode (symlink) or is unmerged
+    const badPkgRepo = join(base, 'bad-pkg-repo');
+    mkdirSync(join(badPkgRepo, '.githooks'), { recursive: true });
+    mkdirSync(join(badPkgRepo, 'scripts'), { recursive: true });
+    copyFileSync(PRE_COMMIT_SRC, join(badPkgRepo, '.githooks', 'pre-commit'));
+    copyFileSync(CHECK_SRC, join(badPkgRepo, 'scripts', 'check.mjs'));
+    chmodSync(join(badPkgRepo, '.githooks', 'pre-commit'), 0o755);
+    writeFileSync(join(badPkgRepo, 'pkg-target.json'), '{"type":"module"}\n');
+    symlinkSync('pkg-target.json', join(badPkgRepo, 'package.json'));
+    git(badPkgRepo, ['init', '-b', 'main']);
+    git(badPkgRepo, ['config', 'core.hooksPath', '.githooks']);
+    git(badPkgRepo, ['add', '.githooks/pre-commit', 'scripts/check.mjs', 'pkg-target.json', 'package.json']);
+    git(badPkgRepo, ['commit', '--no-verify', '-m', 'chore: init with symlink package.json']);
+
+    writeFileSync(join(badPkgRepo, 'esm.js'), 'export const x = 1;\n');
+    git(badPkgRepo, ['add', 'esm.js']);
+    const symlinkPkgRes = git(badPkgRepo, ['commit', '-m', 'test: symlink package.json must fail closed']);
+    check(
+      'pre-commit fails closed when index package.json is a symlink (mode 120000)',
+      symlinkPkgRes.status !== 0 &&
+        symlinkPkgRes.stderr.includes('package.json') &&
+        symlinkPkgRes.stderr.includes('120000'),
+      `status=${symlinkPkgRes.status} stderr=${symlinkPkgRes.stderr}`
+    );
+    git(badPkgRepo, ['reset', 'HEAD', 'esm.js']);
+
+    // Unmerged package.json in index must fail closed
+    const pkgOid = git(badPkgRepo, ['hash-object', '-w', '--stdin'], { input: '{"type":"module"}\n' }).stdout.trim();
+    git(badPkgRepo, ['rm', '--cached', 'package.json']);
+    git(badPkgRepo, ['update-index', '--index-info'], {
+      input: `100644 ${pkgOid} 2\tpackage.json\n100644 ${pkgOid} 3\tpackage.json\n`,
+    });
+    git(badPkgRepo, ['add', 'esm.js']);
+    const unmergedPkgRes = run(join(badPkgRepo, '.githooks', 'pre-commit'), [], { cwd: badPkgRepo });
+    check(
+      'pre-commit fails closed when index package.json is unmerged',
+      unmergedPkgRes.status !== 0 &&
+        unmergedPkgRes.stderr.includes('package.json') &&
+        unmergedPkgRes.stderr.includes('unmerged'),
+      `status=${unmergedPkgRes.status} stderr=${unmergedPkgRes.stderr}`
+    );
   }
 
   // 5e. Missing python3 warns without failing outside CI, and fails when CI is set

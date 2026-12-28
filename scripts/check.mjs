@@ -924,7 +924,7 @@ function checkCssFiles() {
   return cssFiles.length;
 }
 
-// 7. Python syntax check via isolated `python3 -I -X pycache_prefix=... -m py_compile`.
+// 7. Python syntax check via isolated `python3 -I -S -X pycache_prefix=... -m py_compile`.
 export function checkPythonFiles(
   pyFiles,
   {
@@ -952,7 +952,7 @@ export function checkPythonFiles(
       const absPyFile = resolve(root, pyFile);
       const res = spawnSync(
         pythonBin,
-        ['-I', '-X', `pycache_prefix=${effectivePycache}`, '-m', 'py_compile', absPyFile],
+        ['-I', '-S', '-X', `pycache_prefix=${effectivePycache}`, '-m', 'py_compile', absPyFile],
         {
           cwd: effectivePycache,
           encoding: 'utf8',
@@ -1039,6 +1039,7 @@ const STAGED_PATHSPECS = [
   '*.py',
   '.githooks/*',
 ];
+export const STAGED_VALIDATOR_PROTOCOL = 'SOLISTATION_STAGED_VALIDATOR_V1';
 const REGULAR_FILE_MODES = new Set(['100644', '100755']);
 
 function splitNulBuffer(buf) {
@@ -1156,13 +1157,26 @@ export async function checkStagedFiles({
   const stagedDir = mkdtempSync(join(tmpdir(), 'solistation-staged-'));
   try {
     // Preserve index package.json for Node ESM/CJS resolution when not already staged.
+    // If package.json is present in the index with an invalid mode, unmerged state, or
+    // unreadable blob, fail closed rather than silently dropping ESM context.
     if (!stagedPathSet.has('package.json')) {
       const pkgEntries = indexMap.get('package.json');
-      if (pkgEntries && pkgEntries.length === 1 && pkgEntries[0].stage === '0' && REGULAR_FILE_MODES.has(pkgEntries[0].mode)) {
-        const blob = readBlob(pkgEntries[0].oid);
-        if (blob.ok) {
-          writeFileSync(join(stagedDir, 'package.json'), blob.data);
+      if (pkgEntries && pkgEntries.length > 0) {
+        if (pkgEntries.length !== 1 || pkgEntries[0].stage !== '0') {
+          localErrors.push('package.json: unmerged index entry (resolve conflicts before committing)');
+          return localErrors;
         }
+        const { mode, oid } = pkgEntries[0];
+        if (!REGULAR_FILE_MODES.has(mode)) {
+          localErrors.push(`package.json: unsupported index mode ${mode} (expected regular file 100644 or 100755)`);
+          return localErrors;
+        }
+        const blob = readBlob(oid);
+        if (!blob.ok) {
+          localErrors.push(`package.json: failed to read index blob ${oid}: ${blob.error}`);
+          return localErrors;
+        }
+        writeFileSync(join(stagedDir, 'package.json'), blob.data);
       }
     }
 
