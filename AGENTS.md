@@ -10,14 +10,15 @@ conventions before changing code.
   run automatically on `npm install` via `prepare`). `.githooks/pre-commit`
   syntax-checks staged `.js`/`.mjs` files with `node --check`, and
   `.githooks/pre-push` enforces CI parity (`.github/workflows/ci.yml`) by
-  running `npm run check` and `npm test` before pushes to `main` (and
-  `npm run check` on non-`main` branches).
+  running `npm run check`, `npm run verify:site`, and `npm test` before pushes
+  to `main` (and `npm run check` plus `npm run verify:site` on non-`main`
+  branches).
 - Commit and push directly to `main`. Pull requests are not needed to merge.
 - Before pushing, run `npm run check` (syntax, ES module imports, JSON/HTML
-  assets, CSS, Python scripts, and `sw.js` deploy marker), `npm test`, and
-  `npm run verify:site`; all three must pass (the first two are enforced
-  automatically by `.githooks/pre-push` on pushes to `main` when hooks are
-  installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
+  assets, CSS, Python scripts, and `sw.js` deploy marker), `npm run verify:site`,
+  and `npm test`; all three must pass (all three are enforced automatically by
+  `.githooks/pre-push` on pushes to `main` when hooks are installed). CI runs
+  `unit` (`npm run check`, `npm run verify:site`, and
   `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before
   deploying.
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node

@@ -24,6 +24,7 @@ copy of every file so the game works offline and can be installed as an app.
 ```bash
 npm run hooks:install # enable local .githooks/ (zero dependencies)
 npm run check         # syntax, ES module imports, JSON/HTML assets, CSS, Python scripts & sw.js marker
+npm run verify:site   # build _site/, verify referenced assets & stamped sw.js (no Chrome)
 npm test              # unit tests (Node) + full playthrough in headless Chrome
 npm run test:unit     # pure-Node unit tests only (no Chrome)
 npm run test:e2e      # headless Chrome playthrough only
@@ -44,8 +45,9 @@ directory unless you opt in with `npm run hooks:install -- --force`.
 - **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
   (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
   available (failing with a reminder to set `CHROME_PATH` if missing) and run
-  both `npm run check` and `npm test`. Pushes to non-`main` branches run
-  `npm run check` to stay fast while still catching syntax errors.
+  `npm run check`, `npm run verify:site`, and `npm test`. Pushes to non-`main`
+  branches run `npm run check` and `npm run verify:site` (no Chrome required) to
+  stay fast while catching syntax and GitHub Pages packaging errors.
 
 `npm test` runs `scripts/test.mjs` in two phases. First, it automatically
 discovers every `*.mjs` file directly in `test/` and runs those pure-Node unit
