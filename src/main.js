@@ -68,6 +68,7 @@ import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { EvaSystem, HULL_NODE_IDS, TETHER_MAX } from './eva.js';
 import { keepOffline } from './offline.js';
+import { createWarmupQueue } from './warmup.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
 window.removeEventListener('error', window.__solistationStartupGuard, true);
@@ -139,6 +140,7 @@ let rafId = 0;
 let faulted = false;
 let contextLost = false;
 let startupFinalized = false;
+let warmupQueue = null;
 let speedrunCtx = null; // set in build(); finalizeStartup() may run later from webglcontextrestored
 let dayPhase = 0;
 const userSet = new Set();
@@ -3782,6 +3784,8 @@ async function build() {
     window.__lilac = {
       get tickWorld() { return speedrunCtx().tickWorld; },
       get fading() { return Boolean(fade); },
+      get warmup() { return warmupQueue; },
+      compiledRealms,
       get skyRun() { return skyRun; }, controls, renderer, scene, camera, settings, mats, toon, post, outside, space, orbitBackdrop, THREE,
       rover, shuttle, spaceMiner, spaceCombat, ship, starship, pod, vault, rideLift, intro, dawn, comms, pip, crew, wakeCrew, sound, codex, screens, interactables, life,
       missions, pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, deepSpace, fieldSurvey, exoFx, frontier, weather, worldEvents, trophies, kitHud, meadow, sunShadow, fauna, leviathan, leapOff, drawMap, getSun: sunNow,
@@ -3824,54 +3828,132 @@ function openInitialTitle() {
   skyRun?.route();
 }
 
-// Compile the setups the player only reaches later, so none of them builds its
-// shaders inside one frame of play: the surface away from the station, the cryo
-// vault, the climb (see-through ground), orbital flight and the outside view.
-// Switches are put back afterwards, since a title screen runs neither setRealm()
-// nor the frame loop.
-function warmRealms() {
+function cancelWarmup() {
+  warmupQueue?.cancel();
+}
+
+// Compile the setups the player only reaches later across frame-budgeted
+// animation/idle slices, so none of them freezes the title screen or builds
+// its shaders inside one frame of play: the surface away from the station, the
+// cryo vault, the climb (see-through ground), orbital flight, and the starship
+// interior ('aboard'). Scene flags are snapshotted and restored around every
+// atomic slice so live frames never render staged warmup geometry.
+function startWarmup() {
+  cancelWarmup();
   if (faulted || contextLost) return;
   const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, starship.interior, ship.group, orbitBackdrop, space.group];
-  const was = toggled.map((o) => o.visible);
-  const compile = (shown, visibleOnly = true) => {
-    for (const o of toggled) o.visible = shown.includes(o);
-    post.compile({ visibleOnly });
+
+  const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
+    const was = toggled.map((o) => o.visible);
+    const prevRT = renderer.getRenderTarget();
+    const prevVeiled = post.veiled;
+    let vaultWas = null;
+    try {
+      if (surfaceFade !== undefined) outside.setSurfaceFade(surfaceFade);
+      if (vaultAllVisible) {
+        vaultWas = [];
+        vault.group.traverse((o) => {
+          vaultWas.push([o, o.visible, o.frustumCulled]);
+          o.visible = true;
+          o.frustumCulled = false;
+        });
+      }
+      for (const o of toggled) o.visible = shown.includes(o);
+      if (veiled !== undefined) post.veiled = veiled;
+      return fn();
+    } finally {
+      renderer.setRenderTarget(prevRT);
+      if (veiled !== undefined) post.veiled = prevVeiled;
+      if (vaultWas) {
+        for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
+      }
+      if (surfaceFade !== undefined) outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+      toggled.forEach((o, i) => { o.visible = was[i]; });
+    }
   };
-  // Far from the station its lamps are out, a different light count.
-  outside.setSurfaceFade(0);
-  compile([outside.group, outside.skyRig, roverParts.group, ship.group, space.group]);
-  outside.sun.shadow.needsUpdate = true;
-  post.drawNormals();
-  renderer.setRenderTarget(null);
-  // Sealed in the vault, the ship's and rover's lamps are out, another light
-  // count. Show everything down there, its steam and the glove too. The veils on
-  // its glass are drawn with no lights, which compile() cannot stage, so draw them.
-  const vaultWas = [];
-  vault.group.traverse((o) => {
-    vaultWas.push([o, o.visible, o.frustumCulled]);
-    o.visible = true;
-    o.frustumCulled = false;
-  });
-  compile([stationLights, space.group]);
-  const veiled = post.veiled;
-  post.veiled = true;
-  outside.sun.shadow.needsUpdate = true; // the ride down casts shadows by these lamps
-  post.drawNormals();
-  renderer.setRenderTarget(null);
-  sunShadow.markDirty();
-  post.veiled = veiled;
-  for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
-  // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
-  outside.setSurfaceFade(0.5);
-  compile([outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group]);
+
+  const makeCompileStage = ({ name, shown, visibleOnly = true, surfaceFade, vaultAllVisible = false, realmKey, onComplete }) => {
+    let batch = null;
+    return {
+      name,
+      realmKey,
+      step(opts) {
+        return withStagedState({ shown, surfaceFade, vaultAllVisible }, () => {
+          if (!batch) batch = post.createCompileBatch({ visibleOnly });
+          return post.compileSlice(batch, opts);
+        });
+      },
+      onComplete,
+    };
+  };
+
+  const surfaceFar = [outside.group, outside.skyRig, roverParts.group, ship.group, space.group];
+  const vaultShown = [stationLights, space.group];
+  const climbShown = [outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group];
   const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
-  // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
-  // on the first arrival.
-  compile([...orbit, ship.group], false);
-  compiledRealms.add('orbit');
-  compile(orbit);
-  outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
-  toggled.forEach((o, i) => { o.visible = was[i]; });
+  const aboardShown = [outside.skyRig, starship.group, starship.interior, orbitBackdrop];
+
+  const stages = [
+    // Far from the station its lamps are out, a different light count.
+    makeCompileStage({ name: 'surface-far-compile', shown: surfaceFar, surfaceFade: 0, visibleOnly: true }),
+    {
+      name: 'surface-far-normals',
+      step() {
+        withStagedState({ shown: surfaceFar, surfaceFade: 0 }, () => {
+          outside.sun.shadow.needsUpdate = true;
+          post.drawNormals();
+          sunShadow.markDirty();
+        });
+        return true;
+      },
+    },
+    // Sealed in the vault, the ship's and rover's lamps are out, another light
+    // count. Show everything down there, its steam and the glove too. The veils
+    // on its glass are drawn with no lights, which compile() cannot stage, so draw them.
+    makeCompileStage({ name: 'vault-compile', shown: vaultShown, vaultAllVisible: true, visibleOnly: true }),
+    {
+      name: 'vault-normals',
+      step() {
+        withStagedState({ shown: vaultShown, vaultAllVisible: true, veiled: true }, () => {
+          outside.sun.shadow.needsUpdate = true; // the ride down casts shadows by these lamps
+          post.drawNormals();
+          sunShadow.markDirty();
+        });
+        return true;
+      },
+    },
+    // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
+    makeCompileStage({ name: 'climb-compile', shown: climbShown, surfaceFade: 0.5, visibleOnly: true }),
+    // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
+    // on the first arrival.
+    makeCompileStage({ name: 'orbit-all-compile', shown: [...orbit, ship.group], visibleOnly: false, realmKey: 'orbit' }),
+    makeCompileStage({
+      name: 'orbit-compile',
+      shown: orbit,
+      visibleOnly: true,
+      realmKey: 'orbit',
+      onComplete: () => compiledRealms.add('orbit'),
+    }),
+    // Starship interior ('aboard'): stage starship.interior and starship.group
+    // visible while hiding surface and space groups to match setRealm().
+    makeCompileStage({
+      name: 'aboard-compile',
+      shown: aboardShown,
+      visibleOnly: false,
+      realmKey: 'aboard',
+      onComplete: () => compiledRealms.add('aboard'),
+    }),
+  ];
+
+  warmupQueue = createWarmupQueue({
+    stages,
+    compiledRealms,
+    shouldContinue: () => !faulted && !contextLost && !renderer?.getContext?.().isContextLost?.(),
+    onError: (err) => {
+      if (!renderer?.getContext?.().isContextLost?.()) console.error(err);
+    },
+  });
+  warmupQueue.start();
 }
 
 // One-shot post-build setup; deferred to webglcontextrestored if the context was lost mid-build.
@@ -3907,7 +3989,7 @@ function finalizeStartup() {
     addEventListener('hashchange', followRoute);
   }
   registerServiceWorker();
-  setTimeout(warmRealms, 0);
+  startWarmup();
 }
 
 // Offline play: once the world has rendered its first frame, hand the worker
@@ -4829,6 +4911,7 @@ function stepSimulation(dt, fadeDt, t) {
 function loop(now) {
   rafId = 0;
   if (faulted || contextLost) return;
+  const warmupSliceRan = Boolean(warmupQueue?.consumeSliceRan());
   try {
     const rawDt = Math.max(0, (now - last) / 1000);
     const dt = Math.min(0.05, rawDt);
@@ -5064,9 +5147,11 @@ function loop(now) {
     }
 
     fpsAcc += dt; fpsFrames++;
+    if (!warmupSliceRan) {
+      qualityAcc += dt; qualityFrames++;
+    }
     if (fpsAcc >= 0.5) {
       if (settings.fps) ui.setFps(fpsFrames / fpsAcc, renderer.info.render.calls);
-      qualityAcc += fpsAcc; qualityFrames += fpsFrames;
       fpsAcc = 0; fpsFrames = 0;
     }
     if (autoQuality && qualityAcc >= 3 && qualityChecks < 3) {
@@ -5091,6 +5176,7 @@ function loop(now) {
     if (renderer.getContext().isContextLost()) return;
     faulted = true;
     stopLoop();
+    cancelWarmup();
     console.error(err);
     showFault(
       'The scene stopped after an error',
@@ -5106,6 +5192,7 @@ canvas?.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   contextLost = true;
   stopLoop();
+  cancelWarmup();
   if (faulted) return;
   showFault(
     'The graphics device was lost',
@@ -5122,7 +5209,9 @@ canvas?.addEventListener('webglcontextrestored', () => {
     resize();
     last = performance.now();
     scheduleLoop();
+    const wasFinalized = startupFinalized;
     finalizeStartup();
+    if (wasFinalized && (!warmupQueue || !warmupQueue.done)) startWarmup();
   }
 });
 
@@ -5131,6 +5220,7 @@ function handleStartupFault(err) {
   if (stage === 'running' || faulted) return;
   faulted = true;
   stopLoop();
+  cancelWarmup();
   showFault(
     'SoliStation could not start',
     err,

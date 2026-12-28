@@ -332,6 +332,79 @@ export class ToonPost {
     renderer.setRenderTarget(prev);
   }
 
+  // Collect renderable objects for incremental shader compilation.
+  createCompileBatch({ visibleOnly = false } = {}) {
+    const objects = [];
+    const collect = (o) => {
+      if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.material) objects.push(o);
+    };
+    if (visibleOnly) this.scene.traverseVisible(collect);
+    else this.scene.traverse(collect);
+    return { objects, phase: 'normal', cursor: 0, done: objects.length === 0 };
+  }
+
+  // Compile one bounded slice of a batch created by createCompileBatch().
+  // Compiles every object against both normalRT and sceneRT with matching active
+  // lights, restoring overrideMaterial, camera layers, and render target after
+  // every slice. Returns true when both passes have completed.
+  compileSlice(batch, { budgetMs = 8, maxObjects = 256, now = () => performance.now() } = {}) {
+    if (!batch || batch.done) return true;
+    const { renderer, scene, camera } = this;
+    const { objects } = batch;
+    const started = now();
+    let compiled = 0;
+
+    const runPhase = (useNormal) => {
+      const target = {
+        traverse: (f) => {
+          while (batch.cursor < objects.length) {
+            f(objects[batch.cursor++]);
+            compiled++;
+            if (compiled >= maxObjects) break;
+            if (budgetMs > 0 && now() - started >= budgetMs) break;
+          }
+        },
+        traverseVisible() {},
+      };
+      const prev = renderer.getRenderTarget();
+      const mask = camera.layers.mask;
+      const prevOverride = scene.overrideMaterial;
+      try {
+        if (useNormal) {
+          camera.layers.set(0);
+          scene.overrideMaterial = this.normalMat;
+          renderer.setRenderTarget(this.normalRT);
+        } else {
+          scene.overrideMaterial = null;
+          renderer.setRenderTarget(this.sceneRT);
+        }
+        renderer.compile(target, camera, scene);
+      } finally {
+        scene.overrideMaterial = prevOverride;
+        camera.layers.mask = mask;
+        renderer.setRenderTarget(prev);
+      }
+    };
+
+    if (batch.phase === 'normal') {
+      runPhase(true);
+      if (batch.cursor >= objects.length) {
+        batch.phase = 'scene';
+        batch.cursor = 0;
+      }
+    }
+    if (batch.phase === 'scene' && batch.cursor < objects.length) {
+      const budgetLeft = budgetMs <= 0 || now() - started < budgetMs;
+      if (compiled === 0 || (compiled < maxObjects && budgetLeft)) {
+        runPhase(false);
+      }
+    }
+    if (batch.phase === 'scene' && batch.cursor >= objects.length) {
+      batch.done = true;
+    }
+    return batch.done;
+  }
+
   // The normal/depth pass, also drawn by the warm-up: compile() does not build
   // the normal or shadow-depth programs that live frames use.
   drawNormals() {
