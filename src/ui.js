@@ -198,7 +198,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'touchCluster', 'touchUtility', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -578,6 +578,7 @@ export class UI {
     window.addEventListener('resize', syncCompactHud);
     this.jumpBtn = this.$('jumpBtn');
     this.downBtn = this.$('downBtn');
+    this.camBtn = this.$('camBtn');
     this.lampBtn = this.$('lampBtn');
     this.scanBtn = this.$('scanBtn');
     this.fireBtn = this.$('fireBtn');
@@ -635,6 +636,11 @@ export class UI {
     });
     // Keyboard and screen-reader activation arrive as a click with no pointer press.
     this.rollBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onRoll?.(); });
+    this.camBtn?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handlers.onCam?.();
+    });
+    this.camBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onCam?.(); });
     this.actionBtn?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this._action?.run();
@@ -1540,6 +1546,11 @@ export class UI {
       this.jumpBtn.textContent = mode === 'drive' ? 'EXIT' : climbs ? 'UP' : 'JUMP';
     }
     if (this.downBtn) this.downBtn.hidden = !this.isTouch || !climbs;
+    if (this.camBtn) {
+      const showCam = this.isTouch && mode === 'fly';
+      this.camBtn.hidden = !showCam;
+      if (!showCam) this.camBtn.setAttribute('aria-pressed', 'false');
+    }
     if (this.lampBtn) {
       const showLamp = this.isTouch && (mode === 'eva' || mode === 'drive');
       this.lampBtn.hidden = !showLamp;
@@ -1566,6 +1577,13 @@ export class UI {
     }
   }
 
+  _syncMissileVisibility() {
+    if (!this.missileBtn) return;
+    const show = Boolean(this._touchCtx.air) && (!this.actionBtn || this.actionBtn.hidden);
+    if (this.missileBtn.hidden === show) this.missileBtn.hidden = !show;
+    if (!show) this._releaseMissile?.();
+  }
+
   // Updates mode-scoped touch buttons each frame, touching the DOM only on change.
   setTouchContext({
     exo = false,
@@ -1577,6 +1595,7 @@ export class UI {
     roverLights = false,
     shuttleAirborne = false,
     shuttleWeapon = 'cannon',
+    shuttleCockpit = false,
   } = {}) {
     if (!this.isTouch) return;
     const prev = this._touchCtx;
@@ -1605,13 +1624,13 @@ export class UI {
     });
     set('visorOn', Boolean(visorOn), (v) => this.visorBtn?.setAttribute('aria-pressed', String(v)));
     set('air', showAir, (v) => {
-      if (this.missileBtn) this.missileBtn.hidden = !v;
+      this._syncMissileVisibility();
       if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = !v;
       if (this.rollBtn) this.rollBtn.hidden = !v;
-      if (!v) {
-        this._releaseMissile?.();
-        if (mode === 'fly') this._releaseFire?.();
-      }
+      if (!v && mode === 'fly') this._releaseFire?.();
+    });
+    set('shuttleCockpit', mode === 'fly' && Boolean(shuttleCockpit), (v) => {
+      this.camBtn?.setAttribute('aria-pressed', String(v));
     });
     set('fire', showFire, (v) => {
       if (this.fireBtn) this.fireBtn.hidden = !v;
@@ -1627,10 +1646,16 @@ export class UI {
     this._action = action;
     if (!this.actionBtn) return;
     if (!this.isTouch || !action || (this._mode === 'drive' && action.label === 'EXIT')) { // JUMP already says EXIT
-      if (!this.actionBtn.hidden) this.actionBtn.hidden = true;
+      if (!this.actionBtn.hidden) {
+        this.actionBtn.hidden = true;
+        if (this._mode === 'fly') this._syncMissileVisibility();
+      }
       return;
     }
-    if (this.actionBtn.hidden) this.actionBtn.hidden = false;
+    if (this.actionBtn.hidden) {
+      this.actionBtn.hidden = false;
+      if (this._mode === 'fly') this._syncMissileVisibility();
+    }
     if (this.actionBtn.textContent !== action.label) this.actionBtn.textContent = action.label;
   }
 
