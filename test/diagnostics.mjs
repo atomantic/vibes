@@ -158,7 +158,48 @@ try {
   assert.equal(errShot.screenshot, null);
   assert.match(errShot.screenshotError, /Target closed/);
 
-  console.log('PASS: diagnostics helpers (10/10 checks)');
+  // 11. Structured Codex focus/scroll diagnostics survive report serialization and summaries
+  const codexDetail = JSON.stringify({
+    activeElement: 'codexBody',
+    focusVisible: true,
+    scrollTop: 0,
+    scrollHeight: 920,
+    clientHeight: 410,
+    activeTab: 'missions',
+  });
+  const codexPayload = buildDiagnosticsReport({
+    reason: 'checks_failed',
+    phase: 'complete',
+    report: {
+      checks: [
+        { name: 'lifecycle: Tab reaches the Codex and PageDown scrolls it', ok: false, detail: codexDetail },
+      ],
+      total: 3,
+      passed: 2,
+      failed: 1,
+    },
+    skyChecks: [
+      { name: 'Sky Run: #/sky opens the picker', ok: true, detail: '' },
+      { name: 'Startup fault: error card shows when a startup module is blocked', ok: true, detail: '' },
+    ],
+    elapsedMs: 4200,
+  });
+  const codexJsonPath = writeDiagnosticsJson(join(workDir, 'codex-out'), codexPayload);
+  const codexParsed = JSON.parse(readFileSync(codexJsonPath, 'utf8'));
+  assert.equal(codexParsed.failedChecks.length, 1);
+  const parsedDetail = JSON.parse(codexParsed.failedChecks[0].detail);
+  assert.deepEqual(parsedDetail, {
+    activeElement: 'codexBody',
+    focusVisible: true,
+    scrollTop: 0,
+    scrollHeight: 920,
+    clientHeight: 410,
+    activeTab: 'missions',
+  });
+  assert.match(formatStepSummary(codexPayload), /"activeTab":"missions"/);
+  assert.match(formatAnnotations(codexPayload)[0], /"scrollHeight":920/);
+
+  console.log('PASS: diagnostics helpers (11/11 checks)');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

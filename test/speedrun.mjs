@@ -20,6 +20,7 @@ import {
   captureFailureScreenshot,
   DEFAULT_FAILURE_SCREENSHOT_MS,
   emitGitHubDiagnostics,
+  isChromeAlive,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
 
@@ -479,7 +480,7 @@ async function main() {
     }
     // Sky Run runs in the same Chrome after the expedition (its title is skipped by ?debug=1).
     let skyOk = true;
-    if (report.ok && !pageErrors.length) {
+    if (isChromeAlive(chrome) && !pageErrors.length) {
       phase = 'skyrun';
       let skyTimeoutTimer;
       const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
@@ -505,8 +506,10 @@ async function main() {
       report.failed += sky.checks.filter((c) => !c.ok).length;
     }
     // A blocked startup module shows the error card; runs last because it reloads the page.
-    if (report.ok && skyOk && !pageErrors.length) {
+    if (isChromeAlive(chrome) && !pageErrors.length) {
+      phase = 'startup-fault';
       const fault = await guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors }));
+      skyChecks = [...skyChecks, ...fault.checks];
       console.log(`\nStartup Fault Verification (${fault.elapsedMs} ms)\n${'─'.repeat(64)}`);
       for (const c of fault.checks) {
         console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
