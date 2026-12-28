@@ -161,6 +161,9 @@ export class SerathWeather {
       age: (i / SPLASH_COUNT) * 0.42,
       dur: 0.28 + (i % 5) * 0.055,
       scale: 0.7 + (i % 4) * 0.32,
+      gy: undefined,
+      gx: NaN,
+      gz: NaN,
     }));
 
     // 3. Rolling low-altitude storm mist gusts sweeping through the wind
@@ -365,11 +368,23 @@ export class SerathWeather {
           const rad = 1.6 + (((i * 7.3 + t * 19.1) % 1) * 16.5);
           sp.ox = Math.cos(a) * rad;
           sp.oz = Math.sin(a) * rad;
+          sp.gy = undefined;
         }
         const u = clamp(sp.age / sp.dur, 0, 1);
         const wx = anchor.x + sp.ox;
         const wz = anchor.z + sp.oz;
-        const wy = (this.ground ? this.ground(wx, wz) : anchor.y - 1.6) + 0.05;
+        let groundY;
+        if (this.ground) {
+          if (sp.gy === undefined || sp.gx !== wx || sp.gz !== wz) {
+            sp.gy = this.ground(wx, wz);
+            sp.gx = wx;
+            sp.gz = wz;
+          }
+          groundY = sp.gy;
+        } else {
+          groundY = anchor.y - 1.6;
+        }
+        const wy = groundY + 0.05;
         const radScale = sp.scale * (0.28 + u * 0.72) * (1 - u * 0.35);
         this._m.compose(this._p.set(wx, wy, wz), this._qFlat, this._s.set(radScale, 1, radScale));
         this.splashes.setMatrixAt(i, this._m);
@@ -412,5 +427,10 @@ export class SerathWeather {
     this.streaks.count = 0;
     this.splashes.count = 0;
     this.mist.count = 0;
+    for (const sp of this._splashPool) {
+      sp.gy = undefined;
+      sp.gx = NaN;
+      sp.gz = NaN;
+    }
   }
 }
