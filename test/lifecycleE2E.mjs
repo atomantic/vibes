@@ -219,8 +219,23 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   for (const mode of ['walk', 'cinematic', 'gaze']) {
     const combat = mode === 'walk';
     const route = combat ? 'Combat start' : mode === 'cinematic' ? 'Cinematic drift' : 'Window gaze';
+    if (combat) {
+      const lazyBase = await ev(`!window.__lilac.baseBuild`);
+      check('lifecycle: cold Title leaves BaseBuilder unloaded', lazyBase);
+      await ev(`localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(JSON.stringify([{ kind: 'beacon', x: 10, z: 12 }]))})`);
+    }
     await click('titleNew');
     await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route);
+    if (combat) {
+      const resetBase = await ev(`({
+        saved: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+        loaded: Boolean(window.__lilac.baseBuild),
+        items: window.__lilac.baseBuild?.items.length ?? null,
+      })`);
+      check('lifecycle: New clears base tech written after lazy Title boot',
+        resetBase.saved === null && resetBase.loaded && resetBase.items === 0,
+        JSON.stringify(resetBase));
+    }
     if (combat) {
       await press('Escape');
       await waitFor('window.__lilac.menu.pauseOpen', 'Pause during the opening');

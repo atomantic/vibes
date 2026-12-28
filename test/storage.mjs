@@ -260,7 +260,15 @@ function makeDomError(name, message = name) {
   unsub();
 }
 
-// --- 8. Static markup contract for dynamic badge & recovery banner -----------
+// --- 8. Reset wires the lazy base-save key through main -----------------------
+{
+  const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(source, /const BASE_SAVE_KEY = 'solistation-base-v1';/);
+  assert.match(source, /if \(baseBuild\) baseBuild\.clearAll\(\);\s*else if \(!speedrunActive\) storage\.removeItem\(BASE_SAVE_KEY\);/);
+  assert.match(source, /storage\.getItem\(BASE_SAVE_KEY\)\.value/);
+}
+
+// --- 9. Static markup contract for dynamic badge & recovery banner -----------
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /id="titleStorageBadge"/, 'title screen has dynamic storage badge');
