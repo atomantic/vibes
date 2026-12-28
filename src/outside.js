@@ -848,7 +848,7 @@ export const LANDMARK_EXCLUSIONS = [
 
 // True when (x, z) is within a landmark's `kind` margin ('mesa', 'scatter' or
 // 'sage') plus `extra` metres — the caller's own footprint radius.
-export function isNearLandmark(x, z, kind, extra = 0) {
+function isNearLandmark(x, z, kind, extra = 0) {
   for (const l of LANDMARK_EXCLUSIONS) {
     if (Math.hypot(x - l.x, z - l.z) < l[kind] + extra) return true;
   }

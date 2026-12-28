@@ -995,7 +995,7 @@ function startFade(teleport) {
 
 const STARCATCH_ACTION = { label: 'STARCATCH', run: () => catchMeteor() };
 
-export function actionFor() {
+function actionFor() {
   if (!controls || fade) return null;
   const waking = intro.prompt();
   if (waking !== undefined) return waking && { label: waking.action, run: () => intro.use() };

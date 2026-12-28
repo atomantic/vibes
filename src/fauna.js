@@ -58,7 +58,7 @@ export function merge(list) {
 // A swept tube: `at(t)` gives { x, y, z, w, h, keel?, ridge?, flat? } along the sweep.
 // Supports anatomical cross-sections: narrower arched spine ridge on top, deep chest
 // keel underneath, and sculpted flank fullness.
-export function tube(at, rings, sides) {
+function tube(at, rings, sides) {
   const pos = [], idx = [];
   for (let i = 0; i <= rings; i++) {
     const k = at(i / rings);

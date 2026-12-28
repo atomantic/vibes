@@ -79,7 +79,7 @@ export function conduit(b, mats, r, wall, u, v) {
   }
 }
 
-export function stripes(b, mats, wall, u, v, w) {
+function stripes(b, mats, wall, u, v, w) {
   b.box(w, 0.1, 0.02, mats.stripes, u, v, 0.01, { matrix: wall.matrix, ink: false });
 }
 

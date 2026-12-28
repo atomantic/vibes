@@ -20,7 +20,7 @@ const MIN_SCREEN_HIT = 22; // CSS px
 const SELECTION_RING_OUTER = 16; // 13px radius + 3px half-stroke of 6px outer outline
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-export const toMap = (x, z) => [((x - VIEW.x) / (VIEW.half * 2) + 0.5) * SIZE, ((z - VIEW.z) / (VIEW.half * 2) + 0.5) * SIZE];
+const toMap = (x, z) => [((x - VIEW.x) / (VIEW.half * 2) + 0.5) * SIZE, ((z - VIEW.z) / (VIEW.half * 2) + 0.5) * SIZE];
 
 function overlapArea(a, b) {
   const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);

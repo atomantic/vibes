@@ -10,7 +10,7 @@ import { ArmorEffects, CRIT_GOLD, WardenImpact } from './wardenImpact.js';
 
 export const WARDEN_HP = 90;
 export const WARDEN_BOSS_HP = 600;
-export const WARDEN_BOSS_SCALE = 1.75;
+const WARDEN_BOSS_SCALE = 1.75;
 export const WARDEN_CRIT_MULT = 1.75;
 const PER_VAULT = 3;
 const LEASH = 68;
