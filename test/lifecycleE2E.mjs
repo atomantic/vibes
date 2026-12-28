@@ -346,6 +346,9 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const focusVisible = document.activeElement === body && body.matches(':focus-visible');
     return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
   })()`);
+  // Wait for Chrome to paint and commit the newly unhidden modal's scroll layer before PageDown,
+  // otherwise slow software-rendered frames (e.g. during incremental shader warmup) drop the scroll key.
+  await ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
   await key('PageDown');
   await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
   const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
