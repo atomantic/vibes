@@ -109,6 +109,12 @@ export class Menu {
     if (!document.documentElement.requestFullscreen) for (const btn of this.fullscreenBtns) btn.hidden = true;
     document.addEventListener('fullscreenchange', () => this._syncFullscreen());
     this.pauseEl?.addEventListener('click', (e) => { if (e.target === this.pauseEl) handlers.onResume(); });
+    this.pauseEl?.addEventListener('keydown', (e) => {
+      if (e.code.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
+      }
+    });
     this._pauseControlsEl = $('pauseControls');
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });

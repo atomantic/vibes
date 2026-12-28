@@ -23,6 +23,7 @@ import {
   getSurveyMapNavigationHint,
 } from './controlsRegistry.js';
 import { storage } from './storage.js';
+import { HudNotificationCoordinator, HINT_FADE_WALK_SEC, HINT_FADE_OTHER_SEC } from './notifications.js';
 
 export const DEFAULTS = {
   mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
@@ -48,6 +49,7 @@ const FORMAT = {
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
 const STORAGE_KEY = 'lilac-frontier-settings-v1';
+const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
 
 const ZONE_GO_MAP = {
   bay: 'bay',
@@ -253,6 +255,7 @@ export class UI {
     this.toast = this.$('toast');
     this.toastKicker = this.$('toastKicker');
     this.toastBody = this.$('toastBody');
+    this.toastDismiss = this.$('toastDismiss');
 
     this.codexModal = this.$('codexModal');
     this.codexBadge = this.$('codexBadge');
@@ -317,6 +320,7 @@ export class UI {
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
+    this.photoStatus = this.$('photoStatus');
     this.photoCaptureStrip = this.$('photoCapture');
     this.photoFilterBtn = this.$('photoFilterBtn');
     this.photoSunInput = this.$('photoSun');
@@ -326,11 +330,34 @@ export class UI {
       const el = this.$(id);
       if (el) el.tabIndex = -1;
     }
-    this._toastQueue = [];
-    this._toastActive = false;
+    this.notifications = new HudNotificationCoordinator({
+      zoneTag: this.zoneTag,
+      zoneBanner: this.zoneBanner,
+      zoneBannerTitle: this.zoneBannerTitle,
+      zoneBannerSub: this.zoneBannerSub,
+      toast: this.toast,
+      toastKicker: this.toastKicker,
+      toastBody: this.toastBody,
+      styleFeed: this.styleFeed,
+      hint: this.hint,
+      statusEl: this.statusEl,
+      photoStatus: this.photoStatus,
+      words: (t) => this.words(t),
+      isPhotoMode: () => this.photoMode,
+      onHintExpire: () => this.handlers.onHintExpire?.(),
+    });
+    this.toastDismiss?.addEventListener?.('pointerdown', (e) => e.stopPropagation());
+    this.toastDismiss?.addEventListener?.('click', (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) e.currentTarget.blur?.();
+      this.dismissToast();
+    });
     this._synthRef = null;
     this._synthPhase = 0;
     this._lastCodexArgs = null;
+    this.audioUnavailable = false;
+    this.audioMixCard = this.$('audioMixCard');
+    this.audioUnavailableNote = this.$('audioUnavailableNote');
 
     this.inputs = {};
     for (const key of Object.keys(DEFAULTS)) {
@@ -338,6 +365,7 @@ export class UI {
       if (!el) continue;
       this.inputs[key] = el;
       el.addEventListener('input', () => {
+        if (el.disabled) return;
         const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value);
         this.settings[key] = v;
         this._refreshOutput(key);
@@ -426,14 +454,12 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
-    this.photoFilterBtn?.addEventListener('click', () => {
+    bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
       this.photoFilterBtn.textContent = `FILTER: ${names[this.photoFilter]}`;
       this.handlers.onPhotoStudio?.('filter', this.photoFilter);
-      this.photoFilterBtn.blur();
     });
     this.photoSunInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('sun', parseFloat(this.photoSunInput.value));
@@ -441,9 +467,8 @@ export class UI {
     this.photoFovInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('fov', parseFloat(this.photoFovInput.value));
     });
-    photoCaptureBtn?.addEventListener('click', () => {
+    bindClick('photoCaptureBtn', () => {
       this.handlers.onCapture?.();
-      photoCaptureBtn.blur();
     });
     this.codexModal?.addEventListener('click', (e) => {
       if (e.target === this.codexModal) this.toggleCodex(false);
@@ -758,9 +783,9 @@ export class UI {
         return;
       }
       if (e.code === 'Enter' && this.photoMode && !e.repeat) {
-        // Let a dedicated (tab-focused) capture button handle Enter itself;
+        // Let focused Photo Mode buttons handle Enter themselves;
         // everywhere else capture through the handler exactly once.
-        if (e.target && e.target.id === 'photoCaptureBtn') return;
+        if (e.target?.closest?.('#photoCapture button')) return;
         e.preventDefault();
         this.handlers.onCapture?.();
         return;
@@ -790,10 +815,15 @@ export class UI {
         return;
       }
       if (e.code === 'KeyM' && !e.repeat) {
-        this.settings.muted = !this.settings.muted;
-        this.sync();
-        handlers.onChange('muted', this.settings.muted);
-        this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        if (this.audioUnavailable || handlers.onCheckAudio?.() === false) {
+          if (!this.audioUnavailable) this.setAudioAvailable(false);
+          this.flash('Audio unavailable');
+        } else {
+          this.settings.muted = !this.settings.muted;
+          this.sync();
+          handlers.onChange('muted', this.settings.muted);
+          this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        }
       }
       const k = this.keysBox.querySelector(`[data-key="${e.code}"]`);
       if (k) k.classList.add('on');
@@ -1170,15 +1200,21 @@ export class UI {
     }
   }
 
+  attachComms(comms) {
+    this.notifications.attachComms(comms);
+  }
+
+  updateNotifications(dt) {
+    this.notifications.update(dt);
+  }
+
+  dismissToast() {
+    return this.notifications.dismissToast();
+  }
+
   // Borderlands-style micro action/style combo ticker (auto-fades, max 3 visible).
   showStyle(title, bonus = '', tone = 'cyan') {
-    if (!this.styleFeed || this.photoMode) return;
-    const el = document.createElement('div');
-    el.className = `style-pop${tone === 'amber' ? ' amber' : tone === 'crimson' ? ' crimson' : ''}`;
-    el.innerHTML = `<span>${title}</span>${bonus ? `<small>${bonus}</small>` : ''}`;
-    this.styleFeed.appendChild(el);
-    while (this.styleFeed.children.length > 3) this.styleFeed.firstElementChild.remove();
-    setTimeout(() => el.remove(), 2150);
+    this.notifications.showStyle(title, bonus, tone);
   }
 
   toggleHelp(force, taskId = null) {
@@ -1694,80 +1730,17 @@ export class UI {
   }
 
   setZoneBanner(title, sub) {
-    if (this.zoneTag && title) {
-      this.zoneTag.textContent = title;
-      this.zoneTag.classList.remove('fresh');
-      void this.zoneTag.offsetWidth; // so that it lights up again
-      this.zoneTag.classList.add('fresh');
-    }
-    if (!this.zoneBanner || !title) return;
-    this.zoneBannerTitle.textContent = title;
-    this.zoneBannerSub.textContent = this.words(sub || '');
-    // Cancel any prior fade-out/rAF so a stale callback can't hide the new banner.
-    clearTimeout(this._zoneTimer);
-    clearTimeout(this._zoneFadeTimer);
-    cancelAnimationFrame(this._zoneRaf);
-    this.zoneBanner.hidden = false;
-    this._zoneRaf = requestAnimationFrame(() => this.zoneBanner.classList.add('show'));
-    this._zoneTimer = setTimeout(() => {
-      this.zoneBanner.classList.remove('show');
-      this._zoneFadeTimer = setTimeout(() => { if (!this.zoneBanner.classList.contains('show')) this.zoneBanner.hidden = true; }, 420);
-    }, 2200);
+    this.notifications.setZoneBanner(title, sub);
   }
 
   // Hide any toast and drop everything queued/in-flight — a New expedition must
   // not keep the previous expedition's celebratory toasts on screen.
   clearToasts() {
-    this._toastQueue.length = 0;
-    this._toastActive = false;
-    clearTimeout(this._toastTimer);
-    this._toastTimer = null;
-    clearTimeout(this._toastFadeTimer);
-    this._toastFadeTimer = null;
-    cancelAnimationFrame(this._toastRaf);
-    if (this.toast) {
-      this.toast.classList.remove('show', 'tone-amber', 'tone-cyan');
-      this.toast.hidden = true;
-    }
+    this.notifications.clearToasts();
   }
 
   showToast(kicker, body, tone = 'default') {
-    if (!this.toast) return;
-    body = this.words(body);
-    // Deduplicate identical queued toasts & cap queue length to avoid stale pile-up
-    if (this._toastQueue.length < 4) {
-      this._toastQueue.push({ kicker, body, tone });
-    } else {
-      this._toastQueue[this._toastQueue.length - 1] = { kicker, body, tone };
-    }
-    if (!this._toastActive) this._pumpToast();
-  }
-
-  _pumpToast() {
-    if (!this._toastQueue.length) {
-      this._toastActive = false;
-      return;
-    }
-    this._toastActive = true;
-    const { kicker, body, tone } = this._toastQueue.shift();
-    this.toastKicker.textContent = kicker;
-    this.toastBody.textContent = body;
-    this.toast.classList.remove('tone-amber', 'tone-cyan');
-    if (tone === 'amber') this.toast.classList.add('tone-amber');
-    else if (tone === 'cyan') this.toast.classList.add('tone-cyan');
-    this.toast.hidden = false;
-    cancelAnimationFrame(this._toastRaf);
-    this._toastRaf = requestAnimationFrame(() => this.toast.classList.add('show'));
-    const holdMs = this._toastQueue.length ? 2200 : 3400;
-    clearTimeout(this._toastTimer);
-    clearTimeout(this._toastFadeTimer);
-    this._toastTimer = setTimeout(() => {
-      this.toast.classList.remove('show');
-      this._toastFadeTimer = setTimeout(() => {
-        if (!this.toast.classList.contains('show')) this.toast.hidden = true;
-        this._pumpToast();
-      }, 280);
-    }, holdMs);
+    this.notifications.showToast(kicker, body, tone);
   }
 
   // markers: [{ id, x, y (px), label, kind, edge, angle (rad, arrow direction when edge), pinged }]
@@ -2135,12 +2108,20 @@ export class UI {
     if (this.photoMode) {
       if (this.photoSunInput) this.photoSunInput.value = String(this.settings.sun);
       if (this.photoFovInput) this.photoFovInput.value = String(this.settings.fov);
-      this.showToast('PHOTO MODE', this.isTouch ? 'HUD hidden · adjust Filter, Sun or Lens · CAPTURE takes a photo' : 'HUD hidden · adjust Filter, Sun or Lens · Enter captures · P exits', 'cyan');
     } else {
+      this.clearPhotoStatus();
       this.photoFilter = 0;
       if (this.photoFilterBtn) this.photoFilterBtn.textContent = 'FILTER: STANDARD';
       this.handlers.onPhotoStudio?.('reset', 0);
     }
+  }
+
+  showPhotoStatus(message, opts) {
+    return this.notifications.showPhotoStatus(message, opts);
+  }
+
+  clearPhotoStatus() {
+    this.notifications.clearPhotoStatus();
   }
 
   setPhotoCount(n) {
@@ -2167,10 +2148,26 @@ export class UI {
     if (out && FORMAT[key]) out.value = FORMAT[key](this.settings[key]);
   }
 
+  setAudioAvailable(available, reason = '') {
+    this.audioUnavailable = !available;
+    if (this.audioUnavailableNote) {
+      this.audioUnavailableNote.hidden = available;
+      this.audioUnavailableNote.textContent = reason
+        ? `Browser audio is unavailable in this session (${reason}).`
+        : 'Browser audio is unavailable in this session.';
+    }
+    this.audioMixCard?.classList.toggle('is-disabled', this.audioUnavailable);
+    for (const key of AUDIO_INPUT_KEYS) {
+      const el = this.inputs[key];
+      if (el) el.disabled = this.audioUnavailable;
+    }
+  }
+
   sync() {
     for (const [key, el] of Object.entries(this.inputs)) {
       if (el.type === 'checkbox') el.checked = !!this.settings[key];
       else el.value = String(this.settings[key]);
+      if (AUDIO_INPUT_KEYS.includes(key)) el.disabled = this.audioUnavailable;
       this._refreshOutput(key);
     }
   }
@@ -2290,6 +2287,7 @@ export class UI {
     if (body) body.scrollTop = 0;
     if (tab === 'starship') this.renderStarshipHangar();
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
+    if (tab === 'settings') this.handlers.onCheckAudio?.();
     this._syncHubBodyFade();
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
@@ -2806,8 +2804,17 @@ export class UI {
     if (!this.isTouch || hide) return;
     const read = !passing && text === this._readHint;
     this.hint.classList.toggle('faded', read);
-    clearTimeout(this._hintTimer);
-    if (!read && !passing) this._hintTimer = setTimeout(() => { this._readHint = text; this.hint.classList.add('faded'); }, this._mode === 'walk' ? 7000 : 14000);
+    this.notifications.cancelHintFade();
+    if (!read && !passing) {
+      this.notifications.scheduleHintFade(
+        text,
+        this._mode === 'walk' ? HINT_FADE_WALK_SEC : HINT_FADE_OTHER_SEC,
+        (readText) => {
+          this._readHint = readText;
+          this.hint.classList.add('faded');
+        },
+      );
+    }
   }
   setHud(text) {
     text = this.words(text);
@@ -2816,11 +2823,7 @@ export class UI {
   showFps(on) { this.fpsBox.hidden = !on; }
   setFps(n, calls) { void calls; this.fpsBox.textContent = `${Math.round(n)} fps`; }
   flash(text) {
-    text = this.words(text);
-    this.setHint(text, { passing: true });
-    if (this.statusEl) this.statusEl.textContent = text;
-    clearTimeout(this._flashTimer);
-    this._flashTimer = setTimeout(() => this.handlers.onHintExpire?.(), 4000);
+    this.notifications.flash(text, (worded, opts) => this.setHint(worded, opts));
   }
 
   joystickEvent(kind, x, y, dx, dy, run = false) {

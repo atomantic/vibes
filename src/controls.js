@@ -473,6 +473,8 @@ export class Controls {
     this.ads = false;
     this.adsTouch = false;
     this.adsZoom = 0;
+    this.evaThrust = 0;
+    this.jetting = false;
     this.pad = null;
     this.padDrive = null;
   }
