@@ -18,6 +18,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -1709,7 +1710,16 @@ async function main() {
   );
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMainEntry = (argv1, metaUrl) => {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(metaUrl);
+  try {
+    return realpathSync(argv1) === realpathSync(selfPath);
+  } catch {
+    return resolve(argv1) === selfPath;
+  }
+};
+const isMain = isMainEntry(process.argv[1], import.meta.url);
 if (isMain) {
   if (process.argv[2] === '--files') {
     await runFilesMode(process.argv.slice(3));

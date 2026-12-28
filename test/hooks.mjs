@@ -867,6 +867,26 @@ try {
     okMainPush.status === 0 && existsSync(verifyMarker) && existsSync(testMarker),
     okMainPush.stderr
   );
+
+  // 12. pre-commit blocks staged syntax errors even when TMPDIR traverses a symlink
+  if (process.platform !== 'win32') {
+    const realTmp = join(base, 'real-tmpdir');
+    const linkTmp = join(base, 'link-tmpdir');
+    mkdirSync(realTmp, { recursive: true });
+    symlinkSync(realTmp, linkTmp, 'dir');
+    writeFileSync(join(repo, 'broken-symlink-tmp.js'), 'const x = (;\n');
+    git(repo, ['add', 'broken-symlink-tmp.js']);
+    const symlinkTmpCommit = git(repo, ['commit', '-m', 'test: broken js under symlinked TMPDIR'], {
+      env: { ...cleanEnv, TMPDIR: linkTmp },
+    });
+    check(
+      'pre-commit blocks staged syntax error when TMPDIR traverses a symlink',
+      symlinkTmpCommit.status !== 0,
+      `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', '--', 'broken-symlink-tmp.js']);
+    unlinkSync(join(repo, 'broken-symlink-tmp.js'));
+  }
 } finally {
   rmSync(base, { recursive: true, force: true });
 }

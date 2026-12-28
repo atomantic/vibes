@@ -2,6 +2,7 @@
 // Post-deploy HTTP smoke test for the live GitHub Pages deployment.
 // Verifies HTTP 200 responses, expected Content-Type headers, and the
 // commit-stamped service-worker cache name with bounded retries and timeouts.
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -129,7 +130,17 @@ function parseArgs(argv) {
   return opts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMainEntry = (argv1, metaUrl) => {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(metaUrl);
+  try {
+    return realpathSync(argv1) === realpathSync(selfPath);
+  } catch {
+    return resolve(argv1) === selfPath;
+  }
+};
+
+if (isMainEntry(process.argv[1], import.meta.url)) {
   try {
     await smokeLive(parseArgs(process.argv.slice(2)));
   } catch (err) {
