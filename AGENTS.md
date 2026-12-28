@@ -11,23 +11,25 @@ conventions before changing code.
   syntax-checks staged `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`, `.css`,
   and `.py` files via shared validators in `scripts/check.mjs` (plus staged
   `.githooks/*` scripts via `sh -n`), and `.githooks/pre-push` enforces CI
-  parity (`.github/workflows/ci.yml`) by running `npm run check` and `npm test`
-  before pushes to `main` (and `npm run check` on non-`main` branches).
+  parity (`.github/workflows/ci.yml`) by running `npm run check`,
+  `npm run verify:site`, and `npm test` before pushes to `main` (and
+  `npm run check` plus `npm run verify:site` on non-`main` branches).
 - Commit and push directly to `main`. Pull requests are not needed to merge.
 - Before pushing, run `npm run check` (syntax, ES module imports, JSON/HTML
-  assets, CSS, Python scripts, and `sw.js` deploy marker), `npm test`, and
-  `npm run verify:site`; all three must pass (the first two are enforced
-  automatically by `.githooks/pre-push` on pushes to `main` when hooks are
-  installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
+  assets, CSS, Python scripts, and `sw.js` deploy marker), `npm run verify:site`,
+  and `npm test`; all three must pass (all three are enforced automatically by
+  `.githooks/pre-push` on pushes to `main` when hooks are installed). CI runs
+  `unit` (`npm run check`, `npm run verify:site`, and
   `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before
   deploying.
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
-  `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
-  `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
-  and subdirectories such as `test/helpers/`) and then runs `test/speedrun.mjs`;
-  no `package.json` edit is needed when adding a test file. Use
-  `npm run test:unit` for fast unit-only runs during iteration and
-  `npm run test:e2e` for the browser playthrough alone.
+  `test/*.mjs` file and Python `test/test_*.py` suite (run via `python3`) in
+  parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`, `*.helper.mjs`,
+  `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`, non-test `*.py`
+  helpers, and subdirectories such as `test/helpers/`) and then runs
+  `test/speedrun.mjs`; no `package.json` edit is needed when adding a test
+  file. Use `npm run test:unit` for fast unit-only runs (Node + Python) during
+  iteration and `npm run test:e2e` for the browser playthrough alone.
 - To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.

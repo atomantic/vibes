@@ -49,7 +49,7 @@ find_chrome() {
 }
 
 if [ "$pushing_main" -eq 1 ]; then
-  printf '%s\n' 'pre-push: pushing to main — running full CI parity checks (npm run check && npm test)...'
+  printf '%s\n' 'pre-push: pushing to main — running full CI parity checks (npm run check && npm run verify:site && npm test)...'
   if ! find_chrome >/dev/null 2>&1; then
     if [ -n "${CHROME_PATH:-}" ]; then
       printf '%s\n' "pre-push: CHROME_PATH is set to '$CHROME_PATH', but no Chrome/Chromium executable was found there." >&2
@@ -65,14 +65,24 @@ if [ "$pushing_main" -eq 1 ]; then
     exit 1
   fi
 
+  if ! npm run verify:site; then
+    printf '%s\n' 'pre-push: npm run verify:site failed; push to main aborted.' >&2
+    exit 1
+  fi
+
   if ! npm test; then
     printf '%s\n' 'pre-push: npm test failed; push to main aborted.' >&2
     exit 1
   fi
 else
-  printf '%s\n' 'pre-push: pushing to non-main branch — running npm run check...'
+  printf '%s\n' 'pre-push: pushing to non-main branch — running npm run check && npm run verify:site...'
   if ! npm run check; then
     printf '%s\n' 'pre-push: npm run check failed; push aborted.' >&2
+    exit 1
+  fi
+
+  if ! npm run verify:site; then
+    printf '%s\n' 'pre-push: npm run verify:site failed; push aborted.' >&2
     exit 1
   fi
 fi
