@@ -472,13 +472,7 @@ export class GalaxyMap {
       this.reducedMotion = Boolean(e?.matches);
       if (this.reducedMotion) this._snapCamera();
     };
-    if (this._motionQuery) {
-      if (typeof this._motionQuery.addEventListener === 'function') {
-        this._motionQuery.addEventListener('change', this._onMotionChange);
-      } else if (typeof this._motionQuery.addListener === 'function') {
-        this._motionQuery.addListener(this._onMotionChange);
-      }
-    }
+    this._motionQuery?.addEventListener?.('change', this._onMotionChange);
 
     // 260 spiral-arm + deep-cosmos parallax background stars
     this._bgStars = Array.from({ length: 260 }, (_, i) => {

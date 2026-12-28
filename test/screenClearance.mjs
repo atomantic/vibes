@@ -1,9 +1,9 @@
 // The screen clearance audit narrows large merged meshes before raycasting;
 // it must still find anything that sits in front of a screen.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('./three-loader.mjs', import.meta.url);
+registerThreeLoader();
 const THREE = await import('three');
 const { auditScreenClearance } = await import('../src/speedrun.js');
 

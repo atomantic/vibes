@@ -415,6 +415,17 @@ export class UI {
     bindClick('codexBtn', () => this.toggleCodex());
     bindClick('openCodexPanel', () => this.toggleCodex(true));
     bindClick('codexClose', () => this.toggleCodex(false));
+    // Page the focused Codex body directly. Native animated keyboard scrolling
+    // can stall behind expensive WebGL frames; keep a little reading overlap.
+    // Leave child controls, shortcuts, and non-scrolling (short viewport) bodies alone.
+    this.codexBody?.addEventListener('keydown', (e) => {
+      const body = this.codexBody;
+      if (e.target !== body || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const dir = e.key === 'PageDown' ? 1 : e.key === 'PageUp' ? -1 : 0;
+      if (!dir || body.scrollHeight <= body.clientHeight) return;
+      e.preventDefault();
+      body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
+    });
     const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     this.photoFilterBtn?.addEventListener('click', () => {
