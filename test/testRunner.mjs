@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { discoverUnitTests, isUnitTestFile } from '../scripts/test.mjs';
@@ -17,11 +17,16 @@ assert.equal(isUnitTestFile('fixture.helper.mjs'), false);
 assert.equal(isUnitTestFile('skyRunE2E.mjs'), false);
 assert.equal(isUnitTestFile('speedrun.mjs'), false);
 assert.equal(isUnitTestFile('notes.md'), false);
+assert.equal(isUnitTestFile('test_blender_glb_helpers.py'), true);
+assert.equal(isUnitTestFile('py_helper.py'), false);
+assert.equal(isUnitTestFile('blender_glb_helpers.py'), false);
+assert.equal(isUnitTestFile('helper_test.py'), false);
 
 // Real test/ directory discovery excludes E2E and helper modules
 const repoTests = discoverUnitTests();
 assert.ok(repoTests.includes('flight.mjs'), 'should discover real unit tests');
 assert.ok(repoTests.includes('testRunner.mjs'), 'should discover testRunner.mjs');
+assert.ok(repoTests.includes('test_blender_glb_helpers.py'), 'should discover Python unit tests');
 assert.ok(!repoTests.includes('speedrun.mjs'), 'should exclude speedrun.mjs');
 assert.ok(!repoTests.includes('helpers.mjs'), 'should exclude helpers.mjs');
 assert.ok(!repoTests.includes('three-loader.mjs'), 'should exclude three-loader.mjs');
@@ -69,8 +74,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     join(fixtureDir, 'helpers', 'nested.mjs'),
     `${guardMain}export function nestedBonus() { return 1; }\n`,
   );
+  writeFileSync(
+    join(fixtureDir, 'py_helper.py'),
+    `if __name__ == '__main__':\n    raise SystemExit('Helper module must not be executed as a standalone test')\n\n\ndef python_helper_value():\n    return 41\n`,
+  );
 
-  // Real unit test that imports from the helper modules above
+  // Real unit tests that import from the helper modules above
   writeFileSync(
     join(fixtureDir, 'passing.mjs'),
     `import assert from 'node:assert/strict';
@@ -81,8 +90,19 @@ assert.equal(addOne(mockHelperValue()) + nestedBonus(), 42);
 console.log('passing fixture ok');
 `,
   );
+  writeFileSync(
+    join(fixtureDir, 'test_passing.py'),
+    `import unittest
+from py_helper import python_helper_value
 
-  assert.deepEqual(discoverUnitTests(fixtureDir), ['passing.mjs']);
+
+class PassingPythonTest(unittest.TestCase):
+    def test_helper_value(self):
+        self.assertEqual(python_helper_value() + 1, 42)
+`,
+  );
+
+  assert.deepEqual(discoverUnitTests(fixtureDir), ['passing.mjs', 'test_passing.py']);
 
   const passRun = spawnSync(
     process.execPath,
@@ -90,17 +110,28 @@ console.log('passing fixture ok');
     { cwd: ROOT, encoding: 'utf8' },
   );
   assert.equal(passRun.status, 0, `expected exit 0, got ${passRun.status}\n${passRun.stdout}\n${passRun.stderr}`);
-  assert.match(passRun.stdout, /Running 1 unit tests/);
+  assert.match(passRun.stdout, /Running 2 unit tests/);
   assert.match(passRun.stdout, /PASS test\/passing\.mjs/);
-  assert.match(passRun.stdout, /1\/1 unit tests passed/);
-  for (const excluded of ['helpers.mjs', 'three-loader.mjs', 'fixture.helper.mjs', 'sampleE2E.mjs', 'speedrun.mjs', 'nested.mjs']) {
+  assert.match(passRun.stdout, /PASS test\/test_passing\.py/);
+  assert.match(passRun.stdout, /2\/2 unit tests passed/);
+  assert.equal(existsSync(join(fixtureDir, '__pycache__')), false, 'python3 -B should not write __pycache__');
+  const excludedHelpers = [
+    'helpers.mjs',
+    'three-loader.mjs',
+    'fixture.helper.mjs',
+    'sampleE2E.mjs',
+    'speedrun.mjs',
+    'nested.mjs',
+    'py_helper.py',
+  ];
+  for (const excluded of excludedHelpers) {
     assert.ok(
       !passRun.stdout.includes(excluded),
       `excluded helper ${excluded} must not appear in runner output:\n${passRun.stdout}`,
     );
   }
 
-  // Add an actual failing unit test and verify non-zero exit + buffered output + accurate count
+  // Add actual failing unit tests (JS and Python) and verify non-zero exit + buffered output + accurate count
   writeFileSync(
     join(fixtureDir, 'failing.mjs'),
     `console.log('diagnostic stdout from failing test');
@@ -108,8 +139,22 @@ console.error('boom: deliberate failure');
 process.exit(1);
 `,
   );
+  writeFileSync(
+    join(fixtureDir, 'test_failing.py'),
+    `import unittest
 
-  assert.deepEqual(discoverUnitTests(fixtureDir), ['failing.mjs', 'passing.mjs']);
+
+class FailingPythonTest(unittest.TestCase):
+    def test_deliberate_failure(self):
+        print('diagnostic stdout from failing python test')
+        self.fail('boom: deliberate python failure')
+`,
+  );
+
+  assert.deepEqual(
+    discoverUnitTests(fixtureDir),
+    ['failing.mjs', 'passing.mjs', 'test_failing.py', 'test_passing.py'],
+  );
 
   const failRun = spawnSync(
     process.execPath,
@@ -117,21 +162,25 @@ process.exit(1);
     { cwd: ROOT, encoding: 'utf8' },
   );
   assert.equal(failRun.status, 1, `expected exit 1, got ${failRun.status}`);
-  assert.match(failRun.stdout, /Running 2 unit tests/);
+  assert.match(failRun.stdout, /Running 4 unit tests/);
   assert.match(failRun.stdout, /PASS test\/passing\.mjs/);
-  assert.match(failRun.stdout, /1\/2 unit tests passed/);
+  assert.match(failRun.stdout, /PASS test\/test_passing\.py/);
+  assert.match(failRun.stdout, /2\/4 unit tests passed/);
   assert.match(failRun.stderr, /FAIL test\/failing\.mjs/);
   assert.match(failRun.stderr, /diagnostic stdout from failing test/);
   assert.match(failRun.stderr, /boom: deliberate failure/);
-  assert.match(failRun.stderr, /Failed suites \(1\):\n- test\/failing\.mjs/);
-  for (const excluded of ['helpers.mjs', 'three-loader.mjs', 'fixture.helper.mjs', 'sampleE2E.mjs', 'speedrun.mjs', 'nested.mjs']) {
+  assert.match(failRun.stderr, /FAIL test\/test_failing\.py/);
+  assert.match(failRun.stderr, /diagnostic stdout from failing python test/);
+  assert.match(failRun.stderr, /boom: deliberate python failure/);
+  assert.match(failRun.stderr, /Failed suites \(2\):\n- test\/failing\.mjs\n- test\/test_failing\.py/);
+  for (const excluded of excludedHelpers) {
     assert.ok(
       !failRun.stdout.includes(excluded) && !failRun.stderr.includes(excluded),
       `excluded helper ${excluded} must not be counted during failing run`,
     );
   }
 
-  // Without --unit, speedrun.mjs still runs after unit failures and both failures are reported
+  // Without --unit, speedrun.mjs still runs after unit failures and all failures are reported
   const fullRun = spawnSync(
     process.execPath,
     [RUNNER_PATH, '--test-dir', fixtureDir],
@@ -140,7 +189,10 @@ process.exit(1);
   assert.equal(fullRun.status, 1, `expected exit 1, got ${fullRun.status}`);
   assert.match(fullRun.stdout, /Running test\/speedrun\.mjs\.\.\./);
   assert.match(fullRun.stderr, /FAIL test\/speedrun\.mjs/);
-  assert.match(fullRun.stderr, /Failed suites \(2\):\n- test\/failing\.mjs\n- test\/speedrun\.mjs/);
+  assert.match(
+    fullRun.stderr,
+    /Failed suites \(3\):\n- test\/failing\.mjs\n- test\/test_failing\.py\n- test\/speedrun\.mjs/,
+  );
 } finally {
   rmSync(fixtureDir, { recursive: true, force: true });
 }

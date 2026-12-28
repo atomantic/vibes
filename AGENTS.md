@@ -21,12 +21,13 @@ conventions before changing code.
   `npm run test:unit`) and `e2e` (`npm run test:e2e`) in parallel before
   deploying.
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
-  `test/*.mjs` file in parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`,
-  `*.helper.mjs`, `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`,
-  and subdirectories such as `test/helpers/`) and then runs `test/speedrun.mjs`;
-  no `package.json` edit is needed when adding a test file. Use
-  `npm run test:unit` for fast unit-only runs during iteration and
-  `npm run test:e2e` for the browser playthrough alone.
+  `test/*.mjs` file and Python `test/test_*.py` suite (run via `python3`) in
+  parallel (skipping `test/speedrun.mjs`, `*E2E.mjs`, `*.helper.mjs`,
+  `*-loader.mjs`, `test/helpers.mjs`, `test/three-loader.mjs`, non-test `*.py`
+  helpers, and subdirectories such as `test/helpers/`) and then runs
+  `test/speedrun.mjs`; no `package.json` edit is needed when adding a test
+  file. Use `npm run test:unit` for fast unit-only runs (Node + Python) during
+  iteration and `npm run test:e2e` for the browser playthrough alone.
 - To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.
