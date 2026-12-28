@@ -220,9 +220,9 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const combat = mode === 'walk';
     const route = combat ? 'Combat start' : mode === 'cinematic' ? 'Cinematic drift' : 'Window gaze';
     if (combat) {
-      const lazyBase = await ev(`window.__lilac.baseBuild === null`);
+      const lazyBase = await ev(`!window.__lilac.baseBuild`);
       check('lifecycle: cold Title leaves BaseBuilder unloaded', lazyBase);
-      await ev(`localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify('[{"kind":"beacon","x":10,"z":12}]')})`);
+      await ev(`localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(JSON.stringify([{ kind: 'beacon', x: 10, z: 12 }]))})`);
     }
     await click('titleNew');
     await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route);
