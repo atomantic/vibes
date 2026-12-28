@@ -322,6 +322,7 @@ export class ToonPost {
   //   visible root (e.g. hidden `starship.interior` under visible `starship.group`).
   _traverseCompileTarget(fn, { visibleOnly = false, visibleRoots = false, skip = null } = {}) {
     const hasSkip = Boolean(skip && skip.size > 0);
+    if (hasSkip && skip.has(this.scene)) return;
     const walk = (node) => {
       if (hasSkip && skip.has(node)) return;
       if (visibleOnly && !node.visible) return;

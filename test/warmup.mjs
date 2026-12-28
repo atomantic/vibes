@@ -387,6 +387,16 @@ function createFakeScheduler({ withRic = true } = {}) {
   fakePost.compile({ visibleRoots: true, skip });
   assert.deepEqual(compiledNormal, ['active-visible', 'hidden-raider', 'hidden-bolt', 'hull-exterior']);
   assert.deepEqual(compiledScene, ['active-visible', 'hidden-raider', 'hidden-bolt', 'hull-exterior']);
+
+  // Passing the scene root itself in skip prunes the entire scene even with visibleRoots: true
+  const skipScene = new Set([scene]);
+  const skippedSceneBatch = fakePost.createCompileBatch({ visibleRoots: true, skip: skipScene });
+  assert.deepEqual(skippedSceneBatch.objects, [], 'skip containing scene prunes all objects in createCompileBatch');
+  compiledNormal.length = 0;
+  compiledScene.length = 0;
+  fakePost.compile({ visibleRoots: true, skip: skipScene });
+  assert.deepEqual(compiledNormal, [], 'skip containing scene prunes normal pass in compile');
+  assert.deepEqual(compiledScene, [], 'skip containing scene prunes scene pass in compile');
 }
 
 // Normal/veil pass must leave all caller state intact, even when renderer.render
