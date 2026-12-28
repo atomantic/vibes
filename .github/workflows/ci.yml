@@ -122,10 +122,14 @@ jobs:
             exit 0
           fi
           # main advanced past GITHUB_SHA. Fetch commit/tree metadata (no blobs)
-          # and inspect every intervening mainline commit without Compare API
-          # file/commit truncation limits. If only paths-ignore files changed
-          # (including cancelling docs-only pushes with an empty net diff), no
-          # newer push workflow will deploy them.
+          # and compare the exact final trees with a two-dot diff (matching
+          # GitHub Actions' on.push path-filtering semantics:
+          # https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/triggering-a-workflow#using-filters)
+          # without Compare API file/commit truncation limits. If the net diff
+          # is empty or only touches paths-ignore files (e.g., a combined push
+          # where B changes code and C reverts B plus edits README.md), GitHub
+          # does not trigger a workflow for head_sha, so this run must still
+          # deploy.
           server_url="${GITHUB_SERVER_URL:-https://github.com}"
           repo_url="${server_url}/${GITHUB_REPOSITORY}.git"
           basic_auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
@@ -143,7 +147,7 @@ jobs:
             skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha})."
           fi
           paths_file="${tmp_git}/changed_paths.nul"
-          git -C "$tmp_git" log --first-parent -m --no-renames --name-only --format='' -z "${GITHUB_SHA}..${head_sha}" > "$paths_file"
+          git -C "$tmp_git" diff --name-only --no-renames -z "$GITHUB_SHA" "$head_sha" > "$paths_file"
           deploy_relevant_file=""
           while IFS= read -r -d '' changed_path; do
             [ -z "$changed_path" ] && continue
