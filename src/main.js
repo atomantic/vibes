@@ -55,6 +55,7 @@ import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
+import { createWarmupQueue } from './warmup.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
 window.removeEventListener('error', window.__solistationStartupGuard, true);
@@ -94,16 +95,7 @@ let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, fin
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let terrainAtFn, surfaceAtFn;
-const _lazyMods = new Map();
-const loadMod = (spec) => {
-  let p = _lazyMods.get(spec);
-  if (!p) {
-    p = import(spec).catch((err) => { _lazyMods.delete(spec); throw err; });
-    _lazyMods.set(spec, p);
-  }
-  return p;
-};
-let lastLightMod = null;
+let lastLightMod = null, lastLightPromise = null;
 let skyRunPromise = null, orbitalPromise = null, vaultPromise = null, worldMapPromise = null;
 let galaxyMapPromise = null, leviathanPromise = null, skySongPromise = null, trophiesPromise = null, baseBuildPromise = null;
 let hangarPreloaded = false, exteriorTriggered = false;
@@ -119,8 +111,14 @@ const getLastLightOp = () => {
 };
 async function ensureLastLight() {
   if (lastLightMod) return lastLightMod;
-  lastLightMod = await loadMod('./lastLight.js');
-  return lastLightMod;
+  lastLightPromise ??= import('./lastLight.js').then((m) => {
+    lastLightMod = m;
+    return m;
+  }).catch((err) => {
+    lastLightPromise = null;
+    throw err;
+  });
+  return lastLightPromise;
 }
 function withLastLight(fn) {
   if (lastLightMod) return fn(lastLightMod);
@@ -159,6 +157,7 @@ let rafId = 0;
 let faulted = false;
 let contextLost = false;
 let startupFinalized = false;
+let warmupQueue = null;
 let speedrunCtx = null; // set in build(); finalizeStartup() may run later from webglcontextrestored
 let dayPhase = 0;
 const userSet = new Set();
@@ -313,14 +312,17 @@ function setRealm(camY) {
   if (worldEvents) worldEvents.group.visible = outVis;
   if (biomes) biomes.group.visible = outVis;
   if (baseBuild) baseBuild.group.visible = outVis;
-  if (space) space.group.visible = home && (!aboard);
+  const orbitVis = home && !aboard && camY > SPACE_AT;
+  if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
-    spaceMiner.boltMesh.visible = !aboard;
-    spaceMiner.shardMesh.visible = !aboard;
-    spaceMiner.ringMesh.visible = !aboard;
+    const minerVis = !aboard && (camY > SPACE_AT || spaceMiner.hasActiveEffects);
+    spaceMiner.boltMesh.visible = minerVis;
+    spaceMiner.missileMesh.visible = minerVis;
+    spaceMiner.shardMesh.visible = minerVis;
+    spaceMiner.ringMesh.visible = minerVis;
     if (aboard && spaceMiner.beamGroup) spaceMiner.beamGroup.visible = false;
   }
-  if (spaceCombat) spaceCombat.group.visible = home && (!aboard);
+  if (spaceCombat) spaceCombat.group.visible = orbitVis;
 
   const shuttleHigh = ship.group.position.y > ABOARD_AT;
   ship.group.visible = controls?.mode === 'fly' || (aboard ? shuttleHigh : !shuttleHigh && (!surfaceVis || outVis));
@@ -636,7 +638,10 @@ function rideLift() {
     ui.setHint(hintText());
   };
   if (vault) start(vault);
-  else ensureVault().then(start);
+  else ensureVault().then(start, (err) => {
+    console.warn('Cryo vault load failed:', err);
+    ui.flash('Could not load cryo vault — try again.');
+  });
 }
 
 // Moves the lift and the light with the player. The bay's lamps go down to the
@@ -1047,12 +1052,19 @@ function triggerRadarPulse() {
   }
 }
 
-function startFade(teleport, readyPromise = null) {
+function startFade(teleport, readyPromise = null, { onError = null } = {}) {
   if (fade) return;
-  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise };
+  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise, failed: false };
   fade = state;
   if (readyPromise) {
-    Promise.resolve(readyPromise).finally(() => { state.ready = true; });
+    Promise.resolve(readyPromise).then(
+      () => { state.ready = true; },
+      (err) => {
+        state.failed = true;
+        state.ready = true;
+        onError?.(err);
+      },
+    );
   }
   controls.frozen = true;
   controls.keys.clear();
@@ -1060,7 +1072,7 @@ function startFade(teleport, readyPromise = null) {
 
 const STARCATCH_ACTION = { label: 'STARCATCH', run: () => catchMeteor() };
 
-export function actionFor() {
+function actionFor() {
   if (!controls || fade) return null;
   const waking = intro.prompt();
   if (waking !== undefined) return waking && { label: waking.action, run: () => intro.use() };
@@ -1166,11 +1178,32 @@ function savePosition() {
   storage.setJSON(SAVE_KEY, { x, y, z, yaw: controls.yaw, pitch: controls.pitch });
 }
 
-function loadPosition() {
+function readSavedPosition() {
   try {
     const res = storage.getJSON(SAVE_KEY);
     const d = res.ok ? res.value : null;
     if (!d || ![d.x, d.y, d.z, d.yaw, d.pitch].every(Number.isFinite)) return null;
+    return d;
+  } catch { return null; }
+}
+
+function savedPositionNeedsRealm(d) {
+  if (!d) return null;
+  if (d.y > ABOARD_AT) return 'orbital';
+  if (d.y < -4.6 && Math.hypot(d.x - VAULT.x, d.z - VAULT.z) < VAULT.r) return 'vault';
+  return null;
+}
+
+async function ensureRealmForPosition(d) {
+  const realm = savedPositionNeedsRealm(d);
+  if (realm === 'orbital') await ensureOrbital();
+  else if (realm === 'vault') await ensureVault();
+}
+
+function loadPosition() {
+  try {
+    const d = readSavedPosition();
+    if (!d) return null;
     // Saves from before the wreck had a floor may be inside its buried bow.
     // Keep the original horizontal position and any open space under the stern.
     const apron = biomes.wreckFloor.span(d.x, d.z);
@@ -1209,7 +1242,7 @@ async function ensureSkyRun() {
     skyRun.syncSound();
     return skyRun;
   }
-  skyRunPromise ??= loadMod('./skyRun.js').then(({ SkyRun }) => {
+  skyRunPromise ??= import('./skyRun.js').then(({ SkyRun }) => {
     skyRun ??= new SkyRun(
       renderer,
       sound,
@@ -1222,13 +1255,16 @@ async function ensureSkyRun() {
     );
     skyRun.syncSound();
     return skyRun;
+  }).catch((err) => {
+    skyRunPromise = null;
+    throw err;
   });
   return skyRunPromise;
 }
 
 async function ensureVault() {
   if (vault) return vault;
-  vaultPromise ??= loadMod('./vault.js').then(({ Vault }) => {
+  vaultPromise ??= import('./vault.js').then(({ Vault }) => {
     vault = new Vault(scene, {
       mats, toon, lamps: room.bayLights,
       on: { cue: (name, opts) => sound?.play(name, opts) },
@@ -1268,27 +1304,33 @@ async function ensureVault() {
         });
       }
     }
-    if (bootCompiled && !speedrunActive) setTimeout(scheduleWarmVault, 0);
+    if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     return vault;
+  }).catch((err) => {
+    vaultPromise = null;
+    throw err;
   });
   return vaultPromise;
 }
 
 async function ensureTrophies() {
   if (trophies) return trophies;
-  trophiesPromise ??= loadMod('./trophies.js').then(({ TrophyPedestal }) => {
+  trophiesPromise ??= import('./trophies.js').then(({ TrophyPedestal }) => {
     trophies = new TrophyPedestal(scene, { mats, lights: stationLights });
     room?.obstacles.push(trophies.obstacle);
     controls?.obstacles.push(trophies.obstacle);
     trophies.sync(codex);
     return trophies;
+  }).catch((err) => {
+    trophiesPromise = null;
+    throw err;
   });
   return trophiesPromise;
 }
 
 async function ensureWorldMap() {
   if (worldMap) return worldMap;
-  worldMapPromise ??= loadMod('./worldMap.js').then(({ WorldMap }) => {
+  worldMapPromise ??= import('./worldMap.js').then(({ WorldMap }) => {
     worldMap = new WorldMap({
       canvas: document.getElementById('mapCanvas'), songsEl: document.getElementById('mapSongs'), readout: document.getElementById('mapReadout'),
       outside, ground: groundHeight,
@@ -1300,13 +1342,16 @@ async function ensureWorldMap() {
     });
     drawMap();
     return worldMap;
+  }).catch((err) => {
+    worldMapPromise = null;
+    throw err;
   });
   return worldMapPromise;
 }
 
 async function ensureGalaxyMap() {
   if (galaxyMap) return galaxyMap;
-  galaxyMapPromise ??= Promise.all([loadMod('./galaxyMap.js'), loadMod('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
+  galaxyMapPromise ??= Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
     galaxyMap = new GalaxyMap(document.getElementById('galaxyCanvas'), {
       onSelect: () => ui.renderGalaxyInspector(galaxyMap),
       onWarp: (sel) => engageGalaxyJump(sel),
@@ -1317,13 +1362,16 @@ async function ensureGalaxyMap() {
     ui.renderGalaxyInspector(galaxyMap);
     galaxyMap.render(0.016, { shipPos: shuttle?.group?.position });
     return galaxyMap;
+  }).catch((err) => {
+    galaxyMapPromise = null;
+    throw err;
   });
   return galaxyMapPromise;
 }
 
 async function ensureBaseBuild() {
   if (baseBuild) return baseBuild;
-  baseBuildPromise ??= loadMod('./baseBuild.js').then(({ BaseBuilder }) => {
+  baseBuildPromise ??= import('./baseBuild.js').then(({ BaseBuilder }) => {
     baseBuild = new BaseBuilder(scene, {
       mats,
       // Mesa summits included: the pads check height, and tech below the rock is lost.
@@ -1331,13 +1379,16 @@ async function ensureBaseBuild() {
       persist: !speedrunActive,
     });
     return baseBuild;
+  }).catch((err) => {
+    baseBuildPromise = null;
+    throw err;
   });
   return baseBuildPromise;
 }
 
 async function ensureLeviathan() {
   if (leviathan) return leviathan;
-  leviathanPromise ??= loadMod('./leviathan.js').then(({ Leviathan }) => {
+  leviathanPromise ??= import('./leviathan.js').then(({ Leviathan }) => {
     leviathan = new Leviathan(scene, {
       toon, mats, surfaceAt: surfaceAtFn,
       on: {
@@ -1359,17 +1410,23 @@ async function ensureLeviathan() {
     wildlife?.push(...leviathan.obstacles);
     flightObstacles?.push(...leviathan.obstacles);
     controls?.obstacles.push(...leviathan.obstacles);
-    ensureSkySong();
+    ensureSkySong().catch(() => {});
     return leviathan;
+  }).catch((err) => {
+    leviathanPromise = null;
+    throw err;
   });
   return leviathanPromise;
 }
 
 async function ensureSkySong() {
   if (skySong) return skySong;
-  skySongPromise ??= loadMod('./skySong.js').then(({ SkySong }) => {
+  skySongPromise ??= import('./skySong.js').then(({ SkySong }) => {
     skySong = new SkySong((name, opts) => sound.play(name, opts));
     return skySong;
+  }).catch((err) => {
+    skySongPromise = null;
+    throw err;
   });
   return skySongPromise;
 }
@@ -1377,13 +1434,13 @@ async function ensureSkySong() {
 async function ensureOrbital() {
   if (starship) return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
   orbitalPromise ??= Promise.all([
-    loadMod('./space.js'),
-    loadMod('./starship.js'),
-    loadMod('./spaceCombat.js'),
-    loadMod('./spaceMining.js'),
-    loadMod('./eva.js'),
-    loadMod('./deepSpace.js'),
-    loadMod('./fieldSurvey.js'),
+    import('./space.js'),
+    import('./starship.js'),
+    import('./spaceCombat.js'),
+    import('./spaceMining.js'),
+    import('./eva.js'),
+    import('./deepSpace.js'),
+    import('./fieldSurvey.js'),
   ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
     starship = buildStarship(scene, { mats, rng: rng(4040), screens }, ORBIT);
@@ -1635,9 +1692,12 @@ async function ensureOrbital() {
       });
     }
     syncWorldFromCodex();
-    if (bootCompiled && !speedrunActive) setTimeout(scheduleWarmOrbital, 0);
+    if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     setRealm(camera.position.y);
     return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
+  }).catch((err) => {
+    orbitalPromise = null;
+    throw err;
   });
   return orbitalPromise;
 }
@@ -1718,7 +1778,10 @@ function openArcadeCabinet(locationName, camTarget = null) {
     });
   };
   if (skyRun) launch(skyRun);
-  else ensureSkyRun().then(launch);
+  else ensureSkyRun().then(launch, (err) => {
+    console.warn('Sky Run load failed:', err);
+    ui.flash('Could not load Sky Run — try again.');
+  });
 }
 
 // The title and arcade render their own scene while the expedition stays frozen.
@@ -1732,7 +1795,9 @@ function openTitle({ initial = false } = {}) {
   controls.resetInput();
   menu.showTitle(titleSummary());
   document.getElementById('titleSound')?.setAttribute('aria-pressed', String(!sound.muted));
-  return ensureSkyRun().then(() => undefined);
+  return ensureSkyRun().then(() => undefined, (err) => {
+    console.warn('Sky Run title load failed:', err);
+  });
 }
 
 // KSO-R4 shows cyan once its black box is recovered and red SOS otherwise.
@@ -1869,7 +1934,10 @@ function beginEva() {
     });
   };
   if (eva) start();
-  else ensureOrbital().then(start);
+  else ensureOrbital().then(start, (err) => {
+    console.warn('EVA load failed:', err);
+    ui.flash('Could not load EVA airlock — try again.');
+  });
 }
 function endEva({ instant = false } = {}) {
   if (controls.mode !== 'eva') return;
@@ -1990,6 +2058,18 @@ async function startExpedition(kind) {
   if (storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind !== 'replay' && (firstEntry || left);
+  if (restore && settings.mode === 'walk' && kind === 'continue') {
+    const rawSaved = readSavedPosition();
+    if (savedPositionNeedsRealm(rawSaved)) {
+      try {
+        await ensureRealmForPosition(rawSaved);
+      } catch (err) {
+        console.warn('Could not load saved realm:', err);
+        ui.flash('Could not load saved destination — try Continue again.');
+        return;
+      }
+    }
+  }
   firstEntry = false;
   if (kind === 'new') resetExpedition();
   if (kind === 'replay') {
@@ -2017,15 +2097,21 @@ async function startExpedition(kind) {
     if (settings.mode !== 'walk') { settings.mode = 'walk'; ui.sync(); }
     controls.reset();
   }
-  await Promise.all([ensureBaseBuild(), kitHud?.preload?.(), ensureWorldMap()]);
+  await Promise.allSettled([ensureBaseBuild(), kitHud?.preload?.(), ensureWorldMap()]);
   menu.hideTitle();
   lastZoneId = null;
   if (kind === 'continue') {
     resumeExpedition();
   } else if (controls.mode === 'walk' && !speedrunActive && !fade) {
     if (INTRO || kind === 'replay') {
-      await ensureVault();
-      intro.start();
+      try {
+        await ensureVault();
+        intro.start();
+      } catch (err) {
+        console.warn('Cryo vault load failed:', err);
+        ui.flash('Could not load cryo vault — starting in observation bay.');
+        arriveInBay(false);
+      }
     } else arriveInBay(false);
   }
   canvas.focus();
@@ -2087,7 +2173,13 @@ function flySurvey(dt, t) {
 function engageGalaxyJump(sel) {
   if (!sel?.item || !shuttle || !controls || fade || shuttle.warp || shuttle.autopilot) return;
   if (!starship || !galaxyMap) {
-    Promise.all([ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(() => engageGalaxyJump(sel));
+    Promise.all([ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(
+      () => engageGalaxyJump(sel),
+      (err) => {
+        console.warn('Galaxy jump load failed:', err);
+        ui.flash('Could not load orbital systems — try again.');
+      },
+    );
     return;
   }
   ship.ensureClassLoaded(settings.shipClass);
@@ -2242,8 +2334,12 @@ function goTo(dest) {
   if (TRANSIT_DESTS.has(dest)) sound?.play('transit', { gain: 0.8 });
   else if (FAST_TRAVEL_DESTS.has(dest)) sound?.play('fastTravel', { gain: 0.7 });
 
-  if (aboard !== targetAboard) startFade(teleport, orbitalReady);
-  else if (orbitalReady) orbitalReady.then(teleport);
+  const onTransitFail = (err) => {
+    console.warn(`Transit to ${dest} failed:`, err);
+    ui.flash('Transit failed — could not load destination. Try again.');
+  };
+  if (aboard !== targetAboard) startFade(teleport, orbitalReady, { onError: onTransitFail });
+  else if (orbitalReady) orbitalReady.then(teleport, onTransitFail);
   else teleport();
 }
 
@@ -3207,7 +3303,7 @@ async function build() {
       persisted.sun = DEFAULTS.sun;
       persisted.resolution = DEFAULTS.resolution;
       if (skyRun) skyRun.clearSavedProgress();
-      else loadMod('./skyRun.js').then((m) => m.clearSkyRunData());
+      else import('./skyRun.js').then((m) => m.clearSkyRunData()).catch(() => {});
       if (storage.writeLocked) storage.clearCorrupt();
       resetExpedition();
       userSet.clear();
@@ -3215,7 +3311,7 @@ async function build() {
       if (controls.mode === 'drive' || controls.mode === 'fly') controls.setMode('walk');
       if (controls.mode === 'sit') controls.standUp();
       for (const k of Object.keys(DEFAULTS)) apply(k, settings[k], { persist: false });
-      if (INTRO) { ui.togglePanel(false); ensureVault().then(() => intro.start()); } // it all starts again
+      if (INTRO) { ui.togglePanel(false); ensureVault().then(() => intro.start(), () => controls.reset()); } // it all starts again
       else if (controls.pos.y > ABOARD_AT) goTo('bay');
       else controls.reset();
     },
@@ -3784,7 +3880,9 @@ async function build() {
       refreshProgress();
     },
   });
-  weather = new SerathWeather(scene, { ground: groundHeight });
+  weather = new SerathWeather(scene, {
+    ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+  });
   exoFx = new ExoFx(scene);
   controls.onExo = (ev, data) => {
     if (ev === 'dash') {
@@ -3983,7 +4081,7 @@ async function build() {
   refreshProgress();
   resize();
   window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+  screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 200));
 
   // Precompile the active starting realm once against ToonPost's render targets
   // (not the canvas) so cached programs match live frames. Other realms compile
@@ -4043,6 +4141,8 @@ async function build() {
     window.__lilac = {
       get tickWorld() { return speedrunCtx().tickWorld; },
       get fading() { return Boolean(fade); },
+      get warmup() { return warmupQueue; },
+      compiledRealms,
       get skyRun() { return skyRun; },
       get space() { return space; },
       get orbitBackdrop() { return orbitBackdrop; },
@@ -4104,83 +4204,155 @@ function openInitialTitle() {
   });
 }
 
-function scheduleWarmVault() {
-  if (faulted || contextLost || !vault || compiledRealms.has('vault')) return;
-  if (fade) { setTimeout(scheduleWarmVault, 150); return; }
-  warmVaultRealm();
+function scheduleLazyWarmup() {
+  if (faulted || contextLost || speedrunActive) return;
+  if (fade) { setTimeout(scheduleLazyWarmup, 150); return; }
+  startWarmup();
 }
 
-function scheduleWarmOrbital() {
-  if (faulted || contextLost || !starship || !space || !orbitBackdrop || compiledRealms.has('orbit')) return;
-  if (fade) { setTimeout(scheduleWarmOrbital, 150); return; }
-  warmOrbitalRealm();
+function cancelWarmup() {
+  warmupQueue?.cancel();
 }
 
-function warmVaultRealm() {
-  if (faulted || contextLost || !vault || compiledRealms.has('vault')) return;
-  compiledRealms.add('vault');
-  const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, ship.group, starship?.group, starship?.interior, orbitBackdrop, space?.group].filter(Boolean);
-  const was = toggled.map((o) => o.visible);
-  const vaultWas = [];
-  vault.group.traverse((o) => {
-    vaultWas.push([o, o.visible, o.frustumCulled]);
-    o.visible = true;
-    o.frustumCulled = false;
-  });
-  for (const o of toggled) o.visible = o === stationLights || o === space?.group;
-  post.compile({ visibleOnly: true });
-  const veiled = post.veiled;
-  post.veiled = true;
-  outside.sun.shadow.needsUpdate = true;
-  post.drawNormals();
-  renderer.setRenderTarget(null);
-  sunShadow.markDirty();
-  post.veiled = veiled;
-  for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
-  toggled.forEach((o, i) => { o.visible = was[i]; });
-}
-
-function warmOrbitalRealm() {
-  if (faulted || contextLost || !starship || !space || !orbitBackdrop || compiledRealms.has('orbit')) return;
-  const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, starship.group, starship.interior, ship.group, orbitBackdrop, space.group];
-  const was = toggled.map((o) => o.visible);
-  const compile = (shown, visibleOnly = true) => {
-    for (const o of toggled) o.visible = shown.includes(o);
-    post.compile({ visibleOnly });
-  };
-  outside.setSurfaceFade(0.5);
-  compile([outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group]);
-  const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
-  compile([...orbit, ship.group], false);
-  compiledRealms.add('orbit');
-  compile(orbit);
-  outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
-  toggled.forEach((o, i) => { o.visible = was[i]; });
-}
-
-// Compile the setups the player only reaches later, so none of them builds its
-// shaders inside one frame of play: the surface away from the station, and (when
-// already mounted) the cryo vault and orbital flight.
-// Switches are put back afterwards, since a title screen runs neither setRealm()
-// nor the frame loop.
-function warmRealms() {
+// Compile the setups the player only reaches later across frame-budgeted
+// animation/idle slices, so none of them freezes the title screen or builds
+// its shaders inside one frame of play: the surface away from the station, and
+// (once lazily mounted) the cryo vault, the climb (see-through ground), orbital
+// flight, and the starship interior ('aboard'). Scene flags are snapshotted and
+// restored around every atomic slice so live frames never render staged warmup
+// geometry.
+function startWarmup() {
+  cancelWarmup();
   if (faulted || contextLost) return;
-  const toggled = [outside.group, outside.skyRig, stationLights, roverParts.group, ship.group, starship?.group, starship?.interior, orbitBackdrop, space?.group].filter(Boolean);
-  const was = toggled.map((o) => o.visible);
-  const compile = (shown, visibleOnly = true) => {
-    for (const o of toggled) o.visible = shown.includes(o);
-    post.compile({ visibleOnly });
+  const toggled = [
+    outside.group, outside.skyRig, stationLights, roverParts.group,
+    starship?.group, starship?.interior, ship.group, orbitBackdrop, space?.group,
+  ].filter(Boolean);
+
+  const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
+    const was = toggled.map((o) => o.visible);
+    const prevRT = renderer.getRenderTarget();
+    const prevFace = renderer.getActiveCubeFace();
+    const prevMip = renderer.getActiveMipmapLevel();
+    const prevVeiled = post.veiled;
+    let vaultWas = null;
+    try {
+      if (surfaceFade !== undefined) outside.setSurfaceFade(surfaceFade);
+      if (vaultAllVisible && vault) {
+        vaultWas = [];
+        vault.group.traverse((o) => {
+          vaultWas.push([o, o.visible, o.frustumCulled]);
+          o.visible = true;
+          o.frustumCulled = false;
+        });
+      }
+      for (const o of toggled) o.visible = shown.includes(o);
+      if (veiled !== undefined) post.veiled = veiled;
+      return fn();
+    } finally {
+      renderer.setRenderTarget(prevRT, prevFace, prevMip);
+      if (veiled !== undefined) post.veiled = prevVeiled;
+      if (vaultWas) {
+        for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
+      }
+      if (surfaceFade !== undefined) outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+      toggled.forEach((o, i) => { o.visible = was[i]; });
+    }
   };
-  // Far from the station its lamps are out, a different light count.
-  outside.setSurfaceFade(0);
-  compile([outside.group, outside.skyRig, roverParts.group, ship.group, space?.group].filter(Boolean));
-  outside.sun.shadow.needsUpdate = true;
-  post.drawNormals();
-  renderer.setRenderTarget(null);
-  toggled.forEach((o, i) => { o.visible = was[i]; });
-  if (vault) warmVaultRealm();
-  if (starship && space && orbitBackdrop) warmOrbitalRealm();
-  outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+
+  const makeCompileStage = ({ name, shown, visibleOnly = true, surfaceFade, vaultAllVisible = false, realmKey, onComplete }) => {
+    let batch = null;
+    return {
+      name,
+      realmKey,
+      step(opts) {
+        return withStagedState({ shown, surfaceFade, vaultAllVisible }, () => {
+          if (!batch) batch = post.createCompileBatch({ visibleOnly });
+          return post.compileSlice(batch, opts);
+        });
+      },
+      onComplete,
+    };
+  };
+
+  const surfaceFar = [outside.group, outside.skyRig, roverParts.group, ship.group, space?.group].filter(Boolean);
+  const stages = [
+    // Far from the station its lamps are out, a different light count.
+    makeCompileStage({ name: 'surface-far-compile', shown: surfaceFar, surfaceFade: 0, visibleOnly: true, realmKey: 'surface-far' }),
+    {
+      name: 'surface-far-normals',
+      realmKey: 'surface-far',
+      step() {
+        withStagedState({ shown: surfaceFar, surfaceFade: 0 }, () => {
+          outside.sun.shadow.needsUpdate = true;
+          try { post.drawNormals(); } finally { sunShadow.markDirty(); }
+        });
+        return true;
+      },
+      onComplete: () => compiledRealms.add('surface-far'),
+    },
+  ];
+
+  if (vault) {
+    const vaultShown = [stationLights, space?.group].filter(Boolean);
+    stages.push(
+      // Sealed in the vault, the ship's and rover's lamps are out, another light
+      // count. Show everything down there, its steam and the glove too. The veils
+      // on its glass are drawn with no lights, which compile() cannot stage, so draw them.
+      makeCompileStage({ name: 'vault-compile', shown: vaultShown, vaultAllVisible: true, visibleOnly: true, realmKey: 'vault' }),
+      {
+        name: 'vault-normals',
+        realmKey: 'vault',
+        step() {
+          withStagedState({ shown: vaultShown, vaultAllVisible: true, veiled: true }, () => {
+            outside.sun.shadow.needsUpdate = true; // the ride down casts shadows by these lamps
+            try { post.drawNormals(); } finally { sunShadow.markDirty(); }
+          });
+          return true;
+        },
+        onComplete: () => compiledRealms.add('vault'),
+      },
+    );
+  }
+
+  if (starship && space && orbitBackdrop) {
+    const climbShown = [outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group];
+    const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
+    const aboardShown = [outside.skyRig, starship.group, starship.interior, orbitBackdrop];
+    stages.push(
+      // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
+      makeCompileStage({ name: 'climb-compile', shown: climbShown, surfaceFade: 0.5, visibleOnly: true, realmKey: 'orbit' }),
+      // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
+      // on the first arrival.
+      makeCompileStage({ name: 'orbit-all-compile', shown: [...orbit, ship.group], visibleOnly: false, realmKey: 'orbit' }),
+      makeCompileStage({
+        name: 'orbit-compile',
+        shown: orbit,
+        visibleOnly: true,
+        realmKey: 'orbit',
+        onComplete: () => compiledRealms.add('orbit'),
+      }),
+      // Starship interior ('aboard'): stage starship.interior and starship.group
+      // visible while hiding surface and space groups to match setRealm().
+      makeCompileStage({
+        name: 'aboard-compile',
+        shown: aboardShown,
+        visibleOnly: false,
+        realmKey: 'aboard',
+        onComplete: () => compiledRealms.add('aboard'),
+      }),
+    );
+  }
+
+  warmupQueue = createWarmupQueue({
+    stages,
+    compiledRealms,
+    shouldContinue: () => !faulted && !contextLost && !renderer?.getContext?.().isContextLost?.(),
+    onError: (err) => {
+      if (!renderer?.getContext?.().isContextLost?.()) console.error(err);
+    },
+  });
+  warmupQueue.start();
 }
 
 // One-shot post-build setup; deferred to webglcontextrestored if the context was lost mid-build.
@@ -4198,8 +4370,20 @@ function finalizeStartup() {
   }
   if (params.get('title') === '0' && !srMode && params.get('debug') !== '1' && controls.mode === 'walk') {
     // Skipping the title must not discard the saved spot: restore it as Continue would.
-    const saved = loadPosition();
-    if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
+    const rawSaved = readSavedPosition();
+    if (savedPositionNeedsRealm(rawSaved)) {
+      ensureRealmForPosition(rawSaved).then(() => {
+        if (controls.mode !== 'walk') return;
+        const saved = loadPosition();
+        if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
+      }).catch((err) => {
+        console.warn('Could not load saved realm:', err);
+        ui.flash('Could not load saved destination.');
+      });
+    } else {
+      const saved = loadPosition();
+      if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
+    }
   }
   if (showTitle) {
     // Arcade links (#/sky, #/sky/<course>) and Back/Forward drive Sky Run.
@@ -4210,13 +4394,13 @@ function finalizeStartup() {
         if (menu.pauseOpen) menu.showPause(false);
         openTitle();
       }
-      if (menu.titleOpen) ensureSkyRun().then((sr) => { if (menu.titleOpen) sr.route(); });
+      if (menu.titleOpen) ensureSkyRun().then((sr) => { if (menu.titleOpen) sr.route(); }).catch(() => {});
     };
     addEventListener('popstate', followRoute);
     addEventListener('hashchange', followRoute);
   }
   registerServiceWorker();
-  if (!speedrunActive) setTimeout(() => { if (!speedrunActive) warmRealms(); }, params.get('debug') === '1' ? 500 : 0);
+  startWarmup();
 }
 
 // Offline play: once the world has rendered its first frame, hand the worker
@@ -4238,7 +4422,6 @@ function registerServiceWorker() {
 
 let lastLanded = true;
 let last = performance.now(), simTime = last / 1000, fpsAcc = 0, fpsFrames = 0, qualityAcc = 0, qualityFrames = 0, qualityChecks = 0, hudAcc = 0;
-const motePos = [];
 const darkSky = new THREE.Color(0x0b0914);
 const fogColor = new THREE.Color();
 const _camFwd = new THREE.Vector3();
@@ -4570,8 +4753,11 @@ function updateSurface(dt, t) {
     sliding: controls.sliding,
     jetting: controls.jetting,
   });
+  const outdoorFx = outdoors || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride';
   frontier?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
+    outdoors: outdoorFx,
+    camera,
     controls: awake && !fade ? controls : null,
     rover: awake && !fade && controls.mode === 'drive' ? rover : null,
     onLaunch: (g) => {
@@ -4724,8 +4910,16 @@ function updateSurface(dt, t) {
   // The field kit & Wardens (Wardens engage both on foot AND when you roll up in the Exocraft Rover!)
   const live = awake && !fade && (controls.mode === 'walk' || controls.mode === 'drive' || controls.mode === 'ride');
   const wardenTarget = controls.mode === 'drive' ? rover.group.position : controls.pos;
-  wardens.update(awake && !fade ? dt : 0, t, { target: wardenTarget, exposed: live && (controls.canDrop || controls.mode === 'drive'), visible: inAir });
-  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow());
+  const wardensInRealm = inAir && !deepSpace?.active;
+  const wardensVisible = outside.group.visible;
+  wardens.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+    target: wardenTarget,
+    exposed: live && (controls.canDrop || controls.mode === 'drive'),
+    visible: wardensVisible,
+    simulate: wardensInRealm,
+    outdoors: outdoors || controls.mode !== 'walk',
+  });
+  biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
     controls: awake && !fade ? controls : null,
@@ -4805,7 +4999,10 @@ function stepSimulation(dt, fadeDt, t) {
       fade.t += fadeDt;
       const p = Math.min(1, fade.t / FADE_DUR);
       post.uniforms.uFade.value = p;
-      if (p >= 1 && fade.ready) {
+      if (fade.failed) {
+        fade.phase = 'in';
+        fade.t = Math.max(0, FADE_DUR - fade.t);
+      } else if (p >= 1 && fade.ready) {
         fade.teleport();
         fade.phase = 'hold';
       }
@@ -4844,13 +5041,13 @@ function stepSimulation(dt, fadeDt, t) {
   // Lazy-trigger deferred assets & subsystems as the player approaches them.
   if (!exteriorTriggered && (controls.zone === 'airlock' || inOpen())) {
     triggerExteriorAssets();
-    if (!leviathan) ensureLeviathan();
+    if (!leviathan) ensureLeviathan().catch(() => {});
   }
-  if (!orbitalPromise && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {
-    ensureOrbital();
+  if (!starship && !orbitalPromise && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {
+    ensureOrbital().catch(() => {});
   }
-  if (!trophiesPromise && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
-    ensureTrophies();
+  if (!trophies && !trophiesPromise && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
+    ensureTrophies().catch(() => {});
   }
 
   // Zone transitions & Codex discovery tracking
@@ -4937,6 +5134,12 @@ function stepSimulation(dt, fadeDt, t) {
     shuttle,
     camera,
   });
+  if (!aboard && spaceMiner?.hasActiveEffects && !spaceMiner.boltMesh.visible) {
+    spaceMiner.boltMesh.visible = true;
+    spaceMiner.missileMesh.visible = true;
+    spaceMiner.shardMesh.visible = true;
+    spaceMiner.ringMesh.visible = true;
+  }
 
   // Project 3D target lock-on HUD bracket for Raiders & crystalline asteroids
   if (shuttleAirborne && !aboard && spaceMiner?.target && !ui.photoMode) {
@@ -5010,22 +5213,14 @@ function stepSimulation(dt, fadeDt, t) {
     if (outside.group.visible) {
       pod.holo.rotation.y = t * 0.25;
       pod.holo.position.y = 1.05 + Math.sin(t * 1.3) * 0.03;
-      // Kestrel Bay's window dust only reads near the bay; skip the 360-vertex
-      // trig loop and GPU upload anywhere else.
+      // Kestrel Bay's window dust only reads near the bay; skip updating and
+      // drawing anywhere else.
       const nearBay = Math.abs(controls.pos.x) < 24 && controls.pos.z > -26 && controls.pos.z < 20;
       outside.motes.visible = nearBay;
-      if (nearBay) {
-        const mp = outside.motes.geometry.attributes.position;
-        if (!motePos.length) for (let i = 0; i < mp.count; i++) motePos.push(mp.getX(i), mp.getY(i), mp.getZ(i));
-        for (let i = 0; i < mp.count; i++) {
-          const ox = motePos[i * 3], oy = motePos[i * 3 + 1], oz = motePos[i * 3 + 2];
-          mp.setXYZ(i, ox + Math.sin(t * 0.3 + i) * 0.25, oy + Math.sin(t * 0.5 + i * 1.7) * 0.18, oz + Math.cos(t * 0.27 + i * 0.6) * 0.25);
-        }
-        mp.needsUpdate = true;
-      }
+      if (nearBay) outside.motes.userData.uniforms.uTime.value = t;
     }
-    if (space) {
-      for (const a of space.asteroids) { a.rotation.x += a.userData.spin.x * dt; a.rotation.y += a.userData.spin.y * dt; a.rotation.z += a.userData.spin.z * dt; }
+    if (space?.group.visible) {
+      space.updateAsteroids(dt);
       space.vespera?.update(dt, t);
       space.halcyon?.update(dt, t);
 
@@ -5156,6 +5351,7 @@ function stepSimulation(dt, fadeDt, t) {
 function loop(now) {
   rafId = 0;
   if (faulted || contextLost) return;
+  const warmupSliceRan = Boolean(warmupQueue?.consumeSliceRan());
   try {
     const rawDt = Math.max(0, (now - last) / 1000);
     const dt = Math.min(0.05, rawDt);
@@ -5391,9 +5587,11 @@ function loop(now) {
     }
 
     fpsAcc += dt; fpsFrames++;
+    if (!warmupSliceRan) {
+      qualityAcc += dt; qualityFrames++;
+    }
     if (fpsAcc >= 0.5) {
       if (settings.fps) ui.setFps(fpsFrames / fpsAcc, renderer.info.render.calls);
-      qualityAcc += fpsAcc; qualityFrames += fpsFrames;
       fpsAcc = 0; fpsFrames = 0;
     }
     if (autoQuality && qualityAcc >= 3 && qualityChecks < 3) {
@@ -5418,6 +5616,7 @@ function loop(now) {
     if (renderer.getContext().isContextLost()) return;
     faulted = true;
     stopLoop();
+    cancelWarmup();
     console.error(err);
     showFault(
       'The scene stopped after an error',
@@ -5433,6 +5632,8 @@ canvas?.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   contextLost = true;
   stopLoop();
+  cancelWarmup();
+  compiledRealms.clear(); // WebGL context loss invalidates cached GPU programs
   if (faulted) return;
   showFault(
     'The graphics device was lost',
@@ -5443,13 +5644,17 @@ canvas?.addEventListener('webglcontextlost', (e) => {
 
 canvas?.addEventListener('webglcontextrestored', () => {
   contextLost = false;
+  // A mid-build compile can have marked a realm after the loss event.
+  compiledRealms.clear();
   if (faulted) return;
   ui?.clearFault();
   if (stage === 'running') {
     resize();
     last = performance.now();
     scheduleLoop();
+    const wasFinalized = startupFinalized;
     finalizeStartup();
+    if (wasFinalized) startWarmup(); // even a completed queue belonged to the old context
   }
 });
 
@@ -5458,6 +5663,7 @@ function handleStartupFault(err) {
   if (stage === 'running' || faulted) return;
   faulted = true;
   stopLoop();
+  cancelWarmup();
   showFault(
     'SoliStation could not start',
     err,

@@ -34,6 +34,12 @@ export class SpaceMiner {
     this.beamHeat = 0;
     this.beamOverheated = false;
     this.crackedCount = 0;
+    this._crackedActive = 0;
+    this._hasHitFlash = false;
+    this._hasBolts = false;
+    this._hasMissiles = false;
+    this._hasShards = false;
+    this._hasRings = false;
     this._cool = 0;
     this._beamTick = 0;
     this._missileCool = 0;
@@ -236,11 +242,16 @@ export class SpaceMiner {
       b.life = BOLT_LIFE;
       b.dmg = (overclock ? 2 : 1) * dmgMul;
     }
+    this._hasBolts = true;
     this.onEvent?.('cannon', { target: locked, overclock });
     return true;
   }
 
   get missileReady() { return this._missileCool <= 0; }
+
+  get hasActiveEffects() {
+    return this._hasBolts || this._hasMissiles || this._hasShards || this._hasRings;
+  }
 
   // Launches twin homing micro-missiles from the starship's underwing pods (RMB in flight).
   fireMissile(shuttle) {
@@ -262,11 +273,13 @@ export class SpaceMiner {
       m.dmg = 3 * dmgMul;
       m.target = locked ? (locked.raider || locked.asteroid) : null;
     }
+    this._hasMissiles = true;
     this.onEvent?.('missile', { target: locked });
     return true;
   }
 
   _spawnShards(pos, colorHex, count, home, scale) {
+    if (count > 0) this._hasShards = true;
     this._c.setHex(colorHex);
     for (let i = 0; i < count; i++) {
       const idx = this._shardIdx++ % SHARD_MAX;
@@ -286,6 +299,7 @@ export class SpaceMiner {
   }
 
   _spawnRing(pos, radius, colorHex) {
+    this._hasRings = true;
     const idx = this._ringIdx++ % RING_MAX;
     const rg = this._rings[idx];
     rg.pos.copy(pos);
@@ -303,6 +317,7 @@ export class SpaceMiner {
   }
 
   _crackAsteroid(a, { bonusYield = 1, shuttle = null } = {}) {
+    if (!a.userData.cracked) this._crackedActive += 1;
     a.userData.cracked = true;
     a.userData.hp = 0;
     a.userData.respawnAt = 45;
@@ -364,13 +379,16 @@ export class SpaceMiner {
 
     const asteroids = this.space?.asteroids || [];
     // Natural deep-space asteroid belt replenishment after 45s
-    for (const a of asteroids) {
-      if (a.userData.cracked && a.userData.respawnAt > 0) {
-        a.userData.respawnAt -= dt;
-        if (a.userData.respawnAt <= 0) {
-          a.userData.cracked = false;
-          a.userData.hp = a.userData.maxHp ?? 2;
-          a.visible = true;
+    if (this._crackedActive > 0) {
+      for (const a of asteroids) {
+        if (a.userData.cracked && a.userData.respawnAt > 0) {
+          a.userData.respawnAt -= dt;
+          if (a.userData.respawnAt <= 0) {
+            a.userData.cracked = false;
+            a.userData.hp = a.userData.maxHp ?? 2;
+            a.visible = true;
+            this._crackedActive = Math.max(0, this._crackedActive - 1);
+          }
         }
       }
     }
@@ -420,6 +438,7 @@ export class SpaceMiner {
               const col = a.userData.ore ? a.userData.ore.color : 0xffe48f;
               this._spawnShards(this._beamEnd, col, 6, false, 0.75);
               a.userData.hitFlash = 0.14;
+              this._hasHitFlash = true;
               a.userData.hp = (a.userData.hp ?? 2) - 0.65 * dmgMul;
               if (a.userData.hp <= 0) this._crackAsteroid(a, { bonusYield: 1.5, shuttle });
               else this.onEvent?.('beamMine', { asteroid: a, hp: a.userData.hp, maxHp: a.userData.maxHp });
@@ -438,124 +457,171 @@ export class SpaceMiner {
       if (this.beamHeat <= 0.1) this.beamOverheated = false;
     }
     this.beamGroup.visible = beamOn;
+    if (
+      !active
+      && !this._hasHitFlash
+      && !this._hasBolts
+      && !this._hasMissiles
+      && !this._hasShards
+      && !this._hasRings
+      && this.boltMesh.count === 0
+      && this.missileMesh.count === 0
+      && this.shardMesh.count === 0
+      && this.ringMesh.count === 0
+    ) {
+      return;
+    }
+
     // Decay asteroid hit-flash scale punch
-    for (const a of asteroids) {
-      if (a.userData.hitFlash > 0) {
-        a.userData.hitFlash = Math.max(0, a.userData.hitFlash - dt);
-        const s = a.userData.hitFlash > 0 ? 1 + Math.sin((a.userData.hitFlash / 0.18) * Math.PI) * 0.09 : 1;
-        a.scale.setScalar(s);
+    if (this._hasHitFlash) {
+      let anyFlash = false;
+      for (const a of asteroids) {
+        if (a.userData.hitFlash > 0) {
+          a.userData.hitFlash = Math.max(0, a.userData.hitFlash - dt);
+          if (a.userData.hitFlash > 0) {
+            anyFlash = true;
+            a.scale.setScalar(1 + Math.sin((a.userData.hitFlash / 0.18) * Math.PI) * 0.09);
+          } else {
+            a.scale.setScalar(1);
+          }
+        }
       }
+      this._hasHitFlash = anyFlash;
     }
 
     // Advance bolts & sweep Raider + asteroid hits
-    const step = BOLT_SPEED * dt;
-    const raiders = this.combat?.targets ?? this.combat?.raiders ?? [];
-    for (let i = 0; i < BOLT_MAX; i++) {
-      const b = this._bolts[i];
-      if (b.life > 0) {
-        const { hitR, hitA, hitDist } = this._nearestProjectileHit(
-          b.pos, b.dir, step, 1.25, 1.15, raiders, asteroids,
-        );
-        if (hitR) {
-          b.pos.addScaledVector(b.dir, hitDist);
-          b.life = 0;
-          const aliveBefore = hitR.alive;
-          this.combat.hitRaider(hitR, b.dmg ?? 1);
-          this._spawnShards(b.pos, 0xff5e78, hitR.alive ? 10 : 22, !hitR.alive && aliveBefore, hitR.alive ? 0.85 : 1.4);
-          if (!hitR.alive && aliveBefore) this._spawnRing(hitR.pos, 14, 0xffc94d);
-        } else if (hitA) {
-          b.pos.addScaledVector(b.dir, hitDist);
-          b.life = 0;
-          const color = hitA.userData.ore ? hitA.userData.ore.color : 0xc3b6d6;
-          this._spawnShards(b.pos, color, 8, false, 0.8);
-          hitA.userData.hitFlash = 0.18;
-          hitA.userData.hp = (hitA.userData.hp ?? 2) - (b.dmg ?? 1);
-          if (hitA.userData.hp <= 0) {
-            this._crackAsteroid(hitA, { shuttle });
+    const raiders = (this._hasBolts || this._hasMissiles)
+      ? (this.combat?.targets ?? this.combat?.raiders ?? [])
+      : null;
+    if (this._hasBolts || this.boltMesh.count > 0) {
+      const step = BOLT_SPEED * dt;
+      for (let i = 0; i < BOLT_MAX; i++) {
+        const b = this._bolts[i];
+        if (b.life > 0) {
+          const { hitR, hitA, hitDist } = this._nearestProjectileHit(
+            b.pos, b.dir, step, 1.25, 1.15, raiders, asteroids,
+          );
+          if (hitR) {
+            b.pos.addScaledVector(b.dir, hitDist);
+            b.life = 0;
+            const aliveBefore = hitR.alive;
+            this.combat.hitRaider(hitR, b.dmg ?? 1);
+            this._spawnShards(b.pos, 0xff5e78, hitR.alive ? 10 : 22, !hitR.alive && aliveBefore, hitR.alive ? 0.85 : 1.4);
+            if (!hitR.alive && aliveBefore) this._spawnRing(hitR.pos, 14, 0xffc94d);
+          } else if (hitA) {
+            b.pos.addScaledVector(b.dir, hitDist);
+            b.life = 0;
+            const color = hitA.userData.ore ? hitA.userData.ore.color : 0xc3b6d6;
+            this._spawnShards(b.pos, color, 8, false, 0.8);
+            hitA.userData.hitFlash = 0.18;
+            this._hasHitFlash = true;
+            hitA.userData.hp = (hitA.userData.hp ?? 2) - (b.dmg ?? 1);
+            if (hitA.userData.hp <= 0) {
+              this._crackAsteroid(hitA, { shuttle });
+            } else {
+              this.onEvent?.('asteroidHit', { asteroid: hitA, hp: hitA.userData.hp, maxHp: hitA.userData.maxHp });
+            }
           } else {
-            this.onEvent?.('asteroidHit', { asteroid: hitA, hp: hitA.userData.hp, maxHp: hitA.userData.maxHp });
+            b.pos.addScaledVector(b.dir, step);
+            b.life = Math.max(0, b.life - dt);
           }
-        } else {
-          b.pos.addScaledVector(b.dir, step);
-          b.life = Math.max(0, b.life - dt);
         }
       }
+      updateOrientedInstances(this._bolts, this.boltMesh);
+      this._hasBolts = this.boltMesh.count > 0;
     }
-    updateOrientedInstances(this._bolts, this.boltMesh);
 
     // Advance homing micro-missiles (3 dmg + fracture ring + magenta trail sparks)
-    const mStep = MISSILE_SPEED * dt;
-    for (let i = 0; i < MISSILE_MAX; i++) {
-      const m = this._missiles[i];
-      if (m.life > 0) {
-        // Steer smoothly toward locked target if still alive
-        let goal = null;
-        if (m.target) {
-          if (m.target.alive && m.target.pos) goal = m.target.pos;
-          else if (m.target.position && !m.target.userData?.cracked && m.target.visible !== false) goal = m.target.position;
-        }
-        if (goal) {
-          this._v.subVectors(goal, m.pos).normalize();
-          m.dir.lerp(this._v, 1 - Math.exp(-16 * dt)).normalize();
-        }
-        const { hitR, hitA, hitDist } = this._nearestProjectileHit(
-          m.pos, m.dir, mStep, 1.95, 1.35, raiders, asteroids,
-        );
-        if (hitR) {
-          m.pos.addScaledVector(m.dir, hitDist);
-          m.life = 0;
-          const aliveBefore = hitR.alive;
-          this.combat.hitRaider(hitR, m.dmg ?? 3);
-          this._spawnShards(m.pos, 0xff6bd6, 18, !hitR.alive && aliveBefore, 1.35);
-          this._spawnRing(m.pos, 16, 0xff6bd6);
-        } else if (hitA) {
-          m.pos.addScaledVector(m.dir, hitDist);
-          m.life = 0;
-          hitA.userData.hp = (hitA.userData.hp ?? 2) - (m.dmg ?? 3);
-          if (hitA.userData.hp <= 0) this._crackAsteroid(hitA, { shuttle });
-          else {
-            // A surviving asteroid gets only the missile impact ring, with no asteroidHit event or hit flash.
-            this._spawnRing(m.pos, 12, 0xff6bd6);
+    if (this._hasMissiles || this.missileMesh.count > 0) {
+      const mStep = MISSILE_SPEED * dt;
+      for (let i = 0; i < MISSILE_MAX; i++) {
+        const m = this._missiles[i];
+        if (m.life > 0) {
+          // Steer smoothly toward locked target if still alive
+          let goal = null;
+          if (m.target) {
+            if (m.target.alive && m.target.pos) goal = m.target.pos;
+            else if (m.target.position && !m.target.userData?.cracked && m.target.visible !== false) goal = m.target.position;
           }
-        } else {
-          m.pos.addScaledVector(m.dir, mStep);
-          m.life = Math.max(0, m.life - dt);
+          if (goal) {
+            this._v.subVectors(goal, m.pos).normalize();
+            m.dir.lerp(this._v, 1 - Math.exp(-16 * dt)).normalize();
+          }
+          const { hitR, hitA, hitDist } = this._nearestProjectileHit(
+            m.pos, m.dir, mStep, 1.95, 1.35, raiders, asteroids,
+          );
+          if (hitR) {
+            m.pos.addScaledVector(m.dir, hitDist);
+            m.life = 0;
+            const aliveBefore = hitR.alive;
+            this.combat.hitRaider(hitR, m.dmg ?? 3);
+            this._spawnShards(m.pos, 0xff6bd6, 18, !hitR.alive && aliveBefore, 1.35);
+            this._spawnRing(m.pos, 16, 0xff6bd6);
+          } else if (hitA) {
+            m.pos.addScaledVector(m.dir, hitDist);
+            m.life = 0;
+            hitA.userData.hp = (hitA.userData.hp ?? 2) - (m.dmg ?? 3);
+            if (hitA.userData.hp <= 0) this._crackAsteroid(hitA, { shuttle });
+            else {
+              // A surviving asteroid gets only the missile impact ring, with no asteroidHit event or hit flash.
+              this._spawnRing(m.pos, 12, 0xff6bd6);
+            }
+          } else {
+            m.pos.addScaledVector(m.dir, mStep);
+            m.life = Math.max(0, m.life - dt);
+          }
         }
       }
+      updateOrientedInstances(this._missiles, this.missileMesh);
+      this._hasMissiles = this.missileMesh.count > 0;
     }
-    updateOrientedInstances(this._missiles, this.missileMesh);
 
     // Update ore shards (burst outward, then tractor-pull toward the shuttle)
-    let anyShard = false;
-    const pullPos = active && shuttle ? shuttle.group.position : null;
-    for (let i = 0; i < SHARD_MAX; i++) {
-      const sh = this._shards[i];
-      if (sh.life > 0) {
-        anyShard = true;
-        sh.life = Math.max(0, sh.life - dt);
-        if (sh.home && pullPos && sh.life < sh.maxLife * 0.72) {
-          this._v.subVectors(pullPos, sh.pos);
-          const d = this._v.length();
-          if (d < 8) {
-            sh.life = 0;
-          } else {
-            this._v.multiplyScalar(1 / d);
-            sh.vel.lerp(this._v.multiplyScalar(190), 1 - Math.exp(-6.5 * dt));
-          }
-        } else {
-          sh.vel.multiplyScalar(Math.exp(-1.4 * dt));
+    if (this._hasShards || this.shardMesh.count > 0) {
+      let anyShard = false;
+      for (let i = 0; i < SHARD_MAX; i++) {
+        if (this._shards[i].life > 0) {
+          anyShard = true;
+          break;
         }
-        sh.pos.addScaledVector(sh.vel, dt);
       }
-      const sc = sh.life > 0 ? sh.size * Math.min(1, (sh.life / sh.maxLife) * 2.2) : 0;
-      this._m.makeScale(sc, sc, sc).setPosition(sh.pos);
-      this.shardMesh.setMatrixAt(i, this._m);
+      if (anyShard) {
+        const pullPos = active && shuttle ? shuttle.group.position : null;
+        for (let i = 0; i < SHARD_MAX; i++) {
+          const sh = this._shards[i];
+          if (sh.life > 0) {
+            sh.life = Math.max(0, sh.life - dt);
+            if (sh.home && pullPos && sh.life < sh.maxLife * 0.72) {
+              this._v.subVectors(pullPos, sh.pos);
+              const d = this._v.length();
+              if (d < 8) {
+                sh.life = 0;
+              } else {
+                this._v.multiplyScalar(1 / d);
+                sh.vel.lerp(this._v.multiplyScalar(190), 1 - Math.exp(-6.5 * dt));
+              }
+            } else {
+              sh.vel.multiplyScalar(Math.exp(-1.4 * dt));
+            }
+            sh.pos.addScaledVector(sh.vel, dt);
+          }
+          const sc = sh.life > 0 ? sh.size * Math.min(1, (sh.life / sh.maxLife) * 2.2) : 0;
+          this._m.makeScale(sc, sc, sc).setPosition(sh.pos);
+          this.shardMesh.setMatrixAt(i, this._m);
+        }
+        this.shardMesh.count = SHARD_MAX;
+        this.shardMesh.instanceMatrix.needsUpdate = true;
+      } else {
+        this.shardMesh.count = 0;
+        this._hasShards = false;
+      }
     }
-    this.shardMesh.count = anyShard ? SHARD_MAX : 0;
-    if (anyShard) this.shardMesh.instanceMatrix.needsUpdate = true;
 
     // Expanding fracture rings
-    updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.1);
+    if (this._hasRings || this.ringMesh.count > 0) {
+      updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.1);
+      this._hasRings = this.ringMesh.count > 0;
+    }
   }
 
   reset() {
@@ -566,6 +632,8 @@ export class SpaceMiner {
     this.beamOverheated = false;
     this.beamGroup.visible = false;
     this.crackedCount = 0;
+    this._crackedActive = 0;
+    this._hasHitFlash = false;
     this._cool = 0;
     this._beamTick = 0;
     this._missileCool = 0;
@@ -582,5 +650,9 @@ export class SpaceMiner {
     this.missileMesh.count = 0;
     this.shardMesh.count = 0;
     this.ringMesh.count = 0;
+    this._hasBolts = false;
+    this._hasMissiles = false;
+    this._hasShards = false;
+    this._hasRings = false;
   }
 }

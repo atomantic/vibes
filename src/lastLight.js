@@ -1,8 +1,8 @@
 // Optional field operation. Its evidence lives in the expedition itself, so a
 // discovery before taking the job still counts and never advances a story gate.
-import { DIALS, STOPS, loadDispatches } from './worldData.js';
+import { DIALS, STOPS } from './worldData.js';
 
-export { DIALS, STOPS, loadDispatches };
+export { DIALS, STOPS };
 export const SIGNALS = [
   {
     id: 'locker', place: 'East ridge', title: 'Dead air',

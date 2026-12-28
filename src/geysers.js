@@ -6,7 +6,7 @@
 //    orbiting basalt rune pillars that unleashes a planetary resonance pulse.
 import * as THREE from 'three';
 import { Builder } from './builder.js';
-import { clamp } from './util.js';
+import { clamp, cameraZoomScale, inEffectRange } from './util.js';
 
 export const GEYSER_SITES = [
   { id: 'geyser-apron', name: 'Apron Rim Vent', x: -28, z: -76 },
@@ -27,6 +27,8 @@ export const FRONTIER_EXCLUSIONS = [
 ];
 
 const PLUME_PER_GEYSER = 14;
+const PLUME_ENTER_DIST = 115;
+const PLUME_EXIT_DIST = 130;
 const COL_GEYSER_CYAN = new THREE.Color(0x8ef4ff);
 const COL_GEYSER_LILAC = new THREE.Color(0xdca6ff);
 const COL_MONO_IDLE = new THREE.Color(0xd888ff);
@@ -42,6 +44,7 @@ export class FrontierWonders {
     this.observatoryAwake = false;
     this._waveAge = -1;
     this._launchCooldown = 0;
+    this._plumesActive = false;
 
     const b = new Builder();
 
@@ -88,6 +91,7 @@ export class FrontierWonders {
     );
     this.plumeMesh.layers.set(1);
     this.plumeMesh.frustumCulled = false;
+    this.plumeMesh.visible = false;
     for (let i = 0; i < totalPlumes; i++) {
       this.plumeMesh.setColorAt(i, i % 3 === 0 ? COL_GEYSER_LILAC : COL_GEYSER_CYAN);
     }
@@ -256,12 +260,37 @@ export class FrontierWonders {
     this.setAwakened(false);
     this.setObservatoryAwake(false);
     this._launchCooldown = 0;
+    this._plumesActive = false;
   }
 
-  update(dt, t, { visible = true, controls = null, rover = null, onLaunch = null, onRoverLaunch = null } = {}) {
+  update(dt, t, { visible = true, outdoors = true, camera = null, anchor = null, controls = null, rover = null, onLaunch = null, onRoverLaunch = null } = {}) {
     this.group.visible = visible;
     if (!visible) return;
     if (this._launchCooldown > 0) this._launchCooldown = Math.max(0, this._launchCooldown - dt);
+
+    const plumeAnchor = anchor ?? camera?.position ?? null;
+    const zoom = cameraZoomScale(camera);
+    let plumesNear = false;
+    if (outdoors) {
+      if (!plumeAnchor) {
+        plumesNear = true;
+      } else {
+        for (let i = 0; i < this.geysers.length; i++) {
+          if (inEffectRange(plumeAnchor, this.geysers[i], {
+            enter: PLUME_ENTER_DIST,
+            exit: PLUME_EXIT_DIST,
+            active: this._plumesActive,
+            outdoors,
+            zoom,
+          })) {
+            plumesNear = true;
+            break;
+          }
+        }
+      }
+    }
+    this._plumesActive = plumesNear;
+    this.plumeMesh.visible = plumesNear;
 
     // Animate geyser cores, rising energy rings & steam plumes
     let idx = 0;
@@ -272,19 +301,23 @@ export class FrontierWonders {
       g.ringMat.opacity = (1 - cycle) * 0.65;
       g.coreMat.opacity = 0.58 + 0.22 * Math.sin(t * 4.2 + g.phase);
 
-      for (let k = 0; k < PLUME_PER_GEYSER; k++) {
-        const u = (t * 0.68 + g.phase + k / PLUME_PER_GEYSER) % 1;
-        const swirl = t * 1.9 + k * 2.1 + g.phase;
-        const rad = 0.35 + u * 1.15;
-        this._v.set(
-          g.x + Math.cos(swirl) * rad,
-          g.y + 0.55 + u * 13.5,
-          g.z + Math.sin(swirl) * rad,
-        );
-        const sc = (0.45 + Math.sin(u * Math.PI) * 1.05) * (1 - u * 0.35);
-        this._m.compose(this._v, this._q, this._s.set(sc, sc * 1.8, sc));
-        this.plumeMesh.setMatrixAt(idx++, this._m);
+      if (plumesNear) {
+        for (let k = 0; k < PLUME_PER_GEYSER; k++) {
+          const u = (t * 0.68 + g.phase + k / PLUME_PER_GEYSER) % 1;
+          const swirl = t * 1.9 + k * 2.1 + g.phase;
+          const rad = 0.35 + u * 1.15;
+          this._v.set(
+            g.x + Math.cos(swirl) * rad,
+            g.y + 0.55 + u * 13.5,
+            g.z + Math.sin(swirl) * rad,
+          );
+          const sc = (0.45 + Math.sin(u * Math.PI) * 1.05) * (1 - u * 0.35);
+          this._m.compose(this._v, this._q, this._s.set(sc, sc * 1.8, sc));
+          this.plumeMesh.setMatrixAt(idx++, this._m);
+        }
       }
+
+      if (!outdoors) continue;
 
       // Check player Exo-Suit thermal updraft launch!
       if (controls && controls.mode === 'walk' && controls.exoAllowed && this._launchCooldown <= 0) {
@@ -320,7 +353,7 @@ export class FrontierWonders {
         }
       }
     }
-    this.plumeMesh.instanceMatrix.needsUpdate = true;
+    if (plumesNear) this.plumeMesh.instanceMatrix.needsUpdate = true;
 
     // Animate Obsidian Monolith & orbiting rune pillars
     const spin = this.awakened ? 1.5 : 0.45;

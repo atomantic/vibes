@@ -132,6 +132,7 @@ export class SpaceCombat {
 
     // Instanced crimson plasma bolts fired by Raiders
     this._boltIdx = 0;
+    this._hasBolts = false;
     this._bolts = Array.from({ length: ENEMY_BOLT_MAX }, () => ({
       life: 0,
       pos: new THREE.Vector3(),
@@ -148,6 +149,7 @@ export class SpaceCombat {
 
     // Instanced explosion shockwave rings
     this._ringIdx = 0;
+    this._hasRings = false;
     this._rings = Array.from({ length: 6 }, () => ({
       life: 0,
       maxLife: 0.65,
@@ -203,6 +205,7 @@ export class SpaceCombat {
   }
 
   _spawnRing(pos, size = 12, color = 0xff5e78, life = 0.65) {
+    this._hasRings = true;
     const i = this._ringIdx++ % this._rings.length;
     const rg = this._rings[i];
     rg.pos.copy(pos);
@@ -315,6 +318,7 @@ export class SpaceCombat {
   }
 
   _fireBolt(raider, targetPos, targetVel) {
+    this._hasBolts = true;
     const dist = raider.pos.distanceTo(targetPos);
     const leadT = Math.min(0.45, dist / ENEMY_BOLT_SPEED) * 0.55;
     this._w.copy(targetPos);
@@ -347,8 +351,56 @@ export class SpaceCombat {
     }
 
     if (!shuttle?.rollTimer) this.evaded = false;
-    const shipPos = active && shuttle ? shuttle.group.position : null;
-    const shipVel = active && shuttle ? shuttle.vel : null;
+
+    if (!active) {
+      this.engaged = false;
+      if (!this.flagship.alive) {
+        this.flagship.respawnTimer -= dt;
+        if (this.flagship.respawnTimer <= 0) this.flagship.reset();
+      } else if (this.flagship.engaged) {
+        this.flagship.disengage();
+      }
+      this.moths.hide();
+      this.deflectTime = 0;
+      this.deflector.visible = false;
+
+      for (const r of this.raiders) {
+        if (!r.alive) {
+          r.respawnTimer -= dt;
+          if (r.respawnTimer <= 0) {
+            r.alive = true;
+            r.hp = r.maxHp;
+            r.mesh.visible = true;
+          }
+        } else if (r.hitFlash > 0) {
+          r.hitFlash = Math.max(0, r.hitFlash - dt);
+          const sc = r.hitFlash > 0 ? 1 + Math.sin((r.hitFlash / 0.22) * Math.PI) * 0.16 : 1;
+          r.mesh.scale.setScalar(sc);
+        }
+      }
+
+      if (this._hasBolts || this.boltMesh.count > 0) {
+        const step = ENEMY_BOLT_SPEED * dt;
+        for (let i = 0; i < ENEMY_BOLT_MAX; i++) {
+          const b = this._bolts[i];
+          if (b.life > 0) {
+            b.pos.addScaledVector(b.dir, step);
+            b.life = Math.max(0, b.life - dt);
+          }
+        }
+        updateOrientedInstances(this._bolts, this.boltMesh);
+        this._hasBolts = this.boltMesh.count > 0;
+      }
+
+      if (this._hasRings || this.ringMesh.count > 0) {
+        updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.8);
+        this._hasRings = this.ringMesh.count > 0;
+      }
+      return;
+    }
+
+    const shipPos = shuttle ? shuttle.group.position : null;
+    const shipVel = shuttle ? shuttle.vel : null;
     this.flagship.update(dt, shipPos ? shuttle : null, this);
     this.moths.update(dt, shipPos ? shuttle : null, this.pack?.codex?.dispatches?.has('orbit-link'));
     let anyEngaged = this.flagship.engaged;
@@ -411,26 +463,29 @@ export class SpaceCombat {
     this.engaged = anyEngaged;
 
     // Advance enemy plasma bolts & check hits / barrel-roll evades against the shuttle
-    const step = ENEMY_BOLT_SPEED * dt;
-    for (let i = 0; i < ENEMY_BOLT_MAX; i++) {
-      const b = this._bolts[i];
-      if (b.life > 0) {
-        let hit = false;
-        if (shipPos) {
-          const tHit = segSphereHit(b.pos, b.dir, step, shipPos, SHUTTLE_HIT_RADIUS);
-          if (tHit >= 0) {
-            hit = true;
-            b.life = 0;
-            this.incoming(shuttle, b.raider, b.raider?.isAce ? 20 : 16);
+    if (this._hasBolts || this.boltMesh.count > 0) {
+      const step = ENEMY_BOLT_SPEED * dt;
+      for (let i = 0; i < ENEMY_BOLT_MAX; i++) {
+        const b = this._bolts[i];
+        if (b.life > 0) {
+          let hit = false;
+          if (shipPos) {
+            const tHit = segSphereHit(b.pos, b.dir, step, shipPos, SHUTTLE_HIT_RADIUS);
+            if (tHit >= 0) {
+              hit = true;
+              b.life = 0;
+              this.incoming(shuttle, b.raider, b.raider?.isAce ? 20 : 16);
+            }
+          }
+          if (!hit) {
+            b.pos.addScaledVector(b.dir, step);
+            b.life = Math.max(0, b.life - dt);
           }
         }
-        if (!hit) {
-          b.pos.addScaledVector(b.dir, step);
-          b.life = Math.max(0, b.life - dt);
-        }
       }
+      updateOrientedInstances(this._bolts, this.boltMesh);
+      this._hasBolts = this.boltMesh.count > 0;
     }
-    updateOrientedInstances(this._bolts, this.boltMesh);
 
     this.deflectTime = shipPos ? Math.max(0, this.deflectTime - dt) : 0;
     this.deflector.visible = this.deflectTime > 0 && !shuttle.cockpit;
@@ -443,7 +498,10 @@ export class SpaceCombat {
     }
 
     // Expanding explosion rings
-    updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.8);
+    if (this._hasRings || this.ringMesh.count > 0) {
+      updateExpandingRings(this._rings, this.ringMesh, dt, camera, 2.8);
+      this._hasRings = this.ringMesh.count > 0;
+    }
   }
 
   reset() {
@@ -475,5 +533,7 @@ export class SpaceCombat {
     for (const rg of this._rings) rg.life = 0;
     this.boltMesh.count = 0;
     this.ringMesh.count = 0;
+    this._hasBolts = false;
+    this._hasRings = false;
   }
 }

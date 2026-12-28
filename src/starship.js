@@ -6,7 +6,7 @@ import { makeNameplateMaterial, makeDeckSignMaterial } from './screens.js';
 import { rng, clamp, damp } from './util.js';
 
 import { ORBIT, DECK, ZONES } from './worldData.js';
-export { ORBIT, DECK, ZONES };
+export { ORBIT };
 
 const DOOR_H = 2.6;
 const POOL_SIZE = 6;

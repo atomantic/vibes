@@ -594,7 +594,7 @@ export const SYNTH_CHANNELS = [
 // Named rounds: each is a pad-index sequence the player must repeat back. The
 // final Overdrive round is deliberately scrambled (no sequential runs) so it
 // lands as the hardest lock, matching the chord-set fanfare that follows it.
-export const CALIBRATION_ROUND_NAMES = [
+const CALIBRATION_ROUND_NAMES = [
   'Serath Triad',
   'Harmonic Fifths',
   'Full 5-Crystal Choir Lock',
@@ -752,7 +752,7 @@ export class HarmonicSynth {
 // Unlike the telemetry gates these are NOT on the boost path (no boost, no
 // ring) — they are a side hunt that rewards the belt with something extra.
 export const ECHO_SHARD_COLORS = [0xd4a6ff, 0x7fe3c8, 0xff9bc8, 0x8ef4ff, 0xf5d27a];
-export const ECHO_SHARD_POSITIONS = [
+const ECHO_SHARD_POSITIONS = [
   [-70, 640, -170],
   [260, 850, -300],
   [150, 1140, -330],
@@ -899,8 +899,8 @@ export class EchoShardSystem {
 // The caller (main.js) owns the sequence (next unrung species, then melody);
 // the bell owns the spectacle and the pristine-reset contract. Mounted in the
 // Hangar Bay (Deck 02), where the hangar's clear center floor gives it room.
-export const SIGNAL_BELL_COLORS = [0xd4a6ff, 0x7fe3c8, 0xff9bc8, 0x8ef4ff, 0xf5d27a]; // same order as CRYSTAL_TYPES
-export const SIGNAL_BELL_SPECIES = 5;
+const SIGNAL_BELL_COLORS = [0xd4a6ff, 0x7fe3c8, 0xff9bc8, 0x8ef4ff, 0xf5d27a]; // same order as CRYSTAL_TYPES
+const SIGNAL_BELL_SPECIES = 5;
 
 export class SignalBell {
   constructor(interior, { origin = ORBIT, local = { x: 0, y: -4.5, z: -2.6 }, mats = null, rotY = 0.77 } = {}) {

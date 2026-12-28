@@ -220,3 +220,82 @@ function countTypes(root) {
   }
   console.log('PASS: loadGLB deduplicates concurrent fetches per URL');
 }
+
+// 6. Ordinary async ship mount (ensureClassLoaded) preserves the single consolidated
+//    hull ink LineSegments layer with exact geometry/layer parity against sync loadFromBuffer.
+{
+  const classes = ['fighter', 'explorer', 'hauler'];
+  const buffers = Object.fromEntries(classes.map((id) => {
+    const raw = readFileSync(resolve(ROOT, `src/assets/ship_${id}.glb`));
+    return [id, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)];
+  }));
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+  globalThis.window = {};
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    const id = classes.find((c) => u.includes(`ship_${c}.glb`));
+    if (!id) throw new Error(`Unexpected fetch URL: ${u}`);
+    return { ok: true, arrayBuffer: async () => buffers[id].slice(0) };
+  };
+  try {
+    const makeMats = () => {
+      const m = (color = 0x9999aa) => new THREE.MeshBasicMaterial({ color });
+      return new Proxy({ screens: [m(0x33ccff), m(0x33ffcc), m(0xffcc33)] }, {
+        get(target, prop) {
+          if (!(prop in target)) target[prop] = m();
+          return target[prop];
+        },
+      });
+    };
+    const inspectShipRoot = (root) => {
+      let meshes = 0;
+      let totalLines = 0;
+      let totalLineVerts = 0;
+      root.traverse((o) => {
+        if (o.isMesh) meshes++;
+        if (o.isLineSegments) {
+          totalLines++;
+          totalLineVerts += o.geometry?.attributes?.position?.count || 0;
+        }
+      });
+      const directLines = root.children.filter((o) => o.isLineSegments);
+      return {
+        meshes,
+        totalLines,
+        totalLineVerts,
+        directLineCount: directLines.length,
+        directLineMask: directLines[0]?.layers?.mask ?? null,
+      };
+    };
+
+    const syncShip = buildShip(new THREE.Scene(), {
+      builder: new Builder(), mats: makeMats(), rng: rng(2024), autoLoad: false,
+    }, new THREE.Vector3(0, 0, 0));
+    const asyncShip = buildShip(new THREE.Scene(), {
+      builder: new Builder(), mats: makeMats(), rng: rng(2024), autoLoad: false,
+    }, new THREE.Vector3(0, 0, 0));
+
+    for (const id of classes) {
+      const syncRoot = syncShip.loadFromBuffer(id, buffers[id]);
+      const asyncRoot = await asyncShip.ensureClassLoaded(id);
+      assert.ok(asyncRoot, `${id}: ensureClassLoaded returned root`);
+      assert.equal(typeof asyncRoot.userData.inkReady?.then, 'function', `${id}: expected async inkReady promise`);
+      await asyncRoot.userData.inkReady;
+
+      const syncStats = inspectShipRoot(syncRoot);
+      const asyncStats = inspectShipRoot(asyncRoot);
+      assert.equal(syncStats.directLineCount, 1, `${id}: sync ship should have 1 consolidated hull LineSegments`);
+      assert.equal(asyncStats.directLineCount, 1, `${id}: async ship must preserve 1 consolidated hull LineSegments, got ${asyncStats.directLineCount}`);
+      assert.equal(asyncStats.directLineMask, syncStats.directLineMask, `${id}: consolidated hull ink layer mask must match sync`);
+      assert.equal(asyncStats.totalLines, syncStats.totalLines, `${id}: total LineSegments count must match sync`);
+      assert.equal(asyncStats.totalLineVerts, syncStats.totalLineVerts, `${id}: consolidated ink vertex count must match sync`);
+      assert.equal(asyncStats.meshes, syncStats.meshes, `${id}: merged mesh count must match sync`);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+  }
+  console.log('PASS: async ship mount preserves consolidated ink LineSegments parity across all 3 classes');
+}

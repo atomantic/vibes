@@ -3,7 +3,10 @@
 import { isTouch } from './touchText.js';
 import { GEAR, ITEMS, TOOLS } from './inventory.js';
 let packViewPromise = null;
-const loadPackView = () => (packViewPromise ??= import('./packView.js'));
+const loadPackView = () => (packViewPromise ??= import('./packView.js').catch((err) => {
+  packViewPromise = null;
+  throw err;
+}));
 import { itemArt, frameArt } from './packArt.js';
 
 const $ = (id) => document.getElementById(id);

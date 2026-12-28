@@ -18,7 +18,7 @@ const HANDS_ON = 0.35; // how far a stick goes over before it counts as steering
 const CHASE_AIM_HOLD = 1.5;
 
 // Third-person chase camera with a mouse orbit that eases back after aiming.
-export class ChaseCam {
+class ChaseCam {
   constructor() {
     this.pos = new THREE.Vector3();
     this.reset();

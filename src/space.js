@@ -1,8 +1,5 @@
 import * as THREE from 'three';
 import { noise2, rng as makeRng } from './util.js';
-import { buildStars } from './outside.js';
-
-export { buildStars };
 
 function rock(r, radius, detail, index) {
   let g = new THREE.IcosahedronGeometry(radius, detail);
@@ -15,7 +12,7 @@ function rock(r, radius, detail, index) {
     v.multiplyScalar(1 + (n - 0.5) * 0.7);
     p.setXYZ(i, v.x, v.y, v.z);
   }
-  g.scale(r.range(0.7, 1.4), r.range(0.6, 1.2), r.range(0.7, 1.4));
+  if (r) g.scale(r.range(0.7, 1.4), r.range(0.6, 1.2), r.range(0.7, 1.4));
   g.computeVertexNormals();
   return g;
 }
@@ -29,62 +26,105 @@ const ORE_SPECS = [
 ];
 
 // Asteroid belt above the planet, plus a derelict relay. Returns the asteroid
-// meshes (each with userData.r for collisions and a slow spin), plus glowing
+// entries (each with userData.r for collisions and a slow spin), plus glowing
 // crystalline ore asteroids that the Ibis-7 pulse cannon can harvest in orbit.
 export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 }) {
   const group = new THREE.Group();
   const asteroids = [];
   const crystalAsteroids = [];
   const oreRng = makeRng(4409);
-  const oreMats = {
-    quartz: new THREE.MeshBasicMaterial({ color: 0xffa6e6, fog: false }),
-    beryl: new THREE.MeshBasicMaterial({ color: 0x9df3ff, fog: false }),
-    sungold: new THREE.MeshBasicMaterial({ color: 0xffc94d, fog: false }),
-  };
+  const shardMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
   const spireGeo = new THREE.ConeGeometry(0.28, 1.0, 5);
   spireGeo.translate(0, 0.45, 0);
   const up = new THREE.Vector3(0, 1, 0);
   const dir = new THREE.Vector3();
+  const tmpPos = new THREE.Vector3();
+  const tmpScale = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpMat = new THREE.Matrix4();
+  const tmpParentMat = new THREE.Matrix4();
+  const tmpColor = new THREE.Color();
+  const identityQuat = new THREE.Quaternion();
+  const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  const attachCrystals = (mesh, radius, spec) => {
-    const mat = oreMats[spec.item];
-    const count = 4;
-    for (let k = 0; k < count; k++) {
-      const theta = (k / count) * Math.PI * 2 + oreRng.range(-0.3, 0.3);
-      const phi = oreRng.range(-0.7, 0.7);
-      dir.set(Math.cos(theta) * Math.cos(phi), Math.sin(phi), Math.sin(theta) * Math.cos(phi)).normalize();
-      const spire = new THREE.Mesh(spireGeo, mat);
-      spire.position.copy(dir).multiplyScalar(radius * 0.72);
-      spire.quaternion.setFromUnitVectors(up, dir);
-      spire.scale.setScalar(radius * oreRng.range(0.55, 0.9));
-      spire.layers.set(1);
-      mesh.add(spire);
-    }
-  };
+  // Shared procedural rock geometry pool: 4 medium variants (detail 1) and
+  // 2 large variants (detail 2), stretched per-instance by each asteroid's
+  // radius and per-asteroid RNG axis scale.
+  const MEDIUM_VARIANTS = 4;
+  const LARGE_VARIANTS = 2;
+  const mediumGeos = Array.from({ length: MEDIUM_VARIANTS }, (_, v) => rock(null, 1, 1, v));
+  const largeGeos = Array.from({ length: LARGE_VARIANTS }, (_, v) => rock(null, 1, 2, 100 + v));
+  const mediumBuckets = Array.from({ length: MEDIUM_VARIANTS }, () => []);
+  const largeBuckets = Array.from({ length: LARGE_VARIANTS }, () => []);
+  const asteroidRecords = [];
+  const spireEntries = [];
 
   let oreIdx = 0;
+  let mediumCount = 0;
+  let largeCount = 0;
   const add = (radius, detail, x, y, z, i, allowCrystal = false) => {
-    const m = new THREE.Mesh(rock(r, radius, detail, i), mats.rock);
-    m.position.set(x, y, z);
-    m.rotation.set(r.range(0, 6), r.range(0, 6), r.range(0, 6));
-    m.userData.r = radius * 1.3;
-    m.userData.spin = new THREE.Vector3(r.range(-0.1, 0.1), r.range(-0.1, 0.1), r.range(-0.1, 0.1));
-    m.userData.cracked = false;
-    m.userData.hitFlash = 0;
+    // Preserve exact shared-RNG draw order from rock(r, ...) before rotation/spin.
+    const sx = r.range(0.7, 1.4);
+    const sy = r.range(0.6, 1.2);
+    const sz = r.range(0.7, 1.4);
+    const proxy = {
+      position: new THREE.Vector3(x, y, z),
+      rotation: new THREE.Euler(r.range(0, 6), r.range(0, 6), r.range(0, 6)),
+      scale: new THREE.Vector3(1, 1, 1),
+      visible: true,
+      userData: {
+        r: radius * 1.3,
+        spin: new THREE.Vector3(r.range(-0.1, 0.1), r.range(-0.1, 0.1), r.range(-0.1, 0.1)),
+        cracked: false,
+        hitFlash: 0,
+        ore: null,
+        hp: 2,
+        maxHp: 2,
+      },
+    };
+    const rec = {
+      proxy,
+      baseScale: new THREE.Vector3(radius * sx, radius * sy, radius * sz),
+      batch: null,
+      batchIdx: -1,
+      instanceId: -1,
+      spires: null,
+      wasHidden: false,
+    };
+    if (detail <= 1) {
+      const b = mediumCount++ % MEDIUM_VARIANTS;
+      rec.instanceId = mediumBuckets[b].length;
+      mediumBuckets[b].push(rec);
+    } else {
+      const b = largeCount++ % LARGE_VARIANTS;
+      rec.instanceId = largeBuckets[b].length;
+      largeBuckets[b].push(rec);
+    }
     if (allowCrystal && i % 4 === 0) {
       const spec = ORE_SPECS[oreIdx++ % ORE_SPECS.length];
-      m.userData.ore = spec;
-      m.userData.hp = spec.hp;
-      m.userData.maxHp = spec.hp;
-      attachCrystals(m, radius, spec);
-      crystalAsteroids.push(m);
-    } else {
-      m.userData.ore = null;
-      m.userData.hp = 2;
-      m.userData.maxHp = 2;
+      proxy.userData.ore = spec;
+      proxy.userData.hp = spec.hp;
+      proxy.userData.maxHp = spec.hp;
+      proxy.userData.spireCount = 4;
+      const spires = [];
+      for (let k = 0; k < 4; k++) {
+        const theta = (k / 4) * Math.PI * 2 + oreRng.range(-0.3, 0.3);
+        const phi = oreRng.range(-0.7, 0.7);
+        dir.set(Math.cos(theta) * Math.cos(phi), Math.sin(phi), Math.sin(theta) * Math.cos(phi)).normalize();
+        const localMatrix = new THREE.Matrix4().compose(
+          tmpPos.copy(dir).multiplyScalar(radius * 0.72),
+          tmpQuat.setFromUnitVectors(up, dir),
+          tmpScale.setScalar(radius * oreRng.range(0.55, 0.9)),
+        );
+        const index = spireEntries.length;
+        spireEntries.push({ color: spec.color });
+        spires.push({ index, localMatrix });
+      }
+      rec.spires = spires;
+      crystalAsteroids.push(proxy);
     }
-    group.add(m);
-    asteroids.push(m);
+    asteroidRecords.push(rec);
+    asteroids.push(proxy);
   };
   for (let i = 0; i < 70; i++) {
     const a = r.range(0, Math.PI * 2), d = r.range(80, 700);
@@ -153,15 +193,23 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   ringPivot.add(ringBand);
   const vRng = makeRng(9107);
   const shardGeo = new THREE.OctahedronGeometry(2.8, 0);
+  const vShards = new THREE.InstancedMesh(shardGeo, shardMat, 18);
+  vShards.layers.set(1);
+  vShards.frustumCulled = false;
   for (let i = 0; i < 18; i++) {
     const a = (i / 18) * Math.PI * 2;
     const rad = 66 + vRng.range(-7, 11);
-    const sh = new THREE.Mesh(shardGeo, i % 3 === 0 ? oreMats.sungold : oreMats.beryl);
-    sh.position.set(Math.cos(a) * rad, vRng.range(-3, 3), Math.sin(a) * rad);
-    sh.scale.setScalar(vRng.range(0.55, 1.35));
-    sh.layers.set(1);
-    ringPivot.add(sh);
+    tmpMat.compose(
+      tmpPos.set(Math.cos(a) * rad, vRng.range(-3, 3), Math.sin(a) * rad),
+      identityQuat,
+      tmpScale.setScalar(vRng.range(0.55, 1.35)),
+    );
+    vShards.setMatrixAt(i, tmpMat);
+    vShards.setColorAt(i, tmpColor.setHex(i % 3 === 0 ? 0xffc94d : 0x9df3ff));
   }
+  vShards.instanceMatrix.needsUpdate = true;
+  if (vShards.instanceColor) vShards.instanceColor.needsUpdate = true;
+  ringPivot.add(vShards);
   vespera.add(ringPivot);
 
   // North-pole Harmonic Monolith Arch & orbital beacon shaft
@@ -270,15 +318,23 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
 
   const hOrbit = new THREE.Group();
   const hRng = makeRng(9421);
+  const hShards = new THREE.InstancedMesh(shardGeo, shardMat, 12);
+  hShards.layers.set(1);
+  hShards.frustumCulled = false;
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
     const rad = 44 + hRng.range(-4, 12);
-    const ice = new THREE.Mesh(shardGeo, i % 3 === 0 ? oreMats.quartz : oreMats.beryl);
-    ice.position.set(Math.cos(a) * rad, hRng.range(-10, 10), Math.sin(a) * rad);
-    ice.scale.setScalar(hRng.range(0.5, 1.25));
-    ice.layers.set(1);
-    hOrbit.add(ice);
+    tmpMat.compose(
+      tmpPos.set(Math.cos(a) * rad, hRng.range(-10, 10), Math.sin(a) * rad),
+      identityQuat,
+      tmpScale.setScalar(hRng.range(0.5, 1.25)),
+    );
+    hShards.setMatrixAt(i, tmpMat);
+    hShards.setColorAt(i, tmpColor.setHex(i % 3 === 0 ? 0xffa6e6 : 0x9df3ff));
   }
+  hShards.instanceMatrix.needsUpdate = true;
+  if (hShards.instanceColor) hShards.instanceColor.needsUpdate = true;
+  hOrbit.add(hShards);
   halcyon.add(hOrbit);
 
   halcyon.userData.r = 44;
@@ -287,6 +343,100 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   halcyon.userData.spin = new THREE.Vector3(0.01, 0.022, 0.008);
   group.add(halcyon);
   asteroids.push(halcyon);
+
+  // Build layer-0 InstancedMesh batches for all 82 belt & Vespera asteroids
+  const rockBatches = [];
+  const registerBuckets = (geos, buckets) => {
+    for (let v = 0; v < geos.length; v++) {
+      const bucket = buckets[v];
+      if (!bucket.length) continue;
+      const mesh = new THREE.InstancedMesh(geos[v], mats.rock, bucket.length);
+      mesh.frustumCulled = false;
+      const batchIdx = rockBatches.length;
+      rockBatches.push(mesh);
+      group.add(mesh);
+      for (const rec of bucket) {
+        rec.batch = mesh;
+        rec.batchIdx = batchIdx;
+      }
+    }
+  };
+  registerBuckets(mediumGeos, mediumBuckets);
+  registerBuckets(largeGeos, largeBuckets);
+
+  // Build single layer-1 InstancedMesh for all 88 crystal ore spires
+  const spireMesh = new THREE.InstancedMesh(spireGeo, shardMat, spireEntries.length);
+  spireMesh.layers.set(1);
+  spireMesh.frustumCulled = false;
+  for (let i = 0; i < spireEntries.length; i++) {
+    spireMesh.setColorAt(i, tmpColor.setHex(spireEntries[i].color));
+  }
+  if (spireMesh.instanceColor) spireMesh.instanceColor.needsUpdate = true;
+  group.add(spireMesh);
+
+  const dirtyBatches = new Uint8Array(rockBatches.length);
+  const writeRecordTransform = (rec) => {
+    const a = rec.proxy;
+    const hidden = a.visible === false || a.userData.cracked;
+    if (hidden) {
+      rec.batch.setMatrixAt(rec.instanceId, zeroMat);
+      if (rec.spires) {
+        for (const sp of rec.spires) spireMesh.setMatrixAt(sp.index, zeroMat);
+      }
+      rec.wasHidden = true;
+      return;
+    }
+    tmpQuat.setFromEuler(a.rotation);
+    tmpScale.set(
+      rec.baseScale.x * a.scale.x,
+      rec.baseScale.y * a.scale.y,
+      rec.baseScale.z * a.scale.z,
+    );
+    tmpMat.compose(a.position, tmpQuat, tmpScale);
+    rec.batch.setMatrixAt(rec.instanceId, tmpMat);
+    if (rec.spires) {
+      tmpParentMat.compose(a.position, tmpQuat, a.scale);
+      for (const sp of rec.spires) {
+        tmpMat.multiplyMatrices(tmpParentMat, sp.localMatrix);
+        spireMesh.setMatrixAt(sp.index, tmpMat);
+      }
+    }
+    rec.wasHidden = false;
+  };
+
+  const syncAllAsteroids = () => {
+    for (const rec of asteroidRecords) writeRecordTransform(rec);
+    for (const mesh of rockBatches) mesh.instanceMatrix.needsUpdate = true;
+    spireMesh.instanceMatrix.needsUpdate = true;
+  };
+  syncAllAsteroids();
+
+  const updateAsteroids = (dt = 0) => {
+    if (!group.visible) return;
+    if (dt) {
+      for (const a of asteroids) {
+        const spin = a.userData.spin;
+        if (!spin) continue;
+        a.rotation.x += spin.x * dt;
+        a.rotation.y += spin.y * dt;
+        a.rotation.z += spin.z * dt;
+      }
+    }
+    dirtyBatches.fill(0);
+    let spiresDirty = false;
+    for (const rec of asteroidRecords) {
+      const a = rec.proxy;
+      const hidden = a.visible === false || a.userData.cracked;
+      if (hidden && rec.wasHidden) continue;
+      writeRecordTransform(rec);
+      dirtyBatches[rec.batchIdx] = 1;
+      if (rec.spires) spiresDirty = true;
+    }
+    for (let i = 0; i < rockBatches.length; i++) {
+      if (dirtyBatches[i]) rockBatches[i].instanceMatrix.needsUpdate = true;
+    }
+    if (spiresDirty) spireMesh.instanceMatrix.needsUpdate = true;
+  };
 
   let halcyonSynced = false;
   const setHalcyonSynced = (on) => {
@@ -322,11 +472,24 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
       a.scale.setScalar(1);
       a.userData.cracked = false;
       a.userData.hitFlash = 0;
+      a.userData.respawnAt = 0;
       a.userData.hp = a.userData.maxHp ?? 2;
     }
+    syncAllAsteroids();
   };
 
-  return { group, asteroids, crystalAsteroids, relay, vespera: vesperaHandle, halcyon: halcyonHandle, resetAsteroids };
+  return {
+    group,
+    asteroids,
+    crystalAsteroids,
+    rockBatches,
+    spireMesh,
+    relay,
+    vespera: vesperaHandle,
+    halcyon: halcyonHandle,
+    updateAsteroids,
+    resetAsteroids,
+  };
 }
 
 // Stars that live inside the sky rig so they follow the camera.

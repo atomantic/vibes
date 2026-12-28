@@ -93,7 +93,7 @@ async function deployOnSummit() {
   return { deployed: true, x: pad.pos.x, z: pad.pos.z, y: pad.pos.y, top: outside.mesaTop(pad.pos.x, pad.pos.z), rise: peak - top };
 }
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null, pageErrors = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -120,7 +120,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], PageUp: [33, 'PageUp'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -346,10 +346,27 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const focusVisible = document.activeElement === body && body.matches(':focus-visible');
     return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
   })()`);
+  // Observe real, trusted input at the window (after the target handler), not
+  // an animated compositor scroll that may wait behind WebGL frames.
+  await ev(`(() => {
+    window.__codexPages = [];
+    const capturePage = (e) => {
+      if (e.target.id !== 'codexBody' || !['PageDown', 'PageUp'].includes(e.key)) return;
+      window.__codexPages.push({ key: e.key, trusted: e.isTrusted, top: e.target.scrollTop });
+      if (window.__codexPages.length === 2) window.removeEventListener('keydown', capturePage);
+    };
+    window.addEventListener('keydown', capturePage);
+  })()`);
   await key('PageDown');
-  await waitFor(`document.getElementById('codexBody').scrollTop > ${codexScroll.before}`, 'Codex keyboard scrolling');
   const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
   check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
+  await key('PageUp');
+  const codexReturned = await ev(`document.getElementById('codexBody').scrollTop`);
+  const pages = await ev(`window.__codexPages`);
+  check('lifecycle: trusted Codex PageDown and PageUp scroll immediately in both directions',
+    pages.length === 2 && pages.every(p => p.trusted) && pages[0].key === 'PageDown' && pages[0].top > codexScroll.before
+      && pages[1].key === 'PageUp' && pages[1].top < pages[0].top && codexReturned === codexScroll.before
+      && await focused() === 'codexBody', JSON.stringify({ pages, before: codexScroll.before, after: codexReturned }));
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
@@ -823,5 +840,140 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   })()`);
   check('lifecycle: after a reload the jump-pad is still on the summit',
     reloadedPad && Math.abs(reloadedPad.y - reloadedPad.top) < 0.01, JSON.stringify(reloadedPad));
+
+  // 6. Cold-reload Continue from valid saved positions in Shearwater and the cryo vault:
+  //    must load the target realm before validating/restoring rather than resetting to the bay.
+  const shearwaterSpot = { x: 0, y: 3000, z: 0, yaw: 0.7, pitch: -0.1 };
+  await ev(`(() => {
+    window.__lilac.openTitle();
+    localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(JSON.stringify(shearwaterSpot))});
+  })()`);
+  await boot();
+  const coldShearwaterBefore = await ev('!window.__lilac.starship');
+  await click('titleContinue');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "concourse"', 'cold Continue into Shearwater');
+  const coldShearwater = await ev(`(() => {
+    const { controls, starship } = window.__lilac;
+    return {
+      loaded: Boolean(starship),
+      x: controls.pos.x, y: controls.pos.y, z: controls.pos.z,
+      zone: controls.zone,
+    };
+  })()`);
+  check('lifecycle: cold Continue from Shearwater loads orbital realm and preserves saved position',
+    coldShearwaterBefore
+    && coldShearwater.loaded
+    && Math.hypot(coldShearwater.x - shearwaterSpot.x, coldShearwater.y - shearwaterSpot.y, coldShearwater.z - shearwaterSpot.z) < 0.5
+    && coldShearwater.zone === 'concourse',
+    JSON.stringify({ coldShearwaterBefore, coldShearwater }));
+
+  const vaultSpot = { x: 2.2, y: -8.2, z: 5.0, yaw: -0.5, pitch: 0.05 };
+  await ev(`(() => {
+    window.__lilac.openTitle();
+    localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(JSON.stringify(vaultSpot))});
+  })()`);
+  await boot();
+  const coldVaultBefore = await ev('!window.__lilac.vault');
+  await click('titleContinue');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "cryo"', 'cold Continue into cryo vault');
+  const coldVault = await ev(`(() => {
+    const { controls, vault } = window.__lilac;
+    return {
+      loaded: Boolean(vault),
+      x: controls.pos.x, y: controls.pos.y, z: controls.pos.z,
+      zone: controls.zone,
+    };
+  })()`);
+  check('lifecycle: cold Continue from cryo vault loads vault realm and preserves saved position',
+    coldVaultBefore
+    && coldVault.loaded
+    && Math.hypot(coldVault.x - vaultSpot.x, coldVault.y - vaultSpot.y, coldVault.z - vaultSpot.z) < 0.5
+    && coldVault.zone === 'cryo',
+    JSON.stringify({ coldVaultBefore, coldVault }));
+
+  // 7. Transient optional-module fetch failure during transit:
+  //    keep current location, unwind fade, surface failure, and succeed on retry.
+  await ev(`(() => {
+    window.__lilac.openTitle();
+    localStorage.removeItem(${JSON.stringify(SAVE_KEY)});
+  })()`);
+  await boot();
+  await click(await visible('titleContinue') ? 'titleContinue' : 'titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading', 'play before transient import test');
+  await ev(`window.__lilac.intro.finish(true)`);
+  const bayBeforeFail = await ev(`(() => {
+    const { pos, zone } = window.__lilac.controls;
+    return { x: pos.x, y: pos.y, z: pos.z, zone, starship: Boolean(window.__lilac.starship) };
+  })()`);
+
+  const errorsBeforeTransient = pageErrors?.length ?? 0;
+  let interceptTransient = true;
+  let failedStarshipHits = 0;
+  let allowedStarshipHits = 0;
+  cdp.on('Fetch.requestPaused', (params) => {
+    if (!interceptTransient) return;
+    if (/\/src\/starship\.js(\?|$)/.test(params.request.url) && failedStarshipHits === 0) {
+      failedStarshipHits++;
+      cdp.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'ConnectionReset' }).catch(() => {});
+    } else {
+      if (/\/src\/starship\.js(\?|$)/.test(params.request.url)) allowedStarshipHits++;
+      cdp.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+    }
+  });
+  try {
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*src/starship.js*', requestStage: 'Request' }] });
+    await ev(`window.__lilac.goTo('starship')`);
+    // Wait for the failed import to unwind the fade and unfreeze controls.
+    await waitFor('!window.__lilac.fading && !window.__lilac.controls.frozen', 'fade to unwind after rejected import');
+    const afterFail = await ev(`(() => {
+      const { controls, starship, post, ui } = window.__lilac;
+      return {
+        x: controls.pos.x, y: controls.pos.y, z: controls.pos.z,
+        zone: controls.zone,
+        starship: Boolean(starship),
+        uFade: post.uniforms.uFade.value,
+        flash: ui.hintEl?.textContent || ui.statusEl?.textContent || '',
+        faultHidden: Boolean(document.getElementById('fault')?.hidden),
+      };
+    })()`);
+    check('lifecycle: rejected optional-module import keeps location, unwinds fade, and surfaces failure',
+      !bayBeforeFail.starship
+      && failedStarshipHits === 1
+      && !afterFail.starship
+      && Math.hypot(afterFail.x - bayBeforeFail.x, afterFail.y - bayBeforeFail.y, afterFail.z - bayBeforeFail.z) < 0.5
+      && afterFail.y < 100
+      && afterFail.uFade === 0
+      && /failed|try again/i.test(afterFail.flash)
+      && afterFail.faultHidden,
+      JSON.stringify({ bayBeforeFail, failedStarshipHits, afterFail }));
+
+    // Retry the exact same transit; now starship.js succeeds and player arrives aboard Shearwater.
+    await ev(`window.__lilac.goTo('starship')`);
+    await waitFor('!window.__lilac.fading && window.__lilac.controls.pos.y > 2000 && window.__lilac.controls.zone === "concourse"', 'retry transit to Shearwater');
+    const afterRetry = await ev(`(() => {
+      const { controls, starship } = window.__lilac;
+      return {
+        y: controls.pos.y,
+        zone: controls.zone,
+        starship: Boolean(starship),
+        faultHidden: Boolean(document.getElementById('fault')?.hidden),
+      };
+    })()`);
+    check('lifecycle: retrying transit after transient import failure succeeds',
+      allowedStarshipHits >= 1
+      && afterRetry.starship
+      && afterRetry.y > 2000
+      && afterRetry.zone === 'concourse'
+      && afterRetry.faultHidden,
+      JSON.stringify({ allowedStarshipHits, afterRetry }));
+  } finally {
+    interceptTransient = false;
+    await cdp.send('Fetch.disable').catch(() => {});
+    if (pageErrors) {
+      for (let i = pageErrors.length - 1; i >= errorsBeforeTransient; i--) {
+        if (/starship\.js/.test(pageErrors[i])) pageErrors.splice(i, 1);
+      }
+    }
+  }
   return checks;
 }

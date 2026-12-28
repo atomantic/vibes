@@ -223,7 +223,7 @@ export class Crew {
 
 const _p = new THREE.Vector3();
 // Natural head tracking, periodic eye blinks, and waist-pivoted breathing + talk sway (zero neck stretching!).
-export function poseCrew(figure, t, dt, target) {
+function poseCrew(figure, t, dt, target) {
   const { upperBody, head, blinkMesh } = figure.userData;
   figure.updateWorldMatrix(true, false);
   _p.copy(target);

@@ -1,14 +1,8 @@
 // Pure-Node unit tests for shared orbital helpers (src/spaceUtil.js).
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { segSphereHit, updateOrientedInstances, updateExpandingRings } = await import('../src/spaceUtil.js');
@@ -55,11 +49,16 @@ function approx(a, b, eps = 1e-5, msg) {
     { life: 0, pos: new THREE.Vector3(7, 8, 9), dir: new THREE.Vector3(0, 0, 1) },
   ];
 
-  // Inactive pool sets count to 0 and does not flag instanceMatrix.needsUpdate
+  // Inactive pool sets count to 0, does not flag instanceMatrix.needsUpdate, and performs 0 setMatrixAt writes
   mesh.instanceMatrix.version = 0;
+  let boltWrites = 0;
+  const origBoltSet = mesh.setMatrixAt;
+  mesh.setMatrixAt = function (...args) { boltWrites += 1; return origBoltSet.apply(this, args); };
   updateOrientedInstances(items, mesh);
+  mesh.setMatrixAt = origBoltSet;
   assert.equal(mesh.count, 0, 'inactive pool sets mesh.count to 0');
   assert.equal(mesh.instanceMatrix.version, 0, 'inactive pool does not mark instanceMatrix dirty');
+  assert.equal(boltWrites, 0, 'inactive pool performs 0 setMatrixAt writes');
 
   // Active slot orients +Y along dir at pos with unit scale; inactive slots zero-scale
   items[1].life = 1.0;

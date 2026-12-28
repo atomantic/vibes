@@ -91,6 +91,75 @@ function noiseBurst(c, buffer, filter, gain, start, { offset, duration, stop }) 
   nodes.push(source, band, env);
 }
 
+// Standard 3-point set -> linear attack -> exponential decay gain envelope.
+function expEnv(t, peak, attack, decay, start = 0.0006, end = start) {
+  return [['set', start, t], ['lin', peak, t + attack], ['exp', end, t + decay]];
+}
+
+const ALT_TRI_SINE = (i) => (i % 2 === 0 ? 'triangle' : 'sine');
+
+// Timed sequence of pitched notes (uniform step or explicit [hz, delay] pairs)
+// with optional waveform selector, sqrt/linear gain scaling, pitch sweep, and
+// constant or scheduled detune.
+function playArpeggio(c, notes, {
+  at = 0, step = 0, type = 'sine', gain, sqrt = false, gainStep = 0,
+  attack, decay, decayStep = 0, decayAt, envStart = 0.0006, envEnd = envStart,
+  stop, stopAt, sweep, detune, scheduleDetune = false,
+}) {
+  const { now, vol, pitch } = c;
+  const center = (notes.length - 1) / 2;
+  notes.forEach((entry, i) => {
+    const [hz, st] = Array.isArray(entry) ? [entry[0], now + entry[1]] : [entry, now + at + i * step];
+    const freq = sweep
+      ? [['set', hz * pitch, st], ['exp', hz * sweep[0] * pitch, st + sweep[1]]]
+      : [['set', hz * pitch, st]];
+    const raw = (gain + i * gainStep) * vol;
+    const peak = sqrt ? raw / Math.sqrt(notes.length) : raw;
+    const dec = decayAt !== undefined ? (now + decayAt) - st : decay + i * decayStep;
+    const end = stopAt !== undefined ? now + stopAt : st + stop;
+    const opts = {};
+    if (detune !== undefined) {
+      const cents = typeof detune === 'function' ? detune(i) : (i - center) * detune;
+      opts.detune = scheduleDetune ? [['set', cents, st]] : cents;
+    }
+    tone(c, typeof type === 'function' ? type(i) : type, freq,
+      expEnv(st, peak, attack, dec, envStart, envEnd), st, end, opts);
+  });
+}
+
+// Bandpass pink-noise sweep with 2- or 3-point frequency contour and expEnv.
+function playNoiseSweep(c, {
+  at = 0, q, freq, gain, attack, decay, envStart = 0.0006, envEnd = envStart,
+  duration, stop, offsetScale = 1,
+}) {
+  const { now, vol, pitch, noise } = c;
+  const t = now + at;
+  const steps = freq.map(([hz, dt], i) => [i === 0 ? 'set' : 'exp', hz * pitch, t + dt]);
+  const life = stop !== undefined
+    ? { stop: t + stop }
+    : { offset: Math.random() * offsetScale, duration };
+  noiseBurst(c, noise.pink, { type: 'bandpass', q, frequency: steps },
+    expEnv(t, gain * vol, attack, decay, envStart, envEnd), t, life);
+}
+
+// Anchor tone + timed arpeggio + 1-2 trailing shimmer tones for fanfare cues.
+function playFanfare(c, { anchor, arp, shimmers }) {
+  const { now, vol, pitch } = c;
+  tone(c, anchor.type, [['set', anchor.hz * pitch, now]],
+    expEnv(now, anchor.gain * vol, anchor.attack, anchor.decay, 0.0008, 0.0006),
+    now, now + anchor.stop);
+  playArpeggio(c, arp.notes, arp);
+  for (const s of shimmers) {
+    const t = now + s.at;
+    const freq = s.toHz
+      ? [['set', s.hz * pitch, t], ['exp', s.toHz * pitch, t + s.glide]]
+      : [['set', s.hz * pitch, t]];
+    tone(c, 'sine', freq,
+      expEnv(t, s.gain * vol, s.attack, s.decay, s.envStart ?? 0.0006, 0.0006),
+      t, t + s.stop);
+  }
+}
+
 function doorCue(c) {
   const { now, vol, noise } = c;
   noiseBurst(c, noise.pink,
@@ -974,35 +1043,17 @@ function vaneCue(c) {
 // cue, distinct from the vane's thin whistle, the hollow's thud-ratchet
 // and the lens's survey chime. Wider and gentler than every instrument cue.
 function driftstoneCue(c) {
-  const { now, vol, pitch, noise } = c;
-  tone(c, 'triangle',
-    [['set', 156 * pitch, now], ['exp', 104 * pitch, now + 0.1]],
-    [['set', 0.001, now], ['lin', 0.22 * vol, now + 0.012], ['exp', 0.0007, now + 0.2]],
-    now, now + 0.22,
-  );
-
-  // The chime ladder — three soft triangle partials climbing a fifth and
-  // octave, each slow-attacking and slow-decaying, like a hand lifting a
-  // hanging chime against the wind.
-  const ladder = [523.25, 659.25, 784.0];
-  ladder.forEach((hz, i) => {
-    const st = now + 0.06 + i * 0.09;
-    tone(c, 'triangle',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.24 * vol / Math.sqrt(ladder.length), st + 0.05], ['exp', 0.0006, st + 1.0 + i * 0.14]],
-      st, st + 1.35, { detune: [['set', (i - 1) * 7, st]] });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 156 * pitch, now], ['exp', 104 * pitch, now + 0.1]],
+    expEnv(now, 0.22 * vol, 0.012, 0.2, 0.001, 0.0007), now, now + 0.22);
+  playArpeggio(c, [523.25, 659.25, 784.0], {
+    at: 0.06, step: 0.09, type: 'triangle', gain: 0.24, sqrt: true,
+    attack: 0.05, decay: 1.0, decayStep: 0.14, stop: 1.35, detune: 7, scheduleDetune: true,
   });
-
-  // A faint breath shimmer at the ladder's top — the stones settling back
-  // into the air rather than ringing a bell.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 2.1,
-      frequency: [['set', 1180 * pitch, now + 0.12], ['exp', 880 * pitch, now + 0.42]],
-    },
-    [['set', 0.0005, now + 0.12], ['lin', 0.05 * vol, now + 0.24], ['exp', 0.0005, now + 0.46]],
-    now + 0.12, { offset: Math.random() * 2, duration: 0.34 });
+  playNoiseSweep(c, {
+    at: 0.12, q: 2.1, freq: [[1180, 0], [880, 0.30]], gain: 0.05,
+    attack: 0.12, decay: 0.34, envStart: 0.0005, duration: 0.34, offsetScale: 2,
+  });
 }
 
 // Dusk Gate opening: a low warm notch as the lintel settles into the
@@ -1011,35 +1062,17 @@ function driftstoneCue(c) {
 // distinct from the driftstones' three-note ladder (warmer and lower)
 // and the hollow's thud-and-ratchet (no ratchet — the gate opens softly).
 function duskgateCue(c) {
-  const { now, vol, pitch, noise } = c;
-  tone(c, 'triangle',
-    [['set', 98 * pitch, now], ['exp', 65 * pitch, now + 0.13]],
-    [['set', 0.001, now], ['lin', 0.26 * vol, now + 0.012], ['exp', 0.0007, now + 0.24]],
-    now, now + 0.26,
-  );
-
-  // The two-note ladder — two soft triangle partials climbing a fifth and
-  // octave, each slow-attacking and slow-decaying, like a hand lifting
-  // the dusk through the arch.
-  const ladder = [261.63, 392.0];
-  ladder.forEach((hz, i) => {
-    const st = now + 0.07 + i * 0.12;
-    tone(c, 'triangle',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.24 * vol / Math.sqrt(ladder.length), st + 0.05], ['exp', 0.0006, st + 1.05 + i * 0.18]],
-      st, st + 1.45, { detune: [['set', (i - 0.5) * 9, st]] });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 98 * pitch, now], ['exp', 65 * pitch, now + 0.13]],
+    expEnv(now, 0.26 * vol, 0.012, 0.24, 0.001, 0.0007), now, now + 0.26);
+  playArpeggio(c, [261.63, 392.0], {
+    at: 0.07, step: 0.12, type: 'triangle', gain: 0.24, sqrt: true,
+    attack: 0.05, decay: 1.05, decayStep: 0.18, stop: 1.45, detune: 9, scheduleDetune: true,
   });
-
-  // A faint warm breath shimmer at the ladder's top — the dusk settling
-  // through the arch rather than ringing a bell.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 2.3,
-      frequency: [['set', 760 * pitch, now + 0.12], ['exp', 540 * pitch, now + 0.46]],
-    },
-    [['set', 0.0005, now + 0.12], ['lin', 0.05 * vol, now + 0.26], ['exp', 0.0005, now + 0.5]],
-    now + 0.12, { offset: Math.random() * 2, duration: 0.36 });
+  playNoiseSweep(c, {
+    at: 0.12, q: 2.3, freq: [[760, 0], [540, 0.34]], gain: 0.05,
+    attack: 0.14, decay: 0.38, envStart: 0.0005, duration: 0.36, offsetScale: 2,
+  });
 }
 
 // Wayside Shelter rest: a soft wood settle as the lamp catches, a faint
@@ -1049,42 +1082,19 @@ function duskgateCue(c) {
 // thud-ratchet and the lens's survey chime. Warmer and quieter than every
 // ridge instrument.
 function shelterCue(c) {
-  const { now, vol, pitch, noise } = c;
-  tone(c, 'triangle',
-    [['set', 138 * pitch, now], ['exp', 92 * pitch, now + 0.1]],
-    [['set', 0.001, now], ['lin', 0.22 * vol, now + 0.012], ['exp', 0.0007, now + 0.2]],
-    now, now + 0.22,
-  );
-
-  // A soft ceramic tick — the kettle settling back — like a hand resting
-  // on the basin rim.
-  tone(c, 'triangle',
-    [['set', 668 * pitch, now + 0.12]],
-    [['set', 0.0006, now + 0.12], ['lin', 0.12 * vol, now + 0.135], ['exp', 0.0005, now + 0.24]],
-    now + 0.12, now + 0.26,
-  );
-
-  // The two-note ladder — soft sines climbing a fifth and octave, like a
-  // lamp being lit in a room that is otherwise quiet.
-  const ladder = [174.61, 261.63];
-  ladder.forEach((hz, i) => {
-    const st = now + 0.16 + i * 0.14;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.26 * vol / Math.sqrt(ladder.length), st + 0.06], ['exp', 0.0006, st + 1.0 + i * 0.16]],
-      st, st + 1.3, { detune: [['set', (i - 0.5) * 6, st]] });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 138 * pitch, now], ['exp', 92 * pitch, now + 0.1]],
+    expEnv(now, 0.22 * vol, 0.012, 0.2, 0.001, 0.0007), now, now + 0.22);
+  tone(c, 'triangle', [['set', 668 * pitch, now + 0.12]],
+    expEnv(now + 0.12, 0.12 * vol, 0.015, 0.12, 0.0006, 0.0005), now + 0.12, now + 0.26);
+  playArpeggio(c, [174.61, 261.63], {
+    at: 0.16, step: 0.14, gain: 0.26, sqrt: true,
+    attack: 0.06, decay: 1.0, decayStep: 0.16, stop: 1.3, detune: 6, scheduleDetune: true,
   });
-
-  // A faint warm breath shimmer at the ladder's top — the road settling
-  // rather than ringing a bell.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 2.2,
-      frequency: [['set', 640 * pitch, now + 0.2], ['exp', 460 * pitch, now + 0.5]],
-    },
-    [['set', 0.0005, now + 0.2], ['lin', 0.05 * vol, now + 0.32], ['exp', 0.0005, now + 0.55]],
-    now + 0.2, { offset: Math.random() * 2, duration: 0.36 });
+  playNoiseSweep(c, {
+    at: 0.2, q: 2.2, freq: [[640, 0], [460, 0.30]], gain: 0.05,
+    attack: 0.12, decay: 0.35, envStart: 0.0005, duration: 0.36, offsetScale: 2,
+  });
 }
 
 // Dry Well look: a deep dry thud as the rope settles over the mouth, a
@@ -1093,35 +1103,16 @@ function shelterCue(c) {
 // shelter's warm lamp rest, the hollow's ratchet and the gate's notch.
 function wellCue(c) {
   const { now, vol, pitch } = c;
-  tone(c, 'triangle',
-    [['set', 74 * pitch, now], ['exp', 41 * pitch, now + 0.18]],
-    [['set', 0.001, now], ['lin', 0.30 * vol, now + 0.012], ['exp', 0.0007, now + 0.26]],
-    now, now + 0.28,
-  );
-
-  // A soft rope-creak — a dry wooden settle over the mouth.
-  tone(c, 'triangle',
-    [['set', 118 * pitch, now + 0.10], ['exp', 72 * pitch, now + 0.24]],
-    [['set', 0.0008, now + 0.10], ['lin', 0.16 * vol, now + 0.13], ['exp', 0.0006, now + 0.28]],
-    now + 0.10, now + 0.30,
-  );
-
-  // A low two-note ladder — E3 then B3, a fifth — like a rope being drawn up.
-  const ladder = [164.81, 246.94];
-  ladder.forEach((hz, i) => {
-    const st = now + 0.16 + i * 0.14;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.24 * vol / Math.sqrt(ladder.length), st + 0.06], ['exp', 0.0006, st + 0.95 + i * 0.14]],
-      st, st + 1.24, { detune: [['set', (i - 0.5) * 5, st]] });
+  tone(c, 'triangle', [['set', 74 * pitch, now], ['exp', 41 * pitch, now + 0.18]],
+    expEnv(now, 0.30 * vol, 0.012, 0.26, 0.001, 0.0007), now, now + 0.28);
+  tone(c, 'triangle', [['set', 118 * pitch, now + 0.10], ['exp', 72 * pitch, now + 0.24]],
+    expEnv(now + 0.10, 0.16 * vol, 0.03, 0.18, 0.0008, 0.0006), now + 0.10, now + 0.30);
+  playArpeggio(c, [164.81, 246.94], {
+    at: 0.16, step: 0.14, gain: 0.24, sqrt: true,
+    attack: 0.06, decay: 0.95, decayStep: 0.14, stop: 1.24, detune: 5, scheduleDetune: true,
   });
-
-  // A faint glass echo up through the shaft — the well answering.
-  tone(c, 'sine',
-    [['set', 880 * pitch, now + 0.30]],
-    [['set', 0.0005, now + 0.30], ['lin', 0.05 * vol, now + 0.32], ['exp', 0.0005, now + 0.62]],
-    now + 0.30, now + 0.64,
-  );
+  tone(c, 'sine', [['set', 880 * pitch, now + 0.30]],
+    expEnv(now + 0.30, 0.05 * vol, 0.02, 0.32, 0.0005), now + 0.30, now + 0.64);
 }
 
 // Hollow Spire awakening: a low warm thud as the broken mechanism locks
@@ -1229,28 +1220,14 @@ function hornCue(c) {
 // three-note cascade, the dial's wood tick and the horn's brass breath.
 function harpCue(c) {
   const { now, vol, pitch } = c;
-  const notes = [329.63, 392.0, 493.88, 659.25, 783.99, 987.77]; // E4 G4 B4 E5 G5 B5
-  notes.forEach((hz, i) => {
-    const st = now + i * 0.07;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.20 * vol / Math.sqrt(notes.length), st + 0.03], ['exp', 0.0006, st + 1.25 + i * 0.12]],
-      st, st + 1.5, { detune: [['set', (i - 2.5) * 3.5, st]] });
+  playArpeggio(c, [329.63, 392.0, 493.88, 659.25, 783.99, 987.77], {
+    step: 0.07, gain: 0.20, sqrt: true, attack: 0.03, decay: 1.25, decayStep: 0.12,
+    stop: 1.5, detune: 3.5, scheduleDetune: true,
   });
-
-  // A low woody strike anchoring the bottom of the scale — the harp being
-  // struck, not a bell tolling.
-  tone(c, 'triangle',
-    [['set', 196.0 * pitch, now], ['exp', 98.0 * pitch, now + 0.16]],
-    [['set', 0.0006, now], ['lin', 0.22 * vol, now + 0.015], ['exp', 0.0006, now + 0.42]],
-    now, now + 0.45);
-
-  // A faint slow swell beneath the last note — the reeds breathing in.
-  tone(c, 'sine',
-    [['set', 329.63 * pitch, now + 0.30]],
-    [['set', 0.0005, now + 0.30], ['lin', 0.08 * vol, now + 0.38], ['exp', 0.0005, now + 1.05]],
-    now + 0.30, now + 1.10,
-  );
+  tone(c, 'triangle', [['set', 196.0 * pitch, now], ['exp', 98.0 * pitch, now + 0.16]],
+    expEnv(now, 0.22 * vol, 0.015, 0.42), now, now + 0.45);
+  tone(c, 'sine', [['set', 329.63 * pitch, now + 0.30]],
+    expEnv(now + 0.30, 0.08 * vol, 0.08, 0.75, 0.0005), now + 0.30, now + 1.10);
 }
 
 // Survey Kite hoist: a papery lift-off whoosh as the canopy rises, a
@@ -1259,34 +1236,17 @@ function harpCue(c) {
 // separate from the horn's brass breath, the harp's six-note cascade
 // and the sunstalk's papery mint chime.
 function kiteCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // A wide rising papery sweep — the kite lifting off the mast.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.15,
-      frequency: [['set', 420 * pitch, now], ['exp', 2400 * pitch, now + 0.34], ['exp', 640 * pitch, now + 0.80]],
-    },
-    [['set', 0.0005, now], ['lin', 0.16 * vol, now + 0.16], ['exp', 0.0005, now + 0.85]],
-    now, { stop: now + 0.90 });
-
-  // A bright three-note whistle cascade travelling up the tail — E6,
-  // A6 and E7 — glassy fins riding the last third of the sweep.
-  const notes = [1318.5, 1760.0, 2637.0]; // E6 A6 E7
-  notes.forEach((hz, i) => {
-    const st = now + 0.10 + i * 0.09;
-    tone(c, 'sine',
-      [['set', hz * pitch, st], ['exp', hz * 1.5 * pitch, st + 0.22]],
-      [['set', 0.0006, st], ['lin', 0.20 * vol / Math.sqrt(notes.length), st + 0.05], ['exp', 0.0006, st + 0.55 + i * 0.10]],
-      st, st + 0.75,
-    );
+  const { now, vol, pitch } = c;
+  playNoiseSweep(c, {
+    q: 1.15, freq: [[420, 0], [2400, 0.34], [640, 0.80]], gain: 0.16,
+    attack: 0.16, decay: 0.85, envStart: 0.0005, stop: 0.90,
   });
-
-  // A faint slow swell beneath the last note — the tail settling in.
-  tone(c, 'sine',
-    [['set', 659.25 * pitch, now + 0.34]],
-    [['set', 0.0005, now + 0.34], ['lin', 0.07 * vol, now + 0.44], ['exp', 0.0005, now + 0.95]],
-    now + 0.34, now + 1.0);
+  playArpeggio(c, [1318.5, 1760.0, 2637.0], {
+    at: 0.10, step: 0.09, gain: 0.20, sqrt: true, sweep: [1.5, 0.22],
+    attack: 0.05, decay: 0.55, decayStep: 0.10, stop: 0.75,
+  });
+  tone(c, 'sine', [['set', 659.25 * pitch, now + 0.34]],
+    expEnv(now + 0.34, 0.07 * vol, 0.10, 0.61, 0.0005), now + 0.34, now + 1.0);
 }
 
 // Starwell look: a faint airy sweep as the pool shivers, a three-note
@@ -1294,34 +1254,17 @@ function kiteCue(c) {
 // a deliberate "the well answers" cue, distinct from the kite's papery
 // whistle, the well's dry rope-creak and the lagoon's glug.
 function starwellCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // A faint airy sweep — a breath of cold night air rolling out of the mouth.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.35,
-      frequency: [['set', 900 * pitch, now], ['exp', 2100 * pitch, now + 0.30], ['exp', 820 * pitch, now + 0.72]],
-    },
-    [['set', 0.0005, now], ['lin', 0.11 * vol, now + 0.14], ['exp', 0.0005, now + 0.78]],
-    now, { offset: Math.random(), duration: 0.85 });
-
-  // A three-note shimmer cascade past the rim — E6, G6, B6, glassy fins
-  // riding the last third of the sweep.
-  const notes = [1318.5, 1568.0, 1975.5]; // E6 G6 B6
-  notes.forEach((hz, i) => {
-    const st = now + 0.10 + i * 0.10;
-    tone(c, 'sine',
-      [['set', hz * pitch, st], ['exp', hz * 1.5 * pitch, st + 0.24]],
-      [['set', 0.0006, st], ['lin', 0.17 * vol / Math.sqrt(notes.length), st + 0.05], ['exp', 0.0006, st + 0.62 + i * 0.10]],
-      st, st + 0.82,
-    );
+  const { now, vol, pitch } = c;
+  playNoiseSweep(c, {
+    q: 1.35, freq: [[900, 0], [2100, 0.30], [820, 0.72]], gain: 0.11,
+    attack: 0.14, decay: 0.78, envStart: 0.0005, duration: 0.85,
   });
-
-  // A faint slow swell beneath the last note — the sky holding still.
-  tone(c, 'sine',
-    [['set', 659.25 * pitch, now + 0.34]],
-    [['set', 0.0005, now + 0.34], ['lin', 0.055 * vol, now + 0.44], ['exp', 0.0005, now + 0.98]],
-    now + 0.34, now + 1.0);
+  playArpeggio(c, [1318.5, 1568.0, 1975.5], {
+    at: 0.10, step: 0.10, gain: 0.17, sqrt: true, sweep: [1.5, 0.24],
+    attack: 0.05, decay: 0.62, decayStep: 0.10, stop: 0.82,
+  });
+  tone(c, 'sine', [['set', 659.25 * pitch, now + 0.34]],
+    expEnv(now + 0.34, 0.055 * vol, 0.10, 0.64, 0.0005), now + 0.34, now + 1.0);
 }
 
 // Hourglass read: a warm woody chime as the sand jumps, a fine glassy
@@ -1331,29 +1274,14 @@ function starwellCue(c) {
 // rope-creak.
 function hourglassCue(c) {
   const { now, vol, pitch } = c;
-  const now2 = now;
-  // A warm woody chime — a slim bronze mallet tapping the waist.
-  tone(c, 'triangle',
-    [['set', 392 * pitch, now2], ['exp', 196 * pitch, now2 + 0.20]],
-    [['set', 0.001, now2], ['lin', 0.22 * vol, now2 + 0.04], ['exp', 0.0006, now2 + 0.55]],
-    now2, now2 + 0.60);
-
-  // A fine glassy tick cascade — the sand jumping chamber to chamber.
-  const ticks = [1318.5, 1568.0, 1975.5]; // E6 G6 B6
-  ticks.forEach((hz, i) => {
-    const st = now2 + 0.10 + i * 0.09;
-    tone(c, 'sine',
-      [['set', hz * pitch, st], ['exp', hz * 1.4 * pitch, st + 0.20]],
-      [['set', 0.0006, st], ['lin', 0.13 * vol / Math.sqrt(ticks.length), st + 0.05], ['exp', 0.0006, st + 0.48 + i * 0.06]],
-      st, st + 0.60,
-    );
+  tone(c, 'triangle', [['set', 392 * pitch, now], ['exp', 196 * pitch, now + 0.20]],
+    expEnv(now, 0.22 * vol, 0.04, 0.55, 0.001, 0.0006), now, now + 0.60);
+  playArpeggio(c, [1318.5, 1568.0, 1975.5], {
+    at: 0.10, step: 0.09, gain: 0.13, sqrt: true, sweep: [1.4, 0.20],
+    attack: 0.05, decay: 0.48, decayStep: 0.06, stop: 0.60,
   });
-
-  // A low slow breath beneath the last tick — the hour rolling on.
-  tone(c, 'sine',
-    [['set', 261.63 * pitch, now2 + 0.30]],
-    [['set', 0.0005, now2 + 0.30], ['lin', 0.055 * vol, now2 + 0.42], ['exp', 0.0005, now2 + 0.94]],
-    now2 + 0.30, now2 + 0.98);
+  tone(c, 'sine', [['set', 261.63 * pitch, now + 0.30]],
+    expEnv(now + 0.30, 0.055 * vol, 0.12, 0.64, 0.0005), now + 0.30, now + 0.98);
 }
 
 // Sage Tree stir: a soft woody thunk through the bark, a papery leaf
@@ -1362,43 +1290,20 @@ function hourglassCue(c) {
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the starwell's starlight shimmer.
 function sagetreeCue(c) {
-  const { now, vol, pitch, freq, noise } = c;
-  // A soft woody thunk at the base — the bark answering the touch.
-  // low F
-  tone(c, 'triangle',
-    [['set', 140 * pitch, now], ['exp', 62 * pitch, now + 0.22]],
-    [['set', 0.001, now], ['lin', 0.24 * vol, now + 0.02], ['exp', 0.0007, now + 0.38]],
-    now, now + 0.42);
-
-  // A papery leaf sweep as the crown shivers — a broad band passing
-  // over the crown like leaves flexing in the wind.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.6,
-      frequency: [['set', 1350 * pitch, now], ['exp', 420 * pitch, now + 0.42]],
-    },
-    [['set', 0.0006, now], ['lin', 0.16 * vol, now + 0.05], ['exp', 0.0006, now + 0.46]],
-    now, { offset: Math.random(), duration: 0.48 });
-
-  // A warm wood cascade — three rising tones, like branches answering
-  // the stir, detuned a breath off each other.
-  const notes = [392.0, 493.88, 587.33]; // G4 B4 D5
-  notes.forEach((freq, i) => {
-    const st = now + 0.06 + i * 0.09;
-    tone(c, 'sine',
-      [['set', freq * pitch, st]],
-      [['set', 0.0005, st], ['lin', (0.19 - i * 0.03) * vol, st + 0.06], ['exp', 0.0005, st + 0.86 + i * 0.08]],
-      st, st + 1.02, { detune: (i - 1) * 5 });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 140 * pitch, now], ['exp', 62 * pitch, now + 0.22]],
+    expEnv(now, 0.24 * vol, 0.02, 0.38, 0.001, 0.0007), now, now + 0.42);
+  playNoiseSweep(c, {
+    q: 1.6, freq: [[1350, 0], [420, 0.42]], gain: 0.16,
+    attack: 0.05, decay: 0.46, duration: 0.48,
   });
-
-  // A faint slow breath beneath the last note — the crown breathing in.
-  tone(c, 'sine',
-    [['set', 196.0 * pitch, now + 0.10]],
-    [['set', 0.0005, now + 0.10], ['lin', 0.075 * vol, now + 0.26], ['exp', 0.0005, now + 1.12]],
-    now + 0.10, now + 1.16);
+  playArpeggio(c, [392.0, 493.88, 587.33], {
+    at: 0.06, step: 0.09, gain: 0.19, gainStep: -0.03, envStart: 0.0005,
+    attack: 0.06, decay: 0.86, decayStep: 0.08, stop: 1.02, detune: 5,
+  });
+  tone(c, 'sine', [['set', 196.0 * pitch, now + 0.10]],
+    expEnv(now + 0.10, 0.075 * vol, 0.16, 1.02, 0.0005), now + 0.10, now + 1.16);
 }
-
 
 // Glowcap wake: a low rounded pluck through the stem as the ring wakes,
 // a wide ivory breath stirring the night-light and a warm three-note
@@ -1406,40 +1311,19 @@ function sagetreeCue(c) {
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the hourglass's sand cascade.
 function glowcapCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // A low rounded pluck at the stem — the ring answering the touch.
-  tone(c, 'triangle',
-    [['set', 196.0 * pitch, now], ['exp', 82.41 * pitch, now + 0.22]],
-    [['set', 0.001, now], ['lin', 0.26 * vol, now + 0.025], ['exp', 0.0007, now + 0.36]],
-    now, now + 0.38);
-
-  // A wide ivory breath stirring the night-light — a slow high shimmer
-  // rising through a bandpass, like the air over the open plains waking.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.35,
-      frequency: [['set', 760 * pitch, now + 0.06], ['exp', 1720 * pitch, now + 0.34], ['exp', 700 * pitch, now + 0.80]],
-    },
-    [['set', 0.0005, now + 0.06], ['lin', 0.12 * vol, now + 0.20], ['exp', 0.0005, now + 0.86]],
-    now + 0.06, { offset: Math.random(), duration: 0.92 });
-
-  // A warm three-note cascade rising off the caps — C5, E5, G5, the
-  // frontier's own night-light, glassy fins riding the sweep.
-  const notes = [523.25, 659.25, 783.99]; // C5 E5 G5
-  notes.forEach((hz, i) => {
-    const st = now + 0.10 + i * 0.10;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0005, st], ['lin', 0.17 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.78 + i * 0.08]],
-      st, st + 0.95, { detune: (i - 1) * 4 });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 196.0 * pitch, now], ['exp', 82.41 * pitch, now + 0.22]],
+    expEnv(now, 0.26 * vol, 0.025, 0.36, 0.001, 0.0007), now, now + 0.38);
+  playNoiseSweep(c, {
+    at: 0.06, q: 1.35, freq: [[760, 0], [1720, 0.28], [700, 0.74]], gain: 0.12,
+    attack: 0.14, decay: 0.80, envStart: 0.0005, duration: 0.92,
   });
-
-  // A faint slow breath beneath the last note — the ring holding its light.
-  tone(c, 'sine',
-    [['set', 261.63 * pitch, now + 0.30]],
-    [['set', 0.0005, now + 0.30], ['lin', 0.060 * vol, now + 0.46], ['exp', 0.0005, now + 1.05]],
-    now + 0.30, now + 1.10);
+  playArpeggio(c, [523.25, 659.25, 783.99], {
+    at: 0.10, step: 0.10, gain: 0.17, sqrt: true, envStart: 0.0005,
+    attack: 0.06, decay: 0.78, decayStep: 0.08, stop: 0.95, detune: 4,
+  });
+  tone(c, 'sine', [['set', 261.63 * pitch, now + 0.30]],
+    expEnv(now + 0.30, 0.060 * vol, 0.16, 0.75, 0.0005), now + 0.30, now + 1.10);
 }
 
 // Moth Roost: a fluttering cluster of fine papery wingbeats over the head
@@ -1447,45 +1331,21 @@ function glowcapCue(c) {
 // rising off the moths — the sound of a living roost, distinct from the
 // glowcap's ivory breath, the hearth's crackle and the kite's lift-off.
 function roostCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // A low rounded anchor at the post base — the roost settling under the touch.
-  tone(c, 'triangle',
-    [['set', 164.81 * pitch, now], ['exp', 82.41 * pitch, now + 0.20]],
-    [['set', 0.001, now], ['lin', 0.24 * vol, now + 0.022], ['exp', 0.0007, now + 0.34]],
-    now, now + 0.36,
-  );
-
-  // The flutter — a tight band of fine noise through a bandpass, sweeping
-  // upward fast like a wingbeat trill, softer after the first two beats.
-  const beatTimes = [0.04, 0.13, 0.24, 0.38];
-  beatTimes.forEach((dt, i) => {
-    noiseBurst(c, noise.pink,
-      {
-        type: 'bandpass',
-        q: 5.5,
-        frequency: [['set', 2350 * pitch, now + dt], ['exp', 1450 * pitch, now + dt + 0.05]],
-      },
-      [['set', 0.0006, now + dt], ['lin', (0.20 - i * 0.030) * vol, now + dt + 0.010], ['exp', 0.0006, now + dt + 0.065]],
-      now + dt, { offset: Math.random(), duration: 0.08 });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 164.81 * pitch, now], ['exp', 82.41 * pitch, now + 0.20]],
+    expEnv(now, 0.24 * vol, 0.022, 0.34, 0.001, 0.0007), now, now + 0.36);
+  [0.04, 0.13, 0.24, 0.38].forEach((dt, i) => {
+    playNoiseSweep(c, {
+      at: dt, q: 5.5, freq: [[2350, 0], [1450, 0.05]], gain: 0.20 - i * 0.030,
+      attack: 0.010, decay: 0.065, duration: 0.08,
+    });
   });
-
-  // A soft three-note airy cascade rising off the moths — G5, B5, D6, the
-  // frontier's own evening song, with a detuned glassy finish.
-  const notes = [784.00, 987.77, 1174.66]; // G5 B5 D6
-  notes.forEach((hz, i) => {
-    const st = now + 0.16 + i * 0.12;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0005, st], ['lin', 0.135 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.82 + i * 0.10]],
-      st, st + 0.95, { detune: (i - 1) * 5 });
+  playArpeggio(c, [784.00, 987.77, 1174.66], {
+    at: 0.16, step: 0.12, gain: 0.135, sqrt: true, envStart: 0.0005,
+    attack: 0.06, decay: 0.82, decayStep: 0.10, stop: 0.95, detune: 5,
   });
-
-  // A faint slow breath beneath the last note — the roost holding its light.
-  tone(c, 'sine',
-    [['set', 392.00 * pitch, now + 0.34]],
-    [['set', 0.0005, now + 0.34], ['lin', 0.062 * vol, now + 0.50], ['exp', 0.0005, now + 1.10]],
-    now + 0.34, now + 1.16,
-  );
+  tone(c, 'sine', [['set', 392.00 * pitch, now + 0.34]],
+    expEnv(now + 0.34, 0.062 * vol, 0.16, 0.76, 0.0005), now + 0.34, now + 1.16);
 }
 
 // Compass: a soft brass tick as the needle catches, a low brass anchor beneath
@@ -1494,36 +1354,16 @@ function roostCue(c) {
 // cairn's amber cascade.
 function compassCue(c) {
   const { now, vol, pitch } = c;
-  // A soft brass tick at the foot — the needle catching its bearing.
-  tone(c, 'triangle',
-    [['set', 320 * pitch, now], ['exp', 185 * pitch, now + 0.085]],
-    [['set', 0.001, now], ['lin', 0.30 * vol, now + 0.009], ['exp', 0.0006, now + 0.10]],
-    now, now + 0.12,
-  );
-
-  // A low brass anchor beneath the tick — the post's warm undertow.
-  tone(c, 'triangle',
-    [['set', 146.83 * pitch, now], ['exp', 73.41 * pitch, now + 0.24]],
-    [['set', 0.001, now], ['lin', 0.19 * vol, now + 0.026], ['exp', 0.0007, now + 0.40]],
-    now, now + 0.42,
-  );
-
-  // A two-note brass cascade rising onto the bearing — D4 into A4.
-  const notes = [293.66, 440.0];
-  notes.forEach((hz, i) => {
-    const st = now + 0.15 + i * 0.16;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0005, st], ['lin', 0.15 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.88]],
-      st, st + 0.95, { detune: (i - 0.5) * 6 });
+  tone(c, 'triangle', [['set', 320 * pitch, now], ['exp', 185 * pitch, now + 0.085]],
+    expEnv(now, 0.30 * vol, 0.009, 0.10, 0.001, 0.0006), now, now + 0.12);
+  tone(c, 'triangle', [['set', 146.83 * pitch, now], ['exp', 73.41 * pitch, now + 0.24]],
+    expEnv(now, 0.19 * vol, 0.026, 0.40, 0.001, 0.0007), now, now + 0.42);
+  playArpeggio(c, [293.66, 440.0], {
+    at: 0.15, step: 0.16, gain: 0.15, sqrt: true, envStart: 0.0005,
+    attack: 0.06, decay: 0.88, stop: 0.95, detune: 6,
   });
-
-  // A faint slow breath beneath the last note — the needle holding its bearing.
-  tone(c, 'sine',
-    [['set', 220.00 * pitch, now + 0.36]],
-    [['set', 0.0005, now + 0.36], ['lin', 0.055 * vol, now + 0.52], ['exp', 0.0005, now + 1.14]],
-    now + 0.36, now + 1.18,
-  );
+  tone(c, 'sine', [['set', 220.00 * pitch, now + 0.36]],
+    expEnv(now + 0.36, 0.055 * vol, 0.16, 0.78, 0.0005), now + 0.36, now + 1.18);
 }
 
 // Orrery: a soft clockwork tick as the sun catches, a low warm anchor beneath
@@ -1532,36 +1372,16 @@ function compassCue(c) {
 // the hourglass's sand cascade and the starwell's three-note shimmer.
 function orreryCue(c) {
   const { now, vol, pitch } = c;
-  // A soft clockwork tick at the foot — the sun catching its orbit.
-  tone(c, 'triangle',
-    [['set', 340 * pitch, now], ['exp', 195 * pitch, now + 0.085]],
-    [['set', 0.001, now], ['lin', 0.28 * vol, now + 0.009], ['exp', 0.0006, now + 0.10]],
-    now, now + 0.12,
-  );
-
-  // A low warm anchor beneath the tick — the pillar's warm undertow.
-  tone(c, 'triangle',
-    [['set', 246.94 * pitch, now], ['exp', 123.47 * pitch, now + 0.24]],
-    [['set', 0.001, now], ['lin', 0.19 * vol, now + 0.026], ['exp', 0.0007, now + 0.42]],
-    now, now + 0.44,
-  );
-
-  // A three-note amber cascade rising through the arms — B4 into D5 into F5.
-  const notes = [493.88, 587.33, 739.99];
-  notes.forEach((hz, i) => {
-    const st = now + 0.15 + i * 0.17;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0005, st], ['lin', 0.13 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0005, st + 0.88]],
-      st, st + 0.95, { detune: (i - 1) * 6 });
+  tone(c, 'triangle', [['set', 340 * pitch, now], ['exp', 195 * pitch, now + 0.085]],
+    expEnv(now, 0.28 * vol, 0.009, 0.10, 0.001, 0.0006), now, now + 0.12);
+  tone(c, 'triangle', [['set', 246.94 * pitch, now], ['exp', 123.47 * pitch, now + 0.24]],
+    expEnv(now, 0.19 * vol, 0.026, 0.42, 0.001, 0.0007), now, now + 0.44);
+  playArpeggio(c, [493.88, 587.33, 739.99], {
+    at: 0.15, step: 0.17, gain: 0.13, sqrt: true, envStart: 0.0005,
+    attack: 0.06, decay: 0.88, stop: 0.95, detune: 6,
   });
-
-  // A faint slow breath beneath the last note — the small sky holding still.
-  tone(c, 'sine',
-    [['set', 293.66 * pitch, now + 0.40]],
-    [['set', 0.0005, now + 0.40], ['lin', 0.055 * vol, now + 0.58], ['exp', 0.0005, now + 1.20]],
-    now + 0.40, now + 1.24,
-  );
+  tone(c, 'sine', [['set', 293.66 * pitch, now + 0.40]],
+    expEnv(now + 0.40, 0.055 * vol, 0.18, 0.80, 0.0005), now + 0.40, now + 1.24);
 }
 
 // Lantern Post: a warm lamp-catch — a soft brass knock as the lamp catches,
@@ -1571,33 +1391,16 @@ function orreryCue(c) {
 // clockwork tick.
 function lanternpostCue(c) {
   const { now, vol, pitch } = c;
-  // A soft brass knock at the foot — the lamp catching its first flame.
-  tone(c, 'triangle',
-    [['set', 262.5 * pitch, now], ['exp', 130.0 * pitch, now + 0.085]],
-    [['set', 0.0006, now], ['lin', 0.26 * vol, now + 0.009], ['exp', 0.0006, now + 0.11]],
-    now, now + 0.13,
-  );
-  // A low warm anchor beneath the knock — the lamp's own warm undertow.
-  tone(c, 'triangle',
-    [['set', 174.61 * pitch, now], ['exp', 87.31 * pitch, now + 0.24]],
-    [['set', 0.0006, now], ['lin', 0.20 * vol, now + 0.026], ['exp', 0.0006, now + 0.40]],
-    now, now + 0.42,
-  );
-  // A three-note ember cascade rising off the cage — A3 into C4 into E4.
-  const notes = [220.0, 261.63, 329.63];
-  notes.forEach((hz, i) => {
-    const st = now + 0.14 + i * 0.16;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.12 * vol / Math.sqrt(notes.length), st + 0.06], ['exp', 0.0006, st + 0.78]],
-      st, st + 0.84, { detune: [['set', (i - 1) * 5, st]] });
+  tone(c, 'triangle', [['set', 262.5 * pitch, now], ['exp', 130.0 * pitch, now + 0.085]],
+    expEnv(now, 0.26 * vol, 0.009, 0.11), now, now + 0.13);
+  tone(c, 'triangle', [['set', 174.61 * pitch, now], ['exp', 87.31 * pitch, now + 0.24]],
+    expEnv(now, 0.20 * vol, 0.026, 0.40), now, now + 0.42);
+  playArpeggio(c, [220.0, 261.63, 329.63], {
+    at: 0.14, step: 0.16, gain: 0.12, sqrt: true,
+    attack: 0.06, decay: 0.78, stop: 0.84, detune: 5, scheduleDetune: true,
   });
-  // A faint slow breath beneath the last note — the lamp holding the night.
-  tone(c, 'sine',
-    [['set', 261.63 * pitch, now + 0.40]],
-    [['set', 0.0006, now + 0.40], ['lin', 0.055 * vol, now + 0.58], ['exp', 0.0006, now + 1.20]],
-    now + 0.40, now + 1.24,
-  );
+  tone(c, 'sine', [['set', 261.63 * pitch, now + 0.40]],
+    expEnv(now + 0.40, 0.055 * vol, 0.18, 0.80), now + 0.40, now + 1.24);
 }
 
 // Chime Tree read: a soft woody knock at the foot as the tree catches, a
@@ -1606,41 +1409,19 @@ function lanternpostCue(c) {
 // chimes" cue, distinct from the harp's bow-and-bend six-note cascade, the
 // orrery's clockwork tick and the lantern post's brass knock.
 function chimetreeCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // A soft woody knock at the foot — the tree catching the wind.
-  tone(c, 'triangle',
-    [['set', 220.0 * pitch, now], ['exp', 110.0 * pitch, now + 0.085]],
-    [['set', 0.001, now], ['lin', 0.26 * vol, now + 0.010], ['exp', 0.0006, now + 0.12]],
-    now, now + 0.14,
-  );
-
-  // A four-note quartz cascade rising off the crown — D5 into A5 into D6
-  // into G6, the wind lifting in steps.
-  const notes = [587.33, 880.0, 1174.66, 1568.0];
-  notes.forEach((hz, i) => {
-    const st = now + 0.12 + i * 0.13;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.13 * vol / Math.sqrt(notes.length), st + 0.035], ['exp', 0.0006, st + 0.72 + i * 0.18]],
-      st, st + 1.0, { detune: [['set', (i - 1.5) * 6, st]] });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 220.0 * pitch, now], ['exp', 110.0 * pitch, now + 0.085]],
+    expEnv(now, 0.26 * vol, 0.010, 0.12, 0.001, 0.0006), now, now + 0.14);
+  playArpeggio(c, [587.33, 880.0, 1174.66, 1568.0], {
+    at: 0.12, step: 0.13, gain: 0.13, sqrt: true,
+    attack: 0.035, decay: 0.72, decayStep: 0.18, stop: 1.0, detune: 6, scheduleDetune: true,
   });
-
-  // A faint breeze sweeping through the chimes — the wind lifting and settling.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.7,
-      frequency: [['set', 1250 * pitch, now], ['exp', 430 * pitch, now + 0.62]],
-    },
-    [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.07], ['exp', 0.0006, now + 0.78]],
-    now, { offset: Math.random(), duration: 0.82 });
-
-  // A slow low anchor beneath the last note — the tree holding its breath.
-  tone(c, 'triangle',
-    [['set', 146.83 * pitch, now + 0.18]],
-    [['set', 0.0006, now + 0.18], ['lin', 0.10 * vol, now + 0.32], ['exp', 0.0006, now + 0.98]],
-    now + 0.18, now + 1.05,
-  );
+  playNoiseSweep(c, {
+    q: 1.7, freq: [[1250, 0], [430, 0.62]], gain: 0.13,
+    attack: 0.07, decay: 0.78, envStart: 0.0008, envEnd: 0.0006, duration: 0.82,
+  });
+  tone(c, 'triangle', [['set', 146.83 * pitch, now + 0.18]],
+    expEnv(now + 0.18, 0.10 * vol, 0.14, 0.80), now + 0.18, now + 1.05);
 }
 
 // Fossil Ribcage read: a low hollow knock as the bones settle into the ground,
@@ -1648,42 +1429,19 @@ function chimetreeCue(c) {
 // — a cavernous breath, distinct from the chime tree's bright quartz and the
 // reeds' airy sweep.
 function ribcageCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // A low hollow knock at the foot — the ribcage settling into the ground.
-  tone(c, 'triangle',
-    [['set', 164.81 * pitch, now], ['exp', 82.41 * pitch, now + 0.09]],
-    [['set', 0.001, now], ['lin', 0.24 * vol, now + 0.012], ['exp', 0.0006, now + 0.13]],
-    now, now + 0.15,
-  );
-
-  // A four-note bone cascade rising off the ridge — C3 into E3 into A3 into D4,
-  // the old bones waking in sequence.
-  const notes = [130.81, 164.81, 220.0, 293.66];
-  notes.forEach((hz, i) => {
-    const st = now + 0.11 + i * 0.12;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.12 * vol / Math.sqrt(notes.length), st + 0.04], ['exp', 0.0006, st + 0.66 + i * 0.16]],
-      st, st + 0.95, { detune: [['set', (i - 1.5) * 5, st]] });
+  const { now, vol, pitch } = c;
+  tone(c, 'triangle', [['set', 164.81 * pitch, now], ['exp', 82.41 * pitch, now + 0.09]],
+    expEnv(now, 0.24 * vol, 0.012, 0.13, 0.001, 0.0006), now, now + 0.15);
+  playArpeggio(c, [130.81, 164.81, 220.0, 293.66], {
+    at: 0.11, step: 0.12, gain: 0.12, sqrt: true,
+    attack: 0.04, decay: 0.66, decayStep: 0.16, stop: 0.95, detune: 5, scheduleDetune: true,
   });
-
-  // A faint wind sweeping off the ridge — the deep time drifting through the old
-  // bones, a low hollow swell rather than a bright breeze.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.9,
-      frequency: [['set', 700 * pitch, now], ['exp', 260 * pitch, now + 0.55]],
-    },
-    [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.08], ['exp', 0.0006, now + 0.70]],
-    now, { offset: Math.random(), duration: 0.74 });
-
-  // A slow low anchor beneath the last note — the bones holding their breath.
-  tone(c, 'triangle',
-    [['set', 73.42 * pitch, now + 0.16]],
-    [['set', 0.0006, now + 0.16], ['lin', 0.10 * vol, now + 0.32], ['exp', 0.0006, now + 0.92]],
-    now + 0.16, now + 0.98,
-  );
+  playNoiseSweep(c, {
+    q: 1.9, freq: [[700, 0], [260, 0.55]], gain: 0.11,
+    attack: 0.08, decay: 0.70, envStart: 0.0008, envEnd: 0.0006, duration: 0.74,
+  });
+  tone(c, 'triangle', [['set', 73.42 * pitch, now + 0.16]],
+    expEnv(now + 0.16, 0.10 * vol, 0.16, 0.76), now + 0.16, now + 0.98);
 }
 
 // Dust Bell tap: a low woody thud as the stone rings, a wide dry dust
@@ -1758,34 +1516,17 @@ function hearthCue(c) {
 // of a living flower, distinct from the cairn's amber cascade, the
 // hearth's crackle and the crag's glass.
 function sunstalkCue(c) {
-  const { now, vol, pitch, noise } = c;
-  // The papery sweep — a broad noise band passing over the bloom as the
-  // petals wake, like a leaf flexing in the wind.
-  noiseBurst(c, noise.pink,
-    {
-      type: 'bandpass',
-      q: 1.9,
-      frequency: [['set', 1500 * pitch, now], ['exp', 560 * pitch, now + 0.26]],
-    },
-    [['set', 0.0006, now], ['lin', 0.20 * vol, now + 0.03], ['exp', 0.0006, now + 0.30]],
-    now, { offset: Math.random(), duration: 0.32 });
-
-  // The bloom cascade — three mint tones riding close together, like a
-  // chord rather than a ladder, detuned a breath off each other.
-  const notes = [659.25 * pitch, 783.99 * pitch, 987.77 * pitch]; // E5, G5, B5
-  notes.forEach((freq, i) => {
-    tone(c, 'sine',
-      [['set', freq, now + 0.03 + i * 0.05]],
-      [['set', 0.0005, now + 0.03 + i * 0.05], ['lin', (0.17 - i * 0.03) * vol, now + 0.08 + i * 0.05], ['exp', 0.0005, now + 0.92]],
-      now + 0.03 + i * 0.05, now + 0.98, { detune: (i - 1) * 4 });
+  const { now, vol, pitch } = c;
+  playNoiseSweep(c, {
+    q: 1.9, freq: [[1500, 0], [560, 0.26]], gain: 0.20,
+    attack: 0.03, decay: 0.30, duration: 0.32,
   });
-
-  // A faint warm breath beneath the chime — the bloom breathing in.
-  tone(c, 'sine',
-    [['set', 261.63 * pitch, now + 0.08]],
-    [['set', 0.0005, now + 0.08], ['lin', 0.075 * vol, now + 0.20], ['exp', 0.0005, now + 1.05]],
-    now + 0.08, now + 1.10,
-  );
+  playArpeggio(c, [659.25, 783.99, 987.77], {
+    at: 0.03, step: 0.05, gain: 0.17, gainStep: -0.03, envStart: 0.0005,
+    attack: 0.05, decayAt: 0.92, stopAt: 0.98, detune: 4,
+  });
+  tone(c, 'sine', [['set', 261.63 * pitch, now + 0.08]],
+    expEnv(now + 0.08, 0.075 * vol, 0.12, 0.97, 0.0005), now + 0.08, now + 1.10);
 }
 
 // Amber Cairn read: a small amber cascade as the seam catches the light —
@@ -1794,21 +1535,12 @@ function sunstalkCue(c) {
 // single chime, the well's dry thud and the shelter's warm lamp.
 function cairnCue(c) {
   const { now, vol, pitch } = c;
-  const notes = [523.25, 659.25, 783.99]; // C5 E5 G5 — a simple up-wedge
-  notes.forEach((hz, i) => {
-    const st = now + i * 0.09;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.22 * vol / Math.sqrt(notes.length), st + 0.02], ['exp', 0.0006, st + 0.85 + i * 0.10]],
-      st, st + 1.05, { detune: [['set', (i - 1) * 4, st]] });
+  playArpeggio(c, [523.25, 659.25, 783.99], {
+    step: 0.09, gain: 0.22, sqrt: true,
+    attack: 0.02, decay: 0.85, decayStep: 0.10, stop: 1.05, detune: 4, scheduleDetune: true,
   });
-
-  // A faint slow swell beneath the last note — the seam breathing.
-  tone(c, 'sine',
-    [['set', 392.0 * pitch, now + 0.18]],
-    [['set', 0.0005, now + 0.18], ['lin', 0.09 * vol, now + 0.24], ['exp', 0.0005, now + 0.72]],
-    now + 0.18, now + 0.75,
-  );
+  tone(c, 'sine', [['set', 392.0 * pitch, now + 0.18]],
+    expEnv(now + 0.18, 0.09 * vol, 0.06, 0.54, 0.0005), now + 0.18, now + 0.75);
 }
 
 // Sundial log: a wood tick (the gnomon settling onto the bearing) with a
@@ -1817,29 +1549,14 @@ function cairnCue(c) {
 // and the cairn's amber cascade.
 function dialCue(c) {
   const { now, vol, pitch } = c;
-  // The tick: a short, low knock.
-  tone(c, 'triangle',
-    [['set', 392.0 * pitch, now], ['exp', 196.0 * pitch, now + 0.09]],
-    [['set', 0.0006, now], ['lin', 0.22 * vol, now + 0.008], ['exp', 0.0006, now + 0.12]],
-    now, now + 0.14,
-  );
-
-  // A small glass chime — a two-note rise, like the dial settling in.
-  const notes = [659.25, 987.77]; // E5 B5
-  notes.forEach((hz, i) => {
-    const st = now + 0.10 + i * 0.12;
-    tone(c, 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.16 * vol, st + 0.02], ['exp', 0.0006, st + 0.72]],
-      st, st + 0.76, { detune: [['set', i * 4, st]] });
+  tone(c, 'triangle', [['set', 392.0 * pitch, now], ['exp', 196.0 * pitch, now + 0.09]],
+    expEnv(now, 0.22 * vol, 0.008, 0.12), now, now + 0.14);
+  playArpeggio(c, [659.25, 987.77], {
+    at: 0.10, step: 0.12, gain: 0.16,
+    attack: 0.02, decay: 0.72, stop: 0.76, detune: (i) => i * 4, scheduleDetune: true,
   });
-
-  // A faint warm swell beneath — the ridge reading the sky.
-  tone(c, 'sine',
-    [['set', 293.66 * pitch, now + 0.20]],
-    [['set', 0.0005, now + 0.20], ['lin', 0.08 * vol, now + 0.26], ['exp', 0.0005, now + 0.68]],
-    now + 0.20, now + 0.70,
-  );
+  tone(c, 'sine', [['set', 293.66 * pitch, now + 0.20]],
+    expEnv(now + 0.20, 0.08 * vol, 0.06, 0.48, 0.0005), now + 0.20, now + 0.70);
 }
 
 // Sip the Stillwater Lagoon: a soft stone-rim settle as the cup dips, a
@@ -1888,16 +1605,10 @@ function orbBounceCue(c) {
 }
 
 function goalScoreCue(c) {
-  const { now, vol, pitch, name } = c;
-  const seq = name === 'chapterComplete'
-    ? [349.23, 440, 523.25, 659.25, 783.99]
-    : [523.25, 659.25, 783.99, 1046.5];
-  seq.forEach((hz, i) => {
-    const st = now + i * (name === 'chapterComplete' ? 0.095 : 0.055);
-    tone(c, i % 2 === 0 ? 'triangle' : 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0008, st], ['lin', 0.2 * vol, st + 0.02], ['exp', 0.0006, st + 0.65]],
-      st, st + 0.68);
+  const isChapter = c.name === 'chapterComplete';
+  playArpeggio(c, isChapter ? [349.23, 440, 523.25, 659.25, 783.99] : [523.25, 659.25, 783.99, 1046.5], {
+    step: isChapter ? 0.095 : 0.055, type: ALT_TRI_SINE, gain: 0.2,
+    attack: 0.02, decay: 0.65, envStart: 0.0008, envEnd: 0.0006, stop: 0.68,
   });
 }
 
@@ -1906,27 +1617,11 @@ function goalScoreCue(c) {
 // distinct from the faster chapter-complete run and the quick goalScore
 // arpeggio.
 function milestoneCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'sine',
-    [['set', 196 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.45]],
-    now, now + 1.5,
-  );
-
-  const triad = [[392, 0.05], [523.25, 0.13], [659.25, 0.21]];
-  triad.forEach(([hz, delay]) => {
-    const st = now + delay;
-    tone(c, 'triangle',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.22 * vol, st + 0.025], ['exp', 0.0006, st + 0.55]],
-      st, st + 0.58);
+  playFanfare(c, {
+    anchor: { type: 'sine', hz: 196, gain: 0.13, attack: 0.05, decay: 1.45, stop: 1.5 },
+    arp: { notes: [[392, 0.05], [523.25, 0.13], [659.25, 0.21]], type: 'triangle', gain: 0.22, attack: 0.025, decay: 0.55, stop: 0.58 },
+    shimmers: [{ at: 0.30, hz: 783.99, gain: 0.11, attack: 0.18, decay: 1.1, stop: 1.15 }],
   });
-
-  const shimmerAt = now + 0.30;
-  tone(c, 'sine',
-    [['set', 783.99 * pitch, shimmerAt]],
-    [['set', 0.0006, shimmerAt], ['lin', 0.11 * vol, shimmerAt + 0.18], ['exp', 0.0006, shimmerAt + 1.1]],
-    shimmerAt, shimmerAt + 1.15);
 }
 
 // Personal-best fanfare: a sparkling four-note ascent built on a tight low
@@ -1934,55 +1629,22 @@ function milestoneCue(c) {
 // gentler arpeggio) and the quick goalScore run (a bright four-note arpeggio
 // with no anchor).
 function newRecordCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'triangle',
-    [['set', 164.81 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.04], ['exp', 0.0006, now + 1.15]],
-    now, now + 1.2,
-  );
-
-  const seq = [[392, 0.05], [523.25, 0.16], [659.25, 0.27], [987.77, 0.38]];
-  seq.forEach(([hz, delay], i) => {
-    const st = now + delay;
-    tone(c, i % 2 === 0 ? 'triangle' : 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.20 * vol, st + 0.02], ['exp', 0.0006, st + 0.75]],
-      st, st + 0.8);
+  playFanfare(c, {
+    anchor: { type: 'triangle', hz: 164.81, gain: 0.12, attack: 0.04, decay: 1.15, stop: 1.2 },
+    arp: { notes: [[392, 0.05], [523.25, 0.16], [659.25, 0.27], [987.77, 0.38]], type: ALT_TRI_SINE, gain: 0.20, attack: 0.02, decay: 0.75, stop: 0.8 },
+    shimmers: [{ at: 0.42, hz: 1174.66, gain: 0.08, attack: 0.14, decay: 0.95, stop: 1.0 }],
   });
-
-  const shimmerAt = now + 0.42;
-  tone(c, 'sine',
-    [['set', 1174.66 * pitch, shimmerAt]],
-    [['set', 0.0006, shimmerAt], ['lin', 0.08 * vol, shimmerAt + 0.14], ['exp', 0.0006, shimmerAt + 0.95]],
-    shimmerAt, shimmerAt + 1.0);
 }
 
 // Grav-Orb personal-best fanfare: a quick crystal-chime run over a soft
 // sine anchor — the orb's own record moment, distinct from the circuit's
 // newRecord (a tighter triangle ascent) and the plain goalScore run.
 function orbBestCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'sine',
-    [['set', 130.81 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.12 * vol, now + 0.05], ['exp', 0.0006, now + 1.3]],
-    now, now + 1.35,
-  );
-
-  // Pentatonic run with a rising shimmer, brighter the further up it climbs.
-  const seq = [[523.25, 0.05], [659.25, 0.13], [783.99, 0.21], [1046.5, 0.29], [1318.51, 0.37]];
-  seq.forEach(([hz, delay], i) => {
-    const st = now + delay;
-    tone(c, i % 2 === 0 ? 'sine' : 'triangle',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.18 * vol, st + 0.02], ['exp', 0.0006, st + 0.95]],
-      st, st + 1.0);
+  playFanfare(c, {
+    anchor: { type: 'sine', hz: 130.81, gain: 0.12, attack: 0.05, decay: 1.3, stop: 1.35 },
+    arp: { notes: [[523.25, 0.05], [659.25, 0.13], [783.99, 0.21], [1046.5, 0.29], [1318.51, 0.37]], type: (i) => (i % 2 === 0 ? 'sine' : 'triangle'), gain: 0.18, attack: 0.02, decay: 0.95, stop: 1.0 },
+    shimmers: [{ at: 0.44, hz: 2093.0, toHz: 1567.98, glide: 0.5, gain: 0.075, attack: 0.12, decay: 0.85, stop: 0.9 }],
   });
-
-  const shimmerAt = now + 0.44;
-  tone(c, 'sine',
-    [['set', 2093.0 * pitch, shimmerAt], ['exp', 1567.98 * pitch, shimmerAt + 0.5]],
-    [['set', 0.0006, shimmerAt], ['lin', 0.075 * vol, shimmerAt + 0.12], ['exp', 0.0006, shimmerAt + 0.85]],
-    shimmerAt, shimmerAt + 0.9);
 }
 
 // Circuit medal stamp: a low warm anchor under a triple-ting ascent (three
@@ -1991,27 +1653,11 @@ function orbBestCue(c) {
 // anchor, no triple-ting), the five-note solar golden flourish (warm brassy
 // anchor, longer decay) and the milestone anchor + gentle arpeggio.
 function medalCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'sine',
-    [['set', 146.83 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.05], ['exp', 0.0006, now + 1.25]],
-    now, now + 1.3,
-  );
-
-  const seq = [[1046.5, 0.05], [1318.51, 0.13], [1567.98, 0.21]];
-  seq.forEach(([hz, delay], i) => {
-    const st = now + delay;
-    tone(c, i === 2 ? 'sine' : 'triangle',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.21 * vol, st + 0.012], ['exp', 0.0006, st + 0.55]],
-      st, st + 0.6);
+  playFanfare(c, {
+    anchor: { type: 'sine', hz: 146.83, gain: 0.11, attack: 0.05, decay: 1.25, stop: 1.3 },
+    arp: { notes: [[1046.5, 0.05], [1318.51, 0.13], [1567.98, 0.21]], type: (i) => (i === 2 ? 'sine' : 'triangle'), gain: 0.21, attack: 0.012, decay: 0.55, stop: 0.6 },
+    shimmers: [{ at: 0.32, hz: 2093, gain: 0.09, attack: 0.05, decay: 0.85, stop: 0.9 }],
   });
-
-  const sparkleAt = now + 0.32;
-  tone(c, 'sine',
-    [['set', 2093 * pitch, sparkleAt]],
-    [['set', 0.0006, sparkleAt], ['lin', 0.09 * vol, sparkleAt + 0.05], ['exp', 0.0006, sparkleAt + 0.85]],
-    sparkleAt, sparkleAt + 0.9);
 }
 
 // Grav-Orb streak cascade: a rising pentatonic run that snaps in like a
@@ -2021,27 +1667,11 @@ function medalCue(c) {
 // Distinct from the bright goalScore run (no anchor, 4 notes), the
 // milestone anchor + gentle arpeggio and the newRecord sparkling ascent.
 function streakCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'sine',
-    [['set', 130.81 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.11 * vol, now + 0.04], ['exp', 0.0006, now + 1.05]],
-    now, now + 1.1,
-  );
-
-  const seq = [[523.25, 0.05], [587.33, 0.10], [698.46, 0.15], [783.99, 0.20], [1046.5, 0.25]];
-  seq.forEach(([hz, delay], i) => {
-    const st = now + delay;
-    tone(c, i % 2 === 0 ? 'triangle' : 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.19 * vol, st + 0.02], ['exp', 0.0006, st + 0.5]],
-      st, st + 0.54);
+  playFanfare(c, {
+    anchor: { type: 'sine', hz: 130.81, gain: 0.11, attack: 0.04, decay: 1.05, stop: 1.1 },
+    arp: { notes: [[523.25, 0.05], [587.33, 0.10], [698.46, 0.15], [783.99, 0.20], [1046.5, 0.25]], type: ALT_TRI_SINE, gain: 0.19, attack: 0.02, decay: 0.5, stop: 0.54 },
+    shimmers: [{ at: 0.32, hz: 1567.98, gain: 0.085, attack: 0.12, decay: 0.88, stop: 0.92 }],
   });
-
-  const shimmerAt = now + 0.32;
-  tone(c, 'sine',
-    [['set', 1567.98 * pitch, shimmerAt]],
-    [['set', 0.0006, shimmerAt], ['lin', 0.085 * vol, shimmerAt + 0.12], ['exp', 0.0006, shimmerAt + 0.88]],
-    shimmerAt, shimmerAt + 0.92);
 }
 
 // Grav-Orb dynasty escalation (6+ streak): a grander seven-note cascade than
@@ -2051,34 +1681,14 @@ function streakCue(c) {
 // cascade (5 notes, one shimmer) and the overdrive chord-lock (5 crystal
 // frets in scramble order) — this is the capstone flourish for a long chain.
 function dynastyCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'sine',
-    [['set', 110 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.4]],
-    now, now + 1.45,
-  );
-
-  const seq = [[523.25, 0.05], [587.33, 0.10], [659.25, 0.15], [783.99, 0.20], [880.0, 0.25], [1046.5, 0.30], [1174.66, 0.35]];
-  seq.forEach(([hz, delay], i) => {
-    const st = now + delay;
-    tone(c, i % 2 === 0 ? 'triangle' : 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.20 * vol, st + 0.02], ['exp', 0.0006, st + 0.55]],
-      st, st + 0.60);
+  playFanfare(c, {
+    anchor: { type: 'sine', hz: 110, gain: 0.13, attack: 0.05, decay: 1.4, stop: 1.45 },
+    arp: { notes: [[523.25, 0.05], [587.33, 0.10], [659.25, 0.15], [783.99, 0.20], [880.0, 0.25], [1046.5, 0.30], [1174.66, 0.35]], type: ALT_TRI_SINE, gain: 0.20, attack: 0.02, decay: 0.55, stop: 0.60 },
+    shimmers: [
+      { at: 0.38, hz: 1567.98, gain: 0.10, attack: 0.14, decay: 1.05, stop: 1.10 },
+      { at: 0.44, hz: 3135.96, gain: 0.055, attack: 0.12, decay: 0.85, stop: 0.90, envStart: 0.0005 },
+    ],
   });
-
-  const shimmerLowAt = now + 0.38;
-  tone(c, 'sine',
-    [['set', 1567.98 * pitch, shimmerLowAt]],
-    [['set', 0.0006, shimmerLowAt], ['lin', 0.10 * vol, shimmerLowAt + 0.14], ['exp', 0.0006, shimmerLowAt + 1.05]],
-    shimmerLowAt, shimmerLowAt + 1.10);
-
-  const shimmerHighAt = now + 0.44;
-  // E7 — a true octave above the first shimmer
-  tone(c, 'sine',
-    [['set', 3135.96 * pitch, shimmerHighAt]],
-    [['set', 0.0005, shimmerHighAt], ['lin', 0.055 * vol, shimmerHighAt + 0.12], ['exp', 0.0006, shimmerHighAt + 0.85]],
-    shimmerHighAt, shimmerHighAt + 0.90);
 }
 
 // Golden Grav-Orb fanfare: a warm, brassy anchor under a bright five-note
@@ -2089,33 +1699,14 @@ function dynastyCue(c) {
 // notes) — the golden goal is a triumphant triple-point reward, not a
 // longer streak.
 function solarCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'triangle',
-    [['set', 176 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.13 * vol, now + 0.05], ['exp', 0.0006, now + 1.3]],
-    now, now + 1.35,
-  );
-
-  const seq = [[523.25, 0.05], [659.25, 0.11], [783.99, 0.17], [1046.5, 0.23], [1318.51, 0.30]];
-  seq.forEach(([hz, delay], i) => {
-    const st = now + delay;
-    tone(c, i % 2 === 0 ? 'triangle' : 'sine',
-      [['set', hz * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.21 * vol, st + 0.02], ['exp', 0.0006, st + 0.62]],
-      st, st + 0.67);
+  playFanfare(c, {
+    anchor: { type: 'triangle', hz: 176, gain: 0.13, attack: 0.05, decay: 1.3, stop: 1.35 },
+    arp: { notes: [[523.25, 0.05], [659.25, 0.11], [783.99, 0.17], [1046.5, 0.23], [1318.51, 0.30]], type: ALT_TRI_SINE, gain: 0.21, attack: 0.02, decay: 0.62, stop: 0.67 },
+    shimmers: [
+      { at: 0.38, hz: 2093.0, gain: 0.10, attack: 0.16, decay: 1.05, stop: 1.10 },
+      { at: 0.46, hz: 2637.0, gain: 0.06, attack: 0.10, decay: 0.72, stop: 0.77, envStart: 0.0005 },
+    ],
   });
-
-  const shimmerAt = now + 0.38;
-  tone(c, 'sine',
-    [['set', 2093.0 * pitch, shimmerAt]],
-    [['set', 0.0006, shimmerAt], ['lin', 0.10 * vol, shimmerAt + 0.16], ['exp', 0.0006, shimmerAt + 1.05]],
-    shimmerAt, shimmerAt + 1.10);
-
-  const sparkleAt = now + 0.46;
-  tone(c, 'sine',
-    [['set', 2637.0 * pitch, sparkleAt]],
-    [['set', 0.0005, sparkleAt], ['lin', 0.06 * vol, sparkleAt + 0.10], ['exp', 0.0006, sparkleAt + 0.72]],
-    sparkleAt, sparkleAt + 0.77);
 }
 
 // Overdrive chord-lock fanfare: a low power anchor, a five-note ascent
@@ -2125,29 +1716,11 @@ function solarCue(c) {
 // lands harder and longer, like the synth's final Overdrive round
 // seizing the array.
 function overdriveCue(c) {
-  const { now, vol, pitch } = c;
-  tone(c, 'triangle',
-    [['set', 98 * pitch, now]],
-    [['set', 0.0008, now], ['lin', 0.16 * vol, now + 0.05], ['exp', 0.0006, now + 1.6]],
-    now, now + 1.65,
-  );
-
-  // The Overdrive scramble order (3, 1, 4, 2, 0) — the same order the final
-  // calibration round demands — mapped onto the 5 crystal frequencies.
-  const scramble = [3, 1, 4, 2, 0];
-  scramble.forEach((chIdx, i) => {
-    const st = now + 0.04 + i * 0.085;
-    tone(c, i % 2 === 0 ? 'triangle' : 'sine',
-      [['set', SYNTH_OVERDRIVE_HZ[chIdx] * pitch, st]],
-      [['set', 0.0006, st], ['lin', 0.2 * vol, st + 0.025], ['exp', 0.0006, st + 0.46]],
-      st, st + 0.5);
+  playFanfare(c, {
+    anchor: { type: 'triangle', hz: 98, gain: 0.16, attack: 0.05, decay: 1.6, stop: 1.65 },
+    arp: { notes: [3, 1, 4, 2, 0].map((ch) => SYNTH_OVERDRIVE_HZ[ch]), at: 0.04, step: 0.085, type: ALT_TRI_SINE, gain: 0.2, attack: 0.025, decay: 0.46, stop: 0.5 },
+    shimmers: [{ at: 0.46, hz: 1567.98, gain: 0.09, attack: 0.12, decay: 1.1, stop: 1.15 }],
   });
-
-  const shimmerAt = now + 0.46;
-  tone(c, 'sine',
-    [['set', 1567.98 * pitch, shimmerAt]],
-    [['set', 0.0006, shimmerAt], ['lin', 0.09 * vol, shimmerAt + 0.12], ['exp', 0.0006, shimmerAt + 1.1]],
-    shimmerAt, shimmerAt + 1.15);
 }
 
 // Crystal lattice answer to the radar pulse: the marked cluster's species

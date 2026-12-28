@@ -8,7 +8,7 @@ import { Builder } from './builder.js';
 import { loadGLB, parseGLB } from './glbLoader.js';
 import { clamp, damp } from './util.js';
 
-export const EXOSUIT_GLB_URL = new URL('./assets/exosuit.glb', import.meta.url).href;
+const EXOSUIT_GLB_URL = new URL('./assets/exosuit.glb', import.meta.url).href;
 
 export const SUIT_PRESETS = {
   kestrel: { name: 'Kestrel White', primary: 0xebe6f2, dark: 0x261f38, accent: 0x4cc7b9, visor: 0x7ef6ff },
@@ -43,7 +43,7 @@ function fpLimb(b, mat, a, c, r0, r1) {
 }
 
 // First-person sculpted gloved right hand + forearm + seamlessly joined left bracing forearm.
-export function buildFirstPersonArms(mats) {
+function buildFirstPersonArms(mats) {
   const root = new THREE.Group();
 
   // Right arm gripping the tool handle with rounded sculpted glove fingers & visible forearm

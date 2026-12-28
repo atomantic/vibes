@@ -1,20 +1,13 @@
 // Deterministic equivalence and regression tests for src/obstacleIndex.js,
 // src/controls.js spatial queries + zero-allocation region math, and src/cover.js.
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-register('data:text/javascript,' + encodeURIComponent(`
-  export async function resolve(spec, ctx, next) {
-    const root = ${JSON.stringify(new URL('../vendor/three/', import.meta.url).href)};
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    if (spec.startsWith('three/addons/')) return { url: root + 'addons/' + spec.slice(13), shortCircuit: true };
-    return next(spec, ctx);
-  }
-`));
+registerThreeLoader();
 
 const THREE = await import('three');
 const { Controls } = await import('../src/controls.js');
-const { ObstacleIndex, ABOARD_AT, CELL_SIZE } = await import('../src/obstacleIndex.js');
+const { ABOARD_AT, CELL_SIZE } = await import('../src/obstacleIndex.js');
 const { traceCover } = await import('../src/cover.js');
 const { SerathBiomes } = await import('../src/biomes.js');
 const { ORBIT } = await import('../src/starship.js');

@@ -2,7 +2,7 @@
 // Zero-dependency static checker:
 // - Recursive `node --check` syntax check across src/, test/, scripts/ + root scripts
 // - ES module import resolution, import-map validation, named export verification,
-//   and unused named import detection (comment/string/template-aware)
+//   unused named import detection, and unreferenced src/*.js export detection
 // - Service worker deploy cache marker check (`const CACHE = 'solistation-dev';`)
 // - JSON validation (package.json, manifest.webmanifest, .quality.json)
 // - Local asset path validation in index.html and manifest.webmanifest
@@ -11,6 +11,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git']);
@@ -358,49 +359,125 @@ function parseNamedList(listText) {
   return items;
 }
 
+function parseDestructuredProps(listText) {
+  const names = [];
+  let hasDynamic = false;
+  for (const raw of listText.split(',')) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (part.startsWith('...')) {
+      hasDynamic = true;
+      continue;
+    }
+    const propMatch = part.match(/^([A-Za-z_$][\w$]*)(?:\s*:\s*[A-Za-z_$][\w$]*)?(?:\s*=[\s\S]*)?$/);
+    if (propMatch) names.push(propMatch[1]);
+    else hasDynamic = true;
+  }
+  return { names, hasDynamic };
+}
+
+function stripJsComments(src) {
+  const out = [];
+  const n = src.length;
+  let i = 0;
+  while (i < n) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === '/' && next === '/') {
+      while (i < n && src[i] !== '\n') { out.push(' '); i++; }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out.push(' ', ' ');
+      i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) {
+        out.push(src[i] === '\n' ? '\n' : ' ');
+        i++;
+      }
+      if (i < n) { out.push(' ', ' '); i += 2; }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out.push(ch);
+      i++;
+      while (i < n && src[i] !== quote) {
+        if (src[i] === '\\' && i + 1 < n) {
+          out.push(src[i], src[i + 1]);
+          i += 2;
+        } else {
+          out.push(src[i]);
+          i++;
+        }
+      }
+      if (i < n) { out.push(src[i]); i++; }
+      continue;
+    }
+    out.push(ch);
+    i++;
+  }
+  return out.join('');
+}
+
 const exportCache = new Map();
 function getModuleExports(filePath, visiting = new Set()) {
   if (exportCache.has(filePath)) return exportCache.get(filePath);
-  if (visiting.has(filePath)) return { names: new Set(), hasDefault: false, hasDynamicStar: false };
+  if (visiting.has(filePath)) return { names: new Set(), hasDefault: false, hasDynamicStar: false, lines: new Map() };
   visiting.add(filePath);
 
   const { src, masked } = getJsData(filePath);
   const names = new Set();
+  const lines = new Map();
   let hasDefault = false;
   let hasDynamicStar = false;
 
+  const recordName = (name, idx) => {
+    names.add(name);
+    if (!lines.has(name)) lines.set(name, lineAt(src, idx));
+  };
+
   // export default ...
-  if (/(?:^|[;\n])\s*export\s+default\b/.test(masked)) hasDefault = true;
+  const defaultMatch = masked.match(/(?:^|[;\n])\s*export\s+default\b/);
+  if (defaultMatch) {
+    hasDefault = true;
+    lines.set('default', lineAt(src, defaultMatch.index + defaultMatch[0].indexOf('export')));
+  }
 
   // export [async] function[*]? Name | export class Name
   for (const m of masked.matchAll(/(?:^|[;\n])\s*export\s+(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)/g)) {
-    names.add(m[1]);
+    recordName(m[1], m.index + m[0].indexOf('export'));
   }
 
   // export const|let|var Name (including simple comma-separated or destructured top-level declarations)
   for (const m of masked.matchAll(/(?:^|[;\n])\s*export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) {
-    names.add(m[1]);
+    recordName(m[1], m.index + m[0].indexOf('export'));
   }
   for (const m of masked.matchAll(/(?:^|[;\n])\s*export\s+(?:const|let|var)\s*\{([^}]*)\}\s*=/g)) {
+    const idx = m.index + m[0].indexOf('export');
     for (const part of m[1].split(',')) {
       const cleaned = part.trim().split('=')[0].trim();
       const colon = cleaned.split(':');
       const ident = (colon[1] || colon[0]).trim();
-      if (/^[A-Za-z_$][\w$]*$/.test(ident)) names.add(ident);
+      if (/^[A-Za-z_$][\w$]*$/.test(ident)) recordName(ident, idx);
     }
   }
 
   // export { a, b as c } [from '...']
   for (const m of masked.matchAll(/(?:^|[;\n])\s*export\s*\{([^}]*)\}/g)) {
+    const idx = m.index + m[0].indexOf('export');
     for (const item of parseNamedList(m[1])) {
-      if (item.local === 'default') hasDefault = true;
-      else names.add(item.local);
+      if (item.local === 'default') {
+        hasDefault = true;
+        if (!lines.has('default')) lines.set('default', lineAt(src, idx));
+      } else {
+        recordName(item.local, idx);
+      }
     }
   }
 
   // export * as ns from '...'
   for (const m of masked.matchAll(/(?:^|[;\n])\s*export\s*\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])([^'"]*)\2/g)) {
-    names.add(m[1]);
+    recordName(m[1], m.index + m[0].indexOf('export'));
   }
 
   // export * from '...'
@@ -412,7 +489,7 @@ function getModuleExports(filePath, visiting = new Set()) {
       const target = resolve(dirname(filePath), spec);
       if (existsSync(target) && statSync(target).isFile()) {
         const sub = getModuleExports(target, visiting);
-        for (const n of sub.names) names.add(n);
+        for (const n of sub.names) recordName(n, m.index + m[0].indexOf('export'));
         if (sub.hasDynamicStar) hasDynamicStar = true;
       }
     } else {
@@ -420,7 +497,7 @@ function getModuleExports(filePath, visiting = new Set()) {
     }
   }
 
-  const result = { names, hasDefault, hasDynamicStar };
+  const result = { names, hasDefault, hasDynamicStar, lines };
   exportCache.set(filePath, result);
   return result;
 }
@@ -429,9 +506,136 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function checkEsModules(files, importMap) {
-  const srcRoot = join(ROOT, 'src') + '/';
+function recordDynamicImport(code, matchStart, matchEnd, target, markExport, markWildcard) {
+  const before = code.slice(Math.max(0, matchStart - 1000), matchStart);
+  const after = code.slice(matchEnd);
+  const hasChainedAccess = /^\s*(?:\??\.|\[)/.test(after);
+  if (!hasChainedAccess) {
+    const destrMatch = before.match(/\{([^{}]*)\}\s*=\s*(?:await\s+)?$/);
+    if (destrMatch) {
+      const { names, hasDynamic } = parseDestructuredProps(destrMatch[1]);
+      if (hasDynamic || names.length === 0) markWildcard(target);
+      else for (const name of names) markExport(target, name);
+      return;
+    }
+  }
+
+  const thenDestr = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)\s*=>/);
+  if (thenDestr) {
+    const { names, hasDynamic } = parseDestructuredProps(thenDestr[1]);
+    if (hasDynamic || names.length === 0) markWildcard(target);
+    else for (const name of names) markExport(target, name);
+    return;
+  }
+
+  const thenParam = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>/);
+  if (thenParam) {
+    const param = thenParam[1] || thenParam[2];
+    const openIdx = after.indexOf('(');
+    let depth = 0;
+    let braceDepth = 0;
+    let bracketDepth = 0;
+    let endIdx = -1;
+    for (let i = openIdx; i < after.length; i++) {
+      const ch = after[i];
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        i++;
+        while (i < after.length && after[i] !== quote) {
+          if (after[i] === '\\' && i + 1 < after.length) i += 2;
+          else i++;
+        }
+        continue;
+      }
+      // The raw browser-eval path can contain template/regex punctuation that
+      // looks like callback delimiters. Rather than infer a partial body and
+      // misclassify a live export, conservatively consider the namespace used.
+      // A slash may instead be division; wildcard is safe in that case too.
+      if (ch === '`' || ch === '/') {
+        markWildcard(target);
+        return;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) { endIdx = i; break; }
+      } else if (depth === 1) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}') braceDepth--;
+        else if (ch === '[') bracketDepth++;
+        else if (ch === ']') bracketDepth--;
+        else if (ch === ',' && braceDepth === 0 && bracketDepth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx === -1) {
+      markWildcard(target);
+      return;
+    }
+    const body = after.slice(thenParam[0].length, endIdx);
+    // Match every identifier reference to `param` (including `...param`), excluding property accesses like `obj.param`.
+    const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(param)}(?![\\w$])`, 'g');
+    const props = [];
+    let allSimpleDot = true;
+    let matchCount = 0;
+    for (const pm of body.matchAll(refRe)) {
+      matchCount++;
+      const rest = body.slice(pm.index + param.length);
+      const dotMatch = rest.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
+      if (dotMatch) {
+        props.push(dotMatch[1]);
+      } else {
+        allSimpleDot = false;
+        break;
+      }
+    }
+    if (matchCount > 0 && allSimpleDot) {
+      for (const p of props) markExport(target, p);
+    } else {
+      markWildcard(target);
+    }
+    return;
+  }
+
+  markWildcard(target);
+}
+
+export function checkEsModules(files, importMap = {}, { root = ROOT, report } = {}) {
+  fileCache.clear();
+  exportCache.clear();
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const srcRoot = join(root, 'src') + '/';
   const importMapKeys = Object.keys(importMap);
+  const referencedExports = new Map();
+  const wildcardReferenced = new Set();
+
+  const markExport = (target, name, importer) => {
+    if (!target || target === importer || !target.startsWith(srcRoot)) return;
+    let set = referencedExports.get(target);
+    if (!set) {
+      set = new Set();
+      referencedExports.set(target, set);
+    }
+    set.add(name);
+  };
+  const markWildcard = (target, importer) => {
+    if (!target || target === importer || !target.startsWith(srcRoot)) return;
+    wildcardReferenced.add(target);
+  };
+
+  const resolveDynamicTarget = (file, spec) => {
+    let resolved = null;
+    if (spec.startsWith('./') || spec.startsWith('../')) {
+      resolved = resolve(dirname(file), spec);
+    } else if (spec.startsWith('/src/')) {
+      resolved = resolve(root, spec.slice(1));
+    }
+    if (resolved && existsSync(resolved) && statSync(resolved).isFile()) return resolved;
+    return null;
+  };
 
   const isBareAllowed = (spec, isBrowserModule) => {
     if (spec in importMap) return true;
@@ -455,7 +659,6 @@ function checkEsModules(files, importMap) {
     for (const m of masked.matchAll(stmtRe)) {
       const kind = m[1];
       const clauseRaw = m[2];
-      const quote = m[3];
       const maskedSpec = m[4];
       const fullStart = m.index;
       const fullEnd = m.index + m[0].length;
@@ -478,27 +681,31 @@ function checkEsModules(files, importMap) {
       if (spec.startsWith('./') || spec.startsWith('../')) {
         const resolved = resolve(dirname(file), spec);
         if (!existsSync(resolved) || !statSync(resolved).isFile()) {
-          fail(file, `line ${line}: broken relative ${kind} "${spec}"`);
+          onFail(file, `line ${line}: broken relative ${kind} "${spec}"`);
         } else {
           localTarget = resolved;
         }
       } else if (!isBareAllowed(spec, isBrowserModule)) {
-        fail(file, `line ${line}: unmapped bare specifier "${spec}"`);
+        onFail(file, `line ${line}: unmapped bare specifier "${spec}"`);
       }
 
       // Extract named imports / re-exports from `{ ... }`
       const clause = clauseRaw.replace(/\bfrom\s*$/, '').trim();
+      if (localTarget && /(?:^|,)\s*\*/.test(clause)) {
+        markWildcard(localTarget, file);
+      }
       const braceMatch = clause.match(/\{([\s\S]*?)\}/);
       if (braceMatch) {
         const items = parseNamedList(braceMatch[1]);
         if (localTarget) {
           const targetExports = getModuleExports(localTarget);
           for (const item of items) {
+            markExport(localTarget, item.exported, file);
             const exists = item.exported === 'default'
               ? targetExports.hasDefault
               : targetExports.names.has(item.exported) || targetExports.hasDynamicStar;
             if (!exists) {
-              fail(file, `line ${line}: "${spec}" does not export "${item.exported}"`);
+              onFail(file, `line ${line}: "${spec}" does not export "${item.exported}"`);
             }
           }
         }
@@ -511,10 +718,49 @@ function checkEsModules(files, importMap) {
 
       // Check default import against local target
       if (kind === 'import' && localTarget && clause && !clause.startsWith('{') && !clause.startsWith('*')) {
+        markExport(localTarget, 'default', file);
         const targetExports = getModuleExports(localTarget);
         if (!targetExports.hasDefault) {
-          fail(file, `line ${line}: "${spec}" does not have a default export`);
+          onFail(file, `line ${line}: "${spec}" does not have a default export`);
         }
+      }
+    }
+
+    // Track dynamic `import(...)` calls in JS code (destructured, `.then(...)`, and namespace imports)
+    const dynImportRe = /(?<![.\w$])import\s*\(\s*(['"])([^'"]*)\1\s*\)/g;
+    for (const m of masked.matchAll(dynImportRe)) {
+      const qStart = m.index + m[0].indexOf(m[1]);
+      const qEnd = qStart + m[2].length + 1;
+      const spec = src.slice(qStart + 1, qEnd);
+      const target = resolveDynamicTarget(file, spec);
+      if (!target) continue;
+      recordDynamicImport(
+        masked,
+        m.index,
+        m.index + m[0].length,
+        target,
+        (t, name) => markExport(t, name, file),
+        (t) => markWildcard(t, file),
+      );
+    }
+
+    // Track browser-evaluated `import('/src/...')` calls embedded in strings/templates (e.g. E2E tests)
+    if (src.includes('/src/')) {
+      const uncommented = stripJsComments(src);
+      const browserImportRe = /(?<![.\w$])import\s*\(\s*(['"])(\/src\/[^'"]+)\1\s*\)/g;
+      for (const m of uncommented.matchAll(browserImportRe)) {
+        // Skip matches already handled in live JS code above
+        if (masked[m.index] === 'i') continue;
+        const target = resolveDynamicTarget(file, m[2]);
+        if (!target) continue;
+        recordDynamicImport(
+          uncommented,
+          m.index,
+          m.index + m[0].length,
+          target,
+          (t, name) => markExport(t, name, file),
+          (t) => markWildcard(t, file),
+        );
       }
     }
 
@@ -528,11 +774,31 @@ function checkEsModules(files, importMap) {
         // Match identifier references (including `...ident`), excluding property accesses like `obj.ident`
         const usageRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(b.local)}(?![\\w$])`);
         if (!usageRe.test(body)) {
-          fail(file, `line ${b.line}: unused named import "${b.local}" from "${b.spec}"`);
+          onFail(file, `line ${b.line}: unused named import "${b.local}" from "${b.spec}"`);
         }
       }
     }
   }
+
+  // Flag unreferenced exports in src/*.js modules
+  for (const file of files) {
+    if (!file.startsWith(srcRoot) || !file.endsWith('.js')) continue;
+    if (wildcardReferenced.has(file)) continue;
+    const exports = getModuleExports(file);
+    const refs = referencedExports.get(file);
+    for (const name of exports.names) {
+      if (!refs || !refs.has(name)) {
+        const line = exports.lines.get(name);
+        onFail(file, `${line ? `line ${line}: ` : ''}unreferenced export "${name}"`);
+      }
+    }
+    if (exports.hasDefault && (!refs || !refs.has('default'))) {
+      const line = exports.lines.get('default');
+      onFail(file, `${line ? `line ${line}: ` : ''}unreferenced default export`);
+    }
+  }
+
+  return localErrors;
 }
 
 // 5. Service worker deploy cache marker check.
@@ -661,23 +927,30 @@ function checkPythonFiles() {
   return pyFiles.length;
 }
 
-// Execute all checks
-const syntaxFailed = await checkJsSyntax(jsFiles);
-const importMap = checkIndexHtmlAndImportMap();
-checkJsonAndManifest();
-checkEsModules(jsFiles, importMap);
-checkServiceWorkerMarker();
-const cssCount = checkCssFiles();
-const pyCount = checkPythonFiles();
+// Execute all checks when invoked as a CLI script
+async function main() {
+  const syntaxFailed = await checkJsSyntax(jsFiles);
+  const importMap = checkIndexHtmlAndImportMap();
+  checkJsonAndManifest();
+  checkEsModules(jsFiles, importMap, { root: ROOT, report: fail });
+  checkServiceWorkerMarker();
+  const cssCount = checkCssFiles();
+  const pyCount = checkPythonFiles();
 
-if (errors.length > 0) {
-  for (const err of errors) console.error(`FAIL ${err}`);
-  console.error(`Static check failed with ${errors.length} error(s)`);
-  process.exit(1);
+  if (errors.length > 0) {
+    for (const err of errors) console.error(`FAIL ${err}`);
+    console.error(`Static check failed with ${errors.length} error(s)`);
+    process.exit(1);
+  }
+
+  console.log(
+    `${jsFiles.length - syntaxFailed}/${jsFiles.length} JS/MJS files, `
+    + `${JSON_FILES.length} JSON files, ${cssCount} CSS files, ${pyCount} Python files, `
+    + `HTML/manifest assets, and sw.js deploy marker passed static checks`,
+  );
 }
 
-console.log(
-  `${jsFiles.length - syntaxFailed}/${jsFiles.length} JS/MJS files, `
-  + `${JSON_FILES.length} JSON files, ${cssCount} CSS files, ${pyCount} Python files, `
-  + `HTML/manifest assets, and sw.js deploy marker passed static checks`,
-);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  await main();
+}

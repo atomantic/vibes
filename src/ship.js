@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { wallFrame, decorateWall, screen } from './greebles.js';
-import { noGlow } from './builder.js';
+import { noGlow, mergeGeometries } from './builder.js';
 import { loadGLB, parseGLB, scheduleInkEdges } from './glbLoader.js';
 import { getShipClass, getShipTheme } from './ships.js';
 import { fitAirframe, mergeSurfaces } from './shipDetail.js';
@@ -363,7 +363,17 @@ export function buildShip(scene, {
 
     mergeSurfaces(root, { keepGeometries });
     if (inkTasks.length) {
-      root.userData.inkReady = scheduleInkEdges(inkTasks, { budgetMs: 4 });
+      const lines = [];
+      root.userData.inkReady = scheduleInkEdges(inkTasks, {
+        budgetMs: 4,
+        onEdge: (edges) => lines.push(edges),
+      }).then(() => {
+        if (!lines.length) return;
+        const contour = new THREE.LineSegments(mergeGeometries(lines), bank.ink);
+        contour.layers.set(1);
+        root.add(contour);
+        for (const g of lines) g.dispose();
+      });
     }
     modelCache.set(classId, root);
     if (classId === activeClassId) {

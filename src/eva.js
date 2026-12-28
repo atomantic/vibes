@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import { noGlow } from './builder.js';
 import { gap, misses, Detour } from './guide.js';
-import { TETHER_MAX, HULL_NODE_IDS } from './worldData.js';
-
-export { TETHER_MAX, HULL_NODE_IDS };
+import { TETHER_MAX } from './worldData.js';
 
 // Spacewalk outside the Shearwater. The suit is a free-flying thruster pack on a
 // tether: collisions are ray tests against the real exterior hull meshes, and
@@ -100,7 +98,6 @@ export class EvaSystem {
     lampGroup.visible = false;
     if (scene) scene.add(lampGroup, lampLight);
     this.lampGroup = lampGroup;
-    this.lampBeam = lampBeam;
     this.lampLight = lampLight;
     this.lampOn = false;
 

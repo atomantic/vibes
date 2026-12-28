@@ -61,6 +61,12 @@ export class LanternMoths {
     this.age = LIFETIME;
   }
 
+  hide() {
+    this.age = LIFETIME;
+    this.mesh.count = 0;
+    this.mesh.visible = false;
+  }
+
   release(flagship) {
     this.age = 0;
     this._launch.copy(flagship.mesh.quaternion);

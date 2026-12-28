@@ -63,7 +63,7 @@ const nextSlice = (fn) => {
  * Incrementally build THREE.EdgesGeometry line segments within a per-frame CPU budget.
  * Each task is { target, geo, inkMaterial, inkAngle, layer?, matrix?, disposeGeo? }.
  */
-export function scheduleInkEdges(tasks, { budgetMs = 4 } = {}) {
+export function scheduleInkEdges(tasks, { budgetMs = 4, onEdge = null } = {}) {
   if (!tasks.length) return Promise.resolve();
   return new Promise((resolve) => {
     let idx = 0;
@@ -75,9 +75,13 @@ export function scheduleInkEdges(tasks, { budgetMs = 4 } = {}) {
         if (task.disposeGeo) task.geo.dispose();
         if (edges.attributes.position.count > 0) {
           if (task.matrix) edges.applyMatrix4(task.matrix);
-          const lines = new THREE.LineSegments(edges, task.inkMaterial);
-          if (task.layer !== undefined) lines.layers.set(task.layer);
-          task.target.add(lines);
+          if (onEdge) {
+            onEdge(edges, task);
+          } else {
+            const lines = new THREE.LineSegments(edges, task.inkMaterial);
+            if (task.layer !== undefined) lines.layers.set(task.layer);
+            task.target.add(lines);
+          }
         } else {
           edges.dispose();
         }

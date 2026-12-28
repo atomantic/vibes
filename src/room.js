@@ -32,7 +32,7 @@ export function slabWithShaft(w, d, h, top, r = SHAFT_R + 0.3) {
 }
 
 // The bay floor around the lift: four plates cut to the shaft, and a collar.
-export function hatchFloor(b, mats) {
+function hatchFloor(b, mats) {
   const cut = SHAFT_R + 0.32, a0 = Math.asin(0.04 / cut);
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
     const pts = [[0.04, 2.96], [2.96, 2.96], [2.96, 0.04]];

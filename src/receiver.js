@@ -2,7 +2,7 @@ import { operation, CHANNELS, SIGNALS, DIALS, STOPS } from './lastLight.js';
 import { keepFocus } from './focusTrap.js';
 
 // Original flight-recorder seal. The five lit windows tally recovered bursts.
-export function emblem(count) {
+function emblem(count) {
   const marks = SIGNALS.map((_, i) => `<path transform="rotate(${(i - 2) * 22} 64 64)" d="M56 14h16l-2 5H58z" fill="${i < count ? '#ffd17a' : '#968bad'}"/>`).join('');
   return `<svg class="moth" viewBox="0 0 128 128" aria-hidden="true">
     <circle cx="64" cy="64" r="60" fill="#231838" stroke="#d4abff" stroke-width="1.5"/>

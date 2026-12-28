@@ -4,8 +4,6 @@
 import * as THREE from 'three';
 import { TROPHY_POS } from './worldData.js';
 
-export { TROPHY_POS };
-
 export const TROPHY_SPECS = [
   { id: 'vespera', name: 'Vespera Moonlet', color: 0xffa6e6, check: (c) => c.milestones.has('vespera') },
   { id: 'halcyon', name: 'Comet Halcyon', color: 0x8ef4ff, check: (c) => c.milestones.has('halcyon') },

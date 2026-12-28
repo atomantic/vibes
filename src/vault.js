@@ -14,9 +14,7 @@ import { Frost, sleeperFrost } from './frost.js';
 import { veil } from './post.js';
 import { placard } from './kestrel.js';
 import { LIFT, VAULT, SHAFT_R } from './worldData.js';
-import { ringSlab, slabWithShaft, hatchFloor } from './room.js';
-
-export { LIFT, VAULT, ringSlab, slabWithShaft, hatchFloor };
+import { ringSlab } from './room.js';
 const POD_AT = 4.95; // metres from the middle of the room to a pod
 const DOORWAY = 1.01; // half the angle a pod opens to, radians
 const LID = { y0: 0.4, h: 1.92, r: 0.79, up: 1.62 };
@@ -462,7 +460,7 @@ export class Vault {
     };
     // frost creeping out from each pod, and cold mist lying on the floor
     const rime = softDisc('rgba(240,250,255,0.95)', 'rgba(220,240,255,0)');
-    this.rime = this.pods.map((p) => { const m = flat(rime, 3.6, 0xc8e2f2, 0.55); m.position.set(p.pos.x, VAULT.y + 0.018 + p.i * 0.001, p.pos.z); m.rotation.z = p.i * 1.3; return m; });
+    this.pods.forEach((p) => { const m = flat(rime, 3.6, 0xc8e2f2, 0.55); m.position.set(p.pos.x, VAULT.y + 0.018 + p.i * 0.001, p.pos.z); m.rotation.z = p.i * 1.3; });
     const fog = softDisc('rgba(255,255,255,0.8)', 'rgba(255,255,255,0)');
     this.mist = Array.from({ length: 7 }, (_, i) => {
       const m = flat(fog, 6.4, 0xb9d3e6, 0.16), a = i * 0.9, d = i ? 3.4 : 0;

@@ -5,7 +5,7 @@
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function isVisible(el) {
+function isVisible(el) {
   if (!el?.isConnected) return false;
   if (el.checkVisibility) return el.checkVisibility({ visibilityProperty: true });
   return el.getClientRects().length > 0;

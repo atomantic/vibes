@@ -15,7 +15,7 @@ const MESA_CELL = (FIELD_HALF * 2) / MESA_RES;
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // Meadows grow in broad drifts with bare sand between them.
-export function meadowNoise(x, z) {
+function meadowNoise(x, z) {
   return smoothstep(0.4, 0.6, fbm(x * 0.0125 + 31.7, z * 0.0125 - 12.4, 3));
 }
 
