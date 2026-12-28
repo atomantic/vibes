@@ -56,10 +56,29 @@ jobs:
       - name: Unit and service worker tests
         run: npm run test:unit
 
-  e2e:
+  e2e-shards:
     if: github.event.action != 'closed'
+    name: E2E (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Keep the real speedrun and its subsequent reload/restore in one
+          # Chrome profile; a synthetic standalone lifecycle cannot replace it.
+          - shard: speedrun-lifecycle
+            suite: speedrun,lifecycle
+            timeout_minutes: 15
+            speedrun_timeout_ms: 600000
+          - shard: touch
+            suite: touch
+            timeout_minutes: 8
+            speedrun_timeout_ms: 240000
+          - shard: skyrun-fault
+            suite: skyrun,startup-fault
+            timeout_minutes: 8
+            speedrun_timeout_ms: 240000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,22 +86,36 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Speedrun playthrough (headless Chrome)
-        run: npm run test:e2e
+      - name: Run E2E shard (${{ matrix.shard }})
+        run: npm run test:e2e -- --suite ${{ matrix.suite }}
         env:
-          SPEEDRUN_TIMEOUT_MS: 600000
+          E2E_SHARD: ${{ matrix.shard }}
+          SPEEDRUN_TIMEOUT_MS: ${{ matrix.speedrun_timeout_ms }}
           SPEEDRUN_DIAGNOSTICS_DIR: ${{ runner.temp }}/speedrun-diagnostics
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: speedrun-failure-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: speedrun-failure-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/speedrun-diagnostics
           if-no-files-found: ignore
           retention-days: 14
 
+  # Preserve the existing required check context even though browser suites
+  # now run as matrix jobs. Canceled, failed, or skipped shards cannot pass it.
+  e2e:
+    if: ${{ always() && github.event.action != 'closed' }}
+    needs: [e2e-shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all browser shards
+        env:
+          SHARDS_RESULT: ${{ needs.e2e-shards.result }}
+        run: test "$SHARDS_RESULT" = success
+
   deploy:
-    needs: [unit, e2e]
+    needs: [unit, e2e-shards, e2e]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true))
     concurrency:
       group: pages-deploy

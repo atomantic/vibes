@@ -83,7 +83,7 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     // The page reads `pointer: coarse` as it loads, so the device comes first.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await ev('localStorage.clear()');
+    await ev('if (location.protocol.startsWith("http")) localStorage.clear()');
     const nav = await cdp.send('Page.navigate', { url: baseUrl });
     if (nav.errorText) throw new Error(`touch navigation failed: ${nav.errorText}`);
     const start = Date.now();

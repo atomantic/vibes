@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Zero-dependency automated speedrun test runner using headless Chrome + CDP.
 // Usage:
-//   npm test                          # headless fast speedrun
-//   node test/speedrun.mjs --headed   # visible Chrome window (watch it live!)
-//   node test/speedrun.mjs --audio    # unmute (tests are silent by default)
+//   npm test                                    # unit tests + all E2E suites
+//   npm run test:e2e -- --suite speedrun        # run a single E2E suite
+//   npm run test:e2e -- --suite skyrun,startup-fault
+//   node test/speedrun.mjs --headed             # visible Chrome window (watch it live!)
+//   node test/speedrun.mjs --audio              # unmute (tests are silent by default)
 //   CHROME_PATH=/path/to/chrome npm test
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -20,11 +22,24 @@ import {
   captureFailureScreenshot,
   DEFAULT_FAILURE_SCREENSHOT_MS,
   emitGitHubDiagnostics,
+  formatSuiteLabel,
+  parseSuiteSelection,
+  requireSuiteChecks,
   runRequiredDownstreamSuites,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
 
 const ROOT = resolve(process.cwd());
+let SUITE_SELECTION;
+try {
+  SUITE_SELECTION = parseSuiteSelection(process.argv.slice(2), process.env);
+} catch (err) {
+  console.error(err?.message || String(err));
+  process.exit(1);
+}
+const SELECTED_SUITES = new Set(SUITE_SELECTION.suites);
+const SHARD = (process.env.E2E_SHARD || '').trim() || null;
+const SUITE_LABEL = formatSuiteLabel({ shard: SHARD, suite: SUITE_SELECTION.suiteArg });
 const HEADED = process.argv.includes('--headed');
 const WATCH = HEADED || process.argv.includes('--watch');
 // Tests run silently; pass --audio to hear the game (e.g. with --headed).
@@ -37,6 +52,10 @@ const TIMEOUT_MS = Number(process.env.SPEEDRUN_TIMEOUT_MS) || 180000;
 const FAILURE_SCREENSHOT_MS = Number(process.env.SPEEDRUN_FAILURE_SCREENSHOT_MS) || DEFAULT_FAILURE_SCREENSHOT_MS;
 const CODEX_KEY = 'solistation-codex-v1';
 const BASE_KEY = 'solistation-base-v1';
+const SEEDED_STORAGE = {
+  codex: JSON.stringify({ expedition: 'issue-341-preserved', zones: ['bay', 'outdoors'], milestones: ['relay'] }),
+  base: JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]),
+};
 
 function findChrome() {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
@@ -168,7 +187,7 @@ async function main() {
   let cdp = null;
   let phase = 'startup';
   const pageErrors = [];
-  let report = null;
+  let report = { ok: true, checks: [], total: 0, passed: 0, failed: 0, elapsedMs: 0 };
   let skyChecks = [];
   // Bounded stderr tail kept for diagnostics once the DevTools banner has been seen.
   let stderrTail = '';
@@ -232,6 +251,8 @@ async function main() {
     const payload = buildDiagnosticsReport({
       reason,
       phase,
+      suite: SUITE_SELECTION.suiteArg,
+      shard: SHARD,
       error,
       report,
       skyChecks,
@@ -315,172 +336,219 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Log.enable');
 
-    // Page.navigate reports failures in errorText rather than rejecting.
-    phase = 'load';
-    const nav = await cdp.send('Page.navigate', { url });
-    if (nav.errorText) throw new Error(`Navigation to SoliStation failed: ${nav.errorText}`);
-
-    // Wait for SoliStation scene & debug hooks to finish loading. The budget is
-    // generous because software-rendered headless runs can spend tens of seconds
-    // loading the world (and RAF-starved machines can spend longer), but a hard
-    // budget is still better than hanging forever.
-    const loadStart = Date.now();
     const LOAD_MS = Number(process.env.SPEEDRUN_LOAD_MS) || 120000;
-    let ready = false;
-    while (Date.now() - loadStart < LOAD_MS) {
-      const res = await guard(cdp.send('Runtime.evaluate', {
-        expression: 'Boolean(window.__lilac && typeof window.__lilac.runSpeedrun === "function")',
+    const recordCheck = (c) => {
+      report.checks.push(c);
+      report.total++;
+      if (c.ok) report.passed++;
+      else { report.failed++; report.ok = false; }
+    };
+
+    if (SELECTED_SUITES.has('speedrun')) {
+      // Page.navigate reports failures in errorText rather than rejecting.
+      phase = 'load';
+      const nav = await cdp.send('Page.navigate', { url });
+      if (nav.errorText) throw new Error(`Navigation to SoliStation failed: ${nav.errorText}`);
+
+      // Wait for SoliStation scene & debug hooks to finish loading. The budget is
+      // generous because software-rendered headless runs can spend tens of seconds
+      // loading the world (and RAF-starved machines can spend longer), but a hard
+      // budget is still better than hanging forever.
+      const loadStart = Date.now();
+      let ready = false;
+      while (Date.now() - loadStart < LOAD_MS) {
+        const res = await guard(cdp.send('Runtime.evaluate', {
+          expression: 'Boolean(window.__lilac && typeof window.__lilac.runSpeedrun === "function")',
+          returnByValue: true,
+        }));
+        if (res.result?.value) { ready = true; break; }
+        if (pageErrors.length) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      if (!ready) {
+        throw new Error(`SoliStation failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
+      }
+
+      // Give the existing debug run realistic saved records to protect, without
+      // adding another full expedition run to the test.
+      await guard(cdp.send('Runtime.evaluate', {
+        expression: `localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(SEEDED_STORAGE.codex)});
+          localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(SEEDED_STORAGE.base)}); true`,
         returnByValue: true,
       }));
-      if (res.result?.value) { ready = true; break; }
-      if (pageErrors.length) break;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    if (!ready) {
-      throw new Error(`SoliStation failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
-    }
 
-    // Give the existing debug run realistic saved records to protect, without
-    // adding another full expedition run to the test.
-    const seeded = {
-      codex: JSON.stringify({ expedition: 'issue-341-preserved', zones: ['bay', 'outdoors'], milestones: ['relay'] }),
-      base: JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]),
-    };
-    await guard(cdp.send('Runtime.evaluate', {
-      expression: `localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(seeded.codex)});
-        localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(seeded.base)}); true`,
-      returnByValue: true,
-    }));
-
-    // Run the in-world speedrun
-    phase = 'speedrun';
-    const evalPromise = cdp.send('Runtime.evaluate', {
-      expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    let timeoutTimer;
-    const timeoutPromise = new Promise((_, rej) => {
-      timeoutTimer = setTimeout(() => rej(new Error(`Speedrun timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
-    });
-    evalPromise.catch(() => {});
-    timeoutPromise.catch(() => {});
-    let evalRes;
-    try {
-      evalRes = await guard(Promise.race([evalPromise, timeoutPromise]));
-    } finally {
-      clearTimeout(timeoutTimer);
-    }
-    report = evalRes.result?.value;
-    if (!report || !Array.isArray(report.checks)) {
-      throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
-    }
-
-    const afterRun = await guard(cdp.send('Runtime.evaluate', {
-      expression: `(() => {
-        window.__lilac.codex.recordStarCatch();
-        const deployed = window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
-        return JSON.stringify({
-          records: [localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})],
-          deployed: Boolean(deployed), baseItems: window.__lilac.baseBuild.items.length,
-        });
-      })()`,
-      returnByValue: true,
-    }));
-    const expectedRaw = JSON.stringify([seeded.codex, seeded.base]);
-    const afterRunData = JSON.parse(afterRun.result?.value || 'null');
-    const runStoragePreserved = JSON.stringify(afterRunData?.records) === expectedRaw && afterRunData.deployed && afterRunData.baseItems === 1;
-    report.checks.push({ name: 'debug speedrun and later discovery/deployment leave saved expedition and tech unchanged', ok: runStoragePreserved });
-    report.total++;
-    if (runStoragePreserved) report.passed++; else { report.failed++; report.ok = false; }
-
-    // Another star system has nowhere to land: every exit names the map, and Help leads back (#422).
-    const stranded = await guard(cdp.send('Runtime.evaluate', {
-      expression: `(async () => {
-        const l = window.__lilac;
-        const said = () => l.ui.statusEl.textContent;
-        const run = (until) => { for (let i = 0; i < 600 && !until(); i++) l.tickWorld(1 / 30); return until(); };
-        const help = () => { l.ui.toggleHelp(true); return l.ui.helpBody; };
-        const out = {};
-        run(() => !l.fading && !l.shuttle.warp);
-        l.galaxyMap.setView('galaxy');
-        l.galaxyMap.select('vespera-prime');
-        l.ui.handlers.onGalaxyWarp(l.galaxyMap.getSelected());
-        out.arrived = run(() => l.deepSpace.active && !l.shuttle.warp);
-        out.flashes = [() => l.goTo('bay'), () => l.goTo('hall'), () => l.leaveVehicle()].map((go) => { go(); return said(); });
-        const body = help();
-        out.helpFirst = body.firstElementChild.textContent.replace(/\\s+/g, ' ').trim();
-        body.querySelector('[data-help-cmd="galaxy"]').click();
-        out.tab = l.ui.hubTab;
-        document.getElementById('galViewSystem').click();
-        l.galaxyMap.select('serath-orbit');
-        document.getElementById('galWarpBtn').click();
-        out.home = run(() => !l.deepSpace.active && !l.shuttle.warp);
-        l.goTo('bay');
-        out.serathFlash = said();
-        return JSON.stringify(out);
-      })()`,
-      awaitPromise: true,
-      returnByValue: true,
-    }));
-    const away = typeof stranded.result?.value === 'string' ? JSON.parse(stranded.result.value) : null;
-    const strandedOk = Boolean(away?.arrived && away.home && away.tab === 'galaxy') &&
-      away.flashes.every((t) => t === 'Return to Serath first · press Y for the Galaxy map') &&
-      /Vespera Prime.*crystal asteroid.*choose Serath System and jump/.test(away.helpFirst) &&
-      away.serathFlash === 'Land or dock the shuttle first';
-    report.checks.push({ name: 'another star system names the way home and Help leads back to Serath', ok: strandedOk, detail: strandedOk ? undefined : JSON.stringify(away ?? stranded) });
-    report.total++;
-    if (strandedOk) report.passed++; else { report.failed++; report.ok = false; }
-
-    // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all, in the same Chrome.
-    phase = 'lifecycle';
-    try {
-      const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
-        loadMs: LOAD_MS,
-        pageErrors,
-        onInitialTitleReady: async ({ ev, check }) => {
-          const restored = JSON.parse(await ev(`JSON.stringify({
-            expedition: window.__lilac.codex._expedition,
-            zone: window.__lilac.codex.zones.has('outdoors'),
-            baseItems: window.__lilac.baseBuild.items.length,
-            codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
-            baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
-          })`));
-          const reloadRestored = restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
-            restored.codexRaw === seeded.codex && restored.baseRaw === seeded.base;
-          check('debug reload restores the original expedition and deployed tech', reloadRestored, JSON.stringify(restored));
-          if (!reloadRestored) {
-            check('debug reload resumes expedition and deployed tech persistence', false, 'saved records were not restored');
-            return;
-          }
-          const data = JSON.parse(await ev(`(() => {
-            window.__lilac.codex.recordStarCatch();
-            window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
-            return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
-          })()`));
-          const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
-          check('debug reload resumes expedition and deployed tech persistence', resumedPersistence, JSON.stringify(data));
-        },
+      // Run the in-world speedrun
+      phase = 'speedrun';
+      const evalPromise = cdp.send('Runtime.evaluate', {
+        expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
+        awaitPromise: true,
+        returnByValue: true,
       });
-      for (const c of lifecycle) { report.checks.push(c); report.total++; if (c.ok) report.passed++; else { report.failed++; report.ok = false; } }
-    } catch (err) {
-      report.checks.push({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });
-      report.total++; report.failed++; report.ok = false;
+      let timeoutTimer;
+      const timeoutPromise = new Promise((_, rej) => {
+        timeoutTimer = setTimeout(() => rej(new Error(`Speedrun timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
+      });
+      evalPromise.catch(() => {});
+      timeoutPromise.catch(() => {});
+      let evalRes;
+      try {
+        evalRes = await guard(Promise.race([evalPromise, timeoutPromise]));
+      } finally {
+        clearTimeout(timeoutTimer);
+      }
+      report = evalRes.result?.value;
+      if (!report) throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
+      requireSuiteChecks('speedrun', report.checks);
+      const actualPassed = report.checks.filter((c) => c.ok).length;
+      if (report.total !== report.checks.length || report.passed !== actualPassed ||
+          report.failed !== report.total - actualPassed || report.ok !== (report.failed === 0)) {
+        throw new Error('Speedrun returned inconsistent check counts');
+      }
+
+      const afterRun = await guard(cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          window.__lilac.codex.recordStarCatch();
+          const deployed = window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+          return JSON.stringify({
+            records: [localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})],
+            deployed: Boolean(deployed), baseItems: window.__lilac.baseBuild.items.length,
+          });
+        })()`,
+        returnByValue: true,
+      }));
+      const expectedRaw = JSON.stringify([SEEDED_STORAGE.codex, SEEDED_STORAGE.base]);
+      const afterRunData = JSON.parse(afterRun.result?.value || 'null');
+      const runStoragePreserved = JSON.stringify(afterRunData?.records) === expectedRaw && afterRunData.deployed && afterRunData.baseItems === 1;
+      recordCheck({ name: 'debug speedrun and later discovery/deployment leave saved expedition and tech unchanged', ok: runStoragePreserved });
+
+      // Another star system has nowhere to land: every exit names the map, and Help leads back (#422).
+      const stranded = await guard(cdp.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const l = window.__lilac;
+          const said = () => l.ui.statusEl.textContent;
+          const run = (until) => { for (let i = 0; i < 600 && !until(); i++) l.tickWorld(1 / 30); return until(); };
+          const help = () => { l.ui.toggleHelp(true); return l.ui.helpBody; };
+          const out = {};
+          run(() => !l.fading && !l.shuttle.warp);
+          l.galaxyMap.setView('galaxy');
+          l.galaxyMap.select('vespera-prime');
+          l.ui.handlers.onGalaxyWarp(l.galaxyMap.getSelected());
+          out.arrived = run(() => l.deepSpace.active && !l.shuttle.warp);
+          out.flashes = [() => l.goTo('bay'), () => l.goTo('hall'), () => l.leaveVehicle()].map((go) => { go(); return said(); });
+          const body = help();
+          out.helpFirst = body.firstElementChild.textContent.replace(/\\s+/g, ' ').trim();
+          body.querySelector('[data-help-cmd="galaxy"]').click();
+          out.tab = l.ui.hubTab;
+          document.getElementById('galViewSystem').click();
+          l.galaxyMap.select('serath-orbit');
+          document.getElementById('galWarpBtn').click();
+          out.home = run(() => !l.deepSpace.active && !l.shuttle.warp);
+          l.goTo('bay');
+          out.serathFlash = said();
+          return JSON.stringify(out);
+        })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      }));
+      const away = typeof stranded.result?.value === 'string' ? JSON.parse(stranded.result.value) : null;
+      const strandedOk = Boolean(away?.arrived && away.home && away.tab === 'galaxy') &&
+        away.flashes.every((t) => t === 'Return to Serath first · press Y for the Galaxy map') &&
+        /Vespera Prime.*crystal asteroid.*choose Serath System and jump/.test(away.helpFirst) &&
+        away.serathFlash === 'Land or dock the shuttle first';
+      recordCheck({ name: 'another star system names the way home and Help leads back to Serath', ok: strandedOk, detail: strandedOk ? undefined : JSON.stringify(away ?? stranded) });
+    }
+
+    // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all.
+    if (SELECTED_SUITES.has('lifecycle')) {
+      phase = 'lifecycle';
+      // Suite selection ensures speedrun has executed first in this profile.
+      // Never seed replacement records here: the original test proves the
+      // actual debug expedition did not corrupt persistence on reload.
+      try {
+        const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+          loadMs: LOAD_MS,
+          pageErrors,
+          onInitialTitleReady: async ({ ev, check }) => {
+            const restored = JSON.parse(await ev(`JSON.stringify({
+              expedition: window.__lilac.codex._expedition,
+              zone: window.__lilac.codex.zones.has('outdoors'),
+              baseItems: window.__lilac.baseBuild.items.length,
+              codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+              baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+            })`));
+            const reloadRestored = restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
+              restored.codexRaw === SEEDED_STORAGE.codex && restored.baseRaw === SEEDED_STORAGE.base;
+            check('debug reload restores the original expedition and deployed tech', reloadRestored, JSON.stringify(restored));
+            if (!reloadRestored) {
+              check('debug reload resumes expedition and deployed tech persistence', false, 'saved records were not restored');
+              return;
+            }
+            const data = JSON.parse(await ev(`(() => {
+              window.__lilac.codex.recordStarCatch();
+              window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+              return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
+            })()`));
+            const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
+            check('debug reload resumes expedition and deployed tech persistence', resumedPersistence, JSON.stringify(data));
+          },
+        });
+        for (const c of requireSuiteChecks('lifecycle', lifecycle)) recordCheck(c);
+      } catch (err) {
+        recordCheck({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });
+      }
     }
 
     // Touch play: stick, look, tap and on-screen buttons, as a phone held sideways.
-    phase = 'touch';
-    const touch = await guard(runTouch(cdp, url, { loadMs: LOAD_MS }));
-    for (const c of touch) { report.checks.push(c); report.total++; if (c.ok) report.passed++; else { report.failed++; report.ok = false; } }
-
-    // Print full results
-    console.log(`\nSoliStation Speedrun Verification (${report.elapsedMs} ms)\n${'─'.repeat(64)}`);
-    for (const c of report.checks) {
-      const mark = c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
-      console.log(`  [${mark}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
+    if (SELECTED_SUITES.has('touch')) {
+      phase = 'touch';
+      const touch = await guard(runTouch(cdp, url, { loadMs: LOAD_MS }));
+      for (const c of requireSuiteChecks('touch', touch)) recordCheck(c);
     }
-    // Required downstream suites run in the same Chrome after lifecycle and touch.
-    // Completion is tracked explicitly so a dead browser or page error never skips them silently.
+
+    // Print primary suite results when any ran.
+    if (report.checks.length > 0) {
+      if (!SELECTED_SUITES.has('speedrun')) {
+        report.elapsedMs = Date.now() - runStart;
+      }
+      const headerLabel = SUITE_SELECTION.isAll ? 'Speedrun' : `E2E (${SUITE_LABEL})`;
+      console.log(`\nSoliStation ${headerLabel} Verification (${report.elapsedMs} ms)\n${'─'.repeat(64)}`);
+      for (const c of report.checks) {
+        const mark = c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
+        console.log(`  [${mark}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
+      }
+    }
+
+    // Selected downstream suites (Sky Run, Startup Fault) run via runRequiredDownstreamSuites
+    // so earlier check failures never skip them silently and Chrome/page-error skips fail explicitly.
+    const allDownstreamSuites = [
+      {
+        id: 'skyrun',
+        label: 'Sky Run',
+        phase: 'skyrun',
+        run: async () => {
+          let skyTimeoutTimer;
+          const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
+          const skyTimeoutPromise = new Promise((_, rej) => {
+            skyTimeoutTimer = setTimeout(() => rej(new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
+          });
+          skyPromise.catch(() => {});
+          skyTimeoutPromise.catch(() => {});
+          try {
+            return await guard(Promise.race([skyPromise, skyTimeoutPromise]));
+          } finally {
+            clearTimeout(skyTimeoutTimer);
+          }
+        },
+      },
+      {
+        id: 'startup-fault',
+        label: 'Startup Fault',
+        phase: 'startup-fault',
+        run: () => guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors })),
+      },
+    ];
+    const selectedDownstreamSuites = allDownstreamSuites.filter((suite) => SELECTED_SUITES.has(suite.id));
+
     const downstream = await runRequiredDownstreamSuites({
       chrome,
       pageErrors,
@@ -496,33 +564,7 @@ async function main() {
           console.log(`  [${c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m'}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);
         }
       },
-      suites: [
-        {
-          id: 'skyrun',
-          label: 'Sky Run',
-          phase: 'skyrun',
-          run: async () => {
-            let skyTimeoutTimer;
-            const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
-            const skyTimeoutPromise = new Promise((_, rej) => {
-              skyTimeoutTimer = setTimeout(() => rej(new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
-            });
-            skyPromise.catch(() => {});
-            skyTimeoutPromise.catch(() => {});
-            try {
-              return await guard(Promise.race([skyPromise, skyTimeoutPromise]));
-            } finally {
-              clearTimeout(skyTimeoutTimer);
-            }
-          },
-        },
-        {
-          id: 'startup-fault',
-          label: 'Startup Fault',
-          phase: 'startup-fault',
-          run: () => guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors })),
-        },
-      ],
+      suites: selectedDownstreamSuites,
     });
     phase = 'complete';
     // Non-200 asset responses count as page errors so they fail the run.
@@ -532,7 +574,7 @@ async function main() {
       for (const e of allPageErrors) console.log(`  - ${e}`);
     }
     console.log(`${'─'.repeat(64)}`);
-    console.log(`Summary: ${report.passed}/${report.total} checks passed, ${report.failed} failed, ${allPageErrors.length} page error(s).\n`);
+    console.log(`Summary (${SUITE_LABEL}): ${report.passed}/${report.total} checks passed, ${report.failed} failed, ${allPageErrors.length} page error(s).\n`);
 
     const allOk = report.ok && downstream.allCompleted && downstream.ok && allPageErrors.length === 0;
 

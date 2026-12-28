@@ -856,14 +856,14 @@ try {
   );
   writeFileSync(
     join(repo, 'mark.mjs'),
-    `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(testMarker)}, '1');\n`
+    `import assert from 'node:assert/strict';\nimport { writeFileSync } from 'node:fs';\nassert.deepEqual(process.argv.slice(2), ['--suite', 'all']);\nassert.equal(process.env.E2E_SUITE, 'touch');\nwriteFileSync(${JSON.stringify(testMarker)}, '1');\n`
   );
   writePkg('node -e "process.exit(0)"', 'node mark-verify.mjs', 'node mark.mjs');
   git(repo, ['add', 'package.json', 'mark-verify.mjs', 'mark.mjs']);
   git(repo, ['commit', '-m', 'test: passing check, verify:site, and test']);
-  const okMainPush = git(repo, ['push', 'origin', 'main'], { env: chromeEnv });
+  const okMainPush = git(repo, ['push', 'origin', 'main'], { env: { ...chromeEnv, E2E_SUITE: 'touch' } });
   check(
-    'pre-push passes on main and runs verify:site and npm test',
+    'pre-push passes on main and explicitly runs all E2E despite inherited partial-suite env',
     okMainPush.status === 0 && existsSync(verifyMarker) && existsSync(testMarker),
     okMainPush.stderr
   );
