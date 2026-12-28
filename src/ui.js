@@ -31,6 +31,7 @@ import {
   getSurveyMapNavigationHint,
 } from './controlsRegistry.js';
 import { storage } from './storage.js';
+import { HudNotificationCoordinator, HINT_FADE_WALK_SEC, HINT_FADE_OTHER_SEC } from './notifications.js';
 
 export const DEFAULTS = {
   mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
@@ -39,11 +40,40 @@ export const DEFAULTS = {
   pace: 3.4, exposure: 0, sun: 0.3,
   outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, grain: 0.02, glow: 0.7, vignette: 0.22,
   volume: 0.6, ...MIX_LEVELS, music: true, muted: false,
-  fov: 70, resolution: 1, fps: false,
+  fov: 70, resolution: 1, fps: false, devTelemetry: false,
   sensitivity: 1, invertY: false, headBob: true, guide: true,
   deadzone: 0.16, vibration: true,
   shadows: true, meadow: 1,
 };
+
+export const VISUAL_PRESET_KEYS = ['outline', 'lineWeight', 'steps', 'halftone', 'glow', 'vignette', 'grain'];
+export const VISUAL_PRESETS = {
+  'classic-cel': {
+    label: 'Classic Cel',
+    values: { outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, glow: 0.7, vignette: 0.22, grain: 0.02 },
+  },
+  'crisp-ink': {
+    label: 'Crisp Ink',
+    values: { outline: 1, lineWeight: 1.8, steps: 2, halftone: 0.45, glow: 0.35, vignette: 0.18, grain: 0.01 },
+  },
+  'soft-atmospheric': {
+    label: 'Soft Atmospheric',
+    values: { outline: 0.4, lineWeight: 0.8, steps: 5, halftone: 0.05, glow: 1.15, vignette: 0.28, grain: 0.03 },
+  },
+  'high-contrast': {
+    label: 'High Contrast',
+    values: { outline: 1, lineWeight: 2.2, steps: 2, halftone: 0.65, glow: 0.95, vignette: 0.42, grain: 0.045 },
+  },
+};
+
+export function detectVisualPreset(s) {
+  if (!s) return 'custom';
+  for (const [id, preset] of Object.entries(VISUAL_PRESETS)) {
+    const matches = VISUAL_PRESET_KEYS.every((k) => Math.abs((s[k] ?? DEFAULTS[k]) - preset.values[k]) < 1e-4);
+    if (matches) return id;
+  }
+  return 'custom';
+}
 const percent = (v) => Math.round(v * 100) + '%';
 const FORMAT = {
   pace: (v) => v.toFixed(1), exposure: (v) => v.toFixed(2), sun: (v) => v.toFixed(2),
@@ -56,6 +86,7 @@ const FORMAT = {
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
 const STORAGE_KEY = 'lilac-frontier-settings-v1';
+const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
 
 const ZONE_GO_MAP = {
   bay: 'bay',
@@ -168,12 +199,16 @@ export function resetSettings() {
 let faultActionsBound = false;
 let copyTimer = 0;
 function bindFaultActions() {
-  if (faultActionsBound) return;
+  if (faultActionsBound || (typeof window !== 'undefined' && window.__solistationFaultActionsBound)) {
+    faultActionsBound = true;
+    return;
+  }
   const byId = (id) => document.getElementById(id);
   const reload = byId('faultReload');
   const faultCopy = byId('faultCopy');
   if (!reload && !faultCopy) return;
   faultActionsBound = true;
+  if (typeof window !== 'undefined') window.__solistationFaultActionsBound = true;
   reload?.addEventListener('click', () => location.reload());
   faultCopy?.addEventListener('click', () => {
     const pre = byId('faultDetail');
@@ -257,6 +292,7 @@ export class UI {
     this.toast = this.$('toast');
     this.toastKicker = this.$('toastKicker');
     this.toastBody = this.$('toastBody');
+    this.toastDismiss = this.$('toastDismiss');
 
     this.codexModal = this.$('codexModal');
     this.codexBadge = this.$('codexBadge');
@@ -310,10 +346,6 @@ export class UI {
     this.flightTarget = this.$('flightTarget');
     this.cockpitHud = this.$('cockpitHud');
     this.ckHorizon = this.$('ckHorizon');
-    this.ckSpeed = this.$('ckSpeed');
-    this.ckAlt = this.$('ckAlt');
-    this.ckWeapon = this.$('ckWeapon');
-    this.ckFuel = this.$('ckFuel');
     this.flightLock = this.$('flightLock');
     this.flightLockTag = this.$('flightLockTag');
     this.styleFeed = this.$('styleFeed');
@@ -325,6 +357,7 @@ export class UI {
     this.photoMode = false;
     this.photoFilter = 0;
     this.photoCount = this.$('photoCount');
+    this.photoStatus = this.$('photoStatus');
     this.photoCaptureStrip = this.$('photoCapture');
     this.photoFilterBtn = this.$('photoFilterBtn');
     this.photoSunInput = this.$('photoSun');
@@ -334,11 +367,34 @@ export class UI {
       const el = this.$(id);
       if (el) el.tabIndex = -1;
     }
-    this._toastQueue = [];
-    this._toastActive = false;
+    this.notifications = new HudNotificationCoordinator({
+      zoneTag: this.zoneTag,
+      zoneBanner: this.zoneBanner,
+      zoneBannerTitle: this.zoneBannerTitle,
+      zoneBannerSub: this.zoneBannerSub,
+      toast: this.toast,
+      toastKicker: this.toastKicker,
+      toastBody: this.toastBody,
+      styleFeed: this.styleFeed,
+      hint: this.hint,
+      statusEl: this.statusEl,
+      photoStatus: this.photoStatus,
+      words: (t) => this.words(t),
+      isPhotoMode: () => this.photoMode,
+      onHintExpire: () => this.handlers.onHintExpire?.(),
+    });
+    this.toastDismiss?.addEventListener?.('pointerdown', (e) => e.stopPropagation());
+    this.toastDismiss?.addEventListener?.('click', (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) e.currentTarget.blur?.();
+      this.dismissToast();
+    });
     this._synthRef = null;
     this._synthPhase = 0;
     this._lastCodexArgs = null;
+    this.audioUnavailable = false;
+    this.audioMixCard = this.$('audioMixCard');
+    this.audioUnavailableNote = this.$('audioUnavailableNote');
 
     this.inputs = {};
     for (const key of Object.keys(DEFAULTS)) {
@@ -346,10 +402,30 @@ export class UI {
       if (!el) continue;
       this.inputs[key] = el;
       el.addEventListener('input', () => {
+        if (el.disabled) return;
         const v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value);
         this.settings[key] = v;
         this._refreshOutput(key);
+        if (VISUAL_PRESET_KEYS.includes(key)) this._syncVisualPreset();
         handlers.onChange(key, v);
+      });
+    }
+    this.visualPresetGrid = this.$('visualPresetGrid');
+    this.visualPresetCustom = this.$('visualPresetCustom');
+    this.visualPresetButtons = [...(this.visualPresetGrid?.querySelectorAll('[data-visual-preset]') ?? [])];
+    for (const btn of this.visualPresetButtons) {
+      btn.addEventListener('click', () => {
+        const preset = VISUAL_PRESETS[btn.dataset.visualPreset];
+        if (!preset) return;
+        for (const key of VISUAL_PRESET_KEYS) {
+          const val = preset.values[key];
+          this.settings[key] = val;
+          const input = this.inputs[key];
+          if (input) input.value = String(val);
+          this._refreshOutput(key);
+          handlers.onChange(key, val);
+        }
+        this._syncVisualPreset();
       });
     }
 
@@ -434,14 +510,12 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    const photoCaptureBtn = this.$('photoCaptureBtn');
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
-    this.photoFilterBtn?.addEventListener('click', () => {
+    bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
       this.photoFilterBtn.textContent = `FILTER: ${names[this.photoFilter]}`;
       this.handlers.onPhotoStudio?.('filter', this.photoFilter);
-      this.photoFilterBtn.blur();
     });
     this.photoSunInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('sun', parseFloat(this.photoSunInput.value));
@@ -449,9 +523,8 @@ export class UI {
     this.photoFovInput?.addEventListener('input', () => {
       this.handlers.onPhotoStudio?.('fov', parseFloat(this.photoFovInput.value));
     });
-    photoCaptureBtn?.addEventListener('click', () => {
+    bindClick('photoCaptureBtn', () => {
       this.handlers.onCapture?.();
-      photoCaptureBtn.blur();
     });
     this.codexModal?.addEventListener('click', (e) => {
       if (e.target === this.codexModal) this.toggleCodex(false);
@@ -489,6 +562,10 @@ export class UI {
       }
       disarmResetAll();
       handlers.onResetAll();
+    });
+    bindClick('resetSettings', () => {
+      disarmResetAll();
+      handlers.onResetSettings?.();
     });
     bindClick('hubBtn', () => {
       if (!this.panel.hidden) {
@@ -746,9 +823,9 @@ export class UI {
         return;
       }
       if (e.code === 'Enter' && this.photoMode && !e.repeat) {
-        // Let a dedicated (tab-focused) capture button handle Enter itself;
+        // Let focused Photo Mode buttons handle Enter themselves;
         // everywhere else capture through the handler exactly once.
-        if (e.target && e.target.id === 'photoCaptureBtn') return;
+        if (e.target?.closest?.('#photoCapture button')) return;
         e.preventDefault();
         this.handlers.onCapture?.();
         return;
@@ -778,10 +855,15 @@ export class UI {
         return;
       }
       if (e.code === 'KeyM' && !e.repeat) {
-        this.settings.muted = !this.settings.muted;
-        this.sync();
-        handlers.onChange('muted', this.settings.muted);
-        this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        if (this.audioUnavailable || handlers.onCheckAudio?.() === false) {
+          if (!this.audioUnavailable) this.setAudioAvailable(false);
+          this.flash('Audio unavailable');
+        } else {
+          this.settings.muted = !this.settings.muted;
+          this.sync();
+          handlers.onChange('muted', this.settings.muted);
+          this.flash(this.settings.muted ? 'Sound muted' : 'Sound on');
+        }
       }
       const k = this.keysBox.querySelector(`[data-key="${e.code}"]`);
       if (k) k.classList.add('on');
@@ -1158,15 +1240,21 @@ export class UI {
     }
   }
 
+  attachComms(comms) {
+    this.notifications.attachComms(comms);
+  }
+
+  updateNotifications(dt) {
+    this.notifications.update(dt);
+  }
+
+  dismissToast() {
+    return this.notifications.dismissToast();
+  }
+
   // Borderlands-style micro action/style combo ticker (auto-fades, max 3 visible).
   showStyle(title, bonus = '', tone = 'cyan') {
-    if (!this.styleFeed || this.photoMode) return;
-    const el = document.createElement('div');
-    el.className = `style-pop${tone === 'amber' ? ' amber' : tone === 'crimson' ? ' crimson' : ''}`;
-    el.innerHTML = `<span>${title}</span>${bonus ? `<small>${bonus}</small>` : ''}`;
-    this.styleFeed.appendChild(el);
-    while (this.styleFeed.children.length > 3) this.styleFeed.firstElementChild.remove();
-    setTimeout(() => el.remove(), 2150);
+    this.notifications.showStyle(title, bonus, tone);
   }
 
   toggleHelp(force, taskId = null) {
@@ -1674,89 +1762,29 @@ export class UI {
     this.reticle.classList.remove('hidden');
     this.reticle.classList.add('targeted');
     this.interactPrompt.hidden = false;
-    // On touch the action button beside it already names the action.
-    this.promptKey.hidden = this.isTouch && !this.padPrompts;
-    const key = this.padPrompts ? padPromptKey(target.key || 'E', this.padProfile) : (target.key || 'E');
-    if (this.promptKey.textContent !== key) this.promptKey.textContent = key;
-    this.promptKey.classList.toggle('ps-glyph', Boolean(this.padPrompts && this.padProfile === 'playstation'));
+    // On touch the action button beside it already names the action; explicit null/empty key also omits the keycap.
+    const hideKey = target.key === null || target.key === '' || (this.isTouch && !this.padPrompts);
+    this.promptKey.hidden = hideKey;
+    if (!hideKey) {
+      const key = this.padPrompts ? padPromptKey(target.key || 'E', this.padProfile) : (target.key || 'E');
+      if (this.promptKey.textContent !== key) this.promptKey.textContent = key;
+      this.promptKey.classList.toggle('ps-glyph', Boolean(this.padPrompts && this.padProfile === 'playstation'));
+    }
     if (this.promptText.textContent !== target.label) this.promptText.textContent = target.label;
   }
 
   setZoneBanner(title, sub) {
-    if (this.zoneTag && title) {
-      this.zoneTag.textContent = title;
-      this.zoneTag.classList.remove('fresh');
-      void this.zoneTag.offsetWidth; // so that it lights up again
-      this.zoneTag.classList.add('fresh');
-    }
-    if (!this.zoneBanner || !title) return;
-    this.zoneBannerTitle.textContent = title;
-    this.zoneBannerSub.textContent = this.words(sub || '');
-    // Cancel any prior fade-out/rAF so a stale callback can't hide the new banner.
-    clearTimeout(this._zoneTimer);
-    clearTimeout(this._zoneFadeTimer);
-    cancelAnimationFrame(this._zoneRaf);
-    this.zoneBanner.hidden = false;
-    this._zoneRaf = requestAnimationFrame(() => this.zoneBanner.classList.add('show'));
-    this._zoneTimer = setTimeout(() => {
-      this.zoneBanner.classList.remove('show');
-      this._zoneFadeTimer = setTimeout(() => { if (!this.zoneBanner.classList.contains('show')) this.zoneBanner.hidden = true; }, 420);
-    }, 2200);
+    this.notifications.setZoneBanner(title, sub);
   }
 
   // Hide any toast and drop everything queued/in-flight — a New expedition must
   // not keep the previous expedition's celebratory toasts on screen.
   clearToasts() {
-    this._toastQueue.length = 0;
-    this._toastActive = false;
-    clearTimeout(this._toastTimer);
-    this._toastTimer = null;
-    clearTimeout(this._toastFadeTimer);
-    this._toastFadeTimer = null;
-    cancelAnimationFrame(this._toastRaf);
-    if (this.toast) {
-      this.toast.classList.remove('show', 'tone-amber', 'tone-cyan');
-      this.toast.hidden = true;
-    }
+    this.notifications.clearToasts();
   }
 
   showToast(kicker, body, tone = 'default') {
-    if (!this.toast) return;
-    body = this.words(body);
-    // Deduplicate identical queued toasts & cap queue length to avoid stale pile-up
-    if (this._toastQueue.length < 4) {
-      this._toastQueue.push({ kicker, body, tone });
-    } else {
-      this._toastQueue[this._toastQueue.length - 1] = { kicker, body, tone };
-    }
-    if (!this._toastActive) this._pumpToast();
-  }
-
-  _pumpToast() {
-    if (!this._toastQueue.length) {
-      this._toastActive = false;
-      return;
-    }
-    this._toastActive = true;
-    const { kicker, body, tone } = this._toastQueue.shift();
-    this.toastKicker.textContent = kicker;
-    this.toastBody.textContent = body;
-    this.toast.classList.remove('tone-amber', 'tone-cyan');
-    if (tone === 'amber') this.toast.classList.add('tone-amber');
-    else if (tone === 'cyan') this.toast.classList.add('tone-cyan');
-    this.toast.hidden = false;
-    cancelAnimationFrame(this._toastRaf);
-    this._toastRaf = requestAnimationFrame(() => this.toast.classList.add('show'));
-    const holdMs = this._toastQueue.length ? 2200 : 3400;
-    clearTimeout(this._toastTimer);
-    clearTimeout(this._toastFadeTimer);
-    this._toastTimer = setTimeout(() => {
-      this.toast.classList.remove('show');
-      this._toastFadeTimer = setTimeout(() => {
-        if (!this.toast.classList.contains('show')) this.toast.hidden = true;
-        this._pumpToast();
-      }, 280);
-    }, holdMs);
+    this.notifications.showToast(kicker, body, tone);
   }
 
   // markers: [{ id, x, y (px), label, kind, edge, angle (rad, arrow direction when edge), pinged }]
@@ -2002,7 +2030,9 @@ export class UI {
       };
       const renderLog = (log) => {
         const found = codex.logs.has(log.id);
-        const hint = fieldHints[log.id] || (log.id === 'relay' ? 'Recover Derelict Relay KSO-R4 in the belt' : `Explore Shearwater ${log.id.toUpperCase()} to recover`);
+        const zoneTitle = ZONE_TITLES[log.id]?.title;
+        const cabinHint = zoneTitle ? `Explore Shearwater ${zoneTitle} to recover` : 'Explore Shearwater Crew Quarters to recover';
+        const hint = fieldHints[log.id] || (log.id === 'relay' ? 'Recover Derelict Relay KSO-R4 in the belt' : cabinHint);
         return `<div class="codex-item ${found ? 'found' : 'locked'}">
           <div class="codex-item-title">${found ? log.title : (crewIds.has(log.id) ? 'ENCRYPTED CREW LOG' : 'UNLOGGED FIELD ARCHIVE')}</div>
           <div class="codex-item-sub">${found ? `${log.author} · ${log.role}` : hint}</div>
@@ -2046,7 +2076,7 @@ export class UI {
           <div class="codex-item found">
             <div class="codex-item-title">HARMONIC GRAV-ORBS</div>
             <div class="codex-item-sub">BEST SCORE: ${codex.orbBest} GOAL${codex.orbBest === 1 ? '' : 'S'} · BEST STREAK: ×${codex.orbBestStreak} · GOLDEN: ×${codex.goldenGoals}</div>
-            <p>Walk into or press E to launch the glowing 0.72G orbs in Kestrel Bay, the Shearwater Concourse or Mining Camp 04 through the floating holo-hoops. Chain goals without the orb settling to build a streak — ×3 earns the streak cascade, ×6 the grand dynasty flourish. A plain goal that sets a new personal best earns its own crystal-chime record fanfare and a NEW GRAV-ORB RECORD! toast. Break the chain and the next goal is worth triple in a golden window.</p>
+            <p>Walk into or press E to launch the glowing 0.72G orbs in Kestrel Bay, the Shearwater Concourse or Mining Camp 04 through the floating holo-hoops. Chain goals without the orb settling to build a streak — ×3 earns the streak cascade, ×6 the grand dynasty flourish. A plain goal that sets a new personal best earns its own crystal-chime record fanfare and a NEW GRAV-ORB RECORD! banner. Break the chain and the next goal is worth triple in a golden window.</p>
           </div>
           <div class="codex-item found">
             <div class="codex-item-title">FIELD KIT</div>
@@ -2127,12 +2157,20 @@ export class UI {
     if (this.photoMode) {
       if (this.photoSunInput) this.photoSunInput.value = String(this.settings.sun);
       if (this.photoFovInput) this.photoFovInput.value = String(this.settings.fov);
-      this.showToast('PHOTO MODE', this.isTouch ? 'HUD hidden · adjust Filter, Sun or Lens · CAPTURE takes a photo' : 'HUD hidden · adjust Filter, Sun or Lens · Enter captures · P exits', 'cyan');
     } else {
+      this.clearPhotoStatus();
       this.photoFilter = 0;
       if (this.photoFilterBtn) this.photoFilterBtn.textContent = 'FILTER: STANDARD';
       this.handlers.onPhotoStudio?.('reset', 0);
     }
+  }
+
+  showPhotoStatus(message, opts) {
+    return this.notifications.showPhotoStatus(message, opts);
+  }
+
+  clearPhotoStatus() {
+    this.notifications.clearPhotoStatus();
   }
 
   setPhotoCount(n) {
@@ -2159,12 +2197,38 @@ export class UI {
     if (out && FORMAT[key]) out.value = FORMAT[key](this.settings[key]);
   }
 
+  _syncVisualPreset() {
+    const active = detectVisualPreset(this.settings);
+    if (this.visualPresetGrid) this.visualPresetGrid.dataset.activePreset = active;
+    if (this.visualPresetCustom) this.visualPresetCustom.hidden = active !== 'custom';
+    for (const btn of this.visualPresetButtons ?? []) {
+      setPressed(btn, btn.dataset.visualPreset === active);
+    }
+  }
+
+  setAudioAvailable(available, reason = '') {
+    this.audioUnavailable = !available;
+    if (this.audioUnavailableNote) {
+      this.audioUnavailableNote.hidden = available;
+      this.audioUnavailableNote.textContent = reason
+        ? `Browser audio is unavailable in this session (${reason}).`
+        : 'Browser audio is unavailable in this session.';
+    }
+    this.audioMixCard?.classList.toggle('is-disabled', this.audioUnavailable);
+    for (const key of AUDIO_INPUT_KEYS) {
+      const el = this.inputs[key];
+      if (el) el.disabled = this.audioUnavailable;
+    }
+  }
+
   sync() {
     for (const [key, el] of Object.entries(this.inputs)) {
       if (el.type === 'checkbox') el.checked = !!this.settings[key];
       else el.value = String(this.settings[key]);
+      if (AUDIO_INPUT_KEYS.includes(key)) el.disabled = this.audioUnavailable;
       this._refreshOutput(key);
     }
+    this._syncVisualPreset();
   }
 
   _syncHubExpanded() {
@@ -2229,6 +2293,7 @@ export class UI {
       this.handlers.onHangarOpen?.();
     }
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
+    if (tab === 'settings') this.handlers.onCheckAudio?.();
   }
 
   openHub(tab = 'skills') {
@@ -2264,22 +2329,27 @@ export class UI {
 
     const grid = this.$('shipClassGrid');
     if (grid) {
+      const shortStatLabels = {
+        damage: 'Damage',
+        shield: 'Shield',
+        hyperdrive: 'Warp',
+        maneuver: 'Agility',
+        cargo: 'Cargo',
+      };
       grid.innerHTML = SHIP_CLASS_IDS.map((id) => {
         const sc = SHIP_CLASSES[id];
         const active = id === curClass;
-        const mini = [
-          ['DMG', sc.stats.damage, '#ff6f80'],
-          ['SHD', sc.stats.shield, '#6ee7ff'],
-          ['WRP', sc.stats.hyperdrive, '#c08dff'],
-          ['AGI', sc.stats.maneuver, '#6ff0b4'],
-          ['CRG', sc.stats.cargo, '#ffd166'],
-        ].map(([lbl, val, col]) => `
-          <div class="scc-mini-row">
+        const mini = SHIP_STAT_META.map((m) => {
+          const lbl = shortStatLabels[m.key] || m.label;
+          const val = sc.stats[m.key] ?? 0;
+          return `
+          <div class="scc-mini-row" title="${m.label}: ${val} / 100" aria-label="${m.label}: ${val} out of 100">
             <span>${lbl}</span>
-            <span class="scc-mini-track"><i style="width:${val}%;background:${col}"></i></span>
+            <span class="scc-mini-track" aria-hidden="true"><i style="width:${val}%;background:${m.color}"></i></span>
             <span>${val}</span>
           </div>
-        `).join('');
+        `;
+        }).join('');
         return `<button type="button" class="ship-class-card ${active ? 'active' : ''}" data-ship-class="${id}">
           <div class="scc-top">
             <span class="scc-badge ${sc.classCode === 'A' ? 'rank-a' : ''}">${sc.classCode}</span>
@@ -2371,7 +2441,7 @@ export class UI {
         ? [
           ['CLASS', it.kind],
           ['THREAT', it.threat],
-          ['DRIVE', `${shipSpec.shortName} · WRP ${shipSpec.stats.hyperdrive}`],
+          ['DRIVE', `${shipSpec.shortName} · Warp ${shipSpec.stats.hyperdrive}`],
         ]
         : [
           ['DISTANCE', it.ly === 0 ? 'HOME SYSTEM' : `${it.ly} LY`],
@@ -2439,22 +2509,6 @@ export class UI {
         this.ckHorizon.style.transform = transform;
         ck.horizon = transform;
       }
-    }
-    if (this.ckSpeed) {
-      const text = `${Math.round(data.speed || 0)} m/s`;
-      if (ck.speed !== text) { this.ckSpeed.textContent = text; ck.speed = text; }
-    }
-    if (this.ckAlt) {
-      const text = `ALT ${Math.round(data.alt || 0)} m`;
-      if (ck.alt !== text) { this.ckAlt.textContent = text; ck.alt = text; }
-    }
-    if (this.ckWeapon) {
-      const text = data.weapon === 'beam' ? 'PHASE MINING BEAM' : 'TWIN PULSE CANNON';
-      if (ck.weapon !== text) { this.ckWeapon.textContent = text; ck.weapon = text; }
-    }
-    if (this.ckFuel) {
-      const text = `PULSE ${Math.round((data.fuel ?? 1) * 100)}%`;
-      if (ck.fuel !== text) { this.ckFuel.textContent = text; ck.fuel = text; }
     }
   }
 
@@ -2582,14 +2636,15 @@ export class UI {
 
     if (rankEl) rankEl.textContent = prog.rank;
     if (lvlEl) lvlEl.textContent = `LVL ${prog.level}`;
+    const ptUnit = prog.availablePoints === 1 ? 'Skill Pt' : 'Skill Pts';
     if (spEl) {
-      spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} SP READY` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
+      spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} ${ptUnit} Ready` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
       spEl.classList.toggle('sp', prog.availablePoints > 0);
     }
     this._availableSkillPoints = prog.availablePoints;
     if (spTop) {
       spTop.hidden = prog.availablePoints <= 0;
-      spTop.textContent = `${prog.availablePoints} SP`;
+      spTop.textContent = `${prog.availablePoints} ${ptUnit}`;
     }
     if (xpTxt) xpTxt.textContent = `${prog.xpInLevel} / ${prog.xpForNext} XP (${prog.xp} TOTAL)`;
     if (xpFill) xpFill.style.width = `${Math.min(100, Math.round((prog.xpInLevel / Math.max(1, prog.xpForNext)) * 100))}%`;
@@ -2601,9 +2656,16 @@ export class UI {
       grid.innerHTML = SKILL_BRANCHES.map((br) => {
         const nodes = SKILLS.filter((s) => s.branch === br.id).map((s) => {
           const st = skillState(codex, s.id);
-          const badge = st === 'unlocked' ? 'ACTIVE' : st === 'available' ? 'UNLOCK · 1 SP' : st === 'need-sp' ? 'NEED 1 SP' : `REQ T${s.tier - 1}`;
+          const badge = st === 'unlocked' ? 'ACTIVE' : st === 'available' ? 'UNLOCK · 1 PT' : st === 'need-sp' ? 'NEED 1 PT' : `REQUIRES TIER ${s.tier - 1}`;
+          const badgeAria = st === 'unlocked'
+            ? 'Skill unlocked'
+            : st === 'available'
+              ? 'Unlock for 1 skill point'
+              : st === 'need-sp'
+                ? 'Requires 1 skill point'
+                : `Requires Tier ${s.tier - 1} skill in ${br.name}`;
           return `<button type="button" class="skill-node ${st}" data-skill-id="${s.id}" ${st === 'locked' || st === 'need-sp' ? 'aria-disabled="true"' : ''}>
-            <div class="sn-top"><span class="sn-name">${s.name}</span><span class="sn-badge">${badge}</span></div>
+            <div class="sn-top"><span class="sn-name">${s.name}</span><span class="sn-badge" aria-label="${badgeAria}">${badge}</span></div>
             <div class="sn-short">${s.short}</div>
             <div class="sn-desc">${s.desc}</div>
           </button>`;
@@ -2719,26 +2781,41 @@ export class UI {
   // been read. New words bring it back; the same ones do not.
   setHint(text, { passing = false } = {}) {
     text = this.words(text);
+    const hide = !text;
+    if (this.hint.hidden !== hide) this.hint.hidden = hide;
     if (this.hint.textContent === text) return;
     this.hint.textContent = text;
-    if (!this.isTouch) return;
+    if (!this.isTouch || hide) return;
     const read = !passing && text === this._readHint;
     this.hint.classList.toggle('faded', read);
-    clearTimeout(this._hintTimer);
-    if (!read && !passing) this._hintTimer = setTimeout(() => { this._readHint = text; this.hint.classList.add('faded'); }, this._mode === 'walk' ? 7000 : 14000);
+    this.notifications.cancelHintFade();
+    if (!read && !passing) {
+      this.notifications.scheduleHintFade(
+        text,
+        this._mode === 'walk' ? HINT_FADE_WALK_SEC : HINT_FADE_OTHER_SEC,
+        (readText) => {
+          this._readHint = readText;
+          this.hint.classList.add('faded');
+        },
+      );
+    }
   }
   setHud(text) {
     text = this.words(text);
     if (this.hud.textContent !== text) { this.hud.textContent = text; this.hud.hidden = !text; }
   }
   showFps(on) { this.fpsBox.hidden = !on; }
-  setFps(n, calls) { this.fpsBox.textContent = `${Math.round(n)} fps · ${calls} draw calls`; }
+  setFps(n, calls) {
+    this._lastFps = n;
+    this._lastCalls = calls;
+    const base = `${Math.round(n)} fps`;
+    this.fpsBox.textContent = this.settings?.devTelemetry ? `${base} · ${calls} draw calls` : base;
+  }
+  refreshFps() {
+    if (this._lastFps !== undefined) this.setFps(this._lastFps, this._lastCalls ?? 0);
+  }
   flash(text) {
-    text = this.words(text);
-    this.setHint(text, { passing: true });
-    if (this.statusEl) this.statusEl.textContent = text;
-    clearTimeout(this._flashTimer);
-    this._flashTimer = setTimeout(() => this.handlers.onHintExpire?.(), 4000);
+    this.notifications.flash(text, (worded, opts) => this.setHint(worded, opts));
   }
 
   joystickEvent(kind, x, y, dx, dy, run = false) {
@@ -2768,7 +2845,10 @@ export class UI {
   }
   clearFault() {
     const faultEl = this.$?.('fault') || this.faultEl;
-    if (faultEl) faultEl.hidden = true;
+    if (faultEl) {
+      faultEl.hidden = true;
+      releaseFocus(faultEl);
+    }
     this.setMode(this._mode || 'walk');
     this.setAction(this._action);
   }

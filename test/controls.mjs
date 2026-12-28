@@ -122,8 +122,12 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
   c.touchDrift = true;
   c.update(1 / 60);
   assert.equal(seenDrift, true, 'touchDrift passes drift flag to rover');
+  c.evaThrust = 0.85;
+  c.jetting = true;
   c.resetInput();
   assert.equal(c.touchDrift, false, 'resetInput clears touchDrift');
+  assert.equal(c.evaThrust, 0, 'resetInput clears evaThrust');
+  assert.equal(c.jetting, false, 'resetInput clears jetting');
 
   const press = (code) => handlers.keydown({ code, preventDefault() {} });
   const release = (code) => handlers.keyup({ code });

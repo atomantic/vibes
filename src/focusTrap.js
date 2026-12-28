@@ -3,7 +3,7 @@
 // Tab / Shift+Tab cycling inside it; releaseFocus() hands focus back. Open
 // overlays stack, so the most recently opened one owns Tab.
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 function isVisible(el) {
   if (!el?.isConnected) return false;

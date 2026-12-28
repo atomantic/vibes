@@ -61,4 +61,22 @@ assert.ok(!/takedown/i.test(xpLine), 'XP sources do not list Warden takedowns (n
 assert.equal(Math.round(JET_BURN_SECONDS.tanks / JET_BURN_SECONDS.base * 100), 178, 'Twin Tanks jetpack reads 178%');
 assert.equal(Math.round(BLASTER_DAMAGE.coil / BLASTER_DAMAGE.base * 100), 170, 'Overcharge Coil blaster reads 170%');
 
+// Player-facing skill and UI copy must omit internal jargon, raw IDs, and unexplained acronyms.
+for (const s of SKILLS) {
+  assert.ok(!/\bDMG\b/.test(s.short) && !/\bDMG\b/.test(s.desc), `${s.id} copy omits DMG acronym`);
+  assert.ok(!/\bADS\b/.test(s.short) && !/\bADS\b/.test(s.desc), `${s.id} copy omits ADS acronym`);
+}
+const uiSrc = await readFile(new URL('../src/ui.js', import.meta.url), 'utf8');
+assert.ok(!/NEW GRAV-ORB RECORD!\s*toast/i.test(uiSrc), 'Codex toy copy omits "toast" UI jargon');
+assert.ok(
+  !/draw calls/i.test(uiSrc) || /devTelemetry\s*\?[^;]*draw calls/i.test(uiSrc),
+  'Default FPS readout omits renderer draw calls unless devTelemetry is enabled',
+);
+assert.ok(!/REQ T\$\{/.test(uiSrc) && !/\bREQ T\d/.test(uiSrc), 'Skill tree badges omit terse REQ T codes');
+assert.ok(!/log\.id\.toUpperCase\(\)/.test(uiSrc), 'Locked crew log hints omit raw log.id.toUpperCase()');
+for (const code of ['DMG', 'SHD', 'WRP', 'AGI', 'CRG']) {
+  assert.ok(!new RegExp(`['"]${code}['"]`).test(uiSrc), `Starship Hangar omits 3-letter stat code ${code}`);
+}
+assert.ok(!/UNLOCK · 1 SP|NEED 1 SP|SP READY/.test(uiSrc), 'Skill tree UI omits unexplained SP codes');
+
 console.log('skills: 3-branch skill tree, XP leveling, modifiers & respec passed');
