@@ -82,12 +82,14 @@
         <div id="zoneBannerSub" class="zb-sub"></div>
       </div>
       <div id="toast" class="toast" aria-live="polite" hidden>
+        <button id="toastDismiss" class="hud-dismiss" type="button" aria-label="Dismiss notification" title="Dismiss">&times;</button>
         <div id="toastKicker" class="toast-kicker"></div>
         <div id="toastBody" class="toast-body"></div>
       </div>
-      <div id="caption" class="caption" aria-hidden="true" hidden>
-        <b></b>
-        <p><span class="said"></span><span class="rest"></span></p>
+      <div id="caption" class="caption" hidden>
+        <button id="captionDismiss" class="hud-dismiss" type="button" aria-label="Dismiss transmission" title="Dismiss">&times;</button>
+        <b aria-hidden="true"></b>
+        <p aria-hidden="true"><span class="said"></span><span class="rest"></span></p>
       </div>
       <div id="chapterCard" class="title-card" aria-live="polite" hidden>
         <div class="tc-kicker"></div>
@@ -116,6 +118,7 @@
 
     <div id="photoCapture" class="photo-capture" aria-label="Photo capture controls">
       <span class="photo-count" id="photoCount" aria-live="polite">0 PHOTOS</span>
+      <span class="photo-status" id="photoStatus" role="status" aria-live="polite" aria-atomic="true" hidden></span>
       <button id="photoFilterBtn" class="photo-studio-btn" type="button" title="Cycle photo color grade">FILTER: STANDARD</button>
       <label class="photo-slider" title="Adjust Serath sun elevation">
         <span>SUN</span>

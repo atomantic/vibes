@@ -24,6 +24,7 @@ import { Rover, Shuttle } from './vehicles.js';
 import { ToonPost } from './post.js';
 import { Controls } from './controls.js';
 import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
+import { performPhotoCapture } from './notifications.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
@@ -791,35 +792,12 @@ function toggleVehicle(kind) {
 }
 
 function capturePhoto({ download = true } = {}) {
-  const fail = (reason) => {
-    ui?.showToast?.('PHOTO CAPTURE FAILED', reason, 'amber');
-    return null;
-  };
-  if (!renderer || !post || faulted || contextLost) {
-    return fail('Graphics renderer is unavailable right now');
-  }
-  try {
-    post.render(simTime);
-  } catch (err) {
-    console.warn('Photo capture render failed', err);
-    return fail('Could not render the frame for capture');
-  }
-  let url;
-  try {
-    url = canvas.toDataURL('image/png');
-  } catch (err) {
-    console.warn('Photo capture failed', err);
-    return fail('Could not export the canvas image');
-  }
-  if (typeof url !== 'string' || !url.startsWith('data:image/png')) {
-    return fail('Canvas returned an invalid PNG image');
-  }
-  photoCount += 1;
-  ui?.setPhotoCount?.(photoCount);
-  sound?.play('shutter', { gain: 0.9 });
-  let saved = false;
-  if (download) {
-    try {
+  return performPhotoCapture({
+    ready: Boolean(renderer && post && !faulted && !contextLost),
+    render: () => post.render(simTime),
+    toDataURL: () => canvas.toDataURL('image/png'),
+    download,
+    downloadUrl: (url) => {
       const a = document.createElement('a');
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       a.href = url;
@@ -828,13 +806,15 @@ function capturePhoto({ download = true } = {}) {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      saved = true;
-    } catch {
-      saved = false;
-    }
-  }
-  ui?.showToast('PHOTO SAVED', saved ? 'Saved to your downloads folder' : 'Captured — download unavailable in this context', 'cyan');
-  return url;
+      return true;
+    },
+    onSuccess: () => {
+      photoCount += 1;
+      ui?.setPhotoCount?.(photoCount);
+      sound?.play('shutter', { gain: 0.9 });
+    },
+    ui,
+  });
 }
 
 // Starcatch: while a shooting star is live, the reticle on its head offers the
@@ -2321,8 +2301,7 @@ function registerWorldInteractables() {
           if (logged) hearSignal('wreck');
           sound.play('asteroidCrack', { gain: 0.9 });
           gamepad?.rumble(0.6, 0.75, 200);
-          ui.showStyle('WRECK SALVAGED', '+25 FERRITE · +2 CORES', 'amber');
-          ui.showToast('KSS ALBATROSS CARGO RECOVERED', 'Sol-122 emergency supply cache transferred to your Field Pack!', 'amber');
+          ui.showToast('KSS ALBATROSS CARGO RECOVERED', 'Sol-122 emergency supply cache (+25 Ferrite, +2 Cores) transferred to your Field Pack!', 'amber');
           refreshProgress();
         },
       });
@@ -3193,7 +3172,12 @@ async function build() {
     spaceAt: SPACE_AT,
     outsideCenter: starship.center,
   });
-  comms = new Comms({ voice: speak, instant: matchMedia('(prefers-reduced-motion: reduce)').matches });
+  comms = new Comms({
+    voice: speak,
+    instant: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    onCaptionChange: () => ui?.notifications?.syncCommsState(),
+  });
+  ui.attachComms(comms);
   pip = new Companion({ life, comms, met: () => codex.milestones.has('drone'), codex });
   intro = new Intro({
     controls, camera, vault, life, comms, pip, wake: post.uniforms.uWake.value,
@@ -3237,11 +3221,9 @@ async function build() {
         const n = codex.roosts.size;
         sound.play('milestone', { gain: n === 3 ? 0.86 : 0.51, pitch: 0.78 + n * 0.13 });
         if (n === 3) {
-          ui.showStyle('WARM WINGS', '−20% BLASTER HEAT IN FLIGHT', 'amber');
-          ui.showToast('MOTH · FLIGHT RECORDER', '“I woke to eleven grams of hot feet on my face.” Read Warm wings in the Codex archive.', 'amber');
+          ui.showToast('WARM WINGS · FLIGHT RECORDER', '−20% blaster heat in flight · “I woke to eleven grams of hot feet on my face.” Read Warm wings in the Codex archive.', 'amber');
         } else {
-          ui.showStyle('WARM WINGS · ' + n + '/3', 'JET REFILLED', 'amber');
-          ui.showToast('MOTH · ' + n + '/3', n === 1 ? '“That’s where she slept on her first night.” Land on the other two amber rings.' : '“A whole week to make that jump.” Find the last amber ring.');
+          ui.showToast('WARM WINGS · ' + n + '/3', n === 1 ? 'Jet refilled · “That’s where she slept on her first night.” Land on the other two amber rings.' : 'Jet refilled · “A whole week to make that jump.” Find the last amber ring.', 'amber');
         }
       }
     }
@@ -3353,8 +3335,7 @@ async function build() {
       sound.play('craft', { gain: 0.95, pitch: 1.08 });
       gamepad?.rumble(0.45, 0.65, 160);
       ui.togglePack(false);
-      ui.showStyle('TECH DEPLOYED', kind.toUpperCase(), 'cyan');
-      ui.showToast('FRONTIER TECH DEPLOYED', `Placed on Serath · persists across sessions!`, 'cyan');
+      ui.showStyle('TECH DEPLOYED', `${kind.toUpperCase()} · PERSISTS`, 'cyan');
       refreshProgress();
     },
     drop: (item, n) => { pack.drop(item, n); sound.play('mineChip', { gain: 0.4, pitch: 0.6 }); },
@@ -3562,8 +3543,7 @@ async function build() {
       sound.play('scan', { gain: 0.92, pitch: 1.15 });
       gamepad?.rumble(0.4, 0.7, 170);
       for (const [it, q] of Object.entries(deposited)) kitHud?.gain?.(it, q);
-      ui.showStyle('BIOMETRIC SCAN', `${spec.title} (${count}/${total})`, 'cyan');
-      ui.showToast(`DISCOVERY LOGGED · ${spec.title}`, `${spec.stats} — ${spec.note}`, 'cyan');
+      ui.showToast(`DISCOVERY LOGGED · ${spec.title} (${count}/${total})`, `${spec.stats} — ${spec.note}`, 'cyan');
       refreshProgress();
     },
   });
@@ -4653,6 +4633,7 @@ function stepSimulation(dt, fadeDt, t) {
   dawn.update(live);
   post.uniforms.uExposure.value = settings.exposure + intro.flash;
   comms.update(live);
+  ui.updateNotifications(live);
   if (summaryIn > 0 && (summaryIn -= live) <= 0) ui.showFinale(missions.evaluate(), codex);
   if (!intro.running) pip.update(controls.pos, controls.zone);
   updateVault(live, t);
