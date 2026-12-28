@@ -59,7 +59,7 @@ function makeRelicMesh(id, colorHex) {
 }
 
 export class TrophyPedestal {
-  constructor(scene, { mats, lights = null } = {}) {
+  constructor(scene, { mats, lights = null, light = null } = {}) {
     this.group = new THREE.Group();
     this.group.position.set(TROPHY_POS.x, TROPHY_POS.y, TROPHY_POS.z);
 
@@ -115,7 +115,10 @@ export class TrophyPedestal {
       return { ...spec, lx, ringMat, cone, relic, unlocked: false };
     });
 
-    if (lights) {
+    if (light) {
+      this.light = light;
+      this.light.intensity = 2.2;
+    } else if (lights) {
       this.light = new THREE.PointLight(0x8ef4ff, 2.2, 4.8, 2);
       this.light.position.set(TROPHY_POS.x, 1.85, TROPHY_POS.z - 0.6);
       lights.add(this.light);
