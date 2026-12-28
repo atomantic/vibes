@@ -3749,7 +3749,7 @@ async function build() {
   refreshProgress();
   resize();
   window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+  screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 200));
 
   // Precompile the active starting realm once against ToonPost's render targets
   // (not the canvas) so cached programs match live frames. Other realms compile

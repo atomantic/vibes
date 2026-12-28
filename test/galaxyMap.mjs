@@ -96,6 +96,11 @@ assert.deepEqual(GALAXY_FILTERS, ['all', 'choir', 'economy', 'peaceful']);
     assert.equal(rmMap.zoom, 1.6, 'camera snaps immediately when reduced motion is enabled live');
     rmMap.render(0.5);
     assert.equal(rmMap._t, 0.5, 'orbital time freezes immediately again');
+
+    // Partial matchMedia mock without addEventListener constructs cleanly
+    globalThis.matchMedia = () => ({ matches: true });
+    const partialMap = new GalaxyMap(null);
+    assert.equal(partialMap.reducedMotion, true, 'initial reducedMotion is read even when addEventListener is omitted');
   } finally {
     globalThis.matchMedia = prevMatchMedia;
   }
