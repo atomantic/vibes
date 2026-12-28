@@ -14,7 +14,7 @@ register('data:text/javascript,' + encodeURIComponent(`
 
 const THREE = await import('three');
 const { Controls } = await import('../src/controls.js');
-const { ObstacleIndex, ABOARD_AT, CELL_SIZE } = await import('../src/obstacleIndex.js');
+const { ABOARD_AT, CELL_SIZE } = await import('../src/obstacleIndex.js');
 const { traceCover } = await import('../src/cover.js');
 const { SerathBiomes } = await import('../src/biomes.js');
 const { ORBIT } = await import('../src/starship.js');

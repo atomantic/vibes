@@ -16,7 +16,7 @@ import os
 import sys
 import bpy
 import bmesh
-from mathutils import Vector, Matrix, Euler
+from mathutils import Vector
 
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path:
