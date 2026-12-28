@@ -4711,7 +4711,7 @@ function stepSimulation(dt, fadeDt, t) {
         mp.needsUpdate = true;
       }
     }
-    for (const a of space.asteroids) { a.rotation.x += a.userData.spin.x * dt; a.rotation.y += a.userData.spin.y * dt; a.rotation.z += a.userData.spin.z * dt; }
+    space.updateAsteroids(dt);
     space.vespera?.update(dt, t);
     space.halcyon?.update(dt, t);
 
