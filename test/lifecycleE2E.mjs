@@ -109,8 +109,8 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     }
     throw new Error(`lifecycle: timed out waiting for ${label}`);
   };
-  const boot = async () => {
-    const nav = await cdp.send('Page.navigate', { url: baseUrl });
+  const boot = async (url = baseUrl) => {
+    const nav = await cdp.send('Page.navigate', { url });
     if (nav.errorText) throw new Error(`lifecycle navigation failed: ${nav.errorText}`);
     await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'Title screen', loadMs);
   };
@@ -220,7 +220,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const combat = mode === 'walk';
     const route = combat ? 'Combat start' : mode === 'cinematic' ? 'Cinematic drift' : 'Window gaze';
     await click('titleNew');
-    await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route);
+    await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route, loadMs);
     if (combat) {
       await press('Escape');
       await waitFor('window.__lilac.menu.pauseOpen', 'Pause during the opening');
@@ -845,9 +845,17 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 700, deviceScaleFactor: 1, mobile: false });
   try {
     await click('pauseControlsBtn');
-    check('lifecycle: Pause Controls drawer opens and focuses Back',
-      await ev(`document.getElementById('pauseMenu').classList.contains('show-controls')`) && (await focused()) === 'pauseControlsBack',
+    check('lifecycle: Pause Controls drawer opens at the top and focuses its scroll region',
+      await ev(`document.getElementById('pauseMenu').classList.contains('show-controls')
+        && document.getElementById('pauseMenu').scrollTop === 0
+        && document.getElementById('pauseControls').scrollTop === 0`) && (await focused()) === 'pauseControls',
       await focused());
+    await key('PageDown');
+    check('lifecycle: Pause Controls scrolls by keyboard',
+      await waitFor(`document.getElementById('pauseControls').scrollTop > 0`, 'Pause Controls to scroll'),
+      await ev(`String(document.getElementById('pauseControls').scrollTop)`));
+    await key('Tab');
+    check('lifecycle: Pause Controls Back is reachable by Tab', (await focused()) === 'pauseControlsBack', await focused());
     await key('Escape');
     check('lifecycle: Escape closes Pause Controls before unpausing',
       await ev(`window.__lilac.menu.pauseOpen && !document.getElementById('pauseMenu').classList.contains('show-controls')`)
@@ -1231,7 +1239,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await boot();
   const coldShearwaterBefore = await ev('!window.__lilac.starship');
   await click('titleContinue');
-  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "concourse"', 'cold Continue into Shearwater');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "concourse"', 'cold Continue into Shearwater', loadMs);
   const coldShearwater = await ev(`(() => {
     const { controls, starship } = window.__lilac;
     return {
@@ -1255,7 +1263,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await boot();
   const coldVaultBefore = await ev('!window.__lilac.vault');
   await click('titleContinue');
-  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "cryo"', 'cold Continue into cryo vault');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "cryo"', 'cold Continue into cryo vault', loadMs);
   const coldVault = await ev(`(() => {
     const { controls, vault } = window.__lilac;
     return {
@@ -1454,9 +1462,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     localStorage.removeItem(${JSON.stringify(CODEX_BACKUP_KEY)});
     localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ mode: 'cinematic' }));
   })()`);
-  await boot();
+  const withoutOpening = new URL(baseUrl);
+  withoutOpening.searchParams.set('intro', '0');
+  await boot(withoutOpening.href);
   await click('titleNew');
-  await waitFor('!window.__lilac.menu.titleOpen', 'New expedition after saved cinematic mode');
+  await waitFor('!window.__lilac.menu.titleOpen', 'New expedition after saved cinematic mode', loadMs);
   const freshModeState = await ev(`(() => ({
     controlMode: window.__lilac.controls.mode,
     settingMode: window.__lilac.settings.mode,

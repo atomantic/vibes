@@ -509,7 +509,7 @@ export class UI {
       e.preventDefault();
       body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
     });
-    bindClick('photoExitBtn', () => this.togglePhotoMode(false));
+    this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
       const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
@@ -2226,11 +2226,11 @@ export class UI {
   }
 
   togglePhotoMode(force) {
+    const active = document.activeElement;
     this.photoMode = force ?? !this.photoMode;
     document.body.classList.toggle('photo-mode', this.photoMode);
     // Photo Mode hides the HUD with visibility, and exiting hides #photoCapture;
     // move focus to the scene before hiding so focus is never stranded on an invisible control.
-    const active = document.activeElement;
     if (this.photoMode && active && active !== document.body && getComputedStyle(active).visibility === 'hidden') {
       active.blur();
       this.$('scene')?.focus({ preventScroll: true });
@@ -2431,6 +2431,9 @@ export class UI {
   setHubTab(tab) {
     const valid = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
     if (!valid.includes(tab)) return;
+    if (tab !== 'settings') this._disarmResetAll?.();
+    const focusedPane = document.activeElement?.closest('.hub-pane');
+    const focusLeavesPane = focusedPane && focusedPane.dataset.hubPane !== tab;
     this.hubTab = tab;
     const focusedTab = document.activeElement?.closest('.hub-tab');
     const body = this.$('hubBody');
@@ -2441,7 +2444,9 @@ export class UI {
       btn.tabIndex = active ? 0 : -1;
       if (active) {
         body?.setAttribute('aria-labelledby', btn.id);
-        if (focusedTab && this.panel.contains(focusedTab)) btn.focus({ preventScroll: true });
+        if ((focusedTab && this.panel.contains(focusedTab)) || focusLeavesPane) {
+          btn.focus({ preventScroll: true });
+        }
       }
     });
     this.panel?.querySelectorAll('.hub-pane').forEach((pane) => {

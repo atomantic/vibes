@@ -86,7 +86,7 @@ export class Menu {
     });
     this.titleEl.addEventListener('keydown', e => {
       if (e.code === 'Escape' && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
-      if (e.code.startsWith('Arrow')) {
+      if (e.code.startsWith('Arrow') && !this.titleEl.classList.contains('show-controls')) {
         e.preventDefault();
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
@@ -110,7 +110,8 @@ export class Menu {
     document.addEventListener('fullscreenchange', () => this._syncFullscreen());
     this.pauseEl?.addEventListener('click', (e) => { if (e.target === this.pauseEl) handlers.onResume(); });
     this.pauseEl?.addEventListener('keydown', (e) => {
-      if (e.code.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (e.code.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey &&
+          !this.pauseEl.classList.contains('show-controls') && e.target !== this._pauseControlsEl) {
         e.preventDefault();
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
@@ -162,15 +163,16 @@ export class Menu {
 
   _showPauseControls(on) {
     this.pauseEl.classList.toggle('show-controls', on);
-    document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', on);
+    const opener = document.getElementById('pauseControlsBtn');
+    opener?.setAttribute('aria-expanded', on);
     if (on) {
-      document.getElementById('pauseControlsBack')?.focus({ preventScroll: true });
-      if (this.pauseEl) this.pauseEl.scrollTop = 0;
+      this.pauseEl.scrollTop = 0;
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
+      (this._pauseControlsEl || document.getElementById('pauseControlsBack'))?.focus({ preventScroll: true });
       this._syncPauseControlsFade?.();
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
     } else {
-      document.getElementById('pauseControlsBtn')?.focus();
+      opener?.focus();
     }
   }
 

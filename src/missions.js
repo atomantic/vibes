@@ -354,9 +354,9 @@ export const CHAPTERS = [
         label: 'Complete the 4-stage Crystal Synth calibration (H)',
         check: (c) => c.synthCalibrated,
         guide: {
-          where: 'Anywhere via [H] key / topbar SYNTH button, or Survey Lab console',
+          where: 'Anywhere via [H] key, Pause menu, or Survey Lab console',
           steps: [
-            'Press H (or click SYNTH in the top bar) to open the Crystal Harmonic Synth.',
+            'Press H, open Crystal Synth from the Pause menu, or use the Survey Lab console.',
             'Click "Start Signal Calibration (4 Rounds)".',
             'Watch and listen to the illuminated pad sequence, then repeat it with keys 1–5 or by clicking the pads to lock all 4 rounds.',
           ],
