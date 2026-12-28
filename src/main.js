@@ -2758,6 +2758,14 @@ async function build() {
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
     onRoll: () => { if (controls?.mode === 'fly' && !controls.frozen) shuttle?.startRoll(); },
+    onCam: () => {
+      if (controls?.mode === 'fly' && !controls.frozen && shuttle) {
+        shuttle.cockpit = !shuttle.cockpit;
+        shuttle.cam.reset();
+        sound.play('shutter', { gain: 0.35, pitch: shuttle.cockpit ? 1.08 : 0.92 });
+        ui.flash(shuttle.cockpit ? `${ship.spec.shortName} Cockpit View` : `${ship.spec.shortName} Chase Cam`);
+      }
+    },
     onSwapWeapon: () => {
       if (controls?.mode === 'fly' && !controls.frozen && !shuttle?.landed && spaceMiner) {
         const w = spaceMiner.toggleWeapon();
@@ -4713,6 +4721,12 @@ function stepSimulation(dt, fadeDt, t) {
     && (controls.adsActive || controls.touchMissile || controls.keys.has('Digit2'));
   const visorReady = visorAllowed();
   if (!visorReady) controls.adsTouch = false; // walked indoors, say: the button goes, so the visor closes with it
+  if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
+  spaceCombat.update(live, {
+    active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,
+    shuttle,
+    camera,
+  });
   ui.setTouchContext({
     visorReady: visorReady && !controls.frozen,
     visorOn: controls.adsTouch,
@@ -4723,12 +4737,8 @@ function stepSimulation(dt, fadeDt, t) {
     roverLights: Boolean(rover?.headlights),
     shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
     shuttleWeapon: spaceMiner?.weapon || 'cannon',
-  });
-  if (deepSpace.active) flySurvey(shuttleAirborne ? live : 0, t);
-  spaceCombat.update(live, {
-    active: shuttleAirborne && !deepSpace.active && !aboard && shuttle.space > 0.35,
-    shuttle,
-    camera,
+    shuttleCockpit: Boolean(shuttle?.cockpit),
+    shuttleCombat: Boolean(spaceCombat?.engaged),
   });
   if (spaceCombat.engaged && !spaceCombat.flagship.engaged) pip?.react('raiderAlert');
   spaceMiner.update(live, {
