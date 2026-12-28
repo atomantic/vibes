@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   checkCssFile,
@@ -218,5 +219,62 @@ await withFixture(
     assert.equal(invalidErrs.length, 4, `expected 4 errors, got:\n${invalidErrs.join('\n')}`);
   },
 );
+
+// 8. Python isolated mode (-I) sentinel and separately owned pycache prefix
+await withFixture(
+  {
+    'py_compile.py': 'raise RuntimeError("shadow executed")\n',
+    'ok.py': 'def ok():\n    return 1\n',
+  },
+  ({ root }) => {
+    const sentinel = join(root, 'shadow-ran');
+    writeFileSync(
+      join(root, 'py_compile.py'),
+      `import pathlib\npathlib.Path(${JSON.stringify(sentinel)}).write_text("ran")\nraise RuntimeError("shadow")\n`,
+    );
+    const prevCwd = process.cwd();
+    process.chdir(root);
+    try {
+      const res = checkPythonFiles([join(root, 'ok.py')], {
+        root,
+        env: { ...process.env, PYTHONPATH: root, PYTHONSTARTUP: join(root, 'py_compile.py') },
+      });
+      assert.deepEqual(res.errors, []);
+      assert.equal(existsSync(sentinel), false, 'shadow py_compile.py must not execute');
+      assert.equal(existsSync(join(root, '__pycache__')), false, 'must not create __pycache__ in root');
+      assert.equal(existsSync(join(root, '.pycache')), false, 'must not create .pycache in root');
+    } finally {
+      process.chdir(prevCwd);
+    }
+  },
+);
+
+// 9. Importing check.mjs or invoking --files mode must not eagerly walk unrelated checkout directories
+if (process.platform !== 'win32') {
+  const iso = mkdtempSync(join(tmpdir(), 'solistation-check-lazy-'));
+  const unreadableSrc = join(iso, 'src', 'unreadable');
+  try {
+    mkdirSync(join(iso, 'scripts'), { recursive: true });
+    mkdirSync(unreadableSrc, { recursive: true });
+    mkdirSync(join(iso, 'staged'), { recursive: true });
+    copyFileSync(resolve(import.meta.dirname, '..', 'scripts', 'check.mjs'), join(iso, 'scripts', 'check.mjs'));
+    writeFileSync(join(iso, 'staged', 'ok.js'), 'export const a = 1;\n');
+    chmodSync(unreadableSrc, 0o000);
+
+    const res = spawnSync(
+      process.execPath,
+      [join(iso, 'scripts', 'check.mjs'), '--files', join(iso, 'staged'), '--', 'ok.js'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(
+      res.status,
+      0,
+      `--files mode must not eagerly walk sibling src/: status=${res.status} stderr=${res.stderr}`,
+    );
+  } finally {
+    chmodSync(unreadableSrc, 0o755);
+    rmSync(iso, { recursive: true, force: true });
+  }
+}
 
 console.log('check.mjs static export checker regressions ok');

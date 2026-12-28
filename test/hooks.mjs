@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -224,7 +225,7 @@ try {
   writePkg('node -e "process.exit(0)"', 'node -e "process.exit(0)"');
   writeFileSync(join(repo, 'ok.mjs'), 'export const answer = 42;\n');
   writeFileSync(join(repo, 'README.md'), '# test\n');
-  git(repo, ['add', 'package.json', 'ok.mjs', 'README.md', '.githooks']);
+  git(repo, ['add', 'package.json', 'ok.mjs', 'README.md', '.githooks', 'scripts/check.mjs']);
   const okCommit = git(repo, ['commit', '-m', 'chore: initial commit']);
   check('pre-commit allows valid staged .mjs files', okCommit.status === 0, okCommit.stderr);
 
@@ -357,6 +358,192 @@ try {
     'pre-commit Python validation leaves no __pycache__ in working tree',
     !existsSync(join(repo, 'scripts', '__pycache__')) && !existsSync(join(repo, '__pycache__'))
   );
+
+  // 5d-2. pre-commit is independent of mutable unstaged scripts/check.mjs and unrelated checkout files
+  const unreadableDir = join(repo, 'src', 'unreadable-dir');
+  mkdirSync(unreadableDir, { recursive: true });
+  writeFileSync(join(repo, 'src', 'unstaged-broken.js'), 'export const broken = (\n');
+  if (process.platform !== 'win32') chmodSync(unreadableDir, 0o000);
+  try {
+    // Unstaged syntax damage in scripts/check.mjs must NOT block a valid staged file
+    writeFileSync(join(repo, 'scripts', 'check.mjs'), 'export const broken = (\n');
+    writeFileSync(join(repo, 'staged-valid-despite-checker-damage.js'), 'export const ok = 1;\n');
+    git(repo, ['add', 'staged-valid-despite-checker-damage.js']);
+    const validDespiteDamage = git(repo, ['commit', '-m', 'test: valid staged despite unstaged checker damage']);
+    check(
+      'pre-commit ignores unstaged syntax damage in working-tree scripts/check.mjs',
+      validDespiteDamage.status === 0,
+      `status=${validDespiteDamage.status} stderr=${validDespiteDamage.stderr}`
+    );
+
+    // Unstaged bypass (process.exit(0)) in scripts/check.mjs must NOT allow invalid staged files
+    writeFileSync(join(repo, 'scripts', 'check.mjs'), '#!/usr/bin/env node\nprocess.exit(0);\n');
+    writeFileSync(join(repo, 'staged-invalid-despite-bypass.js'), 'export const bad = (\n');
+    git(repo, ['add', 'staged-invalid-despite-bypass.js']);
+    const blockedJsBypass = git(repo, ['commit', '-m', 'test: invalid staged JS despite unstaged bypass']);
+    check(
+      'pre-commit blocks invalid staged JS despite unstaged working-tree checker bypass',
+      blockedJsBypass.status !== 0,
+      `status=${blockedJsBypass.status} stderr=${blockedJsBypass.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'staged-invalid-despite-bypass.js']);
+    rmSync(join(repo, 'staged-invalid-despite-bypass.js'));
+
+    writeFileSync(join(repo, 'staged-invalid-despite-bypass.json'), '{"bad": }\n');
+    git(repo, ['add', 'staged-invalid-despite-bypass.json']);
+    const blockedJsonBypass = git(repo, ['commit', '-m', 'test: invalid staged JSON despite unstaged bypass']);
+    check(
+      'pre-commit blocks invalid staged JSON despite unstaged working-tree checker bypass',
+      blockedJsonBypass.status !== 0,
+      `status=${blockedJsonBypass.status} stderr=${blockedJsonBypass.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'staged-invalid-despite-bypass.json']);
+    rmSync(join(repo, 'staged-invalid-despite-bypass.json'));
+  } finally {
+    if (process.platform !== 'win32') chmodSync(unreadableDir, 0o755);
+    rmSync(unreadableDir, { recursive: true, force: true });
+    rmSync(join(repo, 'src', 'unstaged-broken.js'), { force: true });
+    git(repo, ['checkout', '--', 'scripts/check.mjs']);
+  }
+
+  // 5d-3. Python isolated mode (-I) sentinel: repo-root py_compile.py / PYTHONPATH must not execute
+  const pyShadowSentinel = join(base, 'py-shadow-ran');
+  const shadowCode = [
+    'import pathlib',
+    `pathlib.Path(${JSON.stringify(pyShadowSentinel)}).write_text("shadow")`,
+    'raise RuntimeError("shadow module executed")',
+    '',
+  ].join('\n');
+  writeFileSync(join(repo, 'py_compile.py'), shadowCode);
+  writeFileSync(join(repo, 'sitecustomize.py'), shadowCode);
+  const shadowEnv = {
+    ...cleanEnv,
+    PYTHONPATH: repo,
+    PYTHONSTARTUP: join(repo, 'py_compile.py'),
+  };
+  try {
+    writeFileSync(join(repo, 'scripts', 'isolated_ok.py'), 'def isolated():\n    return 7\n');
+    git(repo, ['add', 'scripts/isolated_ok.py']);
+    const isolatedOk = git(repo, ['commit', '-m', 'test: isolated python valid'], { env: shadowEnv });
+    check(
+      'pre-commit runs python3 in isolated mode without executing repo py_compile.py shadow',
+      isolatedOk.status === 0 && !existsSync(pyShadowSentinel),
+      `status=${isolatedOk.status} sentinel=${existsSync(pyShadowSentinel)} stderr=${isolatedOk.stderr}`
+    );
+
+    writeFileSync(join(repo, 'scripts', 'isolated_bad.py'), 'def broken(:\n    pass\n');
+    git(repo, ['add', 'scripts/isolated_bad.py']);
+    const isolatedBad = git(repo, ['commit', '-m', 'test: isolated python invalid'], { env: shadowEnv });
+    check(
+      'pre-commit catches invalid Python in isolated mode without shadow execution',
+      isolatedBad.status !== 0 && !existsSync(pyShadowSentinel),
+      `status=${isolatedBad.status} sentinel=${existsSync(pyShadowSentinel)} stderr=${isolatedBad.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'scripts/isolated_bad.py']);
+    rmSync(join(repo, 'scripts', 'isolated_bad.py'));
+  } finally {
+    rmSync(join(repo, 'py_compile.py'), { force: true });
+    rmSync(join(repo, 'sitecustomize.py'), { force: true });
+  }
+
+  // 5d-4. Symlinks (new and converted type-change T), unmerged entries, and unusual filenames
+  if (process.platform !== 'win32') {
+    // New symlink (.js and .json) must be rejected
+    symlinkSync('ok.mjs', join(repo, 'new-symlink.js'));
+    git(repo, ['add', 'new-symlink.js']);
+    const newJsLinkRes = git(repo, ['commit', '-m', 'test: new js symlink']);
+    check(
+      'pre-commit rejects newly staged JS symlink (mode 120000)',
+      newJsLinkRes.status !== 0 && newJsLinkRes.stderr.includes('120000'),
+      `status=${newJsLinkRes.status} stderr=${newJsLinkRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'new-symlink.js']);
+    unlinkSync(join(repo, 'new-symlink.js'));
+
+    symlinkSync('package.json', join(repo, 'new-symlink.json'));
+    git(repo, ['add', 'new-symlink.json']);
+    const newJsonLinkRes = git(repo, ['commit', '-m', 'test: new json symlink']);
+    check(
+      'pre-commit rejects newly staged JSON symlink (mode 120000)',
+      newJsonLinkRes.status !== 0 && newJsonLinkRes.stderr.includes('120000'),
+      `status=${newJsonLinkRes.status} stderr=${newJsonLinkRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'new-symlink.json']);
+    unlinkSync(join(repo, 'new-symlink.json'));
+
+    // Converted symlink (regular file -> symlink, type change T) must be rejected
+    writeFileSync(join(repo, 'convertible.js'), 'export const regular = true;\n');
+    writeFileSync(join(repo, 'convertible.css'), 'body { color: #000; }\n');
+    git(repo, ['add', 'convertible.js', 'convertible.css']);
+    const convInit = git(repo, ['commit', '-m', 'test: add convertible files']);
+    check('pre-commit allows initial regular convertible files', convInit.status === 0, convInit.stderr);
+
+    unlinkSync(join(repo, 'convertible.js'));
+    symlinkSync('ok.mjs', join(repo, 'convertible.js'));
+    git(repo, ['add', 'convertible.js']);
+    const convJsLinkRes = git(repo, ['commit', '-m', 'test: convert js to symlink']);
+    check(
+      'pre-commit rejects regular JS file converted to symlink (type change T)',
+      convJsLinkRes.status !== 0 && convJsLinkRes.stderr.includes('120000'),
+      `status=${convJsLinkRes.status} stderr=${convJsLinkRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'convertible.js']);
+    git(repo, ['checkout', '--', 'convertible.js']);
+
+    unlinkSync(join(repo, 'convertible.css'));
+    symlinkSync('README.md', join(repo, 'convertible.css'));
+    git(repo, ['add', 'convertible.css']);
+    const convCssLinkRes = git(repo, ['commit', '-m', 'test: convert css to symlink']);
+    check(
+      'pre-commit rejects regular CSS file converted to symlink (type change T)',
+      convCssLinkRes.status !== 0 && convCssLinkRes.stderr.includes('120000'),
+      `status=${convCssLinkRes.status} stderr=${convCssLinkRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'convertible.css']);
+    git(repo, ['checkout', '--', 'convertible.css']);
+
+    // Unmerged index entry must be rejected fail-closed by the hook itself
+    const blobOid = git(repo, ['hash-object', '-w', '--stdin'], { input: 'export const x = 1;\n' }).stdout.trim();
+    git(repo, ['update-index', '--index-info'], {
+      input: `100644 ${blobOid} 2\tunmerged.js\n100644 ${blobOid} 3\tunmerged.js\n`,
+    });
+    const unmergedHookRes = run(join(repo, '.githooks', 'pre-commit'), [], { cwd: repo });
+    check(
+      'pre-commit rejects unmerged index entries fail-closed',
+      unmergedHookRes.status !== 0 && unmergedHookRes.stderr.includes('unmerged'),
+      `status=${unmergedHookRes.status} stderr=${unmergedHookRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', 'unmerged.js']);
+
+    // Unusual NUL-safe filenames (leading dash, spaces/quotes, glob chars, embedded newline)
+    const unusualCases = [
+      { label: 'leading-dash .js', name: '-dash.js', valid: 'export const d = 1;\n', invalid: 'export const d = (\n' },
+      { label: 'spaces & quotes .json', name: 'space \'q\' "d".json', valid: '{"ok": true}\n', invalid: '{"ok": }\n' },
+      { label: 'glob chars .py', name: 'glob[1]*?.py', valid: 'def f():\n    return 1\n', invalid: 'def f(:\n    pass\n' },
+      { label: 'newline in filename .mjs', name: 'line1\nline2.mjs', valid: 'export const nl = 1;\n', invalid: 'export const nl = (\n' },
+    ];
+    for (const uc of unusualCases) {
+      const absPath = join(repo, uc.name);
+      writeFileSync(absPath, uc.invalid);
+      git(repo, ['--literal-pathspecs', 'add', '--', uc.name]);
+      const badUnusual = git(repo, ['commit', '-m', `test: invalid ${uc.label}`]);
+      check(
+        `pre-commit blocks invalid unusual filename (${uc.label})`,
+        badUnusual.status !== 0,
+        `status=${badUnusual.status} stderr=${badUnusual.stderr}`
+      );
+      git(repo, ['--literal-pathspecs', 'reset', 'HEAD', '--', uc.name]);
+
+      writeFileSync(absPath, uc.valid);
+      git(repo, ['--literal-pathspecs', 'add', '--', uc.name]);
+      const goodUnusual = git(repo, ['commit', '-m', `test: valid ${uc.label}`]);
+      check(
+        `pre-commit allows valid unusual filename (${uc.label})`,
+        goodUnusual.status === 0,
+        `status=${goodUnusual.status} stderr=${goodUnusual.stderr}`
+      );
+    }
+  }
 
   // 5e. Missing python3 warns without failing outside CI, and fails when CI is set
   if (process.platform !== 'win32') {

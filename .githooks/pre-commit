@@ -1,14 +1,12 @@
 #!/usr/bin/env sh
 set -eu
 
-staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR -- \
-  '*.js' '*.mjs' '*.cjs' '*.json' '*.webmanifest' '*.css' '*.py' '.githooks/*')
-if [ -z "$staged" ]; then
+repo_root=$(git rev-parse --show-toplevel)
+
+if git -C "$repo_root" diff --cached --quiet --diff-filter=ACMRTU -- \
+  '*.js' '*.mjs' '*.cjs' '*.json' '*.webmanifest' '*.css' '*.py' '.githooks/*'; then
   exit 0
 fi
-
-repo_root=$(git rev-parse --show-toplevel)
-validator="$repo_root/scripts/check.mjs"
 
 tmp_base=${TMPDIR:-/tmp}
 tmp_dir=$(mktemp -d "${tmp_base%/}/solistation-pre-commit.XXXXXX")
@@ -17,46 +15,59 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-if git cat-file -e :package.json 2>/dev/null; then
-  git show :package.json > "$tmp_dir/package.json"
-fi
-
-failed=0
-set --
-old_ifs=$IFS
-IFS='
-'
-set -f
-for file in $staged; do
-  IFS=$old_ifs
-  target="$tmp_dir/$file"
-  mkdir -p -- "$(dirname -- "$target")"
-  if ! git show ":$file" > "$target"; then
-    failed=1
-    continue
-  fi
-  case "$file" in
-    .githooks/*)
-      if ! sh -n "$target"; then
-        printf 'FAIL %s: shell syntax check failed\n' "$file" >&2
-        failed=1
-      fi
-      ;;
-    *)
-      set -- "$@" "$file"
+validator="$tmp_dir/check.mjs"
+validator_entry=$(git -C "$repo_root" ls-files -s -- scripts/check.mjs)
+if [ -n "$validator_entry" ]; then
+  case "$validator_entry" in
+    *'
+'*)
+      printf '%s\n' 'FAIL scripts/check.mjs: unmerged or multiple index entries' >&2
+      printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+      exit 1
       ;;
   esac
-done
-set +f
-IFS=$old_ifs
-
-if [ "$#" -gt 0 ]; then
-  if ! node "$validator" --files "$tmp_dir" -- "$@"; then
-    failed=1
+  set -f
+  set -- $validator_entry
+  set +f
+  v_mode=${1:-}
+  v_oid=${2:-}
+  v_stage=${3:-}
+  if [ "$v_stage" != "0" ] || { [ "$v_mode" != "100644" ] && [ "$v_mode" != "100755" ]; }; then
+    printf '%s\n' "FAIL scripts/check.mjs: unsupported index entry (mode=${v_mode:-missing} stage=${v_stage:-missing})" >&2
+    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+    exit 1
+  fi
+  if ! git -C "$repo_root" cat-file blob "$v_oid" > "$validator"; then
+    printf '%s\n' 'FAIL scripts/check.mjs: failed to read staged validator blob' >&2
+    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+    exit 1
+  fi
+else
+  head_entry=$(git -C "$repo_root" ls-tree HEAD -- scripts/check.mjs 2>/dev/null || true)
+  if [ -z "$head_entry" ]; then
+    printf '%s\n' 'FAIL scripts/check.mjs: validator blob missing from git index and HEAD' >&2
+    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+    exit 1
+  fi
+  set -f
+  set -- $head_entry
+  set +f
+  h_mode=${1:-}
+  h_type=${2:-}
+  h_oid=${3:-}
+  if [ "$h_type" != "blob" ] || { [ "$h_mode" != "100644" ] && [ "$h_mode" != "100755" ]; }; then
+    printf '%s\n' "FAIL scripts/check.mjs: unsupported HEAD entry (mode=${h_mode:-missing} type=${h_type:-missing})" >&2
+    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+    exit 1
+  fi
+  if ! git -C "$repo_root" cat-file blob "$h_oid" > "$validator"; then
+    printf '%s\n' 'FAIL scripts/check.mjs: failed to read HEAD validator blob' >&2
+    printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
+    exit 1
   fi
 fi
 
-if [ "$failed" -ne 0 ]; then
+if ! node "$validator" --staged; then
   printf '%s\n' 'pre-commit: syntax check failed. Fix the errors above before committing.' >&2
   exit 1
 fi
