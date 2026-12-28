@@ -121,29 +121,31 @@ jobs:
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # main advanced past GITHUB_SHA. Check whether any intervening change is
-          # deploy-relevant (i.e. outside on.push.paths-ignore); if only ignored
-          # docs/metadata files changed, no newer push workflow will deploy them.
-          compare_out="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${head_sha}" --jq '
-            "\(.status)\t\(.ahead_by)\t\(.total_commits)\t\(.files | length)",
-            (.files[]? | .filename, (.previous_filename // empty))
-          ')"
-          IFS=$'\t' read -r status ahead_by total_commits files_count <<< "$(printf '%s\n' "$compare_out" | head -n 1)"
-          if [[ ! "$ahead_by" =~ ^[0-9]+$ || ! "$total_commits" =~ ^[0-9]+$ || ! "$files_count" =~ ^[0-9]+$ ]]; then
-            echo "::error::Failed to parse compare response for ${GITHUB_SHA}...${head_sha}"
-            exit 1
+          # main advanced past GITHUB_SHA. Fetch commit/tree metadata (no blobs)
+          # and inspect every intervening mainline commit without Compare API
+          # file/commit truncation limits. If only paths-ignore files changed
+          # (including cancelling docs-only pushes with an empty net diff), no
+          # newer push workflow will deploy them.
+          server_url="${GITHUB_SERVER_URL:-https://github.com}"
+          repo_url="${server_url}/${GITHUB_REPOSITORY}.git"
+          basic_auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          tmp_git="$(mktemp -d)"
+          trap 'rm -rf "$tmp_git"' EXIT
+          git init --bare -q "$tmp_git"
+          git -C "$tmp_git" remote add origin "$repo_url"
+          GIT_TERMINAL_PROMPT=0 \
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.${server_url}/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}" \
+            git -C "$tmp_git" fetch --quiet --no-tags --filter=blob:none origin "$head_sha"
+          if ! git -C "$tmp_git" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null \
+            || ! git -C "$tmp_git" merge-base --is-ancestor "$GITHUB_SHA" "$head_sha"; then
+            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha})."
           fi
-          if [ "$status" != "ahead" ]; then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha}; status: ${status})."
-          fi
-          if (( total_commits > 250 || files_count >= 300 )); then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is too far behind refs/heads/main (${head_sha}; ${total_commits} commits, ${files_count} files)."
-          fi
-          if (( files_count == 0 )); then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}) with no net file diff across ${ahead_by} newer commit(s)."
-          fi
+          paths_file="${tmp_git}/changed_paths.nul"
+          git -C "$tmp_git" log --first-parent -m --no-renames --name-only --format='' -z "${GITHUB_SHA}..${head_sha}" > "$paths_file"
           deploy_relevant_file=""
-          while IFS= read -r changed_path; do
+          while IFS= read -r -d '' changed_path; do
             [ -z "$changed_path" ] && continue
             # Keep in sync with on.push.paths-ignore at the top of this workflow.
             case "$changed_path" in
@@ -154,11 +156,11 @@ jobs:
                 break
                 ;;
             esac
-          done < <(printf '%s\n' "$compare_out" | tail -n +2)
+          done < "$paths_file"
           if [ -n "$deploy_relevant_file" ]; then
             skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind deploy-relevant changes on refs/heads/main (${head_sha}; e.g. ${deploy_relevant_file})."
           fi
-          echo "Commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}), but only paths-ignore files changed; proceeding with deploy."
+          echo "Commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}), but no deploy-relevant files changed; proceeding with deploy."
           echo "should_deploy=true" >> "$GITHUB_OUTPUT"
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
