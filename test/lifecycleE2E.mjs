@@ -604,6 +604,118 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   );
   await key('Escape');
   check('lifecycle: closing Command Hub returns focus to the world', !(await visible('panel')) && (await focused()) === 'scene', await focused());
+
+  // Command Hub tab steppers under horizontal overflow: trusted Enter/Space smooth-scrolling
+  // to both limits must keep focus inside #panel, preserve Tab/Shift+Tab wrap, and restore focus on close.
+  const spaceActivate = async () => {
+    const base = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ' ', ...base });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  };
+  const stepHubTabsToLimit = async (btnId, pressFn, dir) => {
+    await ev(`document.getElementById(${JSON.stringify(btnId)}).focus()`);
+    for (let i = 0; i < 8; i++) {
+      if (await ev(`document.getElementById(${JSON.stringify(btnId)}).hidden`)) break;
+      const before = await ev(`document.querySelector('#panel .hub-tabs').scrollLeft`);
+      await ev(`(() => {
+        window.__hubScrollDone = false;
+        const t = document.querySelector('#panel .hub-tabs');
+        t.addEventListener('scrollend', () => { window.__hubScrollDone = true; }, { once: true });
+      })()`);
+      await pressFn();
+      await waitFor(`(() => {
+        const b = document.getElementById(${JSON.stringify(btnId)});
+        const t = document.querySelector('#panel .hub-tabs');
+        const moved = ${dir > 0 ? `t.scrollLeft > ${before} + 2` : `t.scrollLeft < ${before} - 2`};
+        return b.hidden || (window.__hubScrollDone && moved);
+      })()`, `${btnId} smooth scroll step`, 12000);
+    }
+  };
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await ev(`document.getElementById('scene').focus()`);
+    await key('KeyI');
+    await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub at narrow viewport');
+    await waitFor(`(() => { const t = document.querySelector('#panel .hub-tabs'); return t && t.scrollWidth > t.clientWidth + 4 && !document.getElementById('hubTabNext').hidden; })()`, 'Command Hub tab overflow and next stepper');
+    const focusedVisibleInViewport = () => ev(`(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body) return { ok: false, reason: 'body' };
+      const r = a.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const intersectsViewport = r.width > 0 && r.height > 0 && r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh;
+      const tabs = document.querySelector('#panel .hub-tabs');
+      let intersectsTabs = true;
+      if (tabs && tabs.contains(a)) {
+        const tr = tabs.getBoundingClientRect();
+        intersectsTabs = r.left >= tr.left - 1 && r.right <= tr.right + 1;
+      }
+      return {
+        ok: intersectsViewport && intersectsTabs,
+        id: a.id || a.tagName,
+        rect: { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) },
+        viewport: { vw, vh },
+        scrollLeft: tabs ? Math.round(tabs.scrollLeft) : null,
+        maxScroll: tabs ? Math.round(tabs.scrollWidth - tabs.clientWidth) : null,
+        intersectsViewport,
+        intersectsTabs,
+      };
+    })()`);
+    const wrapsPanel = async () => {
+      const n = await ev(`import('/src/focusTrap.js').then((m) => {
+        const f = m.focusableIn(document.getElementById('panel'));
+        window.__ends = [f[0], f[f.length - 1]];
+        f[f.length - 1]?.focus();
+        return f.length;
+      })`);
+      const at = (i) => ev(`(() => { const a = document.activeElement; return { ok: a === window.__ends[${i}], el: a?.id || a?.tagName }; })()`);
+      await key('Tab');
+      const fwd = await at(0);
+      // Focusing an off-screen selected tab scrolls .hub-tabs and can reveal #hubTabPrev
+      // ahead of it in document order; settle scroll listeners and re-anchor Shift+Tab on f[0].
+      await ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+      await ev(`import('/src/focusTrap.js').then((m) => {
+        const f = m.focusableIn(document.getElementById('panel'));
+        window.__ends[1] = f[f.length - 1];
+        f[0]?.focus({ preventScroll: true });
+      })`);
+      await key('Tab', { shift: true });
+      const back = await at(1);
+      return { ok: n > 1 && fwd.ok && back.ok, detail: `${n} tabbable: Tab -> ${fwd.el}, Shift+Tab -> ${back.el}` };
+    };
+    await stepHubTabsToLimit('hubTabNext', activate, 1);
+    await waitFor(`document.getElementById('hubTabNext').hidden && !document.getElementById('hubTabPrev').hidden`, 'hubTabNext hidden at right overflow limit', 8000);
+    const rightFocusIn = await focusIn('panel');
+    const rightFocused = await focused();
+    const rightVis = await focusedVisibleInViewport();
+    const rightWrap = await wrapsPanel();
+    check(
+      'lifecycle: stepping hubTabNext to right limit with Enter keeps visible focus in Hub and preserves Tab wrap',
+      rightFocusIn && rightFocused !== 'BODY' && rightFocused !== 'hubTabNext' && rightVis.ok && rightVis.scrollLeft >= rightVis.maxScroll - 2 && rightWrap.ok,
+      JSON.stringify({ rightFocusIn, rightFocused, rightVis, rightWrap }),
+    );
+
+    await stepHubTabsToLimit('hubTabPrev', spaceActivate, -1);
+    await waitFor(`document.getElementById('hubTabPrev').hidden && !document.getElementById('hubTabNext').hidden`, 'hubTabPrev hidden at left overflow limit', 8000);
+    const leftFocusIn = await focusIn('panel');
+    const leftFocused = await focused();
+    const leftVis = await focusedVisibleInViewport();
+    const leftWrap = await wrapsPanel();
+    check(
+      'lifecycle: stepping hubTabPrev to left limit with Space keeps visible focus in Hub and preserves Tab wrap',
+      leftFocusIn && leftFocused !== 'BODY' && leftFocused !== 'hubTabPrev' && leftVis.ok && leftVis.scrollLeft <= 2 && leftWrap.ok,
+      JSON.stringify({ leftFocusIn, leftFocused, leftVis, leftWrap }),
+    );
+
+    await key('Escape');
+    check(
+      'lifecycle: closing Command Hub after stepper overflow restores focus to the world',
+      !(await visible('panel')) && (await focused()) === 'scene',
+      await focused(),
+    );
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+  }
   for (const [openOther, closeBtn] of [[() => click('codexBtn'), 'codexClose'], [() => ev(`window.__lilac.ui.toggleHelp(true)`), 'helpClose']]) {
     await ev(`window.__lilac.ui.toggleSynth(true)`);
     await click('synthCalibrateBtn');
