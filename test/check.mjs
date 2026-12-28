@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   checkEditorConfig,
@@ -553,5 +553,125 @@ if (process.platform !== 'win32') {
     },
   );
 }
+
+// 17. ES module import and re-export resolution requires root-contained paths with no symlinked ancestors
+//     and never opens outside targets (including regular children behind a symlinked directory or ../ escapes).
+await withFixture(
+  {
+    'linked-dir/child.js': 'export const fromLinkedDir = 1;\nexport default 1;\n',
+    'outside-mod.js': 'export const fromOutside = 2;\nexport default 2;\n',
+  },
+  async ({ root: outsideRoot }) => {
+    await withFixture({}, async ({ root }) => {
+      const outsideRel = relative(join(root, 'src'), join(outsideRoot, 'outside-mod.js')).replace(/\\/g, '/');
+      mkdirSync(join(root, 'src'), { recursive: true });
+      symlinkSync(join(outsideRoot, 'linked-dir'), join(root, 'src/linked'));
+
+      const reexporterPath = join(root, 'src/reexporter.js');
+      const importerPath = join(root, 'src/importer.js');
+      writeFileSync(
+        reexporterPath,
+        [
+          "export * from './linked/child.js';",
+          `export * from '${outsideRel}';`,
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        importerPath,
+        [
+          "import { fromLinkedDir } from './linked/child.js';",
+          `import { fromOutside } from '${outsideRel}';`,
+          "import { fromLinkedDir as reLinked, fromOutside as reOutside } from './reexporter.js';",
+          "export const dyn = () => Promise.all([import('./linked/child.js'), import('" + outsideRel + "'), import('/src/linked/child.js')]);",
+          'export const sum = fromLinkedDir + fromOutside + reLinked + reOutside;',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const { jsFiles } = discoverJsFiles(root);
+      assert.deepEqual(
+        jsFiles.map((p) => p.slice(root.length + 1)),
+        ['src/importer.js', 'src/reexporter.js'],
+      );
+
+      const errs = checkEsModules(jsFiles, {}, { root });
+      assert.ok(
+        errs.some((e) => e.includes('src/importer.js') && e.includes('broken relative import "./linked/child.js"')),
+        `expected broken relative import for symlinked directory child, got:\n${errs.join('\n')}`,
+      );
+      assert.ok(
+        errs.some((e) => e.includes('src/importer.js') && e.includes(`broken relative import "${outsideRel}"`)),
+        `expected broken relative import for outside-relative path, got:\n${errs.join('\n')}`,
+      );
+      assert.ok(
+        errs.some((e) => e.includes('src/reexporter.js') && e.includes('broken relative export "./linked/child.js"')),
+        `expected broken relative export for symlinked directory child, got:\n${errs.join('\n')}`,
+      );
+      assert.ok(
+        errs.some((e) => e.includes('src/reexporter.js') && e.includes(`broken relative export "${outsideRel}"`)),
+        `expected broken relative export for outside-relative path, got:\n${errs.join('\n')}`,
+      );
+      assert.ok(
+        errs.some((e) => e.includes('src/importer.js') && e.includes('"./reexporter.js" does not export "fromLinkedDir"')),
+        `expected reexporter not to read symlinked directory child exports, got:\n${errs.join('\n')}`,
+      );
+      assert.ok(
+        errs.some((e) => e.includes('src/importer.js') && e.includes('"./reexporter.js" does not export "fromOutside"')),
+        `expected reexporter not to read outside-relative exports, got:\n${errs.join('\n')}`,
+      );
+    });
+
+    // Prove outside targets are never opened by pointing both paths at FIFOs (opening a FIFO without a writer blocks).
+    if (process.platform !== 'win32') {
+      await withFixture({}, async ({ root: fifoOutsideRoot }) => {
+        const linkedFifoDir = join(fifoOutsideRoot, 'fifo-linked-dir');
+        mkdirSync(linkedFifoDir, { recursive: true });
+        const linkedFifo = join(linkedFifoDir, 'child.js');
+        const outsideFifo = join(fifoOutsideRoot, 'outside-pipe.js');
+        for (const fifoPath of [linkedFifo, outsideFifo]) {
+          const res = spawnSync('mkfifo', [fifoPath], { encoding: 'utf8' });
+          assert.equal(res.status, 0, `mkfifo failed for ${fifoPath}: ${res.stderr}`);
+        }
+
+        await withFixture({}, ({ root }) => {
+          const outsideFifoRel = relative(join(root, 'src'), outsideFifo).replace(/\\/g, '/');
+          mkdirSync(join(root, 'src'), { recursive: true });
+          symlinkSync(linkedFifoDir, join(root, 'src/linked'));
+
+          writeFileSync(
+            join(root, 'src/reexporter.js'),
+            [
+              "export * from './linked/child.js';",
+              `export * from '${outsideFifoRel}';`,
+              '',
+            ].join('\n'),
+            'utf8',
+          );
+          writeFileSync(
+            join(root, 'src/importer.js'),
+            [
+              "import { a } from './linked/child.js';",
+              `import { b } from '${outsideFifoRel}';`,
+              "import { c } from './reexporter.js';",
+              'export const value = a + b + c;',
+              '',
+            ].join('\n'),
+            'utf8',
+          );
+
+          const { jsFiles } = discoverJsFiles(root);
+          const errs = checkEsModules(jsFiles, {}, { root });
+          assert.ok(errs.some((e) => e.includes('src/importer.js') && e.includes('broken relative import "./linked/child.js"')), errs.join('\n'));
+          assert.ok(errs.some((e) => e.includes('src/importer.js') && e.includes(`broken relative import "${outsideFifoRel}"`)), errs.join('\n'));
+          assert.ok(errs.some((e) => e.includes('src/reexporter.js') && e.includes('broken relative export "./linked/child.js"')), errs.join('\n'));
+          assert.ok(errs.some((e) => e.includes('src/reexporter.js') && e.includes(`broken relative export "${outsideFifoRel}"`)), errs.join('\n'));
+        });
+      });
+    }
+  },
+);
 
 console.log('check.mjs static checker tests ok');

@@ -12,7 +12,7 @@
 // - .editorconfig formatting validation across non-binary text files
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, extname, join, relative, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -45,6 +45,24 @@ function isRegularFile(filePath) {
   } catch {
     return false;
   }
+}
+
+function isContainedRegularFile(filePath, root = ROOT) {
+  const resolvedRoot = resolve(root);
+  const resolvedPath = resolve(filePath);
+  const relPath = relative(resolvedRoot, resolvedPath);
+  if (!relPath || relPath === '..' || relPath.startsWith(`..${sep}`) || isAbsolute(relPath)) {
+    return false;
+  }
+  if (!isRealDirectory(resolvedRoot)) return false;
+  const parts = relPath.split(sep);
+  let current = resolvedRoot;
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = join(current, parts[i]);
+    if (!isRealDirectory(current)) return false;
+  }
+  current = join(current, parts[parts.length - 1]);
+  return isRegularFile(current);
 }
 
 function walkFiles(dir, pattern, out = []) {
@@ -309,7 +327,7 @@ export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inher
   async function worker() {
     while (idx < files.length) {
       const file = files[idx++];
-      if (!isRegularFile(file)) continue;
+      if (!isContainedRegularFile(file, root)) continue;
       const status = await new Promise((res) => {
         const child = spawn(process.execPath, ['--check', file], { stdio });
         child.on('close', (code) => res(code ?? 1));
@@ -442,12 +460,14 @@ export function checkJsonAndManifest({ root = ROOT, report, requiredFiles = REQU
 
 // 4. ES module import/export and unused named import checks.
 const fileCache = new Map();
-function getJsData(filePath) {
-  let data = fileCache.get(filePath);
+function getJsData(filePath, root = ROOT) {
+  const normalized = resolve(filePath);
+  if (!isContainedRegularFile(normalized, root)) return null;
+  let data = fileCache.get(normalized);
   if (!data) {
-    const src = readFileSync(filePath, 'utf8');
+    const src = readFileSync(normalized, 'utf8');
     data = { src, masked: maskJs(src) };
-    fileCache.set(filePath, data);
+    fileCache.set(normalized, data);
   }
   return data;
 }
@@ -525,12 +545,17 @@ function stripJsComments(src) {
 }
 
 const exportCache = new Map();
-function getModuleExports(filePath, visiting = new Set()) {
-  if (exportCache.has(filePath)) return exportCache.get(filePath);
-  if (visiting.has(filePath)) return { names: new Set(), hasDefault: false, hasDynamicStar: false, lines: new Map() };
-  visiting.add(filePath);
+function getModuleExports(filePath, visiting = new Set(), root = ROOT) {
+  const empty = { names: new Set(), hasDefault: false, hasDynamicStar: false, lines: new Map() };
+  const normalized = resolve(filePath);
+  if (!isContainedRegularFile(normalized, root)) return empty;
+  if (exportCache.has(normalized)) return exportCache.get(normalized);
+  if (visiting.has(normalized)) return empty;
+  visiting.add(normalized);
 
-  const { src, masked } = getJsData(filePath);
+  const jsData = getJsData(normalized, root);
+  if (!jsData) return empty;
+  const { src, masked } = jsData;
   const names = new Set();
   const lines = new Map();
   let hasDefault = false;
@@ -591,9 +616,9 @@ function getModuleExports(filePath, visiting = new Set()) {
     const qEnd = qStart + m[2].length + 1;
     const spec = src.slice(qStart + 1, qEnd);
     if (spec.startsWith('./') || spec.startsWith('../')) {
-      const target = resolve(dirname(filePath), spec);
-      if (isRegularFile(target)) {
-        const sub = getModuleExports(target, visiting);
+      const target = resolve(dirname(normalized), spec);
+      if (isContainedRegularFile(target, root)) {
+        const sub = getModuleExports(target, visiting, root);
         for (const n of sub.names) recordName(n, m.index + m[0].indexOf('export'));
         if (sub.hasDynamicStar) hasDynamicStar = true;
       }
@@ -603,7 +628,7 @@ function getModuleExports(filePath, visiting = new Set()) {
   }
 
   const result = { names, hasDefault, hasDynamicStar, lines };
-  exportCache.set(filePath, result);
+  exportCache.set(normalized, result);
   return result;
 }
 
@@ -739,7 +764,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
     } else if (spec.startsWith('/src/')) {
       resolved = resolve(root, spec.slice(1));
     }
-    if (resolved && isRegularFile(resolved)) return resolved;
+    if (resolved && isContainedRegularFile(resolved, root)) return resolved;
     return null;
   };
 
@@ -753,8 +778,10 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
   };
 
   for (const file of files) {
-    if (file.endsWith('.cjs') || !isRegularFile(file)) continue;
-    const { src, masked } = getJsData(file);
+    if (file.endsWith('.cjs') || !isContainedRegularFile(file, root)) continue;
+    const jsData = getJsData(file, root);
+    if (!jsData) continue;
+    const { src, masked } = jsData;
     const isBrowserModule = file.startsWith(srcRoot) || file === swPath;
 
     const importSpans = [];
@@ -786,7 +813,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       let localTarget = null;
       if (spec.startsWith('./') || spec.startsWith('../')) {
         const resolved = resolve(dirname(file), spec);
-        if (!isRegularFile(resolved)) {
+        if (!isContainedRegularFile(resolved, root)) {
           onFail(file, `line ${line}: broken relative ${kind} "${spec}"`);
         } else {
           localTarget = resolved;
@@ -804,7 +831,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       if (braceMatch) {
         const items = parseNamedList(braceMatch[1]);
         if (localTarget) {
-          const targetExports = getModuleExports(localTarget);
+          const targetExports = getModuleExports(localTarget, new Set(), root);
           for (const item of items) {
             markExport(localTarget, item.exported, file);
             const exists = item.exported === 'default'
@@ -825,7 +852,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       // Check default import against local target
       if (kind === 'import' && localTarget && clause && !clause.startsWith('{') && !clause.startsWith('*')) {
         markExport(localTarget, 'default', file);
-        const targetExports = getModuleExports(localTarget);
+        const targetExports = getModuleExports(localTarget, new Set(), root);
         if (!targetExports.hasDefault) {
           onFail(file, `line ${line}: "${spec}" does not have a default export`);
         }
@@ -888,9 +915,9 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
 
   // Flag unreferenced exports in src/*.js modules
   for (const file of files) {
-    if (!file.startsWith(srcRoot) || !file.endsWith('.js')) continue;
+    if (!file.startsWith(srcRoot) || !file.endsWith('.js') || !isContainedRegularFile(file, root)) continue;
     if (wildcardReferenced.has(file)) continue;
-    const exports = getModuleExports(file);
+    const exports = getModuleExports(file, new Set(), root);
     const refs = referencedExports.get(file);
     for (const name of exports.names) {
       if (!refs || !refs.has(name)) {
@@ -1017,7 +1044,7 @@ export function checkPythonFiles({ root = ROOT, report, ci = Boolean(process.env
   const pycachePrefix = join(process.env.TMPDIR || '/tmp', 'solistation-pycache');
   const env = { ...process.env, PYTHONPYCACHEPREFIX: pycachePrefix };
   for (const pyFile of pyFiles) {
-    if (!isRegularFile(pyFile)) continue;
+    if (!isContainedRegularFile(pyFile, root)) continue;
     const res = spawnSync('python3', ['-m', 'py_compile', pyFile], {
       encoding: 'utf8',
       env,
@@ -1048,7 +1075,7 @@ export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.
   if (shellFiles.length === 0) return { count: 0, errors: localErrors };
 
   for (const shellFile of shellFiles) {
-    if (!isRegularFile(shellFile)) continue;
+    if (!isContainedRegularFile(shellFile, root)) continue;
     const res = spawnSync(shellBin, ['-n', shellFile], {
       encoding: 'utf8',
     });
@@ -1192,7 +1219,7 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
   for (const file of allFiles) {
     const ext = extname(file).toLowerCase();
     if (BINARY_EXTENSIONS.has(ext)) continue;
-    if (!isRegularFile(file)) continue;
+    if (!isContainedRegularFile(file, root)) continue;
 
     const buf = readFileSync(file);
     if (buf.includes(0)) continue;
