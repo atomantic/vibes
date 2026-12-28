@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp } from './util.js';
-import { ORBIT } from './starship.js';
+import { ORBIT } from './worldData.js';
 import { ROOM } from './room.js';
 import { circuitMedal } from './circuitMedal.js';
 
@@ -13,6 +13,8 @@ export class GravOrbSystem {
     this.onScore = onScore;
     this.orbs = [];
 
+    const starshipParent = starshipInterior || new THREE.Group();
+    this._starshipParent = starshipParent;
     const specs = [
       {
         id: 'orb-bay',
@@ -28,7 +30,7 @@ export class GravOrbSystem {
       {
         id: 'orb-concourse',
         realm: 'aboard',
-        parent: starshipInterior,
+        parent: starshipParent,
         zone: 'concourse',
         offset: new THREE.Vector3(ORBIT.x, ORBIT.y, ORBIT.z),
         home: new THREE.Vector3(-0.6, 0.55, 0.2),
@@ -113,6 +115,16 @@ export class GravOrbSystem {
       });
     }
     this._syncWorldPositions();
+  }
+
+  attachStarshipInterior(interior) {
+    if (!interior || this._starshipParent === interior) return;
+    for (const o of this.orbs) {
+      if (o.realm !== 'aboard') continue;
+      interior.add(o.group, o.hoopMesh, o.burstMesh);
+      o.parent = interior;
+    }
+    this._starshipParent = interior;
   }
 
   _syncWorldPositions() {

@@ -51,13 +51,67 @@ function readAccessor(gltf, bin, accessorIndex) {
   return { array, itemSize, normalized: Boolean(acc.normalized) };
 }
 
+const nextSlice = (fn) => {
+  if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
+    requestAnimationFrame(fn);
+  } else {
+    setTimeout(fn, 0);
+  }
+};
+
+/**
+ * Incrementally build THREE.EdgesGeometry line segments within a per-frame CPU budget.
+ * Each task is { target, geo, inkMaterial, inkAngle, layer?, matrix?, disposeGeo? }.
+ */
+export function scheduleInkEdges(tasks, { budgetMs = 4, onEdge = null } = {}) {
+  if (!tasks.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    let idx = 0;
+    let warned = false;
+    const runSlice = () => {
+      const start = performance.now();
+      while (idx < tasks.length) {
+        const task = tasks[idx++];
+        let edges = null;
+        try {
+          try { edges = new THREE.EdgesGeometry(task.geo, task.inkAngle); }
+          finally { if (task.disposeGeo) task.geo.dispose(); }
+          if (edges.attributes.position.count > 0) {
+            if (task.matrix) edges.applyMatrix4(task.matrix);
+            if (onEdge) {
+              onEdge(edges, task);
+            } else {
+              const lines = new THREE.LineSegments(edges, task.inkMaterial);
+              if (task.layer !== undefined) lines.layers.set(task.layer);
+              task.target.add(lines);
+            }
+            edges = null; // ownership transferred to the renderer/collector
+          }
+        } catch (err) {
+          // A failed optional contour in an rAF callback must not leave the
+          // enclosing promise pending or stop the scene. Keep the solid model.
+          if (!warned) { warned = true; console.warn('Optional GLB ink unavailable:', err); }
+        } finally {
+          edges?.dispose();
+        }
+        if (idx < tasks.length && performance.now() - start >= budgetMs) {
+          nextSlice(runSlice);
+          return;
+        }
+      }
+      resolve();
+    };
+    nextSlice(runSlice);
+  });
+}
+
 /**
  * Parse a GLB ArrayBuffer into a map of named THREE.Group parts.
  * @param {ArrayBuffer} buffer
- * @param {{ materialMap?: (matName: string, pbr: object) => { material: THREE.Material, layer?: number, ink?: boolean }, inkMaterial?: THREE.Material, inkAngle?: number }} [opts]
- * @returns {{ parts: Record<string, THREE.Group>, root: THREE.Group, partNames: string[] }}
+ * @param {{ materialMap?: (matName: string, pbr: object) => { material: THREE.Material, layer?: number, ink?: boolean }, inkMaterial?: THREE.Material, inkAngle?: number, syncInk?: boolean, inkBudgetMs?: number }} [opts]
+ * @returns {{ parts: Record<string, THREE.Group>, root: THREE.Group, partNames: string[], inkReady: Promise<void> }}
  */
-export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAngle = 44 } = {}) {
+export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAngle = 44, syncInk = false, inkBudgetMs = 4 } = {}) {
   const view = new DataView(buffer);
   if (buffer.byteLength < 20 || view.getUint32(0, true) !== MAGIC_GLTF) {
     throw new Error('Invalid GLB header');
@@ -99,6 +153,7 @@ export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAn
   const parts = {};
   const root = new THREE.Group();
   const nodes = gltf.nodes || [];
+  const inkTasks = [];
 
   for (const node of nodes) {
     if (node.mesh === undefined) continue;
@@ -137,10 +192,16 @@ export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAn
 
       // Subtle architectural ink contours matching SoliStation's hand-drawn comic/cel style
       if (inkMaterial && slot.ink !== false && slot.layer !== 1) {
-        const edges = new THREE.EdgesGeometry(geo, inkAngle);
-        if (edges.attributes.position.count > 0) {
-          const lines = new THREE.LineSegments(edges, inkMaterial);
-          grp.add(lines);
+        if (syncInk) {
+          const edges = new THREE.EdgesGeometry(geo, inkAngle);
+          if (edges.attributes.position.count > 0) {
+            const lines = new THREE.LineSegments(edges, inkMaterial);
+            grp.add(lines);
+          } else {
+            edges.dispose();
+          }
+        } else {
+          inkTasks.push({ target: grp, geo, inkMaterial, inkAngle });
         }
       }
     }
@@ -149,12 +210,23 @@ export function parseGLB(buffer, { materialMap = null, inkMaterial = null, inkAn
     root.add(grp);
   }
 
-  return { parts, root, partNames: Object.keys(parts) };
+  const inkReady = inkTasks.length ? scheduleInkEdges(inkTasks, { budgetMs: inkBudgetMs }) : Promise.resolve();
+  return { parts, root, partNames: Object.keys(parts), inkReady };
 }
 
+const pendingBuffers = new Map();
+
 export async function loadGLB(url, opts = {}) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch GLB ${url}: ${res.status}`);
-  const buf = await res.arrayBuffer();
+  let bufPromise = pendingBuffers.get(url);
+  if (!bufPromise) {
+    bufPromise = fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to fetch GLB ${url}: ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .finally(() => pendingBuffers.delete(url));
+    pendingBuffers.set(url, bufPromise);
+  }
+  const buf = await bufPromise;
   return parseGLB(buf, opts);
 }

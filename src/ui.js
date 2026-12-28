@@ -1,7 +1,7 @@
 import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
 import { SYNTH_CHANNELS } from './toys.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
-import { renderReceiver } from './receiver.js';
+import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
 import { trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
@@ -260,6 +260,13 @@ export class UI {
   constructor(settings, handlers) {
     this.settings = settings;
     this.handlers = handlers;
+    this._loadReceiver = createTerminalLoader(async () => {
+      const { renderReceiver } = await import('./receiver.js');
+      return typeof renderReceiver === 'function' ? renderReceiver : null;
+    }, 'Last Light receiver');
+    this._receiverFn = null;
+    this._receiverUnavailable = false;
+    this._receiverRenderPromise = null;
     this.$ = (id) => document.getElementById(id);
     this.panel = this.$('panel');
     this.hubBtn = this.$('hubBtn');
@@ -1508,6 +1515,43 @@ export class UI {
     if (this.goalBar.hidden !== hide) this.goalBar.hidden = hide;
   }
 
+  preloadReceiver() {
+    if (this._receiverUnavailable) return Promise.resolve(null);
+    if (this._receiverFn) return Promise.resolve(this._receiverFn);
+    return this._loadReceiver().then((receiver) => {
+      if (receiver) this._receiverFn = receiver;
+      else this._receiverUnavailable = true;
+      return receiver;
+    });
+  }
+
+  _renderReceiverPanel(codex) {
+    const unavailable = 'Last Light receiver unavailable. Reload SoliStation to try again.';
+    const fail = (err) => {
+      if (!this._receiverUnavailable && err) console.warn('Last Light receiver render unavailable:', err);
+      this._receiverUnavailable = true;
+      this._receiverFn = null;
+      renderOptionalStatus(this.codexBody, unavailable);
+    };
+    const render = (state) => {
+      try { this._receiverFn(this.codexBody, state, this.handlers.onReceiver); }
+      catch (err) { fail(err); }
+    };
+    if (this._receiverUnavailable) { renderOptionalStatus(this.codexBody, unavailable); return; }
+    if (this._receiverFn) { render(codex); return; }
+    renderOptionalStatus(this.codexBody, 'Loading Last Light receiver…');
+    if (this._receiverRenderPromise) return this._receiverRenderPromise;
+    this._receiverRenderPromise = this.preloadReceiver().then((receiver) => {
+      if (this.codexTab !== 'lastLight' || this.codexModal?.hidden !== false) return;
+      keepFocus(this.codexBody, () => {
+        if (receiver) render(this._lastCodexArgs?.codex || codex);
+        else fail();
+      });
+      this._syncCodexBodyFade();
+    }).finally(() => { this._receiverRenderPromise = null; });
+    return this._receiverRenderPromise;
+  }
+
   openReceiver() {
     this.setCodexTab('lastLight');
     this.toggleCodex(true);
@@ -1984,7 +2028,7 @@ export class UI {
     ].map(([a, b, lbl]) => `<div class="stat-box"><div class="stat-num">${a}/${b}</div><div class="stat-lbl">${lbl}</div></div>`).join('');
 
     if (this.codexTab === 'lastLight') {
-      renderReceiver(this.codexBody, codex, this.handlers.onReceiver);
+      this._renderReceiverPanel(codex);
       return;
     }
     if (this.codexTab === 'missions' && missionState) {
@@ -2405,7 +2449,10 @@ export class UI {
     const shell = this.panel?.querySelector('.hub-shell');
     if (shell) shell.scrollTop = 0;
     if (body) body.scrollTop = 0;
-    if (tab === 'starship') this.renderStarshipHangar();
+    if (tab === 'starship') {
+      this.renderStarshipHangar();
+      this.handlers.onHangarOpen?.();
+    }
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
     if (tab === 'settings') this.handlers.onCheckAudio?.();
     this._syncHubBodyFade();

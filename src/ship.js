@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { wallFrame, decorateWall, screen } from './greebles.js';
-import { noGlow } from './builder.js';
-import { loadGLB, parseGLB } from './glbLoader.js';
+import { noGlow, mergeGeometries } from './builder.js';
+import { loadGLB, parseGLB, scheduleInkEdges } from './glbLoader.js';
 import { getShipClass, getShipTheme } from './ships.js';
 import { fitAirframe, mergeSurfaces } from './shipDetail.js';
 import { bakeHull, hullSpan } from './shipHull.js';
@@ -68,7 +68,7 @@ export function buildShip(scene, {
   screens = null,
   shipClass = 'fighter',
   shipTheme = 'kestrel',
-  autoLoad = true,
+  autoLoad = false,
 }, at) {
   const obstacles = [];
   const allowed = [];
@@ -326,7 +326,7 @@ export function buildShip(scene, {
     if (spec.spotlight) sBeam.position.set(spec.spotlight[0], spec.spotlight[1], spec.spotlight[2]);
   }
 
-  function mountClassModel(classId, parsed) {
+  function mountClassModel(classId, parsed, { asyncInk = false } = {}) {
     const root = parsed.root;
     root.name = `starship_${classId}`;
     emitters.set(classId, fitAirframe(root, bank, getShipClass(classId)));
@@ -336,7 +336,46 @@ export function buildShip(scene, {
       }
     });
     profiles.set(root, bakeHull(root));
-    mergeSurfaces(root);
+
+    let keepGeometries = null;
+    const inkTasks = [];
+    if (asyncInk) {
+      keepGeometries = new Set();
+      root.updateMatrixWorld(true);
+      const toRoot = root.matrixWorld.clone().invert();
+      for (const part of root.children) {
+        if (!part.isGroup || part.name === 'Flight hardware') continue;
+        for (const obj of part.children) {
+          if (!obj.isMesh || obj.layers.mask !== 1 || obj.material === bank.canopy || obj.material === bank.glow) continue;
+          keepGeometries.add(obj.geometry);
+          inkTasks.push({
+            target: root,
+            geo: obj.geometry,
+            inkMaterial: bank.ink,
+            inkAngle: 38,
+            layer: 1,
+            matrix: obj.matrixWorld.clone().premultiply(toRoot),
+            disposeGeo: true,
+          });
+        }
+      }
+    }
+
+    mergeSurfaces(root, { keepGeometries });
+    if (inkTasks.length) {
+      const lines = [];
+      root.userData.inkReady = scheduleInkEdges(inkTasks, {
+        budgetMs: 4,
+        onEdge: (edges) => lines.push(edges),
+      }).then(() => {
+        if (!lines.length) return;
+        const contour = new THREE.LineSegments(mergeGeometries(lines), bank.ink);
+        contour.layers.set(1);
+        root.add(contour);
+      }).catch((err) => {
+        console.warn('Optional ship ink unavailable; keeping the hull:', err);
+      }).finally(() => { for (const g of lines) g.dispose(); });
+    }
     modelCache.set(classId, root);
     if (classId === activeClassId) {
       hullRoot.clear();
@@ -348,8 +387,8 @@ export function buildShip(scene, {
 
   function loadFromBuffer(classId, buffer) {
     const id = getShipClass(classId).id;
-    const parsed = parseGLB(buffer, { materialMap: mapFor(id), inkMaterial: bank.ink, inkAngle: 38 });
-    return mountClassModel(id, parsed);
+    const parsed = parseGLB(buffer, { materialMap: mapFor(id), inkMaterial: bank.ink, inkAngle: 38, syncInk: true });
+    return mountClassModel(id, parsed, { asyncInk: false });
   }
 
   function ensureClassLoaded(classId) {
@@ -358,8 +397,8 @@ export function buildShip(scene, {
     if (modelCache.has(id)) return Promise.resolve(modelCache.get(id));
     if (pendingLoads.has(id)) return pendingLoads.get(id);
     if (typeof fetch !== 'function') return Promise.resolve(null);
-    const promise = loadGLB(spec.glbUrl, { materialMap: mapFor(id), inkMaterial: bank.ink, inkAngle: 38 })
-      .then((parsed) => mountClassModel(id, parsed))
+    const promise = loadGLB(spec.glbUrl, { materialMap: mapFor(id), inkMaterial: null })
+      .then((parsed) => mountClassModel(id, parsed, { asyncInk: true }))
       .catch((err) => {
         console.warn(`Starship GLB load failed for ${id}:`, err);
         return null;

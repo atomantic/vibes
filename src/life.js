@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildClouds, buildVarrel } from './horizon.js';
 import { clamp, damp, lerp } from './util.js';
 import { moteTexture } from './textures.js';
-import { ORBIT } from './starship.js';
+import { ORBIT } from './worldData.js';
 
 // Living world layer: autonomous drones (PIP-1, TERN-2, VESK-4, GULL-3), 4-mode
 // interactive Pod Hologram, animated Mining Camp extractor, cosmic planetary ring,
@@ -1555,7 +1555,7 @@ export class LivingWorld {
     this.surfaceGroup = new THREE.Group();
     scene.add(this.surfaceGroup);
     this.aboardGroup = new THREE.Group();
-    starship.interior.add(this.aboardGroup);
+    if (starship?.interior) starship.interior.add(this.aboardGroup);
 
     // PIP-1: Observation Bay helper drone
     const pip = buildDroneMesh(mats, mats.crystalCyan);
@@ -1909,7 +1909,7 @@ export class LivingWorld {
     if (this.outside.dishPivot && !aboard) {
       this.outside.dishPivot.rotation.y = Math.sin(t * 0.25) * 0.65;
     }
-    if (this.starship.dishPivot) {
+    if (this.starship?.dishPivot) {
       this.starship.dishPivot.rotation.y = t * 0.35;
     }
 

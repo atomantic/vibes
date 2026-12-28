@@ -1,5 +1,8 @@
 // Optional field operation. Its evidence lives in the expedition itself, so a
 // discovery before taking the job still counts and never advances a story gate.
+import { DIALS, STOPS } from './worldData.js';
+
+export { DIALS, STOPS };
 export const SIGNALS = [
   {
     id: 'locker', place: 'East ridge', title: 'Dead air',
@@ -53,8 +56,6 @@ const TUNER = {
   objective: 'Open Last Light in the Codex and tune the signal',
   hint: 'Match each amber trace to the dotted pattern. Then choose where to send Moth’s beacon.',
 };
-export const DIALS = [2, 4, 3];
-export const STOPS = 5;
 
 export function operation(c) {
   const received = SIGNALS.filter((s) => s.found(c));
@@ -99,20 +100,4 @@ export function turnDial(codex, index) {
     turned = true;
   });
   return turned;
-}
-
-export function loadDispatches(codex, data = {}) {
-  const flags = codex.dispatches;
-  const has = (k) => Array.isArray(data.dispatches) && data.dispatches.includes(k);
-  codex.dials = DIALS.map((_, i) => {
-    const value = data.dials?.[i];
-    return Number.isInteger(value) && value >= 0 && value < STOPS ? value : 0;
-  });
-  if (has('bellwether')) flags.add('bellwether');
-  const link = CHANNELS.find((v) => has(v.id));
-  if (has('last-light') && link && SIGNALS.every((s) => s.found(codex))) {
-    flags.add('last-light');
-    flags.add(link.id);
-    codex.dials = [...DIALS];
-  } else if (has('tracking')) flags.add('tracking');
 }

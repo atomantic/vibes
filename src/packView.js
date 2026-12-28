@@ -1,7 +1,7 @@
 // Field Pack panels. All displayed names, artwork and costs come from local
 // catalogs. Only ids and quantities cross the Codex boundary.
 import { FRAMES, frameUnlocked, equippedFrame, equipFrame, frameStats } from './armory.js';
-import { TECH_RECIPES } from './baseBuild.js';
+import { TECH_RECIPES } from './worldData.js';
 import { focusables, moveFocus } from './focusNav.js';
 import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
 import { frameArt, itemArt } from './packArt.js';

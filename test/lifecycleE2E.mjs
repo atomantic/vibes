@@ -93,7 +93,7 @@ async function deployOnSummit() {
   return { deployed: true, x: pad.pos.x, z: pad.pos.z, y: pad.pos.y, top: outside.mesaTop(pad.pos.x, pad.pos.z), rise: peak - top };
 }
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null, pageErrors = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -1141,6 +1141,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     && afterRecoveryReset.baseItems === 0,
     JSON.stringify(afterRecoveryReset));
 
+  await ev('window.__lilac.ensureAllSubsystems?.()');
   checks.push(...await ev(`(${flyFrontier.toString()})()`));
   checks.push(...await ev(`(${syncAcrossTabs.toString()})(${JSON.stringify(CODEX_KEY)})`));
 
@@ -1159,5 +1160,231 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   })()`);
   check('lifecycle: after a reload the jump-pad is still on the summit',
     reloadedPad && Math.abs(reloadedPad.y - reloadedPad.top) < 0.01, JSON.stringify(reloadedPad));
+
+  // 6. Cold-reload Continue from valid saved positions in Shearwater and the cryo vault:
+  //    must load the target realm before validating/restoring rather than resetting to the bay.
+  const shearwaterSpot = { x: 0, y: 3000, z: 0, yaw: 0.7, pitch: -0.1 };
+  await ev(`(() => {
+    window.__lilac.openTitle();
+    localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(JSON.stringify(shearwaterSpot))});
+  })()`);
+  await boot();
+  const coldShearwaterBefore = await ev('!window.__lilac.starship');
+  await click('titleContinue');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "concourse"', 'cold Continue into Shearwater');
+  const coldShearwater = await ev(`(() => {
+    const { controls, starship } = window.__lilac;
+    return {
+      loaded: Boolean(starship),
+      x: controls.pos.x, y: controls.pos.y, z: controls.pos.z,
+      zone: controls.zone,
+    };
+  })()`);
+  check('lifecycle: cold Continue from Shearwater loads orbital realm and preserves saved position',
+    coldShearwaterBefore
+    && coldShearwater.loaded
+    && Math.hypot(coldShearwater.x - shearwaterSpot.x, coldShearwater.y - shearwaterSpot.y, coldShearwater.z - shearwaterSpot.z) < 0.5
+    && coldShearwater.zone === 'concourse',
+    JSON.stringify({ coldShearwaterBefore, coldShearwater }));
+
+  const vaultSpot = { x: 2.2, y: -8.2, z: 5.0, yaw: -0.5, pitch: 0.05 };
+  await ev(`(() => {
+    window.__lilac.openTitle();
+    localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(JSON.stringify(vaultSpot))});
+  })()`);
+  await boot();
+  const coldVaultBefore = await ev('!window.__lilac.vault');
+  await click('titleContinue');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "cryo"', 'cold Continue into cryo vault');
+  const coldVault = await ev(`(() => {
+    const { controls, vault } = window.__lilac;
+    return {
+      loaded: Boolean(vault),
+      x: controls.pos.x, y: controls.pos.y, z: controls.pos.z,
+      zone: controls.zone,
+    };
+  })()`);
+  check('lifecycle: cold Continue from cryo vault loads vault realm and preserves saved position',
+    coldVaultBefore
+    && coldVault.loaded
+    && Math.hypot(coldVault.x - vaultSpot.x, coldVault.y - vaultSpot.y, coldVault.z - vaultSpot.z) < 0.5
+    && coldVault.zone === 'cryo',
+    JSON.stringify({ coldVaultBefore, coldVault }));
+
+  // 6b. Real title=0 (not debug) must retain its save while a realm module is
+  // held across autosave time and pagehide; a failed fetch stays recoverable by
+  // reload without overwriting the original location. This is a fresh browser
+  // document and the fixture owns all of its localStorage.
+  const titleSkipped = new URL(baseUrl);
+  titleSkipped.searchParams.delete('debug');
+  titleSkipped.searchParams.set('title', '0');
+  titleSkipped.searchParams.set('nosw', '1');
+  const savedShearwater = JSON.stringify(shearwaterSpot);
+  const title0Errors = pageErrors?.length ?? 0;
+  let title0Intercept = false;
+  let heldRequest = null;
+  cdp.on('Fetch.requestPaused', (e) => {
+    if (!title0Intercept) return;
+    if (!heldRequest && /\/src\/starship\.js(\?|$)/.test(e.request.url)) heldRequest = e.requestId;
+    else cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
+  });
+  const openTitle0 = async () => {
+    heldRequest = null;
+    title0Intercept = true;
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*src/starship.js*', requestStage: 'Request' }] });
+    const nav = await cdp.send('Page.navigate', { url: titleSkipped.href });
+    if (nav.errorText) throw new Error(`title=0 navigation failed: ${nav.errorText}`);
+    await waitFor(`document.getElementById('loadingText')?.textContent.includes('Restoring saved location')`, 'title=0 delayed saved realm', loadMs);
+    if (!heldRequest) throw new Error('title=0 starship fetch was not intercepted');
+  };
+  const trySaveDuringBoot = async () => ev(`(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', key: 'i', bubbles: true, cancelable: true }));
+    window.dispatchEvent(new Event('pagehide'));
+    return { pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}), loading: !document.getElementById('loading')?.hidden && !document.getElementById('loading')?.classList.contains('done'), panelHidden: document.getElementById('panel')?.hidden };
+  })()`);
+  const releaseHeld = async (fail = false) => {
+    const requestId = heldRequest;
+    heldRequest = null;
+    title0Intercept = false;
+    if (fail) await cdp.send('Fetch.failRequest', { requestId, errorReason: 'ConnectionReset' });
+    else await cdp.send('Fetch.continueRequest', { requestId });
+    await cdp.send('Fetch.disable');
+  };
+  const waitForTitle0Ready = () => waitFor(`(() => { const l = document.getElementById('loading'); return (!l || l.classList.contains('done')) && document.getElementById('fault').hidden; })()`, 'title=0 restored and ready', loadMs);
+  const savedAfterPagehide = async () => ev(`(() => { window.dispatchEvent(new Event('pagehide')); return JSON.parse(localStorage.getItem(${JSON.stringify(SAVE_KEY)})); })()`);
+  const matchesShearwater = (p) => p && Math.hypot(p.x - shearwaterSpot.x, p.y - shearwaterSpot.y, p.z - shearwaterSpot.z) < 0.5 && Math.abs(p.yaw - shearwaterSpot.yaw) < 0.01;
+  try {
+    await ev(`(() => {
+      window.__lilac.openTitle();
+      localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(savedShearwater)});
+      const cfg = JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}) || '{}');
+      localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ ...cfg, mode: 'walk' }));
+    })()`);
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+    await openTitle0();
+    await sleep(3600);
+    const pending = await trySaveDuringBoot();
+    check('lifecycle: title=0 delayed realm gates movement, UI and pagehide/autosave without replacing saved coordinates',
+      pending.pos === savedShearwater && pending.loading && pending.panelHidden, JSON.stringify(pending));
+    await releaseHeld();
+    await waitForTitle0Ready();
+    const arrived = await savedAfterPagehide();
+    check('lifecycle: title=0 completes delayed realm restore at saved coordinates', matchesShearwater(arrived), JSON.stringify(arrived));
+
+    await openTitle0();
+    const beforeFailedBoot = await store(SAVE_KEY);
+    await releaseHeld(true);
+    await waitFor(`!document.getElementById('fault').hidden && /saved location was not replaced/.test(document.getElementById('faultMessage').textContent)`, 'title=0 failed realm recovery', loadMs);
+    await sleep(3600);
+    const failed = await trySaveDuringBoot();
+    check('lifecycle: title=0 failed realm leaves original saved location and offers reload without autosaving the bay',
+      failed.pos === beforeFailedBoot && matchesShearwater(JSON.parse(failed.pos)), JSON.stringify(failed));
+
+    // A fresh module map after a real reload can retry the same URL. This does
+    // not depend on clearing a failed dynamic-import promise in the old page.
+    const failedOrigin = await ev('performance.timeOrigin');
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await waitFor(`performance.timeOrigin !== ${failedOrigin}`, 'title=0 fresh retry document', loadMs);
+    await waitForTitle0Ready();
+    const recovered = await savedAfterPagehide();
+    check('lifecycle: title=0 reload after realm fetch failure restores the surviving saved location', matchesShearwater(recovered), JSON.stringify(recovered));
+  } finally {
+    title0Intercept = false;
+    if (heldRequest) await cdp.send('Fetch.continueRequest', { requestId: heldRequest }).catch(() => {});
+    await cdp.send('Fetch.disable').catch(() => {});
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }).catch(() => {});
+    if (pageErrors) {
+      for (let i = pageErrors.length - 1; i >= title0Errors; i--) {
+        if (/starship\.js/.test(pageErrors[i]) && /ERR_CONNECTION_RESET|ConnectionReset/.test(pageErrors[i])) pageErrors.splice(i, 1);
+      }
+    }
+  }
+  await boot();
+
+  // 7. Transient optional-module fetch failure during transit:
+  //    keep current location, unwind fade, surface failure, and succeed on retry.
+  await ev(`(() => {
+    window.__lilac.openTitle();
+    localStorage.removeItem(${JSON.stringify(SAVE_KEY)});
+  })()`);
+  await boot();
+  await click(await visible('titleContinue') ? 'titleContinue' : 'titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading', 'play before transient import test');
+  await ev(`window.__lilac.intro.finish(true)`);
+  const bayBeforeFail = await ev(`(() => {
+    const { pos, zone } = window.__lilac.controls;
+    return { x: pos.x, y: pos.y, z: pos.z, zone, starship: Boolean(window.__lilac.starship) };
+  })()`);
+
+  const errorsBeforeTransient = pageErrors?.length ?? 0;
+  let interceptTransient = true;
+  let failedStarshipHits = 0;
+  let allowedStarshipHits = 0;
+  cdp.on('Fetch.requestPaused', (params) => {
+    if (!interceptTransient) return;
+    if (/\/src\/starship\.js(\?|$)/.test(params.request.url) && failedStarshipHits === 0) {
+      failedStarshipHits++;
+      cdp.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'ConnectionReset' }).catch(() => {});
+    } else {
+      if (/\/src\/starship\.js(\?|$)/.test(params.request.url)) allowedStarshipHits++;
+      cdp.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+    }
+  });
+  try {
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*src/starship.js*', requestStage: 'Request' }] });
+    await ev(`window.__lilac.goTo('starship')`);
+    // Wait for the failed import to unwind the fade and unfreeze controls.
+    await waitFor('!window.__lilac.fading && !window.__lilac.controls.frozen', 'fade to unwind after rejected import');
+    const afterFail = await ev(`(() => {
+      const { controls, starship, post, ui } = window.__lilac;
+      return {
+        x: controls.pos.x, y: controls.pos.y, z: controls.pos.z,
+        zone: controls.zone,
+        starship: Boolean(starship),
+        uFade: post.uniforms.uFade.value,
+        flash: ui.hintEl?.textContent || ui.statusEl?.textContent || '',
+        faultHidden: Boolean(document.getElementById('fault')?.hidden),
+      };
+    })()`);
+    check('lifecycle: rejected optional-module import keeps location, unwinds fade, and surfaces failure',
+      !bayBeforeFail.starship
+      && failedStarshipHits === 1
+      && !afterFail.starship
+      && Math.hypot(afterFail.x - bayBeforeFail.x, afterFail.y - bayBeforeFail.y, afterFail.z - bayBeforeFail.z) < 0.5
+      && afterFail.y < 100
+      && afterFail.uFade === 0
+      && /failed|try again/i.test(afterFail.flash)
+      && afterFail.faultHidden,
+      JSON.stringify({ bayBeforeFail, failedStarshipHits, afterFail }));
+
+    // Retry the exact same transit; now starship.js succeeds and player arrives aboard Shearwater.
+    await ev(`window.__lilac.goTo('starship')`);
+    await waitFor('!window.__lilac.fading && window.__lilac.controls.pos.y > 2000 && window.__lilac.controls.zone === "concourse"', 'retry transit to Shearwater');
+    const afterRetry = await ev(`(() => {
+      const { controls, starship } = window.__lilac;
+      return {
+        y: controls.pos.y,
+        zone: controls.zone,
+        starship: Boolean(starship),
+        faultHidden: Boolean(document.getElementById('fault')?.hidden),
+      };
+    })()`);
+    check('lifecycle: retrying transit after transient import failure succeeds',
+      allowedStarshipHits >= 1
+      && afterRetry.starship
+      && afterRetry.y > 2000
+      && afterRetry.zone === 'concourse'
+      && afterRetry.faultHidden,
+      JSON.stringify({ allowedStarshipHits, afterRetry }));
+  } finally {
+    interceptTransient = false;
+    await cdp.send('Fetch.disable').catch(() => {});
+    if (pageErrors) {
+      for (let i = pageErrors.length - 1; i >= errorsBeforeTransient; i--) {
+        if (/starship\.js/.test(pageErrors[i])) pageErrors.splice(i, 1);
+      }
+    }
+  }
   return checks;
 }

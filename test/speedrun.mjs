@@ -437,6 +437,7 @@ async function main() {
     try {
       const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
         loadMs: LOAD_MS,
+        pageErrors,
         onInitialTitleReady: async ({ ev, check }) => {
           const restored = JSON.parse(await ev(`JSON.stringify({
             expedition: window.__lilac.codex._expedition,

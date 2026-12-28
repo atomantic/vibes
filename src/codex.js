@@ -1,8 +1,7 @@
 // Field Survey Codex, original world lore, discovery persistence, and waypoint tracker.
 
 import { readArmory } from './armory.js';
-import { SYSTEM_BY_ID } from './galaxyMap.js';
-import { loadDispatches } from './lastLight.js';
+import { SYSTEM_BY_ID, loadDispatches } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY } from './storage.js';
