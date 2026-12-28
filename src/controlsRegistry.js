@@ -61,16 +61,16 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Look · change view',
       keyboard: 'Mouse or arrows · V',
       gamepad: (g) => `Right stick · ${g.R3}`,
-      touch: 'Right thumb',
+      touch: 'Right thumb · CAM for Shuttle cockpit / chase view',
     },
     help: {
       keyboard: ['Arrows / V', 'Look on Foot & EVA / Change View'],
-      touch: ['Right thumb', 'Look / Aim / Flight Pitch'],
+      touch: ['Right thumb / CAM', 'Look / Aim / Flight Pitch / Shuttle cockpit / chase view'],
     },
     hub: {
       keyboard: { action: 'Look / Change View', keys: ['Arrows', '/', 'V'] },
       controller: (g) => ({ action: 'Look / Change View', value: `Right Stick / ${g.R3}` }),
-      touch: { action: 'Look / Aim', value: 'Right thumb' },
+      touch: { action: 'Look / Aim / Change View', value: 'Right thumb / CAM for Shuttle cockpit / chase view' },
     },
   },
   {

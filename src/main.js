@@ -114,7 +114,7 @@ const LANDMARK_HUM_RANGE = Object.fromEntries(LANDMARK_HUM_DEFS.map((d) => [d.id
 
 let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, space, starship, orbitBackdrop, post, controls, ui, sound;
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
-let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew;
+let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let terrainAtFn, surfaceAtFn;
 let lastLightMod = null, lastLightPromise = null;
@@ -381,7 +381,10 @@ function setRealm(camY) {
     const realmKey = aboard ? 'aboard' : camY >= 540 ? 'orbit' : 'surface';
     if (!compiledRealms.has(realmKey)) {
       compiledRealms.add(realmKey);
-      post.compile();
+      const skip = new Set();
+      if (starship?.interior && !starship.interior.visible) skip.add(starship.interior);
+      if (orbitBackdrop && !orbitBackdrop.visible) skip.add(orbitBackdrop);
+      post.compile({ visibleRoots: true, skip });
     }
   }
 }
@@ -544,6 +547,7 @@ function apply(key, value, { persist = true } = {}) {
     case 'musicLevel': case 'effectsLevel': case 'ambienceLevel': sound.setLevel(key, value); break;
     case 'muted':
       sound.setMuted(value);
+      syncTitleSoundButton();
       skyRun?.syncSound();
       break;
     case 'fov': controls.fov = value; break;
@@ -1274,7 +1278,25 @@ function titleSummary() {
 
 function onAudioUnavailable(reason) {
   ui?.setAudioAvailable(false, reason);
+  syncTitleSoundButton();
   skyRun?.syncSound();
+}
+
+function syncTitleSoundButton() {
+  const button = document.getElementById('titleSound');
+  if (!button) return;
+  const unavailable = Boolean(sound?.disabled);
+  const reason = sound?.unavailableReason || '';
+  button.disabled = unavailable;
+  if (unavailable) {
+    button.removeAttribute('aria-pressed');
+    button.setAttribute('aria-label', 'Audio unavailable');
+    button.title = reason ? `Audio unavailable (${reason})` : 'Audio unavailable';
+  } else {
+    button.setAttribute('aria-pressed', String(!sound?.muted));
+    button.setAttribute('aria-label', 'Sound');
+    button.title = 'Toggle sound (M)';
+  }
 }
 
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
@@ -1287,15 +1309,7 @@ async function ensureSkyRun() {
     skyRun ??= new SkyRun(
       renderer,
       sound,
-      createSoundToggle({
-        sound,
-        settings,
-        applyMuted: (muted) => apply('muted', muted),
-        syncUI: () => ui.sync(),
-        syncSkyRun: () => skyRun?.syncSound(),
-        onUnavailable: onAudioUnavailable,
-        flash: (msg) => ui?.flash(msg),
-      }),
+      toggleSound,
       (s, w, d) => gamepad?.rumble(s, w, d),
     );
     skyRun.syncSound();
@@ -1839,7 +1853,7 @@ function openTitle({ initial = false } = {}) {
   sound.fadeWorld();
   controls.resetInput();
   menu.showTitle(titleSummary());
-  document.getElementById('titleSound')?.setAttribute('aria-pressed', String(!sound.muted));
+  syncTitleSoundButton();
   return ensureSkyRun().then(() => undefined, (err) => {
     console.warn('Sky Run title load failed:', err);
   });
@@ -3686,6 +3700,27 @@ async function build() {
   sound = new Sound();
   sound.setUnavailableHandler(onAudioUnavailable);
   if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
+  toggleSound = createSoundToggle({
+    sound,
+    settings,
+    applyMuted: (muted) => apply('muted', muted),
+    syncUI: () => ui.sync(),
+    syncSkyRun: () => {
+      syncTitleSoundButton();
+      skyRun?.syncSound();
+    },
+    onUnavailable: onAudioUnavailable,
+    flash: (msg) => ui?.flash(msg),
+  });
+  document.getElementById('titleSound').onclick = toggleSound;
+  document.getElementById('titleRun').onclick = () => {
+    const openPicker = (sr) => { if (menu?.titleOpen) sr.show('select'); };
+    if (skyRun) openPicker(skyRun);
+    else ensureSkyRun().then(openPicker, (err) => {
+      console.warn('Sky Run load failed:', err);
+      ui.flash('Could not load Sky Run — try again.');
+    });
+  };
   sound.registerZones(ZONES);
   synth = new HarmonicSynth({
     sound,
@@ -4355,13 +4390,33 @@ function cancelWarmup() {
 function startWarmup() {
   cancelWarmup();
   if (faulted || contextLost) return;
+  const stationGroups = [
+    roomGroup, hallGroup, propsGroup,
+    ...(room?.doors ?? []).map((dr) => dr.mesh),
+    trophies?.group, crew?.group, pod?.holo,
+  ].filter(Boolean);
+  const surfaceGroups = [
+    outside.group, roverParts.group, roverParts.dustMesh,
+    biomes?.group, fauna?.group, wardens?.meshes, meadow?.group,
+    frontier?.group, weather?.group, worldEvents?.group, exoFx?.group,
+    baseBuild?.group, leviathan?.meshes,
+  ].filter(Boolean);
+  const minerMeshes = spaceMiner
+    ? [spaceMiner.boltMesh, spaceMiner.missileMesh, spaceMiner.shardMesh, spaceMiner.ringMesh].filter(Boolean)
+    : [];
+  const orbitalGroups = [
+    space?.group, spaceCombat?.group, ...minerMeshes, spaceMiner?.beamGroup,
+  ].filter(Boolean);
   const toggled = [
-    outside.group, outside.skyRig, stationLights, roverParts.group,
-    starship?.group, starship?.interior, ship.group, orbitBackdrop, space?.group,
+    ...stationGroups,
+    ...surfaceGroups,
+    ...orbitalGroups,
+    outside.skyRig, stationLights, starship?.group, starship?.interior, ship.group, orbitBackdrop,
   ].filter(Boolean);
 
   const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
     const was = toggled.map((o) => o.visible);
+    const shownSet = new Set(shown);
     const prevRT = renderer.getRenderTarget();
     const prevFace = renderer.getActiveCubeFace();
     const prevMip = renderer.getActiveMipmapLevel();
@@ -4377,7 +4432,7 @@ function startWarmup() {
           o.frustumCulled = false;
         });
       }
-      for (const o of toggled) o.visible = shown.includes(o);
+      for (const o of toggled) o.visible = shownSet.has(o);
       if (veiled !== undefined) post.veiled = veiled;
       return fn();
     } finally {
@@ -4391,14 +4446,16 @@ function startWarmup() {
     }
   };
 
-  const makeCompileStage = ({ name, shown, visibleOnly = true, surfaceFade, vaultAllVisible = false, realmKey, onComplete }) => {
+  const makeCompileStage = ({ name, shown, visibleOnly = true, visibleRoots = false, surfaceFade, vaultAllVisible = false, realmKey, onComplete }) => {
     let batch = null;
+    const shownSet = new Set(shown);
+    const skip = visibleRoots ? new Set(toggled.filter((o) => !shownSet.has(o))) : null;
     return {
       name,
       realmKey,
       step(opts) {
         return withStagedState({ shown, surfaceFade, vaultAllVisible }, () => {
-          if (!batch) batch = post.createCompileBatch({ visibleOnly });
+          if (!batch) batch = post.createCompileBatch({ visibleOnly, visibleRoots, skip });
           return post.compileSlice(batch, opts);
         });
       },
@@ -4406,7 +4463,7 @@ function startWarmup() {
     };
   };
 
-  const surfaceFar = [outside.group, outside.skyRig, roverParts.group, ship.group, space?.group].filter(Boolean);
+  const surfaceFar = [...stationGroups, ...surfaceGroups, outside.skyRig, ship.group];
   const stages = [
     // Far from the station its lamps are out, a different light count.
     makeCompileStage({ name: 'surface-far-compile', shown: surfaceFar, surfaceFade: 0, visibleOnly: true, realmKey: 'surface-far' }),
@@ -4425,7 +4482,7 @@ function startWarmup() {
   ];
 
   if (vault) {
-    const vaultShown = [stationLights, space?.group].filter(Boolean);
+    const vaultShown = [stationLights];
     stages.push(
       // Sealed in the vault, the ship's and rover's lamps are out, another light
       // count. Show everything down there, its steam and the glove too. The veils
@@ -4447,15 +4504,16 @@ function startWarmup() {
   }
 
   if (starship && space && orbitBackdrop) {
-    const climbShown = [outside.group, outside.skyRig, roverParts.group, starship.group, ship.group, orbitBackdrop, space.group];
-    const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group];
+    const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group, ...minerMeshes].filter(Boolean);
+    const orbitAll = [...orbit, ship.group, spaceMiner?.beamGroup].filter(Boolean);
+    const climbShown = [...stationGroups, ...surfaceGroups, ...orbit, ship.group];
     const aboardShown = [outside.skyRig, starship.group, starship.interior, orbitBackdrop];
     stages.push(
       // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
       makeCompileStage({ name: 'climb-compile', shown: climbShown, surfaceFade: 0.5, visibleOnly: true, realmKey: 'orbit' }),
-      // Hidden objects too (raiders, bolts), in place of setRealm()'s own compile
-      // on the first arrival.
-      makeCompileStage({ name: 'orbit-all-compile', shown: [...orbit, ship.group], visibleOnly: false, realmKey: 'orbit' }),
+      // Hidden descendants inside active orbital roots too (raiders, bolts, beam),
+      // in place of setRealm()'s own compile on the first arrival.
+      makeCompileStage({ name: 'orbit-all-compile', shown: orbitAll, visibleOnly: false, visibleRoots: true, realmKey: 'orbit' }),
       makeCompileStage({
         name: 'orbit-compile',
         shown: orbit,
@@ -4469,6 +4527,7 @@ function startWarmup() {
         name: 'aboard-compile',
         shown: aboardShown,
         visibleOnly: false,
+        visibleRoots: true,
         realmKey: 'aboard',
         onComplete: () => compiledRealms.add('aboard'),
       }),

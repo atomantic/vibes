@@ -916,9 +916,8 @@ await withFixture(
 if (process.platform !== 'win32') {
   await withFixture(
     {
-      'package.json': JSON.stringify({ type: 'module' }),
-      'broken.js': 'export const x = (\n',
-      'valid.js': 'export const x = 1;\n',
+      'broken.mjs': 'export const x = (\n',
+      'valid.mjs': 'export const x = 1;\n',
     },
     ({ root }) => {
       const scriptsLink = join(root, 'scripts-link');
@@ -927,28 +926,28 @@ if (process.platform !== 'win32') {
 
       const brokenRes = spawnSync(
         process.execPath,
-        [linkedChecker, '--files', root, '--', 'broken.js'],
+        [linkedChecker, '--files', root, '--', 'broken.mjs'],
         { cwd: root, encoding: 'utf8' },
       );
       assert.equal(
         brokenRes.status,
         1,
-        `expected symlinked check.mjs --files to reject broken.js, got status=${brokenRes.status} stderr=${brokenRes.stderr}`,
+        `expected symlinked check.mjs --files to reject broken.mjs, got status=${brokenRes.status} stderr=${brokenRes.stderr}`,
       );
       assert.ok(
-        brokenRes.stderr.includes('broken.js') && brokenRes.stderr.includes('JavaScript syntax check failed'),
-        `expected syntax error output for broken.js, got:\n${brokenRes.stderr}`,
+        brokenRes.stderr.includes('broken.mjs') && brokenRes.stderr.includes('JavaScript syntax check failed'),
+        `expected syntax error output for broken.mjs, got:\n${brokenRes.stderr}`,
       );
 
       const validRes = spawnSync(
         process.execPath,
-        [linkedChecker, '--files', root, '--', 'valid.js'],
+        [linkedChecker, '--files', root, '--', 'valid.mjs'],
         { cwd: root, encoding: 'utf8' },
       );
       assert.equal(
         validRes.status,
         0,
-        `expected symlinked check.mjs --files to accept valid.js, got status=${validRes.status} stderr=${validRes.stderr}`,
+        `expected symlinked check.mjs --files to accept valid.mjs, got status=${validRes.status} stderr=${validRes.stderr}`,
       );
     },
   );

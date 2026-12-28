@@ -99,7 +99,7 @@ const MODAL_ITEMS = {
   synthModal: '.synth-actions button, #synthClose',
   mapModal: '#mapCanvas, button',
 };
-const CLOSE_BTN = '.codex-head .icon-btn';
+export const CLOSE_BTN = '.codex-head .modal-close-btn';
 const SCROLLER = '.codex-body, .help-body, .synth-body, .finale-card, .pack-body, .map-body';
 
 // Apply one circular dead zone around the centre. Rescaling components

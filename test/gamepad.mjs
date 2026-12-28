@@ -2,7 +2,7 @@
 // throw SecurityError (Permissions-Policy gamepad=()) or return null; the render
 // loop calls _pad() every frame, so it must never throw and must stop polling.
 import assert from 'node:assert/strict';
-import { GamepadInput, detectPadProfile, padPromptKey, padSeatLabel, PAD_GLYPHS } from '../src/gamepad.js';
+import { GamepadInput, detectPadProfile, padPromptKey, padSeatLabel, PAD_GLYPHS, CLOSE_BTN } from '../src/gamepad.js';
 import { adjustControl, focusables, moveFocus } from '../src/focusNav.js';
 
 globalThis.window = { addEventListener() {} };
@@ -225,7 +225,10 @@ function el(id, { tag = 'BUTTON', type = '', cls = [], ...rest } = {}) {
   const e = {
     id, tagName: tag, type, disabled: false, hidden: false, clicks: 0, events: [],
     classList: { contains: (c) => cls.includes(c), add: (c) => cls.push(c), remove: (c) => cls.splice(cls.indexOf(c) >>> 0, 1) },
-    closest: () => null, getClientRects: () => [1], scrollIntoView() {}, matches: (sel) => (sel === ':disabled' ? e.disabled : /Close$/.test(id)),
+    closest: () => null, getClientRects: () => [1], scrollIntoView() {}, matches: (sel) => {
+      if (sel === ':disabled') return e.disabled;
+      return sel.split(/\s+/).every((part) => !part.startsWith('.') || cls.includes(part.slice(1)));
+    },
     focus() { globalThis.document.activeElement = e; },
     blur() { if (globalThis.document.activeElement === e) globalThis.document.activeElement = null; },
     click() { e.clicks++; e.onclick?.(); },
@@ -327,8 +330,8 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
 {
   dom();
   const at = (e, x, y) => Object.assign(e, { getBoundingClientRect: () => ({ left: x, right: x + 10, top: y, bottom: y + 10 }) });
-  const close = at(el('helpClose'), 300, 0), t1 = at(el('t1'), 0, 40), t2 = at(el('t2'), 100, 40), body = at(el('b'), 10, 120);
-  const items = focusables({ querySelectorAll: () => [close, t1, t2, body] }, 'button', '.codex-head .icon-btn');
+  const close = at(el('helpClose', { cls: ['codex-head', 'modal-close-btn'] }), 300, 0), t1 = at(el('t1'), 0, 40), t2 = at(el('t2'), 100, 40), body = at(el('b'), 10, 120);
+  const items = focusables({ querySelectorAll: () => [close, t1, t2, body] }, 'button', CLOSE_BTN);
   assert.deepEqual(items.map((e) => e.id), ['t1', 't2', 'b', 'helpClose']);
   t2.focus();
   moveFocus(items, 0, 1);

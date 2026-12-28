@@ -52,6 +52,12 @@ assert.equal(padText('press E or F to pilot', 'playstation'), 'press □ or △ 
 assert.equal(padText('Press N for the survey map', 'playstation'), 'Press Touchpad for the survey map');
 assert.equal(padText('until [F] DOCK READY, press F.', 'nintendo'), 'until [X] DOCK READY, press X.');
 assert.equal(padText('press <b>G</b> to catch it', 'xbox'), 'press <b>R3</b> to catch it');
+const synthHelp = CHAPTERS.find((ch) => ch.id === 'ch5').tasks.find((task) => task.id === 't_synth').guide;
+assert.match(synthHelp.where, /Pause menu/);
+assert.match(synthHelp.steps[0], /Pause menu/);
+assert.match(touchText(synthHelp.steps[0]), /Tap PAUSE, then Crystal synth/);
+assert.match(padText(synthHelp.steps[0]), /D-pad/);
+assert.doesNotMatch(`${synthHelp.where} ${synthHelp.steps.join(' ')}`, /topbar SYNTH|SYNTH in the top bar/);
 // Text already worded for a controller is left alone.
 assert.equal(padText('Hold B to slow your fall', 'nintendo'), 'Hold B to slow your fall');
 for (const profile of Object.keys(PAD_GLYPHS)) {

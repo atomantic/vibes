@@ -253,7 +253,10 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
           },
         },
       },
-      _pauseControlsEl: { scrollTop: 140 },
+      _pauseControlsEl: {
+        scrollTop: 140,
+        focus(opts) { focusCalls.push({ id: 'pauseControls', opts }); },
+      },
       _syncPauseControlsFade() {},
     };
 
@@ -262,7 +265,7 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     assert.equal(attrs.get('aria-expanded'), true, 'opening controls sets aria-expanded=true');
     assert.equal(fakeMenu.pauseEl.scrollTop, 0, 'opening controls resets #pauseMenu.scrollTop to 0');
     assert.equal(fakeMenu._pauseControlsEl.scrollTop, 0, 'opening controls resets #pauseControls.scrollTop to 0');
-    assert.deepEqual(focusCalls[0], { id: 'pauseControlsBack', opts: { preventScroll: true } }, 'opening controls focuses Back with preventScroll: true');
+    assert.deepEqual(focusCalls[0], { id: 'pauseControls', opts: { preventScroll: true } }, 'opening controls focuses the scroll region without moving the viewport');
 
     Menu.prototype._showPauseControls.call(fakeMenu, false);
     assert.equal(pauseClasses.has('show-controls'), false, 'closing controls removes show-controls class');

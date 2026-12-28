@@ -307,6 +307,98 @@ function createFakeScheduler({ withRic = true } = {}) {
   assert.equal(allBatch.objects.length, 7);
 }
 
+// 5b. visibleRoots + skip prunes hidden top-level realm groups and skip-listed sub-roots
+// while still collecting hidden descendants inside visible roots.
+{
+  const scene = new THREE.Scene();
+  const geom = new THREE.BoxGeometry(1, 1, 1);
+  const mk = (name, visible = true) => {
+    const m = new THREE.Mesh(geom, new THREE.MeshBasicMaterial());
+    m.name = name;
+    m.visible = visible;
+    return m;
+  };
+
+  // Hidden off-realm top-level group (e.g. surface outside.group)
+  const offRealmRoot = new THREE.Group();
+  offRealmRoot.name = 'off-realm';
+  offRealmRoot.visible = false;
+  offRealmRoot.add(mk('surface-mesh', true), mk('surface-hidden', false));
+
+  // Visible active top-level root with hidden descendants (e.g. spaceCombat raiders/bolts)
+  const activeRoot = new THREE.Group();
+  activeRoot.name = 'active-root';
+  const hiddenSub = new THREE.Group();
+  hiddenSub.visible = false;
+  hiddenSub.add(mk('hidden-raider', true), mk('hidden-bolt', false));
+  activeRoot.add(mk('active-visible', true), hiddenSub);
+
+  // Visible top-level root containing a skip-listed sub-root (e.g. starship.group -> starship.interior)
+  const starshipRoot = new THREE.Group();
+  starshipRoot.name = 'starship-root';
+  starshipRoot.add(mk('hull-exterior', true));
+  const interiorSub = new THREE.Group();
+  interiorSub.name = 'starship-interior';
+  interiorSub.visible = false;
+  interiorSub.add(mk('interior-deck', true), mk('interior-fx', false));
+  starshipRoot.add(interiorSub);
+
+  // Visible top-level root that is itself in skip
+  const skippedTop = new THREE.Group();
+  skippedTop.add(mk('skipped-top-mesh', true));
+
+  scene.add(offRealmRoot, activeRoot, starshipRoot, skippedTop);
+
+  const camera = new THREE.PerspectiveCamera();
+  const normalRT = { name: 'normalRT' };
+  const sceneRT = { name: 'sceneRT' };
+  const normalMat = new THREE.MeshNormalMaterial();
+  let currentRT = null;
+  const compiledNormal = [];
+  const compiledScene = [];
+
+  const fakePost = Object.assign(Object.create(ToonPost.prototype), {
+    scene,
+    camera,
+    normalRT,
+    sceneRT,
+    normalMat,
+    renderer: {
+      getRenderTarget: () => currentRT,
+      setRenderTarget: (rt) => { currentRT = rt; },
+      compile(target, _cam, targetScene) {
+        assert.equal(targetScene, scene);
+        const names = currentRT === normalRT ? compiledNormal : compiledScene;
+        target.traverse((o) => {
+          if (o.isMesh) names.push(o.name);
+        });
+      },
+    },
+  });
+
+  const skip = new Set([interiorSub, skippedTop]);
+  const batch = fakePost.createCompileBatch({ visibleRoots: true, skip });
+  assert.deepEqual(
+    batch.objects.map((o) => o.name),
+    ['active-visible', 'hidden-raider', 'hidden-bolt', 'hull-exterior'],
+    'visibleRoots + skip skips hidden top-level roots and skip-listed subtrees while keeping hidden descendants in active roots',
+  );
+
+  fakePost.compile({ visibleRoots: true, skip });
+  assert.deepEqual(compiledNormal, ['active-visible', 'hidden-raider', 'hidden-bolt', 'hull-exterior']);
+  assert.deepEqual(compiledScene, ['active-visible', 'hidden-raider', 'hidden-bolt', 'hull-exterior']);
+
+  // Passing the scene root itself in skip prunes the entire scene even with visibleRoots: true
+  const skipScene = new Set([scene]);
+  const skippedSceneBatch = fakePost.createCompileBatch({ visibleRoots: true, skip: skipScene });
+  assert.deepEqual(skippedSceneBatch.objects, [], 'skip containing scene prunes all objects in createCompileBatch');
+  compiledNormal.length = 0;
+  compiledScene.length = 0;
+  fakePost.compile({ visibleRoots: true, skip: skipScene });
+  assert.deepEqual(compiledNormal, [], 'skip containing scene prunes normal pass in compile');
+  assert.deepEqual(compiledScene, [], 'skip containing scene prunes scene pass in compile');
+}
+
 // Normal/veil pass must leave all caller state intact, even when renderer.render
 // fails and the background queue catches that failure instead of stopping play.
 {
@@ -434,6 +526,27 @@ function createFakeScheduler({ withRic = true } = {}) {
   assert.ok(lossHandler.includes('compiledRealms.clear()'), 'loss invalidates compiled realm records');
   assert.ok(restoreHandler.includes('compiledRealms.clear()'), 'restore invalidates records possibly added during build');
   assert.ok(restoreHandler.includes('if (wasFinalized) startWarmup()'), 'restoration replays warmup even when old queue completed');
+
+  const setRealmFn = main.slice(main.indexOf('function setRealm('), main.indexOf('function toggleOutsideView('));
+  assert.ok(setRealmFn.includes('post.compile({ visibleRoots: true, skip })'), 'setRealm fallback compile scopes traversal to visible roots with skip');
+
+  const warmupFn = main.slice(main.indexOf('function startWarmup()'), main.indexOf('function finalizeStartup()'));
+  for (const token of [
+    'roomGroup', 'hallGroup', 'propsGroup', 'trophies?.group', 'crew?.group', 'pod?.holo',
+    'roverParts.dustMesh', 'biomes?.group', 'fauna?.group', 'wardens?.meshes', 'meadow?.group',
+    'frontier?.group', 'weather?.group', 'worldEvents?.group', 'exoFx?.group', 'baseBuild?.group',
+    'spaceCombat?.group', 'spaceMiner.boltMesh', 'spaceMiner?.beamGroup',
+  ]) {
+    assert.ok(warmupFn.includes(token), `startWarmup stages realm group ${token}`);
+  }
+  assert.ok(
+    /name:\s*'orbit-all-compile'[^}]*visibleRoots:\s*true/.test(warmupFn),
+    'orbit-all-compile uses visibleRoots: true',
+  );
+  assert.ok(
+    /name:\s*'aboard-compile'[^}]*visibleRoots:\s*true/.test(warmupFn),
+    'aboard-compile uses visibleRoots: true',
+  );
 }
 
 console.log('warmup tests passed');
