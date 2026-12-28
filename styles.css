@@ -541,6 +541,7 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   border-bottom: 1px solid var(--border-subtle);
 }
 .hub-card {
+  min-width: 0;
   background: var(--surface-2); border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg); padding: 16px;
 }
@@ -743,13 +744,17 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   font-family: system-ui, -apple-system, sans-serif; font-size: 12px; letter-spacing: 0;
 }
 .ctrl-row:last-child { border-bottom: 0; }
-.ctrl-keys { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+.ctrl-row > span:first-child { min-width: 0; overflow-wrap: break-word; }
+.ctrl-keys { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.ctrl-keys, span.ctrl-key { min-width: 0; max-width: 64%; }
 .ctrl-sep { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; }
 .ctrl-key {
   font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700; color: var(--cyan);
   background: rgba(142, 244, 255, 0.1); border: 1px solid rgba(142, 244, 255, 0.3);
-  border-radius: 5px; padding: 2px 7px; white-space: nowrap;
+  border-radius: 5px; padding: 2px 7px;
 }
+kbd.ctrl-key { white-space: nowrap; }
+span.ctrl-key { text-align: right; overflow-wrap: break-word; }
 
 .hub-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -911,7 +916,14 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
   .hub-tabs-wrap { grid-column: 1 / -1; grid-row: 2; width: 100%; }
   .hub-close-btn { padding: 7px 11px; gap: 6px; }
   .hub-close-btn .keys-only { display: none; }
-  .hub-skills-layout, .hub-grid-3, .hub-grid-2, .skill-tree-grid, .hub-controls-grid, .galaxy-layout { grid-template-columns: 1fr; }
+  .hub-skills-layout, .hub-grid-3, .hub-grid-2, .skill-tree-grid, .galaxy-layout { grid-template-columns: 1fr; }
+  .hub-controls-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .ctrl-row { flex-wrap: wrap; align-items: flex-start; gap: 5px 10px; }
+  .ctrl-keys, span.ctrl-key { max-width: 100%; }
+  .ctrl-keys { justify-content: flex-start; }
+  span.ctrl-key { text-align: left; }
 }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .card h1 { font-size: 14px; margin: 0 0 8px; letter-spacing: 0.02em; font-weight: 600; font-family: system-ui, -apple-system, sans-serif; }
