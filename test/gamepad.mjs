@@ -177,6 +177,27 @@ function rig({ mode = 'walk', menu = { open: false }, modal = false, arcade = nu
   r.hold(); r.step(); r.hold(0); r.step();
   assert.ok(r.log.menu.includes('activate'));
 }
+// In-station Sky Run throttles held stick navigation, while D-pad edges stay immediate.
+{
+  const steps = [];
+  const r = rig({ arcade: (...args) => { steps.push(args[4]); return true; } });
+  r.stick(0, -1, 0, 0); r.step();
+  assert.equal(steps.at(-1), -1, 'the first held stick tilt navigates');
+  r.step(0.016);
+  assert.equal(steps.at(-1), 0, 'held stick navigation is suppressed during the repeat delay');
+  r.hold(12); r.step(0.016);
+  assert.equal(steps.at(-1), -1, 'a D-pad up edge navigates immediately during the delay');
+  r.hold(); r.step(0.25);
+  r.stick(0, -1, 0, 0); r.step();
+  assert.equal(steps.at(-1), -1, 'held stick navigation repeats after the delay expires');
+}
+// Normal gameplay leaves the arcade navigation cooldown untouched.
+{
+  const r = rig({ arcade: () => false });
+  r.input._navCooldown = 0.1;
+  r.stick(0, -1, 0, 0); r.step(0.05);
+  assert.equal(r.input._navCooldown, 0.1);
+}
 {
   const r = rig();
   r.hold(3); r.step();
