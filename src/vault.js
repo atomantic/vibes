@@ -504,7 +504,7 @@ export class Vault {
     };
     // frost creeping out from each pod, and cold mist lying on the floor
     const rime = softDisc('rgba(240,250,255,0.95)', 'rgba(220,240,255,0)');
-    this.rime = this.pods.map((p) => { const m = flat(rime, 3.6, 0xc8e2f2, 0.55); m.position.set(p.pos.x, VAULT.y + 0.018 + p.i * 0.001, p.pos.z); m.rotation.z = p.i * 1.3; return m; });
+    this.pods.forEach((p) => { const m = flat(rime, 3.6, 0xc8e2f2, 0.55); m.position.set(p.pos.x, VAULT.y + 0.018 + p.i * 0.001, p.pos.z); m.rotation.z = p.i * 1.3; });
     const fog = softDisc('rgba(255,255,255,0.8)', 'rgba(255,255,255,0)');
     this.mist = Array.from({ length: 7 }, (_, i) => {
       const m = flat(fog, 6.4, 0xb9d3e6, 0.16), a = i * 0.9, d = i ? 3.4 : 0;
