@@ -116,7 +116,17 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
   const press = (code) => ev(`window.dispatchEvent(new KeyboardEvent('keydown', { code: ${JSON.stringify(code)}, bubbles: true, cancelable: true }))`);
   const click = (id) => ev(`document.getElementById(${JSON.stringify(id)}).click()`);
-  const visible = (id) => ev(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return Boolean(e) && !e.hidden && e.offsetParent !== null; })()`);
+  const isVisibleExpr = (elExpr) => `(() => {
+    const e = ${elExpr};
+    if (!e || e.hidden) return false;
+    const style = getComputedStyle(e);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const rects = e.getClientRects();
+    if (!rects.length) return false;
+    const rect = e.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  })()`;
+  const visible = (id) => ev(isVisibleExpr(`document.getElementById(${JSON.stringify(id)})`));
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
@@ -353,41 +363,110 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await click('panelClose');
 
   // Modal focus in the world (issue #165): entry, wrap, and restoration on close.
+  const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
+    let left = ${count};
+    const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  })`);
+  const readCodexState = () => ev(`(() => {
+    const modal = document.getElementById('codexModal');
+    const body = document.getElementById('codexBody');
+    const active = document.activeElement;
+    const selectedTab = document.querySelector('#codexModal [role="tab"][aria-selected="true"]');
+    return {
+      modalVisible: ${isVisibleExpr('modal')},
+      activeElement: active?.id || active?.tagName || null,
+      focusVisible: Boolean(body) && active === body && body.matches(':focus-visible'),
+      scrollTop: body ? body.scrollTop : 0,
+      scrollHeight: body ? body.scrollHeight : 0,
+      clientHeight: body ? body.clientHeight : 0,
+      overflow: Boolean(body) && body.scrollHeight > body.clientHeight,
+      activeTab: selectedTab?.dataset?.tab || selectedTab?.id || window.__lilac?.ui?.codexTab || null,
+    };
+  })()`);
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
-  await waitFor(`!document.getElementById('codexModal').hidden`, 'Codex via K');
+  await waitFor(isVisibleExpr("document.getElementById('codexModal')"), 'Codex via K');
   check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
   await key('Tab');
   const codexTabFocus = await focused();
   await key('Tab');
-  const codexBodyFocus = await focused();
-  const codexScroll = await ev(`(() => {
-    const body = document.getElementById('codexBody');
-    const before = body.scrollTop;
-    const focusVisible = document.activeElement === body && body.matches(':focus-visible');
-    return { focusVisible, overflow: body.scrollHeight > body.clientHeight, before };
-  })()`);
+  let codexBefore = await readCodexState();
+  const readyDeadline = Date.now() + 5000;
+  let codexReady = codexBefore.modalVisible && codexBefore.activeElement === 'codexBody' && codexBefore.overflow;
+  while (!codexReady && Date.now() < readyDeadline) {
+    await sleep(50);
+    codexBefore = await readCodexState();
+    codexReady = codexBefore.modalVisible && codexBefore.activeElement === 'codexBody' && codexBefore.overflow;
+  }
+  if (codexReady) {
+    await waitForFrames(2);
+    codexBefore = await readCodexState();
+    codexReady = codexBefore.modalVisible && codexBefore.activeElement === 'codexBody' && codexBefore.overflow;
+  }
+  const codexBodyFocus = codexBefore.activeElement;
   // Observe real, trusted input at the window (after the target handler), not
   // an animated compositor scroll that may wait behind WebGL frames.
   await ev(`(() => {
+    window.__codexPagesCleanup?.();
     window.__codexPages = [];
     const capturePage = (e) => {
       if (e.target.id !== 'codexBody' || !['PageDown', 'PageUp'].includes(e.key)) return;
       window.__codexPages.push({ key: e.key, trusted: e.isTrusted, top: e.target.scrollTop });
-      if (window.__codexPages.length === 2) window.removeEventListener('keydown', capturePage);
     };
     window.addEventListener('keydown', capturePage);
+    window.__codexPagesCleanup = () => {
+      window.removeEventListener('keydown', capturePage);
+      delete window.__codexPagesCleanup;
+    };
   })()`);
   await key('PageDown');
-  const codexScrolled = await ev(`document.getElementById('codexBody').scrollTop`);
-  check('lifecycle: Tab reaches the Codex and PageDown scrolls it', codexTabFocus === 'codexTabMissions' && codexBodyFocus === 'codexBody' && codexScroll.focusVisible && codexScroll.overflow && codexScrolled > codexScroll.before, JSON.stringify({ codexTabFocus, codexBodyFocus, ...codexScroll, after: codexScrolled }));
+  const codexAfterDown = await readCodexState();
+  const codexScrollDetail = JSON.stringify({
+    codexTabFocus,
+    codexBodyFocus,
+    ready: codexReady,
+    before: codexBefore.scrollTop,
+    activeElement: codexAfterDown.activeElement,
+    focusVisible: codexBefore.focusVisible,
+    scrollTop: codexAfterDown.scrollTop,
+    scrollHeight: codexAfterDown.scrollHeight,
+    clientHeight: codexAfterDown.clientHeight,
+    activeTab: codexAfterDown.activeTab,
+  });
+  check(
+    'lifecycle: Tab reaches the Codex and PageDown scrolls it',
+    codexTabFocus === 'codexTabMissions'
+      && codexBodyFocus === 'codexBody'
+      && codexBefore.focusVisible
+      && codexBefore.overflow
+      && codexAfterDown.scrollTop > codexBefore.scrollTop,
+    codexScrollDetail,
+  );
   await key('PageUp');
-  const codexReturned = await ev(`document.getElementById('codexBody').scrollTop`);
-  const pages = await ev(`window.__codexPages`);
-  check('lifecycle: trusted Codex PageDown and PageUp scroll immediately in both directions',
-    pages.length === 2 && pages.every(p => p.trusted) && pages[0].key === 'PageDown' && pages[0].top > codexScroll.before
-      && pages[1].key === 'PageUp' && pages[1].top < pages[0].top && codexReturned === codexScroll.before
-      && await focused() === 'codexBody', JSON.stringify({ pages, before: codexScroll.before, after: codexReturned }));
+  const codexAfterUp = await readCodexState();
+  const pages = await ev(`(() => {
+    const recorded = Array.isArray(window.__codexPages) ? [...window.__codexPages] : [];
+    window.__codexPagesCleanup?.();
+    return recorded;
+  })()`);
+  check(
+    'lifecycle: trusted Codex PageDown and PageUp scroll immediately in both directions',
+    pages.length === 2 && pages.every((p) => p.trusted) && pages[0].key === 'PageDown' && pages[0].top > codexBefore.scrollTop
+      && pages[1].key === 'PageUp' && pages[1].top < pages[0].top && codexAfterUp.scrollTop === codexBefore.scrollTop
+      && codexAfterUp.activeElement === 'codexBody',
+    JSON.stringify({
+      pages,
+      before: codexBefore.scrollTop,
+      after: codexAfterUp.scrollTop,
+      activeElement: codexAfterUp.activeElement,
+      focusVisible: codexAfterUp.focusVisible,
+      scrollTop: codexAfterUp.scrollTop,
+      scrollHeight: codexAfterUp.scrollHeight,
+      clientHeight: codexAfterUp.clientHeight,
+      activeTab: codexAfterUp.activeTab,
+    }),
+  );
   wrap = await wraps('codexModal');
   check('lifecycle: Tab wraps inside the Codex', wrap.ok && await visible('codexModal'), wrap.detail);
   await key('Escape');
