@@ -1189,7 +1189,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await boot();
   const coldShearwaterBefore = await ev('!window.__lilac.starship');
   await click('titleContinue');
-  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "concourse"', 'cold Continue into Shearwater');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "concourse"', 'cold Continue into Shearwater', loadMs);
   const coldShearwater = await ev(`(() => {
     const { controls, starship } = window.__lilac;
     return {
@@ -1213,7 +1213,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await boot();
   const coldVaultBefore = await ev('!window.__lilac.vault');
   await click('titleContinue');
-  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "cryo"', 'cold Continue into cryo vault');
+  await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading && window.__lilac.controls.zone === "cryo"', 'cold Continue into cryo vault', loadMs);
   const coldVault = await ev(`(() => {
     const { controls, vault } = window.__lilac;
     return {
