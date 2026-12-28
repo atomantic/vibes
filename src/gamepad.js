@@ -293,6 +293,9 @@ export class GamepadInput {
     const panelOpen = Boolean(this.ui.panel && !this.ui.panel.hidden);
     const modalOpen = !menuOpen && !panelOpen && this.ui.hasOpenModal();
     const navCooldown = Math.max(0, this._navCooldown - dt);
+    const dpadStep = pressed(12) ? -1 : pressed(13) ? 1 : 0;
+    const stickStep = navCooldown > 0 ? 0 : ly < -0.6 ? -1 : ly > 0.6 ? 1 : 0;
+    const step = dpadStep || stickStep;
     if (menuOpen || modalOpen || panelOpen) {
       this._navCooldown = navCooldown;
     }
@@ -300,9 +303,6 @@ export class GamepadInput {
     if (menuOpen || modalOpen) this._releaseAll();
 
     if (menuOpen) {
-      const dpadStep = pressed(12) ? -1 : pressed(13) ? 1 : 0;
-      let step = dpadStep || (ly < -0.6 ? -1 : ly > 0.6 ? 1 : 0);
-      if (navCooldown > 0 && !dpadStep) step = 0;
       if (step) this._navCooldown = .22;
       if (this.arcade?.(lx, -ly, Boolean(down[0] || down[7]), pressed, step)) {
         this._prev = down;
@@ -325,12 +325,8 @@ export class GamepadInput {
       this._panel(pressed, lx, ly, ry, dt);
     } else {
       // Check if Sky Run is running in-station (outside the title menu)
-      const dpadStep = pressed(12) ? -1 : pressed(13) ? 1 : 0;
-      let step = dpadStep || (ly < -0.6 ? -1 : ly > 0.6 ? 1 : 0);
-      if (navCooldown > 0 && !dpadStep) step = 0;
       if (this.arcade?.(lx, -ly, Boolean(down[0] || down[7]), pressed, step)) {
-        this._navCooldown = navCooldown;
-        if (step) this._navCooldown = .22;
+        this._navCooldown = step ? .22 : navCooldown;
         this._releaseAll();
         this._prev = down;
         return;

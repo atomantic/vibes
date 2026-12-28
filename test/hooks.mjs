@@ -261,7 +261,7 @@ try {
   });
   check(
     'pre-commit blocks staged syntax error with symlinked TMPDIR',
-    symlinkTmpCommit.status !== 0,
+    symlinkTmpCommit.status !== 0 && symlinkTmpCommit.stderr.includes('FAIL symlink-tmp-broken.js:'),
     `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
   );
   git(repo, ['reset', 'HEAD', 'symlink-tmp-broken.js']);

@@ -1322,10 +1322,11 @@ export class Sound {
       dest = panner;
     }
 
-    const take = RECORDINGS[name];
-    if (take && this.soundscape.shot(take[0], vol * take[1], pitch * take[2], dest, panner ? () => {
+    const disconnectPanner = panner ? () => {
       try { panner.disconnect(); } catch { /* ignore */ }
-    } : null)) return;
+    } : null;
+    const take = RECORDINGS[name];
+    if (take && this.soundscape.shot(take[0], vol * take[1], pitch * take[2], dest, disconnectPanner)) return;
     if (name === 'scan' || name === 'dock') this.playEffect('lock', .26 * vol, pitch);
     if (name === 'transit' || name === 'fastTravel') this.playEffect('rush', .28 * vol);
     const connectOut = (node) => node.connect(dest);
@@ -1334,9 +1335,7 @@ export class Sound {
       for (const nd of nodes) {
         try { nd.disconnect(); } catch { /* ignore */ }
       }
-      if (panner) {
-        try { panner.disconnect(); } catch { /* ignore */ }
-      }
+      disconnectPanner?.();
     };
 
     cue({ ctx, now, vol, pitch, freq, delay, name, frame, noise: this._noise, connectOut, cleanup });
