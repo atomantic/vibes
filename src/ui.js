@@ -4,7 +4,7 @@ import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { renderReceiver } from './receiver.js';
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
-import { trapFocus, releaseFocus, keepFocus } from './focusTrap.js';
+import { trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch, keyText, padText } from './touchText.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
@@ -505,7 +505,26 @@ export class UI {
     const hubTabsEl = this.panel?.querySelector('.hub-tabs');
     bindTabs(hubTabsEl, '.hub-tab', (btn) => this.setHubTab(btn.dataset.hubTab));
     hubTabsEl?.addEventListener('scroll', () => this._syncHubTabFades(), { passive: true });
-    window.addEventListener('resize', () => this._syncHubTabFades());
+    this.$('hubTabPrev')?.addEventListener('click', () => this._stepHubTabScroll(-1));
+    this.$('hubTabNext')?.addEventListener('click', () => this._stepHubTabScroll(1));
+    const hubBodyEl = this.$('hubBody');
+    hubBodyEl?.addEventListener('scroll', () => this._syncHubBodyFade(), { passive: true });
+    this.codexBody?.addEventListener('scroll', () => this._syncCodexBodyFade(), { passive: true });
+    window.addEventListener('resize', () => {
+      this._syncHubTabFades();
+      this._syncHubBodyFade();
+      this._syncCodexBodyFade();
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      this._scrollFadeRO = new ResizeObserver(() => {
+        this._syncHubTabFades();
+        this._syncHubBodyFade();
+        this._syncCodexBodyFade();
+      });
+      if (hubTabsEl) this._scrollFadeRO.observe(hubTabsEl);
+      if (hubBodyEl) this._scrollFadeRO.observe(hubBodyEl);
+      if (this.codexBody) this._scrollFadeRO.observe(this.codexBody);
+    }
     this.$('respecSkillsBtn')?.addEventListener('click', () => this.handlers.onRespecSkills?.());
     this.$('hubPauseMenuBtn')?.addEventListener('click', () => {
       this.togglePanel(false);
@@ -1875,6 +1894,7 @@ export class UI {
 
   renderCodex(codex, waypoints = [], onPin = null, missionState = null) {
     keepFocus(this.codexBody, () => this._renderCodex(codex, waypoints, onPin, missionState));
+    this._syncCodexBodyFade();
   }
 
   _renderCodex(codex, waypoints, onPin, missionState) {
@@ -2086,6 +2106,8 @@ export class UI {
     this._setModal(this.codexModal, open);
     this.handlers.onCodexToggle?.(open);
     this._scrollActiveCodexTab();
+    this._syncCodexBodyFade();
+    if (open && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncCodexBodyFade());
     this._notifyModal();
   }
 
@@ -2152,12 +2174,55 @@ export class UI {
     this.hubBtn?.setAttribute('aria-expanded', String(open));
   }
 
+  _syncHubBodyFade() {
+    const body = this.$('hubBody');
+    if (!body || !this.panel || this.panel.hidden) return;
+    const { canDown } = syncScrollFade(body);
+    const hint = this.$('hubScrollHint');
+    if (hint) hint.hidden = !canDown;
+  }
+
+  _syncCodexBodyFade() {
+    if (!this.codexBody || !this.codexModal || this.codexModal.hidden) return;
+    syncScrollFade(this.codexBody);
+  }
+
   _syncHubTabFades() {
     const tabs = this.panel?.querySelector('.hub-tabs');
     if (!tabs || this.panel.hidden) return;
-    const maxScroll = tabs.scrollWidth - tabs.clientWidth;
-    tabs.classList.toggle('fade-left', maxScroll > 2 && tabs.scrollLeft > 2);
-    tabs.classList.toggle('fade-right', maxScroll > 2 && tabs.scrollLeft < maxScroll - 2);
+    const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+    const canLeft = maxScroll > 2 && tabs.scrollLeft > 2;
+    const canRight = maxScroll > 2 && tabs.scrollLeft < maxScroll - 2;
+    tabs.classList.toggle('fade-left', canLeft);
+    tabs.classList.toggle('fade-right', canRight);
+    const prevBtn = this.$('hubTabPrev');
+    const nextBtn = this.$('hubTabNext');
+    if (prevBtn) prevBtn.hidden = !canLeft;
+    if (nextBtn) nextBtn.hidden = !canRight;
+    const track = this.$('hubTabsTrack');
+    const thumb = this.$('hubTabsThumb');
+    if (track) track.hidden = maxScroll <= 2;
+    if (thumb && maxScroll > 2 && tabs.scrollWidth > 0) {
+      const thumbPct = Math.max(18, Math.min(100, (tabs.clientWidth / tabs.scrollWidth) * 100));
+      const posPct = (tabs.scrollLeft / maxScroll) * (100 - thumbPct);
+      thumb.style.width = `${thumbPct.toFixed(1)}%`;
+      thumb.style.left = `${posPct.toFixed(1)}%`;
+    }
+  }
+
+  _stepHubTabScroll(dir) {
+    const tabs = this.panel?.querySelector('.hub-tabs');
+    if (!tabs || this.panel.hidden) return;
+    const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+    if (maxScroll <= 2) return;
+    const delta = Math.max(120, Math.round(tabs.clientWidth * 0.65)) * dir;
+    const left = Math.max(0, Math.min(maxScroll, tabs.scrollLeft + delta));
+    if (prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
+      tabs.scrollLeft = left;
+    } else {
+      tabs.scrollTo({ left, behavior: 'smooth' });
+    }
+    this._syncHubTabFades();
   }
 
   _scrollActiveHubTab({ instant = false } = {}) {
@@ -2206,6 +2271,13 @@ export class UI {
     if (body) body.scrollTop = 0;
     if (tab === 'starship') this.renderStarshipHangar();
     if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
+    this._syncHubBodyFade();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        this._syncHubTabFades();
+        this._syncHubBodyFade();
+      });
+    }
   }
 
   openHub(tab = 'skills') {
@@ -2564,9 +2636,12 @@ export class UI {
       spEl.classList.toggle('sp', prog.availablePoints > 0);
     }
     this._availableSkillPoints = prog.availablePoints;
-    if (spTop) {
-      spTop.hidden = prog.availablePoints <= 0;
-      spTop.textContent = `${prog.availablePoints} SP`;
+    const spText = `${prog.availablePoints} SP`;
+    const hideSp = prog.availablePoints <= 0;
+    for (const badge of [spTop, this.$('pauseSpBadge'), this.$('pauseSkillsSpBadge')]) {
+      if (!badge) continue;
+      badge.hidden = hideSp;
+      badge.textContent = spText;
     }
     if (xpTxt) xpTxt.textContent = `${prog.xpInLevel} / ${prog.xpForNext} XP (${prog.xp} TOTAL)`;
     if (xpFill) xpFill.style.width = `${Math.min(100, Math.round((prog.xpInLevel / Math.max(1, prog.xpForNext)) * 100))}%`;
@@ -2658,6 +2733,13 @@ export class UI {
       this._renderHubControls(this.padProfile);
       this.handlers.onRefreshHub?.();
       this._scrollActiveHubTab({ instant: !wasOpen });
+      this._syncHubBodyFade();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          this._syncHubTabFades();
+          this._syncHubBodyFade();
+        });
+      }
     }
     this._syncHubExpanded();
     this._notifyModal();
