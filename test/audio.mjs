@@ -91,6 +91,22 @@ const everything = (active) => {
   return o;
 };
 
+// A positioned recorded cue retires its source, gain and HRTF panner together.
+{
+  const s = fresh();
+  s.soundscape.buffers.set('foley', { duration: 20 });
+  const first = s.ctx.nodes.length;
+  s.play('door', { at: { x: 1, y: 2, z: 3 }, gain: 0.7 });
+  const nodes = s.ctx.nodes.slice(first);
+  const src = nodes.find(node => node.kind === 'buf');
+  const gain = nodes.find(node => node.kind === 'gain');
+  const panner = nodes.find(node => node.kind === 'panner');
+  assert.ok(src?.onended && gain && panner, 'recorded positioned cue builds source, gain and panner');
+  assert.ok(!src.disconnected && !gain.disconnected && !panner.disconnected, 'recording graph stays connected while playing');
+  src.onended();
+  assert.ok(src.disconnected && gain.disconnected && panner.disconnected, 'recording completion disconnects its full graph');
+}
+
 // --- tables ----------------------------------------------------------------
 {
   const ids = AMBIENT_VOICE_DEFS.map((d) => d.id);
