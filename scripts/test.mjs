@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Discovers and runs every pure-Node unit test in test/ in parallel,
-// then runs test/speedrun.mjs as the browser E2E phase (unless --unit is passed).
+// Discovers and runs every pure-Node (.mjs) and Python (test_*.py) unit test
+// in test/ in parallel, then runs test/speedrun.mjs as the browser E2E phase
+// (unless --unit is passed).
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -26,8 +27,9 @@ export const EXCLUDED_UNIT_SUFFIXES = [
 ];
 
 export function isUnitTestFile(name) {
-  if (!name.endsWith('.mjs')) return false;
   if (EXCLUDED_UNIT_FILES.has(name)) return false;
+  if (name.startsWith('test_') && name.endsWith('.py')) return true;
+  if (!name.endsWith('.mjs')) return false;
   return !EXCLUDED_UNIT_SUFFIXES.some((suffix) => name.endsWith(suffix));
 }
 
@@ -81,7 +83,12 @@ function formatFailure(result) {
 function runUnitTest(testDir, file) {
   return new Promise((resolveRun) => {
     const start = performance.now();
-    const child = spawn(process.execPath, [join(testDir, file)], {
+    const isPython = file.endsWith('.py');
+    const command = isPython ? 'python3' : process.execPath;
+    const args = isPython
+      ? ['-B', '-m', 'unittest', 'discover', '-s', testDir, '-p', file, '-v']
+      : [join(testDir, file)];
+    const child = spawn(command, args, {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
