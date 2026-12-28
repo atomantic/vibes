@@ -366,7 +366,6 @@ export class Sound {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.compressor = null;
     this.volume = 0.6;
     this.muted = false;
     this.musicEnabled = true;
@@ -462,7 +461,6 @@ export class Sound {
 
       this.ctx = ctx;
       this.master = master;
-      this.compressor = compressor;
       this.mix = { music: ctx.createGain(), effects: ctx.createGain(), ambience: ctx.createGain() };
       for (const bus of Object.values(this.mix)) bus.connect(master);
       this.soundscape = new Soundscape(ctx, this.mix);

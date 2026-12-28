@@ -1362,7 +1362,7 @@ function hourglassCue(c) {
 // distinct from the sunstalk's mint chime, the kite's papery whoosh and
 // the starwell's starlight shimmer.
 function sagetreeCue(c) {
-  const { now, vol, pitch, freq, noise } = c;
+  const { now, vol, pitch, noise } = c;
   // A soft woody thunk at the base — the bark answering the touch.
   // low F
   tone(c, 'triangle',
