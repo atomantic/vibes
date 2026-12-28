@@ -11,20 +11,20 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git']);
+const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git', '_site', '__pycache__']);
 const ROOT_SCRIPTS = ['serve.js', 'serve-handler.js', 'sw.js', 'ecosystem.config.cjs'];
 const JSON_FILES = ['package.json', 'manifest.webmanifest', '.quality.json'];
 const SW_CACHE_MARKER = "const CACHE = 'solistation-dev';";
@@ -33,13 +33,57 @@ const errors = [];
 const rel = (p) => relative(ROOT, p);
 const fail = (file, msg) => errors.push(`${rel(file)}: ${msg}`);
 
+function isRealDirectory(filePath) {
+  try {
+    const st = lstatSync(filePath);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function isRegularFile(filePath) {
+  try {
+    const st = lstatSync(filePath);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function isContainedRegularFile(filePath, root = ROOT) {
+  const resolvedRoot = resolve(root);
+  const resolvedPath = resolve(filePath);
+  const relPath = relative(resolvedRoot, resolvedPath);
+  if (!relPath || relPath === '..' || relPath.startsWith(`..${sep}`) || isAbsolute(relPath)) {
+    return false;
+  }
+  if (!isRealDirectory(resolvedRoot)) return false;
+  const parts = relPath.split(sep);
+  let current = resolvedRoot;
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = join(current, parts[i]);
+    if (!isRealDirectory(current)) return false;
+  }
+  current = join(current, parts[parts.length - 1]);
+  return isRegularFile(current);
+}
+
 function walkFiles(dir, pattern, out = []) {
-  if (!existsSync(dir)) return out;
+  if (!isRealDirectory(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
+    if (entry.isSymbolicLink()) continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, pattern, out);
-    else if (pattern.test(entry.name)) out.push(full);
+    let st;
+    try {
+      st = lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) walkFiles(full, pattern, out);
+    else if (st.isFile() && (!pattern || pattern.test(entry.name))) out.push(full);
   }
   return out;
 }
@@ -240,7 +284,7 @@ function getRepoJsFiles() {
   return [...rootJsFiles, ...nestedJsFiles];
 }
 
-export async function checkJsSyntax(files, { root = ROOT, report } = {}) {
+export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inherit' } = {}) {
   const onFail = report || fail;
   let idx = 0;
   let failed = 0;
@@ -250,8 +294,13 @@ export async function checkJsSyntax(files, { root = ROOT, report } = {}) {
     while (idx < files.length) {
       const file = files[idx++];
       const absFile = resolve(root, file);
+      if (!isContainedRegularFile(absFile, root)) {
+        failed++;
+        onFail(absFile, 'JavaScript file does not exist or is not a contained regular file');
+        continue;
+      }
       const status = await new Promise((res) => {
-        const child = spawn(process.execPath, ['--check', absFile], { stdio: 'inherit' });
+        const child = spawn(process.execPath, ['--check', absFile], { stdio });
         child.on('close', (code) => res(code ?? 1));
         child.on('error', () => res(1));
       });
@@ -267,31 +316,41 @@ export async function checkJsSyntax(files, { root = ROOT, report } = {}) {
 }
 
 // 2. Parse import map & validate HTML local asset references.
-function checkIndexHtmlAndImportMap() {
-  const htmlPath = join(ROOT, 'index.html');
+export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const htmlPath = join(root, 'index.html');
+  if (!isRegularFile(htmlPath)) {
+    onFail(htmlPath, 'index.html does not exist or is not a regular file');
+    return { importMap: {}, errors: localErrors };
+  }
   const html = readFileSync(htmlPath, 'utf8');
   const importMap = {};
 
   const mapMatch = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
   if (!mapMatch) {
-    fail(htmlPath, 'missing <script type="importmap">');
+    onFail(htmlPath, 'missing <script type="importmap">');
   } else {
     try {
       const parsed = JSON.parse(mapMatch[1]);
-      if (parsed && typeof parsed.imports === 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        onFail(htmlPath, 'importmap JSON must be an object');
+      } else if (!parsed.imports || typeof parsed.imports !== 'object' || Array.isArray(parsed.imports)) {
+        onFail(htmlPath, 'importmap JSON is missing a valid "imports" object');
+      } else {
         for (const [spec, target] of Object.entries(parsed.imports)) {
           importMap[spec] = target;
           if (typeof target === 'string' && !/^(https?:|\/\/|data:)/i.test(target)) {
             const clean = target.split(/[?#]/)[0];
-            const resolved = resolve(ROOT, clean);
+            const resolved = resolve(root, clean);
             if (!existsSync(resolved)) {
-              fail(htmlPath, `importmap target "${spec}" -> "${target}" does not exist on disk`);
+              onFail(htmlPath, `importmap target "${spec}" -> "${target}" does not exist on disk`);
             }
           }
         }
       }
     } catch (err) {
-      fail(htmlPath, `invalid importmap JSON: ${err.message}`);
+      onFail(htmlPath, `invalid importmap JSON: ${err.message}`);
     }
   }
 
@@ -306,24 +365,29 @@ function checkIndexHtmlAndImportMap() {
       const ref = m[1].trim();
       if (!ref || /^(https?:|\/\/|data:|#|mailto:|javascript:)/i.test(ref)) continue;
       const clean = ref.split(/[?#]/)[0];
-      const resolved = resolve(ROOT, clean);
+      const resolved = resolve(root, clean);
       if (!existsSync(resolved)) {
-        fail(htmlPath, `referenced local asset "${ref}" does not exist on disk`);
+        onFail(htmlPath, `referenced local asset "${ref}" does not exist on disk`);
       }
     }
   }
 
-  return importMap;
+  return { importMap, errors: localErrors };
 }
 
 // 3. Validate JSON files and manifest.webmanifest local asset paths.
 export function checkJsonFile(filePath, { root = ROOT, report } = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const absFile = resolve(root, filePath);
+  if (!isContainedRegularFile(absFile, root)) {
+    onFail(absFile, 'JSON file does not exist or is not a contained regular file');
+    return { parsed: null, errors: localErrors };
+  }
   try {
-    return { parsed: JSON.parse(readFileSync(filePath, 'utf8')), errors: localErrors };
+    return { parsed: JSON.parse(readFileSync(absFile, 'utf8')), errors: localErrors };
   } catch (err) {
-    onFail(filePath, `invalid JSON: ${err.message}`);
+    onFail(absFile, `invalid JSON: ${err.message}`);
     return { parsed: null, errors: localErrors };
   }
 }
@@ -357,12 +421,14 @@ function checkJsonAndManifest() {
 
 // 4. ES module import/export and unused named import checks.
 const fileCache = new Map();
-function getJsData(filePath) {
-  let data = fileCache.get(filePath);
+function getJsData(filePath, root = ROOT) {
+  const normalized = resolve(filePath);
+  if (!isContainedRegularFile(normalized, root)) return null;
+  let data = fileCache.get(normalized);
   if (!data) {
-    const src = readFileSync(filePath, 'utf8');
+    const src = readFileSync(normalized, 'utf8');
     data = { src, masked: maskJs(src) };
-    fileCache.set(filePath, data);
+    fileCache.set(normalized, data);
   }
   return data;
 }
@@ -440,12 +506,17 @@ function stripJsComments(src) {
 }
 
 const exportCache = new Map();
-function getModuleExports(filePath, visiting = new Set()) {
-  if (exportCache.has(filePath)) return exportCache.get(filePath);
-  if (visiting.has(filePath)) return { names: new Set(), hasDefault: false, hasDynamicStar: false, lines: new Map() };
-  visiting.add(filePath);
+function getModuleExports(filePath, visiting = new Set(), root = ROOT) {
+  const empty = { names: new Set(), hasDefault: false, hasDynamicStar: false, lines: new Map() };
+  const normalized = resolve(filePath);
+  if (!isContainedRegularFile(normalized, root)) return empty;
+  if (exportCache.has(normalized)) return exportCache.get(normalized);
+  if (visiting.has(normalized)) return empty;
+  visiting.add(normalized);
 
-  const { src, masked } = getJsData(filePath);
+  const jsData = getJsData(normalized, root);
+  if (!jsData) return empty;
+  const { src, masked } = jsData;
   const names = new Set();
   const lines = new Map();
   let hasDefault = false;
@@ -506,9 +577,9 @@ function getModuleExports(filePath, visiting = new Set()) {
     const qEnd = qStart + m[2].length + 1;
     const spec = src.slice(qStart + 1, qEnd);
     if (spec.startsWith('./') || spec.startsWith('../')) {
-      const target = resolve(dirname(filePath), spec);
-      if (existsSync(target) && statSync(target).isFile()) {
-        const sub = getModuleExports(target, visiting);
+      const target = resolve(dirname(normalized), spec);
+      if (isContainedRegularFile(target, root)) {
+        const sub = getModuleExports(target, visiting, root);
         for (const n of sub.names) recordName(n, m.index + m[0].indexOf('export'));
         if (sub.hasDynamicStar) hasDynamicStar = true;
       }
@@ -518,7 +589,7 @@ function getModuleExports(filePath, visiting = new Set()) {
   }
 
   const result = { names, hasDefault, hasDynamicStar, lines };
-  exportCache.set(filePath, result);
+  exportCache.set(normalized, result);
   return result;
 }
 
@@ -628,6 +699,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
   const srcRoot = join(root, 'src') + '/';
+  const swPath = join(root, 'sw.js');
   const importMapKeys = Object.keys(importMap);
   const referencedExports = new Map();
   const wildcardReferenced = new Set();
@@ -653,7 +725,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
     } else if (spec.startsWith('/src/')) {
       resolved = resolve(root, spec.slice(1));
     }
-    if (resolved && existsSync(resolved) && statSync(resolved).isFile()) return resolved;
+    if (resolved && isContainedRegularFile(resolved, root)) return resolved;
     return null;
   };
 
@@ -667,9 +739,11 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
   };
 
   for (const file of files) {
-    if (file.endsWith('.cjs')) continue;
-    const { src, masked } = getJsData(file);
-    const isBrowserModule = file.startsWith(srcRoot);
+    if (file.endsWith('.cjs') || !isContainedRegularFile(file, root)) continue;
+    const jsData = getJsData(file, root);
+    if (!jsData) continue;
+    const { src, masked } = jsData;
+    const isBrowserModule = file.startsWith(srcRoot) || file === swPath;
 
     const importSpans = [];
     const namedBindings = [];
@@ -700,7 +774,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       let localTarget = null;
       if (spec.startsWith('./') || spec.startsWith('../')) {
         const resolved = resolve(dirname(file), spec);
-        if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+        if (!isContainedRegularFile(resolved, root)) {
           onFail(file, `line ${line}: broken relative ${kind} "${spec}"`);
         } else {
           localTarget = resolved;
@@ -718,7 +792,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       if (braceMatch) {
         const items = parseNamedList(braceMatch[1]);
         if (localTarget) {
-          const targetExports = getModuleExports(localTarget);
+          const targetExports = getModuleExports(localTarget, new Set(), root);
           for (const item of items) {
             markExport(localTarget, item.exported, file);
             const exists = item.exported === 'default'
@@ -739,7 +813,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       // Check default import against local target
       if (kind === 'import' && localTarget && clause && !clause.startsWith('{') && !clause.startsWith('*')) {
         markExport(localTarget, 'default', file);
-        const targetExports = getModuleExports(localTarget);
+        const targetExports = getModuleExports(localTarget, new Set(), root);
         if (!targetExports.hasDefault) {
           onFail(file, `line ${line}: "${spec}" does not have a default export`);
         }
@@ -802,9 +876,9 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
 
   // Flag unreferenced exports in src/*.js modules
   for (const file of files) {
-    if (!file.startsWith(srcRoot) || !file.endsWith('.js')) continue;
+    if (!file.startsWith(srcRoot) || !file.endsWith('.js') || !isContainedRegularFile(file, root)) continue;
     if (wildcardReferenced.has(file)) continue;
-    const exports = getModuleExports(file);
+    const exports = getModuleExports(file, new Set(), root);
     const refs = referencedExports.get(file);
     for (const name of exports.names) {
       if (!refs || !refs.has(name)) {
@@ -824,6 +898,10 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
 // 5. Service worker deploy cache marker check.
 function checkServiceWorkerMarker() {
   const swPath = join(ROOT, 'sw.js');
+  if (!isRegularFile(swPath)) {
+    fail(swPath, 'sw.js does not exist or is not a regular file');
+    return;
+  }
   const swSrc = readFileSync(swPath, 'utf8');
   if (!swSrc.includes(SW_CACHE_MARKER)) {
     fail(swPath, `missing required deploy cache marker: ${SW_CACHE_MARKER}`);
@@ -834,11 +912,12 @@ function checkServiceWorkerMarker() {
 export function checkCssFile(file, { root = ROOT, report } = {}) {
   const localErrors = [];
   const onFail = report || ((f, msg) => localErrors.push(`${relative(root, f)}: ${msg}`));
-  if (!existsSync(file)) {
-    onFail(file, 'CSS file does not exist');
+  const absFile = resolve(root, file);
+  if (!isContainedRegularFile(absFile, root)) {
+    onFail(absFile, 'CSS file does not exist or is not a contained regular file');
     return localErrors;
   }
-  const css = readFileSync(file, 'utf8');
+  const css = readFileSync(absFile, 'utf8');
   let depth = 0;
   let i = 0;
   const n = css.length;
@@ -861,7 +940,7 @@ export function checkCssFile(file, { root = ROOT, report } = {}) {
         i++;
       }
       if (!closed) {
-        onFail(file, `line ${lineAt(css, start)}: unclosed CSS comment`);
+        onFail(absFile, `line ${lineAt(css, start)}: unclosed CSS comment`);
         break;
       }
       continue;
@@ -889,7 +968,7 @@ export function checkCssFile(file, { root = ROOT, report } = {}) {
         i++;
       }
       if (!closed) {
-        onFail(file, `line ${lineAt(css, start)}: unclosed CSS string`);
+        onFail(absFile, `line ${lineAt(css, start)}: unclosed CSS string`);
       }
       continue;
     }
@@ -899,7 +978,7 @@ export function checkCssFile(file, { root = ROOT, report } = {}) {
     } else if (ch === '}') {
       depth--;
       if (depth < 0) {
-        onFail(file, `line ${lineAt(css, i)}: unexpected closing brace "}"`);
+        onFail(absFile, `line ${lineAt(css, i)}: unexpected closing brace "}"`);
         depth = 0;
       }
     }
@@ -907,7 +986,7 @@ export function checkCssFile(file, { root = ROOT, report } = {}) {
   }
 
   if (depth > 0) {
-    onFail(file, `unclosed CSS brace (${depth} unclosed "{")`);
+    onFail(absFile, `unclosed CSS brace (${depth} unclosed "{")`);
   }
   return localErrors;
 }
@@ -950,6 +1029,10 @@ export function checkPythonFiles(
   try {
     for (const pyFile of pyFiles) {
       const absPyFile = resolve(root, pyFile);
+      if (!isContainedRegularFile(absPyFile, root)) {
+        onFail(absPyFile, 'Python file does not exist or is not a contained regular file');
+        continue;
+      }
       const res = spawnSync(
         pythonBin,
         ['-I', '-S', '-X', `pycache_prefix=${effectivePycache}`, '-m', 'py_compile', absPyFile],
@@ -1279,7 +1362,7 @@ async function runStagedMode() {
 async function main() {
   const jsFiles = getRepoJsFiles();
   const syntaxFailed = await checkJsSyntax(jsFiles, { root: ROOT, report: fail });
-  const importMap = checkIndexHtmlAndImportMap();
+  const { importMap } = checkIndexHtmlAndImportMap({ root: ROOT, report: fail });
   checkJsonAndManifest();
   checkEsModules(jsFiles, importMap, { root: ROOT, report: fail });
   checkServiceWorkerMarker();
