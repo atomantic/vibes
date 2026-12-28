@@ -251,6 +251,22 @@ try {
   git(repo, ['reset', 'HEAD', 'broken.js']);
   rmSync(join(repo, 'broken.js'));
 
+  // 5a. A symlinked TMPDIR must not make the extracted committed validator skip staged mode.
+  const linkedTmp = join(base, 'linked-tmp');
+  symlinkSync(base, linkedTmp);
+  writeFileSync(join(repo, 'symlink-tmp-broken.js'), 'export const broken = (\n');
+  git(repo, ['add', 'symlink-tmp-broken.js']);
+  const symlinkTmpCommit = git(repo, ['commit', '-m', 'test: reject syntax error with symlinked TMPDIR'], {
+    env: { ...cleanEnv, TMPDIR: linkedTmp },
+  });
+  check(
+    'pre-commit blocks staged syntax error with symlinked TMPDIR',
+    symlinkTmpCommit.status !== 0,
+    `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
+  );
+  git(repo, ['reset', 'HEAD', 'symlink-tmp-broken.js']);
+  rmSync(join(repo, 'symlink-tmp-broken.js'));
+
   // 5b. pre-commit checks staged index blob (invalid staged + valid worktree must fail)
   writeFileSync(join(repo, 'partial-bad.js'), 'export const broken = (\n');
   git(repo, ['add', 'partial-bad.js']);
