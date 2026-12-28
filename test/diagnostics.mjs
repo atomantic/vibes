@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import {
   buildDiagnosticsReport,
   captureFailureScreenshot,
+  describeDownstreamSkipReason,
   emitGitHubDiagnostics,
   escapeAnnotationMessage,
   escapeAnnotationProperty,
   formatAnnotations,
   formatStepSummary,
+  runRequiredDownstreamSuites,
   writeDiagnosticsJson,
 } from './speedrunDiagnostics.helper.mjs';
 
@@ -199,7 +201,103 @@ try {
   assert.match(formatStepSummary(codexPayload), /"activeTab":"missions"/);
   assert.match(formatAnnotations(codexPayload)[0], /"scrollHeight":920/);
 
-  console.log('PASS: diagnostics helpers (11/11 checks)');
+  // 12. Browser exit after successful lifecycle/touch fails missing required downstream suites with skip reasons
+  const exitAfterTouchReport = { ok: true, checks: [{ name: 'touch: ok', ok: true }], total: 1, passed: 1, failed: 0 };
+  const exitedChrome = { exitCode: 0, signalCode: null };
+  let skyRanOnExit = false;
+  let faultRanOnExit = false;
+  const exitAfterTouch = await runRequiredDownstreamSuites({
+    chrome: exitedChrome,
+    pageErrors: [],
+    report: exitAfterTouchReport,
+    suites: [
+      { id: 'skyrun', label: 'Sky Run', phase: 'skyrun', run: async () => { skyRanOnExit = true; return { checks: [] }; } },
+      { id: 'startup-fault', label: 'Startup Fault', phase: 'startup-fault', run: async () => { faultRanOnExit = true; return { checks: [] }; } },
+    ],
+  });
+  assert.equal(skyRanOnExit, false, 'Sky Run must not run when Chrome already exited');
+  assert.equal(faultRanOnExit, false, 'Startup Fault must not run when Chrome already exited');
+  assert.equal(exitAfterTouch.allCompleted, false, 'missing suites must mark allCompleted false');
+  assert.equal(exitAfterTouch.ok, false, 'missing suites must fail overall downstream result even when report.ok is true and pageErrors is empty');
+  assert.equal(exitAfterTouch.suiteStatus.skyrun.completed, false);
+  assert.equal(exitAfterTouch.suiteStatus['startup-fault'].completed, false);
+  assert.match(exitAfterTouch.suiteStatus.skyrun.skipReason, /Chrome exited with code 0/);
+  assert.match(exitAfterTouch.suiteStatus['startup-fault'].skipReason, /Chrome exited with code 0/);
+  assert.equal(exitAfterTouchReport.total, 3);
+  assert.equal(exitAfterTouchReport.passed, 1);
+  assert.equal(exitAfterTouchReport.failed, 2);
+  const exitDiag = buildDiagnosticsReport({
+    reason: 'checks_failed',
+    phase: 'complete',
+    report: exitAfterTouchReport,
+    skyChecks: exitAfterTouch.checks,
+    elapsedMs: 1200,
+  });
+  assert.equal(exitDiag.failedChecks.length, 2);
+  assert.equal(exitDiag.failedChecks[0].name, 'Sky Run: suite completed');
+  assert.match(exitDiag.failedChecks[0].detail, /skipped: Chrome exited with code 0/);
+  assert.equal(exitDiag.failedChecks[1].name, 'Startup Fault: suite completed');
+  assert.match(formatStepSummary(exitDiag), /Sky Run: suite completed.*Chrome exited with code 0/);
+
+  // 13. Browser exit after Sky Run passes still fails missing Startup Fault suite
+  const midChrome = { exitCode: null, signalCode: null };
+  const midReport = { ok: true, checks: [], total: 0, passed: 0, failed: 0 };
+  let midFaultRan = false;
+  const midExit = await runRequiredDownstreamSuites({
+    chrome: midChrome,
+    pageErrors: [],
+    report: midReport,
+    suites: [
+      {
+        id: 'skyrun',
+        label: 'Sky Run',
+        phase: 'skyrun',
+        run: async () => {
+          midChrome.signalCode = 'SIGKILL';
+          return { checks: [{ name: 'Sky Run: picker', ok: true }], elapsedMs: 50 };
+        },
+      },
+      {
+        id: 'startup-fault',
+        label: 'Startup Fault',
+        phase: 'startup-fault',
+        run: async () => { midFaultRan = true; return { checks: [{ name: 'Startup fault: card', ok: true }], elapsedMs: 20 }; },
+      },
+    ],
+  });
+  assert.equal(midFaultRan, false);
+  assert.equal(midExit.suiteStatus.skyrun.completed, true);
+  assert.equal(midExit.suiteStatus.skyrun.ok, true);
+  assert.equal(midExit.suiteStatus['startup-fault'].completed, false);
+  assert.match(midExit.suiteStatus['startup-fault'].skipReason, /signal SIGKILL/);
+  assert.equal(midExit.allCompleted, false);
+  assert.equal(midExit.ok, false);
+
+  // 14. Downstream suites still run after non-fatal lifecycle failure when Chrome is alive and pageErrors is empty
+  const isolatedReport = { ok: false, checks: [{ name: 'lifecycle: codex', ok: false }], total: 1, passed: 0, failed: 1 };
+  const phases = [];
+  const isolated = await runRequiredDownstreamSuites({
+    chrome: { exitCode: null, signalCode: null },
+    pageErrors: [],
+    report: isolatedReport,
+    onPhase: (p) => phases.push(p),
+    suites: [
+      { id: 'skyrun', label: 'Sky Run', phase: 'skyrun', run: async () => ({ checks: [{ name: 'Sky Run: ok', ok: true }], elapsedMs: 10 }) },
+      { id: 'startup-fault', label: 'Startup Fault', phase: 'startup-fault', run: async () => ({ checks: [{ name: 'Startup fault: ok', ok: true }], elapsedMs: 10 }) },
+    ],
+  });
+  assert.deepEqual(phases, ['skyrun', 'startup-fault']);
+  assert.equal(isolated.allCompleted, true);
+  assert.equal(isolated.ok, true);
+  assert.equal(isolatedReport.total, 3);
+  assert.equal(isolatedReport.passed, 2);
+  assert.equal(isolatedReport.failed, 1);
+  assert.match(
+    describeDownstreamSkipReason({ chrome: { exitCode: null, signalCode: null }, pageErrors: ['Boom'] }),
+    /skipped: 1 page error\(s\) recorded/
+  );
+
+  console.log('PASS: diagnostics helpers (14/14 checks)');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

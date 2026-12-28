@@ -116,7 +116,17 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
   const press = (code) => ev(`window.dispatchEvent(new KeyboardEvent('keydown', { code: ${JSON.stringify(code)}, bubbles: true, cancelable: true }))`);
   const click = (id) => ev(`document.getElementById(${JSON.stringify(id)}).click()`);
-  const visible = (id) => ev(`(() => { const e = document.getElementById(${JSON.stringify(id)}); return Boolean(e) && !e.hidden && e.offsetParent !== null; })()`);
+  const isVisibleExpr = (elExpr) => `(() => {
+    const e = ${elExpr};
+    if (!e || e.hidden) return false;
+    const style = getComputedStyle(e);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const rects = e.getClientRects();
+    if (!rects.length) return false;
+    const rect = e.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  })()`;
+  const visible = (id) => ev(isVisibleExpr(`document.getElementById(${JSON.stringify(id)})`));
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
@@ -343,7 +353,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     const active = document.activeElement;
     const selectedTab = document.querySelector('#codexModal [role="tab"][aria-selected="true"]');
     return {
-      modalVisible: Boolean(modal) && !modal.hidden && modal.offsetParent !== null,
+      modalVisible: ${isVisibleExpr('modal')},
       activeElement: active?.id || active?.tagName || null,
       focusVisible: Boolean(body) && active === body && body.matches(':focus-visible'),
       scrollTop: body ? body.scrollTop : 0,
@@ -355,7 +365,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   })()`);
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyK');
-  await waitFor(`(() => { const m = document.getElementById('codexModal'); return Boolean(m) && !m.hidden && m.offsetParent !== null; })()`, 'Codex via K');
+  await waitFor(isVisibleExpr("document.getElementById('codexModal')"), 'Codex via K');
   check('lifecycle: Codex opened by K keeps its initial focus', await focused() === 'codexClose', await focused());
   await key('Tab');
   const codexTabFocus = await focused();
