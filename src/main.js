@@ -457,7 +457,7 @@ function apply(key, value, { persist = true } = {}) {
       ui?.renderStarshipHangar?.();
       break;
     case 'dayCycle': case 'guide': break;
-    case 'pace': controls.pace = value; break;
+    case 'pace': controls.pace = DEFAULTS.pace; break;
     case 'exposure': post.uniforms.uExposure.value = value; break;
     case 'sun': {
       persisted.sun = value;
@@ -480,6 +480,7 @@ function apply(key, value, { persist = true } = {}) {
     case 'fov': controls.fov = value; break;
     case 'resolution': persisted.resolution = value; resize(); break;
     case 'fps': ui.showFps(value); break;
+    case 'devTelemetry': ui.refreshFps(); break;
     case 'sensitivity': controls.sensitivity = value; break;
     case 'deadzone': if (gamepad) gamepad.deadzone = value; break;
     case 'vibration': if (gamepad) gamepad.vibration = value; break;
@@ -2788,6 +2789,18 @@ async function build() {
       } else if (action === 'fov') {
         controls.fov = clamp(value, 32, 95);
       }
+    },
+    onResetSettings: () => {
+      Object.assign(settings, resetSettings());
+      persisted.sun = DEFAULTS.sun;
+      persisted.resolution = DEFAULTS.resolution;
+      userSet.clear();
+      ui.sync();
+      for (const k of Object.keys(DEFAULTS)) {
+        if (k === 'mode' && !['walk', 'cinematic', 'gaze'].includes(controls.mode)) continue;
+        apply(k, settings[k], { persist: false });
+      }
+      ui.flash('Settings restored to defaults');
     },
     onResetAll: () => {
       if (fade) return;
