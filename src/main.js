@@ -2672,6 +2672,12 @@ async function build() {
     },
     onRefreshHub: () => syncSkills(),
     onOpenPause: () => { if (!fade) setPaused(true); },
+    onCheckAudio: () => {
+      if (!sound) return true;
+      if (!sound.ctx && !sound.disabled) sound.unlock();
+      if (sound.disabled) ui?.setAudioAvailable(false, sound.unavailableReason);
+      return !sound.disabled;
+    },
     onUnlockSkill: (id) => {
       if (!unlockSkill(codex, id)) return;
       const sk = SKILL_BY_ID[id];
@@ -3129,6 +3135,7 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   sound = new Sound();
+  sound.setUnavailableHandler((reason) => ui?.setAudioAvailable(false, reason));
   sound.registerZones(ZONES);
   synth = new HarmonicSynth({
     sound,
