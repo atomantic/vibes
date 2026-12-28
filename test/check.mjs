@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -169,6 +170,8 @@ await withFixture(
     'custom-root.mjs': 'export const ok = 1;\n',
     'root-cjs.cjs': 'module.exports = 1;\n',
     'extra.json': '{"ok": true}\n',
+    'package.json': '{"name": "test"}\n',
+    '.quality.json': '{"version": 1}\n',
     'manifest.webmanifest': '{"name": "Test"}\n',
     'src/nested.cjs': 'module.exports = 2;\n',
     'test/helper.cjs': 'module.exports = 3;\n',
@@ -195,10 +198,10 @@ await withFixture(
     const jsonFiles = discoverJsonFiles(root);
     assert.deepEqual(
       jsonFiles.map((p) => p.slice(root.length + 1)),
-      ['extra.json', 'manifest.webmanifest'],
+      ['.quality.json', 'extra.json', 'manifest.webmanifest', 'package.json'],
     );
     const jsonCheck = checkJsonAndManifest({ root });
-    assert.equal(jsonCheck.count, 2);
+    assert.equal(jsonCheck.count, 4);
     assert.deepEqual(jsonCheck.errors, []);
 
     const shellFiles = discoverShellFiles(root);
@@ -403,5 +406,152 @@ await withFixture(
     assert.ok(errors.some((e) => e.includes('src/bom.js: line 1: unexpected UTF-8 BOM')), errors.join('\n'));
   },
 );
+
+// 14. Required root JSON files (package.json, manifest.webmanifest, .quality.json) must exist as regular files.
+await withFixture(
+  {
+    'extra.json': '{"ok": true}\n',
+  },
+  ({ root }) => {
+    const { errors } = checkJsonAndManifest({ root });
+    assert.equal(errors.length, 3, `expected 3 missing required JSON errors, got:\n${errors.join('\n')}`);
+    assert.ok(errors.some((e) => e.includes('package.json') && e.includes('does not exist')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('manifest.webmanifest') && e.includes('does not exist')), errors.join('\n'));
+    assert.ok(errors.some((e) => e.includes('.quality.json') && e.includes('does not exist')), errors.join('\n'));
+  },
+);
+
+await withFixture(
+  {
+    'manifest.webmanifest': '{"name": "Test"}\n',
+    '.quality.json': '{"version": 1}\n',
+  },
+  async ({ root }) => {
+    await withFixture(
+      {
+        'outside-package.json': '{"name": "outside"}\n',
+      },
+      ({ root: outsideRoot }) => {
+        symlinkSync(join(outsideRoot, 'outside-package.json'), join(root, 'package.json'));
+        const { errors } = checkJsonAndManifest({ root });
+        assert.equal(errors.length, 1, `expected 1 symlinked required JSON error, got:\n${errors.join('\n')}`);
+        assert.ok(errors[0].includes('package.json') && errors[0].includes('must be a regular file'), errors[0]);
+      },
+    );
+  },
+);
+
+// 15. Symlinks (outside-pointing files and symlinked subtree roots like src/ and .githooks/) are never followed.
+await withFixture(
+  {
+    'dirty.txt': 'bad line   \r\n\tindented',
+    'broken.js': 'const x = (\r\n',
+    'broken.py': 'def bad(:\r\n',
+    'broken.sh': 'if [;\r\n',
+    'linked-hooks/pre-commit': '#!/usr/bin/env sh\nif [;\n',
+    'linked-src/evil.js': 'const y = (\r\n',
+  },
+  async ({ root: outsideRoot }) => {
+    await withFixture(
+      {
+        '.editorconfig': SAMPLE_EDITORCONFIG,
+        'clean.js': 'export const ok = 1;\n',
+      },
+      ({ root }) => {
+        symlinkSync(join(outsideRoot, 'dirty.txt'), join(root, 'outside-text.txt'));
+        symlinkSync(join(outsideRoot, 'broken.js'), join(root, 'outside-root.js'));
+        symlinkSync(join(outsideRoot, 'broken.py'), join(root, 'outside.py'));
+        symlinkSync(join(outsideRoot, 'broken.sh'), join(root, 'outside.sh'));
+        symlinkSync(join(outsideRoot, 'linked-src'), join(root, 'src'));
+        symlinkSync(join(outsideRoot, 'linked-hooks'), join(root, '.githooks'));
+        symlinkSync(outsideRoot, join(root, 'docs'));
+
+        const { jsFiles } = discoverJsFiles(root);
+        assert.deepEqual(
+          jsFiles.map((p) => p.slice(root.length + 1)),
+          ['clean.js'],
+        );
+
+        assert.deepEqual(discoverShellFiles(root), []);
+
+        const pyRes = checkPythonFiles({ root, ci: true });
+        assert.equal(pyRes.count, 0);
+        assert.deepEqual(pyRes.errors, []);
+
+        const shRes = checkShellFiles({ root, ci: true });
+        assert.equal(shRes.count, 0);
+        assert.deepEqual(shRes.errors, []);
+
+        const ecRes = checkEditorConfig({ root });
+        assert.equal(ecRes.count, 2);
+        assert.deepEqual(ecRes.errors, [], `symlinks must not be followed by EditorConfig:\n${ecRes.errors.join('\n')}`);
+      },
+    );
+
+    // Symlinked .editorconfig itself is rejected instead of followed.
+    await withFixture({}, ({ root }) => {
+      symlinkSync(join(outsideRoot, 'dirty.txt'), join(root, '.editorconfig'));
+      const ecRes = checkEditorConfig({ root });
+      assert.equal(ecRes.count, 0);
+      assert.equal(ecRes.errors.length, 1);
+      assert.ok(ecRes.errors[0].includes('.editorconfig must be a regular file'), ecRes.errors[0]);
+    });
+  },
+);
+
+// 16. FIFOs (named pipes) with matching extensions are skipped without blocking readFileSync or subprocesses.
+if (process.platform !== 'win32') {
+  await withFixture(
+    {
+      '.editorconfig': SAMPLE_EDITORCONFIG,
+      'src/ok.js': 'export const ok = 1;\n',
+      'package.json': '{"name": "fifo-test"}\n',
+      'manifest.webmanifest': '{"name": "fifo-test"}\n',
+      '.quality.json': '{"version": 1}\n',
+    },
+    async ({ root }) => {
+      mkdirSync(join(root, '.githooks'), { recursive: true });
+      const fifoPaths = [
+        join(root, 'src/hang.js'),
+        join(root, 'pipe.txt'),
+        join(root, 'pipe.json'),
+        join(root, 'pipe.py'),
+        join(root, 'pipe.sh'),
+        join(root, '.githooks/pre-commit'),
+      ];
+      for (const fifoPath of fifoPaths) {
+        const res = spawnSync('mkfifo', [fifoPath], { encoding: 'utf8' });
+        assert.equal(res.status, 0, `mkfifo failed for ${fifoPath}: ${res.stderr}`);
+      }
+
+      const { jsFiles } = discoverJsFiles(root);
+      assert.deepEqual(
+        jsFiles.map((p) => p.slice(root.length + 1)),
+        ['src/ok.js'],
+      );
+
+      const syntaxRes = await checkJsSyntax(jsFiles, { root, stdio: 'ignore' });
+      assert.equal(syntaxRes.failed, 0);
+      assert.deepEqual(syntaxRes.errors, []);
+
+      const jsonRes = checkJsonAndManifest({ root });
+      assert.equal(jsonRes.count, 3);
+      assert.deepEqual(jsonRes.errors, []);
+
+      assert.deepEqual(discoverShellFiles(root), []);
+      const shRes = checkShellFiles({ root, ci: true });
+      assert.equal(shRes.count, 0);
+      assert.deepEqual(shRes.errors, []);
+
+      const pyRes = checkPythonFiles({ root, ci: true });
+      assert.equal(pyRes.count, 0);
+      assert.deepEqual(pyRes.errors, []);
+
+      const ecRes = checkEditorConfig({ root });
+      assert.equal(ecRes.count, 5);
+      assert.deepEqual(ecRes.errors, [], `FIFOs must be skipped by EditorConfig:\n${ecRes.errors.join('\n')}`);
+    },
+  );
+}
 
 console.log('check.mjs static checker tests ok');

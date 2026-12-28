@@ -11,12 +11,13 @@
 // - Shell hook and script syntax validation (`sh -n`) for .githooks/* and *.sh
 // - .editorconfig formatting validation across non-binary text files
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git', '_site', '__pycache__']);
+export const REQUIRED_JSON_FILES = ['package.json', 'manifest.webmanifest', '.quality.json'];
 const BINARY_EXTENSIONS = new Set([
   '.glb', '.mp4', '.webm', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.ico',
   '.avif', '.bmp', '.mp3', '.ogg', '.wav', '.woff', '.woff2', '.ttf', '.otf',
@@ -28,23 +29,51 @@ const errors = [];
 const rel = (p, root = ROOT) => relative(root, p);
 const fail = (file, msg) => errors.push(`${rel(file)}: ${msg}`);
 
+function isRealDirectory(filePath) {
+  try {
+    const st = lstatSync(filePath);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function isRegularFile(filePath) {
+  try {
+    const st = lstatSync(filePath);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function walkFiles(dir, pattern, out = []) {
-  if (!existsSync(dir)) return out;
+  if (!isRealDirectory(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
+    if (entry.isSymbolicLink()) continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walkFiles(full, pattern, out);
-    else if (!pattern || pattern.test(entry.name)) out.push(full);
+    let st;
+    try {
+      st = lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) walkFiles(full, pattern, out);
+    else if (st.isFile() && (!pattern || pattern.test(entry.name))) out.push(full);
   }
   return out;
 }
 
 export function discoverRootFiles(root = ROOT, pattern) {
-  if (!existsSync(root)) return [];
+  if (!isRealDirectory(root)) return [];
   const files = [];
   for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    if (!pattern || pattern.test(entry.name)) files.push(join(root, entry.name));
+    if (entry.isSymbolicLink()) continue;
+    const full = join(root, entry.name);
+    if (!isRegularFile(full)) continue;
+    if (!pattern || pattern.test(entry.name)) files.push(full);
   }
   return files.sort();
 }
@@ -71,9 +100,11 @@ export function discoverJsonFiles(root = ROOT) {
 export function discoverShellFiles(root = ROOT) {
   const files = new Set();
   const hooksDir = join(root, '.githooks');
-  if (existsSync(hooksDir)) {
+  if (isRealDirectory(hooksDir)) {
     for (const entry of readdirSync(hooksDir, { withFileTypes: true })) {
-      if (entry.isFile()) files.add(join(hooksDir, entry.name));
+      if (entry.isSymbolicLink()) continue;
+      const full = join(hooksDir, entry.name);
+      if (isRegularFile(full)) files.add(full);
     }
   }
   for (const shFile of walkFiles(root, /\.sh$/)) {
@@ -278,6 +309,7 @@ export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inher
   async function worker() {
     while (idx < files.length) {
       const file = files[idx++];
+      if (!isRegularFile(file)) continue;
       const status = await new Promise((res) => {
         const child = spawn(process.execPath, ['--check', file], { stdio });
         child.on('close', (code) => res(code ?? 1));
@@ -299,6 +331,10 @@ export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
   const htmlPath = join(root, 'index.html');
+  if (!isRegularFile(htmlPath)) {
+    onFail(htmlPath, 'index.html does not exist or is not a regular file');
+    return { importMap: {}, errors: localErrors };
+  }
   const html = readFileSync(htmlPath, 'utf8');
   const importMap = {};
 
@@ -351,11 +387,28 @@ export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
 }
 
 // 3. Validate JSON files and manifest.webmanifest local asset paths.
-export function checkJsonAndManifest({ root = ROOT, report } = {}) {
+export function checkJsonAndManifest({ root = ROOT, report, requiredFiles = REQUIRED_JSON_FILES } = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
   const jsonFiles = discoverJsonFiles(root);
+  const discoveredSet = new Set(jsonFiles);
+
+  for (const reqName of requiredFiles) {
+    const reqPath = join(root, reqName);
+    if (!discoveredSet.has(reqPath)) {
+      let detail = 'required JSON file does not exist';
+      try {
+        lstatSync(reqPath);
+        detail = 'required JSON file must be a regular file';
+      } catch {
+        // ENOENT — file is missing
+      }
+      onFail(reqPath, detail);
+    }
+  }
+
   for (const filePath of jsonFiles) {
+    if (!isRegularFile(filePath)) continue;
     const name = relative(root, filePath);
     let parsed;
     try {
@@ -539,7 +592,7 @@ function getModuleExports(filePath, visiting = new Set()) {
     const spec = src.slice(qStart + 1, qEnd);
     if (spec.startsWith('./') || spec.startsWith('../')) {
       const target = resolve(dirname(filePath), spec);
-      if (existsSync(target) && statSync(target).isFile()) {
+      if (isRegularFile(target)) {
         const sub = getModuleExports(target, visiting);
         for (const n of sub.names) recordName(n, m.index + m[0].indexOf('export'));
         if (sub.hasDynamicStar) hasDynamicStar = true;
@@ -686,7 +739,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
     } else if (spec.startsWith('/src/')) {
       resolved = resolve(root, spec.slice(1));
     }
-    if (resolved && existsSync(resolved) && statSync(resolved).isFile()) return resolved;
+    if (resolved && isRegularFile(resolved)) return resolved;
     return null;
   };
 
@@ -700,7 +753,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
   };
 
   for (const file of files) {
-    if (file.endsWith('.cjs')) continue;
+    if (file.endsWith('.cjs') || !isRegularFile(file)) continue;
     const { src, masked } = getJsData(file);
     const isBrowserModule = file.startsWith(srcRoot) || file === swPath;
 
@@ -733,7 +786,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
       let localTarget = null;
       if (spec.startsWith('./') || spec.startsWith('../')) {
         const resolved = resolve(dirname(file), spec);
-        if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+        if (!isRegularFile(resolved)) {
           onFail(file, `line ${line}: broken relative ${kind} "${spec}"`);
         } else {
           localTarget = resolved;
@@ -857,6 +910,10 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
 // 5. Service worker deploy cache marker check.
 function checkServiceWorkerMarker() {
   const swPath = join(ROOT, 'sw.js');
+  if (!isRegularFile(swPath)) {
+    fail(swPath, 'sw.js does not exist or is not a regular file');
+    return;
+  }
   const swSrc = readFileSync(swPath, 'utf8');
   if (!swSrc.includes(SW_CACHE_MARKER)) {
     fail(swPath, `missing required deploy cache marker: ${SW_CACHE_MARKER}`);
@@ -871,8 +928,8 @@ function checkCssFiles() {
   ];
 
   for (const file of cssFiles) {
-    if (!existsSync(file)) {
-      fail(file, 'CSS file does not exist');
+    if (!isRegularFile(file)) {
+      fail(file, 'CSS file does not exist or is not a regular file');
       continue;
     }
     const css = readFileSync(file, 'utf8');
@@ -960,6 +1017,7 @@ export function checkPythonFiles({ root = ROOT, report, ci = Boolean(process.env
   const pycachePrefix = join(process.env.TMPDIR || '/tmp', 'solistation-pycache');
   const env = { ...process.env, PYTHONPYCACHEPREFIX: pycachePrefix };
   for (const pyFile of pyFiles) {
+    if (!isRegularFile(pyFile)) continue;
     const res = spawnSync('python3', ['-m', 'py_compile', pyFile], {
       encoding: 'utf8',
       env,
@@ -990,6 +1048,7 @@ export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.
   if (shellFiles.length === 0) return { count: 0, errors: localErrors };
 
   for (const shellFile of shellFiles) {
+    if (!isRegularFile(shellFile)) continue;
     const res = spawnSync(shellBin, ['-n', shellFile], {
       encoding: 'utf8',
     });
@@ -1112,8 +1171,15 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
   const configPath = join(root, '.editorconfig');
-  if (!existsSync(configPath)) {
-    onFail(configPath, 'missing .editorconfig');
+  if (!isRegularFile(configPath)) {
+    let detail = 'missing .editorconfig';
+    try {
+      lstatSync(configPath);
+      detail = '.editorconfig must be a regular file';
+    } catch {
+      // ENOENT
+    }
+    onFail(configPath, detail);
     return { count: 0, errors: localErrors };
   }
 
@@ -1126,6 +1192,7 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
   for (const file of allFiles) {
     const ext = extname(file).toLowerCase();
     if (BINARY_EXTENSIONS.has(ext)) continue;
+    if (!isRegularFile(file)) continue;
 
     const buf = readFileSync(file);
     if (buf.includes(0)) continue;
