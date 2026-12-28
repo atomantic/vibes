@@ -658,8 +658,8 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
   try {
-    await ev(`document.getElementById('scene').focus()`);
-    await key('KeyI');
+    await ev(`document.getElementById('scene').focus();
+      window.__lilac.ui.openHub('skills');`);
     await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub at narrow viewport');
     await waitFor(`(() => { const t = document.querySelector('#panel .hub-tabs'); return t && t.scrollWidth > t.clientWidth + 4 && !document.getElementById('hubTabNext').hidden; })()`, 'Command Hub tab overflow and next stepper');
     const focusedVisibleInViewport = () => ev(`(() => {

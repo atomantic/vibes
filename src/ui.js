@@ -2413,19 +2413,24 @@ export class UI {
     const btn = this.panel.querySelector('.hub-tab.active');
     const tabs = btn?.parentElement;
     if (!btn || !tabs) return;
-    const maxScroll = tabs.scrollWidth - tabs.clientWidth;
-    if (maxScroll > 1) {
-      const tabsRect = tabs.getBoundingClientRect();
-      const btnRect = btn.getBoundingClientRect();
-      const target = tabs.scrollLeft + (btnRect.left - tabsRect.left) - (tabsRect.width - btnRect.width) / 2;
-      const left = Math.max(0, Math.min(maxScroll, target));
-      if (instant || prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
-        tabs.scrollLeft = left;
-      } else {
-        tabs.scrollTo({ left, behavior: 'smooth' });
+    // Stepper visibility can resize the strip after alignment.
+    for (let pass = 0; pass < 2; pass++) {
+      const width = tabs.clientWidth;
+      const maxScroll = tabs.scrollWidth - width;
+      if (maxScroll > 1) {
+        const tabsRect = tabs.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
+        const target = tabs.scrollLeft + (btnRect.left - tabsRect.left) - (tabsRect.width - btnRect.width) / 2;
+        const left = Math.max(0, Math.min(maxScroll, target));
+        if (instant || prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
+          tabs.scrollLeft = left;
+        } else {
+          tabs.scrollTo({ left, behavior: 'smooth' });
+        }
       }
+      this._syncHubTabFades();
+      if (tabs.clientWidth === width) break;
     }
-    this._syncHubTabFades();
   }
 
   setHubTab(tab) {
