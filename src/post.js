@@ -313,13 +313,50 @@ export class ToonPost {
     }
   }
 
+  // Walk scene nodes for shader compilation.
+  // - `visibleOnly`: skip any hidden node and its descendants.
+  // - `visibleRoots`: only traverse visible top-level children of `scene`
+  //   (still descending into hidden sub-objects inside those active roots,
+  //   such as inactive raiders, bolts, or interior effects).
+  // - `skip`: optional Set of Object3Ds whose subtrees are pruned even under a
+  //   visible root (e.g. hidden `starship.interior` under visible `starship.group`).
+  _traverseCompileTarget(fn, { visibleOnly = false, visibleRoots = false, skip = null } = {}) {
+    const hasSkip = Boolean(skip && skip.size > 0);
+    const walk = (node) => {
+      if (hasSkip && skip.has(node)) return;
+      if (visibleOnly && !node.visible) return;
+      fn(node);
+      const { children } = node;
+      for (let i = 0; i < children.length; i++) walk(children[i]);
+    };
+    if (visibleRoots) {
+      const { children } = this.scene;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (!child.visible || (hasSkip && skip.has(child))) continue;
+        walk(child);
+      }
+      return;
+    }
+    if (hasSkip) {
+      walk(this.scene);
+    } else if (visibleOnly) {
+      this.scene.traverseVisible(fn);
+    } else {
+      this.scene.traverse(fn);
+    }
+  }
+
   // Compile scene programs against the render targets live frames use, so the
   // program cache keys (which include output color space) match render().
-  // `visibleOnly` skips hidden objects, so the programs match a setup that is
-  // staged by hiding what it does not draw.
-  compile({ visibleOnly = false } = {}) {
+  // `visibleOnly` skips hidden objects, `visibleRoots` scopes traversal to
+  // visible top-level scene roots, and `skip` prunes specific subtrees.
+  compile({ visibleOnly = false, visibleRoots = false, skip = null } = {}) {
     const { renderer, scene, camera } = this;
-    const target = visibleOnly ? { traverse: (f) => scene.traverseVisible(f), traverseVisible() {} } : scene;
+    const scoped = visibleOnly || visibleRoots || Boolean(skip && skip.size > 0);
+    const target = scoped
+      ? { traverse: (f) => this._traverseCompileTarget(f, { visibleOnly, visibleRoots, skip }), traverseVisible() {} }
+      : scene;
     const prev = renderer.getRenderTarget();
     const mask = camera.layers.mask;
     camera.layers.set(0);
@@ -334,13 +371,12 @@ export class ToonPost {
   }
 
   // Collect renderable objects for incremental shader compilation.
-  createCompileBatch({ visibleOnly = false } = {}) {
+  createCompileBatch({ visibleOnly = false, visibleRoots = false, skip = null } = {}) {
     const objects = [];
     const collect = (o) => {
       if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.material) objects.push(o);
     };
-    if (visibleOnly) this.scene.traverseVisible(collect);
-    else this.scene.traverse(collect);
+    this._traverseCompileTarget(collect, { visibleOnly, visibleRoots, skip });
     return { objects, phase: 'normal', cursor: 0, done: objects.length === 0 };
   }
 
