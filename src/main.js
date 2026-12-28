@@ -4415,7 +4415,15 @@ function updateSurface(dt, t) {
   // The field kit & Wardens (Wardens engage both on foot AND when you roll up in the Exocraft Rover!)
   const live = awake && !fade && (controls.mode === 'walk' || controls.mode === 'drive' || controls.mode === 'ride');
   const wardenTarget = controls.mode === 'drive' ? rover.group.position : controls.pos;
-  wardens.update(awake && !fade ? dt : 0, t, { target: wardenTarget, exposed: live && (controls.canDrop || controls.mode === 'drive'), visible: inAir });
+  const wardensInRealm = inAir && !deepSpace?.active;
+  const wardensVisible = outside.group.visible;
+  wardens.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+    target: wardenTarget,
+    exposed: live && (controls.canDrop || controls.mode === 'drive'),
+    visible: wardensVisible,
+    simulate: wardensInRealm,
+    outdoors: outdoors || controls.mode !== 'walk',
+  });
   biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow());
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
