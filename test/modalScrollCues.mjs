@@ -200,4 +200,77 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
+// 5. Landscape Pause Controls keeps scroll at top and orders Back button first
+{
+  const mediaStart = css.indexOf('@media (max-height: 520px)');
+  assert.notEqual(mediaStart, -1, 'missing @media (max-height: 520px) block');
+  const openBrace = css.indexOf('{', mediaStart);
+  let depth = 0;
+  let mediaEnd = -1;
+  for (let i = openBrace; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}') {
+      depth--;
+      if (depth === 0) { mediaEnd = i; break; }
+    }
+  }
+  assert.notEqual(mediaEnd, -1, 'unclosed @media (max-height: 520px) block');
+  const shortViewportCss = css.slice(openBrace + 1, mediaEnd);
+  assert.match(
+    shortViewportCss,
+    /\.pause-menu\.show-controls\s+\.pause-controls-back\s*\{\s*display:\s*block;\s*order:\s*-1;\s*\}/,
+    'short/landscape viewports must order #pauseControlsBack above the controls table',
+  );
+}
+{
+  const { Menu } = await import('../src/menu.js');
+  const origDoc = globalThis.document;
+  try {
+    const focusCalls = [];
+    const attrs = new Map();
+    const pauseClasses = new Set();
+    const controlsBtn = {
+      setAttribute(name, value) { attrs.set(name, value); },
+      focus(opts) { focusCalls.push({ id: 'pauseControlsBtn', opts }); },
+    };
+    const controlsBack = {
+      focus(opts) { focusCalls.push({ id: 'pauseControlsBack', opts }); },
+    };
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'pauseControlsBtn') return controlsBtn;
+        if (id === 'pauseControlsBack') return controlsBack;
+        return null;
+      },
+    };
+    const fakeMenu = {
+      pauseEl: {
+        scrollTop: 586,
+        classList: {
+          toggle(name, force) {
+            if (force) pauseClasses.add(name);
+            else pauseClasses.delete(name);
+          },
+        },
+      },
+      _pauseControlsEl: { scrollTop: 140 },
+      _syncPauseControlsFade() {},
+    };
+
+    Menu.prototype._showPauseControls.call(fakeMenu, true);
+    assert.equal(pauseClasses.has('show-controls'), true, 'opening controls adds show-controls class');
+    assert.equal(attrs.get('aria-expanded'), true, 'opening controls sets aria-expanded=true');
+    assert.equal(fakeMenu.pauseEl.scrollTop, 0, 'opening controls resets #pauseMenu.scrollTop to 0');
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 0, 'opening controls resets #pauseControls.scrollTop to 0');
+    assert.deepEqual(focusCalls[0], { id: 'pauseControlsBack', opts: { preventScroll: true } }, 'opening controls focuses Back with preventScroll: true');
+
+    Menu.prototype._showPauseControls.call(fakeMenu, false);
+    assert.equal(pauseClasses.has('show-controls'), false, 'closing controls removes show-controls class');
+    assert.equal(attrs.get('aria-expanded'), false, 'closing controls sets aria-expanded=false');
+    assert.deepEqual(focusCalls[1], { id: 'pauseControlsBtn', opts: undefined }, 'closing controls focuses Controls button without preventScroll so it scrolls into view');
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
 console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');

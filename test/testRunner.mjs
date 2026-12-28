@@ -46,8 +46,16 @@ try {
   const guardMain = `import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const canonicalPath = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
-if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
+const isMainEntry = (argv1, metaUrl) => {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(metaUrl);
+  try {
+    return realpathSync(argv1) === realpathSync(selfPath);
+  } catch {
+    return resolve(argv1) === selfPath;
+  }
+};
+if (isMainEntry(process.argv[1], import.meta.url)) {
   throw new Error('Helper module must not be executed as a standalone test');
 }
 `;

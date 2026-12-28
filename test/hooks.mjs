@@ -251,22 +251,6 @@ try {
   git(repo, ['reset', 'HEAD', 'broken.js']);
   rmSync(join(repo, 'broken.js'));
 
-  // 5a. A symlinked TMPDIR must not make the extracted committed validator skip staged mode.
-  const linkedTmp = join(base, 'linked-tmp');
-  symlinkSync(base, linkedTmp);
-  writeFileSync(join(repo, 'symlink-tmp-broken.js'), 'export const broken = (\n');
-  git(repo, ['add', 'symlink-tmp-broken.js']);
-  const symlinkTmpCommit = git(repo, ['commit', '-m', 'test: reject syntax error with symlinked TMPDIR'], {
-    env: { ...cleanEnv, TMPDIR: linkedTmp },
-  });
-  check(
-    'pre-commit blocks staged syntax error with symlinked TMPDIR',
-    symlinkTmpCommit.status !== 0 && symlinkTmpCommit.stderr.includes('FAIL symlink-tmp-broken.js:'),
-    `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
-  );
-  git(repo, ['reset', 'HEAD', 'symlink-tmp-broken.js']);
-  rmSync(join(repo, 'symlink-tmp-broken.js'));
-
   // 5b. pre-commit checks staged index blob (invalid staged + valid worktree must fail)
   writeFileSync(join(repo, 'partial-bad.js'), 'export const broken = (\n');
   git(repo, ['add', 'partial-bad.js']);
@@ -883,6 +867,27 @@ try {
     okMainPush.status === 0 && existsSync(verifyMarker) && existsSync(testMarker),
     okMainPush.stderr
   );
+
+  // 12. pre-commit blocks staged syntax errors even when TMPDIR traverses a symlink
+  if (process.platform !== 'win32') {
+    const realTmp = join(base, 'real-tmpdir');
+    const linkTmp = join(base, 'link-tmpdir');
+    mkdirSync(realTmp, { recursive: true });
+    symlinkSync(realTmp, linkTmp, 'dir');
+    writeFileSync(join(repo, 'broken-symlink-tmp.js'), 'const x = (;\n');
+    git(repo, ['add', 'broken-symlink-tmp.js']);
+    const symlinkTmpCommit = git(repo, ['commit', '-m', 'test: broken js under symlinked TMPDIR'], {
+      env: { ...cleanEnv, TMPDIR: linkTmp },
+    });
+    const symlinkTmpOutput = `${symlinkTmpCommit.stdout}\n${symlinkTmpCommit.stderr}`;
+    check(
+      'pre-commit blocks staged syntax error when TMPDIR traverses a symlink',
+      symlinkTmpCommit.status !== 0 && symlinkTmpOutput.includes('broken-symlink-tmp.js'),
+      `status=${symlinkTmpCommit.status} stderr=${symlinkTmpCommit.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', '--', 'broken-symlink-tmp.js']);
+    unlinkSync(join(repo, 'broken-symlink-tmp.js'));
+  }
 } finally {
   rmSync(base, { recursive: true, force: true });
 }

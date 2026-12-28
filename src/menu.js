@@ -162,12 +162,15 @@ export class Menu {
 
   _showPauseControls(on) {
     this.pauseEl.classList.toggle('show-controls', on);
-    document.getElementById('pauseControlsBtn').setAttribute('aria-expanded', on);
-    document.getElementById(on ? 'pauseControlsBack' : 'pauseControlsBtn').focus();
+    document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', on);
     if (on) {
+      document.getElementById('pauseControlsBack')?.focus({ preventScroll: true });
+      if (this.pauseEl) this.pauseEl.scrollTop = 0;
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
       this._syncPauseControlsFade?.();
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
+    } else {
+      document.getElementById('pauseControlsBtn')?.focus();
     }
   }
 

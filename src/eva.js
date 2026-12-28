@@ -30,7 +30,7 @@ const ROUND = [[17, 0], [17, -14], [3, -14], [-11, -14], [-12.5, 0], [-12.5, 14]
 const ALONG = [-37, -18, 0, 18, 39.5]; // x
 
 export class EvaSystem {
-  constructor(starship, { mats, origin, hatchLocal, scene }) {
+  constructor(starship, { mats, origin, hatchLocal, scene, lampLight = null }) {
     this.starship = starship;
     this.active = false;
     this.taut = false;
@@ -93,12 +93,16 @@ export class EvaSystem {
     lampBeam.layers.set(1);
     // rotate so the +x-extending beam points along the camera's forward axis
     lampBeam.rotation.y = Math.PI / 2;
-    const lampLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
+    const resolvedLampLight = lampLight || new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
+    resolvedLampLight.intensity = 0;
     lampGroup.add(lampBeam);
     lampGroup.visible = false;
-    if (scene) scene.add(lampGroup, lampLight);
+    if (scene) {
+      scene.add(lampGroup);
+      if (!lampLight) scene.add(resolvedLampLight);
+    }
     this.lampGroup = lampGroup;
-    this.lampLight = lampLight;
+    this.lampLight = resolvedLampLight;
     this.lampOn = false;
 
     // --- sensor nodes

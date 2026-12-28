@@ -189,7 +189,7 @@ let saveAcc = 0;
 let saveClearedExternally = false; // another tab erased the expedition: see codex.onReload and build()'s storage listener
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
-let roomGroup, hallGroup, propsGroup, stationLights;
+let roomGroup, hallGroup, propsGroup, stationLights, trophyLight, evaLampLight;
 let rover, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
@@ -1361,7 +1361,7 @@ async function ensureVault() {
 async function ensureTrophies() {
   if (trophies) return trophies;
   trophiesPromise ??= import('./trophies.js').then(({ TrophyPedestal }) => {
-    trophies = new TrophyPedestal(scene, { mats, lights: stationLights });
+    trophies = new TrophyPedestal(scene, { mats, light: trophyLight });
     room?.obstacles.push(trophies.obstacle);
     controls?.obstacles.push(trophies.obstacle);
     trophies.sync(codex);
@@ -1492,7 +1492,7 @@ async function ensureOrbital() {
     orbitBackdrop = buildOrbitBackdrop(rng(73));
     outside.skyRig.add(orbitBackdrop);
     bell = new SignalBell(starship.interior, { origin: ORBIT, mats });
-    eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene });
+    eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene, lampLight: evaLampLight });
 
     if (life) {
       life.starship = starship;
@@ -2103,8 +2103,8 @@ function signalGoals(id, flying) {
 async function startExpedition(kind) {
   if (positionRestore.blocked || storage.writeLocked) return;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
-  const restore = kind !== 'replay' && (firstEntry || left);
-  if (restore && settings.mode === 'walk' && kind === 'continue') {
+  const restore = kind === 'continue' && (firstEntry || left);
+  if (restore && settings.mode === 'walk') {
     const rawSaved = readSavedPosition();
     if (savedPositionNeedsRealm(rawSaved)) {
       try {
@@ -2129,7 +2129,7 @@ async function startExpedition(kind) {
   if (restore) {
     controls.setMode(settings.mode);
     if (settings.mode === 'walk') {
-      const saved = kind === 'continue' ? loadPosition() : null;
+      const saved = loadPosition();
       if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
       else controls.reset();
     }
@@ -2140,7 +2140,11 @@ async function startExpedition(kind) {
     if (controls.mode === 'eva') endEva({ instant: true });
     // cinematic/gaze have no in-world exit, so a fresh run always starts on foot.
     if (controls.mode !== 'walk') controls.setMode('walk');
-    if (settings.mode !== 'walk') { settings.mode = 'walk'; ui.sync(); }
+    if (settings.mode !== 'walk') {
+      settings.mode = 'walk';
+      ui.sync();
+      if (!speedrunActive) saveSettings({ ...settings, ...persisted });
+    }
     controls.reset();
   }
   await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
@@ -3473,6 +3477,13 @@ async function build() {
   if (faulted) return;
   stationLights = new THREE.Group();
   scene.add(stationLights);
+  // Pre-allocate lazy subsystem point lights at intensity 0 so active point-light
+  // counts stay invariant after shader precompilation and warmup.
+  trophyLight = new THREE.PointLight(0x8ef4ff, 0, 4.8, 2);
+  trophyLight.position.set(TROPHY_POS.x, 1.85, TROPHY_POS.z - 0.6);
+  stationLights.add(trophyLight);
+  evaLampLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
+  scene.add(evaLampLight);
   const rb = new Builder();
   room = buildRoom(scene, { builder: rb, mats, rng: rng(1337), lights: stationLights, screens });
   roomGroup = rb.finish(scene);
@@ -4053,8 +4064,9 @@ async function build() {
       setPaused(false, { lock: false });
       return;
     }
-    if (ui.hasOpenModal() || controls.mode === 'outside' || fade) return;
-    if (ui.photoMode) { ui.togglePhotoMode(false); return; }
+    if (ui.hasOpenModal() || fade) return;
+    if (ui.photoMode) { e.preventDefault(); ui.togglePhotoMode(false); return; }
+    if (controls.mode === 'outside') return;
     setPaused(true);
   }, true);
   document.addEventListener('pointerlockchange', () => {

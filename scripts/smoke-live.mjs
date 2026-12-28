@@ -130,14 +130,17 @@ function parseArgs(argv) {
   return opts;
 }
 
-const canonicalPath = (path) => {
+const isMainEntry = (argv1, metaUrl) => {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(metaUrl);
   try {
-    return realpathSync(path);
+    return realpathSync(argv1) === realpathSync(selfPath);
   } catch {
-    return resolve(path);
+    return resolve(argv1) === selfPath;
   }
 };
-if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
+
+if (isMainEntry(process.argv[1], import.meta.url)) {
   try {
     await smokeLive(parseArgs(process.argv.slice(2)));
   } catch (err) {

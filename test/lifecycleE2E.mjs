@@ -337,6 +337,16 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     await press('KeyO');
     check('lifecycle: O enters the outside view aboard the Shearwater', await ev(`window.__lilac.controls.mode === 'outside'`));
     if (destination === 'enterPod') {
+      await ev(`window.__lilac.ui.togglePhotoMode(true)`);
+      await press('Escape');
+      const afterFirstEsc = await ev(`({ mode: window.__lilac.controls.mode, photo: window.__lilac.ui.photoMode })`);
+      check('lifecycle: Escape in Outside view exits Photo Mode before leaving Outside view',
+        afterFirstEsc.mode === 'outside' && !afterFirstEsc.photo, JSON.stringify(afterFirstEsc));
+      await press('Escape');
+      const afterSecondEsc = await ev(`({ mode: window.__lilac.controls.mode, photo: window.__lilac.ui.photoMode })`);
+      check('lifecycle: second Escape leaves Outside view for walk mode',
+        afterSecondEsc.mode === 'walk' && !afterSecondEsc.photo, JSON.stringify(afterSecondEsc));
+      await press('KeyO');
       await click('hubBtn');
       await click('hubTabWorld');
     } else {
@@ -926,6 +936,56 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       && captureFailure.throwShown && captureFailure.throwError && captureFailure.throwText === 'CAPTURE FAILED' && captureFailure.throwToastHidden
       && captureFailure.invalidShown && captureFailure.invalidError && captureFailure.invalidText === 'CAPTURE FAILED' && captureFailure.invalidToastHidden,
     JSON.stringify(captureFailure));
+
+  // Photo Mode exit: adjusting #photoSun then pressing Escape releases focus to #scene and restores movement keys.
+  await ev(`(() => {
+    window.__lilac.ui.togglePhotoMode(true);
+    const sun = document.getElementById('photoSun');
+    sun.focus();
+    sun.value = '0.85';
+    sun.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await key('Escape');
+  const afterSunExit = await ev(`(() => {
+    const strip = document.getElementById('photoCapture');
+    const target = document.activeElement || window;
+    target.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+    const wDown = window.__lilac.controls.keys.has('KeyW');
+    target.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+    return {
+      photoMode: window.__lilac.ui.photoMode,
+      active: document.activeElement?.id,
+      ariaHidden: strip?.getAttribute('aria-hidden'),
+      visibility: strip ? getComputedStyle(strip).visibility : '',
+      wDown,
+    };
+  })()`);
+  check('lifecycle: exiting Photo Mode via Escape from #photoSun restores focus to #scene and movement keys',
+    !afterSunExit.photoMode && afterSunExit.active === 'scene'
+      && afterSunExit.ariaHidden === 'true' && afterSunExit.visibility === 'hidden' && afterSunExit.wDown,
+    JSON.stringify(afterSunExit));
+
+  // Photo Mode exit: clicking #photoExitBtn blurs it, focuses #scene, and lets Space queue a jump.
+  const afterBtnExit = await ev(`(() => {
+    window.__lilac.ui.togglePhotoMode(true);
+    const btn = document.getElementById('photoExitBtn');
+    btn.focus();
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    window.__lilac.controls.jumpQueued = false;
+    const target = document.activeElement || window;
+    target.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+    const jumped = window.__lilac.controls.jumpQueued;
+    target.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+    window.__lilac.controls.jumpQueued = false;
+    return {
+      photoMode: window.__lilac.ui.photoMode,
+      active: document.activeElement?.id,
+      jumped,
+    };
+  })()`);
+  check('lifecycle: clicking #photoExitBtn releases focus to #scene and lets Space jump',
+    !afterBtnExit.photoMode && afterBtnExit.active === 'scene' && afterBtnExit.jumped,
+    JSON.stringify(afterBtnExit));
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu to reopen');
   await click('pauseResume');
@@ -1404,5 +1464,31 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       }
     }
   }
+
+  // 8. Fresh expedition on initial load resets a saved cinematic/gaze mode to walk and persists it (issue #513).
+  await ev(`(() => {
+    localStorage.removeItem(${JSON.stringify(SAVE_KEY)});
+    localStorage.removeItem(${JSON.stringify(CODEX_KEY)});
+    localStorage.removeItem(${JSON.stringify(CODEX_BACKUP_KEY)});
+    localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ mode: 'cinematic' }));
+  })()`);
+  await boot();
+  await click('titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen', 'New expedition after saved cinematic mode');
+  const freshModeState = await ev(`(() => ({
+    controlMode: window.__lilac.controls.mode,
+    settingMode: window.__lilac.settings.mode,
+    uiMode: document.getElementById('mode')?.value ?? null,
+    storedMode: JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}) || '{}').mode ?? null,
+  }))()`);
+  check(
+    'lifecycle: New expedition on initial load starts in walk mode and persists walk even when cinematic was saved',
+    freshModeState.controlMode === 'walk'
+      && freshModeState.settingMode === 'walk'
+      && freshModeState.uiMode === 'walk'
+      && freshModeState.storedMode === 'walk',
+    JSON.stringify(freshModeState),
+  );
+
   return checks;
 }
