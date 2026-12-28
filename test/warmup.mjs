@@ -2,15 +2,9 @@
 // chunked ToonPost compilation (src/post.js), and main.js warmup wiring.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
+import { registerThreeLoader } from './helpers.mjs';
 
-const root = new URL('../vendor/three/', import.meta.url).href;
-registerHooks({
-  resolve(spec, ctx, next) {
-    if (spec === 'three') return { url: root + 'three.module.min.js', shortCircuit: true };
-    return next(spec, ctx);
-  },
-});
+registerThreeLoader();
 
 const THREE = await import('three');
 const { createWarmupQueue } = await import('../src/warmup.js');
