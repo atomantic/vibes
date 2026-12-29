@@ -3,10 +3,10 @@
 // in test/ in parallel, then runs test/speedrun.mjs as the browser E2E phase
 // (unless --unit is passed).
 import { spawn } from 'node:child_process';
-import { readdirSync, realpathSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainEntry } from './cli.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DEFAULT_TEST_DIR = join(ROOT, 'test');
@@ -218,15 +218,6 @@ async function main() {
   process.exit(0);
 }
 
-const isMainEntry = (argv1, metaUrl) => {
-  if (!argv1) return false;
-  const selfPath = fileURLToPath(metaUrl);
-  try {
-    return realpathSync(argv1) === realpathSync(selfPath);
-  } catch {
-    return resolve(argv1) === selfPath;
-  }
-};
 const isMain = isMainEntry(process.argv[1], import.meta.url);
 if (isMain) {
   main().catch((error) => {
