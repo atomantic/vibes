@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { HALL } from './hallway.js';
-import { wallFrame, screen, decorateWall, transitPad } from './greebles.js';
-import { placard } from './kestrel.js';
-import { Builder } from './builder.js';
+import { wallFrame, screen, transitPad } from './greebles.js';
+import { banquette, cuttings, placard } from './kestrel.js';
+import { Builder, noGlow } from './builder.js';
 
 // A round observation pod at the end of the hallway: wraparound windows on the
 // far side, solid instrument walls near the entrance, a holo table in the middle.
@@ -37,8 +37,8 @@ function projectSurvey(group, { mesaTop, field, road, camp, beacon }) {
   grid.setIndex(lines);
   const blend = { transparent: true, depthWrite: false };
   group.add(
-    new THREE.Mesh(terrain, new THREE.MeshBasicMaterial({ ...blend, vertexColors: true, opacity: 0.78 })),
-    new THREE.LineSegments(grid, new THREE.LineBasicMaterial({ ...blend, color: 0x91fff6, opacity: 0.49 })),
+    new THREE.Mesh(terrain, noGlow(new THREE.MeshBasicMaterial({ ...blend, vertexColors: true, opacity: 0.88 }))),
+    new THREE.LineSegments(grid, new THREE.LineBasicMaterial({ ...blend, color: 0x91fff6, opacity: 0.41 })),
   );
 
   const symbols = new Builder(), amber = new THREE.MeshBasicMaterial({ color: 0xffce73 });
@@ -53,7 +53,24 @@ function projectSurvey(group, { mesaTop, field, road, camp, beacon }) {
     const px = x / radius, pz = (z + offset) / radius;
     symbols.cyl(0.005, 0.005, 0.31, 5, amber, px, 0.28, pz, { ink: false });
     symbols.cyl(0.042, 0, 0.08, 4, amber, px, 0.49, pz, { ink: false });
+    const site = new THREE.TorusGeometry(0.059, 0.005, 4, 18);
+    symbols.add(site.rotateX(Math.PI / 2).translate(px, 0.143, pz), amber, { ink: false });
   }
+  // The topographic scan is projected down from the overhead instrument.
+  // Thin vertical slices of light rotate with the grid. Taper to zero at
+  // the base, so the survey colours are clear from above the table.
+  const beam = new THREE.CylinderGeometry(0.31, 1.06, 3.18, 48, 3, true);
+  const points = beam.attributes.position;
+  const tint = new THREE.BufferAttribute(new Float32Array(points.count * 4), 4);
+  for (let i = 0; i < points.count; i++) {
+    const y = points.getY(i) / 3.18 + 0.5;
+    const fade = y * y * (i % 49 % 6 === 0 ? 0.34 : 0.075);
+    tint.setXYZW(i, 0.18, 0.84, 0.96, fade);
+  }
+  beam.setAttribute('color', tint);
+  const cone = new THREE.Mesh(beam, noGlow(new THREE.MeshBasicMaterial({ ...blend, vertexColors: true })));
+  cone.position.y = 1.71;
+  group.add(cone);
   symbols.finish(group, { layer: 1 });
   group.traverse((o) => o.layers.set(1));
 }
@@ -78,9 +95,18 @@ export function buildPod(scene, { builder: b, shellBuilder = b, mats, rng: r, li
   const ring = new THREE.TorusGeometry(R * 0.42, 0.12, 8, 48);
   ring.rotateX(Math.PI / 2); ring.translate(cx, H - 0.1, cz);
   b.add(ring, mats.light, { ink: false });
-  const hub = new THREE.CylinderGeometry(1.1, 1.3, 0.3, 24);
-  hub.translate(cx, H - 0.15, cz);
-  b.add(hub, mats.panelDark, { angle: 60 });
+  // The projector barrel steps down to a luminous iris. Its mounts echo
+  // the clamps that support the table's matching azimuth scale.
+  b.cyl(1.72, 1.41, 0.35, 24, mats.screenBody, cx, H - 0.18, cz);
+  b.cyl(1.43, 1.29, 0.18, 24, mats.hullDark, cx, H - 0.4, cz);
+  b.cyl(1.13, 1.04, 0.12, 24, mats.shipHullDark, cx, H - 0.53, cz);
+  b.cyl(0.83, 0.71, 0.1, 24, mats.screenBody, cx, H - 0.63, cz);
+  b.cyl(0.47, 0.4, 0.09, 24, mats.crystalCyan, cx, H - 0.72, cz, { ink: false });
+  for (let i = 0; i < 10; i++) {
+    const m = wallFrame(new THREE.Vector3(cx, 0, cz), i * Math.PI / 5);
+    b.box(0.26, 0.26, 0.74, i % 2 ? mats.rust : mats.shipTeal, 0, 4.48, 1.08, { matrix: m, rotX: -0.33 });
+    b.box(0.14, 0.04, 0.37, mats.lightWarm, 0, 4.32, 1.07, { matrix: m, rotX: -0.33, ink: false });
+  }
 
   // wall ring: segment 0 faces +x and is the doorway from the hallway
   const chord = 2 * (R + T / 2) * Math.sin(seg / 2) + 0.14;
@@ -108,7 +134,17 @@ export function buildPod(scene, { builder: b, shellBuilder = b, mats, rng: r, li
       b.plane(chord, 2.6, mats.glass, 0, 2.3, 0.0, { matrix: inner });
       b.box(chord, 0.35, 0.08, mats.dark, 0, 0.175, 0.04, { matrix: inner });
       b.box(chord - 0.28, 0.08, 0.09, mats.lightWarm, 0, 3.62, 0.4, { matrix: inner, ink: false });
+      if (i === 5 || i === 7) {
+        const pot = new THREE.Vector3(0, 1.12, 0.36).applyMatrix4(inner);
+        cuttings(b, mats, pot.x, pot.y, pot.z, 173 + i);
+      }
+      b.box(chord - 0.36, 0.63, 0.17, mats.shipHullDark, 0, 4.25, 0.11, { matrix: inner });
+      b.box(chord - 0.48, 0.09, 0.07, mats.shipTeal, 0, 4.01, 0.21, { matrix: inner });
+      for (let k = -2; k <= 2; k++) {
+        b.box(0.16, 0.23, 0.026, k ? mats.frame : mats.engineGlow, k * 0.28, 4.31, 0.21, { matrix: inner, ink: false });
+      }
       for (const s of [-1, 1]) {
+        b.box(0.23, 1.22, 0.28, mats.frame, s * 1.52, 4.36, 0.52, { matrix: inner, rotX: 0.75 });
         b.box(0.19, 2.51, 0.21, mats.shipHullDark, s * 1.68, 2.3, 0.14, { matrix: inner });
         b.box(0.89, 0.17, 0.25, mats.frame, s * 1.44, 3.32, 0.18, { matrix: inner, rotZ: -s * 0.78 });
         b.box(0.16, 0.37, 0.11, mats.shipTeal, s * 1.68, 1.32, 0.27, { matrix: inner });
@@ -117,10 +153,14 @@ export function buildPod(scene, { builder: b, shellBuilder = b, mats, rng: r, li
       sb.box(chord, H, T, mats.wall, px, H / 2, pz, { rotY });
       b.box(chord, 0.35, 0.08, mats.dark, 0, 0.175, 0.04, { matrix: inner });
       b.box(chord, 0.3, 0.1, mats.panelDark, 0, H - 0.15, 0.05, { matrix: inner });
-      const wall = { matrix: inner, uMin: -chord / 2 + 0.25, uMax: chord / 2 - 0.25, vMin: 0.5, vMax: H - 0.45, exclude: [] };
-      screen(b, mats, r, wall, 0, 2.7, 1.3, 0.95, i % 3);
-      wall.exclude.push([-0.8, 0.8, 2.1, 3.4]);
-      decorateWall(b, mats, r, wall, { density: 0.8, cell: 1.0 });
+      b.box(chord - 0.18, 0.91, 0.18, mats.shipHullDark, 0, 0.8, 0.08, { matrix: inner });
+      b.box(chord - 0.24, 0.085, 0.23, mats.shipTeal, 0, 1.24, 0.12, { matrix: inner });
+      if (i === 1 || i === 11) {
+        placard(b, i === 1 ? 'listen' : 'serath', 1.82, 2.44, 0, 2.78, 0.02, { matrix: inner });
+      } else {
+        const key = i === 2 ? 'bayWeather' : 'bayVehicles';
+        screen(b, mats, r, { matrix: inner }, 0, 2.5, 2.24, 1.35, i % 3, screens?.[key]?.material);
+      }
     }
     // mullion posts at segment boundaries
     const ba = a + seg / 2;
@@ -131,8 +171,8 @@ export function buildPod(scene, { builder: b, shellBuilder = b, mats, rng: r, li
   for (const i of [4, 6, 8]) {
     const a = i * seg;
     const bx = cx + Math.cos(a) * (R - 0.6), bz = cz + Math.sin(a) * (R - 0.6);
-    b.box(2.4, 0.45, 0.55, mats.ledge, bx, 0.225, bz, { rotY: Math.PI / 2 - a });
-    b.box(2.5, 0.06, 0.65, mats.panelDark, bx, 0.48, bz, { rotY: Math.PI / 2 - a });
+    const rear = new THREE.Vector3(cx + Math.cos(a) * (R - 0.27), 0, cz + Math.sin(a) * (R - 0.27));
+    banquette(b, mats, wallFrame(rear, -Math.PI / 2 - a));
     obstacles.push({ x: bx, z: bz, r: 1.1, y0: -0.5, y1: H });
   }
 

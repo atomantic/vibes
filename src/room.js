@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { wallFrame, decorateWall, screen, pipeH } from './greebles.js';
+import { wallFrame, screen, pipeH } from './greebles.js';
+import { Builder } from './builder.js';
 import { LIFT, SHAFT_R } from './worldData.js';
 import { arcadeCabinet } from './props.js';
-import { placard } from './kestrel.js';
+import { placard, banquette, cuttings } from './kestrel.js';
 
 const TAU = Math.PI * 2;
 
@@ -52,6 +53,71 @@ export const ROOM = { W: 18, D: 16, H: 5.2, T: 0.4 };
 export const DOOR = { z0: 1.0, z1: 3.4, h: 2.8, x: -9 };
 export const AIRLOCK = { x0: -8.6, x1: -6.8, h: 2.8, zIn: -8, zOut: -10.9, rampEnd: -18.9 };
 
+// The painted panels travel with the pressure seal. Both faces share a
+// draw even when seen through multiple open doors along the same axis.
+function pressureDoor(width, height, material, print, yaw) {
+  const door = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.12), material);
+  const faces = new Builder();
+  for (const s of [-1, 1]) {
+    placard(faces, print, width - 0.035, height - 0.035, 0, 0, s * 0.064, { rotY: s > 0 ? 0 : Math.PI });
+  }
+  faces.finish(door);
+  door.rotation.y = yaw;
+  return door;
+}
+
+// Tie the equipment to the shell. Each spar descends from a ceiling
+// girder, with the wall infill set back behind a waist-high service duct.
+function wallSpars(b, mats, matrix, positions) {
+  for (const u of positions) {
+    const opts = { matrix };
+    b.box(0.39, 4.92, 0.32, mats.screenBody, u, 2.46, 0.16, opts);
+    b.box(0.22, 2.67, 0.13, mats.hullDark, u, 2.08, 0.314, opts);
+    b.box(0.43, 0.84, 0.44, mats.shipHullDark, u, 0.42, 0.22, opts);
+    b.box(0.29, 0.09, 0.04, mats.shipTeal, u, 0.64, 0.44, opts);
+    b.box(0.39, 2.1, 0.43, mats.frame, u, 4.38, 1, { matrix, rotX: 0.85 });
+    b.box(0.51, 0.36, 0.68, mats.shipHullDark, u, 5.01, 1.7, opts);
+    b.box(0.19, 1.21, 0.06, mats.rust, u, 4.09, 1.03, { matrix, rotX: 0.85 });
+    b.box(0.25, 0.19, 0.42, mats.engineGlow, u, 3.51, 0.24, { matrix, ink: false });
+    for (let j = 0; j < 4; j++) b.box(0.18, 0.04, 0.02, mats.dark, u, 2.93 + j * 0.09, 0.38, { matrix, ink: false });
+  }
+}
+
+// Vane's field samples and the pilot's unfinished chart. Keep the top
+// of the desk free immediately in front of the working display.
+function fieldDesk(b, mats, matrix) {
+  const opts = { matrix };
+  b.box(2.8, 0.25, 1.32, mats.screenBody, -5, 0.125, 0.71, opts);
+  b.box(2.74, 0.66, 1.18, mats.frame, -5, 0.56, 0.64, opts);
+  b.box(2.96, 0.11, 1.39, mats.hullDark, -5, 0.94, 0.73, opts);
+  b.box(2.93, 0.09, 0.08, mats.shipTeal, -5, 0.83, 1.3, opts);
+  for (const dx of [-0.92, 0, 0.92]) {
+    b.box(0.86, 0.48, 0.04, mats.shipHullDark, -5 + dx, 0.53, 1.25, opts);
+    b.box(0.32, 0.06, 0.08, mats.ledge, -5 + dx, 0.66, 1.3, opts);
+  }
+  b.box(0.1, 0.78, 0.21, mats.dark, -5, 1.38, 0.25, opts);
+  b.box(1.04, 0.74, 0.18, mats.screenBody, -5, 1.51, 0.38, opts);
+  b.box(0.7, 0.04, 0.23, mats.dark, -5, 1.02, 0.84, opts);
+  for (let i = 0; i < 10; i++) b.box(0.045, 0.015, 0.14, i === 0 ? mats.engineGlow : mats.wall2, -5.28 + i * 0.062, 1.046, 0.84, { matrix, ink: false });
+  // Sample cores rest in a padded shipping cradle.
+  b.box(0.64, 0.11, 0.53, mats.dark, -4.07, 1.05, 0.69, opts);
+  for (let i = 0; i < 3; i++) {
+    const u = -4.27 + 0.2 * i;
+    b.cyl(0.095, 0.095, 0.08, 8, mats.hullDark, u, 1.14, 0.69, opts);
+    b.cyl(0.058, 0.068, 0.36, 6, [mats.shipTeal, mats.rust, mats.panelDark][i], u, 1.34, 0.69, opts);
+    b.cyl(0.08, 0.08, 0.06, 8, mats.screenBody, u, 1.52, 0.69, opts);
+    b.cyl(0.065, 0.065, 0.05, 8, mats.lightWarm, u, 1.42, 0.69, { matrix, ink: false });
+  }
+  for (let i = 0; i < 3; i++) {
+    b.box(0.55, 0.025, 0.38, i === 2 ? mats.hull : mats.hullDark, -5.85, 1.01 + 0.025 * i, 0.87, { matrix, rotY: i * 0.09 });
+  }
+  const chart = matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-5.85, 1.081, 0.87)).multiply(new THREE.Matrix4().makeRotationY(0.18));
+  placard(b, 'skyray', 0.51, 0.32, 0, 0, 0, { matrix: chart, rotX: -Math.PI / 2 });
+  b.cyl(0.09, 0.09, 0.21, 12, mats.shipTeal, -6.23, 1.103, 1.12, opts);
+  b.cyl(0.076, 0.076, 0.012, 12, mats.screenBody, -6.23, 1.208, 1.12, opts);
+  b.add(new THREE.TorusGeometry(0.064, 0.017, 5, 10).translate(-6.14, 1.11, 1.12).applyMatrix4(matrix), mats.shipTeal, { ink: false });
+}
+
 export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, lights = scene, lightPool = null, screens = null }) {
   const { W, D, H, T } = ROOM;
   const hw = W / 2, hd = D / 2;
@@ -64,12 +130,25 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
   sb.box(W + 1, 0.2, D + 1, mats.dark, 0, H + 0.3, 0, { ink: false });
   for (let x = -hw + 1; x < hw; x += 2) {
     for (let z = -hd + 1; z < hd; z += 2) {
-      const patch = r.chance(0.22) && [x + r.range(-0.2, 0.2), z + r.range(-0.2, 0.2)];
       b.box(1.92, 0.12, 1.92, Math.abs(x) === 2 ? mats.dark : mats.frame, x, H + 0.06, z);
       if (Math.abs(x - LIFT.x) < 3 && Math.abs(z - LIFT.z) < 3) continue; // the lift comes up here
       const deck = Math.abs(x) < 3 ? mats.shipHullDark : Math.abs(x) === 4 ? mats.wall2 : mats.frame;
-      b.box(1.96, 0.12, 1.96, deck, x, -0.06, z);
-      if (patch) b.box(1.2, 0.02, 1.2, deck, patch[0], 0.01, patch[1]);
+      // Paint contact shade into the edges of the deck. The plain white
+      // vertex-colour toon material also batches the nursery cuttings.
+      const panel = b.box(1.96, 0.12, 1.96, mats.ground, x, -0.06, z);
+      const p = panel.attributes.position;
+      const colors = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3);
+      for (let k = 0; k < p.count; k++) {
+        const edge = Math.min(hw - Math.abs(p.getX(k)), hd - Math.abs(p.getZ(k)));
+        const tint = deck.color.clone().multiplyScalar(0.45 + 0.55 * Math.min(1, edge * 0.45));
+        colors.setXYZ(k, tint.r, tint.g, tint.b);
+      }
+      panel.setAttribute('color', colors);
+      if (Math.abs(x) === 2 || Math.abs(x) === 6) {
+        const u = x + Math.sign(x) * 0.56;
+        b.box(0.13, 0.012, 1.75, mats.screenBody, u, 0.005, z, { ink: false });
+        for (const s of [-1, 1]) b.box(0.13, 0.016, 0.05, mats.ledge, u, 0.008, z + s * 0.66, { ink: false });
+      }
     }
   }
   hatchFloor(b, mats);
@@ -184,52 +263,64 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
   obstacles.push({ x0: -6.5, x1: 7, z0: -hd, z1: -hd + 1.25, y0: -0.5, y1: H });
 
   // ledge monitors (live outpost telemetry!)
-  const monitor = (x, rot, mat) => {
-    const m = wallFrame(new THREE.Vector3(x, win.y0 + 0.12, -hd + 0.55), rot);
-    b.box(0.12, 0.2, 0.3, mats.frame, 0, 0.1, 0, { matrix: m });
-    b.box(0.9, 0.56, 0.1, mats.screenBody, 0, 0.5, 0.05, { matrix: m });
-    b.plane(0.8, 0.46, mat, 0, 0.5, 0.104, { matrix: m });
+  const monitor = (x, mat) => {
+    // Face the bay, not the glass. The backs of the displays clip onto
+    // the upper rail, entirely inside the existing collision envelope.
+    const m = wallFrame(new THREE.Vector3(x, win.y0 + 0.12, rz), 0);
+    b.box(0.36, 0.5, 0.15, mats.frame, 0, 0.33, 0, { matrix: m });
+    b.box(1.21, 0.74, 0.13, mats.screenBody, 0, 0.49, 0.12, { matrix: m });
+    b.plane(1.08, 0.61, mat, 0, 0.49, 0.19, { matrix: m });
+    b.box(0.51, 0.023, 0.017, mats.shipTeal, 0, 0.148, 0.19, { matrix: m, ink: false });
   };
-  monitor(3.4, Math.PI - 0.35, sMat('bayWeather', mats.screens[2]));
-  monitor(-2.6, Math.PI + 0.25, sMat('bayVehicles', mats.screens[1]));
+  monitor(3.4, sMat('bayWeather', mats.screens[2]));
+  monitor(-2.6, sMat('bayVehicles', mats.screens[1]));
+  for (const s of [-1, 1]) cuttings(b, mats, s * 5.18, 1.12, -7.47, 53 + s);
 
-  // --- wall dressing
-  const left = { matrix: wallFrame(new THREE.Vector3(-hw, 0, 0), Math.PI / 2), uMin: -hd + 0.2, uMax: hd - 0.2, vMin: 0.5, vMax: H - 0.45, exclude: [[-DOOR.z1 - 0.6, -DOOR.z0 + 0.6, 0, DOOR.h + 0.5]] };
-  const right = { matrix: wallFrame(new THREE.Vector3(hw, 0, 0), -Math.PI / 2), uMin: -hd + 0.2, uMax: hd - 0.2, vMin: 0.5, vMax: H - 0.45, exclude: [[1.6, 4.6, 0, 1.0], [-6.8, -3.2, 0, 1.6]] };
-  const back = { matrix: wallFrame(new THREE.Vector3(0, 0, hd), Math.PI), uMin: -hw + 0.2, uMax: hw - 0.2, vMin: 0.5, vMax: H - 0.45, exclude: [[-1.7, 1.7, 0, 3.4], [-6.5, -4.3, 0, 2.6], [3.5, 6.5, 0, 2.6]] };
-  const front = { matrix: wallFrame(new THREE.Vector3(0, 0, -hd), 0), uMin: -hw + 0.2, uMax: hw - 0.2, vMin: 0.5, vMax: H - 0.45, exclude: [[win.x0 - 0.6, win.x1 + 0.6, 0.3, win.y1 + 0.6]] };
-
-  // feature screens on the window piers, like a control room
+  // Side bays are fitted out by function, with a dark continuous belt
+  // under the instruments. Leave a sight line down to both marked exits.
+  const wallAt = (x, z, yaw) => ({ matrix: wallFrame(new THREE.Vector3(x, 0, z), yaw) });
+  const left = wallAt(-hw, 0, Math.PI / 2), right = wallAt(hw, 0, -Math.PI / 2);
+  const back = wallAt(0, hd, Math.PI), front = wallAt(0, -hd, 0);
+  wallSpars(b, mats, left.matrix, [-7.3, -4, -0.4, 2, 5]);
+  wallSpars(b, mats, right.matrix, [-7.3, -3.59, 0, 4.52, 7.4]);
+  wallSpars(b, mats, back.matrix, [-7.3, -3, 3, 7.3]);
+  for (const [matrix, u, span] of [[left.matrix, -5.85, 4.1], [left.matrix, 3.92, 7.9], [right.matrix, 0, 15.8], [back.matrix, 0, 16.7]]) {
+    b.box(span, 0.86, 0.12, mats.shipHullDark, u, 0.78, 0.064, { matrix });
+    b.box(span, 0.12, 0.17, mats.ledge, u, 1.23, 0.09, { matrix });
+    b.box(span, 0.12, 0.14, mats.rust, u, 1.48, 0.075, { matrix, ink: false });
+    b.box(span, 0.31, 0.21, mats.shipHullDark, u, 4.4, 0.108, { matrix });
+    b.box(span, 0.042, 0.06, mats.lightWarm, u, 4.24, 0.137, { matrix, ink: false });
+  }
   screen(b, mats, r, front, -7.7, 3.9, 1.1, 0.8, 0, sMat('bayStatus', mats.screens[0]));
   screen(b, mats, r, front, 7.7, 2.9, 1.1, 0.9, 1, sMat('bayWeather', mats.screens[1]));
-  screen(b, mats, r, left, 6.0, 2.6, 1.2, 0.9, 2, sMat('bayVehicles', mats.screens[2]));
-  screen(b, mats, r, right, -6.0, 2.6, 1.2, 0.9, 0, sMat('bayStatus', mats.screens[0]));
+  screen(b, mats, r, left, 6.3, 2.54, 1.65, 1.04, 2, sMat('bayVehicles', mats.screens[2]));
+  screen(b, mats, r, right, -5.04, 2.89, 2.09, 1.26, 0, sMat('bayWeather', mats.screens[0]));
   pipeH(b, mats, r, front, 0, H - 0.75, 12);
-  front.exclude.push([-9, -6.4, 0, AIRLOCK.h + 0.5], [-8.4, -7.0, 3.3, 4.5], [7.0, 8.4, 2.3, 3.5]);
-  left.exclude.push([5.3, 6.7, 2.0, 3.2]);
-  right.exclude.push([-6.7, -5.3, 2.0, 3.2]);
 
-  decorateWall(b, mats, r, left, { density: 0.86, cell: 1.1 });
-  decorateWall(b, mats, r, right, { density: 0.86, cell: 1.1 });
-  decorateWall(b, mats, r, back, { density: 0.6 });
-  decorateWall(b, mats, r, front, { density: 0.7, cell: 1.1 });
-
-  for (const [wall, u, id] of [[left, 3.75, 'listen'], [right, -2.42, 'serath']]) {
-    const opts = { matrix: wall.matrix };
-    b.box(1.98, 2.6, 0.26, mats.screenBody, u, 2.72, 0.14, opts);
-    placard(b, id, 1.84, 2.45, u, 2.72, 0.275, opts);
-    b.box(1.54, 0.048, 0.08, mats.lightWarm, u, 4.05, 0.26, opts);
+  for (const [matrix, u, id] of [[left.matrix, 3.5, 'listen'], [right.matrix, -1.81, 'serath']]) {
+    const opts = { matrix };
+    b.box(2.05, 2.52, 0.26, mats.screenBody, u, 2.7, 0.14, opts);
+    placard(b, id, 1.83, 2.42, u, 2.7, 0.275, opts);
+    b.box(1.54, 0.048, 0.13, mats.lightWarm, u, 4.05, 0.26, opts);
   }
-
-  // console desk by the window on the left, and a bench on the right
-  b.box(1.3, 0.9, 2.8, mats.panelDark, hw - 0.75, 0.45, -5.0);
-  b.box(1.4, 0.08, 2.9, mats.ledge, hw - 0.75, 0.92, -5.0);
-  for (let i = 0; i < 3; i++) b.box(0.12, 0.05, 0.6, mats.frame, hw - 0.6, 0.98, -5.9 + i * 0.9, { ink: false });
-  b.plane(0.9, 0.7, sMat('bayStatus', mats.screens[1]), hw - 0.4, 1.45, -5.0, { rotY: -Math.PI / 2 });
-  b.box(0.1, 0.8, 1.0, mats.screenBody, hw - 0.33, 1.45, -5.0);
+  // Pressure lockers beside the lift and a sealed bank by the arcade.
+  for (const [matrix, u] of [[left.matrix, -5.78], [right.matrix, 5.95]]) {
+    for (let i = -1; i <= 1; i++) {
+      const x = u + i * 0.75;
+      b.box(0.73, 2.74, 0.26, mats.frame, x, 1.76, 0.14, { matrix });
+      b.box(0.66, 2.58, 0.08, mats.hullDark, x, 1.76, 0.3, { matrix });
+      b.box(0.64, 0.24, 0.035, i ? mats.shipTeal : mats.rust, x, 2.38, 0.34, { matrix });
+      b.box(0.08, 0.42, 0.06, mats.dark, x + 0.18, 1.46, 0.36, { matrix });
+      for (let v = 0; v < 3; v++) b.box(0.39, 0.044, 0.016, mats.shipHullDark, x, 2.64 + v * 0.093, 0.346, { matrix, ink: false });
+    }
+    b.box(2.26, 0.39, 0.35, mats.screenBody, u, 0.195, 0.18, { matrix });
+  }
+  const bench = wallFrame(new THREE.Vector3(hw - 0.12, 0, 3.1), -Math.PI / 2);
+  banquette(b, mats, bench);
+  placard(b, 'voices', 2.38, 2.12, 2.15, 2.81, 0.08, right);
+  fieldDesk(b, mats, right.matrix);
+  b.plane(0.95, 0.64, sMat('bayStatus', mats.screens[1]), -5, 1.51, 0.475, right);
   obstacles.push({ x0: hw - 1.5, x1: hw, z0: -6.6, z1: -3.4, y0: -0.5, y1: H });
-  b.box(0.6, 0.45, 2.4, mats.ledge, hw - 0.4, 0.225, 3.1);
-  b.box(0.7, 0.06, 2.5, mats.panelDark, hw - 0.4, 0.48, 3.1);
   obstacles.push({ x0: hw - 0.8, x1: hw, z0: 1.8, z1: 4.4, y0: -0.5, y1: H });
 
   // Sky Run in-station arcade cabinet along the south-east bay wall
@@ -254,12 +345,18 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
     lights.add(arcadeGlow);
   }
 
-  // sealed bulkhead hatch on the back wall
-  b.cyl(1.25, 1.25, 0.18, 24, mats.frame, 0, 1.7, hd - 0.09, { rotX: Math.PI / 2 });
-  b.cyl(0.95, 0.95, 0.1, 24, mats.door, 0, 1.7, hd - 0.22, { rotX: Math.PI / 2 });
-  b.box(1.2, 0.1, 0.1, mats.panelDark, 0, 1.7, hd - 0.3);
-  b.box(0.1, 1.2, 0.1, mats.panelDark, 0, 1.7, hd - 0.3);
-  b.box(0.3, 0.08, 0.04, mats.redLamp, 0, 3.15, hd - 0.03, { ink: false });
+  // Sealed service iris at the rear, flanked by the arcade and relics.
+  for (const [radius, depth, material] of [
+    [1.46, 0.18, mats.dark], [1.3, 0.24, mats.hullDark], [1.14, 0.28, mats.screenBody],
+    [1.02, 0.3, mats.shipHullDark], [0.53, 0.35, mats.rust], [0.3, 0.39, mats.frame],
+  ]) b.cyl(radius, radius, depth, 24, material, 0, 1.86, hd - depth / 2, { rotX: Math.PI / 2 });
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    b.box(0.69, 0.044, 0.02, mats.screenBody, Math.cos(a) * 0.71, 1.86 + Math.sin(a) * 0.71, hd - 0.31, { rotZ: a + 0.48, ink: false });
+    b.box(0.1, 0.17, 0.05, mats.frame, Math.cos(a) * 1.22, 1.86 + Math.sin(a) * 1.22, hd - 0.25, { rotZ: a });
+  }
+  b.box(0.3, 0.08, 0.04, mats.redLamp, 0, 1.86, hd - 0.4, { ink: false });
+  placard(b, 'vault', 2.72, 0.66, 0, 3.78, hd - 0.034, { rotY: Math.PI });
 
   // --- doorway to the hallway
   const dz = (DOOR.z0 + DOOR.z1) / 2, dw = DOOR.z1 - DOOR.z0;
@@ -274,16 +371,7 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
     b.box(0.04, 1.63, 0.04, mats.crystalCyan, -hw + 0.4, 1.54, z, { ink: false });
   }
 
-  const doorGeo = new THREE.BoxGeometry(0.12, DOOR.h, dw - 0.05);
-  const door = new THREE.Mesh(doorGeo, mats.door);
-  door.add(new THREE.LineSegments(new THREE.EdgesGeometry(doorGeo), new THREE.LineBasicMaterial({ color: 0x241c2e })));
-  door.children[0].layers.set(1);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, dw - 0.3), mats.stripes);
-  stripe.position.set(0.07, -DOOR.h / 2 + 0.35, 0);
-  door.add(stripe);
-  const sign = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.3, 0.3), mats.screens[2]);
-  sign.position.set(0.07, 0.6, 0);
-  door.add(sign);
+  const door = pressureDoor(dw - 0.05, DOOR.h, mats.door, 'bulkhead', Math.PI / 2);
   door.position.set(DOOR.x, DOOR.h / 2, dz);
   scene.add(door);
 
@@ -337,13 +425,7 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
     b.box(aw + 0.6, 0.03, 0.12, mats.frame, ax, -drop * (i / 8) + 0.01, z, { ink: false });
   }
   const makeDoor = (z) => {
-    const geo = new THREE.BoxGeometry(aw - 0.05, AIRLOCK.h, 0.12);
-    const mesh = new THREE.Mesh(geo, mats.door);
-    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x241c2e })));
-    mesh.children[0].layers.set(1);
-    const st = new THREE.Mesh(new THREE.BoxGeometry(aw - 0.3, 0.12, 0.02), mats.stripes);
-    st.position.set(0, -AIRLOCK.h / 2 + 0.35, 0.07);
-    mesh.add(st);
+    const mesh = pressureDoor(aw - 0.05, AIRLOCK.h, mats.door, 'seal', 0);
     mesh.position.set(ax, AIRLOCK.h / 2, z);
     scene.add(mesh);
     return { mesh, baseY: AIRLOCK.h / 2, center: new THREE.Vector3(ax, 0, z), slide: 2.6, exterior: true };
