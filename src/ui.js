@@ -705,50 +705,19 @@ export class UI {
     this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
     this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
     window.addEventListener('blur', () => this.releaseHeldTouch());
-    this.lampBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+    this._bindTap(this.lampBtn, () => {
       const on = this.handlers.onLamp?.();
       if (typeof on === 'boolean') this.setLampState(on);
     });
-    this.scanBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onScanPulse?.();
-    });
-    this.dashBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onDash?.();
-    });
-    this.slamBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onSlam?.();
-    });
-    this.ventBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onVent?.();
-    });
-    this.visorBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onVisor?.();
-    });
-    this.swapWeaponBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onSwapWeapon?.();
-    });
-    this.rollBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onRoll?.();
-    });
-    // Keyboard and screen-reader activation arrive as a click with no pointer press.
-    this.rollBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onRoll?.(); });
-    this.camBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onCam?.();
-    });
-    this.camBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onCam?.(); });
-    this.actionBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this._action?.run();
-    });
+    this._bindTap(this.scanBtn, () => handlers.onScanPulse?.());
+    this._bindTap(this.dashBtn, () => handlers.onDash?.());
+    this._bindTap(this.slamBtn, () => handlers.onSlam?.());
+    this._bindTap(this.ventBtn, () => handlers.onVent?.());
+    this._bindTap(this.visorBtn, () => handlers.onVisor?.());
+    this._bindTap(this.swapWeaponBtn, () => handlers.onSwapWeapon?.());
+    this._bindTap(this.rollBtn, () => handlers.onRoll?.());
+    this._bindTap(this.camBtn, () => handlers.onCam?.());
+    this._bindTap(this.actionBtn, () => this._action?.run());
     this.setMode('walk');
 
     bindFaultActions();
@@ -1642,6 +1611,18 @@ export class UI {
   _scrollActiveCodexTab() {
     if (!this.codexModal || this.codexModal.hidden) return;
     this.codexModal.querySelector('.codex-tab.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }
+
+  _bindTap(btn, onTap) {
+    if (!btn) return;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      onTap();
+    });
+    // Keyboard and screen-reader activation arrive as a click with no pointer press.
+    btn.addEventListener('click', (e) => {
+      if (e.detail === 0) onTap();
+    });
   }
 
   _bindHold(btn, onDown, onUp) {

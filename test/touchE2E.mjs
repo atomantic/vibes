@@ -209,6 +209,58 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     check('JUMP leaves the ground', airborne, JSON.stringify(await player()));
     await until('a.controls.grounded', 120);
 
+    // --- Power Slide latch, Slide-Jump, and second-tap cancel via #slamBtn
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await frame();
+    const slamBtn = await button('slamBtn', ['SLIDE']);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await press(2, slamBtn.x, slamBtn.y);
+    await lift(2);
+    await tick(8);
+    const slidingState = await game(`return { sliding: a.controls.sliding, latched: a.controls.touchSlideActive, eyeOffset: a.controls.eyeOffset };`);
+    check('tapping SLIDE latches Power Slide across frames', slidingState.sliding && slidingState.latched && slidingState.eyeOffset < -0.2, JSON.stringify(slidingState));
+    await press(2, jump.x, jump.y);
+    await lift(2);
+    await tick(2);
+    const slideJumpState = await game(`return { grounded: a.controls.grounded, vy: a.controls.vy, sliding: a.controls.sliding, latched: a.controls.touchSlideActive };`);
+    check('tapping JUMP during latched slide executes Slide-Jump', !slideJumpState.grounded && slideJumpState.vy > 4.5 && !slideJumpState.sliding && !slideJumpState.latched, JSON.stringify(slideJumpState));
+    await lift(1);
+    await until('a.controls.grounded', 120);
+
+    // Second tap on SLIDE cancels an active latched slide
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await press(2, slamBtn.x, slamBtn.y);
+    await lift(2);
+    await tick(4);
+    const startedCancel = await game(`return a.controls.sliding && a.controls.touchSlideActive;`);
+    await press(2, slamBtn.x, slamBtn.y);
+    await lift(2);
+    await tick(2);
+    const cancelled = await game(`return !a.controls.sliding && !a.controls.touchSlideActive;`);
+    await lift(1);
+    check('second tap on SLIDE cancels latched Power Slide', startedCancel && cancelled, JSON.stringify({ startedCancel, cancelled }));
+
+    // Synthetic click (detail: 0) activates touch tap buttons (assistive technology)
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await game(`document.getElementById('slamBtn').dispatchEvent(new MouseEvent('click', { detail: 0 }));`);
+    await tick(4);
+    const a11ySlide = await game(`return a.controls.sliding && a.controls.touchSlideActive;`);
+    await game(`document.getElementById('slamBtn').dispatchEvent(new MouseEvent('click', { detail: 0 }));`);
+    await lift(1);
+    await tick(10);
+    check('assistive click (detail: 0) activates #slamBtn', a11ySlide, JSON.stringify({ a11ySlide }));
+
     // --- FIRE / MINE, holding the blaster the locker gave
     // Handed over here if that tap failed, so the checks below still speak for themselves.
     await game(`if (!${locker}.isOpen) a.gear.openCache('blaster');`);

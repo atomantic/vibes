@@ -67,6 +67,7 @@ function makeControls({ floorFn = () => 0 } = {}) {
     dashQueued: false,
     _prevDashKey: false,
     sliding: false,
+    touchSlideActive: false,
     slideTimer: 0,
     slideDirX: 0,
     slideDirZ: 0,
@@ -161,10 +162,184 @@ function makeControls({ floorFn = () => 0 } = {}) {
   ctl.keys.delete('KeyC');
   ctl.keys.delete('KeyW');
   assert.equal(ctl.sliding, false, 'slide ends on slide-jump');
+  assert.equal(ctl.touchSlideActive, false, 'keyboard slide never latches touchSlideActive');
   assert.equal(ctl.grounded, false, 'player is airborne');
   assert.ok(ctl.vy > 5.5, `slide-jump grants boosted vertical impulse (${ctl.vy.toFixed(2)})`);
   assert.ok(Math.hypot(ctl.vel.x, ctl.vel.z) > 10, 'slide-jump carries forward momentum');
   assert.ok(events.some((e) => e.ev === 'slideJump'), 'fires slideJump event');
+
+  // Releasing KeyC still ends keyboard slide immediately (hold-to-slide preserved)
+  ctl.teleport(new THREE.Vector3(0, 0, 0), 0);
+  ctl.keys.add('KeyW');
+  for (let i = 0; i < 20; i++) ctl.update(DT);
+  ctl.keys.add('KeyC');
+  ctl.update(DT);
+  assert.equal(ctl.sliding, true, 'keyboard KeyC starts slide');
+  assert.equal(ctl.touchSlideActive, false, 'keyboard KeyC does not set touchSlideActive');
+  ctl.keys.delete('KeyC');
+  ctl.update(DT);
+  assert.equal(ctl.sliding, false, 'releasing KeyC ends keyboard slide immediately');
+  ctl.keys.delete('KeyW');
+}
+
+// 2b. Touch Power Slide latch (slamQueued without KeyC): sustain, Slide-Jump, cancel, airborne slam, and auto-clear
+{
+  const startTouchSlide = (ctl) => {
+    ctl.joy = { id: 1, ox: 0, oy: 0, x: 0, y: 1, run: true };
+    for (let i = 0; i < 15; i++) ctl.update(DT);
+    ctl.slamQueued = true;
+    ctl.update(DT);
+  };
+
+  // Single tap latches Power Slide across frames and chains into Slide-Jump
+  {
+    const { ctl } = makeControls();
+    const events = [];
+    let launchVy = 0;
+    ctl.onExo = (ev, data) => {
+      events.push({ ev, data });
+      if (ev === 'slideJump') launchVy = ctl.vy;
+    };
+    startTouchSlide(ctl);
+    assert.equal(ctl.sliding, true, 'touch slamQueued starts Power Slide');
+    assert.equal(ctl.touchSlideActive, true, 'touch Power Slide sets touchSlideActive latch');
+    for (let i = 0; i < 15; i++) ctl.update(DT);
+    assert.equal(ctl.sliding, true, 'latched touch slide sustains across frames without KeyC');
+    assert.equal(ctl.touchSlideActive, true, 'touchSlideActive remains latched during slide');
+    assert.ok(ctl.eyeOffset < -0.45, `latched touch slide drops camera (${ctl.eyeOffset.toFixed(2)})`);
+    assert.ok(Math.hypot(ctl.vel.x, ctl.vel.z) > 7, 'latched touch slide maintains speed');
+
+    ctl.jumpQueued = true;
+    ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'touch Slide-Jump ends slide');
+    assert.equal(ctl.touchSlideActive, false, 'touch Slide-Jump clears latch');
+    assert.equal(ctl.grounded, false, 'touch Slide-Jump launches airborne');
+    assert.equal(launchVy, 6.2, 'touch Slide-Jump sets vy === 6.2 on launch');
+    assert.ok(Math.abs(ctl.vy - (6.2 - 13 * DT)) < 1e-9, `touch Slide-Jump applies gravity cleanly (${ctl.vy.toFixed(3)})`);
+    assert.ok(events.some((e) => e.ev === 'slideJump'), 'touch Slide-Jump fires slideJump event');
+  }
+
+  // Second tap cancels latched touch slide immediately without re-queuing
+  {
+    const { ctl } = makeControls();
+    startTouchSlide(ctl);
+    for (let i = 0; i < 5; i++) ctl.update(DT);
+    assert.equal(ctl.sliding, true);
+    assert.equal(ctl.touchSlideActive, true);
+    ctl.slamQueued = true;
+    ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'second touch slamQueued cancels latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'second touch slamQueued clears latch');
+    ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'cancelled slide does not restart on next tick');
+  }
+
+  // Airborne touch tap triggers Kinetic Ground Slam and does not latch a slide on landing
+  {
+    const { ctl } = makeControls();
+    const events = [];
+    ctl.onExo = (ev, data) => events.push({ ev, data });
+    ctl.pos.y = 10;
+    ctl.grounded = false;
+    ctl.vy = 0;
+    ctl.joy = { id: 1, ox: 0, oy: 0, x: 0, y: 1, run: true };
+    ctl.slamQueued = true;
+    ctl.update(DT);
+    assert.equal(ctl.slamming, true, 'airborne touch tap triggers Kinetic Ground Slam');
+    assert.equal(ctl.touchSlideActive, false, 'airborne slam never sets touchSlideActive');
+    for (let i = 0; i < 60 && !ctl.grounded; i++) ctl.update(DT);
+    ctl.update(DT);
+    assert.equal(ctl.grounded, true, 'slam lands');
+    assert.equal(ctl.slamming, false, 'slamming clears on landing');
+    assert.equal(ctl.sliding, false, 'landing from airborne slam does not start a slide');
+    assert.equal(ctl.touchSlideActive, false, 'landing from airborne slam leaves latch clear');
+    assert.ok(events.some((e) => e.ev === 'slamLand'), 'airborne slam fires slamLand');
+  }
+
+  // Automatic latch clearing on speed decay (< 2.6)
+  {
+    const { ctl } = makeControls();
+    startTouchSlide(ctl);
+    for (let i = 0; i < 120 && ctl.sliding; i++) ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'flat touch slide ends on speed decay');
+    assert.equal(ctl.touchSlideActive, false, 'speed decay clears touchSlideActive');
+  }
+
+  // Automatic latch clearing on max duration (> 2.4s downhill)
+  {
+    const { ctl } = makeControls({ floorFn: (_x, z) => z * 0.25 });
+    startTouchSlide(ctl);
+    for (let i = 0; i < 180 && ctl.sliding; i++) ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'downhill touch slide ends at max duration');
+    assert.equal(ctl.touchSlideActive, false, 'max duration clears touchSlideActive');
+  }
+
+  // Automatic latch clearing on wall collision
+  {
+    const { ctl } = makeControls();
+    ctl.obstacles.push({ x0: -2, x1: 2, z0: -3.5, z1: -3.0, y0: -1, y1: 4 });
+    ctl.vel.set(0, 0, -5);
+    ctl.slamQueued = true;
+    ctl.update(DT);
+    assert.equal(ctl.touchSlideActive, true);
+    for (let i = 0; i < 30 && ctl.sliding; i++) ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'wall collision ends latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'wall collision clears touchSlideActive');
+  }
+
+  // Automatic latch clearing on Exo-Dash, tether pull, airborne edge drop, teleport, and resetInput
+  {
+    const { ctl } = makeControls();
+    ctl.taps = new Map();
+    ctl.pinchPointers = new Map();
+    ctl.onJoystick = () => {};
+    ctl.onStateChange = () => {};
+
+    startTouchSlide(ctl);
+    ctl.dashQueued = true;
+    ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'Exo-Dash ends latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'Exo-Dash clears touchSlideActive');
+
+    ctl.dashTimer = 0;
+    startTouchSlide(ctl);
+    ctl.tether = { x: 0, y: 10, z: -20, climbTo: 10 };
+    ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'tether pull ends latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'tether pull clears touchSlideActive');
+    ctl.tether = null;
+
+    ctl.teleport(new THREE.Vector3(0, 0, 0), 0);
+    startTouchSlide(ctl);
+    ctl.teleport(new THREE.Vector3(0, 0, 0), 0);
+    assert.equal(ctl.sliding, false, 'teleport ends latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'teleport clears touchSlideActive');
+
+    startTouchSlide(ctl);
+    ctl.setMode('drive', null);
+    assert.equal(ctl.sliding, false, 'mode change ends latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'mode change clears touchSlideActive');
+    ctl.setMode('walk');
+
+    startTouchSlide(ctl);
+    ctl.resetInput();
+    assert.equal(ctl.touchSlideActive, false, 'resetInput clears touchSlideActive immediately');
+    ctl.update(DT);
+    assert.equal(ctl.sliding, false, 'resetInput stops latched slide on next tick');
+  }
+
+  // Automatic latch clearing on walking/sliding off an edge into airborne transition
+  {
+    const { ctl } = makeControls({ floorFn: (_x, z) => (z > -4 ? 0 : -5) });
+    ctl.vel.set(0, 0, -5);
+    ctl.slamQueued = true;
+    ctl.update(DT);
+    assert.equal(ctl.touchSlideActive, true);
+    for (let i = 0; i < 40 && ctl.grounded; i++) ctl.update(DT);
+    assert.equal(ctl.grounded, false, 'sliding off cliff becomes airborne');
+    assert.equal(ctl.sliding, false, 'airborne edge drop ends latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'airborne edge drop clears touchSlideActive');
+  }
 }
 
 // 3. Downhill Power Slide accelerates along descending slope
