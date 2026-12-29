@@ -119,8 +119,9 @@ let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSoun
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let terrainAtFn, surfaceAtFn;
 let lastLightMod = null;
+let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false;
-function createLazyLoader(getCached, load, onHit) {
+function createLazyLoader(getCached, load, onHit, onError) {
   let pending = null;
   const ensure = () => {
     const cached = getCached();
@@ -133,6 +134,7 @@ function createLazyLoader(getCached, load, onHit) {
       return value;
     }).catch((err) => {
       pending = null;
+      onError?.(err);
       throw err;
     });
     return pending;
@@ -140,6 +142,12 @@ function createLazyLoader(getCached, load, onHit) {
   ensure.isPending = () => pending !== null;
   return ensure;
 }
+const createModuleLoader = (getCached, load, onHit) => createLazyLoader(
+  getCached,
+  load,
+  onHit,
+  (err) => { void swRecovery?.recoverOnFailure(err); },
+);
 // Background and optional UI callers may keep playing without these features.
 // Cache the failed attempt for the document, instead of retrying rejected
 // imports every frame. Required restore/transit/build paths keep using the
@@ -171,7 +179,7 @@ const getLastLightOp = () => {
     tracking: false,
   };
 };
-const lastLightLoader = createLazyLoader(
+const lastLightLoader = createModuleLoader(
   () => lastLightMod,
   () => import('./lastLight.js').then((m) => {
     lastLightMod = m;
@@ -1318,7 +1326,7 @@ function syncTitleSoundButton() {
 }
 
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
-const skyRunLoader = createLazyLoader(
+const skyRunLoader = createModuleLoader(
   () => skyRun,
   () => import('./skyRun.js').then(({ SkyRun }) => {
     skyRun ??= new SkyRun(
@@ -1336,7 +1344,7 @@ function ensureSkyRun() {
   return skyRunLoader();
 }
 
-const vaultLoader = createLazyLoader(
+const vaultLoader = createModuleLoader(
   () => vault,
   () => import('./vault.js').then(({ Vault }) => {
     vault = new Vault(scene, {
@@ -1386,7 +1394,7 @@ function ensureVault() {
   return vaultLoader();
 }
 
-const trophiesLoader = createLazyLoader(
+const trophiesLoader = createModuleLoader(
   () => trophies,
   () => import('./trophies.js').then(({ TrophyPedestal }) => {
     trophies = new TrophyPedestal(scene, { mats, light: trophyLight });
@@ -1400,7 +1408,7 @@ function ensureTrophies() {
   return trophiesLoader();
 }
 
-const worldMapLoader = createLazyLoader(
+const worldMapLoader = createModuleLoader(
   () => worldMap,
   () => import('./worldMap.js').then(({ WorldMap }) => {
     worldMap = new WorldMap({
@@ -1421,7 +1429,7 @@ function ensureWorldMap() {
   return worldMapLoader();
 }
 
-const galaxyMapLoader = createLazyLoader(
+const galaxyMapLoader = createModuleLoader(
   () => galaxyMap,
   () => Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
     galaxyMap = new GalaxyMap(document.getElementById('galaxyCanvas'), {
@@ -1440,7 +1448,7 @@ function ensureGalaxyMap() {
   return galaxyMapLoader();
 }
 
-const baseBuildLoader = createLazyLoader(
+const baseBuildLoader = createModuleLoader(
   () => baseBuild,
   () => import('./baseBuild.js').then(({ BaseBuilder }) => {
     baseBuild = new BaseBuilder(scene, {
@@ -1456,7 +1464,7 @@ function ensureBaseBuild() {
   return baseBuildLoader();
 }
 
-const leviathanLoader = createLazyLoader(
+const leviathanLoader = createModuleLoader(
   () => leviathan,
   () => import('./leviathan.js').then(({ Leviathan }) => {
     leviathan = new Leviathan(scene, {
@@ -1488,7 +1496,7 @@ function ensureLeviathan() {
   return leviathanLoader();
 }
 
-const skySongLoader = createLazyLoader(
+const skySongLoader = createModuleLoader(
   () => skySong,
   () => import('./skySong.js').then(({ SkySong }) => {
     skySong = new SkySong((name, opts) => sound.play(name, opts));
@@ -1500,7 +1508,7 @@ function ensureSkySong() {
 }
 
 const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell });
-const orbitalLoader = createLazyLoader(
+const orbitalLoader = createModuleLoader(
   () => (starship ? orbitalBundle() : null),
   () => Promise.all([
     import('./space.js'),
@@ -4618,7 +4626,7 @@ function registerServiceWorker() {
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
     else setTimeout(run, 200);
   };
-  keepOffline(navigator.serviceWorker, listUrls, (run) => {
+  swRecovery = keepOffline(navigator.serviceWorker, listUrls, (run) => {
     requestAnimationFrame(() => requestAnimationFrame(() => scheduleIdle(run)));
   });
 }

@@ -2769,6 +2769,10 @@ export class UI {
     if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} COMMAND HUB · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
     const closeGlyph = this.$('hubCloseGlyph');
     if (closeGlyph) closeGlyph.textContent = g.B;
+    const photoCaptureGlyph = this.$('photoCaptureGlyph');
+    if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
+    const photoExitGlyph = this.$('photoExitGlyph');
+    if (photoExitGlyph) photoExitGlyph.textContent = g.B;
     const bL = this.$('hubBumperL');
     const bR = this.$('hubBumperR');
     if (bL) bL.textContent = g.LB;
