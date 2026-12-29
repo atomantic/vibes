@@ -10,10 +10,12 @@ conventions before changing code.
   run automatically on `npm install` via `prepare`). `.githooks/pre-commit`
   validates staged `.editorconfig` formatting across all non-binary text files
   (outside skipped directories), syntax-checks staged `.js`, `.mjs`, `.cjs`,
-  `.json`, `.webmanifest`, `.css`, and `.py` files via shared validators in
-  `scripts/check.mjs`, checks staged `*.sh` and `.githooks/*` scripts via
-  `sh -n`, and enforces executable mode (`100755`) on `.githooks/*` on POSIX
-  platforms. `.githooks/pre-push` enforces CI
+  `.json`, `.webmanifest`, `.css`, `.py`, `.yml`, and `.yaml` files via shared
+  validators in `scripts/check.mjs` (including `.github/workflows/` structure,
+  commit SHA pinning, inline `bash -n`, and `ci.yml` `paths-ignore` parity),
+  checks staged `*.sh` and `.githooks/*` scripts via `sh -n`, and enforces
+  executable mode (`100755`) on `.githooks/*` on POSIX platforms.
+  `.githooks/pre-push` enforces CI
   parity (`.github/workflows/ci.yml`) by running `npm run check`,
   `npm run verify:site`, and `npm test -- --suite all` before pushes to `main` (and
   `npm run check` plus `npm run verify:site` on non-`main` branches).
@@ -21,12 +23,15 @@ conventions before changing code.
 - Before pushing, run `npm run check` (dynamic root and nested JS/MJS/CJS
   syntax, ES module imports/exports, JSON/HTML assets, CSS, Python scripts and
   tests across the repo, `.githooks/` and `*.sh` shell scripts via `sh -n` plus
-  POSIX executable mode checks on `.githooks/*`,
-  `.editorconfig` formatting rules, and `sw.js` deploy marker),
+  POSIX executable mode checks on `.githooks/*`, `.github/` YAML syntax and
+  workflow validation (including SHA pinning, inline `bash -n`, and `ci.yml`
+  `paths-ignore` parity), `.editorconfig` formatting rules, and `sw.js` deploy
+  marker),
   `npm run verify:site`, and `npm test -- --suite all`; all three must pass (all three are
   enforced automatically by `.githooks/pre-push` on pushes to `main` when hooks
   are installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
-  `npm run test:unit`) and the three-shard `e2e-shards` matrix (speedrun-lifecycle, touch, skyrun-fault) in
+  `npm run test:unit`) and the five-shard `e2e-shards` matrix (`speedrun`,
+  `lifecycle-core`, `lifecycle-recovery`, `touch`, `skyrun-fault`) in
   parallel. The stable `e2e` aggregate fails unless every shard passes; deploy
   waits for both unit and browser checks.
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
@@ -36,11 +41,12 @@ conventions before changing code.
   helpers, and subdirectories such as `test/helpers/`) and then runs
   `test/speedrun.mjs`; no `package.json` edit is needed when adding a test
   file. Use `npm run test:unit` for fast unit-only runs (Node + Python) during
-  iteration and `npm run test:e2e` for all five browser suites. For selective
+  iteration and `npm run test:e2e` for all six browser suites. For selective
   runs use `npm run test:e2e -- --suite <name>` (or `E2E_SUITE=<name>`),
-  with comma-separated speedrun, lifecycle, touch, skyrun, startup-fault,
-  or all. Selecting lifecycle also runs speedrun first so persistence is
-  checked across the actual in-world run and reload in one browser.
+  with comma-separated `speedrun`, `lifecycle-core`, `lifecycle-recovery`,
+  `touch`, `skyrun`, `startup-fault`, `lifecycle` (convenience alias for
+  `lifecycle-core,lifecycle-recovery`), or `all`. `speedrun` verifies
+  post-speedrun reload persistence in the same Chrome profile.
 - To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.

@@ -23,7 +23,7 @@ copy of every file so the game works offline and can be installed as an app.
 
 ```bash
 npm run hooks:install # enable local .githooks/ (zero dependencies)
-npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell, formatting & deploy marker
+npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell, .github YAML/workflows, formatting & deploy marker
 npm run verify:site   # build _site/, verify referenced assets & stamped sw.js (no Chrome)
 npm test              # unit tests (Node + Python) + full playthrough in headless Chrome
 npm run test:unit     # Node + Python unit tests only (no Chrome)
@@ -43,11 +43,13 @@ directory unless you opt in with `npm run hooks:install -- --force`.
 - **`.githooks/pre-commit`**: validates staged index blobs for all non-binary
   text files (outside skipped directories) against `.editorconfig` from the git
   index, syntax-checks staged `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`,
-  `.css`, and `.py` files using the shared single-file validators in
-  `scripts/check.mjs` (`node --check`, `JSON.parse`, static CSS checks, and
-  `python3 -m py_compile`), checks staged `*.sh` and `.githooks/*` shell scripts
-  with `sh -n`, and enforces executable mode (`100755`) on `.githooks/*` on
-  POSIX platforms (matching `npm run check`), so formatting, syntax, and hook
+  `.css`, `.py`, `.yml`, and `.yaml` files using the shared single-file
+  validators in `scripts/check.mjs` (`node --check`, `JSON.parse`, static CSS
+  checks, `python3 -m py_compile`, and zero-dependency YAML/workflow checks
+  including SHA pinning, inline `bash -n`, and `ci.yml` `paths-ignore` parity),
+  checks staged `*.sh` and `.githooks/*` shell scripts with `sh -n`, and
+  enforces executable mode (`100755`) on `.githooks/*` on POSIX platforms
+  (matching `npm run check`), so formatting, syntax, workflow, and hook
   permission errors are caught before a commit is created.
 - **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
   (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
@@ -103,17 +105,18 @@ GitHub Actions runs parallel CI jobs on every pull request and on pushes to
 `main` that change files outside the `paths-ignore` list in
 [the workflow](../.github/workflows/ci.yml) (docs, media and issue templates
 are skipped): `unit` (`npm run check`, `npm run verify:site`, and
-`npm run test:unit`) and an `e2e-shards` matrix (`fail-fast: false`) sharded across
-`speedrun-lifecycle` (`speedrun,lifecycle`), `touch`, and
+`npm run test:unit`) and a five-shard `e2e-shards` matrix (`fail-fast: false`)
+sharded across `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`, and
 `skyrun-fault` (`skyrun,startup-fault`). The stable `e2e` aggregate fails
 if any shard fails, skips or cancels. On pushes to `main`, `deploy` waits for
 `unit`, all shards and the aggregate to pass.
-Locally, run all five browser suites with `npm run test:e2e`, or isolate one
+Locally, run all six browser suites with `npm run test:e2e`, or isolate one
 or more suites with `npm run test:e2e -- --suite <name>` (accepting `all` or
-comma-separated `speedrun`, `lifecycle`, `touch`, `skyrun`, `startup-fault`,
-with `E2E_SUITE` env fallback). Selecting lifecycle implicitly runs speedrun
-first so the actual debug-run persistence is verified across reload in the
-same Chrome profile, never a replacement seed. On slow, software-rendered machines raise the
+comma-separated `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`,
+`skyrun`, `startup-fault`, plus `lifecycle` as a convenience alias for
+`lifecycle-core,lifecycle-recovery`, with `E2E_SUITE` env fallback). `speedrun`
+verifies the real post-speedrun reload persistence in the same Chrome profile
+without synthetic storage seeding. On slow, software-rendered machines raise the
 runner's time budgets:
 
 | Variable | Default | Bounds |
