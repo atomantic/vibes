@@ -64,6 +64,10 @@ assert.match(html, /id="hubScrollHint"[^>]*class="hub-scroll-hint"/, 'missing mo
 
 // 3. CSS contract checks
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+assert.match(css, /\.hub-tab-step-prev\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1;/, 'left stepper must stay in the first column');
+assert.match(css, /\.hub-tabs\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;/, 'tab strip must stay in the middle column');
+assert.match(css, /\.hub-tab-step-next\s*\{[^}]*grid-column:\s*3;[^}]*grid-row:\s*1;/, 'right stepper must stay in the last column');
+assert.match(css, /\.hub-tabs-track\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;[^}]*grid-row:\s*2;/, 'scroll track must span the second row');
 assert.match(css, /\.codex-modal\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*z-index:\s*15;/s, '.codex-modal must be fixed inset: 0 z-index: 15');
 assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.panel,\s*\.codex-modal\s*\{\s*margin-top:\s*var\(--st\);/, '.codex-modal must not use margin-top: var(--st)');
 assert.match(css, /\.pause-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s, '.pause-card must bound height to viewport');
