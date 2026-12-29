@@ -898,4 +898,108 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
     assert.equal(nodes.photoExitGlyph.textContent, exitGlyph, `${profile} exit glyph`);
   }
 }
+
+// Pause Menu and Command Hub right-stick scrolling resolves the active overflowing pane.
+{
+  dom();
+  const pane = (scrollHeight, clientHeight) => ({ scrollTop: 0, scrollHeight, clientHeight });
+
+  // Pause Menu: standard viewport prefers overflowing #pauseControls, then .pause-col, then pauseEl.
+  {
+    const pauseControls = pane(800, 300);
+    const pauseCol = pane(600, 300);
+    let showControls = false;
+    const pauseEl = {
+      scrollTop: 0,
+      classList: { contains: (c) => c === 'show-controls' && showControls },
+      querySelector: (sel) => (sel === '#pauseControls' ? pauseControls : sel === '.pause-col' ? pauseCol : null),
+    };
+    const titleEl = { scrollTop: 0 };
+    const r = rig({ menu: { open: true, titleOpen: true, pauseOpen: false, titleEl, pauseEl } });
+
+    // Title Screen keeps scrolling titleEl directly.
+    r.stick(0, 0, 0, 1); r.step(0.5);
+    assert.ok(titleEl.scrollTop > 0, 'right stick scrolls titleEl on the Title Screen');
+    assert.equal(pauseControls.scrollTop, 0);
+
+    // Pause Menu: #pauseControls overflows -> scrolls #pauseControls.
+    r.m.titleOpen = false;
+    r.m.pauseOpen = true;
+    r.step(0.5);
+    assert.ok(pauseControls.scrollTop > 0, 'right stick scrolls overflowing #pauseControls in Pause Menu');
+    assert.equal(pauseCol.scrollTop, 0);
+    assert.equal(pauseEl.scrollTop, 0);
+
+    // Narrow viewport (<= 640px): #pauseControls is hidden (0x0) -> scrolls .pause-col.
+    pauseControls.scrollHeight = 0;
+    pauseControls.clientHeight = 0;
+    const prevControlsScroll = pauseControls.scrollTop;
+    r.step(0.5);
+    assert.equal(pauseControls.scrollTop, prevControlsScroll, 'hidden #pauseControls is skipped');
+    assert.ok(pauseCol.scrollTop > 0, 'right stick scrolls overflowing .pause-col when #pauseControls does not overflow');
+    assert.equal(pauseEl.scrollTop, 0);
+
+    // Narrow viewport with show-controls open: #pauseControls overflows -> scrolls #pauseControls, ignores .pause-col.
+    showControls = true;
+    pauseControls.scrollHeight = 700;
+    pauseControls.clientHeight = 250;
+    const prevColScroll = pauseCol.scrollTop;
+    r.step(0.5);
+    assert.ok(pauseControls.scrollTop > prevControlsScroll, 'show-controls scrolls overflowing #pauseControls');
+    assert.equal(pauseCol.scrollTop, prevColScroll);
+    assert.equal(pauseEl.scrollTop, 0);
+
+    // Short viewport (<= 520px) with show-controls open: #pauseControls has overflow: visible -> falls back to pauseEl.
+    pauseControls.scrollHeight = 400;
+    pauseControls.clientHeight = 400;
+    r.step(0.5);
+    assert.ok(pauseEl.scrollTop > 0, 'show-controls falls back to pauseEl when #pauseControls does not overflow');
+
+    // Short viewport (<= 520px) normal pause view: neither inner pane overflows -> falls back to pauseEl.
+    showControls = false;
+    pauseCol.scrollHeight = 400;
+    pauseCol.clientHeight = 400;
+    const prevPauseScroll = pauseEl.scrollTop;
+    r.step(0.5);
+    assert.ok(pauseEl.scrollTop > prevPauseScroll, 'Pause Menu falls back to pauseEl when no inner pane overflows');
+  }
+
+  // Command Hub: scrolls #hubBody when it overflows, .hub-shell below 520px, and panel as final fallback.
+  {
+    const hubBody = pane(900, 400);
+    const hubShell = pane(400, 400);
+    const panel = {
+      hidden: false,
+      scrollTop: 0,
+      contains: () => false,
+      querySelectorAll: () => [],
+      querySelector: (sel) => (sel === '#hubBody' ? hubBody : sel === '.hub-shell' ? hubShell : null),
+    };
+    const r = rig();
+    r.ui.panel = panel;
+    r.stick(0, 0, 0, 1); r.step(0.5);
+    assert.ok(hubBody.scrollTop > 0, 'Command Hub right stick scrolls overflowing #hubBody');
+    assert.equal(hubShell.scrollTop, 0);
+    assert.equal(panel.scrollTop, 0);
+
+    // Short viewport (<= 520px): #hubBody switches to overflow: visible and .hub-shell overflows.
+    hubBody.scrollHeight = 900;
+    hubBody.clientHeight = 900;
+    hubShell.scrollHeight = 900;
+    hubShell.clientHeight = 420;
+    const prevBodyScroll = hubBody.scrollTop;
+    r.step(0.5);
+    assert.equal(hubBody.scrollTop, prevBodyScroll, 'non-overflowing #hubBody is skipped');
+    assert.ok(hubShell.scrollTop > 0, 'Command Hub right stick scrolls overflowing .hub-shell below 520px');
+    assert.equal(panel.scrollTop, 0);
+
+    // Neither overflows -> falls back to panel.
+    hubShell.scrollHeight = 420;
+    hubShell.clientHeight = 420;
+    const prevShellScroll = hubShell.scrollTop;
+    r.step(0.5);
+    assert.equal(hubShell.scrollTop, prevShellScroll);
+    assert.ok(panel.scrollTop > 0, 'Command Hub falls back to panel when neither #hubBody nor .hub-shell overflows');
+  }
+}
 console.log('gamepad tests passed');

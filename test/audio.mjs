@@ -506,6 +506,85 @@ const everything = (active) => {
   }
 }
 
+// --- fray and tether share the 5-node vibrato graph with distinct parameters --
+{
+  const runCue = (name, { vol = 0.8, pitch = 1.25 } = {}) => {
+    const ctx = new MockCtx();
+    const first = ctx.nodes.length;
+    CUES[name]({
+      ctx, name, noise: {}, now: ctx.currentTime, vol, pitch, freq: null, delay: 0,
+      connectOut: node => node.connect(ctx.destination),
+      cleanup: nodes => nodes.forEach(node => node.disconnect()),
+    });
+    return { ctx, nodes: ctx.nodes.slice(first) };
+  };
+
+  // fray: 5-node vibrato graph (carrier osc, vib LFO, vibGain, bandpass filter, env)
+  {
+    const vol = 0.8;
+    const pitch = 1.25;
+    const { ctx, nodes } = runCue('fray', { vol, pitch });
+    assert.equal(nodes.length, 5, 'fray builds 5 nodes');
+    const [osc, vib, vibGain, filt, env] = nodes;
+    assert.equal(osc.type, 'sine');
+    assert.equal(osc.frequency.eff, 392 * pitch);
+    assert.equal(vib.type, 'sine');
+    assert.equal(vib.frequency.value, 11);
+    assert.equal(vibGain.gain.value, 55 * pitch);
+    assert.deepEqual(vib.out, [vibGain]);
+    assert.deepEqual(vibGain.out, [osc.frequency]);
+    assert.equal(filt.type, 'bandpass');
+    assert.equal(filt.frequency.value, 1400);
+    assert.equal(filt.Q.value, 2.2);
+    assert.deepEqual(osc.out, [filt]);
+    assert.deepEqual(filt.out, [env]);
+    assert.deepEqual(env.out, [ctx.destination]);
+    assert.equal(env.gain.linear.value, 0.12 * vol);
+    assert.equal(env.gain.linear.time, ctx.currentTime + 0.06);
+    assert.equal(env.gain.eff, 0.0006);
+    assert.equal(osc.stopTime, ctx.currentTime + 0.55 + 0.02);
+    assert.equal(vib.stopTime, ctx.currentTime + 0.55 + 0.02);
+    vib.onended();
+    assert.ok(nodes.every(n => n.disconnected), 'fray releases all 5 nodes');
+  }
+
+  // tether: 5-node vibrato graph + 2-node triangle pluck; cleanup waits for longer vibrato source
+  {
+    const vol = 0.75;
+    const pitch = 1.1;
+    const { ctx, nodes } = runCue('tether', { vol, pitch });
+    assert.equal(nodes.length, 7, 'tether builds 5 vibrato nodes plus 2 pluck nodes');
+    const [osc, vib, vibGain, filt, env, pluckOsc, pluckEnv] = nodes;
+    assert.equal(osc.type, 'sine');
+    assert.equal(osc.frequency.eff, 118 * pitch);
+    assert.equal(vib.type, 'sine');
+    assert.equal(vib.frequency.value, 5.4);
+    assert.equal(vibGain.gain.value, 14 * pitch);
+    assert.deepEqual(vib.out, [vibGain]);
+    assert.deepEqual(vibGain.out, [osc.frequency]);
+    assert.equal(filt.type, 'lowpass');
+    assert.equal(filt.frequency.value, 520);
+    assert.equal(filt.Q.value, 0.9);
+    assert.deepEqual(osc.out, [filt]);
+    assert.deepEqual(filt.out, [env]);
+    assert.deepEqual(env.out, [ctx.destination]);
+    assert.equal(env.gain.linear.value, 0.15 * vol);
+    assert.equal(env.gain.linear.time, ctx.currentTime + 0.045);
+    assert.equal(env.gain.eff, 0.0006);
+    assert.equal(osc.stopTime, ctx.currentTime + 0.62 + 0.02);
+    assert.equal(vib.stopTime, ctx.currentTime + 0.62 + 0.02);
+    assert.equal(pluckOsc.type, 'triangle');
+    assert.equal(pluckOsc.frequency.eff, 262 * pitch);
+    assert.equal(pluckOsc.stopTime, ctx.currentTime + 0.18);
+    assert.equal(pluckEnv.gain.linear.value, 0.06 * vol);
+    assert.equal(pluckEnv.gain.linear.time, ctx.currentTime + 0.008);
+    assert.equal(pluckOsc.onended, undefined, 'shorter triangle pluck does not own cue cleanup');
+    assert.equal(typeof vib.onended, 'function', 'longer vibrato source owns cue cleanup');
+    vib.onended();
+    assert.ok(nodes.every(n => n.disconnected), 'tether releases all 7 nodes');
+  }
+}
+
 // --- The two pulse guns should sustain past the initial impact. -------------
 {
   const s = fresh();
