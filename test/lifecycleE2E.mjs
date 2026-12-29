@@ -109,6 +109,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     }
     throw new Error(`lifecycle: timed out waiting for ${label}`);
   };
+  const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
+    let left = ${count};
+    const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  })`);
   const boot = async (url = baseUrl) => {
     const nav = await cdp.send('Page.navigate', { url });
     if (nav.errorText) throw new Error(`lifecycle navigation failed: ${nav.errorText}`);
@@ -421,11 +426,6 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await click('panelClose');
 
   // Modal focus in the world (issue #165): entry, wrap, and restoration on close.
-  const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
-    let left = ${count};
-    const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
-    requestAnimationFrame(step);
-  })`);
   const readCodexState = () => ev(`(() => {
     const modal = document.getElementById('codexModal');
     const body = document.getElementById('codexBody');

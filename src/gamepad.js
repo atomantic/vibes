@@ -118,6 +118,17 @@ function travel(button) {
   return button.value < 0.04 ? 0 : Math.min(1, button.value);
 }
 
+// Pick the first visible, overflowing scroll candidate inside root, falling back to root.
+function findScroller(root, selectors) {
+  if (!root) return null;
+  for (const selector of selectors) {
+    const el = root.querySelector?.(selector);
+    if (el && !el.hidden && el.offsetParent !== null && el.checkVisibility?.() !== false
+        && el.scrollHeight > el.clientHeight) return el;
+  }
+  return root;
+}
+
 export class GamepadInput {
   constructor({
     controls, menu, ui, onPause, onCommandMenu, onActive, onProfile, arcade,
@@ -308,9 +319,21 @@ export class GamepadInput {
         this._prev = down;
         return;
       }
-      const page = this.menu.titleOpen ? this.menu.titleEl : this.menu.pauseEl;
-      const scroller = this._menuScroller(page, this.menu.titleOpen);
-      if (scroller && ry) scroller.scrollTop += ry * 900 * dt;
+      if (ry) {
+        const page = this.menu.titleOpen
+          ? this.menu.titleEl?.classList?.contains('show-controls')
+            ? findScroller(this.menu.titleEl, ['#titleControls', '.title-controls .ctl-table'])
+            : this.menu.titleEl
+          : this.menu.pauseOpen
+            ? findScroller(
+                this.menu.pauseEl,
+                this.menu.pauseEl?.classList?.contains('show-controls')
+                  ? ['#pauseControls']
+                  : ['#pauseControls', '.pause-col'],
+              )
+            : this.menu.pauseEl;
+        if (page) page.scrollTop += ry * 900 * dt;
+      }
       if (step) this.menu.moveFocus(step);
       if (pressed(0)) this.menu.activate();
       // ○ / B backs out of a Controls drawer before it leaves the menu itself
@@ -508,25 +531,6 @@ export class GamepadInput {
     }
   }
 
-  _menuScroller(page, isTitle) {
-    if (!page) return null;
-    if (isTitle) {
-      if (!page.classList?.contains('show-controls')) return page;
-      const table = page.querySelector?.('#titleControls, .title-controls .ctl-table');
-      if (table && !table.hidden && table.offsetParent !== null && table.checkVisibility?.() !== false
-          && !(table.scrollHeight <= table.clientHeight)) {
-        return table;
-      }
-      return page;
-    }
-    const table = page.querySelector?.('#pauseControls, .pause-card .ctl-table');
-    if (table && !table.hidden && table.offsetParent !== null && table.checkVisibility?.() !== false
-        && table.scrollHeight > table.clientHeight) {
-      return table;
-    }
-    return page;
-  }
-
   // Switch Codex tab: from the focused tab for D-pad moves, from the active
   // one for the bumpers.
   _codexTab(dir, from = null) {
@@ -555,9 +559,10 @@ export class GamepadInput {
       this.ui.handlers.onGalaxyStep(pressed(2) ? 0 : pressed(6) ? -1 : 1);
       return;
     }
-    const hubBody = panel.querySelector?.('#hubBody');
-    const scroller = hubBody?.id === 'hubBody' ? hubBody : panel;
-    if (ry && scroller) scroller.scrollTop += ry * 900 * dt;
+    if (ry) {
+      const scroller = findScroller(panel, ['#hubBody', '.hub-shell']);
+      if (scroller) scroller.scrollTop += ry * 900 * dt;
+    }
     const [dx, dy] = this._navDir(pressed, lx, ly);
     if (!dx && !dy && !pressed(0)) return;
     const items = focusables(panel);

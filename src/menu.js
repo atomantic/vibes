@@ -119,6 +119,7 @@ export class Menu {
     this._titleControlsEl = $('titleControls');
     this._syncTitleControlsFade = () => syncScrollFade(this._titleControlsEl);
     this._titleControlsEl?.addEventListener('scroll', this._syncTitleControlsFade, { passive: true });
+    this._bindControlsKeyScroll(this._titleControlsEl, this.titleEl);
     window.addEventListener('resize', this._syncTitleControlsFade);
     if (typeof ResizeObserver !== 'undefined' && this._titleControlsEl) {
       this._titleControlsRO = new ResizeObserver(this._syncTitleControlsFade);
@@ -127,11 +128,35 @@ export class Menu {
     this._pauseControlsEl = $('pauseControls');
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
+    this._bindControlsKeyScroll(this._pauseControlsEl, this.pauseEl);
     window.addEventListener('resize', this._syncPauseControlsFade);
     if (typeof ResizeObserver !== 'undefined' && this._pauseControlsEl) {
       this._pauseControlsRO = new ResizeObserver(this._syncPauseControlsFade);
       this._pauseControlsRO.observe(this._pauseControlsEl);
     }
+  }
+
+  // Scroll the focused controls table (or its menu sheet when short viewports
+  // switch the table to overflow: visible) directly. Native animated keyboard
+  // scrolling can stall behind expensive WebGL frames.
+  _bindControlsKeyScroll(el, fallbackEl) {
+    el?.addEventListener('keydown', (e) => {
+      if (e.target !== el || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const key = e.key;
+      if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(key)) return;
+      const canScroll = (node) => {
+        if (!node || node.scrollHeight <= node.clientHeight) return false;
+        const oy = typeof getComputedStyle === 'function' ? getComputedStyle(node).overflowY : 'auto';
+        return oy !== 'visible' && oy !== 'hidden';
+      };
+      const target = canScroll(el) ? el : canScroll(fallbackEl) ? fallbackEl : null;
+      if (!target) return;
+      e.preventDefault();
+      if (key === 'Home') target.scrollTop = 0;
+      else if (key === 'End') target.scrollTop = target.scrollHeight - target.clientHeight;
+      else if (key === 'ArrowDown' || key === 'ArrowUp') target.scrollTop += (key === 'ArrowDown' ? 1 : -1) * 40;
+      else target.scrollTop += (key === 'PageDown' ? 1 : -1) * Math.max(1, target.clientHeight - 40);
+    });
   }
 
   _renderControlsTable() {
@@ -405,7 +430,9 @@ export class Menu {
     const items = [...root.querySelectorAll(MENU_ITEMS)].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement);
-    items[(idx + dir + items.length) % items.length].focus({ preventScroll: true });
+    const next = items[(idx + dir + items.length) % items.length];
+    next.focus({ preventScroll: true });
+    next.scrollIntoView?.({ block: 'nearest' });
   }
 
   activate() {
