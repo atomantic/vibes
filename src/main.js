@@ -3426,6 +3426,14 @@ async function build() {
       menu.setStorageStatus(storage.status);
       menu.updateTitleSave(titleSummary());
     },
+    onRestoreCorruptSave: (raw) => {
+      const res = storage.restoreCorrupt(raw);
+      if (!res.ok) return res;
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      menu.updateTitleSave(titleSummary());
+      return res;
+    },
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),
     onSettings: () => { menu.showPause(false); ui.openHub('settings'); },

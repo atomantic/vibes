@@ -289,6 +289,71 @@ export class StorageService {
     }
   }
 
+  restoreCorrupt(raw, { key = this._corruptKey || 'solistation-codex-v1', backupKey = this._corruptBackupKey || CODEX_BACKUP_KEY } = {}) {
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return {
+        ok: false,
+        status: this._status,
+        value: null,
+        error: 'invalid-json',
+        message: 'Backup is empty. Choose a save file or paste valid JSON.',
+      };
+    }
+    const payload = raw.trim();
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch (err) {
+      return {
+        ok: false,
+        status: this._status,
+        value: null,
+        error: 'invalid-json',
+        message: `Invalid JSON: ${err?.message || 'could not parse save data.'}`,
+      };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        status: this._status,
+        value: null,
+        error: 'invalid-structure',
+        message: 'Save data must be a JSON object (for example, {"zones":[...]}).',
+      };
+    }
+    const store = this._getStore();
+    if (!store) {
+      return {
+        ok: false,
+        status: this._status,
+        value: null,
+        error: STORAGE_STATES.UNAVAILABLE,
+        message: 'Browser storage is unavailable — could not write restored save.',
+      };
+    }
+    try {
+      store.setItem(key, payload);
+    } catch (err) {
+      const kind = isQuotaError(err) ? STORAGE_STATES.QUOTA_EXCEEDED : STORAGE_STATES.UNAVAILABLE;
+      return {
+        ok: false,
+        status: this._status,
+        value: null,
+        error: kind,
+        message: kind === STORAGE_STATES.QUOTA_EXCEEDED
+          ? 'Browser storage is full — could not write restored save.'
+          : 'Browser storage rejected the write — could not restore save.',
+      };
+    }
+    if (backupKey) {
+      try { store.removeItem(backupKey); } catch { /* ignore */ }
+    }
+    this._clearLockState();
+    const status = this.probe();
+    this._emitStatus();
+    return { ok: true, status, value: parsed, error: null, message: null };
+  }
+
   clearCorrupt({ key = this._corruptKey || 'solistation-codex-v1', backupKey = this._corruptBackupKey || CODEX_BACKUP_KEY } = {}) {
     const store = this._getStore();
     if (store) {

@@ -33,6 +33,14 @@ export class Menu {
     this.recoveryBanner = $('titleRecoveryBanner');
     this.recoveryCopyBtn = $('titleRecoveryCopy');
     this.recoveryDownloadBtn = $('titleRecoveryDownload');
+    this.recoveryImportBtn = $('titleRecoveryImport');
+    this.recoveryFileInput = $('titleRecoveryFile');
+    this.recoveryPasteToggleBtn = $('titleRecoveryPasteToggle');
+    this.recoveryPastePanel = $('titleRecoveryPastePanel');
+    this.recoveryPasteInput = $('titleRecoveryPasteInput');
+    this.recoveryRestoreBtn = $('titleRecoveryRestore');
+    this.recoveryPasteCancelBtn = $('titleRecoveryPasteCancel');
+    this.recoveryStatus = $('titleRecoveryStatus');
     this.recoveryResetBtn = $('titleRecoveryReset');
     this.continueBtn = $('titleContinue');
     this.newBtn = $('titleNew');
@@ -80,13 +88,42 @@ export class Menu {
     on('titleClose', () => this._showTitleControls(false));
     on('titleRecoveryCopy', () => this._copyCorruptBackup());
     on('titleRecoveryDownload', () => this._downloadCorruptBackup());
+    on('titleRecoveryImport', () => {
+      if (!this.recoveryFileInput) return;
+      this.recoveryFileInput.value = '';
+      this.recoveryFileInput.click();
+    });
+    this.recoveryFileInput?.addEventListener('change', (e) => {
+      const file = e.target?.files?.[0];
+      if (file) this._importCorruptBackupFile(file);
+    });
+    on('titleRecoveryPasteToggle', () => this._togglePasteRecovery());
+    on('titleRecoveryPasteCancel', () => this._setPasteRecoveryOpen(false, { focusToggle: true }));
+    on('titleRecoveryRestore', () => this._restoreCorruptBackup(this.recoveryPasteInput?.value ?? ''));
+    this.recoveryPasteInput?.addEventListener('input', () => {
+      if (this.recoveryStatus && !this.recoveryStatus.hidden) this._setRecoveryStatus('');
+    });
     on('titleRecoveryReset', () => {
+      this._setPasteRecoveryOpen(false);
+      this._setRecoveryStatus('');
       handlers.onClearCorruptSave?.();
       if (this.titleOpen) this.newBtn?.focus({ preventScroll: true });
     });
     this.titleEl.addEventListener('keydown', e => {
-      if (e.code === 'Escape' && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+      if (e.code === 'Escape') {
+        if (this.recoveryPastePanel && !this.recoveryPastePanel.hidden) {
+          e.preventDefault();
+          this._setPasteRecoveryOpen(false, { focusToggle: true });
+          return;
+        }
+        if (this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+      }
       if (e.code.startsWith('Arrow') && !this.titleEl.classList.contains('show-controls')) {
+        const target = e.target;
+        if (target === this.recoveryPasteInput || target === this.recoveryFileInput
+          || target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') {
+          return;
+        }
         e.preventDefault();
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
@@ -176,10 +213,12 @@ export class Menu {
     }
   }
 
-  // Gamepad B: close whichever Controls drawer is showing, returning focus to
-  // the button that opened it. False when no drawer was open.
+  // Gamepad B: close whichever Controls drawer or paste panel is showing,
+  // returning focus to the button that opened it. False when none was open.
   closeControls() {
-    if (this.titleOpen && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+    if (this.titleOpen && this.recoveryPastePanel && !this.recoveryPastePanel.hidden) {
+      this._setPasteRecoveryOpen(false, { focusToggle: true });
+    } else if (this.titleOpen && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
     else if (this.pauseOpen && this.pauseEl.classList.contains('show-controls')) this._showPauseControls(false);
     else return false;
     return true;
@@ -241,6 +280,10 @@ export class Menu {
       const wasVisible = !this.recoveryBanner.hidden;
       const show = state === STORAGE_STATES.CORRUPT;
       this.recoveryBanner.hidden = !show;
+      if (!show) {
+        this._setPasteRecoveryOpen(false);
+        this._setRecoveryStatus('');
+      }
       if (this.titleOpen) {
         const active = document.activeElement;
         if (locked && active?.disabled && this.titleEl.contains(active)) {
@@ -309,6 +352,65 @@ export class Menu {
     } catch {
       if (btn) btn.textContent = 'Download failed';
     }
+  }
+
+  _setRecoveryStatus(message = '') {
+    if (!this.recoveryStatus) return;
+    this.recoveryStatus.textContent = message;
+    this.recoveryStatus.hidden = !message;
+  }
+
+  _setPasteRecoveryOpen(open, { focusToggle = false } = {}) {
+    if (!this.recoveryPastePanel) return;
+    this.recoveryPastePanel.hidden = !open;
+    this.recoveryPasteToggleBtn?.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this.recoveryPasteInput?.focus({ preventScroll: true });
+    } else if (focusToggle) {
+      this.recoveryPasteToggleBtn?.focus({ preventScroll: true });
+    }
+  }
+
+  _togglePasteRecovery() {
+    if (!this.recoveryPastePanel) return;
+    const open = this.recoveryPastePanel.hidden;
+    this._setPasteRecoveryOpen(open, { focusToggle: !open });
+  }
+
+  _importCorruptBackupFile(file) {
+    if (!file) return Promise.resolve(null);
+    const readText = typeof file.text === 'function'
+      ? file.text()
+      : new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(reader.error || new Error('read failed'));
+          reader.readAsText(file);
+        });
+    return readText.then(
+      (text) => this._restoreCorruptBackup(text),
+      () => {
+        this._setRecoveryStatus('Could not read the selected backup file.');
+        return { ok: false, error: 'read-failed' };
+      },
+    );
+  }
+
+  _restoreCorruptBackup(rawText) {
+    const res = this.handlers.onRestoreCorruptSave
+      ? this.handlers.onRestoreCorruptSave(rawText)
+      : storage.restoreCorrupt(rawText);
+    if (!res?.ok) {
+      this._setRecoveryStatus(res?.message || 'Save data could not be restored.');
+      return res;
+    }
+    if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
+    this._setPasteRecoveryOpen(false);
+    this._setRecoveryStatus('');
+    if (this.titleOpen) {
+      (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
+    }
+    return res;
   }
 
   // Another tab changed the stored expedition while the title is open: redraw

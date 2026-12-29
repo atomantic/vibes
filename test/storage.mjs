@@ -275,7 +275,356 @@ function makeDomError(name, message = name) {
   assert.match(html, /id="titleRecoveryBanner"/, 'title screen has corrupt-save recovery banner');
   assert.match(html, /id="titleRecoveryCopy"/, 'recovery banner has copy button');
   assert.match(html, /id="titleRecoveryDownload"/, 'recovery banner has download button');
+  assert.match(html, /id="titleRecoveryImport"/, 'recovery banner has import button');
+  assert.match(html, /id="titleRecoveryFile"[^>]*accept="\.txt,\.json/, 'recovery banner has .txt/.json file input');
+  assert.match(html, /id="titleRecoveryPasteToggle"/, 'recovery banner has paste toggle button');
+  assert.match(html, /id="titleRecoveryPastePanel"/, 'recovery banner has paste panel');
+  assert.match(html, /id="titleRecoveryPasteInput"/, 'recovery banner has paste textarea');
+  assert.match(html, /id="titleRecoveryRestore"/, 'recovery banner has validate and restore button');
+  assert.match(html, /id="titleRecoveryPasteCancel"/, 'recovery banner has paste cancel button');
+  assert.match(html, /id="titleRecoveryStatus"/, 'recovery banner has inline status element');
   assert.match(html, /id="titleRecoveryReset"/, 'recovery banner has reset button');
+}
+
+// --- 10. Validated restoreCorrupt: success, invalid JSON, non-object, write failure
+{
+  const mem = makeMemoryStore();
+  globalThis.localStorage = mem;
+  storage.clearCorrupt();
+  storage.resetWarningCooldown();
+
+  const rawCorrupt = '{"zones":["bay","airlock"';
+  const settingsKey = 'solistation-settings-v1';
+  const settingsVal = JSON.stringify({ fov: 72 });
+  mem.setItem('solistation-codex-v1', rawCorrupt);
+  mem.setItem(settingsKey, settingsVal);
+
+  const codex = new Codex();
+  assert.equal(storage.status, STORAGE_STATES.CORRUPT);
+  assert.equal(storage.writeLocked, true);
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt);
+
+  // Empty and malformed JSON rejected without unlocking or losing backup
+  for (const bad of ['', '   ', '{broken', '{"zones": [1,}']) {
+    const res = storage.restoreCorrupt(bad);
+    assert.equal(res.ok, false, `malformed input rejected: ${JSON.stringify(bad)}`);
+    assert.equal(res.error, 'invalid-json');
+    assert.ok(typeof res.message === 'string' && res.message.length > 0, 'returns inline error message');
+    assert.equal(storage.writeLocked, true, 'write lock remains active on invalid JSON');
+    assert.equal(storage.status, STORAGE_STATES.CORRUPT);
+    assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt key unchanged');
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'quarantined backup preserved');
+  }
+
+  // Non-object JSON payloads rejected without unlocking or losing backup
+  for (const nonObj of ['null', '[]', '[1,2,3]', '"just-a-string"', '42', 'true']) {
+    const res = storage.restoreCorrupt(nonObj);
+    assert.equal(res.ok, false, `non-object JSON rejected: ${nonObj}`);
+    assert.equal(res.error, 'invalid-structure');
+    assert.ok(typeof res.message === 'string' && res.message.length > 0);
+    assert.equal(storage.writeLocked, true, 'write lock remains active on non-object JSON');
+    assert.equal(storage.status, STORAGE_STATES.CORRUPT);
+    assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt key unchanged');
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'quarantined backup preserved');
+  }
+
+  // Valid JSON object restores save, clears backup + lock, emits ok, and preserves unrelated settings
+  const emitted = [];
+  const unsub = storage.subscribe((snap) => emitted.push(snap));
+  const repaired = JSON.stringify({ zones: ['bay', 'bridge'], milestones: ['first-step'] });
+  const okRes = storage.restoreCorrupt(repaired);
+  assert.equal(okRes.ok, true, 'valid JSON object restores cleanly');
+  assert.equal(okRes.status, STORAGE_STATES.OK);
+  assert.equal(storage.writeLocked, false, 'write lock cleared after restore');
+  assert.equal(storage.status, STORAGE_STATES.OK);
+  assert.equal(storage.corruptBackup, null);
+  assert.equal(mem.getItem('solistation-codex-v1'), repaired, 'repaired payload written to primary key');
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), null, 'quarantined backup removed after write succeeds');
+  assert.equal(mem.getItem(settingsKey), settingsVal, 'unrelated settings keys preserved');
+  assert.ok(emitted.some((s) => s.status === STORAGE_STATES.OK && s.writeLocked === false), 'updated status emitted');
+
+  codex.reload();
+  assert.ok(codex.zones.has('bay') && codex.zones.has('bridge'), 'Codex.reload hydrates restored progress');
+  assert.ok(codex.milestones.has('first-step'), 'Codex.reload hydrates restored milestones');
+  unsub();
+}
+
+// --- 11. Storage write failure during restore keeps lock & backup intact -----
+{
+  const mem = makeMemoryStore();
+  const rawCorrupt = '{"zones":["bay"';
+  mem.setItem('solistation-codex-v1', rawCorrupt);
+  let failSet = false;
+  let failErr = null;
+  const svc = new StorageService({
+    getStore: () => ({
+      getItem: (k) => mem.getItem(k),
+      setItem: (k, v) => {
+        if (failSet) throw failErr;
+        mem.setItem(k, v);
+      },
+      removeItem: (k) => mem.removeItem(k),
+    }),
+  });
+  svc.getJSON('solistation-codex-v1', { quarantine: true });
+  assert.equal(svc.writeLocked, true);
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt);
+
+  failSet = true;
+  failErr = makeDomError('QuotaExceededError');
+  const quotaRes = svc.restoreCorrupt(JSON.stringify({ zones: ['bridge'] }));
+  assert.equal(quotaRes.ok, false, 'quota failure fails restore');
+  assert.equal(quotaRes.error, STORAGE_STATES.QUOTA_EXCEEDED);
+  assert.equal(svc.writeLocked, true, 'write lock stays active when setItem throws quota error');
+  assert.equal(svc.status, STORAGE_STATES.CORRUPT);
+  assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt key preserved on write failure');
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup key not removed when write fails');
+
+  failErr = makeDomError('SecurityError');
+  const secRes = svc.restoreCorrupt(JSON.stringify({ zones: ['bridge'] }));
+  assert.equal(secRes.ok, false, 'security error fails restore');
+  assert.equal(secRes.error, STORAGE_STATES.UNAVAILABLE);
+  assert.equal(svc.writeLocked, true, 'write lock stays active on security error');
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup key preserved on security error');
+
+  const unavailableSvc = new StorageService({ getStore: () => null });
+  unavailableSvc._quarantine('solistation-codex-v1', rawCorrupt);
+  const unavailRes = unavailableSvc.restoreCorrupt(JSON.stringify({ zones: ['bridge'] }));
+  assert.equal(unavailRes.ok, false, 'unavailable storage fails restore');
+  assert.equal(unavailRes.error, STORAGE_STATES.UNAVAILABLE);
+  assert.equal(unavailableSvc.writeLocked, true, 'write lock stays active when storage unavailable');
+}
+
+// --- 12. Menu recovery banner import, paste, Escape/arrow guards & focus -----
+{
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  const origLocalStorage = globalThis.localStorage;
+  try {
+    const mem = makeMemoryStore();
+    globalThis.localStorage = mem;
+    storage.clearCorrupt();
+
+    const rawCorrupt = '{"zones":["bay"';
+    mem.setItem('solistation-codex-v1', rawCorrupt);
+    const codex = new Codex();
+    assert.equal(storage.writeLocked, true);
+
+    let activeElement = null;
+    const makeEl = (id, tagName = 'BUTTON') => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const classes = new Set();
+      const children = [];
+      const el = {
+        id,
+        tagName,
+        hidden: false,
+        disabled: false,
+        value: '',
+        textContent: '',
+        dataset: {},
+        files: [],
+        offsetParent: {},
+        isConnected: true,
+        tabIndex: 0,
+        classList: {
+          add: (...names) => names.forEach((n) => classes.add(n)),
+          remove: (...names) => names.forEach((n) => classes.delete(n)),
+          contains: (n) => classes.has(n),
+          toggle: (n, force) => {
+            const on = force === undefined ? !classes.has(n) : Boolean(force);
+            if (on) classes.add(n);
+            else classes.delete(n);
+            return on;
+          },
+        },
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: (k) => attrs.get(k) ?? null,
+        removeAttribute: (k) => attrs.delete(k),
+        hasAttribute: (k) => attrs.has(k),
+        addEventListener: (type, fn) => {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatchEvent: (event) => {
+          const e = { target: el, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...event };
+          for (const fn of listeners.get(e.type) || []) fn(e);
+          return e;
+        },
+        click: () => el.dispatchEvent({ type: 'click' }),
+        focus: () => { activeElement = el; },
+        matches: (sel) => {
+          if (sel === ':disabled') return Boolean(el.disabled);
+          if (sel === 'button, a[href]') return tagName === 'BUTTON' || tagName === 'A';
+          return false;
+        },
+        closest: () => null,
+        contains: (other) => other === el || children.some((c) => c.contains(other)),
+        querySelectorAll: () => children.filter((c) => c.tagName === 'BUTTON'),
+        querySelector: () => null,
+        getClientRects: () => (el.hidden ? [] : [{}]),
+        _children: children,
+      };
+      return el;
+    };
+
+    const els = {
+      titleScreen: makeEl('titleScreen', 'DIV'),
+      pauseMenu: makeEl('pauseMenu', 'DIV'),
+      titleStatus: makeEl('titleStatus', 'P'),
+      titleStorageBadge: makeEl('titleStorageBadge', 'SPAN'),
+      titleStorageNote: makeEl('titleStorageNote', 'P'),
+      titleRecoveryBanner: makeEl('titleRecoveryBanner', 'DIV'),
+      titleRecoveryCopy: makeEl('titleRecoveryCopy', 'BUTTON'),
+      titleRecoveryDownload: makeEl('titleRecoveryDownload', 'BUTTON'),
+      titleRecoveryImport: makeEl('titleRecoveryImport', 'BUTTON'),
+      titleRecoveryFile: makeEl('titleRecoveryFile', 'INPUT'),
+      titleRecoveryPasteToggle: makeEl('titleRecoveryPasteToggle', 'BUTTON'),
+      titleRecoveryPastePanel: makeEl('titleRecoveryPastePanel', 'DIV'),
+      titleRecoveryPasteInput: makeEl('titleRecoveryPasteInput', 'TEXTAREA'),
+      titleRecoveryRestore: makeEl('titleRecoveryRestore', 'BUTTON'),
+      titleRecoveryPasteCancel: makeEl('titleRecoveryPasteCancel', 'BUTTON'),
+      titleRecoveryStatus: makeEl('titleRecoveryStatus', 'P'),
+      titleRecoveryReset: makeEl('titleRecoveryReset', 'BUTTON'),
+      titleContinue: makeEl('titleContinue', 'BUTTON'),
+      titleNew: makeEl('titleNew', 'BUTTON'),
+      titleOperation: makeEl('titleOperation', 'BUTTON'),
+      titleReplay: makeEl('titleReplay', 'BUTTON'),
+      titleHow: makeEl('titleHow', 'BUTTON'),
+      titleClose: makeEl('titleClose', 'BUTTON'),
+    };
+    const opSpan = makeEl('titleOperationSpan', 'SPAN');
+    els.titleRecoveryPastePanel.hidden = true;
+    els.titleRecoveryStatus.hidden = true;
+    els.titleContinue.hidden = true;
+    els.titleReplay.hidden = true;
+    els.pauseMenu.hidden = true;
+    els.titleRecoveryBanner._children.push(
+      els.titleRecoveryCopy,
+      els.titleRecoveryDownload,
+      els.titleRecoveryImport,
+      els.titleRecoveryFile,
+      els.titleRecoveryPasteToggle,
+      els.titleRecoveryPastePanel,
+      els.titleRecoveryStatus,
+      els.titleRecoveryReset,
+    );
+    els.titleRecoveryPastePanel._children.push(
+      els.titleRecoveryPasteInput,
+      els.titleRecoveryRestore,
+      els.titleRecoveryPasteCancel,
+    );
+    els.titleScreen._children.push(
+      els.titleRecoveryBanner,
+      els.titleContinue,
+      els.titleNew,
+      els.titleOperation,
+      els.titleReplay,
+      els.titleHow,
+      els.titleClose,
+    );
+
+    const bodyClasses = new Set();
+    globalThis.window = { addEventListener: () => {} };
+    globalThis.document = {
+      get activeElement() { return activeElement; },
+      documentElement: {},
+      body: {
+        classList: {
+          toggle: (n, f) => { if (f) bodyClasses.add(n); else bodyClasses.delete(n); },
+          contains: (n) => bodyClasses.has(n),
+        },
+      },
+      getElementById: (id) => els[id] || null,
+      querySelector: (sel) => (sel === '#titleOperation span' ? opSpan : null),
+      addEventListener: () => {},
+    };
+
+    const { Menu } = await import('../src/menu.js');
+    const summaryFromCodex = () => (codex.zones.size > 0
+      ? { chapter: 1, chapterTitle: 'Awakening', rank: 'Scout', score: codex.zones.size, maxScore: 10, complete: false }
+      : null);
+
+    let menu;
+    menu = new Menu({
+      onStart: () => {},
+      onOperation: () => {},
+      onClearCorruptSave: () => {
+        storage.clearCorrupt();
+        codex.reset();
+        menu.setStorageStatus(storage.status);
+        menu.updateTitleSave(summaryFromCodex());
+      },
+      onRestoreCorruptSave: (raw) => {
+        const res = storage.restoreCorrupt(raw);
+        if (!res.ok) return res;
+        codex.reload();
+        menu.setStorageStatus(storage.status);
+        menu.updateTitleSave(summaryFromCodex());
+        return res;
+      },
+    });
+    const unsub = storage.subscribe(({ status }) => menu.setStorageStatus(status));
+
+    menu.showTitle(summaryFromCodex());
+    assert.equal(els.titleRecoveryBanner.hidden, false, 'recovery banner visible when corrupt');
+    assert.equal(els.titleContinue.disabled, true, 'continue disabled while write-locked');
+    assert.equal(els.titleNew.disabled, true, 'new disabled while write-locked');
+    assert.equal(els.titleOperation.disabled, true, 'operation disabled while write-locked');
+    assert.equal(els.titleReplay.disabled, true, 'replay disabled while write-locked');
+    assert.equal(activeElement, els.titleRecoveryCopy, 'initial focus stays on Copy backup');
+
+    // Open paste panel
+    els.titleRecoveryPasteToggle.click();
+    assert.equal(els.titleRecoveryPastePanel.hidden, false, 'paste panel opens on toggle');
+    assert.equal(els.titleRecoveryPasteToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(activeElement, els.titleRecoveryPasteInput, 'opening paste panel focuses textarea');
+
+    // Arrow keys inside paste textarea and file input are ignored (not prevented)
+    const arrowInTextarea = els.titleScreen.dispatchEvent({ type: 'keydown', code: 'ArrowDown', target: els.titleRecoveryPasteInput });
+    assert.equal(arrowInTextarea.defaultPrevented, false, 'arrow keys inside paste textarea are not intercepted');
+    assert.equal(activeElement, els.titleRecoveryPasteInput, 'focus stays in paste textarea on arrow key');
+    const arrowInFile = els.titleScreen.dispatchEvent({ type: 'keydown', code: 'ArrowUp', target: els.titleRecoveryFile });
+    assert.equal(arrowInFile.defaultPrevented, false, 'arrow keys on file input are not intercepted');
+
+    // Escape closes paste panel before outer title controls
+    els.titleScreen.classList.add('show-controls');
+    const escEvt = els.titleScreen.dispatchEvent({ type: 'keydown', code: 'Escape', target: els.titleRecoveryPasteInput });
+    assert.equal(escEvt.defaultPrevented, true, 'Escape closing paste panel calls preventDefault');
+    assert.equal(els.titleRecoveryPastePanel.hidden, true, 'Escape closes paste panel');
+    assert.equal(els.titleScreen.classList.contains('show-controls'), true, 'Escape does not close outer controls when paste panel was open');
+    assert.equal(activeElement, els.titleRecoveryPasteToggle, 'Escape returns focus to Paste backup toggle');
+    els.titleScreen.classList.remove('show-controls');
+
+    // Pasting invalid JSON displays inline error and preserves lock & backup
+    els.titleRecoveryPasteToggle.click();
+    els.titleRecoveryPasteInput.value = '[1, 2, 3]';
+    els.titleRecoveryRestore.click();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'inline error displayed for non-object JSON');
+    assert.match(els.titleRecoveryStatus.textContent, /JSON object/i);
+    assert.equal(storage.writeLocked, true, 'write lock remains active');
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup remains intact');
+
+    // Importing a valid repaired backup file hides banner, enables buttons, and focuses continueBtn
+    const repairedJson = JSON.stringify({ zones: ['bay', 'airlock'] });
+    await menu._importCorruptBackupFile({ text: () => Promise.resolve(repairedJson) });
+    assert.equal(storage.writeLocked, false, 'write lock cleared after file import');
+    assert.equal(els.titleRecoveryBanner.hidden, true, 'recovery banner hidden after valid import');
+    assert.equal(els.titleRecoveryPastePanel.hidden, true, 'paste panel collapsed after valid import');
+    assert.equal(els.titleRecoveryStatus.hidden, true, 'inline status cleared after valid import');
+    assert.equal(els.titleContinue.hidden, false, 'continue button shown for restored progress');
+    assert.equal(els.titleContinue.disabled, false, 'continue button enabled');
+    assert.equal(els.titleNew.disabled, false, 'new button enabled');
+    assert.equal(els.titleOperation.disabled, false, 'operation button enabled');
+    assert.equal(els.titleReplay.disabled, false, 'replay button enabled');
+    assert.equal(activeElement, els.titleContinue, 'focus moves to continueBtn when restored progress exists');
+    unsub();
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.window = origWin;
+    globalThis.localStorage = origLocalStorage;
+  }
 }
 
 console.log('storage tests passed');

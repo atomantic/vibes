@@ -880,8 +880,20 @@
           <div class="title-recovery-actions">
             <button id="titleRecoveryCopy" class="title-recovery-btn" type="button">Copy backup</button>
             <button id="titleRecoveryDownload" class="title-recovery-btn" type="button">Download backup</button>
+            <button id="titleRecoveryImport" class="title-recovery-btn" type="button">Import backup</button>
+            <button id="titleRecoveryPasteToggle" class="title-recovery-btn" type="button" aria-expanded="false" aria-controls="titleRecoveryPastePanel">Paste backup</button>
             <button id="titleRecoveryReset" class="title-recovery-btn danger" type="button">Clear &amp; start fresh</button>
           </div>
+          <input id="titleRecoveryFile" type="file" accept=".txt,.json,application/json,text/plain" hidden>
+          <div id="titleRecoveryPastePanel" class="title-recovery-paste" hidden>
+            <label for="titleRecoveryPasteInput" class="sr-only">Paste repaired save JSON</label>
+            <textarea id="titleRecoveryPasteInput" class="title-recovery-textarea" rows="3" spellcheck="false" placeholder="Paste repaired save JSON here…"></textarea>
+            <div class="title-recovery-paste-actions">
+              <button id="titleRecoveryRestore" class="title-recovery-btn primary" type="button">Validate and restore</button>
+              <button id="titleRecoveryPasteCancel" class="title-recovery-btn" type="button">Cancel</button>
+            </div>
+          </div>
+          <p id="titleRecoveryStatus" class="title-recovery-status" role="status" aria-live="polite" hidden></p>
         </div>
         <div class="title-actions">
           <button id="titleContinue" class="launch accent" type="button" hidden>Continue expedition</button>
