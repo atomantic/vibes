@@ -310,4 +310,120 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
+// 6. Menu.moveFocus scrolls newly focused items into view with block: 'nearest'
+{
+  const { Menu } = await import('../src/menu.js');
+  const origDoc = globalThis.document;
+  try {
+    const events = [];
+    const makeItem = (id, { withScroll = true } = {}) => {
+      const item = {
+        id,
+        hidden: false,
+        disabled: false,
+        offsetParent: {},
+        focus(opts) {
+          globalThis.document.activeElement = item;
+          events.push({ type: 'focus', id, opts });
+        },
+      };
+      if (withScroll) {
+        item.scrollIntoView = (opts) => events.push({ type: 'scrollIntoView', id, opts });
+      }
+      return item;
+    };
+    const resume = makeItem('pauseResume');
+    const settings = makeItem('pauseSettings');
+    const quit = makeItem('pauseTitle', { withScroll: false });
+    const pauseEl = {
+      hidden: false,
+      querySelectorAll: () => [resume, settings, quit],
+    };
+    const fakeMenu = Object.create(Menu.prototype);
+    fakeMenu.titleEl = { hidden: true };
+    fakeMenu.pauseEl = pauseEl;
+    globalThis.document = { activeElement: resume };
+
+    fakeMenu.moveFocus(1);
+    assert.equal(globalThis.document.activeElement, settings, 'moveFocus advances focus to the next menu item');
+    assert.deepEqual(events, [
+      { type: 'focus', id: 'pauseSettings', opts: { preventScroll: true } },
+      { type: 'scrollIntoView', id: 'pauseSettings', opts: { block: 'nearest' } },
+    ], 'moveFocus focuses with preventScroll and calls scrollIntoView({ block: "nearest" })');
+
+    events.length = 0;
+    fakeMenu.moveFocus(1);
+    assert.equal(globalThis.document.activeElement, quit, 'moveFocus tolerates items without scrollIntoView');
+    assert.deepEqual(events, [
+      { type: 'focus', id: 'pauseTitle', opts: { preventScroll: true } },
+    ]);
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
+// 7. Focused Pause Controls page directly in desktop and short-viewport layouts.
+{
+  const { Menu } = await import('../src/menu.js');
+  const origStyle = globalThis.getComputedStyle;
+  try {
+    let overflowY = 'auto';
+    globalThis.getComputedStyle = () => ({ overflowY });
+    const table = fakeScrollable({ scrollHeight: 920, clientHeight: 540 });
+    const pause = { ...fakeScrollable({ scrollHeight: 960, clientHeight: 400 }), hidden: false };
+    const menu = Object.assign(Object.create(Menu.prototype), { _pauseControlsEl: table, pauseEl: pause });
+    const send = (key, extra = {}) => {
+      let prevented = false;
+      menu._handlePauseControlsKeydown({
+        target: table, key,
+        preventDefault() { prevented = true; },
+        ...extra,
+      });
+      return prevented;
+    };
+    assert.equal(send('ArrowDown'), true);
+    assert.equal(table.scrollTop, 40);
+    assert.equal(send('PageDown'), true);
+    assert.equal(table.scrollTop, 380, 'clamped to bottom of inner table');
+    assert.equal(pause.scrollTop, 0, 'inner-table scroll keeps outer dialog still');
+    assert.equal(send('PageUp'), true);
+    assert.equal(table.scrollTop, 0);
+    assert.equal(send('End'), true);
+    assert.equal(table.scrollTop, 380);
+    assert.equal(send('Home'), true);
+    assert.equal(table.scrollTop, 0);
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'defaultPrevented']) {
+      assert.equal(send('PageDown', { [modifier]: true }), false);
+    }
+    assert.equal(send('Tab'), false);
+    assert.equal(send('Escape'), false);
+    assert.equal(send('PageDown', { target: {} }), false, 'leave child controls alone');
+    pause.hidden = true;
+    assert.equal(send('PageDown'), false, 'hidden pause dialog cannot consume a key');
+    pause.hidden = false;
+    assert.equal(table.scrollTop, 0);
+
+    // A landscape/zoomed viewport scrolls the outer dialog instead of the table.
+    overflowY = 'visible';
+    table.clientHeight = table.scrollHeight;
+    assert.equal(send('ArrowDown'), true);
+    assert.equal(pause.scrollTop, 40);
+    assert.equal(send('PageDown'), true);
+    assert.equal(pause.scrollTop, 400);
+    assert.equal(send('PageUp'), true);
+    assert.equal(pause.scrollTop, 40);
+    assert.equal(send('ArrowUp'), true);
+    assert.equal(pause.scrollTop, 0);
+    assert.equal(send('End'), true);
+    assert.equal(pause.scrollTop, 560);
+    assert.equal(send('Home'), true);
+    assert.equal(pause.scrollTop, 0);
+    assert.equal(table.scrollTop, 0, 'outer-dialog scroll leaves the table still');
+    pause.clientHeight = pause.scrollHeight;
+    assert.equal(send('PageDown'), false, 'non-overflowing dialogs leave native input alone');
+  } finally {
+    globalThis.getComputedStyle = origStyle;
+  }
+}
+
 console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');

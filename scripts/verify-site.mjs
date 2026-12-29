@@ -5,10 +5,10 @@
 // then serves _site/ under /solistation/ and verifies HTTP 200 responses and
 // expected Content-Type headers for core entrypoints and referenced assets.
 import http from 'node:http';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createHandler } from '../serve-handler.js';
+import { isMainEntry, parseFlagArgs } from './cli.mjs';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const IGNORED_SCHEMES = /^(?:https?:|data:|mailto:|tel:|javascript:|blob:)/i;
@@ -283,31 +283,15 @@ export async function verifySite({
   };
 }
 
-function parseArgs(argv) {
-  const opts = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--dir' && i + 1 < argv.length) opts.siteDir = argv[++i];
-    else if (arg === '--subpath' && i + 1 < argv.length) opts.subpath = argv[++i];
-    else if (arg === '--sha' && i + 1 < argv.length) opts.expectedSha = argv[++i];
-    else throw new Error(`Unknown argument: ${arg}`);
-  }
-  return opts;
-}
-
-const isMainEntry = (argv1, metaUrl) => {
-  if (!argv1) return false;
-  const selfPath = fileURLToPath(metaUrl);
-  try {
-    return realpathSync(argv1) === realpathSync(selfPath);
-  } catch {
-    return resolve(argv1) === selfPath;
-  }
+const CLI_FLAGS = {
+  '--dir': 'siteDir',
+  '--subpath': 'subpath',
+  '--sha': 'expectedSha',
 };
 
 if (isMainEntry(process.argv[1], import.meta.url)) {
   try {
-    const result = await verifySite(parseArgs(process.argv.slice(2)));
+    const result = await verifySite(parseFlagArgs(process.argv.slice(2), CLI_FLAGS));
     console.log(`verify-site ok (${result.siteDir} under ${result.subpath}/, ${result.checkedAssets} referenced assets verified)`);
   } catch (err) {
     console.error(`verify-site failed:\n${err.message}`);
