@@ -41,6 +41,8 @@ export class Menu {
     this.fullscreenBtns = [$('titleFullscreen'), $('pauseFullscreen')].filter(Boolean);
     this._confirmNew = false;
     this._hasSave = false;
+    this._launchBusy = false;
+    this._savedTitleStatus = null;
     this._padProfile = 'xbox';
     this._copyTimer = 0;
     this._downloadTimer = 0;
@@ -55,11 +57,11 @@ export class Menu {
       this.newBtn.classList.remove('danger');
     });
     on('titleContinue', () => {
-      if (storage.writeLocked) return;
+      if (storage.writeLocked || this._launchBusy) return;
       handlers.onStart('continue');
     });
     on('titleNew', () => {
-      if (storage.writeLocked) return;
+      if (storage.writeLocked || this._launchBusy) return;
       if (this._hasSave && !this._confirmNew) {
         this._confirmNew = true;
         this.newBtn.textContent = 'Erase progress and start over?';
@@ -69,11 +71,11 @@ export class Menu {
       handlers.onStart('new');
     });
     on('titleOperation', () => {
-      if (storage.writeLocked) return;
+      if (storage.writeLocked || this._launchBusy) return;
       handlers.onOperation();
     });
     on('titleReplay', () => {
-      if (storage.writeLocked) return;
+      if (storage.writeLocked || this._launchBusy) return;
       handlers.onStart('replay');
     });
     on('titleHow', () => this._showTitleControls(true));
@@ -198,6 +200,8 @@ export class Menu {
   // save: null for a fresh browser, else { chapter, chapterTitle, rank, score, maxScore, complete }
   showTitle(save) {
     if (!this.titleEl) return;
+    this._launchBusy = false;
+    this._savedTitleStatus = null;
     this._renderSave(save);
     this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
@@ -226,12 +230,7 @@ export class Menu {
       this.storageNote.textContent = note;
       this.storageNote.hidden = !note;
     }
-    for (const btn of [this.continueBtn, this.newBtn, this.operationBtn, this.replayBtn]) {
-      if (!btn) continue;
-      btn.disabled = locked;
-      if (locked) btn.setAttribute('aria-disabled', 'true');
-      else btn.removeAttribute('aria-disabled');
-    }
+    this._syncLaunchButtons(locked);
     if (locked && this._confirmNew && this.newBtn) {
       this._confirmNew = false;
       this.newBtn.textContent = this._hasSave ? 'New expedition' : 'Begin expedition';
@@ -248,6 +247,34 @@ export class Menu {
         } else if (wasVisible && !show && this.recoveryBanner.contains(active)) {
           (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
         }
+      }
+    }
+  }
+
+  _syncLaunchButtons(writeLocked = storage.writeLocked) {
+    const disabled = Boolean(writeLocked || this._launchBusy);
+    for (const btn of [this.continueBtn, this.newBtn, this.operationBtn, this.replayBtn]) {
+      if (!btn) continue;
+      btn.disabled = disabled;
+      if (writeLocked) btn.setAttribute('aria-disabled', 'true');
+      else btn.removeAttribute('aria-disabled');
+      if (this._launchBusy) btn.setAttribute('aria-busy', 'true');
+      else btn.removeAttribute('aria-busy');
+    }
+  }
+
+  setLaunchBusy(busy) {
+    const next = Boolean(busy);
+    if (this._launchBusy === next) return;
+    this._launchBusy = next;
+    this._syncLaunchButtons();
+    if (this.titleStatus) {
+      if (next) {
+        this._savedTitleStatus = this.titleStatus.textContent;
+        this.titleStatus.textContent = 'Loading expedition…';
+      } else if (this._savedTitleStatus !== null) {
+        this.titleStatus.textContent = this._savedTitleStatus;
+        this._savedTitleStatus = null;
       }
     }
   }
@@ -344,6 +371,10 @@ export class Menu {
       this.newBtn.textContent = 'Begin expedition';
       this.newBtn.classList.add('accent');
       this.titleStatus.textContent = 'Five sleepers. One wake signal. Find out why Serath went quiet.';
+    }
+    if (this._launchBusy && this.titleStatus) {
+      this._savedTitleStatus = this.titleStatus.textContent;
+      this.titleStatus.textContent = 'Loading expedition…';
     }
   }
 

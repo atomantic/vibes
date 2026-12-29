@@ -49,22 +49,24 @@ function costList(pack, cost) {
   }).join('');
 }
 
-function recipe(pack, kind, id) {
+function recipe(pack, kind, id, deploying = null) {
   const upgrade = kind === 'build', batch = kind === 'refine';
   const data = upgrade ? UPGRADES[id] : batch ? REFINERY[id] : TECH_RECIPES[id];
   const blocked = upgrade ? pack.blocked(id) : batch ? pack.refineBlocked(id)
     : Object.entries(data.cost).some(([item, n]) => pack.count(item) < n) ? 'cost' : null;
+  const isDeploying = kind === 'deploy' && deploying === id;
   const reason = { cost: 'Need parts', limit: 'At limit', full: 'Pack full', built: 'Installed' };
   const name = batch ? `${ITEMS[id].name} ×${data.n}` : data.name;
   const badge = upgrade ? data.needs ?? (id === 'frame' ? 'cargo' : 'shield') : id;
   const color = batch ? ITEMS[id].color : upgrade ? '#96f0ee' : `#${data.color.toString(16).padStart(6, '0')}`;
   const desc = batch ? (ITEMS[id].limit ? ITEMS[id].desc : `${pack.count(id)} in pack · ${ITEMS[id].from}`) : data.desc ?? data.note;
-  const action = blocked ? reason[blocked] : upgrade ? 'Build' : batch ? 'Refine' : 'Deploy';
+  const action = isDeploying ? 'Deploying…' : blocked ? reason[blocked] : upgrade ? 'Build' : batch ? 'Refine' : 'Deploy';
+  const busyAttr = isDeploying ? ' aria-busy="true"' : '';
   return `<article class="kit-recipe ${blocked === 'built' ? 'installed' : ''}" style="--swatch:${color}">
     <div class="kit-symbol">${batch ? itemArt(id) : glyph(badge)}</div>
     <div class="kit-info"><h4>${name}</h4><p>${desc}</p></div>
     ${blocked === 'gear' ? locate(pack, data.needs) :
-    `<button type="button" class="kit-action" data-${kind}="${id}" aria-label="${action} · ${name}" ${blocked ? 'disabled' : ''}>${action}</button>`}
+    `<button type="button" class="kit-action" data-${kind}="${id}" aria-label="${action} · ${name}"${busyAttr} ${blocked || isDeploying ? 'disabled' : ''}>${action}</button>`}
     ${blocked === 'built' ? '' : `<div class="kit-costs">${costList(pack, data.cost)}</div>`}
   </article>`;
 }
@@ -141,19 +143,19 @@ function armory(pack, selected) {
     </article></div>`;
 }
 
-function recipes(pack, tab) {
+function recipes(pack, tab, deploying = null) {
   const [catalog, kind, heading, detail] = {
     bench: [UPGRADES, 'build', 'Suit upgrades', 'Spend resources to install permanent upgrades. Track a missing tool to mark its locker.'],
     refine: [REFINERY, 'refine', 'Field refinery', 'Trade spare ore for materials or make emergency supplies. Carry up to two Life Cells and two Hull Patches.'],
     tech: [TECH_RECIPES, 'deploy', 'Field tech', 'Deploy outside on Serath. Placing more than twelve devices replaces the oldest one.'],
   }[tab];
-  return `<h3>${heading}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id)).join('')}</div>`;
+  return `<h3>${heading}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deploying)).join('')}</div>`;
 }
 
-export function packPage(pack, tab, selected) {
+export function packPage(pack, tab, selected, deploying = null) {
   const nav = Object.entries(TABS).map(([id, label]) =>
     `<button type="button" data-pack-tab="${id}" aria-pressed="${id === tab}">${glyph(id)} ${label}</button>`).join('');
-  const content = tab === 'cargo' ? cargo(pack, selected) : tab === 'armory' ? armory(pack, selected) : recipes(pack, tab);
+  const content = tab === 'cargo' ? cargo(pack, selected) : tab === 'armory' ? armory(pack, selected) : recipes(pack, tab, deploying);
   return `<div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div><div class="kit-page">${content}</div>`;
 }
 
@@ -163,6 +165,7 @@ export class PackView {
     this.pack = pack;
     this.on = on;
     this.tab = 'cargo';
+    this.deploying = null;
     this.summary = document.createElement('div');
     this.summary.className = 'kit-summary';
     this.summary.setAttribute('role', 'status');
@@ -201,7 +204,30 @@ export class PackView {
       if (detail.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) detail.scrollIntoView({ block: 'nearest' });
     } else if (d.locate) on.trackLocker(d.locate);
     else if (d.build) on.build(d.build);
-    else if (d.deploy) on.deploy(d.deploy);
+    else if (d.deploy) {
+      if (this.deploying) return;
+      const res = on.deploy(d.deploy);
+      if (res && typeof res.then === 'function') {
+        const origLabel = button.textContent;
+        const origAriaLabel = button.getAttribute('aria-label');
+        this.deploying = d.deploy;
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = 'Deploying…';
+        res.finally(() => {
+          this.deploying = null;
+          if (button.isConnected) {
+            button.removeAttribute('aria-busy');
+            button.textContent = origLabel;
+            if (origAriaLabel !== null) button.setAttribute('aria-label', origAriaLabel);
+            button.disabled = false;
+          }
+          if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+            this.draw();
+          }
+        });
+      }
+    }
     else if (d.drop) {
       this.selected = null;
       on.drop(d.drop, Number(d.n));
@@ -219,7 +245,7 @@ export class PackView {
     this.summary.innerHTML = `<span>${itemArt('cell')}${cells} <small>${cells === 1 ? 'Cell' : 'Cells'}</small></span>
       <span>${itemArt('patch')}${patches} <small>${patches === 1 ? 'Patch' : 'Patches'}</small></span>
       <span class="${count >= pack.capacity ? 'kit-short' : ''}">${glyph('cargo')}${count}/${pack.capacity}</span>`;
-    body.innerHTML = packPage(pack, tab, this.selected);
+    body.innerHTML = packPage(pack, tab, this.selected, this.deploying);
     body.scrollTop = y;
     if (key) {
       // The pack refreshes synchronously after a transaction. Keep focus on
