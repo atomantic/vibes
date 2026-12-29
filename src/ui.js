@@ -316,7 +316,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -500,6 +500,7 @@ export class UI {
     this.exoDashFill = this.$('exoDashFill');
     this.exoDashLabel = this.$('exoDashLabel');
     this.exoState = this.$('exoState');
+    this.exoFlow = this.$('exoFlow');
     this.roverGauge = this.$('roverGauge');
     this.roverBoostWrap = this.roverGauge?.querySelector('.rg-boost') ?? null;
     this.roverBoostFill = this.$('roverBoostFill');
@@ -873,6 +874,7 @@ export class UI {
     this.fireBtn = this.$('fireBtn');
     this.dashBtn = this.$('dashBtn');
     this.slamBtn = this.$('slamBtn');
+    this.bikeBtn = this.$('bikeBtn');
     this.ventBtn = this.$('ventBtn');
     this.driftBtn = this.$('driftBtn');
     this.missileBtn = this.$('missileBtn');
@@ -897,6 +899,7 @@ export class UI {
     this._bindTap(this.scanBtn, () => handlers.onScanPulse?.());
     this._bindTap(this.dashBtn, () => handlers.onDash?.());
     this._bindTap(this.slamBtn, () => handlers.onSlam?.());
+    this._bindTap(this.bikeBtn, () => handlers.onSummonBike?.());
     this._bindTap(this.ventBtn, () => handlers.onVent?.());
     this._bindTap(this.visorBtn, () => handlers.onVisor?.());
     this._bindTap(this.swapWeaponBtn, () => handlers.onSwapWeapon?.());
@@ -1283,6 +1286,16 @@ export class UI {
       this.exoState.classList.toggle('dash', state.kind === 'dash');
       this.exoState.classList.toggle('slide', state.kind === 'slide');
       this.exoState.classList.toggle('slam', state.kind === 'slam');
+    }
+    if (this.exoFlow) {
+      const flow = state.flow || 0;
+      const showFlow = flow > 0;
+      if (this.exoFlow.hidden === showFlow) this.exoFlow.hidden = !showFlow;
+      if (showFlow) {
+        const flowText = `FLOW ×${flow}`;
+        if (this.exoFlow.textContent !== flowText) this.exoFlow.textContent = flowText;
+        this.exoFlow.classList.toggle('max', flow >= 5);
+      }
     }
   }
 
@@ -1894,6 +1907,7 @@ export class UI {
     if (this.driftBtn) this.driftBtn.hidden = !this.isTouch || mode !== 'drive';
     if (this.dashBtn) this.dashBtn.hidden = true;
     if (this.slamBtn) this.slamBtn.hidden = true;
+    if (this.bikeBtn) this.bikeBtn.hidden = true;
     if (this.ventBtn) this.ventBtn.hidden = true;
     if (this.missileBtn) this.missileBtn.hidden = true;
     if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
@@ -1958,6 +1972,7 @@ export class UI {
     set('exo', showExo, (v) => {
       if (this.dashBtn) this.dashBtn.hidden = !v;
       if (this.slamBtn) this.slamBtn.hidden = !v;
+      if (this.bikeBtn) this.bikeBtn.hidden = !v;
     });
     set('slamLabel', airborne ? 'SLAM' : 'SLIDE', (label) => {
       if (this.slamBtn) this.slamBtn.textContent = label;

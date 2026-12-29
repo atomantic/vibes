@@ -97,22 +97,39 @@ export const CONTROL_ENTRIES = Object.freeze([
   {
     id: 'dash-slide',
     category: 'foot',
-    action: 'Exo-Dash / Slide & Slam',
+    action: 'Parkour: Dash / Slide & Slam',
     guideKeys: ['Z', 'C'],
     menu: {
-      action: 'Exo-dash · slide or slam',
-      keyboard: 'Z · C',
+      action: 'Parkour · dash · slide / slam',
+      keyboard: 'Z · C · Space on ledge',
       gamepad: (g) => `${g.RB} · ${g.B} outdoors`,
       touch: 'DASH · SLIDE / SLAM',
     },
     help: {
-      keyboard: ['Z / C', 'Exo-Dash / Slide & Ground Slam'],
-      touch: ['DASH · SLIDE / SLAM', 'Exo-dash · power slide or ground slam outdoors'],
+      keyboard: ['Z / C', 'Exo-Dash / Slide & Slam (wall-run & vault)'],
+      touch: ['DASH · SLIDE / SLAM', 'Exo-dash · power slide, ground slam, wall-run & vault'],
     },
     hub: {
-      keyboard: { action: 'Exo-Dash / Slide & Slam', keys: ['Z', '/', 'C'] },
+      keyboard: { action: 'Parkour / Dash / Slam', keys: ['Z', '/', 'C'] },
       controller: (g) => ({ action: 'Exo-Dash / Slide & Slam', value: `${g.RB} / ${g.B}` }),
-      touch: { action: 'Exo-Dash / Slide & Slam', value: 'DASH · SLIDE / SLAM' },
+      touch: { action: 'Parkour / Dash / Slam', value: 'DASH · SLIDE / SLAM' },
+    },
+  },
+  {
+    id: 'speeder-summon',
+    category: 'vehicles',
+    action: 'Summon Zephyr-9 Speeder',
+    guideKeys: ['J'],
+    menu: {
+      action: 'Summon Zephyr-9 speeder',
+      keyboard: 'J (outdoors)',
+      gamepad: (g) => `${g.X} beside bike`,
+      touch: 'BIKE',
+    },
+    help: null,
+    hub: {
+      keyboard: { action: 'Summon Speeder', keys: ['J'] },
+      touch: { action: 'Summon Speeder', value: 'BIKE' },
     },
   },
   {

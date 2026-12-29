@@ -206,6 +206,7 @@ src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens 
 src/baseBuild.js  deployable frontier base tech (beacons, shield pylons, auto-harvesters, jump-pads)
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
+src/speeder.js    Zephyr-9 hover speeder bike with banking, carve-drift, twin pulse cannons & digistruct summon
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig
 src/field.js      bakes where meadows grow and how high the rock stands into rasters, in a worker when it can

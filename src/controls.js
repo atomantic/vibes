@@ -127,6 +127,24 @@ export class Controls {
     this.eyeOffset = 0;
     this.landKick = 0;
     this.exoRoll = 0;
+    // Dying Light parkour: ledge mantle, auto-vault, wall-run, wall-kick & Flow chain.
+    this.mantling = false;
+    this.mantleTimer = 0;
+    this.mantleDur = 0.22;
+    this.mantleFrom = new THREE.Vector3();
+    this.mantleTo = new THREE.Vector3();
+    this.mantleBoost = 0;
+    this.wallRunSide = 0;
+    this.wallRunTimer = 0;
+    this.wallRunCool = 0;
+    this.wallDirX = 0;
+    this.wallDirZ = 0;
+    this.wallNormalX = 0;
+    this.wallNormalZ = 0;
+    this._wallStepAcc = 0;
+    this.parkourFlow = 0;
+    this.parkourFlowTimer = 0;
+    this.parkourMove = '';
     this.onExo = () => {};
     // The grappling hook's anchor while it reels: { x, y, z, climbTo }.
     this.tether = null;
@@ -528,7 +546,33 @@ export class Controls {
     this.eyeOffset = 0;
     this.landKick = 0;
     this.exoRoll = 0;
-    if (full) this.dashCharges = this.dashMax;
+    this.mantling = false;
+    this.mantleTimer = 0;
+    this.wallRunSide = 0;
+    this.wallRunTimer = 0;
+    this.wallRunCool = 0;
+    this._wallStepAcc = 0;
+    if (full) {
+      this.dashCharges = this.dashMax;
+      this.parkourFlow = 0;
+      this.parkourFlowTimer = 0;
+      this.parkourMove = '';
+    }
+  }
+
+  addParkourFlow(move, gain = 1) {
+    this.parkourFlow = Math.min(5, (this.parkourFlow || 0) + gain);
+    this.parkourFlowTimer = 4.5;
+    this.parkourMove = move;
+    this.onExo?.('flow', { flow: this.parkourFlow, move });
+  }
+
+  _hasWallAt(x, y, z) {
+    if (!this.canStandAt(x, y, z, true)) return true;
+    const fy = this.floorAt(x, z, { near: y + 2.6 });
+    if (fy !== null && fy > y + 1.85) return true;
+    const mt = this.mesaTop?.(x, z);
+    return Number.isFinite(mt) && mt > y + 1.85;
   }
 
   teleport(pos, yaw, pitch = 0) {
@@ -987,7 +1031,8 @@ export class Controls {
       const len = Math.hypot(f, s);
       if (len > 1) { f /= len; s /= len; }
       const hurrying = k.has('ShiftLeft') || k.has('ShiftRight') || this.hurry || Boolean(this.joy?.run);
-      const speed = this.pace * (this.jetFlight ? 2.7 * this.jetPower : this.paceMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
+      const flowMul = (this.parkourFlow || 0) > 0 ? 1 + (this.parkourFlow || 0) * 0.05 : 1;
+      const speed = this.pace * (this.jetFlight ? 2.7 * this.jetPower : this.paceMul * flowMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
       const tx = (-sy * f + cy * s) * speed;
       const tz = (-cy * f - sy * s) * speed;
@@ -1015,17 +1060,153 @@ export class Controls {
         }
         return cachedFloor ?? this.pos.y;
       };
+      if ((this.parkourFlowTimer || 0) > 0) {
+        this.parkourFlowTimer = Math.max(0, this.parkourFlowTimer - dt);
+        if (this.parkourFlowTimer <= 0) {
+          this.parkourFlow = 0;
+          this.parkourMove = '';
+        }
+      }
+      if ((this.wallRunCool || 0) > 0) {
+        this.wallRunCool = Math.max(0, this.wallRunCool - dt);
+      }
+
       if (!this.exoAllowed || line) {
         this.sliding = false;
         this.touchSlideActive = false;
         this.slamming = false;
         this.dashTimer = 0;
+        this.mantling = false;
+        this.wallRunSide = 0;
       } else {
+        // --- Active Ledge Mantle / Auto-Vault progression
+        if (this.mantling) {
+          this.mantleTimer = (this.mantleTimer || 0) + dt;
+          const dur = this.mantleDur || 0.22;
+          const u = clamp(this.mantleTimer / dur, 0, 1);
+          const ease = u * u * (3 - 2 * u);
+          this.pos.lerpVectors(this.mantleFrom, this.mantleTo, ease);
+          this.pos.y += Math.sin(u * Math.PI) * 0.28;
+          this.vy = 0;
+          this.grounded = false;
+          this.jetting = false;
+          this.jumpQueued = false;
+          if (u >= 1) {
+            this.pos.copy(this.mantleTo);
+            this.mantling = false;
+            this.grounded = true;
+            this.jetFlight = false;
+            const boost = this.mantleBoost || 5.5 * exoPower;
+            this.vel.set(-sy * boost, 0, -cy * boost);
+          }
+          this.eyeOffset = damp(this.eyeOffset, 0, 12, dt);
+          this.landKick = damp(this.landKick, 0, 11, dt);
+          this.fovKick = damp(this.fovKick, 4.5, 9, dt);
+          this.exoRoll = damp(this.exoRoll, 0, 10, dt);
+          this.moving = true;
+          walkRegion = this.regionAt(this.pos.x, this.pos.z, this.pos.y);
+          hasWalkRegion = true;
+          cam.position.set(this.pos.x, this.pos.y + this.eye + this.eyeOffset + this.landKick, this.pos.z);
+          cam.rotation.set(this.pitch, this.yaw, this.exoRoll, 'YXZ');
+          cam.fov = Math.max(36, this.view + this.fovKick);
+          this.zone = walkRegion?.zone || 'outdoors';
+          cam.updateProjectionMatrix();
+          return;
+        }
+        // --- Ledge Mantle & Auto-Vault detection (0.9m ahead along look vector)
+        if (!this.slamming && (f > 0.25 || this.jumpQueued)) {
+          const ax = this.pos.x - sy * 0.9;
+          const az = this.pos.z - cy * 0.9;
+          const probeFloor = this.floorAt(ax, az, { near: this.pos.y + 2.6 });
+          const baseFloor = getFloorBefore();
+          const supTop = this._supportAt(ax, az, this.pos.y + 2.6, baseFloor)?.top;
+          const mtTop = this.mesaTop?.(ax, az);
+          let ledgeY = -Infinity;
+          for (const cand of [probeFloor, supTop, mtTop]) {
+            if (Number.isFinite(cand) && cand > ledgeY) ledgeY = cand;
+          }
+          const rise = ledgeY - this.pos.y;
+          const isVault = rise >= 0.72 && rise <= 1.55;
+          const isMantle = rise > 1.55 && rise <= 2.65;
+          const wantsVault = isVault && f > 0.25 && (hurrying || !this.grounded || this.sliding);
+          const wantsMantle = isMantle && f > 0.25 && (this.jumpQueued || k.has('Space') || this.touchClimb);
+          if ((wantsVault || wantsMantle) && this.canStandAt(ax, ledgeY, az)) {
+            this.mantling = true;
+            this.mantleTimer = 0;
+            this.mantleDur = isVault ? 0.18 : 0.26;
+            (this.mantleFrom ??= new THREE.Vector3()).copy(this.pos);
+            (this.mantleTo ??= new THREE.Vector3()).set(ax, ledgeY, az);
+            this.mantleBoost = isVault ? Math.max(9.5 * exoPower, Math.hypot(this.vel.x, this.vel.z)) : 5.5 * exoPower;
+            this.sliding = false;
+            this.touchSlideActive = false;
+            this.wallRunSide = 0;
+            this.vy = 0;
+            this.jumpQueued = false;
+            this.landKick = -0.14;
+            this.fovKick = Math.max(this.fovKick, 4.5);
+            this.onExo?.('mantle', { vault: isVault, pos: this.pos.clone(), height: rise });
+            this.addParkourFlow(isVault ? 'VAULT' : 'MANTLE');
+          }
+        }
+        // --- Wall-Run detection & Wall-Kick leap
+        if (!this.grounded && !this.slamming && !this.mantling) {
+          if ((this.wallRunSide || 0) === 0 && (this.wallRunCool || 0) <= 0 && f > 0.2 && Math.hypot(this.vel.x, this.vel.z) >= 3.8) {
+            const rx = cy, rz = -sy;
+            const fwdClear = !this._hasWallAt(this.pos.x - sy * 0.7, this.pos.y, this.pos.z - cy * 0.7);
+            if (fwdClear) {
+              const rightWall = this._hasWallAt(this.pos.x + rx * 0.92, this.pos.y, this.pos.z + rz * 0.92);
+              const leftWall = this._hasWallAt(this.pos.x - rx * 0.92, this.pos.y, this.pos.z - rz * 0.92);
+              const side = rightWall ? 1 : leftWall ? -1 : 0;
+              if (side !== 0) {
+                this.wallRunSide = side;
+                this.wallRunTimer = 1.55;
+                this.wallNormalX = -side * cy;
+                this.wallNormalZ = side * sy;
+                this.wallDirX = -sy;
+                this.wallDirZ = -cy;
+                this.vy = Math.max(this.vy, 1.4);
+                this.jetFlight = false;
+                this._wallStepAcc = 0;
+                this.onExo?.('wallRunStart', { side, pos: this.pos.clone() });
+                this.addParkourFlow('WALL-RUN');
+              }
+            }
+          } else if ((this.wallRunSide || 0) !== 0) {
+            const side = this.wallRunSide;
+            const stillWall = this._hasWallAt(this.pos.x - this.wallNormalX * 0.98, this.pos.y, this.pos.z - this.wallNormalZ * 0.98);
+            this.wallRunTimer -= dt;
+            if (!stillWall || this.wallRunTimer <= 0 || f <= 0.1) {
+              this.wallRunSide = 0;
+              this.wallRunCool = 0.22;
+            } else if (this.jumpQueued) {
+              this.vel.x = this.wallNormalX * 9.2 + (-sy) * 10.5 * exoPower;
+              this.vel.z = this.wallNormalZ * 9.2 + (-cy) * 10.5 * exoPower;
+              this.vy = 8.4;
+              this.wallRunSide = 0;
+              this.wallRunCool = 0.28;
+              this.jetArm = 0.16;
+              this.jetFlight = true;
+              this.fovKick = Math.max(this.fovKick, 7.5);
+              this.jumpQueued = false;
+              this.onExo?.('wallKick', { pos: this.pos.clone() });
+              this.addParkourFlow('WALL-KICK');
+            } else {
+              this._wallStepAcc = (this._wallStepAcc || 0) + dt;
+              if (this._wallStepAcc >= 0.22) {
+                this._wallStepAcc -= 0.22;
+                this.onExo?.('wallStep', { side, pos: this.pos.clone() });
+              }
+            }
+          }
+        } else if ((this.wallRunSide || 0) !== 0) {
+          this.wallRunSide = 0;
+        }
         // --- Exo-Dash (KeyZ): crisp directional thruster burst (grounded or mid-air)
-        if (dashEdge && this.dashCharges >= 1 && this.dashTimer <= 0 && !this.slamming) {
+        if (!this.mantling && dashEdge && this.dashCharges >= 1 && this.dashTimer <= 0 && !this.slamming) {
           this.dashCharges = Math.max(0, this.dashCharges - 1);
           this.sliding = false;
           this.touchSlideActive = false;
+          this.wallRunSide = 0;
           this.slideTimer = 0;
           let dx = -sy, dz = -cy;
           if (len > 0.1) {
@@ -1046,6 +1227,7 @@ export class Controls {
           }
           this.fovKick = Math.max(this.fovKick, 8.5);
           this.onExo?.('dash', { pos: this.pos.clone(), dirX: dx, dirZ: dz, airborne: !this.grounded, charges: this.dashCharges });
+          this.addParkourFlow('EXO-DASH');
         }
         // --- Kinetic Ground Slam (KeyC while airborne >= 2.2 m above surface)
         if (crouchEdge && !this.grounded && !this.slamming) {
@@ -1133,6 +1315,9 @@ export class Controls {
             this.touchSlideActive = false;
           }
         }
+      } else if ((this.wallRunSide || 0) !== 0) {
+        this.vel.x = this.wallDirX * 12.2 * exoPower;
+        this.vel.z = this.wallDirZ * 12.2 * exoPower;
       } else {
         const curSpd = Math.hypot(this.vel.x, this.vel.z);
         const grip = this.slamming ? 5.5 : (!this.grounded && curSpd > speed + 0.5) ? 1.4 : this.jetFlight ? 2.6 : 11;
@@ -1190,6 +1375,7 @@ export class Controls {
           this.jetFlight = true;
           this.fovKick = Math.max(this.fovKick, 6.5);
           this.onExo?.('slideJump', { pos: this.pos.clone(), speed: launchSpd });
+          this.addParkourFlow('SLIDE JUMP');
         } else {
           this.vy = 4.4;
           this.grounded = false;
@@ -1208,6 +1394,9 @@ export class Controls {
       } else if (!this.grounded) {
         if (this.slamming) {
           this.vy = Math.min(this.vy, -26 * exoPower);
+          this.jetting = false;
+        } else if ((this.wallRunSide || 0) !== 0) {
+          this.vy = Math.max(this.vy - 2.4 * dt, -1.6);
           this.jetting = false;
         } else {
           if (this.dashTimer <= 0) this.vy -= 13 * dt;
@@ -1235,6 +1424,7 @@ export class Controls {
             this.landKick = -0.34 * Math.min(1.4, power);
             this.fovKick = Math.max(this.fovKick, 5.5);
             this.onExo?.('slamLand', { pos: this.pos.clone(), power, dropHeight });
+            this.addParkourFlow('KINETIC SLAM');
           }
         }
       } else if (floorY - this.pos.y < -0.45) {
@@ -1264,7 +1454,9 @@ export class Controls {
       this.fovKick = damp(this.fovKick, targetFovKick, 9, dt);
       const wantAds = Boolean(this.adsActive && !this.sliding && !this.slamming);
       this.adsZoom = damp(this.adsZoom || 0, wantAds ? 1 : 0, 14, dt);
-      const targetRoll = this.sliding ? clamp(-s * 0.065, -0.08, 0.08) : this.dashTimer > 0 ? clamp(-s * 0.045, -0.06, 0.06) : 0;
+      const targetRoll = (this.wallRunSide || 0) !== 0
+        ? -this.wallRunSide * 0.22
+        : this.sliding ? clamp(-s * 0.065, -0.08, 0.08) : this.dashTimer > 0 ? clamp(-s * 0.045, -0.06, 0.06) : 0;
       this.exoRoll = damp(this.exoRoll, targetRoll, 10, dt);
 
       const v = Math.hypot(this.vel.x, this.vel.z);

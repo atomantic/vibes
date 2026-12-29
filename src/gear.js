@@ -440,7 +440,7 @@ export class Gear {
       else if (pressed) this._throwHook();
     }
     this._stepHook(dt, pull);
-    if (!working) this.heat = Math.max(0, this.heat - dt / 2.4);
+    if (!working) this.heat = Math.max(0, this.heat - dt / 2.4 * (1 + (controls.parkourFlow || 0) * 0.12));
     if (this.jammed && this.heat < 0.3) this.jammed = false;
     if (this._arcT > 0) {
       this._arcT = Math.max(0, this._arcT - dt);
@@ -785,7 +785,8 @@ export class Gear {
     this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
     if (hit) this.impact(endPt, this._dir, 'lance', obstacle, foe ? (foe.crit ? 'critical' : 'armor') : 'ground', 1.55);
 
-    const mult = (upgraded ? 2.8 : 2.0) * (this._overclockT > 0 ? 1.4 : 1) * (this.skillMods?.lanceDmgMul ?? 1);
+    const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
+    const mult = (upgraded ? 2.8 : 2.0) * (this._overclockT > 0 ? 1.4 : 1) * (this.skillMods?.lanceDmgMul ?? 1) * flowBonus;
     if (geoHit) {
       this._burst(geoHit.pos, COLORS.sungold, 16);
       this.worldEvents.damageGeode(geoHit.geode, 75, this.pack, (it, q) => this.hud.gain(it, q));
@@ -887,7 +888,8 @@ export class Gear {
   }
 
   _strike(shot, warden, crit, dir) {
-    const dmg = Math.round(shot.damage * (crit ? WARDEN_CRIT_MULT : 1));
+    const flowBonus = crit ? (1 + (this.controls?.parkourFlow || 0) * 0.08) : 1;
+    const dmg = Math.round(shot.damage * (crit ? WARDEN_CRIT_MULT : 1) * flowBonus);
     this.wardens.damage(warden, dmg, { crit, dir, point: this._at });
     this._aimT = 0;
     this.impact(this._at, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
@@ -1051,6 +1053,7 @@ export class Gear {
         const fling = this.skillMods?.grappleFlingMul ?? 1;
         controls.vel.multiplyScalar(fling);
         controls.vy += 2.5 * fling;
+        controls.addParkourFlow?.('GRAPPLE FLING');
         h.state = 'back';
         h.out = this._tip.distanceTo(h.to);
       }
@@ -1128,7 +1131,7 @@ export class Gear {
     const p = clamp(power, 0.5, 2);
     const wardenRadius = 9.5 + p * 2.5;
     const depositRadius = 7.5 + p * 1.5;
-    const dmg = Math.round(32 * p * (this.skillMods?.lanceDmgMul ?? 1));
+    const dmg = Math.round(32 * p * (this.skillMods?.lanceDmgMul ?? 1) * (1 + (this.controls?.parkourFlow || 0) * 0.08));
     const chunk = Math.max(4, Math.round(6 * p));
     let wardensHit = 0;
     let depositsHit = 0;

@@ -74,6 +74,8 @@ export class Toon {
       uHalftone: { value: 0.3 },
       uDotScale: { value: 7 },
       uSteps: { value: 3 },
+      uRim: { value: 0.38 },
+      uRimColor: { value: new THREE.Color(0xffe2b0) },
     };
     this.gradient = null;
     this.setSteps(3);
@@ -117,7 +119,15 @@ export class Toon {
       // alpha 1 and bloom fully.
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <dithering_fragment>',
-        /* glsl */ `#include <dithering_fragment>
+        /* glsl */ `${stock ? '' : `
+        {
+          vec3 rimN = normalize(vNormal);
+          vec3 rimV = normalize(vViewPosition);
+          float rimFresnel = 1.0 - max(0.0, dot(rimN, rimV));
+          float rimStep = smoothstep(0.64, 0.78, rimFresnel) * clamp(rimN.y * 0.5 + 0.55, 0.0, 1.0);
+          gl_FragColor.rgb += uRimColor * (rimStep * uRim * 0.36);
+        }
+        `}#include <dithering_fragment>
         #ifdef OPAQUE
           gl_FragColor.a = clamp(dot(totalEmissiveRadiance, vec3(0.5)), 0.0, 1.0);
         #endif
@@ -127,6 +137,8 @@ export class Toon {
       shader.uniforms.uHalftone = u.uHalftone;
       shader.uniforms.uDotScale = u.uDotScale;
       shader.uniforms.uSteps = u.uSteps;
+      shader.uniforms.uRim = u.uRim;
+      shader.uniforms.uRimColor = u.uRimColor;
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <gradientmap_pars_fragment>',
         /* glsl */ `
@@ -134,6 +146,8 @@ export class Toon {
         uniform float uHalftone;
         uniform float uDotScale;
         uniform float uSteps;
+        uniform float uRim;
+        uniform vec3 uRimColor;
         float lilacHalftone(vec2 fragCoord, float cover) {
           if (cover <= 0.001) return 0.0;
           vec2 p = mat2(0.7071, -0.7071, 0.7071, 0.7071) * (fragCoord / uDotScale);
@@ -142,6 +156,13 @@ export class Toon {
           float r = sqrt(cover) * 0.68;
           return 1.0 - smoothstep(r - 0.07, r + 0.07, d);
         }
+        float moebiusHatch(vec2 fragCoord, float cover) {
+          if (cover <= 0.001) return 0.0;
+          float s1 = abs(fract((fragCoord.x + fragCoord.y) / (uDotScale * 0.85)) - 0.5);
+          float s2 = abs(fract((fragCoord.x - fragCoord.y) / (uDotScale * 0.85)) - 0.5);
+          float line = 1.0 - smoothstep(0.10, 0.22, min(s1, cover > 0.45 ? s2 : 1.0));
+          return line * cover;
+        }
         vec3 getGradientIrradiance(vec3 normal, vec3 lightDirection) {
           float dotNL = dot(normal, lightDirection);
           float t = clamp(dotNL * 0.5 + 0.5, 0.0, 0.999);
@@ -149,7 +170,9 @@ export class Toon {
           float lower = texture2D(gradientMap, vec2(max(t - 1.0 / uSteps, 0.0), 0.0)).r;
           float band = fract(t * uSteps);
           float cover = (1.0 - smoothstep(0.0, 0.38, band)) * uHalftone;
-          float m = lilacHalftone(gl_FragCoord.xy, cover);
+          float dots = lilacHalftone(gl_FragCoord.xy, cover);
+          float hatch = moebiusHatch(gl_FragCoord.xy, cover);
+          float m = mix(dots, hatch, smoothstep(0.38, 0.14, t) * 0.68);
           return vec3(mix(stepped, lower, m));
         }
         `

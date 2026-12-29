@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const PHOTO_FILTERS = ['Standard', 'Noir Ink', 'Violet Dream', 'Amber Dusk'];
+export const PHOTO_FILTERS = ['Standard', 'Noir Ink', 'Violet Dream', 'Amber Dusk', 'Moebius Ink'];
 
 // Two passes: a normal+depth pass of layer 0 (room, hallway, terrain), then
 // the lit scene. A composite pass inks silhouettes and creases, applies
@@ -47,7 +47,9 @@ export class ToonPost {
       uVisor: { value: 0 }, // tactical analysis visor tint & scanlines (0..1)
       uFlash: { value: 0 }, // lightning / slam / lance screen flash (0..1)
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
-      uFilter: { value: 0 }, // Photo Mode preset index (0..3)
+      uFilter: { value: 0 }, // Photo Mode preset index (0..4)
+      uAtmo: { value: 0 }, // Moebius aerial perspective haze strength (0..1)
+      uAtmoColor: { value: new THREE.Color(0xf2c5a8) }, // Moebius horizon wash tint
     };
     this._initBloom();
 
@@ -66,8 +68,8 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uVisor, uFlash, uDamage, uFilter;
-        uniform vec3 uInk, uFadeColor, uWake;
+        uniform float uSpeedFx, uVisor, uFlash, uDamage, uFilter, uAtmo;
+        uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         varying vec2 vUv;
         float linDepth(vec2 uv) {
           float z = texture2D(tDepth, uv).r;
@@ -136,7 +138,15 @@ export class ToonPost {
               fade = 1.0 - smoothstep(fadeStart, fadeEnd, dist);
             }
             float edge = max(dEdge, nEdge) * uOutline * fade * texture2D(tNormal, c0).a * (1.0 - smoothstep(0.0, 0.3, uWake.y));
-            col = mix(col, uInk, edge);
+            vec3 inkTone = mix(uInk, uAtmoColor * 0.42, smoothstep(45.0, 260.0, dist) * uAtmo * 0.65);
+            col = mix(col, inkTone, edge);
+          }
+          if (uAtmo > 0.01) {
+            float atmoDist = linDepth(c0);
+            if (atmoDist < uNormalFar * 0.96) {
+              float atmoFog = smoothstep(32.0, 240.0, atmoDist) * uAtmo;
+              col = mix(col, uAtmoColor, atmoFog * 0.44);
+            }
           }
           if (uBloom > 0.0) {
             // screen blend: light sources halo into their surroundings without
@@ -181,10 +191,17 @@ export class ToonPost {
               // 2: Violet Dream — vivid twilight synthwave lift
               col = mix(vec3(lum), col, 1.35);
               col = col * vec3(1.06, 0.90, 1.18) + vec3(0.04, 0.0, 0.07);
-            } else {
+            } else if (uFilter < 3.5) {
               // 3: Amber Dusk — warm cinematic desert sci-fi grade
               col = mix(vec3(lum), col, 1.15);
               col = col * vec3(1.14, 0.98, 0.82) + vec3(0.04, 0.015, 0.0);
+            } else {
+              // 4: Moebius Ink — warm ochre highlights, cool cobalt-teal shadows, Ligne Claire separation
+              float sep = smoothstep(0.05, 0.95, lum);
+              vec3 sat = mix(vec3(lum), col, 1.24);
+              vec3 cool = sat * vec3(0.84, 0.96, 1.12) + vec3(0.02, 0.03, 0.07);
+              vec3 warm = sat * vec3(1.12, 1.02, 0.88) + vec3(0.04, 0.02, 0.0);
+              col = mix(cool, warm, sep);
             }
           }
           float g = hash21(floor(gl_FragCoord.xy * 0.5) + fract(uTime) * 17.0);

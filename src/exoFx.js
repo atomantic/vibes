@@ -118,6 +118,27 @@ export class ExoFx {
     }
   }
 
+  triggerWallSpark(pos, side = 1) {
+    for (let i = 0; i < 6; i++) {
+      this._p.set(
+        pos.x + (i % 2 === 0 ? 0.28 : -0.18) * side,
+        pos.y + 0.35 + (i % 3) * 0.22,
+        pos.z + ((i % 3) - 1) * 0.16,
+      );
+      this._v.set(
+        -side * (2.2 + (i % 3) * 0.8),
+        1.6 + (i % 3) * 0.9,
+        ((i % 5) - 2) * 1.1,
+      );
+      this._spawn(this._p, this._v, {
+        color: i % 2 === 0 ? COL_SPARK : COL_DASH,
+        size: 0.065 + (i % 2) * 0.03,
+        life: 0.22 + (i % 3) * 0.06,
+        gravity: 9.5,
+      });
+    }
+  }
+
   triggerSlam(pos, power = 1) {
     const radius = 9.5 + power * 2.5;
     this.slam = { age: 0, dur: SLAM_DUR, radius, x: pos.x, y: pos.y + 0.18, z: pos.z };

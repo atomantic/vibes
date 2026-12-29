@@ -43,7 +43,8 @@ For a short overview see the [README](../README.md).
 | R | Vent while hot, otherwise cycle tools | | Pulse boost | |
 | Y | Galaxy map | Galaxy map | Galaxy map | Galaxy map |
 | B | [Field Pack](#field-kit) and workbench | Field Pack | Field Pack | Field Pack |
-| E | Interact with targeted object, scan crystals, greet drones, sit in command chair (E again stands up), or enter rover | Scan nearby targets or get out | Download KSO-R4 telemetry (when close) | Recalibrate a hull sensor node (or the airlock) |
+| E | Interact with targeted object, scan crystals, greet drones, sit in command chair (E again stands up), or enter rover / speeder | Scan nearby targets or get out | Download KSO-R4 telemetry (when close) | Recalibrate a hull sensor node (or the airlock) |
+| J | Summon Zephyr-9 hover speeder bike ahead outdoors | | | |
 | Q | 3D radar pulse scanner (marks nearby unscanned crystals) | Ground radar pulse | Orbital range pulse | Ping nearest node |
 | F | Take the pilot seat when in the cockpit | | Engage Shearwater docking autopilot (in corridor) or leave seat when landed/docked | Return to the airlock |
 | G | Catch a shooting star (reticle on its head) | Catch a shooting star | Catch a shooting star | Catch a shooting star |

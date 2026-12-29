@@ -98,6 +98,7 @@ function collectStaticGraph(entryRel) {
     'src/fungal.js',
     'src/staticHull.js',
     'src/vehicles.js',
+    'src/speeder.js',
     'src/surfaceFlight.js',
   ];
   const leaked = mustBeDeferred.filter((m) => graph.has(m));

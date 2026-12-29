@@ -213,7 +213,7 @@ let saveClearedExternally = false; // another tab erased the expedition: see cod
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight;
-let rover, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -378,6 +378,10 @@ function setRealm(camY) {
   outside.skyRig.visible = home && (!surfaceVis || outVis);
   roverParts.group.visible = outVis;
   if (roverParts.dustMesh) roverParts.dustMesh.visible = outVis;
+  if (speederParts) {
+    speederParts.group.visible = outVis;
+    if (speederParts.dustMesh) speederParts.dustMesh.visible = outVis;
+  }
   if (exoFx) exoFx.group.visible = outVis;
   if (frontier) frontier.group.visible = outVis;
   if (weather) weather.group.visible = outVis;
@@ -454,9 +458,22 @@ const LEVIATHAN_SUN = 0.05;
 const sunNow = () => lerp(settings.sun, Math.min(settings.sun, LEVIATHAN_SUN), duskMix * duskMix * (3 - 2 * duskMix));
 
 // Lights the sky for the sun as it stands now, dusk included.
+const _atmoDay = new THREE.Color(0xf5c9a4);
+const _atmoDusk = new THREE.Color(0xe4a8cc);
+const _atmoNight = new THREE.Color(0x3e4c7a);
+const _rimDay = new THREE.Color(0xffe3b0);
+const _rimNight = new THREE.Color(0x8ef4ff);
 function applySky() {
-  const horizon = outside.setSun(sunNow());
+  const s = sunNow();
+  const horizon = outside.setSun(s);
   if (orbitBackdrop) orbitBackdrop.userData.uSunDir.value.copy(outside.sunDir);
+  if (post?.uniforms?.uAtmoColor) {
+    if (s >= 0.35) post.uniforms.uAtmoColor.value.lerpColors(_atmoDusk, _atmoDay, clamp((s - 0.35) / 0.55, 0, 1));
+    else post.uniforms.uAtmoColor.value.lerpColors(_atmoNight, _atmoDusk, clamp(s / 0.35, 0, 1));
+  }
+  if (toon?.uniforms?.uRimColor) {
+    toon.uniforms.uRimColor.value.lerpColors(_rimNight, _rimDay, clamp(s / 0.35, 0, 1));
+  }
   return horizon;
 }
 
@@ -670,6 +687,63 @@ function inShip() {
 function nearRover(maxDist = 5.5) {
   return Boolean(rover && controls && controls.pos.y < ABOARD_AT && controls.pos.distanceTo(rover.group.position) < maxDist);
 }
+function nearSpeeder(maxDist = 5.0) {
+  return Boolean(speeder && controls && controls.pos.y < ABOARD_AT && controls.pos.distanceTo(speeder.group.position) < maxDist);
+}
+function activeGroundVehicle() {
+  return controls?.vehicle === speeder && speeder ? speeder : rover;
+}
+function enterSpeeder() {
+  const gen = beginPendingAction();
+  if (!speeder) {
+    const startAboard = Boolean(controls && controls.pos.y > ABOARD_AT);
+    ensureExterior().then(() => {
+      if (!isCurrentAction(gen)) return;
+      if (!speeder || !controls || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal?.() || controls.frozen) return;
+      if (controls.mode !== 'walk' || (controls.pos.y > ABOARD_AT) !== startAboard) return;
+      if (!nearSpeeder(6.5)) return;
+      enterSpeeder();
+    }, (err) => {
+      console.warn('Exterior systems load failed:', err);
+      if (isCurrentAction(gen) && !menu?.titleOpen && !fade) ui.flash('Could not load speeder controls — try again.');
+    });
+    return;
+  }
+  settings.mode = 'walk'; ui.sync();
+  controls.setMode('drive', speeder);
+  ui.setHint(hintText());
+  ui.flash('Zephyr-9 Speeder online · boost, carve-drift, repulsor hop & twin pulse cannons ready');
+}
+function summonSpeeder() {
+  if (!controls || controls.frozen || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal?.()) return;
+  if (controls.mode !== 'walk' || camera.position.y > SPACE_AT || !inOpen()) {
+    ui.flash('Step outside on Serath to summon the Zephyr-9 Speeder');
+    return;
+  }
+  const gen = beginPendingAction();
+  if (!speeder) {
+    ensureExterior().then(() => {
+      if (!isCurrentAction(gen) || !speeder) return;
+      summonSpeeder();
+    }, (err) => {
+      console.warn('Speeder load failed:', err);
+      ui.flash('Could not load Zephyr-9 Speeder — try again.');
+    });
+    return;
+  }
+  const fx = -Math.sin(controls.yaw), fz = -Math.cos(controls.yaw);
+  let sx = controls.pos.x + fx * 6.5;
+  let sz = controls.pos.z + fz * 6.5;
+  if (!controls.free(sx, sz, 1.5, speeder.group)) {
+    sx = controls.pos.x + fx * 4.0;
+    sz = controls.pos.z + fz * 4.0;
+  }
+  const heading = Math.atan2(-fz, fx) + Math.PI * 0.5;
+  speeder.summon(sx, sz, heading);
+  sound?.play('speederSummon', { gain: 0.85 });
+  gamepad?.rumble(0.3, 0.55, 140);
+  ui.flash('Zephyr-9 Speeder materialized ahead');
+}
 function nearShipOutside(maxDist = 14) {
   if (!ship?.group?.visible || !controls || inShip()) return false;
   return Math.abs(controls.pos.y - ship.group.position.y) < 8
@@ -724,12 +798,25 @@ function wayHomeText() {
 }
 function leaveVehicle() {
   if (controls.mode === 'drive') {
-    const spot = rover.exitSpot();
-    spot.y = controls.floorAt(spot.x, spot.z, { vehicle: true, near: rover.group.position.y }) ?? rover.group.position.y;
-    rover.park();
+    const veh = activeGroundVehicle();
+    const isBike = Boolean(veh?.isSpeeder);
+    const launchSpd = isBike ? veh.speed : 0;
+    const fwd = veh.forward;
+    const spot = veh.exitSpot();
+    spot.y = controls.floorAt(spot.x, spot.z, { vehicle: true, near: veh.group.position.y }) ?? veh.group.position.y;
+    veh.park();
     ui.setRoverGauge(null);
     controls.setMode('walk');
-    controls.teleport(spot, yawFacing(rover.forward), 0);
+    if (isBike && launchSpd > 10) {
+      const carry = Math.min(20, launchSpd * 0.65);
+      controls.launch(spot, yawFacing(fwd), fwd.x * carry, 8.2, fwd.z * carry);
+      controls.addParkourFlow?.('SPEEDER LAUNCH', 2);
+      exoFx?.triggerDash(spot, fwd.x, fwd.z);
+      sound?.play('exoSlideJump', { gain: 0.85, pitch: 1.12 });
+      ui.showStyle('SPEEDER LAUNCH', '+AERIAL MOMENTUM', 'cyan');
+    } else {
+      controls.teleport(spot, yawFacing(fwd), 0);
+    }
   } else if (controls.mode === 'fly') {
     if (shuttle.autopilot) return;
     if (!shuttle.landed) { ui.flash(deepSpace?.active ? wayHomeText() : 'Land first: slow down and settle onto the pad or dock at the Shearwater'); return; }
@@ -949,7 +1036,8 @@ function toggleVehicle(kind) {
   }
   if (controls.mode !== 'walk') return;
   if (kind === 'rover') {
-    if (nearRover(5.5)) enterRover();
+    if (nearSpeeder(5.0)) enterSpeeder();
+    else if (nearRover(5.5)) enterRover();
     else if (inShip()) takeControls();
     else if (nearShipOutside(12)) {
       sound.play('door', { gain: 0.7 });
@@ -1042,6 +1130,7 @@ function fallbackPrompt() {
   if (controls.mode === 'walk') {
     if (inCockpit()) return { key: 'F', label: padKeys('PILOT IBIS-7 SHUTTLE (OR E)') };
     if (inShip()) return { key: 'F', label: 'TAKE IBIS-7 PILOT SEAT' };
+    if (nearSpeeder(5.0)) return { key: 'E', label: 'MOUNT ZEPHYR-9 SPEEDER' };
     if (nearRover(5.0)) return { key: 'E', label: 'BOARD & DRIVE ROVER' };
     const pad = activePad();
     if (pad === 'pod') return { key: 'T', label: 'TRANSIT TO SHEARWATER' };
@@ -1247,6 +1336,7 @@ function actionFor() {
   if (pad === 'pod') return { label: 'TRANSIT', run: () => goTo('starship') };
   if (pad === 'starship') return { label: 'TRANSIT', run: () => goTo('podPad') };
   if (pad === 'lift') return { label: 'LIFT', run: rideLift };
+  if (nearSpeeder(5.2)) return { label: 'MOUNT', run: () => enterSpeeder() };
   if (nearRover(5.5)) return { label: 'ENTER', run: () => toggleVehicle('rover') };
   if (inCockpit() || inShip()) return { label: 'SEAT', run: () => toggleVehicle('ship') };
   return null;
@@ -2068,6 +2158,7 @@ const exteriorLoader = createModuleLoader(
     import('./weather.js'),
     import('./exoFx.js'),
     import('./vehicles.js'),
+    import('./speeder.js'),
   ]).then(([
     { Meadow },
     { Deposits },
@@ -2081,6 +2172,7 @@ const exteriorLoader = createModuleLoader(
     { SerathWeather },
     { ExoFx },
     { Rover, Shuttle },
+    { buildSpeeder, SpeederBike },
   ]) => {
     runStagedExteriorMount({
       scene,
@@ -2101,6 +2193,46 @@ const exteriorLoader = createModuleLoader(
           free: (x, z, m, skip) => controls.free(x, z, m, skip),
           flightObstacles: () => deepSpace?.active ? null : flightObstacles,
         };
+        const nextSpeederParts = buildSpeeder(scene, mats, new THREE.Vector3(-4, groundHeight(-4, -24), -24), { lightPool });
+        SunShadow.mark(nextSpeederParts.group);
+        const nextSpeeder = new SpeederBike(nextSpeederParts, world, {
+          onEvent: (ev, data) => {
+            if (ev === 'jump') { sound?.play('speederHop', { gain: 0.85 }); gamepad?.rumble(0.32, 0.5, 110); }
+            else if (ev === 'land') {
+              const g = clamp(0.45 + (data?.impact ?? 6) * 0.045, 0.4, 0.9);
+              sound?.play('roverLand', { gain: g, pitch: 1.2 });
+              gamepad?.rumble(g * 0.5, g * 0.35, 95);
+            } else if (ev === 'boostStart') { sound?.play('speederBoost', { gain: 0.82 }); gamepad?.rumble(0.35, 0.6, 130); }
+            else if (ev === 'driftBoost') {
+              sound?.play('roverDriftBoost', { gain: 0.9, pitch: 1.15 + (data?.power ?? 0.5) * 0.22 });
+              gamepad?.rumble(0.55, 0.72, 165);
+              ui.showStyle('SLINGSHOT BOOST', '+48 M/S TURBO SURGE', 'amber');
+            } else if (ev === 'fire' && gear && data?.origin && data?.dir) {
+              const { foe, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(data.origin, data.dir, data.origin, 85, 0.14);
+              gear.fx.lance(data.origin, endPt, 'speeder', 0.95);
+              if (hit) gear.impact(endPt, data.dir, 'speeder', obstacle, foe ? 'armor' : 'ground', 0.95);
+              sound?.play('speederCannon', { gain: 0.52, pitch: 0.95 + Math.random() * 0.14 });
+              gamepad?.rumble(0.14, 0.22, 45);
+              if (foe) {
+                const dmg = foe.crit ? 26 : 16;
+                wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: data.dir, point: endPt });
+                kitHud?.hitMark?.(Boolean(foe.crit));
+                kitHud?.damagePop?.(dmg, { crit: Boolean(foe.crit) });
+                if (foe.warden.primed > 0) gear._shatter?.(foe.warden);
+              } else if (geoHit) {
+                worldEvents.damageGeode(geoHit.geode, 18, pack, (it, q) => kitHud?.gain?.(it, q));
+                kitHud?.hitMark?.(true);
+              } else if (dep) {
+                if (dep.vault) wardens.provoke(dep.vault);
+                const take = Math.min(3, pack.room(dep.item));
+                if (take > 0) {
+                  const got = deposits.take(dep, take);
+                  if (got > 0) gear.bankOre(dep.item, got);
+                }
+              }
+            }
+          },
+        });
         const nextRover = new Rover(roverParts.group, roverParts.wheels, world, {
           headlightGroup: roverParts.headlights,
           headLight: roverParts.headLight,
@@ -2257,7 +2389,7 @@ const exteriorLoader = createModuleLoader(
         });
         const nextGear = new Gear(scene, {
           mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion, lightPool,
-          solids: [propsGroup, outside.group, nextDeposits.group, roomGroup, hallGroup, ship.group, roverParts.group],
+          solids: [propsGroup, outside.group, nextDeposits.group, roomGroup, hallGroup, ship.group, roverParts.group, nextSpeederParts.group],
           ground: terrainAtFn,
           flash: (text) => ui.flash(text),
           on: {
@@ -2283,7 +2415,7 @@ const exteriorLoader = createModuleLoader(
             opened: cacheOpened,
           },
         });
-        controls.obstacles.push(...nextDeposits.obstacles, ...nextGear.obstacles);
+        controls.obstacles.push(...nextDeposits.obstacles, ...nextGear.obstacles, nextSpeederParts.obstacle);
         for (const root of [nextDeposits.group, nextGear.sites]) SunShadow.mark(root);
         const nextFrontier = new FrontierWonders(scene, { mats, ground: groundHeight });
         controls.obstacles.push(...nextFrontier.obstacles);
@@ -2322,7 +2454,7 @@ const exteriorLoader = createModuleLoader(
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
-          rover: nextRover, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
+          rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
           wardens: nextWardens, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner,
           weather: nextWeather, exoFx: nextExoFx,
@@ -2330,7 +2462,7 @@ const exteriorLoader = createModuleLoader(
       },
       publish: (staged) => {
         ({
-          rover, shuttle, meadow, deposits, wardens, fauna, worldEvents, gear,
+          rover, speeder, speederParts, shuttle, meadow, deposits, wardens, fauna, worldEvents, gear,
           frontier, biomes, visorScanner, weather, exoFx,
         } = staged);
       },
@@ -2345,7 +2477,11 @@ const exteriorLoader = createModuleLoader(
         exteriorLoaded = true;
       },
       unpublish: () => {
-        rover = shuttle = meadow = deposits = wardens = fauna = worldEvents = null;
+        if (speederParts) {
+          scene.remove(speederParts.group);
+          if (speederParts.dustMesh) scene.remove(speederParts.dustMesh);
+        }
+        rover = speeder = speederParts = shuttle = meadow = deposits = wardens = fauna = worldEvents = null;
         gear = frontier = biomes = visorScanner = weather = exoFx = null;
         exteriorLoaded = false;
       },
@@ -2510,6 +2646,7 @@ function syncWorldFromCodex() {
 // its headlights on) is worse than a missing reset, not better.
 function parkVehicles() {
   rover?.reset();
+  speeder?.reset();
   shuttle?.reset();
   ship?.resetFlightFx?.();
   ship?.setDeployed(shuttle?.gearOpen ?? 1);
@@ -3136,6 +3273,7 @@ function getWaypoints() {
     { id: 'outpost', label: 'KESTREL PAD', pos: new THREE.Vector3(PAD.x, PAD.top, PAD.z), kind: 'poi', realm: 'surface' },
     { id: 'camp', label: 'CAMP 04', pos: new THREE.Vector3(outside.camp.x, outside.camp.y, outside.camp.z), kind: 'poi', realm: 'surface' },
     { id: 'rover', label: 'ROVER', pos: roverParts.group.position, kind: 'poi', realm: 'surface' },
+    ...(speeder ? [{ id: 'speeder', label: 'ZEPHYR-9', pos: speeder.group.position, kind: 'poi', realm: 'surface' }] : []),
     { id: 'shuttle', label: 'IBIS-7', pos: ship.group.position, kind: 'poi', realm: 'both' },
     ...(spaceCombat?.flagship.alive ? [{ id: 'bellwether', label: 'THE BELLWETHER', pos: spaceCombat.flagship.pos, kind: 'crystal', realm: 'space' }] : []),
     ...(space?.relay ? [{ id: 'relay', label: 'RELAY R4', pos: space.relay.position, kind: 'crystal', realm: 'space' }] : []),
@@ -3394,6 +3532,17 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
     things.set(item.id, item);
   };
   if (extGear) {
+    if (speederParts) {
+      const _spPos = new THREE.Vector3();
+      addItem({
+        id: 'speederBoard',
+        pos: () => speederParts.group.localToWorld(_spPos.set(0, 1.15, 0)),
+        radius: 2.2, maxDist: 5.5, minDot: 0.7, realm: 'surface', modes: ['walk'],
+        key: 'E',
+        label: 'MOUNT ZEPHYR-9 SPEEDER', action: 'MOUNT',
+        onInteract: () => enterSpeeder(),
+      });
+    }
     for (const c of extGear.caches) {
       addItem({
         id: `cache-${c.id}`,
@@ -4114,6 +4263,7 @@ async function build() {
       controls.touchSlideQueued = true;
     },
     onVent: ventTool,
+    onSummonBike: summonSpeeder,
     onVisor: () => { if (controls && !controls.frozen && visorAllowed()) controls.adsTouch = !controls.adsTouch; },
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
@@ -4778,6 +4928,25 @@ async function build() {
     } else if (ev === 'slamStart') {
       sound.play('exoSlamStart', { gain: 0.7 });
       gamepad?.rumble(0.3, 0.25, 80);
+    } else if (ev === 'mantle') {
+      exoFx?.triggerWallSpark(data.pos, 1);
+      sound.play(data.vault ? 'parkourVault' : 'parkourMantle', { gain: 0.72 });
+      gamepad?.rumble(0.24, 0.35, 85);
+      ui.showStyle(data.vault ? 'VAULT' : 'MANTLE', '+FLOW', 'cyan');
+    } else if (ev === 'wallRunStart') {
+      exoFx?.triggerWallSpark(data.pos, data.side);
+      sound.play('wallRunStep', { gain: 0.65, pitch: 1.05 });
+      gamepad?.rumble(0.2, 0.35, 70);
+    } else if (ev === 'wallStep') {
+      exoFx?.triggerWallSpark(data.pos, data.side);
+      sound.play('wallRunStep', { gain: 0.45, pitch: 0.94 + Math.random() * 0.16 });
+    } else if (ev === 'wallKick') {
+      exoFx?.triggerDash(data.pos, -Math.sin(controls.yaw), -Math.cos(controls.yaw));
+      sound.play('wallKick', { gain: 0.8 });
+      gamepad?.rumble(0.36, 0.55, 110);
+      ui.showStyle('WALL-KICK', '+AERIAL FLOW', 'cyan');
+    } else if (ev === 'flow' && (data.flow === 3 || data.flow === 5)) {
+      ui.showStyle(`FLOW ×${data.flow}`, data.flow === 5 ? 'MAX SPEED & +40% CRIT' : '+SPEED & +CRIT', data.flow === 5 ? 'amber' : 'cyan');
     } else if (ev === 'slamLand') {
       exoFx?.triggerSlam(data.pos, data.power);
       shake = Math.max(shake, 0.24 * Math.min(1.5, data.power));
@@ -4911,6 +5080,7 @@ async function build() {
       if (!gear?.thermalVent()) cycleTool();
     }
     if (e.code === 'KeyG' && !e.repeat) catchMeteor();
+    if (e.code === 'KeyJ' && !e.repeat) summonSpeeder();
     if (e.code === 'KeyF' && !e.repeat) {
       if (controls.mode === 'eva') endEva();
       else if (controls.mode === 'ride') leapOff();
@@ -4919,9 +5089,10 @@ async function build() {
     if (e.code === 'KeyQ' && !e.repeat) triggerRadarPulse();
     if (e.code === 'KeyL' && !e.repeat) {
       if (controls.mode === 'drive') {
-        const on = rover.toggleHeadlights();
+        const veh = activeGroundVehicle();
+        const on = veh.toggleHeadlights();
         sound.play('chime', { gain: 0.5, pitch: on ? 1.2 : 0.8 });
-        ui.flash(on ? 'Rover headlights ON' : 'Rover headlights OFF');
+        ui.flash(`${veh.isSpeeder ? 'Speeder' : 'Rover'} headlights ${on ? 'ON' : 'OFF'}`);
       } else if (controls.mode === 'fly') {
         const on = shuttle.toggleSpotlight();
         sound.play('shutter', { gain: 0.35, pitch: on ? 1.1 : 0.88 });
@@ -5706,6 +5877,7 @@ function updateSurface(dt, t) {
   if (collide) {
     if (outdoors) _faunaColliders.push(controls.pos);
     if (rover && (controls.mode === 'drive' || Math.abs(rover.speed) > 0.05 || rover.airborne)) _faunaColliders.push(rover.group.position);
+    if (speeder && (controls.vehicle === speeder || Math.abs(speeder.speed) > 0.05 || speeder.airborne)) _faunaColliders.push(speeder.group.position);
     if (shuttle && (controls.mode === 'fly' || !shuttle.landed)) _faunaColliders.push(shuttle.group.position);
   }
   fauna?.update(awake && faunaVisible ? dt : 0, t, {
@@ -5761,23 +5933,31 @@ function updateSurface(dt, t) {
     controls.dashTimer > 0
     || controls.sliding
     || controls.slamming
+    || controls.mantling
+    || (controls.wallRunSide || 0) !== 0
+    || (controls.parkourFlow || 0) > 0
     || controls.jetting
     || controls.jetFlight
     || controls.dashCharges < controls.dashMax - 0.02
   );
   const exoState = controls.slamming
     ? { tag: 'SLAM', kind: 'slam' }
-    : controls.dashTimer > 0
-      ? { tag: 'DASH', kind: 'dash' }
-      : controls.sliding
-        ? { tag: 'SLIDE', kind: 'slide' }
-        : controls.jetting
-          ? { tag: 'JET', kind: 'slide' }
-          : { tag: '', kind: '' };
+    : controls.mantling
+      ? { tag: 'VAULT', kind: 'dash' }
+      : (controls.wallRunSide || 0) !== 0
+        ? { tag: 'WALL-RUN', kind: 'slide' }
+        : controls.dashTimer > 0
+          ? { tag: 'DASH', kind: 'dash' }
+          : controls.sliding
+            ? { tag: 'SLIDE', kind: 'slide' }
+            : controls.jetting
+              ? { tag: 'JET', kind: 'slide' }
+              : { tag: '', kind: '' };
   ui.setExoGauge(exoShow ? {
     charges: controls.dashCharges,
     max: controls.dashMax,
-    hot: controls.dashTimer > 0 || controls.slamming || controls.sliding,
+    hot: controls.dashTimer > 0 || controls.slamming || controls.sliding || (controls.wallRunSide || 0) !== 0,
+    flow: controls.parkourFlow || 0,
     ...exoState,
   } : null);
   exoFx?.update(awake && !fade ? dt : 0, {
@@ -5793,7 +5973,7 @@ function updateSurface(dt, t) {
     outdoors: outdoorFx,
     camera,
     controls: awake && !fade ? controls : null,
-    rover: awake && !fade && controls.mode === 'drive' ? rover : null,
+    rover: awake && !fade && controls.mode === 'drive' ? activeGroundVehicle() : null,
     onLaunch: (g) => {
       exoFx?.triggerSlam(new THREE.Vector3(g.x, g.y + 0.3, g.z), 0.75);
       sound.play('geyserLaunch', { gain: 0.9 });
@@ -5820,14 +6000,14 @@ function updateSurface(dt, t) {
     worldEvents.update(awake && !fade ? dt : 0, t, {
       enabled: outEvt && !speedrunActive && (controls.mode === 'walk' || controls.mode === 'drive'),
       visible: outside.group.visible,
-      anchor: controls.mode === 'drive' ? rover.group.position : controls.pos,
+      anchor: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
       storm: weather?.state === 'storm',
     });
   }
   // Exocraft Rover Roof-Mounted Pulse/Mining Turret & Turbo Ram!
   if (roverTurretCool > 0) roverTurretCool = Math.max(0, roverTurretCool - dt);
   if (roverRamCool > 0) roverRamCool = Math.max(0, roverRamCool - dt);
-  if (controls.mode === 'drive' && awake && !fade && !ui.photoMode && roverParts?.turretYaw) {
+  if (controls.mode === 'drive' && !activeGroundVehicle()?.isSpeeder && awake && !fade && !ui.photoMode && roverParts?.turretYaw) {
     camera.getWorldDirection(_camFwd);
     const desiredWorldYaw = Math.atan2(-_camFwd.z, _camFwd.x);
     const roverYaw = (rover.heading ?? 0) + (rover.driftAngle ?? 0);
@@ -5935,17 +6115,20 @@ function updateSurface(dt, t) {
       jetpackMul: weather.jetpackMul,
     } : null);
   }
-  ui.setRoverGauge(controls.mode === 'drive' ? {
-    fuel: rover.boostFuel,
-    hot: rover.boosting || rover.surgeTimer > 0,
-    low: rover.boostLock || rover.boostFuel < 0.22,
-    drift: rover.drifting ? rover.driftCharge : 0,
-    driftReady: rover.drifting && rover.driftCharge >= 0.45,
-  } : null);
+  ui.setRoverGauge(controls.mode === 'drive' ? (() => {
+    const veh = activeGroundVehicle();
+    return {
+      fuel: veh.boostFuel,
+      hot: veh.boosting || veh.surgeTimer > 0,
+      low: veh.boostLock || veh.boostFuel < 0.22,
+      drift: veh.drifting ? veh.driftCharge : 0,
+      driftReady: veh.drifting && veh.driftCharge >= (veh.isSpeeder ? 0.4 : 0.45),
+    };
+  })() : null);
 
   // The field kit & Wardens (Wardens engage both on foot AND when you roll up in the Exocraft Rover!)
   const live = awake && !fade && (controls.mode === 'walk' || controls.mode === 'drive' || controls.mode === 'ride');
-  const wardenTarget = controls.mode === 'drive' ? rover.group.position : controls.pos;
+  const wardenTarget = controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos;
   const wardensInRealm = inAir && !deepSpace?.active;
   const wardensVisible = outside.group.visible;
   wardens?.update(awake && !fade && wardensInRealm ? dt : 0, t, {
@@ -6389,13 +6572,23 @@ function stepSimulation(dt, fadeDt, t) {
   // and shield damage crimson fringe.
   const wantSpeedFx = reducedMotion || ui.photoMode ? 0
     : controls.mode === 'walk'
-      ? Math.max(controls.dashTimer > 0 ? 0.92 : 0, controls.sliding ? 0.48 : 0, controls.slamming ? 0.75 : 0, controls.vel.y > 14 ? 0.65 : 0)
+      ? Math.max(controls.dashTimer > 0 ? 0.92 : 0, controls.sliding ? 0.48 : 0, controls.slamming ? 0.75 : 0, (controls.wallRunSide || 0) !== 0 ? 0.42 : 0, controls.vel.y > 14 ? 0.65 : 0)
       : controls.mode === 'drive'
-        ? Math.max(rover.boosting || rover.surgeTimer > 0 ? 0.72 : 0, clamp((Math.abs(rover.speed) - 18) / 14, 0, 0.45))
+        ? (() => {
+            const veh = activeGroundVehicle();
+            return veh?.isSpeeder
+              ? Math.max(veh.boosting || veh.surgeTimer > 0 ? 0.88 : 0, clamp((Math.abs(veh.speed) - 24) / 22, 0, 0.72))
+              : Math.max(veh.boosting || veh.surgeTimer > 0 ? 0.72 : 0, clamp((Math.abs(veh.speed) - 18) / 14, 0, 0.45));
+          })()
         : controls.mode === 'fly' && !shuttle.landed
           ? Math.max(shuttle.boosting || shuttle.boostTimer > 0 ? 0.95 : 0, clamp((shuttle.speed - 95) / 160, 0, 0.55))
           : 0;
   speedFx = damp(speedFx, wantSpeedFx, 9, dt);
+  const wantAtmo = !ui.photoMode && camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
+    ? 0.36 + (weather?.intensity ?? 0) * 0.24
+    : 0;
+  if (post.uniforms.uAtmo) post.uniforms.uAtmo.value = damp(post.uniforms.uAtmo.value, wantAtmo, 3.5, dt);
+  if (toon?.uniforms?.uRim) toon.uniforms.uRim.value = damp(toon.uniforms.uRim.value, wantAtmo > 0.05 ? 0.42 : 0.18, 4.0, dt);
   const wantVisor = !ui.photoMode && controls.mode === 'walk' && controls.canDrop ? clamp(controls.adsZoom || 0, 0, 1) : 0;
   visorFx = damp(visorFx, wantVisor, 12, dt);
   screenFlash = Math.max(0, screenFlash - dt * 2.8);

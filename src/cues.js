@@ -2554,6 +2554,18 @@ const EXO_CUES = {
   exoSlamStart: { tones: [[0, 0.26, 0.2, 540, 140, 'sawtooth'], [0.02, 0.24, 0.14, 340, 110, 'triangle']], hiss: [[0, 0.28, 0.44, 2400, 520, 'bandpass', 1.2]] },
   exoSlam: { tones: [[0, 0.36, 0.38, 130, 34, 'triangle'], [0, 0.24, 0.26, 76, 28, 'sine'], [0.04, 0.34, 0.16, 392, 587.33]], hiss: [[0, 0.42, 0.6, 1500, 260, 'lowpass', 0.85]] },
   exoSlamHit: { tones: [[0, 0.16, 0.22, 660, 987.77, 'triangle'], [0.05, 0.24, 0.18, 987.77, 1318.5]], hiss: [[0, 0.18, 0.32, 2200, 900, 'bandpass', 1.5]] },
+  parkourVault: { tones: [[0, 0.12, 0.22, 210, 440, 'triangle'], [0.05, 0.1, 0.14, 440, 620]], hiss: [[0, 0.14, 0.35, 1600, 2800, 'bandpass', 1.6]] },
+  parkourMantle: { tones: [[0, 0.14, 0.24, 150, 280, 'triangle'], [0.09, 0.12, 0.18, 280, 420]], hiss: [[0, 0.18, 0.32, 900, 1800, 'bandpass', 1.2]] },
+  wallRunStep: { tones: [[0, 0.08, 0.18, 165, 92, 'triangle']], hiss: [[0, 0.09, 0.34, 1400, 760, 'bandpass', 1.8]] },
+  wallKick: { tones: [[0, 0.16, 0.26, 220, 680, 'triangle'], [0.03, 0.2, 0.18, 493.88, 783.99]], hiss: [[0, 0.22, 0.48, 1200, 3600, 'bandpass', 1.4]] },
+};
+
+// Zephyr-9 hover speeder bike: turbine afterburner, repulsor hop, digistruct summon, pulse cannons.
+const SPEEDER_CUES = {
+  speederBoost: { tones: [[0, 0.28, 0.22, 220, 680, 'sawtooth'], [0.03, 0.34, 0.18, 440, 1080, 'triangle']], hiss: [[0, 0.38, 0.52, 1100, 4200, 'bandpass', 1.5]] },
+  speederHop: { tones: [[0, 0.22, 0.26, 130, 460, 'triangle'], [0.02, 0.24, 0.16, 360, 820, 'sine']], hiss: [[0, 0.3, 0.48, 820, 3000, 'bandpass', 1.2]] },
+  speederSummon: { tones: [[0, 0.16, 0.2, 261.63, 523.25, 'triangle'], [0.12, 0.2, 0.2, 523.25, 783.99, 'sine'], [0.24, 0.35, 0.18, 783.99, 1046.5, 'sine']], hiss: [[0, 0.45, 0.36, 900, 3800, 'bandpass', 2.0]] },
+  speederCannon: { tones: [[0, 0.09, 0.22, 920, 260, 'sawtooth'], [0.01, 0.07, 0.14, 1480, 440, 'triangle']], hiss: [[0, 0.08, 0.24, 2400, 900, 'bandpass', 2.2]] },
 };
 
 // In-station Sky Run arcade cabinet power-up, exit, and medal fanfare.
@@ -2681,7 +2693,7 @@ const HANDLERS = {
   print: printCue,
   holo: holoCue,
   ...COMBAT_FLIGHT_CUES,
-  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...EXO_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
+  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...EXO_CUES, ...SPEEDER_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
 };
 
 export const CUES = Object.fromEntries(Object.entries(HANDLERS).map(([name, build]) => [name, (c) => {
