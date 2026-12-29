@@ -859,12 +859,14 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
     `${pauseAfterDown} -> ${pauseAfterUp}`);
   try {
     for (const { width, height, drawer, scroller } of [
-      { width: 640, height: 400, drawer: true, scroller: 'pauseMenu' },
       { width: 520, height: 700, drawer: true, scroller: 'pauseControls' },
       { width: 1280, height: 800, drawer: false, scroller: 'pauseControls' },
+      { width: 640, height: 400, drawer: true, scroller: 'pauseMenu' },
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       const viewport = `${width}×${height}`;
+      await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `Pause viewport to resize to ${viewport}`);
+      await waitForFrames();
       const table = `document.getElementById('pauseControls')`;
       if (drawer) await click('pauseControlsBtn');
       else await ev(`${table}.scrollTop = 0; ${table}.focus({ preventScroll: true })`);
@@ -878,15 +880,18 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       check(`lifecycle: Pause Controls uses the expected scroll container at ${viewport}`,
         await ev(`getComputedStyle(${table}).overflowY === '${tableScrolls ? 'auto' : 'visible'}'
           && getComputedStyle(${table}).overscrollBehaviorY === '${tableScrolls ? 'contain' : 'auto'}'`));
-      await key('PageDown');
-      await waitFor(`${scrollRegion}.scrollTop > 0`, `PageDown to scroll ${scroller} at ${viewport}`);
-      await key('Home');
-      await waitFor(`${scrollRegion}.scrollTop === 0`, `Home to reset ${scroller} at ${viewport}`);
-      await key('ArrowDown');
-      check(`lifecycle: ArrowDown scrolls ${scroller} with Pause Controls focused at ${viewport}`,
-        await waitFor(`${scrollRegion}.scrollTop > 0`, `ArrowDown to scroll ${scroller} at ${viewport}`)
-          && (await focused()) === 'pauseControls',
-        await focused());
+      for (const code of ['ArrowDown', 'PageDown']) {
+        // Finish Chromium's animated key scroll before resetting the region
+        // or resizing to the next layout.
+        await ev(`window.__pauseScrollEnded = false;
+          ${scrollRegion}.addEventListener('scrollend', () => { window.__pauseScrollEnded = true; }, { once: true });`);
+        await key(code);
+        await waitFor(`window.__pauseScrollEnded && ${scrollRegion}.scrollTop > 0`, `${code} to scroll ${scroller} at ${viewport}`);
+        check(`lifecycle: ${code} scrolls ${scroller} with Pause Controls focused at ${viewport}`,
+          (await focused()) === 'pauseControls', await focused());
+        await ev(`${scrollRegion}.scrollTop = 0`);
+        await waitForFrames();
+      }
       if (drawer) {
         await key('Tab');
         check(`lifecycle: Pause Controls Back is reachable by Tab at ${viewport}`, (await focused()) === 'pauseControlsBack', await focused());
