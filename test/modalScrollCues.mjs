@@ -309,5 +309,57 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     globalThis.document = origDoc;
   }
 }
+{
+  const { Menu } = await import('../src/menu.js');
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  try {
+    let tableOverflowY = 'auto';
+    globalThis.getComputedStyle = () => ({ overflowY: tableOverflowY });
+    const table = { scrollTop: 0, scrollHeight: 920, clientHeight: 540 };
+    const pauseEl = { scrollTop: 0, scrollHeight: 960, clientHeight: 400 };
+    const fakeMenu = {
+      pauseEl,
+      _pauseControlsEl: table,
+      _pauseControlsScroller: Menu.prototype._pauseControlsScroller,
+    };
+    const sendKey = (key, extra = {}) => {
+      let prevented = false;
+      Menu.prototype._handlePauseControlsKeydown.call(fakeMenu, {
+        target: table,
+        key,
+        defaultPrevented: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        preventDefault() { prevented = true; },
+        ...extra,
+      });
+      return prevented;
+    };
+
+    assert.equal(sendKey('ArrowDown'), true, 'ArrowDown scrolls #pauseControls directly');
+    assert.equal(table.scrollTop, 40, 'ArrowDown advances #pauseControls by 40px');
+    assert.equal(sendKey('PageDown'), true, 'PageDown scrolls #pauseControls directly');
+    assert.equal(table.scrollTop, 380, 'PageDown clamps #pauseControls at max scrollTop');
+    assert.equal(sendKey('Home'), true, 'Home resets #pauseControls scrollTop');
+    assert.equal(table.scrollTop, 0, 'Home scrolls #pauseControls to top');
+    assert.equal(sendKey('PageDown', { ctrlKey: true }), false, 'modified PageDown is ignored');
+    assert.equal(table.scrollTop, 0, 'modified PageDown does not scroll #pauseControls');
+
+    // Short/landscape viewport: #pauseControls uses overflow-y: visible so #pauseMenu scrolls instead.
+    tableOverflowY = 'visible';
+    assert.equal(sendKey('ArrowDown'), true, 'ArrowDown scrolls #pauseMenu when #pauseControls is overflow-y: visible');
+    assert.equal(pauseEl.scrollTop, 40, 'ArrowDown advances #pauseMenu by 40px');
+    assert.equal(sendKey('PageDown'), true, 'PageDown scrolls #pauseMenu when #pauseControls is overflow-y: visible');
+    assert.equal(pauseEl.scrollTop, 400, 'PageDown advances #pauseMenu by clientHeight - 40');
+    assert.equal(sendKey('PageUp'), true, 'PageUp scrolls #pauseMenu upward');
+    assert.equal(pauseEl.scrollTop, 40, 'PageUp moves #pauseMenu back up by clientHeight - 40');
+    assert.equal(sendKey('End'), true, 'End scrolls #pauseMenu to bottom');
+    assert.equal(pauseEl.scrollTop, 560, 'End clamps #pauseMenu at max scrollTop');
+  } finally {
+    globalThis.getComputedStyle = origGetComputedStyle;
+  }
+}
 
 console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');
