@@ -1423,7 +1423,8 @@ kbd[hidden] { display: none; }
 .dmg-pop.el-void { color: #d49bff; }
 .dmg-pop.el-arc { color: #7ef6ff; }
 @keyframes dmgWorldFloat { from { opacity: 1; transform: translate(-50%, -50%) scale(1.22); } to { opacity: 0; transform: translate(-50%, -145%) scale(0.88); } }
-.build-hud { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 32; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 14px; border-radius: 14px; background: rgba(22, 16, 36, 0.88); border: 1px solid rgba(126, 246, 255, 0.55); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); max-width: min(94vw, 680px); }
+.build-hud { position: fixed; left: 50%; bottom: max(74px, calc(env(safe-area-inset-bottom) + 64px)); transform: translateX(-50%); z-index: 32; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 14px; border-radius: 14px; background: rgba(22, 16, 36, 0.88); border: 1px solid rgba(126, 246, 255, 0.55); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); max-width: min(94vw, 680px); }
+.build-hud[hidden], .encounter-hud[hidden] { display: none; }
 .build-meta { display: flex; align-items: center; gap: 10px; font-size: 0.78rem; color: #ece6fa; letter-spacing: 0.04em; text-transform: uppercase; }
 .build-meta strong { color: #8ef4ff; font-size: 0.84rem; }
 .build-count { padding: 2px 7px; border-radius: 999px; background: rgba(126, 246, 255, 0.14); color: #bdf6ff; font-variant-numeric: tabular-nums; }
