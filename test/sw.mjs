@@ -64,7 +64,7 @@ function createCacheStorage({ openFails = false, putFails = false, initial = nul
   return { caches: { open, keys, delete: del }, buckets, puts };
 }
 
-function boot({ openFails = false, putFails = false, cacheName = null, cached = null, storage = null } = {}) {
+function boot({ openFails = false, putFails = false, cacheName = null, cached = null, storage = null, activeWorker = null } = {}) {
   const handlers = {};
   const resolvedCache = cacheName || fileCacheName || 'solistation-dev';
   const backing = storage || createCacheStorage({
@@ -74,13 +74,17 @@ function boot({ openFails = false, putFails = false, cacheName = null, cached = 
   });
   const self = {
     location: { href: 'https://x.test/sw.js', origin: 'https://x.test' },
+    registration: { active: activeWorker },
     addEventListener: (t, f) => { handlers[t] = f; },
-    skipWaiting() {}, clients: { claim: async () => { self.claimed = true; } },
+    skippedWaiting: false,
+    skipWaiting() { self.skippedWaiting = true; },
+    clients: { claim: async () => { self.claimed = true; } },
   };
   const ctx = {
     self, URL, Promise, Array, Set, Headers, Response,
     caches: backing.caches,
-    fetch: async (r, opts) => { ctx.fetchOpts = opts; return ctx.nextRes; },
+    fetchCalls: 0,
+    fetch: async (r, opts) => { ctx.fetchCalls++; ctx.fetchOpts = opts; return ctx.nextRes; },
   };
   const code = cacheName ? src.replace(/const CACHE = '[^']+';/, `const CACHE = '${cacheName}';`) : src;
   vm.runInNewContext(code, ctx);
@@ -108,7 +112,8 @@ const isPageCopy = async (got, source) => got !== source
   const h = boot({ openFails: true });
   const live = res(200); h.ctx.nextRes = live;
   const e = fetchEvt(); h.handlers.fetch(e);
-  ok(await isPageCopy(await e.p, live), 'online load survives caches.open failure');
+  const got = await e.p;
+  ok(isRootSw ? await isPageCopy(got, live) : got === live, 'online load survives caches.open failure');
   await Promise.all(e.waits);
 }
 // 206 is not cached; put failure is contained.
@@ -119,19 +124,21 @@ const isPageCopy = async (got, source) => got !== source
   ok(h.puts.length === 0 && e.waits.length === 0, '206 not cached');
   const h2 = boot({ putFails: true });
   h2.ctx.nextRes = res(200);
-  const e2 = fetchEvt(); h2.handlers.fetch(e2); ok(await isPageCopy(await e2.p, h2.ctx.nextRes), '200 returned');
+  const e2 = fetchEvt(); h2.handlers.fetch(e2);
+  const got2 = await e2.p;
+  ok(isRootSw ? await isPageCopy(got2, h2.ctx.nextRes) : got2 === h2.ctx.nextRes, '200 returned');
   await Promise.all(e2.waits); ok(e2.waits.length === 1, 'put kept alive via waitUntil');
 }
-// The server is asked every time; only the page's copy of a cacheable reply is rewritten.
+// Dev mode asks the server every time; only the page's copy of a cacheable reply is rewritten.
 {
   for (const mode of ['cors', 'navigate']) {
-    const h = boot();
+    const h = boot({ cacheName: 'solistation-dev' });
     const live = res(200); h.ctx.nextRes = live;
     const e = fetchEvt('https://x.test/a.js', mode); h.handlers.fetch(e);
     const got = await e.p; await Promise.all(e.waits);
-    ok(h.ctx.fetchOpts?.cache === 'no-cache', `${mode} request uses no-cache`);
-    ok(await isPageCopy(got, live), `${mode} page copy is marked no-cache`);
-    ok(h.buckets.get(fileCacheName).get('https://x.test/a.js') === live, 'offline copy is stored as received');
+    ok(h.ctx.fetchOpts?.cache === 'no-cache', `dev ${mode} request uses no-cache`);
+    ok(await isPageCopy(got, live), `dev ${mode} page copy is marked no-cache`);
+    ok(h.buckets.get('solistation-dev').get('https://x.test/a.js') === live, 'dev offline copy is stored as received');
   }
   for (const [status, type] of [[206, 'basic'], [404, 'basic'], [200, 'cors'], [200, 'opaque'], [0, 'opaqueredirect']]) {
     const h = boot();
@@ -140,6 +147,53 @@ const isPageCopy = async (got, source) => got !== source
     ok(await e.p === live && live.headers.get('Cache-Control') === 'max-age=600', `${status} ${type} passes through unchanged`);
     ok(h.puts.length === 0 && e.waits.length === 0, `${status} ${type} not cached`);
   }
+}
+// Regression guard: stamped production worker must never call fetch on a CacheStorage hit.
+{
+  const cachedHtml = res(200, 'basic', '<html>stamped</html>');
+  const cachedJs = res(200, 'basic', 'export const v = 1;');
+  const h = boot({
+    cacheName: 'solistation-abc123456789',
+    cached: [
+      ['https://x.test/', cachedHtml],
+      ['https://x.test/src/app.js', cachedJs],
+    ],
+  });
+  h.ctx.nextRes = res(200, 'basic', 'should-not-be-fetched');
+  const navEvt = fetchEvt('https://x.test/?resume=1', 'navigate');
+  const jsEvt = fetchEvt('https://x.test/src/app.js', 'cors');
+  h.handlers.fetch(navEvt);
+  h.handlers.fetch(jsEvt);
+  ok(await navEvt.p === cachedHtml, 'prod navigate cache hit ignores search and returns cached response');
+  ok(await jsEvt.p === cachedJs, 'prod asset cache hit returns cached response');
+  ok(h.ctx.fetchCalls === 0, `prod cache hit must not call fetch (called ${h.ctx.fetchCalls} times)`);
+}
+// Stamped production cache miss fetches without no-cache, caches 200 basic, and keeps headers intact.
+{
+  const h = boot({ cacheName: 'solistation-abc123456789' });
+  const live = res(200, 'basic', 'fresh-prod');
+  h.ctx.nextRes = live;
+  const e = fetchEvt('https://x.test/src/fresh.js', 'cors');
+  h.handlers.fetch(e);
+  const got = await e.p;
+  await Promise.all(e.waits);
+  ok(h.ctx.fetchCalls === 1 && h.ctx.fetchOpts === undefined, 'prod cache miss calls fetch(req) without no-cache');
+  ok(got === live && got.headers.get('Cache-Control') === 'max-age=600', 'prod cache miss does not rewrite Cache-Control');
+  ok(h.buckets.get('solistation-abc123456789').get('https://x.test/src/fresh.js') === live, 'prod cache miss stores 200 basic in cache');
+}
+// install lifecycle: prod skips skipWaiting() when an older worker is active; first install and dev call skipWaiting().
+{
+  const prodFirst = boot({ cacheName: 'solistation-abc123456789', activeWorker: null });
+  prodFirst.handlers.install();
+  ok(prodFirst.self.skippedWaiting === true, 'prod first install calls skipWaiting()');
+
+  const prodUpdate = boot({ cacheName: 'solistation-def987654321', activeWorker: { state: 'activated' } });
+  prodUpdate.handlers.install();
+  ok(prodUpdate.self.skippedWaiting === false, 'prod update skips skipWaiting() when older worker is active');
+
+  const devUpdate = boot({ cacheName: 'solistation-dev', activeWorker: { state: 'activated' } });
+  devUpdate.handlers.install();
+  ok(devUpdate.self.skippedWaiting === true, 'dev mode calls skipWaiting() even with active worker');
 }
 // Offline with broken CacheStorage rethrows the network error.
 {
@@ -216,7 +270,7 @@ const isPageCopy = async (got, source) => got !== source
 {
   const stale = res(200);
   const live = res(200, 'basic', 'live');
-  const h = boot({ cached: [['https://x.test/app.js', stale]] });
+  const h = boot({ cacheName: 'solistation-dev', cached: [['https://x.test/app.js', stale]] });
   h.ctx.nextRes = live;
   const e = fetchEvt('https://x.test/app.js', 'cors');
   h.handlers.fetch(e);
@@ -247,7 +301,9 @@ const isPageCopy = async (got, source) => got !== source
 
   let server = releaseA;
   let online = true;
+  let networkFetches = 0;
   const serve = async (reqOrUrl) => {
+    networkFetches++;
     if (!online) throw new Error('offline');
     const url = typeof reqOrUrl === 'string' ? reqOrUrl : reqOrUrl.url;
     const hit = server.get(url);
@@ -267,35 +323,41 @@ const isPageCopy = async (got, source) => got !== source
   const cacheA = storage.buckets.get('solistation-releaseA0001');
   ok(cacheA?.size === 3, `Release A warm cache populated (${cacheA?.size})`);
 
-  // Offline fallback while on Release A serves consistent Release A HTML (ignoring search) and JS.
+  // Offline while on Release A serves consistent Release A HTML (ignoring search) and JS from cache.
   online = false;
+  networkFetches = 0;
   const offNavA = fetchEvt('https://x.test/?resume=1', 'navigate');
   const offModA = fetchEvt('https://x.test/src/mod.js', 'cors');
   workerA.handlers.fetch(offNavA);
   workerA.handlers.fetch(offModA);
-  ok(releaseOf(await offNavA.p) === 'A', 'Release A offline navigation falls back to cached v1');
-  ok(releaseOf(await offModA.p) === 'A', 'Release A offline module falls back to cached v1');
-  ok((await offNavA.p).headers.get('Cache-Control') === 'no-cache', 'offline copy is marked no-cache');
+  ok(releaseOf(await offNavA.p) === 'A', 'Release A offline navigation serves cached v1');
+  ok(releaseOf(await offModA.p) === 'A', 'Release A offline module serves cached v1');
+  ok(networkFetches === 0, 'Release A offline cache-first does not touch network');
   online = true;
 
   // 2. Release B deploys while Worker A is STILL controlling the warm client (pre-activation).
+  // Worker B installs in the background without skipWaiting() because Worker A is active,
+  // and Worker A continues serving a consistent Release A graph from its stamped cache.
   server = releaseB;
+  const workerB = boot({ cacheName: 'solistation-releaseB0002', storage, activeWorker: workerA.self });
+  workerB.handlers.install();
+  ok(workerB.self.skippedWaiting === false, 'Worker B waits instead of claiming active Release A client mid-load');
+
+  networkFetches = 0;
   const preActivateReqs = [
     fetchEvt('https://x.test/', 'navigate'),
     fetchEvt('https://x.test/src/main.js', 'cors'),
     fetchEvt('https://x.test/src/mod.js', 'cors'),
-    fetchEvt('https://x.test/src/newMod.js', 'cors'),
   ];
   for (const e of preActivateReqs) workerA.handlers.fetch(e);
   const preActivateRes = await Promise.all(preActivateReqs.map((e) => e.p));
   await Promise.all(preActivateReqs.flatMap((e) => e.waits));
   ok(
-    preActivateRes.every((r) => releaseOf(r) === 'B'),
-    `warm client under Worker A loads consistent Release B graph (${preActivateRes.map(releaseOf).join(',')})`,
+    preActivateRes.every((r) => releaseOf(r) === 'A') && networkFetches === 0,
+    `warm client under Worker A serves consistent cached Release A graph (${preActivateRes.map(releaseOf).join(',')}, fetches=${networkFetches})`,
   );
 
-  // 3. Worker B activates, deletes Release A's cache bucket, claims clients, and precaches Release B.
-  const workerB = boot({ cacheName: 'solistation-releaseB0002', storage });
+  // 3. Worker B activates on next visit, deletes Release A's cache bucket, claims clients, and precaches Release B.
   let inFlightB = 0;
   let maxInFlightB = 0;
   const modesB = [];
@@ -324,8 +386,9 @@ const isPageCopy = async (got, source) => got !== source
   ok(storage.buckets.get('solistation-releaseB0002')?.size === 4, 'Worker B precaches all Release B assets');
   ok(maxInFlightB <= 4 && modesB.every((m) => m === 'force-cache'), 'Worker B precache stays bounded and force-cache');
 
-  // 4. Going offline after Release B transition serves consistent Release B HTML and modules.
+  // 4. Warm reload / going offline after Release B transition serves consistent Release B HTML and modules from cache.
   online = false;
+  networkFetches = 0;
   const offBReqs = [
     fetchEvt('https://x.test/?offline=1', 'navigate'),
     fetchEvt('https://x.test/src/main.js', 'cors'),
@@ -335,8 +398,8 @@ const isPageCopy = async (got, source) => got !== source
   for (const e of offBReqs) workerB.handlers.fetch(e);
   const offBRes = await Promise.all(offBReqs.map((e) => e.p));
   ok(
-    offBRes.every((r) => releaseOf(r) === 'B'),
-    `offline fallback after transition serves consistent Release B graph (${offBRes.map(releaseOf).join(',')})`,
+    offBRes.every((r) => releaseOf(r) === 'B') && networkFetches === 0,
+    `cached Release B graph served consistently without network (${offBRes.map(releaseOf).join(',')}, fetches=${networkFetches})`,
   );
 }
 // Prod mode cache miss respects 206 / opaque exclusion.
