@@ -1122,4 +1122,91 @@ if (process.platform !== 'win32') {
   }
 }
 
+// 24. checkStagedFiles skips git cat-file blob reads for binary extensions and skipped dirs
+//     that need no code/shell/EditorConfig validation, avoiding ENOBUFS on oversized assets
+//     while retaining mode validation and code/shell/EditorConfig checks.
+{
+  const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-oversized-blob-'));
+  try {
+    const g = (args, opts = {}) =>
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: gitRoot,
+        encoding: 'utf8',
+        ...opts,
+      });
+    assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, 'package.json'), '{"type":"module"}\n');
+    writeFileSync(join(gitRoot, '.editorconfig'), SAMPLE_EDITORCONFIG);
+    assert.equal(g(['add', 'package.json', '.editorconfig']).status, 0);
+    assert.equal(g(['commit', '-m', 'init']).status, 0);
+
+    mkdirSync(join(gitRoot, 'media'), { recursive: true });
+    mkdirSync(join(gitRoot, 'vendor'), { recursive: true });
+    mkdirSync(join(gitRoot, 'src'), { recursive: true });
+
+    // Create blobs larger than our test blobMaxBuffer (1024 bytes) to simulate >64 MiB assets.
+    const oversizedPayload = Buffer.alloc(4096, 0x41);
+    writeFileSync(join(gitRoot, 'media/huge.mp4'), oversizedPayload);
+    writeFileSync(join(gitRoot, 'media/HUGE.GLB'), oversizedPayload);
+    writeFileSync(join(gitRoot, 'vendor/huge.dat'), oversizedPayload);
+    writeFileSync(join(gitRoot, 'vendor/huge.sh'), `#!/usr/bin/env sh\n# ${'x'.repeat(4096)}\nif [;\n`);
+    writeFileSync(join(gitRoot, 'src/ok.js'), 'export const ok = 1;\n');
+    assert.equal(
+      g(['add', 'media/huge.mp4', 'media/HUGE.GLB', 'vendor/huge.dat', 'vendor/huge.sh', 'src/ok.js']).status,
+      0,
+    );
+
+    const oversizedSkipErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.deepEqual(
+      oversizedSkipErrs,
+      [],
+      `oversized binary/skipped blobs must not trigger ENOBUFS:\n${oversizedSkipErrs.join('\n')}`,
+    );
+
+    // Also prove git cat-file is never invoked for binary/skipped blobs by removing their loose objects.
+    for (const relPath of ['media/huge.mp4', 'media/HUGE.GLB', 'vendor/huge.dat', 'vendor/huge.sh']) {
+      const oid = g(['rev-parse', `:${relPath}`]).stdout.trim();
+      rmSync(join(gitRoot, '.git', 'objects', oid.slice(0, 2), oid.slice(2)), { force: true });
+    }
+    const noReadErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.deepEqual(
+      noReadErrs,
+      [],
+      `binary/skipped blobs must not be loaded from git object store:\n${noReadErrs.join('\n')}`,
+    );
+
+    // Confirm mode validation is still enforced on binary/skipped paths (reject symlink mode 120000).
+    const dummyOid = g(['rev-parse', 'HEAD:package.json']).stdout.trim();
+    assert.equal(
+      g(['update-index', '--add', '--cacheinfo', `120000,${dummyOid},media/link.glb`]).status,
+      0,
+    );
+    assert.equal(
+      g(['update-index', '--add', '--cacheinfo', `120000,${dummyOid},vendor/link.dat`]).status,
+      0,
+    );
+    const modeErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.ok(
+      modeErrs.some((e) => e.includes('media/link.glb: unsupported index mode 120000')),
+      `expected symlink mode error for media/link.glb, got:\n${modeErrs.join('\n')}`,
+    );
+    assert.ok(
+      modeErrs.some((e) => e.includes('vendor/link.dat: unsupported index mode 120000')),
+      `expected symlink mode error for vendor/link.dat, got:\n${modeErrs.join('\n')}`,
+    );
+    assert.equal(g(['rm', '--cached', 'media/link.glb', 'vendor/link.dat']).status, 0);
+
+    // Confirm our blobMaxBuffer harness genuinely hits ENOBUFS when a path DOES require content.
+    writeFileSync(join(gitRoot, 'src/oversized.txt'), `${'a'.repeat(4096)}\n`);
+    assert.equal(g(['add', 'src/oversized.txt']).status, 0);
+    const enobufsErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.ok(
+      enobufsErrs.some((e) => e.includes('src/oversized.txt: failed to read index blob') && e.includes('ENOBUFS')),
+      `expected ENOBUFS for oversized text file requiring EditorConfig, got:\n${enobufsErrs.join('\n')}`,
+    );
+  } finally {
+    rmSync(gitRoot, { recursive: true, force: true });
+  }
+}
+
 console.log('check.mjs static checker tests ok');

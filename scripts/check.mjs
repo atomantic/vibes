@@ -1510,6 +1510,7 @@ export async function checkStagedFiles({
   pythonBin = 'python3',
   shBin = 'sh',
   platform = process.platform,
+  blobMaxBuffer = 64 * 1024 * 1024,
 } = {}) {
   const localErrors = [];
 
@@ -1584,7 +1585,7 @@ export async function checkStagedFiles({
     const catRes = spawnSync('git', ['cat-file', 'blob', oid], {
       cwd: repoRoot,
       env,
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: blobMaxBuffer,
     });
     if (catRes.error || catRes.status !== 0) {
       const detail = catRes.error
@@ -1674,20 +1675,28 @@ export async function checkStagedFiles({
         localErrors.push(`${relPath}: git hook must be executable (index mode ${mode}, expected 100755)`);
       }
 
+      const skippedDir = isInSkipDir(relPath);
+      const isBinaryExt = BINARY_EXTENSIONS.has(extname(relPath.replace(/\\/g, '/')).toLowerCase());
+      const needsEditorConfig = !skippedDir && !isBinaryExt;
+      const isShellScript = isHook || (!skippedDir && relPath.toLowerCase().endsWith('.sh'));
+      const needsCodeSyntax = !isShellScript && isCodeSyntaxFile(relPath);
+
+      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax) {
+        continue;
+      }
+
       const blob = readBlob(oid);
       if (!blob.ok) {
         localErrors.push(`${relPath}: failed to read index blob ${oid}: ${blob.error}`);
         continue;
       }
 
-      const skippedDir = isInSkipDir(relPath);
-      if (!skippedDir) {
+      if (needsEditorConfig) {
         validateEditorConfigBuffer(blob.data, relPath, editorConfigSections, (msg) => {
           localErrors.push(`${relPath}: ${msg}`);
         });
       }
 
-      const isShellScript = isHook || (!skippedDir && relPath.toLowerCase().endsWith('.sh'));
       if (isShellScript) {
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
@@ -1701,7 +1710,7 @@ export async function checkStagedFiles({
             : (shRes.stderr || shRes.stdout || '').trim();
           localErrors.push(`${relPath}: shell syntax check failed${detail ? `\n${detail}` : ''}`);
         }
-      } else if (isCodeSyntaxFile(relPath)) {
+      } else if (needsCodeSyntax) {
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
         targetsToValidate.push(target);
