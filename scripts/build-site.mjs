@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainEntry, parseFlagArgs } from './cli.mjs';
 import { injectIntoSite } from './inject-modulepreload.mjs';
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..');
@@ -202,31 +202,15 @@ export function buildSite({
   return { outDir: resolvedOut, shortSha, cacheName, entries: [...SITE_ENTRIES], modulePreloads };
 }
 
-function parseArgs(argv) {
-  const opts = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--sha' && i + 1 < argv.length) opts.sha = argv[++i];
-    else if (arg === '--out' && i + 1 < argv.length) opts.outDir = argv[++i];
-    else if (arg === '--root' && i + 1 < argv.length) opts.rootDir = argv[++i];
-    else throw new Error(`Unknown argument: ${arg}`);
-  }
-  return opts;
-}
-
-const isMainEntry = (argv1, metaUrl) => {
-  if (!argv1) return false;
-  const selfPath = fileURLToPath(metaUrl);
-  try {
-    return realpathSync(argv1) === realpathSync(selfPath);
-  } catch {
-    return resolve(argv1) === selfPath;
-  }
+const CLI_FLAGS = {
+  '--sha': 'sha',
+  '--out': 'outDir',
+  '--root': 'rootDir',
 };
 
 if (isMainEntry(process.argv[1], import.meta.url)) {
   try {
-    const result = buildSite(parseArgs(process.argv.slice(2)));
+    const result = buildSite(parseFlagArgs(process.argv.slice(2), CLI_FLAGS));
     console.log(`Built ${result.outDir} (${result.entries.length} entries, cache=${result.cacheName})`);
   } catch (err) {
     console.error(`build-site failed: ${err.message}`);
