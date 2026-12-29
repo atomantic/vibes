@@ -4917,10 +4917,16 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   tintGround(groundMat, fieldUniforms);
 
   // sky dome
+  const ridgesBake = paintRidges({
+    deferred: true,
+    onReady: (texture) => {
+      skyUniforms.uRidges.value = texture;
+    },
+  });
   const skyUniforms = {
     uTop: { value: new THREE.Color(0x312068) },
     uMiddle: { value: new THREE.Color(0xa0579d) },
-    uRidges: { value: paintRidges() },
+    uRidges: { value: ridgesBake.texture },
     uDaylight: { value: 0.3 },
     uHorizon: { value: new THREE.Color(0xd3c2ec) },
     uGround: { value: new THREE.Color(0xe4d9ee) },
@@ -5070,6 +5076,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   const setSpace = (v) => { skyUniforms.uSpace.value = v; };
   const world = {
     group, ground, field, fieldUniforms, mesaTop, sky, skyRig, sunGroup, sun, sunDir: dir, lightDir, hemi, setSun, setShade, setSpace, setSurfaceFade, motes,
+    horizonStages: [ridgesBake.bake],
     // `low` things can be flown over (see Controls.canStandAt)
     blockers: blockers.map((o) => ({ y0: -20, y1: 80, low: !o.mesa && !o.tall, ...o })),
     horizon: skyUniforms.uHorizon.value,

@@ -369,3 +369,64 @@ function countTypes(root) {
   );
   console.log('PASS: TrophyPedestal and EvaSystem adopt pre-allocated point lights without adding new lights');
 }
+
+// 8. Horizon textures are deferred during boot and baked incrementally in startWarmup,
+//    with synchronous flush on early exterior exit or srMode speedrun start.
+{
+  const outsideSource = readFileSync(resolve(ROOT, 'src/outside.js'), 'utf8');
+  const lifeSource = readFileSync(resolve(ROOT, 'src/life.js'), 'utf8');
+
+  assert.match(
+    outsideSource,
+    /paintRidges\(\{\s*deferred:\s*true,/,
+    'src/outside.js must call paintRidges with { deferred: true }',
+  );
+  assert.match(
+    outsideSource,
+    /horizonStages:\s*\[ridgesBake\.bake\]/,
+    'src/outside.js must expose horizonStages on the returned world',
+  );
+  assert.match(
+    lifeSource,
+    /buildClouds\(r,\s*\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildClouds with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /buildVarrel\(\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildVarrel with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /this\.horizonStages\s*=\s*this\.cosmicSky\.horizonStages/,
+    'LivingWorld must expose cosmicSky.horizonStages',
+  );
+
+  const warmupFn = mainSource.slice(
+    mainSource.indexOf('function startWarmup()'),
+    mainSource.indexOf('function finalizeStartup()'),
+  );
+  const horizonIdx = warmupFn.indexOf('...horizonStages');
+  const surfaceCompileIdx = warmupFn.indexOf("name: 'surface-far-compile'");
+  assert.ok(
+    horizonIdx !== -1 && surfaceCompileIdx !== -1 && horizonIdx < surfaceCompileIdx,
+    'startWarmup() must prepend horizonStages ahead of shader compile stages',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(!exteriorTriggered && \(controls\.zone === 'airlock' \|\| inOpen\(\)\)\)\s*\{\s*flushHorizonStages\(\);\s*triggerExteriorAssets\(\);/,
+    'main loop must flush incomplete horizon stages on early bay exit',
+  );
+
+  const finalizeFn = mainSource.slice(
+    mainSource.indexOf('function finalizeStartup()'),
+    mainSource.indexOf('function registerServiceWorker()'),
+  );
+  assert.match(
+    finalizeFn,
+    /if\s*\(srMode === '1' \|\| srMode === 'fast'\)\s*\{\s*flushHorizonStages\(\);/,
+    'finalizeStartup() must flush horizon stages when srMode starts a speedrun',
+  );
+  console.log('PASS: deferred horizon textures are scheduled in startWarmup and flushed on early exit / srMode');
+}

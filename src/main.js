@@ -2363,7 +2363,10 @@ function goTo(dest) {
   const targetAboard = aboardDests.has(dest) || ((dest === 'ship' || dest === 'fly') && shipIsAboard);
   const orbitalReady = targetAboard && !starship ? ensureOrbital() : null;
   if (dest === 'ship' || dest === 'fly') ship.ensureClassLoaded(settings.shipClass);
-  if (dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') triggerExteriorAssets();
+  if (dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') {
+    flushHorizonStages();
+    triggerExteriorAssets();
+  }
   if (fade) return;
 
   const teleport = () => {
@@ -4394,6 +4397,17 @@ function cancelWarmup() {
   warmupQueue?.cancel();
 }
 
+function getHorizonStages() {
+  return [
+    ...(outside?.horizonStages ?? []),
+    ...(life?.horizonStages ?? []),
+  ];
+}
+
+function flushHorizonStages() {
+  for (const stage of getHorizonStages()) stage.flush();
+}
+
 // Compile the setups the player only reaches later across frame-budgeted
 // animation/idle slices, so none of them freezes the title screen or builds
 // its shaders inside one frame of play: the surface away from the station, and
@@ -4478,7 +4492,9 @@ function startWarmup() {
   };
 
   const surfaceFar = [...stationGroups, ...surfaceGroups, outside.skyRig, ship.group];
+  const horizonStages = getHorizonStages().filter((stage) => !stage.done);
   const stages = [
+    ...horizonStages,
     // Far from the station its lamps are out, a different light count.
     makeCompileStage({ name: 'surface-far-compile', shown: surfaceFar, surfaceFade: 0, visibleOnly: true, realmKey: 'surface-far' }),
     {
@@ -4570,6 +4586,7 @@ function finalizeStartup() {
   if (showTitle && !menu.titleOpen) openInitialTitle();
   if (!menu.titleOpen) canvas.focus(); // the title focuses its own first button
   if (srMode === '1' || srMode === 'fast') {
+    flushHorizonStages();
     ensureAllSubsystems().then(() => import('./speedrun.js')).then((m) => m.runSpeedrun(speedrunCtx(), { fast: srMode === 'fast', overlay: true }));
   }
   if (showTitle) {
@@ -5228,6 +5245,7 @@ function stepSimulation(dt, fadeDt, t) {
 
   // Lazy-trigger deferred assets & subsystems as the player approaches them.
   if (!exteriorTriggered && (controls.zone === 'airlock' || inOpen())) {
+    flushHorizonStages();
     triggerExteriorAssets();
   }
   if (!starship && !orbitalPromise && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {
