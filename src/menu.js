@@ -33,6 +33,14 @@ export class Menu {
     this.recoveryBanner = $('titleRecoveryBanner');
     this.recoveryCopyBtn = $('titleRecoveryCopy');
     this.recoveryDownloadBtn = $('titleRecoveryDownload');
+    this.recoveryImportBtn = $('titleRecoveryImport');
+    this.recoveryFileInput = $('titleRecoveryFile');
+    this.recoveryPasteToggleBtn = $('titleRecoveryPasteToggle');
+    this.recoveryPastePanel = $('titleRecoveryPastePanel');
+    this.recoveryPasteInput = $('titleRecoveryPasteInput');
+    this.recoveryRestoreBtn = $('titleRecoveryRestore');
+    this.recoveryPasteCancelBtn = $('titleRecoveryPasteCancel');
+    this.recoveryStatus = $('titleRecoveryStatus');
     this.recoveryResetBtn = $('titleRecoveryReset');
     this.continueBtn = $('titleContinue');
     this.newBtn = $('titleNew');
@@ -46,6 +54,8 @@ export class Menu {
     this._padProfile = 'xbox';
     this._copyTimer = 0;
     this._downloadTimer = 0;
+    this._recoveryGen = 0;
+    this._lastQuarantineGen = storage.quarantineGen;
     this._renderControlsTable();
     this.setStorageStatus(storage.status);
 
@@ -82,13 +92,43 @@ export class Menu {
     on('titleClose', () => this._showTitleControls(false));
     on('titleRecoveryCopy', () => this._copyCorruptBackup());
     on('titleRecoveryDownload', () => this._downloadCorruptBackup());
+    on('titleRecoveryImport', () => {
+      if (!this.recoveryFileInput) return;
+      this.recoveryFileInput.value = '';
+      this.recoveryFileInput.click();
+    });
+    this.recoveryFileInput?.addEventListener('change', (e) => {
+      const file = e.target?.files?.[0];
+      if (file) this._importCorruptBackupFile(file);
+    });
+    on('titleRecoveryPasteToggle', () => this._togglePasteRecovery());
+    on('titleRecoveryPasteCancel', () => this._setPasteRecoveryOpen(false, { focusToggle: true }));
+    on('titleRecoveryRestore', () => this._restoreCorruptBackup(this.recoveryPasteInput?.value ?? ''));
+    this.recoveryPasteInput?.addEventListener('input', () => {
+      if (this.recoveryStatus && !this.recoveryStatus.hidden) this._setRecoveryStatus('');
+    });
     on('titleRecoveryReset', () => {
+      this._bumpRecoveryGen();
+      this._setPasteRecoveryOpen(false);
+      this._setRecoveryStatus('');
       handlers.onClearCorruptSave?.();
       if (this.titleOpen) this.newBtn?.focus({ preventScroll: true });
     });
     this.titleEl.addEventListener('keydown', e => {
-      if (e.code === 'Escape' && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+      if (e.code === 'Escape') {
+        if (this.recoveryPastePanel && !this.recoveryPastePanel.hidden) {
+          e.preventDefault();
+          this._setPasteRecoveryOpen(false, { focusToggle: true });
+          return;
+        }
+        if (this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+      }
       if (e.code.startsWith('Arrow') && !this.titleEl.classList.contains('show-controls')) {
+        const target = e.target;
+        if (target === this.recoveryPasteInput || target === this.recoveryFileInput
+          || target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') {
+          return;
+        }
         e.preventDefault();
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
@@ -235,10 +275,12 @@ export class Menu {
     }
   }
 
-  // Gamepad B: close whichever Controls drawer is showing, returning focus to
-  // the button that opened it. False when no drawer was open.
+  // Gamepad B: close whichever Controls drawer or paste panel is showing,
+  // returning focus to the button that opened it. False when none was open.
   closeControls() {
-    if (this.titleOpen && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+    if (this.titleOpen && this.recoveryPastePanel && !this.recoveryPastePanel.hidden) {
+      this._setPasteRecoveryOpen(false, { focusToggle: true });
+    } else if (this.titleOpen && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
     else if (this.pauseOpen && this.pauseEl.classList.contains('show-controls')) this._showPauseControls(false);
     else return false;
     return true;
@@ -257,6 +299,7 @@ export class Menu {
   // save: null for a fresh browser, else { chapter, chapterTitle, rank, score, maxScore, complete }
   showTitle(save) {
     if (!this.titleEl) return;
+    this._bumpRecoveryGen();
     this._launchBusy = false;
     this._savedTitleStatus = null;
     this._renderSave(save);
@@ -280,6 +323,10 @@ export class Menu {
   setStorageStatus(status = storage.status) {
     const state = Object.hasOwn(STORAGE_BADGES, status) ? status : STORAGE_STATES.OK;
     const locked = state === STORAGE_STATES.CORRUPT || storage.writeLocked;
+    if (state !== STORAGE_STATES.CORRUPT || storage.quarantineGen !== this._lastQuarantineGen) {
+      this._bumpRecoveryGen();
+      this._lastQuarantineGen = storage.quarantineGen;
+    }
     if (this.storageBadge) {
       this.storageBadge.textContent = STORAGE_BADGES[state];
       this.storageBadge.dataset.status = state;
@@ -299,6 +346,10 @@ export class Menu {
       const wasVisible = !this.recoveryBanner.hidden;
       const show = state === STORAGE_STATES.CORRUPT;
       this.recoveryBanner.hidden = !show;
+      if (!show) {
+        this._setPasteRecoveryOpen(false);
+        this._setRecoveryStatus('');
+      }
       if (this.titleOpen) {
         const active = document.activeElement;
         if (locked && active?.disabled && this.titleEl.contains(active)) {
@@ -397,11 +448,97 @@ export class Menu {
     }
   }
 
+  _setRecoveryStatus(message = '') {
+    if (!this.recoveryStatus) return;
+    this.recoveryStatus.textContent = message;
+    this.recoveryStatus.hidden = !message;
+  }
+
+  _setPasteRecoveryOpen(open, { focusToggle = false } = {}) {
+    if (!this.recoveryPastePanel) return;
+    this.recoveryPastePanel.hidden = !open;
+    this.recoveryPasteToggleBtn?.setAttribute('aria-expanded', String(open));
+    if (open) {
+      this.recoveryPasteInput?.focus({ preventScroll: true });
+    } else if (focusToggle) {
+      this.recoveryPasteToggleBtn?.focus({ preventScroll: true });
+    }
+  }
+
+  _togglePasteRecovery() {
+    if (!this.recoveryPastePanel) return;
+    const open = this.recoveryPastePanel.hidden;
+    this._setPasteRecoveryOpen(open, { focusToggle: !open });
+  }
+
+  _bumpRecoveryGen() {
+    this._recoveryGen += 1;
+    return this._recoveryGen;
+  }
+
+  _importCorruptBackupFile(file) {
+    if (!file) return Promise.resolve(null);
+    const expectedRaw = storage.corruptBackup;
+    const expectedGen = storage.quarantineGen;
+    if (!storage.writeLocked || typeof expectedRaw !== 'string') {
+      return Promise.resolve({ ok: false, stale: true, error: 'not-corrupt', message: null });
+    }
+    const gen = this._bumpRecoveryGen();
+    const readText = typeof file.text === 'function'
+      ? file.text()
+      : new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(reader.error || new Error('read failed'));
+          reader.readAsText(file);
+        });
+    const isStale = () => (
+      gen !== this._recoveryGen
+      || !storage.writeLocked
+      || storage.quarantineGen !== expectedGen
+      || storage.corruptBackup !== expectedRaw
+      || !this.titleOpen
+      || Boolean(this.recoveryBanner?.hidden)
+    );
+    return readText.then(
+      (text) => {
+        if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
+        return this._restoreCorruptBackup(text, { expectedRaw, expectedGen });
+      },
+      () => {
+        if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
+        this._setRecoveryStatus('Could not read the selected backup file.');
+        return { ok: false, error: 'read-failed' };
+      },
+    );
+  }
+
+  _restoreCorruptBackup(rawText, opts) {
+    this._bumpRecoveryGen();
+    const res = this.handlers.onRestoreCorruptSave
+      ? this.handlers.onRestoreCorruptSave(rawText, opts)
+      : storage.restoreCorrupt(rawText, opts);
+    if (!res?.ok) {
+      if (storage.writeLocked && this.recoveryBanner && !this.recoveryBanner.hidden) {
+        this._setRecoveryStatus(res?.message || 'Save data could not be restored.');
+      }
+      return res;
+    }
+    if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
+    this._setPasteRecoveryOpen(false);
+    this._setRecoveryStatus('');
+    if (this.titleOpen) {
+      (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
+    }
+    return res;
+  }
+
   // Another tab changed the stored expedition while the title is open: redraw
   // Continue / New and the status line in place, without moving focus or
   // leaving the controls overlay or a Sky Run screen.
   updateTitleSave(save) {
     if (!this.titleOpen) return;
+    this._bumpRecoveryGen();
     const had = document.activeElement;
     this._renderSave(save);
     if ((had?.hidden || had?.disabled) && this.titleEl.contains(had)) {
@@ -439,6 +576,7 @@ export class Menu {
 
   hideTitle() {
     if (!this.titleOpen) return;
+    this._bumpRecoveryGen();
     this.titleEl.hidden = true;
     releaseFocus(this.titleEl, { restore: false }); // the caller focuses the world
     this._sync();

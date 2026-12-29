@@ -25,12 +25,12 @@ import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverl
 import { performPhotoCapture } from './notifications.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
-import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
+import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
 import { ScreenManager, createWorldScreens } from './screens.js';
 import { Interactables } from './interact.js';
 import { LivingWorld } from './life.js';
-import { MissionManager, CHAPTERS } from './missions.js';
+import { MissionManager, CHAPTERS, buildTitleSummary } from './missions.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { Router, nextStop, worthDriving, gap, NEEDS, ABOARD } from './guide.js';
 import { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem, SignalBell } from './toys.js';
@@ -1365,20 +1365,7 @@ function loadPosition(d = readSavedPosition()) {
 }
 
 function titleSummary() {
-  const sum = codex.summary();
-  // the bay is logged the moment the expedition is entered, so it alone is not progress
-  const posRes = storage.getItem(SAVE_KEY);
-  const hasPosition = Boolean(posRes.ok && posRes.value);
-  if (sum.score <= 1 && !hasPosition && !codex.gear.size && !codex.dispatches.size) return null;
-  const st = missions.evaluate();
-  return {
-    chapter: st.active.num,
-    chapterTitle: st.active.title,
-    rank: st.rank.title,
-    score: sum.score,
-    maxScore: sum.maxScore,
-    complete: st.allDone,
-  };
+  return buildTitleSummary({ codex, missions, storage, saveKey: SAVE_KEY });
 }
 
 function onAudioUnavailable(reason) {
@@ -4193,6 +4180,21 @@ async function build() {
       resetExpedition();
       menu.setStorageStatus(storage.status);
       menu.updateTitleSave(titleSummary());
+    },
+    onRestoreCorruptSave: (raw, opts) => {
+      const res = storage.restoreCorrupt(raw, { ...opts, validate: validateCodexBackup });
+      if (!res.ok) {
+        if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
+          codex.reload();
+          menu.setStorageStatus(storage.status);
+          menu.updateTitleSave(titleSummary());
+        }
+        return res;
+      }
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      menu.updateTitleSave(titleSummary());
+      return res;
     },
     onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
     onResume: () => setPaused(false),

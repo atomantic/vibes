@@ -577,3 +577,25 @@ export class MissionManager {
     return state;
   }
 }
+
+// Compute Title screen save summary from hydrated Codex progress and optional
+// saved position. The opening cryo vault and observation bay are logged
+// automatically on entry, so codex.hasProgress() ignores a lone 'bay' or 'cryo'
+// zone; any other hydrated progress (including pack items, roosts, armory,
+// visited systems, gear, or dispatches) or a saved position makes the
+// expedition resumable.
+export function buildTitleSummary({ codex, missions, storage, saveKey = 'solistation-save-v1' }) {
+  const sum = codex.summary();
+  const posRes = storage.getItem(saveKey);
+  const hasPosition = Boolean(posRes.ok && posRes.value);
+  if (!codex.hasProgress() && !hasPosition) return null;
+  const st = missions.evaluate();
+  return {
+    chapter: st.active.num,
+    chapterTitle: st.active.title,
+    rank: st.rank.title,
+    score: sum.score,
+    maxScore: sum.maxScore,
+    complete: st.allDone,
+  };
+}
