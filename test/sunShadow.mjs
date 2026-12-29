@@ -6,7 +6,8 @@ import { registerThreeLoader } from './helpers.mjs';
 registerThreeLoader();
 
 const THREE = await import('three');
-const { SunShadow, createDynamicCasterTracker } = await import('../src/sunShadow.js');
+const { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible, BAY_WINDOW_BOX } = await import('../src/sunShadow.js');
+const { ToonPost } = await import('../src/post.js');
 const { Toon } = await import('../src/builder.js');
 const { materialSignature, createMaterialRegistry } = await import('../src/materials.js');
 
@@ -192,6 +193,164 @@ const { materialSignature, createMaterialRegistry } = await import('../src/mater
   assert.equal(reg.intern(cloneDiff), cloneDiff, 'distinct static clone is registered');
   assert.equal(reg.intern(animated), animated, 'excluded animated material is never replaced');
   assert.notEqual(reg.intern(animated), base, 'excluded animated material remains independent');
+}
+
+// --- SunShadow.mark size filtering and cast: false ---
+{
+  const toon = new Toon();
+  const root = new THREE.Group();
+  const bigMat = toon.make({ color: 0x6b5b7b });
+  const glassMat = toon.make({ color: 0x99ccff, transparent: true, opacity: 0.4 });
+  const bigMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), bigMat); // radius ~1.73 m
+  const tinyMesh = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), bigMat); // radius 0.2 m
+  const scaledGroup = new THREE.Group();
+  scaledGroup.scale.setScalar(5);
+  const scaledMesh = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), bigMat); // world radius 1.0 m
+  scaledGroup.add(scaledMesh);
+  const glassMesh = new THREE.Mesh(new THREE.BoxGeometry(3, 3, 3), glassMat);
+  const basicMesh = new THREE.Mesh(new THREE.BoxGeometry(3, 3, 3), new THREE.MeshBasicMaterial());
+  root.add(bigMesh, tinyMesh, scaledGroup, glassMesh, basicMesh);
+
+  SunShadow.mark(root);
+  assert.equal(bigMesh.receiveShadow, true, 'large toon mesh receives shadows');
+  assert.equal(bigMesh.castShadow, true, 'large toon mesh casts shadows');
+  assert.equal(tinyMesh.receiveShadow, true, 'sub-meter toon mesh still receives shadows');
+  assert.equal(tinyMesh.castShadow, false, 'sub-meter toon mesh skipped as shadow caster');
+  assert.equal(scaledMesh.castShadow, true, 'world-scaled mesh >= minRadius casts shadows');
+  assert.equal(glassMesh.receiveShadow, true, 'transparent toon mesh receives shadows');
+  assert.equal(glassMesh.castShadow, false, 'transparent toon mesh never casts shadows');
+  assert.equal(basicMesh.castShadow, false, 'non-toon mesh untouched');
+
+  // cast: false keeps receiveShadow = true while disabling all casters
+  SunShadow.mark(root, { cast: false });
+  assert.equal(bigMesh.receiveShadow, true, 'cast:false preserves receiveShadow');
+  assert.equal(bigMesh.castShadow, false, 'cast:false disables castShadow on large mesh');
+  assert.equal(scaledMesh.castShadow, false, 'cast:false disables castShadow on scaled mesh');
+}
+
+// --- Relaxed texel-proportional sun-direction dirty check ---
+{
+  const renderer = { shadowMap: { enabled: false, type: null } };
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  const shadow = new SunShadow(renderer, sun, { size: 2048, every: 1 });
+  const focus = new THREE.Vector3(0, 0, 0);
+  const dir0 = new THREE.Vector3(0.3, 0.85, -0.43).normalize();
+
+  shadow.update(focus, dir0, { active: true, strength: 1 });
+  sun.shadow.needsUpdate = false;
+
+  // Imperceptible dayCycle drift (1e-4 and 1e-3) must NOT trigger a redraw.
+  const driftSmall = dir0.clone().add(new THREE.Vector3(1e-4, 0, 0)).normalize();
+  shadow.update(focus, driftSmall, { active: true, strength: 1 });
+  assert.equal(sun.shadow.needsUpdate, false, '1e-4 sun drift skipped');
+
+  const driftSubTexel = dir0.clone().add(new THREE.Vector3(1.5e-3, 0, 0)).normalize();
+  shadow.update(focus, driftSubTexel, { active: true, strength: 1 });
+  assert.equal(sun.shadow.needsUpdate, false, 'sub-texel 1.5e-3 sun drift skipped');
+
+  // Larger visible sun shift (> dirEps) MUST trigger a redraw.
+  const driftVisible = dir0.clone().add(new THREE.Vector3(0.01, 0, 0)).normalize();
+  shadow.update(focus, driftVisible, { active: true, strength: 1 });
+  assert.equal(sun.shadow.needsUpdate, true, 'visible sun direction shift triggers redraw');
+}
+
+// --- Indoor window frustum gating & becameActive refresh ---
+{
+  const cam = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 2600);
+  cam.position.set(0, 1.7, 0);
+  cam.lookAt(0, 1.7, -10); // facing Observation Bay front window (-z)
+  cam.updateMatrixWorld();
+
+  assert.equal(BAY_WINDOW_BOX.min.x, -6.5, 'BAY_WINDOW_BOX matches room window x0');
+  assert.equal(BAY_WINDOW_BOX.max.x, 6.5, 'BAY_WINDOW_BOX matches room window x1');
+  assert.equal(isSurfaceShadowVisible(cam, 'bay'), true, 'bay facing front window keeps shadows active');
+  assert.equal(isSurfaceShadowVisible(cam, 'hallway'), false, 'sealed hallway disables exterior shadows');
+  assert.equal(isSurfaceShadowVisible(cam, 'pod'), false, 'sealed pod disables exterior shadows');
+  assert.equal(isSurfaceShadowVisible(cam, 'outdoors'), true, 'outdoors always keeps shadows active');
+
+  // Turn to face the back wall (+z): bay window is behind camera.
+  cam.lookAt(0, 1.7, 10);
+  cam.updateMatrixWorld();
+  assert.equal(isSurfaceShadowVisible(cam, 'bay'), false, 'bay facing back wall pauses exterior shadows');
+
+  // Verify SunShadow skips redraws while facing back wall and forces refresh when turning back.
+  const renderer = { shadowMap: { enabled: false, type: null } };
+  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  const shadow = new SunShadow(renderer, sun, { size: 2048, every: 3 });
+  const focus = new THREE.Vector3(0, 1.7, 0);
+  const dir = new THREE.Vector3(0.4, 0.8, 0.44).normalize();
+
+  shadow.update(focus, dir, { active: true, strength: 1 });
+  sun.shadow.needsUpdate = false;
+  for (let i = 0; i < 6; i++) {
+    shadow.update(focus, dir, { active: isSurfaceShadowVisible(cam, 'bay'), strength: 1 });
+  }
+  assert.equal(sun.shadow.needsUpdate, false, 'stationary bay_facing_back emits 0 shadow redraws');
+
+  // Turn back toward window -> becameActive forces immediate refresh even when throttled.
+  cam.lookAt(0, 1.7, -10);
+  cam.updateMatrixWorld();
+  shadow.update(focus, dir, { active: isSurfaceShadowVisible(cam, 'bay'), strength: 1 });
+  assert.equal(sun.shadow.needsUpdate, true, 'turning back toward bay window immediately refreshes shadows');
+}
+
+// --- ToonPost bounded outline far plane & safe restoration ---
+{
+  const observedFars = [];
+  let currentRT = null;
+  const clearColor = new THREE.Color(0x000000);
+  let clearAlpha = 1;
+  let shouldThrow = false;
+
+  const fakeRenderer = {
+    autoClear: true,
+    extensions: { has: () => false },
+    getRenderTarget: () => currentRT,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    setRenderTarget: (rt) => { currentRT = rt; },
+    getClearColor: (target) => target.copy(clearColor),
+    getClearAlpha: () => clearAlpha,
+    setClearColor: (col, a = 1) => { clearColor.copy(col); clearAlpha = a; },
+    clear: () => {},
+    render: (_scene, cam) => {
+      observedFars.push({ rt: currentRT, far: cam.far, p22: cam.projectionMatrix.elements[10] });
+      if (shouldThrow) throw new Error('simulated normal pass error');
+    },
+  };
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 2600);
+  const fullP22 = camera.projectionMatrix.elements[10];
+  const post = new ToonPost(fakeRenderer, scene, camera, { outlineFar: 165 });
+  post.uniforms.uBloom.value = 0;
+
+  post.render(1.0);
+  assert.equal(camera.far, 2600, 'camera.far restored to full far plane after render()');
+  assert.equal(camera.projectionMatrix.elements[10], fullP22, 'projectionMatrix restored after render()');
+  assert.equal(post.uniforms.uNormalFar.value, 165, 'uNormalFar uniform matches bounded outlineFar');
+  assert.equal(post.uniforms.uFar.value, 2600, 'uFar uniform keeps full camera.far');
+
+  const normalPass = observedFars.find((e) => e.rt === post.normalRT);
+  const scenePass = observedFars.find((e) => e.rt === post.sceneRT);
+  assert.ok(normalPass, 'normalRT pass executed');
+  assert.ok(scenePass, 'sceneRT pass executed');
+  assert.equal(normalPass.far, 165, 'normalRT renders with bounded outlineFar');
+  assert.notEqual(normalPass.p22, fullP22, 'projectionMatrix updated for bounded outlineFar during normalRT');
+  assert.equal(scenePass.far, 2600, 'sceneRT renders with full camera.far');
+  assert.equal(scenePass.p22, fullP22, 'sceneRT uses full camera projectionMatrix');
+
+  // Verify camera.far and projectionMatrix are restored even if drawNormals throws.
+  shouldThrow = true;
+  assert.throws(() => post.drawNormals(), /simulated normal pass error/);
+  assert.equal(camera.far, 2600, 'camera.far restored after drawNormals error');
+  assert.equal(camera.projectionMatrix.elements[10], fullP22, 'projectionMatrix restored after drawNormals error');
+
+  // Verify composite shader decodes tDepth with uNormalFar and fades smoothly to 0 before cutoff.
+  const frag = post.compositeMat.fragmentShader;
+  assert.ok(frag.includes('perspectiveDepthToViewZ(z, uNear, uNormalFar)'), 'linDepth decodes tDepth with uNormalFar');
+  assert.ok(frag.includes('(uNormalFar - z * (uNormalFar - uNear)) / (uNormalFar * uNear)'), 'invDepth uses uNormalFar');
+  assert.ok(frag.includes('uNormalFar * 0.92'), 'outline fade reaches zero before uNormalFar cutoff');
 }
 
 console.log('sunShadow and material registry tests passed');

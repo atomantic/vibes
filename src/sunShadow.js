@@ -5,6 +5,28 @@ import * as THREE from 'three';
 
 const RADIUS = 92;
 const DISTANCE = 420;
+const _markScale = new THREE.Vector3();
+const _frustum = new THREE.Frustum();
+const _projScreen = new THREE.Matrix4();
+
+// Observation Bay front window opening (matches src/room.js: x -6.5..6.5, y 1.0..4.0, z -8).
+export const BAY_WINDOW_BOX = new THREE.Box3(
+  new THREE.Vector3(-6.5, 1.0, -8.4),
+  new THREE.Vector3(6.5, 4.0, -7.6),
+);
+
+// Returns true when exterior sun shadows can be seen from `camera` in `zone`.
+// Sealed indoor zones (`hallway`, `pod`) never see the exterior; `bay` only
+// needs live shadow updates while the front window opening is in frustum.
+export function isSurfaceShadowVisible(camera, zone, windowBox = BAY_WINDOW_BOX) {
+  if (zone === 'hallway' || zone === 'pod') return false;
+  if (zone !== 'bay') return true;
+  if (!camera) return true;
+  camera.updateMatrixWorld();
+  _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  _frustum.setFromProjectionMatrix(_projScreen);
+  return _frustum.intersectsBox(windowBox);
+}
 
 export function createDynamicCasterTracker(casters, { posEpsSq = 1e-4, rotDotEps = 1e-7 } = {}) {
   const entries = casters.map((obj) => ({
@@ -106,10 +128,10 @@ export class SunShadow {
     const texel = (RADIUS * 2) / sun.shadow.mapSize.x;
     const a = Math.round(focus.dot(right) / texel) * texel;
     const b = Math.round(focus.dot(up) / texel) * texel;
+    const dirEps = Math.max(2e-3, (texel / RADIUS) * 4);
     const dirChanged =
-      Math.abs(dir.x - this._lastDir.x) > 1e-4 ||
-      Math.abs(dir.y - this._lastDir.y) > 1e-4 ||
-      Math.abs(dir.z - this._lastDir.z) > 1e-4;
+      !Number.isFinite(this._lastDir.x) ||
+      dir.distanceToSquared(this._lastDir) > dirEps * dirEps;
     const texelChanged = a !== this._lastA || b !== this._lastB;
     if (!force && !this._dynamicDirty && !dirChanged && !texelChanged) return;
     this._lastA = a;
@@ -125,13 +147,28 @@ export class SunShadow {
     sun.shadow.needsUpdate = true;
   }
 
-  // Opaque lit surfaces under `root` cast and receive. Glows, glass and decals
-  // use unlit or transparent materials and are left alone.
-  static mark(root, { cast = true } = {}) {
+  // Opaque lit surfaces under `root` receive shadows, and those at or above
+  // `minRadius` world bounding radius cast shadows when `cast` is true.
+  // Glows, glass, decals, and tiny decorative details are skipped as casters.
+  static mark(root, { cast = true, minRadius = 0.75 } = {}) {
+    if (cast && minRadius > 0) root.updateMatrixWorld(true);
     root.traverse((o) => {
       if (!o.isMesh || !o.material?.isMeshToonMaterial) return;
       o.receiveShadow = true;
-      o.castShadow = cast && !o.material.transparent && o.visible;
+      if (!cast || o.material.transparent || !o.visible) {
+        o.castShadow = false;
+        return;
+      }
+      if (minRadius <= 0 || o.isInstancedMesh) {
+        o.castShadow = true;
+        return;
+      }
+      const geo = o.geometry;
+      if (geo && !geo.boundingSphere) geo.computeBoundingSphere();
+      const baseRadius = geo?.boundingSphere?.radius ?? 0;
+      o.getWorldScale(_markScale);
+      const maxScale = Math.max(Math.abs(_markScale.x), Math.abs(_markScale.y), Math.abs(_markScale.z));
+      o.castShadow = baseRadius * maxScale >= minRadius;
     });
   }
 }

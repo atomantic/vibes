@@ -38,7 +38,7 @@ import { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSy
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { Meadow } from './flora.js';
-import { SunShadow, createDynamicCasterTracker } from './sunShadow.js';
+import { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
 import { Fauna, SONGS } from './fauna.js';
 import { Pack, GEAR, TOOLS } from './inventory.js';
 import { VAULTS } from './gearSites.js';
@@ -3641,7 +3641,8 @@ async function build() {
   meadow = new Meadow(scene, toon, outside.fieldUniforms);
   sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
   dynamicShadowCasters = createDynamicCasterTracker([roverParts.group, ship.group]);
-  for (const root of [roomGroup, hallGroup, propsGroup, outside.group, ship.group, roverParts.group, ...room.doors.map((d) => d.mesh)]) SunShadow.mark(root);
+  for (const root of [roomGroup, hallGroup, propsGroup, ...room.doors.map((d) => d.mesh)]) SunShadow.mark(root, { cast: false });
+  for (const root of [outside.group, ship.group, roverParts.group]) SunShadow.mark(root);
   outside.ground.castShadow = false;
 
   // The impact apron slopes up from the plains. Walkers and vehicles can
@@ -5168,9 +5169,10 @@ function updateSurface(dt, t) {
   if (held !== toolHinted && !controls.frozen) { toolHinted = held; ui.setHint(hintText()); }
 
   meadow.update(dt, { camera, sun: sunNow(), gust: clamp((life?.windSwellT ?? 0) / 2.2, 0, 1), visible: onSurface });
-  const dynamicMoved = onSurface && dynamicShadowCasters ? dynamicShadowCasters.poll() : false;
+  const shadowActive = onSurface && isSurfaceShadowVisible(camera, controls.zone);
+  const dynamicMoved = shadowActive && dynamicShadowCasters ? dynamicShadowCasters.poll() : false;
   sunShadow.update(camera.position, outside.lightDir, {
-    active: onSurface,
+    active: shadowActive,
     strength: clamp(0.35 + sunNow() * 5, 0, 1),
     dynamicMoved,
   });
