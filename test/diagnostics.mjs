@@ -353,7 +353,7 @@ try {
   // silently changing the existing e2e context to one context per shard.
   const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const shardBlock = workflow.slice(workflow.indexOf('  e2e-shards:'), workflow.indexOf('  e2e:\n'));
-  const aggregateBlock = workflow.slice(workflow.indexOf('  e2e:\n'), workflow.indexOf('\n  deploy:\n'));
+  const aggregateBlock = workflow.slice(workflow.indexOf('  e2e:\n'), workflow.indexOf('\n  check-deploy-freshness:\n'));
   const shardSuites = [...shardBlock.matchAll(/^\s+suite: ([^\n]+)$/gm)].flatMap((m) => m[1].split(','));
   assert.deepEqual(shardSuites, E2E_SUITES);
   assert.match(shardBlock, /suite: speedrun,lifecycle/);
@@ -361,7 +361,8 @@ try {
   assert.match(aggregateBlock, /needs: \[e2e-shards\]/);
   assert.match(aggregateBlock, /always\(\)/);
   assert.match(aggregateBlock, /run: test "\$SHARDS_RESULT" = success/);
-  assert.match(workflow, /deploy:\n *needs: \[unit, e2e-shards, e2e\]/);
+  assert.match(workflow, /check-deploy-freshness:\n *needs: \[unit, e2e-shards, e2e\]/);
+  assert.match(workflow, /deploy:\n *needs: \[unit, e2e-shards, e2e, check-deploy-freshness\]/);
   const runnerSource = readFileSync(new URL('./speedrun.mjs', import.meta.url), 'utf8');
   const lifecycleBlock = runnerSource.slice(runnerSource.indexOf("if (SELECTED_SUITES.has('lifecycle'))"), runnerSource.indexOf("if (SELECTED_SUITES.has('touch'))"));
   assert.doesNotMatch(lifecycleBlock, /localStorage\.setItem|Page\.addScriptToEvaluateOnNewDocument/);
