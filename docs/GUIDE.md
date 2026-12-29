@@ -114,9 +114,8 @@ If the browser hands back a damaged save, the title screen shows **SAVE DATA
 UNREADABLE** and turns off the start buttons so nothing overwrites it. Use
 **Copy backup** or **Download backup** first to keep what is there. To restore
 a repaired or older copy, choose **Import backup** for a file, or **Paste
-backup**, then **Validate and restore**. **Clear & start fresh** erases the
-damaged save and the game's own copy of it straight away, without asking
-again.
+backup**, then **Validate and restore**. **Clear & start fresh** asks for
+confirmation before erasing the damaged save and the game's own copy of it.
 
 ## Finding your way
 

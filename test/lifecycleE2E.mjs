@@ -1347,6 +1347,31 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
 
   // Explicit Recovery Reset clears corrupt Codex + backup + surviving saves and re-enables starts.
   await click('titleRecoveryReset');
+  const afterRecoveryResetPrompt = await ev(`({
+    codex: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+    backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
+    pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
+    base: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+    label: document.getElementById('titleRecoveryReset')?.textContent,
+  })`);
+  check('lifecycle: Recovery Reset first press asks without changing saved data',
+    afterRecoveryResetPrompt.codex === corruptCodex
+    && afterRecoveryResetPrompt.backup === corruptCodex
+    && afterRecoveryResetPrompt.pos === survivingPos
+    && afterRecoveryResetPrompt.base === survivingBase
+    && afterRecoveryResetPrompt.label === 'Erase damaged save and start over?',
+    JSON.stringify(afterRecoveryResetPrompt));
+  await ev(`document.getElementById('titleRecoveryCopy').focus()`);
+  const afterRecoveryResetBlur = await ev(`({
+    codex: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+    label: document.getElementById('titleRecoveryReset')?.textContent,
+  })`);
+  check('lifecycle: Recovery Reset blur cancels confirmation without clearing save',
+    afterRecoveryResetBlur.codex === corruptCodex
+    && afterRecoveryResetBlur.label === 'Clear & start fresh',
+    JSON.stringify(afterRecoveryResetBlur));
+  await click('titleRecoveryReset');
+  await click('titleRecoveryReset');
   const afterRecoveryReset = await ev(`({
     status: window.__lilac.storage.status,
     writeLocked: window.__lilac.storage.writeLocked,
