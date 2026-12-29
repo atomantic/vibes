@@ -65,12 +65,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Keep the real speedrun and its subsequent reload/restore in one
-          # Chrome profile; a synthetic standalone lifecycle cannot replace it.
-          - shard: speedrun-lifecycle
-            suite: speedrun,lifecycle
-            timeout_minutes: 15
-            speedrun_timeout_ms: 600000
+          - shard: speedrun
+            suite: speedrun
+            timeout_minutes: 8
+            speedrun_timeout_ms: 300000
+          - shard: lifecycle-core
+            suite: lifecycle-core
+            timeout_minutes: 8
+            speedrun_timeout_ms: 300000
+          - shard: lifecycle-recovery
+            suite: lifecycle-recovery
+            timeout_minutes: 8
+            speedrun_timeout_ms: 300000
           - shard: touch
             suite: touch
             timeout_minutes: 8

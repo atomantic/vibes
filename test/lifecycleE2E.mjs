@@ -93,7 +93,12 @@ async function deployOnSummit() {
   return { deployed: true, x: pad.pos.x, z: pad.pos.z, y: pad.pos.y, top: outside.mesaTop(pad.pos.x, pad.pos.z), rise: peak - top };
 }
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null, pageErrors = null } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors = null, shard = 'all' } = {}) {
+  if (shard !== 'all' && shard !== 'core' && shard !== 'recovery') {
+    throw new Error(`lifecycle: unknown shard "${shard}" (expected "all", "core", or "recovery")`);
+  }
+  const runCore = shard === 'all' || shard === 'core';
+  const runRecovery = shard === 'all' || shard === 'recovery';
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -163,11 +168,16 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
 
 
-  // Load the title page before clearing storage. Callers can inspect an existing
-  // save here; the next navigation below is still a clean cold-title boot.
-  await cdp.send('Page.navigate', { url: baseUrl });
-  await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'initial Title screen', loadMs);
-  if (onInitialTitleReady) await onInitialTitleReady({ ev, check, store });
+  // Standalone lifecycle shards start on about:blank; navigate to the app origin
+  // before touching localStorage/sessionStorage to avoid SecurityError.
+  const appOrigin = new URL(baseUrl).origin;
+  const ensureOrigin = async () => {
+    const currentOrigin = await ev('location.origin').catch(() => '');
+    if (currentOrigin !== appOrigin) await boot();
+  };
+
+  if (runCore) {
+  await ensureOrigin();
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
@@ -852,6 +862,9 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   // Pause menu: open, resume, return to Title, two-click erase guard
   await waitFor(`window.__lilac.controls.grounded`, 'player grounded after Continue');
   checks.push(...await ev(`(${playActions.toString()})()`));
+  // playActions restores the WebGL context and starts a fresh shader warmup queue;
+  // let it finish before timed keyboard-scroll checks on a cold SwiftShader profile.
+  await waitFor('!window.__lilac.warmup || window.__lilac.warmup.done', 'post-restore shader warmup', loadMs);
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu after Continue');
   check('lifecycle: Pause menu visible', await visible('pauseMenu'));
@@ -1152,6 +1165,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   } finally {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
   }
+  }
+
+  if (runRecovery) {
+  await ensureOrigin();
 
   // 5. Corrupt Codex + valid surviving position and deployed-base saves:
   //    quarantine must gate ordinary start actions in both UI and handlers so
@@ -1161,6 +1178,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const survivingBase = JSON.stringify([{ id: 'b-corrupt-1', kind: 'beacon', x: 12, y: 0, z: -8, rotY: 0.5 }]);
   await ev(`(() => {
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(corruptCodex)});
     localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(survivingPos)});
     localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(survivingBase)});
@@ -1531,6 +1549,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       && freshModeState.storedMode === 'walk',
     JSON.stringify(freshModeState),
   );
+  }
 
   return checks;
 }

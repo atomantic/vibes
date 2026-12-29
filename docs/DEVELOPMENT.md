@@ -100,17 +100,18 @@ GitHub Actions runs parallel CI jobs on every pull request and on pushes to
 `main` that change files outside the `paths-ignore` list in
 [the workflow](../.github/workflows/ci.yml) (docs, media and issue templates
 are skipped): `unit` (`npm run check`, `npm run verify:site`, and
-`npm run test:unit`) and an `e2e-shards` matrix (`fail-fast: false`) sharded across
-`speedrun-lifecycle` (`speedrun,lifecycle`), `touch`, and
+`npm run test:unit`) and a five-shard `e2e-shards` matrix (`fail-fast: false`)
+sharded across `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`, and
 `skyrun-fault` (`skyrun,startup-fault`). The stable `e2e` aggregate fails
 if any shard fails, skips or cancels. On pushes to `main`, `deploy` waits for
 `unit`, all shards and the aggregate to pass.
-Locally, run all five browser suites with `npm run test:e2e`, or isolate one
+Locally, run all six browser suites with `npm run test:e2e`, or isolate one
 or more suites with `npm run test:e2e -- --suite <name>` (accepting `all` or
-comma-separated `speedrun`, `lifecycle`, `touch`, `skyrun`, `startup-fault`,
-with `E2E_SUITE` env fallback). Selecting lifecycle implicitly runs speedrun
-first so the actual debug-run persistence is verified across reload in the
-same Chrome profile, never a replacement seed. On slow, software-rendered machines raise the
+comma-separated `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`,
+`skyrun`, `startup-fault`, plus `lifecycle` as a convenience alias for
+`lifecycle-core,lifecycle-recovery`, with `E2E_SUITE` env fallback). `speedrun`
+verifies the real post-speedrun reload persistence in the same Chrome profile
+without synthetic storage seeding. On slow, software-rendered machines raise the
 runner's time budgets:
 
 | Variable | Default | Bounds |
