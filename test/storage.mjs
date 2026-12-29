@@ -701,6 +701,28 @@ function makeDomError(name, message = name) {
     assert.equal(firstRes.ok, false, 'superseded slow import rejected');
     assert.equal(firstRes.stale, true);
     assert.equal(mem.getItem('solistation-codex-v1'), secondPayload, 'newer imported save preserved');
+
+    // (d) Silent intervening valid save (before cross-tab storage event fires) while file.text() is in flight
+    const corruptD = '{"zones":["dock"';
+    mem.setItem('solistation-codex-v1', corruptD);
+    codex.reload();
+    menu.setStorageStatus(storage.status);
+    assert.equal(storage.writeLocked, true);
+    const slowSilent = makeDeferred();
+    const pendingSilent = menu._importCorruptBackupFile({ text: () => slowSilent.promise });
+
+    const silentNewerValid = JSON.stringify({ zones: ['bay', 'bridge', 'dome'], milestones: ['first-step'] });
+    mem.setItem('solistation-codex-v1', silentNewerValid);
+
+    slowSilent.resolve(JSON.stringify({ zones: ['dock'] }));
+    const silentRes = await pendingSilent;
+    assert.equal(silentRes.ok, false, 'delayed file import rejected by CAS when storage changed silently');
+    assert.equal(silentRes.stale, true);
+    assert.equal(silentRes.error, 'stale-quarantine');
+    assert.equal(mem.getItem('solistation-codex-v1'), silentNewerValid, 'silent intervening valid save is not overwritten');
+    assert.equal(storage.writeLocked, false, 'onRestoreCorruptSave re-syncs and unlocks after stale-quarantine');
+    assert.equal(els.titleRecoveryBanner.hidden, true, 'recovery banner hidden after re-syncing to newer valid save');
+    assert.ok(codex.zones.has('dome'), 'codex re-synced to silent intervening valid save');
     unsub();
   } finally {
     globalThis.document = origDoc;

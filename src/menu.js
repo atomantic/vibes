@@ -159,7 +159,6 @@ export class Menu {
     this._pauseControlsEl = $('pauseControls');
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
-    this._pauseControlsEl?.addEventListener('keydown', (e) => this._onPauseControlsKeydown(e));
     window.addEventListener('resize', this._syncPauseControlsFade);
     if (typeof ResizeObserver !== 'undefined' && this._pauseControlsEl) {
       this._pauseControlsRO = new ResizeObserver(this._syncPauseControlsFade);
@@ -215,29 +214,6 @@ export class Menu {
     } else {
       opener?.focus();
     }
-  }
-
-  // Scroll the focused Pause Controls region directly. Native animated
-  // keyboard scrolling can stall or abort behind expensive WebGL frames;
-  // scroll #pauseControls when it overflows, or #pauseMenu in short viewports.
-  _onPauseControlsKeydown(e) {
-    const table = this._pauseControlsEl;
-    if (!table || e.target !== table || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const key = e.key || e.code;
-    if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(key)) return;
-    const overflowY = typeof getComputedStyle === 'function' ? getComputedStyle(table).overflowY : 'auto';
-    const scroller = (overflowY !== 'visible' && table.scrollHeight > table.clientHeight)
-      ? table
-      : (this.pauseEl && this.pauseEl.scrollHeight > this.pauseEl.clientHeight ? this.pauseEl : null);
-    if (!scroller) return;
-    e.preventDefault();
-    const page = Math.max(1, scroller.clientHeight - 40);
-    if (key === 'ArrowDown') scroller.scrollTop += 40;
-    else if (key === 'ArrowUp') scroller.scrollTop -= 40;
-    else if (key === 'PageDown') scroller.scrollTop += page;
-    else if (key === 'PageUp') scroller.scrollTop -= page;
-    else if (key === 'Home') scroller.scrollTop = 0;
-    else if (key === 'End') scroller.scrollTop = scroller.scrollHeight;
   }
 
   // Gamepad B: close whichever Controls drawer or paste panel is showing,
