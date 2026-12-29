@@ -3373,7 +3373,18 @@ async function build() {
     onClimb: (on) => { if (controls) controls.touchClimb = on; },
     onDescend: (on) => { if (controls) controls.touchDescend = on; },
     onDash: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.dashQueued = true; },
-    onSlam: () => { if (controls && !controls.frozen && controls.mode === 'walk') controls.slamQueued = true; },
+    onSlam: () => {
+      if (!controls || controls.frozen || controls.mode !== 'walk') return;
+      if (controls.sliding && controls.touchSlideActive) {
+        controls.sliding = false;
+        controls.touchSlideActive = false;
+        controls.touchSlideQueued = false;
+        controls.slamQueued = false;
+        return;
+      }
+      controls.slamQueued = true;
+      controls.touchSlideQueued = true;
+    },
     onVent: ventTool,
     onVisor: () => { if (controls && !controls.frozen && visorAllowed()) controls.adsTouch = !controls.adsTouch; },
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },

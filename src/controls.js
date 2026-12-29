@@ -113,6 +113,8 @@ export class Controls {
     this.dashQueued = false;
     this._prevDashKey = false;
     this.sliding = false;
+    this.touchSlideQueued = false;
+    this.touchSlideActive = false;
     this.slideTimer = 0;
     this.slideDirX = 0;
     this.slideDirZ = 0;
@@ -459,6 +461,8 @@ export class Controls {
     this.jumpQueued = false;
     this.dashQueued = false;
     this.slamQueued = false;
+    this.touchSlideQueued = false;
+    this.touchSlideActive = false;
     this._prevDashKey = false;
     this._prevCrouchKey = false;
     this.touchClimb = false;
@@ -513,6 +517,8 @@ export class Controls {
     this.dashQueued = false;
     this._prevDashKey = false;
     this.sliding = false;
+    this.touchSlideQueued = false;
+    this.touchSlideActive = false;
     this.slideTimer = 0;
     this.slideSpeed = 0;
     this.slamming = false;
@@ -989,12 +995,15 @@ export class Controls {
       const exoPower = this.exoPower || 1;
       const dashKey = k.has('KeyZ');
       const crouchKey = k.has('KeyC');
+      const slamQueued = this.slamQueued;
+      const touchSlideQueued = this.touchSlideQueued;
       const dashEdge = this.dashQueued || (dashKey && !this._prevDashKey);
-      const crouchEdge = this.slamQueued || (crouchKey && !this._prevCrouchKey);
+      const crouchEdge = slamQueued || (crouchKey && !this._prevCrouchKey);
       this._prevDashKey = dashKey;
       this._prevCrouchKey = crouchKey;
       this.dashQueued = false;
       this.slamQueued = false;
+      this.touchSlideQueued = false;
 
       if (this.dashTimer <= 0) {
         this.dashCharges = Math.min(this.dashMax, this.dashCharges + dt / (this.dashRecharge || 1.65));
@@ -1008,6 +1017,7 @@ export class Controls {
       };
       if (!this.exoAllowed || line) {
         this.sliding = false;
+        this.touchSlideActive = false;
         this.slamming = false;
         this.dashTimer = 0;
       } else {
@@ -1015,6 +1025,7 @@ export class Controls {
         if (dashEdge && this.dashCharges >= 1 && this.dashTimer <= 0 && !this.slamming) {
           this.dashCharges = Math.max(0, this.dashCharges - 1);
           this.sliding = false;
+          this.touchSlideActive = false;
           this.slideTimer = 0;
           let dx = -sy, dz = -cy;
           if (len > 0.1) {
@@ -1044,6 +1055,7 @@ export class Controls {
             this.slamStartY = this.pos.y;
             this.dashTimer = 0;
             this.sliding = false;
+            this.touchSlideActive = false;
             this.jetting = false;
             this.vy = -26 * exoPower;
             this.vel.x *= 0.35;
@@ -1052,8 +1064,11 @@ export class Controls {
             this.onExo?.('slamStart', { pos: this.pos.clone(), height: this.pos.y - floorBefore });
           }
         }
-        // --- Power Slide (KeyC or touch SLIDE while moving on ground)
-        if (this.grounded && !this.slamming && this.dashTimer <= 0 && !this.sliding && (crouchKey || crouchEdge)) {
+        // --- Power Slide (KeyC held or touch SLIDE tap while moving on ground)
+        if (touchSlideQueued && !crouchKey && this.sliding && this.touchSlideActive) {
+          this.sliding = false;
+          this.touchSlideActive = false;
+        } else if (this.grounded && !this.slamming && this.dashTimer <= 0 && !this.sliding && (crouchKey || touchSlideQueued)) {
           const curSpd = Math.hypot(this.vel.x, this.vel.z);
           if (curSpd >= 2.6 || len > 0.3) {
             let dx, dz;
@@ -1064,6 +1079,7 @@ export class Controls {
               dx /= dLen; dz /= dLen;
             }
             this.sliding = true;
+            this.touchSlideActive = touchSlideQueued && !crouchKey;
             this.slideTimer = 0;
             this.slideDirX = dx;
             this.slideDirZ = dz;
@@ -1089,8 +1105,9 @@ export class Controls {
         this.vel.x = this.dashDirX * dashSpd;
         this.vel.z = this.dashDirZ * dashSpd;
       } else if (this.sliding) {
-        if (!crouchKey || !this.grounded) {
+        if ((!crouchKey && !this.touchSlideActive) || !this.grounded) {
           this.sliding = false;
+          this.touchSlideActive = false;
         } else {
           this.slideTimer += dt;
           if (Math.abs(s) > 0.05) {
@@ -1111,7 +1128,10 @@ export class Controls {
           }
           this.vel.x = this.slideDirX * this.slideSpeed;
           this.vel.z = this.slideDirZ * this.slideSpeed;
-          if (this.slideSpeed < 2.6 || this.slideTimer > 2.4) this.sliding = false;
+          if (this.slideSpeed < 2.6 || this.slideTimer > 2.4) {
+            this.sliding = false;
+            this.touchSlideActive = false;
+          }
         }
       } else {
         const curSpd = Math.hypot(this.vel.x, this.vel.z);
@@ -1139,7 +1159,7 @@ export class Controls {
             else {
               const fz = nz !== this.pos.z ? this._freeFloor(this.pos.x, nz, currentFloor) : null;
               if (fz !== null) { this.pos.z = nz; this.vel.x = 0; currentFloor = fz; }
-              else { this.vel.set(0, 0, 0); this.sliding = false; this.dashTimer = 0; break; }
+              else { this.vel.set(0, 0, 0); this.sliding = false; this.touchSlideActive = false; this.dashTimer = 0; break; }
             }
           }
         }
@@ -1160,6 +1180,7 @@ export class Controls {
         if (this.sliding) {
           // Slide-Jump: convert slide speed into a boosted low-G forward leap
           this.sliding = false;
+          this.touchSlideActive = false;
           const launchSpd = Math.min(18.5 * exoPower, Math.max(Math.hypot(this.vel.x, this.vel.z) + 3.2, 12.5 * exoPower));
           this.vel.x = this.slideDirX * launchSpd;
           this.vel.z = this.slideDirZ * launchSpd;
@@ -1219,6 +1240,7 @@ export class Controls {
       } else if (floorY - this.pos.y < -0.45) {
         this.grounded = false; // walked off an edge
         this.sliding = false;
+        this.touchSlideActive = false;
         this.vy = 0;
         this.jetArm = 0;
       } else {
