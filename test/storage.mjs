@@ -681,15 +681,26 @@ function makeDomError(name, message = name) {
       assert.deepEqual(startedKinds, ['continue'], `clicking Continue resumes ${label}`);
     }
 
-    // Fresh-bay behavior retained: { zones: ['bay'] } with no SAVE_KEY is not resumable,
-    // while adding SAVE_KEY makes it resumable.
+    // Fresh-start behavior retained: lone 'bay' or opening 'cryo' with no SAVE_KEY
+    // is not resumable (keeping Last Light Combat start available mid-intro),
+    // while reaching both ('cryo' -> 'bay') or having SAVE_KEY makes it resumable.
     mem.removeItem('solistation-save-v1');
+    for (const loneZone of ['bay', 'cryo']) {
+      mem.setItem('solistation-codex-v1', JSON.stringify({ zones: [loneZone] }));
+      const epochBefore = codex._epoch;
+      codex.reload();
+      assert.equal(codex._epoch, epochBefore + 1, `codex._epoch increments on reload (${loneZone})`);
+      assert.equal(codex.hasProgress(), false, `fresh ${loneZone} alone is not meaningful progress`);
+      assert.equal(summaryFromCodex(), null, `buildTitleSummary returns null for fresh ${loneZone} without SAVE_KEY`);
+      menu.updateTitleSave(summaryFromCodex());
+      assert.equal(els.titleContinue.hidden, true, `Continue stays hidden for fresh ${loneZone} without SAVE_KEY`);
+    }
+    mem.setItem('solistation-codex-v1', JSON.stringify({ zones: ['cryo', 'bay'] }));
+    codex.reload();
+    assert.equal(codex.hasProgress(), true, 'reaching both cryo and bay counts as meaningful progress');
+    assert.notEqual(summaryFromCodex(), null, 'buildTitleSummary returns summary for cryo + bay without SAVE_KEY');
     mem.setItem('solistation-codex-v1', JSON.stringify({ zones: ['bay'] }));
     codex.reload();
-    assert.equal(codex.hasProgress(), false, 'fresh bay alone is not meaningful progress');
-    assert.equal(summaryFromCodex(), null, 'buildTitleSummary returns null for fresh bay without SAVE_KEY');
-    menu.updateTitleSave(summaryFromCodex());
-    assert.equal(els.titleContinue.hidden, true, 'Continue stays hidden for fresh bay without SAVE_KEY');
     mem.setItem('solistation-save-v1', JSON.stringify({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }));
     assert.notEqual(summaryFromCodex(), null, 'buildTitleSummary returns summary when SAVE_KEY exists');
     mem.removeItem('solistation-save-v1');
@@ -862,6 +873,7 @@ function makeDomError(name, message = name) {
     JSON.stringify({ logs: ['canopy'] }),
     JSON.stringify({ milestones: ['tinkerer'] }),
     JSON.stringify({ zones: ['bay'] }),
+    JSON.stringify({ zones: ['cryo'] }),
   ]) {
     const res = svc.restoreCorrupt(discardedPayload);
     assert.equal(res.ok, false, `Codex-discarded payload rejected: ${discardedPayload}`);

@@ -428,8 +428,12 @@ export class Codex {
           if (id !== 'solis-iv') return true;
         }
       } else if (k === 'zones') {
+        // A lone starting zone ('bay' or 'cryo' during the opening intro) is
+        // logged on entry and is not meaningful progress on its own; visiting
+        // any other zone or reaching both ('cryo' -> 'bay') counts as progress.
+        if (this.zones.size > 1) return true;
         for (const id of this.zones) {
-          if (id !== 'bay') return true;
+          if (id !== 'bay' && id !== 'cryo') return true;
         }
       } else if (this[k].size > 0) {
         return true;
