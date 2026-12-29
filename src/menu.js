@@ -117,7 +117,6 @@ export class Menu {
       }
     });
     this._pauseControlsEl = $('pauseControls');
-    this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
     window.addEventListener('resize', this._syncPauseControlsFade);
@@ -160,31 +159,6 @@ export class Menu {
     this.titleEl.classList.toggle('show-controls', on);
     document.getElementById('titleHow').setAttribute('aria-expanded', on);
     document.getElementById(on ? 'titleClose' : 'titleHow').focus();
-  }
-
-  // Scroll the focused Pause Controls container directly (matching codexBody).
-  // Native animated keyboard scrolling can stall or abort behind expensive
-  // WebGL frames and post-restore shader warmup slices.
-  _handlePauseControlsKeydown(e) {
-    const el = this._pauseControlsEl;
-    if (!el || e.target !== el || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const overflowY = typeof getComputedStyle === 'function' ? getComputedStyle(el).overflowY : 'auto';
-    const elScrolls = (overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
-    const scroller = elScrolls
-      ? el
-      : (this.pauseEl && this.pauseEl.scrollHeight > this.pauseEl.clientHeight ? this.pauseEl : null);
-    if (!scroller) return;
-    const pageStep = Math.max(1, scroller.clientHeight - 40);
-    let next = null;
-    if (e.key === 'ArrowDown') next = scroller.scrollTop + 40;
-    else if (e.key === 'ArrowUp') next = scroller.scrollTop - 40;
-    else if (e.key === 'PageDown') next = scroller.scrollTop + pageStep;
-    else if (e.key === 'PageUp') next = scroller.scrollTop - pageStep;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = scroller.scrollHeight;
-    if (next === null) return;
-    e.preventDefault();
-    scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, next));
   }
 
   _showPauseControls(on) {

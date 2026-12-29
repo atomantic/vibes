@@ -453,57 +453,7 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
-// 7. Pause Controls direct keyboard scrolling (internal table and short-viewport pauseMenu fallback)
-{
-  const { Menu } = await import('../src/menu.js');
-  const origGetComputedStyle = globalThis.getComputedStyle;
-  try {
-    let controlsOverflow = 'auto';
-    globalThis.getComputedStyle = () => ({ overflowY: controlsOverflow });
-
-    const controlsEl = { scrollTop: 0, scrollHeight: 900, clientHeight: 500 };
-    const pauseEl = { scrollTop: 0, scrollHeight: 900, clientHeight: 400 };
-    const fakeMenu = { pauseEl, _pauseControlsEl: controlsEl };
-    const dispatch = (key, extra = {}) => {
-      let prevented = false;
-      Menu.prototype._handlePauseControlsKeydown.call(fakeMenu, {
-        key,
-        target: controlsEl,
-        defaultPrevented: false,
-        altKey: false,
-        ctrlKey: false,
-        metaKey: false,
-        shiftKey: false,
-        preventDefault() { prevented = true; },
-        ...extra,
-      });
-      return prevented;
-    };
-
-    assert.equal(dispatch('ArrowDown'), true, 'ArrowDown scrolls #pauseControls directly');
-    assert.equal(controlsEl.scrollTop, 40);
-    assert.equal(dispatch('PageDown'), true, 'PageDown pages #pauseControls directly');
-    assert.equal(controlsEl.scrollTop, 400, 'scrollTop clamps at scrollHeight - clientHeight');
-    assert.equal(dispatch('Home'), true, 'Home resets scrollTop to 0');
-    assert.equal(controlsEl.scrollTop, 0);
-    assert.equal(dispatch('Tab'), false, 'non-scroll keys are left alone');
-    assert.equal(dispatch('PageDown', { ctrlKey: true }), false, 'modified keys are left alone');
-
-    // Short landscape viewport: #pauseControls is overflow-y: visible so #pauseMenu scrolls instead.
-    controlsOverflow = 'visible';
-    assert.equal(dispatch('ArrowDown'), true, 'ArrowDown falls back to #pauseMenu when controls table is overflow-y: visible');
-    assert.equal(controlsEl.scrollTop, 0);
-    assert.equal(pauseEl.scrollTop, 40);
-    assert.equal(dispatch('PageDown'), true, 'PageDown falls back to #pauseMenu');
-    assert.equal(pauseEl.scrollTop, 400);
-    assert.equal(dispatch('PageUp'), true, 'PageUp scrolls #pauseMenu back up');
-    assert.equal(pauseEl.scrollTop, 40);
-  } finally {
-    globalThis.getComputedStyle = origGetComputedStyle;
-  }
-}
-
-// 8. Menu.moveFocus scrolls newly focused items into view with block: 'nearest'
+// 7. Menu.moveFocus scrolls newly focused items into view with block: 'nearest'
 {
   const { Menu } = await import('../src/menu.js');
   const origDoc = globalThis.document;
