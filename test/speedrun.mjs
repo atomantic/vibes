@@ -453,7 +453,7 @@ async function main() {
       const away = typeof stranded.result?.value === 'string' ? JSON.parse(stranded.result.value) : null;
       const strandedOk = Boolean(away?.arrived && away.home && away.tab === 'galaxy') &&
         away.flashes.every((t) => t === 'Return to Serath first · press Y for the Galaxy map') &&
-        /Vespera Prime.*crystal asteroid.*choose Serath System and jump/.test(away.helpFirst) &&
+        /Vespera Prime.*crystal asteroid.*choose Solis-IV \(Serath\) and jump/.test(away.helpFirst) &&
         away.serathFlash === 'Land or dock the shuttle first';
       recordCheck({ name: 'another star system names the way home and Help leads back to Serath', ok: strandedOk, detail: strandedOk ? undefined : JSON.stringify(away ?? stranded) });
     }
