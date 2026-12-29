@@ -1,8 +1,12 @@
 // Request handler for the dev server (kept separate so tests can import it).
 import { createReadStream, realpathSync } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { access, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
-import { createGzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { createGzip, gzip } from 'node:zlib';
+import { collectModuleGraph, injectModulePreloads, parseImportMap } from './scripts/inject-modulepreload.mjs';
+
+const gzipAsync = promisify(gzip);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -141,6 +145,39 @@ export function createHandler(root = process.cwd(), options = {}) {
       'Cache-Control': 'no-store',
     };
     if (compressible) headers['Vary'] = 'Accept-Encoding';
+
+    if (path === '/index.html') {
+      let injected = null;
+      try {
+        await access(resolve(REAL_ROOT, 'src/main.js'));
+        const html = await readFile(real, 'utf8');
+        if (!html.includes('<!-- modulepreload:start -->')) {
+          const importMap = parseImportMap(html);
+          const hrefs = collectModuleGraph(REAL_ROOT, 'src/main.js', importMap);
+          injected = injectModulePreloads(html, hrefs);
+        }
+      } catch {
+        injected = null;
+      }
+      if (injected !== null) {
+        if (res.destroyed || res.writableEnded || req.aborted) return;
+        const bodyBuf = Buffer.from(injected, 'utf8');
+        if (useGzip) {
+          headers['Content-Encoding'] = 'gzip';
+          if (req.method === 'HEAD') { res.writeHead(200, headers); return res.end(); }
+          const gzBuf = await gzipAsync(bodyBuf);
+          if (res.destroyed || res.writableEnded || req.aborted) return;
+          headers['Content-Length'] = gzBuf.length;
+          res.writeHead(200, headers);
+          return res.end(gzBuf);
+        }
+        headers['Content-Length'] = bodyBuf.length;
+        if (req.method === 'HEAD') { res.writeHead(200, headers); return res.end(); }
+        res.writeHead(200, headers);
+        return res.end(bodyBuf);
+      }
+    }
+
     if (useGzip) headers['Content-Encoding'] = 'gzip';
     else headers['Content-Length'] = st.size;
 

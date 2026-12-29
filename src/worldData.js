@@ -843,3 +843,40 @@ export function loadDispatches(codex, data = {}) {
     codex.dials = [...DIALS];
   } else if (has('tracking')) flags.add('tracking');
 }
+
+// --- Exterior wildlife song metadata (re-exported by src/fauna.js) ---
+export const SONGS = [
+  { id: 'strider', name: 'Strider', part: 'the low call', hint: 'The giants walk the plains north-west of the outpost. Get within 45 m.' },
+  { id: 'skyray', name: 'Skyray', part: 'the melody', hint: 'The flock loops over the plains. Look up, or jet closer.' },
+  { id: 'glimmer', name: 'Glimmer', part: 'the rhythm', hint: 'They hide in the meadows and flee from running feet. Walk, then stand still.' },
+];
+
+// --- Frontier wonder sites & exclusions (re-exported by src/geysers.js) ---
+export const GEYSER_SITES = [
+  { id: 'geyser-apron', name: 'Apron Rim Vent', x: -28, z: -76 },
+  { id: 'geyser-camp', name: 'Camp 04 Thermal Vent', x: 54, z: -172 },
+  { id: 'geyser-west', name: 'Western Mesa Vent', x: -132, z: -138 },
+  { id: 'geyser-vault', name: 'Eastern Vault Updraft', x: 148, z: -142 },
+  { id: 'geyser-north', name: 'Northern Rim Geyser', x: 44, z: -268 },
+];
+
+export const MONOLITH_SITE = { id: 'monolith', name: 'Obsidian Monolith', x: 112, z: -238, r: 4.5 };
+export const OBSERVATORY_SITE = { id: 'observatory', name: 'Sunken Observatory', x: -154, z: 48, r: 6.2 };
+
+// Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
+export const FRONTIER_EXCLUSIONS = [
+  ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
+  { name: MONOLITH_SITE.id, x: MONOLITH_SITE.x, z: MONOLITH_SITE.z, r: MONOLITH_SITE.r, mesa: 24, scatter: 0, sage: 16 },
+  { name: OBSERVATORY_SITE.id, x: OBSERVATORY_SITE.x, z: OBSERVATORY_SITE.z, r: OBSERVATORY_SITE.r, mesa: 26, scatter: 0, sage: 18 },
+];
+
+// --- Surface biome site coordinates (used by src/biomes.js and core HUD/waypoints) ---
+export const BIOME_SITES = {
+  fungal: { x: -96, z: -96, name: 'Bioluminescent Fungal Grove' },
+  freighter: { x: 112, z: -116, name: 'KSS Albatross Wreck' },
+  arches: [
+    { x: -30, z: -194, yaw: 0.25, scale: 1.12 },
+    { x: 54, z: -162, yaw: -0.42, scale: 0.96 },
+    { x: -72, z: -168, yaw: 0.68, scale: 0.88 },
+  ],
+};

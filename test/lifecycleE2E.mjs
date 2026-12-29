@@ -243,6 +243,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       await waitFor('window.__lilac.menu.titleOpen', 'Title during the opening');
       check('lifecycle: fresh Last Light offers Combat start', (await text('titleOperation')).includes('Combat start'));
       await click('titleOperation');
+      await waitFor('!window.__lilac.menu.titleOpen && Boolean(window.__lilac.gear)', 'Combat start exterior load', loadMs);
       check('lifecycle: Combat start spawns beside the blaster locker', await ev(`(() => {
         const { gear, controls } = window.__lilac;
         const locker = gear.caches.find(c => c.gear === 'blaster');

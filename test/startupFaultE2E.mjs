@@ -1,7 +1,7 @@
 // Startup fault card browser check, run by test/speedrun.mjs inside its headless Chrome.
-// One startup module (src/fauna.js) is blocked at the network layer, so src/main.js never
+// One startup module (src/outside.js) is blocked at the network layer, so src/main.js never
 // runs and only the inline startup guard in index.html can show the error card.
-const BLOCKED = /\/src\/fauna\.js(\?|$)/;
+const BLOCKED = /\/src\/outside\.js(\?|$)/;
 
 export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
   const checks = [];

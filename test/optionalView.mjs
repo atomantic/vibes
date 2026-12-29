@@ -199,7 +199,7 @@ console.log('optionalView: terminal GLB/module failures, visible fallback, healt
     assert.ok(a >= 0 && b > a, `production block ${start}`);
     return src.slice(a, b);
   };
-  const names = ['Leviathan', 'SkySong', 'BaseBuild', 'Orbital', 'Trophies', 'LastLight', 'WorldMap', 'GalaxyMap'];
+  const names = ['Exterior', 'Leviathan', 'SkySong', 'BaseBuild', 'Orbital', 'Trophies', 'LastLight', 'WorldMap', 'GalaxyMap'];
   const attempts = Object.fromEntries(names.map(name => [name, 0]));
   const pending = Object.fromEntries(names.map(name => [name, deferred()]));
   const ensure = Object.fromEntries(names.map(name => [name, () => { attempts[name]++; return pending[name].promise; }]));

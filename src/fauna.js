@@ -13,12 +13,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from './builder.js';
 import { rng, clamp, damp, lerp, noise2 } from './util.js';
 import { WildlifeHull } from './wildlifeHull.js';
+import { SONGS } from './worldData.js';
 
-export const SONGS = [
-  { id: 'strider', name: 'Strider', part: 'the low call', hint: 'The giants walk the plains north-west of the outpost. Get within 45 m.' },
-  { id: 'skyray', name: 'Skyray', part: 'the melody', hint: 'The flock loops over the plains. Look up, or jet closer.' },
-  { id: 'glimmer', name: 'Glimmer', part: 'the rhythm', hint: 'They hide in the meadows and flee from running feet. Walk, then stand still.' },
-];
+export { SONGS };
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);

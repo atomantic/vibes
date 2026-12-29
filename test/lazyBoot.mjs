@@ -75,6 +75,29 @@ function collectStaticGraph(entryRel) {
     'src/lastLight.js',
     'src/receiver.js',
     'src/packView.js',
+    // Deferred exterior gameplay modules & their depth-2 dependencies
+    'src/flora.js',
+    'src/fauna.js',
+    'src/wildlifeHull.js',
+    'src/deposits.js',
+    'src/wardens.js',
+    'src/wardenFields.js',
+    'src/wardenImpact.js',
+    'src/gear.js',
+    'src/weaponFx.js',
+    'src/cover.js',
+    'src/frameModels.js',
+    'src/lockerModels.js',
+    'src/exoFx.js',
+    'src/geysers.js',
+    'src/weather.js',
+    'src/worldEvents.js',
+    'src/visorScan.js',
+    'src/biomes.js',
+    'src/fungal.js',
+    'src/staticHull.js',
+    'src/vehicles.js',
+    'src/surfaceFlight.js',
   ];
   const leaked = mustBeDeferred.filter((m) => graph.has(m));
   assert.deepEqual(
@@ -82,7 +105,11 @@ function collectStaticGraph(entryRel) {
     [],
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
-  console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static files)`);
+  assert.ok(
+    graph.size <= 64,
+    `Expected trimmed static local boot graph <= 64 files (<= 65 with vendor/three), got ${graph.size}`,
+  );
+  console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
 }
 
 // Helper: count meshes and LineSegments in an Object3D subtree.

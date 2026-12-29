@@ -117,6 +117,66 @@ const defaultRes = await new Promise((resolve) => {
 check('default signature works', defaultRes === 200);
 defaultSrv.close();
 
+// Dynamic <link rel="modulepreload"> injection when serving index.html with src/main.js
+{
+  const preloadRoot = join(base, 'preload-site');
+  mkdirSync(join(preloadRoot, 'src'), { recursive: true });
+  mkdirSync(join(preloadRoot, 'vendor', 'three'), { recursive: true });
+  const rawHtml = [
+    '<!doctype html><html><head>',
+    '  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>',
+    '</head><body></body></html>',
+  ].join('\n');
+  writeFileSync(join(preloadRoot, 'index.html'), rawHtml);
+  writeFileSync(join(preloadRoot, 'vendor', 'three', 'three.module.min.js'), 'export const REVISION = 1;\n');
+  writeFileSync(join(preloadRoot, 'src', 'main.js'), "import * as THREE from 'three';\nimport { dep } from './dep.js';\nconsole.log(THREE, dep);\n");
+  writeFileSync(join(preloadRoot, 'src', 'dep.js'), 'export const dep = 1;\n');
+
+  const pSrv = http.createServer(createHandler(preloadRoot));
+  await new Promise((r) => pSrv.listen(0, '127.0.0.1', r));
+  const pPort = pSrv.address().port;
+  const pReq = (path, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: pPort, path, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    r.on('error', reject);
+    r.end();
+  });
+
+  const plainIdx = await pReq('/');
+  const plainText = plainIdx.body.toString('utf8');
+  check(
+    'injects modulepreload hints into dev index.html',
+    plainIdx.status === 200
+      && Number(plainIdx.headers['content-length']) === plainIdx.body.length
+      && plainText.includes('<link rel="modulepreload" href="./vendor/three/three.module.min.js" />')
+      && plainText.includes('<link rel="modulepreload" href="./src/main.js" />')
+      && plainText.includes('<link rel="modulepreload" href="./src/dep.js" />'),
+  );
+  const gzIdx = await pReq('/index.html', { 'Accept-Encoding': 'gzip' });
+  const gzText = gunzipSync(gzIdx.body).toString('utf8');
+  check(
+    'gzipped dev index.html preserves modulepreload hints',
+    gzIdx.status === 200
+      && gzIdx.headers['content-encoding'] === 'gzip'
+      && gzText === plainText,
+  );
+  const headIdx = await pReq('/', {}, 'HEAD');
+  check(
+    'HEAD on dev index.html reports injected Content-Length with empty body',
+    headIdx.status === 200
+      && Number(headIdx.headers['content-length']) === plainIdx.body.length
+      && headIdx.body.length === 0,
+  );
+  check(
+    'source index.html on disk stays unmodified',
+    readFileSync(join(preloadRoot, 'index.html'), 'utf8') === rawHtml,
+  );
+  pSrv.close();
+}
+
 await new Promise((r) => setTimeout(r, 10));
 check('no unhandled rejections', unhandled.length === 0);
 

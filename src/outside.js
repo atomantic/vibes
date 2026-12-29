@@ -10,9 +10,8 @@ import { mergeGeometries, cloneUnitCone } from './builder.js';
 import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
-import { FRONTIER_EXCLUSIONS } from './geysers.js';
-import { bakeField, bakeMesaTops } from './field.js';
-import { createFieldUniforms, tintGround } from './flora.js';
+import { FRONTIER_EXCLUSIONS } from './worldData.js';
+import { bakeField, bakeMesaTops, createFieldUniforms, tintGround } from './field.js';
 import { paintRidges } from './horizon.js';
 
 export const PAD = { x: -4, z: -33, top: -2.25, r: 9 };
