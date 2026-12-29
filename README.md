@@ -155,7 +155,7 @@ glass gong.
 <https://adameivy.com/solistation/>
 
 Pushes to `main` that change the game are deployed there with GitHub Pages once
-CI passes. If a newer change lands first, only the newer one is deployed.
+CI passes. A commit is skipped if a newer change has already landed by then.
 
 ## Play it locally
 
