@@ -68,6 +68,61 @@ assert.match(css, /\.codex-modal\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]
 assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.panel,\s*\.codex-modal\s*\{\s*margin-top:\s*var\(--st\);/, '.codex-modal must not use margin-top: var(--st)');
 assert.match(css, /\.pause-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s, '.pause-card must bound height to viewport');
 assert.match(css, /\.pause-card\s+\.ctl-table\s*\{[^}]*overflow-y:\s*auto;/s, '#pauseControls must scroll internally');
+assert.match(
+  css,
+  /\.title-screen\.show-controls\s+\.title-controls\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*max-height:\s*calc\(100dvh\s*-\s*48px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s,
+  '.title-controls must be a bounded flex column container',
+);
+assert.match(
+  css,
+  /\.title-controls\s+\.ctl-table\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/s,
+  '.title-controls .ctl-table must scroll internally while keeping the header pinned',
+);
+assert.match(
+  css,
+  /#pauseBtn:has\(\.pause-sp-badge:not\(\[hidden\]\)\)\s*\{[^}]*grid-template-columns:\s*auto\s+auto;/s,
+  'mobile #pauseBtn must expand into a two-column grid when .pause-sp-badge is visible',
+);
+{
+  const pauseBadgeRule = css.match(/#pauseBtn\s+\.pause-sp-badge\s*\{([^}]*)\}/s);
+  assert.ok(pauseBadgeRule, 'missing #pauseBtn .pause-sp-badge rule');
+  assert.doesNotMatch(pauseBadgeRule[1], /position:\s*absolute\b/, '#pauseBtn .pause-sp-badge must not use position: absolute over the pause icon');
+  assert.match(pauseBadgeRule[1], /grid-column:\s*2;/, '#pauseBtn .pause-sp-badge must occupy column 2 beside the pause icon');
+}
+{
+  const query = '@media (pointer: coarse) and (max-height: 520px) and (orientation: landscape)';
+  const blocks = [];
+  let searchFrom = 0;
+  while (true) {
+    const start = css.indexOf(query, searchFrom);
+    if (start === -1) break;
+    const openBrace = css.indexOf('{', start);
+    let depth = 0;
+    let end = -1;
+    for (let i = openBrace; i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') {
+        depth--;
+        if (depth === 0) { end = i; break; }
+      }
+    }
+    assert.notEqual(end, -1, 'unclosed coarse-pointer landscape media query');
+    blocks.push(css.slice(openBrace + 1, end));
+    searchFrom = end + 1;
+  }
+  assert.ok(blocks.length > 0, 'missing coarse-pointer landscape media query');
+  const landscapeCss = blocks.join('\n');
+  assert.match(
+    landscapeCss,
+    /\.goal-bar:not\(\[hidden\]\)\s*\{[^}]*max-width:\s*min\(54vw,\s*380px\);/,
+    'landscape .goal-bar must allow up to min(54vw, 380px)',
+  );
+  assert.match(
+    landscapeCss,
+    /\.touch-utility\s*\{[^}]*top:\s*calc\(var\(--topbar-h\)\s*\+\s*var\(--st\)\s*\+\s*54px\);[^}]*left:\s*calc\(10px\s*\+\s*var\(--sl\)\);[^}]*max-width:\s*min\(54vw,\s*380px\);/,
+    'landscape .touch-utility must sit below .goal-bar on the left, clear of .title-card and .touch-cluster',
+  );
+}
 assert.match(css, /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.hub-foot\s+\.keys-only\s*\{\s*display:\s*none;\s*\}/s, '.hub-foot .keys-only must hide on narrow/coarse viewports');
 assert.match(css, /\.scroll-fade\.fade-top\s*\{[^}]*--fade-top:/, '.scroll-fade.fade-top must define --fade-top');
 assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll-fade.fade-bottom must define --fade-bottom');
