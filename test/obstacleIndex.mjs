@@ -388,6 +388,137 @@ for (let i = 0; i < testRays.length; i++) {
   assert.equal(ctl.canStandAt(140, 0, 140), true);
 }
 
+// 6. Wildlife separation, pre-filtering, pass lifecycle, and queryRay hits on active wildlife
+{
+  const { ObstacleIndex } = await import('../src/obstacleIndex.js');
+  const activeNear = { x: 10, z: 10, r: 1.5, y0: -2, y1: 2, zone: 'outdoors', wildlife: true, active: true };
+  const activeFar = { x: 80, z: 80, r: 1.5, y0: -2, y1: 2, zone: 'outdoors', wildlife: true, active: true };
+  const activeHigh = { x: 10, z: 10, r: 1.5, y0: 20, y1: 24, zone: 'outdoors', wildlife: true, active: true };
+  const inactiveNear = { x: 10, z: 10, r: 1.5, y0: -2, y1: 2, zone: 'outdoors', wildlife: true, active: false };
+  const frozenWild = Object.freeze({ x: 12, z: 10, r: 1.2, y0: -2, y1: 2, zone: 'outdoors', wildlife: true, active: true });
+  const framedDyn = { x0: -1, x1: 1, z0: -1, z1: 1, y0: -2, y1: 2, frame: shipGroup, zone: 'outdoors' };
+  const wildList = [activeNear, activeFar, activeHigh, inactiveNear, frozenWild, framedDyn];
+  const wIdx = new ObstacleIndex(wildList);
+
+  // Wildlife entries are routed to wIdx.wildlife, not wIdx.dynamic
+  assert.equal(wIdx.wildlife.length, 5, 'all wildlife routed to wildlife array');
+  assert.equal(wIdx.dynamic.length, 1, 'only non-wildlife dynamic routed to dynamic array');
+
+  // skipWildlife = true bypasses all wildlife entries
+  const skipped = [];
+  wIdx.forEachNear(10, 10, 0.5, -1, 1, (o) => { skipped.push(o); }, true);
+  assert.equal(skipped.some((o) => o.wildlife), false, 'skipWildlife=true skips all wildlife');
+  assert.equal(skipped.includes(framedDyn), true, 'skipWildlife=true still visits dynamic');
+
+  // Pre-filter skips inactive, vertically out-of-range, and horizontally out-of-range wildlife
+  const visited = [];
+  wIdx.forEachNear(10, 10, 0.5, -1, 1, (o) => { if (o.wildlife) visited.push(o); });
+  assert.deepEqual(visited, [activeNear], 'only in-range active wildlife invokes callback');
+
+  // beginWildlifePass / endWildlifePass caches active slots and clears on end
+  wIdx.beginWildlifePass();
+  assert.equal(wIdx._activeWildlife.length, 4, 'beginWildlifePass collects active wildlife');
+  const passVisited = [];
+  wIdx.forEachNear(10, 10, 0.5, -1, 1, (o) => { if (o.wildlife) passVisited.push(o); });
+  assert.deepEqual(passVisited, [activeNear], 'wildlife pass preserves exact hits');
+  wIdx.endWildlifePass();
+  assert.equal(wIdx._activeWildlife.length, 0, 'endWildlifePass clears cached active slots');
+
+  // Toggling active after endWildlifePass takes effect immediately
+  inactiveNear.active = true;
+  const afterToggle = [];
+  wIdx.forEachNear(10, 10, 0.5, -1, 1, (o) => { if (o.wildlife) afterToggle.push(o); });
+  assert.deepEqual(afterToggle, [activeNear, inactiveNear], 'activated wildlife visible immediately after pass ends');
+  inactiveNear.active = false;
+
+  // queryRay / traceCover hits active wildlife and skips inactive wildlife identically to linear scan
+  const rayO = new THREE.Vector3(4, 0, 10);
+  const rayD = new THREE.Vector3(1, 0, 0);
+  const gotWildHit = traceCover(wIdx, rayO, rayD, 20);
+  const expWildHit = traceCover(wildList, rayO, rayD, 20);
+  assert.ok(gotWildHit && expWildHit, 'traceCover hits active wildlife');
+  assert.equal(gotWildHit.obstacle, activeNear);
+  assert.equal(gotWildHit.t, expWildHit.t);
+
+  activeNear.active = false;
+  const gotNextHit = traceCover(wIdx, rayO, rayD, 20);
+  const expNextHit = traceCover(wildList, rayO, rayD, 20);
+  assert.equal(gotNextHit?.obstacle, frozenWild, 'traceCover skips inactive wildlife and hits next active wildlife');
+  assert.equal(gotNextHit?.t, expNextHit?.t);
+  activeNear.active = true;
+}
+
+// 7. Regression test: 1P and 3P idle Controls.update query counts and wildlife filtering
+{
+  const noop = () => {};
+  globalThis.window = globalThis.document = { addEventListener: noop };
+  globalThis.matchMedia = () => ({ matches: false });
+
+  const perfObstacles = [
+    { x0: -50, x1: -46, z0: -50, z1: -46, y0: -3, y1: 3, zone: 'outdoors' },
+  ];
+  // 155 wildlife colliders (mostly dormant, a few active far away) matching outdoors_plains
+  for (let i = 0; i < 155; i++) {
+    perfObstacles.push({
+      x: 120 + i * 3, z: 120 + i * 2, r: 1.4,
+      y0: -2.5, y1: 2.5, zone: 'outdoors', wildlife: true, active: i < 12,
+    });
+  }
+  const perfAllowed = [
+    { x0: -12, x1: 12, z0: -12, z1: 12, y: 0, zone: 'bay', indoor: true },
+    { all: true, y: -2.5, zone: 'outdoors' },
+  ];
+  const cam = new THREE.PerspectiveCamera(70, 1.6, 0.1, 1000);
+  const c = new Controls(cam, globalThis.document, {
+    allowed: perfAllowed,
+    obstacles: perfObstacles,
+    start: { pos: new THREE.Vector3(30, -2.5, 30), yaw: 0, pitch: 0 },
+    cinematic: [[0, 0, 0, 0, 0], [1, 0, 0, 0, 0]],
+  });
+  c.pos.set(30, -2.5, 30);
+  c.grounded = true;
+  c.vel.set(0, 0, 0);
+
+  const index = c._getObstacleIndex();
+  const counts = { forEachNear: 0, floorAt: 0, regionAt: 0, wildCallbacks: 0 };
+  const origForEachNear = index.forEachNear.bind(index);
+  index.forEachNear = (x, z, margin, yMin, yMax, fn, skipWildlife) => {
+    counts.forEachNear++;
+    return origForEachNear(x, z, margin, yMin, yMax, (o, slot) => {
+      if (o.wildlife) counts.wildCallbacks++;
+      return fn(o, slot);
+    }, skipWildlife);
+  };
+  const origFloorAt = c.floorAt.bind(c);
+  c.floorAt = (...args) => { counts.floorAt++; return origFloorAt(...args); };
+  const origRegionAt = c.regionAt.bind(c);
+  c.regionAt = (...args) => { counts.regionAt++; return origRegionAt(...args); };
+
+  // 1P idle walk tick
+  c.thirdPerson = false;
+  c._tpBlend = 0;
+  c.update(1 / 60);
+  assert.equal(counts.floorAt, 1, `1P idle should call floorAt once, got ${counts.floorAt}`);
+  assert.equal(counts.regionAt, 1, `1P idle should call regionAt once, got ${counts.regionAt}`);
+  assert.equal(counts.forEachNear, 3, `1P idle should call forEachNear 3 times, got ${counts.forEachNear}`);
+  assert.equal(counts.wildCallbacks, 0, `1P idle should invoke 0 wildlife callbacks, got ${counts.wildCallbacks}`);
+  assert.equal(index._wildlifePassDepth, 0, 'wildlife pass must close after 1P update');
+  assert.equal(c.zone, 'outdoors');
+
+  // 3P idle walk tick
+  counts.forEachNear = counts.floorAt = counts.regionAt = counts.wildCallbacks = 0;
+  c.thirdPerson = true;
+  c._tpBlend = 1;
+  c._tpDist = 3.3;
+  c.update(1 / 60);
+  assert.equal(counts.floorAt, 2, `3P idle should call floorAt twice, got ${counts.floorAt}`);
+  assert.equal(counts.regionAt, 1, `3P idle should call regionAt once, got ${counts.regionAt}`);
+  assert.equal(counts.forEachNear, 12, `3P idle should call forEachNear 12 times, got ${counts.forEachNear}`);
+  assert.equal(counts.wildCallbacks, 0, `3P idle should invoke 0 wildlife callbacks, got ${counts.wildCallbacks}`);
+  assert.equal(index._wildlifePassDepth, 0, 'wildlife pass must close after 3P update');
+  assert.equal(c.zone, 'outdoors');
+}
+
 // Verify realm separation constant matches src/main.js
 assert.equal(ABOARD_AT, 2000);
 
