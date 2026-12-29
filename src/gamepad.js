@@ -147,6 +147,7 @@ export class GamepadInput {
     this.vibration = true;
     this._prev = [];
     this._held = new Map(); // button index -> key code currently held down
+    this._photoCaptureHeld = false;
     this._navCooldown = 0;
     this._index = null;
     this._unavailable = false; // set once navigator.getGamepads() throws (e.g. Permissions-Policy)
@@ -201,6 +202,10 @@ export class GamepadInput {
     if (this._held.size) {
       for (const code of new Set(this._held.values())) this._key('keyup', code);
       this._held.clear();
+    }
+    if (this._photoCaptureHeld) {
+      this._key('keyup', 'Enter');
+      this._photoCaptureHeld = false;
     }
     this.controls.pad = this.controls.padDrive = null;
     if ('ads' in this.controls) this.controls.ads = false;
@@ -323,6 +328,8 @@ export class GamepadInput {
     } else if (this.active && panelOpen) {
       this._releaseAll();
       this._panel(pressed, lx, ly, ry, dt);
+    } else if (this.ui.photoMode) {
+      this._photoMode(down, pressed, lx, ly, rx, ry, dt);
     } else {
       // Check if Sky Run is running in-station (outside the title menu)
       if (this.arcade?.(lx, -ly, Boolean(down[0] || down[7]), pressed, step)) {
@@ -402,12 +409,6 @@ export class GamepadInput {
         map[12] = 'KeyB';
       }
 
-      if (this.ui.photoMode) {
-        // Photo Mode: ×/A captures, ○/B exits; neither may jump/climb/boost underneath
-        map[0] = 'Enter';
-        delete map[1];
-        if (pressed(1)) this.ui.togglePhotoMode(false);
-      }
       // Never turn an already-held button into a new action when changing
       // modes. Shared keys stay down until the last owning button lets go.
       const before = new Set(this._held.values());
@@ -548,6 +549,72 @@ export class GamepadInput {
     if (pressed(0)) {
       if (focused) activateControl(focused);
       else stepFocus(items, 1);
+    }
+  }
+
+  _photoMode(down, pressed, lx, ly, rx, ry, dt) {
+    if (this._held.size || this.controls.padDrive || this.controls.ads) this._releaseAll();
+    if (this._photoCaptureHeld && !down[0]) {
+      this._key('keyup', 'Enter');
+      this._photoCaptureHeld = false;
+    }
+
+    const c = this.controls;
+    c.pad = lx || ly ? { x: lx, y: -ly } : null;
+    if (rx || ry) {
+      const gain = Math.min(1, Math.hypot(rx, ry)) * LOOK_PX_PER_SEC * dt;
+      c._look(
+        rx * gain,
+        ry * gain * 0.8,
+        c.mode === 'outside' ? 0.0042 : 0.0022,
+      );
+    }
+
+    if (pressed(1)) {
+      if (this._photoCaptureHeld) {
+        this._key('keyup', 'Enter');
+        this._photoCaptureHeld = false;
+      }
+      this.ui.togglePhotoMode(false);
+      return;
+    }
+
+    this._navCooldown = Math.max(0, this._navCooldown - dt);
+    const root = this.ui.photoCaptureStrip || document.querySelector('#photoCapture');
+    const items = root ? focusables(root) : [];
+    const current = () => (items.includes(document.activeElement) ? document.activeElement : null);
+
+    const dy = pressed(12) ? -1 : pressed(13) ? 1 : 0;
+    const dxEdge = pressed(14) ? -1 : pressed(15) ? 1 : 0;
+    const active = current();
+    const isRange = active?.tagName === 'INPUT' && active.type === 'range';
+    const dxHold = !dxEdge && isRange && this._navCooldown === 0
+      ? (down[14] ? -1 : down[15] ? 1 : 0) : 0;
+
+    if (dy) {
+      stepFocus(items, dy);
+    } else if (dxEdge || dxHold) {
+      const dx = dxEdge || dxHold;
+      if (isRange) {
+        const min = Number(active.min || 0), max = Number(active.max || 100);
+        const step = Number(active.step);
+        const span = step > 0 ? (max - min) / step : 0;
+        const mult = span > 25 ? Math.max(1, Math.round(span / 20)) : 1;
+        adjustControl(active, dx * mult);
+        this._navCooldown = dxEdge ? 0.22 : 0.08;
+      } else if (dxEdge && (!active || !adjustControl(active, dxEdge))) {
+        stepFocus(items, dxEdge);
+      }
+    }
+
+    const focused = current();
+    if (pressed(0)) {
+      if (focused) {
+        activateControl(focused);
+      } else {
+        this._key('keydown', 'Enter');
+        this._photoCaptureHeld = true;
+      }
     }
   }
 }

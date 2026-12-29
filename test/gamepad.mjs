@@ -703,4 +703,168 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   assert.deepEqual(seat('xbox'), expected('X', 'Y', 'A'));
   assert.deepEqual(seat('nintendo'), expected('Y', 'X', 'B'));
 }
+
+// Photo Mode isolation: releases held gameplay keys/state, blocks COMMON & BY_MODE
+// bindings, keeps analog sticks active, navigates #photoCapture via D-pad, adjusts
+// #photoSun / #photoFov responsively, and activates/exits with buttons 0 and 1.
+{
+  const filterBtn = el('photoFilterBtn');
+  const sun = el('photoSun', { tag: 'INPUT', type: 'range', min: '0', max: '1', step: '0.01', value: '0.3' });
+  const fov = el('photoFov', { tag: 'INPUT', type: 'range', min: '32', max: '95', step: '1', value: '70' });
+  const captureBtn = el('photoCaptureBtn');
+  const exitBtn = el('photoExitBtn');
+  const strip = box('photoCapture', [filterBtn, sun, fov, captureBtn, exitBtn]);
+  globalThis.document = {
+    activeElement: null,
+    querySelector: (sel) => (sel === '#photoCapture' ? strip : null),
+    querySelectorAll: () => [],
+  };
+
+  let exited = null;
+  const hubCalls = [];
+  const r = rig({ mode: 'walk' });
+  r.controls.ads = true;
+  r.controls.padDrive = { throttle: 0.5, brake: 0, fire: true };
+  r.input.onCommandMenu = (tab) => hubCalls.push(tab);
+  r.input.exoReady = () => true;
+  r.input.toolReady = () => true;
+  r.ui.photoMode = false;
+  r.ui.photoCaptureStrip = strip;
+  r.ui.togglePhotoMode = (v) => { exited = v; r.ui.photoMode = Boolean(v); };
+
+  // Hold gameplay keys before entering Photo Mode
+  r.hold(2, 10); r.step();
+  assert.ok(r.log.keys.includes('keydown:KeyE') && r.log.keys.includes('keydown:ShiftLeft'));
+  r.log.keys.length = 0;
+
+  // Enter Photo Mode: held gameplay keys, ads, and padDrive are released immediately
+  r.ui.photoMode = true;
+  r.step();
+  assert.ok(r.log.keys.includes('keyup:KeyE'), 'Photo Mode releases held interact key on entry');
+  assert.ok(r.log.keys.includes('keyup:ShiftLeft'), 'Photo Mode releases held sprint key on entry');
+  assert.equal(r.controls.ads, false, 'Photo Mode clears ADS on entry');
+  assert.equal(r.controls.padDrive, null, 'Photo Mode clears padDrive on entry');
+  r.log.keys.length = 0;
+
+  // Release and press every non-Photo-Mode button (triggers, bumpers, face X/Y, sticks, View/Menu)
+  r.hold(); r.step();
+  for (const b of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+    r.hold(b); r.step();
+    r.hold(); r.step();
+  }
+  assert.deepEqual(r.log.keys, [], 'stray gameplay and modal buttons emit no keys in Photo Mode');
+  assert.deepEqual(r.log.pause, [], 'Menu button does not pause during Photo Mode');
+  assert.deepEqual(hubCalls, [], 'View/Menu buttons do not open Command Hub during Photo Mode');
+
+  // Left and right analog sticks stay active for framing shots
+  r.stick(0.5, -0.5, 0.5, 0.25); r.step(0.5);
+  assert.ok(r.controls.pad && r.controls.pad.x > 0 && r.controls.pad.y > 0, 'left stick moves camera in Photo Mode');
+  assert.equal(r.log.looks.length, 1, 'right stick aims camera in Photo Mode');
+  r.stick(0, 0, 0, 0);
+
+  // D-pad Down steps through all five studio controls in order and wraps
+  const expectedOrder = [filterBtn, sun, fov, captureBtn, exitBtn, filterBtn];
+  for (const target of expectedOrder) {
+    r.hold(13); r.step();
+    r.hold(); r.step();
+    assert.equal(document.activeElement, target, `D-pad down focuses ${target.id}`);
+  }
+  assert.deepEqual(r.log.keys, [], 'D-pad down does not trigger Crystal Synth (KeyH)');
+
+  // Button 0 activates #photoFilterBtn when focused without dispatching Enter
+  r.hold(0); r.step();
+  r.hold(); r.step();
+  assert.equal(filterBtn.clicks, 1, 'Button 0 activates focused #photoFilterBtn');
+  assert.deepEqual(r.log.keys, [], 'activating a focused button does not dispatch Enter');
+
+  // D-pad Right on a button steps focus to #photoSun
+  r.hold(15); r.step();
+  r.hold(); r.step();
+  assert.equal(document.activeElement, sun, 'D-pad right on a button moves focus to #photoSun');
+
+  // D-pad Right on #photoSun adjusts responsively (0.05 per step) and supports hold-repeat
+  r.hold(15); r.step(0.016);
+  assert.ok(Math.abs(Number(sun.value) - 0.35) < 1e-9, 'single tap adjusts #photoSun by 0.05');
+  assert.deepEqual(sun.events, ['input', 'change'], 'adjusting #photoSun dispatches input and change');
+  assert.equal(document.activeElement, sun, 'D-pad right keeps focus on #photoSun');
+  r.step(0.1);
+  assert.ok(Math.abs(Number(sun.value) - 0.35) < 1e-9, 'hold waits for initial repeat delay');
+  r.step(0.15);
+  assert.ok(Math.abs(Number(sun.value) - 0.4) < 1e-9, 'holding D-pad right repeats #photoSun adjustment');
+  r.step(0.09);
+  assert.ok(Math.abs(Number(sun.value) - 0.45) < 1e-9, 'held repeat continues at fast cadence');
+  r.hold(); r.step(0.016);
+
+  // D-pad Down moves to #photoFov, D-pad Left adjusts it smoothly
+  r.hold(13); r.step();
+  r.hold(); r.step();
+  assert.equal(document.activeElement, fov, 'D-pad down focuses #photoFov');
+  r.hold(14); r.step(0.016);
+  assert.equal(Number(fov.value), 67, 'D-pad left adjusts #photoFov by 3 degrees');
+  assert.deepEqual(fov.events, ['input', 'change'], 'adjusting #photoFov dispatches input and change');
+  r.hold(); r.step(0.016);
+
+  // D-pad Down -> #photoCaptureBtn -> Button 0 clicks capture button
+  r.hold(13); r.step();
+  r.hold(); r.step();
+  assert.equal(document.activeElement, captureBtn);
+  r.hold(0); r.step();
+  r.hold(); r.step();
+  assert.equal(captureBtn.clicks, 1, 'Button 0 activates focused #photoCaptureBtn');
+  assert.deepEqual(r.log.keys, [], 'focused #photoCaptureBtn clicks directly without Enter key');
+
+  // D-pad Down -> #photoExitBtn -> Button 0 clicks exit button
+  r.hold(13); r.step();
+  r.hold(); r.step();
+  assert.equal(document.activeElement, exitBtn);
+  r.hold(0); r.step();
+  r.hold(); r.step();
+  assert.equal(exitBtn.clicks, 1, 'Button 0 activates focused #photoExitBtn');
+
+  // D-pad Up moves backwards to #photoCaptureBtn
+  r.hold(12); r.step();
+  r.hold(); r.step();
+  assert.equal(document.activeElement, captureBtn, 'D-pad up steps focus backwards');
+
+  // Unfocused Button 0 dispatches Enter keydown and keyup on release
+  captureBtn.blur();
+  r.hold(0); r.step();
+  assert.deepEqual(r.log.keys, ['keydown:Enter'], 'unfocused Button 0 captures via Enter');
+  r.hold(); r.step();
+  assert.deepEqual(r.log.keys, ['keydown:Enter', 'keyup:Enter'], 'releasing Button 0 releases Enter');
+
+  // Button 1 exits Photo Mode cleanly
+  filterBtn.focus();
+  r.hold(1); r.step();
+  assert.equal(exited, false, 'Button 1 exits Photo Mode');
+}
+
+// UI.updatePadProfileUI updates Photo Mode capture and exit glyphs across profiles
+{
+  const { registerThreeLoader } = await import('./helpers.mjs');
+  registerThreeLoader();
+  const { UI } = await import('../src/ui.js');
+  const nodes = {
+    padPillText: { textContent: '' },
+    hubCloseGlyph: { textContent: '' },
+    photoCaptureGlyph: { textContent: '' },
+    photoExitGlyph: { textContent: '' },
+    hubBumperL: { textContent: '' },
+    hubBumperR: { textContent: '' },
+    hubFootPad: { textContent: '' },
+  };
+  const mockUi = {
+    $: (id) => nodes[id] || null,
+    _renderHubControls() {},
+  };
+  for (const [profile, captureGlyph, exitGlyph] of [
+    ['xbox', 'A', 'B'],
+    ['playstation', '×', '○'],
+    ['nintendo', 'B', 'A'],
+  ]) {
+    UI.prototype.updatePadProfileUI.call(mockUi, profile);
+    assert.equal(nodes.photoCaptureGlyph.textContent, captureGlyph, `${profile} capture glyph`);
+    assert.equal(nodes.photoExitGlyph.textContent, exitGlyph, `${profile} exit glyph`);
+  }
+}
 console.log('gamepad tests passed');
