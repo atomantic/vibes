@@ -63,6 +63,11 @@ assert.match(html, /id="pauseBtn"[\s\S]*?id="pauseSpBadge"[^>]*class="sp-badge p
 assert.match(html, /id="pauseSkills"[\s\S]*?id="pauseSkillsSpBadge"[^>]*class="sp-badge"/, 'missing pause Skills SP badge');
 assert.match(html, /id="hubBody"[^>]*class="hub-body scroll-fade"/, 'missing scroll-fade on #hubBody');
 assert.match(html, /id="codexBody"[^>]*class="codex-body scroll-fade"/, 'missing scroll-fade on #codexBody');
+assert.match(
+  html,
+  /id="titleControls"[^>]*class="ctl-table scroll-fade"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="Expedition controls"/,
+  'missing focusable labeled scroll-fade region on #titleControls',
+);
 assert.match(html, /id="pauseControls"[^>]*class="ctl-table scroll-fade"/, 'missing scroll-fade on #pauseControls');
 assert.match(html, /id="hubScrollHint"[^>]*class="hub-scroll-hint"/, 'missing mobile hub scroll hint');
 
@@ -76,6 +81,61 @@ assert.match(css, /\.codex-modal\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]
 assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.panel,\s*\.codex-modal\s*\{\s*margin-top:\s*var\(--st\);/, '.codex-modal must not use margin-top: var(--st)');
 assert.match(css, /\.pause-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s, '.pause-card must bound height to viewport');
 assert.match(css, /\.pause-card\s+\.ctl-table\s*\{[^}]*overflow-y:\s*auto;/s, '#pauseControls must scroll internally');
+assert.match(
+  css,
+  /\.title-screen\.show-controls\s+\.title-controls\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*max-height:\s*calc\(100dvh\s*-\s*48px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s,
+  '.title-controls must be a bounded flex column container',
+);
+assert.match(
+  css,
+  /\.title-controls\s+\.ctl-table\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/s,
+  '.title-controls .ctl-table must scroll internally while keeping the header pinned',
+);
+assert.match(
+  css,
+  /#pauseBtn:has\(\.pause-sp-badge:not\(\[hidden\]\)\)\s*\{[^}]*grid-template-columns:\s*auto\s+auto;/s,
+  'mobile #pauseBtn must expand into a two-column grid when .pause-sp-badge is visible',
+);
+{
+  const pauseBadgeRule = css.match(/#pauseBtn\s+\.pause-sp-badge\s*\{([^}]*)\}/s);
+  assert.ok(pauseBadgeRule, 'missing #pauseBtn .pause-sp-badge rule');
+  assert.doesNotMatch(pauseBadgeRule[1], /position:\s*absolute\b/, '#pauseBtn .pause-sp-badge must not use position: absolute over the pause icon');
+  assert.match(pauseBadgeRule[1], /grid-column:\s*2;/, '#pauseBtn .pause-sp-badge must occupy column 2 beside the pause icon');
+}
+{
+  const query = '@media (pointer: coarse) and (max-height: 520px) and (orientation: landscape)';
+  const blocks = [];
+  let searchFrom = 0;
+  while (true) {
+    const start = css.indexOf(query, searchFrom);
+    if (start === -1) break;
+    const openBrace = css.indexOf('{', start);
+    let depth = 0;
+    let end = -1;
+    for (let i = openBrace; i < css.length; i++) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') {
+        depth--;
+        if (depth === 0) { end = i; break; }
+      }
+    }
+    assert.notEqual(end, -1, 'unclosed coarse-pointer landscape media query');
+    blocks.push(css.slice(openBrace + 1, end));
+    searchFrom = end + 1;
+  }
+  assert.ok(blocks.length > 0, 'missing coarse-pointer landscape media query');
+  const landscapeCss = blocks.join('\n');
+  assert.match(
+    landscapeCss,
+    /\.goal-bar:not\(\[hidden\]\)\s*\{[^}]*max-width:\s*min\(54vw,\s*380px\);/,
+    'landscape .goal-bar must allow up to min(54vw, 380px)',
+  );
+  assert.match(
+    landscapeCss,
+    /\.touch-utility\s*\{[^}]*top:\s*calc\(var\(--topbar-h\)\s*\+\s*var\(--st\)\s*\+\s*54px\);[^}]*left:\s*calc\(10px\s*\+\s*var\(--sl\)\);[^}]*max-width:\s*min\(54vw,\s*380px\);/,
+    'landscape .touch-utility must sit below .goal-bar on the left, clear of .title-card and .touch-cluster',
+  );
+}
 assert.match(css, /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.hub-foot\s+\.keys-only\s*\{\s*display:\s*none;\s*\}/s, '.hub-foot .keys-only must hide on narrow/coarse viewports');
 assert.match(css, /\.hub-tab-step-prev\s*\{[^}]*grid-column:\s*1;/s, '.hub-tab-step-prev must pin to grid-column 1');
 assert.match(css, /\.hub-tabs\s*\{[^}]*grid-column:\s*2;/s, '.hub-tabs must pin to grid-column 2');
@@ -336,7 +396,68 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
-// 6. Codex tab scroller shares fade/stepper/progress/focus-recovery and reduced-motion stepping
+// 6. Title Controls resets scroll, focuses #titleControls for keyboard scroll, and restores focus on close
+{
+  const { Menu } = await import('../src/menu.js');
+  const origDoc = globalThis.document;
+  try {
+    const focusCalls = [];
+    const attrs = new Map();
+    const titleClasses = new Set();
+    let fadeSyncs = 0;
+    const titleHow = {
+      setAttribute(name, value) { attrs.set(name, value); },
+      focus(opts) { focusCalls.push({ id: 'titleHow', opts }); },
+    };
+    const titleClose = {
+      focus(opts) { focusCalls.push({ id: 'titleClose', opts }); },
+    };
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'titleHow') return titleHow;
+        if (id === 'titleClose') return titleClose;
+        return null;
+      },
+    };
+    const fakeMenu = {
+      titleEl: {
+        scrollTop: 120,
+        classList: {
+          toggle(name, force) {
+            if (force) titleClasses.add(name);
+            else titleClasses.delete(name);
+          },
+        },
+      },
+      _titleControlsEl: {
+        scrollTop: 210,
+        focus(opts) { focusCalls.push({ id: 'titleControls', opts }); },
+      },
+      _syncTitleControlsFade() { fadeSyncs++; },
+    };
+
+    Menu.prototype._showTitleControls.call(fakeMenu, true);
+    assert.equal(titleClasses.has('show-controls'), true, 'opening title controls adds show-controls class');
+    assert.equal(attrs.get('aria-expanded'), true, 'opening title controls sets aria-expanded=true');
+    assert.equal(fakeMenu.titleEl.scrollTop, 0, 'opening title controls resets #titleScreen.scrollTop to 0');
+    assert.equal(fakeMenu._titleControlsEl.scrollTop, 0, 'opening title controls resets #titleControls.scrollTop to 0');
+    assert.deepEqual(
+      focusCalls[0],
+      { id: 'titleControls', opts: { preventScroll: true } },
+      'opening title controls focuses #titleControls scroll region for keyboard scrolling',
+    );
+    assert.ok(fadeSyncs >= 1, 'opening title controls syncs scroll fades');
+
+    Menu.prototype._showTitleControls.call(fakeMenu, false);
+    assert.equal(titleClasses.has('show-controls'), false, 'closing title controls removes show-controls class');
+    assert.equal(attrs.get('aria-expanded'), false, 'closing title controls sets aria-expanded=false');
+    assert.deepEqual(focusCalls[1], { id: 'titleHow', opts: undefined }, 'closing title controls restores focus to #titleHow');
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
+// 7. Codex tab scroller shares fade/stepper/progress/focus-recovery and reduced-motion stepping
 {
   const { UI } = await import('../src/ui.js');
   const origDoc = globalThis.document;
@@ -463,7 +584,7 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
-// 7. Menu.moveFocus scrolls newly focused items into view with block: 'nearest'
+// 8. Menu.moveFocus scrolls newly focused items into view with block: 'nearest'
 {
   const { Menu } = await import('../src/menu.js');
   const origDoc = globalThis.document;
@@ -515,7 +636,7 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
-// 7. Focused Pause Controls page directly in desktop and short-viewport layouts.
+// 9. Focused Pause Controls and Title Controls page directly in desktop and short-viewport layouts.
 {
   const { Menu } = await import('../src/menu.js');
   const origStyle = globalThis.getComputedStyle;
@@ -574,6 +695,47 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     assert.equal(table.scrollTop, 0, 'outer-dialog scroll leaves the table still');
     pause.clientHeight = pause.scrollHeight;
     assert.equal(send('PageDown'), false, 'non-overflowing dialogs leave native input alone');
+
+    // Title Controls uses the same deterministic scroll handler scoped to visible show-controls state.
+    overflowY = 'auto';
+    const titleClasses = new Set(['show-controls']);
+    const titleTable = fakeScrollable({ scrollHeight: 900, clientHeight: 500 });
+    const titleSheet = {
+      ...fakeScrollable({ scrollHeight: 900, clientHeight: 400 }),
+      hidden: false,
+      classList: { contains: (c) => titleClasses.has(c) },
+    };
+    const titleMenu = Object.assign(Object.create(Menu.prototype), { _titleControlsEl: titleTable, titleEl: titleSheet });
+    const sendTitle = (key, extra = {}) => {
+      let prevented = false;
+      titleMenu._handleTitleControlsKeydown({
+        target: titleTable, key,
+        preventDefault() { prevented = true; },
+        ...extra,
+      });
+      return prevented;
+    };
+    assert.equal(sendTitle('ArrowDown'), true);
+    assert.equal(titleTable.scrollTop, 40);
+    assert.equal(sendTitle('PageDown'), true);
+    assert.equal(titleTable.scrollTop, 400, 'clamped to bottom of #titleControls');
+    assert.equal(titleSheet.scrollTop, 0, 'inner #titleControls scroll keeps #titleScreen still');
+    assert.equal(sendTitle('Home'), true);
+    assert.equal(titleTable.scrollTop, 0);
+    titleClasses.delete('show-controls');
+    assert.equal(sendTitle('PageDown'), false, 'closed Title Controls cannot consume a key');
+    assert.equal(titleTable.scrollTop, 0);
+    assert.equal(titleSheet.scrollTop, 0);
+    titleClasses.add('show-controls');
+    titleSheet.hidden = true;
+    assert.equal(sendTitle('PageDown'), false, 'hidden title screen cannot consume a key');
+    titleSheet.hidden = false;
+    overflowY = 'visible';
+    assert.equal(sendTitle('PageDown'), true, 'overflow-visible #titleControls falls back to #titleScreen');
+    assert.equal(titleTable.scrollTop, 0);
+    assert.equal(titleSheet.scrollTop, 360);
+    assert.equal(sendTitle('End'), true);
+    assert.equal(titleSheet.scrollTop, 500, 'clamped to exact max scroll of #titleScreen');
   } finally {
     globalThis.getComputedStyle = origStyle;
   }
