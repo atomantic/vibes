@@ -413,6 +413,22 @@ function countTypes(root) {
     'startWarmup() must prepend horizonStages ahead of shader compile stages',
   );
 
+  const orbitalFn = mainSource.slice(
+    mainSource.indexOf('async function ensureOrbital()'),
+    mainSource.indexOf('async function ensureAllSubsystems()'),
+  );
+  assert.match(
+    orbitalFn,
+    /flushHorizonStages\(\);/,
+    'ensureOrbital() must flush horizon stages before orbital frames render',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(targetAboard \|\| dest === 'camp' \|\| dest === 'rover' \|\| dest === 'ship' \|\| dest === 'fly'\)\s*\{\s*flushHorizonStages\(\);\s*\}/,
+    'goTo() must flush horizon stages on exterior and orbital fast-travel',
+  );
+
   assert.match(
     mainSource,
     /if\s*\(!exteriorTriggered && \(controls\.zone === 'airlock' \|\| inOpen\(\)\)\)\s*\{\s*flushHorizonStages\(\);\s*triggerExteriorAssets\(\);/,

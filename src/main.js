@@ -1507,6 +1507,7 @@ async function ensureOrbital() {
     starship = buildStarship(scene, { mats, rng: rng(4040), screens }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
     outside.skyRig.add(orbitBackdrop);
+    flushHorizonStages();
     bell = new SignalBell(starship.interior, { origin: ORBIT, mats });
     eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene, lampLight: evaLampLight });
 
@@ -2363,8 +2364,10 @@ function goTo(dest) {
   const targetAboard = aboardDests.has(dest) || ((dest === 'ship' || dest === 'fly') && shipIsAboard);
   const orbitalReady = targetAboard && !starship ? ensureOrbital() : null;
   if (dest === 'ship' || dest === 'fly') ship.ensureClassLoaded(settings.shipClass);
-  if (dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') {
+  if (targetAboard || dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') {
     flushHorizonStages();
+  }
+  if (dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') {
     triggerExteriorAssets();
   }
   if (fade) return;
