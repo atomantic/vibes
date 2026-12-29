@@ -27,9 +27,11 @@ to pick up than big ones.
    automatically on `npm install` via `prepare`).
 2. Run the game with `npm run dev` and try your change in a browser.
 3. Run `npm run check`, `npm run verify:site`, and `npm test` and make sure all
-   three pass. With hooks installed, `.githooks/pre-commit` syntax-checks staged
-   `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`, `.css`, `.py`, and
-   `.githooks/*` files and `.githooks/pre-push` matches CI by running
+   three pass. With hooks installed, `.githooks/pre-commit` validates staged
+   `.editorconfig` rules across non-binary text files, syntax-checks staged
+   `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`, `.css`, `.py`, `*.sh`, and
+   `.githooks/*` files, and enforces executable mode (`100755`) on
+   `.githooks/*` on POSIX platforms. `.githooks/pre-push` matches CI by running
    `npm run check` and `npm run verify:site` on feature branches and
    `npm run check`, `npm run verify:site`, and `npm test` before pushes to `main`.
 4. Keep the pull request focused on one change and describe how you tested it.

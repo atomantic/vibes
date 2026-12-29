@@ -20,6 +20,7 @@ const INSTALLER = join(ROOT, 'scripts', 'install-hooks.mjs');
 const CHECK_SRC = join(ROOT, 'scripts', 'check.mjs');
 const PRE_COMMIT_SRC = join(ROOT, '.githooks', 'pre-commit');
 const PRE_PUSH_SRC = join(ROOT, '.githooks', 'pre-push');
+const EDITORCONFIG_SRC = join(ROOT, '.editorconfig');
 
 const base = mkdtempSync(join(tmpdir(), 'solistation-hooks-'));
 const emptyGlobalConfig = join(base, 'empty.gitconfig');
@@ -79,6 +80,7 @@ try {
   copyFileSync(PRE_COMMIT_SRC, join(repo, '.githooks', 'pre-commit'));
   copyFileSync(PRE_PUSH_SRC, join(repo, '.githooks', 'pre-push'));
   copyFileSync(CHECK_SRC, join(repo, 'scripts', 'check.mjs'));
+  copyFileSync(EDITORCONFIG_SRC, join(repo, '.editorconfig'));
   if (process.platform !== 'win32') {
     chmodSync(join(repo, '.githooks', 'pre-commit'), 0o644);
     chmodSync(join(repo, '.githooks', 'pre-push'), 0o644);
@@ -219,16 +221,16 @@ try {
   const writePkg = (checkCmd, verifySiteCmd, testCmd) => {
     writeFileSync(
       join(repo, 'package.json'),
-      JSON.stringify({
+      `${JSON.stringify({
         name: 'hook-test',
         type: 'module',
         scripts: { check: checkCmd, 'verify:site': verifySiteCmd, test: testCmd },
-      })
+      })}\n`
     );
   };
   writePkg('node -e "process.exit(0)"', 'node -e "process.exit(0)"', 'node -e "process.exit(0)"');
   writeFileSync(join(repo, 'README.md'), '# test\n');
-  git(repo, ['add', 'package.json', 'README.md', '.githooks', 'scripts/check.mjs']);
+  git(repo, ['add', 'package.json', 'README.md', '.editorconfig', '.githooks', 'scripts/check.mjs']);
   const unbornCommit = git(repo, ['commit', '-m', 'chore: unborn commit must fail closed']);
   check(
     'pre-commit fails closed when HEAD does not exist yet',
@@ -310,10 +312,17 @@ try {
       invalid: 'def broken(:\n    pass\n',
     },
     {
+      label: '.sh',
+      filePath: 'scripts/helper.sh',
+      valid: '#!/usr/bin/env sh\necho ok\n',
+      invalid: '#!/usr/bin/env sh\nif [ 1 = 1 ]; then\n',
+    },
+    {
       label: '.githooks/*',
       filePath: '.githooks/custom-hook',
       valid: '#!/usr/bin/env sh\necho ok\n',
       invalid: '#!/usr/bin/env sh\nif [ 1 = 1 ]; then\n',
+      executable: true,
     },
   ];
 
@@ -323,6 +332,7 @@ try {
 
     // Invalid staged file must fail
     writeFileSync(absPath, tc.invalid);
+    if (tc.executable && process.platform !== 'win32') chmodSync(absPath, 0o755);
     git(repo, ['add', tc.filePath]);
     const invalidRes = git(repo, ['commit', '-m', `test: invalid ${tc.label}`]);
     check(
@@ -334,6 +344,7 @@ try {
 
     // Valid staged file must succeed
     writeFileSync(absPath, tc.valid);
+    if (tc.executable && process.platform !== 'win32') chmodSync(absPath, 0o755);
     git(repo, ['add', tc.filePath]);
     const validRes = git(repo, ['commit', '-m', `test: valid ${tc.label}`]);
     check(
@@ -372,6 +383,64 @@ try {
     'pre-commit Python validation leaves no __pycache__ in working tree',
     !existsSync(join(repo, 'scripts', '__pycache__')) && !existsSync(join(repo, '__pycache__'))
   );
+
+  // 5d-1b. pre-commit enforces .editorconfig across text files, skips binary/vendor files,
+  //        and rejects non-executable .githooks/* on POSIX.
+  const editorConfigViolationCases = [
+    { label: 'CRLF in .js', filePath: 'ec-crlf.js', content: 'export const x = 1;\r\n', expect: 'CRLF line ending' },
+    { label: 'trailing whitespace in .yml', filePath: 'ec-ws.yml', content: 'key: value   \n', expect: 'trailing whitespace' },
+    { label: 'tab indentation in .py', filePath: 'scripts/ec_tab.py', content: 'def f():\n\treturn 1\n', expect: 'tab indentation' },
+    { label: 'missing final newline in .md', filePath: 'ec-nl.md', content: '# Missing newline', expect: 'missing final newline' },
+  ];
+  for (const ecCase of editorConfigViolationCases) {
+    const absPath = join(repo, ecCase.filePath);
+    mkdirSync(dirname(absPath), { recursive: true });
+    writeFileSync(absPath, ecCase.content);
+    git(repo, ['add', ecCase.filePath]);
+    const ecRes = git(repo, ['commit', '-m', `test: ${ecCase.label}`]);
+    check(
+      `pre-commit blocks EditorConfig violation (${ecCase.label})`,
+      ecRes.status !== 0 && ecRes.stderr.includes(ecCase.expect),
+      `status=${ecRes.status} stderr=${ecRes.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', ecCase.filePath]);
+    rmSync(absPath, { force: true });
+  }
+
+  // Markdown trailing whitespace (hard line breaks) is allowed per .editorconfig
+  writeFileSync(join(repo, 'ec-md-break.md'), 'Line with hard break  \n');
+  git(repo, ['add', 'ec-md-break.md']);
+  const mdBreakCommit = git(repo, ['commit', '-m', 'test: allow markdown trailing spaces']);
+  check('pre-commit allows markdown trailing whitespace per .editorconfig', mdBreakCommit.status === 0, mdBreakCommit.stderr);
+
+  // Binary files (.glb, .png) and vendor/ files do not trigger false .editorconfig errors
+  mkdirSync(join(repo, 'vendor'), { recursive: true });
+  writeFileSync(join(repo, 'asset.glb'), Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x00, 0x0d, 0x0a]));
+  writeFileSync(join(repo, 'icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+  writeFileSync(join(repo, 'vendor/thirdparty.js'), 'export const v = 1;  \r\n\t// vendored');
+  git(repo, ['add', 'asset.glb', 'icon.png', 'vendor/thirdparty.js']);
+  const binVendorCommit = git(repo, ['commit', '-m', 'test: binary and vendor files skip EditorConfig']);
+  check(
+    'pre-commit skips EditorConfig for binary files and vendor/',
+    binVendorCommit.status === 0,
+    binVendorCommit.stderr
+  );
+
+  // Non-executable .githooks/* (mode 100644) must fail pre-commit on POSIX
+  if (process.platform !== 'win32') {
+    const nonExecHook = join(repo, '.githooks', 'commit-msg');
+    writeFileSync(nonExecHook, '#!/usr/bin/env sh\nexit 0\n');
+    chmodSync(nonExecHook, 0o644);
+    git(repo, ['add', '.githooks/commit-msg']);
+    const nonExecHookCommit = git(repo, ['commit', '-m', 'test: non-executable hook']);
+    check(
+      'pre-commit blocks non-executable .githooks/* (mode 100644) on POSIX',
+      nonExecHookCommit.status !== 0 && nonExecHookCommit.stderr.includes('100755'),
+      `status=${nonExecHookCommit.status} stderr=${nonExecHookCommit.stderr}`
+    );
+    git(repo, ['reset', 'HEAD', '.githooks/commit-msg']);
+    rmSync(nonExecHook, { force: true });
+  }
 
   // 5d-2. pre-commit is independent of mutable unstaged scripts/check.mjs and unrelated checkout files
   const unreadableDir = join(repo, 'src', 'unreadable-dir');
@@ -682,12 +751,13 @@ try {
     mkdirSync(join(badPkgRepo, 'scripts'), { recursive: true });
     copyFileSync(PRE_COMMIT_SRC, join(badPkgRepo, '.githooks', 'pre-commit'));
     copyFileSync(CHECK_SRC, join(badPkgRepo, 'scripts', 'check.mjs'));
+    copyFileSync(EDITORCONFIG_SRC, join(badPkgRepo, '.editorconfig'));
     chmodSync(join(badPkgRepo, '.githooks', 'pre-commit'), 0o755);
     writeFileSync(join(badPkgRepo, 'pkg-target.json'), '{"type":"module"}\n');
     symlinkSync('pkg-target.json', join(badPkgRepo, 'package.json'));
     git(badPkgRepo, ['init', '-b', 'main']);
     git(badPkgRepo, ['config', 'core.hooksPath', '.githooks']);
-    git(badPkgRepo, ['add', '.githooks/pre-commit', 'scripts/check.mjs', 'pkg-target.json', 'package.json']);
+    git(badPkgRepo, ['add', '.githooks/pre-commit', 'scripts/check.mjs', '.editorconfig', 'pkg-target.json', 'package.json']);
     git(badPkgRepo, ['commit', '--no-verify', '-m', 'chore: init with symlink package.json']);
 
     writeFileSync(join(badPkgRepo, 'esm.js'), 'export const x = 1;\n');
