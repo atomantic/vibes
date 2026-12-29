@@ -261,9 +261,13 @@ const deferred = () => {
   assert.match(mainSrc, /TRANSITION_SLOW_LOAD_SEC\s*=\s*8/, 'main.js defines 8s slow-load threshold');
   assert.match(mainSrc, /actionLock\.run\('expedition:launch'/, 'startExpedition/startOperation use expedition:launch lock');
   assert.match(mainSrc, /actionLock\.run\('galaxy:warp'/, 'engageGalaxyJump uses galaxy:warp lock');
+  assert.match(mainSrc, /const isStaleExpeditionAction\s*=\s*\(startGen\)\s*=>[\s\S]*?expeditionGen\s*!==\s*startGen/, 'main.js defines shared expeditionGen stale-action guard');
+  assert.match(mainSrc, /function beginEva\(\)[\s\S]*?const startGen = expeditionGen;[\s\S]*?isStaleExpeditionAction\(startGen\)/, 'delayed beginEva guards against stale expedition generation');
+  assert.match(mainSrc, /function engageGalaxyJump\(sel\)[\s\S]*?const startGen = expeditionGen;[\s\S]*?isStaleExpeditionAction\(startGen\)/, 'delayed engageGalaxyJump guards against stale expedition generation');
+  assert.match(mainSrc, /actionLock\.run\('transit:orbital'[\s\S]*?isStaleExpeditionAction\(startGen\)/, 'delayed same-realm orbital transit guards against stale expedition generation');
   assert.match(mainSrc, /actionLock\.run\('kit:deploy'/, 'kitHud.deploy uses kit:deploy lock');
   assert.doesNotMatch(mainSrc, /actionLock\.isLocked\('kit:deploy'\)\s*\?\s*task\s*:\s*undefined/, 'kitHud.deploy always returns/consumes tracked task even after lock release');
-  assert.match(mainSrc, /expeditionGen\s*!==\s*startGen/, 'delayed kitHud.deploy guards against stale expedition generation');
+  assert.match(mainSrc, /const runDeploy = \(bb\) => \{\s*if \(!bb \|\| isStaleExpeditionAction\(startGen\) \|\| fade\) return;/, 'delayed kitHud.deploy guards against stale expedition generation');
   assert.match(mainSrc, /controls\.mode\s*!==\s*'walk'/, 'kitHud.deploy enforces walk-mode guard before and after async load');
   assert.match(mainSrc, /deepSpace\?\.active/, 'kitHud.deploy enforces surface guard against deep space');
   assert.match(mainSrc, /actionLock\.run\('eva:enter'/, 'beginEva uses eva:enter lock');

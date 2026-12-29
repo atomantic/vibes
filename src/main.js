@@ -186,6 +186,8 @@ let litFor = null; // the daylight the rover's headlights were last set for
 let nextTask = null, goalText = '';
 let firstEntry = false; // true until the expedition is first entered
 let expeditionGen = 0; // increments on expedition reset/replay/title return/external clear to cancel stale async actions
+const isStaleExpeditionAction = (startGen) =>
+  expeditionGen !== startGen || Boolean(menu?.titleOpen || saveClearedExternally || faulted);
 let wasLocked = false;
 let arcadeCam = null; // { pos, look } while seated at an in-station arcade cabinet
 let saveAcc = 0;
@@ -2025,8 +2027,9 @@ function resetExpedition() {
 const EVA_BAY_SPOT = new THREE.Vector3(ORBIT.x + 8.6, ORBIT.y + DECK.lower, ORBIT.z + 2.7);
 function beginEva() {
   if (fade || controls.mode !== 'walk') return;
+  const startGen = expeditionGen;
   const start = () => {
-    if (fade || controls.mode !== 'walk' || !eva) return;
+    if (isStaleExpeditionAction(startGen) || fade || controls.mode !== 'walk' || !eva) return;
     eva.setLamp(false);
     sound.play('dockDoor', { gain: 0.9 });
     ui.flash('Airlock cycling · suit sealed · tether clipped');
@@ -2048,7 +2051,7 @@ function beginEva() {
   });
   return task?.catch((err) => {
     console.warn('EVA load failed:', err);
-    ui.flash('Could not load EVA airlock — try again.');
+    if (!isStaleExpeditionAction(startGen)) ui.flash('Could not load EVA airlock — try again.');
   }) ?? null;
 }
 function endEva({ instant = false } = {}) {
@@ -2301,8 +2304,9 @@ function flySurvey(dt, t) {
 
 function engageGalaxyJump(sel) {
   if (!sel?.item || !shuttle || !controls || fade || shuttle.warp || shuttle.autopilot) return;
+  const startGen = expeditionGen;
   const performJump = () => {
-    if (!sel?.item || !shuttle || !controls || fade || shuttle.warp || shuttle.autopilot) return;
+    if (isStaleExpeditionAction(startGen) || !sel?.item || !shuttle || !controls || fade || shuttle.warp || shuttle.autopilot) return;
     ship.ensureClassLoaded(settings.shipClass);
     intro.finish(true);
     dawn.stop();
@@ -2405,7 +2409,7 @@ function engageGalaxyJump(sel) {
   }, { onStateChange: (busy) => ui?.setGalaxyWarpBusy?.(busy) });
   return task?.catch((err) => {
     console.warn('Galaxy jump load failed:', err);
-    ui.flash('Could not load orbital systems — try again.');
+    if (!isStaleExpeditionAction(startGen)) ui.flash('Could not load orbital systems — try again.');
   }) ?? null;
 }
 
@@ -2477,11 +2481,21 @@ function goTo(dest) {
   if (aboard !== targetAboard) {
     startFade(teleport, orbitalReady, { onError: onTransitFail, label: transitLabel });
   } else if (orbitalReady) {
+    const startGen = expeditionGen;
     const task = actionLock.run('transit:orbital', () => {
       ui.flash(transitLabel);
-      return orbitalReady.then(teleport);
+      return orbitalReady.then(() => {
+        if (isStaleExpeditionAction(startGen) || fade) return;
+        teleport();
+      });
     });
-    task?.catch(onTransitFail);
+    task?.catch((err) => {
+      if (isStaleExpeditionAction(startGen)) {
+        console.warn(`Stale transit to ${dest} failed:`, err);
+        return;
+      }
+      onTransitFail(err);
+    });
   } else teleport();
 }
 
@@ -3995,7 +4009,7 @@ async function build() {
       }
       const startGen = expeditionGen;
       const runDeploy = (bb) => {
-        if (!bb || expeditionGen !== startGen || menu?.titleOpen || saveClearedExternally || faulted || fade) return;
+        if (!bb || isStaleExpeditionAction(startGen) || fade) return;
         const guardMsg = deployGuardMessage();
         if (guardMsg) {
           ui.flash(guardMsg);
