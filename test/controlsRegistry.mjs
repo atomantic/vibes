@@ -10,6 +10,7 @@ import {
   INPUT_MODES,
   CONTROL_ENTRIES,
   getMenuControlRows,
+  getGroupedMenuControlRows,
   getHelpControlRows,
   getHubControlCards,
   getInitialHint,
@@ -181,6 +182,43 @@ function lookTouchRow(rows) {
   assert.match(kbGalaxyHint, /←\/→/, 'keyboard galaxy hint mentions arrow selection');
   assert.match(kbGalaxyHint, /\+\/-/, 'keyboard galaxy hint mentions +/- zoom');
   assert.match(kbGalaxyHint, /\bEnter\b/, 'keyboard galaxy hint mentions Enter to jump');
+}
+
+// 7. Zero keybind collisions between menus and gameplay actions, plus grouped menu rows
+{
+  const buildEntry = CONTROL_ENTRIES.find((e) => e.id === 'build-mode');
+  const speederEntry = CONTROL_ENTRIES.find((e) => e.id === 'speeder-summon');
+  assert.deepEqual(buildEntry?.guideKeys, ['5'], '3D Base Build Mode uses Digit5');
+  assert.deepEqual(speederEntry?.guideKeys, ['6'], 'Zephyr-9 speeder summon uses Digit6');
+
+  const menuKeys = new Map();
+  for (const entry of CONTROL_ENTRIES) {
+    if (entry.category !== 'menus') continue;
+    for (const k of entry.guideKeys) {
+      if (k.length === 1) menuKeys.set(k.toUpperCase(), entry.id);
+    }
+  }
+  for (const entry of CONTROL_ENTRIES) {
+    if (entry.category === 'menus') continue;
+    for (const k of entry.guideKeys) {
+      if (k.length === 1) {
+        assert.ok(
+          !menuKeys.has(k.toUpperCase()),
+          `key "${k}" collides between ${entry.id} (${entry.category}) and ${menuKeys.get(k.toUpperCase())} (menus)`,
+        );
+      }
+    }
+  }
+
+  const grouped = getGroupedMenuControlRows('xbox');
+  assert.equal(grouped.length, 3, 'grouped menu rows have 3 categories');
+  assert.deepEqual(grouped.map((g) => g.id), ['foot', 'vehicles', 'menus']);
+  for (const g of grouped) assert.ok(g.rows.length > 0, `group ${g.id} is non-empty`);
+  assert.equal(
+    grouped.reduce((n, g) => n + g.rows.length, 0),
+    getMenuControlRows('xbox').length,
+    'grouped menu rows match total flat menu rows',
+  );
 }
 
 console.log(`controlsRegistry: ${CONTROL_ENTRIES.length} entries verified (uniqueness, GUIDE.md parity, Command Hub naming, touch-safe copy)`);

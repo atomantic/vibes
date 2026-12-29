@@ -806,12 +806,12 @@
         <span id="buildCount" class="build-count">0/48</span>
       </div>
       <div class="build-actions">
-        <button type="button" id="buildPrevBtn" class="build-btn">‹</button>
-        <button type="button" id="buildNextBtn" class="build-btn">›</button>
-        <button type="button" id="buildRotBtn" class="build-btn">ROT</button>
-        <button type="button" id="buildPlaceBtn" class="build-btn primary">PLACE</button>
-        <button type="button" id="buildScrapBtn" class="build-btn danger" hidden>SCRAP</button>
-        <button type="button" id="buildExitBtn" class="build-btn">EXIT</button>
+        <button type="button" id="buildPrevBtn" class="build-btn">‹ <kbd class="keys-only">Q</kbd></button>
+        <button type="button" id="buildNextBtn" class="build-btn">› <kbd class="keys-only">E</kbd></button>
+        <button type="button" id="buildRotBtn" class="build-btn">ROT <kbd class="keys-only">R</kbd></button>
+        <button type="button" id="buildPlaceBtn" class="build-btn primary">PLACE <kbd class="keys-only">F</kbd></button>
+        <button type="button" id="buildScrapBtn" class="build-btn danger" hidden>SCRAP <kbd class="keys-only">X</kbd></button>
+        <button type="button" id="buildExitBtn" class="build-btn">EXIT <kbd class="keys-only">5</kbd></button>
       </div>
     </div>
     <div id="touchCluster" class="touch-cluster" role="group" aria-label="Primary touch controls">
@@ -974,22 +974,34 @@
     <div id="pauseMenu" class="pause-menu" role="dialog" aria-modal="true" aria-labelledby="pauseTitleText" hidden>
       <div class="pause-card">
         <div class="pause-col">
-          <div class="codex-kicker">EXPEDITION PAUSED</div>
-          <h2 id="pauseTitleText">SoliStation</h2>
-          <button id="pauseResume" class="btn accent menu-btn" type="button">Resume</button>
-          <button id="pauseCodex" class="btn menu-btn" type="button">Field Survey Codex</button>
-          <button id="pauseOperation" class="btn menu-btn" type="button">Last Light</button>
-          <button id="pausePack" class="btn menu-btn" type="button">Field pack</button>
-          <button id="pauseSkills" class="btn menu-btn menu-btn-with-badge" type="button"><span>Skills</span><span id="pauseSkillsSpBadge" class="sp-badge" hidden>1 Skill Pt</span></button>
-          <button id="pauseGalaxy" class="btn menu-btn" type="button">Galaxy</button>
-          <button id="pauseSynth" class="btn menu-btn" type="button">Crystal synth</button>
-          <button id="pausePhoto" class="btn menu-btn" type="button">Photo mode</button>
-          <button id="pauseHelp" class="btn menu-btn" type="button">Help</button>
-          <button id="pauseSettings" class="btn menu-btn" type="button">Command Hub</button>
-          <button id="pauseBay" class="btn menu-btn" type="button">Return to the bay</button>
-          <button id="pauseFullscreen" class="btn menu-btn" type="button">Full screen</button>
-          <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false">Controls</button>
-          <button id="pauseTitle" class="btn menu-btn" type="button">Quit to title</button>
+          <div class="pause-head">
+            <div class="codex-kicker"><i class="pause-dot" aria-hidden="true"></i>EXPEDITION PAUSED</div>
+            <h2 id="pauseTitleText">SoliStation</h2>
+          </div>
+          <button id="pauseResume" class="btn accent menu-btn pause-resume-btn" type="button"><span>Resume</span><kbd class="menu-kbd keys-only">ESC</kbd></button>
+
+          <div class="pause-group-label">EXPEDITION</div>
+          <div class="pause-grid">
+            <button id="pausePack" class="btn menu-btn" type="button"><span>Field Pack</span><kbd class="menu-kbd keys-only">B</kbd></button>
+            <button id="pauseSkills" class="btn menu-btn menu-btn-with-badge" type="button"><span class="pause-btn-main"><span>Skills</span><span id="pauseSkillsSpBadge" class="sp-badge" hidden>1 Skill Pt</span></span><kbd class="menu-kbd keys-only">U</kbd></button>
+            <button id="pauseCodex" class="btn menu-btn" type="button"><span>Survey Codex</span><kbd class="menu-kbd keys-only">K</kbd></button>
+            <button id="pauseGalaxy" class="btn menu-btn" type="button"><span>Galaxy Map</span><kbd class="menu-kbd keys-only">Y</kbd></button>
+            <button id="pauseOperation" class="btn menu-btn" type="button"><span>Last Light</span></button>
+            <button id="pauseSynth" class="btn menu-btn" type="button"><span>Crystal Synth</span><kbd class="menu-kbd keys-only">H</kbd></button>
+          </div>
+
+          <div class="pause-group-label">SYSTEM</div>
+          <div class="pause-system">
+            <button id="pauseSettings" class="btn menu-btn pause-hub-btn" type="button">Command Hub<kbd class="menu-kbd keys-only">I</kbd></button>
+            <div class="pause-grid">
+              <button id="pausePhoto" class="btn menu-btn" type="button"><span>Photo Mode</span><kbd class="menu-kbd keys-only">P</kbd></button>
+              <button id="pauseHelp" class="btn menu-btn" type="button"><span>Help</span><kbd class="menu-kbd keys-only">?</kbd></button>
+              <button id="pauseBay" class="btn menu-btn" type="button"><span>Return to Bay</span></button>
+              <button id="pauseFullscreen" class="btn menu-btn" type="button"><span>Full Screen</span></button>
+              <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false"><span>Controls</span></button>
+            </div>
+            <button id="pauseTitle" class="btn menu-btn pause-quit-btn" type="button"><span>Quit to Title</span></button>
+          </div>
         </div>
         <div id="pauseControls" class="ctl-table scroll-fade" tabindex="0" role="region" aria-label="Expedition controls"></div>
         <button id="pauseControlsBack" class="btn menu-btn pause-controls-back" type="button">Back</button>

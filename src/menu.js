@@ -4,7 +4,7 @@
 
 import { trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
-import { getMenuControlRows } from './controlsRegistry.js';
+import { getGroupedMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
 
 const STORAGE_BADGES = {
@@ -199,12 +199,69 @@ export class Menu {
 
   _renderControlsTable() {
     const padCol = this._padProfile === 'playstation' ? 'PS5 DualSense' : this._padProfile === 'nintendo' ? 'Nintendo Pad' : 'Gamepad';
-    const rows = getMenuControlRows(this._padProfile);
+    const groups = getGroupedMenuControlRows(this._padProfile);
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const formatKbdSeg = (seg) => {
+      const m = seg.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+      const body = (m ? m[1] : seg).trim();
+      const note = m ? ` <span class="ctl-note">(${esc(m[2])})</span>` : '';
+      if (/^W\s+A\s+S\s+D$/i.test(body)) {
+        return `${['W', 'A', 'S', 'D'].map((k) => `<kbd class="ctl-kbd">${k}</kbd>`).join(' ')}${note}`;
+      }
+      const formatted = body
+        .split(/(\s+or\s+|,\s*|\s*\/\s*|\s+wheel\b|\s+frame swap\b|\s+on ledge\b|\s+arrows\b)/i)
+        .filter(Boolean)
+        .map((part) => {
+          const t = part.trim();
+          if (!t) return '';
+          if (/^(or|,|\/|wheel|frame swap|on ledge|arrows)$/i.test(t)) {
+            if (t === ',') return '<span class="ctl-sep">,</span> ';
+            if (t === '/') return ' <span class="ctl-sep">/</span> ';
+            return ` <span class="ctl-note">${esc(t)}</span> `;
+          }
+          if (/^(Left|Right) mouse$/i.test(t) || /^\[ \]$/.test(t) || /^(Shift|Space|Alt|Tab|Enter|Esc|Escape|←\/→|\?|[A-Z0-9])$/i.test(t)) {
+            return `<kbd class="ctl-kbd">${esc(t)}</kbd>`;
+          }
+          if (/^Mouse\s+or\s+/i.test(t)) return `<span class="ctl-note">${esc(t)}</span>`;
+          return `<kbd class="ctl-kbd">${esc(t)}</kbd>`;
+        })
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return `${formatted}${note}`;
+    };
+    const formatPadSeg = (seg, isTouchCol) => {
+      const m = seg.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+      const body = (m ? m[1] : seg).trim();
+      const note = m ? ` <span class="ctl-note">(${esc(m[2])})</span>` : '';
+      const cls = isTouchCol ? 'ctl-touch-chip' : 'ctl-pad-chip';
+      if (!isTouchCol && !body.includes('→') && body.length <= 16) {
+        return `<span class="${cls}">${esc(body)}</span>${note}`;
+      }
+      if (isTouchCol && /^[A-Z0-9\s/]+$/.test(body) && body.length <= 14) {
+        return `<span class="${cls}">${esc(body)}</span>${note}`;
+      }
+      return `<span class="${isTouchCol ? 'ctl-touch-text' : 'ctl-pad-text'}">${esc(body)}</span>${note}`;
+    };
+    const formatCell = (text, kind) => {
+      const parts = String(text).split(/\s*·\s*/).filter(Boolean);
+      const sep = '<span class="ctl-sep" aria-hidden="true">·</span>';
+      if (kind === 'kb') return parts.map(formatKbdSeg).join(` ${sep} `);
+      if (kind === 'touch') return parts.map((p) => formatPadSeg(p, true)).join(` ${sep} `);
+      return parts.map((p) => formatPadSeg(p, false)).join(` ${sep} `);
+    };
+    const primaryCol = isTouch ? 'Touch' : 'Keyboard';
+    const primaryKind = isTouch ? 'touch' : 'kb';
+    const sections = groups.map((group) => (
+      `<tr class="ctl-cat-row"><th scope="colgroup" colspan="3">${esc(group.title)}</th></tr>${
+        group.rows.map(([a, k, g, t]) => (
+          `<tr><td>${esc(a)}</td><td>${formatCell(isTouch ? t : k, primaryKind)}</td><td>${formatCell(g, 'pad')}</td></tr>`
+        )).join('')}`
+    )).join('');
     for (const id of ['titleControls', 'pauseControls']) {
       const el = document.getElementById(id);
       if (!el) continue;
-      el.innerHTML = `<table><thead><tr><th scope="col">Action</th><th scope="col">${isTouch ? 'Touch' : 'Keyboard'}</th><th scope="col">${padCol}</th></tr></thead><tbody>${
-        rows.map(([a, k, g, t]) => `<tr><td>${a}</td><td>${isTouch ? t : k}</td><td>${g}</td></tr>`).join('')}</tbody></table>`;
+      el.innerHTML = `<table><colgroup><col class="ctl-col-action"><col class="ctl-col-primary"><col class="ctl-col-pad"></colgroup><thead><tr><th scope="col">Action</th><th scope="col">${primaryCol}</th><th scope="col">${padCol}</th></tr></thead><tbody>${sections}</tbody></table>`;
     }
     this._syncTitleControlsFade?.();
     this._syncPauseControlsFade?.();

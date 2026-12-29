@@ -487,6 +487,11 @@ const TOOL_HINT = {
 };
 function hintText() {
   if (!controls) return '';
+  if (buildMode?.active) {
+    if (isTouch) return '3D Build Mode · aim to place holographic piece · tap ROT, PLACE, or SCRAP';
+    if (gamepad?.active) return '3D Build Mode · aim hologram · use HUD buttons to cycle, rotate, or place';
+    return '3D Build Mode · Q/E cycle · R rotate · LMB/F place · RMB/X scrap · 5 or Esc exit';
+  }
   const m = controls.mode;
   const g = PAD_GLYPHS[gamepad?.profile || 'xbox'] || PAD_GLYPHS.xbox;
   if (m === 'ride') {
@@ -536,7 +541,7 @@ function hintText() {
   if (gear?.ready) return isTouch ? TOOL_HINT[gear.tool][2] : `${TOOL_HINT[gear.tool][1]} · ${GEAR[gear.tool].tool} holster · B pack`;
   const fly = pack?.has('jetpack');
   if (isTouch) return `Left thumb walks, push further to run · right thumb looks · ${!inOpen() ? 'tap a thing to use it' : fly ? 'JUMP, then hold to fly' : 'PING finds crystals'}`;
-  if (controls.locked) return inOpen() ? `WASD move · arrows look · Space jump${fly ? ', hold to fly' : ''} · E interact / board · B pack · Q radar · N map · ? help` : 'WASD move · arrows look · E interact / board · Q radar · N map · J missions · ? help · K codex · Esc release';
+  if (controls.locked) return inOpen() ? `WASD move · Space jump${fly ? ', hold to fly' : ''} · E interact · 1–3 tools · 5 build · 6 speeder · Z dash · G grenade · ? help` : 'WASD move · arrows look · E interact / board · Q radar · N map · J missions · ? help · K codex · Esc release';
   if (controls.lockUnavailable) return 'Arrows or drag to look · WASD move · E interact · Q radar · ? help · K codex';
   return 'Click for mouse look · arrows look · WASD move · E interact · N map · ? help · K codex';
 }
@@ -5247,10 +5252,10 @@ async function build() {
       else if (controls.mode === 'walk' && inOpen() && gear) gear.throwGrenade?.();
       else catchMeteor();
     }
-    if (e.code === 'KeyH' && !e.repeat) toggleBuildMode();
+    if (e.code === 'Digit5' && !e.repeat) toggleBuildMode();
     if (e.code === 'BracketRight' && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(1);
     if (e.code === 'BracketLeft' && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(-1);
-    if (e.code === 'KeyJ' && !e.repeat) summonSpeeder();
+    if (e.code === 'Digit6' && !e.repeat) summonSpeeder();
     if (e.code === 'KeyF' && !e.repeat) {
       if (controls.mode === 'eva') endEva();
       else if (controls.mode === 'ride') leapOff();

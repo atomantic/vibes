@@ -119,16 +119,16 @@ export const CONTROL_ENTRIES = Object.freeze([
     id: 'speeder-summon',
     category: 'vehicles',
     action: 'Summon Zephyr-9 Speeder',
-    guideKeys: ['J'],
+    guideKeys: ['6'],
     menu: {
       action: 'Summon Zephyr-9 speeder',
-      keyboard: 'J (outdoors)',
+      keyboard: '6 (outdoors)',
       gamepad: (g) => `${g.X} beside bike`,
       touch: 'BIKE',
     },
     help: null,
     hub: {
-      keyboard: { action: 'Summon Speeder', keys: ['J'] },
+      keyboard: { action: 'Summon Speeder', keys: ['6'] },
       touch: { action: 'Summon Speeder', value: 'BIKE' },
     },
   },
@@ -243,18 +243,18 @@ export const CONTROL_ENTRIES = Object.freeze([
   },
   {
     id: 'build-mode',
-    category: 'menus',
+    category: 'foot',
     action: '3D Base Build Mode',
-    guideKeys: ['H'],
+    guideKeys: ['5'],
     menu: {
       action: '3D base build mode',
-      keyboard: 'H (outdoors)',
+      keyboard: '5 (outdoors)',
       gamepad: () => 'Field Pack → Build',
       touch: 'BUILD',
     },
     help: null,
     hub: {
-      keyboard: { action: '3D Build Mode', keys: ['H'] },
+      keyboard: { action: '3D Build Mode', keys: ['5'] },
       touch: { action: '3D Build Mode', value: 'BUILD' },
     },
   },
@@ -615,6 +615,29 @@ export const CONTROL_ENTRIES = Object.freeze([
     },
   },
 ]);
+
+const MENU_GROUPS = Object.freeze([
+  { id: 'foot', title: 'ON FOOT & PARKOUR' },
+  { id: 'vehicles', title: 'VEHICLES & FLIGHT' },
+  { id: 'menus', title: 'MENUS & MAPS' },
+]);
+
+export function getGroupedMenuControlRows(profile = 'xbox') {
+  const g = padGlyphs(profile);
+  return MENU_GROUPS.map(({ id, title }) => {
+    const rows = [];
+    for (const entry of CONTROL_ENTRIES) {
+      if (entry.category !== id || !entry.menu) continue;
+      rows.push([
+        entry.menu.action,
+        entry.menu.keyboard,
+        entry.menu.gamepad(g, profile),
+        entry.menu.touch,
+      ]);
+    }
+    return { id, title, rows };
+  });
+}
 
 export function getMenuControlRows(profile = 'xbox') {
   const g = padGlyphs(profile);
