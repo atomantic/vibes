@@ -309,5 +309,55 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     globalThis.document = origDoc;
   }
 }
+{
+  const { Menu } = await import('../src/menu.js');
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  try {
+    let tableOverflowY = 'auto';
+    globalThis.getComputedStyle = () => ({ overflowY: tableOverflowY });
+    const fakeMenu = {
+      pauseEl: { scrollTop: 0, scrollHeight: 900, clientHeight: 400 },
+      _pauseControlsEl: { scrollTop: 0, scrollHeight: 920, clientHeight: 550 },
+    };
+    const fire = (key, extra = {}) => {
+      let prevented = false;
+      Menu.prototype._onPauseControlsKeydown.call(fakeMenu, {
+        key,
+        code: key,
+        target: fakeMenu._pauseControlsEl,
+        defaultPrevented: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        preventDefault() { prevented = true; },
+        ...extra,
+      });
+      return prevented;
+    };
+
+    assert.equal(fire('ArrowDown'), true, 'ArrowDown scrolls #pauseControls directly');
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 40);
+    assert.equal(fire('PageDown'), true, 'PageDown pages #pauseControls directly');
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 550);
+    assert.equal(fire('PageUp'), true, 'PageUp pages #pauseControls back up');
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 40);
+    assert.equal(fire('Home'), true, 'Home resets #pauseControls to top');
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 0);
+    assert.equal(fire('End'), true, 'End jumps #pauseControls to bottom');
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 920);
+    assert.equal(fire('ArrowDown', { ctrlKey: true }), false, 'modified keys are left alone');
+    assert.equal(fire('ArrowDown', { target: {} }), false, 'non-target events are left alone');
+
+    // Short viewport: #pauseControls has overflow-y: visible, so #pauseMenu scrolls instead.
+    tableOverflowY = 'visible';
+    fakeMenu._pauseControlsEl.scrollTop = 0;
+    assert.equal(fire('PageDown'), true, 'short viewport PageDown scrolls #pauseMenu');
+    assert.equal(fakeMenu.pauseEl.scrollTop, 360);
+    assert.equal(fakeMenu._pauseControlsEl.scrollTop, 0);
+  } finally {
+    globalThis.getComputedStyle = origGetComputedStyle;
+  }
+}
 
 console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');
