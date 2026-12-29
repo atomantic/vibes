@@ -483,64 +483,96 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
-// 8. Menu._bindControlsKeyScroll scrolls focused controls tables directly and falls back on short viewports
+// 8. Focused Pause Controls and Title Controls page directly in desktop and short-viewport layouts.
 {
   const { Menu } = await import('../src/menu.js');
-  const origGetComputedStyle = globalThis.getComputedStyle;
+  const origStyle = globalThis.getComputedStyle;
   try {
-    let handler = null;
-    const controlsEl = {
-      scrollTop: 0,
-      scrollHeight: 900,
-      clientHeight: 500,
-      overflowY: 'auto',
-      addEventListener(type, fn) { if (type === 'keydown') handler = fn; },
-    };
-    const sheetEl = {
-      scrollTop: 0,
-      scrollHeight: 900,
-      clientHeight: 400,
-      overflowY: 'auto',
-    };
-    globalThis.getComputedStyle = (node) => ({ overflowY: node.overflowY });
-
-    Menu.prototype._bindControlsKeyScroll(controlsEl, sheetEl);
-    assert.equal(typeof handler, 'function', '_bindControlsKeyScroll registers a keydown handler');
-
-    const fire = (key, extra = {}) => {
+    let overflowY = 'auto';
+    globalThis.getComputedStyle = () => ({ overflowY });
+    const table = fakeScrollable({ scrollHeight: 920, clientHeight: 540 });
+    const pause = { ...fakeScrollable({ scrollHeight: 960, clientHeight: 400 }), hidden: false };
+    const menu = Object.assign(Object.create(Menu.prototype), { _pauseControlsEl: table, pauseEl: pause });
+    const send = (key, extra = {}) => {
       let prevented = false;
-      handler({
-        target: controlsEl,
-        key,
-        defaultPrevented: false,
-        altKey: false,
-        ctrlKey: false,
-        metaKey: false,
-        shiftKey: false,
+      menu._handlePauseControlsKeydown({
+        target: table, key,
         preventDefault() { prevented = true; },
         ...extra,
       });
       return prevented;
     };
+    assert.equal(send('ArrowDown'), true);
+    assert.equal(table.scrollTop, 40);
+    assert.equal(send('PageDown'), true);
+    assert.equal(table.scrollTop, 380, 'clamped to bottom of inner table');
+    assert.equal(pause.scrollTop, 0, 'inner-table scroll keeps outer dialog still');
+    assert.equal(send('PageUp'), true);
+    assert.equal(table.scrollTop, 0);
+    assert.equal(send('End'), true);
+    assert.equal(table.scrollTop, 380);
+    assert.equal(send('Home'), true);
+    assert.equal(table.scrollTop, 0);
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'defaultPrevented']) {
+      assert.equal(send('PageDown', { [modifier]: true }), false);
+    }
+    assert.equal(send('Tab'), false);
+    assert.equal(send('Escape'), false);
+    assert.equal(send('PageDown', { target: {} }), false, 'leave child controls alone');
+    pause.hidden = true;
+    assert.equal(send('PageDown'), false, 'hidden pause dialog cannot consume a key');
+    pause.hidden = false;
+    assert.equal(table.scrollTop, 0);
 
-    assert.equal(fire('ArrowDown'), true, 'ArrowDown prevents default and scrolls overflowing controls table');
-    assert.equal(controlsEl.scrollTop, 40);
-    assert.equal(fire('PageDown'), true, 'PageDown scrolls by clientHeight - 40');
-    assert.equal(controlsEl.scrollTop, 500);
-    assert.equal(fire('Home'), true, 'Home resets scrollTop to 0');
-    assert.equal(controlsEl.scrollTop, 0);
-    assert.equal(fire('End'), true, 'End jumps to bottom');
-    assert.equal(controlsEl.scrollTop, 400);
-    assert.equal(fire('Tab'), false, 'non-scroll keys are ignored');
+    // A landscape/zoomed viewport scrolls the outer dialog instead of the table.
+    overflowY = 'visible';
+    table.clientHeight = table.scrollHeight;
+    assert.equal(send('ArrowDown'), true);
+    assert.equal(pause.scrollTop, 40);
+    assert.equal(send('PageDown'), true);
+    assert.equal(pause.scrollTop, 400);
+    assert.equal(send('PageUp'), true);
+    assert.equal(pause.scrollTop, 40);
+    assert.equal(send('ArrowUp'), true);
+    assert.equal(pause.scrollTop, 0);
+    assert.equal(send('End'), true);
+    assert.equal(pause.scrollTop, 560);
+    assert.equal(send('Home'), true);
+    assert.equal(pause.scrollTop, 0);
+    assert.equal(table.scrollTop, 0, 'outer-dialog scroll leaves the table still');
+    pause.clientHeight = pause.scrollHeight;
+    assert.equal(send('PageDown'), false, 'non-overflowing dialogs leave native input alone');
 
-    // Short viewport: table switches to overflow-y: visible -> falls back to outer menu sheet.
-    controlsEl.overflowY = 'visible';
-    controlsEl.scrollTop = 0;
-    assert.equal(fire('PageDown'), true, 'short viewport falls back to outer sheet');
-    assert.equal(controlsEl.scrollTop, 0);
-    assert.equal(sheetEl.scrollTop, 360);
+    // Title Controls uses the same deterministic scroll handler with #titleScreen fallback.
+    overflowY = 'auto';
+    const titleTable = fakeScrollable({ scrollHeight: 900, clientHeight: 500 });
+    const titleSheet = { ...fakeScrollable({ scrollHeight: 900, clientHeight: 400 }), hidden: false };
+    const titleMenu = Object.assign(Object.create(Menu.prototype), { _titleControlsEl: titleTable, titleEl: titleSheet });
+    const sendTitle = (key, extra = {}) => {
+      let prevented = false;
+      titleMenu._handleTitleControlsKeydown({
+        target: titleTable, key,
+        preventDefault() { prevented = true; },
+        ...extra,
+      });
+      return prevented;
+    };
+    assert.equal(sendTitle('ArrowDown'), true);
+    assert.equal(titleTable.scrollTop, 40);
+    assert.equal(sendTitle('PageDown'), true);
+    assert.equal(titleTable.scrollTop, 400, 'clamped to bottom of #titleControls');
+    assert.equal(titleSheet.scrollTop, 0, 'inner #titleControls scroll keeps #titleScreen still');
+    assert.equal(sendTitle('Home'), true);
+    assert.equal(titleTable.scrollTop, 0);
+    titleSheet.hidden = true;
+    assert.equal(sendTitle('PageDown'), false, 'hidden title screen cannot consume a key');
+    titleSheet.hidden = false;
+    overflowY = 'visible';
+    assert.equal(sendTitle('PageDown'), true, 'overflow-visible #titleControls falls back to #titleScreen');
+    assert.equal(titleTable.scrollTop, 0);
+    assert.equal(titleSheet.scrollTop, 360);
   } finally {
-    globalThis.getComputedStyle = origGetComputedStyle;
+    globalThis.getComputedStyle = origStyle;
   }
 }
 

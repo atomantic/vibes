@@ -117,46 +117,25 @@ export class Menu {
       }
     });
     this._titleControlsEl = $('titleControls');
+    // Native animated keyboard scrolling may stall behind expensive WebGL
+    // frames. Page the focused Controls region synchronously instead.
+    this._titleControlsEl?.addEventListener('keydown', (e) => this._handleTitleControlsKeydown(e));
     this._syncTitleControlsFade = () => syncScrollFade(this._titleControlsEl);
     this._titleControlsEl?.addEventListener('scroll', this._syncTitleControlsFade, { passive: true });
-    this._bindControlsKeyScroll(this._titleControlsEl, this.titleEl);
     window.addEventListener('resize', this._syncTitleControlsFade);
     if (typeof ResizeObserver !== 'undefined' && this._titleControlsEl) {
       this._titleControlsRO = new ResizeObserver(this._syncTitleControlsFade);
       this._titleControlsRO.observe(this._titleControlsEl);
     }
     this._pauseControlsEl = $('pauseControls');
+    this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
-    this._bindControlsKeyScroll(this._pauseControlsEl, this.pauseEl);
     window.addEventListener('resize', this._syncPauseControlsFade);
     if (typeof ResizeObserver !== 'undefined' && this._pauseControlsEl) {
       this._pauseControlsRO = new ResizeObserver(this._syncPauseControlsFade);
       this._pauseControlsRO.observe(this._pauseControlsEl);
     }
-  }
-
-  // Scroll the focused controls table (or its menu sheet when short viewports
-  // switch the table to overflow: visible) directly. Native animated keyboard
-  // scrolling can stall behind expensive WebGL frames.
-  _bindControlsKeyScroll(el, fallbackEl) {
-    el?.addEventListener('keydown', (e) => {
-      if (e.target !== el || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const key = e.key;
-      if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(key)) return;
-      const canScroll = (node) => {
-        if (!node || node.scrollHeight <= node.clientHeight) return false;
-        const oy = typeof getComputedStyle === 'function' ? getComputedStyle(node).overflowY : 'auto';
-        return oy !== 'visible' && oy !== 'hidden';
-      };
-      const target = canScroll(el) ? el : canScroll(fallbackEl) ? fallbackEl : null;
-      if (!target) return;
-      e.preventDefault();
-      if (key === 'Home') target.scrollTop = 0;
-      else if (key === 'End') target.scrollTop = target.scrollHeight - target.clientHeight;
-      else if (key === 'ArrowDown' || key === 'ArrowUp') target.scrollTop += (key === 'ArrowDown' ? 1 : -1) * 40;
-      else target.scrollTop += (key === 'PageDown' ? 1 : -1) * Math.max(1, target.clientHeight - 40);
-    });
   }
 
   _renderControlsTable() {
@@ -202,6 +181,40 @@ export class Menu {
     } else {
       opener?.focus();
     }
+  }
+
+  _handleControlsKeydown(e, table, sheet, isOpen) {
+    if (!isOpen || !table || e.target !== table || e.defaultPrevented ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // At short viewport heights the table is overflow-visible and the
+    // outer menu sheet scrolls. Otherwise the table owns the scroll.
+    const overflowY = getComputedStyle(table).overflowY;
+    const scroller = table.scrollHeight > table.clientHeight && /^(auto|scroll|overlay)$/.test(overflowY)
+      ? table : sheet;
+    if (!scroller) return;
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (!maxTop) return;
+    const page = Math.max(1, scroller.clientHeight - 40);
+    let next;
+    switch (e.key) {
+      case 'ArrowDown': next = scroller.scrollTop + 40; break;
+      case 'ArrowUp': next = scroller.scrollTop - 40; break;
+      case 'PageDown': next = scroller.scrollTop + page; break;
+      case 'PageUp': next = scroller.scrollTop - page; break;
+      case 'Home': next = 0; break;
+      case 'End': next = maxTop; break;
+      default: return;
+    }
+    e.preventDefault();
+    scroller.scrollTop = Math.max(0, Math.min(maxTop, next));
+  }
+
+  _handleTitleControlsKeydown(e) {
+    this._handleControlsKeydown(e, this._titleControlsEl, this.titleEl, this.titleOpen);
+  }
+
+  _handlePauseControlsKeydown(e) {
+    this._handleControlsKeydown(e, this._pauseControlsEl, this.pauseEl, this.pauseOpen);
   }
 
   _showPauseControls(on) {
