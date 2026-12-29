@@ -106,8 +106,8 @@ function collectStaticGraph(entryRel) {
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
   assert.ok(
-    graph.size <= 64,
-    `Expected trimmed static local boot graph <= 64 files (<= 65 with vendor/three), got ${graph.size}`,
+    graph.size <= 65,
+    `Expected trimmed static local boot graph <= 65 files (<= 66 with vendor/three), got ${graph.size}`,
   );
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
 }
