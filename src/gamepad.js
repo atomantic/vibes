@@ -118,6 +118,16 @@ function travel(button) {
   return button.value < 0.04 ? 0 : Math.min(1, button.value);
 }
 
+// Pick the first overflowing scroll candidate inside root, falling back to root.
+function findScroller(root, selectors) {
+  if (!root) return null;
+  for (const selector of selectors) {
+    const el = root.querySelector?.(selector);
+    if (el && el.scrollHeight > el.clientHeight) return el;
+  }
+  return root;
+}
+
 export class GamepadInput {
   constructor({
     controls, menu, ui, onPause, onCommandMenu, onActive, onProfile, arcade,
@@ -147,6 +157,7 @@ export class GamepadInput {
     this.vibration = true;
     this._prev = [];
     this._held = new Map(); // button index -> key code currently held down
+    this._photoCaptureHeld = false;
     this._navCooldown = 0;
     this._index = null;
     this._unavailable = false; // set once navigator.getGamepads() throws (e.g. Permissions-Policy)
@@ -197,11 +208,18 @@ export class GamepadInput {
     document.body.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
   }
 
+  _releasePhotoCapture() {
+    if (!this._photoCaptureHeld) return;
+    this._photoCaptureHeld = false;
+    this._key('keyup', 'Enter');
+  }
+
   _releaseAll() {
     if (this._held.size) {
       for (const code of new Set(this._held.values())) this._key('keyup', code);
       this._held.clear();
     }
+    this._releasePhotoCapture();
     this.controls.pad = this.controls.padDrive = null;
     if ('ads' in this.controls) this.controls.ads = false;
   }
@@ -308,8 +326,19 @@ export class GamepadInput {
         this._prev = down;
         return;
       }
-      const page = this.menu.titleOpen ? this.menu.titleEl : this.menu.pauseEl;
-      if (page && ry) page.scrollTop += ry * 900 * dt;
+      if (ry) {
+        const page = this.menu.titleOpen
+          ? this.menu.titleEl
+          : this.menu.pauseOpen
+            ? findScroller(
+                this.menu.pauseEl,
+                this.menu.pauseEl?.classList?.contains('show-controls')
+                  ? ['#pauseControls']
+                  : ['#pauseControls', '.pause-col'],
+              )
+            : this.menu.pauseEl;
+        if (page) page.scrollTop += ry * 900 * dt;
+      }
       if (step) this.menu.moveFocus(step);
       if (pressed(0)) this.menu.activate();
       // ○ / B backs out of a Controls drawer before it leaves the menu itself
@@ -323,7 +352,10 @@ export class GamepadInput {
     } else if (this.active && panelOpen) {
       this._releaseAll();
       this._panel(pressed, lx, ly, ry, dt);
+    } else if (this.ui.photoMode) {
+      this._photoMode(down, pressed, lx, ly, rx, ry, dt);
     } else {
+      this._releasePhotoCapture();
       // Check if Sky Run is running in-station (outside the title menu)
       if (this.arcade?.(lx, -ly, Boolean(down[0] || down[7]), pressed, step)) {
         this._navCooldown = step ? .22 : navCooldown;
@@ -402,12 +434,6 @@ export class GamepadInput {
         map[12] = 'KeyB';
       }
 
-      if (this.ui.photoMode) {
-        // Photo Mode: ×/A captures, ○/B exits; neither may jump/climb/boost underneath
-        map[0] = 'Enter';
-        delete map[1];
-        if (pressed(1)) this.ui.togglePhotoMode(false);
-      }
       // Never turn an already-held button into a new action when changing
       // modes. Shared keys stay down until the last owning button lets go.
       const before = new Set(this._held.values());
@@ -535,9 +561,10 @@ export class GamepadInput {
       this.ui.handlers.onGalaxyStep(pressed(2) ? 0 : pressed(6) ? -1 : 1);
       return;
     }
-    const hubBody = panel.querySelector?.('#hubBody');
-    const scroller = hubBody?.id === 'hubBody' ? hubBody : panel;
-    if (ry && scroller) scroller.scrollTop += ry * 900 * dt;
+    if (ry) {
+      const scroller = findScroller(panel, ['#hubBody', '.hub-shell']);
+      if (scroller) scroller.scrollTop += ry * 900 * dt;
+    }
     const [dx, dy] = this._navDir(pressed, lx, ly);
     if (!dx && !dy && !pressed(0)) return;
     const items = focusables(panel);
@@ -548,6 +575,66 @@ export class GamepadInput {
     if (pressed(0)) {
       if (focused) activateControl(focused);
       else stepFocus(items, 1);
+    }
+  }
+
+  _photoMode(down, pressed, lx, ly, rx, ry, dt) {
+    if (this._held.size || this.controls.padDrive || this.controls.ads) this._releaseAll();
+    if (!down[0]) this._releasePhotoCapture();
+
+    const c = this.controls;
+    c.pad = lx || ly ? { x: lx, y: -ly } : null;
+    if (rx || ry) {
+      const gain = Math.min(1, Math.hypot(rx, ry)) * LOOK_PX_PER_SEC * dt;
+      c._look(
+        rx * gain,
+        ry * gain * 0.8,
+        c.mode === 'outside' ? 0.0042 : 0.0022,
+      );
+    }
+
+    if (pressed(1)) {
+      this._releasePhotoCapture();
+      this.ui.togglePhotoMode(false);
+      return;
+    }
+
+    this._navCooldown = Math.max(0, this._navCooldown - dt);
+    const root = this.ui.photoCaptureStrip || document.querySelector('#photoCapture');
+    const items = root ? focusables(root) : [];
+    const current = () => (items.includes(document.activeElement) ? document.activeElement : null);
+
+    const dy = pressed(12) ? -1 : pressed(13) ? 1 : 0;
+    const dxEdge = pressed(14) ? -1 : pressed(15) ? 1 : 0;
+    const active = current();
+    const isRange = active?.tagName === 'INPUT' && active.type === 'range';
+    const dxHold = !dxEdge && isRange && this._navCooldown === 0
+      ? (down[14] ? -1 : down[15] ? 1 : 0) : 0;
+
+    if (dy) {
+      stepFocus(items, dy);
+    } else if (dxEdge || dxHold) {
+      const dx = dxEdge || dxHold;
+      if (isRange) {
+        const min = Number(active.min || 0), max = Number(active.max || 100);
+        const step = Number(active.step);
+        const span = step > 0 ? (max - min) / step : 0;
+        const mult = span > 25 ? Math.max(1, Math.round(span / 20)) : 1;
+        adjustControl(active, dx * mult);
+        this._navCooldown = dxEdge ? 0.22 : 0.08;
+      } else if (dxEdge && (!active || !adjustControl(active, dxEdge))) {
+        stepFocus(items, dxEdge);
+      }
+    }
+
+    const focused = current();
+    if (pressed(0)) {
+      if (focused) {
+        activateControl(focused);
+      } else {
+        this._key('keydown', 'Enter');
+        this._photoCaptureHeld = true;
+      }
     }
   }
 }

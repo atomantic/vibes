@@ -103,6 +103,60 @@ check(
   'no per-request sync fs calls',
   !handlerSrc.includes('statSync') && (handlerSrc.match(/\brealpathSync\s*\(/g) || []).length === 1,
 );
+check('no deprecated req.aborted usage', !handlerSrc.includes('req.aborted'));
+
+// Client disconnect before response completion leaves server healthy with no unhandled rejections.
+await new Promise((resolve) => {
+  const s = net.connect(port, '127.0.0.1', () => {
+    s.write('GET /src/app.js HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n');
+    s.destroy();
+  });
+  s.on('error', () => {});
+  s.on('close', resolve);
+});
+await new Promise((resolve) => {
+  const r = http.request({ host: '127.0.0.1', port, path: '/src/app.js', method: 'GET' });
+  r.on('error', () => {});
+  r.on('close', resolve);
+  r.end();
+  r.destroy();
+});
+await new Promise((r) => setTimeout(r, 20));
+check('survives client disconnect', status(await raw('GET / HTTP/1.1')) === 200);
+
+// Deterministic req.destroyed guards across lookup catch, post-lookup, and stream open.
+const guardErrors = [];
+const guardHandler = createHandler(root, {
+  onError: (s, p) => guardErrors.push([s, p]),
+});
+const makeMockRes = (onCloseHook) => {
+  let wroteHead = false;
+  return {
+    destroyed: false,
+    writableEnded: false,
+    headersSent: false,
+    writeHead() { wroteHead = true; this.headersSent = true; },
+    end() { this.writableEnded = true; },
+    destroy() { this.destroyed = true; },
+    once(ev, fn) { if (ev === 'close' && onCloseHook) onCloseHook(fn); },
+    get wroteHead() { return wroteHead; },
+  };
+};
+const resMissing = makeMockRes();
+guardHandler({ method: 'GET', url: '/missing-aborted.js', headers: {}, destroyed: true }, resMissing);
+const resFound = makeMockRes();
+guardHandler({ method: 'GET', url: '/index.html', headers: {}, destroyed: true }, resFound);
+let openDestroyed = false;
+const resOpen = makeMockRes(() => { openDestroyed = true; });
+guardHandler(
+  { method: 'GET', url: '/index.html', headers: {}, get destroyed() { return openDestroyed; } },
+  resOpen,
+);
+await new Promise((r) => setTimeout(r, 40));
+check(
+  'req.destroyed skips response and error reporting',
+  !resMissing.wroteHead && !resFound.wroteHead && !resOpen.wroteHead && guardErrors.length === 0,
+);
 
 // Default signature createHandler(root) without options still works.
 const defaultSrv = http.createServer(createHandler(root));

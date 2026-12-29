@@ -118,10 +118,28 @@ let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, fin
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let terrainAtFn, surfaceAtFn;
-let lastLightMod = null, lastLightPromise = null;
-let skyRunPromise = null, orbitalPromise = null, vaultPromise = null, worldMapPromise = null;
-let galaxyMapPromise = null, leviathanPromise = null, skySongPromise = null, trophiesPromise = null, baseBuildPromise = null;
+let lastLightMod = null;
 let hangarPreloaded = false, exteriorTriggered = false;
+function createLazyLoader(getCached, load, onHit) {
+  let pending = null;
+  const ensure = () => {
+    const cached = getCached();
+    if (cached) {
+      onHit?.(cached);
+      return Promise.resolve(cached);
+    }
+    pending ??= Promise.resolve().then(load).then((value) => {
+      pending = null;
+      return value;
+    }).catch((err) => {
+      pending = null;
+      throw err;
+    });
+    return pending;
+  };
+  ensure.isPending = () => pending !== null;
+  return ensure;
+}
 // Background and optional UI callers may keep playing without these features.
 // Cache the failed attempt for the document, instead of retrying rejected
 // imports every frame. Required restore/transit/build paths keep using the
@@ -153,16 +171,15 @@ const getLastLightOp = () => {
     tracking: false,
   };
 };
-async function ensureLastLight() {
-  if (lastLightMod) return lastLightMod;
-  lastLightPromise ??= import('./lastLight.js').then((m) => {
+const lastLightLoader = createLazyLoader(
+  () => lastLightMod,
+  () => import('./lastLight.js').then((m) => {
     lastLightMod = m;
     return m;
-  }).catch((err) => {
-    lastLightPromise = null;
-    throw err;
-  });
-  return lastLightPromise;
+  }),
+);
+function ensureLastLight() {
+  return lastLightLoader();
 }
 function withLastLight(fn) {
   if (lastLightMod) return fn(lastLightMod);
@@ -1301,12 +1318,9 @@ function syncTitleSoundButton() {
 }
 
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
-async function ensureSkyRun() {
-  if (skyRun) {
-    skyRun.syncSound();
-    return skyRun;
-  }
-  skyRunPromise ??= import('./skyRun.js').then(({ SkyRun }) => {
+const skyRunLoader = createLazyLoader(
+  () => skyRun,
+  () => import('./skyRun.js').then(({ SkyRun }) => {
     skyRun ??= new SkyRun(
       renderer,
       sound,
@@ -1315,16 +1329,16 @@ async function ensureSkyRun() {
     );
     skyRun.syncSound();
     return skyRun;
-  }).catch((err) => {
-    skyRunPromise = null;
-    throw err;
-  });
-  return skyRunPromise;
+  }),
+  (instance) => instance.syncSound(),
+);
+function ensureSkyRun() {
+  return skyRunLoader();
 }
 
-async function ensureVault() {
-  if (vault) return vault;
-  vaultPromise ??= import('./vault.js').then(({ Vault }) => {
+const vaultLoader = createLazyLoader(
+  () => vault,
+  () => import('./vault.js').then(({ Vault }) => {
     vault = new Vault(scene, {
       mats, toon, lamps: room.bayLights,
       on: { cue: (name, opts) => sound?.play(name, opts) },
@@ -1366,31 +1380,29 @@ async function ensureVault() {
     }
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     return vault;
-  }).catch((err) => {
-    vaultPromise = null;
-    throw err;
-  });
-  return vaultPromise;
+  }),
+);
+function ensureVault() {
+  return vaultLoader();
 }
 
-async function ensureTrophies() {
-  if (trophies) return trophies;
-  trophiesPromise ??= import('./trophies.js').then(({ TrophyPedestal }) => {
+const trophiesLoader = createLazyLoader(
+  () => trophies,
+  () => import('./trophies.js').then(({ TrophyPedestal }) => {
     trophies = new TrophyPedestal(scene, { mats, light: trophyLight });
     room?.obstacles.push(trophies.obstacle);
     controls?.obstacles.push(trophies.obstacle);
     trophies.sync(codex);
     return trophies;
-  }).catch((err) => {
-    trophiesPromise = null;
-    throw err;
-  });
-  return trophiesPromise;
+  }),
+);
+function ensureTrophies() {
+  return trophiesLoader();
 }
 
-async function ensureWorldMap() {
-  if (worldMap) return worldMap;
-  worldMapPromise ??= import('./worldMap.js').then(({ WorldMap }) => {
+const worldMapLoader = createLazyLoader(
+  () => worldMap,
+  () => import('./worldMap.js').then(({ WorldMap }) => {
     worldMap = new WorldMap({
       canvas: document.getElementById('mapCanvas'), songsEl: document.getElementById('mapSongs'), readout: document.getElementById('mapReadout'),
       trailEl: document.getElementById('mapTrail'),
@@ -1403,16 +1415,15 @@ async function ensureWorldMap() {
     });
     drawMap();
     return worldMap;
-  }).catch((err) => {
-    worldMapPromise = null;
-    throw err;
-  });
-  return worldMapPromise;
+  }),
+);
+function ensureWorldMap() {
+  return worldMapLoader();
 }
 
-async function ensureGalaxyMap() {
-  if (galaxyMap) return galaxyMap;
-  galaxyMapPromise ??= Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
+const galaxyMapLoader = createLazyLoader(
+  () => galaxyMap,
+  () => Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
     galaxyMap = new GalaxyMap(document.getElementById('galaxyCanvas'), {
       onSelect: () => ui.renderGalaxyInspector(galaxyMap),
       onWarp: (sel) => engageGalaxyJump(sel),
@@ -1423,16 +1434,15 @@ async function ensureGalaxyMap() {
     ui.renderGalaxyInspector(galaxyMap);
     galaxyMap.render(0.016, { shipPos: shuttle?.group?.position });
     return galaxyMap;
-  }).catch((err) => {
-    galaxyMapPromise = null;
-    throw err;
-  });
-  return galaxyMapPromise;
+  }),
+);
+function ensureGalaxyMap() {
+  return galaxyMapLoader();
 }
 
-async function ensureBaseBuild() {
-  if (baseBuild) return baseBuild;
-  baseBuildPromise ??= import('./baseBuild.js').then(({ BaseBuilder }) => {
+const baseBuildLoader = createLazyLoader(
+  () => baseBuild,
+  () => import('./baseBuild.js').then(({ BaseBuilder }) => {
     baseBuild = new BaseBuilder(scene, {
       mats,
       // Mesa summits included: the pads check height, and tech below the rock is lost.
@@ -1440,16 +1450,15 @@ async function ensureBaseBuild() {
       persist: !speedrunActive,
     });
     return baseBuild;
-  }).catch((err) => {
-    baseBuildPromise = null;
-    throw err;
-  });
-  return baseBuildPromise;
+  }),
+);
+function ensureBaseBuild() {
+  return baseBuildLoader();
 }
 
-async function ensureLeviathan() {
-  if (leviathan) return leviathan;
-  leviathanPromise ??= import('./leviathan.js').then(({ Leviathan }) => {
+const leviathanLoader = createLazyLoader(
+  () => leviathan,
+  () => import('./leviathan.js').then(({ Leviathan }) => {
     leviathan = new Leviathan(scene, {
       toon, mats, surfaceAt: surfaceAtFn,
       on: {
@@ -1473,28 +1482,27 @@ async function ensureLeviathan() {
     controls?.obstacles.push(...leviathan.obstacles);
     loadSkySong();
     return leviathan;
-  }).catch((err) => {
-    leviathanPromise = null;
-    throw err;
-  });
-  return leviathanPromise;
+  }),
+);
+function ensureLeviathan() {
+  return leviathanLoader();
 }
 
-async function ensureSkySong() {
-  if (skySong) return skySong;
-  skySongPromise ??= import('./skySong.js').then(({ SkySong }) => {
+const skySongLoader = createLazyLoader(
+  () => skySong,
+  () => import('./skySong.js').then(({ SkySong }) => {
     skySong = new SkySong((name, opts) => sound.play(name, opts));
     return skySong;
-  }).catch((err) => {
-    skySongPromise = null;
-    throw err;
-  });
-  return skySongPromise;
+  }),
+);
+function ensureSkySong() {
+  return skySongLoader();
 }
 
-async function ensureOrbital() {
-  if (starship) return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
-  orbitalPromise ??= Promise.all([
+const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell });
+const orbitalLoader = createLazyLoader(
+  () => (starship ? orbitalBundle() : null),
+  () => Promise.all([
     import('./space.js'),
     import('./starship.js'),
     import('./spaceCombat.js'),
@@ -1755,12 +1763,11 @@ async function ensureOrbital() {
     syncWorldFromCodex();
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     setRealm(camera.position.y);
-    return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
-  }).catch((err) => {
-    orbitalPromise = null;
-    throw err;
-  });
-  return orbitalPromise;
+    return orbitalBundle();
+  }),
+);
+function ensureOrbital() {
+  return orbitalLoader();
 }
 
 async function ensureAllSubsystems() {
@@ -5337,10 +5344,10 @@ function stepSimulation(dt, fadeDt, t) {
   if (!exteriorTriggered && (controls.zone === 'airlock' || inOpen())) {
     triggerExteriorAssets();
   }
-  if (!starship && !orbitalPromise && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {
+  if (!starship && !orbitalLoader.isPending() && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {
     loadOrbital();
   }
-  if (!trophies && !trophiesPromise && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
+  if (!trophies && !trophiesLoader.isPending() && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
     loadTrophies();
   }
 
