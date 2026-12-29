@@ -261,6 +261,21 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await tick(10);
     check('assistive click (detail: 0) activates #slamBtn', a11ySlide, JSON.stringify({ a11ySlide }));
 
+    // Short keyboard KeyC tap (keydown + keyup between frames) must not latch a touch slide
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await game(`
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyC', bubbles: true }));
+    `);
+    await tick(4);
+    const keyTapState = await game(`return { sliding: a.controls.sliding, latched: a.controls.touchSlideActive };`);
+    await lift(1);
+    check('between-frames KeyC keydown+keyup does not latch touch slide', !keyTapState.sliding && !keyTapState.latched, JSON.stringify(keyTapState));
+
     // --- FIRE / MINE, holding the blaster the locker gave
     // Handed over here if that tap failed, so the checks below still speak for themselves.
     await game(`if (!${locker}.isOpen) a.gear.openCache('blaster');`);

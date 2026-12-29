@@ -3344,10 +3344,12 @@ async function build() {
       if (controls.sliding && controls.touchSlideActive) {
         controls.sliding = false;
         controls.touchSlideActive = false;
+        controls.touchSlideQueued = false;
         controls.slamQueued = false;
         return;
       }
       controls.slamQueued = true;
+      controls.touchSlideQueued = true;
     },
     onVent: ventTool,
     onVisor: () => { if (controls && !controls.frozen && visorAllowed()) controls.adsTouch = !controls.adsTouch; },

@@ -67,6 +67,7 @@ function makeControls({ floorFn = () => 0 } = {}) {
     dashQueued: false,
     _prevDashKey: false,
     sliding: false,
+    touchSlideQueued: false,
     touchSlideActive: false,
     slideTimer: 0,
     slideDirX: 0,
@@ -180,14 +181,52 @@ function makeControls({ floorFn = () => 0 } = {}) {
   ctl.update(DT);
   assert.equal(ctl.sliding, false, 'releasing KeyC ends keyboard slide immediately');
   ctl.keys.delete('KeyW');
+
+  // Regression: short keyboard/gamepad KeyC tap (keydown + keyup between frames)
+  // leaves slamQueued=true with KeyC released; must NOT latch a touch slide on ground,
+  // while still triggering Kinetic Ground Slam when airborne.
+  {
+    const { ctl: tapCtl } = makeControls();
+    const tapEvents = [];
+    tapCtl.onExo = (ev, data) => tapEvents.push({ ev, data });
+    tapCtl.keys.add('KeyW');
+    for (let i = 0; i < 20; i++) tapCtl.update(DT);
+    // Simulate KeyC keydown then keyup before the next simulation tick
+    tapCtl.slamQueued = true;
+    tapCtl.keys.add('KeyC');
+    tapCtl.keys.delete('KeyC');
+    tapCtl._prevCrouchKey = false;
+    tapCtl.update(DT);
+    assert.equal(tapCtl.sliding, false, 'between-frames KeyC tap does not start or latch a slide');
+    assert.equal(tapCtl.touchSlideActive, false, 'between-frames KeyC tap never sets touchSlideActive');
+    assert.equal(tapCtl.slamQueued, false, 'slamQueued is consumed on the tick');
+    assert.equal(tapCtl.touchSlideQueued, false, 'touchSlideQueued remains false for keyboard/gamepad');
+    assert.equal(tapEvents.some((e) => e.ev === 'slideStart'), false, 'between-frames KeyC tap does not emit slideStart');
+    for (let i = 0; i < 10; i++) tapCtl.update(DT);
+    assert.equal(tapCtl.sliding, false, 'between-frames KeyC tap never latches across subsequent frames');
+    assert.equal(tapCtl.touchSlideActive, false);
+
+    // Same between-frames KeyC tap while airborne >= 2.2m still triggers Kinetic Ground Slam
+    tapCtl.pos.y = 10;
+    tapCtl.grounded = false;
+    tapCtl.vy = 0;
+    tapCtl.slamQueued = true;
+    tapCtl.keys.add('KeyC');
+    tapCtl.keys.delete('KeyC');
+    tapCtl._prevCrouchKey = false;
+    tapCtl.update(DT);
+    assert.equal(tapCtl.slamming, true, 'between-frames KeyC tap while airborne still triggers Kinetic Ground Slam');
+    assert.equal(tapCtl.touchSlideActive, false, 'airborne between-frames KeyC tap does not set touchSlideActive');
+  }
 }
 
-// 2b. Touch Power Slide latch (slamQueued without KeyC): sustain, Slide-Jump, cancel, airborne slam, and auto-clear
+// 2b. Touch Power Slide latch (touchSlideQueued from onSlam): sustain, Slide-Jump, cancel, airborne slam, and auto-clear
 {
   const startTouchSlide = (ctl) => {
     ctl.joy = { id: 1, ox: 0, oy: 0, x: 0, y: 1, run: true };
     for (let i = 0; i < 15; i++) ctl.update(DT);
     ctl.slamQueued = true;
+    ctl.touchSlideQueued = true;
     ctl.update(DT);
   };
 
@@ -227,9 +266,11 @@ function makeControls({ floorFn = () => 0 } = {}) {
     assert.equal(ctl.sliding, true);
     assert.equal(ctl.touchSlideActive, true);
     ctl.slamQueued = true;
+    ctl.touchSlideQueued = true;
     ctl.update(DT);
-    assert.equal(ctl.sliding, false, 'second touch slamQueued cancels latched slide');
-    assert.equal(ctl.touchSlideActive, false, 'second touch slamQueued clears latch');
+    assert.equal(ctl.sliding, false, 'second touch slide tap cancels latched slide');
+    assert.equal(ctl.touchSlideActive, false, 'second touch slide tap clears latch');
+    assert.equal(ctl.touchSlideQueued, false, 'touchSlideQueued is consumed on cancel tick');
     ctl.update(DT);
     assert.equal(ctl.sliding, false, 'cancelled slide does not restart on next tick');
   }
@@ -244,9 +285,11 @@ function makeControls({ floorFn = () => 0 } = {}) {
     ctl.vy = 0;
     ctl.joy = { id: 1, ox: 0, oy: 0, x: 0, y: 1, run: true };
     ctl.slamQueued = true;
+    ctl.touchSlideQueued = true;
     ctl.update(DT);
     assert.equal(ctl.slamming, true, 'airborne touch tap triggers Kinetic Ground Slam');
     assert.equal(ctl.touchSlideActive, false, 'airborne slam never sets touchSlideActive');
+    assert.equal(ctl.touchSlideQueued, false, 'airborne touch tap consumes touchSlideQueued on the same tick');
     for (let i = 0; i < 60 && !ctl.grounded; i++) ctl.update(DT);
     ctl.update(DT);
     assert.equal(ctl.grounded, true, 'slam lands');
@@ -280,6 +323,7 @@ function makeControls({ floorFn = () => 0 } = {}) {
     ctl.obstacles.push({ x0: -2, x1: 2, z0: -3.5, z1: -3.0, y0: -1, y1: 4 });
     ctl.vel.set(0, 0, -5);
     ctl.slamQueued = true;
+    ctl.touchSlideQueued = true;
     ctl.update(DT);
     assert.equal(ctl.touchSlideActive, true);
     for (let i = 0; i < 30 && ctl.sliding; i++) ctl.update(DT);
@@ -322,7 +366,9 @@ function makeControls({ floorFn = () => 0 } = {}) {
     ctl.setMode('walk');
 
     startTouchSlide(ctl);
+    ctl.touchSlideQueued = true;
     ctl.resetInput();
+    assert.equal(ctl.touchSlideQueued, false, 'resetInput clears touchSlideQueued immediately');
     assert.equal(ctl.touchSlideActive, false, 'resetInput clears touchSlideActive immediately');
     ctl.update(DT);
     assert.equal(ctl.sliding, false, 'resetInput stops latched slide on next tick');
@@ -333,6 +379,7 @@ function makeControls({ floorFn = () => 0 } = {}) {
     const { ctl } = makeControls({ floorFn: (_x, z) => (z > -4 ? 0 : -5) });
     ctl.vel.set(0, 0, -5);
     ctl.slamQueued = true;
+    ctl.touchSlideQueued = true;
     ctl.update(DT);
     assert.equal(ctl.touchSlideActive, true);
     for (let i = 0; i < 40 && ctl.grounded; i++) ctl.update(DT);
