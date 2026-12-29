@@ -173,6 +173,52 @@ check(
   'no per-request sync fs calls',
   !handlerSrc.includes('statSync') && (handlerSrc.match(/\brealpathSync\s*\(/g) || []).length === 1,
 );
+check('no deprecated req.aborted usage', !handlerSrc.includes('req.aborted'));
+
+// Deterministic req.destroyed guards across lookup catch, post-lookup, gzip await, and stream open.
+const guardErrors = [];
+const guardHandler = createHandler(root, {
+  onError: (s, p) => guardErrors.push([s, p]),
+});
+const makeMockRes = (onCloseHook) => {
+  let wroteHead = false;
+  return {
+    destroyed: false,
+    writableEnded: false,
+    headersSent: false,
+    writeHead() { wroteHead = true; this.headersSent = true; },
+    end() { this.writableEnded = true; },
+    destroy() { this.destroyed = true; },
+    once(ev, fn) { if (ev === 'close' && onCloseHook) onCloseHook(fn); },
+    get wroteHead() { return wroteHead; },
+  };
+};
+const resMissing = makeMockRes();
+guardHandler({ method: 'GET', url: '/missing-aborted.js', headers: {}, destroyed: true }, resMissing);
+const resFound = makeMockRes();
+guardHandler({ method: 'GET', url: '/index.html', headers: {}, destroyed: true }, resFound);
+let gzipChecks = 0;
+const resGzipDestroyed = makeMockRes();
+guardHandler(
+  {
+    method: 'GET',
+    url: '/src/app.js',
+    headers: { 'accept-encoding': 'gzip' },
+    get destroyed() { return ++gzipChecks >= 2; },
+  },
+  resGzipDestroyed,
+);
+let openDestroyed = false;
+const resOpen = makeMockRes(() => { openDestroyed = true; });
+guardHandler(
+  { method: 'GET', url: '/index.html', headers: {}, get destroyed() { return openDestroyed; } },
+  resOpen,
+);
+await new Promise((r) => setTimeout(r, 40));
+check(
+  'req.destroyed skips response and error reporting across lookup, gzip await, and stream open',
+  !resMissing.wroteHead && !resFound.wroteHead && !resGzipDestroyed.wroteHead && !resOpen.wroteHead && guardErrors.length === 0,
+);
 
 // Default signature createHandler(root) without options still works.
 const defaultSrv = http.createServer(createHandler(root));

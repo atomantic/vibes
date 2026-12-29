@@ -121,6 +121,7 @@ let terrainAtFn, surfaceAtFn;
 let lastLightMod = null, lastLightPromise = null;
 let skyRunPromise = null, orbitalPromise = null, vaultPromise = null, worldMapPromise = null;
 let galaxyMapPromise = null, leviathanPromise = null, skySongPromise = null, trophiesPromise = null, baseBuildPromise = null;
+let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false;
 // Background and optional UI callers may keep playing without these features.
 // Cache the failed attempt for the document, instead of retrying rejected
@@ -160,6 +161,7 @@ async function ensureLastLight() {
     return m;
   }).catch((err) => {
     lastLightPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return lastLightPromise;
@@ -1317,6 +1319,7 @@ async function ensureSkyRun() {
     return skyRun;
   }).catch((err) => {
     skyRunPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return skyRunPromise;
@@ -1368,6 +1371,7 @@ async function ensureVault() {
     return vault;
   }).catch((err) => {
     vaultPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return vaultPromise;
@@ -1383,6 +1387,7 @@ async function ensureTrophies() {
     return trophies;
   }).catch((err) => {
     trophiesPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return trophiesPromise;
@@ -1405,6 +1410,7 @@ async function ensureWorldMap() {
     return worldMap;
   }).catch((err) => {
     worldMapPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return worldMapPromise;
@@ -1425,6 +1431,7 @@ async function ensureGalaxyMap() {
     return galaxyMap;
   }).catch((err) => {
     galaxyMapPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return galaxyMapPromise;
@@ -1442,6 +1449,7 @@ async function ensureBaseBuild() {
     return baseBuild;
   }).catch((err) => {
     baseBuildPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return baseBuildPromise;
@@ -1475,6 +1483,7 @@ async function ensureLeviathan() {
     return leviathan;
   }).catch((err) => {
     leviathanPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return leviathanPromise;
@@ -1487,6 +1496,7 @@ async function ensureSkySong() {
     return skySong;
   }).catch((err) => {
     skySongPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return skySongPromise;
@@ -1758,6 +1768,7 @@ async function ensureOrbital() {
     return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
   }).catch((err) => {
     orbitalPromise = null;
+    swRecovery?.recoverOnFailure(err);
     throw err;
   });
   return orbitalPromise;
@@ -4602,7 +4613,7 @@ function registerServiceWorker() {
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
     else setTimeout(run, 200);
   };
-  keepOffline(navigator.serviceWorker, listUrls, (run) => {
+  swRecovery = keepOffline(navigator.serviceWorker, listUrls, (run) => {
     requestAnimationFrame(() => requestAnimationFrame(() => scheduleIdle(run)));
   });
 }
