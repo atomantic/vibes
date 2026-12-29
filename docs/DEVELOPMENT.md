@@ -181,7 +181,7 @@ src/screens.js    throttled live canvas displays, nameplates & deck directories
 src/codex.js      Field Survey Codex, original lore, milestones & persistence
 src/notifications.js  prioritized, game-clock HUD notices and hint timing
 src/storage.js    browser storage checks, write warnings and Codex backup
-src/interact.js   analytical gaze targeting, 3D radar pulse & scan beams
+src/interact.js   gaze targeting, survey beam timing and scan returns selected in codex.js
 src/life.js       autonomous drones (PIP-1, TERN-2, VESK-4, GULL-3), 4-mode holo, mining rig, cosmic sky (ring, moon, Indigo Giant, the Umbral Moon orbiting it, Lantern Dwarf, Frostmere, Saltmere, Dunemere, Riftmere, Tidemere, the Shardmere, the Ringmere, the Vigil sweeping its beacon light, the Stormmere with its storm-eye spot, the Phasemere sliding its terminator across the eastern sky, the Halomere's bands sweeping around its ring, the Armillary's three rings sweeping around its amber heart, the Aurora veiling the high sky, Ember Comet, clouds, meteors), gates, Serath wind drift (steady wash + the Gale Horn's swell, which the Windharp's reeds bow with)
 src/greebles.js   wall dressing generator: plates, screens, pipes, vents, pads
 src/props.js      reusable furniture, grow racks, crate racks, EVA suits, scrubbers, in-station Sky Run arcade cabinets
@@ -211,13 +211,13 @@ src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/speeder.js    Zephyr-9 hover speeder bike with banking, carve-drift, twin pulse cannons & digistruct summon
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig
-src/field.js      bakes where meadows grow and how high the rock stands into rasters, in a worker when it can
+src/field.js      terrain and meadow rasters, seeded crystal geometry and dichroic material
 src/fieldCore.js  terrain height and field-baking math without three.js, shared by the page and the worker
 src/fieldWorker.js  Web Worker that runs the field bake during boot
 src/obstacleIndex.js  spatial index for nearby collision obstacles
 src/flora.js      instanced meadow grass and lantern stalks, wind, trails and the glow a radar pulse sends through them
 src/sunShadow.js  one sun shadow map that follows the camera
-src/fauna.js      Striders (planted-foot gait), Skyrays (flock) and Glimmers (hopping, curious), plus the SONGS table
+src/fauna.js      instanced Striders, Skyrays and Glimmers, song responses and the SONGS table
 src/wildlifeHull.js  posed triangle contacts for Striders, Skyrays and the Leviathan
 src/biomes.js     Serath scenery, reactive spores and the Warm Wings nursery
 src/staticHull.js  shared triangle contacts for the Albatross and mushrooms, baked before merging
@@ -233,7 +233,7 @@ src/inventory.js  pack transactions, field reserves, refinery recipes and upgrad
 src/packView.js   equipment, cargo, crafting and deployment with packArt.js and pack.css
 src/packArt.js    Field Pack item and equipment illustrations
 src/armory.js     weapon stats and unlocks, with models in frameModels.js and lockerModels.js
-src/frameModels.js  procedural geometry for the five held tool frames
+src/frameModels.js  eight blaster frames, mining beam, hook, animated actions and gauges
 src/lockerModels.js  locker equipment and gear display models
 src/gearSites.js  where lockers, salvage pods and Warden vaults stand
 src/gear.js       lockers and the held tools: mining beam, blaster (+ Charged Plasma Lance alt-fire), grappling hook, suit shield
@@ -245,7 +245,7 @@ src/geysers.js    Prism Thermal Geyser updraft vents, the floating Obsidian Mono
 src/weather.js    dynamic Serath planetary weather (Ion Squalls, Crystal Storms, 3D lightning, ion-rain streaks & supercharged jetpack/mining bonuses)
 src/deposits.js   mineable crystals, boulders and lodes, shrunk inside the merged geometry
 src/wardens.js    the sentries (and Sovereign Vault Warden Overlord boss) that guard the vaults
-src/encounters.js pooled frontier raids, charged attacks, cover, core interrupts and loot
+src/encounters.js pooled frontier raids, charged attacks, cover, core interrupts and temporary overflow for raid rewards
 src/raidModels.js painted chassis, moving legs and ground warnings for the three raider types
 src/wardenFields.js   vault mechanisms and Sovereign shockwave
 src/kitHud.js     toolbelt, shield, pickup ticker, damage and heat
@@ -265,7 +265,7 @@ src/fieldSurvey.js local sample, relic approach and one-time cargo claim
 src/trophies.js   evolving 3D Expedition Trophy & Relic Pedestal in Kestrel Observation Bay
 src/starship.js   two-deck Shearwater: hull, 20 zones, stairwell, core, flight deck
 src/post.js       normal/depth pass plus ink, masked bloom, vignette, exposure, grain, speed-lines, visor optics, flash, damage fringe & Photo Mode filters
-src/controls.js   walking, seated view, vehicle modes, storey-aware collision
+src/controls.js   walking, Echo Dash and parkour, seated view, vehicle modes, storey-aware collision
 src/controlsRegistry.js  control labels, menu names and input-aware hint strings
 src/ui.js         panel, reticle, compass, zone banner, codex modal, touch HUD
 src/audio.js      Web Audio mixer, room reverb, generated beds, footsteps, synth pad and cue routing

@@ -45,7 +45,7 @@ For a short overview see the [README](../README.md).
 | B | [Field Pack](#field-kit) and workbench | Field Pack | Field Pack | Field Pack |
 | E | Interact with targeted object, scan crystals, greet drones, sit in command chair (E again stands up), or enter rover / speeder | Scan nearby targets or get out | Download KSO-R4 telemetry (when close) | Recalibrate a hull sensor node (or the airlock) |
 | 6 | Summon Zephyr-9 hover speeder bike ahead outdoors | | | |
-| Q | 3D radar pulse scanner (marks nearby unscanned crystals) | Ground radar pulse | Orbital range pulse | Ping nearest node |
+| Q | Radar pulse (prioritizes missing crystal species) | Ground radar pulse | Orbital range pulse | Ping nearest node |
 | F | Take the pilot seat when in the cockpit | | Engage Shearwater docking autopilot (in corridor) or leave seat when landed/docked | Return to the airlock |
 | G | Catch a shooting star (reticle on its head), or throw elemental Resonance Grenade outdoors | Catch a shooting star | Catch a shooting star | Catch a shooting star |
 | 5 | Toggle live 3D Base Build Mode outdoors | | | |
@@ -413,9 +413,17 @@ Aim the center reticle at objects across both realms and press **E**:
   *Night Shift*) at the bay command console; inspect the sealed bulkhead hatch;
   cycle four animated 3D projections on the Observation Pod holo table; greet
   patrolling helper drones **PIP-1** (bay) and **TERN-2** (apron).
-- **Serath Surface & Mining Camp 04**: press **Q** to fire a 3D ground radar
-  pulse marking up to six nearby unscanned crystal formations; scan clusters to
-  catalogue five harmonic crystal species; toggle Mining Camp 04's spinning
+- **Crystal survey.** Press **Q** or tap **PING** for up to six signals.
+  The first returns point to the nearest example of each missing species.
+  Follow **NEW** and scan with **E**. Look for lilac quartz points, flat
+  cyan beryl prisms, selenite roses, forked fulgurite and the three gold
+  towers of a Choir Spire. Three different species complete the field task.
+- **Echo Dash.** The first scan of each cluster sends another pulse. On foot,
+  jump and dash within 12 seconds (**Space + Z**, jump and **RB/R1**, or
+  **JUMP + DASH**). Aim toward the next signal. The suit lifts over crystals,
+  spends no regular charge and adds up to two Flow. Ground dodges preserve
+  the Echo. Scanning from the rover or speeder refills its boost instead.
+- **Serath Surface & Mining Camp 04.** Toggle Mining Camp 04's spinning
   deep-core laser extractor and ore conveyor — while it runs, a low grinding
   drone with a slow crackle breathes under the wind — and greet **VESK-4**, the
   scout drone patrolling the clear apron beside the rig; re-arm the blinking **Signal
@@ -1179,7 +1187,9 @@ vaults are on the Survey Map.
 | Blaster (2) | Fit a frame in the Armory. Fire with X, the left mouse button or R2. Hold 4, the right mouse button or L2 while firing for a plasma lance. The arc around your sight shows when the next lance is ready. |
 | Grappling Hook (3) | Hold to reel in to anything solid within 45 m, let go to fling yourself onward. It climbs rock faces to a mesa's rim. The reticle turns gold when rock is in range. |
 
-Tools work on foot and outdoors; elsewhere they stay holstered.
+Tools work on foot outdoors. The segmented dial on the back shows cooling
+reserve, or remaining cable on the hook. Watch the centre chevrons for lance
+recharge. A red X signals overheating. Teal signals Overclock.
 
 **Frontier raids.** Once you have the blaster, watch for drop pods beyond
 Kestrel. Jackals and Stalkers leap at the red circle. A Goliath fires down
@@ -1194,6 +1204,11 @@ can save your shield. You can also turn an attack to your advantage.
 - Chain a slide into a jump and follow it with a dash to build **Flow**.
   Keep moving before the bar runs out. At five stacks, critical hits deal
   40% extra damage.
+
+If a raid reward overflows your pack, free a slot in **Field Pack** within
+35 seconds of active play. The timer pauses while the pack is open. The
+suit collects the balance automatically while you stay in the field.
+Leaving the field or reloading forfeits the balance.
 
 Retreat to within 45 m of Kestrel to break contact. Stay there for 2.4
 seconds and the squad withdraws. You keep what you collected and forgo
