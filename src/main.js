@@ -37,7 +37,7 @@ import { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSy
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
-import { Pack, GEAR, TOOLS } from './inventory.js';
+import { Pack, GEAR, TOOLS, UPGRADES } from './inventory.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { PlayerRig } from './player.js';
 import { unlockSkill, respecSkills, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
@@ -2481,7 +2481,7 @@ function syncWorldFromCodex() {
   missions.syncFromCodex();
   eva?.setDone(codex.hullNodes);
   bell?.setRungs(codex.resonance);
-  gear?.refresh();
+  refreshSuit();
   if (crew) wakeCrew();
   echoShards?.setCollected(codex.echoShards);
   if (circuit) circuit.bestSec = codex.roverBestSec;
@@ -3304,10 +3304,32 @@ function refreshProgress() {
   syncSkills();
 }
 
+// Gear applies upgrades and skills to the suit, but it mounts with the exterior.
+// Until then the open Field Pack and the walking pace still follow the codex.
+function refreshSuit() {
+  if (gear) { gear.refresh(); return; }
+  if (controls) controls.paceMul = computeSkillMods(codex).speedMul;
+  kitHud?.refresh();
+}
+
+function toolsHolstered() {
+  ui.flash(pack.tools.length ? 'Tools stay holstered until you are outside.' : 'No tools yet. Look for the locker by the airlock ramp.');
+}
+
+function selectTool(id) {
+  if (gear) gear.select(id);
+  else toolsHolstered();
+}
+
+function cycleTool(dir) {
+  if (gear) gear.cycle(dir);
+  else toolsHolstered();
+}
+
 function syncSkills() {
   if (!codex || !ui) return;
   const sk = computeSkillMods(codex);
-  if (gear) gear.refresh();
+  refreshSuit();
   if (visorScanner) {
     visorScanner.skillSpeedMul = sk.visorSpeedMul;
     visorScanner.skillRangeMul = sk.visorRangeMul;
@@ -4575,9 +4597,13 @@ async function build() {
 
   kitHud = new KitHud(pack, {
     vent: ventTool,
-    select: (id) => gear?.select(id),
+    select: selectTool,
     pack: () => ui.togglePack(true),
-    build: (id) => gear?.build(id),
+    build: (id) => {
+      if (!pack.build(id)) return;
+      sound.play('craft', { gain: 0.9 });
+      if (Object.keys(UPGRADES).every((u) => pack.built(u))) codex.unlockMilestone('tinkerer');
+    },
     fabricated: () => {
       sound.play('craft', { gain: 0.8 });
       gamepad?.rumble(0.2, 0.4, 110);
@@ -4732,6 +4758,7 @@ async function build() {
       return res;
     },
   });
+  pack.onChange = refreshSuit; // until Gear mounts and takes over
   applyShipClass(settings.shipClass, { notify: false, load: false });
   playerRig = new PlayerRig(scene, { toon, preset: settings.suitTheme });
   controls.onExo = (ev, data) => {
@@ -4764,7 +4791,7 @@ async function build() {
       }
     }
   };
-  controls.onWheel = (dir) => gear?.cycle(dir);
+  controls.onWheel = cycleTool;
   bindFireButton();
 
   registerWorldInteractables();
@@ -4878,9 +4905,9 @@ async function build() {
       if (interactables.active) { interactables.triggerActive(); return; }
       toggleVehicle('rover');
     }
-    if (/^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') gear?.select(TOOLS[e.code[5] - 1]);
+    if (/^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') selectTool(TOOLS[e.code[5] - 1]);
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
-      if (gear && !gear.thermalVent()) gear.cycle();
+      if (!gear?.thermalVent()) cycleTool();
     }
     if (e.code === 'KeyG' && !e.repeat) catchMeteor();
     if (e.code === 'KeyF' && !e.repeat) {

@@ -1503,6 +1503,33 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     && coldShearwater.zone === 'concourse',
     JSON.stringify({ coldShearwaterBefore, coldShearwater }));
 
+  // Gear mounts with the exterior, which nothing aboard has loaded yet. The pack, the
+  // workbench and the suit's walking pace must work without it.
+  const coldKit = await ev(`(async () => {
+    const { pack, codex, controls, ui, gear } = window.__lilac;
+    codex.edit(() => {
+      codex.gear.add('multitool');
+      codex.upgrades.delete('lens');
+      codex.skills.add('sur_servos');
+      Object.assign(codex.pack, { ferrite: 100, quartz: 100 });
+    });
+    ui.handlers.onRefreshHub();
+    ui.togglePack(true);
+    for (let i = 0; i < 100 && !document.querySelector('[data-pack-tab="bench"]'); i++) await new Promise((r) => setTimeout(r, 100));
+    const click = (selector) => document.querySelector(selector).click();
+    click('[data-pack-tab="bench"]');
+    click('[data-build="lens"]');
+    const lens = document.querySelector('[data-build="lens"]').textContent;
+    click('[data-pack-tab="refine"]');
+    click('[data-refine="ferrite"]');
+    const cost = document.querySelector('[data-refine="ferrite"]').closest('.kit-recipe').querySelector('.kit-costs b').textContent;
+    ui.togglePack(false);
+    return { gear: Boolean(gear), built: pack.built('lens'), lens, quartz: pack.count('quartz'), cost, pace: controls.paceMul };
+  })()`);
+  check('lifecycle: Field Pack builds, refines and redraws, and Strider Servos apply, before the exterior loads',
+    !coldKit.gear && coldKit.built && coldKit.lens === 'Installed' && coldKit.quartz === 40 && coldKit.cost === '40/20' && coldKit.pace === 1.15,
+    JSON.stringify(coldKit));
+
   const vaultSpot = { x: 2.2, y: -8.2, z: 5.0, yaw: -0.5, pitch: 0.05 };
   await ev(`(() => {
     window.__lilac.openTitle();

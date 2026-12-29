@@ -6,7 +6,7 @@ import { WeaponFx } from './weaponFx.js';
 import { traceCover } from './cover.js';
 import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
-import { GEAR, ITEMS, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
+import { GEAR, ITEMS, JET_BURN_SECONDS } from './inventory.js';
 import { FRAMES, baseDamage, equippedFrame, recoverFrame } from './armory.js';
 import { buildFrameModel } from './frameModels.js';
 import { lockerLids, dressCase } from './lockerModels.js';
@@ -333,13 +333,6 @@ export class Gear {
       for (let k = 0; k < 3; k++) this.vaultLamps.setColorAt(vi * 3 + k, this._c);
     });
     this.vaultLamps.instanceColor.needsUpdate = true;
-  }
-
-  build(id) {
-    if (!this.pack.build(id)) return false;
-    this.sound.play('craft', { gain: 0.9 });
-    if (Object.keys(UPGRADES).every((u) => this.pack.built(u))) this.on.milestone('tinkerer');
-    return true;
   }
 
   select(id) {
