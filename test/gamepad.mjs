@@ -837,6 +837,37 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   filterBtn.focus();
   r.hold(1); r.step();
   assert.equal(exited, false, 'Button 1 exits Photo Mode');
+  r.hold(); r.step();
+
+  // Regression: unfocused A held while exiting Photo Mode externally (e.g. P/Escape/#photoExitBtn)
+  // releases Enter exactly once before gameplay input, with no stale photo action or stray jump.
+  r.ui.photoMode = true;
+  filterBtn.blur();
+  r.log.keys.length = 0;
+  const clicksBefore = { filter: filterBtn.clicks, capture: captureBtn.clicks, exit: exitBtn.clicks };
+  r.hold(0); r.step();
+  assert.deepEqual(r.log.keys, ['keydown:Enter'], 'unfocused A in Photo Mode dispatches Enter keydown');
+  r.log.keys.length = 0;
+
+  // External exit while A is still held
+  r.ui.togglePhotoMode(false);
+  r.step();
+  assert.deepEqual(r.log.keys, ['keyup:Enter'], 'leaving Photo Mode releases held Enter once before gameplay input');
+
+  // Releasing A in gameplay emits no duplicate Enter keyup and no stale photo action
+  r.hold(); r.step();
+  assert.deepEqual(r.log.keys, ['keyup:Enter'], 'releasing A after external exit emits no second Enter keyup or stray keys');
+  assert.deepEqual(
+    { filter: filterBtn.clicks, capture: captureBtn.clicks, exit: exitBtn.clicks },
+    clicksBefore,
+    'external exit while A held triggers no stale photo control clicks',
+  );
+
+  // Subsequent gameplay A press/release preserves normal Jump semantics
+  r.log.keys.length = 0;
+  r.hold(0); r.step();
+  r.hold(); r.step();
+  assert.deepEqual(r.log.keys, ['keydown:Space', 'keyup:Space'], 'normal gameplay A press/release works after external Photo Mode exit');
 }
 
 // UI.updatePadProfileUI updates Photo Mode capture and exit glyphs across profiles

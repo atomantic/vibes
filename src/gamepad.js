@@ -198,15 +198,18 @@ export class GamepadInput {
     document.body.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
   }
 
+  _releasePhotoCapture() {
+    if (!this._photoCaptureHeld) return;
+    this._photoCaptureHeld = false;
+    this._key('keyup', 'Enter');
+  }
+
   _releaseAll() {
     if (this._held.size) {
       for (const code of new Set(this._held.values())) this._key('keyup', code);
       this._held.clear();
     }
-    if (this._photoCaptureHeld) {
-      this._key('keyup', 'Enter');
-      this._photoCaptureHeld = false;
-    }
+    this._releasePhotoCapture();
     this.controls.pad = this.controls.padDrive = null;
     if ('ads' in this.controls) this.controls.ads = false;
   }
@@ -331,6 +334,7 @@ export class GamepadInput {
     } else if (this.ui.photoMode) {
       this._photoMode(down, pressed, lx, ly, rx, ry, dt);
     } else {
+      this._releasePhotoCapture();
       // Check if Sky Run is running in-station (outside the title menu)
       if (this.arcade?.(lx, -ly, Boolean(down[0] || down[7]), pressed, step)) {
         this._navCooldown = step ? .22 : navCooldown;
@@ -554,10 +558,7 @@ export class GamepadInput {
 
   _photoMode(down, pressed, lx, ly, rx, ry, dt) {
     if (this._held.size || this.controls.padDrive || this.controls.ads) this._releaseAll();
-    if (this._photoCaptureHeld && !down[0]) {
-      this._key('keyup', 'Enter');
-      this._photoCaptureHeld = false;
-    }
+    if (!down[0]) this._releasePhotoCapture();
 
     const c = this.controls;
     c.pad = lx || ly ? { x: lx, y: -ly } : null;
@@ -571,10 +572,7 @@ export class GamepadInput {
     }
 
     if (pressed(1)) {
-      if (this._photoCaptureHeld) {
-        this._key('keyup', 'Enter');
-        this._photoCaptureHeld = false;
-      }
+      this._releasePhotoCapture();
       this.ui.togglePhotoMode(false);
       return;
     }
