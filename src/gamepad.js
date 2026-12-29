@@ -328,7 +328,9 @@ export class GamepadInput {
       }
       if (ry) {
         const page = this.menu.titleOpen
-          ? this.menu.titleEl
+          ? this.menu.titleEl?.classList?.contains('show-controls')
+            ? findScroller(this.menu.titleEl, ['#titleControls', '.title-controls .ctl-table'])
+            : this.menu.titleEl
           : this.menu.pauseOpen
             ? findScroller(
                 this.menu.pauseEl,

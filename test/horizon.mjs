@@ -83,4 +83,244 @@ for (const key of skyWorldKeys) {
 for (const key of ['stormmere', 'phasemere', 'armillary']) {
   assert.equal(sky[key].uniforms, sky[key].mesh.material.uniforms, key + ' exposes its material uniforms');
 }
-console.log('horizon: angular clearance, moon orbit and atmospheric transition passed');
+
+// Deferred horizon texture builders: zero synchronous heavy work, budgeted slicing,
+// exact draw/pixel/RNG parity against synchronous builders, placeholder disposal, and idempotent flush.
+{
+  const { buildClouds, buildVarrel } = await import('../src/horizon.js');
+
+  function makeRecorderEnv() {
+    const ops = [];
+    let canvasCount = 0;
+    const prevDocument = globalThis.document;
+    const prevPath2D = globalThis.Path2D;
+
+    class RecordingPath2D {
+      constructor() { this.ops = []; }
+      moveTo(x, y) { this.ops.push(['M', x, y]); }
+      lineTo(x, y) { this.ops.push(['L', x, y]); }
+      quadraticCurveTo(cpx, cpy, x, y) { this.ops.push(['Q', cpx, cpy, x, y]); }
+    }
+
+    globalThis.Path2D = RecordingPath2D;
+    globalThis.document = {
+      createElement(tag) {
+        if (tag === 'canvas') canvasCount++;
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext(kind) {
+            ops.push(['ctx', kind, canvas.width, canvas.height]);
+            let fillStyle = null;
+            let globalAlpha = 1;
+            return {
+              get fillStyle() { return fillStyle; },
+              set fillStyle(v) {
+                fillStyle = v;
+                ops.push(['fillStyle', v && typeof v === 'object'
+                  ? { x0: v.x0, y0: v.y0, x1: v.x1, y1: v.y1, stops: v.stops }
+                  : v]);
+              },
+              get globalAlpha() { return globalAlpha; },
+              set globalAlpha(v) { globalAlpha = v; ops.push(['globalAlpha', v]); },
+              createLinearGradient(x0, y0, x1, y1) {
+                const stops = [];
+                const g = { x0, y0, x1, y1, stops, addColorStop(o, c) { stops.push([o, c]); } };
+                return g;
+              },
+              fill(path) { ops.push(['fill', path.ops]); },
+              save() { ops.push(['save']); },
+              restore() { ops.push(['restore']); },
+              translate(x, y) { ops.push(['translate', x, y]); },
+            };
+          },
+        };
+        return canvas;
+      },
+    };
+
+    return {
+      ops,
+      get canvasCount() { return canvasCount; },
+      restore() {
+        globalThis.document = prevDocument;
+        globalThis.Path2D = prevPath2D;
+      },
+    };
+  }
+
+  // 1. paintRidges({ deferred: true })
+  {
+    const syncEnv = makeRecorderEnv();
+    let syncTex;
+    try {
+      syncTex = paintRidges();
+    } finally {
+      syncEnv.restore();
+    }
+
+    const defEnv = makeRecorderEnv();
+    try {
+      const uniform = { value: null };
+      let readyCalls = 0;
+      const res = paintRidges({
+        deferred: true,
+        onReady(tex) {
+          readyCalls++;
+          uniform.value = tex;
+        },
+      });
+      uniform.value = res.texture;
+
+      assert.equal(defEnv.canvasCount, 0, 'deferred paintRidges skips synchronous canvas creation');
+      assert.equal(defEnv.ops.length, 0, 'deferred paintRidges skips synchronous drawing');
+      assert.equal(res.texture.image.width, 1);
+      assert.equal(res.texture.image.height, 1);
+      assert.deepEqual([...res.texture.image.data], [0, 0, 0, 0]);
+      assert.equal(res.texture.wrapS, THREE.RepeatWrapping);
+      assert.equal(res.texture.colorSpace, THREE.SRGBColorSpace);
+      assert.equal(res.bake.done, false);
+
+      let disposeCount = 0;
+      const origDispose = res.texture.dispose.bind(res.texture);
+      res.texture.dispose = () => { disposeCount++; origDispose(); };
+
+      // 3 ridge layers with budgetMs: 0 -> 3 slices
+      assert.equal(res.bake.step({ budgetMs: 0 }), false, 'ridges slice 1 yields after layer 0');
+      assert.equal(res.bake.done, false);
+      assert.equal(res.bake.step({ budgetMs: 0 }), false, 'ridges slice 2 yields after layer 1');
+      assert.equal(res.bake.done, false);
+      assert.equal(res.bake.step({ budgetMs: 0 }), true, 'ridges slice 3 finishes layer 2');
+      assert.equal(res.bake.done, true);
+      assert.equal(readyCalls, 1, 'onReady called once on completion');
+      assert.equal(disposeCount, 1, 'placeholder disposed once');
+      assert.notEqual(uniform.value, res.texture, 'uniform swapped to baked texture');
+      assert.equal(uniform.value, res.bake.texture);
+      assert.equal(uniform.value.wrapS, syncTex.wrapS);
+      assert.equal(uniform.value.colorSpace, syncTex.colorSpace);
+      assert.deepEqual(defEnv.ops, syncEnv.ops, 'deferred paintRidges matches synchronous draw ops');
+
+      // Idempotent flush & post-completion step
+      assert.equal(res.bake.flush(), uniform.value);
+      assert.equal(res.bake.step({ budgetMs: 0 }), true);
+      assert.equal(readyCalls, 1);
+      assert.equal(disposeCount, 1);
+    } finally {
+      defEnv.restore();
+    }
+  }
+
+  // 2. buildClouds(r, { deferred: true })
+  {
+    const syncRng = rng(8080);
+    const syncEnv = makeRecorderEnv();
+    try {
+      buildClouds(syncRng);
+    } finally {
+      syncEnv.restore();
+    }
+    const syncAfter = [syncRng.range(0, 100), syncRng.range(0, 100), syncRng.range(0, 100)];
+
+    const defRng = rng(8080);
+    const defEnv = makeRecorderEnv();
+    try {
+      const { mesh, bake } = buildClouds(defRng, { deferred: true });
+      const defAfter = [defRng.range(0, 100), defRng.range(0, 100), defRng.range(0, 100)];
+      assert.deepEqual(defAfter, syncAfter, 'deferred buildClouds consumes caller rng identically');
+      assert.equal(defEnv.canvasCount, 0, 'deferred buildClouds skips synchronous canvas creation');
+      assert.equal(defEnv.ops.length, 0, 'deferred buildClouds skips synchronous drawing');
+
+      const placeholder = mesh.material.map;
+      assert.equal(placeholder.image.width, 1);
+      assert.equal(placeholder.image.height, 1);
+      assert.deepEqual([...placeholder.image.data], [0, 0, 0, 0]);
+      assert.equal(placeholder.wrapS, THREE.RepeatWrapping);
+      assert.equal(placeholder.colorSpace, THREE.SRGBColorSpace);
+
+      let disposeCount = 0;
+      const origDispose = placeholder.dispose.bind(placeholder);
+      placeholder.dispose = () => { disposeCount++; origDispose(); };
+      const versionBefore = mesh.material.version;
+
+      let slices = 0;
+      while (!bake.step({ budgetMs: 0 })) slices++;
+      slices++;
+      assert.equal(slices, 16, 'deferred buildClouds chunks across 16 banks at budgetMs: 0');
+      assert.equal(bake.done, true);
+      assert.notEqual(mesh.material.map, placeholder, 'cloud material.map swapped to baked texture');
+      assert.equal(mesh.material.map, bake.texture);
+      assert.ok(mesh.material.version > versionBefore, 'cloud material marked needsUpdate');
+      assert.equal(disposeCount, 1, 'cloud placeholder disposed once');
+      assert.deepEqual(defEnv.ops, syncEnv.ops, 'deferred buildClouds matches synchronous draw ops');
+
+      // Idempotent flush
+      const baked = mesh.material.map;
+      assert.equal(bake.flush(), baked);
+      assert.equal(disposeCount, 1);
+    } finally {
+      defEnv.restore();
+    }
+  }
+
+  // 3. buildVarrel({ deferred: true })
+  {
+    const syncVarrel = buildVarrel();
+    const syncBytes = syncVarrel.uniforms.uWind.value.image.data;
+
+    const defVarrel = buildVarrel({ deferred: true });
+    const placeholder = defVarrel.uniforms.uWind.value;
+    assert.equal(placeholder.image.width, 1);
+    assert.equal(placeholder.image.height, 1);
+    assert.equal(placeholder.format, THREE.RedFormat);
+    assert.deepEqual([...placeholder.image.data], [128]);
+    assert.equal(defVarrel.bake.done, false);
+
+    let disposeCount = 0;
+    const origDispose = placeholder.dispose.bind(placeholder);
+    placeholder.dispose = () => { disposeCount++; origDispose(); };
+
+    // Partial budgeted stepping with deterministic fake clock (1 ms per call, 8 ms budget)
+    let fakeTime = 0;
+    const fakeNow = () => (fakeTime += 1);
+    let partialSlices = 0;
+    for (let i = 0; i < 4; i++) {
+      const finished = defVarrel.bake.step({ budgetMs: 8, now: fakeNow });
+      assert.equal(finished, false, 'varrel windBands yields before completing all 512 rows');
+      partialSlices++;
+    }
+    assert.equal(partialSlices, 4);
+    assert.equal(defVarrel.uniforms.uWind.value, placeholder, 'placeholder stays bound until bake completes');
+    assert.equal(disposeCount, 0);
+
+    // Flush finishes remaining rows synchronously and swaps uniform
+    const baked = defVarrel.bake.flush();
+    assert.equal(defVarrel.bake.done, true);
+    assert.equal(defVarrel.uniforms.uWind.value, baked);
+    assert.equal(baked.image.width, 256);
+    assert.equal(baked.image.height, 512);
+    assert.equal(baked.format, THREE.RedFormat);
+    assert.equal(baked.minFilter, THREE.LinearMipmapLinearFilter);
+    assert.equal(baked.magFilter, THREE.LinearFilter);
+    assert.equal(baked.generateMipmaps, true);
+    assert.equal(disposeCount, 1, 'varrel placeholder disposed once');
+    assert.deepEqual(baked.image.data, syncBytes, 'deferred windBands matches synchronous bytes exactly');
+
+    // Idempotent flush
+    assert.equal(defVarrel.bake.flush(), baked);
+    assert.equal(disposeCount, 1);
+  }
+
+  // 4. buildCosmicSky exposes deferred horizonStages and flush swaps both textures
+  {
+    assert.equal(Array.isArray(sky.horizonStages), true, 'buildCosmicSky exposes horizonStages');
+    assert.equal(sky.horizonStages.length, 2, 'buildCosmicSky exposes clouds and varrel bake stages');
+    assert.equal(sky.horizonStages[0].done, false);
+    assert.equal(sky.horizonStages[1].done, false);
+    for (const stage of sky.horizonStages) stage.flush();
+    assert.equal(sky.horizonStages[0].done, true);
+    assert.equal(sky.horizonStages[1].done, true);
+    assert.equal(clouds.material.map, sky.horizonStages[0].texture);
+    assert.equal(sky.giant.mesh.material.uniforms.uWind.value, sky.horizonStages[1].texture);
+  }
+}
+console.log('horizon: angular clearance, moon orbit, atmospheric transition and deferred baking passed');
