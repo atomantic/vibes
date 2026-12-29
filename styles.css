@@ -154,8 +154,6 @@ body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, 
 .pill-btn:hover, .pill-btn[aria-expanded="true"] { border-color: var(--teal); color: var(--cyan); }
 .pill-btn.mission-pill.ready { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 12px rgba(245, 210, 122, 0.28); }
 .pill-btn svg { display: none; }
-.icon-btn { background: none; border: 0; color: var(--text); padding: 6px; cursor: pointer; border-radius: 6px; display: grid; place-items: center; }
-.icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--panel-2); }
 
 /* Bearing Compass Ribbon (top-center, cleanly clear of hint & mission card) */
 .compass {
@@ -256,7 +254,6 @@ body:has(.title-card.show) .nav-markers { opacity: 0; }
   font-size: 9px; letter-spacing: 0.12em;
 }
 .mc-foot-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.mc-rank { color: var(--teal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-link { background: none; border: 0; color: var(--cyan); font: inherit; font-size: 9px; letter-spacing: 0.12em; cursor: pointer; padding: 0; white-space: nowrap; flex-shrink: 0; }
 .mc-link:hover { text-decoration: underline; }
 .mc-help-link {
@@ -880,6 +877,7 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
 .gal-chip.active { box-shadow: inset 0 0 0 2px var(--cyan); background: rgba(142, 244, 255, 0.16); color: var(--cyan); border-color: rgba(142, 244, 255, 0.55); }
 .galaxy-canvas { flex: 1; width: 100%; height: 100%; min-height: 290px; display: block; cursor: grab; touch-action: none; }
 .galaxy-canvas:active { cursor: grabbing; }
+#app #galaxyCanvas:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 /* The map sits in the scrolling Hub body: a vertical swipe scrolls it, a sideways one orbits. */
 @media (pointer: coarse) { .galaxy-canvas { touch-action: pan-y; } }
 .galaxy-canvas-hint {
@@ -897,6 +895,15 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
 .gal-tag { font-size: 10px; padding: 3px 7px; border-radius: 999px; background: rgba(142, 244, 255, 0.12); color: var(--cyan); border: 1px solid rgba(142, 244, 255, 0.28); }
 .gal-desc { font-family: system-ui, -apple-system, sans-serif; letter-spacing: 0; font-size: 12px; color: var(--muted); line-height: 1.48; margin: 0 0 12px; }
 .galaxy-quick-list { display: grid; gap: 5px; max-height: 195px; overflow-y: auto; }
+.gal-empty-state {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  padding: 10px; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03); border: 1px dashed rgba(142, 244, 255, 0.24);
+}
+.gal-empty-msg {
+  margin: 0; font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11.5px; letter-spacing: 0; color: var(--muted); line-height: 1.4;
+}
 .gal-quick-btn {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
   background: rgba(255, 255, 255, 0.03); color: var(--text); border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1230,10 +1237,9 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
   .synth-pads { grid-template-columns: repeat(5, 1fr); gap: 5px; }
   .finale-actions { grid-template-columns: 1fr; }
 }
-kbd[hidden], .touch-only { display: none; }
+kbd[hidden] { display: none; }
 @media (pointer: coarse) {
   .keys, .keys-only { display: none; }
-  .touch-only { display: inline; }
 }
 
 .touch-utility {
@@ -1902,7 +1908,6 @@ body.racing #titleScreen { display:none; }
   .topbar { padding-inline:6px; }
   .top-actions { gap:2px; }
   .pill-btn { padding-inline:5px; letter-spacing:0; }
-  .icon-btn { padding:4px; }
   .hint { pointer-events:none; }
 }
 
@@ -1939,7 +1944,7 @@ body.racing #titleScreen { display:none; }
 .btn.danger { border-color: rgba(255, 138, 138, 0.7); color: #ffb4b4; }
 @media (pointer: coarse) {
   :root { --topbar-h: 48px; }
-  .topbar .icon-btn, .topbar .pill-btn { min-height: 40px; min-width: 40px; }
+  .topbar .pill-btn { min-height: 40px; min-width: 40px; }
   .topbar { gap: 6px; }
   .mc-toggle, .mc-link { min-height: 36px; min-width: 36px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; }
   .utilities { gap: 14px; }
@@ -2420,9 +2425,8 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .touch-btn { width: 72px; height: 72px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
   .touch-cluster .action { width: 74px; height: 74px; background: rgba(14, 36, 48, 0.8); border-width: 2px; }
   .hint, .hud { font-size: 13px; letter-spacing: 0; font-family: system-ui, -apple-system, sans-serif; }
-  .panel-close { position: sticky; top: 0; z-index: 1; min-height: 44px; margin-top: 0; }
   .panel { font-size: 13px; }
-  .panel-close, .panel .btn, .row select { font-size: 13px; }
+  .panel .btn, .row select { font-size: 13px; }
   #panelClose { display: inline-flex; }
 }
 
