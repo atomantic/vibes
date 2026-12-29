@@ -3581,8 +3581,8 @@ async function build() {
     priority: 9,
     snap: true,
   });
-  const rb = new Builder();
-  const rsb = new Builder();
+  const rb = new Builder({ asyncInk: true });
+  const rsb = new Builder({ asyncInk: true });
   room = buildRoom(scene, { builder: rb, shellBuilder: rsb, mats, rng: rng(1337), lights: stationLights, lightPool, screens });
   roomGroup = rb.finish(scene);
   const roomShellGroup = rsb.finish(roomGroup);
@@ -3591,8 +3591,8 @@ async function build() {
   progress(0.35, 'Running the hallway and pod…');
   await nextFrame();
   if (faulted) return;
-  const hb = new Builder();
-  const hsb = new Builder();
+  const hb = new Builder({ asyncInk: true });
+  const hsb = new Builder({ asyncInk: true });
   buildHallway(scene, { builder: hb, shellBuilder: hsb, mats, rng: rng(99), lights: stationLights, lightPool });
   pod = buildPod(scene, { builder: hb, shellBuilder: hsb, mats, rng: rng(777), lights: stationLights, lightPool, screens });
   hallGroup = hb.finish(scene);
@@ -3602,7 +3602,7 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   ship = buildShip(scene, {
-    builder: new Builder(),
+    builder: new Builder({ asyncInk: true }),
     mats,
     toon,
     rng: rng(2024),
@@ -3616,7 +3616,7 @@ async function build() {
   progress(0.58, 'Raising the mesas and crystal fields…');
   await nextFrame();
   if (faulted) return;
-  const props = new Builder();
+  const props = new Builder({ asyncInk: true });
   outside = await buildOutside(scene, { mats, rng: rng(4242), props });
   if (faulted) return;
   pod.setSurface(outside);
