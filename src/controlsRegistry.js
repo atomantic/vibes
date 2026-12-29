@@ -437,7 +437,7 @@ export const CONTROL_ENTRIES = Object.freeze([
       keyboard: { action: MENU_LABELS.galaxyMap, keys: ['Y'] },
       controller: (g, profile) => ({
         action: MENU_LABELS.galaxyMap,
-        value: profile === 'playstation' ? g.Touch : `${MENU_LABELS.commandHub} → Galaxy`,
+        value: profile === 'playstation' ? `${g.Touch} in flight` : `${MENU_LABELS.commandHub} → Galaxy`,
       }),
       touch: { action: MENU_LABELS.galaxyMap, value: 'Pause menu' },
     },
@@ -458,7 +458,7 @@ export const CONTROL_ENTRIES = Object.freeze([
       keyboard: { action: MENU_LABELS.surveyMap, keys: ['N'] },
       controller: (g, profile) => ({
         action: MENU_LABELS.surveyMap,
-        value: profile === 'playstation' ? g.Touch : '← on surface',
+        value: profile === 'playstation' ? `${g.Touch} on surface` : '← on surface',
       }),
       touch: { action: MENU_LABELS.surveyMap, value: 'MAP · tap to pin' },
     },

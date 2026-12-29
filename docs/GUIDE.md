@@ -35,10 +35,10 @@ For a short overview see the [README](../README.md).
 | Arrow keys | Look, including while seated | Drive and steer | Turn and pitch | Look |
 | Space | Jump; hold it in the air outdoors for the jetpack, once found | Jump | Lift off / undock, then climb | Go up |
 | Shift | Hurry | Boost | Descend | Go down |
-| 1 / 2 / 3 | Hold the mining beam, blaster or grappling hook (again puts it away); the wheel or R steps through them | | | |
+| 1 / 2 / 3 | Hold the mining beam, blaster or grappling hook (again puts it away); the wheel or R steps through them | Fire turret (1) | Fire (1) / missiles (2) | |
 | Left mouse or X | Use the held tool outdoors | Fire turret (left mouse) / drift (X) | Fire (left mouse) | |
 | Right mouse | Aim or scan with visor | | Launch missiles | |
-| 4 (hold) | Aim or scan with visor outdoors | | | |
+| 4 or Alt (hold) | Aim or scan with visor outdoors | | Launch missiles (Alt) | |
 | Z / C | Dash / slide or slam | | Barrel roll / swap cannon and mining beam | |
 | R | Vent while hot, otherwise cycle tools | | Pulse boost | |
 | Y | Galaxy map | Galaxy map | Galaxy map | Galaxy map |
@@ -109,6 +109,14 @@ surface or aboard the *Shearwater*. **New expedition** wipes progress after a co
 and resets the world itself: the codex, milestones and campaign are cleared, the
 rover and Ibis-7 are parked back where they started, the *Shearwater*'s core and
 mood return to Cruise and Standard, and the photo count starts over.
+
+If the browser hands back a damaged save, the title screen shows **SAVE DATA
+UNREADABLE** and turns off the start buttons so nothing overwrites it. Use
+**Copy backup** or **Download backup** first to keep what is there. To restore
+a repaired or older copy, choose **Import backup** for a file, or **Paste
+backup**, then **Validate and restore**. **Clear & start fresh** erases the
+damaged save and the game's own copy of it straight away, without asking
+again.
 
 ## Finding your way
 
@@ -980,8 +988,15 @@ a gamepad to hide the HUD and enter Photo Mode. Press **Enter** (or click
 **CAPTURE**) to save a PNG of the current view to your downloads folder, with
 the full toon shading, glow and grain; the
 photo count shows next to the button. Press **P** again to bring the interface
-back, or tap/click **EXIT** in the capture strip. On a gamepad, **A** captures
-and **B** exits.
+back, or tap/click **EXIT** in the capture strip.
+
+The strip also holds **FILTER** (Standard, Noir Ink, Violet Dream or Amber
+Dusk), **SUN** for the height of the sun and **LENS** for the field of view.
+All three go back to how they were when you leave Photo Mode.
+
+On a gamepad the sticks still move and look. **D-pad ↑ / ↓** steps through the
+strip, **D-pad ← / →** moves a highlighted slider, and **A** presses the
+highlighted button, or captures when nothing is highlighted. **B** exits.
 
 ## The Shearwater
 
@@ -1194,7 +1209,9 @@ Make room in the pack and come back.
 **Field Pack (B).** Inspect cargo, track missing gear, compare frames,
 build ten permanent upgrades, refine supplies and deploy equipment. The
 pack starts with eight slots. The Pack Frame adds six more. Switching to a
-ship with less storage preserves existing cargo.
+ship with less storage preserves existing cargo. To make room, select a stack
+in Cargo and drop it, or drop 10 from a bigger one. **Undo** stays up for eight
+seconds.
 
 | Frame | Source | How to use it |
 | --- | --- | --- |
@@ -1222,8 +1239,10 @@ before the field kit that had already been outside keeps its jetpack.
 ### Field tech
 
 Outside on Serath, open the **Field Pack (B)** and choose **Deploy**.
-You can keep twelve devices in the field. Placing a thirteenth replaces
-the oldest, even if it’s a different kind.
+You need to be on foot. You can keep twelve devices in the field. At the
+limit, the pack names the oldest device and asks before replacing it, even if
+it’s a different kind. To choose which one goes, press **Dismantle** beside it
+under **Deployed tech**. Neither gives back the materials.
 
 | Device | Cost | Effect |
 | --- | --- | --- |
@@ -1254,7 +1273,8 @@ or **I** to close it.
   with liveries, chassis perks, **Launch & Pilot** and **Board Cabin**.
 - **Galaxy Map**: the Serath system and the First Choir galaxy, with filters
   for the choir path, economy and low conflict. Click a star to lock a route,
-  and double-click to engage warp.
+  and double-click to engage warp. On a keyboard, **← / →** selects, **Enter**
+  jumps, **+ / -** zooms, **V** changes the view and **0** resets it.
 - **World & Travel**: vehicles (transit to the *Shearwater*, fly the Ibis-7,
   drive the rover, outside view, back to Kestrel Bay), expedition tools (Field
   Pack, Field Survey Codex, Crystal Harmonic Synth and Mission Help), fast
