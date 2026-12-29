@@ -385,7 +385,9 @@ export class Menu {
     const items = [...root.querySelectorAll(MENU_ITEMS)].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement);
-    items[(idx + dir + items.length) % items.length].focus({ preventScroll: true });
+    const next = items[(idx + dir + items.length) % items.length];
+    next.focus({ preventScroll: true });
+    next.scrollIntoView?.({ block: 'nearest' });
   }
 
   activate() {

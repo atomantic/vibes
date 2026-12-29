@@ -96,6 +96,32 @@ function expEnv(t, peak, attack, decay, start = 0.0006, end = start) {
   return [['set', start, t], ['lin', peak, t + attack], ['exp', end, t + decay]];
 }
 
+// Sine carrier with sine-LFO pitch vibrato, biquad filter, and gain envelope.
+function vibratoTone(c, { dur, freqStart, freqEnd, freqRamp, vibRate, vibDepth, filter, peak, attack }) {
+  const { ctx, now, vol, pitch, connectOut } = c;
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freqStart * pitch, now);
+  osc.frequency.exponentialRampToValueAtTime(freqEnd * pitch, now + dur * freqRamp);
+  const vib = ctx.createOscillator();
+  vib.type = 'sine';
+  vib.frequency.value = vibRate;
+  const vibGain = ctx.createGain();
+  vibGain.gain.value = vibDepth * pitch;
+  vib.connect(vibGain);
+  vibGain.connect(osc.frequency);
+  const filt = makeFilter(ctx, filter);
+  const env = ctx.createGain();
+  automate(env.gain, expEnv(now, peak * vol, attack, dur, 0.0008, 0.0006));
+  osc.connect(filt).connect(env);
+  connectOut(env);
+  osc.start(now);
+  vib.start(now);
+  stopSource(c, osc, now + dur + 0.02);
+  stopSource(c, vib, now + dur + 0.02);
+  c.nodes.push(osc, vib, vibGain, filt, env);
+}
+
 const ALT_TRI_SINE = (i) => (i % 2 === 0 ? 'triangle' : 'sine');
 
 // Timed sequence of pitched notes (uniform step or explicit [hz, delay] pairs)
@@ -341,34 +367,17 @@ function staticCue(c) {
 // swell) and 'static' (a swarm of crackles): this one is a single tight
 // tone with a faint fiber-like shimmer, the sound of a window pinching.
 function frayCue(c) {
-  const { ctx, now, vol, pitch, connectOut } = c;
-  const dur = 0.55;
-  const osc = ctx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(620 * pitch, now);
-  osc.frequency.exponentialRampToValueAtTime(392 * pitch, now + dur * 0.85);
-  const vib = ctx.createOscillator();
-  vib.type = 'sine';
-  vib.frequency.value = 11;
-  const vibGain = ctx.createGain();
-  vibGain.gain.value = 55 * pitch;
-  vib.connect(vibGain);
-  vibGain.connect(osc.frequency);
-  const filt = ctx.createBiquadFilter();
-  filt.type = 'bandpass';
-  filt.frequency.value = 1400;
-  filt.Q.value = 2.2;
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0008, now);
-  env.gain.linearRampToValueAtTime(0.12 * vol, now + 0.06);
-  env.gain.exponentialRampToValueAtTime(0.0006, now + dur);
-  osc.connect(filt).connect(env);
-  connectOut(env);
-  osc.start(now);
-  vib.start(now);
-  stopSource(c, osc, now + dur + 0.02);
-  stopSource(c, vib, now + dur + 0.02);
-  c.nodes.push(osc, vib, vibGain, filt, env);
+  vibratoTone(c, {
+    dur: 0.55,
+    freqStart: 620,
+    freqEnd: 392,
+    freqRamp: 0.85,
+    vibRate: 11,
+    vibDepth: 55,
+    filter: { type: 'bandpass', frequency: 1400, q: 2.2 },
+    peak: 0.12,
+    attack: 0.06,
+  });
 }
 
 // Tether: a slack harness snapping taut — a low heavy sine sagging
@@ -378,39 +387,23 @@ function frayCue(c) {
 // elastic twang with a small plucked attack, the sound of a line drawn
 // tight around the kite.
 function tetherCue(c) {
-  const { ctx, now, vol, pitch, connectOut } = c;
-  const dur = 0.62;
-  const osc = ctx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(168 * pitch, now);
-  osc.frequency.exponentialRampToValueAtTime(118 * pitch, now + dur * 0.8);
-  const vib = ctx.createOscillator();
-  vib.type = 'sine';
-  vib.frequency.value = 5.4;
-  const vibGain = ctx.createGain();
-  vibGain.gain.value = 14 * pitch;
-  vib.connect(vibGain);
-  vibGain.connect(osc.frequency);
-  const filt = ctx.createBiquadFilter();
-  filt.type = 'lowpass';
-  filt.frequency.value = 520;
-  filt.Q.value = 0.9;
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0.0008, now);
-  env.gain.linearRampToValueAtTime(0.15 * vol, now + 0.045);
-  env.gain.exponentialRampToValueAtTime(0.0006, now + dur);
-  osc.connect(filt).connect(env);
-  connectOut(env);
-  osc.start(now);
-  vib.start(now);
-  stopSource(c, osc, now + dur + 0.02);
-  stopSource(c, vib, now + dur + 0.02);
+  const { now, vol, pitch } = c;
+  vibratoTone(c, {
+    dur: 0.62,
+    freqStart: 168,
+    freqEnd: 118,
+    freqRamp: 0.8,
+    vibRate: 5.4,
+    vibDepth: 14,
+    filter: { type: 'lowpass', frequency: 520, q: 0.9 },
+    peak: 0.15,
+    attack: 0.045,
+  });
   tone(c, 'triangle',
     [['set', 392 * pitch, now], ['exp', 262 * pitch, now + 0.09]],
     [['set', 0.0006, now], ['lin', 0.06 * vol, now + 0.008], ['exp', 0.0006, now + 0.16]],
     now, now + 0.18,
   );
-  c.nodes.push(osc, vib, vibGain, filt, env);
 }
 
 // Thermal: a rising warm current — a stack of three low-energy tones
