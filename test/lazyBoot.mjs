@@ -396,3 +396,400 @@ function countTypes(root) {
   );
   console.log('PASS: TrophyPedestal and EvaSystem adopt pre-allocated point lights without adding new lights');
 }
+
+// 8. createLazyLoader deduplicates in-flight loads, resets on rejection, invokes onHit on cache hits,
+//    tracks isPending(), and replaces the ten manual *Promise variables in src/main.js.
+{
+  const removedVars = [
+    'lastLightPromise', 'skyRunPromise', 'orbitalPromise', 'vaultPromise', 'worldMapPromise',
+    'galaxyMapPromise', 'leviathanPromise', 'skySongPromise', 'trophiesPromise', 'baseBuildPromise',
+    'exteriorPromise',
+  ];
+  for (const name of removedVars) {
+    assert.doesNotMatch(mainSource, new RegExp(`\\b${name}\\b`), `Removed promise variable ${name} must not appear in src/main.js`);
+  }
+  assert.match(mainSource, /!starship && !orbitalLoader\.isPending\(\)/, 'Frame loop must check orbitalLoader.isPending()');
+  assert.match(mainSource, /!trophies && !trophiesLoader\.isPending\(\)/, 'Frame loop must check trophiesLoader.isPending()');
+
+  const helperStart = mainSource.indexOf('function createLazyLoader(');
+  const helperEnd = mainSource.indexOf('\n}', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'Expected createLazyLoader definition in src/main.js');
+  const createLazyLoader = new Function(`${mainSource.slice(helperStart, helperEnd + 2)}\nreturn createLazyLoader;`)();
+
+  let cached = null;
+  let loadCalls = 0;
+  let hitValues = [];
+  let resolveLoad, rejectLoad;
+  const loader = createLazyLoader(
+    () => cached,
+    () => {
+      loadCalls++;
+      return new Promise((res, rej) => { resolveLoad = res; rejectLoad = rej; });
+    },
+    (val) => hitValues.push(val),
+  );
+
+  // Initial state: not pending.
+  assert.equal(loader.isPending(), false);
+
+  // First call starts load; concurrent call shares the exact in-flight promise.
+  const p1 = loader();
+  const p2 = loader();
+  assert.equal(p1, p2, 'Concurrent calls must share one in-flight promise');
+  assert.equal(loader.isPending(), true);
+  await Promise.resolve();
+  assert.equal(loadCalls, 1);
+
+  // Rejection clears pending state and rethrows so subsequent calls retry.
+  rejectLoad(new Error('transient import error'));
+  await assert.rejects(p1, /transient import error/);
+  await assert.rejects(p2, /transient import error/);
+  assert.equal(loader.isPending(), false);
+
+  // Retry succeeds, sets cache, and clears pending state.
+  const p3 = loader();
+  assert.equal(loader.isPending(), true);
+  await Promise.resolve();
+  assert.equal(loadCalls, 2);
+  const instance = { id: 'subsystem' };
+  cached = instance;
+  resolveLoad(instance);
+  assert.equal(await p3, instance);
+  assert.equal(loader.isPending(), false);
+  assert.deepEqual(hitValues, [], 'onHit must not fire during initial load');
+
+  // Subsequent call hits cache and invokes onHit without calling load again.
+  assert.equal(await loader(), instance);
+  assert.equal(loadCalls, 2);
+  assert.deepEqual(hitValues, [instance]);
+  console.log('PASS: createLazyLoader memoization, rejection reset, onHit, and isPending() verified');
+}
+
+// 9. Newly async cold Combat start, same-realm travel, and vehicle control callbacks
+//    abort stale completions after competing actions, title close, realm change, or leaving vehicle.
+{
+  const piece = (start, end) => {
+    const a = mainSource.indexOf(start);
+    const b = mainSource.indexOf(end, a);
+    assert.ok(a >= 0 && b > a, `Expected production block starting with ${start}`);
+    return mainSource.slice(a, b);
+  };
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  const factory = new Function(
+    'THREE', 'ABOARD_AT', 'ROOM', 'HALL', 'POD', 'ORBIT', 'DECK', 'TRANSIT_DESTS', 'FAST_TRAVEL_DESTS', 'INTRO', 'env',
+    `let {
+      controls, ui, menu, storage, positionRestore, settings, persisted, speedrunActive,
+      fade, firstEntry, intro, dawn, summaryIn, leviathan, deepSpace, sound, canvas,
+      ship, starship, outside, pod, playerRig, lastPad, lastZoneId,
+      gear, rover, shuttle, exteriorLoaded,
+      inShip, nearRover, titleSummary, withLastLight, receiverCommand, pip, codex,
+      readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
+      resetExpedition, switchField, parkVehicles, endEva, saveSettings,
+      loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, ensureVault, arriveInBay,
+      relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
+      loadOrbital, ensureExterior, ensureOrbital, groundHeight,
+    } = env;
+    let pendingActionGen = 0;
+    const beginPendingAction = () => ++pendingActionGen;
+    const isCurrentAction = (gen) => gen === pendingActionGen;
+    ${piece('function takeControls()', '// Other star systems have nowhere to land')}
+    ${piece('function startOperation()', 'function hearSignal(')}
+    ${piece('async function startExpedition(kind)', '// Direct jumps that sound like the transit beam')}
+    ${piece('function goTo(dest)', 'function getWaypoints()')}
+    return {
+      takeControls,
+      enterRover,
+      startOperation,
+      startExpedition,
+      goTo,
+      setEnv(patch) {
+        if ('gear' in patch) gear = patch.gear;
+        if ('rover' in patch) rover = patch.rover;
+        if ('shuttle' in patch) shuttle = patch.shuttle;
+        if ('exteriorLoaded' in patch) exteriorLoaded = patch.exteriorLoaded;
+        if ('fade' in patch) fade = patch.fade;
+        if ('firstEntry' in patch) firstEntry = patch.firstEntry;
+        if ('ensureExterior' in patch) ensureExterior = patch.ensureExterior;
+      },
+      getState: () => ({ firstEntry, pendingActionGen }),
+    };`,
+  );
+
+  const makeHarness = (overrides = {}) => {
+    const events = [];
+    const extGate = deferred();
+    const state = {
+      inShip: true,
+      nearRover: true,
+    };
+    const controls = {
+      mode: 'walk',
+      frozen: false,
+      pos: new THREE.Vector3(0, 0, 0),
+      yaw: 0,
+      setMode(mode, target) { this.mode = mode; events.push(['setMode', mode, Boolean(target)]); },
+      teleport(pos) { this.pos.copy(pos); events.push(['teleport', Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)]); },
+      reset() { this.pos.set(0, 0, 0); events.push(['reset']); },
+      standUp() {},
+    };
+    const menu = {
+      titleOpen: true,
+      open: false,
+      hideTitle() { this.titleOpen = false; events.push(['hideTitle']); },
+    };
+    const env = {
+      controls,
+      ui: {
+        flash: (m) => events.push(['flash', m]),
+        sync: () => {},
+        setHint: () => {},
+        setRoverGauge: () => {},
+        hasOpenModal: () => false,
+        openReceiver: () => events.push(['openReceiver']),
+      },
+      menu,
+      storage: { writeLocked: false },
+      positionRestore: { blocked: false },
+      settings: { mode: 'walk', shipClass: 'fighter' },
+      persisted: {},
+      speedrunActive: false,
+      fade: null,
+      firstEntry: true,
+      intro: { running: false, stop: () => events.push(['intro.stop']), start: () => events.push(['intro.start']), finish: () => {} },
+      dawn: { stop: () => {} },
+      summaryIn: 0,
+      leviathan: null,
+      deepSpace: null,
+      sound: { play: () => {} },
+      canvas: { focus: () => {} },
+      ship: { group: { position: new THREE.Vector3(10, 0, 10) }, ensureClassLoaded: () => {} },
+      starship: null,
+      outside: { camp: { x: 40, y: 0, z: -30 } },
+      pod: { pad: { x: -20, z: 0 } },
+      playerRig: null,
+      lastPad: null,
+      lastZoneId: null,
+      gear: null,
+      rover: null,
+      shuttle: null,
+      exteriorLoaded: false,
+      inShip: () => state.inShip,
+      nearRover: () => state.nearRover,
+      titleSummary: () => null,
+      withLastLight: (fn) => { events.push(['finishOp']); return fn({ operation: () => ({ complete: false }) }); },
+      receiverCommand: (cmd) => events.push(['receiverCommand', cmd]),
+      pip: { say: () => {} },
+      codex: {},
+      readSavedPosition: () => null,
+      savedPositionNeedsRealm: () => null,
+      ensureRealmForPosition: async () => {},
+      loadPosition: () => null,
+      resetExpedition: () => events.push(['resetExpedition']),
+      switchField: () => {},
+      parkVehicles: () => {},
+      endEva: () => {},
+      saveSettings: () => {},
+      loadBaseBuild: async () => null,
+      kitHud: { preload: async () => null },
+      loadWorldMap: async () => null,
+      resumeExpedition: () => events.push(['resumeExpedition']),
+      ensureVault: async () => {},
+      arriveInBay: () => events.push(['arriveInBay']),
+      relock: () => {},
+      hintText: () => '',
+      apply: () => {},
+      activePad: () => null,
+      boardShip: () => events.push(['boardShip']),
+      startFade: (cb) => { events.push(['startFade']); cb(); },
+      triggerExteriorAssets: () => {},
+      loadOrbital: () => {},
+      ensureExterior: () => extGate.promise,
+      ensureOrbital: async () => {},
+      groundHeight: () => 0,
+      ...overrides,
+    };
+    const api = factory(
+      THREE,
+      2000,
+      { W: 16 },
+      { z0: -2, z1: 2 },
+      { cx: -20, cz: 0 },
+      { x: 0, y: 2100, z: 0 },
+      { lower: -4 },
+      new Set(['starship', 'podPad']),
+      new Set(['bay', 'hall', 'pod', 'camp']),
+      false,
+      env,
+    );
+    return { api, env, controls, menu, extGate, state, events };
+  };
+
+  // 9a. Cold Combat start superseded by New Expedition must not teleport to blaster locker or trigger finishOp.
+  {
+    const h = makeHarness();
+    const combatPromise = h.api.startOperation();
+    const newPromise = h.api.startExpedition('new');
+    await newPromise;
+    h.api.setEnv({ gear: { caches: [{ gear: 'blaster', x: 50, z: -50 }] }, exteriorLoaded: true });
+    h.extGate.resolve();
+    await combatPromise;
+    assert.ok(h.events.some(([k]) => k === 'resetExpedition'), 'New Expedition should run');
+    assert.ok(!h.events.some(([k]) => k === 'finishOp'), 'Superseded cold Combat callback must not run finishOp');
+    assert.ok(!h.events.some(([k, x]) => k === 'teleport' && x === 48), 'Superseded cold Combat callback must not teleport to blaster locker');
+  }
+
+  // 9b. Cold Combat start aborted if title closed while awaiting ensureExterior.
+  {
+    const h = makeHarness();
+    const combatPromise = h.api.startOperation();
+    h.menu.titleOpen = false;
+    h.api.setEnv({ gear: { caches: [{ gear: 'blaster', x: 50, z: -50 }] }, exteriorLoaded: true });
+    h.extGate.resolve();
+    await combatPromise;
+    assert.ok(!h.events.some(([k]) => k === 'finishOp'), 'Cold Combat callback must abort if title is no longer open');
+  }
+
+  // 9c. Same-realm goTo('camp') superseded by goTo('pod') must not teleport to camp when ensureExterior resolves.
+  {
+    const h = makeHarness();
+    h.menu.titleOpen = false;
+    h.api.goTo('camp');
+    h.api.goTo('pod');
+    h.api.setEnv({ exteriorLoaded: true });
+    h.extGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const teleports = h.events.filter(([k]) => k === 'teleport');
+    assert.equal(teleports.length, 1, 'Only the superseding goTo(pod) teleport should run');
+    assert.equal(teleports[0][1], -17, 'Player should remain at pod, not camp');
+  }
+
+  // 9d. Same-realm goTo('camp') aborted if player changed realm while awaiting ensureExterior.
+  {
+    const h = makeHarness();
+    h.menu.titleOpen = false;
+    h.api.goTo('camp');
+    h.controls.pos.y = 2200; // moved aboard Shearwater
+    h.api.setEnv({ exteriorLoaded: true });
+    h.extGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(h.events.filter(([k]) => k === 'teleport').length, 0, 'Same-realm goTo must abort after realm change');
+  }
+
+  // 9e. Deferred enterRover() and takeControls() respect proximity after await.
+  {
+    const h1 = makeHarness();
+    h1.menu.titleOpen = false;
+    h1.api.enterRover();
+    h1.state.nearRover = false; // walked away while loading
+    h1.api.setEnv({ rover: { park: () => {} }, exteriorLoaded: true });
+    h1.extGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(h1.controls.mode, 'walk', 'enterRover must abort if player walked away during ensureExterior');
+
+    const h2 = makeHarness();
+    h2.menu.titleOpen = false;
+    h2.api.enterRover();
+    h2.state.nearRover = true;
+    h2.api.setEnv({ rover: { park: () => {} }, exteriorLoaded: true });
+    h2.extGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(h2.controls.mode, 'drive', 'enterRover succeeds when still near rover and no competing action occurred');
+
+    const h3 = makeHarness();
+    h3.menu.titleOpen = false;
+    h3.api.takeControls();
+    h3.state.inShip = false; // left cockpit while loading
+    h3.api.setEnv({ shuttle: { landed: true }, exteriorLoaded: true });
+    h3.extGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(h3.controls.mode, 'walk', 'takeControls must abort if player left ship during ensureExterior');
+
+    const h4 = makeHarness();
+    h4.menu.titleOpen = false;
+    h4.api.takeControls();
+    h4.state.inShip = true;
+    h4.api.setEnv({ shuttle: { landed: true }, exteriorLoaded: true });
+    h4.extGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(h4.controls.mode, 'fly', 'takeControls succeeds when still in ship and no competing action occurred');
+  }
+
+  console.log('PASS: deferred competing Combat/travel/vehicle callbacks guarded by action generation and post-await state');
+}
+
+// 10. Failed ensureExterior constructor rolls back scene/obstacles/interactables/things cleanly
+//     and leaves no partial published state, so retry mounts single-copy systems without duplicates.
+{
+  assert.match(mainSource, /const exteriorLoader = createModuleLoader\(/, 'ensureExterior must use shared createModuleLoader');
+  const start = mainSource.indexOf('function runStagedExteriorMount(');
+  const end = mainSource.indexOf('\n}', start);
+  assert.ok(start >= 0 && end > start, 'Expected runStagedExteriorMount helper in src/main.js');
+  const runStagedExteriorMount = new Function(`${mainSource.slice(start, end + 2)}\nreturn runStagedExteriorMount;`)();
+
+  const scene = new THREE.Scene();
+  const baseMesh = new THREE.Group();
+  scene.add(baseMesh);
+  const controls = { obstacles: [{ id: 'base-obs' }] };
+  const wildlife = [{ id: 'base-wild' }];
+  const flightObstacles = [{ id: 'base-flight' }];
+  const interactables = { items: [{ id: 'base-int' }], add(item) { this.items.push(item); } };
+  const things = new Map([['base-int', interactables.items[0]]]);
+  let published = null;
+  let shouldFail = true;
+
+  const attempt = () => runStagedExteriorMount({
+    scene,
+    controls,
+    wildlife,
+    flightObstacles,
+    interactables,
+    things,
+    stage: () => {
+      const meadowGroup = new THREE.Group();
+      const depositsGroup = new THREE.Group();
+      scene.add(meadowGroup, depositsGroup);
+      controls.obstacles.push({ id: 'dep-obs' }, { id: 'gear-obs' });
+      wildlife.push({ id: 'fauna-obs' });
+      flightObstacles.push({ id: 'biome-obs' });
+      const item = { id: 'cache-blaster' };
+      interactables.add(item);
+      things.set(item.id, item);
+      if (shouldFail) throw new Error('Simulated SerathBiomes constructor failure');
+      return { meadowGroup, depositsGroup };
+    },
+    publish: (staged) => { published = staged; },
+  });
+
+  // First attempt fails mid-construction: every scene/array/map mutation must roll back.
+  assert.throws(attempt, /Simulated SerathBiomes constructor failure/);
+  assert.deepEqual(scene.children, [baseMesh], 'Failed mount must remove all added scene children');
+  assert.deepEqual(controls.obstacles, [{ id: 'base-obs' }], 'Failed mount must roll back controls.obstacles');
+  assert.deepEqual(wildlife, [{ id: 'base-wild' }], 'Failed mount must roll back wildlife');
+  assert.deepEqual(flightObstacles, [{ id: 'base-flight' }], 'Failed mount must roll back flightObstacles');
+  assert.deepEqual(interactables.items, [{ id: 'base-int' }], 'Failed mount must roll back interactables.items');
+  assert.deepEqual([...things.keys()], ['base-int'], 'Failed mount must roll back things map');
+  assert.equal(published, null, 'Failed mount must not publish partial subsystem references');
+
+  // Retry succeeds cleanly with exact single-copy counts (zero duplicates).
+  shouldFail = false;
+  attempt();
+  assert.ok(published !== null, 'Retry should publish staged bundle');
+  assert.equal(scene.children.length, 3, 'Retry should mount exact single-copy scene children');
+  assert.equal(controls.obstacles.length, 3, 'Retry should register exact single-copy obstacles');
+  assert.equal(wildlife.length, 2, 'Retry should register exact single-copy wildlife');
+  assert.equal(flightObstacles.length, 2, 'Retry should register exact single-copy flightObstacles');
+  assert.equal(interactables.items.length, 2, 'Retry should register exact single-copy interactables');
+  assert.equal(things.size, 2, 'Retry should register exact single-copy things');
+  console.log('PASS: runStagedExteriorMount rolls back partial constructor mutations and retries without duplicates');
+}

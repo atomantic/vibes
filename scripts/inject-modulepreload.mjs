@@ -2,11 +2,79 @@
 // Zero-dependency deploy helper: walks static ES module imports from src/main.js
 // and injects <link rel="modulepreload"> hints into index.html (e.g. _site/index.html).
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { isMainEntry } from './cli.mjs';
 
 const START_MARKER = '  <!-- modulepreload:start -->';
 const END_MARKER = '  <!-- modulepreload:end -->';
+const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const UNSAFE_HREF_RE = /[\x00-\x20\x7f"'<>`\\]/;
+
+const isInsideRoot = (realRoot, candidate) => candidate === realRoot || candidate.startsWith(realRoot + sep);
+const hasDotSegment = (relPath) => relPath.split(sep).some((seg) => seg.startsWith('.'));
+
+function validateRelativeSpec(spec, label) {
+  if (typeof spec !== 'string' || !spec || spec.includes('\0') || SCHEME_RE.test(spec) || spec.startsWith('//')) {
+    throw new Error(`Unsafe module specifier (${label}): ${String(spec)}`);
+  }
+}
+
+function escapeHtmlAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function isSafePreloadHref(href) {
+  return typeof href === 'string'
+    && (href.startsWith('./') || (href.startsWith('/') && !href.startsWith('//')))
+    && !SCHEME_RE.test(href)
+    && !UNSAFE_HREF_RE.test(href);
+}
+
+function toSafeHref(realRoot, absRealPath) {
+  const rel = relative(realRoot, absRealPath);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel) || hasDotSegment(rel)) {
+    throw new Error(`Module path outside root boundary: ${absRealPath}`);
+  }
+  return './' + rel.split(sep).map(encodeURIComponent).join('/');
+}
+
+function resolveConfinedSync(realRoot, baseDir, specPath, label) {
+  validateRelativeSpec(specPath, label);
+  const candidate = resolve(baseDir, specPath);
+  if (!isInsideRoot(realRoot, candidate) || !existsSync(candidate)) {
+    throw new Error(`Module path not found or outside root (${label}): ${specPath}`);
+  }
+  const real = realpathSync(candidate);
+  const rel = relative(realRoot, real);
+  if (!isInsideRoot(realRoot, real) || !rel || hasDotSegment(rel)) {
+    throw new Error(`Module realpath escapes root boundary (${label}): ${specPath}`);
+  }
+  return real;
+}
+
+async function resolveConfinedAsync(realRoot, baseDir, specPath, label) {
+  validateRelativeSpec(specPath, label);
+  const candidate = resolve(baseDir, specPath);
+  if (!isInsideRoot(realRoot, candidate)) {
+    throw new Error(`Module path outside root (${label}): ${specPath}`);
+  }
+  const real = await realpath(candidate);
+  const rel = relative(realRoot, real);
+  if (!isInsideRoot(realRoot, real) || !rel || hasDotSegment(rel)) {
+    throw new Error(`Module realpath escapes root boundary (${label}): ${specPath}`);
+  }
+  const st = await stat(real);
+  if (!st.isFile()) {
+    throw new Error(`Module target is not a file (${label}): ${specPath}`);
+  }
+  return { real, st };
+}
 
 function stripComments(source) {
   return source
@@ -35,16 +103,29 @@ export function extractStaticSpecifiers(source) {
   return specs;
 }
 
+function orderModuleHrefs(realRoot, bareTargets, visited) {
+  const ordered = [];
+  const seenHref = new Set();
+  const add = (absPath) => {
+    const href = toSafeHref(realRoot, absPath);
+    if (!seenHref.has(href)) {
+      seenHref.add(href);
+      ordered.push(href);
+    }
+  };
+  // Preload import-map dependencies (e.g. three.module.min.js) and the entry module first.
+  for (const absPath of bareTargets) add(absPath);
+  for (const absPath of visited) add(absPath);
+  return ordered;
+}
+
 export function collectModuleGraph(siteDir, entryRel = 'src/main.js', importMap = {}) {
-  const root = resolve(siteDir);
-  const entryAbs = resolve(root, entryRel);
-  if (!existsSync(entryAbs)) {
-    throw new Error(`Entry module not found: ${entryAbs}`);
-  }
+  const realRoot = realpathSync(resolve(siteDir));
+  const entryReal = resolveConfinedSync(realRoot, realRoot, entryRel, 'entry');
 
   const visited = new Set();
   const bareTargets = new Set();
-  const queue = [entryAbs];
+  const queue = [entryReal];
 
   while (queue.length > 0) {
     const current = queue.shift();
@@ -54,44 +135,66 @@ export function collectModuleGraph(siteDir, entryRel = 'src/main.js', importMap 
     const source = readFileSync(current, 'utf8');
     for (const spec of extractStaticSpecifiers(source)) {
       if (Object.prototype.hasOwnProperty.call(importMap, spec)) {
-        const mapped = resolve(root, importMap[spec]);
-        if (!existsSync(mapped)) {
-          throw new Error(`Import map target not found for "${spec}": ${mapped}`);
-        }
+        const mapped = resolveConfinedSync(realRoot, realRoot, importMap[spec], `importmap:${spec}`);
         bareTargets.add(mapped);
         continue;
       }
       if (spec.startsWith('./') || spec.startsWith('../')) {
-        const target = resolve(dirname(current), spec);
-        if (!existsSync(target)) {
-          throw new Error(`Static import "${spec}" from ${relative(root, current)} not found: ${target}`);
-        }
+        const target = resolveConfinedSync(realRoot, dirname(current), spec, relative(realRoot, current));
         if (!visited.has(target)) queue.push(target);
       }
     }
   }
 
-  const toHref = (absPath) => './' + relative(root, absPath).split(sep).join('/');
-  const ordered = [];
-  const seenHref = new Set();
-  const add = (absPath) => {
-    const href = toHref(absPath);
-    if (!seenHref.has(href)) {
-      seenHref.add(href);
-      ordered.push(href);
-    }
-  };
+  return orderModuleHrefs(realRoot, bareTargets, visited);
+}
 
-  // Preload import-map dependencies (e.g. three.module.min.js) and the entry module first.
-  for (const absPath of bareTargets) add(absPath);
-  for (const absPath of visited) add(absPath);
-  return ordered;
+export async function collectModuleGraphAsync(siteDir, entryRel = 'src/main.js', importMap = {}) {
+  const realRoot = await realpath(resolve(siteDir));
+  const entry = await resolveConfinedAsync(realRoot, realRoot, entryRel, 'entry');
+
+  const visited = new Set();
+  const bareTargets = new Set();
+  const fileStats = new Map();
+  const queue = [entry];
+
+  while (queue.length > 0) {
+    const { real: current, st } = queue.shift();
+    if (visited.has(current)) continue;
+    visited.add(current);
+    fileStats.set(current, { real: current, size: st.size, mtimeMs: st.mtimeMs });
+
+    const source = await readFile(current, 'utf8');
+    for (const spec of extractStaticSpecifiers(source)) {
+      if (Object.prototype.hasOwnProperty.call(importMap, spec)) {
+        const mapped = await resolveConfinedAsync(realRoot, realRoot, importMap[spec], `importmap:${spec}`);
+        bareTargets.add(mapped.real);
+        fileStats.set(mapped.real, { real: mapped.real, size: mapped.st.size, mtimeMs: mapped.st.mtimeMs });
+        continue;
+      }
+      if (spec.startsWith('./') || spec.startsWith('../')) {
+        const target = await resolveConfinedAsync(realRoot, dirname(current), spec, relative(realRoot, current));
+        if (!visited.has(target.real)) queue.push(target);
+      }
+    }
+  }
+
+  return {
+    hrefs: orderModuleHrefs(realRoot, bareTargets, visited),
+    files: [...fileStats.values()],
+  };
 }
 
 export function injectModulePreloads(html, hrefs) {
+  const safeHrefs = hrefs.map((href) => {
+    if (!isSafePreloadHref(href)) {
+      throw new Error(`Unsafe modulepreload href: ${String(href)}`);
+    }
+    return escapeHtmlAttr(href);
+  });
   const block = [
     START_MARKER,
-    ...hrefs.map((href) => `  <link rel="modulepreload" href="${href}" />`),
+    ...safeHrefs.map((href) => `  <link rel="modulepreload" href="${href}" />`),
     END_MARKER,
   ].join('\n');
 
@@ -121,16 +224,6 @@ export function injectIntoSite(siteDir, entryRel = 'src/main.js') {
   writeFileSync(indexPath, updated, 'utf8');
   return hrefs;
 }
-
-const isMainEntry = (argv1, metaUrl) => {
-  if (!argv1) return false;
-  const selfPath = fileURLToPath(metaUrl);
-  try {
-    return realpathSync(argv1) === realpathSync(selfPath);
-  } catch {
-    return resolve(argv1) === selfPath;
-  }
-};
 
 if (isMainEntry(process.argv[1], import.meta.url)) {
   const siteDir = process.argv[2] || '_site';

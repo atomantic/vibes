@@ -106,10 +106,39 @@ let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, fin
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let terrainAtFn, surfaceAtFn;
-let lastLightMod = null, lastLightPromise = null;
-let skyRunPromise = null, orbitalPromise = null, vaultPromise = null, worldMapPromise = null, exteriorPromise = null;
-let galaxyMapPromise = null, leviathanPromise = null, skySongPromise = null, trophiesPromise = null, baseBuildPromise = null;
+let lastLightMod = null;
+let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false, exteriorLoaded = false;
+let pendingActionGen = 0;
+const beginPendingAction = () => ++pendingActionGen;
+const isCurrentAction = (gen) => gen === pendingActionGen;
+function createLazyLoader(getCached, load, onHit, onError) {
+  let pending = null;
+  const ensure = () => {
+    const cached = getCached();
+    if (cached) {
+      onHit?.(cached);
+      return Promise.resolve(cached);
+    }
+    pending ??= Promise.resolve().then(load).then((value) => {
+      pending = null;
+      return value;
+    }).catch((err) => {
+      pending = null;
+      onError?.(err);
+      throw err;
+    });
+    return pending;
+  };
+  ensure.isPending = () => pending !== null;
+  return ensure;
+}
+const createModuleLoader = (getCached, load, onHit) => createLazyLoader(
+  getCached,
+  load,
+  onHit,
+  (err) => { void swRecovery?.recoverOnFailure(err); },
+);
 // Background and optional UI callers may keep playing without these features.
 // Cache the failed attempt for the document, instead of retrying rejected
 // imports every frame. Required restore/transit/build paths keep using the
@@ -142,16 +171,15 @@ const getLastLightOp = () => {
     tracking: false,
   };
 };
-async function ensureLastLight() {
-  if (lastLightMod) return lastLightMod;
-  lastLightPromise ??= import('./lastLight.js').then((m) => {
+const lastLightLoader = createModuleLoader(
+  () => lastLightMod,
+  () => import('./lastLight.js').then((m) => {
     lastLightMod = m;
     return m;
-  }).catch((err) => {
-    lastLightPromise = null;
-    throw err;
-  });
-  return lastLightPromise;
+  }),
+);
+function ensureLastLight() {
+  return lastLightLoader();
 }
 function withLastLight(fn) {
   if (lastLightMod) return fn(lastLightMod);
@@ -638,8 +666,16 @@ function nearShipOutside(maxDist = 14) {
     && controls.pos.distanceTo(ship.group.position) < maxDist;
 }
 function takeControls() {
+  const gen = beginPendingAction();
   if (!shuttle) {
-    ensureExterior().then(() => takeControls(), (err) => {
+    const startAboard = Boolean(controls && controls.pos.y > ABOARD_AT);
+    ensureExterior().then(() => {
+      if (!isCurrentAction(gen)) return;
+      if (!shuttle || !controls || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal?.() || controls.frozen) return;
+      if (controls.mode !== 'walk' || (controls.pos.y > ABOARD_AT) !== startAboard) return;
+      if (!inShip()) return;
+      takeControls();
+    }, (err) => {
       console.warn('Exterior systems load failed:', err);
       ui.flash('Could not load flight controls — try again.');
     });
@@ -652,8 +688,16 @@ function takeControls() {
   ui.setHint(hintText());
 }
 function enterRover() {
+  const gen = beginPendingAction();
   if (!rover) {
-    ensureExterior().then(() => enterRover(), (err) => {
+    const startAboard = Boolean(controls && controls.pos.y > ABOARD_AT);
+    ensureExterior().then(() => {
+      if (!isCurrentAction(gen)) return;
+      if (!rover || !controls || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal?.() || controls.frozen) return;
+      if (controls.mode !== 'walk' || (controls.pos.y > ABOARD_AT) !== startAboard) return;
+      if (!nearRover(6.5)) return;
+      enterRover();
+    }, (err) => {
       console.warn('Exterior systems load failed:', err);
       ui.flash('Could not load rover controls — try again.');
     });
@@ -1311,12 +1355,9 @@ function syncTitleSoundButton() {
 }
 
 // Ensure the Sky Run arcade instance exists (used by both the landing screen and in-station cabinets).
-async function ensureSkyRun() {
-  if (skyRun) {
-    skyRun.syncSound();
-    return skyRun;
-  }
-  skyRunPromise ??= import('./skyRun.js').then(({ SkyRun }) => {
+const skyRunLoader = createModuleLoader(
+  () => skyRun,
+  () => import('./skyRun.js').then(({ SkyRun }) => {
     skyRun ??= new SkyRun(
       renderer,
       sound,
@@ -1325,16 +1366,16 @@ async function ensureSkyRun() {
     );
     skyRun.syncSound();
     return skyRun;
-  }).catch((err) => {
-    skyRunPromise = null;
-    throw err;
-  });
-  return skyRunPromise;
+  }),
+  (instance) => instance.syncSound(),
+);
+function ensureSkyRun() {
+  return skyRunLoader();
 }
 
-async function ensureVault() {
-  if (vault) return vault;
-  vaultPromise ??= import('./vault.js').then(({ Vault }) => {
+const vaultLoader = createModuleLoader(
+  () => vault,
+  () => import('./vault.js').then(({ Vault }) => {
     vault = new Vault(scene, {
       mats, toon, lamps: room.bayLights,
       on: { cue: (name, opts) => sound?.play(name, opts) },
@@ -1376,31 +1417,29 @@ async function ensureVault() {
     }
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     return vault;
-  }).catch((err) => {
-    vaultPromise = null;
-    throw err;
-  });
-  return vaultPromise;
+  }),
+);
+function ensureVault() {
+  return vaultLoader();
 }
 
-async function ensureTrophies() {
-  if (trophies) return trophies;
-  trophiesPromise ??= import('./trophies.js').then(({ TrophyPedestal }) => {
+const trophiesLoader = createModuleLoader(
+  () => trophies,
+  () => import('./trophies.js').then(({ TrophyPedestal }) => {
     trophies = new TrophyPedestal(scene, { mats, light: trophyLight });
     room?.obstacles.push(trophies.obstacle);
     controls?.obstacles.push(trophies.obstacle);
     trophies.sync(codex);
     return trophies;
-  }).catch((err) => {
-    trophiesPromise = null;
-    throw err;
-  });
-  return trophiesPromise;
+  }),
+);
+function ensureTrophies() {
+  return trophiesLoader();
 }
 
-async function ensureWorldMap() {
-  if (worldMap) return worldMap;
-  worldMapPromise ??= import('./worldMap.js').then(({ WorldMap }) => {
+const worldMapLoader = createModuleLoader(
+  () => worldMap,
+  () => import('./worldMap.js').then(({ WorldMap }) => {
     worldMap = new WorldMap({
       canvas: document.getElementById('mapCanvas'), songsEl: document.getElementById('mapSongs'), readout: document.getElementById('mapReadout'),
       trailEl: document.getElementById('mapTrail'),
@@ -1413,16 +1452,15 @@ async function ensureWorldMap() {
     });
     drawMap();
     return worldMap;
-  }).catch((err) => {
-    worldMapPromise = null;
-    throw err;
-  });
-  return worldMapPromise;
+  }),
+);
+function ensureWorldMap() {
+  return worldMapLoader();
 }
 
-async function ensureGalaxyMap() {
-  if (galaxyMap) return galaxyMap;
-  galaxyMapPromise ??= Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
+const galaxyMapLoader = createModuleLoader(
+  () => galaxyMap,
+  () => Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
     galaxyMap = new GalaxyMap(document.getElementById('galaxyCanvas'), {
       onSelect: () => ui.renderGalaxyInspector(galaxyMap),
       onWarp: (sel) => engageGalaxyJump(sel),
@@ -1433,16 +1471,15 @@ async function ensureGalaxyMap() {
     ui.renderGalaxyInspector(galaxyMap);
     galaxyMap.render(0.016, { shipPos: shuttle?.group?.position });
     return galaxyMap;
-  }).catch((err) => {
-    galaxyMapPromise = null;
-    throw err;
-  });
-  return galaxyMapPromise;
+  }),
+);
+function ensureGalaxyMap() {
+  return galaxyMapLoader();
 }
 
-async function ensureBaseBuild() {
-  if (baseBuild) return baseBuild;
-  baseBuildPromise ??= import('./baseBuild.js').then(({ BaseBuilder }) => {
+const baseBuildLoader = createModuleLoader(
+  () => baseBuild,
+  () => import('./baseBuild.js').then(({ BaseBuilder }) => {
     baseBuild = new BaseBuilder(scene, {
       mats,
       // Mesa summits included: the pads check height, and tech below the rock is lost.
@@ -1450,16 +1487,15 @@ async function ensureBaseBuild() {
       persist: !speedrunActive,
     });
     return baseBuild;
-  }).catch((err) => {
-    baseBuildPromise = null;
-    throw err;
-  });
-  return baseBuildPromise;
+  }),
+);
+function ensureBaseBuild() {
+  return baseBuildLoader();
 }
 
-async function ensureLeviathan() {
-  if (leviathan) return leviathan;
-  leviathanPromise ??= import('./leviathan.js').then(({ Leviathan }) => {
+const leviathanLoader = createModuleLoader(
+  () => leviathan,
+  () => import('./leviathan.js').then(({ Leviathan }) => {
     leviathan = new Leviathan(scene, {
       toon, mats, surfaceAt: surfaceAtFn,
       on: {
@@ -1483,28 +1519,27 @@ async function ensureLeviathan() {
     controls?.obstacles.push(...leviathan.obstacles);
     loadSkySong();
     return leviathan;
-  }).catch((err) => {
-    leviathanPromise = null;
-    throw err;
-  });
-  return leviathanPromise;
+  }),
+);
+function ensureLeviathan() {
+  return leviathanLoader();
 }
 
-async function ensureSkySong() {
-  if (skySong) return skySong;
-  skySongPromise ??= import('./skySong.js').then(({ SkySong }) => {
+const skySongLoader = createModuleLoader(
+  () => skySong,
+  () => import('./skySong.js').then(({ SkySong }) => {
     skySong = new SkySong((name, opts) => sound.play(name, opts));
     return skySong;
-  }).catch((err) => {
-    skySongPromise = null;
-    throw err;
-  });
-  return skySongPromise;
+  }),
+);
+function ensureSkySong() {
+  return skySongLoader();
 }
 
-async function ensureOrbital() {
-  if (starship) return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
-  orbitalPromise ??= Promise.all([
+const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell });
+const orbitalLoader = createModuleLoader(
+  () => (starship ? orbitalBundle() : null),
+  () => Promise.all([
     import('./space.js'),
     import('./starship.js'),
     import('./spaceCombat.js'),
@@ -1765,19 +1800,46 @@ async function ensureOrbital() {
     syncWorldFromCodex();
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     setRealm(camera.position.y);
-    return { space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell };
-  }).catch((err) => {
-    orbitalPromise = null;
-    throw err;
-  });
-  return orbitalPromise;
+    return orbitalBundle();
+  }),
+);
+function ensureOrbital() {
+  return orbitalLoader();
 }
 
-async function ensureExterior() {
-  if (exteriorLoaded) {
-    return { meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle };
+const exteriorBundle = () => ({
+  meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle,
+});
+
+function runStagedExteriorMount({ scene: targetScene, controls: targetControls, wildlife: targetWildlife, flightObstacles: targetFlightObstacles, interactables: targetInteractables, things: targetThings, stage, publish }) {
+  const prevSceneChildren = new Set(targetScene.children);
+  const prevObstaclesLen = targetControls.obstacles.length;
+  const prevWildlifeLen = targetWildlife.length;
+  const prevFlightObstaclesLen = targetFlightObstacles.length;
+  const prevInteractablesLen = targetInteractables ? targetInteractables.items.length : 0;
+  const prevThingsKeys = new Set(targetThings.keys());
+  try {
+    const staged = stage();
+    publish(staged);
+    return staged;
+  } catch (err) {
+    for (const child of [...targetScene.children]) {
+      if (!prevSceneChildren.has(child)) targetScene.remove(child);
+    }
+    targetControls.obstacles.length = prevObstaclesLen;
+    targetWildlife.length = prevWildlifeLen;
+    targetFlightObstacles.length = prevFlightObstaclesLen;
+    if (targetInteractables) targetInteractables.items.length = prevInteractablesLen;
+    for (const key of [...targetThings.keys()]) {
+      if (!prevThingsKeys.has(key)) targetThings.delete(key);
+    }
+    throw err;
   }
-  exteriorPromise ??= Promise.all([
+}
+
+const exteriorLoader = createModuleLoader(
+  () => (exteriorLoaded ? exteriorBundle() : null),
+  () => Promise.all([
     import('./flora.js'),
     import('./deposits.js'),
     import('./wardens.js'),
@@ -1804,243 +1866,264 @@ async function ensureExterior() {
     { ExoFx },
     { Rover, Shuttle },
   ]) => {
-    const world = {
-      floorAt: (x, z, near) => controls.floorAt(x, z, { vehicle: true, near }),
-      free: (x, z, m, skip) => controls.free(x, z, m, skip),
-      flightObstacles: () => deepSpace?.active ? null : flightObstacles,
-    };
-    rover = new Rover(roverParts.group, roverParts.wheels, world, {
-      headlightGroup: roverParts.headlights,
-      headLight: roverParts.headLight,
-      steerPivots: roverParts.steerPivots,
-      boostPlumes: roverParts.boostPlumes,
-      boostOuterMat: roverParts.boostOuterMat,
-      jumpPlumes: roverParts.jumpPlumes,
-      jumpMat: roverParts.jumpMat,
-      brakeLamps: roverParts.brakeLamps,
-      dustMesh: roverParts.dustMesh,
-      onEvent: (ev, data) => {
-        if (ev === 'jump') { sound?.play('roverJump', { gain: 0.85 }); gamepad?.rumble(0.35, 0.5, 110); }
-        else if (ev === 'land') {
-          const g = clamp(0.45 + (data?.impact ?? 6) * 0.05, 0.45, 0.95);
-          sound?.play('roverLand', { gain: g });
-          gamepad?.rumble(g * 0.6, g * 0.4, 100);
-        } else if (ev === 'boostStart') { sound?.play('roverBoost', { gain: 0.78 }); gamepad?.rumble(0.3, 0.55, 130); }
-        else if (ev === 'driftBoost') {
-          sound?.play('roverDriftBoost', { gain: 0.88, pitch: 0.95 + (data?.power ?? 0.5) * 0.2 });
-          gamepad?.rumble(0.55, 0.7, 160);
-          ui.showStyle('DRIFT BOOST', '+TURBO SURGE', 'amber');
-        }
-      },
-    });
-    shuttle = new Shuttle(ship.group, world, {
-      spaceAt: SPACE_AT,
-      maxAlt: ORBIT.y + 450,
-      spotlightGroup: ship.spotlight,
-      onEvent: (ev, data) => {
-        if (ev === 'surfaceContact') {
-          const force = clamp(data.speed / 42, 0.25, 1);
-          if (data.obstacle.fungal) biomes?.pulseCap(data.obstacle, data.point, force);
-          sound?.play('roverLand', { gain: 0.6 * force, pitch: 0.68 });
-          gamepad?.rumble(force * 0.65, force * 0.45, 120);
-        }
-        if (ev === 'boostStart') { sound?.play('shuttleBoost', { gain: 0.85 }); gamepad?.rumble(0.45, 0.65, 160); }
-        else if (ev === 'roll') { sound?.play('shuttleRoll', { gain: 0.78 }); gamepad?.rumble(0.25, 0.55, 120); }
-      },
-      onDockEvent: (ev) => {
-        if (ev === 'dockStart') {
-          starship.setDockOpen(true);
-          sound.play('dock', { gain: 0.9 });
-          ui.flash('Docking autopilot engaged · lowering mag-field barrier…');
-        } else if (ev === 'dockComplete') {
-          starship.setDockOpen(false);
-          sound.play('landing', { gain: 1.0 });
-          codex.unlockMilestone('dock');
-          screenMgr.markAllDirty();
-          ui.showToast('DOCKED · SHEARWATER FLIGHT DECK', 'Press F to disembark and walk aboard Deck 02!');
-        } else if (ev === 'undockStart') {
-          starship.setDockOpen(true);
-          sound.play('dock', { gain: 0.85 });
-          sound.play('liftoff', { gain: 0.9 });
-        } else if (ev === 'undockComplete') {
-          starship.setDockOpen(false);
-          ui.flash('Cleared Flight Deck · full flight controls restored');
-        }
-        ui.setHint(hintText());
-      },
-    });
-    shuttle.setShipSpec(getShipClass(settings.shipClass));
-    if (space && spaceCombat) {
-      shuttle.asteroids = [...space.asteroids, spaceCombat.flagship.mesh];
-    }
-    if (starship) {
-      shuttle.bumpers = starship.bumpers;
-      shuttle.docking = starship.docking;
-    }
-    meadow = new Meadow(scene, toon, outside.fieldUniforms);
-    deposits = new Deposits(scene, { mats, outside, ground: groundHeight });
-    wardens = new Wardens(scene, {
-      mats, surfaceAt: surfaceAtFn,
-      on: {
-        warn: () => ui.flash('Wardens are watching. Leave the Sungold alone and they will leave you alone.'),
-        alert: (v) => {
-          sound.play('wardenAlert', { at: v.home, ref: 30, gain: 0.9 });
-          if (v.boss) pip?.react('overlordEngage', { front: true });
-          ui.showToast('WARDENS AWAKE', pack.has('blaster') ? 'Fire during a charge to interrupt. Aim for the eye.' : 'Run, or come back with a blaster', 'amber');
-        },
-        cover: (origin, dir, distance) => gear.cover(origin, dir, distance),
-        impact: (point, obstacle, dir) => gear.impact(point, dir, 'enemy', obstacle, 'hull', 0.85),
-        shot: (at) => sound.play('wardenShot', { at, ref: 14, gain: 0.7 }),
-        hit: (n) => {
-          gear.hurt(n);
-          shake = Math.min(0.18, shake + 0.11);
-          damagePulse = Math.min(1, damagePulse + 0.72);
-        },
-        down: (w) => gear.wardenDown(w),
-        phase: (_, phase) => ui.showStyle(phase === 2 ? 'FORKED SALVO' : 'SOLAR NOVA', phase === 2 ? 'SLIP BETWEEN BURSTS' : 'JUMP THE WAVE', 'crimson'),
-        nova: (at) => {
-          sound.play('wardenAlert', { at, ref: 36, gain: 0.9, pitch: 0.72 });
-          gamepad?.rumble(0.45, 0.7, 140);
-        },
-        cleared: (v) => {
-          sound.play('vaultCleared', { at: v.home, ref: 45, gain: 0.9 });
-          ui.showToast('VAULT CLEARED', 'The Sungold is yours', 'amber');
-          if (codex.pinnedWaypoint === `gear:${v.id}`) codex.pinnedWaypoint = null;
-          if (codex.unlockMilestone('vaultbreaker')) {
-            pip?.react('vaultFirst');
-            hearSignal('vault');
-          }
-        },
-      },
-    });
-    fauna = new Fauna(scene, {
-      camera,
-      toon, ground: groundHeight, field: outside.field, mesas: outside.blockers.filter((b) => b.mesa), gate: outside.gate,
-      on: {
-        step: (p, size) => {
-          const d = p.distanceTo(controls.pos);
-          if (d > 90) return;
-          sound.play('stomp', { at: p, ref: 9, gain: 0.8 * size, pitch: 1.1 - size * 0.2 });
-          if (d < 34 && settings.headBob) shake = Math.max(shake, (1 - d / 34) * 0.07 * size);
-        },
-        call: (species, p) => {
-          if (camera.position.y > SPACE_AT) return;
-          sound.play(`${species}Call`, { at: p, ref: { strider: 20, skyray: 14, glimmer: 3 }[species], gain: inOpen() ? 0.55 : 0.2 });
-        },
-      },
-    });
-    worldEvents = new WorldEvents(scene, {
-      mats,
-      ground: groundHeight,
-      isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 5),
-      onEvent: (ev, data) => {
-        if (ev === 'spawn') {
-          sound?.play('alert', { gain: 0.7, pitch: 1.15 });
-          pip?.react(data.kind === 'geode' ? 'worldGeode' : 'worldPod');
-          ui.showToast(
-            data.kind === 'geode' ? '⚡ STORM-FUSED GEODE DETECTED' : '📡 ORBITAL CRASH-POD DETECTED',
-            data.kind === 'geode'
-              ? 'Follow the golden flare on your compass — shatter it with Blaster, Lance, or Rover Turret!'
-              : 'Follow the cyan flare on your compass — approach or drive up to claim its salvage!',
-            data.kind === 'geode' ? 'amber' : 'cyan',
-          );
-        } else if (ev === 'complete') {
-          sound?.play('asteroidCrack', { gain: 0.9 });
-          gamepad?.rumble(0.65, 0.8, 220);
-          screenFlash = Math.max(screenFlash, 0.42);
-          if (data?.event?.kind === 'pod' && data.rewards) {
-            for (const [item, qty] of Object.entries(data.rewards)) {
-              const took = pack.add(item, qty);
-              if (took > 0) kitHud?.gain?.(item, took);
+    runStagedExteriorMount({
+      scene,
+      controls,
+      wildlife,
+      flightObstacles,
+      interactables,
+      things,
+      stage: () => {
+        const world = {
+          floorAt: (x, z, near) => controls.floorAt(x, z, { vehicle: true, near }),
+          free: (x, z, m, skip) => controls.free(x, z, m, skip),
+          flightObstacles: () => deepSpace?.active ? null : flightObstacles,
+        };
+        const nextRover = new Rover(roverParts.group, roverParts.wheels, world, {
+          headlightGroup: roverParts.headlights,
+          headLight: roverParts.headLight,
+          steerPivots: roverParts.steerPivots,
+          boostPlumes: roverParts.boostPlumes,
+          boostOuterMat: roverParts.boostOuterMat,
+          jumpPlumes: roverParts.jumpPlumes,
+          jumpMat: roverParts.jumpMat,
+          brakeLamps: roverParts.brakeLamps,
+          dustMesh: roverParts.dustMesh,
+          onEvent: (ev, data) => {
+            if (ev === 'jump') { sound?.play('roverJump', { gain: 0.85 }); gamepad?.rumble(0.35, 0.5, 110); }
+            else if (ev === 'land') {
+              const g = clamp(0.45 + (data?.impact ?? 6) * 0.05, 0.45, 0.95);
+              sound?.play('roverLand', { gain: g });
+              gamepad?.rumble(g * 0.6, g * 0.4, 100);
+            } else if (ev === 'boostStart') { sound?.play('roverBoost', { gain: 0.78 }); gamepad?.rumble(0.3, 0.55, 130); }
+            else if (ev === 'driftBoost') {
+              sound?.play('roverDriftBoost', { gain: 0.88, pitch: 0.95 + (data?.power ?? 0.5) * 0.2 });
+              gamepad?.rumble(0.55, 0.7, 160);
+              ui.showStyle('DRIFT BOOST', '+TURBO SURGE', 'amber');
             }
-          }
-          ui.showStyle(
-            data?.event?.kind === 'geode' ? 'GEODE SHATTERED' : 'CRASH-POD SALVAGED',
-            data?.event?.kind === 'geode' ? '+25 GOLD · +20 BERYL · +1 CORE' : '+20 QUARTZ · +15 GOLD · +1 CORE',
-            'amber',
-          );
-          refreshProgress();
+          },
+        });
+        const nextShuttle = new Shuttle(ship.group, world, {
+          spaceAt: SPACE_AT,
+          maxAlt: ORBIT.y + 450,
+          spotlightGroup: ship.spotlight,
+          onEvent: (ev, data) => {
+            if (ev === 'surfaceContact') {
+              const force = clamp(data.speed / 42, 0.25, 1);
+              if (data.obstacle.fungal) biomes?.pulseCap(data.obstacle, data.point, force);
+              sound?.play('roverLand', { gain: 0.6 * force, pitch: 0.68 });
+              gamepad?.rumble(force * 0.65, force * 0.45, 120);
+            }
+            if (ev === 'boostStart') { sound?.play('shuttleBoost', { gain: 0.85 }); gamepad?.rumble(0.45, 0.65, 160); }
+            else if (ev === 'roll') { sound?.play('shuttleRoll', { gain: 0.78 }); gamepad?.rumble(0.25, 0.55, 120); }
+          },
+          onDockEvent: (ev) => {
+            if (ev === 'dockStart') {
+              starship.setDockOpen(true);
+              sound.play('dock', { gain: 0.9 });
+              ui.flash('Docking autopilot engaged · lowering mag-field barrier…');
+            } else if (ev === 'dockComplete') {
+              starship.setDockOpen(false);
+              sound.play('landing', { gain: 1.0 });
+              codex.unlockMilestone('dock');
+              screenMgr.markAllDirty();
+              ui.showToast('DOCKED · SHEARWATER FLIGHT DECK', 'Press F to disembark and walk aboard Deck 02!');
+            } else if (ev === 'undockStart') {
+              starship.setDockOpen(true);
+              sound.play('dock', { gain: 0.85 });
+              sound.play('liftoff', { gain: 0.9 });
+            } else if (ev === 'undockComplete') {
+              starship.setDockOpen(false);
+              ui.flash('Cleared Flight Deck · full flight controls restored');
+            }
+            ui.setHint(hintText());
+          },
+        });
+        nextShuttle.setShipSpec(getShipClass(settings.shipClass));
+        if (space && spaceCombat) {
+          nextShuttle.asteroids = [...space.asteroids, spaceCombat.flagship.mesh];
         }
+        if (starship) {
+          nextShuttle.bumpers = starship.bumpers;
+          nextShuttle.docking = starship.docking;
+        }
+        const nextMeadow = new Meadow(scene, toon, outside.fieldUniforms);
+        const nextDeposits = new Deposits(scene, { mats, outside, ground: groundHeight });
+        const nextWardens = new Wardens(scene, {
+          mats, surfaceAt: surfaceAtFn,
+          on: {
+            warn: () => ui.flash('Wardens are watching. Leave the Sungold alone and they will leave you alone.'),
+            alert: (v) => {
+              sound.play('wardenAlert', { at: v.home, ref: 30, gain: 0.9 });
+              if (v.boss) pip?.react('overlordEngage', { front: true });
+              ui.showToast('WARDENS AWAKE', pack.has('blaster') ? 'Fire during a charge to interrupt. Aim for the eye.' : 'Run, or come back with a blaster', 'amber');
+            },
+            cover: (origin, dir, distance) => gear.cover(origin, dir, distance),
+            impact: (point, obstacle, dir) => gear.impact(point, dir, 'enemy', obstacle, 'hull', 0.85),
+            shot: (at) => sound.play('wardenShot', { at, ref: 14, gain: 0.7 }),
+            hit: (n) => {
+              gear.hurt(n);
+              shake = Math.min(0.18, shake + 0.11);
+              damagePulse = Math.min(1, damagePulse + 0.72);
+            },
+            down: (w) => gear.wardenDown(w),
+            phase: (_, phase) => ui.showStyle(phase === 2 ? 'FORKED SALVO' : 'SOLAR NOVA', phase === 2 ? 'SLIP BETWEEN BURSTS' : 'JUMP THE WAVE', 'crimson'),
+            nova: (at) => {
+              sound.play('wardenAlert', { at, ref: 36, gain: 0.9, pitch: 0.72 });
+              gamepad?.rumble(0.45, 0.7, 140);
+            },
+            cleared: (v) => {
+              sound.play('vaultCleared', { at: v.home, ref: 45, gain: 0.9 });
+              ui.showToast('VAULT CLEARED', 'The Sungold is yours', 'amber');
+              if (codex.pinnedWaypoint === `gear:${v.id}`) codex.pinnedWaypoint = null;
+              if (codex.unlockMilestone('vaultbreaker')) {
+                pip?.react('vaultFirst');
+                hearSignal('vault');
+              }
+            },
+          },
+        });
+        const nextFauna = new Fauna(scene, {
+          camera,
+          toon, ground: groundHeight, field: outside.field, mesas: outside.blockers.filter((b) => b.mesa), gate: outside.gate,
+          on: {
+            step: (p, size) => {
+              const d = p.distanceTo(controls.pos);
+              if (d > 90) return;
+              sound.play('stomp', { at: p, ref: 9, gain: 0.8 * size, pitch: 1.1 - size * 0.2 });
+              if (d < 34 && settings.headBob) shake = Math.max(shake, (1 - d / 34) * 0.07 * size);
+            },
+            call: (species, p) => {
+              if (camera.position.y > SPACE_AT) return;
+              sound.play(`${species}Call`, { at: p, ref: { strider: 20, skyray: 14, glimmer: 3 }[species], gain: inOpen() ? 0.55 : 0.2 });
+            },
+          },
+        });
+        const nextWorldEvents = new WorldEvents(scene, {
+          mats,
+          ground: groundHeight,
+          isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 5),
+          onEvent: (ev, data) => {
+            if (ev === 'spawn') {
+              sound?.play('alert', { gain: 0.7, pitch: 1.15 });
+              pip?.react(data.kind === 'geode' ? 'worldGeode' : 'worldPod');
+              ui.showToast(
+                data.kind === 'geode' ? '⚡ STORM-FUSED GEODE DETECTED' : '📡 ORBITAL CRASH-POD DETECTED',
+                data.kind === 'geode'
+                  ? 'Follow the golden flare on your compass — shatter it with Blaster, Lance, or Rover Turret!'
+                  : 'Follow the cyan flare on your compass — approach or drive up to claim its salvage!',
+                data.kind === 'geode' ? 'amber' : 'cyan',
+              );
+            } else if (ev === 'complete') {
+              sound?.play('asteroidCrack', { gain: 0.9 });
+              gamepad?.rumble(0.65, 0.8, 220);
+              screenFlash = Math.max(screenFlash, 0.42);
+              if (data?.event?.kind === 'pod' && data.rewards) {
+                for (const [item, qty] of Object.entries(data.rewards)) {
+                  const took = pack.add(item, qty);
+                  if (took > 0) kitHud?.gain?.(item, took);
+                }
+              }
+              ui.showStyle(
+                data?.event?.kind === 'geode' ? 'GEODE SHATTERED' : 'CRASH-POD SALVAGED',
+                data?.event?.kind === 'geode' ? '+25 GOLD · +20 BERYL · +1 CORE' : '+20 QUARTZ · +15 GOLD · +1 CORE',
+                'amber',
+              );
+              refreshProgress();
+            }
+          },
+        });
+        const nextGear = new Gear(scene, {
+          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion,
+          solids: [propsGroup, outside.group, nextDeposits.group, roomGroup, hallGroup, ship.group, roverParts.group],
+          ground: terrainAtFn,
+          flash: (text) => ui.flash(text),
+          on: {
+            milestone: (key) => codex.unlockMilestone(key),
+            haptic: (s, w, d) => gamepad?.rumble(s, w, d),
+            spore: (o, point, force) => biomes?.pulseCap(o, point, force),
+            style: (title, bonus, tone) => {
+              ui.showStyle(title, bonus, tone);
+              sound.play('styleCombo', { gain: 0.32, pitch: tone === 'crimson' ? 1.18 : tone === 'amber' ? 1.08 : 1 });
+              if (title === 'PLASMA LANCE' || title === 'LANCE EYE CRIT') screenFlash = Math.max(screenFlash, 0.34);
+              if (title === 'OVERLORD FELLED') {
+                shake = Math.max(shake, 0.28);
+                screenFlash = Math.max(screenFlash, 0.6);
+                codex.unlockLog('overlord');
+                pip?.react('overlordDown');
+              }
+            },
+            recall: () => {
+              pip?.react('shieldRecall');
+              ui.showToast('SUIT SHIELD DOWN', 'Emergency recall to Kestrel. Your pack is safe.', 'amber');
+              goTo('bay');
+            },
+            opened: cacheOpened,
+          },
+        });
+        controls.obstacles.push(...nextDeposits.obstacles, ...nextGear.obstacles);
+        for (const root of [nextDeposits.group, nextGear.sites]) SunShadow.mark(root);
+        const nextFrontier = new FrontierWonders(scene, { mats, ground: groundHeight });
+        controls.obstacles.push(...nextFrontier.obstacles);
+        SunShadow.mark(nextFrontier.group);
+        const nextBiomes = new SerathBiomes(scene, {
+          field: outside.field, camera, reducedMotion, roosts: codex.roosts,
+          mats,
+          ground: groundHeight,
+          isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 4),
+        });
+        wildlife.push(...nextFauna.obstacles);
+        flightObstacles.push(...nextFauna.obstacles, ...nextBiomes.obstacles.filter((o) => o.fungal || o.wreck));
+        controls.obstacles.push(...nextBiomes.obstacles, ...nextFauna.obstacles);
+        SunShadow.mark(nextBiomes.group);
+        const nextVisorScanner = new VisorScanner({
+          codex,
+          pack,
+          onTick: (p) => {
+            sound.play('chime', { gain: 0.22, pitch: 0.9 + p * 0.65 });
+            playerRig?.triggerScanPulse?.();
+          },
+          onComplete: ({ spec, deposited, count, total }) => {
+            sound.play('scan', { gain: 0.92, pitch: 1.15 });
+            gamepad?.rumble(0.4, 0.7, 170);
+            for (const [it, q] of Object.entries(deposited)) kitHud?.gain?.(it, q);
+            ui.showToast(`DISCOVERY LOGGED · ${spec.title} (${count}/${total})`, `${spec.stats} — ${spec.note}`, 'cyan');
+            refreshProgress();
+          },
+        });
+        const nextWeather = new SerathWeather(scene, {
+          ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+        });
+        const nextExoFx = new ExoFx(scene);
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes });
+        nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
+        nextWeather.setMode(settings.weather);
+        return {
+          rover: nextRover, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
+          wardens: nextWardens, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
+          frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner,
+          weather: nextWeather, exoFx: nextExoFx,
+        };
+      },
+      publish: (staged) => {
+        ({
+          rover, shuttle, meadow, deposits, wardens, fauna, worldEvents, gear,
+          frontier, biomes, visorScanner, weather, exoFx,
+        } = staged);
+        exteriorLoaded = true;
       },
     });
-    gear = new Gear(scene, {
-      mats, camera, controls, pack, deposits, wardens, worldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion,
-      solids: [propsGroup, outside.group, deposits.group, roomGroup, hallGroup, ship.group, roverParts.group],
-      ground: terrainAtFn,
-      flash: (text) => ui.flash(text),
-      on: {
-        milestone: (key) => codex.unlockMilestone(key),
-        haptic: (s, w, d) => gamepad?.rumble(s, w, d),
-        spore: (o, point, force) => biomes?.pulseCap(o, point, force),
-        style: (title, bonus, tone) => {
-          ui.showStyle(title, bonus, tone);
-          sound.play('styleCombo', { gain: 0.32, pitch: tone === 'crimson' ? 1.18 : tone === 'amber' ? 1.08 : 1 });
-          if (title === 'PLASMA LANCE' || title === 'LANCE EYE CRIT') screenFlash = Math.max(screenFlash, 0.34);
-          if (title === 'OVERLORD FELLED') {
-            shake = Math.max(shake, 0.28);
-            screenFlash = Math.max(screenFlash, 0.6);
-            codex.unlockLog('overlord');
-            pip?.react('overlordDown');
-          }
-        },
-        recall: () => {
-          pip?.react('shieldRecall');
-          ui.showToast('SUIT SHIELD DOWN', 'Emergency recall to Kestrel. Your pack is safe.', 'amber');
-          goTo('bay');
-        },
-        opened: cacheOpened,
-      },
-    });
-    controls.obstacles.push(...deposits.obstacles, ...gear.obstacles);
-    for (const root of [deposits.group, gear.sites]) SunShadow.mark(root);
-    frontier = new FrontierWonders(scene, { mats, ground: groundHeight });
-    controls.obstacles.push(...frontier.obstacles);
-    SunShadow.mark(frontier.group);
-    biomes = new SerathBiomes(scene, {
-      field: outside.field, camera, reducedMotion, roosts: codex.roosts,
-      mats,
-      ground: groundHeight,
-      isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 4),
-    });
-    wildlife.push(...fauna.obstacles);
-    flightObstacles.push(...fauna.obstacles, ...biomes.obstacles.filter((o) => o.fungal || o.wreck));
-    controls.obstacles.push(...biomes.obstacles, ...fauna.obstacles);
-    SunShadow.mark(biomes.group);
-    visorScanner = new VisorScanner({
-      codex,
-      pack,
-      onTick: (p) => {
-        sound.play('chime', { gain: 0.22, pitch: 0.9 + p * 0.65 });
-        playerRig?.triggerScanPulse?.();
-      },
-      onComplete: ({ spec, deposited, count, total }) => {
-        sound.play('scan', { gain: 0.92, pitch: 1.15 });
-        gamepad?.rumble(0.4, 0.7, 170);
-        for (const [it, q] of Object.entries(deposited)) kitHud?.gain?.(it, q);
-        ui.showToast(`DISCOVERY LOGGED · ${spec.title} (${count}/${total})`, `${spec.stats} — ${spec.note}`, 'cyan');
-        refreshProgress();
-      },
-    });
-    weather = new SerathWeather(scene, {
-      ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
-    });
-    exoFx = new ExoFx(scene);
-    registerExteriorInteractables();
-    meadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
-    weather.setMode(settings.weather);
-    exteriorLoaded = true;
     syncWorldFromCodex();
     syncSkills();
     if (biomes) biomes.groundLink = codex.dispatches.has('ground-link');
     compiledRealms.delete('surface-far');
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     setRealm(camera.position.y);
-    return { meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle };
-  }).catch((err) => {
-    exteriorPromise = null;
-    throw err;
-  });
-  return exteriorPromise;
+    return exteriorBundle();
+  }),
+);
+function ensureExterior() {
+  return exteriorLoader();
 }
 
 async function ensureAllSubsystems() {
@@ -2263,8 +2346,11 @@ function resetExpedition() {
 const EVA_BAY_SPOT = new THREE.Vector3(ORBIT.x + 8.6, ORBIT.y + DECK.lower, ORBIT.z + 2.7);
 function beginEva() {
   if (fade || controls.mode !== 'walk') return;
+  const gen = beginPendingAction();
+  const startAboard = controls.pos.y > ABOARD_AT;
   const start = () => {
-    if (fade || controls.mode !== 'walk' || !eva) return;
+    if (!isCurrentAction(gen)) return;
+    if (fade || menu?.titleOpen || controls.mode !== 'walk' || (controls.pos.y > ABOARD_AT) !== startAboard || !eva) return;
     eva.setLamp(false);
     sound.play('dockDoor', { gain: 0.9 });
     ui.flash('Airlock cycling · suit sealed · tether clipped');
@@ -2301,7 +2387,9 @@ function endEva({ instant = false } = {}) {
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
-  if (storage.writeLocked) return;
+  if (storage.writeLocked || positionRestore.blocked) return;
+  const gen = beginPendingAction();
+  const startedFromTitle = Boolean(menu?.titleOpen);
   const fresh = !titleSummary();
   const finishOp = () => withLastLight((ll) => {
     if (ll.operation(codex).complete) {
@@ -2313,6 +2401,9 @@ function startOperation() {
   });
   if (fresh) {
     const startFresh = () => {
+      if (!isCurrentAction(gen)) return;
+      if (storage.writeLocked || positionRestore.blocked || fade || !gear || !firstEntry) return;
+      if (startedFromTitle && !menu?.titleOpen) return;
       intro.stop();
       if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
       const cache = gear.caches.find((c) => c.gear === 'blaster');
@@ -2331,7 +2422,7 @@ function startOperation() {
       ui.flash('Could not load surface systems — try again.');
     });
   }
-  return startExpedition('continue').then(finishOp);
+  return startExpedition('continue').then((started) => (started ? finishOp() : undefined));
 }
 
 function hearSignal(id) {
@@ -2417,7 +2508,9 @@ function signalGoals(id, flying) {
 }
 
 async function startExpedition(kind) {
-  if (positionRestore.blocked || storage.writeLocked) return;
+  if (positionRestore.blocked || storage.writeLocked) return false;
+  const gen = beginPendingAction();
+  const startedFromTitle = Boolean(menu?.titleOpen);
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind === 'continue' && (firstEntry || left);
   if (restore && settings.mode === 'walk') {
@@ -2428,10 +2521,12 @@ async function startExpedition(kind) {
       } catch (err) {
         console.warn('Could not load saved realm:', err);
         ui.flash('Could not load saved destination — try Continue again.');
-        return;
+        return false;
       }
     }
   }
+  if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
+  if (startedFromTitle && !menu?.titleOpen) return false;
   firstEntry = false;
   if (kind === 'new') resetExpedition();
   if (kind === 'replay') {
@@ -2464,6 +2559,7 @@ async function startExpedition(kind) {
     controls.reset();
   }
   await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
+  if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
   menu.hideTitle();
   lastZoneId = null;
   if (kind === 'continue') {
@@ -2472,6 +2568,7 @@ async function startExpedition(kind) {
     if (INTRO || kind === 'replay') {
       try {
         await ensureVault();
+        if (!isCurrentAction(gen) || fade || menu?.titleOpen) return false;
         intro.start();
       } catch (err) {
         console.warn('Cryo vault load failed:', err);
@@ -2483,6 +2580,7 @@ async function startExpedition(kind) {
   canvas.focus();
   relock();
   ui.setHint(hintText());
+  return true;
 }
 
 // Direct jumps that sound like the transit beam (the Pod/Concourse pads and
@@ -2538,9 +2636,14 @@ function flySurvey(dt, t) {
 
 function engageGalaxyJump(sel) {
   if (!sel?.item || !controls || fade || shuttle?.warp || shuttle?.autopilot) return;
+  const gen = beginPendingAction();
   if (!starship || !galaxyMap || !shuttle) {
     Promise.all([ensureExterior(), ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(
-      () => engageGalaxyJump(sel),
+      () => {
+        if (!isCurrentAction(gen)) return;
+        if (!sel?.item || !controls || fade || menu?.titleOpen || !starship || !galaxyMap || !shuttle || shuttle.warp || shuttle.autopilot) return;
+        engageGalaxyJump(sel);
+      },
       (err) => {
         console.warn('Galaxy jump load failed:', err);
         ui.flash('Could not load orbital systems — try again.');
@@ -2670,6 +2773,7 @@ function goTo(dest) {
   if (dest === 'ship' || dest === 'fly') ship.ensureClassLoaded(settings.shipClass);
   if (targetExterior) triggerExteriorAssets();
   if (fade) return;
+  const gen = beginPendingAction();
 
   const teleport = () => {
     if (controls.mode === 'drive' || controls.mode === 'fly') controls.setMode('walk');
@@ -2710,7 +2814,17 @@ function goTo(dest) {
     ui.flash('Transit failed — could not load destination. Try again.');
   };
   if (aboard !== targetAboard) startFade(teleport, ready, { onError: onTransitFail });
-  else if (ready) ready.then(teleport, onTransitFail);
+  else if (ready) {
+    ready.then(() => {
+      if (!isCurrentAction(gen)) return;
+      if (fade || menu?.titleOpen || storage.writeLocked || positionRestore.blocked) return;
+      if ((controls.pos.y > ABOARD_AT) !== aboard) return;
+      if (controls.mode === 'fly' && shuttle && !shuttle.landed && dest !== 'fly') return;
+      if (targetExterior && !exteriorLoaded) return;
+      if (targetAboard && !starship) return;
+      teleport();
+    }, onTransitFail);
+  }
   else teleport();
 }
 
@@ -2947,14 +3061,15 @@ function claimDiscovery(done, give) {
   return result;
 }
 
-function registerExteriorInteractables() {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes }) {
   if (!interactables) return;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
   };
-  if (gear) {
-    for (const c of gear.caches) {
+  if (extGear) {
+    for (const c of extGear.caches) {
       addItem({
         id: `cache-${c.id}`,
         pos: new THREE.Vector3(c.x, c.y + 0.6, c.z),
@@ -2965,7 +3080,7 @@ function registerExteriorInteractables() {
       });
     }
   }
-  if (fauna) {
+  if (extFauna) {
     const listen = { strider: { radius: 9, maxDist: 48, near: 12 }, skyray: { radius: 8, maxDist: 78, near: 12 }, glimmer: { radius: 1.6, maxDist: 9 } };
     const _gaze = new THREE.Vector3();
     for (const song of SONGS) {
@@ -2979,10 +3094,10 @@ function registerExteriorInteractables() {
       });
     }
   }
-  if (frontier) {
+  if (extFrontier) {
     addItem({
       id: 'obsidianMonolith',
-      pos: frontier.monolithPos,
+      pos: extFrontier.monolithPos,
       radius: 4.5, maxDist: 12, realm: 'surface',
       label: 'AWAKEN OBSIDIAN MONOLITH', action: 'AWAKEN',
       onInteract: () => {
@@ -3013,7 +3128,7 @@ function registerExteriorInteractables() {
     });
     addItem({
       id: 'sunkenObservatory',
-      pos: frontier.observatoryPos,
+      pos: extFrontier.observatoryPos,
       radius: 3.4, maxDist: 10.5, realm: 'surface',
       label: 'SYNC SUNKEN OBSERVATORY ASTROLABE', action: 'CHART',
       onInteract: () => {
@@ -3039,10 +3154,10 @@ function registerExteriorInteractables() {
       },
     });
   }
-  if (biomes) {
+  if (extBiomes) {
     addItem({
       id: 'wreckSalvage',
-      pos: biomes.wreckSalvagePos,
+      pos: extBiomes.wreckSalvagePos,
       radius: 2.6, maxDist: 6.5, realm: 'surface', modes: ['walk', 'drive'],
       enabled: () => !codex.wreckSalvaged,
       label: 'SALVAGE KSS ALBATROSS CARGO POD', action: 'SALVAGE',
@@ -4731,7 +4846,7 @@ function registerServiceWorker() {
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
     else setTimeout(run, 200);
   };
-  keepOffline(navigator.serviceWorker, listUrls, (run) => {
+  swRecovery = keepOffline(navigator.serviceWorker, listUrls, (run) => {
     requestAnimationFrame(() => requestAnimationFrame(() => scheduleIdle(run)));
   });
 }
@@ -5364,10 +5479,10 @@ function stepSimulation(dt, fadeDt, t) {
   if (!exteriorTriggered && (controls.zone === 'airlock' || inOpen())) {
     triggerExteriorAssets();
   }
-  if (!starship && !orbitalPromise && (camera.position.y > 120 || (controls.mode === 'fly' && shuttle && !shuttle.landed))) {
+  if (!starship && !orbitalLoader.isPending() && (camera.position.y > 120 || (controls.mode === 'fly' && shuttle && !shuttle.landed))) {
     loadOrbital();
   }
-  if (!trophies && !trophiesPromise && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
+  if (!trophies && !trophiesLoader.isPending() && roomGroup?.visible && Math.hypot(controls.pos.x - TROPHY_POS.x, controls.pos.z - TROPHY_POS.z) < 4.5) {
     loadTrophies();
   }
 

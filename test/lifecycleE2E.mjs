@@ -888,15 +888,32 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
         await ev(`getComputedStyle(${table}).overflowY === '${tableScrolls ? 'auto' : 'visible'}'
           && getComputedStyle(${table}).overscrollBehaviorY === '${tableScrolls ? 'contain' : 'auto'}'`));
       for (const code of ['ArrowDown', 'PageDown']) {
-        // Finish Chromium's animated key scroll before resetting the region
-        // or resizing to the next layout.
-        await ev(`window.__pauseScrollEnded = false;
-          ${scrollRegion}.addEventListener('scrollend', () => { window.__pauseScrollEnded = true; }, { once: true });`);
+        // Record the actual trusted key after Menu's handler runs. The intended
+        // direct scroll must reach its bounded destination on that same event,
+        // not depend on compositor animation or a delayed scrollend event.
+        const otherRegion = tableScrolls ? "document.getElementById('pauseMenu')" : table;
+        const before = await ev(`(() => {
+          const region = ${scrollRegion}, other = ${otherRegion};
+          const state = { top: region.scrollTop, other: other.scrollTop,
+            max: region.scrollHeight - region.clientHeight, height: region.clientHeight };
+          window.__pauseKeyScroll = null;
+          ${table}.addEventListener('keydown', (e) => {
+            window.__pauseKeyScroll = { key: e.key, trusted: e.isTrusted, prevented: e.defaultPrevented,
+              top: region.scrollTop, other: other.scrollTop, focus: document.activeElement?.id };
+          }, { once: true });
+          return state;
+        })()`);
         await key(code);
-        await waitFor(`window.__pauseScrollEnded && ${scrollRegion}.scrollTop > 0`, `${code} to scroll ${scroller} at ${viewport}`);
+        const after = await ev('window.__pauseKeyScroll');
+        const step = code === 'ArrowDown' ? 40 : Math.max(1, before.height - 40);
+        const expected = Math.min(before.max, before.top + step);
         check(`lifecycle: ${code} scrolls ${scroller} with Pause Controls focused at ${viewport}`,
-          (await focused()) === 'pauseControls', await focused());
+          before.top === 0 && expected > 0 && after?.key === code && after.trusted && after.prevented
+            && after.top === expected && after.other === before.other && after.focus === 'pauseControls'
+            && (await focused()) === 'pauseControls',
+          JSON.stringify({ before, after, expected }));
         await ev(`${scrollRegion}.scrollTop = 0`);
+        await waitFor(`${scrollRegion}.scrollTop === 0`, `reset ${scroller} before next key at ${viewport}`);
         await waitForFrames();
       }
       if (drawer) {
