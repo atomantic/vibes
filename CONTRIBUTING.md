@@ -29,8 +29,8 @@ to pick up than big ones.
 3. Run `npm run check`, `npm run verify:site`, and `npm test` and make sure all
    three pass. With hooks installed, `.githooks/pre-commit` validates staged
    `.editorconfig` rules across non-binary text files, syntax-checks staged
-   `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`, `.css`, `.py`, `*.sh`, and
-   `.githooks/*` files, and enforces executable mode (`100755`) on
+   `.js`, `.mjs`, `.cjs`, `.json`, `.webmanifest`, `.css`, `.py`, `.yml`,
+   `.yaml`, `*.sh`, and `.githooks/*` files, and enforces executable mode (`100755`) on
    `.githooks/*` on POSIX platforms. `.githooks/pre-push` matches CI by running
    `npm run check` and `npm run verify:site` on feature branches and
    `npm run check`, `npm run verify:site`, and `npm test` before pushes to `main`.
