@@ -35,7 +35,7 @@ const toon = new Toon();
 const mats = createMaterials(toon);
 const scene = new THREE.Scene();
 const props = new Builder();
-const outside = buildOutside(scene, { mats, rng: rng(4242), props });
+const outside = await buildOutside(scene, { mats, rng: rng(4242), props });
 
 const isVisibleInTree = (obj) => {
   for (let p = obj; p; p = p.parent) if (!p.visible) return false;
