@@ -5906,7 +5906,7 @@ function updateSurface(dt, t) {
           ui.showToast(
             data.state === 'storm' ? '⚡ CRYSTAL STORM ACTIVE' : '⚡ ION SQUALL INCOMING',
             data.state === 'storm'
-              ? 'Supercharged atmosphere: +55% jetpack efficiency & +50% mining yield!'
+              ? `Supercharged atmosphere: +${weather.peakBonusPct.jetpack}% jetpack efficiency & +${weather.peakBonusPct.mining}% mining speed!`
               : 'Charged dust rising across Serath · jetpack & mining bonuses active.',
             data.state === 'storm' ? 'amber' : 'cyan',
           );
@@ -6472,6 +6472,7 @@ function loop(now) {
       arcadeMedals: skyRun?.medalStats?.() ?? null,
       weatherState: weather?.state ?? 'clear',
       weatherIntensity: weather?.intensity ?? 0,
+      weatherPeakPct: weather?.peakBonusPct,
     });
 
     camera.updateMatrixWorld();

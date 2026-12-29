@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { clamp, damp } from './util.js';
 
 export const WEATHER_MODES = ['auto', 'clear', 'squall', 'storm'];
+// Bonus fraction each multiplier adds at full storm intensity, before Choir Attunement.
+const STORM_BONUS = { jetpack: 0.55, mining: 0.5, dash: 0.35 };
 const STREAK_COUNT = 380;
 const SPLASH_COUNT = 120;
 const MIST_COUNT = 44;
@@ -223,9 +225,14 @@ export class SerathWeather {
   }
 
   // Gameplay multipliers active during Ion Squalls & Crystal Storms (amplified by Choir Attunement skill)
-  get jetpackMul() { return 1 + this.intensity * 0.55 * this.skillBonus; }
-  get miningMul() { return 1 + this.intensity * 0.5 * this.skillBonus; }
-  get dashMul() { return 1 + this.intensity * 0.35 * this.skillBonus; }
+  get jetpackMul() { return 1 + this.intensity * STORM_BONUS.jetpack * this.skillBonus; }
+  get miningMul() { return 1 + this.intensity * STORM_BONUS.mining * this.skillBonus; }
+  get dashMul() { return 1 + this.intensity * STORM_BONUS.dash * this.skillBonus; }
+  // Full-storm percentages for UI text; intensity is still ramping when a storm is announced.
+  get peakBonusPct() {
+    const pct = (bonus) => Math.round(bonus * this.skillBonus * 100);
+    return { jetpack: pct(STORM_BONUS.jetpack), mining: pct(STORM_BONUS.mining) };
+  }
   get label() {
     if (this.intensity >= 0.72) return 'CRYSTAL STORM';
     if (this.intensity >= 0.25) return 'ION SQUALL';

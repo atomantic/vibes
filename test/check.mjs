@@ -1563,7 +1563,7 @@ await withFixture(
   const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-staged-parity-'));
   try {
     const g = (args, opts = {}) =>
-      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', ...args], {
         cwd: gitRoot,
         encoding: 'utf8',
         ...opts,
