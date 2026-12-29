@@ -425,6 +425,10 @@ export class Codex {
         for (const id of this.visitedSystems) {
           if (id !== 'solis-iv') return true;
         }
+      } else if (k === 'zones') {
+        for (const id of this.zones) {
+          if (id !== 'bay') return true;
+        }
       } else if (this[k].size > 0) {
         return true;
       }
