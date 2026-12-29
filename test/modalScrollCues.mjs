@@ -690,10 +690,15 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     pause.clientHeight = pause.scrollHeight;
     assert.equal(send('PageDown'), false, 'non-overflowing dialogs leave native input alone');
 
-    // Title Controls uses the same deterministic scroll handler with #titleScreen fallback.
+    // Title Controls uses the same deterministic scroll handler scoped to visible show-controls state.
     overflowY = 'auto';
+    const titleClasses = new Set(['show-controls']);
     const titleTable = fakeScrollable({ scrollHeight: 900, clientHeight: 500 });
-    const titleSheet = { ...fakeScrollable({ scrollHeight: 900, clientHeight: 400 }), hidden: false };
+    const titleSheet = {
+      ...fakeScrollable({ scrollHeight: 900, clientHeight: 400 }),
+      hidden: false,
+      classList: { contains: (c) => titleClasses.has(c) },
+    };
     const titleMenu = Object.assign(Object.create(Menu.prototype), { _titleControlsEl: titleTable, titleEl: titleSheet });
     const sendTitle = (key, extra = {}) => {
       let prevented = false;
@@ -711,6 +716,11 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     assert.equal(titleSheet.scrollTop, 0, 'inner #titleControls scroll keeps #titleScreen still');
     assert.equal(sendTitle('Home'), true);
     assert.equal(titleTable.scrollTop, 0);
+    titleClasses.delete('show-controls');
+    assert.equal(sendTitle('PageDown'), false, 'closed Title Controls cannot consume a key');
+    assert.equal(titleTable.scrollTop, 0);
+    assert.equal(titleSheet.scrollTop, 0);
+    titleClasses.add('show-controls');
     titleSheet.hidden = true;
     assert.equal(sendTitle('PageDown'), false, 'hidden title screen cannot consume a key');
     titleSheet.hidden = false;
@@ -718,6 +728,8 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     assert.equal(sendTitle('PageDown'), true, 'overflow-visible #titleControls falls back to #titleScreen');
     assert.equal(titleTable.scrollTop, 0);
     assert.equal(titleSheet.scrollTop, 360);
+    assert.equal(sendTitle('End'), true);
+    assert.equal(titleSheet.scrollTop, 500, 'clamped to exact max scroll of #titleScreen');
   } finally {
     globalThis.getComputedStyle = origStyle;
   }

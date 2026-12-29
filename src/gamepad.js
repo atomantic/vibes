@@ -118,13 +118,12 @@ function travel(button) {
   return button.value < 0.04 ? 0 : Math.min(1, button.value);
 }
 
-// Pick the first visible, overflowing scroll candidate inside root, falling back to root.
+// Pick the first overflowing scroll candidate inside root, falling back to root.
 function findScroller(root, selectors) {
   if (!root) return null;
   for (const selector of selectors) {
     const el = root.querySelector?.(selector);
-    if (el && !el.hidden && el.offsetParent !== null && el.checkVisibility?.() !== false
-        && el.scrollHeight > el.clientHeight) return el;
+    if (el && el.scrollHeight > el.clientHeight) return el;
   }
   return root;
 }

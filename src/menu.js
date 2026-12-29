@@ -210,7 +210,8 @@ export class Menu {
   }
 
   _handleTitleControlsKeydown(e) {
-    this._handleControlsKeydown(e, this._titleControlsEl, this.titleEl, this.titleOpen);
+    const isOpen = this.titleOpen && Boolean(this.titleEl?.classList?.contains('show-controls'));
+    this._handleControlsKeydown(e, this._titleControlsEl, this.titleEl, isOpen);
   }
 
   _handlePauseControlsKeydown(e) {
