@@ -117,6 +117,26 @@ export class Menu {
       }
     });
     this._pauseControlsEl = $('pauseControls');
+    // Scroll the active Pause Controls container directly. Native animated
+    // keyboard scrolling can stall behind expensive WebGL frames (mirroring
+    // codexBody in src/ui.js).
+    this._pauseControlsEl?.addEventListener('keydown', (e) => {
+      const el = this._pauseControlsEl;
+      if (e.target !== el || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const tableScrolls = el.scrollHeight > el.clientHeight
+        && (typeof getComputedStyle !== 'function' || getComputedStyle(el).overflowY !== 'visible');
+      const scroller = tableScrolls ? el : this.pauseEl;
+      if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return;
+      const page = Math.max(1, scroller.clientHeight - 40);
+      if (e.key === 'ArrowDown') scroller.scrollTop += 40;
+      else if (e.key === 'ArrowUp') scroller.scrollTop -= 40;
+      else if (e.key === 'PageDown') scroller.scrollTop += page;
+      else if (e.key === 'PageUp') scroller.scrollTop -= page;
+      else if (e.key === 'Home') scroller.scrollTop = 0;
+      else if (e.key === 'End') scroller.scrollTop = scroller.scrollHeight;
+      else return;
+      e.preventDefault();
+    });
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
     window.addEventListener('resize', this._syncPauseControlsFade);
