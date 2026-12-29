@@ -911,6 +911,9 @@ function makeDomError(name, message = name) {
   const emptyRes = svc.restoreCorrupt(emptySave);
   assert.equal(emptyRes.ok, false, 'empty expedition save rejected by default');
   assert.equal(emptyRes.error, 'empty-save');
+  const resetLabel = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+    .match(/id="titleRecoveryReset"[^>]*>([^<]+)</)[1].replace('&amp;', '&');
+  assert.ok(emptyRes.message.includes(`"${resetLabel}"`), 'empty-save message names the banner button');
   assert.equal(svc.writeLocked, true, 'write lock stays active on empty save');
   assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt original preserved on empty save');
   assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup preserved on empty save');

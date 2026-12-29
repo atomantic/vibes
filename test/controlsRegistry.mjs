@@ -152,6 +152,16 @@ function lookTouchRow(rows) {
   assert.doesNotMatch(ui, /Panel\s*\(<strong>I<\/strong>\)|Panel \(I\)/, 'src/ui.js has no Panel (I) jargon');
 }
 
+// On a DualSense the touchpad opens a different map in flight, so the Hub's
+// controller cards must not give both maps the same label.
+{
+  const values = getHubControlCards('controller', 'playstation')
+    .flatMap((c) => c.rows)
+    .filter((r) => r.action === MENU_LABELS.galaxyMap || r.action === MENU_LABELS.surveyMap)
+    .map((r) => r.value);
+  assert.deepEqual(values, ['Touchpad in flight', 'Touchpad on surface']);
+}
+
 // 6. Absence of keyboard/mouse copy in touch hints and touch controls
 {
   const DESKTOP_COPY = /\b(?:WASD|LMB|RMB|Space|Shift|Esc|Enter|Tab|Mouse|Click|Double-click|Scroll|Press|Arrow)\b|←\/→|\[[A-Z?]\]/;

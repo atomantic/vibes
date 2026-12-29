@@ -870,7 +870,7 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
       ok: false,
       hasProgress: false,
       error: 'empty-save',
-      message: 'Backup contains no valid expedition progress. Use "Reset save" if you want to start fresh.',
+      message: 'Backup contains no valid expedition progress. Use "Clear & start fresh" if you want a new expedition.',
     };
   }
   return { ok: true, hasProgress, error: null, message: null };

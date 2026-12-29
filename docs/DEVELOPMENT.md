@@ -27,7 +27,7 @@ npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell
 npm run verify:site   # build _site/, verify referenced assets & stamped sw.js (no Chrome)
 npm test              # unit tests (Node + Python) + full playthrough in headless Chrome
 npm run test:unit     # Node + Python unit tests only (no Chrome)
-npm run test:e2e      # headless Chrome playthrough only
+npm run test:e2e      # all six headless Chrome suites, no unit tests
 npm run test:headed   # the playthrough in a visible window
 ```
 
@@ -100,7 +100,6 @@ Test runs are muted. Add `--audio` to hear one, for example
 `node test/speedrun.mjs --headed --audio`. The full playthrough also fails if
 any geometry clips within 0.5 m in front of a screen.
 
-
 GitHub Actions runs parallel CI jobs on every pull request and on pushes to
 `main` that change files outside the `paths-ignore` list in
 [the workflow](../.github/workflows/ci.yml) (docs, media and issue templates
@@ -109,7 +108,9 @@ are skipped): `unit` (`npm run check`, `npm run verify:site`, and
 sharded across `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`, and
 `skyrun-fault` (`skyrun,startup-fault`). The stable `e2e` aggregate fails
 if any shard fails, skips or cancels. On pushes to `main`, `deploy` waits for
-`unit`, all shards and the aggregate to pass.
+`unit`, all shards and the aggregate to pass. The `check-deploy-freshness` job
+then skips the deploy if `main` has already moved on to a newer commit that
+changes anything outside `paths-ignore`; that commit's own run deploys instead.
 Locally, run all six browser suites with `npm run test:e2e`, or isolate one
 or more suites with `npm run test:e2e -- --suite <name>` (accepting `all` or
 comma-separated `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`,
@@ -164,7 +165,8 @@ styles.css        UI, compass, reticle, codex & photo-mode styling
 serve.js          zero-dependency static dev server
 src/main.js       bootstraps renderer, builds world, runs loop & interactions
 src/worldData.js  lightweight world constants and zone tables, so boot avoids heavy modules
-src/warmup.js     frame-budgeted shader warmup queue
+src/warmup.js     frame-budgeted warmup queue for shaders and distant sky textures
+src/actionLock.js  keyed lock that ignores a repeated async action until the first one settles
 src/optionalView.js  load-once wrapper and fallback status for optional UI modules
 src/positionRestore.js  locks input and saving until a saved position is restored
 src/glbLoader.js  loads the committed glTF models in src/assets/
@@ -172,6 +174,7 @@ src/assets/       Blender-built exosuit and ship models used by the game
 scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender
 scripts/build_ships_glb.py    builds the three ship models in src/assets/
 src/builder.js    toon material factory (halftone shader) and geometry merger
+src/lightPool.js  fixed-size point-light pool, so the number of visible lights never changes
 src/materials.js  violet & starship toon/emissive palette
 src/textures.js   procedural canvas textures: speckle, decals, emblem, motes, cloud wisps
 src/screens.js    throttled live canvas displays, nameplates & deck directories
@@ -193,8 +196,6 @@ src/dawn.js       the finale, seen from outside the ship
 src/story.js      every line PIP-1 and the crew say (text only)
 src/comms.js      captions and chapter cards, on the game clock
 src/companion.js  PIP-1 as company: what it says next, and showing the way on the first day
-src/optionalView.js  terminal loading and visible fallback states for optional modules
-src/positionRestore.js  saved expedition position restoration
 src/guide.js      where the goal marker points: the router over doors, stairs, lift and pads, and the way round a hull (pure)
 src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
 src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
@@ -207,7 +208,9 @@ src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-P
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
 src/outside.js    terrain, mesas, road, mining camp, crystals, the Choir Spire, the Piezo Cavity, the Meridian Lens, the Windvane, the Sundial, the Stillwater Lagoon shore cup, the Driftstones, the Dusk Gate, the Wayside Shelter, the Dry Well, the Pale Crag, the Amber Cairn, the Gale Horn, the Windharp, the Hollow Spire, the Dust Bell, the Hearth, the Sunstalk, the Survey Kite, the Starwell, the Hourglass, the Sage Tree, the Glowcap Ring, the Moth Roost, the Compass, the Orrery, the Lantern Post, the Chime Tree, the Fossil Ribcage, twilight sky rig
-src/field.js      bakes where meadows grow and how high the rock stands into rasters
+src/field.js      bakes where meadows grow and how high the rock stands into rasters, in a worker when it can
+src/fieldCore.js  terrain height and field-baking math without three.js, shared by the page and the worker
+src/fieldWorker.js  Web Worker that runs the field bake during boot
 src/obstacleIndex.js  spatial index for nearby collision obstacles
 src/flora.js      instanced meadow grass and lantern stalks, wind, trails and the glow a radar pulse sends through them
 src/sunShadow.js  one sun shadow map that follows the camera
@@ -242,6 +245,7 @@ src/wardens.js    the sentries (and Sovereign Vault Warden Overlord boss) that g
 src/wardenFields.js   vault mechanisms and Sovereign shockwave
 src/kitHud.js     toolbelt, shield, pickup ticker, damage and heat
 src/worldMap.js   the survey map and its song tracker
+src/labelSolver.js  places labels clear of each other on the survey and galaxy maps
 src/landmarks.js  one table per surface landmark: milestone, prompt, cue, flashes, shimmer, update args and hum (main.js wires them all from it)
 src/space.js      asteroid belt (with crystalline ore asteroids), interactive derelict relay, visitable Vespera Shard moonlet & Cryo-Comet Halcyon, stars, Serath orbit
 src/spaceMining.js Ibis-7 twin pulse cannon, asteroid & Raider target lock, fracture shards & Field Pack harvesting
@@ -259,7 +263,6 @@ src/post.js       normal/depth pass plus ink, masked bloom, vignette, exposure, 
 src/controls.js   walking, seated view, vehicle modes, storey-aware collision
 src/controlsRegistry.js  control labels, menu names and input-aware hint strings
 src/ui.js         panel, reticle, compass, zone banner, codex modal, touch HUD
-src/notifications.js  game-clock HUD notice timing, priorities and photo capture
 src/audio.js      Web Audio mixer, room reverb, generated beds, footsteps, synth pad and cue routing
 src/soundscape.js demand loading, scene transitions, music levels, looping beds and foley playback
 src/sound/        optional music, environmental loops and a mono effects reel
@@ -285,8 +288,6 @@ src/circuitMedal.js  Rover Circuit medal thresholds and lookup (pure, shared by 
 src/speedrun.js   in-page automated playthrough used by the test runner
 src/util.js       seeded RNG and value noise
 src/offline.js    registers sw.js and sends it the loaded files, again when a new worker takes over
-src/warmup.js     renderer and shader warmup before play
-src/worldData.js  shared world locations and survey data
 sw.js             network-first service worker for offline play (revalidates every file)
 vendor/three/     bundled three.js 0.170 (MIT)
 ```

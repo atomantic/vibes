@@ -139,8 +139,9 @@ glass gong.
 - **A soundtrack that follows you.** Hear glass and piano in Kestrel,
   picked guitar on the plains, strings in orbit and a breakbeat in Sky Run.
   Set music, ambience and effects separately in the Command Hub's **Settings** tab.
-  Geometry, textures, lighting and spatial audio are generated in code.
-  The game loads original recordings as you explore.
+  Geometry, textures, lighting and spatial audio are generated in code, apart
+  from the Blender-built suit and ships. The game loads original recordings as
+  you explore.
 - **A short campaign.** *Operation Harmonic Dawn* has seven chapters, a Field
   Survey Codex to fill in, and milestones to earn. PIP-1 talks you through it, and
   a marker leads to the next goal, indoors, outdoors and in orbit.
@@ -153,7 +154,8 @@ glass gong.
 
 <https://adameivy.com/solistation/>
 
-Every push to `main` that passes CI is deployed there with GitHub Pages.
+Pushes to `main` that change the game are deployed there with GitHub Pages once
+CI passes. A commit is skipped if a newer change has already landed by then.
 
 ## Play it locally
 
@@ -190,8 +192,8 @@ because it uses ES modules. `npm run dev` does that with no packages to download
 | Arrow keys | Look | Drive and steer | Turn and pitch | Look |
 | N | Survey map | Survey map | Survey map | Survey map |
 | Space / Shift | Jump, hold to fly / run | Jump (Space) / boost (Shift) | Climb / descend | Up / down |
-| 1 2 3 | Draw or holster a tool | | Fire / missiles (1 / 2) | |
-| 4 (hold) | Aim or scan with visor outdoors | | | |
+| 1 2 3 | Draw or holster a tool | Turret (1) | Fire / missiles (1 / 2) | |
+| 4 or Alt (hold) | Aim or scan with visor outdoors | | Missiles (Alt) | |
 | Left / right mouse | Fire / aim | Turret (left) | Fire / missiles | |
 | Z / C | Dash / slide or slam | | Roll / swap weapon | |
 | R / X | Vent or cycle / use tool | Drift (X) | Boost / brake | |
