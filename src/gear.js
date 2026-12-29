@@ -27,6 +27,7 @@ const HALO_COOL = new THREE.Color(0x7ff0ff), HALO_HOT = new THREE.Color(0xffaa44
 const VAULT_CALM = new THREE.Color(0xd96858), VAULT_WARY = new THREE.Color(0xffc864);
 const VAULT_HOSTILE = new THREE.Color(0xff3d4a), VAULT_CLEARED = new THREE.Color(0x7fffe0);
 const glow = (color, extra = {}) => new THREE.MeshBasicMaterial({ color, fog: false, ...extra });
+const boltFlow = (controls, crit) => crit ? 1 + (controls?.parkourFlow || 0) * 0.08 : 1;
 
 // Mining speed bonus when feathering the beam in its thermal sweet spot.
 export function beamHeatBonus(heat) {
@@ -89,7 +90,7 @@ export class Gear {
     this.shield = this.shieldMax = 100;
     this.sinceHit = 99;
     this._owed = 0; this._cool = 0; this._hum = 0; this._was = false; this._kick = 0; this._draw = 0; this._aimT = 0; this._fullT = 0; this._arcT = 0; this._lanceCool = 0; this._wasAds = false; this._overclockT = 0;
-    this.aim = null; // { deposit | warden | reach }
+    this.aim = null; // { deposit | warden | raider | barrel | reach }
     this.hook = { state: 'idle', at: new THREE.Vector3(), to: new THREE.Vector3(), dir: new THREE.Vector3(), out: 0, miss: false, warden: null };
 
     this.fx = new WeaponFx(scene, reducedMotion, { lightPool });
@@ -777,13 +778,23 @@ export class Gear {
   _assistAim() {
     const eye = this.camera.position;
     const lock = this.wardens.hit(eye, this._dir, 60, 0.075);
-    if (!lock || this.wardens.hit(eye, this._dir, 60)) return;
-    const point = lock.crit ? eyePos(lock.warden, this._v) : lock.warden.pos;
+    const raid = this.encounters?.hit(eye, this._dir, lock?.t ?? 60, 0.055);
+    if (raid?.barrel || !(raid || lock) || this.wardens.hit(eye, this._dir, 60)) return;
+    const direct = this.encounters?.hit(eye, this._dir, 60);
+    if (direct?.barrel || direct?.crit || (direct && direct.foe !== raid?.foe)) return;
+    let point;
+    if (raid) {
+      // Help a near miss on the bright core while the attack is winding
+      // up. A deliberate body shot outside that small cone stays put.
+      point = this.encounters.eye(raid.foe, this._v);
+      if (direct && (!raid.foe.charge || this._at.subVectors(point, eye).cross(this._dir).length() > raid.foe.spec.eyeR + 0.32)) return;
+    } else point = lock.crit ? eyePos(lock.warden, this._v) : lock.warden.pos;
     const aim = this._w.subVectors(point, eye);
     const dist = aim.length();
     aim.normalize();
     if (this._raySurface(eye, aim, dist) < dist || this.cover(eye, aim, dist) || this.deposits.hit(eye, aim, dist, this._at)) return;
     if (this._reach(dist) < dist || this.deposits.hit(eye, this._dir, dist, this._at)) return;
+    if (this.worldEvents?.hitGeodeRay?.(eye, this._dir, dist) || this.worldEvents?.hitGeodeRay?.(eye, aim, dist)) return;
     this._dir.copy(aim);
   }
 
@@ -796,6 +807,11 @@ export class Gear {
     const foe = this.wardens.hit(this.camera.position, this._dir, wall);
     const depRange = foe ? foe.t : (tool === 'multitool' && wall === maxRange ? wall + 1 : wall);
     const dep = this.deposits.hit(this.camera.position, this._dir, depRange, this._at);
+    if (tool === 'blaster' && this.encounters) {
+      const limit = dep ? this._at.distanceTo(this.camera.position) : depRange;
+      const raid = this.encounters.hit(this.camera.position, this._dir, limit);
+      if (raid && !this.worldEvents?.hitGeodeRay?.(this.camera.position, this._dir, raid.t)) return { wall, raid };
+    }
     return { wall, foe: dep ? null : foe, dep };
   }
 
@@ -809,8 +825,17 @@ export class Gear {
       const dist = this._reach(this.hookRange, 1.5);
       this.aim = { reach: dist < Infinity, dist: dist < Infinity ? Math.round(dist) : null };
     } else if (this.tool === 'blaster' || this.tool === 'multitool') {
-      const { foe, dep } = this._targetOnRay(this.tool);
-      if (dep) {
+      const { foe, dep, raid } = this._targetOnRay(this.tool);
+      if (raid?.barrel) {
+        this.aim = { barrel: raid.barrel, blast: raid.blast, dist: Math.round(raid.t) };
+      } else if (raid?.foe) {
+        const f = raid.foe;
+        this.aim = {
+          raider: f, name: f.spec.name, dist: Math.round(raid.t),
+          hp: Math.ceil(f.hp), maxHp: f.maxHp, state: 'hostile',
+          core: raid.crit, charging: f.charge > 0, stagger: f.stagger > 0,
+        };
+      } else if (dep) {
         if (this.tool === 'multitool') this.aim = { deposit: dep, item: dep.item, share: this.deposits.share(dep), hot: this.heat >= BEAM_SWEET && !this.jammed, dist: Math.round(this.camera.position.distanceTo(this._at)) };
       } else if (foe) {
         const w = foe.warden;
@@ -940,6 +965,7 @@ export class Gear {
       this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
       this.hud?.hitMark?.(true);
     } else if (encHit?.foe) {
+      this._aimT = 0;
       const dmg = Math.round(this.boltDamage * mult);
       const dealt = this.encounters.damage(encHit.foe, dmg, { crit: Boolean(encHit.crit), element: this.frame?.element || 'solar', dir: this._dir });
       this.hud?.hitMark?.(Boolean(encHit.crit));
@@ -1003,7 +1029,11 @@ export class Gear {
     const shot = { frame, damage };
     const eye = this.camera.position, wall = this._reach(90, 1.2);
     const foe = this.wardens.hit(eye, this._dir, Math.min(90, wall));
-    const far = foe ? foe.t : Math.min(70, wall);
+    // Converge the barrel on the selected contact even at arm's length.
+    // Aiming 70 m past a nearby hunter makes a centred core shot miss.
+    const raid = this.encounters?.hit(eye, this._dir, foe?.t ?? Math.min(90, wall));
+    const far = raid?.t ?? foe?.t ?? Math.min(70, wall);
+    const movingTarget = raid ? raid.foe : foe?.warden;
     const muzzles = this.models?.blaster.userData.muzzles;
     if (frame.pellets > 1) {
       this._v.crossVectors(this._dir, UP);
@@ -1024,7 +1054,7 @@ export class Gear {
           .multiplyScalar(this.hand.scale.x).applyQuaternion(this.hand.quaternion));
       }
       b.dir.copy(this._dir).multiplyScalar(far).add(eye);
-      if (foe) b.dir.addScaledVector(foe.warden.vel, far / frame.speed);
+      if (movingTarget) b.dir.addScaledVector(movingTarget.vel, far / frame.speed);
       b.dir.sub(b.pos).normalize();
       if (b.dir.dot(this._dir) < 0.1) b.dir.copy(this._dir);
       if (i < (muzzles?.length ?? 1)) {
@@ -1046,7 +1076,7 @@ export class Gear {
 
   _strike(shot, warden, crit, dir) {
     const el = shot.frame.element || 'solar';
-    const flowBonus = crit ? (1 + (this.controls?.parkourFlow || 0) * 0.08) : 1;
+    const flowBonus = boltFlow(this.controls, crit);
     let extraMul = 1;
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
     let cryoShatter = false;
@@ -1152,7 +1182,7 @@ export class Gear {
     const nearest = dep ? b.pos.distanceTo(this._at) : foe ? foe.t : travel;
     const geoHit = this.worldEvents?.hitGeodeRay?.(b.pos, b.dir, nearest);
     const encLimit = geoHit ? geoHit.t : nearest;
-    const encHit = this.encounters?.hit?.(b.pos, b.dir, encLimit, 0.08) || null;
+    const encHit = this.encounters?.hit?.(b.pos, b.dir, encLimit) || null;
     if (encHit || geoHit || dep || foe || cover || groundHit <= step) {
       this.fx?.residue(b.pos, b.dir, encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
@@ -1161,7 +1191,9 @@ export class Gear {
       this.hud?.hitMark?.(true);
     } else if (encHit?.foe) {
       b.pos.addScaledVector(b.dir, encHit.t);
-      const dealt = this.encounters.damage(encHit.foe, shot.damage, { crit: Boolean(encHit.crit), element: shot.frame.element || 'solar', dir: b.dir });
+      this._aimT = 0;
+      const damage = shot.damage * boltFlow(this.controls, encHit.crit);
+      const dealt = this.encounters.damage(encHit.foe, damage, { crit: Boolean(encHit.crit), element: shot.frame.element || 'solar', dir: b.dir });
       this.impact(b.pos, b.dir, shot.frame.id, null, encHit.crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
       this.hud?.damagePop?.(dealt, { crit: Boolean(encHit.crit), element: shot.frame.element || 'solar', worldPos: b.pos, camera: this.camera });
       if (!shot.hit) {

@@ -1181,6 +1181,24 @@ vaults are on the Survey Map.
 
 Tools work on foot and outdoors; elsewhere they stay holstered.
 
+**Frontier raids.** Once you have the blaster, watch for drop pods beyond
+Kestrel. Jackals and Stalkers leap at the red circle. A Goliath fires down
+the line. All three commit to the marked spot, so a sidestep or solid cover
+can save your shield. You can also turn an attack to your advantage.
+
+- Shoot the glowing core during the windup to stun the attacker and
+  recover one dash charge.
+- Dash into the hit just before impact (**Z**, **RB** / **R1** or **DASH**).
+  A perfect dash absorbs one strike and gives you two seconds of Overclock
+  for 40% more blaster damage.
+- Chain a slide into a jump and follow it with a dash to build **Flow**.
+  Keep moving before the bar runs out. At five stacks, critical hits deal
+  40% extra damage.
+
+Retreat to within 45 m of Kestrel to break contact. Stay there for 2.4
+seconds and the squad withdraws. You keep what you collected and forgo
+the wave reward.
+
 **Warm Wings.** Jet northwest of Kestrel to the Fungal Grove. Look for amber
 moths above the three highest mushroom caps. Fly past the rim before climbing
 and land on each marked cap in any order. Each first landing refills your

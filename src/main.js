@@ -2482,18 +2482,29 @@ const exteriorLoader = createModuleLoader(
           },
         });
         const nextEncounters = new FrontierEncounters(scene, {
-          mats,
+          mats, reducedMotion,
           ground: surfaceAtFn,
+          cover: (origin, dir, distance) => gear?.cover(origin, dir, distance),
           isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 3.5),
           onEvent: (ev, data) => {
             if (ev === 'podIncoming') {
-              ui.showToast('ORBITAL DROP-POD INCOMING', data.nightfall ? 'Nightfall predators detected · 2× loot!' : 'Raider squad entering atmosphere', data.nightfall ? 'cyan' : 'amber');
+              const dash = gamepad?.active ? PAD_GLYPHS[gamepad.profile].RB : isTouch ? 'DASH' : 'Z';
+              const tactic = controls.mode === 'drive' ? 'Steer clear of the red strike zone.' : `Shoot the glowing core to stop an attack. Press ${dash} at impact for Overclock.`;
+              ui.showToast(data.nightfall ? 'NIGHTFALL RAID · 2× LOOT' : 'ORBITAL DROP-POD INCOMING', tactic, data.nightfall ? 'cyan' : 'amber');
             } else if (ev === 'podImpact') {
               shake = Math.max(shake, 0.22);
               screenFlash = Math.max(screenFlash, 0.36);
               sound?.play(data.nightfall ? 'stalkerHowl' : 'dropPodImpact', { gain: 0.9 });
               gamepad?.rumble(0.55, 0.72, 180);
               exoFx?.triggerSlam(data.pos, 1.15);
+            } else if (ev === 'charge') {
+              sound?.play('wardenAlert', { at: data.pos, ref: 20, gain: 0.42, pitch: data.ranged ? 0.78 : 1.3 });
+            } else if (ev === 'interrupt') {
+              sound?.play('arcChain', { at: data.pos, ref: 24, gain: 0.88 });
+              const ready = Math.floor(controls.dashCharges);
+              controls.dashCharges = Math.min(controls.dashMax, controls.dashCharges + 1);
+              ui.showStyle('CORE BREAK', ready < controls.dashMax ? 'ATTACK STOPPED · +1 DASH' : 'ATTACK STOPPED', 'cyan');
+              gamepad?.rumble(0.22, 0.4, 75);
             } else if (ev === 'barrelBlast') {
               shake = Math.max(shake, 0.28);
               screenFlash = Math.max(screenFlash, 0.45);
@@ -2523,8 +2534,7 @@ const exteriorLoader = createModuleLoader(
               if (c > 0) kitHud?.gain?.('core', c);
               ui.showStyle(data.nightfall ? 'NIGHTFALL CLEARED' : 'RAID CLEARED', `+${20 * mult} GOLD · +${mult} CORE`, 'amber');
               refreshProgress();
-            } else if (ev === 'hitPlayer' && gear) {
-              gear.hurt(data.damage || 10);
+            } else if (ev === 'hitPlayer' && gear?.takeRaidHit(data.damage || 10)) {
               damagePulse = Math.min(1, damagePulse + 0.65);
             }
           },
@@ -6349,17 +6359,17 @@ function updateSurface(dt, t) {
     const outEnc = outside.group.visible && inOpen() && camera.position.y < SPACE_AT;
     encounters.update(awake && !fade && wardensInRealm ? dt : 0, t, {
       visible: outside.group.visible,
-      enabled: outEnc && !speedrunActive && (controls.mode === 'walk' || controls.mode === 'drive'),
+      enabled: outEnc && !speedrunActive && pack.has('blaster') && (controls.mode === 'walk' || controls.mode === 'drive'),
       anchor: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
       night,
       baseCount: baseBuild?.items.length ?? 0,
     });
     const ehud = document.getElementById('encounterHud');
     if (ehud) {
-      const est = encounters.getHudState();
+      const est = !controls.frozen && !ui.photoMode && !fade && (controls.mode === 'walk' || controls.mode === 'drive') ? encounters.getHudState(camera) : null;
       ehud.hidden = !est || !outEnc;
       if (est && outEnc) {
-        ehud.textContent = est.label;
+        if (ehud.textContent !== est.label) ehud.textContent = est.label;
         ehud.classList.toggle('night', Boolean(est.nightfall));
       }
     }

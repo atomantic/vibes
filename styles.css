@@ -1433,7 +1433,47 @@ kbd[hidden] { display: none; }
 .build-btn kbd { padding: 1px 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.36); border: 1px solid rgba(255, 255, 255, 0.22); color: var(--cyan); font: 600 9.5px/1.2 var(--font-mono); }
 .build-btn.primary { border-color: #7ef6ff; background: rgba(40, 148, 166, 0.82); color: #fff; }
 .build-btn.danger { border-color: #ff6b7a; background: rgba(152, 42, 58, 0.82); color: #fff; }
-.encounter-hud { position: fixed; top: max(68px, calc(env(safe-area-inset-top) + 60px)); left: 50%; transform: translateX(-50%); z-index: 22; padding: 6px 14px; border-radius: 999px; background: rgba(42, 16, 30, 0.84); border: 1px solid rgba(255, 107, 122, 0.82); color: #ffe0e4; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
+.encounter-hud { position: fixed; top: calc(var(--st) + 86px); left: 50%; transform: translateX(-50%); z-index: 22; padding: 6px 14px; border-radius: 999px; background: rgba(42, 16, 30, 0.84); border: 1px solid rgba(255, 107, 122, 0.82); color: #ffe0e4; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
+/* In a raid the warning replaces the arrival banner. Leave the compass
+   available unless its slot is needed on small screens or during a boss. */
+#app:has(.encounter-hud:not([hidden])) .zone-banner { visibility: hidden; }
+#app:has(.encounter-hud:not([hidden])) .gains { top: 16%; }
+#app:has(.encounter-hud:not([hidden])) .nav-marker:not(.edge) .nm-label { display: none; }
+#app:has(.boss-bar:not([hidden])) .encounter-hud { top: calc(var(--st) + 50px); }
+#app:has(.boss-bar:not([hidden])):has(.encounter-hud:not([hidden])) .compass { visibility: hidden; }
+@media (pointer: coarse), (max-width: 760px) {
+  #app:has(.encounter-hud:not([hidden])) :is(.compass, .goal-bar) { visibility: hidden; }
+  #app .encounter-hud:not([hidden]) {
+    top: calc(var(--st) + var(--topbar-h) + 8px); max-width: 94vw; font-size: 10px;
+  }
+  #app:has(.encounter-hud:not([hidden])) .touch-utility { top: calc(var(--st) + var(--topbar-h) + 42px); gap: 4px; }
+  #app:has(.encounter-hud:not([hidden])) .touch-pill { min-width: 46px; padding-inline: 6px; font-size: 10px; }
+  #app:has(.encounter-hud:not([hidden])) .nav-marker .nm-label { display: none; }
+  #app:has(.encounter-hud:not([hidden])) .hint { display: none; }
+  #app:has(.encounter-hud:not([hidden])) .bottom-left-hud { bottom: 45px; }
+  #app:has(.encounter-hud:not([hidden])) .shield {
+    top: auto; bottom: 16px; left: 16px; margin-left: var(--sl); width: min(36vw, 164px);
+  }
+  #app:has(.encounter-hud:not([hidden])) .gains {
+    top: auto; bottom: calc(var(--sb) + 110px); max-width: 46vw; font-size: 10px;
+  }
+  #app:has(.encounter-hud:not([hidden])) #gains .kit-found { gap: 5px; padding: 3px 6px; }
+  #app:has(.encounter-hud:not([hidden])) .kit-found :is(small, .kit-frame) { display: none; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  #app .style-feed {
+    left: 0; right: 0; align-items: center; bottom: 36%;
+  }
+}
+@media (pointer: coarse) and (max-height: 520px) and (orientation: landscape) {
+  #app .encounter-hud:not([hidden]) {
+    left: calc(var(--sl) + 10px); transform: none;
+  }
+  #app .style-feed { right: 22%; bottom: 12%; max-width: 40vw; }
+  #app:has(.encounter-hud:not([hidden])) .gains {
+    bottom: calc(var(--sb) + 84px); display: flex; flex-wrap: wrap; max-width: 38vw;
+  }
+}
 .encounter-hud.night { background: rgba(24, 14, 52, 0.88); border-color: rgba(126, 246, 255, 0.85); color: #b8f6ff; }
 @media (max-width: 900px) and (max-height: 460px) {
   .touch-utility { flex-wrap: wrap; max-width: 48vw; row-gap: 5px; }

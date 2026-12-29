@@ -134,7 +134,7 @@ export class KitHud {
     const a = s.aim;
     const vs = s.visorScan;
     let text = '', color = '', bar = null, ventPrompt = false;
-    if (vs?.spec && (!vs.scanned || s.tool !== 'blaster' || !a?.warden)) {
+    if (vs?.spec && !a?.raider && !a?.barrel && (!vs.scanned || s.tool !== 'blaster' || !a?.warden)) {
       const pct = Math.round((vs.progress ?? 0) * 100);
       const dist = `${Math.round(vs.dist ?? 0)}m`;
       text = vs.scanned
@@ -142,14 +142,25 @@ export class KitHud {
         : `SCANNING ${vs.spec.title} · ${pct}% · ${dist}`;
       color = vs.scanned ? '#7fffe0' : '#8ef4ff';
       bar = Math.max(0.02, Math.min(1, vs.progress ?? 0));
-    } else if (a?.warden) {
+    } else if (a?.barrel) {
+      text = isTouch ? `BARREL · ${a.blast}m BLAST` : `PLASMA BARREL · ${a.blast}m BLAST · ${a.dist}m`;
+      color = '#ffc864';
+    } else if (a?.warden || a?.raider) {
       const dist = a.dist != null ? ` · ${a.dist}m` : '';
       const primeTag = a.primed ? ' · ⚡ PRIMED' : '';
       const visorTag = blocked ? ' · OVERHEAT' : lance && s.lanceReady ? ' · LANCE READY' : '';
-      const label = a.charging ? 'CHARGING' : (a.name || 'WARDEN');
+      const label = a.raider
+        ? a.name + (a.stagger ? ' · STUNNED' : a.core ? ' · CORE' : '')
+        : a.charging ? 'CHARGING' : (a.name || 'WARDEN');
       text = `${label} · ${a.hp}/${a.maxHp}${dist}${primeTag}${visorTag}`;
-      color = a.primed ? '#7ef6ff' : a.charging ? '#ffe07a' : a.boss ? '#ffd97a' : a.state === 'hostile' ? '#ff6a5a' : a.state === 'wary' ? '#ffc864' : '#8ef4ff';
+      color = a.primed || a.stagger ? '#7ef6ff' : a.charging || a.core ? '#ffe07a' : a.boss ? '#ffd97a' : a.state === 'hostile' ? '#ff6a5a' : a.state === 'wary' ? '#ffc864' : '#8ef4ff';
       bar = Math.max(0, Math.min(1, a.hp / a.maxHp));
+      if (a.raider && isTouch) {
+        // The health bar and the dedicated vent button remain visible.
+        // Keep this callout inside the narrow gap between thumb controls.
+        text = blocked ? 'OVERHEAT · VENT' : label;
+        ventPrompt = blocked && s.canVent;
+      }
     } else if (blocked) {
       text = 'OVERHEAT · VENT';
       ventPrompt = s.canVent;

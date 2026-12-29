@@ -86,6 +86,7 @@ function collectStaticGraph(entryRel) {
     'src/deposits.js',
     'src/wardens.js',
     'src/encounters.js',
+    'src/raidModels.js',
     'src/wardenFields.js',
     'src/wardenImpact.js',
     'src/gear.js',
