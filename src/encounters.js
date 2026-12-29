@@ -7,6 +7,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const MAX_FOES = 12;
 const MAX_BARRELS = 8;
 const MAX_ORBS = 24;
+const LOOT_SECONDS = 35;
 const MAX_BOLTS = 18;
 const SAFE_RADIUS = 45;
 const RETREAT_SECONDS = 2.4;
@@ -45,8 +46,10 @@ function contact(offset, dir, radius, slack = 0) {
 }
 
 export class FrontierEncounters {
-  constructor(scene, { mats = null, ground = () => 0, isClear = null, reducedMotion = false, cover = null, onEvent = null } = {}) {
+  constructor(scene, { mats = null, pack = null, ground = () => 0, isClear = null, reducedMotion = false, cover = null, onEvent = null } = {}) {
     this.scene = scene;
+    this.pack = pack;
+    this._held = null;
     this.ground = ground;
     this.isClear = isClear;
     this.onEvent = onEvent;
@@ -261,7 +264,63 @@ export class FrontierEncounters {
     slot.nightBonus = nightBonus;
     slot.pos.set(pos.x, pos.y + 1.0, pos.z);
     slot.vel.set((Math.random() - 0.5) * 6, 6.5 + Math.random() * 2.5, (Math.random() - 0.5) * 6);
-    slot.ttl = 35;
+    slot.ttl = LOOT_SECONDS;
+  }
+
+  // Only credit what fits. The suit can briefly hold the rest while the
+  // player opens the pack and makes room. One balance per material keeps
+  // several magnetic pickups from competing for the same empty slot.
+  _stow(item, qty) {
+    if (!this.pack) return qty;
+    const taken = this.pack.room(item) ? this.pack.add(item, qty) : 0;
+    if (taken === qty) return taken;
+    this._forgetStaleLoot();
+    const first = !this._held;
+    if (first) {
+      const { _epoch: epoch = 0, _expedition: expedition = null } = this.pack.codex;
+      this._held = { epoch, expedition, cargo: {}, retry: 0.25 };
+    }
+    const h = this._held;
+    h.cargo[item] = (h.cargo[item] ?? 0) + qty - taken;
+    h.ttl = LOOT_SECONDS;
+    h.warned = false;
+    if (first) this.onEvent?.('lootHeld', { seconds: LOOT_SECONDS });
+    return taken;
+  }
+
+  _forgetStaleLoot() {
+    if (!this._held) return;
+    const { _epoch, _expedition } = this.pack.codex;
+    if ((_epoch ?? 0) !== this._held.epoch || (_expedition ?? null) !== this._held.expedition) this._held = null;
+  }
+
+  _recoverLoot(dt) {
+    const h = this._held;
+    h.ttl -= dt;
+    if (h.ttl <= 0) {
+      this._held = null;
+      this.onEvent?.('lootExpired');
+      return;
+    }
+    h.retry -= dt;
+    if (h.retry > 0) return;
+    h.retry = 0.25;
+    for (const [item, qty] of Object.entries(h.cargo)) {
+      // No writes while full. Use the same transaction guard as undoing
+      // a drop so a replaced expedition cannot inherit a deferred award.
+      if (!this.pack.room(item)) continue;
+      const { restored, expired } = this.pack.restoreDrop(item, qty, h);
+      if (expired) { this._held = null; return; }
+      if (!restored) continue;
+      h.cargo[item] -= restored;
+      if (!h.cargo[item]) delete h.cargo[item];
+      this.onEvent?.('pickup', { kind: 'loot', item, qty: restored });
+    }
+    if (Object.keys(h.cargo).length === 0) this._held = null;
+    else if (!this.active && h.ttl <= 10 && !h.warned) {
+      h.warned = true;
+      this.onEvent?.('lootHeld', { seconds: Math.ceil(h.ttl) });
+    }
   }
 
   // Same transform for drawing, touch/pad assistance, and projectile contact.
@@ -427,10 +486,14 @@ export class FrontierEncounters {
     if (this.active && !this.foes.some((f) => !f.dead)) {
       this.active = false;
       for (const bolt of this.bolts) bolt.life = 0;
+      const mult = this.nightfall ? 2 : 1;
+      const core = this._stow('core', mult);
+      const sungold = this._stow('sungold', 20 * mult);
       this.onEvent?.('waveClear', {
         wave: this.wave,
         nightfall: this.nightfall,
         baseDefense: this.baseDefense,
+        core, sungold,
       });
       this.foes.length = 0;
     }
@@ -613,7 +676,10 @@ export class FrontierEncounters {
 
   update(dt, t, { visible = true, enabled = false, anchor = null, night = 0, baseCount = 0 } = {}) {
     this.group.visible = visible;
+    if (!visible || !enabled || !anchor) this._held = null;
     if (!visible || dt <= 0) return;
+    this._forgetStaleLoot();
+    if (this._held) this._recoverLoot(dt);
 
     if (!this.active && !this._dropPod && !enabled && !this.barrels.length
       && !this.orbMesh.count && !this.rings.count && !this.coreMesh.count) return;
@@ -724,7 +790,8 @@ export class FrontierEncounters {
         }
         if (d < 2.2) {
           o.active = false;
-          this.onEvent?.('pickup', { kind: o.kind, item: o.item, qty: o.qty, nightBonus: o.nightBonus });
+          const qty = o.kind === 'loot' ? this._stow(o.item, o.qty) : 0;
+          if (qty || o.kind !== 'loot') this.onEvent?.('pickup', { kind: o.kind, item: o.item, qty, nightBonus: o.nightBonus });
         }
       }
     }
@@ -875,6 +942,7 @@ export class FrontierEncounters {
   }
 
   reset() {
+    this._held = null;
     this.foes.length = 0;
     this.barrels.length = 0;
     this._dropPod = null;

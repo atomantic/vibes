@@ -2482,7 +2482,7 @@ const exteriorLoader = createModuleLoader(
           },
         });
         const nextEncounters = new FrontierEncounters(scene, {
-          mats, reducedMotion,
+          mats, reducedMotion, pack,
           ground: surfaceAtFn,
           cover: (origin, dir, distance) => gear?.cover(origin, dir, distance),
           isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 3.5),
@@ -2511,28 +2511,33 @@ const exteriorLoader = createModuleLoader(
               sound?.play('barrelBlast', { at: data.pos, ref: 30, gain: 0.96 });
               exoFx?.triggerSlam(data.pos, 1.3);
               ui.showStyle('VOLATILE DETONATION', data.hits > 0 ? `${data.hits} HIT` : 'BOOM', 'amber');
+            } else if (ev === 'lootHeld') {
+              ui.showStyle('PACK FULL', `LOOT HELD · ${data.seconds}s TO MAKE ROOM`, 'amber');
+            } else if (ev === 'lootExpired') {
+              ui.showStyle('UNCLAIMED LOOT EXPIRED', 'PACK FULL', 'amber');
             } else if (ev === 'pickup') {
               sound?.play('lootPickup', { gain: 0.72 });
               if (data.kind === 'shield' && gear) {
-                gear.shield = Math.min(gear.shieldMax, gear.shield + 28);
-                ui.showStyle('SHIELD ORB', '+28 SHIELD', 'cyan');
+                const gain = Math.min(gear.shieldMax - gear.shield, 28);
+                gear.shield += gain;
+                ui.showStyle('SHIELD ORB', gain >= 0.5 ? `+${Math.round(gain)} SHIELD` : 'SHIELD FULL', 'cyan');
               } else if (data.kind === 'overclock' && gear) {
                 gear._overclockT = Math.max(gear._overclockT || 0, 3.0);
+                const dash = controls && controls.dashCharges < controls.dashMax;
                 if (controls) controls.dashCharges = Math.min(controls.dashMax, (controls.dashCharges || 0) + 1);
-                ui.showStyle('OVERCLOCK ORB', '+3s PWR · +1 DASH', 'amber');
+                ui.showStyle('OVERCLOCK ORB', dash ? '3s PWR · +1 DASH' : '3s PWR', 'amber');
               } else if (data.item && data.qty > 0) {
-                const took = pack.add(data.item, data.qty);
-                if (took > 0) kitHud?.gain?.(data.item, took);
+                kitHud?.gain?.(data.item, data.qty);
               }
               refreshProgress();
             } else if (ev === 'waveClear') {
               sound?.play('vaultCleared', { gain: 0.92 });
-              const mult = data.nightfall ? 2 : 1;
-              const g = pack.add('sungold', 20 * mult);
-              const c = pack.add('core', 1 * mult);
-              if (g > 0) kitHud?.gain?.('sungold', g);
-              if (c > 0) kitHud?.gain?.('core', c);
-              ui.showStyle(data.nightfall ? 'NIGHTFALL CLEARED' : 'RAID CLEARED', `+${20 * mult} GOLD · +${mult} CORE`, 'amber');
+              const gains = [];
+              if (data.sungold) gains.push(`+${data.sungold} SUNGOLD`);
+              if (data.core) gains.push(`+${data.core} CORE${data.core > 1 ? 'S' : ''}`);
+              if (data.sungold) kitHud?.gain?.('sungold', data.sungold);
+              if (data.core) kitHud?.gain?.('core', data.core);
+              ui.showStyle(data.nightfall ? 'NIGHTFALL CLEARED' : 'RAID CLEARED', gains.join(' · '), 'amber');
               refreshProgress();
             } else if (ev === 'hitPlayer' && gear?.takeRaidHit(data.damage || 10)) {
               damagePulse = Math.min(1, damagePulse + 0.65);
