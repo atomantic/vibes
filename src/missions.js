@@ -41,12 +41,12 @@ export const CHAPTERS = [
       {
         id: 't_drone',
         short: 'Say hello to the station drone',
-        label: 'Greet an outpost drone (PIP-1, TERN-2, VESK-4, or GULL-3)',
+        label: 'Greet the drone that woke you',
         check: (c) => c.milestones.has('drone'),
         guide: {
           where: 'Kestrel Observation Bay (PIP-1), Outdoor Apron (TERN-2), Mining Camp 04 (VESK-4), or Shearwater Concourse (GULL-3)',
           steps: [
-            'Look around the Observation Bay for the station drone, a white sphere with a blue eye. It is the one that woke you.',
+            'Look for the bright blue eye you saw through the ice. Any of the four station drones will return your greeting.',
             'Walk close and aim the center reticle at it until [E] GREET STATION DRONE appears.',
             'Press E to wave and log your first drone greeting.',
           ],

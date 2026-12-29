@@ -1,45 +1,95 @@
 // Frost on the cryo pods. The surveyor's lid carries a live density map that a
-// hand (or time) wipes clear; the crew's lids share one picture of old ice.
+// hand (or time) wipes clear. The sleepers' lids have a static coating.
 import * as THREE from 'three';
-import { Builder, noGlow } from './builder.js';
-import { rng, clamp } from './util.js';
+import { noGlow } from './builder.js';
+import { SurveyGlove } from './surveyGlove.js';
+import { rng, clamp, damp } from './util.js';
 
 const W = 320, H = 384, PX = 200; // pixels per metre of glass
 const COLS = 10, ROWS = 12, CELL = 32;
 const BRUSH = 0.17; // metres
 const TAU = Math.PI * 2;
 
-function sheet() {
+function sheet(scale = 1) {
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  return { canvas, ctx: canvas.getContext('2d') };
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  return { canvas, ctx };
 }
 
-// Ice ferns growing in from the rim.
-function ferns(ctx, r, n, style) {
-  ctx.strokeStyle = style;
-  ctx.lineCap = 'round';
-  const grow = (x, y, a, len, depth) => {
-    const steps = Math.max(3, Math.round(len / 9));
-    for (let i = 0; i < steps; i++) {
-      const nx = x + Math.cos(a) * 9, ny = y + Math.sin(a) * 9;
-      ctx.lineWidth = (depth === 0 ? 2.6 : depth === 1 ? 1.5 : 0.9) * (1 - 0.6 * i / steps);
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(nx, ny);
-      ctx.stroke();
-      if (depth < 2) for (const s of [-1, 1]) grow(nx, ny, a + s * r.range(0.8, 1.1), len * 0.42 * (1 - i / steps), depth + 1);
-      x = nx;
-      y = ny;
-      a += r.range(-0.12, 0.12);
-    }
+// A dendrite grows along a spine. Its tapered, feathered ribs alternate
+// instead of crossing the entire pane like a lattice.
+function ferns(ctx, r, count, strength) {
+  const needle = (x, y, a, length, width) => {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    ctx.moveTo(x - width * dy, y + width * dx);
+    ctx.lineTo(x + length * dx, y + length * dy);
+    ctx.lineTo(x + width * dy, y - width * dx);
+    ctx.closePath();
   };
-  for (let i = 0; i < n; i++) {
-    const p = r.next() * 2 * (W + H), side = p < W ? 0 : p < W + H ? 1 : p < 2 * W + H ? 2 : 3;
-    const [x, y] = [[p, 0], [W, p - W], [p - W - H, H], [0, p - 2 * W - H]][side];
-    grow(x, y, [1, 2, 3, 0][side] * Math.PI / 2 + r.range(-0.7, 0.7), r.range(50, 130), 0);
+  for (let i = 0; i < count; i++) {
+    const side = i % 4, t = r.next();
+    const x = [t * W, W, t * W, 0][side], y = [0, t * H, H, t * H][side];
+    const a = (side + 1) * Math.PI / 2 + r.range(-0.68, 0.68);
+    const len = r.range(22, side === 2 ? 195 : 118);
+    const step = r.range(2.3, 4.6);
+    ctx.fillStyle = i % 3 === 0 ? '#8ddfe5' : '#f6ffff';
+    ctx.globalAlpha = strength * r.range(0.25, 0.95);
+    ctx.beginPath();
+    needle(x, y, a, len, len * 0.012);
+    for (let d = 0; d < len; d += step) {
+      const u = x + Math.cos(a) * d, v = y + Math.sin(a) * d;
+      for (const side of [-1, 1]) {
+        const angle = a + side * r.range(0.75, 1.03);
+        const rib = (len - d) * r.range(0.16, 0.48);
+        needle(u, v, angle, rib, 0.18 + rib * 0.017);
+        for (let j = 3; j < rib; j += 2.5) {
+          needle(u + Math.cos(angle) * j, v + Math.sin(angle) * j, angle + side * 0.87, (rib - j) * 0.28, 0.23);
+        }
+      }
+    }
+    ctx.fill();
   }
+  ctx.globalAlpha = 1;
+}
+
+// The detailed colour layer is immutable. Only the much smaller density map
+// changes during a wipe. Keep the clearest patch over PIP's searchlight.
+function crystalFilm() {
+  const { canvas, ctx } = sheet(3), r = rng(337);
+  const g = ctx.createRadialGradient(128, 112, 10, 128, 112, 204);
+  g.addColorStop(0, '#777fa0');
+  g.addColorStop(0.42, '#67a6ba');
+  g.addColorStop(0.72, '#badcde');
+  g.addColorStop(1, '#8599ba');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  const cloud = soft(80, [[0, 1], [1, 0]]);
+  for (let i = 0; i < 130; i++) {
+    ctx.globalAlpha = r.range(0.04, 0.15);
+    ctx.drawImage(cloud, r.range(-40, W), r.range(-40, H), r.range(18, 105), r.range(16, 70));
+  }
+  ferns(ctx, rng(41), 64, 0.92);
+  gleam(ctx, 'rgba(240,255,255,0.08)');
+  // Beads of condensate. Each catches a white overhead strip and refracts
+  // a narrow dark crescent at its foot.
+  for (let i = 0; i < 2700; i++) {
+    const x = r.range(0, W), y = r.range(0, H), size = 0.12 + Math.pow(r.next(), 9) * 0.95;
+    ctx.fillStyle = '#defbff';
+    ctx.globalAlpha = r.range(0.2, 0.76);
+    ctx.beginPath();
+    ctx.arc(x, y, size * 0.54, 0, TAU);
+    ctx.fill();
+    if (size < 0.6) continue;
+    ctx.strokeStyle = '#20355e';
+    ctx.lineWidth = 0.35;
+    ctx.beginPath();
+    ctx.arc(x, y + size, size, 0.2, 2.7);
+    ctx.stroke();
+  }
+  return canvas;
 }
 
 function soft(size, stops) {
@@ -66,7 +116,7 @@ function gleam(ctx, style) {
 }
 
 // Old ice: thin over the sleeper's face, thick everywhere else.
-export function sleeperFrost() {
+export function sleeperFrost(sun = false) {
   const { canvas, ctx } = sheet(), r = rng(211);
   const g = ctx.createRadialGradient(W / 2, 128, 20, W / 2, 150, 250);
   g.addColorStop(0, 'rgba(226,243,252,0.1)');
@@ -75,8 +125,25 @@ export function sleeperFrost() {
   g.addColorStop(1, 'rgba(236,248,255,0.92)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
-  ferns(ctx, r, 26, 'rgba(255,255,255,0.4)');
+  ferns(ctx, r, 32, 0.65);
   gleam(ctx, 'rgba(255,255,255,0.22)');
+  // Tenzin drew PIP a little sun before she went under (story.js).
+  if (sun) {
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(231, 163, 14, -0.2, TAU + 0.4);
+    for (let i = 0; i < 9; i++) {
+      const a = i * TAU / 9 + r.range(-0.08, 0.08), len = r.range(26, 34);
+      ctx.moveTo(231 + Math.cos(a) * 20, 163 + Math.sin(a) * 20);
+      ctx.lineTo(231 + Math.cos(a) * len, 163 + Math.sin(a) * len);
+    }
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.translate(0, 2);
+    ctx.stroke();
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -88,22 +155,13 @@ export class Frost {
     this.doorway = doorway;
     this.rng = rng(5);
     // what the ice looks like, and how much of it there is
-    const look = sheet(), full = sheet(), r = rng(337);
-    look.ctx.fillStyle = '#a9c8da';
-    look.ctx.fillRect(0, 0, W, H);
-    for (let i = 0; i < 60; i++) {
-      look.ctx.globalAlpha = r.range(0.05, 0.16);
-      look.ctx.drawImage(soft(64, [[0, 1], [1, 0]]), r.range(-40, W), r.range(-40, H), r.range(40, 130), r.range(40, 130));
-    }
-    look.ctx.globalAlpha = 1;
-    ferns(look.ctx, rng(41), 34, 'rgba(255,255,255,0.75)');
+    const full = sheet();
     const g = full.ctx.createRadialGradient(W / 2, H * 0.36, 30, W / 2, H * 0.42, 260);
     g.addColorStop(0, '#c4c4c4');
     g.addColorStop(0.5, '#dedede');
     g.addColorStop(1, '#ffffff');
     full.ctx.fillStyle = g;
     full.ctx.fillRect(0, 0, W, H);
-    ferns(full.ctx, rng(41), 34, 'rgba(255,255,255,0.8)');
     this.full = full.canvas;
 
     const live = sheet();
@@ -111,32 +169,17 @@ export class Frost {
     this.density = new THREE.CanvasTexture(live.canvas);
     this.density.generateMipmaps = false;
     this.density.minFilter = THREE.LinearFilter;
-    const map = new THREE.CanvasTexture(look.canvas);
+    const map = new THREE.CanvasTexture(crystalFilm());
     map.colorSpace = THREE.SRGBColorSpace;
-    this.material = noGlow(new THREE.MeshBasicMaterial({ map, alphaMap: this.density, color: 0x9fb6c9, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
-    this.brush = soft(64, [[0, 0.95], [0.55, 0.85], [1, 0]]);
+    this.material = noGlow(new THREE.MeshBasicMaterial({ map, alphaMap: this.density, color: 0xc6d5ef, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    this.brush = soft(64, [[0, 0.98], [0.54, 0.92], [0.74, 0.61], [0.88, 0.05], [1, 0]]);
+    this.pad = soft(24, [[0, 0.92], [0.56, 0.7], [1, 0]]);
     this.thaw = soft(64, [[0, 0.5], [0.4, 0.3], [1, 0]]);
     this.left = new Float32Array(COLS * ROWS);
-    this.glove = this._glove(mats);
+    this.glove = new SurveyGlove(mats);
+    this.contact = new THREE.Vector3();
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.gone();
-  }
-
-  // The back of the surveyor's glove, palm against the ice, fingers up.
-  _glove(mats) {
-    const b = new Builder(), g = new THREE.Group();
-    b.box(0.105, 0.1, 0.036, mats.suitWhite, 0, 0, 0);
-    b.box(0.07, 0.06, 0.014, mats.rust, 0, 0.0, -0.024);
-    for (let i = 0; i < 4; i++) {
-      const x = -0.041 + i * 0.0273, len = [0.075, 0.095, 0.1, 0.085][i];
-      b.cyl(0.0125, 0.0145, len, 8, mats.suitWhite, x * 1.12, 0.05 + len / 2, 0.004, { rotZ: -x * 1.6 });
-    }
-    b.cyl(0.0135, 0.017, 0.085, 8, mats.suitWhite, 0.075, 0.012, 0.006, { rotZ: -0.95 });
-    b.cyl(0.058, 0.062, 0.035, 14, mats.shipTeal, 0, -0.07, -0.006, { rotX: 0.25 });
-    b.cyl(0.056, 0.1, 0.8, 14, mats.suitWhite, 0, -0.455, -0.13, { rotX: 0.32 });
-    b.finish(g);
-    g.scale.setScalar(1.25);
-    g.visible = false;
-    return g;
   }
 
   reset() {
@@ -147,6 +190,8 @@ export class Frost {
     this.owed = 0;
     this.drips = [];
     this.last = null;
+    this.theta = this.height = this.turn = 0;
+    this.glove.reset();
     this.idle = 9; // seconds since the last touch
     this.reach = 0; // 0: hand down, 1: hand on the glass
     this.icy = true;
@@ -163,11 +208,17 @@ export class Frost {
     this.icy = false;
   }
 
-  // How much of the glass in front of the face is clear, 0..1.
+  // Prioritize a sight line to PIP. Scrubbing the rim counts too, but it
+  // cannot open the pod with the whole window in front of Five still iced.
   get cleared() {
-    let sum = 0;
-    for (let y = 2; y < 9; y++) for (let x = 2; x < 8; x++) sum += this.left[y * COLS + x];
-    return 1 - sum / 42;
+    let center = 0, rim = 0;
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const clear = 1 - this.left[y * COLS + x];
+      if (y >= 2 && y < 9 && x >= 2 && x < 8) center += clear;
+      else rim += clear;
+    }
+    const sight = center / 42;
+    return sight + (1 - sight) * 0.24 * rim / (COLS * ROWS - 42);
   }
 
   _dab(image, x, y, r, strength) {
@@ -198,25 +249,40 @@ export class Frost {
     const from = this.idle < 0.2 && this.last ? this.last : { px, py };
     const run = Math.hypot(px - from.px, py - from.py), n = Math.max(1, Math.ceil(run / (r * 0.35)));
     if (run > 0.5 || this.idle >= 0.2) {
-      for (let i = 1; i <= n; i++) this._dab(this.brush, from.px + (px - from.px) * i / n, from.py + (py - from.py) * i / n, r, 0.8);
+      for (let i = 1; i <= n; i++) {
+        const u = from.px + (px - from.px) * i / n, v = from.py + (py - from.py) * i / n;
+        this._dab(this.brush, u, v, r, 0.8);
+      }
+      // Four distinct finger tracks also clear the thicker ice beyond the
+      // heel of the hand. Draw between events so fast swipes stay continuous.
+      this.ctx.lineCap = 'round';
+      this.ctx.strokeStyle = 'rgba(0,0,0,0.68)';
+      this.ctx.lineWidth = 5;
+      this.ctx.beginPath();
+      for (const [du, dv] of [[-14, 25], [-4, 33], [6, 37], [17, 32]]) {
+        this.ctx.moveTo(from.px + du + (from.theta ?? theta) * 9, from.py - dv);
+        this.ctx.lineTo(px + du + theta * 9, py - dv);
+      }
+      this.ctx.stroke();
       if (this.rng.chance(run / 160) && this.drips.length < 7) this.drips.push({ x: px + this.rng.range(-16, 16), y: py + r * 0.6, v: this.rng.range(30, 90), life: this.rng.range(0.7, 2.2) });
       this.density.needsUpdate = true;
     }
-    this.last = { px, py };
+    this.last = { px, py, theta };
     this.idle = 0;
-    this.glove.position.set(Math.sin(theta) * (this.lid.r - 0.045), y, Math.cos(theta) * (this.lid.r - 0.045));
-    this.glove.rotation.set(0, theta, -0.42, 'YXZ');
+    this.contact.set(x, y, z).applyMatrix4(node.matrixWorld);
+    this.turn = run > 0.5 ? (px - from.px) / run : 0;
+    this.theta = theta;
+    this.height = y;
     return run / PX;
   }
 
   update(dt) {
     if (!this.icy) { this.glove.visible = false; return; }
     this.idle += dt;
-    const up = this.idle < 0.7;
-    this.reach = clamp(this.reach + (up ? dt / 0.16 : -dt / 0.4), 0, 1);
-    this.glove.visible = this.reach > 0;
-    // the hand slides down out of sight when it has nothing to do
-    if (!up && this.glove.visible) this.glove.position.y -= dt * 2.4;
+    const up = this.idle < 0.34;
+    this.reach = clamp(this.reach + (up ? dt / 0.12 : -dt / 0.32), 0, 1);
+    if (this.idle > 0.06) this.turn = damp(this.turn, 0, 14, dt);
+    this.glove.pose(dt, this.theta, this.height, this.lid.r, this.reach, this.turn, this.reduced);
     this.owed += this.rate * dt;
     while (this.owed >= 1) {
       this.owed--;
@@ -226,7 +292,7 @@ export class Frost {
     }
     for (const p of this.drips) {
       const steps = Math.ceil(p.v * dt / 2);
-      for (let i = 0; i < steps; i++) this._dab(this.brush, p.x, p.y += p.v * dt / steps, 4, 0);
+      for (let i = 0; i < steps; i++) this._dab(this.pad, p.x, p.y += p.v * dt / steps, 1.6, 0);
       p.life -= dt;
       this.density.needsUpdate = true;
     }

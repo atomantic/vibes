@@ -2584,13 +2584,35 @@ body.racing #titleScreen { display:none; }
 
 /* Waking from cryo sleep: nothing on screen but the vault, the voice and what
    to do next. The HUD arrives with the lift. */
-.wake { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; pointer-events: none; transition: opacity 900ms ease; }
+.wake {
+  position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px; pointer-events: none; transition: opacity 650ms ease;
+  background: repeating-linear-gradient(transparent 0 3px, #09091a33 3px 4px),
+    radial-gradient(ellipse at center, #1b2638, #10101f 53%, #090813);
+}
 .wake[hidden] { display: none; }
 .wake.gone { opacity: 0; }
+.wake-log { width: min(434px, 100%); min-width: 0; }
+.wake svg { display: block; width: 100%; }
+.berths {
+  color: #80b6cc; font: 700 11px var(--font-mono); letter-spacing: .14em;
+  max-height: 21dvh; margin-bottom: min(30px, 5dvh);
+}
+.wake-selected { transition: color 280ms ease, filter 280ms ease; }
+.wake.selected .wake-selected { color: #ffb66e; filter: drop-shadow(0 0 4px #ff772966); }
 .wake p {
-  margin: 0; width: min(420px, 100%); min-height: 9.5em; white-space: pre-wrap;
-  font: 600 clamp(14px, 3.9vw, 18px)/1.9 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: 0.08em; color: #9df3ff;
-  text-shadow: 0 0 14px rgba(120, 230, 255, 0.55);
+  margin: 0; min-height: 9em; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 600 clamp(11px, 3.42vw, 18px)/1.8 var(--font-mono); letter-spacing: 0.06em; color: #c7fbff;
+  text-shadow: 0 0 14px rgba(120, 230, 255, 0.45);
+}
+.wake-pulse {
+  margin-top: min(16px, 2dvh); opacity: .36; color: #8ef4ff;
+  mask-image: linear-gradient(90deg, transparent, black 12% 88%, transparent);
+}
+.wake.selected .wake-pulse { opacity: 1; color: #ffb66e; }
+@media (max-height: 460px) {
+  .wake-log { margin-top: 32px; }
+  .wake p { font-size: min(3.2vw, 4dvh); }
+  .wake-pulse { display: none; }
 }
 .wake p::after { content: '▌'; margin-left: 2px; animation: caret 1s steps(2) infinite; }
 @keyframes caret { 50% { opacity: 0; } }
@@ -2598,6 +2620,18 @@ body.racing #titleScreen { display:none; }
   position: absolute; left: 0; right: 0; bottom: 27%; z-index: 8; margin: 0 auto; width: fit-content; max-width: 84vw; pointer-events: none;
   padding: 9px 18px; border-radius: 999px; background: rgba(14, 12, 26, 0.8); border: 1px solid rgba(245, 210, 122, 0.55);
   font: 600 16px/1.35 system-ui, -apple-system, sans-serif; color: #ffe9bd; text-align: center; animation: menu-in 400ms ease both;
+}
+.coach.deicing {
+  border-radius: 7px; padding: 9px 16px 12px; border-color: #78d0e477; color: #ecfaff;
+  box-shadow: 0 3px 14px #0a0b2066; background: #111325ec;
+}
+@media (pointer: fine) and (min-width: 761px) {
+  .coach.deicing { bottom: auto; top: calc(var(--st) + 9%); }
+}
+.coach.deicing::after {
+  display: block; content: ''; height: 4px; margin-top: 7px;
+  background: linear-gradient(90deg, #8ef4ff calc(100% * var(--clear, 0)), #57758b calc(100% * var(--clear, 0)));
+  mask-image: repeating-linear-gradient(90deg, black 0 calc(20% - 3px), transparent calc(20% - 3px) 20%);
 }
 .coach[hidden], .skip-btn[hidden] { display: none; }
 .skip-btn {
@@ -2706,7 +2740,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .shield { top: calc(var(--topbar-h) + 86px); }
   .feed { bottom: auto; top: calc(var(--topbar-h) + var(--st) + 56px); gap: 8px; }
   .compass:not([hidden]) ~ .feed { top: calc(var(--topbar-h) + var(--st) + 90px); }
-  body.cinema .feed { top: calc(64px + var(--st)); }
+  body.cinema #feed { top: calc(64px + var(--st)); }
   .feed .zone-banner { position: static; margin: 0; transform: translateY(-4px); }
   .feed .zone-banner.show { transform: none; }
   .mission-card { top: calc(var(--topbar-h) + 8px); left: calc(10px + var(--sl)); right: calc(10px + var(--sr)); margin-right: 0; width: auto; max-width: 420px; padding: 12px 14px; }

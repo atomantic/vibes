@@ -189,7 +189,8 @@ src/room.js       observation bay, mood lighting, hallway door, airlock & ramp
 src/hallway.js    west corridor and archway into the observation pod
 src/annex.js      round observation pod: wraparound windows, holo table, pad
 src/vault.js      the cryo vault under the bay, its pods, breaker and light, and the lift
-src/frost.js      ice on the pods' glass, and wiping it off
+src/frost.js      cryo glass, ice crystals, wipe tracks, thaw and condensation
+src/surveyGlove.js  Berth 05 glove, finger poses and sleeve following the curved lid
 src/crew.js       the four sleepers: figures, poses, and the crew once they are up
 src/intro.js      the opening, stage by stage: waking, wiping, the breaker, the ride up
 src/dawn.js       the finale, seen from outside the ship

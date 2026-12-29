@@ -2150,15 +2150,22 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     );
     intro.hurry();
     passTime(14, () => intro.stage === 'wipe');
+    camera.updateMatrixWorld();
+    const sensor = life.drones[0].worldPos.clone().project(camera);
+    intro._wipeAt(sensor.x, sensor.y);
+    record('Opening: the drone returns a wave through the glass', intro.waved && life.drones[0].greetT > 0);
     // With a mouse the hand goes where the eyes do: look back and forth across the ice.
+    let pressedGlass = false;
     for (let i = 0; i < 200 && intro.stage === 'wipe'; i++) {
       controls.sitState.lookYaw = Math.sin(i * 0.3) * 0.6;
       controls.sitState.lookPitch = 0.3 - (i % 60) * 0.01;
       simStep(0.03);
+      pressedGlass ||= vault.frost.glove.visible && vault.frost.reach === 1;
     }
     record('Opening: wiping the glass clears it', intro.stage === 'ready' && vault.frost.cleared > 0.3, `stage=${intro.stage} · ${(vault.frost.cleared * 100).toFixed(0)}% clear`);
     passTime(1, () => false);
     const wakePrompt = intro.prompt()?.action;
+    record('Opening: the hand presses against the lid and retracts before release', pressedGlass && !vault.frost.glove.visible && wakePrompt === 'OPEN');
     intro.use();
     record(
       'Opening: the pod lets the surveyor out',
@@ -2181,6 +2188,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     intro.start();
     intro.hurry();
     record('Opening: the ice melts if nobody wipes it', passTime(45, () => intro.prompt()?.action === 'OPEN'), `stage=${intro.stage} · ${(vault.frost.cleared * 100).toFixed(0)}% clear`);
+    record('Opening: a passive thaw skips the gesture on replay', !intro.waved && !vault.frost.glove.visible);
     intro.use();
     passTime(8, () => controls.mode === 'walk');
     await walkRoute('Walk: Cryo pod -> Lift', [[LIFT.x, LIFT.z]], { expectZone: 'cryo' });

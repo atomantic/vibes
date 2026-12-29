@@ -39,8 +39,8 @@ import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.
 import { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
 import { Pack, GEAR, TOOLS, UPGRADES } from './inventory.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
-import { PlayerRig } from './player.js';
-import { unlockSkill, respecSkills, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
+import { PlayerRig, SUIT_PRESETS } from './player.js';
+import { unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
 import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
@@ -568,7 +568,9 @@ function apply(key, value, { persist = true } = {}) {
       if (controls) controls.thirdPerson = Boolean(value);
       if (value) playerRig?.ensureGLBLoaded();
       break;
-    case 'suitTheme': if (playerRig) playerRig.setPreset(value); break;
+    case 'suitTheme':
+      if (playerRig?.setPreset(value)) vault?.frost.glove.setPalette(SUIT_PRESETS[value]);
+      break;
     case 'shipClass':
       applyShipClass(value, { notify: persist, load: persist });
       ui?.renderStarshipHangar?.();
@@ -927,6 +929,7 @@ const resumeExpedition = () => pip.resume(nextTask, codex.finaleCompleted && !co
 
 // PIP-1 chirps as it talks: from where it is, or over the suit radio.
 function speak({ kind, pitch, at }) {
+  if (kind === 'pip' || kind === 'gull') life.chirp(kind, at);
   const isVoice = kind === 'crew' || kind === 'archive';
   const from = at ?? life.drones[0].worldPos, near = kind === 'crew' || (kind === 'pip' && from.distanceTo(camera.position) < 14);
   sound.play(isVoice ? 'crewTalk' : 'pipTalk', { gain: near ? 0.5 : 0.3, pitch: pitch * (0.92 + Math.random() * 0.18), ...(near && { at: from }) });
@@ -1515,6 +1518,7 @@ const vaultLoader = createModuleLoader(
       on: { cue: (name, opts) => sound?.play(name, opts) },
     });
     SunShadow.mark(vault.lift);
+    vault.frost.glove.setPalette(SUIT_PRESETS[settings.suitTheme]);
     if (intro) intro.vault = vault;
     vault.settle();
     if (controls) {
@@ -3874,9 +3878,14 @@ function registerWorldInteractables() {
     label: 'CYCLE HOLOGRAPHIC PROJECTION', action: 'HOLO',
     onInteract: () => {
       const name = life.podHolo.cycle();
-      codex.markFlag('podHoloCycled');
+      const first = codex.markFlag('podHoloCycled');
       sound.play('holo', { gain: 0.75 });
-      ui.showToast('HOLOGRAPHIC TABLE', `Displaying: ${name}`, 'cyan');
+      if (first && !codex.skills.size && computePilotProgress(codex).availablePoints > 0) {
+        const key = gamepad?.active ? PAD_GLYPHS[gamepad.profile].View : isTouch || innerWidth <= 760 ? 'Pause' : 'U';
+        ui.showToast(name, `${key} → Skills · Boost shields, speed or scanning before you head out.`, 'cyan');
+      } else {
+        ui.showToast('HOLOGRAPHIC TABLE', name, 'cyan');
+      }
     },
   });
 
@@ -4662,7 +4671,7 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   interactables = new Interactables(scene);
-  life = new LivingWorld(scene, { mats, outside, pod, starship: null, skyRig: outside.skyRig, rng: rng(8080) });
+  life = new LivingWorld(scene, { mats, reducedMotion, outside, pod, starship: null, skyRig: outside.skyRig, rng: rng(8080) });
   orbs = new GravOrbSystem(scene, null, {
     // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
     camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
@@ -6735,7 +6744,7 @@ function stepSimulation(dt, fadeDt, t) {
     rover,
     shuttle: deepSpace?.active || shuttle?.warp ? null : shuttle,
     visibleZones: starship?.visibleZones,
-    playerPos: controls.pos,
+    playerPos: controls.pos, eye: camera.position, paused: controls.frozen,
     groundY: groundHeight(controls.pos.x, controls.pos.z),
     surface: !aboard && (controls.zone === 'outdoors' || controls.zone === 'miningCamp'),
     zone: controls.zone,

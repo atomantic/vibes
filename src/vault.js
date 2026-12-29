@@ -312,6 +312,10 @@ export class Vault {
     const lb = new Builder();
     for (const s of [-1, 1]) lb.box(0.06, 0.42, 0.05, mats.shipHullDark, s * 0.26, 0.2, 0);
     lb.cyl(0.045, 0.045, 0.62, 12, mats.rust, 0, 0.42, 0, { rotZ: Math.PI / 2 });
+    for (const s of [-1, 1]) {
+      lb.cyl(0.053, 0.053, 0.032, 16, mats.amberLamp, s * 0.21, 0.42, 0, { rotZ: Math.PI / 2, ink: false });
+      lb.cyl(0.061, 0.061, 0.026, 16, mats.frame, s * 0.305, 0.42, 0, { rotZ: Math.PI / 2 });
+    }
     this.lever = lb.finish(new THREE.Group());
     const pivot = new THREE.Group();
     pivot.applyMatrix4(bm);
@@ -364,7 +368,7 @@ export class Vault {
       const root = new THREE.Group();
       root.applyMatrix4(m);
       this.group.add(root);
-      const lid = this._lid(i === 0);
+      const lid = this._lid(i === 0, CREW[berth]?.id);
       root.add(lid.group);
       const pod = { i, berth, root, lid, k: 0, open: false, pos: around(a, POD_AT), face: around(a, POD_AT - 0.7, 1.6) };
       if (i > 0) {
@@ -378,7 +382,7 @@ export class Vault {
     }
   }
 
-  _lid(mine) {
+  _lid(mine, sleeper) {
     const { mats } = this, b = new Builder(), group = new THREE.Group();
     const span = [-Math.PI / 2 - DOORWAY, -Math.PI / 2 + DOORWAY];
     for (const y of [LID.y0 - 0.05, LID.y0 + LID.h - 0.02]) b.add(ringSlab(0.77, 0.86, 0.07, ...span, 14).translate(0, y, 0), mats.shipTeal, { angle: 50 });
@@ -390,6 +394,8 @@ export class Vault {
     if (mine) {
       frost = this.frost = new Frost({ mats, lid: LID, doorway: DOORWAY });
       material = frost.material;
+    } else if (sleeper === 'tenzin') {
+      material = noGlow(new THREE.MeshBasicMaterial({ map: sleeperFrost(true), color: 0xbfdcec, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
     } else {
       this.sleepGlass ??= noGlow(new THREE.MeshBasicMaterial({ map: sleeperFrost(), color: 0xbfdcec, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
       material = this.sleepGlass;
@@ -635,7 +641,7 @@ export class Vault {
     this.shaftLight.color.copy(OFF).lerp(ON, lit);
     this.breakerLamp.color.setHex(this.power ? 0x6cff8a : (t * 1.4) % 1 < 0.6 ? 0xff5a48 : 0x5a2028);
     // thrown from up to down with a snap
-    this.lever.rotation.x = lerp(-0.5, 1.25, this.power ? Math.min(1, (k / 0.22) ** 2) : 0);
+    this.lever.rotation.x = lerp(0.28, 1.25, this.power ? Math.min(1, (k / 0.22) ** 2) : 0);
 
     for (const p of this.pods) {
       p.k = clamp(p.k + (p.open ? dt / 2.3 : -dt / 2.3), 0, 1);

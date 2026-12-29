@@ -72,6 +72,8 @@ function collectStaticGraph(entryRel) {
     'src/starship.js',
     'src/galaxyMap.js',
     'src/vault.js',
+    'src/frost.js',
+    'src/surveyGlove.js',
     'src/baseBuild.js',
     'src/buildMode.js',
     'src/lastLight.js',

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from './builder.js';
 import { buildClouds, buildVarrel } from './horizon.js';
 import { clamp, damp, lerp } from './util.js';
 import { moteTexture } from './textures.js';
@@ -10,37 +11,201 @@ import { ORBIT } from './worldData.js';
 // orbital telemetry gates, rover dust puffs, Serath wind drift (dust streams across
 // the open frontier) and animated scan/mist effects.
 
-function buildDroneMesh(mats, accentMat) {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 1), mats.shipHull);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.045, 8, 24), mats.shipHullDark);
-  ring.rotation.x = Math.PI / 2;
-  const eyeSocket = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), mats.screenBody);
-  eyeSocket.rotation.x = Math.PI / 2;
-  eyeSocket.position.set(0, 0.02, 0.28);
-  const eye = new THREE.Mesh(new THREE.CircleGeometry(0.11, 14), accentMat);
-  eye.position.set(0, 0.02, 0.33);
-  eye.layers.set(1);
+// Kestrel survey drones. The optical axis is local +Z. The face, the
+// loudspeaker and the scanner move independently of the flight controller.
+const INK = 0x201b33, RUBBER = 0x37334e, STEEL = 0x78869b, BONE = 0xfff3dc;
+const DRONE_KITS = {
+  1: { livery: 0xf56533, aerial: 0.19, cant: 0.25, height: 1 }, // PIP
+  2: { livery: 0xffac32, aerial: 0.15, cant: 0.42, height: 0.87 }, // TERN
+  3: { livery: 0x3ab3a8, aerial: 0.085, cant: -0.18, height: 0.78 }, // GULL
+  4: { livery: 0xd16aa8, aerial: 0.12, cant: 0.04, height: 1.15 }, // VESK
+};
+const TAU = Math.PI * 2, CHIRP_SECONDS = 0.42;
+const sides = [-1, 1];
 
-  const finL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.26), mats.rust);
-  finL.position.set(-0.36, 0.04, -0.05);
-  const finR = finL.clone();
-  finR.position.x = 0.36;
+// One draw per rigid assembly. All the little dials, panel lines and flight
+// markings are vertex paint, including the marks inside the moving lens.
+function batch(parts, material, layer = 0) {
+  const geometries = parts.map(([g, hex]) => {
+    const paint = new THREE.Color(hex);
+    const colors = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < colors.length; i += 3) paint.toArray(colors, i);
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return g;
+  });
+  const mesh = new THREE.Mesh(mergeGeometries(geometries), material);
+  for (const g of geometries) g.dispose();
+  mesh.layers.set(layer);
+  return mesh;
+}
 
-  // Soft downward scanner cone
-  const coneGeo = new THREE.ConeGeometry(0.55, 1.5, 12, 1, true);
-  coneGeo.translate(0, -0.85, 0);
-  const cone = new THREE.Mesh(coneGeo, mats.scanBeam);
+// Turn a radius/depth profile about the optical axis. Split the ceramic
+// into sectors and leave the dark pressure vessel peeking through the seams.
+function turn(profile, segments = 32, start = 0, end = TAU) {
+  const points = profile.map(([r, z]) => new THREE.Vector2(r, z));
+  return new THREE.LatheGeometry(points, segments, start + Math.PI / 2, end - start).rotateX(Math.PI / 2);
+}
+
+function arc(r0, r1, z, start = 0, length = TAU, segments = 32) {
+  return new THREE.RingGeometry(r0, r1, segments, 1, start, length).translate(0, 0, z);
+}
+
+const disc = (r, x, y, z) => new THREE.CircleGeometry(r, 14).translate(x, y, z);
+
+function buildDroneMesh({ paint, luminous, scanBeam }, light, serial) {
+  const g = new THREE.Group(), shell = new THREE.Group();
+  const lamp = light.color.getHex();
+  const { livery, aerial, cant, height } = DRONE_KITS[serial];
+  const metal = [], lamps = [];
+  const casing = [[0.111, -0.217], [0.168, -0.187], [0.222, -0.107], [0.244, -0.02],
+    [0.241, 0.06], [0.224, 0.128], [0.197, 0.193], [0.173, 0.222], [0.147, 0.2]];
+  metal.push([turn(casing, 18).scale(1.135, 0.981, 0.972), INK]);
+  for (const [a, b, color] of [
+    [-0.48, 0.55, BONE], [0.58, 1.83, BONE], [1.84, 2.1, livery],
+    [2.11, 2.18, BONE], [2.19, 2.26, livery], [2.27, 2.56, BONE],
+    [2.59, 3.62, BONE], [3.65, 4.08, livery], [4.11, 5.31, STEEL], [5.34, 5.77, livery],
+  ]) {
+    const panel = turn(casing, Math.ceil((b - a) * 7), a, b).scale(1.16, 1, 1);
+    metal.push([panel, color]);
+  }
+
+  // Knurled focus collar around a recessed ink-blue lens.
+  metal.push(
+    [turn([[0.195, 0.172], [0.198, 0.214], [0.182, 0.239], [0.149, 0.239], [0.14, 0.217]]), RUBBER],
+    [turn([[0.178, 0.238], [0.174, 0.247], [0.159, 0.247], [0.152, 0.237]]), STEEL],
+    [turn([[0.153, 0.236], [0.148, 0.253], [0.135, 0.257], [0, 0.257]]), 0x15172c],
+    [arc(0.116, 0.132, 0.258, 0.2, 2.62), 0x424462],
+    [arc(0.114, 0.13, 0.258, 3.6, 2.2), 0x263957],
+  );
+  for (let i = 0; i < 24; i++) {
+    const a = i * TAU / 24;
+    metal.push([arc(i % 3 ? 0.165 : 0.159, 0.175, 0.248, a, 0.043, 1), INK]);
+  }
+  for (const s of sides) {
+    lamps.push([arc(0.161, 0.173, 0.249, (s < 0 ? Math.PI : 0) - 0.26, 0.52, 6), lamp]);
+  }
+
+  // Rear charging port and cooling vanes, visible when leading.
+  metal.push([turn([[0.129, 0.198], [0.126, 0.23], [0.105, 0.245], [0, 0.245]]).rotateY(Math.PI), RUBBER]);
+  for (let i = -2; i <= 2; i++) {
+    metal.push([new THREE.BoxGeometry(0.155 - 0.017 * Math.abs(i), 0.011, 0.012).translate(0, i * 0.028, -0.247), STEEL]);
+  }
+  metal.push([arc(0.102, 0.11, 0.246).rotateY(Math.PI), INK]);
+  lamps.push([arc(0.091, 0.097, 0.248, 0.38, 2.38).rotateY(Math.PI), lamp]);
+  for (const s of sides) {
+    const a = s < 0 ? Math.PI : 0;
+    // Etched quarter-turn fasteners above and below the hinge.
+    for (const y of [-0.32, 0.35]) {
+      const cut = turn([[0.228, 0.13], [0.2, 0.195]], 3, a + y - 0.032, a + y + 0.032);
+      metal.push([cut.scale(1.16, 1, 1), RUBBER]);
+    }
+    // A numbered row of tally marks on each inspection cover.
+    for (let i = 0; i < serial; i++) {
+      const edge = a + s * (i * 0.076 - 0.1);
+      const bar = turn([[0.169, -0.19], [0.223, -0.11]], 2, edge, edge + 0.041);
+      metal.push([bar.scale(1.16, 1, 1), RUBBER]);
+    }
+  }
+
+  for (const s of sides) {
+    // Winglets cant outward. Each carries a vectored nozzle, a service
+    // stripe and a three-slot intake behind a tapered enamel shield.
+    const pose = (part) => part.scale(1, height, 1).rotateZ(-s * cant).translate(s * 0.36, 0, -0.027);
+    const wing = (profile, sweep = TAU) => pose(turn(profile, sweep === TAU ? 20 : 5,
+      -Math.PI / 2 - sweep / 2, -Math.PI / 2 + sweep / 2).scale(1, 1.78, 1).rotateX(-Math.PI / 2 - 0.33));
+    metal.push(
+      [new THREE.CylinderGeometry(0.075, 0.075, 0.175, 12).rotateZ(Math.PI / 2).translate(s * 0.295, 0.001, -0.018), RUBBER],
+      [new THREE.CylinderGeometry(0.08, 0.08, 0.018, 12).rotateZ(Math.PI / 2).translate(s * 0.295, 0.001, -0.018), STEEL],
+      [pose(turn([[0.04, -0.136], [0.057, -0.096], [0.062, -0.054], [0.053, 0.038], [0, 0.109]], 12)
+        .scale(1, 1.42, 1).rotateX(-Math.PI / 2)), RUBBER],
+      [wing([[0, -0.055], [0.068, -0.078], [0.081, -0.04], [0.08, 0.08], [0.064, 0.132], [0.025, 0.195], [0, 0.203]]), livery],
+      [wing([[0.069, -0.079], [0.076, -0.061]]), INK],
+      [wing([[0.082, -0.037], [0.082, -0.018]]), BONE],
+      [wing([[0.07, 0.12], [0.064, 0.138], [0.03, 0.19], [0, 0.204]], 0.87), BONE],
+      [pose(new THREE.CylinderGeometry(0.046, 0.057, 0.047, 12).translate(0, -0.148, 0)), STEEL],
+      [pose(new THREE.CylinderGeometry(0.057, 0.058, 0.014, 12).translate(0, -0.173, 0)), INK],
+    );
+    lamps.push([pose(new THREE.CylinderGeometry(0.044, 0.038, 0.014, 12).translate(0, -0.183, 0)), lamp]);
+    for (let i = 0; i < 3; i++) {
+      const y = 0.012 + 0.026 * i;
+      metal.push([wing([[0.082, y], [0.082, y + 0.012]], 1.13 - 0.13 * i), INK]);
+    }
+  }
+
+  // PIP wears one long aerial. The scouts and the navigator use paired
+  // receivers at different angles, so each has a recognisable silhouette.
+  for (const s of serial === 1 ? [1] : sides) {
+    const mount = (part) => part.rotateZ(s * -(serial === 2 ? 0.85 : 0.36)).translate(s * 0.136, 0.186, -0.036);
+    metal.push(
+      [mount(new THREE.CylinderGeometry(0.023, 0.044, 0.061, 10).translate(0, 0.025, 0)), INK],
+      [mount(new THREE.CylinderGeometry(0.009, 0.012, aerial, 8).translate(0, aerial / 2, 0)), RUBBER],
+      [mount(new THREE.CylinderGeometry(0.026, 0.018, 0.047, 10).translate(0, aerial - 0.012, 0)), livery],
+    );
+    lamps.push([mount(new THREE.SphereGeometry(0.022, 10, 6).translate(0, aerial + 0.013, 0)), lamp]);
+  }
+
+  // The lens has a single large luminous iris and a pair of catchlights.
+  // Scale the complete illuminated image when the shutter closes.
+  const iris = new THREE.Color(lamp).offsetHSL(0, 0.24, -0.2);
+  const eye = batch([
+    [arc(0.055, 0.1, 0), iris],
+    [arc(0.061, 0.093, 0.001, 0.41, 2.34), iris.clone().multiplyScalar(0.33)],
+    [arc(0.063, 0.078, 0.001, 3.79, 1.83), lamp],
+    [disc(0.06, 0, 0, 0.002), 0x100d22],
+    [disc(0.021, -0.034, 0.043, 0.003), 0xffffff],
+    [disc(0.008, 0.032, -0.03, 0.003), 0xffffff],
+  ], luminous, 1);
+  eye.position.z = 0.26;
+  const bars = [];
+  for (let i = -3; i <= 3; i++) {
+    bars.push([new THREE.PlaneGeometry(0.01, 0.029 - Math.abs(i) * 0.005).translate(i * 0.016, 0, 0), lamp]);
+  }
+  const speaker = batch(bars, luminous, 1);
+  metal.push([arc(0.169, 0.197, 0.2485, Math.PI * 1.5 - 0.33, 0.66, 9), INK]);
+  speaker.position.set(0, -0.183, 0.2495);
+  shell.rotation.order = 'YXZ';
+  shell.add(batch(metal, paint), batch(lamps, luminous, 1), eye, speaker);
+
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.5, 12, 1, true).translate(0, -0.85, 0), scanBeam);
   cone.layers.set(1);
   cone.visible = false;
-
-  const ink = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 25), new THREE.LineBasicMaterial({ color: 0x241c2e }));
-  ink.layers.set(1);
-  body.add(ink);
-
-  g.add(body, ring, eyeSocket, eye, finL, finR, cone);
-  g.userData = { ring, eye, cone, greetT: 0, baseYaw: 0 };
+  g.add(shell, cone);
+  g.userData = { shell, eye, speaker, cone, serial };
   return g;
+}
+
+// The gaze target is in world space, even on the ship. Only the instrument
+// leans. The scanner cone remains pointed down and the hit target stays put.
+function poseDrone(d, dt, t, target, reducedMotion) {
+  const { shell, eye, speaker, serial } = d.mesh.userData;
+  const greeting = d.greetT > 0 ? Math.sin(d.greetT * Math.PI / 2) : 0;
+  const chirp = d.chirpT > 0 ? Math.sin(Math.PI * d.chirpT / CHIRP_SECONDS) ** 2 : 0;
+  const phase = t + serial * 1.13;
+  const animate = !reducedMotion;
+  let x = 0, y = 0;
+  if (target) {
+    const yaw = d.mesh.rotation.y, dx = target.x - d.worldPos.x, dz = target.z - d.worldPos.z;
+    const distance = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+    if (distance > 0 && distance < 8) {
+      x = clamp((dx * Math.cos(yaw) - dz * Math.sin(yaw)) / distance, -0.46, 0.46);
+      y = clamp((target.y - d.worldPos.y) / distance, -0.52, 0.52);
+    }
+  }
+  const blink = animate && !greeting && !chirp ? Math.max(0, 1 - Math.abs(phase % 4.7 - 2) / 0.12) : 0;
+  const size = 1 + (animate ? greeting * 0.085 + chirp * 0.055 : 0);
+  eye.scale.set(size, size * (1 - blink * 0.96), 1);
+  eye.position.x = damp(eye.position.x, x * 0.052, 14, dt);
+  eye.position.y = damp(eye.position.y, y * 0.043, 14, dt);
+  speaker.scale.y = 0.24 + (animate ? chirp * (0.74 + 0.25 * Math.sin(d.chirpT * 47)) : 0);
+  shell.rotation.y = damp(shell.rotation.y, x * 0.41, 6, dt);
+  shell.rotation.x = damp(shell.rotation.x, -y * 0.62 + (animate ? chirp * 0.057 : 0), 8, dt);
+  shell.rotation.z = animate ? Math.sin(phase * 1.82) * 0.046 + greeting * 0.31 : 0;
+}
+
+// Turn the short way across the yaw seam, including when leaving a greeting.
+function faceDrone(mesh, yaw, dt) {
+  const turn = yaw - mesh.rotation.y;
+  mesh.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-8 * dt));
 }
 
 // Build 4 switchable 3D holographic models for the Observation Pod holo table.
@@ -1537,7 +1702,7 @@ export function buildOrbitalGates(scene) {
 // brewing props, orbital gates, and kinetic animations.
 const _goal = new THREE.Vector3(), _to = new THREE.Vector3(), _face = new THREE.Vector3();
 export class LivingWorld {
-  constructor(scene, { mats, outside, pod, starship, skyRig, rng: r }) {
+  constructor(scene, { mats, outside, pod, starship, skyRig, rng: r, reducedMotion = false }) {
     this.scene = scene;
     this.mats = mats;
     this.outside = outside;
@@ -1559,13 +1724,18 @@ export class LivingWorld {
     this.aboardGroup = new THREE.Group();
     if (starship?.interior) starship.interior.add(this.aboardGroup);
 
+    const paint = mats.shipHullDark.clone();
+    paint.color.set(0xffffff);
+    paint.vertexColors = true;
+    const droneMats = { paint, luminous: new THREE.MeshBasicMaterial({ vertexColors: true }), scanBeam: mats.scanBeam };
+
     // PIP-1: Observation Bay helper drone
-    const pip = buildDroneMesh(mats, mats.crystalCyan);
+    const pip = buildDroneMesh(droneMats, mats.crystalCyan, 1);
     pip.position.set(-2.5, 2.35, 1.5);
     this.surfaceGroup.add(pip);
 
     // TERN-2: Apron Scout Drone patrolling around landing pad & rover
-    const tern = buildDroneMesh(mats, mats.amberLamp);
+    const tern = buildDroneMesh(droneMats, mats.amberLamp, 2);
     tern.position.set(-4, 0.8, -22);
     tern.userData.cone.visible = true;
     this.surfaceGroup.add(tern);
@@ -1574,7 +1744,7 @@ export class LivingWorld {
     // Mining Camp 04 rig — the camp's own escort, kept clear of the tower,
     // dome, conveyor, crate and the grav-orb's home/hoop below it so it reads
     // as the site's working sentry, not a floating orphan.
-    const vesk = buildDroneMesh(mats, mats.crystal);
+    const vesk = buildDroneMesh(droneMats, mats.crystal, 4);
     const campX = outside.camp.x, campZ = outside.camp.z, campY = outside.camp.y;
     const veskHome = { x: campX - 4, y: campY, z: campZ + 6 };
     vesk.position.set(veskHome.x, veskHome.y + 2.2, veskHome.z);
@@ -1583,17 +1753,22 @@ export class LivingWorld {
     this._vesk = veskHome;
 
     // GULL-3: Shearwater Main Spine / Concourse drone (ship-local coords)
-    const gull = buildDroneMesh(mats, mats.greenLamp);
+    const gull = buildDroneMesh(droneMats, mats.greenLamp, 3);
     gull.position.set(4.5, 2.35, 0);
     this.aboardGroup.add(gull);
 
+    const drone = (id, name, mesh, realm = 'surface') => ({
+      id, name, mesh, realm, greetT: 0, chirpT: 0, heldTime: 0, worldPos: new THREE.Vector3(),
+    });
     this.drones = [
-      { id: 'pip', name: 'PIP-1', mesh: pip, realm: 'surface', greetT: 0, worldPos: new THREE.Vector3() },
-      { id: 'tern', name: 'TERN-2', mesh: tern, realm: 'surface', greetT: 0, worldPos: new THREE.Vector3() },
-      { id: 'vesk', name: 'VESK-4', mesh: vesk, realm: 'surface', greetT: 0, worldPos: new THREE.Vector3() },
-      { id: 'gull', name: 'GULL-3', mesh: gull, realm: 'aboard', greetT: 0, worldPos: new THREE.Vector3() },
+      drone('pip', 'PIP-1', pip), drone('tern', 'TERN-2', tern),
+      drone('vesk', 'VESK-4', vesk), drone('gull', 'GULL-3', gull, 'aboard'),
     ];
+    this.droneTime = 0;
     this.errand = null; // where PIP-1 has been sent, see sendPip()
+    this.reducedMotion = reducedMotion;
+    this.contact = new THREE.Vector3();
+    this.contactT = 0;
     this.pipAway = false; // off its patrol, or on the way back to it
 
     // 5. Animated Mining Camp Deep-Core Extractor
@@ -1795,6 +1970,19 @@ export class LivingWorld {
     this.mistTimer = 0;
   }
 
+  // A fresh point of interest on the pod. Only the eye and gimbal respond.
+  watchPip(worldPoint) {
+    this.contact.copy(worldPoint);
+    this.contactT = 0.55;
+  }
+
+  // Caption chirps carry a live position for local greetings, or only
+  // a speaker id for an incoming radio transmission.
+  chirp(kind, at) {
+    const drone = this.drones.find((d) => at ? d.worldPos === at : d.id === kind);
+    if (drone) drone.chirpT = CHIRP_SECONDS;
+  }
+
   greetDrone(id, playerPos) {
     const d = this.drones.find((x) => x.id === id);
     if (!d) return;
@@ -1802,12 +1990,13 @@ export class LivingWorld {
     const localPlayer = d.realm === 'aboard'
       ? new THREE.Vector3(playerPos.x - ORBIT.x, playerPos.y - ORBIT.y, playerPos.z - ORBIT.z)
       : playerPos;
-    d.mesh.userData.greetYaw = Math.atan2(localPlayer.x - d.mesh.position.x, localPlayer.z - d.mesh.position.z);
+    d.greetYaw = Math.atan2(localPlayer.x - d.mesh.position.x, localPlayer.z - d.mesh.position.z);
   }
 
   // Takes PIP-1 off its rounds to hover at `to`, looking at `face`. Call with
   // nothing to send it back; `now` puts it there at once.
   sendPip(to = null, face = to, { now = false } = {}) {
+    this.contactT = 0;
     this.errand = to && { to: _to.copy(to), face: _face.copy(face) };
     this.pipAway = true;
     if (to && now) this.drones[0].mesh.position.copy(to);
@@ -1833,7 +2022,9 @@ export class LivingWorld {
     this.bioscanBeam.visible = false;
     this.mistTimer = 0;
     this._mistUniforms.uSpeed.value = 0.18;
-    for (const d of this.drones) d.greetT = 0;
+    for (const d of this.drones) d.greetT = d.chirpT = d.heldTime = 0;
+    this.droneTime = 0;
+    this.contactT = 0;
     this.errand = null;
     this.podHolo.reset();
     this.cosmicSky.clearEtches();
@@ -1897,7 +2088,67 @@ export class LivingWorld {
     p.vel.set(-f.x * 1.5 + (Math.random() - 0.5) * 1.2, 1.2 + Math.random() * 0.8, -f.z * 1.5 + (Math.random() - 0.5) * 1.2);
   }
 
-  update(dt, t, { aboard, spaceMix, sunHeight, rover, shuttle, visibleZones, onGatePass, onMeteor, playerPos = null, groundY = 0, surface = false, zone = null }) {
+  _updateDrones(dt, aboard, visibleZones, eye) {
+    this.droneTime += dt;
+    const t = this.droneTime, bob = this.reducedMotion ? 0 : 1;
+    this.contactT = Math.max(0, this.contactT - dt);
+    for (const d of this.drones) {
+      d.chirpT = Math.max(0, d.chirpT - dt);
+      if ((d.realm === 'aboard') !== aboard) continue;
+      const m = d.mesh;
+
+      // Stop the patrol clock during a greeting so the drone does not
+      // teleport along its orbit when it turns to leave.
+      d.heldTime += Math.min(d.greetT, dt);
+      d.greetT = Math.max(0, d.greetT - dt);
+      const patrol = t - d.heldTime;
+      const nod = bob * Math.sin(d.greetT * Math.PI / 2) * Math.sin(d.greetT * Math.PI * 3);
+      let yaw;
+      if (d.id === 'pip') {
+        const px = Math.sin(patrol * 0.32) * 4.4;
+        const pz = Math.sin(patrol * 0.64) * 2.8 + 0.8;
+        const py = 2.35 + bob * Math.sin(t * 2.1) * 0.16;
+        if (this.pipAway) {
+          // On an errand, or flying back from one.
+          const job = this.errand, way = job ? _goal.copy(job.to) : _goal.set(px, py, pz);
+          if (job) way.y += bob * Math.sin(t * 2.1) * 0.07;
+          way.y += nod * 0.09;
+          const dist = way.sub(m.position).length(), step = Math.min(dist * (1 - Math.exp(-3.2 * dt)), 5.5 * dt);
+          if (dist > 1e-4) m.position.addScaledVector(way, step / dist);
+          if (!job && dist < 0.3) this.pipAway = false;
+          yaw = job && step < 0.9 * dt ? Math.atan2(job.face.x - m.position.x, job.face.z - m.position.z) : Math.atan2(way.x, way.z);
+        } else {
+          const vx = Math.cos(patrol * 0.32) * 4.4 * 0.32;
+          const vz = Math.cos(patrol * 0.64) * 2.8 * 0.64;
+          m.position.set(px, py + nod * 0.12, pz);
+          yaw = Math.atan2(vx, vz);
+        }
+      } else if (d.id === 'tern') {
+        const ang = patrol * 0.18;
+        m.position.set(-4 + Math.cos(ang) * 16, 1.4 + bob * Math.sin(t * 1.7) * 0.35 + nod * 0.15, -26 + Math.sin(ang) * 13);
+        yaw = Math.atan2(-Math.sin(ang) * 16, Math.cos(ang) * 13);
+      } else if (d.id === 'vesk') {
+        const ang = patrol * 0.22;
+        m.position.set(this._vesk.x + Math.cos(ang) * 2.4, this._vesk.y + 2.2 + bob * Math.sin(t * 1.9) * 0.28 + nod * 0.15, this._vesk.z + Math.sin(ang) * 2);
+        yaw = Math.atan2(-Math.sin(ang) * 2.4, Math.cos(ang) * 2);
+      } else if (d.id === 'gull') {
+        const u = 0.5 + 0.5 * Math.sin(patrol * 0.16);
+        m.position.set(lerp(-2.5, 18.2, u), 2.35 + bob * Math.sin(t * 2.3) * 0.14 + nod * 0.12, Math.sin(patrol * 0.7) * 0.38);
+        m.visible = !visibleZones || visibleZones.has('concourse') || visibleZones.has('spineAft') || visibleZones.has('spineFore');
+        yaw = Math.cos(patrol * 0.16) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      }
+      d.worldPos.copy(m.position);
+      if (aboard) d.worldPos.add(ORBIT);
+      faceDrone(m, d.greetT > 0 ? d.greetYaw : yaw, dt);
+      const gaze = d.id === 'pip' && this.contactT > 0 ? this.contact : eye;
+      poseDrone(d, dt, t, gaze, this.reducedMotion);
+    }
+  }
+
+  update(dt, t, {
+    aboard, spaceMix, sunHeight, rover, shuttle, visibleZones, onGatePass, onMeteor,
+    playerPos = null, groundY = 0, surface = false, zone = null, eye = null, paused = false,
+  }) {
     this.surfaceGroup.visible = !aboard;
     this.orbitalGates.group.visible = spaceMix > 0;
 
@@ -1915,85 +2166,8 @@ export class LivingWorld {
       this.starship.dishPivot.rotation.y = t * 0.35;
     }
 
-    // 4. Drones
-    for (const d of this.drones) {
-      const m = d.mesh;
-      const active = (d.realm === 'aboard') === aboard;
-      if (!active) continue;
-
-      if (d.id === 'pip') {
-        const px = Math.sin(t * 0.32) * 4.4;
-        const pz = Math.sin(t * 0.64) * 2.8 + 0.8;
-        const py = 2.35 + Math.sin(t * 2.1) * 0.16;
-        if (this.pipAway) {
-          // on an errand, or flying back from one
-          const job = this.errand, way = job ? _goal.copy(job.to) : _goal.set(px, py, pz);
-          if (job) way.y += Math.sin(t * 2.1) * 0.07;
-          const dist = way.sub(m.position).length(), step = Math.min(dist * (1 - Math.exp(-3.2 * dt)), 5.5 * dt);
-          if (dist > 1e-4) m.position.addScaledVector(way, step / dist);
-          if (!job && dist < 0.3) this.pipAway = false;
-          if (d.greetT > 0) m.position.y += Math.sin(d.greetT * 10) * 0.012;
-          else {
-            const look = job && step < 0.9 * dt ? Math.atan2(job.face.x - m.position.x, job.face.z - m.position.z) : Math.atan2(way.x, way.z);
-            m.rotation.y += Math.atan2(Math.sin(look - m.rotation.y), Math.cos(look - m.rotation.y)) * (1 - Math.exp(-6 * dt));
-          }
-        } else if (d.greetT <= 0) {
-          const vx = Math.cos(t * 0.32) * 4.4 * 0.32;
-          const vz = Math.cos(t * 0.64) * 2.8 * 0.64;
-          m.position.set(px, py, pz);
-          m.rotation.y = Math.atan2(vx, vz);
-        } else {
-          m.position.y = py + Math.sin(d.greetT * 10) * 0.12;
-        }
-        d.worldPos.copy(m.position);
-      } else if (d.id === 'tern') {
-        const ang = t * 0.18;
-        const tx = -4 + Math.cos(ang) * 16;
-        const tz = -26 + Math.sin(ang) * 13;
-        const ty = 1.4 + Math.sin(t * 1.7) * 0.35;
-        if (d.greetT <= 0) {
-          m.position.set(tx, ty, tz);
-          m.rotation.y = Math.atan2(-Math.sin(ang) * 16, Math.cos(ang) * 13);
-        } else {
-          m.position.y = ty + Math.sin(d.greetT * 10) * 0.15;
-        }
-        d.worldPos.copy(m.position);
-      } else if (d.id === 'vesk') {
-        // Slow patrol around the camp apron — a calm escort, not a sprint.
-        const ang = t * 0.22;
-        const vx = Math.cos(ang) * 2.4;
-        const vz = Math.sin(ang) * 2.0;
-        const vy = 2.2 + Math.sin(t * 1.9) * 0.28;
-        if (d.greetT <= 0) {
-          m.position.set(this._vesk.x + vx, this._vesk.y + vy, this._vesk.z + vz);
-          m.rotation.y = Math.atan2(-Math.sin(ang) * 2.4, Math.cos(ang) * 2.0);
-        } else {
-          m.position.y = this._vesk.y + vy + Math.sin(d.greetT * 10) * 0.15;
-        }
-        d.worldPos.copy(m.position);
-      } else if (d.id === 'gull') {
-        const u = 0.5 + 0.5 * Math.sin(t * 0.16);
-        const gx = lerp(-2.5, 18.2, u);
-        const gz = Math.sin(t * 0.7) * 0.38;
-        const gy = 2.35 + Math.sin(t * 2.3) * 0.14;
-        const show = !visibleZones || visibleZones.has('concourse') || visibleZones.has('spineAft') || visibleZones.has('spineFore');
-        m.visible = show;
-        if (d.greetT <= 0) {
-          m.position.set(gx, gy, gz);
-          m.rotation.y = Math.cos(t * 0.16) >= 0 ? Math.PI / 2 : -Math.PI / 2;
-        } else {
-          m.position.y = gy + Math.sin(d.greetT * 10) * 0.12;
-        }
-        d.worldPos.set(ORBIT.x + m.position.x, ORBIT.y + m.position.y, ORBIT.z + m.position.z);
-      }
-
-      if (d.greetT > 0) {
-        d.greetT = Math.max(0, d.greetT - dt);
-        const targetYaw = (m.userData.greetYaw ?? 0) + (d.greetT > 1.2 ? (2.0 - d.greetT) * Math.PI * 2.5 : 0);
-        m.rotation.y = damp(m.rotation.y, targetYaw, 10, dt);
-      }
-      m.userData.ring.rotation.z = t * (d.greetT > 0 ? 5.5 : 1.4);
-    }
+    // 4. Drones keep time with the introduction and captions.
+    if (!paused && this.drones.length) this._updateDrones(dt, aboard, visibleZones, eye);
 
     // 5. Surface kinetics (Mining Camp, Crystal Sparks, Rover Dust)
     if (!aboard) {

@@ -113,7 +113,38 @@
     </div>
 
     <!-- Waking from cryo sleep (src/intro.js) -->
-    <div id="wake" class="wake" hidden><p id="wakeText"></p></div>
+    <div id="wake" class="wake" hidden>
+      <div class="wake-log">
+        <svg class="berths" viewBox="0 0 380 110" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+          <defs>
+            <g id="berth">
+              <path d="M14 6h26l9 11v55l-8 9H13l-8-9V17zM5 21H1v14h4m44-14h4v14h-4M8 76H4v10h46V76h-4M16 6V2h22v4"/>
+              <path d="M16 13h22l5 7v48l-6 7H17l-6-7V20z" fill="currentColor" fill-opacity=".08"/>
+              <circle cx="27" cy="29" r="6" fill="currentColor"/>
+              <path d="M15 44q0-6 7-7l5 3 5-3q7 1 7 7v11l-5 6H20l-5-6z" fill="currentColor" fill-opacity=".6"/>
+              <path d="m17 43 16 8-6 2-10-4m20-6-16 8 6 2 10-4M13 66h28m-22 4h16M1 54h4m44 0h4"/>
+            </g>
+          </defs>
+          <path d="M32 49h316M32 86v6m79-6v6m79-6v6m79-6v6m79-6v6" stroke-dasharray="2 3" opacity=".5"/>
+          <use href="#berth" x="5"/><use href="#berth" x="84"/>
+          <use href="#berth" x="163"/><use href="#berth" x="242"/>
+          <g class="wake-selected">
+            <use href="#berth" x="321"/>
+            <path d="M318 16V4h9m42 0h9v12m0 58v12h-9m-42 0h-9V74" stroke-width="2"/>
+          </g>
+          <g text-anchor="middle" stroke="none" fill="currentColor">
+            <text x="32" y="106">01</text><text x="111" y="106">02</text>
+            <text x="190" y="106">03</text><text x="269" y="106">04</text>
+            <text x="348" y="106" class="wake-selected">05</text>
+          </g>
+        </svg>
+        <p id="wakeText"></p>
+        <svg class="wake-pulse" viewBox="0 0 380 30" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M0 16h380" stroke-dasharray="1 4" opacity=".6"/>
+          <path d="M0 16h48l4-3 5 3h8l3 4 4-18 3 26 4-12h9l6-5 8 5h121l4-3 5 3h8l3 4 4-18 3 26 4-12h9l6-5 8 5h103"/>
+        </svg>
+      </div>
+    </div>
     <p id="coach" class="coach" role="status" hidden></p>
     <button id="skipIntro" class="skip-btn" type="button" hidden>Skip <kbd class="keys-only">Enter</kbd></button>
 

@@ -92,8 +92,10 @@ drag to look.
 ## Waking up
 
 **Begin expedition** starts in a cryo pod under Kestrel Outpost, on Sol 337.
-Wipe the ice off the glass, step out, throw the main breaker and ride the lift
-up into the bay. It takes about a minute. **Skip**, **Enter** or **B**
+Sweep across the center of the glass with the mouse, a finger or the right
+stick. Watch the little drone when your glove passes over its eye. The ice
+also thaws on its own. When the glass clears, open the pod, throw the main
+breaker and ride the lift up into the bay. **Skip**, **Enter** or **B**
 on a gamepad goes straight to the bay. **Replay intro** on the title screen plays
 it again and keeps all your progress.
 

@@ -15,12 +15,12 @@ const UP_AHEAD = spot(0, 9.8, -9); // what it looks at on the way up
 
 // How far shut the eyelids are, by seconds.
 const LIDS = [[0, 1], [0.45, 0.7], [0.95, 1], [1.6, 0.5], [2.1, 0.93], [3.1, 0.14], [3.45, 0.55], [4.3, 0]];
-const TYPED = 34; // letters of the terminal per second
-const SETTLE = 0.7; // seconds before the pod can be opened, so that a last wipe doesn't
+const TYPED = 44; // letters of the terminal per second
+const SETTLE = 0.7; // let the last wipe retract before the lid rises
 const CLEAR = 0.36; // how much of the glass has to be wiped before the pod opens
 
 const COACH = {
-  wipe: { touch: 'Wipe the glass with your finger', mouse: 'Move the mouse to wipe the glass', drag: 'Drag to wipe the glass', pad: 'Wipe the glass with the right stick' },
+  wipe: { touch: 'Swipe across the center', mouse: 'Move the mouse across the center', drag: 'Drag across the center', pad: 'Right stick · Wipe across the center' },
   walk: { touch: 'Left thumb walks, right thumb looks', mouse: 'W A S D to walk, arrows or mouse to look', drag: 'W A S D to walk, arrows or drag to look', pad: 'Left stick walks, right stick looks' },
   lift: { touch: 'Step onto the lift' },
 };
@@ -69,7 +69,7 @@ export class Intro {
     this.life.sendPip(spot(0.45, 1.72, 2.8), IN_POD, { now: true });
     this.typed = this.line = this.beat = this.steps = 0;
     this.text.textContent = '';
-    this.screen.classList.remove('gone');
+    this.screen.classList.remove('gone', 'selected');
     this.screen.hidden = this.skipBtn.hidden = false;
     this._go('dark');
   }
@@ -79,6 +79,7 @@ export class Intro {
     this.t = 0;
     this.steps = 0;
     this.coach.hidden = true;
+    this.coach.classList.toggle('deicing', stage === 'wipe' || stage === 'ready');
   }
 
   // Runs `fn` once, when the stage is `t` seconds old. Steps come in order.
@@ -107,6 +108,7 @@ export class Intro {
   // A tap or a press of jump finishes the typing.
   hurry() {
     if (this.stage !== 'dark') return;
+    this.screen.classList.add('selected');
     this.line = TERMINAL.length;
     this.text.textContent = TERMINAL.join('\n');
     this.restAt = this.t + 0.6;
@@ -117,14 +119,15 @@ export class Intro {
     if (this.beat <= 0) { this.beat = 1.25; this.on.cue('heartbeat', { gain: 0.75 }); }
     if (this.controls.jumpQueued) this.hurry();
     if (this.line < TERMINAL.length) {
-      if (this.t < 0.7) return;
+      if (this.t < 0.35) return;
       this.typed += dt * TYPED;
       const text = TERMINAL[this.line];
       this.text.textContent = [...TERMINAL.slice(0, this.line), text.slice(0, Math.max(0, Math.floor(this.typed)))].join('\n');
       if (this.typed < text.length) return;
       this.line++;
-      this.typed = -0.28 * TYPED; // a beat between lines
+      this.typed = -0.19 * TYPED; // a beat between lines
       if (this.line === 3) this.on.cue('cryoWarn', { gain: 0.8 });
+      if (this.line === TERMINAL.length - 1) this.screen.classList.add('selected');
       this.restAt = this.t + 1.1;
     } else if (this.t > this.restAt) {
       this.screen.classList.add('gone');
@@ -133,15 +136,17 @@ export class Intro {
   }
 
   _lids() {
-    const u = clamp(this.t / 4.3, 0, 1);
-    this.wake.x = this.reduced ? clamp(1 - this.t / 1.4, 0, 1) : between(LIDS, this.t);
+    const duration = this.reduced ? 1.9 : 3.4;
+    const u = clamp(this.t / duration, 0, 1);
+    this.wake.x = this.reduced ? clamp(1 - this.t / 1.4, 0, 1) : between(LIDS, u * 4.3);
     if (!this.reduced) this.wake.y = lerp(1, 0.3, u);
     this.wake.z = lerp(1, 0.4, u);
     this._once(0, 0.9, () => { this.pip.say(WAKING.meet); this.on.cue('heartbeat', { gain: 0.4 }); });
-    if (this.t < 4.5) return;
+    if (u < 1) return;
     this.screen.hidden = true;
     this.pip.say(WAKING.wipe);
     this.wiped = 0;
+    this.waved = false;
     this.look = null;
     this.controls.takeTouches((x, y) => this._wipeAt(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2));
     this._go('wipe');
@@ -151,6 +156,17 @@ export class Intro {
     this.camera.updateMatrixWorld();
     this.ray.setFromCamera(this.ndc.set(x, y), this.camera);
     const run = this.vault.frost.wipe(this.ray.ray);
+    if (run === null) return;
+    this.wake.y = 0;
+    this.life.watchPip(this.vault.frost.contact);
+    // The first wave through the ice gets a little salute in return.
+    const drone = this.life.drones[0];
+    if (!this.waved && this.ray.ray.distanceSqToPoint(drone.worldPos) < 0.19 ** 2) {
+      this.waved = true;
+      this.life.greetDrone('pip', this.camera.position);
+      this.life.chirp('pip');
+      this.on.cue('drone', { at: drone.worldPos, gain: 0.38 });
+    }
     if (!run) return;
     this.wiped += run;
     if (this.wiped < 0.16) return;
@@ -169,14 +185,20 @@ export class Intro {
     if (moved > 0.0015 && this.on.input() !== 'touch') this._wipeAt(0, 0);
     // and if nobody wipes it, it melts
     frost.rate = this.t < 7 ? 0.4 : this.t < 13 ? 5 : 16;
-    if (frost.cleared < CLEAR && this.t < 24) return;
+    const progress = Math.min(1, frost.cleared / CLEAR);
+    this.coach.style.setProperty('--clear', progress.toFixed(3));
+    if (progress < 1 && this.t < 24) return;
     this.controls.takeTouches(null);
     this.pip.say(WAKING.open, { now: true });
     this.life.sendPip(spot(0.85, 1.8, 2.2), IN_POD);
     this._go('ready');
+    this.coach.textContent = 'Glass clear';
+    this.coach.style.setProperty('--clear', '1');
+    this.coach.hidden = false;
   }
 
   _ready(dt) {
+    if (this.t > SETTLE) this.coach.hidden = true;
     this.wake.y = Math.max(0, this.wake.y - dt * 0.25);
     this.vault.frost.rate = 3;
     this._faceFront(dt);
@@ -297,7 +319,7 @@ export class Intro {
   // Where the marker points while the player finds their feet.
   guide() {
     if (this.stage === 'breaker') return { id: 'vaultBreaker', name: 'MAIN BREAKER', pos: this.vault.breaker };
-    if (this.lit) return { id: 'lift', name: 'LIFT', pos: this.onLift ??= new THREE.Vector3(LIFT.x, VAULT.y + 0.6, LIFT.z) };
+    if (this.lit) return { id: 'lift', name: 'LIFT', pos: this.onLift ??= new THREE.Vector3(LIFT.x, VAULT.y + 0.08, LIFT.z) };
     return null;
   }
 
