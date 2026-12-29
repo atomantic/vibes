@@ -329,10 +329,13 @@ function activePad() {
   return null;
 }
 
+const SURFACE_OUTLINE_FAR = 150;
+
 function setRealm(camY) {
   const aboard = camY > ABOARD_AT;
   const home = !deepSpace?.active;
   const surfaceVis = home && camY < 540;
+  if (post) post.outlineFar = surfaceVis ? SURFACE_OUTLINE_FAR : Infinity;
   const deep = controls && vault ? vault.level(controls.pos) : 0; // see Vault.level(): 1 is sealed in, 2 can see up the shaft
   const bayVis = surfaceVis && deep !== 1;
   const outVis = bayVis && deep !== 2;
@@ -3513,17 +3516,21 @@ async function build() {
   evaLampLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
   scene.add(evaLampLight);
   const rb = new Builder();
-  room = buildRoom(scene, { builder: rb, mats, rng: rng(1337), lights: stationLights, screens });
+  const rsb = new Builder();
+  room = buildRoom(scene, { builder: rb, shellBuilder: rsb, mats, rng: rng(1337), lights: stationLights, screens });
   roomGroup = rb.finish(scene);
+  const roomShellGroup = rsb.finish(roomGroup);
   crew = new Crew(scene, { mats, toon });
 
   progress(0.35, 'Running the hallway and pod…');
   await nextFrame();
   if (faulted) return;
   const hb = new Builder();
-  buildHallway(scene, { builder: hb, mats, rng: rng(99), lights: stationLights });
-  pod = buildPod(scene, { builder: hb, mats, rng: rng(777), lights: stationLights, screens });
+  const hsb = new Builder();
+  buildHallway(scene, { builder: hb, shellBuilder: hsb, mats, rng: rng(99), lights: stationLights });
+  pod = buildPod(scene, { builder: hb, shellBuilder: hsb, mats, rng: rng(777), lights: stationLights, screens });
   hallGroup = hb.finish(scene);
+  const hallShellGroup = hsb.finish(hallGroup);
 
   progress(0.46, 'Fuelling the starship and rover…');
   await nextFrame();
@@ -3640,9 +3647,14 @@ async function build() {
   if (faulted) return;
   meadow = new Meadow(scene, toon, outside.fieldUniforms);
   sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
-  dynamicShadowCasters = createDynamicCasterTracker([roverParts.group, ship.group]);
-  for (const root of [roomGroup, hallGroup, propsGroup, ...room.doors.map((d) => d.mesh)]) SunShadow.mark(root, { cast: false });
-  for (const root of [outside.group, ship.group, roverParts.group]) SunShadow.mark(root);
+  dynamicShadowCasters = createDynamicCasterTracker([
+    roverParts.group,
+    ship.group,
+    ...room.doors.filter((d) => d.exterior).map((d) => d.mesh),
+  ]);
+  for (const root of [roomGroup, hallGroup]) SunShadow.mark(root, { cast: false });
+  for (const root of [roomShellGroup, hallShellGroup, propsGroup, outside.group, ship.group, roverParts.group]) SunShadow.mark(root);
+  for (const d of room.doors) SunShadow.mark(d.mesh, { cast: !!d.exterior });
   outside.ground.castShadow = false;
 
   // The impact apron slopes up from the plains. Walkers and vehicles can
@@ -3707,7 +3719,11 @@ async function build() {
   progress(0.91, 'Inking the outlines…');
   await nextFrame();
   if (faulted) return;
-  post = new ToonPost(renderer, scene, camera, { samples: params.get('nomsaa') === '1' ? 0 : 4, stencil: params.get('depth') === '24' });
+  post = new ToonPost(renderer, scene, camera, {
+    samples: params.get('nomsaa') === '1' ? 0 : 4,
+    stencil: params.get('depth') === '24',
+    outlineFar: SURFACE_OUTLINE_FAR,
+  });
 
   progress(0.95, 'Tuning the acoustics…');
   await nextFrame();

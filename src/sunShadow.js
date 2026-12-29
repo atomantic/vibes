@@ -15,17 +15,24 @@ export const BAY_WINDOW_BOX = new THREE.Box3(
   new THREE.Vector3(6.5, 4.0, -7.6),
 );
 
+// Observation Bay airlock opening in the front wall (matches src/room.js AIRLOCK: x -8.6..-6.8, y 0..2.8, z -8).
+export const BAY_AIRLOCK_BOX = new THREE.Box3(
+  new THREE.Vector3(-8.6, 0.0, -8.4),
+  new THREE.Vector3(-6.8, 2.8, -7.6),
+);
+
 // Returns true when exterior sun shadows can be seen from `camera` in `zone`.
-// Sealed indoor zones (`hallway`, `pod`) never see the exterior; `bay` only
-// needs live shadow updates while the front window opening is in frustum.
-export function isSurfaceShadowVisible(camera, zone, windowBox = BAY_WINDOW_BOX) {
-  if (zone === 'hallway' || zone === 'pod') return false;
+// The sealed interior `hallway` never sees the exterior directly; `pod` has
+// panoramic exterior windows so it stays active; `bay` stays active whenever
+// either the front window OR the airlock opening is in frustum.
+export function isSurfaceShadowVisible(camera, zone, windowBox = BAY_WINDOW_BOX, airlockBox = BAY_AIRLOCK_BOX) {
+  if (zone === 'hallway') return false;
   if (zone !== 'bay') return true;
   if (!camera) return true;
   camera.updateMatrixWorld();
   _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   _frustum.setFromProjectionMatrix(_projScreen);
-  return _frustum.intersectsBox(windowBox);
+  return _frustum.intersectsBox(windowBox) || (!!airlockBox && _frustum.intersectsBox(airlockBox));
 }
 
 export function createDynamicCasterTracker(casters, { posEpsSq = 1e-4, rotDotEps = 1e-7 } = {}) {

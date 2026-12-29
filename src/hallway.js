@@ -5,17 +5,18 @@ import { placard } from './kestrel.js';
 
 export const HALL = { x0: -25.6, x1: -ROOM.W / 2, z0: DOOR.z0, z1: DOOR.z1, h: 3.0 };
 
-export function buildHallway(scene, { builder: b, mats, rng: r, lights = scene }) {
+export function buildHallway(scene, { builder: b, shellBuilder = b, mats, rng: r, lights = scene }) {
   const { x0, x1, z0, z1, h } = HALL;
   const zc = (z0 + z1) / 2, w = z1 - z0, len = x1 - x0, xc = (x0 + x1) / 2;
   const T = 0.4;
+  const sb = shellBuilder;
 
   // shell
   const sl = len - 0.3, sc = xc - 0.05; // spans x0 + 0.1 .. x1 - 0.2
-  b.box(sl, 0.1, w + 2 * T, mats.dark, sc, -0.2, zc, { ink: false });
-  b.box(sl, 0.2, w + 2 * T, mats.dark, sc, h + 0.25, zc, { ink: false });
-  b.box(sl, h + 0.5, T, mats.wall, sc, h / 2, z0 - T / 2);
-  b.box(sl, h + 0.5, T, mats.wall, sc, h / 2, z1 + T / 2);
+  sb.box(sl, 0.1, w + 2 * T, mats.dark, sc, -0.2, zc, { ink: false });
+  sb.box(sl, 0.2, w + 2 * T, mats.dark, sc, h + 0.25, zc, { ink: false });
+  sb.box(sl, h + 0.5, T, mats.wall, sc, h / 2, z0 - T / 2);
+  sb.box(sl, h + 0.5, T, mats.wall, sc, h / 2, z1 + T / 2);
 
   // deck plates and ceiling plates
   for (let x = x1 - 1; x > x0; x -= 2) {

@@ -11,7 +11,7 @@ export const PHOTO_FILTERS = ['Standard', 'Noir Ink', 'Violet Dream', 'Amber Dus
 // Layer 2 holds veils: frosted glass that hides the ink of whatever is behind
 // it. A veil's material only thins the alpha of the normal target (see veil()).
 export class ToonPost {
-  constructor(renderer, scene, camera, { samples = 4, stencil = false, outlineFar = 150 } = {}) {
+  constructor(renderer, scene, camera, { samples = 4, stencil = false, outlineFar = Infinity } = {}) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -30,7 +30,7 @@ export class ToonPost {
       uTexel: { value: new THREE.Vector2(1 / 2, 1 / 2) },
       uNear: { value: camera.near },
       uFar: { value: camera.far },
-      uNormalFar: { value: Math.min(camera.far, outlineFar) },
+      uNormalFar: { value: Number.isFinite(outlineFar) ? Math.min(camera.far, outlineFar) : camera.far },
       uOutline: { value: 0.85 },
       uThickness: { value: 1.2 },
       uExposure: { value: 0 },
@@ -128,9 +128,13 @@ export class ToonPost {
                         + (1.0 - dot(n, nrm(c0 + vec2(0.0, o.y))))
                         + (1.0 - dot(n, nrm(c0 - vec2(0.0, o.y))));
             nEdge = smoothstep(0.3, 0.9, nEdge);
-            float fadeStart = min(60.0, uNormalFar * 0.45);
-            float fadeEnd = uNormalFar * 0.92;
-            float fade = 1.0 - smoothstep(fadeStart, fadeEnd, min(d, dl));
+            float dist = min(d, dl);
+            float fade = 1.0 - smoothstep(60.0, 450.0, dist) * 0.75;
+            if (uNormalFar < uFar - 0.5) {
+              float fadeStart = min(60.0, uNormalFar * 0.45);
+              float fadeEnd = uNormalFar * 0.92;
+              fade = 1.0 - smoothstep(fadeStart, fadeEnd, dist);
+            }
             float edge = max(dEdge, nEdge) * uOutline * fade * texture2D(tNormal, c0).a * (1.0 - smoothstep(0.0, 0.3, uWake.y));
             col = mix(col, uInk, edge);
           }
@@ -500,7 +504,7 @@ export class ToonPost {
     this.uniforms.uTime.value = time;
     this.uniforms.uNear.value = camera.near;
     this.uniforms.uFar.value = camera.far;
-    this.uniforms.uNormalFar.value = Math.min(camera.far, this.outlineFar);
+    this.uniforms.uNormalFar.value = Number.isFinite(this.outlineFar) ? Math.min(camera.far, this.outlineFar) : camera.far;
 
     // Nothing moves between the passes, so walk the scene's matrices only once.
     scene.updateMatrixWorld();
