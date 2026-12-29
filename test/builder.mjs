@@ -264,4 +264,114 @@ function assertEdgesMatch(actualGeo, expectedGeo, label) {
   b2.finish(new THREE.Group());
 }
 
+// Helper to count synchronous THREE.EdgesGeometry constructions.
+function countEdgesCalls(fn) {
+  let calls = 0;
+  const orig = THREE.BufferGeometry.prototype.setAttribute;
+  THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+    if (this.type === 'EdgesGeometry' && name === 'position') calls++;
+    return orig.call(this, name, attr);
+  };
+  try {
+    return { result: fn(), calls };
+  } finally {
+    THREE.BufferGeometry.prototype.setAttribute = orig;
+  }
+}
+
+// Builder({ asyncInk: true }): zero sync EdgesGeometry for non-tracked geometry,
+// layer-1 attachment with boundingSphere & frustumCulled after inkReady, and
+// exact parity with synchronous Builder.
+{
+  const mat = new THREE.MeshBasicMaterial();
+  const makePair = () => {
+    const s = new THREE.SphereGeometry(0.8, 10, 8);
+    s.translate(3, 1, -2);
+    const ico = new THREE.IcosahedronGeometry(1.1, 0);
+    ico.translate(-4, 0.5, 2);
+    return [s, ico];
+  };
+
+  const syncB = new Builder();
+  for (const g of makePair()) syncB.add(g, mat, { angle: 30 });
+  const syncGroup = syncB.finish(new THREE.Group());
+  const syncInk = syncGroup.children.find((c) => c.isLineSegments);
+
+  const [asyncS, asyncIco] = makePair();
+  let disposedS = 0;
+  let disposedIco = 0;
+  asyncS.addEventListener('dispose', () => { disposedS++; });
+  asyncIco.addEventListener('dispose', () => { disposedIco++; });
+
+  const { result: asyncGroup, calls: syncCalls } = countEdgesCalls(() => {
+    const ab = new Builder({ asyncInk: true, inkBudgetMs: 4 });
+    ab.add(asyncS, mat, { angle: 30 });
+    ab.add(asyncIco, mat, { angle: 30 });
+    return ab.finish(new THREE.Group());
+  });
+
+  assert.equal(syncCalls, 0, 'asyncInk Builder must make 0 synchronous EdgesGeometry calls for non-tracked geometry');
+  assert.equal(
+    asyncGroup.children.filter((c) => c.isMesh).length,
+    syncGroup.children.filter((c) => c.isMesh).length,
+    'solid merged meshes mount immediately with sync parity',
+  );
+  assert.equal(asyncGroup.children.filter((c) => c.isLineSegments).length, 0, 'no sync LineSegments before inkReady');
+  assert.equal(disposedS, 0, 'kept geometry not disposed before async ink runs');
+  assert.equal(disposedIco, 0, 'kept geometry not disposed before async ink runs');
+  assert.equal(typeof asyncGroup.userData.inkReady?.then, 'function', 'group.userData.inkReady is a Promise');
+
+  await asyncGroup.userData.inkReady;
+
+  const asyncInks = asyncGroup.children.filter((c) => c.isLineSegments);
+  assert.equal(asyncInks.length, 1, 'one merged async LineSegments attached after inkReady');
+  assert.equal(asyncInks[0].layers.mask, 1 << 1, 'async ink rides layer 1');
+  assert.equal(asyncInks[0].frustumCulled, true, 'async ink respects default frustumCulled: true');
+  assert.ok(asyncInks[0].geometry.boundingSphere, 'async ink computes boundingSphere');
+  assert.equal(disposedS, 1, 'kept geometry disposed once after async ink');
+  assert.equal(disposedIco, 1, 'kept geometry disposed once after async ink');
+  assertEdgesMatch(asyncInks[0].geometry, syncInk.geometry, 'asyncInk edge parity with sync Builder');
+
+  // frustumCulled: false is forwarded to async ink LineSegments.
+  const nb = new Builder({ asyncInk: true });
+  nb.add(new THREE.IcosahedronGeometry(1, 0), mat, { angle: 24 });
+  const nGroup = nb.finish(new THREE.Group(), { frustumCulled: false });
+  await nGroup.userData.inkReady;
+  const nInk = nGroup.children.find((c) => c.isLineSegments);
+  assert.equal(nInk.frustumCulled, false, 'async ink honours frustumCulled: false');
+}
+
+// Builder({ asyncInk: true }): tracked entries remain synchronous with preserved track offsets,
+// while non-tracked entries in the same Builder defer via inkReady.
+{
+  const mat = new THREE.MeshBasicMaterial();
+  const track = [];
+  const { result: group, calls: syncCalls } = countEdgesCalls(() => {
+    const b = new Builder({ asyncInk: true });
+    const trackedGeo = new THREE.IcosahedronGeometry(1.2, 0);
+    trackedGeo.translate(2, 0, 0);
+    b.add(trackedGeo, mat, { angle: 30, track });
+    const deferredGeo = new THREE.IcosahedronGeometry(0.9, 0);
+    deferredGeo.translate(-3, 0, 0);
+    b.add(deferredGeo, mat, { angle: 30 });
+    return b.finish(new THREE.Group());
+  });
+
+  assert.equal(syncCalls, 1, 'only the tracked entry invokes EdgesGeometry synchronously');
+  assert.equal(track.length, 2, 'tracked entry records both mesh and ink offsets synchronously');
+  const meshAttr = group.children.find((c) => c.isMesh).geometry.attributes.position;
+  const syncInkAttr = group.children.find((c) => c.isLineSegments).geometry.attributes.position;
+  assert.equal(track[0].attr, meshAttr, 'track[0] points to merged mesh position buffer');
+  assert.equal(track[1].attr, syncInkAttr, 'track[1] points to sync ink position buffer');
+  assert.ok(track[0].count > 0 && track[1].count > 0, 'track counts are non-zero');
+  assert.equal(group.children.filter((c) => c.isLineSegments).length, 1, 'only tracked ink mounted synchronously');
+
+  await group.userData.inkReady;
+  const allInks = group.children.filter((c) => c.isLineSegments);
+  assert.equal(allInks.length, 2, 'deferred non-tracked ink attaches alongside tracked sync ink');
+  for (const segs of allInks) assert.equal(segs.layers.mask, 1 << 1, 'all ink LineSegments ride layer 1');
+  assert.equal(track[0].attr, meshAttr, 'mesh track offset preserved after inkReady');
+  assert.equal(track[1].attr, syncInkAttr, 'ink track offset preserved after inkReady');
+}
+
 console.log('builder tests passed');

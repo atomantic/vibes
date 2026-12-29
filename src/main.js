@@ -3512,7 +3512,7 @@ async function build() {
   stationLights.add(trophyLight);
   evaLampLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
   scene.add(evaLampLight);
-  const rb = new Builder();
+  const rb = new Builder({ asyncInk: true });
   room = buildRoom(scene, { builder: rb, mats, rng: rng(1337), lights: stationLights, screens });
   roomGroup = rb.finish(scene);
   crew = new Crew(scene, { mats, toon });
@@ -3520,7 +3520,7 @@ async function build() {
   progress(0.35, 'Running the hallway and pod…');
   await nextFrame();
   if (faulted) return;
-  const hb = new Builder();
+  const hb = new Builder({ asyncInk: true });
   buildHallway(scene, { builder: hb, mats, rng: rng(99), lights: stationLights });
   pod = buildPod(scene, { builder: hb, mats, rng: rng(777), lights: stationLights, screens });
   hallGroup = hb.finish(scene);
@@ -3529,7 +3529,7 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   ship = buildShip(scene, {
-    builder: new Builder(),
+    builder: new Builder({ asyncInk: true }),
     mats,
     toon,
     rng: rng(2024),
@@ -3542,7 +3542,7 @@ async function build() {
   progress(0.58, 'Raising the mesas and crystal fields…');
   await nextFrame();
   if (faulted) return;
-  const props = new Builder();
+  const props = new Builder({ asyncInk: true });
   outside = buildOutside(scene, { mats, rng: rng(4242), props });
   pod.setSurface(outside);
   propsGroup = props.finish(scene);

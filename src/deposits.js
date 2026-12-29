@@ -34,7 +34,7 @@ export class Deposits {
     outside.boulders.forEach((b, i) => this._add({ id: `boulder-${i}`, item: 'ferrite', x: b.x, y: b.y, z: b.z, lift: b.r * 0.4, r: b.r, full: Math.round(20 + b.r * 10), parts: b.track, blocker: near(b.x, b.z) }));
 
     const r = rng(6180);
-    const build = new Builder();
+    const build = new Builder({ asyncInk: true });
     const lode = (id, x, y, z, size, full, vault = null) => {
       const track = [], blocker = { x, z, r: 1.5 * size, y0: y - 2, y1: y + 3 * size };
       lodeGeometry(build, mats.sungold, mats.rock, r, x, y, z, size, track);
