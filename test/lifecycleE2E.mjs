@@ -666,8 +666,43 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       })()`, `${btnId} smooth scroll step`, 12000);
     }
   };
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
   try {
+    for (const [width, height, tab, expectedSteppers] of [
+      [360, 640, 'skills', ['hubTabNext']],
+      [390, 844, 'skills', ['hubTabNext']],
+      [420, 800, 'skills', ['hubTabNext']],
+      [1024, 768, 'skills', ['hubTabNext']],
+      [420, 800, 'controls', ['hubTabPrev']],
+      [360, 640, 'starship', ['hubTabPrev', 'hubTabNext']],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `Hub viewport to resize to ${width}×${height}`);
+      await ev(`window.__lilac.ui.openHub(${JSON.stringify(tab)})`);
+      await ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+      const layout = await ev(`(() => {
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const inside = (box, boundary) => box.width > 0 && box.height > 0
+          && box.left >= boundary.left - 1 && box.right <= boundary.right + 1
+          && box.top >= boundary.top - 1 && box.bottom <= boundary.bottom + 1;
+        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const wrap = rect('.hub-tabs-wrap');
+        const shell = rect('.hub-shell');
+        const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+        const close = rect('#panelClose');
+        const steppers = [...document.querySelectorAll('.hub-tabs-wrap .hub-tab-step:not([hidden])')].map((button) => {
+          const box = button.getBoundingClientRect();
+          return { id: button.id, visible: [wrap, shell, viewport].every((bounds) => inside(box, bounds)) && !overlaps(box, close) };
+        });
+        return { steppers, activeVisible: inside(rect('.hub-tab.active'), rect('.hub-tabs')) };
+      })()`);
+      check(`lifecycle: Hub steppers and active ${tab} tab fit at ${width}×${height}`,
+        layout.activeVisible && layout.steppers.every(({ visible }) => visible)
+          && layout.steppers.map(({ id }) => id).join() === expectedSteppers.join(),
+        JSON.stringify(layout));
+      await ev(`window.__lilac.ui.togglePanel(false)`);
+    }
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
     await ev(`document.getElementById('scene').focus();
       window.__lilac.ui.openHub('skills');`);
     await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub at narrow viewport');
