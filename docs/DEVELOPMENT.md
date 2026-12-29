@@ -244,6 +244,7 @@ src/geysers.js    Prism Thermal Geyser updraft vents, the floating Obsidian Mono
 src/weather.js    dynamic Serath planetary weather (Ion Squalls, Crystal Storms, 3D lightning, ion-rain streaks & supercharged jetpack/mining bonuses)
 src/deposits.js   mineable crystals, boulders and lodes, shrunk inside the merged geometry
 src/wardens.js    the sentries (and Sovereign Vault Warden Overlord boss) that guard the vaults
+src/encounters.js pooled dynamic frontier raids (Jackals, Goliaths, Nightfall Stalkers, barrels & magnetic loot)
 src/wardenFields.js   vault mechanisms and Sovereign shockwave
 src/kitHud.js     toolbelt, shield, pickup ticker, damage and heat
 src/worldMap.js   the survey map and its song tracker

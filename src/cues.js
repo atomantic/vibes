@@ -2576,6 +2576,10 @@ const BUILD_COMBAT_CUES = {
   turretFire: { tones: [[0, 0.08, 0.22, 680, 210, 'sawtooth']], hiss: [[0, 0.09, 0.25, 2200, 850, 'bandpass', 2.0]] },
   grenadeThrow: { tones: [[0, 0.14, 0.22, 260, 580, 'triangle']], hiss: [[0, 0.18, 0.42, 1100, 3200, 'bandpass', 1.5]] },
   grenadeBlast: { tones: [[0, 0.42, 0.4, 140, 32, 'triangle'], [0, 0.28, 0.28, 82, 26, 'sine'], [0.03, 0.32, 0.18, 420, 160, 'sawtooth']], hiss: [[0, 0.48, 0.65, 1800, 240, 'lowpass', 0.8]] },
+  dropPodImpact: { tones: [[0, 0.55, 0.42, 110, 28, 'sawtooth'], [0, 0.35, 0.3, 62, 22, 'sine']], hiss: [[0, 0.62, 0.72, 1600, 180, 'lowpass', 0.75]] },
+  barrelBlast: { tones: [[0, 0.48, 0.44, 160, 30, 'triangle'], [0.02, 0.32, 0.24, 340, 90, 'sawtooth']], hiss: [[0, 0.58, 0.78, 2200, 220, 'lowpass', 0.8]] },
+  lootPickup: { tones: [[0, 0.08, 0.18, 660, 987.77, 'sine'], [0.06, 0.12, 0.16, 987.77, 1318.5, 'triangle']] },
+  stalkerHowl: { tones: [[0, 0.42, 0.22, 240, 520, 'sawtooth'], [0.18, 0.46, 0.18, 520, 310, 'triangle']], hiss: [[0, 0.52, 0.32, 900, 2100, 'bandpass', 2.4]] },
 };
 
 // In-station Sky Run arcade cabinet power-up, exit, and medal fanfare.

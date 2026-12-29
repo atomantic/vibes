@@ -213,7 +213,7 @@ let saveClearedExternally = false; // another tab erased the expedition: see cod
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -389,6 +389,7 @@ function setRealm(camY) {
   if (biomes) biomes.group.visible = outVis;
   if (baseBuild) baseBuild.group.visible = outVis;
   if (buildMode) buildMode.group.visible = outVis && buildMode.active;
+  if (encounters) encounters.group.visible = outVis;
   const orbitVis = home && !aboard && camY > SPACE_AT;
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
@@ -2232,6 +2233,7 @@ const exteriorLoader = createModuleLoader(
     import('./exoFx.js'),
     import('./vehicles.js'),
     import('./speeder.js'),
+    import('./encounters.js'),
   ]).then(([
     { Meadow },
     { Deposits },
@@ -2246,6 +2248,7 @@ const exteriorLoader = createModuleLoader(
     { ExoFx },
     { Rover, Shuttle },
     { buildSpeeder, SpeederBike },
+    { FrontierEncounters },
   ]) => {
     runStagedExteriorMount({
       scene,
@@ -2266,7 +2269,7 @@ const exteriorLoader = createModuleLoader(
           free: (x, z, m, skip) => controls.free(x, z, m, skip),
           flightObstacles: () => deepSpace?.active ? null : flightObstacles,
         };
-        const nextSpeederParts = buildSpeeder(scene, mats, new THREE.Vector3(-4, groundHeight(-4, -24), -24), { lightPool });
+        const nextSpeederParts = buildSpeeder(scene, mats, new THREE.Vector3(-12, groundHeight(-12, -24), -24), { lightPool });
         SunShadow.mark(nextSpeederParts.group);
         const nextSpeeder = new SpeederBike(nextSpeederParts, world, {
           onEvent: (ev, data) => {
@@ -2281,12 +2284,19 @@ const exteriorLoader = createModuleLoader(
               gamepad?.rumble(0.55, 0.72, 165);
               ui.showStyle('SLINGSHOT BOOST', '+48 M/S TURBO SURGE', 'amber');
             } else if (ev === 'fire' && gear && data?.origin && data?.dir) {
-              const { foe, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(data.origin, data.dir, data.origin, 85, 0.14);
+              const { foe, encHit, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(data.origin, data.dir, data.origin, 85, 0.14);
               gear.fx.lance(data.origin, endPt, 'speeder', 0.95);
-              if (hit) gear.impact(endPt, data.dir, 'speeder', obstacle, foe ? 'armor' : 'ground', 0.95);
+              if (hit) gear.impact(endPt, data.dir, 'speeder', obstacle, (foe || encHit) ? 'armor' : 'ground', 0.95);
               sound?.play('speederCannon', { gain: 0.52, pitch: 0.95 + Math.random() * 0.14 });
               gamepad?.rumble(0.14, 0.22, 45);
-              if (foe) {
+              if (encHit?.barrel) {
+                encounters?.detonateBarrel(encHit.barrel, { wardens });
+                kitHud?.hitMark?.(true);
+              } else if (encHit?.foe) {
+                const dmg = encounters.damage(encHit.foe, 18, { crit: Boolean(encHit.crit), dir: data.dir });
+                kitHud?.hitMark?.(Boolean(encHit.crit));
+                kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
+              } else if (foe) {
                 const dmg = foe.crit ? 26 : 16;
                 wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: data.dir, point: endPt });
                 kitHud?.hitMark?.(Boolean(foe.crit));
@@ -2461,8 +2471,56 @@ const exteriorLoader = createModuleLoader(
             }
           },
         });
+        const nextEncounters = new FrontierEncounters(scene, {
+          mats,
+          ground: surfaceAtFn,
+          isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 3.5),
+          onEvent: (ev, data) => {
+            if (ev === 'podIncoming') {
+              ui.showToast('ORBITAL DROP-POD INCOMING', data.nightfall ? 'Nightfall predators detected · 2× loot!' : 'Raider squad entering atmosphere', data.nightfall ? 'cyan' : 'amber');
+            } else if (ev === 'podImpact') {
+              shake = Math.max(shake, 0.22);
+              screenFlash = Math.max(screenFlash, 0.36);
+              sound?.play(data.nightfall ? 'stalkerHowl' : 'dropPodImpact', { gain: 0.9 });
+              gamepad?.rumble(0.55, 0.72, 180);
+              exoFx?.triggerSlam(data.pos, 1.15);
+            } else if (ev === 'barrelBlast') {
+              shake = Math.max(shake, 0.28);
+              screenFlash = Math.max(screenFlash, 0.45);
+              sound?.play('barrelBlast', { at: data.pos, ref: 30, gain: 0.96 });
+              exoFx?.triggerSlam(data.pos, 1.3);
+              ui.showStyle('VOLATILE DETONATION', data.hits > 0 ? `${data.hits} HIT` : 'BOOM', 'amber');
+            } else if (ev === 'pickup') {
+              sound?.play('lootPickup', { gain: 0.72 });
+              if (data.kind === 'shield' && gear) {
+                gear.shield = Math.min(gear.shieldMax, gear.shield + 28);
+                ui.showStyle('SHIELD ORB', '+28 SHIELD', 'cyan');
+              } else if (data.kind === 'overclock' && gear) {
+                gear._overclockT = Math.max(gear._overclockT || 0, 3.0);
+                if (controls) controls.dashCharges = Math.min(controls.dashMax, (controls.dashCharges || 0) + 1);
+                ui.showStyle('OVERCLOCK ORB', '+3s PWR · +1 DASH', 'amber');
+              } else if (data.item && data.qty > 0) {
+                const took = pack.add(data.item, data.qty);
+                if (took > 0) kitHud?.gain?.(data.item, took);
+              }
+              refreshProgress();
+            } else if (ev === 'waveClear') {
+              sound?.play('vaultCleared', { gain: 0.92 });
+              const mult = data.nightfall ? 2 : 1;
+              const g = pack.add('sungold', 20 * mult);
+              const c = pack.add('core', 1 * mult);
+              if (g > 0) kitHud?.gain?.('sungold', g);
+              if (c > 0) kitHud?.gain?.('core', c);
+              ui.showStyle(data.nightfall ? 'NIGHTFALL CLEARED' : 'RAID CLEARED', `+${20 * mult} GOLD · +${mult} CORE`, 'amber');
+              refreshProgress();
+            } else if (ev === 'hitPlayer' && gear) {
+              gear.hurt(data.damage || 10);
+              damagePulse = Math.min(1, damagePulse + 0.65);
+            }
+          },
+        });
         const nextGear = new Gear(scene, {
-          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion, lightPool,
+          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, encounters: nextEncounters, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion, lightPool,
           solids: [propsGroup, outside.group, nextDeposits.group, roomGroup, hallGroup, ship.group, roverParts.group, nextSpeederParts.group],
           ground: terrainAtFn,
           flash: (text) => ui.flash(text),
@@ -2529,14 +2587,14 @@ const exteriorLoader = createModuleLoader(
         nextWeather.setMode(settings.weather);
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
-          wardens: nextWardens, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
+          wardens: nextWardens, encounters: nextEncounters, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner,
           weather: nextWeather, exoFx: nextExoFx,
         };
       },
       publish: (staged) => {
         ({
-          rover, speeder, speederParts, shuttle, meadow, deposits, wardens, fauna, worldEvents, gear,
+          rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, fauna, worldEvents, gear,
           frontier, biomes, visorScanner, weather, exoFx,
         } = staged);
       },
@@ -2555,7 +2613,7 @@ const exteriorLoader = createModuleLoader(
           scene.remove(speederParts.group);
           if (speederParts.dustMesh) scene.remove(speederParts.dustMesh);
         }
-        rover = speeder = speederParts = shuttle = meadow = deposits = wardens = fauna = worldEvents = null;
+        rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = fauna = worldEvents = null;
         gear = frontier = biomes = visorScanner = weather = exoFx = null;
         exteriorLoaded = false;
       },
@@ -2744,6 +2802,7 @@ function resetExpedition() {
   starship?.setHarmonicDawn(false);
   if (!speedrunActive) storage.removeItem(SAVE_KEY);
   circuit?.reset();
+  encounters?.reset();
   echoShards?.reset();
   bell?.reset();
   setRelayRecovered(false);
@@ -5346,6 +5405,12 @@ async function build() {
       get starship() { return starship; },
       get vault() { return vault; },
       get baseBuild() { return baseBuild; },
+      get buildMode() { return buildMode; },
+      get encounters() { return encounters; },
+      get speeder() { return speeder; },
+      toggleBuildMode,
+      summonSpeeder,
+      enterSpeeder,
       get galaxyMap() { return galaxyMap; },
       get deepSpace() { return deepSpace; },
       get fieldSurvey() { return fieldSurvey; },
@@ -6158,12 +6223,19 @@ function updateSurface(dt, t) {
       roverParts.turretPitch.updateMatrixWorld(true);
       const origin = new THREE.Vector3(0.95, 0, 0).applyMatrix4(roverParts.turretPitch.matrixWorld);
       const aimDir = _camFwd.clone().normalize();
-      const { foe, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(camera.position, aimDir, origin, 75, 0.1);
+      const { foe, encHit, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(camera.position, aimDir, origin, 75, 0.1);
       gear.fx.lance(origin, endPt, 'rover', 1.2);
-      if (hit) gear.impact(endPt, aimDir, 'rover', obstacle, foe ? 'armor' : 'ground', 1.2);
+      if (hit) gear.impact(endPt, aimDir, 'rover', obstacle, (foe || encHit) ? 'armor' : 'ground', 1.2);
       sound.play('blaster', { gain: 0.65, pitch: 0.82 + Math.random() * 0.1 });
       gamepad?.rumble(0.22, 0.35, 65);
-      if (foe) {
+      if (encHit?.barrel) {
+        encounters?.detonateBarrel(encHit.barrel, { wardens });
+        kitHud?.hitMark?.(true);
+      } else if (encHit?.foe) {
+        const dmg = encounters.damage(encHit.foe, 24, { crit: Boolean(encHit.crit), dir: aimDir });
+        kitHud?.hitMark?.(Boolean(encHit.crit));
+        kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
+      } else if (foe) {
         const dmg = foe.crit ? 36 : 24;
         wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: aimDir, point: endPt });
         kitHud?.hitMark?.(Boolean(foe.crit));
@@ -6249,6 +6321,25 @@ function updateSurface(dt, t) {
     simulate: wardensInRealm,
     outdoors: outdoors || controls.mode !== 'walk',
   });
+  if (encounters) {
+    const outEnc = outside.group.visible && inOpen() && camera.position.y < SPACE_AT;
+    encounters.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+      visible: outside.group.visible,
+      enabled: outEnc && !speedrunActive && (controls.mode === 'walk' || controls.mode === 'drive'),
+      anchor: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
+      night,
+      baseCount: baseBuild?.items.length ?? 0,
+    });
+    const ehud = document.getElementById('encounterHud');
+    if (ehud) {
+      const est = encounters.getHudState();
+      ehud.hidden = !est || !outEnc;
+      if (est && outEnc) {
+        ehud.textContent = est.label;
+        ehud.classList.toggle('night', Boolean(est.nightfall));
+      }
+    }
+  }
   biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
@@ -6257,6 +6348,7 @@ function updateSurface(dt, t) {
     rover: controls.mode === 'drive' ? rover : null,
     speeder: controls.mode === 'drive' ? speeder : null,
     wardens,
+    encounters,
     pack,
     onTurretFire: (muzzle, targetPos) => {
       gear?.fx?.lance(muzzle, targetPos, 'turret', 1.1);

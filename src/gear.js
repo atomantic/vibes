@@ -80,8 +80,8 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
-    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
+    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this.allowed = this.paused = false;
     this.heat = 0;
@@ -447,6 +447,9 @@ export class Gear {
         hits++;
       }
     }
+    if (this.encounters?.shatterNear) {
+      hits += this.encounters.shatterNear(gs.pos, radius, 48, { element: el, wardens: null });
+    }
     if (this.worldEvents?.shatterNear) {
       this.worldEvents.shatterNear(gs.pos, radius, 60, this.pack, (it, q) => this.hud.gain(it, q));
     }
@@ -739,7 +742,9 @@ export class Gear {
     let geoHit = this.worldEvents?.hitGeodeRay?.(eye, dir, limit);
     if (geoHit) { limit = geoHit.t; dep = null; }
     if (geoHit || dep) foe = null;
-    if (geoHit || dep || foe) cover = null;
+    let encHit = this.encounters?.hit?.(eye, dir, limit, assist) || null;
+    if (encHit) { limit = encHit.t; geoHit = dep = foe = null; }
+    if (encHit || geoHit || dep || foe) cover = null;
     point.copy(eye).addScaledVector(dir, limit);
     const line = point.clone().sub(origin);
     const len = line.length();
@@ -752,10 +757,10 @@ export class Gear {
         point.copy(origin).addScaledVector(line, hit);
         cover = block;
         limit = hit;
-        foe = dep = geoHit = null;
+        foe = dep = geoHit = encHit = null;
       }
     }
-    return { foe, dep, geoHit, point, obstacle: cover?.obstacle, hit: Boolean(foe || dep || geoHit || cover || limit < range) };
+    return { foe, encHit, dep, geoHit, point, obstacle: cover?.obstacle, hit: Boolean(encHit || foe || dep || geoHit || cover || limit < range) };
   }
 
   impact(point, dir, id, obstacle, kind = 'ground', power = 1) {
@@ -924,14 +929,22 @@ export class Gear {
     this._cool = 0.28;
     this._blasterHeat(upgraded ? 0.22 : 0.3);
 
-    const { dep, foe, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
+    const { dep, foe, encHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
     this._at.copy(endPt);
     this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
-    if (hit) this.impact(endPt, this._dir, 'lance', obstacle, foe ? (foe.crit ? 'critical' : 'armor') : 'ground', 1.55);
+    if (hit) this.impact(endPt, this._dir, 'lance', obstacle, (foe || encHit) ? ((foe?.crit || encHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
 
     const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
     const mult = (upgraded ? 2.8 : 2.0) * (this._overclockT > 0 ? 1.4 : 1) * (this.skillMods?.lanceDmgMul ?? 1) * flowBonus;
-    if (geoHit) {
+    if (encHit?.barrel) {
+      this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
+      this.hud?.hitMark?.(true);
+    } else if (encHit?.foe) {
+      const dmg = Math.round(this.boltDamage * mult);
+      const dealt = this.encounters.damage(encHit.foe, dmg, { crit: Boolean(encHit.crit), element: this.frame?.element || 'solar', dir: this._dir });
+      this.hud?.hitMark?.(Boolean(encHit.crit));
+      this.hud?.damagePop?.(dealt, { crit: Boolean(encHit.crit), element: this.frame?.element || 'solar', worldPos: endPt, camera: this.camera });
+    } else if (geoHit) {
       this._burst(geoHit.pos, COLORS.sungold, 16);
       this.worldEvents.damageGeode(geoHit.geode, 75, this.pack, (it, q) => this.hud.gain(it, q));
     } else if (dep) {
@@ -1138,10 +1151,28 @@ export class Gear {
     const dep = this.deposits.hit(b.pos, b.dir, foe ? foe.t : travel, this._at);
     const nearest = dep ? b.pos.distanceTo(this._at) : foe ? foe.t : travel;
     const geoHit = this.worldEvents?.hitGeodeRay?.(b.pos, b.dir, nearest);
-    if (geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, geoHit?.t ?? nearest, shot.frame);
+    const encLimit = geoHit ? geoHit.t : nearest;
+    const encHit = this.encounters?.hit?.(b.pos, b.dir, encLimit, 0.08) || null;
+    if (encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (geoHit) {
+    if (encHit?.barrel) {
+      this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
+      this.hud?.hitMark?.(true);
+    } else if (encHit?.foe) {
+      b.pos.addScaledVector(b.dir, encHit.t);
+      const dealt = this.encounters.damage(encHit.foe, shot.damage, { crit: Boolean(encHit.crit), element: shot.frame.element || 'solar', dir: b.dir });
+      this.impact(b.pos, b.dir, shot.frame.id, null, encHit.crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
+      this.hud?.damagePop?.(dealt, { crit: Boolean(encHit.crit), element: shot.frame.element || 'solar', worldPos: b.pos, camera: this.camera });
+      if (!shot.hit) {
+        shot.hit = true;
+        this.sound.play(encHit.crit ? 'boltCrit' : 'boltHit', { gain: encHit.crit ? 0.9 : 0.8 });
+        this.hud?.hitMark?.(Boolean(encHit.crit));
+      }
+      if (shot.frame.id === 'helion') {
+        this.encounters.shatterNear(b.pos, shot.frame.splash || 6.5, Math.round(shot.damage * 0.55), { element: 'solar', wardens: this.wardens });
+      }
+    } else if (geoHit) {
       this.impact(geoHit.pos, b.dir, shot.frame.id, null, 'ore');
       this._burst(geoHit.pos, COLORS.sungold, 8);
       if (!shot.impact) this.sound.play('boltHit', { at: geoHit.pos, ref: 16, gain: 0.7 });
@@ -1353,6 +1384,9 @@ export class Gear {
       }
     }
 
+    if (this.encounters?.shatterNear) {
+      wardensHit += this.encounters.shatterNear(pos, wardenRadius, dmg, { element: null, wardens: null });
+    }
     if (this.worldEvents?.shatterNear) {
       const geoCount = this.worldEvents.shatterNear(pos, wardenRadius, dmg * 1.5, this.pack, (it, q) => this.hud.gain(it, q));
       if (geoCount > 0) depositsHit += geoCount;
