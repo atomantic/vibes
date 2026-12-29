@@ -5,7 +5,16 @@ import { registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 
-const { bakeField, FIELD_HALF } = await import('../src/field.js');
+const THREE = await import('three');
+const { bakeField, bakeMesaTops, createFieldBaker, FIELD_HALF } = await import('../src/field.js');
+const {
+  bakeFieldBuffers,
+  bakeMesaTopsBuffers,
+  createMesaSampler,
+  createOutsideClear,
+  groundHeight: coreGroundHeight,
+  toHalfFloat,
+} = await import('../src/fieldCore.js');
 const { groundHeight } = await import('../src/outside.js');
 const { WorldMap } = await import('../src/worldMap.js');
 const { clamp } = await import('../src/util.js');
@@ -204,6 +213,175 @@ const mesaTop = (x, z) => {
     assert.ok(fbDiff / (totalPixels * 3) < 0.5, 'fallback relief closely matches baked-height relief');
   } finally {
     globalThis.document = prevDoc;
+  }
+}
+
+// --- 4. Pure-JS toHalfFloat matches THREE.DataUtils.toHalfFloat bit-for-bit.
+{
+  const samples = [
+    0, -0, 1, -1, 0.5, -0.5, 0.125, -3.35, -3.0, 2.718281828, 3.14159265,
+    1e-8, -1e-8, 6.103515625e-5, -6.103515625e-5, 5.960464477539063e-8,
+    0.00001, -0.00001, 0.001, 100.25, -100.25, 65504, -65504,
+  ];
+  for (const v of samples) {
+    assert.equal(
+      toHalfFloat(v),
+      THREE.DataUtils.toHalfFloat(v),
+      `toHalfFloat(${Object.is(v, -0) ? '-0' : v}) matches THREE.DataUtils.toHalfFloat`,
+    );
+  }
+  // Out-of-range values clamp identically to ±65504 (no console.warn from pure encoder).
+  assert.equal(toHalfFloat(1e9), toHalfFloat(65504), 'toHalfFloat clamps +overflow to +65504');
+  assert.equal(toHalfFloat(-1e9), toHalfFloat(-65504), 'toHalfFloat clamps -overflow to -65504');
+  assert.equal(toHalfFloat(Infinity), toHalfFloat(65504), 'toHalfFloat clamps +Infinity to +65504');
+  assert.equal(toHalfFloat(-Infinity), toHalfFloat(-65504), 'toHalfFloat clamps -Infinity to -65504');
+}
+
+// --- 5. fieldCore groundHeight, bakeMesaTopsBuffers, bakeFieldBuffers, and
+//        createFieldBaker produce bit-for-bit identical output to sync paths.
+{
+  assert.equal(coreGroundHeight, groundHeight, 'outside.js re-exports fieldCore.groundHeight');
+
+  // Build one non-indexed mesa cylinder and one indexed box mesa.
+  const cyl = new THREE.CylinderGeometry(12, 16, 10, 12, 2, false).toNonIndexed();
+  cyl.translate(45, 2, -95);
+  const box = new THREE.BoxGeometry(18, 12, 14);
+  box.translate(-80, 3, -150);
+  const mesaGeos = [cyl, box];
+
+  const syncMesaTop = bakeMesaTops(mesaGeos);
+  const coreTops = bakeMesaTopsBuffers(mesaGeos.map((g) => ({
+    positions: g.attributes.position.array,
+    index: g.index ? g.index.array : null,
+  })));
+  const coreMesaTop = createMesaSampler(coreTops);
+
+  const probeCoords = [
+    [45, -95], [52, -92], [35, -100], [-80, -150], [-74, -145],
+    [0, 0], [-512, -512], [512, 512], [-513, 0], [0, 513],
+  ];
+  for (const [x, z] of probeCoords) {
+    assert.equal(
+      coreMesaTop(x, z),
+      syncMesaTop(x, z),
+      `bakeMesaTopsBuffers matches bakeMesaTops at (${x}, ${z})`,
+    );
+  }
+
+  const road = [[6, -46], [40, -95], [95, -180], [150, -268]];
+  const spots = [
+    { x: 162, z: -290, r: 19, soft: 6 },
+    { x: -120, z: -40, r: 11.1, soft: 2 },
+  ];
+
+  const syncField = bakeField({
+    height: groundHeight,
+    clear: createOutsideClear(syncMesaTop, road),
+    spots,
+  });
+  const coreBuffers = bakeFieldBuffers({
+    height: coreGroundHeight,
+    clear: createOutsideClear(coreMesaTop, road),
+    spots,
+  });
+  assert.deepEqual(coreBuffers.data, syncField.texture.image.data, 'bakeFieldBuffers data is bit-for-bit identical');
+  assert.deepEqual(coreBuffers.heights, syncField.heights, 'bakeFieldBuffers heights is bit-for-bit identical');
+
+  // Verify every half-float channel against THREE.DataUtils.toHalfFloat.
+  for (let k = 0; k < RES * RES; k += 17) {
+    assert.equal(coreBuffers.data[k * 4], THREE.DataUtils.toHalfFloat(coreBuffers.heights[k]));
+    assert.equal(coreBuffers.data[k * 4 + 1], THREE.DataUtils.toHalfFloat(coreBuffers.density[k]));
+    assert.equal(coreBuffers.data[k * 4 + 2], THREE.DataUtils.toHalfFloat(coreBuffers.drift[k]));
+    assert.equal(coreBuffers.data[k * 4 + 3], THREE.DataUtils.toHalfFloat(1));
+  }
+
+  // 5a. createFieldBaker synchronous fallback in Node (Worker unavailable).
+  const prevWorker = globalThis.Worker;
+  globalThis.Worker = undefined;
+  try {
+    const baker = createFieldBaker(mesaGeos);
+    baker.queueField({ road, spots });
+    const res = await baker.finish();
+    assert.deepEqual(res.field.texture.image.data, syncField.texture.image.data, 'fallback baker data matches sync');
+    assert.deepEqual(res.field.heights, syncField.heights, 'fallback baker heights match sync');
+    for (const [x, z] of probeCoords) {
+      assert.equal(res.mesaTop(x, z), syncMesaTop(x, z), `fallback baker mesaTop matches at (${x}, ${z})`);
+    }
+  } finally {
+    globalThis.Worker = prevWorker;
+  }
+
+  // 5b. createFieldBaker Web Worker path (mock Worker executing worker protocol).
+  let terminatedCount = 0;
+  let receivedTransfers = 0;
+  class MockFieldWorker {
+    constructor(url, opts) {
+      assert.ok(String(url).endsWith('/fieldWorker.js'), 'spawns fieldWorker.js');
+      assert.equal(opts?.type, 'module', 'spawns module worker');
+      this._tops = null;
+    }
+    postMessage(msg, transfer) {
+      if (Array.isArray(transfer)) receivedTransfers += transfer.length;
+      if (msg.type === 'mesas') {
+        this._tops = bakeMesaTopsBuffers(msg.meshes);
+      } else if (msg.type === 'field') {
+        const mesaTop = createMesaSampler(this._tops);
+        const buffers = bakeFieldBuffers({
+          height: coreGroundHeight,
+          clear: createOutsideClear(mesaTop, msg.road),
+          spots: msg.spots,
+        });
+        const tops = this._tops;
+        this._tops = null;
+        queueMicrotask(() => {
+          this.onmessage?.({ data: { type: 'done', tops, ...buffers } });
+        });
+      }
+    }
+    terminate() {
+      terminatedCount++;
+    }
+  }
+  globalThis.Worker = MockFieldWorker;
+  try {
+    const baker = createFieldBaker(mesaGeos);
+    // Original geometry buffers must not be detached/mutated.
+    assert.ok(cyl.attributes.position.array.byteLength > 0, 'original mesa position buffer stays intact');
+    assert.ok(receivedTransfers >= 3, 'transfers copied mesa position and index buffers');
+    baker.queueField({ road, spots });
+    const res = await baker.finish();
+    assert.equal(terminatedCount, 1, 'worker is terminated after finish()');
+    assert.deepEqual(res.field.texture.image.data, syncField.texture.image.data, 'worker baker data matches sync');
+    assert.deepEqual(res.field.heights, syncField.heights, 'worker baker heights match sync');
+    for (const [x, z] of probeCoords) {
+      assert.equal(res.mesaTop(x, z), syncMesaTop(x, z), `worker baker mesaTop matches at (${x}, ${z})`);
+    }
+  } finally {
+    globalThis.Worker = prevWorker;
+  }
+
+  // 5c. createFieldBaker falls back to sync and terminates when worker errors.
+  let errorTerminated = 0;
+  class FailingWorker {
+    postMessage(msg) {
+      if (msg.type === 'mesas') {
+        queueMicrotask(() => this.onerror?.({ message: 'simulated worker crash' }));
+      }
+    }
+    terminate() {
+      errorTerminated++;
+    }
+  }
+  globalThis.Worker = FailingWorker;
+  try {
+    const baker = createFieldBaker(mesaGeos);
+    baker.queueField({ road, spots });
+    const res = await baker.finish();
+    assert.equal(errorTerminated, 1, 'failing worker is still terminated in finally');
+    assert.deepEqual(res.field.texture.image.data, syncField.texture.image.data, 'error fallback data matches sync');
+    assert.deepEqual(res.field.heights, syncField.heights, 'error fallback heights match sync');
+  } finally {
+    globalThis.Worker = prevWorker;
   }
 }
 
