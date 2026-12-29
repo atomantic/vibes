@@ -2,7 +2,7 @@
 // rendering behind them. While either is open the body carries `menu-open`,
 // which the rest of the UI treats like an open modal.
 
-import { trapFocus, releaseFocus, scrollPageWithKey, syncScrollFade } from './focusTrap.js';
+import { trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
 import { getMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -117,12 +117,9 @@ export class Menu {
       }
     });
     this._pauseControlsEl = $('pauseControls');
-    this._pauseControlsEl?.addEventListener('keydown', (e) => {
-      if (e.key !== 'PageDown' && e.key !== 'PageUp') return;
-      // Short viewports let the whole Pause overlay scroll.
-      const region = getComputedStyle(e.currentTarget).overflowY === 'visible' ? this.pauseEl : e.currentTarget;
-      scrollPageWithKey(e, region);
-    });
+    // Native animated keyboard scrolling may stall behind expensive WebGL
+    // frames. Page the focused Controls region synchronously instead.
+    this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
     window.addEventListener('resize', this._syncPauseControlsFade);
@@ -165,6 +162,32 @@ export class Menu {
     this.titleEl.classList.toggle('show-controls', on);
     document.getElementById('titleHow').setAttribute('aria-expanded', on);
     document.getElementById(on ? 'titleClose' : 'titleHow').focus();
+  }
+
+  _handlePauseControlsKeydown(e) {
+    const table = this._pauseControlsEl;
+    if (!this.pauseOpen || e.target !== table || e.defaultPrevented ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // At short viewport heights the table is overflow-visible and the
+    // entire Pause dialog scrolls. Otherwise the table owns the scroll.
+    const overflowY = getComputedStyle(table).overflowY;
+    const scroller = table.scrollHeight > table.clientHeight && /^(auto|scroll|overlay)$/.test(overflowY)
+      ? table : this.pauseEl;
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (!maxTop) return;
+    const page = Math.max(1, scroller.clientHeight - 40);
+    let next;
+    switch (e.key) {
+      case 'ArrowDown': next = scroller.scrollTop + 40; break;
+      case 'ArrowUp': next = scroller.scrollTop - 40; break;
+      case 'PageDown': next = scroller.scrollTop + page; break;
+      case 'PageUp': next = scroller.scrollTop - page; break;
+      case 'Home': next = 0; break;
+      case 'End': next = maxTop; break;
+      default: return;
+    }
+    e.preventDefault();
+    scroller.scrollTop = Math.max(0, Math.min(maxTop, next));
   }
 
   _showPauseControls(on) {

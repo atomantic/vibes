@@ -4,7 +4,7 @@ import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';
 import { MIX_LEVELS } from './soundscape.js';
-import { trapFocus, releaseFocus, keepFocus, scrollPageWithKey, syncScrollFade } from './focusTrap.js';
+import { trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch, keyText, padText } from './touchText.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
@@ -498,7 +498,17 @@ export class UI {
     bindClick('codexBtn', () => this.toggleCodex());
     bindClick('openCodexPanel', () => this.toggleCodex(true));
     bindClick('codexClose', () => this.toggleCodex(false));
-    this.codexBody?.addEventListener('keydown', scrollPageWithKey);
+    // Page the focused Codex body directly. Native animated keyboard scrolling
+    // can stall behind expensive WebGL frames; keep a little reading overlap.
+    // Leave child controls, shortcuts, and non-scrolling (short viewport) bodies alone.
+    this.codexBody?.addEventListener('keydown', (e) => {
+      const body = this.codexBody;
+      if (e.target !== body || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const dir = e.key === 'PageDown' ? 1 : e.key === 'PageUp' ? -1 : 0;
+      if (!dir || body.scrollHeight <= body.clientHeight) return;
+      e.preventDefault();
+      body.scrollTop += dir * Math.max(1, body.clientHeight - 40);
+    });
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     bindClick('photoFilterBtn', () => {
       this.photoFilter = (this.photoFilter + 1) % 4;
@@ -2701,6 +2711,10 @@ export class UI {
     if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} COMMAND HUB · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
     const closeGlyph = this.$('hubCloseGlyph');
     if (closeGlyph) closeGlyph.textContent = g.B;
+    const photoCaptureGlyph = this.$('photoCaptureGlyph');
+    if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
+    const photoExitGlyph = this.$('photoExitGlyph');
+    if (photoExitGlyph) photoExitGlyph.textContent = g.B;
     const bL = this.$('hubBumperL');
     const bR = this.$('hubBumperR');
     if (bL) bL.textContent = g.LB;

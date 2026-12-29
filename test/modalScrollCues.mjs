@@ -366,4 +366,68 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
+// 7. Focused Pause Controls page directly in desktop and short-viewport layouts.
+{
+  const { Menu } = await import('../src/menu.js');
+  const origStyle = globalThis.getComputedStyle;
+  try {
+    let overflowY = 'auto';
+    globalThis.getComputedStyle = () => ({ overflowY });
+    const table = fakeScrollable({ scrollHeight: 920, clientHeight: 540 });
+    const pause = { ...fakeScrollable({ scrollHeight: 960, clientHeight: 400 }), hidden: false };
+    const menu = Object.assign(Object.create(Menu.prototype), { _pauseControlsEl: table, pauseEl: pause });
+    const send = (key, extra = {}) => {
+      let prevented = false;
+      menu._handlePauseControlsKeydown({
+        target: table, key,
+        preventDefault() { prevented = true; },
+        ...extra,
+      });
+      return prevented;
+    };
+    assert.equal(send('ArrowDown'), true);
+    assert.equal(table.scrollTop, 40);
+    assert.equal(send('PageDown'), true);
+    assert.equal(table.scrollTop, 380, 'clamped to bottom of inner table');
+    assert.equal(pause.scrollTop, 0, 'inner-table scroll keeps outer dialog still');
+    assert.equal(send('PageUp'), true);
+    assert.equal(table.scrollTop, 0);
+    assert.equal(send('End'), true);
+    assert.equal(table.scrollTop, 380);
+    assert.equal(send('Home'), true);
+    assert.equal(table.scrollTop, 0);
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'defaultPrevented']) {
+      assert.equal(send('PageDown', { [modifier]: true }), false);
+    }
+    assert.equal(send('Tab'), false);
+    assert.equal(send('Escape'), false);
+    assert.equal(send('PageDown', { target: {} }), false, 'leave child controls alone');
+    pause.hidden = true;
+    assert.equal(send('PageDown'), false, 'hidden pause dialog cannot consume a key');
+    pause.hidden = false;
+    assert.equal(table.scrollTop, 0);
+
+    // A landscape/zoomed viewport scrolls the outer dialog instead of the table.
+    overflowY = 'visible';
+    table.clientHeight = table.scrollHeight;
+    assert.equal(send('ArrowDown'), true);
+    assert.equal(pause.scrollTop, 40);
+    assert.equal(send('PageDown'), true);
+    assert.equal(pause.scrollTop, 400);
+    assert.equal(send('PageUp'), true);
+    assert.equal(pause.scrollTop, 40);
+    assert.equal(send('ArrowUp'), true);
+    assert.equal(pause.scrollTop, 0);
+    assert.equal(send('End'), true);
+    assert.equal(pause.scrollTop, 560);
+    assert.equal(send('Home'), true);
+    assert.equal(pause.scrollTop, 0);
+    assert.equal(table.scrollTop, 0, 'outer-dialog scroll leaves the table still');
+    pause.clientHeight = pause.scrollHeight;
+    assert.equal(send('PageDown'), false, 'non-overflowing dialogs leave native input alone');
+  } finally {
+    globalThis.getComputedStyle = origStyle;
+  }
+}
+
 console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');
