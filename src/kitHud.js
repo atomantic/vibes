@@ -249,6 +249,10 @@ export class KitHud {
     setTimeout(() => row.remove(), 4600);
   }
 
+  showPackNotice(text, tone = 'warn') {
+    this.view?.showNotice?.(text, tone);
+  }
+
   preload() {
     if (this._packUnavailable) return Promise.resolve(null);
     if (this.view) return Promise.resolve(this.view);

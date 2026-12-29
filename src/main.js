@@ -4,7 +4,7 @@ import { Toon, Builder } from './builder.js';
 import { createMaterials } from './materials.js';
 import { buildRoom, ROOM, AIRLOCK, DOOR } from './room.js';
 import {
-  ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS,
+  ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
   isSkyRouteHash,
 } from './worldData.js';
 import { Intro } from './intro.js';
@@ -3896,9 +3896,59 @@ async function build() {
       ui.flash(`${GEAR[id].name} locker marked`);
       refreshProgress();
     },
-    deploy: (kind) => {
-      if (!inOpen() || camera.position.y >= SPACE_AT) {
-        ui.flash('Step outside onto Serath’s surface to deploy field tech.');
+    deployState: () => {
+      const items = baseBuild?.items ?? [];
+      const maxItems = baseBuild?.maxItems ?? 12;
+      const playerPos = controls?.mode === 'drive' && rover ? rover.group.position : controls?.pos ?? null;
+      if (!inOpen() || camera.position.y >= SPACE_AT || deepSpace?.active) {
+        return {
+          canDeploy: false,
+          reason: 'surface',
+          reasonLabel: 'Surface only',
+          reasonDetail: 'Step outside onto Serath’s surface to deploy field tech.',
+          items,
+          maxItems,
+          playerPos,
+        };
+      }
+      if (controls.mode !== 'walk') {
+        const sitting = controls.mode === 'sit';
+        return {
+          canDeploy: false,
+          reason: 'vehicle',
+          reasonLabel: sitting ? 'On foot only' : 'Exit vehicle',
+          reasonDetail: sitting
+            ? 'Stand up to deploy field tech on foot.'
+            : 'Exit your vehicle to deploy field tech on foot.',
+          items,
+          maxItems,
+          playerPos,
+        };
+      }
+      return { canDeploy: true, reason: null, reasonLabel: null, reasonDetail: null, items, maxItems, playerPos };
+    },
+    loadDeploy: () => {
+      if (baseBuild) return;
+      ensureBaseBuild().then(() => { kitHud?.view?.draw?.(); }).catch(() => {});
+    },
+    dismantle: (id) => {
+      if (!baseBuild) return;
+      const removed = baseBuild.remove(id);
+      if (!removed) return;
+      sound.play('mineChip', { gain: 0.45, pitch: 0.72 });
+      kitHud.showPackNotice(`Dismantled ${TECH_RECIPES[removed.kind]?.name ?? 'device'}.`, 'info');
+      refreshProgress();
+    },
+    deploy: (kind, opts = {}) => {
+      if (!inOpen() || camera.position.y >= SPACE_AT || deepSpace?.active) {
+        kitHud.showPackNotice('Step outside onto Serath’s surface to deploy field tech.', 'warn');
+        return;
+      }
+      if (controls.mode !== 'walk') {
+        const msg = controls.mode === 'sit'
+          ? 'Stand up to deploy field tech on foot.'
+          : 'Exit your vehicle to deploy field tech on foot.';
+        kitHud.showPackNotice(msg, 'warn');
         return;
       }
       const runDeploy = (bb) => {
@@ -3910,10 +3960,22 @@ async function build() {
         fwd.normalize();
         const at = controls.pos.clone().addScaledVector(fwd, 4.2);
         if (Number.isFinite(outside.mesaTop(at.x, at.z)) || !controls.free(at.x, at.z, 2)) {
-          at.copy(controls.pos);
+          kitHud.showPackNotice('Placement spot ahead is blocked. Move to open ground and try again.', 'warn');
+          return;
         }
-        const placed = bb.deploy(kind, at, pack);
-        if (!placed) { ui.flash('Not enough resources to deploy that.'); return; }
+        if (bb.items.length >= bb.maxItems && !opts.replaceOldest) {
+          kitHud.showPackNotice(`All ${bb.maxItems} field tech slots are in use. Dismantle a device or confirm replacing the oldest one.`, 'warn');
+          return;
+        }
+        if (!bb.canAfford(kind, pack)) {
+          kitHud.showPackNotice('Not enough resources to deploy that.', 'warn');
+          return;
+        }
+        const placed = bb.deploy(kind, at, pack, { replaceOldest: Boolean(opts.replaceOldest) });
+        if (!placed) {
+          kitHud.showPackNotice('Could not deploy field tech right now.', 'warn');
+          return;
+        }
         sound.play('craft', { gain: 0.95, pitch: 1.08 });
         gamepad?.rumble(0.45, 0.65, 160);
         ui.togglePack(false);
@@ -3923,10 +3985,15 @@ async function build() {
       if (baseBuild) runDeploy(baseBuild);
       else ensureBaseBuild().then(runDeploy).catch((err) => {
         console.warn('Base build module load failed:', err);
-        ui.flash('Could not load field tech module. Try again.');
+        kitHud.showPackNotice('Could not load field tech module. Try again.', 'error');
       });
     },
     drop: (item, n) => { pack.drop(item, n); sound.play('mineChip', { gain: 0.4, pitch: 0.6 }); },
+    undoDrop: (item, n) => {
+      const restored = pack.add(item, n);
+      if (restored > 0) sound.play('mineChip', { gain: 0.45, pitch: 1.05 });
+      return restored;
+    },
   });
   applyShipClass(settings.shipClass, { notify: false, load: false });
   worldEvents = new WorldEvents(scene, {
@@ -5126,6 +5193,9 @@ function updateSurface(dt, t) {
         deposited.sungold > 0 && `+${deposited.sungold} GOLD`,
       ].filter(Boolean).join(' · ');
       ui.showStyle('AUTO-HARVESTER', banked, 'amber');
+    },
+    onPackFull: () => {
+      ui.flash('Auto-Harvester ready · Field Pack full. Free a slot to collect.');
     },
   });
   const visorOn = visorAllowed() && awake && controls.adsActive;

@@ -152,4 +152,65 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   b.codex.reset();
 }
 
+// Inline drop safeguards, Undo banner, in-modal deploy status, and deployed roster.
+{
+  const p = fresh();
+  p.add('ferrite', 45);
+  p.add('quartz', 20);
+  const unarmed = packPage(p, 'cargo', 0);
+  assert.match(unarmed, /data-drop-part="ferrite" data-n="10"/, 'stacks over 10 offer partial Drop 10');
+  assert.match(unarmed, /data-drop="ferrite" data-n="45"/, 'full stack drop starts unarmed');
+  assert.doesNotMatch(unarmed, /data-drop-confirm=/, 'confirm button hidden until Drop is clicked');
+
+  const armed = packPage(p, 'cargo', 0, { confirmDrop: { slot: 0, id: 'ferrite', n: 45 } });
+  assert.match(armed, /data-drop-confirm="ferrite" data-n="45"/, 'inline confirm button appears when armed');
+  assert.match(armed, /data-drop-cancel="1"/, 'inline cancel button appears when armed');
+
+  const withUndo = packPage(p, 'cargo', 0, { undo: { item: 'quartz', n: 20 } });
+  assert.match(withUndo, /Dropped <b>20 Lilac Quartz<\/b> from Cargo/, 'undo strip names dropped quantity and item');
+  assert.match(withUndo, /data-undo-drop="1"/, 'undo strip renders Undo button');
+
+  const indoorDeploy = packPage(p, 'tech', null, {
+    deploy: {
+      canDeploy: false,
+      reason: 'surface',
+      reasonLabel: 'Surface only',
+      reasonDetail: 'Step outside onto Serath’s surface to deploy field tech.',
+      items: [],
+      maxItems: 12,
+      playerPos: null,
+    },
+  });
+  assert.match(indoorDeploy, /Step outside onto Serath’s surface to deploy field tech\./, 'indoor deploy shows in-modal status banner');
+  assert.match(indoorDeploy, /data-deploy="beacon"[^>]*disabled>Surface only<\/button>/, 'indoor deploy disables button with Surface only');
+  assert.match(indoorDeploy, /0 \/ 12 deployed/, 'deploy tab shows live deployed count');
+
+  const vehicleDeploy = packPage(p, 'tech', null, {
+    deploy: {
+      canDeploy: false,
+      reason: 'vehicle',
+      reasonLabel: 'Exit vehicle',
+      reasonDetail: 'Exit your vehicle to deploy field tech on foot.',
+      items: [{ id: 'beacon-0', kind: 'beacon', pos: { x: 30, z: 40 } }],
+      maxItems: 12,
+      playerPos: { x: 0, z: 0 },
+    },
+  });
+  assert.match(vehicleDeploy, /data-deploy="beacon"[^>]*disabled>Exit vehicle<\/button>/, 'vehicle deploy disables button with Exit vehicle');
+  assert.match(vehicleDeploy, /1 \/ 12 deployed/, 'live count reflects deployed devices');
+  assert.match(vehicleDeploy, /50 m away/, 'deployed roster shows distance from player');
+  assert.match(vehicleDeploy, /data-dismantle="beacon-0"/, 'deployed roster provides Dismantle button');
+
+  const capItems = Array.from({ length: 12 }, (_, i) => ({ id: `beacon-${i}`, kind: 'beacon', pos: { x: i * 10, z: 0 } }));
+  const capPrompt = packPage(p, 'tech', null, {
+    deploy: { canDeploy: true, reason: null, items: capItems, maxItems: 12, playerPos: { x: 0, z: 0 } },
+    confirmReplace: { kind: 'pylon', oldId: 'beacon-0', oldName: 'Waypoint Beacon', newName: 'Solar Shield Pylon', dist: 12 },
+  });
+  assert.match(capPrompt, /12 \/ 12 deployed/, 'cap counter shows 12 / 12');
+  assert.match(capPrompt, /Replace oldest <b>Waypoint Beacon<\/b> \(12 m away\) with <b>Solar Shield Pylon<\/b>\?/);
+  assert.match(capPrompt, /data-deploy-replace="pylon"/);
+  assert.match(capPrompt, /data-deploy-cancel="1"/);
+  assert.match(capPrompt, /class="kit-oldest">Oldest<\/span>/, 'oldest device is tagged at cap');
+}
+
 console.log('pack: caches, refining, reserves, equipment and pack pages passed');
