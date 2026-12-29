@@ -687,7 +687,7 @@ function takeControls() {
       takeControls();
     }, (err) => {
       console.warn('Exterior systems load failed:', err);
-      ui.flash('Could not load flight controls — try again.');
+      if (isCurrentAction(gen) && !menu?.titleOpen && !fade) ui.flash('Could not load flight controls — try again.');
     });
     return;
   }
@@ -709,7 +709,7 @@ function enterRover() {
       enterRover();
     }, (err) => {
       console.warn('Exterior systems load failed:', err);
-      ui.flash('Could not load rover controls — try again.');
+      if (isCurrentAction(gen) && !menu?.titleOpen && !fade) ui.flash('Could not load rover controls — try again.');
     });
     return;
   }
@@ -2589,8 +2589,9 @@ function beginEva() {
   if (fade || controls.mode !== 'walk') return;
   const startGen = expeditionGen;
   const startAboard = controls.pos.y > ABOARD_AT;
+  let gen = 0;
   const task = actionLock.run('eva:enter', () => {
-    const gen = beginPendingAction();
+    gen = beginPendingAction();
     const start = () => {
       if (!isCurrentAction(gen) || isStaleExpeditionAction(startGen)) return;
       if (fade || controls.mode !== 'walk' || (controls.pos.y > ABOARD_AT) !== startAboard || !eva) return;
@@ -2614,7 +2615,7 @@ function beginEva() {
   });
   return task?.catch((err) => {
     console.warn('EVA load failed:', err);
-    if (!isStaleExpeditionAction(startGen)) ui.flash('Could not load EVA airlock — try again.');
+    if (isCurrentAction(gen) && !isStaleExpeditionAction(startGen)) ui.flash('Could not load EVA airlock — try again.');
   }) ?? null;
 }
 function endEva({ instant = false } = {}) {
@@ -3001,8 +3002,9 @@ function engageGalaxyJump(sel) {
       },
     });
   };
+  let gen = 0;
   const task = actionLock.run('galaxy:warp', () => {
-    const gen = beginPendingAction();
+    gen = beginPendingAction();
     if (starship && galaxyMap && shuttle) {
       performJump(gen);
       return;
@@ -3013,7 +3015,7 @@ function engageGalaxyJump(sel) {
   }, { onStateChange: (busy) => ui?.setGalaxyWarpBusy?.(busy) });
   return task?.catch((err) => {
     console.warn('Galaxy jump load failed:', err);
-    if (!isStaleExpeditionAction(startGen)) ui.flash('Could not load orbital systems — try again.');
+    if (isCurrentAction(gen) && !isStaleExpeditionAction(startGen)) ui.flash('Could not load orbital systems — try again.');
   }) ?? null;
 }
 
@@ -4485,7 +4487,7 @@ async function build() {
     if (skyRun) openPicker(skyRun);
     else ensureSkyRun().then(openPicker, (err) => {
       console.warn('Sky Run load failed:', err);
-      ui.flash('Could not load Sky Run — try again.');
+      if (isCurrentAction(gen) && menu?.titleOpen) ui.flash('Could not load Sky Run — try again.');
     });
   };
   sound.registerZones(ZONES);
