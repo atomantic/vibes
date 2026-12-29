@@ -745,6 +745,15 @@ function makeDomError(name, message = name) {
     const pendingReset = menu._importCorruptBackupFile({ text: () => slowReset.promise });
 
     els.titleRecoveryReset.click();
+    assert.equal(storage.writeLocked, true, 'first recovery reset press only asks for confirmation');
+    assert.equal(mem.getItem('solistation-codex-v1'), corruptB);
+    assert.equal(els.titleRecoveryReset.textContent, 'Erase damaged save and start over?');
+    els.titleRecoveryReset.dispatchEvent({ type: 'blur' });
+    assert.equal(els.titleRecoveryReset.textContent, 'Clear & start fresh', 'blur cancels recovery reset confirmation');
+    assert.equal(storage.writeLocked, true, 'blurred confirmation leaves quarantined save untouched');
+    els.titleRecoveryReset.click();
+    assert.equal(storage.writeLocked, true, 'confirmation must be armed again after blur');
+    els.titleRecoveryReset.click();
     assert.equal(storage.writeLocked, false);
     assert.equal(mem.getItem('solistation-codex-v1'), null);
 
