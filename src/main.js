@@ -57,7 +57,8 @@ import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
-import { createWarmupQueue } from './warmup.js';
+import { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
+import { ActionLock } from './actionLock.js';
 import { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
 import { createPositionRestoreGate } from './positionRestore.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
@@ -210,6 +211,9 @@ let summaryIn = 0; // seconds until the summary of a finished campaign comes up
 let litFor = null; // the daylight the rover's headlights were last set for
 let nextTask = null, goalText = '';
 let firstEntry = false; // true until the expedition is first entered
+let expeditionGen = 0; // increments on expedition reset/replay/title return/external clear to cancel stale async actions
+const isStaleExpeditionAction = (startGen) =>
+  expeditionGen !== startGen || Boolean(menu?.titleOpen || saveClearedExternally || faulted);
 let wasLocked = false;
 let arcadeCam = null; // { pos, look } while seated at an in-station arcade cabinet
 let saveAcc = 0;
@@ -1125,16 +1129,56 @@ function triggerRadarPulse() {
   }
 }
 
-function startFade(teleport, readyPromise = null, { onError = null, warmRealm = null } = {}) {
+const actionLock = new ActionLock();
+const TRANSITION_SLOW_LOAD_SEC = 8;
+const TRANSITION_SLOW_LOAD_MSG = 'Still loading — slow connection detected. Please wait…';
+const TRANSITION_LABELS = {
+  starship: 'Transiting to Shearwater…',
+  bridge: 'Transiting to Shearwater Bridge…',
+  engineering: 'Transiting to Shearwater Engineering…',
+  hydroponics: 'Transiting to Shearwater Hydroponics…',
+  flightDeck: 'Transiting to Flight Deck…',
+  podPad: 'Transiting to Transit Pod…',
+  pod: 'Transiting to Transit Pod…',
+  bay: 'Returning to Kestrel Bay…',
+  hall: 'Transiting to Observation Hall…',
+  camp: 'Transiting to Camp 04…',
+  ship: 'Boarding Ibis-7…',
+  fly: 'Boarding Ibis-7…',
+  rover: 'Boarding Rover…',
+};
+
+function startFade(teleport, readyPromise = null, { onError = null, label = '', warmRealm = null } = {}) {
   if (fade) return;
-  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise, failed: false, warmRealm };
+  const state = {
+    phase: 'out',
+    t: 0,
+    teleport,
+    ready: !readyPromise,
+    failed: false,
+    warmRealm,
+    label: label || 'Loading destination…',
+    waitTime: 0,
+    overlayShown: false,
+    slowShown: false,
+  };
   fade = state;
   if (readyPromise) {
     Promise.resolve(readyPromise).then(
-      () => { state.ready = true; },
+      () => {
+        state.ready = true;
+        if (fade === state && state.overlayShown) {
+          state.overlayShown = false;
+          ui?.hideTransition?.();
+        }
+      },
       (err) => {
         state.failed = true;
         state.ready = true;
+        if (fade === state && state.overlayShown) {
+          state.overlayShown = false;
+          ui?.hideTransition?.();
+        }
         onError?.(err);
       },
     );
@@ -1872,6 +1916,7 @@ function openTitle({ initial = false } = {}) {
   if (positionRestore.blocked || fade || !menu) return;
   if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   if (!initial) savePosition();
+  expeditionGen++;
   firstEntry = initial;
   ui.closeAllOverlays();
   sound.fadeWorld();
@@ -1936,6 +1981,7 @@ function parkVehicles() {
 }
 
 function resetExpedition() {
+  expeditionGen++;
   if (positionRestore.blocked || storage.writeLocked) return;
   ui.closeAllOverlays();
   intro?.stop();
@@ -2005,8 +2051,9 @@ function resetExpedition() {
 const EVA_BAY_SPOT = new THREE.Vector3(ORBIT.x + 8.6, ORBIT.y + DECK.lower, ORBIT.z + 2.7);
 function beginEva() {
   if (fade || controls.mode !== 'walk') return;
+  const startGen = expeditionGen;
   const start = () => {
-    if (fade || controls.mode !== 'walk' || !eva) return;
+    if (isStaleExpeditionAction(startGen) || fade || controls.mode !== 'walk' || !eva) return;
     eva.setLamp(false);
     sound.play('dockDoor', { gain: 0.9 });
     ui.flash('Airlock cycling · suit sealed · tether clipped');
@@ -2018,11 +2065,18 @@ function beginEva() {
       ui.setHint(hintText());
     });
   };
-  if (eva) start();
-  else ensureOrbital().then(start, (err) => {
-    console.warn('EVA load failed:', err);
-    ui.flash('Could not load EVA airlock — try again.');
+  const task = actionLock.run('eva:enter', () => {
+    if (eva) {
+      start();
+      return;
+    }
+    ui.flash('Loading EVA airlock…');
+    return ensureOrbital().then(start);
   });
+  return task?.catch((err) => {
+    console.warn('EVA load failed:', err);
+    if (!isStaleExpeditionAction(startGen)) ui.flash('Could not load EVA airlock — try again.');
+  }) ?? null;
 }
 function endEva({ instant = false } = {}) {
   if (controls.mode !== 'eva') return;
@@ -2044,29 +2098,33 @@ function endEva({ instant = false } = {}) {
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
   if (storage.writeLocked) return;
-  const fresh = !titleSummary();
-  const finishOp = () => withLastLight((ll) => {
-    if (ll.operation(codex).complete) {
-      ui.openReceiver();
-      return;
+  return actionLock.run('expedition:launch', async () => {
+    if (storage.writeLocked) return;
+    const fresh = !titleSummary();
+    const finishOp = () => withLastLight((ll) => {
+      if (ll.operation(codex).complete) {
+        ui.openReceiver();
+        return;
+      }
+      receiverCommand('tracking');
+      pip.say('I’ve got a landing request. From a freighter that crashed before we went under. Think you can find its recorder?', { now: true });
+    });
+    if (fresh) {
+      intro.stop();
+      if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
+      const cache = gear.caches.find((c) => c.gear === 'blaster');
+      const x = cache.x - 2.2, z = cache.z + 2.2;
+      controls.teleport(new THREE.Vector3(x, groundHeight(x, z), z), -Math.PI / 4, -0.27);
+      firstEntry = false;
+      menu.hideTitle();
+      canvas.focus();
+      relock();
+      ui.setHint(hintText());
+      return finishOp();
     }
-    receiverCommand('tracking');
-    pip.say('I’ve got a landing request. From a freighter that crashed before we went under. Think you can find its recorder?', { now: true });
-  });
-  if (fresh) {
-    intro.stop();
-    if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
-    const cache = gear.caches.find((c) => c.gear === 'blaster');
-    const x = cache.x - 2.2, z = cache.z + 2.2;
-    controls.teleport(new THREE.Vector3(x, groundHeight(x, z), z), -Math.PI / 4, -0.27);
-    firstEntry = false;
-    menu.hideTitle();
-    canvas.focus();
-    relock();
-    ui.setHint(hintText());
-    return finishOp();
-  }
-  return startExpedition('continue').then(finishOp);
+    const started = await runStartExpedition('continue');
+    if (started) return finishOp();
+  }, { onStateChange: (busy) => menu?.setLaunchBusy?.(busy) });
 }
 
 function hearSignal(id) {
@@ -2139,8 +2197,8 @@ function signalGoals(id, flying) {
   }
 }
 
-async function startExpedition(kind) {
-  if (positionRestore.blocked || storage.writeLocked) return;
+async function runStartExpedition(kind) {
+  if (positionRestore.blocked || storage.writeLocked) return false;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind === 'continue' && (firstEntry || left);
   if (restore && settings.mode === 'walk') {
@@ -2151,13 +2209,14 @@ async function startExpedition(kind) {
       } catch (err) {
         console.warn('Could not load saved realm:', err);
         ui.flash('Could not load saved destination — try Continue again.');
-        return;
+        return false;
       }
     }
   }
   firstEntry = false;
   if (kind === 'new') resetExpedition();
   if (kind === 'replay') {
+    expeditionGen++;
     dawn.stop();
     summaryIn = 0;
     if (controls.mode === 'ride') leviathan?.dismount();
@@ -2206,6 +2265,14 @@ async function startExpedition(kind) {
   canvas.focus();
   relock();
   ui.setHint(hintText());
+  return true;
+}
+
+function startExpedition(kind) {
+  if (positionRestore.blocked || storage.writeLocked) return;
+  return actionLock.run('expedition:launch', () => runStartExpedition(kind), {
+    onStateChange: (busy) => menu?.setLaunchBusy?.(busy),
+  });
 }
 
 // Direct jumps that sound like the transit beam (the Pod/Concourse pads and
@@ -2261,110 +2328,117 @@ function flySurvey(dt, t) {
 
 function engageGalaxyJump(sel) {
   if (!sel?.item || !shuttle || !controls || fade || shuttle.warp || shuttle.autopilot) return;
-  if (!starship || !galaxyMap) {
-    Promise.all([ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(
-      () => engageGalaxyJump(sel),
-      (err) => {
-        console.warn('Galaxy jump load failed:', err);
-        ui.flash('Could not load orbital systems — try again.');
-      },
-    );
-    return;
-  }
-  ship.ensureClassLoaded(settings.shipClass);
-  intro.finish(true);
-  dawn.stop();
-  const remote = sel.view === 'galaxy' && sel.item.id !== 'solis-iv' ? sel.item : null;
-  ui.togglePanel(false);
-  // Ensure player is in the Ibis-7 flight controls (board/undock automatically if needed)
-  if (controls.mode !== 'fly') {
-    if (controls.mode === 'drive') leaveVehicle();
-    if (controls.mode === 'ride') { leviathan?.dismount(); controls.setMode('walk'); }
-    if (controls.mode === 'eva') endEva({ instant: true });
-    if (controls.mode === 'sit') controls.standUp();
-    if (controls.pos.y > ABOARD_AT && !shuttle.docked) {
-      // Bring shuttle to orbital launch staging if player was walking aboard Shearwater
-      ship.group.position.set(ORBIT.x - 95, ORBIT.y - 12, ORBIT.z - 220);
+  const startGen = expeditionGen;
+  const performJump = () => {
+    if (isStaleExpeditionAction(startGen) || !sel?.item || !shuttle || !controls || fade || shuttle.warp || shuttle.autopilot) return;
+    ship.ensureClassLoaded(settings.shipClass);
+    intro.finish(true);
+    dawn.stop();
+    const remote = sel.view === 'galaxy' && sel.item.id !== 'solis-iv' ? sel.item : null;
+    ui.togglePanel(false);
+    // Ensure player is in the Ibis-7 flight controls (board/undock automatically if needed)
+    if (controls.mode !== 'fly') {
+      if (controls.mode === 'drive') leaveVehicle();
+      if (controls.mode === 'ride') { leviathan?.dismount(); controls.setMode('walk'); }
+      if (controls.mode === 'eva') endEva({ instant: true });
+      if (controls.mode === 'sit') controls.standUp();
+      if (controls.pos.y > ABOARD_AT && !shuttle.docked) {
+        // Bring shuttle to orbital launch staging if player was walking aboard Shearwater
+        ship.group.position.set(ORBIT.x - 95, ORBIT.y - 12, ORBIT.z - 220);
+      }
+      boardShip();
+      takeControls();
     }
-    boardShip();
-    takeControls();
-  }
-  if (shuttle.docked) {
-    shuttle.docked = false;
-    shuttle.landed = false;
-    shuttle.autopilot = null;
-    ship.group.position.set(ORBIT.x - 85, ORBIT.y - 8, ORBIT.z - 240);
-  }
-  if (shuttle.landed) {
-    shuttle.landed = false;
-    ship.group.position.y = Math.max(ship.group.position.y + 45, 90);
-  }
+    if (shuttle.docked) {
+      shuttle.docked = false;
+      shuttle.landed = false;
+      shuttle.autopilot = null;
+      ship.group.position.set(ORBIT.x - 85, ORBIT.y - 8, ORBIT.z - 240);
+    }
+    if (shuttle.landed) {
+      shuttle.landed = false;
+      ship.group.position.y = Math.max(ship.group.position.y + 45, 90);
+    }
 
-  const destPos = new THREE.Vector3(165, 680, -180);
-  let destYaw = 0;
-  const arrivalTitle = sel.item.name.toUpperCase();
-  let arrivalSub = sel.item.kind || sel.item.spectral || 'ORBITAL ARRIVAL';
+    const destPos = new THREE.Vector3(165, 680, -180);
+    let destYaw = 0;
+    const arrivalTitle = sel.item.name.toUpperCase();
+    let arrivalSub = sel.item.kind || sel.item.spectral || 'ORBITAL ARRIVAL';
 
-  if (sel.view === 'system') {
-    const id = sel.item.id;
-    if (id === 'serath-orbit') {
+    if (sel.view === 'system') {
+      const id = sel.item.id;
+      if (id === 'serath-orbit') {
+        destPos.set(0, 260, 140);
+        destYaw = Math.PI / 2;
+      } else if (id === 'prism-belt') {
+        const targetAst = space?.crystalAsteroids?.find((a) => !a.userData.cracked) || space?.crystalAsteroids?.[0];
+        if (targetAst) {
+          destPos.copy(targetAst.position).add(new THREE.Vector3(-125, 16, 40));
+          destYaw = Math.atan2(-(targetAst.position.z - destPos.z), targetAst.position.x - destPos.x);
+        }
+        if (spaceMiner && spaceMiner.weapon !== 'beam') spaceMiner.toggleWeapon();
+        arrivalSub = 'Phase Mining Beam armed · Hold LMB / R2 on crystal asteroids!';
+      } else if (id === 'bellwether') {
+        destPos.copy(spaceCombat.flagship.pos).add(new THREE.Vector3(0, 0, 205));
+        destYaw = Math.PI / 2;
+        if (spaceMiner.weapon !== 'cannon') spaceMiner.toggleWeapon();
+        arrivalSub = spaceCombat.flagship.alive ? 'Destroy three relays · Roll through the charged shot' : 'The hold is empty. The moths are free.';
+      } else if (id === 'relay-r4' && space?.relay) {
+        destPos.copy(space.relay.position).add(new THREE.Vector3(-76, 4, 38));
+        destYaw = Math.atan2(-(space.relay.position.z - destPos.z), space.relay.position.x - destPos.x);
+      } else if (id === 'vespera' && space?.vespera) {
+        destPos.copy(space.vespera.pos).add(new THREE.Vector3(115, 28, 105));
+        destYaw = Math.atan2(-(space.vespera.pos.z - destPos.z), space.vespera.pos.x - destPos.x);
+      } else if (id === 'halcyon' && space?.halcyon) {
+        destPos.copy(space.halcyon.pos).add(new THREE.Vector3(-135, 22, 90));
+        destYaw = Math.atan2(-(space.halcyon.pos.z - destPos.z), space.halcyon.pos.x - destPos.x);
+      } else if (id === 'shearwater' && starship?.docking) {
+        destPos.copy(starship.docking.corridorCenter).add(new THREE.Vector3(0, 0, -145));
+        destYaw = -Math.PI / 2;
+        arrivalSub = 'Approaching Shearwater Flight Deck docking corridor';
+      }
+    } else if (remote) {
+      destPos.copy(FIELD_START);
+      destYaw = Math.PI / 2;
+      if (spaceMiner.weapon !== 'beam') spaceMiner.toggleWeapon();
+      arrivalSub = `${remote.spectral} · ${remote.economy} · Phase beam armed`;
+    } else {
       destPos.set(0, 260, 140);
       destYaw = Math.PI / 2;
-    } else if (id === 'prism-belt') {
-      const targetAst = space?.crystalAsteroids?.find((a) => !a.userData.cracked) || space?.crystalAsteroids?.[0];
-      if (targetAst) {
-        destPos.copy(targetAst.position).add(new THREE.Vector3(-125, 16, 40));
-        destYaw = Math.atan2(-(targetAst.position.z - destPos.z), targetAst.position.x - destPos.x);
-      }
-      if (spaceMiner && spaceMiner.weapon !== 'beam') spaceMiner.toggleWeapon();
-      arrivalSub = 'Phase Mining Beam armed · Hold LMB / R2 on crystal asteroids!';
-    } else if (id === 'bellwether') {
-      destPos.copy(spaceCombat.flagship.pos).add(new THREE.Vector3(0, 0, 205));
-      destYaw = Math.PI / 2;
-      if (spaceMiner.weapon !== 'cannon') spaceMiner.toggleWeapon();
-      arrivalSub = spaceCombat.flagship.alive ? 'Destroy three relays · Roll through the charged shot' : 'The hold is empty. The moths are free.';
-    } else if (id === 'relay-r4' && space?.relay) {
-      destPos.copy(space.relay.position).add(new THREE.Vector3(-76, 4, 38));
-      destYaw = Math.atan2(-(space.relay.position.z - destPos.z), space.relay.position.x - destPos.x);
-    } else if (id === 'vespera' && space?.vespera) {
-      destPos.copy(space.vespera.pos).add(new THREE.Vector3(115, 28, 105));
-      destYaw = Math.atan2(-(space.vespera.pos.z - destPos.z), space.vespera.pos.x - destPos.x);
-    } else if (id === 'halcyon' && space?.halcyon) {
-      destPos.copy(space.halcyon.pos).add(new THREE.Vector3(-135, 22, 90));
-      destYaw = Math.atan2(-(space.halcyon.pos.z - destPos.z), space.halcyon.pos.x - destPos.x);
-    } else if (id === 'shearwater' && starship?.docking) {
-      destPos.copy(starship.docking.corridorCenter).add(new THREE.Vector3(0, 0, -145));
-      destYaw = -Math.PI / 2;
-      arrivalSub = 'Approaching Shearwater Flight Deck docking corridor';
+      arrivalSub = 'Serath · Home orbit';
     }
-  } else if (remote) {
-    destPos.copy(FIELD_START);
-    destYaw = Math.PI / 2;
-    if (spaceMiner.weapon !== 'beam') spaceMiner.toggleWeapon();
-    arrivalSub = `${remote.spectral} · ${remote.economy} · Phase beam armed`;
-  } else {
-    destPos.set(0, 260, 140);
-    destYaw = Math.PI / 2;
-    arrivalSub = 'Serath · Home orbit';
-  }
 
-  sound?.play('transit', { gain: 0.9 });
-  gamepad?.rumble(0.55, 0.75, 420);
-  ui.showStyle('HYPER-PULSE ENGAGED', arrivalTitle, 'cyan');
-  shuttle.startWarp(destPos, destYaw, {
-    dur: sel.view === 'galaxy' ? 2.5 : 1.9,
-    label: sel.item.name,
-    onArrive: () => {
-      switchField(remote);
-      sound?.play('dock', { gain: 0.55, pitch: 0.95 });
-      ui.setZoneBanner(arrivalTitle, arrivalSub);
-      ui.setHint(hintText());
-    },
-  });
+    sound?.play('transit', { gain: 0.9 });
+    gamepad?.rumble(0.55, 0.75, 420);
+    ui.showStyle('HYPER-PULSE ENGAGED', arrivalTitle, 'cyan');
+    shuttle.startWarp(destPos, destYaw, {
+      dur: sel.view === 'galaxy' ? 2.5 : 1.9,
+      label: sel.item.name,
+      onArrive: () => {
+        switchField(remote);
+        sound?.play('dock', { gain: 0.55, pitch: 0.95 });
+        ui.setZoneBanner(arrivalTitle, arrivalSub);
+        ui.setHint(hintText());
+      },
+    });
+  };
+  const task = actionLock.run('galaxy:warp', () => {
+    if (starship && galaxyMap) {
+      performJump();
+      return;
+    }
+    return Promise.all([ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(() => {
+      if (starship && galaxyMap) performJump();
+    });
+  }, { onStateChange: (busy) => ui?.setGalaxyWarpBusy?.(busy) });
+  return task?.catch((err) => {
+    console.warn('Galaxy jump load failed:', err);
+    if (!isStaleExpeditionAction(startGen)) ui.flash('Could not load orbital systems — try again.');
+  }) ?? null;
 }
 
 function goTo(dest) {
-  if (positionRestore.blocked || fade) return;
+  if (positionRestore.blocked || fade || actionLock.isLocked('transit:orbital')) return;
   intro.finish(true);
   dawn.stop();
   if (controls.mode === 'sit') controls.standUp();
@@ -2428,6 +2502,7 @@ function goTo(dest) {
   if (TRANSIT_DESTS.has(dest)) sound?.play('transit', { gain: 0.8 });
   else if (FAST_TRAVEL_DESTS.has(dest)) sound?.play('fastTravel', { gain: 0.7 });
 
+  const transitLabel = TRANSITION_LABELS[dest] || 'Loading destination…';
   const onTransitFail = (err) => {
     console.warn(`Transit to ${dest} failed:`, err);
     ui.flash('Transit failed — could not load destination. Try again.');
@@ -2438,9 +2513,28 @@ function goTo(dest) {
     const readyPromise = orbitalReady
       ? (needsWarm ? orbitalReady.then(() => warmRealmForFade(targetRealm)) : orbitalReady)
       : (needsWarm ? warmRealmForFade(targetRealm) : null);
-    startFade(teleport, readyPromise, { onError: onTransitFail, warmRealm: needsWarm ? targetRealm : null });
-  } else if (orbitalReady) orbitalReady.then(teleport, onTransitFail);
-  else teleport();
+    startFade(teleport, readyPromise, {
+      onError: onTransitFail,
+      label: transitLabel,
+      warmRealm: needsWarm ? targetRealm : null,
+    });
+  } else if (orbitalReady) {
+    const startGen = expeditionGen;
+    const task = actionLock.run('transit:orbital', () => {
+      ui.flash(transitLabel);
+      return orbitalReady.then(() => {
+        if (isStaleExpeditionAction(startGen) || fade) return;
+        teleport();
+      });
+    });
+    task?.catch((err) => {
+      if (isStaleExpeditionAction(startGen)) {
+        console.warn(`Stale transit to ${dest} failed:`, err);
+        return;
+      }
+      onTransitFail(err);
+    });
+  } else teleport();
 }
 
 function getWaypoints() {
@@ -3522,7 +3616,10 @@ async function build() {
   // An erase means a new expedition began elsewhere: removing an already absent
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
-    if (erased && !speedrunActive) saveClearedExternally = true;
+    if (erased && !speedrunActive) {
+      saveClearedExternally = true;
+      expeditionGen++;
+    }
     if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
     kitHud?.clearPackUndo?.();
     syncWorldFromCodex();
@@ -4041,8 +4138,9 @@ async function build() {
         kitHud.showPackNotice(initialBlock, 'warn');
         return;
       }
+      const startGen = expeditionGen;
       const runDeploy = (bb) => {
-        if (!bb) return;
+        if (!bb || isStaleExpeditionAction(startGen) || fade) return;
         const delayedBlock = deployBlockMessage();
         if (delayedBlock) {
           kitHud.showPackNotice(delayedBlock, 'warn');
@@ -4097,10 +4195,19 @@ async function build() {
         ui.showStyle('TECH DEPLOYED', `${kind.toUpperCase()} · PERSISTS`, 'cyan');
         refreshProgress();
       };
-      if (baseBuild) runDeploy(baseBuild);
-      else ensureBaseBuild().then(runDeploy).catch((err) => {
+      const task = actionLock.run('kit:deploy', () => {
+        if (baseBuild) {
+          runDeploy(baseBuild);
+          return;
+        }
+        return ensureBaseBuild().then(runDeploy);
+      });
+      if (!task) return null;
+      return task.catch((err) => {
         console.warn('Base build module load failed:', err);
-        kitHud.showPackNotice('Could not load field tech module. Try again.', 'error');
+        if (!isStaleExpeditionAction(startGen)) {
+          kitHud.showPackNotice('Could not load field tech module. Try again.', 'error');
+        }
       });
     },
     drop: (item, n) => {
@@ -4321,7 +4428,10 @@ async function build() {
   // this tab's stale coordinates back on hide or close. Input here clears it.
   window.addEventListener('storage', (e) => {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
-    if (e.newValue === null) saveClearedExternally = true;
+    if (e.newValue === null) {
+      saveClearedExternally = true;
+      expeditionGen++;
+    }
     if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
   });
   const resumeSaving = () => { saveClearedExternally = false; };
@@ -4459,10 +4569,10 @@ async function build() {
       if (fade && !fade.ready && !fade.failed && fade.warmRealm) {
         const assetsReady = fade.warmRealm !== 'aboard' || Boolean(starship && space && orbitBackdrop);
         if (assetsReady) {
-          if (!compiledRealms.has(fade.warmRealm) && warmupQueue?.active) {
+          if (!compiledRealms.has(fade.warmRealm) && warmupQueue?.active && warmupQueue.hasStageFor?.(fade.warmRealm)) {
             warmupQueue.stepSync();
           }
-          if (compiledRealms.has(fade.warmRealm) || !warmupQueue?.active) {
+          if (compiledRealms.has(fade.warmRealm) || !warmupQueue?.active || !warmupQueue.hasStageFor?.(fade.warmRealm)) {
             fade.ready = true;
           }
         }
@@ -4618,7 +4728,7 @@ function warmRealmForFade(realmKey) {
     warmupPriorityRealm = realmKey;
     startWarmup();
     // If no stage existed for realmKey (e.g. already done or unavailable), resolve immediately.
-    if (compiledRealms.has(realmKey) || !warmupQueue?.active) {
+    if (compiledRealms.has(realmKey) || !warmupQueue?.active || !warmupQueue.hasStageFor?.(realmKey)) {
       resolveWarmWaiters(realmKey);
     }
   });
@@ -4795,20 +4905,21 @@ function startWarmup() {
 
   // Prioritize the target realm requested by an active transition fade so its
   // slices finish before background stages.
-  if (warmupPriorityRealm) {
-    const target = warmupPriorityRealm;
-    if (!stages.some((stage) => stage.realmKey === target)) {
-      warmupPriorityRealm = null;
-      resolveWarmWaiters(target);
-    } else {
-      stages.sort((a, b) => Number(b.realmKey === target) - Number(a.realmKey === target));
-    }
+  const priorityRealm = warmupPriorityRealm || (fade && !fade.ready && !fade.failed ? fade.warmRealm : null);
+  if (priorityRealm && !prioritizeWarmupStages(stages, priorityRealm)) {
+    if (warmupPriorityRealm === priorityRealm) warmupPriorityRealm = null;
+    resolveWarmWaiters(priorityRealm);
   }
+
+  const isFadeTargetStage = (stage) => Boolean(
+    fade && !fade.ready && !fade.failed && fade.warmRealm && stage?.realmKey === fade.warmRealm,
+  );
 
   warmupQueue = createWarmupQueue({
     stages,
     compiledRealms,
     shouldContinue: () => !faulted && !contextLost && !renderer?.getContext?.().isContextLost?.(),
+    shouldDefer: (stage) => Boolean(menu?.pauseOpen || (fade && !isFadeTargetStage(stage))),
     onError: (err) => {
       warmupPriorityRealm = null;
       resolveWarmWaiters();
@@ -5455,11 +5566,29 @@ function stepSimulation(dt, fadeDt, t) {
       const p = Math.min(1, fade.t / FADE_DUR);
       post.uniforms.uFade.value = p;
       if (fade.failed) {
+        if (fade.overlayShown) {
+          fade.overlayShown = false;
+          ui?.hideTransition?.();
+        }
         fade.phase = 'in';
         fade.t = Math.max(0, FADE_DUR - fade.t);
       } else if (p >= 1 && fade.ready) {
+        if (fade.overlayShown) {
+          fade.overlayShown = false;
+          ui?.hideTransition?.();
+        }
         fade.teleport();
         fade.phase = 'hold';
+      } else if (p >= 1 && !fade.ready) {
+        fade.waitTime += fadeDt;
+        if (!fade.overlayShown) {
+          fade.overlayShown = true;
+          ui?.showTransition?.(fade.label);
+        }
+        if (!fade.slowShown && fade.waitTime >= TRANSITION_SLOW_LOAD_SEC) {
+          fade.slowShown = true;
+          ui?.showTransition?.(fade.label, TRANSITION_SLOW_LOAD_MSG);
+        }
       }
     } else if (fade.phase === 'in') {
       fade.t += fadeDt;
@@ -5468,6 +5597,7 @@ function stepSimulation(dt, fadeDt, t) {
       if (p >= 1) {
         post.uniforms.uFade.value = 0;
         fade = null;
+        ui?.hideTransition?.();
         controls.frozen = ui.hasOpenModal();
       }
     }

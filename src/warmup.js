@@ -2,9 +2,20 @@
 // Runs at most one bounded step per animation/idle slice so background shader
 // compilation never freezes the title screen or active gameplay.
 
+// Move stages matching priorityRealm to the front while preserving relative
+// order of all other stages (such as prepended background horizon stages).
+// Returns true when at least one stage matches priorityRealm, false otherwise.
+export function prioritizeWarmupStages(stages, priorityRealm) {
+  if (!priorityRealm) return false;
+  if (!stages.some((stage) => stage?.realmKey === priorityRealm)) return false;
+  stages.sort((a, b) => Number(b?.realmKey === priorityRealm) - Number(a?.realmKey === priorityRealm));
+  return true;
+}
+
 export function createWarmupQueue({
   stages = [],
   shouldContinue = () => true,
+  shouldDefer = () => false,
   compiledRealms = null,
   budgetMs = 8,
   maxObjects = 256,
@@ -65,6 +76,14 @@ export function createWarmupQueue({
     }
   }
 
+  function hasStageFor(realmKey) {
+    if (!realmKey || compiledRealms?.has(realmKey)) return false;
+    for (let i = index; i < stages.length; i++) {
+      if (stages[i]?.realmKey === realmKey) return true;
+    }
+    return false;
+  }
+
   function scheduleNext() {
     if (!active || done || cancelled) return;
     if (!shouldContinue()) {
@@ -97,6 +116,17 @@ export function createWarmupQueue({
       rafHandle = raf(() => {
         rafHandle = 0;
         if (gen !== generation || !active || cancelled) return;
+        advanceSkippable();
+        if (index >= stages.length) {
+          active = false;
+          done = true;
+          onDone?.();
+          return;
+        }
+        if (shouldDefer(stages[index])) {
+          scheduleNext();
+          return;
+        }
         runIdle();
       });
     } else {
@@ -105,20 +135,24 @@ export function createWarmupQueue({
   }
 
   function executeSlice(sliceBudgetMs) {
-    if (!active || done || cancelled) return;
+    if (!active || done || cancelled) return false;
     if (!shouldContinue()) {
       cancel();
-      return;
+      return false;
     }
     advanceSkippable();
     if (index >= stages.length) {
       active = false;
       done = true;
       onDone?.();
-      return;
+      return false;
     }
 
     const stage = stages[index];
+    if (shouldDefer(stage)) {
+      scheduleNext();
+      return false;
+    }
     sliceRan = true;
     slices++;
     let stageDone;
@@ -127,12 +161,12 @@ export function createWarmupQueue({
     } catch (err) {
       cancel();
       onError?.(err);
-      return;
+      return false;
     }
 
     if (!active || cancelled || !shouldContinue()) {
       cancel();
-      return;
+      return false;
     }
 
     if (stageDone) {
@@ -145,10 +179,11 @@ export function createWarmupQueue({
       active = false;
       done = true;
       onDone?.();
-      return;
+      return true;
     }
 
     scheduleNext();
+    return true;
   }
 
   function start() {
@@ -173,8 +208,7 @@ export function createWarmupQueue({
     if (!active || done || cancelled) return false;
     generation++;
     clearHandles();
-    executeSlice(budgetMs);
-    return true;
+    return executeSlice(budgetMs);
   }
 
   function consumeSliceRan() {
@@ -187,6 +221,7 @@ export function createWarmupQueue({
     start,
     cancel,
     stepSync,
+    hasStageFor,
     consumeSliceRan,
     get active() { return active; },
     get done() { return done; },

@@ -969,6 +969,14 @@
       <div class="bar"><i id="loadingBar"></i></div>
     </div>
 
+    <div id="transitionOverlay" class="transition-overlay" role="status" aria-live="polite" hidden>
+      <div class="transition-card">
+        <div class="transition-spinner" aria-hidden="true"></div>
+        <div id="transitionLabel" class="transition-label">Loading destination…</div>
+        <div id="transitionSub" class="transition-sub" hidden></div>
+      </div>
+    </div>
+
     <div id="fault" class="fault" role="alertdialog" aria-modal="true" aria-labelledby="faultTitle" hidden>
       <div class="fault-card">
         <div class="fault-kicker">SOLISTATION</div>

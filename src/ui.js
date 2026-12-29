@@ -446,6 +446,10 @@ export class UI {
     this.fpsBox = this.$('fpsBox');
     this.joystick = this.$('joystick');
     this.loading = this.$('loading');
+    this.transitionOverlay = this.$('transitionOverlay');
+    this.transitionLabel = this.$('transitionLabel');
+    this.transitionSub = this.$('transitionSub');
+    this._galaxyWarpBusy = false;
     this.faultEl = this.$('fault');
     this.reticle = this.$('reticle');
     this.interactPrompt = this.$('interactPrompt');
@@ -2884,9 +2888,12 @@ export class UI {
         ${routeHtml}
         <div class="gal-tags">${(it.resources || []).map((r) => `<span class="gal-tag">${r}</span>`).join('')}</div>
         <p class="gal-desc">${it.desc}</p>
-        <button id="galWarpBtn" class="btn accent" type="button">${cta}</button>
+        <button id="galWarpBtn" class="btn accent" type="button" data-orig-label="${cta}"${this._galaxyWarpBusy ? ' disabled aria-busy="true"' : ''}>${this._galaxyWarpBusy ? 'LOADING ORBITAL SYSTEMS…' : cta}</button>
       `;
-      this.$('galWarpBtn')?.addEventListener('click', () => this.handlers.onGalaxyWarp?.(sel));
+      this.$('galWarpBtn')?.addEventListener('click', () => {
+        if (this._galaxyWarpBusy) return;
+        this.handlers.onGalaxyWarp?.(sel);
+      });
     }
 
     const qList = this.$('galaxyQuickList');
@@ -3284,6 +3291,41 @@ export class UI {
     const sub = this.$('loadingText');
     if (text && sub) sub.textContent = text;
   }
+  setGalaxyWarpBusy(busy) {
+    this._galaxyWarpBusy = Boolean(busy);
+    const btn = this.$('galWarpBtn');
+    if (!btn) return;
+    if (this._galaxyWarpBusy) {
+      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.textContent = 'LOADING ORBITAL SYSTEMS…';
+    } else {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      if (btn.dataset.origLabel) btn.textContent = btn.dataset.origLabel;
+    }
+  }
+
+  showTransition(label = 'Loading destination…', subText = '') {
+    if (!this.transitionOverlay) return;
+    if (this.transitionLabel) this.transitionLabel.textContent = label || 'Loading destination…';
+    if (this.transitionSub) {
+      this.transitionSub.textContent = subText || '';
+      this.transitionSub.hidden = !subText;
+    }
+    this.transitionOverlay.hidden = false;
+  }
+
+  hideTransition() {
+    if (!this.transitionOverlay) return;
+    this.transitionOverlay.hidden = true;
+    if (this.transitionSub) {
+      this.transitionSub.textContent = '';
+      this.transitionSub.hidden = true;
+    }
+  }
+
   finishLoading() {
     if (!this.loading) return;
     this.loading.classList.add('done');

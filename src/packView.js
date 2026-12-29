@@ -51,7 +51,7 @@ function costList(pack, cost) {
   }).join('');
 }
 
-function recipe(pack, kind, id, deployCtx = null) {
+function recipe(pack, kind, id, deployCtx = null, deploying = null) {
   const upgrade = kind === 'build', batch = kind === 'refine';
   const data = upgrade ? UPGRADES[id] : batch ? REFINERY[id] : TECH_RECIPES[id];
   const envBlocked = !upgrade && !batch && Boolean(deployCtx?.reason);
@@ -59,17 +59,22 @@ function recipe(pack, kind, id, deployCtx = null) {
     : upgrade ? pack.blocked(id)
       : batch ? pack.refineBlocked(id)
         : Object.entries(data.cost).some(([item, n]) => pack.count(item) < n) ? 'cost' : null;
+  const isDeploying = kind === 'deploy' && deploying === id;
   const reason = { cost: 'Need parts', limit: 'At limit', full: 'Pack full', built: 'Installed' };
   const name = batch ? `${ITEMS[id].name} ×${data.n}` : data.name;
   const badge = upgrade ? data.needs ?? (id === 'frame' ? 'cargo' : 'shield') : id;
   const color = batch ? ITEMS[id].color : upgrade ? '#96f0ee' : `#${data.color.toString(16).padStart(6, '0')}`;
   const desc = batch ? (ITEMS[id].limit ? ITEMS[id].desc : `${pack.count(id)} in pack · ${ITEMS[id].from}`) : data.desc ?? data.note;
-  const action = envBlocked ? (deployCtx.reasonLabel || 'Surface only') : blocked ? reason[blocked] : upgrade ? 'Build' : batch ? 'Refine' : 'Deploy';
+  const action = isDeploying ? 'Deploying…'
+    : envBlocked ? (deployCtx.reasonLabel || 'Surface only')
+      : blocked ? reason[blocked]
+        : upgrade ? 'Build' : batch ? 'Refine' : 'Deploy';
+  const busyAttr = isDeploying ? ' aria-busy="true"' : '';
   return `<article class="kit-recipe ${blocked === 'built' ? 'installed' : ''}" style="--swatch:${color}">
     <div class="kit-symbol">${batch ? itemArt(id) : glyph(badge)}</div>
     <div class="kit-info"><h4>${name}</h4><p>${desc}</p></div>
     ${blocked === 'gear' ? locate(pack, data.needs) :
-    `<button type="button" class="kit-action" data-${kind}="${id}" aria-label="${action} · ${name}" ${blocked ? 'disabled' : ''}>${action}</button>`}
+    `<button type="button" class="kit-action" data-${kind}="${id}" aria-label="${action} · ${name}"${busyAttr} ${blocked || isDeploying ? 'disabled' : ''}>${action}</button>`}
     ${blocked === 'built' ? '' : `<div class="kit-costs">${costList(pack, data.cost)}</div>`}
   </article>`;
 }
@@ -191,7 +196,7 @@ function armory(pack, selected) {
     </article></div>`;
 }
 
-function recipes(pack, tab, deployCtx = null) {
+function recipes(pack, tab, deployCtx = null, deploying = null) {
   const [catalog, kind, heading, detail] = {
     bench: [UPGRADES, 'build', 'Suit upgrades', 'Spend resources to install permanent upgrades. Track a missing tool to mark its locker.'],
     refine: [REFINERY, 'refine', 'Field refinery', 'Trade spare ore for materials or make emergency supplies. Carry up to two Life Cells and two Hull Patches.'],
@@ -218,7 +223,7 @@ function recipes(pack, tab, deployCtx = null) {
       </article>`;
     }).join('')}</div>` : '<p class="kit-hint">No field tech deployed on Serath yet.</p>'}
   </section>` : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx)).join('')}</div>${roster}`;
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
@@ -228,7 +233,7 @@ export function packPage(pack, tab, selected, state = {}) {
     ? cargo(pack, selected, state.confirmDrop)
     : tab === 'armory'
       ? armory(pack, selected)
-      : recipes(pack, tab, state.deploy);
+      : recipes(pack, tab, state.deploy, state.deploying ?? null);
   const notice = noticeStrip(tab, state);
   return `<div class="kit-sticky"><div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div>${notice}</div><div class="kit-page">${content}</div>`;
 }
@@ -240,6 +245,7 @@ export class PackView {
     this.on = on;
     this.tab = 'cargo';
     this.selected = null;
+    this.deploying = null;
     this.confirmDrop = null;
     this.confirmReplace = null;
     this.undo = null;
@@ -343,6 +349,57 @@ export class PackView {
     if (focusSelector) this.body.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
 
+  _runDeploy(button, kind, opts = undefined) {
+    if (this.deploying) return;
+    this.notice = null;
+    let res;
+    try {
+      res = opts === undefined ? this.on.deploy(kind) : this.on.deploy(kind, opts);
+    } catch (err) {
+      console.warn('Field tech deploy failed:', err);
+      this.notice = { tone: 'error', text: 'Could not deploy field tech. Try again.' };
+      this.on.deployError?.(err);
+      if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+        this.draw();
+      }
+      return;
+    }
+    if (res && typeof res.then === 'function') {
+      const origLabel = button.textContent;
+      const origAriaLabel = button.getAttribute('aria-label');
+      this.deploying = kind;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'Deploying…';
+      return Promise.resolve(res).then(
+        (result) => {
+          if (result === 'cap' || result === 'stale' || result?.stale) {
+            this.promptDeployReplace(kind, { stale: true });
+          }
+        },
+        (err) => {
+          console.warn('Field tech deploy failed:', err);
+          this.notice = { tone: 'error', text: 'Could not deploy field tech. Try again.' };
+          this.on.deployError?.(err);
+        },
+      ).finally(() => {
+        this.deploying = null;
+        if (button.isConnected) {
+          button.removeAttribute('aria-busy');
+          button.textContent = origLabel;
+          if (origAriaLabel !== null) button.setAttribute('aria-label', origAriaLabel);
+          button.disabled = false;
+        }
+        if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+          this.draw();
+        }
+      });
+    }
+    if (res === 'cap' || res === 'stale' || res?.stale) {
+      this.promptDeployReplace(kind, { stale: true });
+    }
+  }
+
   activate(button) {
     const { pack, on, body } = this, d = button.dataset;
     if (d.packTab || d.open) {
@@ -360,6 +417,7 @@ export class PackView {
     } else if (d.locate) on.trackLocker(d.locate);
     else if (d.build) on.build(d.build);
     else if (d.deploy) {
+      if (this.deploying) return;
       const deploy = on.deployState?.();
       const items = deploy?.items ?? [];
       const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
@@ -367,15 +425,14 @@ export class PackView {
         this.promptDeployReplace(d.deploy);
       } else {
         this.confirmReplace = null;
-        const res = on.deploy(d.deploy);
-        if (res === 'cap' || res === 'stale' || res?.stale) this.promptDeployReplace(d.deploy, { stale: true });
+        return this._runDeploy(button, d.deploy);
       }
     } else if (d.deployReplace) {
+      if (this.deploying) return;
       const kind = d.deployReplace;
       const expectedOldestId = this.confirmReplace?.oldId ?? null;
       this.confirmReplace = null;
-      const res = on.deploy(kind, { replaceOldest: true, expectedOldestId });
-      if (res === 'stale' || res?.stale) this.promptDeployReplace(kind, { stale: true });
+      return this._runDeploy(button, kind, { replaceOldest: true, expectedOldestId });
     } else if (d.deployCancel) {
       const kind = this.confirmReplace?.kind;
       this.confirmReplace = null;
@@ -461,6 +518,7 @@ export class PackView {
       undo: this.undo,
       notice: this.notice,
       deploy,
+      deploying: this.deploying,
     });
     body.scrollTop = y;
     if (key) {
