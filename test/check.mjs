@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,11 +15,15 @@ import {
   checkPythonFiles,
   checkShellFiles,
   checkStagedFiles,
+  checkYamlFile,
+  checkYamlFiles,
   discoverJsFiles,
   discoverJsonFiles,
   discoverShellFiles,
+  discoverYamlFiles,
   matchEditorConfigGlob,
   parseEditorConfig,
+  parseYamlDocument,
   resolveEditorConfigRules,
   STAGED_VALIDATOR_PROTOCOL,
   validateFiles,
@@ -973,7 +977,588 @@ if (process.platform !== 'win32') {
   );
 }
 
-// 23. checkStagedFiles enforces .editorconfig (from git index), *.sh syntax, and .githooks/* executable mode.
+// 23. Zero-dependency YAML discovery, syntax, workflow structure, SHA pinning, inline bash,
+//     ci.yml paths-ignore parity, missing bash handling, containment, and staged .yml commits.
+const PINNED_CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
+const VALID_CI_WORKFLOW = [
+  'name: CI',
+  'on:',
+  '  push:',
+  '    branches: [main]',
+  '    paths-ignore:',
+  "      - 'README.md'",
+  "      - 'docs/**'",
+  "      - '.github/ISSUE_TEMPLATE/**'",
+  '  pull_request:',
+  '    types: [opened, synchronize]',
+  'jobs:',
+  '  unit:',
+  '    runs-on: ubuntu-latest',
+  '    steps:',
+  `      - uses: ${PINNED_CHECKOUT} # v7.0.1`,
+  '      - name: Run check',
+  '        run: npm run check',
+  '  deploy:',
+  '    needs: [unit]',
+  '    runs-on: ubuntu-latest',
+  '    steps:',
+  '      - name: Check commit freshness',
+  '        shell: bash',
+  '        run: |',
+  '          set -euo pipefail',
+  '          changed_path="README.md"',
+  '          case "$changed_path" in',
+  '            README.md|docs/*|.github/ISSUE_TEMPLATE/*)',
+  '              ;;',
+  '            *)',
+  '              echo "deploy"',
+  '              ;;',
+  '          esac',
+  '      - name: Non-bash script skipped',
+  '        shell: python',
+  '        run: |',
+  '          if True:',
+  '              print("not bash")',
+  '',
+].join('\n');
+
+// 23a. Valid .github/ YAML files (workflow, dependabot, issue template) and discovery containment.
+await withFixture(
+  {
+    'outside.yml': 'name: outside\n',
+  },
+  async ({ root: outsideRoot }) => {
+    await withFixture(
+      {
+        '.github/workflows/ci.yml': VALID_CI_WORKFLOW,
+        '.github/dependabot.yml': 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: "/"\n',
+        '.github/ISSUE_TEMPLATE/bug.yaml': 'name: Bug\ndescription: Report a bug\nlabels: [bug]\n',
+        'ignored-root.yml': 'bad: [\n',
+      },
+      ({ root }) => {
+        symlinkSync(join(outsideRoot, 'outside.yml'), join(root, '.github/symlink.yml'));
+        const discovered = discoverYamlFiles(root);
+        assert.deepEqual(
+          discovered.map((p) => relative(root, p).replace(/\\/g, '/')),
+          [
+            '.github/ISSUE_TEMPLATE/bug.yaml',
+            '.github/dependabot.yml',
+            '.github/workflows/ci.yml',
+          ],
+        );
+
+        const res = checkYamlFiles({ root, ci: true });
+        assert.equal(res.count, 3);
+        assert.deepEqual(res.errors, [], `expected 0 errors for valid .github YAML files, got:\n${res.errors.join('\n')}`);
+      },
+    );
+  },
+);
+
+// 23b. Malformed YAML: tab indentation, bad indentation, unbalanced quotes/brackets,
+//      duplicate sibling keys, invalid mapping entries, malformed block scalar headers.
+{
+  const cases = [
+    {
+      label: 'tab indentation',
+      src: 'name: test\n\tchild: 1\n',
+      match: /tab indentation/i,
+    },
+    {
+      label: 'bad indentation step',
+      src: 'on:\n    push:\n  pull_request:\n',
+      match: /bad indentation/i,
+    },
+    {
+      label: 'unbalanced single quote',
+      src: "name: 'unterminated\n",
+      match: /unbalanced single quote/i,
+    },
+    {
+      label: 'unbalanced double quote',
+      src: 'name: "unterminated\n',
+      match: /unbalanced double quote/i,
+    },
+    {
+      label: 'unbalanced flow bracket',
+      src: 'labels: [bug, enhancement\n',
+      match: /unbalanced flow bracket/i,
+    },
+    {
+      label: 'mismatched flow bracket',
+      src: 'labels: [bug}\n',
+      match: /unbalanced flow bracket/i,
+    },
+    {
+      label: 'duplicate sibling keys',
+      src: 'name: one\nname: two\n',
+      match: /duplicate key "name"/i,
+    },
+    {
+      label: 'duplicate flow mapping keys',
+      src: 'obj: { a: 1, a: 2 }\n',
+      match: /duplicate key "a"/i,
+    },
+    {
+      label: 'invalid mapping entry',
+      src: 'name: ok\nnot a valid mapping line\n',
+      match: /invalid mapping entry/i,
+    },
+    {
+      label: 'malformed block scalar header',
+      src: 'run: |++\n  echo hi\n',
+      match: /malformed block scalar header/i,
+    },
+  ];
+
+  for (const tc of cases) {
+    const { errors } = parseYamlDocument(tc.src);
+    assert.ok(
+      errors.some((e) => tc.match.test(e)),
+      `expected ${tc.label} error matching ${tc.match}, got:\n${errors.join('\n')}`,
+    );
+  }
+}
+
+// 23c. Workflow structure: missing on:/jobs:, unknown needs: job ID, and unpinned uses: refs.
+await withFixture(
+  {
+    '.github/workflows/missing-on-jobs.yml': 'name: Empty\n',
+    '.github/workflows/bad-needs.yml': [
+      'name: Bad Needs',
+      'on: [push]',
+      'jobs:',
+      '  build:',
+      '    needs: [ghost-job]',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${PINNED_CHECKOUT}`,
+      '',
+    ].join('\n'),
+    '.github/workflows/unpinned.yml': [
+      'name: Unpinned',
+      'on: [push]',
+      'jobs:',
+      '  remote-reusable:',
+      '    uses: org/repo/.github/workflows/reusable.yml@main',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: actions/checkout@v4',
+      '      - uses: actions/setup-node@MAIN',
+      '      - uses: actions/upload-artifact@CF430E030DDBB5B0ABF93D22962F4752F3646CD9',
+      '      - uses: actions/cache@1234567',
+      '',
+    ].join('\n'),
+    '.github/workflows/local-uses-valid.yml': [
+      'name: Local Uses Valid',
+      'on: [push]',
+      'jobs:',
+      '  call-local-yml:',
+      '    uses: ./.github/workflows/reusable.yml',
+      '  call-local-yaml:',
+      '    uses: ./.github/workflows/helper.yaml',
+      '  call-remote-pinned:',
+      '    uses: org/repo/.github/workflows/reusable.yml@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      '  local-steps:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${PINNED_CHECKOUT}`,
+      '      - uses: ./.github/actions/test',
+      '      - uses: ./actions/helper',
+      '',
+    ].join('\n'),
+    '.github/workflows/local-uses-invalid.yml': [
+      'name: Local Uses Invalid',
+      'on: [push]',
+      'jobs:',
+      '  bad-local-wf-dir:',
+      '    uses: ./.github/actions/test',
+      '  bad-local-wf-ref:',
+      '    uses: ./.github/workflows/reusable.yml@main',
+      '  bad-local-wf-subdir:',
+      '    uses: ./.github/workflows/sub/reusable.yml',
+      '  bad-local-steps:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: ./.github/actions/../outside',
+      '      - uses: ./.github/actions/test@v1',
+      '      - uses: ./',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const missingErrs = checkYamlFile(join(root, '.github/workflows/missing-on-jobs.yml'), { root, ci: true });
+    assert.ok(missingErrs.some((e) => e.includes('missing required top-level "on:"')), missingErrs.join('\n'));
+    assert.ok(missingErrs.some((e) => e.includes('missing required top-level "jobs:"')), missingErrs.join('\n'));
+
+    const needsErrs = checkYamlFile(join(root, '.github/workflows/bad-needs.yml'), { root, ci: true });
+    assert.equal(needsErrs.length, 1, needsErrs.join('\n'));
+    assert.ok(needsErrs[0].includes('unknown job "ghost-job"'), needsErrs[0]);
+
+    const unpinnedErrs = checkYamlFile(join(root, '.github/workflows/unpinned.yml'), { root, ci: true });
+    assert.equal(unpinnedErrs.length, 5, `expected 5 unpinned uses errors, got:\n${unpinnedErrs.join('\n')}`);
+    for (const err of unpinnedErrs) {
+      assert.ok(err.includes('40-character lowercase hex commit SHA'), err);
+    }
+
+    const localValidErrs = checkYamlFile(join(root, '.github/workflows/local-uses-valid.yml'), { root, ci: true });
+    assert.deepEqual(
+      localValidErrs,
+      [],
+      `expected 0 errors for valid local actions and reusable workflows, got:\n${localValidErrs.join('\n')}`,
+    );
+
+    const localInvalidErrs = checkYamlFile(join(root, '.github/workflows/local-uses-invalid.yml'), { root, ci: true });
+    assert.equal(
+      localInvalidErrs.length,
+      6,
+      `expected 6 invalid local uses errors, got:\n${localInvalidErrs.join('\n')}`,
+    );
+    assert.equal(
+      localInvalidErrs.filter((e) => e.includes('local reusable workflow reference')).length,
+      3,
+      localInvalidErrs.join('\n'),
+    );
+    assert.equal(
+      localInvalidErrs.filter((e) => e.includes('local action reference')).length,
+      3,
+      localInvalidErrs.join('\n'),
+    );
+  },
+);
+
+// 23d. Inline bash syntax error detection and missing bash binary handling (outside CI vs CI).
+await withFixture(
+  {
+    '.github/workflows/bad-bash.yml': [
+      'name: Bad Bash',
+      'on: [push]',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${PINNED_CHECKOUT}`,
+      '      - name: Broken shell',
+      '        run: |',
+      '          if [ -n "x" ]; then',
+      '            echo "missing fi"',
+      '',
+    ].join('\n'),
+    '.github/workflows/unpinned-and-bash.yml': [
+      'name: Unpinned And Bash',
+      'on: [push]',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: actions/checkout@v4',
+      '      - name: Valid bash',
+      '        run: |',
+      '          echo "ok"',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const badBashErrs = checkYamlFile(join(root, '.github/workflows/bad-bash.yml'), { root, ci: true });
+    assert.equal(badBashErrs.length, 1, `expected 1 inline bash error, got:\n${badBashErrs.join('\n')}`);
+    assert.ok(badBashErrs[0].includes('inline bash syntax error'), badBashErrs[0]);
+
+    // Missing bash outside CI warns & skips bash -n, while still reporting pure-Node SHA pinning errors.
+    const missingNonCi = checkYamlFiles([join(root, '.github/workflows/unpinned-and-bash.yml')], {
+      root,
+      env: { ...process.env, CI: '' },
+      bashBin: 'solistation-no-such-bash',
+    });
+    assert.equal(missingNonCi.errors.length, 1, missingNonCi.errors.join('\n'));
+    assert.ok(missingNonCi.errors[0].includes('40-character lowercase hex commit SHA'), missingNonCi.errors[0]);
+
+    // Missing bash in CI fails closed.
+    const missingCi = checkYamlFiles([join(root, '.github/workflows/bad-bash.yml')], {
+      root,
+      env: { ...process.env, CI: 'true' },
+      bashBin: 'solistation-no-such-bash',
+    });
+    assert.equal(missingCi.errors.length, 1, missingCi.errors.join('\n'));
+    assert.ok(missingCi.errors[0].includes('solistation-no-such-bash failed to run'), missingCi.errors[0]);
+  },
+);
+
+// 23e. ci.yml paths-ignore parity: catches missing and extra patterns.
+await withFixture(
+  {
+    '.github/workflows/ci.yml': VALID_CI_WORKFLOW.replace(
+      "      - '.github/ISSUE_TEMPLATE/**'",
+      "      - '.github/ISSUE_TEMPLATE/**'\n      - 'CHANGELOG.md'",
+    ),
+  },
+  ({ root }) => {
+    const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+    assert.equal(errs.length, 1, `expected 1 paths-ignore drift error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('missing on.push.paths-ignore entries: CHANGELOG.md'), errs[0]);
+  },
+);
+
+await withFixture(
+  {
+    '.github/workflows/ci.yml': VALID_CI_WORKFLOW.replace(
+      'README.md|docs/*|.github/ISSUE_TEMPLATE/*',
+      'README.md|docs/*|.github/ISSUE_TEMPLATE/*|EXTRA.md',
+    ),
+  },
+  ({ root }) => {
+    const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+    assert.equal(errs.length, 1, `expected 1 extra case pattern error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('extra entries not in on.push.paths-ignore: EXTRA.md'), errs[0]);
+  },
+);
+
+// 23e (cont). Direct vs nested doc glob semantics: Actions `docs/*` does not cross `/`
+// whereas shell `case docs/*)` does, so `paths-ignore: ['docs/*']` with `case docs/*)` must fail.
+await withFixture(
+  {
+    '.github/workflows/ci.yml': VALID_CI_WORKFLOW.replace(
+      "      - 'docs/**'",
+      "      - 'docs/*'",
+    ),
+  },
+  ({ root }) => {
+    const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+    assert.equal(errs.length, 2, `expected 2 parity errors for docs/* vs shell docs/*, got:\n${errs.join('\n')}`);
+    assert.ok(
+      errs.some((e) => e.includes('job "deploy"') && e.includes('missing on.push.paths-ignore entries: docs/*')),
+      errs.join('\n'),
+    );
+    assert.ok(
+      errs.some((e) => e.includes('job "deploy"') && e.includes('extra entries not in on.push.paths-ignore: docs/**')),
+      errs.join('\n'),
+    );
+  },
+);
+
+// 23e (cont). Multi-gate freshness parity: when multiple jobs define "Check commit freshness"
+// (like check-deploy-freshness and deploy in .github/workflows/ci.yml), mutating only the first
+// gate must fail with per-job diagnostics instead of being overwritten by the last gate.
+{
+  const TWO_GATE_CI_WORKFLOW = [
+    'name: CI',
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '    paths-ignore:',
+    "      - 'README.md'",
+    "      - 'docs/**'",
+    "      - '.github/ISSUE_TEMPLATE/**'",
+    'jobs:',
+    '  check-deploy-freshness:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: Check commit freshness',
+    '        shell: bash',
+    '        run: |',
+    '          set -euo pipefail',
+    '          changed_path="README.md"',
+    '          case "$changed_path" in',
+    '            README.md|docs/*|.github/ISSUE_TEMPLATE/*)',
+    '              ;;',
+    '            *)',
+    '              echo "skip"',
+    '              ;;',
+    '          esac',
+    '  deploy:',
+    '    needs: [check-deploy-freshness]',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: Check commit freshness',
+    '        shell: bash',
+    '        run: |',
+    '          set -euo pipefail',
+    '          changed_path="README.md"',
+    '          case "$changed_path" in',
+    '            README.md|docs/*|.github/ISSUE_TEMPLATE/*)',
+    '              ;;',
+    '            *)',
+    '              echo "deploy"',
+    '              ;;',
+    '          esac',
+    '',
+  ].join('\n');
+
+  // Both gates valid -> 0 errors.
+  await withFixture({ '.github/workflows/ci.yml': TWO_GATE_CI_WORKFLOW }, ({ root }) => {
+    const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+    assert.deepEqual(errs, [], `expected 0 errors for valid two-gate workflow, got:\n${errs.join('\n')}`);
+  });
+
+  // First-only mutation (only first gate docs/* -> docs2/*) -> fails on check-deploy-freshness only.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': TWO_GATE_CI_WORKFLOW.replace('|docs/*|', '|docs2/*|'),
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 2, `expected 2 errors for first-gate-only mutation, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing on.push.paths-ignore entries: docs/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('extra entries not in on.push.paths-ignore: docs2/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.every((e) => !e.includes('job "deploy"')),
+        `did not expect errors for intact deploy gate:\n${errs.join('\n')}`,
+      );
+    },
+  );
+
+  // Real repository .github/workflows/ci.yml first-only mutation regression (docs/* -> docs2/*).
+  const realCiSrc = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const firstOnlyMutatedRealCi = realCiSrc.replace('|docs/*|', '|docs2/*|');
+  assert.notEqual(firstOnlyMutatedRealCi, realCiSrc, 'expected real ci.yml to contain |docs/*|');
+  assert.ok(firstOnlyMutatedRealCi.includes('|docs/*|'), 'expected second freshness gate in real ci.yml to still contain |docs/*|');
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': firstOnlyMutatedRealCi,
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 2, `expected 2 errors for first-gate-only mutation on real ci.yml, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing on.push.paths-ignore entries: docs/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('extra entries not in on.push.paths-ignore: docs2/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.every((e) => !e.includes('job "deploy"')),
+        `did not expect errors for intact deploy gate in real ci.yml:\n${errs.join('\n')}`,
+      );
+    },
+  );
+
+  // Missing run: in first gate reports per-job diagnostic and still validates second gate.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': [
+        'name: CI',
+        'on:',
+        '  push:',
+        '    branches: [main]',
+        '    paths-ignore:',
+        "      - 'README.md'",
+        'jobs:',
+        '  check-deploy-freshness:',
+        '    runs-on: ubuntu-latest',
+        '    steps:',
+        '      - name: Check commit freshness',
+        `        uses: ${PINNED_CHECKOUT}`,
+        '  deploy:',
+        '    needs: [check-deploy-freshness]',
+        '    runs-on: ubuntu-latest',
+        '    steps:',
+        '      - name: Check commit freshness',
+        '        shell: bash',
+        '        run: |',
+        '          case "$changed_path" in',
+        '            OTHER.md)',
+        '              ;;',
+        '          esac',
+        '',
+      ].join('\n'),
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing an inline "run:" script')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "deploy"') && e.includes('missing on.push.paths-ignore entries: README.md')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "deploy"') && e.includes('extra entries not in on.push.paths-ignore: OTHER.md')),
+        errs.join('\n'),
+      );
+    },
+  );
+}
+
+// 23f. validateFiles rejects YAML symlinks, outside-root paths, and FIFOs fail-closed.
+await withFixture(
+  {
+    'outside.yml': 'name: outside\n',
+  },
+  async ({ root: outsideRoot }) => {
+    await withFixture({}, async ({ root }) => {
+      symlinkSync(join(outsideRoot, 'outside.yml'), join(root, 'sym.yml'));
+      const symErrs = await validateFiles([join(root, 'sym.yml')], { root });
+      assert.equal(symErrs.length, 1);
+      assert.ok(symErrs[0].includes('not a contained regular file'), symErrs[0]);
+
+      const outsideErrs = await validateFiles([join(outsideRoot, 'outside.yml')], { root });
+      assert.equal(outsideErrs.length, 1);
+      assert.ok(outsideErrs[0].includes('not a contained regular file'), outsideErrs[0]);
+
+      if (process.platform !== 'win32') {
+        const fifoPath = join(root, 'pipe.yml');
+        const mk = spawnSync('mkfifo', [fifoPath], { encoding: 'utf8' });
+        assert.equal(mk.status, 0, `mkfifo failed: ${mk.stderr}`);
+        const fifoErrs = await validateFiles([fifoPath], { root });
+        assert.equal(fifoErrs.length, 1);
+        assert.ok(fifoErrs[0].includes('not a contained regular file'), fifoErrs[0]);
+      }
+    });
+  },
+);
+
+// 23g. checkStagedFiles validates staged .yml/.yaml commits (valid and invalid).
+{
+  const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-yaml-staged-'));
+  try {
+    const g = (args) =>
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: gitRoot,
+        encoding: 'utf8',
+      });
+    assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, '.editorconfig'), SAMPLE_EDITORCONFIG);
+    mkdirSync(join(gitRoot, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'ci.yml'), VALID_CI_WORKFLOW);
+    assert.equal(g(['add', '.editorconfig', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['commit', '-m', 'init']).status, 0);
+
+    // Stage a valid workflow edit -> 0 errors
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'ci.yml'), `${VALID_CI_WORKFLOW}# valid edit\n`);
+    assert.equal(g(['add', '.github/workflows/ci.yml']).status, 0);
+    const okErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.deepEqual(okErrs, [], `expected 0 errors for valid staged ci.yml, got:\n${okErrs.join('\n')}`);
+
+    // Stage an invalid workflow edit (broken bash + unpinned uses) -> fails
+    const brokenWorkflow = VALID_CI_WORKFLOW
+      .replace(PINNED_CHECKOUT, 'actions/checkout@v4')
+      .replace('echo "deploy"', 'if [ -n "x" ]; then');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'ci.yml'), brokenWorkflow);
+    assert.equal(g(['add', '.github/workflows/ci.yml']).status, 0);
+    const badErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      badErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('40-character lowercase hex commit SHA')),
+      `expected SHA pinning error in staged ci.yml, got:\n${badErrs.join('\n')}`,
+    );
+    assert.ok(
+      badErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error')),
+      `expected inline bash error in staged ci.yml, got:\n${badErrs.join('\n')}`,
+    );
+  } finally {
+    rmSync(gitRoot, { recursive: true, force: true });
+  }
+}
+
+// 24. checkStagedFiles enforces .editorconfig (from git index), *.sh syntax, and .githooks/* executable mode.
 {
   const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-staged-parity-'));
   try {
