@@ -13,6 +13,107 @@ export const CODEX_BACKUP_KEY = 'solistation-codex-v1-backup';
 export const PROBE_KEY = 'solistation-storage-probe-v1';
 const WARN_COOLDOWN_MS = 12000;
 
+const CODEX_ARRAY_FIELDS = new Set([
+  'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
+  'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches',
+  'visitedSystems', 'fieldSurveys', 'roosts', 'dials',
+]);
+const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
+const CODEX_BOOL_FIELDS = new Set([
+  'synthCalibrated', 'finaleCompleted', 'crewMet',
+  'podHoloCycled', 'medScanned', 'hydroMisted', 'wreckSalvaged',
+]);
+
+function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      hasProgress: false,
+      error: 'invalid-structure',
+      message: 'Save data must be a JSON object (for example, {"zones":[...]}).',
+    };
+  }
+  let recognizedFields = 0;
+  let hasProgress = false;
+  for (const [k, val] of Object.entries(parsed)) {
+    if (k === 'expedition') {
+      if (typeof val !== 'string' || val.length === 0) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "expedition" must be a non-empty string.' };
+      }
+      recognizedFields += 1;
+    } else if (CODEX_ARRAY_FIELDS.has(k)) {
+      if (!Array.isArray(val)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be an array.` };
+      }
+      recognizedFields += 1;
+      if (k === 'visitedSystems') {
+        if (val.some((id) => typeof id === 'string' && id.length > 0 && id !== 'solis-iv')) hasProgress = true;
+      } else if (k === 'dials') {
+        if (val.some((v) => Number.isInteger(v) && v > 0)) hasProgress = true;
+      } else if (val.length > 0) {
+        hasProgress = true;
+      }
+    } else if (CODEX_COUNT_FIELDS.has(k)) {
+      if (!Number.isInteger(val) || val < 0) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be a non-negative integer.` };
+      }
+      recognizedFields += 1;
+      if (val > 0) hasProgress = true;
+    } else if (k === 'roverBestSec') {
+      if (val !== null && (!Number.isFinite(val) || val <= 0)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "roverBestSec" must be null or a positive number.' };
+      }
+      recognizedFields += 1;
+      if (typeof val === 'number' && val > 0) hasProgress = true;
+    } else if (CODEX_BOOL_FIELDS.has(k)) {
+      if (typeof val !== 'boolean') {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be true or false.` };
+      }
+      recognizedFields += 1;
+      if (val) hasProgress = true;
+    } else if (k === 'lastCrystal') {
+      if (val !== null && (typeof val !== 'object' || Array.isArray(val) || typeof val.name !== 'string' || typeof val.band !== 'string')) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "lastCrystal" has an invalid format.' };
+      }
+      recognizedFields += 1;
+      if (val !== null) hasProgress = true;
+    } else if (k === 'pack') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "pack" must be an object.' };
+      }
+      recognizedFields += 1;
+      if (Object.values(val).some((v) => Number.isInteger(v) && v > 0)) hasProgress = true;
+    } else if (k === 'armory') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "armory" must be an object.' };
+      }
+      recognizedFields += 1;
+      if ((typeof val.equipped === 'string' && val.equipped.length > 0 && val.equipped !== 'rook')
+        || (Array.isArray(val.finds) && val.finds.length > 0)) {
+        hasProgress = true;
+      }
+    }
+  }
+  if (recognizedFields === 0) {
+    return {
+      ok: false,
+      hasProgress: false,
+      error: 'invalid-structure',
+      message: 'Backup does not contain recognized SoliStation expedition save data.',
+    };
+  }
+  if (!hasProgress && !allowEmpty) {
+    return {
+      ok: false,
+      hasProgress: false,
+      error: 'empty-save',
+      message: 'Backup contains no expedition progress. Use "Reset save" if you want to start fresh.',
+    };
+  }
+  return { ok: true, hasProgress, error: null, message: null };
+}
+
 function isQuotaError(err) {
   if (!err || typeof err !== 'object') return false;
   if (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED') return true;
@@ -52,6 +153,7 @@ export class StorageService {
     this._corruptKey = null;
     this._corruptBackup = null;
     this._corruptBackupKey = CODEX_BACKUP_KEY;
+    this._quarantineGen = 0;
     this._listeners = new Set();
     this._warnListeners = new Set();
     this._lastWarnAt = -Infinity;
@@ -73,11 +175,16 @@ export class StorageService {
     return this._corruptBackup;
   }
 
+  get quarantineGen() {
+    return this._quarantineGen;
+  }
+
   snapshot() {
     return {
       status: this._status,
       writeLocked: this._writeLocked,
       corruptKey: this._corruptKey,
+      quarantineGen: this._quarantineGen,
       hasBackup: typeof this._corruptBackup === 'string' && this._corruptBackup.length > 0,
       backupLength: this._corruptBackup ? this._corruptBackup.length : 0,
     };
@@ -109,12 +216,18 @@ export class StorageService {
   }
 
   _clearLockState() {
+    if (this._writeLocked || this._corruptKey !== null || this._corruptBackup !== null) {
+      this._quarantineGen += 1;
+    }
     this._writeLocked = false;
     this._corruptKey = null;
     this._corruptBackup = null;
   }
 
   _quarantine(key, raw, backupKey = CODEX_BACKUP_KEY) {
+    if (!this._writeLocked || this._corruptKey !== key || this._corruptBackup !== raw || this._corruptBackupKey !== backupKey) {
+      this._quarantineGen += 1;
+    }
     this._writeLocked = true;
     this._corruptKey = key;
     this._corruptBackup = raw;
@@ -289,7 +402,35 @@ export class StorageService {
     }
   }
 
-  restoreCorrupt(raw, { key = this._corruptKey || 'solistation-codex-v1', backupKey = this._corruptBackupKey || CODEX_BACKUP_KEY } = {}) {
+  restoreCorrupt(raw, {
+    key = this._corruptKey,
+    backupKey = this._corruptBackupKey || CODEX_BACKUP_KEY,
+    expectedRaw = this._corruptBackup,
+    expectedGen = null,
+    allowEmpty = false,
+  } = {}) {
+    if (!this._writeLocked || !this._corruptKey || typeof this._corruptBackup !== 'string') {
+      return {
+        ok: false,
+        stale: true,
+        status: this._status,
+        value: null,
+        error: 'not-corrupt',
+        message: 'Save recovery is no longer active — stored save was already updated or cleared.',
+      };
+    }
+    if (key !== this._corruptKey
+      || (expectedGen !== null && expectedGen !== this._quarantineGen)
+      || expectedRaw !== this._corruptBackup) {
+      return {
+        ok: false,
+        stale: true,
+        status: this._status,
+        value: null,
+        error: 'stale-quarantine',
+        message: 'Quarantined save changed before restore completed.',
+      };
+    }
     if (typeof raw !== 'string' || raw.trim().length === 0) {
       return {
         ok: false,
@@ -312,13 +453,14 @@ export class StorageService {
         message: `Invalid JSON: ${err?.message || 'could not parse save data.'}`,
       };
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const validation = validateCodexBackup(parsed, { allowEmpty });
+    if (!validation.ok) {
       return {
         ok: false,
         status: this._status,
         value: null,
-        error: 'invalid-structure',
-        message: 'Save data must be a JSON object (for example, {"zones":[...]}).',
+        error: validation.error,
+        message: validation.message,
       };
     }
     const store = this._getStore();
@@ -329,6 +471,29 @@ export class StorageService {
         value: null,
         error: STORAGE_STATES.UNAVAILABLE,
         message: 'Browser storage is unavailable — could not write restored save.',
+      };
+    }
+    let currentRaw;
+    try {
+      currentRaw = store.getItem(key);
+    } catch (err) {
+      const kind = isQuotaError(err) ? STORAGE_STATES.QUOTA_EXCEEDED : STORAGE_STATES.UNAVAILABLE;
+      return {
+        ok: false,
+        status: this._status,
+        value: null,
+        error: kind,
+        message: 'Browser storage could not be read — could not verify quarantined save.',
+      };
+    }
+    if (currentRaw !== expectedRaw) {
+      return {
+        ok: false,
+        stale: true,
+        status: this._status,
+        value: null,
+        error: 'stale-quarantine',
+        message: 'Stored save changed before restore completed. Refresh to inspect the latest save.',
       };
     }
     try {

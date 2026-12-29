@@ -556,9 +556,16 @@ function makeDomError(name, message = name) {
         menu.setStorageStatus(storage.status);
         menu.updateTitleSave(summaryFromCodex());
       },
-      onRestoreCorruptSave: (raw) => {
-        const res = storage.restoreCorrupt(raw);
-        if (!res.ok) return res;
+      onRestoreCorruptSave: (raw, opts) => {
+        const res = storage.restoreCorrupt(raw, opts);
+        if (!res.ok) {
+          if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
+            codex.reload();
+            menu.setStorageStatus(storage.status);
+            menu.updateTitleSave(summaryFromCodex());
+          }
+          return res;
+        }
         codex.reload();
         menu.setStorageStatus(storage.status);
         menu.updateTitleSave(summaryFromCodex());
@@ -597,7 +604,7 @@ function makeDomError(name, message = name) {
     assert.equal(activeElement, els.titleRecoveryPasteToggle, 'Escape returns focus to Paste backup toggle');
     els.titleScreen.classList.remove('show-controls');
 
-    // Pasting invalid JSON displays inline error and preserves lock & backup
+    // Pasting invalid JSON or unrelated valid JSON displays inline error and preserves lock & backup
     els.titleRecoveryPasteToggle.click();
     els.titleRecoveryPasteInput.value = '[1, 2, 3]';
     els.titleRecoveryRestore.click();
@@ -605,6 +612,14 @@ function makeDomError(name, message = name) {
     assert.match(els.titleRecoveryStatus.textContent, /JSON object/i);
     assert.equal(storage.writeLocked, true, 'write lock remains active');
     assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup remains intact');
+
+    els.titleRecoveryPasteInput.value = JSON.stringify({ videoQuality: 'high' });
+    els.titleRecoveryRestore.click();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'inline error displayed for unrelated valid JSON');
+    assert.match(els.titleRecoveryStatus.textContent, /expedition save/i);
+    assert.equal(storage.writeLocked, true, 'write lock remains active on unrelated JSON');
+    assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt original preserved on unrelated JSON');
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup preserved on unrelated JSON');
 
     // Importing a valid repaired backup file hides banner, enables buttons, and focuses continueBtn
     const repairedJson = JSON.stringify({ zones: ['bay', 'airlock'] });
@@ -619,12 +634,158 @@ function makeDomError(name, message = name) {
     assert.equal(els.titleOperation.disabled, false, 'operation button enabled');
     assert.equal(els.titleReplay.disabled, false, 'replay button enabled');
     assert.equal(activeElement, els.titleContinue, 'focus moves to continueBtn when restored progress exists');
+
+    // Stale async file import fenced by cross-tab recovery, reset, and newer import
+    const makeDeferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+
+    // (a) Cross-tab recovery completes while a slow file read is in flight
+    const corruptA = '{"zones":["bay"';
+    mem.setItem('solistation-codex-v1', corruptA);
+    codex.reload();
+    menu.setStorageStatus(storage.status);
+    assert.equal(storage.writeLocked, true);
+    const slowCrossTab = makeDeferred();
+    const pendingCrossTab = menu._importCorruptBackupFile({ text: () => slowCrossTab.promise });
+
+    const newerExpedition = JSON.stringify({ zones: ['bay', 'bridge', 'eva'], milestones: ['orbit'] });
+    mem.setItem('solistation-codex-v1', newerExpedition);
+    codex.reload();
+    menu.setStorageStatus(storage.status);
+    menu.updateTitleSave(summaryFromCodex());
+    assert.equal(storage.writeLocked, false);
+
+    slowCrossTab.resolve(JSON.stringify({ zones: ['bay'] }));
+    const crossTabRes = await pendingCrossTab;
+    assert.equal(crossTabRes.ok, false, 'stale file import rejected after cross-tab recovery');
+    assert.equal(crossTabRes.stale, true);
+    assert.equal(mem.getItem('solistation-codex-v1'), newerExpedition, 'newer recovered expedition is not overwritten');
+
+    // (b) Reset clicked while a slow file read is in flight
+    const corruptB = '{"zones":["hallway"';
+    mem.setItem('solistation-codex-v1', corruptB);
+    codex.reload();
+    menu.setStorageStatus(storage.status);
+    assert.equal(storage.writeLocked, true);
+    const slowReset = makeDeferred();
+    const pendingReset = menu._importCorruptBackupFile({ text: () => slowReset.promise });
+
+    els.titleRecoveryReset.click();
+    assert.equal(storage.writeLocked, false);
+    assert.equal(mem.getItem('solistation-codex-v1'), null);
+
+    slowReset.resolve(JSON.stringify({ zones: ['bay'] }));
+    const resetRes = await pendingReset;
+    assert.equal(resetRes.ok, false, 'stale file import rejected after explicit reset');
+    assert.equal(resetRes.stale, true);
+    assert.equal(mem.getItem('solistation-codex-v1'), null, 'reset state preserved after stale import resolves');
+
+    // (c) Newer file import supersedes an earlier slow file import
+    const corruptC = '{"zones":["cryo"';
+    mem.setItem('solistation-codex-v1', corruptC);
+    codex.reload();
+    menu.setStorageStatus(storage.status);
+    const slowFirst = makeDeferred();
+    const pendingFirst = menu._importCorruptBackupFile({ text: () => slowFirst.promise });
+    const secondPayload = JSON.stringify({ zones: ['bay', 'bridge'] });
+    const secondRes = await menu._importCorruptBackupFile({ text: () => Promise.resolve(secondPayload) });
+    assert.equal(secondRes.ok, true, 'newer file import succeeds');
+    assert.equal(mem.getItem('solistation-codex-v1'), secondPayload);
+
+    slowFirst.resolve(JSON.stringify({ zones: ['cryo'] }));
+    const firstRes = await pendingFirst;
+    assert.equal(firstRes.ok, false, 'superseded slow import rejected');
+    assert.equal(firstRes.stale, true);
+    assert.equal(mem.getItem('solistation-codex-v1'), secondPayload, 'newer imported save preserved');
     unsub();
   } finally {
     globalThis.document = origDoc;
     globalThis.window = origWin;
     globalThis.localStorage = origLocalStorage;
   }
+}
+
+// --- 13. Isolated StorageService regression: CAS, active quarantine, wrong/empty JSON
+{
+  const mem = makeMemoryStore();
+  const svc = new StorageService({ getStore: () => mem });
+  const rawCorrupt = '{"zones":["bay"';
+  mem.setItem('solistation-codex-v1', rawCorrupt);
+  svc.getJSON('solistation-codex-v1', { quarantine: true });
+  assert.equal(svc.writeLocked, true);
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt);
+
+  // Unrelated valid JSON objects rejected without unlocking or removing backup
+  for (const unrelated of [
+    JSON.stringify({ videoQuality: 'high' }),
+    JSON.stringify({ fov: 72, volume: 0.8 }),
+    '{}',
+  ]) {
+    const res = svc.restoreCorrupt(unrelated);
+    assert.equal(res.ok, false, `unrelated JSON rejected: ${unrelated}`);
+    assert.equal(res.error, 'invalid-structure');
+    assert.equal(svc.writeLocked, true, 'write lock stays active on unrelated JSON');
+    assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt original preserved');
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup preserved on unrelated JSON');
+  }
+
+  // Malformed known codex fields rejected without unlocking or removing backup
+  for (const badField of [
+    JSON.stringify({ zones: 'bay' }),
+    JSON.stringify({ orbBest: -5 }),
+    JSON.stringify({ synthCalibrated: 'yes' }),
+  ]) {
+    const res = svc.restoreCorrupt(badField);
+    assert.equal(res.ok, false, `malformed codex field rejected: ${badField}`);
+    assert.equal(res.error, 'invalid-structure');
+    assert.equal(svc.writeLocked, true);
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt);
+  }
+
+  // Structurally valid but empty expedition rejected by default (preserves original)
+  const emptySave = JSON.stringify({ expedition: 'exp-1', zones: [], milestones: [] });
+  const emptyRes = svc.restoreCorrupt(emptySave);
+  assert.equal(emptyRes.ok, false, 'empty expedition save rejected by default');
+  assert.equal(emptyRes.error, 'empty-save');
+  assert.equal(svc.writeLocked, true, 'write lock stays active on empty save');
+  assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt original preserved on empty save');
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup preserved on empty save');
+
+  // Compare-and-set: external tab overwrote key with newer valid expedition while still locked
+  const newerValid = JSON.stringify({ zones: ['bay', 'bridge', 'eva'], milestones: ['orbit'] });
+  mem.setItem('solistation-codex-v1', newerValid);
+  const casRes = svc.restoreCorrupt(JSON.stringify({ zones: ['bay'] }));
+  assert.equal(casRes.ok, false, 'CAS rejects restore when current stored raw no longer matches quarantine');
+  assert.equal(casRes.stale, true);
+  assert.equal(casRes.error, 'stale-quarantine');
+  assert.equal(mem.getItem('solistation-codex-v1'), newerValid, 'newer valid expedition is not overwritten');
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup is not removed on CAS mismatch');
+
+  // Active quarantine required: after recovering newer valid expedition, late restoreCorrupt fails
+  const recovered = svc.getJSON('solistation-codex-v1', { quarantine: true });
+  assert.equal(recovered.ok, true);
+  assert.equal(svc.writeLocked, false);
+  // Keep a backup key around to prove late restoreCorrupt does not touch it either
+  mem.setItem(CODEX_BACKUP_KEY, rawCorrupt);
+  const lateRes = svc.restoreCorrupt(JSON.stringify({ zones: ['bay'] }));
+  assert.equal(lateRes.ok, false, 'late restoreCorrupt fails when quarantine is no longer active');
+  assert.equal(lateRes.stale, true);
+  assert.equal(lateRes.error, 'not-corrupt');
+  assert.equal(mem.getItem('solistation-codex-v1'), newerValid, 'recovered newer expedition preserved');
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup not removed when quarantine inactive');
+
+  // Explicit allowEmpty: true permits restoring an empty save when intentionally requested
+  mem.setItem('solistation-codex-v1', rawCorrupt);
+  svc.getJSON('solistation-codex-v1', { quarantine: true });
+  const explicitEmptyRes = svc.restoreCorrupt(emptySave, { allowEmpty: true });
+  assert.equal(explicitEmptyRes.ok, true, 'explicit allowEmpty: true succeeds');
+  assert.equal(svc.writeLocked, false);
+  assert.equal(mem.getItem('solistation-codex-v1'), emptySave);
+  assert.equal(mem.getItem(CODEX_BACKUP_KEY), null);
 }
 
 console.log('storage tests passed');

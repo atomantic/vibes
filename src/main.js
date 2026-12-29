@@ -3426,9 +3426,16 @@ async function build() {
       menu.setStorageStatus(storage.status);
       menu.updateTitleSave(titleSummary());
     },
-    onRestoreCorruptSave: (raw) => {
-      const res = storage.restoreCorrupt(raw);
-      if (!res.ok) return res;
+    onRestoreCorruptSave: (raw, opts) => {
+      const res = storage.restoreCorrupt(raw, opts);
+      if (!res.ok) {
+        if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
+          codex.reload();
+          menu.setStorageStatus(storage.status);
+          menu.updateTitleSave(titleSummary());
+        }
+        return res;
+      }
       codex.reload();
       menu.setStorageStatus(storage.status);
       menu.updateTitleSave(titleSummary());

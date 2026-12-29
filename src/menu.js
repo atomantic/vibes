@@ -52,6 +52,8 @@ export class Menu {
     this._padProfile = 'xbox';
     this._copyTimer = 0;
     this._downloadTimer = 0;
+    this._recoveryGen = 0;
+    this._lastQuarantineGen = storage.quarantineGen;
     this._renderControlsTable();
     this.setStorageStatus(storage.status);
 
@@ -104,6 +106,7 @@ export class Menu {
       if (this.recoveryStatus && !this.recoveryStatus.hidden) this._setRecoveryStatus('');
     });
     on('titleRecoveryReset', () => {
+      this._bumpRecoveryGen();
       this._setPasteRecoveryOpen(false);
       this._setRecoveryStatus('');
       handlers.onClearCorruptSave?.();
@@ -261,6 +264,7 @@ export class Menu {
   // save: null for a fresh browser, else { chapter, chapterTitle, rank, score, maxScore, complete }
   showTitle(save) {
     if (!this.titleEl) return;
+    this._bumpRecoveryGen();
     this._renderSave(save);
     this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
@@ -280,6 +284,10 @@ export class Menu {
   setStorageStatus(status = storage.status) {
     const state = Object.hasOwn(STORAGE_BADGES, status) ? status : STORAGE_STATES.OK;
     const locked = state === STORAGE_STATES.CORRUPT || storage.writeLocked;
+    if (state !== STORAGE_STATES.CORRUPT || storage.quarantineGen !== this._lastQuarantineGen) {
+      this._bumpRecoveryGen();
+      this._lastQuarantineGen = storage.quarantineGen;
+    }
     if (this.storageBadge) {
       this.storageBadge.textContent = STORAGE_BADGES[state];
       this.storageBadge.dataset.status = state;
@@ -401,8 +409,19 @@ export class Menu {
     this._setPasteRecoveryOpen(open, { focusToggle: !open });
   }
 
+  _bumpRecoveryGen() {
+    this._recoveryGen += 1;
+    return this._recoveryGen;
+  }
+
   _importCorruptBackupFile(file) {
     if (!file) return Promise.resolve(null);
+    const expectedRaw = storage.corruptBackup;
+    const expectedGen = storage.quarantineGen;
+    if (!storage.writeLocked || typeof expectedRaw !== 'string') {
+      return Promise.resolve({ ok: false, stale: true, error: 'not-corrupt', message: null });
+    }
+    const gen = this._bumpRecoveryGen();
     const readText = typeof file.text === 'function'
       ? file.text()
       : new Promise((resolve, reject) => {
@@ -411,21 +430,36 @@ export class Menu {
           reader.onerror = () => reject(reader.error || new Error('read failed'));
           reader.readAsText(file);
         });
+    const isStale = () => (
+      gen !== this._recoveryGen
+      || !storage.writeLocked
+      || storage.quarantineGen !== expectedGen
+      || storage.corruptBackup !== expectedRaw
+      || !this.titleOpen
+      || Boolean(this.recoveryBanner?.hidden)
+    );
     return readText.then(
-      (text) => this._restoreCorruptBackup(text),
+      (text) => {
+        if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
+        return this._restoreCorruptBackup(text, { expectedRaw, expectedGen });
+      },
       () => {
+        if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
         this._setRecoveryStatus('Could not read the selected backup file.');
         return { ok: false, error: 'read-failed' };
       },
     );
   }
 
-  _restoreCorruptBackup(rawText) {
+  _restoreCorruptBackup(rawText, opts) {
+    this._bumpRecoveryGen();
     const res = this.handlers.onRestoreCorruptSave
-      ? this.handlers.onRestoreCorruptSave(rawText)
-      : storage.restoreCorrupt(rawText);
+      ? this.handlers.onRestoreCorruptSave(rawText, opts)
+      : storage.restoreCorrupt(rawText, opts);
     if (!res?.ok) {
-      this._setRecoveryStatus(res?.message || 'Save data could not be restored.');
+      if (storage.writeLocked && this.recoveryBanner && !this.recoveryBanner.hidden) {
+        this._setRecoveryStatus(res?.message || 'Save data could not be restored.');
+      }
       return res;
     }
     if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
@@ -442,6 +476,7 @@ export class Menu {
   // leaving the controls overlay or a Sky Run screen.
   updateTitleSave(save) {
     if (!this.titleOpen) return;
+    this._bumpRecoveryGen();
     const had = document.activeElement;
     this._renderSave(save);
     if ((had?.hidden || had?.disabled) && this.titleEl.contains(had)) {
@@ -475,6 +510,7 @@ export class Menu {
 
   hideTitle() {
     if (!this.titleOpen) return;
+    this._bumpRecoveryGen();
     this.titleEl.hidden = true;
     releaseFocus(this.titleEl, { restore: false }); // the caller focuses the world
     this._sync();
