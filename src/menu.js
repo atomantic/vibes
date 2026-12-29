@@ -117,9 +117,6 @@ export class Menu {
       }
     });
     this._pauseControlsEl = $('pauseControls');
-    // Scroll the focused Pause Controls table (or #pauseMenu on short viewports)
-    // directly so keyboard scrolling cannot stall behind expensive WebGL frames.
-    this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
     window.addEventListener('resize', this._syncPauseControlsFade);
@@ -162,35 +159,6 @@ export class Menu {
     this.titleEl.classList.toggle('show-controls', on);
     document.getElementById('titleHow').setAttribute('aria-expanded', on);
     document.getElementById(on ? 'titleClose' : 'titleHow').focus();
-  }
-
-  _pauseControlsScroller() {
-    const table = this._pauseControlsEl;
-    const tableOverflowY = table && typeof getComputedStyle === 'function' ? getComputedStyle(table).overflowY : 'auto';
-    if (table && table.scrollHeight > table.clientHeight && tableOverflowY !== 'visible') return table;
-    const menu = this.pauseEl;
-    if (menu && menu.scrollHeight > menu.clientHeight) return menu;
-    return null;
-  }
-
-  _handlePauseControlsKeydown(e) {
-    const table = this._pauseControlsEl;
-    if (e.target !== table || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const scroller = this._pauseControlsScroller();
-    if (!scroller) return;
-    const step = 40;
-    const page = Math.max(1, scroller.clientHeight - 40);
-    let next = null;
-    if (e.key === 'ArrowDown') next = scroller.scrollTop + step;
-    else if (e.key === 'ArrowUp') next = scroller.scrollTop - step;
-    else if (e.key === 'PageDown') next = scroller.scrollTop + page;
-    else if (e.key === 'PageUp') next = scroller.scrollTop - page;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = scroller.scrollHeight;
-    if (next === null) return;
-    e.preventDefault();
-    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    scroller.scrollTop = Math.max(0, Math.min(maxTop, next));
   }
 
   _showPauseControls(on) {
