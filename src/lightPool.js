@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 
 export const DEFAULT_POOL_SIZE = 8;
+export const DEFAULT_RANGE_MARGIN = 10;
+export const DEFAULT_MAX_LERP_DISTANCE = 12;
 
 function isParentVisible(obj) {
   let cur = obj;
@@ -11,13 +13,57 @@ function isParentVisible(obj) {
   return true;
 }
 
+function threeWindowFactor(dist, radius) {
+  if (!(radius > 0 && Number.isFinite(radius))) return 1;
+  const ratio = dist / radius;
+  if (ratio >= 1) return 0;
+  const r2 = ratio * ratio;
+  const w = Math.max(0, 1 - r2 * r2);
+  return w * w;
+}
+
+// Compute conservative actual illumination influence for a PointLight descriptor
+// relative to the camera and its surrounding visible region (rangeMargin).
+// Returns null when the light's finite radius cannot reach any point within
+// rangeMargin metres of the camera.
+export function computeLightInfluence(intensity, dist, distance, decay = 2, rangeMargin = DEFAULT_RANGE_MARGIN) {
+  const hasFiniteRadius = distance > 0 && Number.isFinite(distance);
+  if (hasFiniteRadius && dist >= distance + rangeMargin) return null;
+
+  if (!hasFiniteRadius || dist < distance) {
+    const win = threeWindowFactor(dist, distance);
+    const effDist = Math.max(dist, 1);
+    return {
+      inRange: 1,
+      influence: (intensity * win) / Math.pow(effDist, decay),
+    };
+  }
+
+  // Camera is outside the light's finite radius, but within the conservative
+  // visible-region margin (distance <= dist < distance + rangeMargin).
+  const dSurf = Math.max(dist - rangeMargin, 1);
+  const win = threeWindowFactor(dSurf, distance);
+  return {
+    inRange: 0,
+    influence: (intensity * win) / Math.pow(dSurf, decay),
+  };
+}
+
 // Fixed-size global PointLight pool permanently mounted at the scene root.
 // Keeps NUM_POINT_LIGHTS invariant across every realm and distance threshold
-// while smoothly assigning the highest-priority nearby light descriptors each frame.
+// while selecting emitters by conservative actual influence (then priority)
+// and snapping across large room or realm gaps instead of interpolating.
 export class PointLightPool {
-  constructor(scene, { size = DEFAULT_POOL_SIZE } = {}) {
+  constructor(scene, {
+    size = DEFAULT_POOL_SIZE,
+    rangeMargin = DEFAULT_RANGE_MARGIN,
+    maxLerpDistance = DEFAULT_MAX_LERP_DISTANCE,
+  } = {}) {
     this.scene = scene;
     this.size = Math.max(1, size | 0);
+    this.rangeMargin = Math.max(0, rangeMargin);
+    this.maxLerpDistance = Math.max(0, maxLerpDistance);
+    this._maxLerpDistSq = this.maxLerpDistance * this.maxLerpDistance;
     this.lights = [];
     this.slots = [];
     this.descriptors = [];
@@ -25,6 +71,8 @@ export class PointLightPool {
     this._candidates = [];
     this._winners = new Set();
     this._claimed = new Uint8Array(this.size);
+    this._lastCameraPos = new THREE.Vector3();
+    this._hasLastCameraPos = false;
 
     for (let i = 0; i < this.size; i++) {
       const light = new THREE.PointLight(0xffffff, 0, 20, 2);
@@ -58,6 +106,8 @@ export class PointLightPool {
       snap: Boolean(spec.snap),
       _worldPos: new THREE.Vector3(),
       _distSq: 0,
+      _inRange: 0,
+      _influence: 0,
     };
     this.descriptors.push(desc);
     return desc;
@@ -72,6 +122,15 @@ export class PointLightPool {
   }
 
   update(dt, cameraPos = null, { immediate = false } = {}) {
+    let cameraJumped = false;
+    if (cameraPos) {
+      if (this._hasLastCameraPos && this._lastCameraPos.distanceToSquared(cameraPos) > this._maxLerpDistSq) {
+        cameraJumped = true;
+      }
+      this._lastCameraPos.copy(cameraPos);
+      this._hasLastCameraPos = true;
+    }
+
     const candidates = this._candidates;
     candidates.length = 0;
 
@@ -86,11 +145,29 @@ export class PointLightPool {
       } else {
         d._worldPos.copy(d.position);
       }
-      d._distSq = cameraPos ? d._worldPos.distanceToSquared(cameraPos) : 0;
+      if (cameraPos) {
+        d._distSq = d._worldPos.distanceToSquared(cameraPos);
+        const dist = Math.sqrt(d._distSq);
+        const score = computeLightInfluence(d.intensity, dist, d.distance, d.decay, this.rangeMargin);
+        if (!score) continue;
+        d._inRange = score.inRange;
+        d._influence = score.influence;
+      } else {
+        d._distSq = 0;
+        d._inRange = 1;
+        d._influence = d.intensity;
+      }
       candidates.push(d);
     }
 
-    candidates.sort((a, b) => (b.priority - a.priority) || (a._distSq - b._distSq) || (a.id - b.id));
+    candidates.sort((a, b) => {
+      if (b._inRange !== a._inRange) return b._inRange - a._inRange;
+      const infDiff = b._influence - a._influence;
+      if (Math.abs(infDiff) > 1e-6) return infDiff;
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      if (a._distSq !== b._distSq) return a._distSq - b._distSq;
+      return a.id - b.id;
+    });
 
     const winCount = Math.min(this.size, candidates.length);
     const winners = this._winners;
@@ -127,8 +204,10 @@ export class PointLightPool {
       }
     }
 
-    // Apply target values with smooth blending (or immediate snap where requested).
+    // Apply target values with smooth blending (or immediate snap where requested
+    // or when crossing large room/realm gaps).
     const safeDt = Math.max(0, dt || 0);
+    const snapAll = immediate || safeDt <= 0 || cameraJumped;
     for (let i = 0; i < this.size; i++) {
       const slot = this.slots[i];
       const light = slot.light;
@@ -136,7 +215,7 @@ export class PointLightPool {
 
       if (!claimed[i]) {
         slot.descriptor = null;
-        if (immediate || safeDt <= 0) {
+        if (snapAll) {
           light.intensity = 0;
         } else if (light.intensity > 0) {
           const a = 1 - Math.exp(-12 * safeDt);
@@ -149,17 +228,19 @@ export class PointLightPool {
       const d = slot.descriptor;
       const keptSame = claimed[i] === 1;
       const wasDark = !keptSame && light.intensity < 0.01;
+      const largeGap = light.position.distanceToSquared(d._worldPos) > this._maxLerpDistSq;
 
       light.distance = d.distance;
       light.decay = d.decay;
 
-      if (immediate || safeDt <= 0 || d.snap) {
+      if (snapAll || d.snap) {
         light.position.copy(d._worldPos);
         light.color.copy(d.color);
         light.intensity = d.intensity;
-      } else if (wasDark) {
+      } else if (wasDark || largeGap) {
         light.position.copy(d._worldPos);
         light.color.copy(d.color);
+        if (!keptSame && largeGap && !wasDark) light.intensity = 0;
         const a = 1 - Math.exp(-12 * safeDt);
         light.intensity += (d.intensity - light.intensity) * a;
       } else {
