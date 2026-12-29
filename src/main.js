@@ -4656,7 +4656,12 @@ function startWarmup() {
   // slices finish before background stages.
   if (warmupPriorityRealm) {
     const target = warmupPriorityRealm;
-    stages.sort((a, b) => Number(b.realmKey === target) - Number(a.realmKey === target));
+    if (!stages.some((stage) => stage.realmKey === target)) {
+      warmupPriorityRealm = null;
+      resolveWarmWaiters(target);
+    } else {
+      stages.sort((a, b) => Number(b.realmKey === target) - Number(a.realmKey === target));
+    }
   }
 
   warmupQueue = createWarmupQueue({
