@@ -93,7 +93,12 @@ async function deployOnSummit() {
   return { deployed: true, x: pad.pos.x, z: pad.pos.z, y: pad.pos.y, top: outside.mesaTop(pad.pos.x, pad.pos.z), rise: peak - top };
 }
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null, pageErrors = null } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors = null, shard = 'all' } = {}) {
+  if (shard !== 'all' && shard !== 'core' && shard !== 'recovery') {
+    throw new Error(`lifecycle: unknown shard "${shard}" (expected "all", "core", or "recovery")`);
+  }
+  const runCore = shard === 'all' || shard === 'core';
+  const runRecovery = shard === 'all' || shard === 'recovery';
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -163,11 +168,16 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
 
 
-  // Load the title page before clearing storage. Callers can inspect an existing
-  // save here; the next navigation below is still a clean cold-title boot.
-  await cdp.send('Page.navigate', { url: baseUrl });
-  await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'initial Title screen', loadMs);
-  if (onInitialTitleReady) await onInitialTitleReady({ ev, check, store });
+  // Standalone lifecycle shards start on about:blank; navigate to the app origin
+  // before touching localStorage/sessionStorage to avoid SecurityError.
+  const appOrigin = new URL(baseUrl).origin;
+  const ensureOrigin = async () => {
+    const currentOrigin = await ev('location.origin').catch(() => '');
+    if (currentOrigin !== appOrigin) await boot();
+  };
+
+  if (runCore) {
+  await ensureOrigin();
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
@@ -656,8 +666,43 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       })()`, `${btnId} smooth scroll step`, 12000);
     }
   };
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
   try {
+    for (const [width, height, tab, expectedSteppers] of [
+      [360, 640, 'skills', ['hubTabNext']],
+      [390, 844, 'skills', ['hubTabNext']],
+      [420, 800, 'skills', ['hubTabNext']],
+      [1024, 768, 'skills', ['hubTabNext']],
+      [420, 800, 'controls', ['hubTabPrev']],
+      [360, 640, 'starship', ['hubTabPrev', 'hubTabNext']],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `Hub viewport to resize to ${width}×${height}`);
+      await ev(`window.__lilac.ui.openHub(${JSON.stringify(tab)})`);
+      await ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+      const layout = await ev(`(() => {
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const inside = (box, boundary) => box.width > 0 && box.height > 0
+          && box.left >= boundary.left - 1 && box.right <= boundary.right + 1
+          && box.top >= boundary.top - 1 && box.bottom <= boundary.bottom + 1;
+        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const wrap = rect('.hub-tabs-wrap');
+        const shell = rect('.hub-shell');
+        const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+        const close = rect('#panelClose');
+        const steppers = [...document.querySelectorAll('.hub-tabs-wrap .hub-tab-step:not([hidden])')].map((button) => {
+          const box = button.getBoundingClientRect();
+          return { id: button.id, visible: [wrap, shell, viewport].every((bounds) => inside(box, bounds)) && !overlaps(box, close) };
+        });
+        return { steppers, activeVisible: inside(rect('.hub-tab.active'), rect('.hub-tabs')) };
+      })()`);
+      check(`lifecycle: Hub steppers and active ${tab} tab fit at ${width}×${height}`,
+        layout.activeVisible && layout.steppers.every(({ visible }) => visible)
+          && layout.steppers.map(({ id }) => id).join() === expectedSteppers.join(),
+        JSON.stringify(layout));
+      await ev(`window.__lilac.ui.togglePanel(false)`);
+    }
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
     await ev(`document.getElementById('scene').focus();
       window.__lilac.ui.openHub('skills');`);
     await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub at narrow viewport');
@@ -852,6 +897,9 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   // Pause menu: open, resume, return to Title, two-click erase guard
   await waitFor(`window.__lilac.controls.grounded`, 'player grounded after Continue');
   checks.push(...await ev(`(${playActions.toString()})()`));
+  // playActions restores the WebGL context and starts a fresh shader warmup queue;
+  // let it finish before timed keyboard-scroll checks on a cold SwiftShader profile.
+  await waitFor('!window.__lilac.warmup || window.__lilac.warmup.done', 'post-restore shader warmup', loadMs);
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu after Continue');
   check('lifecycle: Pause menu visible', await visible('pauseMenu'));
@@ -1169,6 +1217,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   } finally {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
   }
+  }
+
+  if (runRecovery) {
+  await ensureOrigin();
 
   // 5. Corrupt Codex + valid surviving position and deployed-base saves:
   //    quarantine must gate ordinary start actions in both UI and handlers so
@@ -1178,6 +1230,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const survivingBase = JSON.stringify([{ id: 'b-corrupt-1', kind: 'beacon', x: 12, y: 0, z: -8, rotY: 0.5 }]);
   await ev(`(() => {
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(corruptCodex)});
     localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(survivingPos)});
     localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(survivingBase)});
@@ -1548,6 +1601,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       && freshModeState.storedMode === 'walk',
     JSON.stringify(freshModeState),
   );
+  }
 
   return checks;
 }

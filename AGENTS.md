@@ -26,7 +26,8 @@ conventions before changing code.
   `npm run verify:site`, and `npm test -- --suite all`; all three must pass (all three are
   enforced automatically by `.githooks/pre-push` on pushes to `main` when hooks
   are installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and
-  `npm run test:unit`) and the three-shard `e2e-shards` matrix (speedrun-lifecycle, touch, skyrun-fault) in
+  `npm run test:unit`) and the five-shard `e2e-shards` matrix (`speedrun`,
+  `lifecycle-core`, `lifecycle-recovery`, `touch`, `skyrun-fault`) in
   parallel. The stable `e2e` aggregate fails unless every shard passes; deploy
   waits for both unit and browser checks.
 - `npm test` (`scripts/test.mjs`) automatically discovers every pure-Node
@@ -36,11 +37,12 @@ conventions before changing code.
   helpers, and subdirectories such as `test/helpers/`) and then runs
   `test/speedrun.mjs`; no `package.json` edit is needed when adding a test
   file. Use `npm run test:unit` for fast unit-only runs (Node + Python) during
-  iteration and `npm run test:e2e` for all five browser suites. For selective
+  iteration and `npm run test:e2e` for all six browser suites. For selective
   runs use `npm run test:e2e -- --suite <name>` (or `E2E_SUITE=<name>`),
-  with comma-separated speedrun, lifecycle, touch, skyrun, startup-fault,
-  or all. Selecting lifecycle also runs speedrun first so persistence is
-  checked across the actual in-world run and reload in one browser.
+  with comma-separated `speedrun`, `lifecycle-core`, `lifecycle-recovery`,
+  `touch`, `skyrun`, `startup-fault`, `lifecycle` (convenience alias for
+  `lifecycle-core,lifecycle-recovery`), or `all`. `speedrun` verifies
+  post-speedrun reload persistence in the same Chrome profile.
 - To capture a failure screenshot (`failure.png`) and structured JSON report (`diagnostics.json`) on E2E failures or timeouts locally (matching CI), set `SPEEDRUN_DIAGNOSTICS_DIR=<dir>` when running `npm test`.
 - Keep each commit focused, with a conventional message such as
   `feat(sky): ...` or `fix(starship): ...`.

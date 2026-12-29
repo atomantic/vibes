@@ -256,6 +256,92 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
   }
 }
 
+function syncTabStripScroll({ root, tabs, tabSelector, prevBtn, nextBtn, track, thumb, fallbackFocus }) {
+  if (!tabs || !root || root.hidden) return;
+  const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+  const canLeft = maxScroll > 2 && tabs.scrollLeft > 2;
+  const canRight = maxScroll > 2 && tabs.scrollLeft < maxScroll - 2;
+  tabs.classList.toggle('fade-left', canLeft);
+  tabs.classList.toggle('fade-right', canRight);
+  if (prevBtn && canLeft) prevBtn.hidden = false;
+  if (nextBtn && canRight) nextBtn.hidden = false;
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  const hidingPrev = Boolean(prevBtn && !canLeft && (active === prevBtn || prevBtn.contains?.(active)));
+  const hidingNext = Boolean(nextBtn && !canRight && (active === nextBtn || nextBtn.contains?.(active)));
+  if (hidingPrev || hidingNext) {
+    const isTabVisible = (tab) => {
+      if (!tab || tab.hidden || tab.disabled) return false;
+      if (typeof tabs.getBoundingClientRect !== 'function' || typeof tab.getBoundingClientRect !== 'function') {
+        return false;
+      }
+      const tabsRect = tabs.getBoundingClientRect();
+      const tabRect = tab.getBoundingClientRect();
+      if (tabsRect.width <= 0 || tabsRect.height <= 0 || tabRect.width <= 0 || tabRect.height <= 0) return false;
+      if (tabRect.left < tabsRect.left - 1 || tabRect.right > tabsRect.right + 1) return false;
+      if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+        return tabRect.left >= 0 && tabRect.right <= window.innerWidth
+          && tabRect.top >= 0 && tabRect.bottom <= window.innerHeight;
+      }
+      return true;
+    };
+    const selectedTab = tabs.querySelector(`${tabSelector}[aria-selected="true"]`) || tabs.querySelector(`${tabSelector}.active`);
+    const opposite = hidingPrev
+      ? (canRight && nextBtn && !nextBtn.hidden && !nextBtn.disabled ? nextBtn : null)
+      : (canLeft && prevBtn && !prevBtn.hidden && !prevBtn.disabled ? prevBtn : null);
+    const target = (isTabVisible(selectedTab) ? selectedTab : null)
+      || opposite
+      || Array.from(tabs.querySelectorAll?.(tabSelector) || []).find(isTabVisible)
+      || fallbackFocus
+      || root;
+    target?.focus?.({ preventScroll: true });
+  }
+  if (prevBtn && !canLeft) prevBtn.hidden = true;
+  if (nextBtn && !canRight) nextBtn.hidden = true;
+  if (track) track.hidden = maxScroll <= 2;
+  if (thumb && maxScroll > 2 && tabs.scrollWidth > 0) {
+    const thumbPct = Math.max(18, Math.min(100, (tabs.clientWidth / tabs.scrollWidth) * 100));
+    const posPct = (tabs.scrollLeft / maxScroll) * (100 - thumbPct);
+    thumb.style.width = `${thumbPct.toFixed(1)}%`;
+    thumb.style.left = `${posPct.toFixed(1)}%`;
+  }
+}
+
+function stepTabStripScroll({ root, tabs, dir, onSync }) {
+  if (!tabs || !root || root.hidden) return;
+  const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+  if (maxScroll <= 2) return;
+  const delta = Math.max(120, Math.round(tabs.clientWidth * 0.65)) * dir;
+  const left = Math.max(0, Math.min(maxScroll, tabs.scrollLeft + delta));
+  if (prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
+    tabs.scrollLeft = left;
+  } else {
+    tabs.scrollTo({ left, behavior: 'smooth' });
+  }
+  onSync();
+}
+
+function scrollActiveTabIntoView({ root, tabs, activeTab, instant = false, onSync }) {
+  if (!root || root.hidden || !activeTab || !tabs) return;
+  // Stepper visibility can resize the strip after alignment.
+  for (let pass = 0; pass < 2; pass++) {
+    const width = tabs.clientWidth;
+    const maxScroll = tabs.scrollWidth - width;
+    if (maxScroll > 1 && typeof tabs.getBoundingClientRect === 'function' && typeof activeTab.getBoundingClientRect === 'function') {
+      const tabsRect = tabs.getBoundingClientRect();
+      const btnRect = activeTab.getBoundingClientRect();
+      const target = tabs.scrollLeft + (btnRect.left - tabsRect.left) - (tabsRect.width - btnRect.width) / 2;
+      const left = Math.max(0, Math.min(maxScroll, target));
+      if (instant || prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
+        tabs.scrollLeft = left;
+      } else {
+        tabs.scrollTo({ left, behavior: 'smooth' });
+      }
+    }
+    onSync();
+    if (tabs.clientWidth === width) break;
+  }
+}
+
 export class UI {
   constructor(settings, handlers) {
     this.settings = settings;
@@ -596,22 +682,30 @@ export class UI {
     hubTabsEl?.addEventListener('scrollend', () => this._syncHubTabFades(), { passive: true });
     this.$('hubTabPrev')?.addEventListener('click', () => this._stepHubTabScroll(-1));
     this.$('hubTabNext')?.addEventListener('click', () => this._stepHubTabScroll(1));
+    const codexTabsEl = this.codexModal?.querySelector('.codex-tabs');
+    codexTabsEl?.addEventListener('scroll', () => this._syncCodexTabFades(), { passive: true });
+    codexTabsEl?.addEventListener('scrollend', () => this._syncCodexTabFades(), { passive: true });
+    this.$('codexTabPrev')?.addEventListener('click', () => this._stepCodexTabScroll(-1));
+    this.$('codexTabNext')?.addEventListener('click', () => this._stepCodexTabScroll(1));
     const hubBodyEl = this.$('hubBody');
     hubBodyEl?.addEventListener('scroll', () => this._syncHubBodyFade(), { passive: true });
     this.codexBody?.addEventListener('scroll', () => this._syncCodexBodyFade(), { passive: true });
     window.addEventListener('resize', () => {
       this._syncHubTabFades();
       this._syncHubBodyFade();
+      this._syncCodexTabFades();
       this._syncCodexBodyFade();
     });
     if (typeof ResizeObserver !== 'undefined') {
       this._scrollFadeRO = new ResizeObserver(() => {
         this._syncHubTabFades();
         this._syncHubBodyFade();
+        this._syncCodexTabFades();
         this._syncCodexBodyFade();
       });
       if (hubTabsEl) this._scrollFadeRO.observe(hubTabsEl);
       if (hubBodyEl) this._scrollFadeRO.observe(hubBodyEl);
+      if (codexTabsEl) this._scrollFadeRO.observe(codexTabsEl);
       if (this.codexBody) this._scrollFadeRO.observe(this.codexBody);
     }
     this.$('respecSkillsBtn')?.addEventListener('click', () => this.handlers.onRespecSkills?.());
@@ -1640,12 +1734,22 @@ export class UI {
       const { codex, waypoints, onPin, missionState } = this._lastCodexArgs;
       this.renderCodex(codex, waypoints, onPin, missionState);
     }
+    this._syncCodexTabFades();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => this._syncCodexTabFades());
+    }
   }
 
   // The strip scrolls on phones with its scrollbar hidden.
-  _scrollActiveCodexTab() {
-    if (!this.codexModal || this.codexModal.hidden) return;
-    this.codexModal.querySelector('.codex-tab.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  _scrollActiveCodexTab({ instant = false } = {}) {
+    const btn = this.codexModal?.querySelector('.codex-tab.active');
+    scrollActiveTabIntoView({
+      root: this.codexModal,
+      tabs: btn?.parentElement,
+      activeTab: btn,
+      instant,
+      onSync: () => this._syncCodexTabFades(),
+    });
   }
 
   _bindHold(btn, onDown, onUp) {
@@ -2221,11 +2325,18 @@ export class UI {
     if (!this.codexModal) return;
     const open = force ?? this.codexModal.hidden;
     if (open && this.photoMode) this.togglePhotoMode(false);
+    const wasOpen = !this.codexModal.hidden;
     this._setModal(this.codexModal, open);
     this.handlers.onCodexToggle?.(open);
-    this._scrollActiveCodexTab();
+    this._scrollActiveCodexTab({ instant: !wasOpen });
+    this._syncCodexTabFades();
     this._syncCodexBodyFade();
-    if (open && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncCodexBodyFade());
+    if (open && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        this._syncCodexTabFades();
+        this._syncCodexBodyFade();
+      });
+    }
     this._notifyModal();
   }
 
@@ -2397,98 +2508,58 @@ export class UI {
   }
 
   _syncHubTabFades() {
-    const tabs = this.panel?.querySelector('.hub-tabs');
-    if (!tabs || this.panel.hidden) return;
-    const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
-    const canLeft = maxScroll > 2 && tabs.scrollLeft > 2;
-    const canRight = maxScroll > 2 && tabs.scrollLeft < maxScroll - 2;
-    tabs.classList.toggle('fade-left', canLeft);
-    tabs.classList.toggle('fade-right', canRight);
-    const prevBtn = this.$('hubTabPrev');
-    const nextBtn = this.$('hubTabNext');
-    if (prevBtn && canLeft) prevBtn.hidden = false;
-    if (nextBtn && canRight) nextBtn.hidden = false;
-    const active = typeof document !== 'undefined' ? document.activeElement : null;
-    const hidingPrev = Boolean(prevBtn && !canLeft && (active === prevBtn || prevBtn.contains?.(active)));
-    const hidingNext = Boolean(nextBtn && !canRight && (active === nextBtn || nextBtn.contains?.(active)));
-    if (hidingPrev || hidingNext) {
-      const isTabVisible = (tab) => {
-        if (!tab || tab.hidden || tab.disabled) return false;
-        if (typeof tabs.getBoundingClientRect !== 'function' || typeof tab.getBoundingClientRect !== 'function') {
-          return false;
-        }
-        const tabsRect = tabs.getBoundingClientRect();
-        const tabRect = tab.getBoundingClientRect();
-        if (tabsRect.width <= 0 || tabsRect.height <= 0 || tabRect.width <= 0 || tabRect.height <= 0) return false;
-        if (tabRect.left < tabsRect.left - 1 || tabRect.right > tabsRect.right + 1) return false;
-        if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
-          return tabRect.left >= 0 && tabRect.right <= window.innerWidth
-            && tabRect.top >= 0 && tabRect.bottom <= window.innerHeight;
-        }
-        return true;
-      };
-      const selectedTab = tabs.querySelector('.hub-tab[aria-selected="true"]') || tabs.querySelector('.hub-tab.active');
-      const opposite = hidingPrev
-        ? (canRight && nextBtn && !nextBtn.hidden && !nextBtn.disabled ? nextBtn : null)
-        : (canLeft && prevBtn && !prevBtn.hidden && !prevBtn.disabled ? prevBtn : null);
-      const target = (isTabVisible(selectedTab) ? selectedTab : null)
-        || opposite
-        || Array.from(tabs.querySelectorAll?.('.hub-tab') || []).find(isTabVisible)
-        || this.$('panelClose')
-        || this.panel;
-      target?.focus?.({ preventScroll: true });
-    }
-    if (prevBtn && !canLeft) prevBtn.hidden = true;
-    if (nextBtn && !canRight) nextBtn.hidden = true;
-    const track = this.$('hubTabsTrack');
-    const thumb = this.$('hubTabsThumb');
-    if (track) track.hidden = maxScroll <= 2;
-    if (thumb && maxScroll > 2 && tabs.scrollWidth > 0) {
-      const thumbPct = Math.max(18, Math.min(100, (tabs.clientWidth / tabs.scrollWidth) * 100));
-      const posPct = (tabs.scrollLeft / maxScroll) * (100 - thumbPct);
-      thumb.style.width = `${thumbPct.toFixed(1)}%`;
-      thumb.style.left = `${posPct.toFixed(1)}%`;
-    }
+    syncTabStripScroll({
+      root: this.panel,
+      tabs: this.panel?.querySelector('.hub-tabs'),
+      tabSelector: '.hub-tab',
+      prevBtn: this.$('hubTabPrev'),
+      nextBtn: this.$('hubTabNext'),
+      track: this.$('hubTabsTrack'),
+      thumb: this.$('hubTabsThumb'),
+      fallbackFocus: this.$('panelClose'),
+    });
+  }
+
+  _syncCodexTabFades() {
+    syncTabStripScroll({
+      root: this.codexModal,
+      tabs: this.codexModal?.querySelector('.codex-tabs'),
+      tabSelector: '.codex-tab',
+      prevBtn: this.$('codexTabPrev'),
+      nextBtn: this.$('codexTabNext'),
+      track: this.$('codexTabsTrack'),
+      thumb: this.$('codexTabsThumb'),
+      fallbackFocus: this.$('codexClose'),
+    });
   }
 
   _stepHubTabScroll(dir) {
-    const tabs = this.panel?.querySelector('.hub-tabs');
-    if (!tabs || this.panel.hidden) return;
-    const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
-    if (maxScroll <= 2) return;
-    const delta = Math.max(120, Math.round(tabs.clientWidth * 0.65)) * dir;
-    const left = Math.max(0, Math.min(maxScroll, tabs.scrollLeft + delta));
-    if (prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
-      tabs.scrollLeft = left;
-    } else {
-      tabs.scrollTo({ left, behavior: 'smooth' });
-    }
-    this._syncHubTabFades();
+    stepTabStripScroll({
+      root: this.panel,
+      tabs: this.panel?.querySelector('.hub-tabs'),
+      dir,
+      onSync: () => this._syncHubTabFades(),
+    });
+  }
+
+  _stepCodexTabScroll(dir) {
+    stepTabStripScroll({
+      root: this.codexModal,
+      tabs: this.codexModal?.querySelector('.codex-tabs'),
+      dir,
+      onSync: () => this._syncCodexTabFades(),
+    });
   }
 
   _scrollActiveHubTab({ instant = false } = {}) {
-    if (!this.panel || this.panel.hidden) return;
-    const btn = this.panel.querySelector('.hub-tab.active');
-    const tabs = btn?.parentElement;
-    if (!btn || !tabs) return;
-    // Stepper visibility can resize the strip after alignment.
-    for (let pass = 0; pass < 2; pass++) {
-      const width = tabs.clientWidth;
-      const maxScroll = tabs.scrollWidth - width;
-      if (maxScroll > 1) {
-        const tabsRect = tabs.getBoundingClientRect();
-        const btnRect = btn.getBoundingClientRect();
-        const target = tabs.scrollLeft + (btnRect.left - tabsRect.left) - (tabsRect.width - btnRect.width) / 2;
-        const left = Math.max(0, Math.min(maxScroll, target));
-        if (instant || prefersReducedMotion() || typeof tabs.scrollTo !== 'function') {
-          tabs.scrollLeft = left;
-        } else {
-          tabs.scrollTo({ left, behavior: 'smooth' });
-        }
-      }
-      this._syncHubTabFades();
-      if (tabs.clientWidth === width) break;
-    }
+    const btn = this.panel?.querySelector('.hub-tab.active');
+    scrollActiveTabIntoView({
+      root: this.panel,
+      tabs: btn?.parentElement,
+      activeTab: btn,
+      instant,
+      onSync: () => this._syncHubTabFades(),
+    });
   }
 
   setHubTab(tab) {
