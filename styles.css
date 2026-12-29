@@ -1571,7 +1571,7 @@ body.title-open .fps {
   .pause-card .ctl-table { display: none; }
   .pause-controls-btn { display: block; }
   .pause-menu.show-controls .pause-col { display: none; }
-  .pause-menu.show-controls .ctl-table { display: block; }
+  .pause-menu.show-controls .ctl-table { display: block; max-height: none; overflow-y: visible; overscroll-behavior: auto; }
   .pause-menu.show-controls .pause-controls-back { display: block; order: -1; }
   .pause-col { grid-template-columns: 1fr 1fr; }
   .pause-col .codex-kicker, .pause-col h2 { grid-column: 1 / -1; margin-bottom: 0; }

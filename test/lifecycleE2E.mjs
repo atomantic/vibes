@@ -857,25 +857,51 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   check('lifecycle: Arrow keys navigate Pause menu buttons',
     pauseAfterDown !== 'pauseResume' && Boolean(pauseAfterDown) && await focusIn('pauseMenu') && pauseAfterUp === 'pauseResume',
     `${pauseAfterDown} -> ${pauseAfterUp}`);
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 700, deviceScaleFactor: 1, mobile: false });
   try {
-    await click('pauseControlsBtn');
-    check('lifecycle: Pause Controls drawer opens at the top and focuses its scroll region',
-      await ev(`document.getElementById('pauseMenu').classList.contains('show-controls')
-        && document.getElementById('pauseMenu').scrollTop === 0
-        && document.getElementById('pauseControls').scrollTop === 0`) && (await focused()) === 'pauseControls',
-      await focused());
-    await key('PageDown');
-    check('lifecycle: Pause Controls scrolls by keyboard',
-      await waitFor(`document.getElementById('pauseControls').scrollTop > 0`, 'Pause Controls to scroll'),
-      await ev(`String(document.getElementById('pauseControls').scrollTop)`));
-    await key('Tab');
-    check('lifecycle: Pause Controls Back is reachable by Tab', (await focused()) === 'pauseControlsBack', await focused());
-    await key('Escape');
-    check('lifecycle: Escape closes Pause Controls before unpausing',
-      await ev(`window.__lilac.menu.pauseOpen && !document.getElementById('pauseMenu').classList.contains('show-controls')`)
-        && (await focused()) === 'pauseControlsBtn',
-      await focused());
+    for (const { width, height, drawer, scroller } of [
+      { width: 520, height: 700, drawer: true, scroller: 'pauseControls' },
+      { width: 1280, height: 800, drawer: false, scroller: 'pauseControls' },
+      { width: 640, height: 400, drawer: true, scroller: 'pauseMenu' },
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      const viewport = `${width}×${height}`;
+      await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `Pause viewport to resize to ${viewport}`);
+      await waitForFrames();
+      const table = `document.getElementById('pauseControls')`;
+      if (drawer) await click('pauseControlsBtn');
+      else await ev(`${table}.scrollTop = 0; ${table}.focus({ preventScroll: true })`);
+      const scrollRegion = `document.getElementById('${scroller}')`;
+      const tableScrolls = scroller === 'pauseControls';
+      check(`lifecycle: Pause Controls starts at the top with focus at ${viewport}`,
+        await ev(`document.getElementById('pauseMenu').classList.contains('show-controls') === ${drawer}
+          && document.getElementById('pauseMenu').scrollTop === 0
+          && ${table}.scrollTop === 0`) && (await focused()) === 'pauseControls',
+        await focused());
+      check(`lifecycle: Pause Controls uses the expected scroll container at ${viewport}`,
+        await ev(`getComputedStyle(${table}).overflowY === '${tableScrolls ? 'auto' : 'visible'}'
+          && getComputedStyle(${table}).overscrollBehaviorY === '${tableScrolls ? 'contain' : 'auto'}'`));
+      for (const code of ['ArrowDown', 'PageDown']) {
+        // Finish Chromium's animated key scroll before resetting the region
+        // or resizing to the next layout.
+        await ev(`window.__pauseScrollEnded = false;
+          ${scrollRegion}.addEventListener('scrollend', () => { window.__pauseScrollEnded = true; }, { once: true });`);
+        await key(code);
+        await waitFor(`window.__pauseScrollEnded && ${scrollRegion}.scrollTop > 0`, `${code} to scroll ${scroller} at ${viewport}`);
+        check(`lifecycle: ${code} scrolls ${scroller} with Pause Controls focused at ${viewport}`,
+          (await focused()) === 'pauseControls', await focused());
+        await ev(`${scrollRegion}.scrollTop = 0`);
+        await waitForFrames();
+      }
+      if (drawer) {
+        await key('Tab');
+        check(`lifecycle: Pause Controls Back is reachable by Tab at ${viewport}`, (await focused()) === 'pauseControlsBack', await focused());
+        await key('Escape');
+        check(`lifecycle: Escape closes Pause Controls before unpausing at ${viewport}`,
+          await ev(`window.__lilac.menu.pauseOpen && !document.getElementById('pauseMenu').classList.contains('show-controls')`)
+            && (await focused()) === 'pauseControlsBtn',
+          await focused());
+      }
+    }
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride');
   }
