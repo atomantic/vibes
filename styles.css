@@ -871,6 +871,7 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
 .gal-chip.active { box-shadow: inset 0 0 0 2px var(--cyan); background: rgba(142, 244, 255, 0.16); color: var(--cyan); border-color: rgba(142, 244, 255, 0.55); }
 .galaxy-canvas { flex: 1; width: 100%; height: 100%; min-height: 290px; display: block; cursor: grab; touch-action: none; }
 .galaxy-canvas:active { cursor: grabbing; }
+#app #galaxyCanvas:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 /* The map sits in the scrolling Hub body: a vertical swipe scrolls it, a sideways one orbits. */
 @media (pointer: coarse) { .galaxy-canvas { touch-action: pan-y; } }
 .galaxy-canvas-hint {
@@ -888,6 +889,15 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
 .gal-tag { font-size: 10px; padding: 3px 7px; border-radius: 999px; background: rgba(142, 244, 255, 0.12); color: var(--cyan); border: 1px solid rgba(142, 244, 255, 0.28); }
 .gal-desc { font-family: system-ui, -apple-system, sans-serif; letter-spacing: 0; font-size: 12px; color: var(--muted); line-height: 1.48; margin: 0 0 12px; }
 .galaxy-quick-list { display: grid; gap: 5px; max-height: 195px; overflow-y: auto; }
+.gal-empty-state {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  padding: 10px; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03); border: 1px dashed rgba(142, 244, 255, 0.24);
+}
+.gal-empty-msg {
+  margin: 0; font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11.5px; letter-spacing: 0; color: var(--muted); line-height: 1.4;
+}
 .gal-quick-btn {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
   background: rgba(255, 255, 255, 0.03); color: var(--text); border: 1px solid rgba(255, 255, 255, 0.08);

@@ -4,6 +4,8 @@
 // route planner with animated jump pulses, smooth camera focus damping, hover
 // telemetry, discovery tracking, and Pulse-Jump / Interstellar Hyper-Warp.
 
+import { clamp } from './util.js';
+import { placeLabels } from './labelSolver.js';
 import { GALAXY_FILTERS, SYSTEM_BODIES, STAR_SYSTEMS, SYSTEM_BY_ID, BODY_BY_ID } from './worldData.js';
 export { GALAXY_FILTERS, SYSTEM_BODIES, STAR_SYSTEMS, SYSTEM_BY_ID, BODY_BY_ID };
 
@@ -68,6 +70,8 @@ export class GalaxyMap {
     this._targetFocus = { x: 0, y: 0, z: 0 };
     this._t = 0;
     this._projected = []; // [{ id, x, y, r, z, label, sub }]
+    this._lastPlacedLabels = [];
+    this._lastLabelObstacles = [];
     this._drag = null;
     this._motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
     this.reducedMotion = Boolean(this._motionQuery?.matches);
@@ -112,6 +116,13 @@ export class GalaxyMap {
   }
 
   _bindInput(canvas) {
+    canvas.tabIndex = 0;
+    if (!canvas.getAttribute?.('aria-label')) {
+      canvas.setAttribute?.('aria-label', 'Interactive 3D Universe and Star System Map');
+    }
+    if (!canvas.getAttribute?.('aria-describedby')) {
+      canvas.setAttribute?.('aria-describedby', 'galaxyCanvasHint');
+    }
     canvas.addEventListener('pointerdown', (e) => {
       canvas.setPointerCapture?.(e.pointerId);
       this._drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
@@ -162,6 +173,36 @@ export class GalaxyMap {
       e.preventDefault();
       this.zoomBy(e.deltaY > 0 ? 0.90 : 1.11);
     }, { passive: false });
+    canvas.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const code = e.code || '';
+      const key = e.key || '';
+      if (code === 'ArrowLeft' || key === 'ArrowLeft') {
+        e.preventDefault?.();
+        this.cycleSelection(-1);
+      } else if (code === 'ArrowRight' || key === 'ArrowRight') {
+        e.preventDefault?.();
+        this.cycleSelection(1);
+      } else if (code === 'Enter' || code === 'Space' || key === 'Enter' || key === ' ') {
+        e.preventDefault?.();
+        if (!e.repeat) {
+          const sel = this.getSelected();
+          if (sel?.item) this.onWarp?.(sel);
+        }
+      } else if (key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd') {
+        e.preventDefault?.();
+        this.zoomBy(1.18);
+      } else if (key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+        e.preventDefault?.();
+        this.zoomBy(0.84);
+      } else if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
+        e.preventDefault?.();
+        this.resetCamera();
+      } else if (key === 'v' || key === 'V' || code === 'KeyV') {
+        e.preventDefault?.();
+        if (!e.repeat) this.setView(this.view === 'system' ? 'galaxy' : 'system');
+      }
+    });
   }
 
   _snapCamera() {
@@ -212,6 +253,13 @@ export class GalaxyMap {
     this.selectedId = view === 'system'
       ? 'prism-belt'
       : (this.currentSystemId === 'solis-iv' ? 'vespera-prime' : 'solis-iv');
+    if (view === 'galaxy') {
+      const current = this._starSystems.find((s) => s.id === this.selectedId);
+      if (!current || !this.matchesFilter(current)) {
+        const next = this._starSystems.find((s) => this.matchesFilter(s));
+        if (next) this.selectedId = next.id;
+      }
+    }
     this.resetCamera();
     this._focusSelected();
     this.onSelect?.(this.getSelected());
@@ -220,6 +268,17 @@ export class GalaxyMap {
   setFilter(filter) {
     if (!GALAXY_FILTERS.includes(filter)) return;
     this.filter = filter;
+    if (this.view === 'galaxy') {
+      const current = this._starSystems.find((s) => s.id === this.selectedId);
+      if (!current || !this.matchesFilter(current)) {
+        const next = this._starSystems.find((s) => this.matchesFilter(s));
+        if (next) {
+          this.selectedId = next.id;
+          this._focusSelected();
+          this.onSelect?.(this.getSelected());
+        }
+      }
+    }
   }
 
   matchesFilter(sys) {
@@ -249,11 +308,12 @@ export class GalaxyMap {
 
   cycleSelection(dir = 1) {
     const list = this.view === 'system'
-      ? SYSTEM_BODIES
-      : STAR_SYSTEMS.filter((s) => this.matchesFilter(s));
+      ? this._systemBodies
+      : this._starSystems.filter((s) => this.matchesFilter(s));
     if (!list.length) return null;
     const idx = list.findIndex((o) => o.id === this.selectedId);
-    const next = list[(idx + dir + list.length) % list.length];
+    const start = idx < 0 ? (dir > 0 ? -1 : 0) : idx;
+    const next = list[(start + dir + list.length) % list.length];
     this.selectedId = next.id;
     this._focusSelected();
     const sel = this.getSelected();
@@ -438,27 +498,44 @@ export class GalaxyMap {
     ctx.restore();
   }
 
-  _drawSmartLabel(ctx, placed, text, x, y, w, h, { font, color }) {
-    ctx.font = font;
-    const tw = ctx.measureText(text).width + 8;
-    const th = 13;
-    let lx = Math.max(tw * 0.5 + 8, Math.min(w - tw * 0.5 - 8, x));
-    let ly = Math.max(32, Math.min(h - 26, y));
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const hit = placed.find((b) => Math.abs(b.x - lx) < (b.w + tw) * 0.5 && Math.abs(b.y - ly) < th);
-      if (!hit) break;
-      ly = ly <= hit.y ? ly - th : ly + th;
-      ly = Math.max(32, Math.min(h - 26, ly));
+  _renderPlacedLabels(ctx, placed) {
+    ctx.save();
+    ctx.lineWidth = 1;
+    ctx.lineCap = 'round';
+    for (const item of placed) {
+      if (!item.leader) continue;
+      const nx = clamp(item.x, item.box.x0, item.box.x1);
+      const ny = clamp(item.y, item.box.y0, item.box.y1);
+      const dx = nx - item.x;
+      const dy = ny - item.y;
+      const dist = Math.hypot(dx, dy);
+      const startR = (item.leaderStartR ?? item.radius ?? 6) + 2;
+      if (dist > startR + 3) {
+        ctx.strokeStyle = item.leaderColor || 'rgba(142, 244, 255, 0.36)';
+        ctx.beginPath();
+        ctx.moveTo(item.x + (dx / dist) * startR, item.y + (dy / dist) * startR);
+        ctx.lineTo(nx - (dx / dist) * 2, ny - (dy / dist) * 2);
+        ctx.stroke();
+      }
     }
-    placed.push({ x: lx, y: ly, w: tw });
-    ctx.fillStyle = color;
-    ctx.textAlign = 'center';
-    ctx.fillText(text, lx, ly);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(6, 5, 14, 0.9)';
+    for (const item of placed) {
+      ctx.font = item.font;
+      ctx.strokeText(item.text, item.labelX, item.labelY);
+      ctx.fillStyle = item.color;
+      ctx.fillText(item.text, item.labelX, item.labelY);
+    }
+    ctx.restore();
   }
 
   _renderSystem(ctx, w, h, scale, shipPos) {
     this._drawReferenceGrid(ctx, w, h, scale, [0.75, 1.35, 1.85], null);
-    const placedLabels = [];
+    const obstacles = [];
+    const pendingLabels = [];
 
     // Orbital ellipses
     for (const b of SYSTEM_BODIES) {
@@ -617,32 +694,106 @@ export class GalaxyMap {
         this._drawReticle(ctx, proj.x, proj.y, r + 7, 'rgba(255, 224, 130, 0.85)', true);
       }
 
-      // Crisp non-overlapping label
-      this._drawSmartLabel(ctx, placedLabels, b.name.toUpperCase(), proj.x, proj.y + r + 18, w, h, {
-        font: selected ? '700 11px ui-monospace, monospace' : '600 10px ui-monospace, monospace',
-        color: selected ? '#8ef4ff' : hovered ? '#ffe082' : 'rgba(235, 232, 246, 0.88)',
+      let obsRx = b.ring ? r * 1.95 + 2 : b.isCarrier ? r * 1.25 + 2 : r + 2;
+      let obsRy = b.ring ? Math.max(r + 2, r * 0.9 + 2) : b.isCarrier ? r * 0.8 + 2 : r + 2;
+      if (selected) {
+        const reticleR = r + 16;
+        obsRx = Math.max(obsRx, reticleR);
+        obsRy = Math.max(obsRy, reticleR);
+      } else if (hovered) {
+        const reticleR = r + 12;
+        obsRx = Math.max(obsRx, reticleR);
+        obsRy = Math.max(obsRy, reticleR);
+      }
+      obstacles.push({
+        x0: proj.x - obsRx,
+        y0: proj.y - obsRy,
+        x1: proj.x + obsRx,
+        y1: proj.y + obsRy,
       });
+
+      const onScreen = proj.x >= -24 && proj.x <= w + 24 && proj.y >= -24 && proj.y <= h + 24;
+      if (onScreen) {
+        const font = selected ? '700 11px ui-monospace, monospace' : '600 10px ui-monospace, monospace';
+        const text = b.name.toUpperCase();
+        ctx.font = font;
+        const width = ctx.measureText(text).width + 4;
+        pendingLabels.push({
+          id: b.id,
+          text,
+          x: proj.x,
+          y: proj.y,
+          width,
+          height: selected ? 14 : 13,
+          radius: Math.max(obsRx, obsRy),
+          radiusX: obsRx,
+          radiusY: obsRy,
+          leaderStartR: Math.min(obsRx, obsRy),
+          priority: selected ? 0 : hovered ? 1 : 2,
+          font,
+          color: selected ? '#8ef4ff' : hovered ? '#ffe082' : 'rgba(235, 232, 246, 0.9)',
+          leaderColor: selected ? 'rgba(142, 244, 255, 0.5)' : 'rgba(210, 228, 255, 0.34)',
+        });
+      }
     }
 
     // The local orrery is always a chart of Serath.
-    if (this.currentSystemId !== 'solis-iv') return;
-    ctx.save();
-    ctx.fillStyle = '#ffe082';
-    ctx.strokeStyle = '#181226';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(sp.x, sp.y - 7);
-    ctx.lineTo(sp.x + 6, sp.y + 6);
-    ctx.lineTo(sp.x, sp.y + 3);
-    ctx.lineTo(sp.x - 6, sp.y + 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.font = '700 8px ui-monospace, monospace';
-    ctx.fillStyle = '#ffe082';
-    ctx.textAlign = 'center';
-    ctx.fillText('YOU', sp.x, sp.y - 10);
-    ctx.restore();
+    if (this.currentSystemId === 'solis-iv') {
+      ctx.save();
+      ctx.fillStyle = '#ffe082';
+      ctx.strokeStyle = '#181226';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - 7);
+      ctx.lineTo(sp.x + 6, sp.y + 6);
+      ctx.lineTo(sp.x, sp.y + 3);
+      ctx.lineTo(sp.x - 6, sp.y + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      obstacles.push({
+        x0: sp.x - 8,
+        y0: sp.y - 9,
+        x1: sp.x + 8,
+        y1: sp.y + 8,
+      });
+      const youFont = '700 9px ui-monospace, monospace';
+      ctx.font = youFont;
+      pendingLabels.push({
+        id: '__you__',
+        text: 'YOU',
+        x: sp.x,
+        y: sp.y,
+        width: ctx.measureText('YOU').width + 4,
+        height: 12,
+        radius: 9,
+        radiusX: 8,
+        radiusY: 9,
+        leaderStartR: 8,
+        priority: 0,
+        font: youFont,
+        color: '#ffe082',
+        leaderColor: 'rgba(255, 224, 130, 0.48)',
+      });
+    }
+
+    const placed = placeLabels(pendingLabels, obstacles, {
+      width: w,
+      height: h,
+      pad: 8,
+      padTop: 30,
+      padBottom: 22,
+      labelHeight: 13,
+      labelMargin: 3,
+      farStep: 14,
+      leaderRadius: Infinity,
+      extraRings: 2,
+    });
+    this._lastLabelObstacles = obstacles;
+    this._lastPlacedLabels = placed;
+    this._renderPlacedLabels(ctx, placed);
   }
 
   _renderGalaxy(ctx, w, h, scale) {
@@ -714,7 +865,8 @@ export class GalaxyMap {
 
     // Depth-sort stars
     const stars = [...projMap.values()].sort((a, c) => c.proj.z - a.proj.z);
-    const placedLabels = [];
+    const obstacles = [];
+    const pendingLabels = [];
 
     for (const { s, proj, foot } of stars) {
       const match = this.matchesFilter(s);
@@ -795,15 +947,53 @@ export class GalaxyMap {
         this._drawReticle(ctx, proj.x, proj.y, r + 8, 'rgba(255, 224, 130, 0.85)', true);
       }
 
-      if (match || selected || here || onRoute) {
+      const obsR = selected ? r + 17 : hovered ? r + 13 : here ? r + 7 : visited ? r + 5.5 : r + 3;
+      obstacles.push({
+        x0: proj.x - obsR,
+        y0: proj.y - obsR,
+        x1: proj.x + obsR,
+        y1: proj.y + obsR,
+      });
+
+      const onScreen = proj.x >= -24 && proj.x <= w + 24 && proj.y >= -24 && proj.y <= h + 24;
+      if (onScreen && (match || selected || here || onRoute)) {
         const prefix = here ? '★ ' : visited ? '✓ ' : '';
-        this._drawSmartLabel(ctx, placedLabels, `${prefix}${s.name.toUpperCase()}`, proj.x, proj.y + r + 16, w, h, {
-          font: selected || here ? '700 10px ui-monospace, monospace' : '500 9px ui-monospace, monospace',
-          color: selected ? '#8ef4ff' : here ? '#ffe082' : hovered ? '#ffe082' : 'rgba(235, 232, 246, 0.84)',
+        const text = `${prefix}${s.name.toUpperCase()}`;
+        const font = selected || here ? '700 10px ui-monospace, monospace' : '500 9px ui-monospace, monospace';
+        ctx.font = font;
+        pendingLabels.push({
+          id: s.id,
+          text,
+          x: proj.x,
+          y: proj.y,
+          width: ctx.measureText(text).width + 4,
+          height: selected || here ? 13 : 12,
+          radius: obsR,
+          leaderStartR: obsR,
+          priority: selected || here ? 0 : hovered ? 1 : onRoute ? 2 : 3,
+          font,
+          color: selected ? '#8ef4ff' : here ? '#ffe082' : hovered ? '#ffe082' : 'rgba(235, 232, 246, 0.88)',
+          leaderColor: selected ? 'rgba(142, 244, 255, 0.5)' : here ? 'rgba(255, 224, 130, 0.48)' : 'rgba(210, 228, 255, 0.32)',
         });
       }
       ctx.globalAlpha = 1;
     }
+
+    const placed = placeLabels(pendingLabels, obstacles, {
+      width: w,
+      height: h,
+      pad: 8,
+      padTop: 30,
+      padBottom: 26,
+      labelHeight: 12,
+      labelMargin: 3,
+      farStep: 13,
+      leaderRadius: Infinity,
+      extraRings: 5,
+    });
+    this._lastLabelObstacles = obstacles;
+    this._lastPlacedLabels = placed;
+    this._renderPlacedLabels(ctx, placed);
   }
 
   _renderCanvasOverlay(ctx, w, h) {
