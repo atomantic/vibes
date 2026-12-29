@@ -1119,6 +1119,8 @@ await withFixture(
       'name: Unpinned',
       'on: [push]',
       'jobs:',
+      '  remote-reusable:',
+      '    uses: org/repo/.github/workflows/reusable.yml@main',
       '  build:',
       '    runs-on: ubuntu-latest',
       '    steps:',
@@ -1126,6 +1128,42 @@ await withFixture(
       '      - uses: actions/setup-node@MAIN',
       '      - uses: actions/upload-artifact@CF430E030DDBB5B0ABF93D22962F4752F3646CD9',
       '      - uses: actions/cache@1234567',
+      '',
+    ].join('\n'),
+    '.github/workflows/local-uses-valid.yml': [
+      'name: Local Uses Valid',
+      'on: [push]',
+      'jobs:',
+      '  call-local-yml:',
+      '    uses: ./.github/workflows/reusable.yml',
+      '  call-local-yaml:',
+      '    uses: ./.github/workflows/helper.yaml',
+      '  call-remote-pinned:',
+      '    uses: org/repo/.github/workflows/reusable.yml@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      '  local-steps:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${PINNED_CHECKOUT}`,
+      '      - uses: ./.github/actions/test',
+      '      - uses: ./actions/helper',
+      '',
+    ].join('\n'),
+    '.github/workflows/local-uses-invalid.yml': [
+      'name: Local Uses Invalid',
+      'on: [push]',
+      'jobs:',
+      '  bad-local-wf-dir:',
+      '    uses: ./.github/actions/test',
+      '  bad-local-wf-ref:',
+      '    uses: ./.github/workflows/reusable.yml@main',
+      '  bad-local-wf-subdir:',
+      '    uses: ./.github/workflows/sub/reusable.yml',
+      '  bad-local-steps:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: ./.github/actions/../outside',
+      '      - uses: ./.github/actions/test@v1',
+      '      - uses: ./',
       '',
     ].join('\n'),
   },
@@ -1139,10 +1177,34 @@ await withFixture(
     assert.ok(needsErrs[0].includes('unknown job "ghost-job"'), needsErrs[0]);
 
     const unpinnedErrs = checkYamlFile(join(root, '.github/workflows/unpinned.yml'), { root, ci: true });
-    assert.equal(unpinnedErrs.length, 4, `expected 4 unpinned uses errors, got:\n${unpinnedErrs.join('\n')}`);
+    assert.equal(unpinnedErrs.length, 5, `expected 5 unpinned uses errors, got:\n${unpinnedErrs.join('\n')}`);
     for (const err of unpinnedErrs) {
       assert.ok(err.includes('40-character lowercase hex commit SHA'), err);
     }
+
+    const localValidErrs = checkYamlFile(join(root, '.github/workflows/local-uses-valid.yml'), { root, ci: true });
+    assert.deepEqual(
+      localValidErrs,
+      [],
+      `expected 0 errors for valid local actions and reusable workflows, got:\n${localValidErrs.join('\n')}`,
+    );
+
+    const localInvalidErrs = checkYamlFile(join(root, '.github/workflows/local-uses-invalid.yml'), { root, ci: true });
+    assert.equal(
+      localInvalidErrs.length,
+      6,
+      `expected 6 invalid local uses errors, got:\n${localInvalidErrs.join('\n')}`,
+    );
+    assert.equal(
+      localInvalidErrs.filter((e) => e.includes('local reusable workflow reference')).length,
+      3,
+      localInvalidErrs.join('\n'),
+    );
+    assert.equal(
+      localInvalidErrs.filter((e) => e.includes('local action reference')).length,
+      3,
+      localInvalidErrs.join('\n'),
+    );
   },
 );
 
@@ -1228,6 +1290,29 @@ await withFixture(
     const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
     assert.equal(errs.length, 1, `expected 1 extra case pattern error, got:\n${errs.join('\n')}`);
     assert.ok(errs[0].includes('extra entries not in on.push.paths-ignore: EXTRA.md'), errs[0]);
+  },
+);
+
+// 23e (cont). Direct vs nested doc glob semantics: Actions `docs/*` does not cross `/`
+// whereas shell `case docs/*)` does, so `paths-ignore: ['docs/*']` with `case docs/*)` must fail.
+await withFixture(
+  {
+    '.github/workflows/ci.yml': VALID_CI_WORKFLOW.replace(
+      "      - 'docs/**'",
+      "      - 'docs/*'",
+    ),
+  },
+  ({ root }) => {
+    const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+    assert.equal(errs.length, 2, `expected 2 parity errors for docs/* vs shell docs/*, got:\n${errs.join('\n')}`);
+    assert.ok(
+      errs.some((e) => e.includes('missing on.push.paths-ignore entries: docs/*')),
+      errs.join('\n'),
+    );
+    assert.ok(
+      errs.some((e) => e.includes('extra entries not in on.push.paths-ignore: docs/**')),
+      errs.join('\n'),
+    );
   },
 );
 

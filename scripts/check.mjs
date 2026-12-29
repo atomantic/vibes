@@ -1171,8 +1171,22 @@ export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.
 }
 
 // 9. Zero-dependency YAML parser and GitHub Actions workflow validator.
-const WORKFLOW_SHA_PIN_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+@[0-9a-f]{40}$/;
+const WORKFLOW_SHA_PIN_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_./-]+@[0-9a-f]{40}$/;
+const LOCAL_ACTION_USES_RE = /^\.\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/;
+const LOCAL_WORKFLOW_USES_RE = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.(?:yml|yaml)$/;
 const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)$/;
+
+function isValidLocalActionUses(ref) {
+  if (!LOCAL_ACTION_USES_RE.test(ref)) return false;
+  return !ref.slice(2).split('/').some((seg) => seg === '.' || seg === '..');
+}
+
+function isValidLocalWorkflowUses(ref) {
+  if (!LOCAL_WORKFLOW_USES_RE.test(ref)) return false;
+  const filename = ref.slice('./.github/workflows/'.length);
+  const stem = filename.replace(/\.(?:yml|yaml)$/, '');
+  return stem.length > 0 && stem !== '.' && stem !== '..';
+}
 
 function stripYamlInlineComment(text) {
   let inSingle = false;
@@ -1901,8 +1915,16 @@ function getYamlMapEntry(node, key) {
   return node.entries.get(key) || null;
 }
 
-function normalizePathIgnorePattern(pattern) {
-  return pattern.trim().replace(/^['"]|['"]$/g, '').replace(/\/\*\*$/, '/*');
+function normalizeWorkflowPathIgnorePattern(pattern) {
+  // In GitHub Actions `paths-ignore`, `*` does not cross `/` while `**` does,
+  // so preserve `dir/*` vs `dir/**` distinctly.
+  return pattern.trim().replace(/^['"]|['"]$/g, '');
+}
+
+function normalizeCasePathPattern(pattern) {
+  // In POSIX/bash `case`, `*` matches across `/`, so `dir/*` has recursive
+  // semantics equivalent to Actions `dir/**`.
+  return pattern.trim().replace(/^['"]|['"]$/g, '').replace(/\/\*+$/, '/**');
 }
 
 function extractFreshnessCasePatterns(script) {
@@ -1916,7 +1938,7 @@ function extractFreshnessCasePatterns(script) {
     const rawArm = m[1].trim();
     if (rawArm === '*') continue;
     for (const part of rawArm.split('|')) {
-      const norm = normalizePathIgnorePattern(part);
+      const norm = normalizeCasePathPattern(part);
       if (norm) patterns.push(norm);
     }
   }
@@ -1999,7 +2021,14 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
     const jobUses = getYamlMapValue(jobNode, 'uses');
     if (jobUses && jobUses.kind === 'scalar' && jobUses.value) {
       const ref = String(jobUses.value).trim();
-      if (!WORKFLOW_SHA_PIN_RE.test(ref)) {
+      if (ref.startsWith('./')) {
+        if (!isValidLocalWorkflowUses(ref)) {
+          onFail(
+            absFile,
+            `line ${jobUses.line}: local reusable workflow reference "${ref}" must be a safe "./.github/workflows/<file>.yml" or ".yaml" path without "@ref"`,
+          );
+        }
+      } else if (!WORKFLOW_SHA_PIN_RE.test(ref)) {
         onFail(absFile, `line ${jobUses.line}: action/workflow reference "${ref}" must be pinned to a 40-character lowercase hex commit SHA`);
       }
     }
@@ -2021,11 +2050,18 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
         freshnessStep = stepNode;
       }
 
-      // Validate step `uses:` SHA pinning
+      // Validate step `uses:` SHA pinning (remote actions) or safe relative path (local actions)
       const usesNode = getYamlMapValue(stepNode, 'uses');
       if (usesNode && usesNode.kind === 'scalar' && usesNode.value) {
         const ref = String(usesNode.value).trim();
-        if (!WORKFLOW_SHA_PIN_RE.test(ref)) {
+        if (ref.startsWith('./')) {
+          if (!isValidLocalActionUses(ref)) {
+            onFail(
+              absFile,
+              `line ${usesNode.line}: local action reference "${ref}" must be a safe "./<path>" relative path without ".." or "@ref"`,
+            );
+          }
+        } else if (!WORKFLOW_SHA_PIN_RE.test(ref)) {
           onFail(absFile, `line ${usesNode.line}: action reference "${ref}" must be pinned to a 40-character lowercase hex commit SHA`);
         }
       }
@@ -2077,7 +2113,7 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
     const ignoredPatterns = new Set();
     for (const item of pathsIgnoreEntry.value.items) {
       if (item && item.kind === 'scalar' && item.value) {
-        const norm = normalizePathIgnorePattern(String(item.value));
+        const norm = normalizeWorkflowPathIgnorePattern(String(item.value));
         if (norm) ignoredPatterns.add(norm);
       }
     }
