@@ -23,6 +23,9 @@ export class ObstacleIndex {
     this.surface = new Map();
     this.orbital = new Map();
     this.dynamic = [];
+    this.wildlife = [];
+    this._activeWildlife = [];
+    this._wildlifePassDepth = 0;
     // Re-entrancy-safe stack of stamp buffers (e.g. canStandAt -> floorAt ->
     // _supportAt or _shove -> canStandAt -> floorAt -> _supportAt).
     this._stamps = [new Uint32Array(this.length)];
@@ -32,7 +35,11 @@ export class ObstacleIndex {
     for (let slot = 0; slot < obstacles.length; slot++) {
       const o = obstacles[slot];
       if (!o) continue;
-      if (o.wildlife || o.frame || o.all) {
+      if (o.wildlife) {
+        this.wildlife.push(slot);
+        continue;
+      }
+      if (o.frame || o.all) {
         this.dynamic.push(slot);
         continue;
       }
@@ -87,10 +94,33 @@ export class ObstacleIndex {
     }
   }
 
+  // Collect active wildlife slots once per walk tick so repeated spatial
+  // queries avoid scanning dormant hulls. Safe to nest; always pair with
+  // endWildlifePass() in a finally block.
+  beginWildlifePass() {
+    if (this._wildlifePassDepth++ === 0) {
+      const source = this.source;
+      const wild = this.wildlife;
+      const active = this._activeWildlife;
+      active.length = 0;
+      for (let i = 0; i < wild.length; i++) {
+        const slot = wild[i];
+        if (source[slot].active !== false) active.push(slot);
+      }
+    }
+  }
+
+  endWildlifePass() {
+    if (this._wildlifePassDepth > 0 && --this._wildlifePassDepth === 0) {
+      this._activeWildlife.length = 0;
+    }
+  }
+
   // Point-radius query over static cells overlapped by [x-margin, x+margin] x
   // [z-margin, z+margin] in the active altitude realm(s), followed by dynamic
-  // obstacles. Returning `true` from `fn(o, slot)` stops iteration early.
-  forEachNear(x, z, margin, yMin, yMax, fn) {
+  // and (unless `skipWildlife`) active wildlife obstacles. Returning `true`
+  // from `fn(o, slot)` stops iteration early.
+  forEachNear(x, z, margin, yMin, yMax, fn, skipWildlife = false) {
     const source = this.source;
     const cx0 = Math.floor((x - margin) * INV_CELL);
     const cx1 = Math.floor((x + margin) * INV_CELL);
@@ -168,6 +198,25 @@ export class ObstacleIndex {
       const slot = dyn[i];
       if (fn(source[slot], slot) === true) return true;
     }
+    if (!skipWildlife) {
+      const wild = this._wildlifePassDepth > 0 ? this._activeWildlife : this.wildlife;
+      for (let i = 0; i < wild.length; i++) {
+        const slot = wild[i];
+        const o = source[slot];
+        if (o.active === false) continue;
+        if (!o.frame && o.y0 !== undefined && o.y1 !== undefined) {
+          if (o.y1 < yMin || o.y0 > yMax) continue;
+        }
+        if (o.r !== undefined && !o.frame && !o.all) {
+          const reach = o.r + margin;
+          if (reach < 0) continue;
+          const dx = x - o.x;
+          const dz = z - o.z;
+          if (dx * dx + dz * dz > reach * reach) continue;
+        }
+        if (fn(o, slot) === true) return true;
+      }
+    }
     return false;
   }
 
@@ -187,12 +236,20 @@ export class ObstacleIndex {
     const hasSurface = yMin < ABOARD_AT && this.surface.size > 0;
     const hasOrbital = yMax >= ABOARD_AT && this.orbital.size > 0;
 
-    // Test dynamic obstacles first so a close dynamic hit tightens `bestT`
-    // before DDA walks static cells.
+    // Test dynamic and active wildlife obstacles first so a close dynamic hit
+    // tightens `bestT` before DDA walks static cells.
     const dyn = this.dynamic;
     for (let i = 0; i < dyn.length; i++) {
       const slot = dyn[i];
       const next = visit(source[slot], slot, bestT);
+      if (next < bestT) bestT = next;
+    }
+    const wild = this._wildlifePassDepth > 0 ? this._activeWildlife : this.wildlife;
+    for (let i = 0; i < wild.length; i++) {
+      const slot = wild[i];
+      const o = source[slot];
+      if (o.active === false) continue;
+      const next = visit(o, slot, bestT);
       if (next < bestT) bestT = next;
     }
 

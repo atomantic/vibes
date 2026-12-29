@@ -10,10 +10,12 @@ conventions before changing code.
   run automatically on `npm install` via `prepare`). `.githooks/pre-commit`
   validates staged `.editorconfig` formatting across all non-binary text files
   (outside skipped directories), syntax-checks staged `.js`, `.mjs`, `.cjs`,
-  `.json`, `.webmanifest`, `.css`, and `.py` files via shared validators in
-  `scripts/check.mjs`, checks staged `*.sh` and `.githooks/*` scripts via
-  `sh -n`, and enforces executable mode (`100755`) on `.githooks/*` on POSIX
-  platforms. `.githooks/pre-push` enforces CI
+  `.json`, `.webmanifest`, `.css`, `.py`, `.yml`, and `.yaml` files via shared
+  validators in `scripts/check.mjs` (including `.github/workflows/` structure,
+  commit SHA pinning, inline `bash -n`, and `ci.yml` `paths-ignore` parity),
+  checks staged `*.sh` and `.githooks/*` scripts via `sh -n`, and enforces
+  executable mode (`100755`) on `.githooks/*` on POSIX platforms.
+  `.githooks/pre-push` enforces CI
   parity (`.github/workflows/ci.yml`) by running `npm run check`,
   `npm run verify:site`, and `npm test -- --suite all` before pushes to `main` (and
   `npm run check` plus `npm run verify:site` on non-`main` branches).
@@ -21,8 +23,10 @@ conventions before changing code.
 - Before pushing, run `npm run check` (dynamic root and nested JS/MJS/CJS
   syntax, ES module imports/exports, JSON/HTML assets, CSS, Python scripts and
   tests across the repo, `.githooks/` and `*.sh` shell scripts via `sh -n` plus
-  POSIX executable mode checks on `.githooks/*`,
-  `.editorconfig` formatting rules, and `sw.js` deploy marker),
+  POSIX executable mode checks on `.githooks/*`, `.github/` YAML syntax and
+  workflow validation (including SHA pinning, inline `bash -n`, and `ci.yml`
+  `paths-ignore` parity), `.editorconfig` formatting rules, and `sw.js` deploy
+  marker),
   `npm run verify:site`, and `npm test -- --suite all`; all three must pass (all three are
   enforced automatically by `.githooks/pre-push` on pushes to `main` when hooks
   are installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and

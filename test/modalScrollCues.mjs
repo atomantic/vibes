@@ -68,11 +68,21 @@ assert.match(html, /id="hubScrollHint"[^>]*class="hub-scroll-hint"/, 'missing mo
 
 // 3. CSS contract checks
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+assert.match(css, /\.hub-tab-step-prev\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1;/, 'left stepper must stay in the first column');
+assert.match(css, /\.hub-tabs\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;/, 'tab strip must stay in the middle column');
+assert.match(css, /\.hub-tab-step-next\s*\{[^}]*grid-column:\s*3;[^}]*grid-row:\s*1;/, 'right stepper must stay in the last column');
+assert.match(css, /\.hub-tabs-track\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;[^}]*grid-row:\s*2;/, 'scroll track must span the second row');
 assert.match(css, /\.codex-modal\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*z-index:\s*15;/s, '.codex-modal must be fixed inset: 0 z-index: 15');
 assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.panel,\s*\.codex-modal\s*\{\s*margin-top:\s*var\(--st\);/, '.codex-modal must not use margin-top: var(--st)');
 assert.match(css, /\.pause-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s, '.pause-card must bound height to viewport');
 assert.match(css, /\.pause-card\s+\.ctl-table\s*\{[^}]*overflow-y:\s*auto;/s, '#pauseControls must scroll internally');
 assert.match(css, /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.hub-foot\s+\.keys-only\s*\{\s*display:\s*none;\s*\}/s, '.hub-foot .keys-only must hide on narrow/coarse viewports');
+assert.match(css, /\.hub-tab-step-prev\s*\{[^}]*grid-column:\s*1;/s, '.hub-tab-step-prev must pin to grid-column 1');
+assert.match(css, /\.hub-tabs\s*\{[^}]*grid-column:\s*2;/s, '.hub-tabs must pin to grid-column 2');
+assert.match(css, /\.hub-tab-step-next\s*\{[^}]*grid-column:\s*3;/s, '.hub-tab-step-next must pin to grid-column 3');
+assert.match(css, /#app\s+\.hub-tabs\s+\.hub-tab:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/s, '.hub-tab:focus-visible must use an inset -2px outline-offset');
+assert.match(css, /\.hub-scroll-hint\s*\{[^}]*display:\s*inline-flex;/s, '.hub-scroll-hint must default to display: inline-flex for desktop and mobile');
+assert.match(css, /\.hub-scroll-hint\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/s, '.hub-scroll-hint[hidden] must remain hidden');
 assert.match(css, /\.scroll-fade\.fade-top\s*\{[^}]*--fade-top:/, '.scroll-fade.fade-top must define --fade-top');
 assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll-fade.fade-bottom must define --fade-bottom');
 

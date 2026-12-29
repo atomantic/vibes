@@ -98,4 +98,180 @@ assert.equal(nonpersistent.items.length, 0, 'persist false ignores storage event
 assert.equal(store.get('solistation-base-v1'), beforeNonpersistentEvent, 'persist false leaves storage unchanged');
 assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not write during storage sync');
 
+// Dismantle (remove) updates items, mesh group, and storage immediately.
+{
+  const b1 = new BaseBuilder(new THREE.Scene(), { persist: true });
+  b1.clearAll();
+  const d1 = b1.deploy('beacon', new THREE.Vector3(10, 0, 10));
+  const d2 = b1.deploy('pylon', new THREE.Vector3(20, 0, 20));
+  assert.equal(b1.items.length, 2);
+  assert.equal(b1.remove('missing-id'), null, 'unknown id returns null');
+  const removed = b1.remove(d1.id);
+  assert.equal(removed, d1, 'remove returns the dismantled device');
+  assert.equal(b1.items.length, 1);
+  assert.equal(b1.items[0].id, d2.id);
+  assert.equal(d1.mesh.parent, null, 'removed mesh is detached from group');
+  assert.deepEqual(JSON.parse(store.get('solistation-base-v1')).map((x) => x.kind), ['pylon'], 'dismantle persists immediately');
+  b1.clearAll();
+}
+
+// 12-device cap never silently evicts; explicit replaceOldest replaces the oldest only when affordable.
+{
+  const capBuilder = new BaseBuilder(new THREE.Scene(), { persist: false });
+  const capInv = { ferrite: 500, quartz: 100, beryl: 100, sungold: 100 };
+  const capPack = {
+    count: (it) => capInv[it] || 0,
+    drop: (it, q) => { capInv[it] -= q; },
+  };
+  for (let i = 0; i < capBuilder.maxItems; i++) {
+    assert.ok(capBuilder.deploy('beacon', new THREE.Vector3(i * 5, 0, 0), capPack));
+  }
+  const oldestId = capBuilder.items[0].id;
+  const ferriteAtCap = capInv.ferrite;
+  assert.equal(capBuilder.items.length, 12);
+  assert.equal(capBuilder.deploy('pylon', new THREE.Vector3(99, 0, 0), capPack), null, 'deploy at cap without replaceOldest returns null');
+  assert.equal(capBuilder.items.length, 12);
+  assert.equal(capBuilder.items[0].id, oldestId, 'oldest device is not silently evicted');
+  assert.equal(capInv.ferrite, ferriteAtCap, 'resources are not deducted when blocked by cap');
+
+  // Even with replaceOldest, an unaffordable deploy does not evict the oldest device.
+  capInv.ferrite = 0;
+  assert.equal(capBuilder.deploy('pylon', new THREE.Vector3(99, 0, 0), capPack, { replaceOldest: true }), null);
+  assert.equal(capBuilder.items[0].id, oldestId, 'unaffordable replaceOldest preserves oldest device');
+
+  // With sufficient resources and replaceOldest: true, oldest device is replaced.
+  capInv.ferrite = 100;
+  const replaced = capBuilder.deploy('pylon', new THREE.Vector3(99, 0, 0), capPack, { replaceOldest: true });
+  assert.ok(replaced && replaced.kind === 'pylon', 'replaceOldest deploys new tech');
+  assert.equal(capBuilder.items.length, 12);
+  assert.notEqual(capBuilder.items[0].id, oldestId, 'oldest device was replaced');
+  assert.equal(capInv.ferrite, 80, 'pylon ferrite cost deducted');
+}
+
+// Auto-Harvester holds its ready cycle when pack is full and throttles pack-full alerts.
+{
+  const harvestBuilder = new BaseBuilder(new THREE.Scene(), { persist: false });
+  const rig = harvestBuilder.deploy('miner', new THREE.Vector3(0, 0, 0));
+  rig.timer = 17.9;
+  let roomQuartz = 0;
+  let roomSungold = 0;
+  let harvestCount = 0;
+  let fullAlerts = 0;
+  const fullPack = {
+    room: (it) => (it === 'quartz' ? roomQuartz : it === 'sungold' ? roomSungold : 0),
+    add: (it, q) => {
+      const avail = it === 'quartz' ? roomQuartz : it === 'sungold' ? roomSungold : 0;
+      const took = Math.min(q, avail);
+      if (it === 'quartz') roomQuartz -= took;
+      if (it === 'sungold') roomSungold -= took;
+      return took;
+    },
+  };
+  const walkControls = { mode: 'walk', pos: new THREE.Vector3(2, 0, 0) };
+  harvestBuilder.update(0.2, 1.0, {
+    controls: walkControls,
+    pack: fullPack,
+    onHarvest: () => { harvestCount++; },
+    onPackFull: () => { fullAlerts++; },
+  });
+  assert.equal(harvestCount, 0, 'no harvest when pack is full');
+  assert.equal(fullAlerts, 1, 'onPackFull fires once when passing a ready miner with a full pack');
+  assert.equal(rig.timer, 18, 'miner timer holds at ready (18s) instead of resetting');
+
+  // Subsequent ticks inside cooldown do not spam onPackFull.
+  harvestBuilder.update(1.0, 2.0, {
+    controls: walkControls,
+    pack: fullPack,
+    onHarvest: () => { harvestCount++; },
+    onPackFull: () => { fullAlerts++; },
+  });
+  assert.equal(fullAlerts, 1, 'onPackFull is throttled during cooldown');
+  assert.equal(rig.timer, 18, 'miner timer stays ready');
+
+  // After cooldown expires, onPackFull can notify again.
+  harvestBuilder.update(12.0, 14.0, {
+    controls: walkControls,
+    pack: fullPack,
+    onHarvest: () => { harvestCount++; },
+    onPackFull: () => { fullAlerts++; },
+  });
+  assert.equal(fullAlerts, 2, 'onPackFull fires again after cooldown expires');
+
+  // Freeing space lets the held cycle harvest immediately on next pass.
+  roomQuartz = 10;
+  roomSungold = 10;
+  harvestBuilder.update(0.1, 14.1, {
+    controls: walkControls,
+    pack: fullPack,
+    onHarvest: () => { harvestCount++; },
+    onPackFull: () => { fullAlerts++; },
+  });
+  assert.equal(harvestCount, 1, 'held cycle harvests immediately once pack has room');
+  assert.equal(rig.timer, 0, 'timer resets after successful harvest');
+}
+
+// Cross-tab cap confirmation: stale expectedOldestId after replace/reorder never spends or evicts unconsented tech.
+{
+  const tabA = new BaseBuilder(new THREE.Scene(), { persist: true });
+  tabA.clearAll();
+  const invA = { ferrite: 500, quartz: 500, beryl: 500, sungold: 500 };
+  const packA = {
+    count: (it) => invA[it] || 0,
+    drop: (it, q) => { invA[it] -= q; return q; },
+  };
+  const first = tabA.deploy('beacon', new THREE.Vector3(0, 0, 0), packA);
+  const second = tabA.deploy('miner', new THREE.Vector3(10, 0, 0), packA);
+  for (let i = 2; i < tabA.maxItems; i++) {
+    assert.ok(tabA.deploy('pylon', new THREE.Vector3(i * 10, 0, 0), packA));
+  }
+  const tabB = new BaseBuilder(new THREE.Scene(), { persist: true });
+  assert.equal(tabB.items.length, 12);
+  const confirmedOldId = tabA.items[0].id;
+  assert.equal(confirmedOldId, first.id);
+
+  // Another tab dismantles the oldest beacon and deploys a jumppad (roster stays at 12, oldest is now miner).
+  assert.ok(tabB.remove(tabB.items[0].id));
+  assert.ok(tabB.deploy('jumppad', new THREE.Vector3(200, 0, 0)));
+  assert.equal(tabB.items.length, 12);
+  assert.equal(tabB.items[0].kind, 'miner');
+
+  // Late confirmation in tabA with stale expectedOldestId must fail without spending or evicting the miner.
+  const ferriteBefore = invA.ferrite;
+  const quartzBefore = invA.quartz;
+  const rejected = tabA.deploy('pylon', new THREE.Vector3(300, 0, 0), packA, {
+    replaceOldest: true,
+    expectedOldestId: confirmedOldId,
+  });
+  assert.equal(rejected, null, 'stale expectedOldestId is rejected after storage sync');
+  assert.equal(invA.ferrite, ferriteBefore, 'ferrite is not spent on stale expectedOldestId');
+  assert.equal(invA.quartz, quartzBefore, 'quartz is not spent on stale expectedOldestId');
+  assert.equal(tabA.items.length, 12, 'roster remains at cap');
+  assert.equal(tabA.items[0].id, second.id, 'unconsented miner is preserved as current oldest');
+
+  // Reordering storage externally also rejects stale expectedOldestId.
+  const currentOldId = tabA.items[0].id;
+  const stored = JSON.parse(store.get('solistation-base-v1'));
+  const reordered = [stored[1], stored[0], ...stored.slice(2)];
+  store.set('solistation-base-v1', JSON.stringify(reordered));
+  assert.equal(
+    tabA.deploy('beacon', new THREE.Vector3(310, 0, 0), packA, { replaceOldest: true, expectedOldestId: currentOldId }),
+    null,
+    'externally reordered roster rejects stale expectedOldestId',
+  );
+  assert.equal(invA.ferrite, ferriteBefore, 'no resources spent when roster was reordered');
+  assert.equal(tabA.items[0].kind, 'pylon', 'tabA synced to the reordered oldest device');
+
+  // Reconfirming with the fresh oldest ID succeeds cleanly.
+  const freshOldId = tabA.items[0].id;
+  const accepted = tabA.deploy('beacon', new THREE.Vector3(320, 0, 0), packA, {
+    replaceOldest: true,
+    expectedOldestId: freshOldId,
+  });
+  assert.ok(accepted && accepted.kind === 'beacon', 'reconfirmed expectedOldestId deploys cleanly');
+  assert.equal(tabA.items.length, 12);
+  assert.notEqual(tabA.items[0].id, freshOldId, 'confirmed oldest device was replaced');
+  assert.equal(invA.ferrite, ferriteBefore - TECH_RECIPES.beacon.cost.ferrite, 'cost deducted once on confirmed replace');
+  tabA.clearAll();
+}
+
 console.log('baseBuild: deployable beacons, shield pylons, auto-harvesters, jump-pads & cross-tab persistence passed');

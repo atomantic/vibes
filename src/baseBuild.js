@@ -137,24 +137,30 @@ export class BaseBuilder {
     }
   }
 
+  get maxItems() { return MAX_ITEMS; }
+
   canAfford(kind, pack) {
     const r = TECH_RECIPES[kind];
     if (!r || !pack) return false;
     return Object.entries(r.cost).every(([it, qty]) => (pack.count?.(it) ?? 0) >= qty);
   }
 
-  deploy(kind, pos, pack = null) {
+  deploy(kind, pos, pack = null, { replaceOldest = false, expectedOldestId = null } = {}) {
     const r = TECH_RECIPES[kind];
     if (!r) return null;
     this.syncFromStorage();
+    if (this.items.length >= MAX_ITEMS) {
+      if (!replaceOldest) return null;
+      if (expectedOldestId != null && this.items[0]?.id !== expectedOldestId) return null;
+    }
     if (pack) {
+      pack.codex?.syncFromStorage?.();
       if (!this.canAfford(kind, pack)) return null;
       for (const [it, qty] of Object.entries(r.cost)) {
         if (typeof pack.drop === 'function') pack.drop(it, qty);
         else pack.take?.(it, qty);
       }
     }
-    // Enforce cap cleanly by recycling oldest if > MAX_ITEMS
     if (this.items.length >= MAX_ITEMS) {
       const old = this.items.shift();
       this.group.remove(old.mesh);
@@ -167,11 +173,22 @@ export class BaseBuilder {
     return rec;
   }
 
+  remove(id) {
+    this.syncFromStorage();
+    const idx = this.items.findIndex((item) => item.id === id);
+    if (idx === -1) return null;
+    const [removed] = this.items.splice(idx, 1);
+    this.group.remove(removed.mesh);
+    this._save();
+    this.onEvent?.('remove', removed);
+    return removed;
+  }
+
   _buildItem(kind, x, z) {
     const pos = new THREE.Vector3(x, this.ground(x, z), z);
     const mesh = buildTechMesh(kind, this.mats);
     mesh.position.copy(pos);
-    return { id: `${kind}-${this._nextId++}`, kind, pos, mesh, timer: 0 };
+    return { id: `${kind}-${this._nextId++}`, kind, pos, mesh, timer: 0, fullCool: 0 };
   }
 
   _save() {
@@ -227,7 +244,7 @@ export class BaseBuilder {
     }
   }
 
-  update(dt, t, { visible = true, controls = null, gear = null, rover = null, pack = null, onLaunch = null, onHarvest = null } = {}) {
+  update(dt, t, { visible = true, controls = null, gear = null, rover = null, pack = null, onLaunch = null, onHarvest = null, onPackFull = null } = {}) {
     this.group.visible = visible;
     if (!visible || dt <= 0) return;
     if (this._padCool > 0) this._padCool = Math.max(0, this._padCool - dt);
@@ -239,6 +256,7 @@ export class BaseBuilder {
         if (o.kind === 'jumppad') spin.position.y = 0.55 + ((t * 1.1) % 1) * 1.3;
         else spin.rotation.y = t * (o.kind === 'miner' ? 4.5 : 1.4);
       }
+      if (o.kind === 'miner' && o.fullCool > 0) o.fullCool = Math.max(0, o.fullCool - dt);
       if (!refPos) continue;
       const d = Math.hypot(refPos.x - o.pos.x, refPos.z - o.pos.z);
       const pylonR = 16 * (gear?.skillMods?.pylonRangeMul || 1);
@@ -249,13 +267,29 @@ export class BaseBuilder {
           controls.dashCharges = Math.min(controls.dashMax ?? 2, (controls.dashCharges ?? 0) + dt * 0.7);
         }
       } else if (o.kind === 'miner') {
-        o.timer += dt;
+        o.timer = Math.min(18, o.timer + dt);
         if (o.timer >= 18 && d < 12 && pack) {
-          o.timer = 0;
           const mult = gear?.skillMods?.yieldMul || 1;
-          const q = pack.add('quartz', Math.round(5 * mult));
-          const g = pack.add('sungold', Math.round(5 * mult));
-          if (q || g) onHarvest?.({ quartz: q, sungold: g }, o);
+          const want = Math.round(5 * mult);
+          const qRoom = typeof pack.room === 'function' ? pack.room('quartz') : want;
+          const gRoom = typeof pack.room === 'function' ? pack.room('sungold') : want;
+          if (qRoom <= 0 && gRoom <= 0) {
+            if ((o.fullCool || 0) <= 0) {
+              o.fullCool = 12;
+              onPackFull?.(o);
+            }
+          } else {
+            const q = pack.add('quartz', want);
+            const g = pack.add('sungold', want);
+            if (q || g) {
+              o.timer = 0;
+              o.fullCool = 0;
+              onHarvest?.({ quartz: q, sungold: g }, o);
+            } else if ((o.fullCool || 0) <= 0) {
+              o.fullCool = 12;
+              onPackFull?.(o);
+            }
+          }
         }
       } else if (o.kind === 'jumppad' && this._padCool <= 0) {
         if (controls?.mode === 'walk' && d < 2.1 && Math.abs(refPos.y - o.pos.y) < 1.6) {
