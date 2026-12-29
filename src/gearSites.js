@@ -24,9 +24,9 @@ export const PODS = [
 ].map((p, i) => ({ yaw: i * 1.7, ...p }));
 
 export const VAULTS = [
-  { id: 'vault-road', x: 124, z: -160 },
-  { id: 'vault-north', x: 28, z: -226 },
-  { id: 'vault-west', x: -92, z: 8 },
+  { id: 'vault-road', x: 124, z: -160, name: 'Road Vault' },
+  { id: 'vault-north', x: 28, z: -226, name: 'North Vault' },
+  { id: 'vault-west', x: -92, z: 8, name: 'West Vault' },
   { id: 'vault-sovereign', x: -168, z: -210, boss: true, name: 'Sovereign Vault', fresh: true },
 ];
 

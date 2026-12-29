@@ -25,10 +25,11 @@ import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverl
 import { performPhotoCapture } from './notifications.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
-import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, validateCodexBackup } from './codex.js';
+import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
 import { ScreenManager, createWorldScreens } from './screens.js';
 import { Interactables } from './interact.js';
+import { signalTint } from './field.js';
 import { LivingWorld } from './life.js';
 import { MissionManager, CHAPTERS, buildTitleSummary } from './missions.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
@@ -201,7 +202,7 @@ let kitHinted = false, toolHinted = null, songHinted = false;
 let slideJumpHinted = false;
 let arrowHinted = false; // whether the player knows that a tap on an arrow turns to it
 let summaryIn = 0; // seconds until the summary of a finished campaign comes up
-let litFor = null; // the daylight the rover's headlights were last set for
+let litFor = null; // vehicle and daylight state last used by automatic headlights
 let nextTask = null, goalText = '';
 let firstEntry = false; // true until the expedition is first entered
 let expeditionGen = 0; // increments on expedition reset/replay/title return/external clear to cancel stale async actions
@@ -375,6 +376,7 @@ function setRealm(camY) {
     && Math.hypot(camera.position.x, camera.position.z) < STATION_LIGHT_RANGE;
   for (const dr of room.doors) dr.mesh.visible = bayVis;
   pod.holo.visible = bayVis;
+  if (!outVis && outside.group.visible) interactables?.clearSignals();
   outside.group.visible = outVis;
   outside.skyRig.visible = home && (!surfaceVis || outVis);
   roverParts.group.visible = outVis;
@@ -703,6 +705,9 @@ function nearSpeeder(maxDist = 5.0) {
 function activeGroundVehicle() {
   return controls?.vehicle === speeder && speeder ? speeder : rover;
 }
+function surveyPosition() {
+  return controls?.mode === 'drive' ? activeGroundVehicle().group.position : controls?.pos;
+}
 function enterSpeeder() {
   const gen = beginPendingAction();
   if (!speeder) {
@@ -1018,7 +1023,8 @@ function drawMap() {
   }
   const aboard = controls.pos.y > ABOARD_AT;
   worldMap.draw({
-    player: aboard ? (starship?.center ?? _orbitCenterFallback) : controls.pos, yaw: controls.mode === 'ride' ? (leviathan?.yaw ?? 0) - Math.PI / 2 : controls.mode === 'drive' && rover ? yawFacing(rover.forward) : controls.mode === 'fly' && shuttle ? yawFacing(shuttle.forward) : controls.yaw,
+    player: aboard ? (starship?.center ?? _orbitCenterFallback) : surveyPosition(),
+    yaw: controls.mode === 'ride' ? (leviathan?.yaw ?? 0) - Math.PI / 2 : controls.mode === 'drive' ? yawFacing(activeGroundVehicle().forward) : controls.mode === 'fly' && shuttle ? yawFacing(shuttle.forward) : controls.yaw,
     rover: roverParts.group.position, shuttle: ship.group.position, codex, names: MILESTONES,
     herd: fauna?.herd.members ?? [], flock: fauna?.flock.members ?? [], warren: fauna?.warren.home ?? null, leviathan, wardens, pinned: codex.pinnedWaypoint,
   });
@@ -1158,6 +1164,21 @@ function fallbackPrompt() {
   return null;
 }
 
+function surveyPulse(origin, samples, sites = []) {
+  const surface = !reducedMotion && (controls.mode === 'drive' || inOpen());
+  const pingTargets = sites.map((s) => ({ ...s, tint: 0xffc677 }));
+  for (const c of samples) {
+    if (pingTargets.length >= 6) break;
+    pingTargets.push({
+      x: c.x, y: c.y, z: c.z, typeIndex: c.typeIndex, index: c.index, fresh: c.fresh,
+      tint: signalTint(c.typeIndex), bearing: new THREE.Vector3(c.x, c.y + 1.4, c.z),
+    });
+  }
+  navPingedUntil = performance.now() + 8000;
+  interactables.triggerPulse(origin, { surface, pingTargets });
+  meadow?.ripple(origin.x, origin.z);
+}
+
 function triggerRadarPulse() {
   if (!controls || fade) return;
   const aboard = camera.position.y > ABOARD_AT;
@@ -1192,13 +1213,10 @@ function triggerRadarPulse() {
     return;
   }
 
-  // On Serath: ping up to 6 nearest unscanned crystal clusters with temporary sky pillars!
-  const origin = controls.mode === 'drive' ? rover.group.position : controls.pos;
-  const unscanned = outside.crystals
-    .filter((c) => !codex.crystals.has(c.index))
-    .map((c) => ({ ...c, dist: Math.hypot(c.x - origin.x, c.z - origin.z) }))
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, 6);
+  const origin = surveyPosition();
+  const unscanned = radarSamples(outside.crystals, codex, origin);
+  const first = unscanned[0];
+  const lead = first && `${first.fresh ? 'NEW · ' : ''}${crystalName(first.typeIndex)} ${metres(first.dist)}`;
 
   // Rover Exocraft Geoscan Radar reaches 360 m for Vaults, Salvage Pods & Frontier Wonders!
   if (controls.mode === 'drive') {
@@ -1216,22 +1234,19 @@ function triggerRadarPulse() {
       ...GEYSER_SITES.map((g) => ({ x: g.x, y: groundHeight(g.x, g.z), z: g.z, name: g.name })),
     ].map((w) => ({ ...w, dist: Math.hypot(w.x - origin.x, w.z - origin.z) })).filter((w) => w.dist <= 360).sort((a, b) => a.dist - b.dist);
     if (wonders[0]) geoTargets.push(wonders[0]);
-    const pillars = [...geoTargets, ...unscanned].slice(0, 6);
-    interactables.triggerPulse(origin, { space: false, pingTargets: pillars });
-    meadow?.ripple(origin.x, origin.z);
+    surveyPulse(origin, unscanned, geoTargets);
     const tags = [];
     if (cache) tags.push(`Cache ${Math.round(Math.hypot(cache.x - origin.x, cache.z - origin.z))} m`);
     if (nearestVault) tags.push(`${nearestVault.name} ${Math.round(nearestVault.dist)} m`);
     if (wonders[0]) tags.push(`${wonders[0].name} ${Math.round(wonders[0].dist)} m`);
-    if (unscanned[0]) tags.push(`Crystal ${Math.round(unscanned[0].dist)} m`);
+    if (lead) tags.push(lead);
     ui.flash(tags.length ? `Exocraft Geoscan · ${tags.join(' · ')}` : 'Exocraft Geoscan · sector clear within 360 m');
     return;
   }
 
   // The nearest unopened locker or salvage pod always gets one of the pillars.
   const cache = gear?.nearestCache(origin, 90);
-  interactables.triggerPulse(origin, { space: false, pingTargets: cache ? [cache, ...unscanned.slice(0, 5)] : unscanned });
-  meadow?.ripple(origin.x, origin.z);
+  surveyPulse(origin, unscanned, cache ? [cache] : []);
   // Crystals within hearing answer the pulse with a resonant shimmer pitched to
   // their species frequency — the radar is a question; the crystals answer it.
   // Hearing range matches the crystal hum's 40 m, so a marked cluster is only
@@ -1249,7 +1264,7 @@ function triggerRadarPulse() {
   if (controls.mode === 'fly' && !shuttle.landed && !codex.milestones.has('relay')) {
     ui.flash(`Ground radar · climb above ${SPACE_AT + 100} m into the orbital belt, then press Q to locate Relay KSO-R4 (now at ${Math.round(shuttle.group.position.y)} m)`);
   } else if (unscanned.length) {
-    ui.flash(`Radar pulse · ${unscanned.length} crystal signatures marked · nearest ${Math.round(unscanned[0].dist)} m`);
+    ui.flash(`Radar · ${lead}`);
   } else {
     ui.flash('Radar pulse · all Serath crystal signatures catalogued!');
   }
@@ -1365,8 +1380,10 @@ function tap(x, y) {
   const { left, top, width, height } = canvas.getBoundingClientRect();
   tapRay.setFromCamera(tapAt.set((x - left) / width * 2 - 1, 1 - (y - top) / height * 2), camera);
   const marker = ui.markerAt(x, y);
-  // an arrow at the edge covers whatever is behind it
-  const item = marker?.edge ? null : interactables.pick(tapRay.ray, reach());
+  // An edge arrow or a survey label owns its tap. A nearby crystal behind
+  // the next return would otherwise steal the tap and scan itself again.
+  const turn = marker && (marker.edge || marker.id === 'crystal' || marker.id.startsWith('crystal-'));
+  const item = turn ? null : interactables.pick(tapRay.ray, reach());
   if (!item && !marker && !ui.onPrompt(x, y)) return;
   ui.tapRing(x, y);
   if (item) interactables.trigger(item);
@@ -2818,6 +2835,9 @@ function resetExpedition() {
   intro?.stop();
   dawn?.stop();
   comms?.reset();
+  interactables?.clearSignals();
+  navPingedUntil = 0;
+  if (controls) controls.echoTime = 0;
   codex.reset();
   kitHud?.clearPackUndo?.();
   if (crew) wakeCrew();
@@ -3176,6 +3196,7 @@ function switchField(system) {
   spaceMiner.combat = system ? null : spaceCombat;
   shuttle.asteroids = system ? deepSpace.solids : [...space.asteroids, spaceCombat.flagship.mesh];
   shuttle.goal = null;
+  interactables?.clearSignals();
   navPingedUntil = 0;
   refreshProgress();
   updateGoal();
@@ -3332,7 +3353,7 @@ function goTo(dest) {
     leaveVehicle();
   }
   if (controls.mode === 'fly' && !shuttle.landed && dest !== 'fly') { ui.flash(deepSpace?.active ? wayHomeText() : 'Land the shuttle first'); return; }
-  if (controls.mode === 'drive') { rover.park(); ui.setRoverGauge(null); }
+  if (controls.mode === 'drive') { activeGroundVehicle().park(); ui.setRoverGauge(null); }
 
   const aboard = controls.pos.y > ABOARD_AT;
   const aboardDests = new Set(['starship', 'bridge', 'engineering', 'hydroponics', 'flightDeck']);
@@ -3352,6 +3373,8 @@ function goTo(dest) {
   const gen = beginPendingAction();
 
   const teleport = () => {
+    interactables?.clearSignals();
+    navPingedUntil = 0;
     if (controls.mode === 'drive' || controls.mode === 'fly') controls.setMode('walk');
     settings.mode = 'walk';
     ui.sync();
@@ -3441,7 +3464,7 @@ function getWaypoints() {
     ...(starship?.docking ? [{ id: 'shearwater', label: 'SHEARWATER', pos: starship.docking.corridorCenter, kind: 'poi', realm: 'space' }] : []),
   ];
   // Add nearest unscanned crystal cluster on Serath
-  const ref = controls.mode === 'drive' ? rover.group.position : controls.pos;
+  const ref = surveyPosition();
   let best = null, bestD = Infinity;
   for (const c of outside.crystals) {
     if (codex.crystals.has(c.index)) continue;
@@ -3927,13 +3950,30 @@ function registerWorldInteractables() {
       id: `crystal-${c.index}`,
       pos: new THREE.Vector3(c.x, c.y + 1.4, c.z),
       radius: 2.2, maxDist: 11.5, realm: 'surface', modes: ['walk', 'drive'],
-      get label() { return codex.crystals.has(c.index) ? 'RE-SCAN CRYSTAL RESONANCE' : 'SCAN CRYSTAL SPECIMEN'; },
+      get label() {
+        const verb = codex.crystals.has(c.index) ? 'RE-SCAN' : codex.crystalTypes.has(CRYSTAL_TYPES[c.typeIndex].id) ? 'SCAN' : 'SCAN NEW';
+        return `${verb} · ${crystalName(c.typeIndex)}`;
+      },
       action: 'SCAN',
       onInteract: () => {
         const res = codex.scanCrystal(c.index, c.typeIndex);
         const pitch = 0.85 + (c.typeIndex % 5) * 0.12;
         sound.play('scan', { gain: 0.85, pitch });
-        interactables.triggerScanBeam(new THREE.Vector3(c.x, c.y, c.z), c.isCyan ? 0x8ef4ff : 0xffa6e6);
+        const point = new THREE.Vector3(c.x, c.y, c.z);
+        interactables.triggerScanBeam(point, signalTint(c.typeIndex));
+        if (res.isNewCluster) {
+          // Relay the signal from the specimen. A re-scan cannot farm energy.
+          surveyPulse(point, radarSamples(outside.crystals, codex, point));
+          if (controls.mode === 'drive') {
+            const veh = activeGroundVehicle();
+            veh.boostFuel = 1;
+            veh.boostLock = false;
+            veh.boostRegenDelay = 0;
+            ui.showStyle('RESONANCE', 'BOOST REFILLED', 'cyan');
+          } else if (controls.chargeEcho()) {
+            ui.showStyle('ECHO DASH', 'JUMP THEN DASH · FREE BURST', 'cyan');
+          }
+        }
         screenMgr.markAllDirty();
         if (!res.isNewType && !res.isNewCluster) {
           ui.flash(`Harmonic signature confirmed: ${res.type.name} (${res.type.band})`);
@@ -4403,10 +4443,10 @@ async function build() {
       else controls.jump();
     },
     onLamp: () => {
-      if (controls?.mode === 'drive' && rover) {
-        const on = rover.toggleHeadlights();
+      if (controls?.mode === 'drive' && activeGroundVehicle()) {
+        const veh = activeGroundVehicle(), on = veh.toggleHeadlights();
         sound.play('chime', { gain: 0.5, pitch: on ? 1.2 : 0.8 });
-        ui.flash(on ? 'Rover headlights ON' : 'Rover headlights OFF');
+        ui.flash(`${veh.isSpeeder ? 'Speeder' : 'Rover'} headlights ${on ? 'ON' : 'OFF'}`);
         return on;
       }
       return toggleHelmetLamp();
@@ -4937,7 +4977,7 @@ async function build() {
       baseBuild?.syncFromStorage?.();
       const items = baseBuild?.items ?? [];
       const maxItems = baseBuild?.maxItems ?? 12;
-      const playerPos = controls?.mode === 'drive' && rover ? rover.group.position : controls?.pos ?? null;
+      const playerPos = surveyPosition() ?? null;
       if (!inOpen() || camera.position.y >= SPACE_AT || deepSpace?.active) {
         return {
           canDeploy: false,
@@ -5083,6 +5123,11 @@ async function build() {
   controls.onExo = (ev, data) => {
     if (ev === 'dash') {
       exoFx?.triggerDash(data.pos, data.dirX, data.dirZ);
+      if (data.echo) {
+        exoFx?.triggerSlam(data.pos, 0.7);
+        const gain = Math.min(2, 5 - controls.parkourFlow);
+        ui.showStyle('ECHO DASH', gain > 0 ? `+${gain} FLOW` : 'MAX FLOW', 'cyan');
+      }
       sound.play('exoDash', { gain: 0.72, pitch: data.airborne ? 1.12 : 1 });
       gamepad?.rumble(0.28, 0.55, 95);
     } else if (ev === 'slideStart') {
@@ -5914,7 +5959,7 @@ function goalsFor(task) {
     case 't_drone': return life.drones.filter((d) => d.realm === (controls.pos.y > ABOARD_AT ? 'aboard' : 'surface')).map((d) => place(`drone-${d.id}`, d.id === 'pip' ? pip.name : d.name));
     case 't_out': return [{ id: 'outside', name: 'AIRLOCK', zone: 'outdoors', pos: { x: (AIRLOCK.x0 + AIRLOCK.x1) / 2, y: -1.4, z: AIRLOCK.rampEnd } }];
     case 't_crystals': // of a kind that is still missing
-      return outside.crystals.filter((c) => !codex.crystalTypes.has(CRYSTAL_TYPES[c.typeIndex % CRYSTAL_TYPES.length].id)).map((c) => place(`crystal-${c.index}`, 'CRYSTAL'));
+      return outside.crystals.filter((c) => !codex.crystalTypes.has(CRYSTAL_TYPES[c.typeIndex].id)).map((c) => place(`crystal-${c.index}`, `NEW ${crystalName(c.typeIndex)}`));
     case 't_survey': return outside.landmarks.filter((lm) => !codex.milestones.has(lm.milestone)).map((lm) => place(lm.interact.id, 'LANDMARK'));
     case 't_toy': {
       const gate = circuit.gates[circuit.active ? circuit.nextIndex : 0];
@@ -5958,7 +6003,7 @@ function findWay() {
   const pin = codex.pinnedWaypoint, flying = mode === 'fly' && shuttle ? shuttle.group.position : null;
   if (pin && !(flying && pin.startsWith('gear:')) && (flying || mode === 'drive' || mode === 'ride' || (mode === 'walk' && openAir(controls.zone) === 'outdoors'))) {
     const wp = getWaypoints().find((w) => w.id === pin);
-    if (wp && (flying || wp.pos.y < SPACE_AT)) pinned = { id: pin, name: pin === 'crystal' ? 'CRYSTAL' : wp.label, pos: wp.pos, dist: gap(flying ?? pos, wp.pos) };
+    if (wp && (flying || wp.pos.y < SPACE_AT)) pinned = { id: pin, name: pin === 'crystal' ? 'CRYSTAL' : wp.label, pos: wp.pos, dist: gap(flying ?? surveyPosition(), wp.pos) };
   }
   if (mode === 'eva') {
     way = eva?.wayFrom(pos) ?? null;
@@ -5975,7 +6020,7 @@ function findWay() {
     return;
   }
   if (!['walk', 'drive', 'ride'].includes(mode)) return;
-  const from = mode === 'drive' ? rover.group.position : pos, zone = mode === 'walk' ? openAir(controls.zone) : 'outdoors';
+  const from = surveyPosition(), zone = mode === 'walk' ? openAir(controls.zone) : 'outdoors';
   const found = router.find(zone, from, side ?? goalsFor(nextTask));
   if (!found) return;
   way = nextStop(from, found);
@@ -6020,12 +6065,21 @@ function updateNavMarkers(now) {
   const inCombat = orbital && Boolean(spaceCombat?.flagship.engaged);
   if (wanted && !inCombat) add(way);
   add(pinned);
+  if (!flying && !intro.running && (controls.mode === 'drive' || controls.mode === 'ride' || controls.canDrop)) {
+    // The pulse lends a single bearing, never a cloud of six overlapping
+    // labels. Steering it doesn't overwrite a deliberately pinned landmark.
+    const b = interactables.pingBeacons.find((p) => p.mesh.visible && p.target?.typeIndex != null && !codex.crystals.has(p.target.index));
+    if (b) {
+      const c = b.target;
+      add({ id: `crystal-${c.index}`, name: `${c.fresh ? 'NEW ' : ''}${crystalName(c.typeIndex)}`, pos: c.bearing, kind: 'crystal' });
+    }
+  }
   if (orbital && !inCombat) orbitalTargets().forEach(add);
   marked.clear();
   for (const t of targets) marked.set(t.id, t.pos);
   if (!targets.length) { ui.updateNavMarkers([]); return; }
   const w = window.innerWidth, h = window.innerHeight;
-  const from = flying ? shuttle.group.position : controls.pos;
+  const from = flying ? shuttle.group.position : surveyPosition();
   const markers = [];
   for (const t of targets) {
     const near = gap(from, t.pos), dist = t.dist ?? near;
@@ -6090,7 +6144,7 @@ function updateSurface(dt, t) {
   _faunaColliders.length = 0;
   if (collide) {
     if (outdoors) _faunaColliders.push(controls.pos);
-    if (rover && (controls.mode === 'drive' || Math.abs(rover.speed) > 0.05 || rover.airborne)) _faunaColliders.push(rover.group.position);
+    if (rover && (controls.vehicle === rover || Math.abs(rover.speed) > 0.05 || rover.airborne)) _faunaColliders.push(rover.group.position);
     if (speeder && (controls.vehicle === speeder || Math.abs(speeder.speed) > 0.05 || speeder.airborne)) _faunaColliders.push(speeder.group.position);
     if (shuttle && (controls.mode === 'fly' || !shuttle.landed)) _faunaColliders.push(shuttle.group.position);
   }
@@ -6145,6 +6199,7 @@ function updateSurface(dt, t) {
   ui.setJet(controls.jetAllowed && (controls.jetFlight || controls.jetFuel < 0.98) ? controls.jetFuel : null);
   const exoShow = controls.exoAllowed && (
     controls.dashTimer > 0
+    || controls.echoTime > 0
     || controls.sliding
     || controls.slamming
     || controls.mantling
@@ -6161,7 +6216,7 @@ function updateSurface(dt, t) {
       : (controls.wallRunSide || 0) !== 0
         ? { tag: 'WALL-RUN', kind: 'slide' }
         : controls.dashTimer > 0
-          ? { tag: 'DASH', kind: 'dash' }
+          ? { tag: controls.echoDash ? 'ECHO DASH' : 'DASH', kind: 'dash' }
           : controls.sliding
             ? { tag: 'SLIDE', kind: 'slide' }
             : controls.jetting
@@ -6174,6 +6229,7 @@ function updateSurface(dt, t) {
     flow: controls.parkourFlow || 0,
     remaining: controls.parkourFlowTimer / FLOW_SECONDS,
     ...exoState,
+    tag: controls.echoTime > 0 && !exoState.tag ? `ECHO · ${Math.ceil(controls.echoTime)}s` : exoState.tag,
   } : null);
   exoFx?.update(awake && !fade ? dt : 0, {
     visible: inAir,
@@ -6384,8 +6440,8 @@ function updateSurface(dt, t) {
     visible: outside.group.visible,
     controls: awake && !fade ? controls : null,
     gear,
-    rover: controls.mode === 'drive' ? rover : null,
-    speeder: controls.mode === 'drive' ? speeder : null,
+    rover: controls.vehicle === rover ? rover : null,
+    speeder: controls.vehicle === speeder ? speeder : null,
     wardens,
     encounters,
     pack,
@@ -6632,7 +6688,7 @@ function stepSimulation(dt, fadeDt, t) {
     airborne: !controls.grounded,
     canVent: Boolean(gear?.canVent) && !controls.frozen && !fade && !ui.photoMode,
     tool: gear?.ready ? gear.tool : null,
-    roverLights: Boolean(rover?.headlights),
+    roverLights: Boolean(activeGroundVehicle()?.headlights),
     shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
     shuttleWeapon: spaceMiner?.weapon || 'cannon',
     shuttleCockpit: Boolean(shuttle?.cockpit),
@@ -6863,6 +6919,10 @@ function stepSimulation(dt, fadeDt, t) {
   // Gaze interactables & center reticle prompt
   camera.updateMatrixWorld();
   const activeTarget = interactables.update(dt, t, camera, reach());
+  const sweep = post.uniforms.uSweep.value, echoWave = interactables.pulse;
+  if (echoWave?.surface && !ui.photoMode && !fade) {
+    sweep.set(camera.position.x - echoWave.origin.x, camera.position.y - echoWave.origin.y, camera.position.z - echoWave.origin.z, echoWave.radius);
+  } else sweep.w = 0;
   ui.setInteractPrompt(activeTarget || fallbackPrompt());
   return { aboard, sm };
 }
@@ -7084,14 +7144,16 @@ function loop(now) {
           ui.setHud(left < 110 ? `Auto-return in ${left} m` : deepSpace.warning || `${back} · Choose next jump`);
         } else ui.setHud(spaceCombat?.flagship.engaged ? 'BELLWETHER · ' + spaceCombat.flagship.status : (tag + echoTag).replace(/^ · /, ''));
       } else if (controls.mode === 'drive') {
-        const circuitTag = circuit.statusText ? ` · ${circuit.statusText}` : '';
-        // No button for the headlights on a touch screen: they follow the daylight.
-        const dark = sunNow() < 0.16;
-        if (isTouch && dark !== litFor) { litFor = dark; if (rover.headlights !== dark) rover.toggleHeadlights(); }
-        const lights = rover.headlights ? ' · LIGHTS ON' : isTouch ? '' : ' · [L] LIGHTS';
-        const stateTag = rover.airborne ? ' · AIR' : rover.drifting ? ' · DRIFT' : (rover.boosting || rover.surgeTimer > 0) ? ' · TURBO' : '';
-        const boostTag = ` · BOOST ${Math.round(rover.boostFuel * 100)}%`;
-        ui.setHud(`ROVER · ${Math.abs(rover.speed).toFixed(0)} m/s${stateTag}${boostTag}${lights}${isTouch ? '' : ' · [Q] RADAR'}${circuitTag}`);
+        const veh = activeGroundVehicle();
+        const name = veh.isSpeeder ? 'ZEPHYR-9' : 'ROVER';
+        const circuitTag = !veh.isSpeeder && circuit.statusText ? ` · ${circuit.statusText}` : '';
+        // Follow a change in daylight, leaving manual overrides intact.
+        const dark = sunNow() < 0.16, lightKey = name + dark;
+        if (isTouch && lightKey !== litFor) { litFor = lightKey; if (veh.headlights !== dark) veh.toggleHeadlights(); }
+        const lights = veh.headlights ? ' · LIGHTS ON' : isTouch ? '' : ' · [L] LIGHTS';
+        const stateTag = veh.airborne ? ' · AIR' : veh.drifting ? ' · DRIFT' : (veh.boosting || veh.surgeTimer > 0) ? ' · TURBO' : '';
+        const boostTag = ` · BOOST ${Math.round(veh.boostFuel * 100)}%`;
+        ui.setHud(`${name} · ${Math.abs(veh.speed).toFixed(0)} m/s${stateTag}${boostTag}${lights}${isTouch ? '' : ' · [Q] RADAR'}${circuitTag}`);
       } else if (controls.mode === 'ride' && leviathan) {
         ui.setHud(`THE LEVIATHAN · ${Math.max(0, leviathan.pos.y - groundHeight(leviathan.pos.x, leviathan.pos.z)).toFixed(0)} m up · ${leviathan.speed.toFixed(0)} m/s`);
       } else if (controls.mode === 'eva' && eva) {

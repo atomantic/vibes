@@ -16,6 +16,7 @@ const KEY_LOOK_RATE = 1.8; // radians per second at default sensitivity
 const ADS_FOV = 14; // degrees removed at full zoom; adsZoom also drives the visor shader
 const JUMP_BUFFER = 0.11, LEDGE_GRACE = 0.09; // seconds before landing and after walking off an edge
 const DASH_SECONDS = 0.22, COUNTER_WINDOW = 0.12;
+const ECHO_SECONDS = 12;
 export const FLOW_SECONDS = 4.5;
 
 // Metres between successive heel strikes. Keep the sound and suit in step
@@ -117,6 +118,9 @@ export class Controls {
     this.dashMax = 2;
     this.dashCharges = 2;
     this.dashRecharge = 1.65;
+    this.echoTime = 0;
+    this.echoDash = false;
+    this.echoLift = 0;
     this.dashTimer = 0;
     this.dashGuard = false;
     this.dashDirX = 0;
@@ -543,6 +547,9 @@ export class Controls {
 
   _resetExo({ full = false } = {}) {
     this._clearJump();
+    this.echoTime = 0;
+    this.echoDash = false;
+    this.echoLift = 0;
     this.dashTimer = 0;
     this.dashGuard = false;
     this.dashQueued = false;
@@ -573,6 +580,35 @@ export class Controls {
     }
   }
 
+  // A fresh specimen stores a single impulse. The surveyor chooses when
+  // to launch by dashing in the air. A ground dodge leaves it intact.
+  chargeEcho() {
+    if (this.mode !== 'walk' || !this.exoAllowed) return false;
+    this.echoTime = ECHO_SECONDS;
+    return true;
+  }
+
+  // Shape the takeoff once, using the actual glass in the chosen direction.
+  // Reach the lip before accelerating across it. Motion still goes through
+  // the normal swept wall, floor and head-clearance checks on every step.
+  _echoTakeoff(dx, dz) {
+    const { x, y, z } = this.pos;
+    let lift = 0, room = Infinity;
+    this._getObstacleIndex()?.forEachNear(x, z, 14, y, y + 4.5, o => {
+      if (!o.crystal || y >= o.y1) return;
+      const rx = o.x - x, rz = o.z - z;
+      const along = rx * dx + rz * dz, across = rx * dz - rz * dx;
+      const r = o.r + BODY_RADIUS + 0.12;
+      if (along <= 0 || along > 13 || Math.abs(across) >= r) return;
+      room = Math.min(room, along - Math.sqrt(r * r - across * across));
+      lift = Math.max(lift, o.y1 + 0.28 - y);
+    }, true);
+    if (!lift || lift > 4.5) return 0;
+    const duration = Math.max(0.08, lift / 13);
+    this.echoApproach = clamp(room * 0.88 / duration, 0, 18);
+    return duration;
+  }
+
   addParkourFlow(move, gain = 1) {
     const previous = this.parkourFlow || 0;
     this.parkourFlow = Math.min(5, previous + gain);
@@ -584,7 +620,7 @@ export class Controls {
   // A deliberately late dash can catch a single raid strike. The rest
   // of the burst is movement only, including a second hit on this tick.
   tryPerfectDash() {
-    if (!this.dashGuard || this.dashTimer < DASH_SECONDS - COUNTER_WINDOW
+    if (!this.dashGuard || this.dashTimer < DASH_SECONDS + (this.echoLift || 0) - COUNTER_WINDOW
       || this.frozen || this.mode !== 'walk' || !this.exoAllowed) return false;
     this.dashGuard = false;
     this.addParkourFlow('PERFECT DASH');
@@ -1093,6 +1129,7 @@ export class Controls {
       const slamQueued = this.slamQueued;
       const touchSlideQueued = this.touchSlideQueued;
       const dashEdge = this.dashQueued || (dashKey && !this._prevDashKey);
+      if (this.echoTime > 0) this.echoTime = this.exoAllowed ? Math.max(0, this.echoTime - dt) : 0;
       const crouchEdge = slamQueued || (crouchKey && !this._prevCrouchKey);
       this._prevDashKey = dashKey;
       this._prevCrouchKey = crouchKey;
@@ -1252,8 +1289,20 @@ export class Controls {
           this.wallRunSide = 0;
         }
         // --- Exo-Dash (KeyZ): crisp directional thruster burst (grounded or mid-air)
-        if (!this.mantling && dashEdge && this.dashCharges >= 1 && this.dashTimer <= 0 && !this.slamming) {
-          this.dashCharges = Math.max(0, this.dashCharges - 1);
+        // A jump and a burst can arrive in one simulation step on a phone.
+        // Launch together, before ground dashing can debit a regular charge.
+        const jumping = (this.jumpQueued || this.jumpBuffer > 0) && !line && !this.wallRunSide;
+        const echo = this.echoTime > 0 && (!this.grounded || jumping);
+        if (!this.mantling && dashEdge && (echo || this.dashCharges >= 1) && this.dashTimer <= 0 && !this.slamming) {
+          this.echoDash = echo;
+          if (echo) {
+            this.echoTime = 0;
+            if (this.grounded) {
+              this._clearJump();
+              this.grounded = false;
+              this.jetArm = 0.2;
+            }
+          } else this.dashCharges = Math.max(0, this.dashCharges - 1);
           this.sliding = false;
           this.touchSlideActive = false;
           this.wallRunSide = 0;
@@ -1267,18 +1316,19 @@ export class Controls {
           }
           this.dashDirX = dx;
           this.dashDirZ = dz;
-          this.dashTimer = DASH_SECONDS;
+          this.echoLift = echo ? this._echoTakeoff(dx, dz) : 0;
+          this.dashTimer = DASH_SECONDS + this.echoLift;
           this.dashGuard = true;
-          const dashSpd = 21 * exoPower;
+          const dashSpd = (echo ? 31 : 21) * exoPower;
           this.vel.x = dx * dashSpd;
           this.vel.z = dz * dashSpd;
           if (!this.grounded) {
-            this.vy = Math.max(this.vy, 1.8);
+            this.vy = Math.max(this.vy, echo ? 6.2 : 1.8);
             this.jetFlight = true;
           }
           this.fovKick = Math.max(this.fovKick, 8.5);
-          this.onExo?.('dash', { pos: this.pos.clone(), dirX: dx, dirZ: dz, airborne: !this.grounded, charges: this.dashCharges });
-          this.addParkourFlow('EXO-DASH');
+          this.onExo?.('dash', { pos: this.pos.clone(), dirX: dx, dirZ: dz, airborne: !this.grounded, echo, charges: this.dashCharges });
+          this.addParkourFlow(echo ? 'ECHO DASH' : 'EXO-DASH', echo ? 2 : 1);
         }
         // --- Kinetic Ground Slam (KeyC while airborne >= 2.2 m above surface)
         if (crouchEdge && !this.grounded && !this.slamming) {
@@ -1332,9 +1382,14 @@ export class Controls {
         this.vel.x = damp(this.vel.x, pullX + tx * 0.3, 5, dt);
         this.vel.z = damp(this.vel.z, pullZ + tz * 0.3, 5, dt);
       } else if (this.dashTimer > 0) {
+        const rising = this.echoLift > 0 && this.dashTimer > DASH_SECONDS;
         this.dashTimer = Math.max(0, this.dashTimer - dt);
         const taper = 0.65 + 0.35 * (this.dashTimer / DASH_SECONDS);
-        const dashSpd = 21 * exoPower * taper;
+        const dashSpd = rising ? this.echoApproach : (this.echoDash ? 31 : 21) * exoPower * taper;
+        if (rising) {
+          const remaining = Math.max(0, this.dashTimer - DASH_SECONDS);
+          this.vy = 6.2 + 13.6 * (remaining + dt * 0.5) / this.echoLift;
+        } else if (this.echoLift) this.vy = 6.2;
         this.vel.x = this.dashDirX * dashSpd;
         this.vel.z = this.dashDirZ * dashSpd;
       } else if (this.sliding) {

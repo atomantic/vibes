@@ -2952,6 +2952,16 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         label: `Interact: Serath Crystal Species #${seenTypes.size}`,
         verify: () => codex.crystalTypes.size >= seenTypes.size || 'codex species count did not increment',
       });
+      if (c === sparkle) {
+        const armed = controls.echoTime > 0;
+        const relayed = interactables.pingBeacons.some(b => b.target?.fresh && b.target.index !== c.index);
+        record('Scanner: first contact relays a new bearing and arms Echo Dash', armed && relayed, `${controls.echoTime}s`);
+        const before = controls.echoTime;
+        await interactWith(`crystal-${c.index}`, {
+          label: 'Scanner: re-scan cannot refill Echo Dash',
+          verify: () => controls.echoTime < before || 're-scan reset the timer',
+        });
+      }
       if (seenTypes.size >= 3) break;
     }
 

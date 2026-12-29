@@ -49,6 +49,30 @@ export const CRYSTAL_TYPES = [
   },
 ];
 
+const MINERALS = ['LILAC QUARTZ', 'CYAN BERYL', 'ROSE SELENITE', 'FULGURITE', 'CHOIR SPIRE'];
+export const crystalName = (typeIndex) => MINERALS[typeIndex];
+
+// Give the scanner one return per missing species before filling any spare
+// channels by distance. Within each species the nearest cluster wins. The
+// ordinary nearest-crystal map pin keeps working after the survey is complete.
+export function radarSamples(crystals, codex, origin, count = 6) {
+  const sorted = [];
+  for (const c of crystals) {
+    if (codex.crystals.has(c.index)) continue;
+    const fresh = !codex.crystalTypes.has(CRYSTAL_TYPES[c.typeIndex].id);
+    sorted.push({ ...c, fresh, dist: Math.hypot(c.x - origin.x, c.z - origin.z) });
+  }
+  sorted.sort((a, b) => a.dist - b.dist);
+  const heard = new Set(), leads = [], spare = [];
+  for (const c of sorted) {
+    if (c.fresh && !heard.has(c.typeIndex)) {
+      heard.add(c.typeIndex);
+      leads.push(c);
+    } else spare.push(c);
+  }
+  return leads.concat(spare).slice(0, count);
+}
+
 export const CREW_LOGS = {
   cabin1: {
     id: 'cabin1',

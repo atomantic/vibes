@@ -12,8 +12,22 @@ export class Interactables {
     this._toTarget = new THREE.Vector3();
     this._targetPos = new THREE.Vector3();
 
-    // Subtle floating target diamond ring (layer 1 so outlines don't muddle it)
-    const ringGeo = new THREE.RingGeometry(0.18, 0.23, 4);
+    // Four open arcs, one draw. The aperture frames a drone's wings without
+    // putting a second reticle over its moving eye.
+    const arcs = [];
+    for (let quadrant = 0; quadrant < 4; quadrant++) {
+      const a = Math.PI * (0.5 * quadrant + 0.15);
+      for (let i = 0; i < 6; i++) {
+        const point = (step, r) => {
+          const theta = a + step * Math.PI / 30;
+          arcs.push(Math.cos(theta) * r, Math.sin(theta) * r, 0);
+        };
+        point(i, 0.93); point(i, 1); point(i + 1, 1);
+        point(i, 0.93); point(i + 1, 1); point(i + 1, 0.93);
+      }
+    }
+    const ringGeo = new THREE.BufferGeometry();
+    ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(arcs, 3));
     this.marker = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({ color: 0x8ef4ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false, depthWrite: false, fog: false }),
@@ -76,6 +90,16 @@ export class Interactables {
     return item;
   }
 
+  clearSignals() {
+    this.pulse = null;
+    this._scanAnim = null;
+    this.scanBeam.visible = this.pulseMesh.visible = this.spacePulseMesh.visible = false;
+    for (const b of this.pingBeacons) {
+      b.target = null;
+      b.mesh.visible = false;
+    }
+  }
+
   triggerScanBeam(pos, color = 0x8ef4ff) {
     this.scanBeam.position.set(pos.x, pos.y + 1.4, pos.z);
     this.scanBeam.material.color.setHex(color);
@@ -83,13 +107,13 @@ export class Interactables {
     this._scanAnim = { age: 0, dur: 1.1 };
   }
 
-  triggerPulse(origin, { space = false, pingTargets = [] } = {}) {
+  triggerPulse(origin, { space = false, surface = false, pingTargets = [] } = {}) {
     this.pulse = {
       origin: origin.clone(),
       age: 0,
       maxAge: space ? 1.8 : 1.5,
       maxRadius: space ? 220 : 120,
-      space,
+      space, surface, radius: 1,
     };
     if (space) {
       this.spacePulseMesh.position.copy(origin);
@@ -99,7 +123,7 @@ export class Interactables {
     } else {
       this.pulseMesh.position.set(origin.x, origin.y + 0.35, origin.z);
       this.pulseMesh.scale.setScalar(1);
-      this.pulseMesh.visible = true;
+      this.pulseMesh.visible = !surface;
       this.spacePulseMesh.visible = false;
     }
 
@@ -107,10 +131,16 @@ export class Interactables {
     for (let i = 0; i < this.pingBeacons.length; i++) {
       const b = this.pingBeacons[i];
       const tgt = pingTargets[i];
+      b.target = tgt ?? null;
       if (tgt) {
         b.mesh.position.set(tgt.x, tgt.y + 9, tgt.z);
-        b.mesh.visible = true;
+        b.mesh.material.color.setHex(tgt.tint ?? 0xffa6e6);
+        b.mesh.visible = !surface;
+        b.mesh.material.opacity = 0;
         b.age = 0;
+        // The return becomes visible as the wave crosses the deposit.
+        const fraction = Math.min(1, Math.hypot(tgt.x - origin.x, tgt.z - origin.z) / this.pulse.maxRadius);
+        b.delay = surface ? Math.min(0.95, this.pulse.maxAge * (1 - (1 - fraction) ** 0.4)) : 0;
       } else {
         b.mesh.visible = false;
       }
@@ -158,6 +188,7 @@ export class Interactables {
       const u = clamp(this.pulse.age / this.pulse.maxAge, 0, 1);
       const ease = 1 - Math.pow(1 - u, 2.5);
       const r = 1 + ease * this.pulse.maxRadius;
+      this.pulse.radius = r;
       const fade = (1 - u) * (1 - u);
       if (this.pulse.space) {
         this.spacePulseMesh.scale.setScalar(r);
@@ -189,12 +220,17 @@ export class Interactables {
 
     // Animate ping beacons
     for (const b of this.pingBeacons) {
-      if (!b.mesh.visible) continue;
+      if (!b.target) continue;
       b.age += dt;
+      if (b.age < b.delay) continue;
+      b.mesh.visible = true;
       const u = clamp(b.age / b.maxAge, 0, 1);
-      const pulse = 0.65 + 0.35 * Math.sin(t * 6);
-      b.mesh.material.opacity = (1 - u) * 0.48 * pulse;
-      if (u >= 1) b.mesh.visible = false;
+      const pulse = 0.78 + 0.22 * Math.sin(t * 4);
+      const rise = b.delay ? Math.min(1, (b.age - b.delay) * 4) : 1;
+      b.mesh.scale.y = rise;
+      b.mesh.position.y = b.target.y + 9 * rise;
+      b.mesh.material.opacity = Math.min(1, (1 - u) * 3) * (b.target.fresh ? 0.76 : 0.38) * pulse;
+      if (u >= 1) { b.mesh.visible = false; b.target = null; }
     }
 
     // Evaluate best gaze interactable (active in walk & drive/fly for in-range special targets)
@@ -242,10 +278,9 @@ export class Interactables {
       this.marker.visible = distToBest > 2.4;
       if (this.marker.visible) {
         this.marker.position.copy(bestPos);
-        this.marker.lookAt(camPos);
-        const sc = clamp(distToBest * 0.045, 0.25, 0.85) * (0.9 + 0.1 * Math.sin(t * 5));
+        this.marker.quaternion.copy(camera.quaternion);
+        const sc = bestItem.focusRadius ?? clamp(distToBest * 0.023, 0.09, 0.44);
         this.marker.scale.setScalar(sc);
-        this.marker.rotation.z = t * 0.9;
       }
     } else {
       this.marker.visible = false;

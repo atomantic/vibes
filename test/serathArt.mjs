@@ -32,6 +32,28 @@ assert.deepEqual(world.crystals.slice(0, 3).map(({ x, z }) => [x, z]), [
   [135.91774848988933, -105.0809016285859],
 ]);
 
+// One shared surface batch, five silhouettes, separately mineable with
+// their ink. All vertices including the sharp caps need real normals.
+const glass = baked.children.filter(o => o.material?.name === 'Serath · dichroic glass');
+assert.equal(glass.length, 1);
+const facets = glass[0].geometry.attributes;
+assert.ok(facets.position.array.every(Number.isFinite));
+assert.equal(facets.color.count, facets.position.count);
+assert.equal(facets.uv.count, facets.position.count);
+const n = new THREE.Vector3();
+for (let i = 0; i < facets.normal.count; i += 3) {
+  assert.ok(n.fromBufferAttribute(facets.normal, i).length() > 0.99, 'no collapsed facets');
+}
+const profiles = new Map();
+for (const site of world.crystals) {
+  assert.equal(site.track.length, 2, 'mining hides glass and ink together');
+  const part = site.track.find(t => t.attr === facets.position);
+  assert.ok(part?.count > 0);
+  profiles.set(site.typeIndex, part.count);
+}
+assert.equal(profiles.size, 5);
+assert.equal(new Set(profiles.values()).size, 5, 'all species use different facet layouts');
+
 const { ground } = world;
 const { color, position } = ground.geometry.attributes;
 assert.equal(color.count, position.count);

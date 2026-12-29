@@ -53,6 +53,8 @@ export class ToonPost {
       uFilter: { value: 0 }, // Photo Mode preset index (0..4)
       uAtmo: { value: 0 }, // Moebius aerial perspective haze strength (0..1)
       uAtmoColor: { value: new THREE.Color(0xf2c5a8) }, // Moebius horizon wash tint
+      uSweep: { value: new THREE.Vector4(0, 0, 0, 0) }, // eye relative to pulse origin, radius
+      uRays: { value: new THREE.Matrix4() },
     };
     this._initBloom();
 
@@ -73,6 +75,8 @@ export class ToonPost {
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
         uniform float uSpeedFx, uVisor, uFlash, uDamage, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
+        uniform vec4 uSweep;
+        uniform mat4 uRays;
         varying vec2 vUv;
         float linDepth(vec2 uv) {
           float z = texture2D(tDepth, uv).r;
@@ -155,6 +159,20 @@ export class ToonPost {
                 * (1.0 - smoothstep(245.0, 620.0, atmoDist));
               col = mix(col, uAtmoColor, atmoFog * 0.44);
             }
+          }
+          // Reconstruct the actual visible surface, including grass and
+          // cliffs. A flat ring disappears into the slopes of the basin.
+          if (uSweep.w > 0.0 && visibleDepth > 1.2 && visibleDepth < min(220.0, uFar * 0.99)) {
+            vec3 ray = (uRays * vec4(c0 * 2.0 - 1.0, 0.0, 1.0)).xyz;
+            vec3 p = uSweep.xyz + ray * visibleDepth;
+            float behind = uSweep.w - length(p);
+            float gain = (1.0 - smoothstep(68.0, 120.0, uSweep.w)) * smoothstep(1.2, 3.0, visibleDepth);
+            float width = 0.14 + 0.014 * uSweep.w;
+            float rim = 1.0 - smoothstep(0.0, width, abs(behind));
+            float wake = smoothstep(-width, 0.0, behind) * (1.0 - smoothstep(0.0, 13.0, behind));
+            float contour = 1.0 - smoothstep(0.01, 0.08, abs(fract(p.y * 1.8) - 0.5));
+            col = mix(col, vec3(0.07, 0.31, 0.47), gain * wake * 0.36);
+            col += gain * vec3(0.19, 0.91, 0.93) * (rim * 0.74 + wake * (0.1 + contour * 0.24));
           }
           if (uBloom > 0.0) {
             // screen blend: light sources halo into their surroundings without
@@ -545,6 +563,11 @@ export class ToonPost {
     renderer.clear();
     renderer.render(scene, camera);
 
+    // A perspective camera's inverse projection maps NDC at z=0 to
+    // a ray with view z=-1. Rotate it without translating its origin.
+    if (this.uniforms.uSweep?.value.w > 0) {
+      this.uniforms.uRays.value.copy(camera.matrixWorld).setPosition(0, 0, 0).multiply(camera.projectionMatrixInverse);
+    }
     if (this.uniforms.uBloom.value > 0) this._renderBloom();
 
     renderer.setRenderTarget(null);

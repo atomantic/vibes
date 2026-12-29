@@ -497,7 +497,7 @@ function countTypes(root) {
       inShip, nearRover, titleSummary, withLastLight, receiverCommand, pip, codex,
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
       switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, ensureSkyRun,
-      comms, crew, wakeCrew, missions, finale, circuit, echoShards, bell, setRelayRecovered,
+      comms, interactables, crew, wakeCrew, missions, finale, circuit, echoShards, bell, setRelayRecovered,
       synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner,
       baseBuild, roverTurretCool, roverRamCool, spaceMiner, spaceCombat, kitHinted, litFor,
       orbs, life, fauna, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
@@ -507,6 +507,7 @@ function countTypes(root) {
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
       actionLock, TRANSITION_LABELS,
     } = env;
+    let navPingedUntil = 0;
     let pendingActionGen = 0;
     const beginPendingAction = () => ++pendingActionGen;
     const isCurrentAction = (gen) => gen === pendingActionGen;
@@ -629,6 +630,7 @@ function countTypes(root) {
       syncTitleSoundButton: () => {},
       ensureSkyRun: async () => undefined,
       comms: { reset: () => {} },
+      interactables: { clearSignals: () => events.push(['signals.clear']) },
       crew: null,
       wakeCrew: () => {},
       missions: { reset: () => {} },
@@ -726,6 +728,7 @@ function countTypes(root) {
     h.extGate.resolve();
     await combatPromise;
     assert.equal(h.menu.launchBusy, false, 'Launch busy clears once ActionLock settles');
+    assert.ok(h.events.some(([k]) => k === 'signals.clear'), 'reset drops the previous expedition’s scanner returns');
     assert.ok(h.events.some(([k]) => k === 'codex.reset'), 'resetExpedition should run');
     assert.ok(!h.events.some(([k]) => k === 'finishOp'), 'Superseded cold Combat callback must not run finishOp');
     assert.ok(!h.events.some(([k, x]) => k === 'teleport' && x === 48), 'Superseded cold Combat callback must not teleport to blaster locker');

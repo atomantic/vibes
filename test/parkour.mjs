@@ -108,6 +108,68 @@ function makeControls({ floorFn = () => 0, wallTest = null, canStand = null } = 
   return { ctl, cam };
 }
 
+// On a slow frame both buttons may land on the same step.
+for (const charges of [0, 2]) {
+  const { ctl } = makeControls();
+  ctl.chargeEcho();
+  ctl.dashCharges = charges;
+  ctl.jumpQueued = ctl.dashQueued = true;
+  ctl.update(DT);
+  assert.ok(ctl.echoDash && !ctl.grounded && !ctl.jumpQueued && ctl.vy > 5);
+  assert.equal(ctl.parkourFlow, 2);
+  assert.equal(ctl.echoTime, 0);
+  assert.ok(ctl.dashCharges >= charges);
+}
+
+// Launching toward the next return must clear the deposit just scanned,
+// while the same inputs facing a solid wall stop in front of it.
+for (const fps of [20, 30, 60, 120]) {
+  for (const wall of [false, true]) {
+    const { ctl } = makeControls();
+    ctl.obstacles.push({ crystal: true, low: true, x: 0, z: -4, r: 2, y0: -20, y1: 3.2 });
+    if (wall) ctl.obstacles.push({ x0: -12, x1: 12, z0: -8.1, z1: -8, y0: 0, y1: 20 });
+    ctl.chargeEcho();
+    ctl.jumpQueued = ctl.dashQueued = true;
+    for (let i = 0; i < fps; i++) {
+      ctl.update(1 / fps);
+      if (Math.abs(ctl.pos.z + 4) < 2.3) assert.ok(ctl.pos.y >= 3.2, 'feet clear the tallest facet');
+      if (i === Math.ceil(fps * 0.14)) assert.ok(!ctl.tryPerfectDash(), 'rise does not extend the counter window');
+    }
+    if (wall) assert.ok(ctl.pos.z > -8 && ctl.pos.z < -6.4, 'the wall stops the burst');
+    else assert.ok(ctl.pos.z < -11, 'the burst continues over the glass');
+  }
+}
+
+// Scan rewards are single-use and may be saved through a ground dodge.
+{
+  const { ctl } = makeControls();
+  assert.equal(ctl.chargeEcho(), true);
+  assert.equal(ctl.echoTime, 12);
+  ctl.dashQueued = true;
+  ctl.update(DT);
+  assert.ok(ctl.echoTime > 11 && ctl.dashCharges < 1.1, 'ordinary ground dash spends the ordinary charge');
+  ctl.dashCharges = 0;
+  for (let i = 0; i < 21; i++) ctl.update(DT);
+  ctl.jumpQueued = true;
+  for (let i = 0; i < 9; i++) ctl.update(DT);
+  const start = ctl.dashCharges, flow = ctl.parkourFlow;
+  ctl.dashQueued = true;
+  ctl.update(DT);
+  assert.ok(ctl.echoDash && ctl.dashTimer > 0 && ctl.vy > 5 && ctl.vel.length() > 27);
+  assert.equal(ctl.echoTime, 0);
+  assert.equal(ctl.parkourFlow, flow + 2);
+  assert.ok(ctl.dashCharges >= start && ctl.dashCharges < 1, 'no regular charge spent or required');
+  ctl.chargeEcho();
+  ctl._resetExo();
+  assert.equal(ctl.echoTime, 0);
+  assert.ok(!ctl.echoDash);
+  ctl.chargeEcho();
+  for (let i = 0; i < 721; i++) ctl.update(DT);
+  assert.equal(ctl.echoTime, 0);
+  ctl.exoAllowed = false;
+  assert.equal(ctl.chargeEcho(), false);
+}
+
 // The audio and rig share a footfall phase, separate from head movement.
 {
   const { ctl } = makeControls();

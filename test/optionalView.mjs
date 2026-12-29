@@ -164,16 +164,18 @@ try {
   const start = src.indexOf('  // Orbital pulse cannon, Homing Micro-Missiles');
   const end = src.indexOf('  if (spaceCombat?.engaged', start);
   assert.ok(start >= 0 && end > start);
-  const block = src.slice(start, end);
+  const vehicles = src.slice(src.indexOf('function activeGroundVehicle()'), src.indexOf('function enterSpeeder()'));
+  const block = vehicles + src.slice(start, end) + '\nreturn surveyPosition();';
   const step = new Function('deepSpace', 'spaceCombat', 'flySurvey', 'controls', 'shuttle',
-    'ui', 'fade', 'visorAllowed', 'gear', 'rover', 'spaceMiner', 'live', 'aboard', 'camera', 't', block);
+    'ui', 'fade', 'visorAllowed', 'gear', 'rover', 'speeder', 'spaceMiner', 'live', 'aboard', 'camera', 't', block);
   const controls = { mode: 'walk', keys: new Set(), grounded: true, frozen: false };
   const shuttle = { landed: true, autopilot: false, warp: false, space: 1, cockpit: true };
   const context = [];
   const ui = { photoMode: false, setTouchContext: (value) => context.push(value) };
   let surveyCalls = 0;
+  let rover = null, speeder = null;
   const run = (deep, combat) => step(deep, combat, () => { surveyCalls++; }, controls, shuttle,
-    ui, null, () => true, null, null, null, 0.016, false, {}, 1);
+    ui, null, () => true, null, rover, speeder, null, 0.016, false, {}, 1);
   run(undefined, undefined);
   assert.equal(context[0].shuttleCombat, false, 'cold surface tick has no orbital subsystem');
   assert.equal(context[0].shuttleCockpit, true);
@@ -186,6 +188,14 @@ try {
   run({ active: true }, combat);
   assert.deepEqual(updates, [true, false], 'one off-world combat update with home combat disabled');
   assert.equal(surveyCalls, 1, 'deep-space survey ticks exactly once');
+  rover = { headlights: false, group: { position: { x: 118, z: 4 } } };
+  speeder = { headlights: true, group: { position: { x: 40, z: 6 } } };
+  controls.mode = 'drive';
+  for (const vehicle of [speeder, rover]) {
+    controls.vehicle = vehicle;
+    assert.equal(run(null, null), vehicle.group.position, 'survey originates at the occupied vehicle');
+    assert.equal(context.at(-1).roverLights, vehicle.headlights);
+  }
 }
 console.log('optionalView: terminal GLB/module failures, visible fallback, healthy opens, stale tab guard, async contour failure and cold orbital tick verified');
 

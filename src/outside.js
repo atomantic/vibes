@@ -12,7 +12,7 @@ import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
 import { FRONTIER_EXCLUSIONS } from './worldData.js';
-import { createFieldBaker, createFieldUniforms, tintGround } from './field.js';
+import { createFieldBaker, createFieldUniforms, tintGround, growCluster, crystalMaterial, bedrock } from './field.js';
 import { LAGOON, distToRoad as distToRoadPath, groundHeight } from './fieldCore.js';
 import { paintRidges } from './horizon.js';
 
@@ -5074,7 +5074,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   };
 
   // --- crystal fields and boulders
-  const crystals = [];
+  const crystals = [], glass = crystalMaterial();
   for (let i = 0; i < 46; i++) {
     const a = r.range(0, Math.PI * 2), dist = r.range(70, 520);
     const x = Math.sin(a) * dist, z = Math.cos(a) * dist;
@@ -5083,17 +5083,18 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     if (isNearLandmark(x, z, 'scatter')) continue; // keep every landmark clear
     const gy = groundHeight(x, z);
     const isCyan = !r.chance(0.7);
-    const mat = isCyan ? mats.crystalCyan : mats.crystal;
-    const n = r.int(3, 6), track = [];
-    for (let k = 0; k < n; k++) {
-      const rad = r.range(0.25, 0.7), h = r.range(1.2, 3.4);
-      const rotX = r.range(-0.5, 0.5), rotZ = r.range(-0.5, 0.5);
-      const dx = r.range(-1.2, 1.2), dz = r.range(-1.2, 1.2);
-      pb.cone(rad, h, 6, mat, x + dx, gy + 0.6, z + dz, { rotX, rotZ, angle: 10, track });
-    }
-    pb.cyl(1.6, 2.2, 0.8, 7, mats.rock, x, gy + 0.2, z, { angle: 50 });
-    blockers.push({ x, z, r: 2.0 });
-    crystals.push({ track, index: crystals.length, x, y: gy, z, isCyan, typeIndex: isCyan ? (1 + (crystals.length % 4)) : (crystals.length % 5) });
+    const index = crystals.length, typeIndex = isCyan ? 1 + index % 4 : index % 5;
+    // Keep the original six random samples per shard in the placement stream.
+    // The next cluster's coordinates and its saved index must stay together.
+    const samples = r.int(3, 6) * 6;
+    for (let k = 0; k < samples; k++) r.next();
+    const cluster = { track: [], index, x, y: gy, z, isCyan, typeIndex };
+    const { geo, edges } = growCluster(cluster);
+    pb.add(geo, glass, { edges, track: cluster.track });
+    bedrock(pb, mats.rock, cluster);
+    geo.computeBoundingBox();
+    blockers.push({ x, z, r: 2.0, crystal: true, y1: geo.boundingBox.max.y });
+    crystals.push(cluster);
   }
   const boulders = [];
   for (let i = 0; i < 36; i++) {

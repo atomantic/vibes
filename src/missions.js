@@ -40,8 +40,8 @@ export const CHAPTERS = [
     tasks: [
       {
         id: 't_drone',
-        short: 'Say hello to the station drone',
-        label: 'Greet the drone that woke you',
+        short: 'Greet a station drone',
+        label: 'Say hello to a station drone',
         check: (c) => c.milestones.has('drone'),
         guide: {
           where: 'Kestrel Observation Bay (PIP-1), Outdoor Apron (TERN-2), Mining Camp 04 (VESK-4), or Shearwater Concourse (GULL-3)',
@@ -123,10 +123,10 @@ export const CHAPTERS = [
         guide: {
           where: 'Glowing crystal clusters across the Serath surface',
           steps: [
-            'Go outdoors on foot or in the Rover (walk up to the Rover on the apron and press E to board).',
-            'Press Q to fire a Radar Pulse — tall pink light pillars will mark nearby unscanned crystal clusters.',
-            'Approach glowing clusters of different colors/formations, aim at them, and press E to scan (works on foot or from the Rover!).',
-            'Scan 3 distinct species (5 exist across the frontier).',
+            'Head outside on foot, in the rover or on the speeder.',
+            'Press Q to send a pulse. Follow a NEW marker to a species you have yet to catalogue.',
+            'Aim at the crystal and press E. Find three different shapes among the five species.',
+            'A first scan at each cluster refills vehicle boost. On foot, jump and dash within 12 seconds for a free Echo Dash.',
           ],
           waypoint: 'crystal',
           actions: [
@@ -425,7 +425,7 @@ export function getContextualNote(taskId, { zone, mode, aboard, shuttleDocked } 
   if (mode === 'drive') {
     if (taskId === 't_mining') return 'You are driving the Rover — follow ◆ CAMP 04 on the compass, then aim at the rig and press E (or E to exit).';
     if (taskId === 't_well') return 'You are driving the Rover — follow ◆ CAMP 04 on the compass, exit the Rover near the well, then aim at the shaft and press E.';
-    if (taskId === 't_crystals') return 'You are in the Rover — press Q to ping nearby crystals, drive close, aim and press E to scan!';
+    if (taskId === 't_crystals') return 'Press Q to ping a missing species, drive close, aim and press E to scan.';
     if (taskId === 't_liftoff') return 'Press E to step out of the Rover, then head to the Ibis-7 Shuttle on the lit circular landing pad.';
     if (taskId === 't_survey') return 'You are driving the Rover — exit near an unlogged landmark, walk to it, aim at it and press E.';
   }

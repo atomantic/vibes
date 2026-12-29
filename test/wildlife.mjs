@@ -345,6 +345,12 @@ function checkDisplacement(o, previous) {
   assert.ok(lev.pos.y <= CEILING && lev.pos.y > CEILING - 40, 'she climbs to her ceiling and no further');
   assert.ok(finite(cam.position) && cam.position.distanceTo(lev.seat) < 4, 'the rider looks out from the seat');
   assert.ok(lev.seat.distanceTo(lev.pos) < LENGTH, 'the seat is on her back');
+  const look = lev.lookYaw;
+  lev.facing = { pos: lev.seat.clone().add(new THREE.Vector3(-60 * Math.sin(lev.yaw), -60, -60 * Math.cos(lev.yaw))) };
+  lev.update(0.04, input, cam);
+  assert.ok(lev.lookYaw > look, 'a rider can look toward a survey bearing');
+  lev.update(0.04, { ...input, lookDX: 2 }, cam);
+  assert.equal(lev.facing, null, 'manual look takes priority');
   lev.dismount();
   assert.equal(hulls, lev.obstacles);
   assert.ok(hulls.every((o) => o.active && still(o)));

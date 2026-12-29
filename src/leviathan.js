@@ -288,7 +288,7 @@ export class Leviathan {
     this.trail = [];
     this.chase = false;
     // Vehicle camera contract: Controls resets it when a ride begins.
-    this.cam = { reset: () => { this.lookYaw = 0; this.lookPitch = -0.12; this.board = 0; } };
+    this.cam = { reset: () => { this.lookYaw = 0; this.lookPitch = -0.12; this.board = 0; this.facing = null; } };
     this.cam.reset();
     this.camPos = new THREE.Vector3();
     this.callAt = new THREE.Vector3();
@@ -384,6 +384,19 @@ export class Leviathan {
   update(dt, input, camera) {
     const has = (...k) => k.some((x) => input.keys.has(x));
     const ax = input.axis?.x || 0, ay = input.axis?.y || 0;
+    // A tapped return turns the rider's head, leaving flight under manual
+    // control. In chase view the same bearing orbits the camera round the seat.
+    const at = this.facing?.pos;
+    if (!at || input.lookDX || input.lookDY) this.facing = null;
+    else {
+      const dx = at.x - this.seat.x, dz = at.z - this.seat.z;
+      const turn = angle(this.yaw - Math.PI / 2 + this.lookYaw, Math.atan2(-dx, -dz));
+      const down = Math.atan2(at.y - this.seat.y - 2.5, Math.hypot(dx, dz));
+      const tilt = clamp(down + (this.chase ? 0.3 : -this.pitch * 0.55), -1.35, 1.2);
+      this.lookYaw += turn * (1 - Math.exp(-7 * dt));
+      this.lookPitch = damp(this.lookPitch, tilt, 7, dt);
+      if (Math.abs(turn) < 0.025 && Math.abs(this.lookPitch - tilt) < 0.025) this.facing = null;
+    }
     this.lookYaw -= input.lookDX * 0.0024;
     this.lookPitch = clamp(this.lookPitch - input.lookDY * 0.0022, -1.35, 1.2);
     if (dt > 0) {
