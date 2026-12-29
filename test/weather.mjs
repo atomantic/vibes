@@ -18,6 +18,12 @@ assert.equal(w.intensity, 0);
 assert.equal(w.jetpackMul, 1);
 assert.equal(w.miningMul, 1);
 
+// Announced percentages are the full-storm values, even before the storm has ramped
+assert.deepEqual(w.peakBonusPct, { jetpack: 55, mining: 50 });
+w.skillBonus = 2; // Choir Attunement
+assert.deepEqual(w.peakBonusPct, { jetpack: 110, mining: 100 });
+w.skillBonus = 1;
+
 // Clear at boot in auto mode
 const anchor = new THREE.Vector3(0, 0, -40);
 const events = [];
@@ -47,6 +53,11 @@ assert.ok(events.some((ev) => ev.e === 'thunder'), 'fires lightning/thunder even
   pos.setFromMatrixPosition(mat);
   assert.ok(Math.abs(pos.y - (anchor.y - 1.6 + 0.05)) < 1e-5, 'null ground uses anchor.y - 1.6 + 0.05');
 }
+
+// Full-intensity multipliers match the announced percentages
+w.update(0, 12, { anchor });
+assert.equal(Math.round((w.jetpackMul - 1) * 100), w.peakBonusPct.jetpack);
+assert.equal(Math.round((w.miningMul - 1) * 100), w.peakBonusPct.mining);
 
 // Reset returns to calm clear state
 w.reset();

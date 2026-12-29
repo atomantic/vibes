@@ -775,7 +775,7 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.font = `700 22px ${FONT}`;
       ctx.fillText(`WIND ${wind} m/s · 0.84 ATM`, 36, 280);
       const wLabel = st.weatherState === 'storm'
-        ? 'CRYSTAL STORM · +50% JET & MINE'
+        ? `STORM · +${st.weatherPeakPct.jetpack}% JET · +${st.weatherPeakPct.mining}% MINE`
         : st.weatherState === 'squall'
           ? 'ION SQUALL · WINDS RISING'
           : 'ION DUST: LOW · VISIBILITY CLEAR';
