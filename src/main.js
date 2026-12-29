@@ -3558,7 +3558,8 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   const props = new Builder();
-  outside = buildOutside(scene, { mats, rng: rng(4242), props });
+  outside = await buildOutside(scene, { mats, rng: rng(4242), props });
+  if (faulted) return;
   pod.setSurface(outside);
   propsGroup = props.finish(scene);
   outside.skyRig.add(buildStars(rng(55)));
