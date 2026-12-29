@@ -496,7 +496,7 @@ function countTypes(root) {
       orbs, life, fauna, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
       loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
-      loadOrbital, ensureExterior, ensureOrbital, groundHeight,
+      loadOrbital, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
     } = env;
     let pendingActionGen = 0;
@@ -671,6 +671,7 @@ function countTypes(root) {
       ensureExterior: () => extGate.promise,
       ensureOrbital: async () => {},
       groundHeight: () => 0,
+      flushHorizonStages: () => {},
       ...overrides,
     };
     const api = factory(
@@ -868,7 +869,45 @@ function countTypes(root) {
     assert.ok(h.events.some(([k]) => k === 'arriveInBay'), 'Uninterrupted startExpedition(new) must arrive in bay');
   }
 
-  console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase callbacks guarded by action generation and post-await state');
+  // 9i. Delayed Cryo rejection in startExpedition catch must NOT call arriveInBay after stale generation or title reopen.
+  {
+    const vaultGate1 = deferred();
+    const h1 = makeHarness({ ensureVault: () => vaultGate1.promise });
+    const exp1 = h1.api.startExpedition('replay');
+    await Promise.resolve();
+    await Promise.resolve();
+    h1.api.openTitle();
+    assert.equal(h1.menu.titleOpen, true, 'openTitle reopens title while Cryo vault is loading');
+    vaultGate1.reject(new Error('Simulated delayed Cryo failure'));
+    const started1 = await exp1;
+    assert.equal(started1, false, 'Stale Cryo rejection after openTitle must return false');
+    assert.ok(!h1.events.some(([k]) => k === 'arriveInBay'), 'Stale Cryo rejection must not call arriveInBay');
+    assert.ok(!h1.events.some(([k]) => k === 'flash'), 'Stale Cryo rejection must not flash fallback toast');
+
+    const vaultGate2 = deferred();
+    const h2 = makeHarness({ ensureVault: () => vaultGate2.promise });
+    const exp2 = h2.api.startExpedition('replay');
+    await Promise.resolve();
+    await Promise.resolve();
+    h2.api.triggerExternalErase();
+    vaultGate2.reject(new Error('Simulated superseded Cryo failure'));
+    const started2 = await exp2;
+    assert.equal(started2, false, 'Stale Cryo rejection after superseded action must return false');
+    assert.ok(!h2.events.some(([k]) => k === 'arriveInBay'), 'Superseded Cryo rejection must not call arriveInBay');
+
+    // Non-stale Cryo rejection still falls back cleanly to arriveInBay.
+    const vaultGate3 = deferred();
+    const h3 = makeHarness({ ensureVault: () => vaultGate3.promise });
+    const exp3 = h3.api.startExpedition('replay');
+    await Promise.resolve();
+    await Promise.resolve();
+    vaultGate3.reject(new Error('Simulated live Cryo failure'));
+    const started3 = await exp3;
+    assert.equal(started3, true, 'Live Cryo rejection falls back to observation bay');
+    assert.ok(h3.events.some(([k]) => k === 'arriveInBay'), 'Live Cryo rejection calls arriveInBay');
+  }
+
+  console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch callbacks guarded by action generation and post-await state');
 }
 
 // 10. Atomic exterior readiness gate: post-publish sync throw rolls back readiness, disposes newly
@@ -1018,10 +1057,11 @@ function countTypes(root) {
     assert.equal(loadCount, 2, 'Cached call does not re-run loader');
   }
 
-  // 10b. Real exterior construction rollback (real Gear + ExoFx + playerRig.fpArms + existing group mutation).
+  // 10b. Real exterior construction rollback (real Rover.place() + Gear + ExoFx + playerRig.fpArms + existing group transform/visibility/child mutation).
   {
     const { Gear } = await import('../src/gear.js');
     const { ExoFx } = await import('../src/exoFx.js');
+    const { Rover } = await import('../src/vehicles.js');
     const { Pack } = await import('../src/inventory.js');
     const { Codex } = await import('../src/codex.js');
 
@@ -1029,7 +1069,19 @@ function countTypes(root) {
     const outsideGroup = new THREE.Group();
     const existingOutsideMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
     outsideGroup.add(existingOutsideMesh);
+    outsideGroup.visible = true;
     scene.add(outsideGroup);
+
+    const roverGroup = new THREE.Group();
+    roverGroup.position.set(12, 3.25, -18);
+    roverGroup.quaternion.setFromEuler(new THREE.Euler(0.1, 0.75, -0.05, 'XYZ'));
+    roverGroup.scale.set(1.05, 1, 0.95);
+    roverGroup.visible = true;
+    const origRoverPos = roverGroup.position.clone();
+    const origRoverQuat = roverGroup.quaternion.clone();
+    const origRoverScale = roverGroup.scale.clone();
+    scene.add(roverGroup);
+    scene.updateMatrixWorld(true);
 
     const sharedGradient = new THREE.DataTexture(new Uint8Array([64, 128, 255, 255]), 2, 1);
     const makeSharedMat = (color = 0x8899aa) => new THREE.MeshToonMaterial({ color, gradientMap: sharedGradient });
@@ -1089,6 +1141,10 @@ function countTypes(root) {
         sharedMaterials: Object.values(mats),
         sharedTextures: [sharedGradient],
         stage: () => {
+          // Real Rover constructor calls Rover.place(), mutating roverGroup.position and quaternion.
+          new Rover(roverGroup, [], { floorAt: () => 9.5, free: () => true });
+          assert.notEqual(roverGroup.position.y, origRoverPos.y, 'Rover.place() mutates existing roverGroup.position.y');
+          outsideGroup.visible = false;
           const nextGear = new Gear(scene, {
             mats, camera, controls, pack, deposits: depositsStub, wardens: wardensStub,
             player: { fpArms }, outside, solids: [outsideGroup], ground: () => 0, sound, hud,
@@ -1112,8 +1168,13 @@ function countTypes(root) {
       assert.ok(!disposedGeos.has(fpArmMesh.geometry), 'Rollback must not dispose preserved playerRig.fpArms geometry');
       assert.ok(!disposedMats.has(fpArmMesh.material), 'Rollback must not dispose preserved playerRig.fpArms material');
       assert.ok(!disposedTexs.has(sharedGradient), 'Rollback must not dispose shared toon gradientMap');
-      assert.deepEqual(scene.children, [outsideGroup], 'Real construction rollback must remove all Gear/ExoFx scene children');
+      assert.deepEqual(scene.children, [outsideGroup, roverGroup], 'Real construction rollback must remove all Gear/ExoFx scene children');
       assert.deepEqual(outsideGroup.children, [existingOutsideMesh], 'Real construction rollback must restore existing outside.group children');
+      assert.equal(outsideGroup.visible, true, 'Real construction rollback must restore existing group visibility');
+      assert.ok(roverGroup.position.distanceTo(origRoverPos) < 1e-6, 'Real construction rollback must restore Rover.place() position mutation');
+      assert.ok(Math.abs(roverGroup.quaternion.dot(origRoverQuat)) > 1 - 1e-6, 'Real construction rollback must restore Rover.place() quaternion mutation');
+      assert.ok(roverGroup.scale.distanceTo(origRoverScale) < 1e-6, 'Real construction rollback must restore existing group scale');
+      assert.equal(roverGroup.visible, true, 'Real construction rollback must restore roverGroup visibility');
       assert.equal(controls.obstacles.length, 0, 'Real construction rollback must clear staged Gear obstacles');
       assert.equal(pack.onChange, origPackHandler, 'Real construction rollback must restore pack.onChange');
       assert.ok(disposedGeos.size > 0, `Expected real staged geometries to be disposed, got ${disposedGeos.size}`);
@@ -1167,5 +1228,260 @@ function countTypes(root) {
     await assert.rejects(loader(), /Reload SoliStation to try again/);
   }
 
-  console.log('PASS: runStagedExteriorMount gates readiness on sync, disposes staged resources, restores existing groups, and handles terminal rollback failure');
+  console.log('PASS: runStagedExteriorMount gates readiness on sync, disposes staged resources, restores existing groups/transforms/visibility, and handles terminal rollback failure');
+}
+
+// 11. Horizon textures are deferred during boot and baked incrementally in startWarmup,
+//    with synchronous flush on early exterior exit, orbital entry, or srMode speedrun start.
+{
+  const outsideSource = readFileSync(resolve(ROOT, 'src/outside.js'), 'utf8');
+  const lifeSource = readFileSync(resolve(ROOT, 'src/life.js'), 'utf8');
+
+  assert.match(
+    outsideSource,
+    /paintRidges\(\{\s*deferred:\s*true,/,
+    'src/outside.js must call paintRidges with { deferred: true }',
+  );
+  assert.match(
+    outsideSource,
+    /horizonStages:\s*\[ridgesBake\.bake\]/,
+    'src/outside.js must expose horizonStages on the returned world',
+  );
+  assert.match(
+    lifeSource,
+    /buildClouds\(r,\s*\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildClouds with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /buildVarrel\(\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildVarrel with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /this\.horizonStages\s*=\s*this\.cosmicSky\.horizonStages/,
+    'LivingWorld must expose cosmicSky.horizonStages',
+  );
+
+  const warmupFn = mainSource.slice(
+    mainSource.indexOf('function startWarmup()'),
+    mainSource.indexOf('function finalizeStartup()'),
+  );
+  const horizonIdx = warmupFn.indexOf('...horizonStages');
+  const firstCompileIdx = warmupFn.indexOf("name: 'vault-compile'");
+  assert.ok(
+    horizonIdx !== -1 && firstCompileIdx !== -1 && horizonIdx < firstCompileIdx,
+    'startWarmup() must prepend horizonStages ahead of shader compile stages',
+  );
+
+  const orbitalStart = mainSource.indexOf('const orbitalLoader =');
+  const orbitalEnd = mainSource.indexOf('async function ensureAllSubsystems()');
+  assert.ok(orbitalStart >= 0 && orbitalEnd > orbitalStart, 'Expected orbitalLoader before ensureAllSubsystems');
+  const orbitalFn = mainSource.slice(orbitalStart, orbitalEnd);
+  assert.match(
+    orbitalFn,
+    /flushHorizonStages\(\);/,
+    'orbitalLoader / ensureOrbital() must flush horizon stages before orbital frames render',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(targetAboard \|\| dest === 'camp' \|\| dest === 'rover' \|\| dest === 'ship' \|\| dest === 'fly'\)\s*\{\s*flushHorizonStages\(\);\s*\}/,
+    'goTo() must flush horizon stages on exterior and orbital fast-travel',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(!exteriorTriggered && \(controls\.zone === 'airlock' \|\| inOpen\(\)\)\)\s*\{\s*flushHorizonStages\(\);\s*triggerExteriorAssets\(\);/,
+    'main loop must flush incomplete horizon stages on early bay exit',
+  );
+
+  const finalizeFn = mainSource.slice(
+    mainSource.indexOf('function finalizeStartup()'),
+    mainSource.indexOf('function registerServiceWorker()'),
+  );
+  assert.match(
+    finalizeFn,
+    /if\s*\(srMode === '1' \|\| srMode === 'fast'\)\s*\{\s*flushHorizonStages\(\);/,
+    'finalizeStartup() must flush horizon stages when srMode starts a speedrun',
+  );
+  console.log('PASS: deferred horizon textures are scheduled in startWarmup and flushed on early exit / srMode');
+}
+
+// 12. buildOutside defers all static landmark EdgesGeometry calls via scheduleInkEdges,
+//     attaches quadrant-batched layer-1 outlines on inkReady, and preserves synchronous
+//     track offsets for minable crystals and boulders.
+{
+  const { buildOutside } = await import('../src/outside.js');
+  const { crewFigure, CREW } = await import('../src/crew.js');
+
+  const countEdgesCalls = (fn) => {
+    let calls = 0;
+    let inCopy = 0;
+    const origSetAttr = THREE.BufferGeometry.prototype.setAttribute;
+    const origCopy = THREE.EdgesGeometry.prototype.copy;
+    THREE.EdgesGeometry.prototype.copy = function (...args) {
+      inCopy++;
+      try { return origCopy.apply(this, args); }
+      finally { inCopy--; }
+    };
+    THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+      if (!inCopy && this.type === 'EdgesGeometry' && name === 'position') calls++;
+      return origSetAttr.call(this, name, attr);
+    };
+    try {
+      return { result: fn(), calls };
+    } finally {
+      THREE.BufferGeometry.prototype.setAttribute = origSetAttr;
+      THREE.EdgesGeometry.prototype.copy = origCopy;
+    }
+  };
+
+  const countEdgesCallsAsync = async (fn) => {
+    let calls = 0;
+    let inCopy = 0;
+    const origSetAttr = THREE.BufferGeometry.prototype.setAttribute;
+    const origCopy = THREE.EdgesGeometry.prototype.copy;
+    THREE.EdgesGeometry.prototype.copy = function (...args) {
+      inCopy++;
+      try { return origCopy.apply(this, args); }
+      finally { inCopy--; }
+    };
+    THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+      if (!inCopy && this.type === 'EdgesGeometry' && name === 'position') calls++;
+      return origSetAttr.call(this, name, attr);
+    };
+    try {
+      return { result: await fn(), calls };
+    } finally {
+      THREE.BufferGeometry.prototype.setAttribute = origSetAttr;
+      THREE.EdgesGeometry.prototype.copy = origCopy;
+    }
+  };
+
+  // Warm the one-time cached unit box edges template before measuring buildOutside.
+  {
+    const warm = new Builder();
+    warm.box(1, 1, 1, new THREE.MeshBasicMaterial(), 0, 0, 0);
+    warm.finish(new THREE.Group());
+  }
+
+  const makeMats = () => {
+    const m = (color = 0x9999aa) => new THREE.MeshToonMaterial({ color });
+    return new Proxy({
+      mesaVertex: new THREE.MeshToonMaterial({ vertexColors: true }),
+      screens: [m(0x33ccff), m(0x33ffcc), m(0xffcc33)],
+    }, {
+      get(target, prop) {
+        if (!(prop in target)) target[prop] = m();
+        return target[prop];
+      },
+    });
+  };
+
+  const origDocument = globalThis.document;
+  const origPath2D = globalThis.Path2D;
+  const noopGrad = { addColorStop() {} };
+  const fakeCtx = new Proxy({
+    createRadialGradient: () => noopGrad,
+    createLinearGradient: () => noopGrad,
+    getImageData: () => ({ data: new Uint8ClampedArray(16) }),
+  }, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return () => {};
+    },
+  });
+  globalThis.document = {
+    hidden: false,
+    createElement: () => ({ width: 64, height: 64, getContext: () => fakeCtx }),
+  };
+  globalThis.Path2D = class Path2D {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  };
+
+  try {
+    const outsideScene = new THREE.Scene();
+    const mats = makeMats();
+    const props = new Builder({ asyncInk: true });
+    const { result: { outside, propsGroup }, calls: syncEdgesCalls } = await countEdgesCallsAsync(async () => {
+      const out = await buildOutside(outsideScene, { mats, rng: rng(4242), props });
+      const pg = props.finish(outsideScene);
+      return { outside: out, propsGroup: pg };
+    });
+
+    // Only tracked boulders (non-cached IcosahedronGeometry) plus the 1 shared
+    // dynamic instanced-chime unit cylinder may invoke EdgesGeometry synchronously;
+    // all static landmark sites and non-tracked props must be deferred.
+    assert.equal(
+      syncEdgesCalls,
+      outside.boulders.length + 1,
+      `Expected synchronous EdgesGeometry calls (${syncEdgesCalls}) to equal tracked boulders (${outside.boulders.length}) + 1 instanced chime template`,
+    );
+    assert.equal(typeof outside.inkReady?.then, 'function', 'buildOutside must expose world.inkReady promise');
+    assert.equal(typeof propsGroup.userData.inkReady?.then, 'function', 'async props group must expose inkReady promise');
+
+    // Tracked crystals and boulders have synchronous mesh + ink buffer ranges immediately.
+    assert.ok(outside.crystals.length > 0 && outside.boulders.length > 0, 'expected minable crystals and boulders');
+    for (const c of outside.crystals) {
+      assert.ok(c.track.length >= 2, 'crystal track offsets must be populated synchronously');
+      for (const seg of c.track) assert.ok(seg.attr && seg.count > 0, 'crystal track entry has valid attr and count');
+    }
+    for (const b of outside.boulders) {
+      assert.equal(b.track.length, 2, 'boulder track must record mesh and ink offsets synchronously');
+      assert.ok(b.track[0].attr && b.track[0].count > 0, 'boulder mesh track entry has valid attr and count');
+      assert.ok(b.track[1].attr && b.track[1].count >= 0, 'boulder ink track entry has valid attr');
+    }
+
+    // Before inkReady resolves, exterior landmark group has only the 1 batched dynamic chime LineSegments.
+    const beforeOutside = countTypes(outside.group);
+    assert.equal(beforeOutside.lines, 1, 'expected only 1 synchronous LineSegments (instanced chimes) before outside.inkReady');
+
+    // Track dispose events on live geometries still owned by meshes in outside.group.
+    const liveGeosBefore = new Set();
+    outside.group.traverse((o) => { if (o.isMesh && o.geometry) liveGeosBefore.add(o.geometry); });
+    let liveDisposed = 0;
+    for (const g of liveGeosBefore) g.addEventListener('dispose', () => { liveDisposed++; });
+
+    await Promise.all([outside.inkReady, propsGroup.userData.inkReady]);
+
+    assert.equal(liveDisposed, 0, 'deferred landmark ink must not dispose geometries still owned by live meshes');
+    const afterOutside = countTypes(outside.group);
+    assert.ok(afterOutside.lines > 1, `expected landmark LineSegments after outside.inkReady (got ${afterOutside.lines})`);
+    assert.ok(afterOutside.lines <= 26, `expected quadrant-batched landmark LineSegments <= 26 after outside.inkReady (got ${afterOutside.lines})`);
+    outside.group.traverse((o) => {
+      if (o.isLineSegments) {
+        assert.equal(o.layers.mask, 1 << 1, 'all deferred landmark LineSegments must ride layer 1');
+      }
+    });
+    const propsLines = propsGroup.children.filter((c) => c.isLineSegments);
+    assert.ok(propsLines.length >= 2, 'propsGroup should have both sync (precomputed/tracked) and deferred layer-1 ink');
+    for (const segs of propsLines) {
+      assert.equal(segs.layers.mask, 1 << 1, 'all propsGroup LineSegments must ride layer 1');
+    }
+
+    // Boot-time crewFigure builders also defer non-tracked EdgesGeometry calls.
+    const toonStub = { make: ({ color = 0xffffff } = {}) => new THREE.MeshToonMaterial({ color }) };
+    const { result: fig, calls: crewSyncCalls } = countEdgesCalls(() => crewFigure(mats, toonStub, CREW[0]));
+    assert.equal(crewSyncCalls, 0, `crewFigure must make 0 synchronous EdgesGeometry calls (got ${crewSyncCalls})`);
+    const crewInkPromises = [];
+    fig.traverse((o) => {
+      if (typeof o.userData?.inkReady?.then === 'function') crewInkPromises.push(o.userData.inkReady);
+    });
+    assert.ok(crewInkPromises.length >= 3, 'crewFigure sub-builders must expose inkReady promises');
+    await Promise.all(crewInkPromises);
+    assert.ok(countTypes(fig).lines > 0, 'crewFigure must attach layer-1 LineSegments after inkReady');
+    fig.traverse((o) => {
+      if (o.isLineSegments) assert.equal(o.layers.mask, 1 << 1, 'crewFigure LineSegments must ride layer 1');
+    });
+
+    console.log(`PASS: buildOutside and crewFigure defer non-tracked EdgesGeometry (sync calls=${syncEdgesCalls}, deferred landmark lines=${afterOutside.lines})`);
+  } finally {
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+    if (origPath2D === undefined) delete globalThis.Path2D;
+    else globalThis.Path2D = origPath2D;
+  }
 }

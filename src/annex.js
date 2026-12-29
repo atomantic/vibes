@@ -58,16 +58,17 @@ function projectSurvey(group, { mesaTop, field, road, camp, beacon }) {
   group.traverse((o) => o.layers.set(1));
 }
 
-export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, lightPool = null, screens = null }) {
+export function buildPod(scene, { builder: b, shellBuilder = b, mats, rng: r, lights = scene, lightPool = null, screens = null }) {
   const { cx, cz } = POD;
+  const sb = shellBuilder;
   const obstacles = [];
   const seg = (Math.PI * 2) / N;
 
   // floor and ceiling discs with radial seams and beams
   b.cyl(R + 0.3, R + 0.3, 0.12, N * 2, mats.panelDark, cx, -0.06, cz, { angle: 60 });
-  b.cyl(R + 0.7, R + 0.7, 0.1, N * 2, mats.dark, cx, -0.2, cz, { ink: false });
+  sb.cyl(R + 0.7, R + 0.7, 0.1, N * 2, mats.dark, cx, -0.2, cz, { ink: false });
   b.cyl(R + 0.3, R + 0.3, 0.12, N * 2, mats.dark, cx, H + 0.06, cz, { angle: 60 });
-  b.cyl(R + 0.7, R + 0.7, 0.2, N * 2, mats.dark, cx, H + 0.3, cz, { ink: false });
+  sb.cyl(R + 0.7, R + 0.7, 0.2, N * 2, mats.dark, cx, H + 0.3, cz, { ink: false });
   for (let i = 0; i < N; i++) {
     const a = i * seg + seg / 2;
     const mx = cx + Math.cos(a) * R * 0.5, mz = cz + Math.sin(a) * R * 0.5;
@@ -91,16 +92,16 @@ export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, ligh
     const inner = wallFrame(new THREE.Vector3(cx + Math.cos(a) * R, 0, cz + Math.sin(a) * R), -Math.PI / 2 - a);
     if (i === 0) {
       const dw = HALL.z1 - HALL.z0 + 0.2, side = (chord - dw) / 2;
-      b.box(chord, H - 2.9, T, mats.wall, px, (H + 2.9) / 2, pz, { rotY });
-      b.box(side, 2.9, T, mats.wall, px + Math.sin(a) * (dw / 2 + side / 2), 1.45, pz - Math.cos(a) * (dw / 2 + side / 2), { rotY });
-      b.box(side, 2.9, T, mats.wall, px - Math.sin(a) * (dw / 2 + side / 2), 1.45, pz + Math.cos(a) * (dw / 2 + side / 2), { rotY });
+      sb.box(chord, H - 2.9, T, mats.wall, px, (H + 2.9) / 2, pz, { rotY });
+      sb.box(side, 2.9, T, mats.wall, px + Math.sin(a) * (dw / 2 + side / 2), 1.45, pz - Math.cos(a) * (dw / 2 + side / 2), { rotY });
+      sb.box(side, 2.9, T, mats.wall, px - Math.sin(a) * (dw / 2 + side / 2), 1.45, pz + Math.cos(a) * (dw / 2 + side / 2), { rotY });
       b.box(2.48, 0.68, 0.12, mats.screenBody, 0, 3.44, 0.08, { matrix: inner });
       placard(b, 'bay', 2.32, 0.56, 0, 3.44, 0.15, { matrix: inner });
       continue;
     }
     if (windowSeg(i)) {
-      b.box(chord, 1.0, T, mats.wall, px, 0.5, pz, { rotY });
-      b.box(chord, H - 3.6, T, mats.wall, px, (H + 3.6) / 2, pz, { rotY });
+      sb.box(chord, 1.0, T, mats.wall, px, 0.5, pz, { rotY });
+      sb.box(chord, H - 3.6, T, mats.wall, px, (H + 3.6) / 2, pz, { rotY });
       b.box(chord, 0.3, 0.6, mats.frame, 0, 3.72, 0.1, { matrix: inner });
       b.box(chord, 0.3, 0.6, mats.frame, 0, 0.88, 0.1, { matrix: inner });
       b.box(chord - 0.3, 0.14, 0.7, mats.ledge, 0, 1.05, 0.35, { matrix: inner });
@@ -113,7 +114,7 @@ export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, ligh
         b.box(0.16, 0.37, 0.11, mats.shipTeal, s * 1.68, 1.32, 0.27, { matrix: inner });
       }
     } else {
-      b.box(chord, H, T, mats.wall, px, H / 2, pz, { rotY });
+      sb.box(chord, H, T, mats.wall, px, H / 2, pz, { rotY });
       b.box(chord, 0.35, 0.08, mats.dark, 0, 0.175, 0.04, { matrix: inner });
       b.box(chord, 0.3, 0.1, mats.panelDark, 0, H - 0.15, 0.05, { matrix: inner });
       const wall = { matrix: inner, uMin: -chord / 2 + 0.25, uMax: chord / 2 - 0.25, vMin: 0.5, vMax: H - 0.45, exclude: [] };
@@ -123,7 +124,7 @@ export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, ligh
     }
     // mullion posts at segment boundaries
     const ba = a + seg / 2;
-    b.cyl(0.14, 0.14, H, 10, mats.frame, cx + Math.cos(ba) * (R + 0.05), H / 2, cz + Math.sin(ba) * (R + 0.05));
+    sb.cyl(0.14, 0.14, H, 10, mats.frame, cx + Math.cos(ba) * (R + 0.05), H / 2, cz + Math.sin(ba) * (R + 0.05));
   }
 
   // benches under the windows

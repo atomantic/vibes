@@ -71,7 +71,7 @@ function capGeometry(far = false) {
 
 // 12 radial glowing gill ribs + translucent rim halo under each fungal umbrella (replaces blinding solid cyan disk!)
 function buildRadialGillsGeo(far = false) {
-  const b = new Builder();
+  const b = new Builder({ asyncInk: true });
   const dummy = new THREE.MeshBasicMaterial();
   for (let i = 0; i < 12; i += far ? 2 : 1) {
     const a = (i / 12) * Math.PI * 2;
@@ -91,7 +91,7 @@ function buildRadialGillsGeo(far = false) {
 
 // Glowing dorsal bioluminescent speckles dotted across each mushroom cap
 function buildCapSpotsGeo(far = false) {
-  const b = new Builder();
+  const b = new Builder({ asyncInk: true });
   const dummy = new THREE.MeshBasicMaterial();
   for (let i = 0; i < 7; i++) {
     const a = i * 2.39996;
@@ -612,7 +612,7 @@ export class SerathBiomes {
       ag.rotation.y = a.yaw;
       ag.scale.setScalar(a.scale);
 
-      const ab = new Builder();
+      const ab = new Builder({ asyncInk: true });
       // Circular carved stone dais plaza
       ab.cyl(7.6, 8.4, 0.45, 12, darkMat, 0, 0.2, 0);
       ab.cyl(6.2, 6.6, 0.25, 12, archMat, 0, 0.48, 0);

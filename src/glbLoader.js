@@ -59,50 +59,103 @@ const nextSlice = (fn) => {
   }
 };
 
-/**
- * Incrementally build THREE.EdgesGeometry line segments within a per-frame CPU budget.
- * Each task is { target, geo, inkMaterial, inkAngle, layer?, matrix?, disposeGeo? }.
- */
-export function scheduleInkEdges(tasks, { budgetMs = 4, onEdge = null } = {}) {
-  if (!tasks.length) return Promise.resolve();
-  return new Promise((resolve) => {
-    let idx = 0;
-    let warned = false;
-    const runSlice = () => {
-      const start = performance.now();
-      while (idx < tasks.length) {
-        const task = tasks[idx++];
-        let edges = null;
-        try {
-          try { edges = new THREE.EdgesGeometry(task.geo, task.inkAngle); }
-          finally { if (task.disposeGeo) task.geo.dispose(); }
-          if (edges.attributes.position.count > 0) {
-            if (task.matrix) edges.applyMatrix4(task.matrix);
-            if (onEdge) {
-              onEdge(edges, task);
-            } else {
-              const lines = new THREE.LineSegments(edges, task.inkMaterial);
-              if (task.layer !== undefined) lines.layers.set(task.layer);
-              task.target.add(lines);
-            }
-            edges = null; // ownership transferred to the renderer/collector
-          }
-        } catch (err) {
-          // A failed optional contour in an rAF callback must not leave the
-          // enclosing promise pending or stop the scene. Keep the solid model.
-          if (!warned) { warned = true; console.warn('Optional GLB ink unavailable:', err); }
-        } finally {
-          edges?.dispose();
-        }
-        if (idx < tasks.length && performance.now() - start >= budgetMs) {
-          nextSlice(runSlice);
-          return;
-        }
+const inkQueue = [];
+let inkPumpScheduled = false;
+
+function pumpInkQueue() {
+  const frameStart = performance.now();
+  let frameBudget = Infinity;
+  let didWork = false;
+
+  while (inkQueue.length) {
+    const job = inkQueue[0];
+    frameBudget = Math.min(frameBudget, job.budgetMs);
+    if (didWork && performance.now() - frameStart >= frameBudget) {
+      nextSlice(pumpInkQueue);
+      return;
+    }
+
+    inkQueue.shift();
+    let more = false;
+    try {
+      more = Boolean(job.step());
+    } catch (err) {
+      job.reject(err);
+      didWork = true;
+      if (inkQueue.length && performance.now() - frameStart >= frameBudget) {
+        nextSlice(pumpInkQueue);
+        return;
       }
-      resolve();
-    };
-    nextSlice(runSlice);
+      continue;
+    }
+
+    didWork = true;
+    if (more) {
+      inkQueue.push(job);
+    } else {
+      job.resolve();
+    }
+
+    if (inkQueue.length && performance.now() - frameStart >= frameBudget) {
+      nextSlice(pumpInkQueue);
+      return;
+    }
+  }
+
+  inkPumpScheduled = false;
+}
+
+function enqueueInkJob(step, budgetMs) {
+  const budget = Number.isFinite(budgetMs) ? Math.max(0, budgetMs) : 4;
+  return new Promise((resolve, reject) => {
+    inkQueue.push({ step, budgetMs: budget, resolve, reject });
+    if (!inkPumpScheduled) {
+      inkPumpScheduled = true;
+      nextSlice(pumpInkQueue);
+    }
   });
+}
+
+/**
+ * Incrementally build THREE.EdgesGeometry line segments within a shared per-frame CPU budget.
+ * All concurrent callers share one fair round-robin queue, one rAF/timeout pump, and one frame deadline.
+ * Each task is { target, geo, inkMaterial, inkAngle, layer?, matrix?, disposeGeo? }.
+ * Optional `finalize()` runs inside the same shared budget after all tasks complete;
+ * returning `true` yields back to the pump for multi-step/chunked finalization.
+ */
+export function scheduleInkEdges(tasks, { budgetMs = 4, onEdge = null, finalize = null } = {}) {
+  if (!tasks.length && !finalize) return Promise.resolve();
+  let idx = 0;
+  let warned = false;
+  return enqueueInkJob(() => {
+    if (idx < tasks.length) {
+      const task = tasks[idx++];
+      let edges = null;
+      try {
+        try { edges = new THREE.EdgesGeometry(task.geo, task.inkAngle); }
+        finally { if (task.disposeGeo) task.geo.dispose(); }
+        if (edges.attributes.position.count > 0) {
+          if (task.matrix) edges.applyMatrix4(task.matrix);
+          if (onEdge) {
+            onEdge(edges, task);
+          } else {
+            const lines = new THREE.LineSegments(edges, task.inkMaterial);
+            if (task.layer !== undefined) lines.layers.set(task.layer);
+            task.target.add(lines);
+          }
+          edges = null; // ownership transferred to the renderer/collector
+        }
+      } catch (err) {
+        // A failed optional contour in an rAF callback must not leave the
+        // enclosing promise pending or stop the scene. Keep the solid model.
+        if (!warned) { warned = true; console.warn('Optional GLB ink unavailable:', err); }
+      } finally {
+        edges?.dispose();
+      }
+      return idx < tasks.length || Boolean(finalize);
+    }
+    return finalize ? Boolean(finalize()) : false;
+  }, budgetMs);
 }
 
 /**
