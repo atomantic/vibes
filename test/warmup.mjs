@@ -547,6 +547,47 @@ function createFakeScheduler({ withRic = true } = {}) {
     /name:\s*'aboard-compile'[^}]*visibleRoots:\s*true/.test(warmupFn),
     'aboard-compile uses visibleRoots: true',
   );
+  assert.ok(
+    /shouldDefer:\s*\(\)\s*=>\s*Boolean\(menu\?\.pauseOpen\s*\|\|\s*fade\)/.test(warmupFn),
+    'startWarmup defers background shader compilation while pause menu or fade transition is active',
+  );
+}
+
+// 7. shouldDefer pauses background slices without cancelling and resumes when cleared.
+{
+  const sched = createFakeScheduler({ withRic: true });
+  let deferred = true;
+  const ran = [];
+  const q = createWarmupQueue({
+    shouldDefer: () => deferred,
+    raf: sched.raf,
+    cancelRaf: sched.cancelRaf,
+    ric: sched.ric,
+    cancelRic: sched.cancelRic,
+    setTimer: sched.setTimer,
+    clearTimer: sched.clearTimer,
+    stages: [
+      {
+        name: 'deferred-stage',
+        step() {
+          ran.push('deferred-stage');
+          return true;
+        },
+      },
+    ],
+  });
+  q.start();
+  sched.flushOneFrame();
+  sched.flushOneFrame();
+  assert.deepEqual(ran, [], 'deferred warmup does not run stage slices while paused/fading');
+  assert.equal(q.active, true, 'deferred warmup stays active');
+  assert.equal(q.cancelled, false, 'deferred warmup is not cancelled');
+  assert.equal(q.slices, 0, 'deferred warmup does not increment slice count');
+  deferred = false;
+  sched.flushOneFrame();
+  assert.deepEqual(ran, ['deferred-stage'], 'warmup resumes once shouldDefer clears');
+  assert.equal(q.done, true);
+  assert.equal(q.slices, 1);
 }
 
 console.log('warmup tests passed');

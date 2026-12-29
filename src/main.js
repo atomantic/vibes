@@ -4697,6 +4697,7 @@ function startWarmup() {
     stages,
     compiledRealms,
     shouldContinue: () => !faulted && !contextLost && !renderer?.getContext?.().isContextLost?.(),
+    shouldDefer: () => Boolean(menu?.pauseOpen || fade),
     onError: (err) => {
       if (!renderer?.getContext?.().isContextLost?.()) console.error(err);
     },

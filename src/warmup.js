@@ -5,6 +5,7 @@
 export function createWarmupQueue({
   stages = [],
   shouldContinue = () => true,
+  shouldDefer = () => false,
   compiledRealms = null,
   budgetMs = 8,
   maxObjects = 256,
@@ -94,6 +95,10 @@ export function createWarmupQueue({
       rafHandle = raf(() => {
         rafHandle = 0;
         if (gen !== generation || !active || cancelled) return;
+        if (shouldDefer()) {
+          scheduleNext();
+          return;
+        }
         runIdle();
       });
     } else {
@@ -105,6 +110,10 @@ export function createWarmupQueue({
     if (!active || done || cancelled) return;
     if (!shouldContinue()) {
       cancel();
+      return;
+    }
+    if (shouldDefer()) {
+      scheduleNext();
       return;
     }
     advanceSkippable();
