@@ -8,7 +8,8 @@
 // - Local asset path validation in index.html
 // - Static CSS validation (unmatched braces, unclosed comments/strings)
 // - Python syntax validation (`python3 -m py_compile`) across the repository
-// - Shell hook and script syntax validation (`sh -n`) for .githooks/* and *.sh
+// - Shell hook and script syntax validation (`sh -n`) for .githooks/* and *.sh,
+//   plus POSIX executable mode enforcement for .githooks/*
 // - Zero-dependency YAML and GitHub Actions workflow validation (.github/**/*.yml/.yaml)
 // - .editorconfig formatting validation across non-binary text files
 import { spawn, spawnSync } from 'node:child_process';
@@ -1140,8 +1141,14 @@ export function checkPythonFiles(pyFilesOrOpts, maybeOpts) {
   }
 }
 
-// 8. Shell hook and script syntax check via `sh -n`.
-export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.CI), shellBin = 'sh' } = {}) {
+// 8. Shell hook and script syntax check via `sh -n`, plus POSIX executable mode check for .githooks/*.
+export function checkShellFiles({
+  root = ROOT,
+  report,
+  ci = Boolean(process.env.CI),
+  shellBin = 'sh',
+  platform = process.platform,
+} = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
   const shellFiles = discoverShellFiles(root);
@@ -1149,6 +1156,13 @@ export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.
 
   for (const shellFile of shellFiles) {
     if (!isContainedRegularFile(shellFile, root)) continue;
+    const relPath = relative(root, shellFile).replace(/\\/g, '/');
+    if (relPath.startsWith('.githooks/') && platform !== 'win32') {
+      const st = lstatSync(shellFile);
+      if ((st.mode & 0o111) === 0) {
+        onFail(shellFile, 'git hook must be executable (expected POSIX execute permission)');
+      }
+    }
     const res = spawnSync(shellBin, ['-n', '--', shellFile], {
       encoding: 'utf8',
     });
@@ -2318,6 +2332,115 @@ export function resolveEditorConfigRules(sections, relPath) {
   return resolved;
 }
 
+function isInSkipDir(relPath) {
+  return relPath.replace(/\\/g, '/').split('/').some((part) => SKIP_DIRS.has(part));
+}
+
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+export function validateEditorConfigBuffer(buf, relPath, sections, onViolation) {
+  const normalized = relPath.replace(/\\/g, '/');
+  const ext = extname(normalized).toLowerCase();
+  if (BINARY_EXTENSIONS.has(ext)) return false;
+  if (buf.includes(0)) return false;
+
+  const rules = resolveEditorConfigRules(sections, normalized);
+  const maxViolationsPerRule = 10;
+
+  let text;
+  if (rules.charset === 'utf-8') {
+    if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+      onViolation('line 1: unexpected UTF-8 BOM (expected utf-8 without BOM)');
+    }
+    try {
+      text = UTF8_FATAL_DECODER.decode(buf);
+    } catch {
+      onViolation('invalid UTF-8 encoding');
+      return true;
+    }
+  } else {
+    text = buf.toString('utf8');
+  }
+
+  if (rules.end_of_line === 'lf') {
+    let eolErrors = 0;
+    let lineNum = 1;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\r') {
+        const kind = text[i + 1] === '\n' ? 'CRLF' : 'CR';
+        if (eolErrors < maxViolationsPerRule) {
+          onViolation(`line ${lineNum}: ${kind} line ending (expected LF)`);
+        }
+        eolErrors++;
+        if (kind === 'CRLF') i++;
+        lineNum++;
+      } else if (ch === '\n') {
+        lineNum++;
+      }
+    }
+  } else if (rules.end_of_line === 'crlf') {
+    let eolErrors = 0;
+    let lineNum = 1;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '\n') {
+        if (text[i - 1] !== '\r' && eolErrors < maxViolationsPerRule) {
+          onViolation(`line ${lineNum}: LF line ending (expected CRLF)`);
+          eolErrors++;
+        }
+        lineNum++;
+      }
+    }
+  }
+
+  const rawLines = text.split('\n');
+  const hasTrailingNewline = text.endsWith('\n');
+  const logicalLineCount = hasTrailingNewline ? rawLines.length - 1 : rawLines.length;
+
+  if (rules.insert_final_newline === 'true' && text.length > 0 && !hasTrailingNewline) {
+    onViolation(`line ${logicalLineCount}: missing final newline`);
+  }
+
+  if (rules.trim_trailing_whitespace === 'true') {
+    let wsErrors = 0;
+    for (let i = 0; i < logicalLineCount; i++) {
+      const line = rawLines[i].endsWith('\r') ? rawLines[i].slice(0, -1) : rawLines[i];
+      if (/[ \t]+$/.test(line)) {
+        if (wsErrors < maxViolationsPerRule) {
+          onViolation(`line ${i + 1}: trailing whitespace`);
+        }
+        wsErrors++;
+      }
+    }
+  }
+
+  if (rules.indent_style === 'space') {
+    let indentErrors = 0;
+    for (let i = 0; i < logicalLineCount; i++) {
+      const line = rawLines[i].endsWith('\r') ? rawLines[i].slice(0, -1) : rawLines[i];
+      if (/^ *\t/.test(line)) {
+        if (indentErrors < maxViolationsPerRule) {
+          onViolation(`line ${i + 1}: tab indentation (expected spaces)`);
+        }
+        indentErrors++;
+      }
+    }
+  } else if (rules.indent_style === 'tab') {
+    let indentErrors = 0;
+    for (let i = 0; i < logicalLineCount; i++) {
+      const line = rawLines[i].endsWith('\r') ? rawLines[i].slice(0, -1) : rawLines[i];
+      if (/^\t* +/.test(line)) {
+        if (indentErrors < maxViolationsPerRule) {
+          onViolation(`line ${i + 1}: space indentation (expected tabs)`);
+        }
+        indentErrors++;
+      }
+    }
+  }
+
+  return true;
+}
+
 export function checkEditorConfig({ root = ROOT, report } = {}) {
   const localErrors = [];
   const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
@@ -2336,8 +2459,6 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
 
   const sections = parseEditorConfig(readFileSync(configPath, 'utf8'));
   const allFiles = walkFiles(root).sort();
-  const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
-  const maxViolationsPerRule = 10;
   let checkedCount = 0;
 
   for (const file of allFiles) {
@@ -2346,101 +2467,9 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
     if (!isContainedRegularFile(file, root)) continue;
 
     const buf = readFileSync(file);
-    if (buf.includes(0)) continue;
-
     const relPath = relative(root, file).replace(/\\/g, '/');
-    const rules = resolveEditorConfigRules(sections, relPath);
-    checkedCount++;
-
-    let text;
-    if (rules.charset === 'utf-8') {
-      if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-        onFail(file, 'line 1: unexpected UTF-8 BOM (expected utf-8 without BOM)');
-      }
-      try {
-        text = utf8Decoder.decode(buf);
-      } catch {
-        onFail(file, 'invalid UTF-8 encoding');
-        continue;
-      }
-    } else {
-      text = buf.toString('utf8');
-    }
-
-    if (rules.end_of_line === 'lf') {
-      let eolErrors = 0;
-      let lineNum = 1;
-      for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (ch === '\r') {
-          const kind = text[i + 1] === '\n' ? 'CRLF' : 'CR';
-          if (eolErrors < maxViolationsPerRule) {
-            onFail(file, `line ${lineNum}: ${kind} line ending (expected LF)`);
-          }
-          eolErrors++;
-          if (kind === 'CRLF') i++;
-          lineNum++;
-        } else if (ch === '\n') {
-          lineNum++;
-        }
-      }
-    } else if (rules.end_of_line === 'crlf') {
-      let eolErrors = 0;
-      let lineNum = 1;
-      for (let i = 0; i < text.length; i++) {
-        if (text[i] === '\n') {
-          if (text[i - 1] !== '\r' && eolErrors < maxViolationsPerRule) {
-            onFail(file, `line ${lineNum}: LF line ending (expected CRLF)`);
-            eolErrors++;
-          }
-          lineNum++;
-        }
-      }
-    }
-
-    const rawLines = text.split('\n');
-    const hasTrailingNewline = text.endsWith('\n');
-    const logicalLineCount = hasTrailingNewline ? rawLines.length - 1 : rawLines.length;
-
-    if (rules.insert_final_newline === 'true' && text.length > 0 && !hasTrailingNewline) {
-      onFail(file, `line ${logicalLineCount}: missing final newline`);
-    }
-
-    if (rules.trim_trailing_whitespace === 'true') {
-      let wsErrors = 0;
-      for (let i = 0; i < logicalLineCount; i++) {
-        const line = rawLines[i].endsWith('\r') ? rawLines[i].slice(0, -1) : rawLines[i];
-        if (/[ \t]+$/.test(line)) {
-          if (wsErrors < maxViolationsPerRule) {
-            onFail(file, `line ${i + 1}: trailing whitespace`);
-          }
-          wsErrors++;
-        }
-      }
-    }
-
-    if (rules.indent_style === 'space') {
-      let indentErrors = 0;
-      for (let i = 0; i < logicalLineCount; i++) {
-        const line = rawLines[i].endsWith('\r') ? rawLines[i].slice(0, -1) : rawLines[i];
-        if (/^ *\t/.test(line)) {
-          if (indentErrors < maxViolationsPerRule) {
-            onFail(file, `line ${i + 1}: tab indentation (expected spaces)`);
-          }
-          indentErrors++;
-        }
-      }
-    } else if (rules.indent_style === 'tab') {
-      let indentErrors = 0;
-      for (let i = 0; i < logicalLineCount; i++) {
-        const line = rawLines[i].endsWith('\r') ? rawLines[i].slice(0, -1) : rawLines[i];
-        if (/^\t* +/.test(line)) {
-          if (indentErrors < maxViolationsPerRule) {
-            onFail(file, `line ${i + 1}: space indentation (expected tabs)`);
-          }
-          indentErrors++;
-        }
-      }
+    if (validateEditorConfigBuffer(buf, relPath, sections, (msg) => onFail(file, msg))) {
+      checkedCount++;
     }
   }
 
@@ -2504,20 +2533,23 @@ export async function validateFiles(
   return localErrors;
 }
 
-const STAGED_PATHSPECS = [
-  '*.js',
-  '*.mjs',
-  '*.cjs',
-  '*.json',
-  '*.webmanifest',
-  '*.css',
-  '*.py',
-  '*.yml',
-  '*.yaml',
-  '.githooks/*',
-];
 export const STAGED_VALIDATOR_PROTOCOL = 'SOLISTATION_STAGED_VALIDATOR_V1';
 const REGULAR_FILE_MODES = new Set(['100644', '100755']);
+
+function isCodeSyntaxFile(relPath) {
+  const lower = relPath.toLowerCase();
+  return (
+    lower.endsWith('.js') ||
+    lower.endsWith('.mjs') ||
+    lower.endsWith('.cjs') ||
+    lower.endsWith('.json') ||
+    lower.endsWith('.webmanifest') ||
+    lower.endsWith('.css') ||
+    lower.endsWith('.py') ||
+    lower.endsWith('.yml') ||
+    lower.endsWith('.yaml')
+  );
+}
 
 function splitNulBuffer(buf) {
   const out = [];
@@ -2547,6 +2579,8 @@ export async function checkStagedFiles({
   pythonBin = 'python3',
   bashBin = 'bash',
   shBin = 'sh',
+  platform = process.platform,
+  blobMaxBuffer = 64 * 1024 * 1024,
 } = {}) {
   const localErrors = [];
 
@@ -2565,7 +2599,7 @@ export async function checkStagedFiles({
 
   const diffRes = spawnSync(
     'git',
-    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTU', '--', ...STAGED_PATHSPECS],
+    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTU'],
     {
       cwd: repoRoot,
       env,
@@ -2621,7 +2655,7 @@ export async function checkStagedFiles({
     const catRes = spawnSync('git', ['cat-file', 'blob', oid], {
       cwd: repoRoot,
       env,
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: blobMaxBuffer,
     });
     if (catRes.error || catRes.status !== 0) {
       const detail = catRes.error
@@ -2658,6 +2692,30 @@ export async function checkStagedFiles({
       }
     }
 
+    // Load .editorconfig from the git index so staged .editorconfig updates apply immediately.
+    // Fail closed if .editorconfig is missing, unmerged, non-regular, or unreadable.
+    const ecEntries = indexMap.get('.editorconfig');
+    if (!ecEntries || ecEntries.length === 0) {
+      localErrors.push('.editorconfig: missing from git index');
+      return localErrors;
+    }
+    if (ecEntries.length !== 1 || ecEntries[0].stage !== '0') {
+      localErrors.push('.editorconfig: unmerged index entry (resolve conflicts before committing)');
+      return localErrors;
+    }
+    if (!REGULAR_FILE_MODES.has(ecEntries[0].mode)) {
+      localErrors.push(
+        `.editorconfig: unsupported index mode ${ecEntries[0].mode} (expected regular file 100644 or 100755)`,
+      );
+      return localErrors;
+    }
+    const ecBlob = readBlob(ecEntries[0].oid);
+    if (!ecBlob.ok) {
+      localErrors.push(`.editorconfig: failed to read index blob ${ecEntries[0].oid}: ${ecBlob.error}`);
+      return localErrors;
+    }
+    const editorConfigSections = parseEditorConfig(ecBlob.data.toString('utf8'));
+
     const targetsToValidate = [];
 
     for (const relPath of stagedPaths) {
@@ -2682,16 +2740,36 @@ export async function checkStagedFiles({
         continue;
       }
 
+      const isHook = relPath.startsWith('.githooks/');
+      if (isHook && platform !== 'win32' && mode !== '100755') {
+        localErrors.push(`${relPath}: git hook must be executable (index mode ${mode}, expected 100755)`);
+      }
+
+      const skippedDir = isInSkipDir(relPath);
+      const isBinaryExt = BINARY_EXTENSIONS.has(extname(relPath.replace(/\\/g, '/')).toLowerCase());
+      const needsEditorConfig = !skippedDir && !isBinaryExt;
+      const isShellScript = isHook || (!skippedDir && relPath.toLowerCase().endsWith('.sh'));
+      const needsCodeSyntax = !isShellScript && isCodeSyntaxFile(relPath);
+
+      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax) {
+        continue;
+      }
+
       const blob = readBlob(oid);
       if (!blob.ok) {
         localErrors.push(`${relPath}: failed to read index blob ${oid}: ${blob.error}`);
         continue;
       }
 
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, blob.data);
+      if (needsEditorConfig) {
+        validateEditorConfigBuffer(blob.data, relPath, editorConfigSections, (msg) => {
+          localErrors.push(`${relPath}: ${msg}`);
+        });
+      }
 
-      if (relPath.startsWith('.githooks/')) {
+      if (isShellScript) {
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, blob.data);
         const shRes = spawnSync(shBin, ['-n', '--', target], {
           encoding: 'utf8',
           env,
@@ -2702,7 +2780,9 @@ export async function checkStagedFiles({
             : (shRes.stderr || shRes.stdout || '').trim();
           localErrors.push(`${relPath}: shell syntax check failed${detail ? `\n${detail}` : ''}`);
         }
-      } else {
+      } else if (needsCodeSyntax) {
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, blob.data);
         targetsToValidate.push(target);
       }
     }

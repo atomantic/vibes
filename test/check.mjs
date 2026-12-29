@@ -250,15 +250,34 @@ await withFixture(
   },
 );
 
-// 10. Shell hook check validates .githooks/* and *.sh with `sh -n`, catches syntax errors, and fails in CI if sh is missing.
+// 10. Shell hook check validates .githooks/* and *.sh with `sh -n`, enforces POSIX execute bit on .githooks/*,
+//     catches syntax errors, and fails in CI if sh is missing.
 await withFixture(
   {
     '.githooks/pre-commit': '#!/usr/bin/env sh\nset -eu\necho ok\n',
     '.githooks/pre-push': '#!/usr/bin/env sh\nif [ -n "x" ]; then\n  echo ok\nfi\n',
+    'scripts/helper.sh': '#!/usr/bin/env sh\necho helper\n',
   },
   ({ root }) => {
+    if (process.platform !== 'win32') {
+      // Non-executable .githooks/* must fail on POSIX, while non-executable *.sh is allowed.
+      const nonExecRes = checkShellFiles({ root, ci: true });
+      assert.equal(nonExecRes.count, 3);
+      assert.equal(nonExecRes.errors.length, 2, `expected 2 non-executable hook errors, got:\n${nonExecRes.errors.join('\n')}`);
+      assert.ok(nonExecRes.errors.some((e) => e.includes('.githooks/pre-commit') && e.includes('executable')));
+      assert.ok(nonExecRes.errors.some((e) => e.includes('.githooks/pre-push') && e.includes('executable')));
+
+      // Mode bit check must be skipped on win32.
+      const win32Res = checkShellFiles({ root, ci: true, platform: 'win32' });
+      assert.equal(win32Res.count, 3);
+      assert.deepEqual(win32Res.errors, []);
+
+      chmodSync(join(root, '.githooks/pre-commit'), 0o755);
+      chmodSync(join(root, '.githooks/pre-push'), 0o755);
+    }
+
     const okRes = checkShellFiles({ root, ci: true });
-    assert.equal(okRes.count, 2);
+    assert.equal(okRes.count, 3);
     assert.deepEqual(okRes.errors, []);
 
     const missingBinRes = checkShellFiles({ root, ci: true, shellBin: 'nonexistent-sh-binary-xyz' });
@@ -272,6 +291,7 @@ await withFixture(
     '.githooks/pre-commit': '#!/usr/bin/env sh\nif [ -n "x" ]; then\n  echo missing fi\n',
   },
   ({ root }) => {
+    if (process.platform !== 'win32') chmodSync(join(root, '.githooks/pre-commit'), 0o755);
     const badRes = checkShellFiles({ root, ci: true });
     assert.equal(badRes.count, 1);
     assert.equal(badRes.errors.length, 1);
@@ -1354,9 +1374,10 @@ await withFixture(
         encoding: 'utf8',
       });
     assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, '.editorconfig'), SAMPLE_EDITORCONFIG);
     mkdirSync(join(gitRoot, '.github', 'workflows'), { recursive: true });
     writeFileSync(join(gitRoot, '.github', 'workflows', 'ci.yml'), VALID_CI_WORKFLOW);
-    assert.equal(g(['add', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['add', '.editorconfig', '.github/workflows/ci.yml']).status, 0);
     assert.equal(g(['commit', '-m', 'init']).status, 0);
 
     // Stage a valid workflow edit -> 0 errors
@@ -1379,6 +1400,242 @@ await withFixture(
     assert.ok(
       badErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error')),
       `expected inline bash error in staged ci.yml, got:\n${badErrs.join('\n')}`,
+    );
+  } finally {
+    rmSync(gitRoot, { recursive: true, force: true });
+  }
+}
+
+// 24. checkStagedFiles enforces .editorconfig (from git index), *.sh syntax, and .githooks/* executable mode.
+{
+  const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-staged-parity-'));
+  try {
+    const g = (args, opts = {}) =>
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: gitRoot,
+        encoding: 'utf8',
+        ...opts,
+      });
+    assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, 'package.json'), '{"type":"module"}\n');
+    writeFileSync(join(gitRoot, '.editorconfig'), SAMPLE_EDITORCONFIG);
+    assert.equal(g(['add', 'package.json', '.editorconfig']).status, 0);
+    assert.equal(g(['commit', '-m', 'init']).status, 0);
+
+    // Staged formatting violations across .js, .py, .yml, and .md
+    writeFileSync(join(gitRoot, 'dirty.js'), 'export const a = 1;  \r\n\tconst b = 2;');
+    writeFileSync(join(gitRoot, 'dirty.py'), 'def f():\n\treturn 1\n');
+    writeFileSync(join(gitRoot, 'dirty.yml'), 'key: value   \n');
+    writeFileSync(join(gitRoot, 'dirty.md'), '# Title  \r\nno final newline');
+    assert.equal(g(['add', 'dirty.js', 'dirty.py', 'dirty.yml', 'dirty.md']).status, 0);
+    const ecErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(ecErrs.some((e) => e.includes('dirty.js: line 1: CRLF line ending')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.js: line 1: trailing whitespace')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.js: line 2: tab indentation')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.js: line 2: missing final newline')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.py: line 2: tab indentation')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.yml: line 1: trailing whitespace')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.md: line 1: CRLF line ending')), ecErrs.join('\n'));
+    assert.ok(ecErrs.some((e) => e.includes('dirty.md: line 2: missing final newline')), ecErrs.join('\n'));
+    assert.ok(!ecErrs.some((e) => e.includes('dirty.md:') && e.includes('trailing whitespace')), ecErrs.join('\n'));
+    assert.equal(g(['reset', 'HEAD']).status, 0);
+
+    // Binary files (.glb, .png, NUL-byte file) and vendor/ files do not trigger false .editorconfig errors
+    mkdirSync(join(gitRoot, 'vendor'), { recursive: true });
+    writeFileSync(join(gitRoot, 'model.glb'), Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x00, 0x0d, 0x0a]));
+    writeFileSync(join(gitRoot, 'icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+    writeFileSync(join(gitRoot, 'data.dat'), Buffer.from([0x01, 0x00, 0x0d, 0x0a]));
+    writeFileSync(join(gitRoot, 'vendor/dirty.js'), 'export const v = 1;  \r\n\t// vendored');
+    writeFileSync(join(gitRoot, 'vendor/broken.sh'), 'if [;\n');
+    assert.equal(g(['add', 'model.glb', 'icon.png', 'data.dat', 'vendor/dirty.js', 'vendor/broken.sh']).status, 0);
+    const skipErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.deepEqual(skipErrs, [], `binary and vendor files must not fail EditorConfig/sh:\n${skipErrs.join('\n')}`);
+    assert.equal(g(['reset', 'HEAD']).status, 0);
+
+    // Staged .editorconfig updates apply immediately
+    writeFileSync(join(gitRoot, '.editorconfig'), `${SAMPLE_EDITORCONFIG}[*.txt]\nindent_style = tab\n`);
+    writeFileSync(join(gitRoot, 'notes.txt'), '  spaces\n');
+    assert.equal(g(['add', '.editorconfig', 'notes.txt']).status, 0);
+    const stagedEcErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      stagedEcErrs.some((e) => e.includes('notes.txt: line 1: space indentation (expected tabs)')),
+      `expected staged .editorconfig rule to apply immediately, got:\n${stagedEcErrs.join('\n')}`,
+    );
+    assert.equal(g(['reset', 'HEAD']).status, 0);
+    assert.equal(g(['checkout', '--', '.editorconfig']).status, 0);
+
+    // Staged *.sh syntax check uses index blob (not working tree)
+    mkdirSync(join(gitRoot, 'scripts'), { recursive: true });
+    writeFileSync(join(gitRoot, 'scripts/deploy.sh'), '#!/usr/bin/env sh\nif [ 1 = 1 ]; then\n');
+    assert.equal(g(['add', 'scripts/deploy.sh']).status, 0);
+    const badShErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      badShErrs.some((e) => e.includes('scripts/deploy.sh: shell syntax check failed')),
+      `expected staged *.sh syntax error, got:\n${badShErrs.join('\n')}`,
+    );
+    writeFileSync(join(gitRoot, 'scripts/deploy.sh'), '#!/usr/bin/env sh\necho ok\n');
+    assert.equal(g(['add', 'scripts/deploy.sh']).status, 0);
+    writeFileSync(join(gitRoot, 'scripts/deploy.sh'), '#!/usr/bin/env sh\nif [ 1 = 1 ]; then\n');
+    const goodStagedShErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.deepEqual(goodStagedShErrs, [], `valid staged *.sh must pass despite broken worktree:\n${goodStagedShErrs.join('\n')}`);
+    assert.equal(g(['reset', 'HEAD']).status, 0);
+
+    // Staged .githooks/* mode 100644 fails on POSIX and is skipped on win32
+    if (process.platform !== 'win32') {
+      mkdirSync(join(gitRoot, '.githooks'), { recursive: true });
+      const hookPath = join(gitRoot, '.githooks/commit-msg');
+      writeFileSync(hookPath, '#!/usr/bin/env sh\necho ok\n');
+      chmodSync(hookPath, 0o644);
+      assert.equal(g(['add', '.githooks/commit-msg']).status, 0);
+
+      const nonExecHookErrs = await checkStagedFiles({ cwd: gitRoot, platform: 'linux' });
+      assert.ok(
+        nonExecHookErrs.some((e) => e.includes('.githooks/commit-msg') && e.includes('100755')),
+        `expected 100755 mode error on POSIX, got:\n${nonExecHookErrs.join('\n')}`,
+      );
+
+      const win32HookErrs = await checkStagedFiles({ cwd: gitRoot, platform: 'win32' });
+      assert.deepEqual(win32HookErrs, [], `win32 must skip POSIX hook mode check:\n${win32HookErrs.join('\n')}`);
+
+      chmodSync(hookPath, 0o755);
+      assert.equal(g(['add', '.githooks/commit-msg']).status, 0);
+      const execHookErrs = await checkStagedFiles({ cwd: gitRoot, platform: 'linux' });
+      assert.deepEqual(execHookErrs, [], `executable 100755 hook must pass:\n${execHookErrs.join('\n')}`);
+      assert.equal(g(['reset', 'HEAD']).status, 0);
+    }
+
+    // Fail closed when .editorconfig is missing, symlinked, unmerged, or unreadable in git index
+    writeFileSync(join(gitRoot, 'ok.md'), '# ok\n');
+    assert.equal(g(['add', 'ok.md']).status, 0);
+
+    // Unmerged .editorconfig
+    const ecOid = g(['rev-parse', 'HEAD:.editorconfig']).stdout.trim();
+    assert.equal(g(['rm', '--cached', '.editorconfig']).status, 0);
+    const missingEcErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      missingEcErrs.some((e) => e.includes('.editorconfig: missing from git index')),
+      `expected missing .editorconfig error, got:\n${missingEcErrs.join('\n')}`,
+    );
+
+    assert.equal(
+      g(['update-index', '--index-info'], {
+        input: `100644 ${ecOid} 2\t.editorconfig\n100644 ${ecOid} 3\t.editorconfig\n`,
+      }).status,
+      0,
+    );
+    const unmergedEcErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      unmergedEcErrs.some((e) => e.includes('.editorconfig: unmerged index entry')),
+      `expected unmerged .editorconfig error, got:\n${unmergedEcErrs.join('\n')}`,
+    );
+
+    // Non-regular .editorconfig (symlink mode 120000)
+    assert.equal(g(['reset', 'HEAD', '.editorconfig']).status, 0);
+    assert.equal(
+      g(['update-index', '--cacheinfo', `120000,${ecOid},.editorconfig`]).status,
+      0,
+    );
+    const symlinkEcErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      symlinkEcErrs.some((e) => e.includes('.editorconfig: unsupported index mode 120000')),
+      `expected symlink .editorconfig error, got:\n${symlinkEcErrs.join('\n')}`,
+    );
+
+    // Unreadable .editorconfig blob
+    assert.equal(g(['reset', 'HEAD', '.editorconfig']).status, 0);
+    const looseEcObj = join(gitRoot, '.git', 'objects', ecOid.slice(0, 2), ecOid.slice(2));
+    rmSync(looseEcObj, { force: true });
+    const unreadableEcErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      unreadableEcErrs.some((e) => e.includes('.editorconfig: failed to read index blob')),
+      `expected unreadable .editorconfig error, got:\n${unreadableEcErrs.join('\n')}`,
+    );
+  } finally {
+    rmSync(gitRoot, { recursive: true, force: true });
+  }
+}
+
+// 24. checkStagedFiles skips git cat-file blob reads for binary extensions and skipped dirs
+//     that need no code/shell/EditorConfig validation, avoiding ENOBUFS on oversized assets
+//     while retaining mode validation and code/shell/EditorConfig checks.
+{
+  const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-oversized-blob-'));
+  try {
+    const g = (args, opts = {}) =>
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        cwd: gitRoot,
+        encoding: 'utf8',
+        ...opts,
+      });
+    assert.equal(g(['init', '-b', 'main']).status, 0);
+    writeFileSync(join(gitRoot, 'package.json'), '{"type":"module"}\n');
+    writeFileSync(join(gitRoot, '.editorconfig'), SAMPLE_EDITORCONFIG);
+    assert.equal(g(['add', 'package.json', '.editorconfig']).status, 0);
+    assert.equal(g(['commit', '-m', 'init']).status, 0);
+
+    mkdirSync(join(gitRoot, 'media'), { recursive: true });
+    mkdirSync(join(gitRoot, 'vendor'), { recursive: true });
+    mkdirSync(join(gitRoot, 'src'), { recursive: true });
+
+    // Create blobs larger than our test blobMaxBuffer (1024 bytes) to simulate >64 MiB assets.
+    const oversizedPayload = Buffer.alloc(4096, 0x41);
+    writeFileSync(join(gitRoot, 'media/huge.mp4'), oversizedPayload);
+    writeFileSync(join(gitRoot, 'media/HUGE.GLB'), oversizedPayload);
+    writeFileSync(join(gitRoot, 'vendor/huge.dat'), oversizedPayload);
+    writeFileSync(join(gitRoot, 'vendor/huge.sh'), `#!/usr/bin/env sh\n# ${'x'.repeat(4096)}\nif [;\n`);
+    writeFileSync(join(gitRoot, 'src/ok.js'), 'export const ok = 1;\n');
+    assert.equal(
+      g(['add', 'media/huge.mp4', 'media/HUGE.GLB', 'vendor/huge.dat', 'vendor/huge.sh', 'src/ok.js']).status,
+      0,
+    );
+
+    const oversizedSkipErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.deepEqual(
+      oversizedSkipErrs,
+      [],
+      `oversized binary/skipped blobs must not trigger ENOBUFS:\n${oversizedSkipErrs.join('\n')}`,
+    );
+
+    // Also prove git cat-file is never invoked for binary/skipped blobs by removing their loose objects.
+    for (const relPath of ['media/huge.mp4', 'media/HUGE.GLB', 'vendor/huge.dat', 'vendor/huge.sh']) {
+      const oid = g(['rev-parse', `:${relPath}`]).stdout.trim();
+      rmSync(join(gitRoot, '.git', 'objects', oid.slice(0, 2), oid.slice(2)), { force: true });
+    }
+    const noReadErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.deepEqual(
+      noReadErrs,
+      [],
+      `binary/skipped blobs must not be loaded from git object store:\n${noReadErrs.join('\n')}`,
+    );
+
+    // Confirm mode validation is still enforced on binary/skipped paths (reject symlink mode 120000).
+    const dummyOid = g(['rev-parse', 'HEAD:package.json']).stdout.trim();
+    assert.equal(
+      g(['update-index', '--add', '--cacheinfo', `120000,${dummyOid},media/link.glb`]).status,
+      0,
+    );
+    assert.equal(
+      g(['update-index', '--add', '--cacheinfo', `120000,${dummyOid},vendor/link.dat`]).status,
+      0,
+    );
+    const modeErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.ok(
+      modeErrs.some((e) => e.includes('media/link.glb: unsupported index mode 120000')),
+      `expected symlink mode error for media/link.glb, got:\n${modeErrs.join('\n')}`,
+    );
+    assert.ok(
+      modeErrs.some((e) => e.includes('vendor/link.dat: unsupported index mode 120000')),
+      `expected symlink mode error for vendor/link.dat, got:\n${modeErrs.join('\n')}`,
+    );
+    assert.equal(g(['rm', '--cached', 'media/link.glb', 'vendor/link.dat']).status, 0);
+
+    // Confirm our blobMaxBuffer harness genuinely hits ENOBUFS when a path DOES require content.
+    writeFileSync(join(gitRoot, 'src/oversized.txt'), `${'a'.repeat(4096)}\n`);
+    assert.equal(g(['add', 'src/oversized.txt']).status, 0);
+    const enobufsErrs = await checkStagedFiles({ cwd: gitRoot, blobMaxBuffer: 1024 });
+    assert.ok(
+      enobufsErrs.some((e) => e.includes('src/oversized.txt: failed to read index blob') && e.includes('ENOBUFS')),
+      `expected ENOBUFS for oversized text file requiring EditorConfig, got:\n${enobufsErrs.join('\n')}`,
     );
   } finally {
     rmSync(gitRoot, { recursive: true, force: true });

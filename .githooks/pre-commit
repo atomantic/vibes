@@ -3,8 +3,7 @@ set -eu
 
 repo_root=$(git rev-parse --show-toplevel)
 
-if git -C "$repo_root" diff --cached --quiet --diff-filter=ACMRTU -- \
-  '*.js' '*.mjs' '*.cjs' '*.json' '*.webmanifest' '*.css' '*.py' '*.yml' '*.yaml' '.githooks/*'; then
+if git -C "$repo_root" diff --cached --quiet --diff-filter=ACMRTU; then
   exit 0
 fi
 
