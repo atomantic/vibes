@@ -3,14 +3,170 @@ import { rng } from './util.js';
 
 function canvasTexture(size, draw) {
   const c = document.createElement('canvas');
-  c.width = c.height = size;
+  [c.width, c.height] = Array.isArray(size) ? size : [size, size];
   const ctx = c.getContext('2d');
-  draw(ctx, size);
+  draw(ctx, c.width, c.height);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
+}
+
+// Printed colour and fine linework for the Violet Plains. Paint the tiny
+// features once, in metres on the ground or beds on a cliff. Mipmaps keep
+// the strokes from sparkling in the distance, even from a moving cockpit.
+function polygon(c, ink, ...points) {
+  c.fillStyle = ink;
+  c.beginPath();
+  for (const [x, y] of points) c.lineTo(x, y);
+  c.closePath();
+  c.fill();
+}
+
+// Wrap strokes that cross the edge. The same shape can start at either
+// side of the tile, so long sand drifts and fault lines stay unbroken.
+function wrappedStamp(width, height, x, y, radius, draw) {
+  const wrapX = x < radius ? width : x > width - radius ? -width : 0;
+  const wrapY = y < radius ? height : y > height - radius ? -height : 0;
+  draw(x, y);
+  if (wrapX) draw(x + wrapX, y);
+  if (wrapY) draw(x, y + wrapY);
+  if (wrapX && wrapY) draw(x + wrapX, y + wrapY);
+}
+
+export function sandTexture() {
+  return canvasTexture(1024, (c, w, h) => {
+    const r = rng(10037);
+    c.fillStyle = '#fff8f3';
+    c.fillRect(0, 0, w, h);
+    // Windrows of darker fines and an ivory lip on the sheltered side.
+    for (let i = 0; i < 84; i++) {
+      const dx = r.range(38, 208), dy = dx * r.range(-0.46, -0.24);
+      const rise = r.range(3, 24), dip = r.range(-9, 14);
+      const stain = r.pick(['#af567a33', '#df865638', '#61417726', '#f4a05242']);
+      const nick = r.chance(0.44);
+      wrappedStamp(w, h, r.next() * w, r.next() * h, dx + 32, (x, y) => {
+        const u = x + dx * 0.48, v = y + dy * 0.48 + dip;
+        polygon(c, stain, [x, y], [u, v], [x + dx, y + dy], [u + 16, v + rise], [u - 18, v + rise * 0.9]);
+        if (nick) {
+          polygon(c, '#64406670', [x, y], [u, v], [u + dx * 0.18, v + dy * 0.18], [u, v + 1.7]);
+          polygon(c, '#ffffff', [x, y - 1], [u, v - 4], [u + dx * 0.24, v + dy * 0.24], [u, v - 0.5]);
+        }
+      });
+    }
+    // Chipped flakes collect in clusters. Two planes and a short wedge of
+    // shadow give them weight without adding any tiny occluders.
+    for (let i = 0; i < 110; i++) {
+      const x0 = r.next() * w, y0 = r.next() * h, n = r.int(3, 13);
+      for (let k = 0; k < n; k++) {
+        const d = r.range(-45, 45), s = 1 + 6 * r.next() ** 3;
+        const x = (x0 + d + w) % w, y = (y0 - d * 0.37 + r.range(-18, 18) + h) % h;
+        const face = r.pick(['#9c7891', '#b37271', '#cc9c99', '#856584']);
+        wrappedStamp(w, h, x, y, 2 * s, (a, b) => {
+          polygon(c, '#754e782f', [a - 2 * s, b + s], [a, b - s], [a + s, b], [a, b + s]);
+          polygon(c, face, [a - s, b], [a, b - s], [a + s, b], [a, b + 0.65 * s]);
+          polygon(c, '#ffe2b8', [a - s, b], [a, b - s], [a + s, b], [a + 0.2 * s, b - 0.3 * s]);
+        });
+      }
+    }
+  });
+}
+
+// The cap, veins of ochre and shadowed basalt sit in the same beds on every
+// formation. Each face has a different stretch and starting longitude.
+export function strataTexture() {
+  const map = canvasTexture([1024, 512], (c, w, h) => {
+    const r = rng(317);
+    c.fillStyle = '#fff8e6';
+    c.fillRect(0, 0, w, h);
+    for (const [level, rock] of [
+      [38, '#ffcba7'], [52, '#dda3a9'], [60, '#ffdcc9'], [109, '#eeb7b1'],
+      [118, '#ffd0ae'], [162, '#fff0ed'], [169, '#efcbd7'], [254, '#f7e1ed'],
+      [259, '#ffffff'], [280, '#e2c0d8'], [360, '#eac4cd'], [379, '#baa6c5'],
+      [395, '#d3bdd9'], [435, '#ada1bf'],
+    ]) {
+      const phase = level * 0.009;
+      const rim = [[0, level]];
+      for (let x = 16; x < w; x += 16) {
+        const a = x / w * Math.PI * 2;
+        rim.push([x, level + 14 * Math.sin(a) * Math.sin(2 * a + phase)
+          + 5 * Math.sin(5 * a) + 3 * Math.sin(17 * a) + r.range(-1, 1)]);
+      }
+      rim.push([w, level]);
+      polygon(c, rock, ...rim, [w, h], [0, h]);
+      // The edge breaks where the seam narrows. Use the same points as the fill.
+      for (let i = 1; i < rim.length; i++) {
+        if (r.chance(0.3)) continue;
+        const [x, y] = rim[i];
+        polygon(c, '#58265999', rim[i - 1], rim[i], [x, y + r.range(0.8, 3.2)]);
+      }
+    }
+    // Rain cuts vertical flutes through the softer layers.
+    for (let i = 0; i < 75; i++) {
+      const dx = r.range(-16, 20), dy = r.range(27, 177), width = r.range(4, 38);
+      const flank = r.pick(['#5a266539', '#91567537', '#fff6d95e']);
+      const x = r.range(0, w), y = r.range(42, h - dy);
+      const hatch = r.int(0, 6);
+      const ledge = (u) => {
+        polygon(c, flank, [u, y], [u + width, y + 8], [u + width + dx, y + dy * 0.7],
+          [u + dx + 2, y + dy], [u + 4, y + dy * 0.45]);
+        polygon(c, '#4522438c', [u, y], [u + 6, y + dy * 0.31], [u + dx, y + dy], [u + 3, y + dy * 0.31]);
+        for (let k = 0; k < hatch; k++) {
+          const v = y + k * 5;
+          polygon(c, '#56295970', [u + 4, v], [u + width, v + 10], [u + 5, v + 1.8]);
+        }
+      };
+      ledge(x);
+      if (x > w - 60) ledge(x - w);
+      if (x < 16) ledge(x + w);
+    }
+  });
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  return map;
+}
+
+export function roadTexture() {
+  return canvasTexture([256, 1024], (c, w, h) => {
+    const r = rng(213);
+    c.fillStyle = '#382f4e';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#685775';
+    c.fillRect(18, 0, w - 36, h);
+    for (const x of [30, 222]) {
+      c.fillStyle = '#f1c585';
+      c.fillRect(x, 0, 4, h);
+      c.fillStyle = '#44364c';
+      c.fillRect(x + 3, 0, 1, h);
+    }
+    for (let y = 0; y < h; y += 128) {
+      c.fillStyle = '#332c44';
+      c.fillRect(0, y, w, 2);
+      c.fillStyle = '#968292';
+      c.fillRect(0, y + 2, w, 1);
+      c.fillStyle = '#ffe7c6';
+      c.fillRect(125, y + 15, 6, 34);
+      for (const x of [11, w - 16]) {
+        c.fillStyle = '#8ff8e1';
+        c.fillRect(x, y + 5, 5, 42);
+        c.fillStyle = '#44364c';
+        c.fillRect(x, y + 48, 5, 3);
+        for (let j = 0; j < 4; j++) {
+          const v = y + 75 + j * 10;
+          polygon(c, '#b99e97', [x + 1, v], [x + 11, v - 4], [x + 11, v - 1], [x + 1, v + 3]);
+        }
+      }
+    }
+    for (const y of [435, 469]) {
+      polygon(c, '#ffc468', [85, y + 23], [128, y], [171, y + 23],
+        [171, y + 37], [128, y + 14], [85, y + 37]);
+    }
+    // Wheels have worn two bands into the poured surface.
+    for (let i = 0; i < 650; i++) {
+      c.fillStyle = r.pick(['#2a193426', '#fff0dd13']);
+      c.fillRect(r.pick([69, 186]) + r.range(-14, 14), r.next() * h, r.range(1, 5), r.range(2, 50));
+    }
+  });
 }
 
 // Sparse ink specks and scuffs: multiplies over toon colour for an illustrated surface.

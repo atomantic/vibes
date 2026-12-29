@@ -172,8 +172,11 @@ export class Toon {
           float cover = (1.0 - smoothstep(0.0, 0.38, band)) * uHalftone;
           float dots = lilacHalftone(gl_FragCoord.xy, cover);
           float hatch = moebiusHatch(gl_FragCoord.xy, cover);
-          float m = mix(dots, hatch, smoothstep(0.38, 0.14, t) * 0.68);
-          return vec3(mix(stepped, lower, m));
+          float m = mix(dots, hatch, (1.0 - smoothstep(0.14, 0.38, t)) * 0.68);
+          // Give turned planes cool reflected light and sunlit planes a
+          // parchment tint, without tinting the emissive displays or sky.
+          vec3 bounce = mix(vec3(0.76, 0.83, 1.03), vec3(1.06, 1.0, 0.91), smoothstep(0.26, 0.78, t));
+          return bounce * mix(stepped, lower, m);
         }
         `
       );

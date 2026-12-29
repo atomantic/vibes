@@ -18,6 +18,8 @@ export class ToonPost {
     this.outlineFar = outlineFar;
 
     this.sceneRT = new THREE.WebGLRenderTarget(2, 2, { samples, depthBuffer: true, stencilBuffer: stencil });
+    this.sceneRT.depthTexture = new THREE.DepthTexture(2, 2, stencil ? THREE.UnsignedInt248Type : THREE.UnsignedIntType);
+    if (stencil) this.sceneRT.depthTexture.format = THREE.DepthStencilFormat;
     this.normalRT = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: true });
     this.normalRT.depthTexture = new THREE.DepthTexture(2, 2, THREE.UnsignedIntType);
     this.normalMat = new THREE.MeshNormalMaterial();
@@ -25,6 +27,7 @@ export class ToonPost {
 
     this.uniforms = {
       tScene: { value: this.sceneRT.texture },
+      tVisibleDepth: { value: this.sceneRT.depthTexture },
       tNormal: { value: this.normalRT.texture },
       tDepth: { value: this.normalRT.depthTexture },
       uTexel: { value: new THREE.Vector2(1 / 2, 1 / 2) },
@@ -63,7 +66,7 @@ export class ToonPost {
       fragmentShader: /* glsl */ `
         precision highp float;
         #include <packing>
-        uniform sampler2D tScene, tNormal, tDepth;
+        uniform sampler2D tScene, tNormal, tDepth, tVisibleDepth;
         uniform vec2 uTexel;
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
@@ -117,6 +120,9 @@ export class ToonPost {
           // and ink stripes across flat ground.
           vec2 o = uTexel * max(1.0, floor(uThickness + 0.5));
           vec2 c0 = (floor(vUv / uTexel) + 0.5) * uTexel;
+          // The lit pass includes the moving meadow and illuminated parts
+          // omitted from the normal pass. Keep distant ink behind them.
+          float visibleDepth = -perspectiveDepthToViewZ(texture2D(tVisibleDepth, c0).r, uNear, uFar);
           if (uOutline > 0.0) {
             float d  = linDepth(c0);
             float dl = linDepth(c0 - vec2(o.x, 0.0));
@@ -139,12 +145,14 @@ export class ToonPost {
             }
             float edge = max(dEdge, nEdge) * uOutline * fade * texture2D(tNormal, c0).a * (1.0 - smoothstep(0.0, 0.3, uWake.y));
             vec3 inkTone = mix(uInk, uAtmoColor * 0.42, smoothstep(45.0, 260.0, dist) * uAtmo * 0.65);
-            col = mix(col, inkTone, edge);
+            float unobstructed = step(d * 0.985 - 0.01, visibleDepth);
+            col = mix(col, inkTone, edge * unobstructed);
           }
           if (uAtmo > 0.01) {
-            float atmoDist = linDepth(c0);
-            if (atmoDist < uNormalFar * 0.96) {
-              float atmoFog = smoothstep(32.0, 240.0, atmoDist) * uAtmo;
+            float atmoDist = visibleDepth;
+            if (atmoDist < uFar * 0.99) {
+              float atmoFog = smoothstep(32.0, 240.0, atmoDist) * uAtmo
+                * (1.0 - smoothstep(245.0, 620.0, atmoDist));
               col = mix(col, uAtmoColor, atmoFog * 0.44);
             }
           }
@@ -204,8 +212,6 @@ export class ToonPost {
               col = mix(cool, warm, sep);
             }
           }
-          float g = hash21(floor(gl_FragCoord.xy * 0.5) + fract(uTime) * 17.0);
-          col += (g - 0.5) * uGrain;
           if (uWake.z > 0.0) {
             float grey = dot(col, vec3(0.3, 0.59, 0.11));
             col = mix(col, grey * vec3(0.7, 0.98, 1.2), uWake.z * 0.75);
@@ -219,6 +225,10 @@ export class ToonPost {
           col = mix(col, uFadeColor, uFade);
           gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
+          // Fine, stationary paper grain in display space. Adding the noise
+          // before sRGB conversion exaggerated it sharply in dark interiors.
+          float g = hash21(floor(gl_FragCoord.xy));
+          gl_FragColor.rgb += (g - 0.5) * uGrain * (1.0 - uFade) * (1.0 - uWake.x);
         }`,
     });
     this.compositeMat = mat;

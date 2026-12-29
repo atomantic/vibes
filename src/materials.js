@@ -77,8 +77,6 @@ export function createMaterialRegistry(seedMaterials = [], { exclude = null } = 
 export function createMaterials(toon) {
   const speckle = speckleTexture(7, 90);
   const speckleLight = speckleTexture(11, 40);
-  const groundSpeckle = speckleTexture(5, 140);
-  groundSpeckle.repeat.set(70, 70);
   speckle.repeat.set(1, 1);
   speckleLight.repeat.set(2, 2);
 
@@ -98,7 +96,8 @@ export function createMaterials(toon) {
     pipe: toon.make({ color: 0x9d8db2 }),
     screenBody: toon.make({ color: 0x2b2538 }),
     base: toon.make({ color: 0x6a5a7a }),
-    ground: toon.make({ color: 0xe9dff0, map: groundSpeckle }),
+    // The printed sand map is built with the exterior, after the title boots.
+    ground: toon.make({ color: 0xffffff, vertexColors: true }),
     mesa: toon.make({ color: 0xeaa8d8 }),
     mesaFar: toon.make({ color: 0xe6b4e2 }),
     // Mesa bodies carry per-vertex colors (pale summit cap, darker base

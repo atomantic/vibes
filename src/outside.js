@@ -5,7 +5,7 @@ const AIRLOCK_X = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
 const aw = AIRLOCK.x1 - AIRLOCK.x0;
 import { HALL } from './hallway.js';
 import { POD } from './annex.js';
-import { moteTexture } from './textures.js';
+import { moteTexture, sandTexture, strataTexture, roadTexture } from './textures.js';
 import { mergeGeometries, cloneUnitCone } from './builder.js';
 import { scheduleInkEdges } from './glbLoader.js';
 import { createMaterialRegistry } from './materials.js';
@@ -1125,6 +1125,40 @@ function isNearLandmark(x, z, kind, extra = 0) {
   return false;
 }
 
+// The whole camp road is one ribbon, with a bevel down into the sand. Rows
+// at a bend are shared so changes in terrain height cannot split the slabs.
+function roadGeometry(path) {
+  const pos = [], uv = [], indices = [];
+  const profile = [[-2.5, -0.23], [-2.32, 0.115], [0, 0.13], [2.32, 0.115], [2.5, -0.23]];
+  let distance = 0;
+  for (let i = 1; i < path.length; i++) {
+    const [x, z] = path[i - 1], [endX, endZ] = path[i];
+    const dx = endX - x, dz = endZ - z, len = Math.hypot(dx, dz);
+    const steps = Math.ceil(len / 1.5);
+    for (let j = i === 1 ? 0 : 1; j <= steps; j++) {
+      const t = j / steps, row = pos.length / 3, last = row - profile.length;
+      for (let k = 0; k < profile.length; k++) {
+        const [across, lift] = profile[k];
+        const u = x + dx * t - dz * across / len, v = z + dz * t + dx * across / len;
+        const end = !row || (i === path.length - 1 && j === steps);
+        pos.push(u, groundHeight(u, v) + (end ? Math.min(-0.09, lift) : lift), v);
+        uv.push(across / 5 + 0.5, (distance + len * t) / 20);
+        if (row && k) {
+          const a = last + k, b = row + k;
+          indices.push(a - 1, a, b, a - 1, b, b - 1);
+        }
+      }
+    }
+    distance += len;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
 function makeMesa(r, index, mat, baseColor) {
   const rb = r.range(5, 26);
   const rt = rb * r.range(0.55, 0.9);
@@ -1166,6 +1200,14 @@ function makeMesa(r, index, mat, baseColor) {
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const sx = r.range(1, 3.2);
+  // Keep the cylinder's longitudinal seam continuous and map only the
+  // walls onto the cliff face. Both flat caps sample an unmarked strip.
+  const uv = g.attributes.uv, wallCount = g.groups[0].count;
+  const repeats = Math.max(1, Math.round((rb + rt) * (1 + sx) * Math.PI / 90));
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i) * repeats + (index * 0.37) % 1;
+    uv.setXY(i, u, i < wallCount ? uv.getY(i) : 1);
+  }
   g.scale(sx, 1, 1);
   g.rotateY(r.range(0, Math.PI * 2));
   g.computeVertexNormals();
@@ -1228,10 +1270,17 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   gg.setIndex(indices);
   gg.computeVertexNormals();
   const groundMat = mats.ground.clone();
+  groundMat.map = sandTexture();
+  groundMat.map.repeat.setScalar(maxRad * 2 / 12);
   const ground = new THREE.Mesh(gg, groundMat);
   ground.frustumCulled = false;
   group.add(ground);
 
+  // mesaVertex also draws landmark batches. Give only the four cliff
+  // quadrants a rock print and keep their existing independent culling.
+  const cliffMat = mats.mesaVertex.clone();
+  cliffMat.name = 'Serath strata';
+  cliffMat.map = strataTexture();
   const mesasGroup = new THREE.Group();
   group.add(mesasGroup);
 
@@ -1242,7 +1291,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     lastSurfaceFade = clamped;
     const fading = clamped > 0.01;
     const op = 1 - clamped;
-    for (const m of [groundMat, mats.mesa, mats.mesaFar, mats.mesaVertex]) {
+    for (const m of [groundMat, mats.mesa, mats.mesaFar, mats.mesaVertex, cliffMat]) {
       if (m.transparent !== fading) {
         m.transparent = fading;
         m.depthWrite = !fading;
@@ -1284,13 +1333,24 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   for (const dx of [-1.15, 1.15]) pb.box(0.08, 0.04, 5.6, mats.light, AIRLOCK_X + dx, -2.25, -21.7, { ink: false });
 
   // habitat domes, a tank farm, antenna masts, a dish, and a rover
-  const dome = (x, z, rad) => {
-    const g = new THREE.SphereGeometry(rad, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2);
-    g.translate(x, -2.75, z);
-    pb.add(g, mats.wall2, { angle: 60 });
-    pb.cyl(rad + 0.3, rad + 0.6, 0.5, 24, mats.base, x, -2.6, z, { angle: 60 });
-    pb.box(1.6, 2.2, 1.2, mats.frame, x, -1.7, z + rad - 0.2);
-    pb.box(0.4, 0.4, 0.1, mats.lightWarm, x, -0.9, z + rad + 0.42, { ink: false });
+  const dome = (x, z, rad, floor = -2.75) => {
+    const g = new THREE.SphereGeometry(rad, 24, 9, 0, Math.PI * 2, 0, Math.PI / 2);
+    g.translate(x, floor, z);
+    pb.add(g, mats.hull, { angle: 60 });
+    pb.cyl(rad + 0.3, rad + 0.6, 1.42, 24, mats.base, x, floor - 0.31, z, { angle: 60 });
+    // Recessed observation band with narrow vertical mullions.
+    pb.cyl(rad * 0.87, rad, rad * 0.27, 24, mats.dark, x, floor + rad * 0.41, z);
+    pb.cyl(rad * 0.88, rad * 0.91, 0.12, 24, mats.shipTeal, x, floor + rad * 0.54, z);
+    pb.cyl(rad * 0.19, rad * 0.29, 0.32, 12, mats.frame, x, floor + rad, z);
+    for (let i = 1; i < 12; i++) {
+      const a = i * Math.PI / 6;
+      pb.box(0.16, rad * 0.33, 0.12, mats.hullDark,
+        x + Math.sin(a) * rad * 0.94, floor + rad * 0.41, z + Math.cos(a) * rad * 0.94,
+        { rotY: a, rotX: -0.45, ink: false });
+    }
+    pb.box(1.8, 2.28, 1.2, mats.frame, x, floor + 1.14, z + rad - 0.2);
+    pb.box(1.32, 1.93, 0.12, mats.shipTeal, x, floor + 0.98, z + rad + 0.4);
+    pb.box(1.12, 0.1, 0.08, mats.lightWarm, x, floor + 2.12, z + rad + 0.42, { ink: false });
   };
   dome(-22, -22, 4.5);
   dome(20, -26, 3.6);
@@ -1368,17 +1428,17 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   };
   for (let i = 0; i < 34; i++) {
     const a = Math.PI + r.range(-2.1, 2.1), dist = r.range(140, 360);
-    placeMesa(makeMesa(r, i, mats.mesaVertex, 0xeaa8d8), Math.sin(a) * dist, Math.cos(a) * dist);
+    placeMesa(makeMesa(r, i, cliffMat, 0xffd4d8), Math.sin(a) * dist, Math.cos(a) * dist);
   }
   for (let i = 0; i < 16; i++) {
     const a = r.range(0, Math.PI * 2), dist = r.range(420, 600);
-    const m = makeMesa(r, 100 + i, mats.mesaVertex, 0xe6b4e2);
+    const m = makeMesa(r, 100 + i, cliffMat, 0xefd8fb);
     m.scale.set(r.range(2, 3.5), r.range(1.2, 2.2), r.range(2, 3.5));
     placeMesa(m, Math.sin(a) * dist, Math.cos(a) * dist, 1.6);
   }
   for (let i = 0; i < 44; i++) {
     const a = r.range(0, Math.PI * 2), dist = r.range(620, 1120);
-    const m = makeMesa(r, 200 + i, mats.mesaVertex, r.chance(0.5) ? 0xeaa8d8 : 0xe6b4e2);
+    const m = makeMesa(r, 200 + i, cliffMat, r.chance(0.5) ? 0xffd4d8 : 0xefd8fb);
     m.scale.set(r.range(1.5, 4), r.range(1, 2.5), r.range(1.5, 4));
     placeMesa(m, Math.sin(a) * dist, Math.cos(a) * dist, 1.6);
   }
@@ -1389,33 +1449,40 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     if (!merged) {
       // Never drop mesas whose blockers stand: fall back to one mesh each.
       for (const g of bin) {
-        mesasGroup.add(new THREE.Mesh(g, mats.mesaVertex));
+        mesasGroup.add(new THREE.Mesh(g, cliffMat));
         mesaGeos.push(g);
       }
       continue;
     }
     for (const g of bin) g.dispose();
     merged.computeBoundingSphere();
-    mesasGroup.add(new THREE.Mesh(merged, mats.mesaVertex));
+    mesasGroup.add(new THREE.Mesh(merged, cliffMat));
     mesaGeos.push(merged);
   }
   const fieldBaker = createFieldBaker(mesaGeos);
   try {
 
   // --- a road out to the mining camp, with beacons
+  const roadMat = mats.dark.clone();
+  roadMat.name = 'Camp 04 road';
+  roadMat.color.setHex(0xffffff);
+  roadMat.map = roadTexture();
+  // Carry the last paved strip into the cleared apron. Keep the distance
+  // queries for encounters, foliage and scatter on the original route.
+  pb.add(roadGeometry([...road, [camp.x - 5, camp.z + 12]]), roadMat, { ink: false });
   for (let i = 0; i < road.length - 1; i++) {
     const [x0, z0] = road[i], [x1, z1] = road[i + 1];
     const len = Math.hypot(x1 - x0, z1 - z0), ang = Math.atan2(-(z1 - z0), x1 - x0);
     const n = Math.ceil(len / 6);
-    for (let k = 0; k < n; k++) {
+    for (let k = 0; k < n; k += 4) {
       const t = (k + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
-      pb.box(len / n + 0.4, 0.12, 5, mats.dark, x, groundHeight(x, z) + 0.06, z, { rotY: ang, ink: false });
-      if (k % 4 === 0) {
-        for (const side of [-1, 1]) {
-          const bx = x + Math.sin(ang) * side * 3.4, bz = z + Math.cos(ang) * side * 3.4;
-          pb.cyl(0.07, 0.1, 1.2, 6, mats.frame, bx, groundHeight(bx, bz) + 0.6, bz, { ink: false });
-          pb.box(0.22, 0.22, 0.22, mats.lightWarm, bx, groundHeight(bx, bz) + 1.3, bz, { ink: false });
-        }
+      for (const side of [-1, 1]) {
+        const bx = x + Math.sin(ang) * side * 3.4, bz = z + Math.cos(ang) * side * 3.4;
+        const by = groundHeight(bx, bz);
+        pb.cyl(0.17, 0.23, 0.29, 6, mats.base, bx, by + 0.025, bz, { ink: false });
+        pb.cyl(0.07, 0.1, 1.2, 6, mats.frame, bx, by + 0.6, bz, { ink: false });
+        pb.cyl(0.095, 0.14, 0.22, 6, mats.rust, bx, by + 1.07, bz, { ink: false });
+        pb.cyl(0.095, 0.095, 0.24, 6, mats.lightWarm, bx, by + 1.3, bz, { ink: false });
       }
     }
   }
@@ -1425,18 +1492,52 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   pb.cyl(16, 17, 0.6, 24, mats.base, camp.x, cy + 0.2, camp.z, { angle: 60 });
   const tower = (x, z) => {
     for (const [dx, dz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) pb.box(0.35, 16, 0.35, mats.frame, x + dx, cy + 8.5, z + dz);
-    for (const yy of [5, 10, 15]) { pb.box(4.4, 0.25, 0.25, mats.frame, x, cy + yy, z - 2); pb.box(4.4, 0.25, 0.25, mats.frame, x, cy + yy, z + 2); pb.box(0.25, 0.25, 4.4, mats.frame, x - 2, cy + yy, z); pb.box(0.25, 0.25, 4.4, mats.frame, x + 2, cy + yy, z); }
+    for (let i = 0; i < 4; i++) {
+      const rotY = i * Math.PI / 2;
+      const px = x + 2 * Math.sin(rotY), pz = z + 2 * Math.cos(rotY);
+      for (const yy of [5, 10, 15]) {
+        pb.box(4.4, 0.29, 0.36, mats.rust, px, cy + yy, pz, { rotY });
+        pb.box(0.19, 6.3, 0.22, mats.hullDark, px, cy + yy - 2.5, pz,
+          { rotY, rotZ: yy === 10 ? 0.67 : -0.67 });
+      }
+    }
+    pb.box(4.6, 0.47, 4.6, mats.frame, x, cy + 16.31, z);
     pb.box(3.2, 2.2, 3.2, mats.hull, x, cy + 17.6, z);
+    pb.box(3.3, 0.63, 3.3, mats.shipTeal, x, cy + 17.91, z);
+    pb.cyl(0.26, 0.56, 0.2, 8, mats.base, x, cy + 18.79, z);
     pb.box(0.3, 0.3, 0.3, mats.redLamp, x, cy + 19, z, { ink: false });
+    pb.cyl(0.68, 0.4, 6, 10, mats.dark, x, cy + 13.12, z);
+    for (const yy of [2, 4.76, 10.31, 10.93, 15.54]) {
+      pb.cyl(0.79, 0.9, 0.37, 10, mats.rust, x, cy + yy, z);
+    }
     pb.cyl(0.5, 0.9, 5, 10, mats.hullDark, x, cy + 2.5, z);
+    pb.cyl(1.05, 1.64, 0.79, 10, mats.frame, x, cy + 0.89, z);
   };
   tower(camp.x, camp.z);
-  dome(camp.x - 11, camp.z + 6, 4.2);
-  for (let i = 0; i < 3; i++) pb.cyl(1.4, 1.4, 5, 12, mats.hull, camp.x + 9 + i * 3.2, cy + 2.5, camp.z - 8, { angle: 60 });
-  const conv = new THREE.BoxGeometry(14, 0.5, 1.6);
-  conv.rotateZ(0.35); conv.rotateY(-0.6); conv.translate(camp.x + 6, cy + 3.2, camp.z + 7);
-  pb.add(conv, mats.hullDark);
-  pb.box(4, 3, 4, mats.rust, camp.x + 11, cy + 1.5, camp.z + 11);
+  dome(camp.x - 11, camp.z + 6, 4.2, cy + 0.5);
+  for (let i = 0; i < 3; i++) {
+    const tx = camp.x + 9 + i * 3.2, tz = camp.z - 8;
+    pb.cyl(1.4, 1.4, 5, 12, mats.hull, tx, cy + 2.5, tz, { angle: 60 });
+    pb.cyl(0.66, 1.44, 0.56, 12, mats.hullDark, tx, cy + 5.26, tz);
+    pb.cyl(0.53, 0.61, 0.3, 8, mats.frame, tx, cy + 5.67, tz);
+    pb.cyl(1.46, 1.54, 1.62, 12, mats.frame, tx, cy - 0.14, tz);
+    pb.cyl(1.42, 1.42, 0.54, 12, mats.shipTeal, tx, cy + 3.94, tz);
+  }
+  // Match the moving ore's endpoints in Life. Support the belt at both
+  // ends inside the extractor and bin footprints, keeping the way open.
+  const beltYaw = -Math.atan2(7.8, 9.8), beltPitch = Math.atan2(4.1, Math.hypot(9.8, 7.8));
+  const belt = { rotY: beltYaw, rotZ: beltPitch };
+  pb.box(13.7, 0.32, 1.53, mats.frame, camp.x + 5.7, cy + 2.49, camp.z + 6.5, belt);
+  for (const side of [-0.81, 0.81]) {
+    pb.box(13.7, 0.46, 0.15, mats.shipTeal, camp.x + 5.7 + side * Math.sin(beltYaw),
+      cy + 2.55, camp.z + 6.5 + side * Math.cos(beltYaw), belt);
+  }
+  const binX = camp.x + 11, binZ = camp.z + 11;
+  pb.cyl(2.21, 2.49, 1.54, 10, mats.frame, binX, cy - 0.23, binZ);
+  pb.cyl(1.82, 2.11, 3.5, 10, mats.rust, binX, cy + 2.19, binZ);
+  pb.cyl(2.3, 1.74, 0.73, 10, mats.hullDark, binX, cy + 4.2, binZ);
+  pb.cyl(2.34, 2.34, 0.24, 10, mats.frame, binX, cy + 4.67, binZ);
+  for (const yy of [0.81, 3.48]) pb.cyl(2.17, 2.17, 0.21, 10, mats.frame, binX, cy + yy, binZ);
   for (const [dx, dz] of [[-9, -9], [12, 0], [0, 13]]) { pb.cyl(0.1, 0.14, 4, 6, mats.frame, camp.x + dx, cy + 2, camp.z + dz, { ink: false }); pb.box(0.3, 0.3, 0.3, mats.lightWarm, camp.x + dx, cy + 4.2, camp.z + dz, { ink: false }); }
   blockers.push({ x: camp.x, z: camp.z, r: 3.2, tall: true }, { x: camp.x - 11, z: camp.z + 6, r: 5 }, { x: camp.x + 12, z: camp.z - 8, r: 5 }, { x: camp.x + 11, z: camp.z + 11, r: 3 });
 
@@ -5023,13 +5124,37 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const beaconY = groundHeight(beacon.x, beacon.z);
   pb.cyl(2.3, 3.0, 0.8, 14, mats.base, beacon.x, beaconY + 0.35, beacon.z, { angle: 60 });
   pb.cyl(0.85, 2.15, 7.6, 9, mats.rock, beacon.x, beaconY + 4.15, beacon.z, { angle: 40 });
-  pb.box(1.5, 0.5, 1.5, mats.frame, beacon.x, beaconY + 8.05, beacon.z, { rotY: 0.3 });
-  pb.cyl(0.13, 0.19, 1.7, 8, mats.frame, beacon.x + 0.34, beaconY + 9.05, beacon.z - 0.24, { ink: false });
-  pb.box(0.32, 0.32, 0.32, mats.redLamp, beacon.x + 0.34, beaconY + 9.95, beacon.z - 0.24, { ink: false });
-  const beaconDish = new THREE.SphereGeometry(1.15, 12, 6, 0, Math.PI * 2, 0, Math.PI / 3);
-  beaconDish.rotateX(-Math.PI / 2 + 0.55);
-  beaconDish.translate(beacon.x - 0.55, beaconY + 8.55, beacon.z + 0.35);
-  pb.add(beaconDish, mats.wall2, { angle: 40 });
+  // Bolted rails follow the nine faces of the stone pylon, with a hooded
+  // transponder on the side visible from the station.
+  for (let i = 0; i < 9; i++) {
+    const rotY = i * Math.PI * 2 / 9;
+    pb.box(0.24, 6.68, 0.22, i % 3 ? mats.frame : mats.rust, beacon.x + Math.sin(rotY) * 1.47,
+      beaconY + 4.36, beacon.z + Math.cos(rotY) * 1.47, { rotY, rotX: -0.17 });
+  }
+  for (const [yy, radius, trim] of [[1.07, 2.25, mats.frame], [2.61, 2.03, mats.rust],
+    [6.57, 1.32, mats.rust], [7.68, 1.22, mats.frame]]) {
+    pb.cyl(radius - 0.09, radius, 0.45, 9, trim, beacon.x, beaconY + yy, beacon.z);
+  }
+  pb.cyl(1.22, 1.22, 0.12, 9, mats.lightWarm, beacon.x, beaconY + 7.95, beacon.z, { ink: false });
+  pb.cyl(1.39, 1.3, 0.29, 9, mats.dark, beacon.x, beaconY + 8.13, beacon.z);
+  pb.box(0.95, 1.05, 0.49, mats.frame, beacon.x, beaconY + 1.93, beacon.z + 2);
+  pb.box(0.73, 0.62, 0.06, mats.shipTeal, beacon.x, beaconY + 1.91, beacon.z + 2.26);
+  for (let i = 0; i < 4; i++) {
+    pb.box(0.08, 0.1 + i * 0.09, 0.04, mats.lightWarm,
+      beacon.x - 0.22 + i * 0.15, beaconY + 1.79 + i * 0.045, beacon.z + 2.31, { ink: false });
+  }
+  pb.cyl(0.13, 0.24, 2.1, 8, mats.frame, beacon.x + 0.85, beaconY + 9.3, beacon.z - 0.24);
+  pb.cyl(0.2, 0.24, 0.41, 8, mats.redLamp, beacon.x + 0.85, beaconY + 10.55, beacon.z - 0.24, { ink: false });
+  // Revolve a full dish section so the concave reflector and rear shell
+  // both catch the ink and light, even when viewed from the road below.
+  const dish = new THREE.Matrix4().makeRotationX(1.08);
+  dish.setPosition(beacon.x - 0.63, beaconY + 9.08, beacon.z - 0.14);
+  pb.cyl(0.19, 0.42, 0.89, 8, mats.frame, beacon.x - 0.63, beaconY + 8.69, beacon.z - 0.14);
+  const profile = [[0, -0.13], [0.52, -0.05], [0.97, 0.14], [1.35, 0.39],
+    [1.35, 0.51], [0.97, 0.25], [0.52, 0.07], [0, 0]].map(([r, h]) => new THREE.Vector2(r, h));
+  pb.add(new THREE.LatheGeometry(profile, 18).applyMatrix4(dish), mats.hull, { angle: 50 });
+  pb.cyl(0.06, 0.16, 1.06, 8, mats.shipTeal, 0, 0.5, 0, { matrix: dish });
+  pb.cyl(0.14, 0.17, 0.24, 8, mats.rust, 0, 1.1, 0, { matrix: dish });
   blockers.push({ x: beacon.x, z: beacon.z, r: 2.8 });
 
   // Activation feedback: an expanding shimmer ring at the spire's base, fired
@@ -5709,10 +5834,22 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     group,
     mats,
     animatedMaterials,
-    movingRoots: new Set([vaneHead]),
+    movingRoots: new Set([vaneHead, mesasGroup]),
     pendingInk,
   });
   const { field, mesaTop } = await fieldBaker.finish();
+  // Drift from cool flats into broad fans of ochre. Keep the fine print
+  // in UV space and vary the wash at the coarser terrain resolution.
+  const washes = new THREE.Uint8BufferAttribute(positions.length, 3, true);
+  const warmSand = new THREE.Color(0xffc997), coolSand = new THREE.Color(0xd6cffb);
+  const wash = new THREE.Color();
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], z = positions[i + 2];
+    const warm = smoothstep(0.24, 0.76, noise2(x * 0.045 - z * 0.025, z * 0.02));
+    wash.copy(coolSand).lerp(warmSand, warm * (1 - field.density(x, z)));
+    washes.setXYZ(i / 3, wash.r, wash.g, wash.b);
+  }
+  gg.setAttribute('color', washes);
   const fieldUniforms = createFieldUniforms(field);
   tintGround(groundMat, fieldUniforms);
   world.field = field;

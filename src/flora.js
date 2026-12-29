@@ -99,7 +99,8 @@ class PlantPatches {
   }
 }
 
-// aPart: height along the plant (0 root, 1 tip) and whether it is a glowing head.
+// aPart: bend weight (0 root, 1 tip) and the blade's signed width, or
+// the relative brightness of the lantern's stem, petals and heart.
 function plantGeometry(verts, parts, count, radius, seed) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
@@ -124,50 +125,73 @@ function grassGeometry() {
   for (let b = 0; b < 5; b++) {
     const a = (b / 5) * Math.PI * 2 + r.range(-0.4, 0.4);
     const ox = Math.cos(a) * r.range(0.05, 0.26), oz = Math.sin(a) * r.range(0.05, 0.26);
-    const f = r.range(0, Math.PI), wx = Math.cos(f) * 0.036, wz = Math.sin(f) * 0.036;
-    const h = r.range(0.62, 1), lx = Math.cos(a) * 0.34 * h, lz = Math.sin(a) * 0.34 * h;
-    const mid = 0.52;
-    const pt = (side, t, w) => [ox + lx * t * t + wx * side * w, h * t, oz + lz * t * t + wz * side * w];
-    const tri = (...ps) => { for (const [side, t, w] of ps) { verts.push(...pt(side, t, w)); parts.push(t, 0); } };
-    tri([-1, 0, 1], [1, 0, 1], [1, mid, 0.72]);
-    tri([-1, 0, 1], [1, mid, 0.72], [-1, mid, 0.72]);
-    tri([-1, mid, 0.72], [1, mid, 0.72], [0, 1, 0]);
+    // Arching outer blades and upright spears. Each ribbon gets a folded
+    // edge in the shader, without buying another row of vertices per blade.
+    const arch = [0.68, 0.16, 0.38, 0, 1][b];
+    const width = 0.03 + 0.025 * arch;
+    const f = a + 1.57 + r.range(-0.7, 0.7), wx = Math.cos(f) * width, wz = Math.sin(f) * width;
+    const h = r.range(0.62, 1), lean = 0.21 + 0.34 * arch;
+    const lx = Math.cos(a) * lean, lz = Math.sin(a) * lean;
+    const mid = 0.52 + arch * 0.16;
+    const pt = (side, t, w) => {
+      const curl = t * t, edge = side * w + t * (b % 2 ? -1.7 : 0.8);
+      return [ox + lx * curl + wx * edge, h * t * (1 + arch * (0.84 - 1.1 * t)), oz + lz * curl + wz * edge];
+    };
+    const tri = (...ps) => { for (const [side, t, w] of ps) { verts.push(...pt(side, t, w)); parts.push(t, side); } };
+    tri([-1, 0, 0.64], [1, 0, 0.64], [1, mid, 0.83]);
+    tri([-1, 0, 0.64], [1, mid, 0.83], [-1, mid, 0.83]);
+    tri([-1, mid, 0.83], [1, mid, 0.83], [0, 1, 0]);
   }
   return plantGeometry(verts, parts, GRASS.count, GRASS.radius, 401);
 }
 
 function stalkGeometry() {
   const verts = [], parts = [];
-  // a curved three-sided stem
-  const stem = (t) => 0.22 * t * t;
+  // Bend up to the petal socket. From there to the heart all three
+  // parts share one wind displacement so the cup stays on the stem.
+  const stem = (t) => Math.min(1, t * 4 / 3);
   const seg = 4;
   for (let s = 0; s < seg; s++) {
     const t0 = s / seg, t1 = (s + 1) / seg;
     for (let k = 0; k < 3; k++) {
       const a0 = (k / 3) * Math.PI * 2, a1 = ((k + 1) / 3) * Math.PI * 2;
-      const p = (a, t) => [stem(t) + Math.cos(a) * 0.028 * (1.3 - t), t * 0.92, Math.sin(a) * 0.028 * (1.3 - t)];
-      for (const [a, t] of [[a0, t0], [a0, t1], [a1, t0], [a1, t0], [a0, t1], [a1, t1]]) { verts.push(...p(a, t)); parts.push(t, 0); }
+      for (const [a, t] of [[a0, t0], [a0, t1], [a1, t0], [a1, t0], [a0, t1], [a1, t1]]) {
+        const bend = stem(t), width = 0.028 * (1.3 - t);
+        verts.push(0.23 * bend * bend + Math.cos(a) * width, t === 1 ? 0.92 : bend * 0.765, Math.sin(a) * width);
+        parts.push(bend, 0);
+      }
     }
   }
   // A lantern and five folded petals. They unfurl at dusk or in the wake
   // of a survey wave, with a living gold keel down the centre of each.
-  const head = new THREE.IcosahedronGeometry(0.11, 0).attributes.position;
-  for (let i = 0; i < head.count; i++) { verts.push(0.27 + head.getX(i), 0.86 + head.getY(i) * 1.35, head.getZ(i)); parts.push(1, 1); }
+  const head = new THREE.IcosahedronGeometry(0.115, 0).attributes;
+  for (let i = 0; i < head.position.count; i++) {
+    verts.push(0.23 + head.position.getX(i), 0.94 + head.position.getY(i) * 1.25, head.position.getZ(i));
+    parts.push(1, 1.3 + head.normal.getY(i) * 0.26);
+  }
   for (let k = 0; k < 5; k++) {
     const a = k * Math.PI * 0.4, c = Math.cos(a), s = Math.sin(a);
-    const base = [0.035, 0.77, 0], tip = [0.32, 0.91, 0], keel = [0.17, 0.82, 0];
+    const base = [0, 0.765, 0, 0.07], tip = [0.38, 0.91 + 0.06 * c, 0, 0.86];
+    const keel = [0.19, 0.78, 0, 0.72];
     for (const side of [-1, 1]) {
-      const rim = [0.19, 0.87, side * 0.105];
-      for (const [d, y, w] of [base, keel, rim, rim, keel, tip]) {
-        verts.push(0.27 + c * d - s * w, y, s * d + c * w);
-        parts.push(1, w ? 0.35 : 0.78);
+      const rim = [0.21, 0.85, side * 0.15, 0.17];
+      for (const [d, y, w, glow] of [base, keel, rim, rim, keel, tip]) {
+        verts.push(0.23 + c * d - s * w, y, s * d + c * w);
+        parts.push(1, glow);
       }
     }
   }
   // three leaves near the root
   for (let k = 0; k < 3; k++) {
     const a = (k / 3) * Math.PI * 2 + 0.5, c = Math.cos(a), s = Math.sin(a);
-    for (const [r0, y, w] of [[0.02, 0.02, -0.05], [0.02, 0.02, 0.05], [0.34, 0.2, 0]]) { verts.push(c * r0 - s * w, y, s * r0 + c * w); parts.push(y * 2, 0); }
+    const base = [0, 0.05, 0], tip = [0.48, 0.28 + k * 0.08, 0];
+    for (const side of [-1, 1]) {
+      const rim = [0.22, 0.25, side * 0.095];
+      for (const [d, y, w] of [base, rim, tip]) {
+        verts.push(c * d - s * w, y, s * d + c * w);
+        parts.push(y * 1.3, 0);
+      }
+    }
   }
   return plantGeometry(verts, parts, STALKS.count, STALKS.radius, 733);
 }
@@ -220,10 +244,11 @@ export class Meadow {
           float turn = aSeed.w * 61.0;
           mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
           vec3 p = position;
+          float pulse = waveGlow(root);
           ${stalk ? `if (aPart.y > 0.0 && aPart.y < 1.0) {
-            float bloom = smoothstep(0.0, 1.0, uNight + waveGlow(root) + 0.12 * sin(uFloraTime + turn));
-            p.y += (1.0 - bloom) * length(p.xz - vec2(0.27, 0.0)) * 0.78;
-            p.xz = mix(vec2(0.27, 0.0), p.xz, mix(0.4, 1.0, bloom));
+            float bloom = smoothstep(0.0, 1.0, uNight + pulse + 0.12 * sin(uFloraTime + turn));
+            p.y += (1.0 - bloom) * length(p.xz - vec2(0.23, 0.0)) * (0.25 + 0.12 * aSeed.z);
+            p.xz = mix(vec2(0.23, 0.0), p.xz, mix(0.72, 1.0, bloom));
           }` : ''}
           p.xz = spin * p.xz * ${stalk ? 'min(tall, 1.0)' : '(0.65 + tall * 0.7) * step(0.01, alive)'};
           // gusts travel across the plain; every plant adds its own flutter
@@ -245,19 +270,36 @@ export class Meadow {
           float reach = t * t * tall * ${stalk ? '0.28' : '0.8'};
           vec3 transformed = vec3(root.x + p.x + bend.x * reach, fieldTexel.r + p.y * tall * (1.0 - squash * 0.6) - 0.03, root.y + p.z + bend.y * reach);
           float shimmer = 0.6 + 0.4 * sin(uFloraTime * 1.3 + aSeed.z * 30.0 + root.x * 0.1);
-          vPlant = vec4(t, fieldTexel.b, 0.0, aPart.y);
-          vPlant.z = uNight * (${stalk ? 'aPart.y * 1.15 * shimmer + 0.1 * t' : 't * t * (0.18 + 0.34 * shimmer * smoothstep(0.55, 1.0, aSeed.z / max(fieldTexel.g, 0.2)) + touch * 0.75)'})
-            + waveGlow(root) * (0.35 + t) * ${stalk ? '1.2' : '0.9'} + aPart.y * 0.22;`);
+          // Patches of warm seed heads break up the two broad field colours.
+          float drift = clamp(fieldTexel.b + 0.3 * (aSeed.z - 0.5) + 0.16 * sin(root.x * 0.32 + root.y * 0.17), 0.0, 1.0);
+          vPlant = vec4(t, drift, 0.0, aPart.y);
+          vPlant.z = uNight * (${stalk ? 'min(1.0, aPart.y) * 0.94 * shimmer + 0.065 * t + max(0.0, aPart.y - 1.0) * 0.4' : 't * t * (0.18 + 0.34 * shimmer * smoothstep(0.55, 1.0, aSeed.z / max(fieldTexel.g, 0.2)) + touch * 0.75)'})
+            + pulse * (0.35 + t) * ${stalk ? '1.2' : '0.9'};`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec4 vPlant;\n${FIELD_GLSL}`)
         .replace('#include <map_fragment>', /* glsl */ `
           vec3 plantTip = mix(uTip, uTipAlt, vPlant.y);
           vec3 plantLow = mix(uLow, uLowAlt, vPlant.y);
-          diffuseColor.rgb = mix(plantLow * 0.68, plantTip, smoothstep(0.06, 1.0, vPlant.x) * 0.95);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.68, 0.22), vPlant.w);`)
+          ${stalk ? `
+          // The coral cup has a dark seam, a bright keel and a faceted amber heart.
+          vec3 stem = mix(plantLow * 0.34, vec3(0.04, 0.36, 0.32), vPlant.x);
+          vec3 cup = mix(vec3(0.34, 0.04, 0.19), vec3(1.0, 0.25, 0.09), smoothstep(0.2, 0.52, vPlant.w));
+          cup = mix(cup, vec3(1.0, 0.8, 0.29), smoothstep(0.57, 0.8, vPlant.w));
+          vec3 heart = mix(vec3(0.9, 0.3, 0.015), vec3(1.0, 0.94, 0.41), smoothstep(1.0, 1.5, vPlant.w));
+          diffuseColor.rgb = vPlant.w > 1.0 ? heart : (vPlant.w > 0.0 ? cup : stem);
+          plantTip = mix(plantTip, vec3(1.0, 0.63, 0.17), smoothstep(0.45, 1.0, vPlant.w));
+          ` : `
+          // A shaded folded edge reads as a thin brush stroke up close.
+          // Let subpixel folds wash together in the distance.
+          float fold = 1.0 - smoothstep(0.22, 0.9, fwidth(vPlant.w));
+          float ink = fold * smoothstep(0.56, 0.93, vPlant.w);
+          plantTip = mix(plantTip, vec3(1.0, 0.52, 0.18), 0.53 * smoothstep(0.88, 1.0, vPlant.y));
+          diffuseColor.rgb = mix(plantLow * 0.42, plantTip, smoothstep(0.09, 0.92, vPlant.x));
+          diffuseColor.rgb *= 0.96 - 0.42 * ink - 0.13 * fold * vPlant.w;
+          `}`)
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
         .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
-          totalEmissiveRadiance += plantTip * vPlant.z;`);
+          totalEmissiveRadiance += plantTip * (vPlant.z${stalk ? ' + 0.28 * smoothstep(0.82, 1.4, vPlant.w)' : ''});`);
     };
     mat.customProgramCacheKey = () => `lilac-meadow-${kind}`;
     const mesh = new THREE.Mesh(geometry, mat);

@@ -354,6 +354,23 @@ const { rng } = await import('../src/util.js');
   assert.notEqual(normalPass.p22, fullP22, 'projectionMatrix updated for bounded outlineFar during normalRT');
   assert.equal(scenePass.far, 2600, 'sceneRT renders with full camera.far');
   assert.equal(scenePass.p22, fullP22, 'sceneRT uses full camera projectionMatrix');
+  assert.equal(post.uniforms.tVisibleDepth.value, post.sceneRT.depthTexture);
+  assert.equal(post.sceneRT.depthTexture.format, THREE.DepthFormat);
+  assert.notEqual(post.sceneRT.depthTexture, post.normalRT.depthTexture);
+
+  // A foreground detail can occlude ink even if it skips the normals pass.
+  // The same depth must remain available to the fog with outlines disabled.
+  const packed = new ToonPost(fakeRenderer, scene, camera, { stencil: true });
+  packed.uniforms.uOutline.value = packed.uniforms.uBloom.value = 0;
+  packed.setSize(800, 600);
+  packed.setSize(390, 844);
+  observedFars.length = 0;
+  packed.render(1.1);
+  assert.equal(packed.sceneRT.depthTexture.format, THREE.DepthStencilFormat);
+  assert.equal(packed.sceneRT.depthTexture.type, THREE.UnsignedInt248Type);
+  assert.equal(packed.uniforms.tVisibleDepth.value, packed.sceneRT.depthTexture);
+  assert.ok(!observedFars.some((e) => e.rt === packed.normalRT));
+  assert.ok(observedFars.some((e) => e.rt === packed.sceneRT));
 
   // Verify camera.far and projectionMatrix are restored even if drawNormals throws.
   shouldThrow = true;
