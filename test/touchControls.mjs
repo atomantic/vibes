@@ -7,70 +7,22 @@
 // - Photo Mode coarse-pointer CSS does not override .photo-capture with bottom: 88px
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { registerThreeLoader } from './helpers.mjs';
+import { MockElement, registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 
 let hiddenWrites = 0;
 let attrWrites = 0;
 
-class MockClassList {
-  constructor() { this._set = new Set(); }
-  add(...names) { for (const n of names) this._set.add(n); }
-  remove(...names) { for (const n of names) this._set.delete(n); }
-  toggle(name, force) {
-    const next = force === undefined ? !this._set.has(name) : Boolean(force);
-    if (next) this._set.add(name);
-    else this._set.delete(name);
-    return next;
-  }
-  contains(name) { return this._set.has(name); }
-}
-
-class MockEl {
-  constructor(tag = 'div', id = '') {
-    this.tagName = tag.toUpperCase();
-    this.id = id;
-    this.classList = new MockClassList();
-    this._hidden = false;
-    this._text = '';
-    this._attrs = new Map();
-    this._listeners = new Map();
-    this.style = {};
-    this.dataset = {};
-    this.isConnected = true;
-    this.tabIndex = tag === 'button' ? 0 : -1;
-    this._children = [];
-  }
-  get hidden() { return this._hidden; }
-  set hidden(v) { hiddenWrites++; this._hidden = Boolean(v); }
-  get textContent() { return this._text; }
-  set textContent(v) { this._text = String(v); }
-  setAttribute(k, v) { attrWrites++; this._attrs.set(k, String(v)); }
-  getAttribute(k) { return this._attrs.get(k) ?? null; }
-  hasAttribute(k) { return this._attrs.has(k); }
-  addEventListener(type, fn) {
-    if (!this._listeners.has(type)) this._listeners.set(type, []);
-    this._listeners.get(type).push(fn);
-  }
-  dispatch(type, event = {}) {
-    for (const fn of this._listeners.get(type) ?? []) {
-      fn({ preventDefault() {}, ...event });
-    }
-  }
-  focus() { globalThis.document.activeElement = this; }
-  contains(node) { return node === this || this._children.includes(node); }
-  matches() { return false; }
-  closest() { return null; }
-  checkVisibility() { return !this._hidden; }
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
-  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+class TrackedElement extends MockElement {
+  get hidden() { return super.hidden; }
+  set hidden(v) { hiddenWrites++; super.hidden = v; }
+  setAttribute(k, v) { attrWrites++; super.setAttribute(k, v); }
 }
 
 const byId = new Map();
 const reg = (id, tag = 'button', hidden = true) => {
-  const el = new MockEl(tag, id);
+  const el = new TrackedElement(tag, id);
   el._hidden = hidden;
   byId.set(id, el);
   return el;
@@ -86,7 +38,7 @@ reg('touchCluster', 'div', false);
 reg('touchUtility', 'div', false);
 const faultEl = reg('fault', 'div', true);
 const faultReload = reg('faultReload', 'button', false);
-faultEl._children.push(faultReload);
+faultEl.appendChild(faultReload);
 reg('scene', 'canvas', false);
 reg('loading', 'div', true);
 for (const id of [...CLUSTER_IDS, ...UTILITY_IDS]) reg(id, 'button', true);
@@ -100,14 +52,14 @@ globalThis.window = {
   matchMedia: globalThis.matchMedia,
   addEventListener() {},
 };
-const bodyEl = new MockEl('body');
+const bodyEl = new TrackedElement('body');
 globalThis.document = {
-  documentElement: new MockEl('html'),
+  documentElement: new TrackedElement('html'),
   body: bodyEl,
   activeElement: bodyEl,
   hidden: false,
   getElementById(id) { return byId.get(id) ?? null; },
-  createElement(tag) { return new MockEl(tag); },
+  createElement(tag) { return new TrackedElement(tag); },
   querySelector() { return null; },
   querySelectorAll() { return []; },
   addEventListener() {},
