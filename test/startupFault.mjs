@@ -21,11 +21,12 @@ for (const id of ['loading', 'faultTitle', 'faultMessage', 'faultDetail', 'fault
 
 // Run the guard as the parser would, with no module tag in the document yet.
 const guard = html.slice(html.lastIndexOf('<script>', guardAt) + '<script>'.length, html.indexOf('</script>', guardAt));
-const createGuardHarness = ({ clipboard } = {}) => {
+const createGuardHarness = ({ clipboard, protocol } = {}) => {
   const nodes = {};
   const node = (id) => (nodes[id] ??= {
     id,
-    hidden: id === 'fault',
+    hidden: id === 'fault' || id === 'faultPlay',
+    focus() { this.focused = true; },
     textContent: '',
     listeners: {},
     addEventListener(type, fn) {
@@ -53,7 +54,7 @@ const createGuardHarness = ({ clipboard } = {}) => {
       selectNodeContents(el) { selectedNode = el; },
     }),
   };
-  const location = { reload() { reloadCount++; } };
+  const location = { protocol, reload() { reloadCount++; } };
   const sandbox = { window, document, location };
   if (clipboard !== undefined) sandbox.navigator = { userAgent: 'TestAgent/1.0', clipboard };
   vm.runInNewContext(guard, sandbox);
@@ -76,6 +77,15 @@ const shownFor = (target) => {
 assert.ok(shownFor({ tagName: 'SCRIPT', type: 'module' }), 'a module that fails to download shows the card');
 assert.ok(shownFor('window'), 'a module that fails to link shows the card');
 assert.ok(!shownFor({ tagName: 'IMG' }), 'an unrelated resource error does not');
+
+{
+  const h = createGuardHarness({ protocol: 'file:' });
+  h.fire({ target: { tagName: 'SCRIPT', type: 'module' } });
+  assert.match(h.node('faultMessage').textContent, /npm run dev/);
+  assert.equal(h.node('faultReload').hidden, true);
+  assert.equal(h.node('faultPlay').hidden, false);
+  assert.ok(h.node('faultPlay').focused);
+}
 
 // Module download error populates #faultDetail with script URL and wires #faultCopy (clipboard path).
 {

@@ -3989,9 +3989,9 @@ function registerWorldInteractables() {
     interactables.add({
       id: `drone-${d.id}`,
       pos: () => d.worldPos,
-      radius: 1.2, maxDist: 6.5, realm: d.realm,
+      radius: 1.2, focusRadius: 0.51, maxDist: 6.5, realm: d.realm,
       enabled: () => !intro.running && !(d.id === 'pip' && pip.busy), // not while it shows the way
-      get label() { return `GREET ${d.id === 'pip' ? pip.name : `${d.name} DRONE`}`; }, action: 'WAVE',
+      get label() { return `GREET ${d.id === 'pip' ? pip.name : `${d.name} DRONE`}`; }, action: 'GREET',
       onInteract: () => {
         life.greetDrone(d.id, controls.pos);
         sound.play('drone', { at: d.worldPos, gain: 0.9 });
@@ -6530,8 +6530,14 @@ function stepSimulation(dt, fadeDt, t) {
   intro.update(live, t);
   dawn.update(live);
   post.uniforms.uExposure.value = settings.exposure + intro.flash;
-  comms.update(live);
-  ui.updateNotifications(live);
+  // On short touch screens the transmission would cover both the core
+  // and the sight. Resume the same line after the fight.
+  const deferFeed = isTouch && window.innerHeight <= 760 && encounters?.active
+    && document.getElementById('encounterHud')?.hidden === false;
+  if (!deferFeed) {
+    comms.update(live);
+    ui.updateNotifications(live);
+  }
   if (summaryIn > 0 && (summaryIn -= live) <= 0) ui.showFinale(missions.evaluate(), codex);
   if (!intro.running) pip.update(controls.pos, controls.zone);
   updateVault(live, t);

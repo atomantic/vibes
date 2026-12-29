@@ -138,7 +138,7 @@ body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, 
   transition: opacity 220ms ease;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
-.brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); flex-shrink: 0; }
+.kestrel-mark { width: 28px; height: 22px; flex-shrink: 0; filter: drop-shadow(0 2px 3px #120c24aa); }
 .zone-tag {
   font-size: 10px; letter-spacing: 0.14em; color: var(--teal);
   padding: 2px 8px; border-left: 1px solid var(--line); margin-left: 2px;
@@ -290,11 +290,8 @@ body:has(.title-card.show) .nav-markers { opacity: 0; }
   transition: transform 150ms ease, border-radius 150ms ease, background 150ms ease;
 }
 .reticle.targeted .reticle-core {
-  width: 14px; height: 14px; border-radius: 2px;
-  background: transparent;
-  border: 2px solid var(--cyan);
-  transform: rotate(45deg);
-  box-shadow: 0 0 12px rgba(142, 244, 255, 0.65);
+  width: 6px; height: 6px; background: var(--cyan);
+  box-shadow: 0 0 0 1px #251940, 0 0 0 4px rgba(142, 244, 255, 0.26);
 }
 .interact-prompt {
   position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
@@ -1437,7 +1434,9 @@ kbd[hidden] { display: none; }
 /* In a raid the warning replaces the arrival banner. Leave the compass
    available unless its slot is needed on small screens or during a boss. */
 #app:has(.encounter-hud:not([hidden])) .zone-banner { visibility: hidden; }
-#app:has(.encounter-hud:not([hidden])) .gains { top: 16%; }
+@media (pointer: fine) and (min-width: 761px) {
+  #app:has(.encounter-hud:not([hidden])) .gains { top: 16%; }
+}
 #app:has(.encounter-hud:not([hidden])) .nav-marker:not(.edge) .nm-label { display: none; }
 #app:has(.boss-bar:not([hidden])) .encounter-hud { top: calc(var(--st) + 50px); }
 #app:has(.boss-bar:not([hidden])):has(.encounter-hud:not([hidden])) .compass { visibility: hidden; }
@@ -1446,19 +1445,40 @@ kbd[hidden] { display: none; }
   #app .encounter-hud:not([hidden]) {
     top: calc(var(--st) + var(--topbar-h) + 8px); max-width: 94vw; font-size: 10px;
   }
-  #app:has(.encounter-hud:not([hidden])) .touch-utility { top: calc(var(--st) + var(--topbar-h) + 42px); gap: 4px; }
-  #app:has(.encounter-hud:not([hidden])) .touch-pill { min-width: 46px; padding-inline: 6px; font-size: 10px; }
+  /* Reserve actual toolbar height, including wrapped rows and contextual gear. */
+  #app { --tools-y: calc(var(--st) + var(--topbar-h) + 54px); }
+  #app:has(.compass:not([hidden])) { --tools-y: calc(var(--st) + var(--topbar-h) + 86px); }
+  #app:has(.encounter-hud:not([hidden])) { --tools-y: calc(var(--st) + var(--topbar-h) + 42px); }
+  #app .touch-utility { top: var(--tools-y); gap: 4px; }
+  #app .touch-pill {
+    min-width: 46px; min-height: 44px; padding-inline: 5px; letter-spacing: .03em; font-size: 10px;
+    background-color: rgba(18, 15, 35, .76); border-radius: 8px;
+  }
+  #app .touch-pill:is(:active, .pressed, [aria-pressed="true"]) { background-color: var(--accent); }
+  body:not(.cinema) #app .feed { top: calc(var(--tools-y) + var(--tools-h, 44px) + 8px); }
+  /* Chapter titles temporarily occupy the mission line. The centre stays playable. */
+  body:not(.cinema) #app:has(.title-card.show) .goal-bar { visibility: hidden; }
+  body:not(.cinema) .title-card:not([hidden]) {
+    top: calc(var(--topbar-h) + var(--st) + 8px); left: calc(10px + var(--sl)); right: calc(10px + var(--sr));
+    display: flex; align-items: center; gap: 10px; height: 38px; width: fit-content;
+    max-width: calc(100vw - var(--sl) - var(--sr) - 20px); text-align: left; padding: 0 12px;
+    border-left: 3px solid #ff915e; border-radius: 4px; background: rgba(21, 13, 36, .92);
+  }
+  body:not(.cinema) .title-card :is(.tc-kicker, h2) { margin: 0; text-shadow: none; }
+  body:not(.cinema) .title-card .tc-kicker { font-size: 10px; white-space: nowrap; letter-spacing: .07em; }
+  body:not(.cinema) .title-card h2 { font-size: 16px; }
+  body:not(.cinema) .title-card::before, body:not(.cinema) .title-card p { display: none; }
   #app:has(.encounter-hud:not([hidden])) .nav-marker .nm-label { display: none; }
   #app:has(.encounter-hud:not([hidden])) .hint { display: none; }
   #app:has(.encounter-hud:not([hidden])) .bottom-left-hud { bottom: 45px; }
   #app:has(.encounter-hud:not([hidden])) .shield {
     top: auto; bottom: 16px; left: 16px; margin-left: var(--sl); width: min(36vw, 164px);
   }
-  #app:has(.encounter-hud:not([hidden])) .gains {
+  #app .gains {
     top: auto; bottom: calc(var(--sb) + 110px); max-width: 46vw; font-size: 10px;
   }
-  #app:has(.encounter-hud:not([hidden])) #gains .kit-found { gap: 5px; padding: 3px 6px; }
-  #app:has(.encounter-hud:not([hidden])) .kit-found :is(small, .kit-frame) { display: none; }
+  #app #gains .kit-found { gap: 5px; padding: 3px 6px; }
+  #app .kit-found :is(small, .kit-frame) { display: none; }
 }
 @media (pointer: coarse) and (orientation: portrait) {
   #app .style-feed {
@@ -1469,10 +1489,23 @@ kbd[hidden] { display: none; }
   #app .encounter-hud:not([hidden]) {
     left: calc(var(--sl) + 10px); transform: none;
   }
-  #app .style-feed { right: 22%; bottom: 12%; max-width: 40vw; }
-  #app:has(.encounter-hud:not([hidden])) .gains {
-    bottom: calc(var(--sb) + 84px); display: flex; flex-wrap: wrap; max-width: 38vw;
+  #app:has(.compass:not([hidden])) { --tools-y: calc(var(--st) + var(--topbar-h) + 54px); }
+  #app:has(.encounter-hud:not([hidden])) { --tools-y: calc(var(--st) + var(--topbar-h) + 42px); }
+  body:not(.cinema) #app .feed { top: calc(var(--st) + var(--topbar-h) + 8px); }
+  body:not(.cinema) .title-card:not([hidden]) { max-width: min(54vw, 380px); }
+  #app .style-feed { right: min(37%, 248px); bottom: calc(16px + var(--sb)); max-width: 35vw; }
+  #app .gains {
+    bottom: calc(var(--sb) + 84px); display: flex; flex-wrap: wrap; align-items: flex-start; max-width: 38vw;
   }
+}
+@media (pointer: coarse) and (max-height: 760px) {
+  #app:has(.encounter-hud:not([hidden])) .feed { visibility: hidden; }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 390px) {
+  #app:has(.encounter-hud:not([hidden])) .touch-utility {
+    max-width: min(380px, calc(50vw - 80px - var(--sl)));
+  }
+  #app:has(.encounter-hud:not([hidden])) .gains { left: calc(50vw - 99px); bottom: calc(8px + var(--sb)); max-width: 148px; }
 }
 .encounter-hud.night { background: rgba(24, 14, 52, 0.88); border-color: rgba(126, 246, 255, 0.85); color: #b8f6ff; }
 @media (max-width: 900px) and (max-height: 460px) {
@@ -1548,7 +1581,8 @@ body:has(.fault:not([hidden])) :is(.touch-cluster, .touch-utility) {
 .fault-message { margin: 0; font-size: 13px; line-height: 1.5; font-family: system-ui, -apple-system, sans-serif; color: var(--muted); }
 .fault-detail { margin: 0; padding: 12px; max-height: 240px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font: inherit; font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fault-actions { display: flex; gap: 10px; }
-.fault-actions .btn { margin: 0; flex: 1; }
+.fault-actions .btn { margin: 0; flex: 1; text-align: center; text-decoration: none; }
+.fault-actions .btn[hidden] { display: none; }
 
 /* Title screen and pause menu */
 body.title-open .topbar,
@@ -2822,7 +2856,6 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   }
   .nav-marker { font-size: 12px; letter-spacing: 0.04em; }
   .shield { top: calc(var(--topbar-h) + 136px); }
-  .compass:not([hidden]) ~ .feed { top: calc(var(--topbar-h) + var(--st) + 136px); }
   .touch-pill { min-height: 44px; min-width: 56px; padding: 0 14px; font-size: 11.5px; letter-spacing: 0.08em; }
   .touch-cluster { grid-template-columns: repeat(2, 72px); grid-auto-rows: 72px; gap: 12px; }
   .touch-btn { width: 72px; height: 72px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
@@ -2846,7 +2879,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
     padding-right: max(6px, var(--sr));
   }
   .brand { font-size: 0; gap: 7px; flex: 1 1 0; min-width: 0; }
-  .brand .dot { width: 8px; height: 8px; margin-left: 2px; }
+  .kestrel-mark { width: 18px; height: 14px; }
   .zone-tag {
     display: block; min-width: 0; flex: 0 1 auto; margin: 0; padding: 0; border: 0;
     font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
@@ -2895,7 +2928,7 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   body.cinema #feed { top: calc(10px + var(--st)); left: calc(84px + var(--sl)); right: calc(84px + var(--sr)); align-items: center; }
   .caption { max-width: 520px; padding: 7px 34px 9px 13px; }
   .caption p { font-size: 15px; }
-  .toast { position: fixed; left: calc(10px + var(--sl)); top: calc(var(--topbar-h) + var(--st) + 104px); width: 36vw; min-width: 0; }
+  .toast { position: fixed; left: calc(10px + var(--sl)); top: calc(var(--tools-y) + var(--tools-h, 44px) + 6px); width: 36vw; min-width: 0; }
   .title-card { top: 30%; left: calc(min(54vw, 380px) + 20px + var(--sl)); right: calc(14px + var(--sr)); padding: 0; }
   .title-card h2 { font-size: 27px; }
   body.cinema .title-card { top: auto; bottom: 9%; left: 0; right: 45%; }
@@ -3183,7 +3216,18 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   body.pad-active .toolbelt { bottom: 54px; }
 }
 @media (min-width: 1070px) {
-  .top-actions .pill-btn { padding: 5px 10px; border-radius: 4px; gap: 6px; background-color: #211d30; }
+  body:not(.cinema) .topbar {
+    background: linear-gradient(#100c20b8, #100c2044 76%, transparent);
+    backdrop-filter: none; border: none;
+  }
+  .brand { text-shadow: 0 1px 4px #120e23; }
+  .zone-tag { color: #fff8e8; }
+  .top-actions {
+    gap: 0; padding: 0 4px; border-bottom: 1px solid #f9d9af55; border-radius: 4px;
+    background: linear-gradient(115deg, #231937e8, #150e24f2); box-shadow: 0 3px 10px #180f2b33;
+  }
+  .top-actions .pill-btn { padding: 7px 11px; border-radius: 3px; gap: 6px; background-color: transparent; border-color: transparent; }
+  .top-actions .pill-btn:is(:hover, :focus-visible, [aria-expanded="true"]) { color: white; background-color: #403352; }
   .top-actions .pill-btn svg { display: block; width: 15px; height: 15px; stroke: var(--cyan); stroke-width: 1.9; fill: none; stroke-linejoin: round; stroke-linecap: round; }
   #missionBtn svg { stroke: #ffbc85; }
   #mapBtn svg { stroke: #c9a8ff; }
@@ -3204,6 +3248,13 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 .codex-body { scrollbar-color: #716390 #201a30; scrollbar-width: thin; }
 @media (hover: hover) and (pointer: fine) {
   #app:has(.flight-gauge:not([hidden])) .keys { display: none; }
+  .interact-prompt { top: clamp(32px, 10vh, 96px); border-radius: 3px; border-width: 0 0 0 3px; padding: 7px 14px 7px 9px; }
+  .caption {
+    border-radius: 2px 12px 2px 2px; border: 0; border-left: 3px solid var(--cyan);
+    background: linear-gradient(110deg, #1b162ef5, #110d20dc); padding-left: 20px;
+  }
+  .caption[data-kind="crew"] { border-color: var(--amber); }
+  .caption b::before { content: ''; display: inline-block; width: 16px; height: 8px; margin-right: 9px; transform: skewX(-22deg); background: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 5px); }
   .bottom-left-hud:has(.flight-gauge:not([hidden])) { max-width: min(30vw, 365px); }
   .flight-gauge { gap: 4px; }
   .flight-gauge .fg-pill { font-size: 10px; }

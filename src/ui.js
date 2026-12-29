@@ -425,6 +425,49 @@ function scrollActiveTabIntoView({ root, tabs, activeTab, instant = false, onSyn
   }
 }
 
+// Markers are anchored 12px below their top edge. Try their projected
+// bearing first. At a fixed x the nearest free y must either be the original
+// one or sit against the edge of a HUD element or a higher-priority marker.
+const MARKER_Y = 12;
+const MARKER_GAP = 8;
+function fitMarker(x, y, half, height, bounds, blocked) {
+  const left = bounds.left + half, right = bounds.right - half;
+  const top = bounds.top + MARKER_Y, bottom = bounds.bottom - height + MARKER_Y;
+  if (left > right || top > bottom) return null;
+  const aimX = Math.max(left, Math.min(right, x)), aimY = Math.max(top, Math.min(bottom, y));
+  let best = null, distance = Infinity;
+  function column(cx) {
+    const dx = Math.abs(cx - aimX);
+    if (cx < left || cx > right || dx >= distance) return;
+    let up = aimY, down = aimY, moved;
+    // Jump past whole overlapping intervals. Each pass either finds a gap
+    // or passes at least one more obstacle, even with a stack of notices.
+    do {
+      moved = false;
+      for (const r of blocked) {
+        if (cx + half <= r.left - MARKER_GAP || cx - half >= r.right + MARKER_GAP) continue;
+        const above = r.top - MARKER_GAP - height + MARKER_Y, below = r.bottom + MARKER_GAP + MARKER_Y;
+        if (up > above && up < below) { up = above; moved = true; }
+        if (down > above && down < below) { down = below; moved = true; }
+      }
+    } while (moved && (up >= top || down <= bottom));
+    const cy = up >= top && (down > bottom || aimY - up <= down - aimY) ? up : down;
+    const cost = dx + Math.abs(cy - aimY);
+    if (cy <= bottom && cost < distance) {
+      best = { x: cx, y: cy, half, height };
+      distance = cost;
+    }
+  }
+  column(aimX);
+  if (distance > 0) {
+    for (const r of blocked) {
+      column(r.left - MARKER_GAP - half);
+      column(r.right + MARKER_GAP + half);
+    }
+  }
+  return best;
+}
+
 export class UI {
   constructor(settings, handlers) {
     this.settings = settings;
@@ -813,12 +856,9 @@ export class UI {
       for (const el of document.querySelectorAll('#panel .btn, #synthStatus')) {
         if (!el.childElementCount) el.textContent = keyText(el.textContent);
       }
-      // where the captions and cards under the top bar end, for the markers to keep clear of
-      const feed = this.$('feed');
-      new ResizeObserver(() => { this._feedEnd = feed.getBoundingClientRect().bottom; }).observe(feed);
     }
-    this._feedEnd = 0;
-    this._promptHalfW = 0;
+    this._navBlocks = [];
+    this._chapterCard = this.$('chapterCard');
     this._fg = {};
     this._ck = {};
     this._flightLockTransform = '';
@@ -826,13 +866,41 @@ export class UI {
     this._flightLockTag = '';
     this._compassPool = [];
     if (typeof ResizeObserver !== 'undefined') {
+      const tools = this.$('touchUtility');
+      if (tools) {
+        this._toolsRO = new ResizeObserver(([entry]) => {
+          this.$('app')?.style.setProperty('--tools-h', `${entry.contentRect.height}px`);
+        });
+        this._toolsRO.observe(tools);
+      }
       const boxWidth = (entry) => entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0;
+      // A new caption can move a toast without resizing it. Snapshot the
+      // occupied rectangles together, after layout, never in the render loop.
+      const hud = ['caption', 'toast', 'zoneBanner', 'missionCard', 'goalBar', 'compass',
+        'hint', 'gearAim', 'encounterHud', 'coach', 'toolbelt', 'gains', 'styleFeed', 'keys',
+        'flightGauge', 'roverGauge', 'exoGauge', 'shield', 'bossBar', 'buildHud'].map(this.$).filter(Boolean);
+      // A strip with just PING still spans the viewport. Reserve only the
+      // actual controls, so a marker can use the space on either side.
+      for (const strip of [this.$('touchUtility'), this.$('touchCluster')]) {
+        if (strip) hud.push(...(strip.children.length ? strip.children : [strip]));
+      }
+      this._hudBoundsRO = new ResizeObserver(() => {
+        const blocks = [];
+        for (const el of hud) {
+          if (el.hidden) continue;
+          const rect = el.getBoundingClientRect();
+          if (!rect.width || !rect.height || getComputedStyle(el).visibility === 'hidden') continue;
+          // Allow for the slot name above the belt and caption entry motion.
+          const extra = el.id === 'toolbelt' ? 22 : el.id === 'toast' || el.id === 'caption' ? 10 : 0;
+          blocks.push(extra ? { left: rect.left, right: rect.right, top: rect.top - extra, bottom: rect.bottom } : rect);
+        }
+        this._navBlocks = blocks;
+      });
+      for (const el of [...hud, this.$('navMarkers')]) if (el) this._hudBoundsRO.observe(el);
       if (this.interactPrompt) {
-        this._promptRO = new ResizeObserver((entries) => {
-          for (const entry of entries) {
-            const w = boxWidth(entry);
-            if (w > 0) this._promptHalfW = w / 2;
-          }
+        this._promptRO = new ResizeObserver(([entry]) => {
+          this._promptHalfW = boxWidth(entry) / 2;
+          this._promptH = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height;
         });
         this._promptRO.observe(this.interactPrompt);
       }
@@ -840,13 +908,15 @@ export class UI {
         for (const entry of entries) {
           const w = boxWidth(entry);
           if (w > 0) entry.target._halfW = w / 2;
+          const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height;
+          if (h > 0) entry.target._markerH = h;
         }
       });
     }
     // the notch, whichever side it is on
     const insets = () => {
       const css = getComputedStyle(document.documentElement);
-      this._sides = ['--sl', '--sr'].map((side) => parseFloat(css.getPropertyValue(side)) || 0);
+      this._sides = ['--sl', '--sr', '--st', '--sb'].map((side) => parseFloat(css.getPropertyValue(side)) || 0);
     };
     insets();
     window.addEventListener('resize', insets);
@@ -2096,16 +2166,27 @@ export class UI {
     if (!root) return;
     this._navEls ??= new Map();
     const vw = window.innerWidth, vh = window.innerHeight;
-    const [left, right] = this._sides || [0, 0];
-    const top = this.isTouch && vh > vw ? Math.max(104, this._feedEnd + 26) : 104;
+    const [left, right, top = 0, bottom = 0] = this._sides || [0, 0];
+    const bounds = { left: left + 8, right: vw - right - 8, top: top + 60, bottom: vh - bottom - 18 };
     const seen = new Set(), prompt = this.interactPrompt, placed = [];
-    if (prompt && !prompt.hidden) placed.push({ x: vw / 2, y: vh / 2 + 32, half: this._promptHalfW || 90 });
+    // Keep the reticle visible even when nothing is in range. A prompt also
+    // needs its touch target clear, including the space above its text.
+    const blocked = this._navBlocks.slice();
+    blocked.push({ left: vw / 2 - 24, right: vw / 2 + 24, top: vh / 2 - 24, bottom: vh / 2 + 24 });
+    if (prompt && !prompt.hidden) {
+      const w = (this._promptHalfW || 90) + 14;
+      blocked.push({ left: vw / 2 - w, right: vw / 2 + w, top: vh / 2 - 20, bottom: vh / 2 + Math.max(34, Math.min(96, vh * 0.1) + 10) + (this._promptH || 34) });
+    }
     for (const m of markers) {
       seen.add(m.id);
       let el = this._navEls.get(m.id);
       if (!el) {
         el = document.createElement('div');
         el.innerHTML = '<div class="nm-icon"></div><div class="nm-label"></div>';
+        const label = el.lastChild.style;
+        label.maxWidth = 'calc(100vw - var(--sl) - var(--sr) - 16px)';
+        label.overflow = 'hidden';
+        label.textOverflow = 'ellipsis';
         root.appendChild(el);
         this._navEls.set(m.id, el);
         this._navMarkerRO?.observe(el);
@@ -2120,21 +2201,31 @@ export class UI {
         icon.style.transform = iconTransform;
         el._iconTransform = iconTransform;
       }
-      if (el.hidden) el.hidden = false;
       if (el.lastChild.textContent !== m.label) el.lastChild.textContent = m.label;
-      // keep the whole label on screen, clear of the top bar/compass and the bottom hint bar;
-      // on touch, arrows also stay between the captions and the buttons
-      const half = el._halfW || 60, band = m.edge && this.isTouch;
-      const buttons = band && vh <= 520 ? 92 : 0; // a phone on its side has them all the way up
-      const x = Math.min(Math.max(m.x, half + 8 + left), vw - half - 8 - right - buttons);
-      let y = Math.min(Math.max(m.y, band ? Math.max(vh * 0.36, top) : top), band ? vh * 0.58 : vh - 100);
-      if (m.kind === 'guide' && !m.edge) y = Math.max(y - 46, top); // over the thing, not on it
-      // one label above the other, rather than both in a heap
-      const under = placed.find((p) => Math.abs(p.x - x) < p.half + half + 6 && Math.abs(p.y - y) < 42);
-      el._side = under ? el._side || (y < under.y ? -1 : 1) : 0;
-      if (under) y = under.y + el._side * 42;
-      placed.push({ id: m.id, edge: m.edge, x, y, half });
-      const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -12px)`;
+      // Keep a stationary arrow under the fingertip when a notice fades
+      // between touch-down and touch-up. Turning away releases the anchor.
+      const arrow = m.edge && this.isTouch;
+      const held = arrow && !el.hidden && el._anchor && el._anchor.width === el._halfW
+        && Math.abs(el._anchor.x - m.x) < 8 && Math.abs(el._anchor.y - m.y) < 8;
+      const wantedX = held ? el._anchor.screenX : m.x;
+      const wantedY = held ? el._anchor.screenY : arrow ? Math.max(vh * 0.36, Math.min(vh * 0.58, m.y))
+        : m.kind === 'guide' && !m.edge ? m.y - 46 : m.y;
+      // On a crowded phone keep the bearing and its tap target even when
+      // there's no room for text. Visibility keeps the full size observable.
+      const full = fitMarker(wantedX, wantedY, el._halfW || 60, el._markerH || 41, bounds, blocked);
+      const spot = full || fitMarker(wantedX, wantedY, 12, 22, bounds, blocked);
+      if (el.hidden !== !spot) el.hidden = !spot;
+      if (!spot) continue;
+      if (el._compact !== !full) {
+        el._compact = !full;
+        el.lastChild.style.visibility = full ? '' : 'hidden';
+      }
+      const { x, y, half, height } = spot;
+      if (!held) el._anchor = arrow ? { x: m.x, y: m.y, width: el._halfW } : null;
+      if (arrow) { el._anchor.screenX = x; el._anchor.screenY = y; }
+      blocked.push({ left: x - half, right: x + half, top: y - MARKER_Y, bottom: y - MARKER_Y + height });
+      placed.push({ id: m.id, edge: m.edge, x, y, half, height });
+      const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -${MARKER_Y}px)`;
       if (el._transform !== transform) {
         el.style.transform = transform;
         el._transform = transform;
@@ -2146,7 +2237,9 @@ export class UI {
 
   // The marker at a point, give or take a fingertip.
   markerAt(x, y) {
-    return this._placed?.find((p) => p.id && Math.abs(x - p.x) < p.half + 10 && y > p.y - 24 && y < p.y + 38);
+    if (this._chapterCard?.classList.contains('show')) return;
+    return this._placed?.find((p) => Math.abs(x - p.x) < Math.max(22, p.half + 8)
+      && y > p.y - MARKER_Y - 8 && y < p.y - MARKER_Y + Math.max(36, p.height + 8));
   }
 
   updateCompass(show, headingRad, markers = []) {

@@ -11,6 +11,7 @@ registerThreeLoader();
 
 const counters = {
   offsetWidthReads: 0,
+  boundsReads: 0,
   innerHTMLWrites: 0,
   querySelectorCalls: 0,
   styleWrites: 0,
@@ -79,6 +80,10 @@ class CountingElement extends MockElement {
     counters.offsetWidthReads++;
     return 140;
   }
+  getBoundingClientRect() {
+    counters.boundsReads++;
+    return this.bounds || super.getBoundingClientRect();
+  }
   querySelector(sel) {
     counters.querySelectorCalls++;
     if (sel === 'b') return this.children.find((c) => c.tagName === 'B') ?? null;
@@ -100,8 +105,8 @@ class MockResizeObserver {
   disconnect() {
     this.observed.length = 0;
   }
-  trigger(target, width) {
-    this._cb([{ target, borderBoxSize: [{ inlineSize: width }], contentRect: { width } }]);
+  trigger(target, width, height) {
+    this._cb([{ target, borderBoxSize: [{ inlineSize: width, blockSize: height }], contentRect: { width, height } }]);
   }
 }
 
@@ -124,6 +129,11 @@ const hint = reg('hint', 'div');
 const compass = reg('compass', 'div', true);
 const compassTrack = reg('compassTrack', 'div');
 reg('navMarkers', 'div');
+const caption = reg('caption', 'div', true);
+const chapterCard = reg('chapterCard', 'div', true);
+const notice = reg('toast', 'div', true);
+const utility = reg('touchUtility', 'div', true);
+const buttons = reg('touchCluster', 'div', true);
 
 const flightGauge = reg('flightGauge', 'div', true);
 const flightBoostWrap = new CountingElement('span');
@@ -150,9 +160,10 @@ const ckHorizon = reg('ckHorizon', 'div');
 globalThis.ResizeObserver = MockResizeObserver;
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0' });
+let vw = 1280, vh = 720;
 globalThis.window = {
-  get innerWidth() { counters.innerWidthReads++; return 1280; },
-  get innerHeight() { counters.innerHeightReads++; return 720; },
+  get innerWidth() { counters.innerWidthReads++; return vw; },
+  get innerHeight() { counters.innerHeightReads++; return vh; },
   matchMedia: globalThis.matchMedia,
   addEventListener() {},
 };
@@ -234,6 +245,75 @@ assert.equal(counters.offsetWidthReads, 0);
 assert.equal(counters.styleWrites, 0, 'steady nav markers should not rewrite styles');
 assert.equal(counters.textWrites, 0, 'steady nav markers should not rewrite labels');
 assert.equal(counters.hiddenWrites, 0, 'steady nav markers should not rewrite hidden');
+assert.equal(counters.boundsReads, 0, 'no layout reads during marker placement');
+
+// On a landscape phone the caption sits to the right of the tools, while a
+// discovery toast may occupy the very spot the player must tap to turn.
+const hudObserver = observers.find((o) => o.observed.includes(caption));
+const box = (left, top, right, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+vw = 667; vh = 375;
+ui.isTouch = true;
+interactPrompt.hidden = true;
+caption.bounds = box(380, 60, 653, 161);
+utility.bounds = box(10, 106, 315, 150);
+notice.bounds = box(10, 156, 250, 206);
+buttons.bounds = box(531, 239, 653, 361);
+const overlays = [caption, notice, utility, buttons];
+for (const node of overlays) node.hidden = false;
+hudObserver.trigger(notice, 240, 50);
+const arrows = [
+  { ...markers[0], x: 20, y: 168, edge: true },
+  { ...markers[2], x: 642, y: 112 },
+];
+markerObserver.trigger(markerEl1, 148, 41);
+markerObserver.trigger(markerEl3, 148, 41);
+resetCounters();
+ui.updateNavMarkers(arrows);
+assert.equal(counters.boundsReads, 0, 'HUD bounds come from ResizeObserver');
+assert.equal(ui._placed.length, 2);
+function checkClear(occupied) {
+  for (const m of ui._placed) {
+    const b = box(m.x - m.half, m.y - 12, m.x + m.half, m.y - 12 + m.height);
+    assert.ok(b.left >= 0 && b.right <= vw && b.top >= 0 && b.bottom <= vh, 'marker fits in the viewport');
+    for (const r of occupied) {
+      assert.ok(b.left >= r.right || b.right <= r.left || b.top >= r.bottom || b.bottom <= r.top,
+        `${m.id} covers a HUD element or another marker`);
+    }
+    assert.equal(ui.markerAt(m.x, m.y)?.id, m.id, 'steering follows the displayed arrow');
+    occupied.push(b);
+  }
+}
+checkClear(overlays.map((el) => el.bounds));
+const first = ui._placed[0];
+notice.hidden = true;
+hudObserver.trigger(notice, 0, 0);
+ui.updateNavMarkers(arrows);
+assert.deepEqual(ui._placed[0], first, 'dismissing a notice cannot move a stationary arrow under the finger');
+chapterCard.classList.add('show');
+assert.equal(ui.markerAt(first.x, first.y), undefined, 'invisible markers cannot intercept taps during a chapter title');
+chapterCard.classList.remove('show');
+
+// Stacked targets, an expanding caption, a wrapped prompt and a safe-area
+// inset compete for the width of a small portrait phone.
+vw = 320; vh = 568;
+ui._sides = [6, 6, 0, 0];
+caption.bounds = box(10, 188, 310, 290);
+utility.bounds = box(10, 132, 310, 182);
+buttons.bounds = box(146, 395, 302, 552);
+hudObserver.trigger(caption, 300, 102);
+interactPrompt.hidden = false;
+promptObserver.trigger(interactPrompt, 228, 48);
+ui.updateNavMarkers(markers.map((m) => ({ ...m, x: 160, y: 282, edge: false })));
+assert.equal(ui._placed.length, 3, 'all three bearings survive the crowded HUD');
+checkClear([caption.bounds, utility.bounds, buttons.bounds, box(46, 264, 274, 352)]);
+for (const m of ui._placed) assert.ok(m.x - m.half >= 14 && m.x + m.half <= vw - 14, 'safe-area gutters');
+for (const node of overlays) node.hidden = true;
+hudObserver.trigger(caption, 0, 0);
+vw = 1280; vh = 720;
+ui._sides = [0, 0, 0, 0];
+ui.isTouch = false;
+ui.updateNavMarkers([]);
+assert.equal(ui.markerAt(first.x, first.y), undefined, 'cleared arrows release their hit boxes');
 
 // ---------------------------------------------------------------------------
 // 2. updateCompass: pooled nodes, zero innerHTML, zero mutations when steady
