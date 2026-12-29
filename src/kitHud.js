@@ -253,6 +253,14 @@ export class KitHud {
     this.view?.showNotice?.(text, tone);
   }
 
+  clearPackUndo() {
+    this.view?.clearUndo?.();
+  }
+
+  promptDeployReplace(kind, opts) {
+    return this.view?.promptDeployReplace?.(kind, opts) ?? false;
+  }
+
   preload() {
     if (this._packUnavailable) return Promise.resolve(null);
     if (this.view) return Promise.resolve(this.view);

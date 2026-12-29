@@ -210,4 +210,68 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
   assert.equal(rig.timer, 0, 'timer resets after successful harvest');
 }
 
+// Cross-tab cap confirmation: stale expectedOldestId after replace/reorder never spends or evicts unconsented tech.
+{
+  const tabA = new BaseBuilder(new THREE.Scene(), { persist: true });
+  tabA.clearAll();
+  const invA = { ferrite: 500, quartz: 500, beryl: 500, sungold: 500 };
+  const packA = {
+    count: (it) => invA[it] || 0,
+    drop: (it, q) => { invA[it] -= q; return q; },
+  };
+  const first = tabA.deploy('beacon', new THREE.Vector3(0, 0, 0), packA);
+  const second = tabA.deploy('miner', new THREE.Vector3(10, 0, 0), packA);
+  for (let i = 2; i < tabA.maxItems; i++) {
+    assert.ok(tabA.deploy('pylon', new THREE.Vector3(i * 10, 0, 0), packA));
+  }
+  const tabB = new BaseBuilder(new THREE.Scene(), { persist: true });
+  assert.equal(tabB.items.length, 12);
+  const confirmedOldId = tabA.items[0].id;
+  assert.equal(confirmedOldId, first.id);
+
+  // Another tab dismantles the oldest beacon and deploys a jumppad (roster stays at 12, oldest is now miner).
+  assert.ok(tabB.remove(tabB.items[0].id));
+  assert.ok(tabB.deploy('jumppad', new THREE.Vector3(200, 0, 0)));
+  assert.equal(tabB.items.length, 12);
+  assert.equal(tabB.items[0].kind, 'miner');
+
+  // Late confirmation in tabA with stale expectedOldestId must fail without spending or evicting the miner.
+  const ferriteBefore = invA.ferrite;
+  const quartzBefore = invA.quartz;
+  const rejected = tabA.deploy('pylon', new THREE.Vector3(300, 0, 0), packA, {
+    replaceOldest: true,
+    expectedOldestId: confirmedOldId,
+  });
+  assert.equal(rejected, null, 'stale expectedOldestId is rejected after storage sync');
+  assert.equal(invA.ferrite, ferriteBefore, 'ferrite is not spent on stale expectedOldestId');
+  assert.equal(invA.quartz, quartzBefore, 'quartz is not spent on stale expectedOldestId');
+  assert.equal(tabA.items.length, 12, 'roster remains at cap');
+  assert.equal(tabA.items[0].id, second.id, 'unconsented miner is preserved as current oldest');
+
+  // Reordering storage externally also rejects stale expectedOldestId.
+  const currentOldId = tabA.items[0].id;
+  const stored = JSON.parse(store.get('solistation-base-v1'));
+  const reordered = [stored[1], stored[0], ...stored.slice(2)];
+  store.set('solistation-base-v1', JSON.stringify(reordered));
+  assert.equal(
+    tabA.deploy('beacon', new THREE.Vector3(310, 0, 0), packA, { replaceOldest: true, expectedOldestId: currentOldId }),
+    null,
+    'externally reordered roster rejects stale expectedOldestId',
+  );
+  assert.equal(invA.ferrite, ferriteBefore, 'no resources spent when roster was reordered');
+  assert.equal(tabA.items[0].kind, 'pylon', 'tabA synced to the reordered oldest device');
+
+  // Reconfirming with the fresh oldest ID succeeds cleanly.
+  const freshOldId = tabA.items[0].id;
+  const accepted = tabA.deploy('beacon', new THREE.Vector3(320, 0, 0), packA, {
+    replaceOldest: true,
+    expectedOldestId: freshOldId,
+  });
+  assert.ok(accepted && accepted.kind === 'beacon', 'reconfirmed expectedOldestId deploys cleanly');
+  assert.equal(tabA.items.length, 12);
+  assert.notEqual(tabA.items[0].id, freshOldId, 'confirmed oldest device was replaced');
+  assert.equal(invA.ferrite, ferriteBefore - TECH_RECIPES.beacon.cost.ferrite, 'cost deducted once on confirmed replace');
+  tabA.clearAll();
+}
+
 console.log('baseBuild: deployable beacons, shield pylons, auto-harvesters, jump-pads & cross-tab persistence passed');

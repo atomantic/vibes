@@ -145,13 +145,17 @@ export class BaseBuilder {
     return Object.entries(r.cost).every(([it, qty]) => (pack.count?.(it) ?? 0) >= qty);
   }
 
-  deploy(kind, pos, pack = null, { replaceOldest = false } = {}) {
+  deploy(kind, pos, pack = null, { replaceOldest = false, expectedOldestId = null } = {}) {
     const r = TECH_RECIPES[kind];
     if (!r) return null;
     this.syncFromStorage();
-    if (this.items.length >= MAX_ITEMS && !replaceOldest) return null;
-    if (pack && !this.canAfford(kind, pack)) return null;
+    if (this.items.length >= MAX_ITEMS) {
+      if (!replaceOldest) return null;
+      if (expectedOldestId != null && this.items[0]?.id !== expectedOldestId) return null;
+    }
     if (pack) {
+      pack.codex?.syncFromStorage?.();
+      if (!this.canAfford(kind, pack)) return null;
       for (const [it, qty] of Object.entries(r.cost)) {
         if (typeof pack.drop === 'function') pack.drop(it, qty);
         else pack.take?.(it, qty);

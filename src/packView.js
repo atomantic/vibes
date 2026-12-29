@@ -79,8 +79,11 @@ function noticeStrip(tab, state = {}) {
   if (tab === 'tech' && confirmReplace) {
     const dist = Number.isFinite(confirmReplace.dist) ? ` (${confirmReplace.dist} m away)` : '';
     const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+    const lead = confirmReplace.stale
+      ? `Deployed roster changed (${maxItems} / ${maxItems}). Replace current oldest`
+      : `${maxItems} / ${maxItems} deployed. Replace oldest`;
     return `<div class="kit-notice warn" role="alert">
-      <p>${maxItems} / ${maxItems} deployed. Replace oldest <b>${confirmReplace.oldName}</b>${dist} with <b>${confirmReplace.newName}</b>?</p>
+      <p>${lead} <b>${confirmReplace.oldName}</b>${dist} with <b>${confirmReplace.newName}</b>?</p>
       <div class="kit-notice-actions">
         <button type="button" class="kit-action kit-drop" data-deploy-replace="${confirmReplace.kind}">Replace oldest</button>
         <button type="button" class="kit-action kit-ghost" data-deploy-cancel="1">Cancel</button>
@@ -274,21 +277,67 @@ export class PackView {
     this.draw();
   }
 
+  clearUndo() {
+    clearTimeout(this._undoTimer);
+    this._undoTimer = null;
+    this.undo = null;
+  }
+
+  _undoToken() {
+    const codex = this.pack?.codex;
+    if (!codex) return null;
+    return { epoch: codex._epoch ?? 0, expedition: codex._expedition ?? null };
+  }
+
+  _isUndoValid(undo = this.undo) {
+    if (!undo) return false;
+    const codex = this.pack?.codex;
+    if (!codex || !undo.tx) return true;
+    return (codex._epoch ?? 0) === undo.tx.epoch && (codex._expedition ?? null) === undo.tx.expedition;
+  }
+
+  promptDeployReplace(kind, { stale = false } = {}) {
+    const deploy = this.on.deployState?.();
+    const items = deploy?.items ?? [];
+    const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+    if (items.length < maxItems) {
+      this.confirmReplace = null;
+      this.draw();
+      return false;
+    }
+    const oldest = items[0];
+    const dist = deploy?.playerPos && oldest?.pos
+      ? Math.round(Math.hypot(deploy.playerPos.x - oldest.pos.x, deploy.playerPos.z - oldest.pos.z))
+      : null;
+    this.confirmReplace = {
+      kind,
+      oldId: oldest?.id ?? null,
+      oldName: TECH_RECIPES[oldest?.kind]?.name ?? 'oldest device',
+      newName: TECH_RECIPES[kind]?.name ?? kind,
+      dist,
+      stale,
+    };
+    this.notice = null;
+    this.draw();
+    this.body.querySelector('[data-deploy-replace]')?.focus({ preventScroll: true });
+    return true;
+  }
+
   _dropAndOfferUndo(item, n, focusSelector) {
-    const before = this.pack.count(item);
     this.confirmDrop = null;
     this.notice = null;
-    this.on.drop(item, n);
-    const dropped = Math.max(0, before - this.pack.count(item));
+    const rawDropped = this.on.drop ? this.on.drop(item, n) : this.pack.drop(item, n);
+    const dropped = Number.isInteger(rawDropped) && rawDropped > 0 ? rawDropped : 0;
     if (this.selected !== null && !this.pack.slots[this.selected]) this.selected = null;
     if (dropped > 0) {
-      clearTimeout(this._undoTimer);
-      this.undo = { item, n: dropped };
+      this.clearUndo();
+      this.undo = { item, n: dropped, tx: this._undoToken() };
       this._undoTimer = setTimeout(() => {
-        this.undo = null;
-        this._undoTimer = null;
+        this.clearUndo();
         if (!this.body.closest('.codex-modal')?.hidden) this.draw();
       }, UNDO_MS);
+    } else if (this.undo && !this._isUndoValid()) {
+      this.clearUndo();
     }
     this.draw();
     if (focusSelector) this.body.querySelector(focusSelector)?.focus({ preventScroll: true });
@@ -315,28 +364,18 @@ export class PackView {
       const items = deploy?.items ?? [];
       const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
       if (items.length >= maxItems) {
-        const oldest = items[0];
-        const dist = deploy?.playerPos && oldest?.pos
-          ? Math.round(Math.hypot(deploy.playerPos.x - oldest.pos.x, deploy.playerPos.z - oldest.pos.z))
-          : null;
-        this.confirmReplace = {
-          kind: d.deploy,
-          oldId: oldest?.id ?? null,
-          oldName: TECH_RECIPES[oldest?.kind]?.name ?? 'oldest device',
-          newName: TECH_RECIPES[d.deploy]?.name ?? d.deploy,
-          dist,
-        };
-        this.notice = null;
-        this.draw();
-        body.querySelector('[data-deploy-replace]')?.focus({ preventScroll: true });
+        this.promptDeployReplace(d.deploy);
       } else {
         this.confirmReplace = null;
-        on.deploy(d.deploy);
+        const res = on.deploy(d.deploy);
+        if (res === 'cap' || res === 'stale' || res?.stale) this.promptDeployReplace(d.deploy, { stale: true });
       }
     } else if (d.deployReplace) {
       const kind = d.deployReplace;
+      const expectedOldestId = this.confirmReplace?.oldId ?? null;
       this.confirmReplace = null;
-      on.deploy(kind, { replaceOldest: true });
+      const res = on.deploy(kind, { replaceOldest: true, expectedOldestId });
+      if (res === 'stale' || res?.stale) this.promptDeployReplace(kind, { stale: true });
     } else if (d.deployCancel) {
       const kind = this.confirmReplace?.kind;
       this.confirmReplace = null;
@@ -362,12 +401,22 @@ export class PackView {
     } else if (d.undoDrop) {
       const undo = this.undo;
       if (!undo) return;
-      clearTimeout(this._undoTimer);
-      this._undoTimer = null;
-      this.undo = null;
-      const restored = on.undoDrop ? on.undoDrop(undo.item, undo.n) : pack.add(undo.item, undo.n);
+      this.clearUndo();
+      if (!this._isUndoValid(undo)) {
+        this.notice = { tone: 'warn', text: 'Undo expired — expedition save changed.' };
+        this.draw();
+        return;
+      }
+      const res = on.undoDrop
+        ? on.undoDrop(undo.item, undo.n, undo.tx)
+        : typeof pack.restoreDrop === 'function'
+          ? pack.restoreDrop(undo.item, undo.n, undo.tx)
+          : { restored: pack.add(undo.item, undo.n), expired: false };
+      const expired = Boolean(res && typeof res === 'object' && res.expired);
+      const restored = typeof res === 'number' ? res : (res?.restored ?? 0);
       const name = ITEMS[undo.item]?.name ?? undo.item;
-      if (restored === undo.n) this.notice = { tone: 'info', text: `Restored ${restored} ${name} to Cargo.` };
+      if (expired) this.notice = { tone: 'warn', text: 'Undo expired — expedition save changed.' };
+      else if (restored === undo.n) this.notice = { tone: 'info', text: `Restored ${restored} ${name} to Cargo.` };
       else if (restored > 0) this.notice = { tone: 'warn', text: `Restored ${restored} of ${undo.n} ${name} — pack is full.` };
       else this.notice = { tone: 'warn', text: `Pack is full — could not restore ${name}.` };
       this.draw();
@@ -385,9 +434,26 @@ export class PackView {
     this.summary.innerHTML = `<span>${itemArt('cell')}${cells} <small>${cells === 1 ? 'Cell' : 'Cells'}</small></span>
       <span>${itemArt('patch')}${patches} <small>${patches === 1 ? 'Patch' : 'Patches'}</small></span>
       <span class="${count >= pack.capacity ? 'kit-short' : ''}">${glyph('cargo')}${count}/${pack.capacity}</span>`;
+    if (this.undo && !this._isUndoValid()) this.clearUndo();
     const deploy = tab === 'tech' ? on.deployState?.() ?? null : null;
-    if (this.confirmReplace && (!deploy || (deploy.items?.length ?? 0) < (deploy.maxItems ?? DEFAULT_MAX_DEPLOY))) {
-      this.confirmReplace = null;
+    if (this.confirmReplace) {
+      const items = deploy?.items ?? [];
+      const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+      if (!deploy || items.length < maxItems) {
+        this.confirmReplace = null;
+      } else if (this.confirmReplace.oldId != null && items[0]?.id !== this.confirmReplace.oldId) {
+        const oldest = items[0];
+        const dist = deploy?.playerPos && oldest?.pos
+          ? Math.round(Math.hypot(deploy.playerPos.x - oldest.pos.x, deploy.playerPos.z - oldest.pos.z))
+          : null;
+        this.confirmReplace = {
+          ...this.confirmReplace,
+          oldId: oldest?.id ?? null,
+          oldName: TECH_RECIPES[oldest?.kind]?.name ?? 'oldest device',
+          dist,
+          stale: true,
+        };
+      }
     }
     body.innerHTML = packPage(pack, tab, this.selected, {
       confirmDrop: this.confirmDrop,

@@ -195,8 +195,35 @@ export class Pack {
   }
 
   drop(item, n) {
-    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) return;
-    this._edit(() => { this.codex.pack[item] = Math.max(0, this.count(item) - n); });
+    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) return 0;
+    let dropped = 0;
+    this._edit(() => {
+      const have = this.count(item);
+      dropped = Math.min(have, n);
+      if (dropped <= 0) return false;
+      this.codex.pack[item] = have - dropped;
+    });
+    return dropped;
+  }
+
+  // Restore a recently dropped stack only while the expedition/save has not
+  // been reset or externally replaced since the drop transaction.
+  restoreDrop(item, n, tx = null) {
+    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) {
+      return { restored: 0, expired: false };
+    }
+    let restored = 0;
+    let expired = false;
+    this._edit(() => {
+      if (tx && ((this.codex._epoch ?? 0) !== tx.epoch || (this.codex._expedition ?? null) !== tx.expedition)) {
+        expired = true;
+        return false;
+      }
+      restored = Math.min(n, this.room(item));
+      if (restored <= 0) return false;
+      this.codex.pack[item] = this.count(item) + restored;
+    });
+    return { restored, expired };
   }
 
   grant(gear) {

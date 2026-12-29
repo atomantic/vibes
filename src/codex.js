@@ -268,6 +268,7 @@ export class Codex {
     this.persist = persist; // false keeps every change in memory (automated runs)
     this.pinnedWaypoint = null; // session-only: never persisted, kept across reload()
     this.orbScore = 0; // session-only: the current orb run, kept across reload()
+    this._epoch = 0; // increments on reset() and reload() so transient UI undo tokens expire
     this._clearProgress();
     this.onNotify = () => {};
     this.onChange = () => {};
@@ -321,6 +322,7 @@ export class Codex {
   // different expedition (that tab already wrote its fresh one).
   reload() {
     const was = this._expedition;
+    this._epoch += 1;
     this._clearProgress();
     this._load();
     const erased = this._stored === null || (was !== null && this._expedition !== null && this._expedition !== was);
@@ -501,6 +503,7 @@ export class Codex {
   }
 
   reset() {
+    this._epoch += 1;
     this._clearProgress();
     this.pinnedWaypoint = null;
     this.orbScore = 0;
@@ -524,7 +527,7 @@ export class Codex {
   // times a second, so unlike the other records it does not fire onChange.
   edit(fn) {
     this.syncFromStorage();
-    fn();
+    if (fn() === false) return;
     this._save();
   }
 
