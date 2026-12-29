@@ -146,7 +146,6 @@ const {
   TOAST_HOLD_SINGLE_SEC,
   TOAST_FADE_SEC,
   STYLE_POP_SEC,
-  FLASH_SEC,
   PHOTO_STATUS_SEC,
 } = await import('../src/notifications.js');
 
