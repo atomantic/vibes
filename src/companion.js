@@ -13,7 +13,9 @@ const LEAD = 4.6; // metres it keeps ahead of the surveyor
 const FLY = 2.3; // metres above the floor: over the surveyor's line of sight
 const INDOORS = new Set(['bay', 'hallway', 'pod', 'airlock']);
 const at = (x, z, y = FLY) => new THREE.Vector3(x, y, z);
-const WAIT = at(-0.95, 1.1, 1.72);
+// Wait on the open side of the over-shoulder camera, clear of Five's helmet
+// and above the prompt, but within the first-person greeting radius.
+const WAIT = at(0.97, 1.1, 2.17);
 const hall = [at(HALL.x1 + 1.2, POD.cz), at(HALL.x0 - 0.4, POD.cz)];
 const door = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
 const CHART = ['observatory', 'vespera', 'halcyon'];

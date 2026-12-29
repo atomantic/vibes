@@ -116,8 +116,13 @@ const at = pointAt(path.map((p) => ({ ...p, y: 2 })), 13);
 assert.deepEqual([at.x, at.z], [10, 3]);
 
 const sent = [];
-const pip = new Companion({ life: { drones: [{ worldPos: { distanceTo: () => 1 } }], sendPip: (goal) => sent.push(goal ? { x: goal.x, z: goal.z } : null) }, comms, met: () => pip.friend });
+const pip = new Companion({ life: { drones: [{ worldPos: { distanceTo: () => 1 } }], sendPip: (goal) => sent.push(goal?.clone() ?? null) }, comms, met: () => pip.friend });
 assert.equal(pip.name, story.STRANGER, 'no name before hello');
+pip.next('t_drone', { quiet: true });
+pip.update({ x: 0, y: 0, z: 5 }, 'bay');
+const hello = sent.at(-1);
+assert.ok(hello.x > 0.62 && hello.y > 1.9, 'PIP appears above and to the right of the shoulder camera sight line');
+assert.ok(Math.hypot(hello.x, hello.y + 0.07 - 1.65) < 1.2, 'greeting stays inside the first-person reticle tolerance through the hover cycle');
 pip.friend = true;
 assert.equal(pip.name, 'PIP-1');
 pip.next('t_holo', { quiet: true });
