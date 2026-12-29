@@ -1,6 +1,8 @@
 // Pure-Node unit tests for No Man's Sky Analysis Visor Biometric Scanner & Serath Biomes.
 import assert from 'node:assert/strict';
-import { registerThreeLoader } from './helpers.mjs';
+import { mockLocalStorage, registerThreeLoader } from './helpers.mjs';
+import { Codex } from '../src/codex.js';
+import { Pack, STACK } from '../src/inventory.js';
 
 registerThreeLoader();
 
@@ -59,8 +61,7 @@ assert.equal(biomes.claimWreckSalvage(), true, 'KSS Albatross salvage pod claims
 assert.equal(biomes.claimWreckSalvage(), false, 'KSS Albatross salvage pod deduplicates');
 biomes.update(0.05, 1.5, true);
 
-const bag = {};
-const pack = { add: (it, q) => { bag[it] = (bag[it] || 0) + q; return q; } };
+const pack = new Pack(new Codex({ persist: false }));
 let completed = null;
 const scanner = new VisorScanner({ pack, onComplete: (d) => { completed = d; } });
 
@@ -76,12 +77,84 @@ assert.equal(completed, null, 'Not yet complete mid-scan');
 const done = scanner.update(0.8, { active: true, origin, dir, biomes });
 assert.ok(done && done.scanned && done.progress === 1, 'VisorScanner completes scan at 100%');
 assert.ok(completed && completed.id === 'fungal' && completed.count === 1, 'onComplete fires with discovery count');
-assert.equal(bag.beryl, BIO_SPECIES.fungal.reward.beryl, 'Discovery resource reward deposited into pack');
+assert.equal(pack.count('beryl'), BIO_SPECIES.fungal.reward.beryl, 'Discovery resource reward deposited into pack');
 
 // Already-scanned species reports scanned immediately without re-awarding
 completed = null;
 const repeat = scanner.update(0.5, { active: true, origin, dir, biomes });
 assert.equal(repeat.scanned, true, 'Repeat visor look recognizes already-scanned discovery');
 assert.equal(completed, null, 'Already-scanned species does not duplicate reward');
+
+const aim = { active: true, origin, dir, biomes };
+const store = mockLocalStorage();
+for (const ferriteRoom of [0, 10]) {
+  store.clear();
+  const codex = new Codex({ listen: false });
+  const cargo = new Pack(codex);
+  const discoveries = [];
+  let blocked = 0;
+  const visor = new VisorScanner({
+    codex,
+    pack: cargo,
+    onComplete: (event) => discoveries.push(event),
+    onFull: () => blocked++,
+  });
+  const wreckAim = {
+    active: true,
+    origin: new THREE.Vector3(0, 0, 24),
+    dir,
+    biomes: { scanTargets: [{ id: 'freighter', pos: new THREE.Vector3() }] },
+  };
+  visor.skillYieldMul = 1.5;
+  const ferrite = cargo.capacity * STACK - ferriteRoom;
+  cargo.add('ferrite', ferrite);
+  assert.equal(visor.update(1.2, wreckAim).scanned, false, 'a blocked scan stays unclaimed');
+  assert.equal(blocked, 1);
+  assert.deepEqual(discoveries, []);
+  assert.equal(codex.scannedBio.has('freighter'), false);
+  assert.equal(cargo.count('ferrite'), ferrite, 'a partial fit deposits none of the batch');
+  assert.equal(cargo.count('sungold'), 0);
+  visor.update(1.2, wreckAim);
+  assert.equal(blocked, 1, 'holding the visor on target reports full only once');
+
+  cargo.drop('ferrite', 2 * STACK);
+  assert.equal(visor.update(1.2, wreckAim).scanned, false, 'making room still requires another scan attempt');
+  visor.update(0);
+  cargo.onChange = () => {
+    const saved = new Codex({ listen: false });
+    assert.equal(saved.scannedBio.has('freighter'), true, 'the pack edit saves the scan with the reward');
+    assert.equal(saved.pack.ferrite, ferrite - 2 * STACK + 38);
+    assert.equal(saved.pack.sungold, 15);
+  };
+  assert.equal(visor.update(1.2, wreckAim).scanned, true);
+  assert.equal(discoveries.length, 1);
+  assert.deepEqual(discoveries[0].deposited, { ferrite: 38, sungold: 15 });
+}
+
+{
+  store.clear();
+  const stale = new Codex({ listen: false });
+  const cargo = new Pack(stale);
+  const visor = new VisorScanner({
+    codex: stale,
+    pack: cargo,
+    onComplete: () => assert.fail('a discovery saved by another tab must not pay twice'),
+    onFull: () => assert.fail('a saved discovery must not report full'),
+  });
+  assert.equal(visor.update(0.5, aim).scanned, false);
+  const other = new Codex({ listen: false });
+  const otherVisor = new VisorScanner({ codex: other, pack: new Pack(other) });
+  assert.equal(otherVisor.update(1.2, aim).scanned, true);
+  assert.equal(stale.scannedBio.has('fungal'), false, 'the first tab has not seen a storage event');
+  assert.equal(visor.update(0.8, aim).scanned, true, 'completion adopts the already-recorded scan');
+  assert.equal(cargo.count('beryl'), BIO_SPECIES.fungal.reward.beryl);
+  assert.equal(visor.update(1.2, aim).scanned, true);
+}
+
+for (const codex of [null, new Codex({ persist: false })]) {
+  const visor = new VisorScanner({ codex });
+  assert.equal(visor.update(1.2, aim).scanned, true, 'a scanner without a pack still records discoveries');
+  assert.equal(visor.count, 1);
+}
 
 console.log('visorScan & biomes: Analysis Visor biometric scanning, rewards, Fungal Grove, Wreck & Choir Arches passed');

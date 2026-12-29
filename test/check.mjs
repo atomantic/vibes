@@ -702,7 +702,7 @@ assert.equal(STAGED_VALIDATOR_PROTOCOL, 'SOLISTATION_STAGED_VALIDATOR_V1');
   const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-badpkg-'));
   try {
     const g = (args) =>
-      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+      spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
         cwd: gitRoot,
         encoding: 'utf8',
       });
@@ -1521,7 +1521,7 @@ await withFixture(
   const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-yaml-staged-'));
   try {
     const g = (args) =>
-      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+      spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
         cwd: gitRoot,
         encoding: 'utf8',
       });
@@ -1563,7 +1563,7 @@ await withFixture(
   const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-staged-parity-'));
   try {
     const g = (args, opts = {}) =>
-      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', ...args], {
+      spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
         cwd: gitRoot,
         encoding: 'utf8',
         ...opts,
@@ -1714,7 +1714,7 @@ await withFixture(
   const gitRoot = mkdtempSync(join(tmpdir(), 'solistation-check-oversized-blob-'));
   try {
     const g = (args, opts = {}) =>
-      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+      spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
         cwd: gitRoot,
         encoding: 'utf8',
         ...opts,
