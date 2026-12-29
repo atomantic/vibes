@@ -80,7 +80,7 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false }) {
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
     Object.assign(this, { scene, camera, controls, pack, deposits, wardens, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this.allowed = this.paused = false;
@@ -92,7 +92,7 @@ export class Gear {
     this.aim = null; // { deposit | warden | reach }
     this.hook = { state: 'idle', at: new THREE.Vector3(), to: new THREE.Vector3(), dir: new THREE.Vector3(), out: 0, miss: false, warden: null };
 
-    this.fx = new WeaponFx(scene, reducedMotion);
+    this.fx = new WeaponFx(scene, reducedMotion, { lightPool });
     this.reducedMotion = reducedMotion;
     this.models = buildTools(mats);
     this.mats = mats;

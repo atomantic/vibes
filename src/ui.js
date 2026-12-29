@@ -2755,6 +2755,7 @@ export class UI {
         });
       }
     }
+    this._syncHubBodyFade?.();
   }
 
   setCockpitHud(data) {

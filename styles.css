@@ -518,6 +518,10 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   color: var(--cyan); background: var(--cyan-tint);
   border-bottom-color: var(--cyan);
 }
+#app .hub-tabs .hub-tab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
 .hub-close-btn { height: 34px; padding: 0 13px; }
 
 .scroll-fade {
@@ -760,13 +764,15 @@ span.ctrl-key { text-align: right; overflow-wrap: break-word; }
   background: rgba(10, 9, 16, 0.96); border-top: 1px solid rgba(255, 255, 255, 0.09);
   color: var(--muted); font-size: 10px; letter-spacing: 0.12em;
 }
+.hub-foot > :is(.keys-only, .pad-only) { margin-right: auto; }
 .hub-foot-btn {
   background: rgba(255, 255, 255, 0.06); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 10px; letter-spacing: 0.14em; cursor: pointer;
+  flex-shrink: 0;
 }
 .hub-foot-btn:hover { border-color: var(--cyan); color: var(--cyan); }
 .hub-scroll-hint {
-  display: none; align-items: center; gap: 4px; margin-left: auto;
+  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; white-space: nowrap;
   color: var(--muted); font-size: 10px; letter-spacing: 0.06em;
 }
 .hub-scroll-hint[hidden] { display: none !important; }
@@ -776,7 +782,6 @@ span.ctrl-key { text-align: right; overflow-wrap: break-word; }
 }
 @media (max-width: 760px), (pointer: coarse) {
   .hub-foot .keys-only { display: none; }
-  .hub-scroll-hint { display: inline-flex; }
 }
 
 /* Topbar Skills SP Badge */
@@ -1024,8 +1029,6 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
   padding: 0 22px; background: var(--surface-recessed); border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
 }
-.codex-tabs-wrap > .hub-tab-step-prev { grid-column: 1; grid-row: 1; }
-.codex-tabs-wrap > .hub-tab-step-next { grid-column: 3; grid-row: 1; }
 .codex-tabs {
   grid-column: 2; grid-row: 1;
   display: flex; gap: 2px; min-width: 0;
@@ -1038,7 +1041,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .codex-tabs.fade-left { --tab-fade-l: 28px; }
 .codex-tabs.fade-right { --tab-fade-r: 28px; }
 .codex-tabs::-webkit-scrollbar { display: none; }
-.codex-tabs-track { grid-column: 1 / -1; grid-row: 2; margin: 4px 0 6px; }
+.codex-tabs-track { margin: 4px 0 6px; }
 @media (max-width: 760px) {
   .codex-tabs-wrap { padding: 0 12px; }
   .codex-tab { padding: 10px 10px; letter-spacing: 0.1em; }
