@@ -5,7 +5,7 @@
 // - setFlightGauge: cached shield label (zero per-frame querySelector), dirty-checked fields
 // - setCockpitHud: dirty-checked hidden, horizon transform, and readouts
 import assert from 'node:assert/strict';
-import { registerThreeLoader } from './helpers.mjs';
+import { MockClassList, MockElement, registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 
@@ -26,46 +26,25 @@ function resetCounters() {
   for (const k of Object.keys(counters)) counters[k] = 0;
 }
 
-class MockClassList {
-  constructor() {
-    this._set = new Set();
-  }
+class CountingClassList extends MockClassList {
   add(...names) {
-    for (const n of names) {
-      counters.classWrites++;
-      this._set.add(n);
-    }
+    counters.classWrites += names.length;
+    super.add(...names);
   }
   remove(...names) {
-    for (const n of names) {
-      counters.classWrites++;
-      this._set.delete(n);
-    }
+    counters.classWrites += names.length;
+    super.remove(...names);
   }
   toggle(name, force) {
     counters.classWrites++;
-    const next = force === undefined ? !this._set.has(name) : Boolean(force);
-    if (next) this._set.add(name);
-    else this._set.delete(name);
-    return next;
-  }
-  contains(name) {
-    return this._set.has(name);
+    return super.toggle(name, force);
   }
 }
 
-class MockElement {
+class CountingElement extends MockElement {
   constructor(tag = 'div', id = '') {
-    this.tagName = tag.toUpperCase();
-    this.id = id;
-    this.children = [];
-    this.classList = new MockClassList();
-    this.dataset = {};
-    this._hidden = false;
-    this._className = '';
-    this._textContent = '';
-    this._attrs = new Map();
-    this._listeners = new Map();
+    super(tag, id);
+    this.classList = new CountingClassList();
     this._styleStore = {};
     this.style = new Proxy(this._styleStore, {
       set(target, prop, value) {
@@ -78,20 +57,20 @@ class MockElement {
       },
     });
   }
-  get hidden() { return this._hidden; }
-  set hidden(v) { counters.hiddenWrites++; this._hidden = Boolean(v); }
-  get className() { return this._className; }
-  set className(v) { counters.classWrites++; this._className = String(v); }
-  get textContent() { return this._textContent; }
-  set textContent(v) { counters.textWrites++; this._textContent = String(v); }
+  get hidden() { return super.hidden; }
+  set hidden(v) { counters.hiddenWrites++; super.hidden = v; }
+  get className() { return super.className; }
+  set className(v) { counters.classWrites++; super.className = v; }
+  get textContent() { return super.textContent; }
+  set textContent(v) { counters.textWrites++; super.textContent = v; }
   get innerHTML() { return ''; }
   set innerHTML(v) {
     counters.innerHTMLWrites++;
     this.children = [];
     if (typeof v === 'string' && v.includes('nm-icon')) {
-      const icon = new MockElement('div');
+      const icon = new CountingElement('div');
       icon._className = 'nm-icon';
-      const label = new MockElement('div');
+      const label = new CountingElement('div');
       label._className = 'nm-label';
       this.children.push(icon, label);
     }
@@ -100,27 +79,12 @@ class MockElement {
     counters.offsetWidthReads++;
     return 140;
   }
-  get firstChild() { return this.children[0] ?? null; }
-  get lastChild() { return this.children[this.children.length - 1] ?? null; }
-  get childElementCount() { return this.children.length; }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  addEventListener(type, fn) {
-    if (!this._listeners.has(type)) this._listeners.set(type, []);
-    this._listeners.get(type).push(fn);
-  }
-  setAttribute(k, v) { this._attrs.set(k, String(v)); }
-  getAttribute(k) { return this._attrs.get(k) ?? null; }
   querySelector(sel) {
     counters.querySelectorCalls++;
     if (sel === 'b') return this.children.find((c) => c.tagName === 'B') ?? null;
     if (sel === '.fg-boost') return this.children.find((c) => c._className.includes('fg-boost')) ?? null;
     return null;
   }
-  querySelectorAll() { return []; }
-  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 }
 
 const observers = [];
@@ -143,7 +107,7 @@ class MockResizeObserver {
 
 const byId = new Map();
 function reg(id, tag = 'div', hidden = false) {
-  const el = new MockElement(tag, id);
+  const el = new CountingElement(tag, id);
   el._hidden = hidden;
   byId.set(id, el);
   return el;
@@ -162,12 +126,12 @@ const compassTrack = reg('compassTrack', 'div');
 reg('navMarkers', 'div');
 
 const flightGauge = reg('flightGauge', 'div', true);
-const flightBoostWrap = new MockElement('span');
+const flightBoostWrap = new CountingElement('span');
 flightBoostWrap._className = 'rg-bar fg-boost';
 flightGauge.appendChild(flightBoostWrap);
 const flightBoostFill = reg('flightBoostFill', 'i');
 const flightShieldWrap = reg('flightShieldWrap', 'span', true);
-const flightShieldLabel = new MockElement('b');
+const flightShieldLabel = new CountingElement('b');
 flightShieldLabel._textContent = 'SHIELD';
 flightShieldWrap.appendChild(flightShieldLabel);
 reg('flightShieldFill', 'i');
@@ -193,11 +157,11 @@ globalThis.window = {
   addEventListener() {},
 };
 globalThis.document = {
-  documentElement: new MockElement('html'),
-  body: new MockElement('body'),
+  documentElement: new CountingElement('html'),
+  body: new CountingElement('body'),
   hidden: false,
   getElementById(id) { return byId.get(id) ?? null; },
-  createElement(tag) { counters.createElementCalls++; return new MockElement(tag); },
+  createElement(tag) { counters.createElementCalls++; return new CountingElement(tag); },
   querySelector() { return null; },
   querySelectorAll() { return []; },
   addEventListener() {},

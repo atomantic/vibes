@@ -120,11 +120,11 @@ export function createHandler(root = process.cwd(), options = {}) {
     try {
       ({ real, st } = await lookup(file));
     } catch {
-      if (res.destroyed || res.writableEnded || req.aborted) return;
+      if (res.destroyed || res.writableEnded || req.destroyed) return;
       return sendError(res, 404, 'Not found', path);
     }
 
-    if (res.destroyed || res.writableEnded || req.aborted) return;
+    if (res.destroyed || res.writableEnded || req.destroyed) return;
     if (!inside(REAL_ROOT, real)) return sendError(res, 403, 'Forbidden', path);
     if (relative(REAL_ROOT, real).split(sep).some((seg) => seg.startsWith('.'))) return sendError(res, 403, 'Forbidden', path);
     if (st.isDirectory()) {
@@ -166,7 +166,7 @@ export function createHandler(root = process.cwd(), options = {}) {
     };
     stream.on('error', onStreamError);
     stream.once('open', () => {
-      if (res.destroyed || res.writableEnded || req.aborted) return cleanup();
+      if (res.destroyed || res.writableEnded || req.destroyed) return cleanup();
       res.writeHead(200, headers);
       if (useGzip) {
         gz = createGzip();

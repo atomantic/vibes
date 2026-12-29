@@ -2,9 +2,7 @@
 // Post-deploy HTTP smoke test for the live GitHub Pages deployment.
 // Verifies HTTP 200 responses, expected Content-Type headers, and the
 // commit-stamped service-worker cache name with bounded retries and timeouts.
-import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainEntry, parseFlagArgs } from './cli.mjs';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -114,35 +112,19 @@ export async function smokeLive({
   );
 }
 
-function parseArgs(argv) {
-  const opts = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--url' && i + 1 < argv.length) opts.url = argv[++i];
-    else if (arg === '--sha' && i + 1 < argv.length) opts.sha = argv[++i];
-    else if (arg === '--max-attempts' && i + 1 < argv.length) opts.maxAttempts = Number(argv[++i]);
-    else if (arg === '--initial-delay-ms' && i + 1 < argv.length) opts.initialDelayMs = Number(argv[++i]);
-    else if (arg === '--max-delay-ms' && i + 1 < argv.length) opts.maxDelayMs = Number(argv[++i]);
-    else if (arg === '--request-timeout-ms' && i + 1 < argv.length) opts.requestTimeoutMs = Number(argv[++i]);
-    else if (arg === '--total-timeout-ms' && i + 1 < argv.length) opts.totalTimeoutMs = Number(argv[++i]);
-    else throw new Error(`Unknown argument: ${arg}`);
-  }
-  return opts;
-}
-
-const isMainEntry = (argv1, metaUrl) => {
-  if (!argv1) return false;
-  const selfPath = fileURLToPath(metaUrl);
-  try {
-    return realpathSync(argv1) === realpathSync(selfPath);
-  } catch {
-    return resolve(argv1) === selfPath;
-  }
+const CLI_FLAGS = {
+  '--url': 'url',
+  '--sha': 'sha',
+  '--max-attempts': { key: 'maxAttempts', parse: Number },
+  '--initial-delay-ms': { key: 'initialDelayMs', parse: Number },
+  '--max-delay-ms': { key: 'maxDelayMs', parse: Number },
+  '--request-timeout-ms': { key: 'requestTimeoutMs', parse: Number },
+  '--total-timeout-ms': { key: 'totalTimeoutMs', parse: Number },
 };
 
 if (isMainEntry(process.argv[1], import.meta.url)) {
   try {
-    await smokeLive(parseArgs(process.argv.slice(2)));
+    await smokeLive(parseFlagArgs(process.argv.slice(2), CLI_FLAGS));
   } catch (err) {
     console.error(err.message);
     process.exit(1);

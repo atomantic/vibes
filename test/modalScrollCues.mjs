@@ -503,4 +503,56 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
   }
 }
 
+// 8. Menu.moveFocus scrolls newly focused items into view with block: 'nearest'
+{
+  const { Menu } = await import('../src/menu.js');
+  const origDoc = globalThis.document;
+  try {
+    const events = [];
+    const makeItem = (id, { withScroll = true } = {}) => {
+      const item = {
+        id,
+        hidden: false,
+        disabled: false,
+        offsetParent: {},
+        focus(opts) {
+          globalThis.document.activeElement = item;
+          events.push({ type: 'focus', id, opts });
+        },
+      };
+      if (withScroll) {
+        item.scrollIntoView = (opts) => events.push({ type: 'scrollIntoView', id, opts });
+      }
+      return item;
+    };
+    const resume = makeItem('pauseResume');
+    const settings = makeItem('pauseSettings');
+    const quit = makeItem('pauseTitle', { withScroll: false });
+    const pauseEl = {
+      hidden: false,
+      querySelectorAll: () => [resume, settings, quit],
+    };
+    const fakeMenu = Object.create(Menu.prototype);
+    fakeMenu.titleEl = { hidden: true };
+    fakeMenu.pauseEl = pauseEl;
+    globalThis.document = { activeElement: resume };
+
+    fakeMenu.moveFocus(1);
+    assert.equal(globalThis.document.activeElement, settings, 'moveFocus advances focus to the next menu item');
+    assert.deepEqual(events, [
+      { type: 'focus', id: 'pauseSettings', opts: { preventScroll: true } },
+      { type: 'scrollIntoView', id: 'pauseSettings', opts: { block: 'nearest' } },
+    ], 'moveFocus focuses with preventScroll and calls scrollIntoView({ block: "nearest" })');
+
+    events.length = 0;
+    fakeMenu.moveFocus(1);
+    assert.equal(globalThis.document.activeElement, quit, 'moveFocus tolerates items without scrollIntoView');
+    assert.deepEqual(events, [
+      { type: 'focus', id: 'pauseTitle', opts: { preventScroll: true } },
+    ]);
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
 console.log('modalScrollCues: scroll fades, tab steppers, focus preservation, mobile SP badges, bounded pause card, and full-viewport modal backdrop verified');
