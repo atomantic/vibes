@@ -3,7 +3,7 @@
 // - Dynamic root + recursive `node --check` syntax check across root, src/, test/, scripts/ (.js/.mjs/.cjs)
 // - ES module import resolution, import-map validation, named export verification,
 //   unused named import detection, and unreferenced src/*.js export detection
-// - Service worker deploy cache marker check (`const CACHE = 'solistation-dev';`)
+// - Service worker deploy cache marker check (`const CACHE = 'vibes-dev';`)
 // - Dynamic root JSON/webmanifest validation and manifest local asset path validation
 // - Local asset path validation in index.html
 // - Static CSS validation (unmatched braces, unclosed comments/strings)
@@ -36,7 +36,7 @@ const BINARY_EXTENSIONS = new Set([
   '.avif', '.bmp', '.mp3', '.ogg', '.wav', '.woff', '.woff2', '.ttf', '.otf',
   '.zip', '.gz', '.tar', '.pdf', '.bin', '.wasm', '.pyc',
 ]);
-const SW_CACHE_MARKER = "const CACHE = 'solistation-dev';";
+const SW_CACHE_MARKER = "const CACHE = 'vibes-dev';";
 
 const errors = [];
 const rel = (p, root = ROOT) => relative(root, p);

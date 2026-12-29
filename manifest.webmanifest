@@ -1,7 +1,7 @@
 {
-  "name": "SoliStation",
-  "short_name": "SoliStation",
-  "description": "Explore Kestrel Outpost on the violet world of Serath, then fly to the Shearwater in orbit.",
+  "name": "Vibes",
+  "short_name": "Vibes",
+  "description": "Moebius-styled sci-fi frontier adventure on Serath — hover speeder, parkour, 3D base building, and orbital flight.",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

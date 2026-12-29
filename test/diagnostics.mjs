@@ -76,7 +76,7 @@ try {
 
   // 4. Step summary formatting
   const md = formatStepSummary(cappedPayload);
-  assert.match(md, /## SoliStation E2E Failure Summary/);
+  assert.match(md, /## Vibes E2E Failure Summary/);
   assert.match(md, /`timeout` \(phase: `speedrun`\)/);
   assert.match(md, /Speedrun timed out after 1000ms/);
   assert.match(md, /`Check 1` — detail 1/);
@@ -416,7 +416,7 @@ try {
   assert.equal(shardPayload.shard, 'skyrun-fault');
   assert.equal(shardPayload.suite, 'skyrun,startup-fault');
   const shardSummary = formatStepSummary(shardPayload);
-  assert.match(shardSummary, /## SoliStation E2E Failure Summary \(skyrun-fault \(skyrun,startup-fault\)\)/);
+  assert.match(shardSummary, /## Vibes E2E Failure Summary \(skyrun-fault \(skyrun,startup-fault\)\)/);
   assert.match(shardSummary, /- \*\*Shard \/ Suite:\*\* `skyrun-fault \(skyrun,startup-fault\)`/);
 
   console.log('PASS: diagnostics helpers (16/16 checks)');

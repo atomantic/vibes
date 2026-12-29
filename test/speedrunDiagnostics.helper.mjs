@@ -393,8 +393,8 @@ function formatBulletList(items, formatItem) {
 export function formatStepSummary(payload) {
   const label = formatSuiteLabel({ shard: payload.shard, suite: payload.suite });
   const heading = label
-    ? `## SoliStation E2E Failure Summary (${label})`
-    : '## SoliStation E2E Failure Summary';
+    ? `## Vibes E2E Failure Summary (${label})`
+    : '## Vibes E2E Failure Summary';
   const lines = [
     heading,
     '',

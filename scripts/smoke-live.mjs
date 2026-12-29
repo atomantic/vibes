@@ -20,7 +20,7 @@ function resolveExpectedCache(rawSha) {
   if (!/^[0-9a-f]{12}$/.test(shortSha)) {
     throw new Error(`Invalid commit SHA "${rawSha}": expected at least 12 hexadecimal characters`);
   }
-  return `solistation-${shortSha}`;
+  return `vibes-${shortSha}`;
 }
 
 async function runSingleCheck(baseUrl, expectedCache, requestTimeoutMs) {

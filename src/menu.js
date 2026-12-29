@@ -208,21 +208,32 @@ export class Menu {
       if (/^W\s+A\s+S\s+D$/i.test(body)) {
         return `${['W', 'A', 'S', 'D'].map((k) => `<kbd class="ctl-kbd">${k}</kbd>`).join(' ')}${note}`;
       }
+      if (/^Left\s*\/\s*right mouse$/i.test(body)) {
+        return `<kbd class="ctl-kbd">Left mouse</kbd> <span class="ctl-sep">/</span> <kbd class="ctl-kbd">Right mouse</kbd>${note}`;
+      }
+      if (/^Mouse\s+or\s+arrows$/i.test(body)) {
+        return `<kbd class="ctl-kbd">Mouse</kbd> <span class="ctl-note">or</span> <span class="ctl-note">arrows</span>${note}`;
+      }
+      if (/^arrows$/i.test(body)) {
+        return `<span class="ctl-note">arrows</span>${note}`;
+      }
       const formatted = body
-        .split(/(\s+or\s+|,\s*|\s*\/\s*|\s+wheel\b|\s+frame swap\b|\s+on ledge\b|\s+arrows\b)/i)
+        .split(/(,\s*or\s+|\s+or\s+|,\s*|\s*\/\s*|\s+wheel\b|\s+frame swap\b|\s+on ledge\b)/i)
         .filter(Boolean)
         .map((part) => {
           const t = part.trim();
           if (!t) return '';
-          if (/^(or|,|\/|wheel|frame swap|on ledge|arrows)$/i.test(t)) {
+          if (/^,\s*or$/i.test(t)) return '<span class="ctl-sep">,</span> <span class="ctl-note">or</span> ';
+          if (/^(or|,|\/|wheel|frame swap|on ledge)$/i.test(t)) {
             if (t === ',') return '<span class="ctl-sep">,</span> ';
             if (t === '/') return ' <span class="ctl-sep">/</span> ';
             return ` <span class="ctl-note">${esc(t)}</span> `;
           }
-          if (/^(Left|Right) mouse$/i.test(t) || /^\[ \]$/.test(t) || /^(Shift|Space|Alt|Tab|Enter|Esc|Escape|←\/→|\?|[A-Z0-9])$/i.test(t)) {
-            return `<kbd class="ctl-kbd">${esc(t)}</kbd>`;
+          if (/^mouse$/i.test(t)) return '<span class="ctl-note">mouse</span>';
+          if (/^(Left|Right) mouse$/i.test(t)) {
+            const cap = t[0].toUpperCase() + t.slice(1).toLowerCase();
+            return `<kbd class="ctl-kbd">${esc(cap)}</kbd>`;
           }
-          if (/^Mouse\s+or\s+/i.test(t)) return `<span class="ctl-note">${esc(t)}</span>`;
           return `<kbd class="ctl-kbd">${esc(t)}</kbd>`;
         })
         .join('')
@@ -508,7 +519,7 @@ export class Menu {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'solistation-save-backup.txt';
+      a.download = 'vibes-save-backup.txt';
       document.body.appendChild(a);
       a.click();
       a.remove();

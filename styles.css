@@ -1547,7 +1547,7 @@ body.title-open .fps {
 .title-kicker { gap: 14px; color: var(--cyan); }
 .title-kicker i { height: 2px; width: 36px; background: var(--cyan); border-radius: var(--radius-pill); }
 #titleName { margin: 16px 0; line-height: 0; filter: drop-shadow(0 6px 18px rgba(9, 7, 16, 0.65)); }
-#titleName svg { width: 100%; }
+#titleName svg { width: min(100%, 420px); height: auto; display: block; }
 .title-status { margin: 0 0 18px; font: 500 clamp(15px,1.25vw,19px)/1.5 var(--font-sans); color: var(--text); text-wrap: balance; }
 .title-storage-note {
   margin: -4px 0 14px;
@@ -1729,7 +1729,7 @@ body.title-open .fps {
   .title-kicker { font-size: 10px; }
   .title-status { font-size: 12.5px; line-height: 1.35; margin-bottom: 10px; }
   #titleName { margin: 6px 0; }
-  #titleName svg { max-width: 340px; }
+  #titleName svg { max-width: 260px; }
   .title-actions { gap: 6px; }
   .title-screen .launch,
   .title-screen .launch.secondary { height: 36px; font-size: 13.5px; padding-inline: 14px; }
@@ -1875,7 +1875,7 @@ body.title-open .fps {
 @media (max-width: 640px) {
   .pause-card { grid-template-columns: 1fr; padding: 18px; }
   .pause-card .ctl-table { display: none; }
-  .pause-controls-btn { display: flex; }
+  .pause-controls-btn { display: flex; grid-column: 1 / -1; justify-content: center; }
   .pause-menu.show-controls .pause-card { grid-template-rows: minmax(0, 1fr) auto; }
   .pause-menu.show-controls .pause-col { display: none; }
   .pause-menu.show-controls .ctl-table { display: block; }
@@ -1902,7 +1902,7 @@ body.title-open .fps {
   .pause-menu { place-items:start center; padding:12px; }
   .pause-card { grid-template-columns: 1fr; padding: 14px; width: min(560px, 100%); max-height: none; overflow: visible; }
   .pause-card .ctl-table { display: none; }
-  .pause-controls-btn { display: flex; }
+  .pause-controls-btn { display: flex; grid-column: span 2; justify-content: center; }
   .pause-menu.show-controls .pause-col { display: none; }
   .pause-menu.show-controls .ctl-table { display: block; max-height: none; overflow-y: visible; overscroll-behavior: auto; }
   .pause-menu.show-controls .pause-controls-back { display: block; order: -1; }

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>SoliStation</title>
-  <meta name="description" content="Kestrel Outpost on the violet world of Serath. Explore the living station, complete Operation Harmonic Dawn, play with low-G grav-orbs, a crystal synth, rover circuits and drifting Belt Echo Shards, and fly the Ibis-7 up to dock aboard the two-deck Shearwater in orbit. Toon-shaded three.js." />
+  <title>Vibes</title>
+  <meta name="description" content="Vibes: a Moebius-styled sci-fi frontier adventure in the browser. Explore Serath by hover speeder and parkour, build modular 3D bases, race canyon gates in Sky Run, and fly to orbit aboard the Shearwater. Built with three.js, upcoming P2P multiplayer." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230b0a0e%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%279%27 fill=%27%23d9c4ef%27/%3E%3C/svg%3E" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <meta name="theme-color" content="#0b0a0e" />
@@ -23,11 +23,11 @@
 </head>
 <body>
   <div id="app">
-    <canvas id="scene" tabindex="0" aria-label="SoliStation world view"></canvas>
+    <canvas id="scene" tabindex="0" aria-label="Vibes world view"></canvas>
 
     <header class="topbar">
       <div class="brand">
-        <span class="dot"></span> SOLISTATION
+        <span class="dot"></span> VIBES
         <span id="zoneTag" class="zone-tag">OBSERVATION BAY</span>
       </div>
       <div class="top-actions">
@@ -892,19 +892,14 @@
       </div>
       <div class="title-inner">
         <div class="title-kicker"><i></i> SERATH &nbsp; / &nbsp; SECTOR 07 &nbsp; / &nbsp; KESTREL EXPEDITION</div>
-        <h1 id="titleName" aria-label="SoliStation">
-          <svg viewBox="0 0 682 78" fill="currentColor" aria-hidden="true">
+        <h1 id="titleName" aria-label="Vibes">
+          <svg viewBox="0 0 370 78" fill="currentColor" aria-hidden="true">
             <g transform="translate(14 3) skewX(-10)" fill-rule="evenodd">
-              <path id="letterS" d="M64 0H15L3 12v23l10 9h29v11H1v17h49l12-12V37L52 27H23V17h41Z"/>
-              <path id="letterO" d="M83 0h42l12 12v48l-12 12H83L71 60V12Zm9 18v36h24V18Z"/>
-              <path d="M146 0h21v54h33v18h-54zM208 0h21v72h-21z"/>
-              <use href="#letterS" x="237"/>
-              <path id="letterT" d="M306 0h61v18h-20v54h-21V18h-20Z"/>
-              <path d="M352 72 384 0h23l30 72h-22l-20-49-12 31h15l7 18z"/>
-              <use href="#letterT" x="116"/>
-              <path d="M490 0h21v72h-21z"/>
-              <use href="#letterO" x="448"/>
-              <path d="M594 72V0h20l27 38V0h20v72h-20l-27-38v38z"/>
+              <path d="M0 0H22L37 48L52 0H74L48 72H26Z"/>
+              <path d="M86 0H108V72H86Z"/>
+              <path d="M122 0H174L186 12V29L177 36L188 44V60L176 72H122ZM143 16H163L166 19V26L163 29H143ZM143 43H165L168 46V53L165 56H143Z"/>
+              <path d="M202 0H262V17H223V28H254V44H223V55H262V72H202Z"/>
+              <path d="M339 0H290L278 12V35L288 44H317V55H276V72H325L337 60V37L327 27H298V17H339Z"/>
             </g>
           </svg>
         </h1>
@@ -957,7 +952,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
             <span>Full screen</span>
           </button>
-          <a id="titleGithub" href="https://github.com/atomantic/solistation" target="_blank" rel="noopener noreferrer">
+          <a id="titleGithub" href="https://github.com/atomantic/vibes" target="_blank" rel="noopener noreferrer">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 0 0-.9-2.6c3.1-.3 6.4-1.5 6.4-7A5.4 5.4 0 0 0 20 4.8 5.1 5.1 0 0 0 19.9 1S18.7.7 16 2.5a13.4 13.4 0 0 0-7 0C6.3.7 5.1 1 5.1 1A5.1 5.1 0 0 0 5 4.8a5.4 5.4 0 0 0-1.5 3.8c0 5.4 3.3 6.6 6.4 7A3.4 3.4 0 0 0 9 18.1V22"/></svg>
             GitHub
           </a>
@@ -976,7 +971,7 @@
         <div class="pause-col">
           <div class="pause-head">
             <div class="codex-kicker"><i class="pause-dot" aria-hidden="true"></i>EXPEDITION PAUSED</div>
-            <h2 id="pauseTitleText">SoliStation</h2>
+            <h2 id="pauseTitleText">Vibes</h2>
           </div>
           <button id="pauseResume" class="btn accent menu-btn pause-resume-btn" type="button"><span>Resume</span><kbd class="menu-kbd keys-only">ESC</kbd></button>
 
@@ -1009,7 +1004,7 @@
     </div>
 
     <div id="loading" class="loading">
-      <div class="loading-title">SOLISTATION</div>
+      <div class="loading-title">VIBES</div>
       <div class="loading-sub" id="loadingText">Waking Kestrel Outpost…</div>
       <div class="bar"><i id="loadingBar"></i></div>
     </div>
@@ -1024,7 +1019,7 @@
 
     <div id="fault" class="fault" role="alertdialog" aria-modal="true" aria-labelledby="faultTitle" hidden>
       <div class="fault-card">
-        <div class="fault-kicker">SOLISTATION</div>
+        <div class="fault-kicker">VIBES</div>
         <h2 id="faultTitle" class="fault-title"></h2>
         <p id="faultMessage" class="fault-message"></p>
         <pre id="faultDetail" class="fault-detail"></pre>
@@ -1109,7 +1104,7 @@
         var loading = document.getElementById('loading');
         if (loading) loading.hidden = true;
         var title = document.getElementById('faultTitle');
-        if (title) title.textContent = 'SoliStation could not load';
+        if (title) title.textContent = 'Vibes could not load';
         var message = document.getElementById('faultMessage');
         if (message) message.textContent = 'A game file did not arrive. Check your connection, then reload.';
         var detail = document.getElementById('faultDetail');

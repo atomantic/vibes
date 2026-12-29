@@ -2,7 +2,7 @@
 // Pre-upload verification for the packaged _site/ directory.
 // Checks that every local asset referenced by _site/index.html and
 // _site/manifest.webmanifest uses a relative URL and exists inside _site/,
-// then serves _site/ under /solistation/ and verifies HTTP 200 responses and
+// then serves _site/ under /vibes/ and verifies HTTP 200 responses and
 // expected Content-Type headers for core entrypoints and referenced assets.
 import http from 'node:http';
 import { readFileSync, statSync } from 'node:fs';
@@ -168,7 +168,7 @@ function createSubpathServer(siteDir, subpath) {
 
 export async function verifySite({
   siteDir = join(REPO_ROOT, '_site'),
-  subpath = '/solistation',
+  subpath = '/vibes',
   expectedSha = process.env.GITHUB_SHA || '',
 } = {}) {
   const resolvedSite = resolve(siteDir);
@@ -248,11 +248,11 @@ export async function verifySite({
       }
       if (check.checkSwStamp) {
         const body = await res.text();
-        const stampMatch = body.match(/const CACHE = '(solistation-[0-9a-f]{12})';/);
+        const stampMatch = body.match(/const CACHE = '(vibes-[0-9a-f]{12})';/);
         if (!stampMatch) {
-          errors.push(`Stamped cache constant (solistation-<12-hex>) not found in ${url.pathname}`);
+          errors.push(`Stamped cache constant (vibes-<12-hex>) not found in ${url.pathname}`);
         } else if (expectedSha) {
-          const want = `solistation-${expectedSha.trim().slice(0, 12).toLowerCase()}`;
+          const want = `vibes-${expectedSha.trim().slice(0, 12).toLowerCase()}`;
           if (stampMatch[1] !== want) {
             errors.push(`Expected cache constant "${want}" in ${url.pathname}, found "${stampMatch[1]}"`);
           }

@@ -1,8 +1,8 @@
 {
-  "name": "solistation",
+  "name": "vibes",
   "version": "0.2.0",
   "private": true,
-  "description": "SoliStation: an explorable toon-shaded world with a station, a rover, a shuttle and a starship in orbit. Built with three.js, no dependencies.",
+  "description": "Vibes: Moebius-styled sci-fi frontier adventure in the browser with hover speeder, parkour, 3D base building, orbital flight, and upcoming P2P multiplayer. Built with three.js, no dependencies.",
   "keywords": [
     "three.js",
     "webgl",
@@ -12,13 +12,13 @@
     "procedural",
     "exploration"
   ],
-  "homepage": "https://github.com/atomantic/solistation#readme",
+  "homepage": "https://adameivy.com/vibes/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/atomantic/solistation.git"
+    "url": "git+https://github.com/atomantic/vibes.git"
   },
   "bugs": {
-    "url": "https://github.com/atomantic/solistation/issues"
+    "url": "https://github.com/atomantic/vibes/issues"
   },
   "type": "module",
   "scripts": {

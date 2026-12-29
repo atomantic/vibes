@@ -48,7 +48,7 @@ function createOverlay() {
     pointerEvents: 'auto',
   });
   el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:700;color:#8ef4ff">
-    <span>SOLISTATION SPEEDRUN</span><span id="srSummary">RUNNING…</span>
+    <span>VIBES SPEEDRUN</span><span id="srSummary">RUNNING…</span>
   </div><div id="srList"></div>`;
   document.body.appendChild(el);
   return {

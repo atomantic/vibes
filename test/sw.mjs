@@ -18,10 +18,10 @@ const cacheMatch = src.match(/const CACHE = '([^']+)';/);
 const fileCacheName = cacheMatch?.[1] || '';
 if (isRootSw) {
   // GitHub Pages deploy stamps sw.js by replacing this exact cache marker.
-  ok(src.includes("const CACHE = 'solistation-dev';"), 'sw.js keeps deploy cache marker');
-  ok(fileCacheName === 'solistation-dev', `root sw.js cache name is solistation-dev (got "${fileCacheName}")`);
+  ok(src.includes("const CACHE = 'vibes-dev';"), 'sw.js keeps deploy cache marker');
+  ok(fileCacheName === 'vibes-dev', `root sw.js cache name is vibes-dev (got "${fileCacheName}")`);
 } else {
-  ok(/^solistation-[0-9a-f]{12}$/.test(fileCacheName), `stamped sw.js cache name matches solistation-<12-hex> (got "${fileCacheName}")`);
+  ok(/^vibes-[0-9a-f]{12}$/.test(fileCacheName), `stamped sw.js cache name matches vibes-<12-hex> (got "${fileCacheName}")`);
 }
 
 function createCacheStorage({ openFails = false, putFails = false, initial = null } = {}) {
@@ -66,7 +66,7 @@ function createCacheStorage({ openFails = false, putFails = false, initial = nul
 
 function boot({ openFails = false, putFails = false, cacheName = null, cached = null, storage = null } = {}) {
   const handlers = {};
-  const resolvedCache = cacheName || fileCacheName || 'solistation-dev';
+  const resolvedCache = cacheName || fileCacheName || 'vibes-dev';
   const backing = storage || createCacheStorage({
     openFails,
     putFails,
@@ -174,16 +174,16 @@ const isPageCopy = async (got, source) => got !== source
   await Promise.all(waits);
   ok(good.length === 2, `failing put does not abort others (${good})`);
 }
-// activate deletes stale solistation-* caches while keeping the active cache and unrelated caches.
+// activate deletes stale vibes-* caches while keeping the active cache and unrelated caches.
 {
   const h = boot();
   const deleted = [];
-  h.ctx.caches.keys = async () => ['solistation-old000000000', fileCacheName, 'other-app-v1'];
+  h.ctx.caches.keys = async () => ['vibes-old000000000', fileCacheName, 'other-app-v1'];
   h.ctx.caches.delete = async (k) => { deleted.push(k); return true; };
   const waits = [];
   h.handlers.activate({ waitUntil: (p) => waits.push(p) });
   await Promise.all(waits);
-  ok(deleted.length === 1 && deleted[0] === 'solistation-old000000000', `activate deletes only stale caches (${deleted})`);
+  ok(deleted.length === 1 && deleted[0] === 'vibes-old000000000', `activate deletes only stale caches (${deleted})`);
   ok(h.self.claimed === true, 'activate claims clients');
 }
 // activate still claims clients when CacheStorage fails.
@@ -220,7 +220,7 @@ const isPageCopy = async (got, source) => got !== source
 {
   const stale = res(200, 'basic', 'stale-release-A');
   const live = res(200, 'basic', 'live-release-B');
-  const h = boot({ cacheName: 'solistation-abc123456789', cached: [['https://x.test/src/main.js', stale]] });
+  const h = boot({ cacheName: 'vibes-abc123456789', cached: [['https://x.test/src/main.js', stale]] });
   h.ctx.nextRes = live;
   const e = fetchEvt('https://x.test/src/main.js', 'cors');
   h.handlers.fetch(e);
@@ -268,7 +268,7 @@ const isPageCopy = async (got, source) => got !== source
   // 1. Warm client on Release A: Worker A is active and precaches ONLY startup resources
   //    (matching src/main.js, which precaches performance.getEntriesByType('resource') and
   //    leaves lazy modules like vault.js cold).
-  const workerA = boot({ cacheName: 'solistation-releaseA0001', storage });
+  const workerA = boot({ cacheName: 'vibes-releaseA0001', storage });
   workerA.ctx.fetch = serve;
   const precacheA = [];
   workerA.handlers.message({
@@ -276,7 +276,7 @@ const isPageCopy = async (got, source) => got !== source
     waitUntil: (p) => precacheA.push(p),
   });
   await Promise.all(precacheA);
-  const cacheA = storage.buckets.get('solistation-releaseA0001');
+  const cacheA = storage.buckets.get('vibes-releaseA0001');
   ok(cacheA?.size === 3 && !cacheA.has('https://x.test/src/vault.js'), `Release A warm cache has startup graph only (${cacheA?.size})`);
 
   // Offline fallback while on Release A serves consistent Release A HTML (ignoring search) and JS.
@@ -310,7 +310,7 @@ const isPageCopy = async (got, source) => got !== source
   );
 
   // 3. Worker B activates, deletes Release A's cache bucket, claims clients, and precaches Release B.
-  const workerB = boot({ cacheName: 'solistation-releaseB0002', storage });
+  const workerB = boot({ cacheName: 'vibes-releaseB0002', storage });
   let inFlightB = 0;
   let maxInFlightB = 0;
   const modesB = [];
@@ -328,7 +328,7 @@ const isPageCopy = async (got, source) => got !== source
   workerB.handlers.activate({ waitUntil: (p) => activateWaits.push(p) });
   await Promise.all(activateWaits);
   ok(workerB.self.claimed === true, 'Worker B claims clients on activate');
-  ok(!storage.buckets.has('solistation-releaseA0001'), 'Worker B deletes stale Release A cache bucket');
+  ok(!storage.buckets.has('vibes-releaseA0001'), 'Worker B deletes stale Release A cache bucket');
 
   const precacheB = [];
   workerB.handlers.message({
@@ -336,7 +336,7 @@ const isPageCopy = async (got, source) => got !== source
     waitUntil: (p) => precacheB.push(p),
   });
   await Promise.all(precacheB);
-  ok(storage.buckets.get('solistation-releaseB0002')?.size === 5, 'Worker B precaches all Release B assets');
+  ok(storage.buckets.get('vibes-releaseB0002')?.size === 5, 'Worker B precaches all Release B assets');
   ok(maxInFlightB <= 4 && modesB.every((m) => m === 'force-cache'), 'Worker B precache stays bounded and force-cache');
 
   // 4. Going offline after Release B transition serves consistent Release B HTML and modules.

@@ -34,7 +34,7 @@ try {
   // 1. Clean build and verification succeed.
   const siteDir = join(tmp, '_site');
   const built = buildSite({ outDir: siteDir, sha: testSha });
-  ok(built.cacheName === `solistation-${shortSha}`, `buildSite stamps cache (${built.cacheName})`);
+  ok(built.cacheName === `vibes-${shortSha}`, `buildSite stamps cache (${built.cacheName})`);
   ok(
     built.modulePreloads.includes('./vendor/three/three.module.min.js') &&
       readFileSync(join(siteDir, 'index.html'), 'utf8').includes(
@@ -92,37 +92,37 @@ try {
   let swHits = 0;
   const server = http.createServer((req, res) => {
     const url = req.url || '/';
-    if (url === '/solistation/') {
+    if (url === '/vibes/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end('<!doctype html><title>SoliStation</title>');
+      return res.end('<!doctype html><title>Vibes</title>');
     }
-    if (url === '/solistation/manifest.webmanifest') {
+    if (url === '/vibes/manifest.webmanifest') {
       res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
-      return res.end('{"name":"SoliStation"}');
+      return res.end('{"name":"Vibes"}');
     }
-    if (url === '/solistation/styles.css') {
+    if (url === '/vibes/styles.css') {
       res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
       return res.end('body{}');
     }
-    if (url === '/solistation/sw.js') {
+    if (url === '/vibes/sw.js') {
       swHits++;
       if (mode === 'transient' && swHits < 3) {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        return res.end("const CACHE = 'solistation-000000000000';");
+        return res.end("const CACHE = 'vibes-000000000000';");
       }
       if (mode === 'stale') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        return res.end("const CACHE = 'solistation-000000000000';");
+        return res.end("const CACHE = 'vibes-000000000000';");
       }
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-      return res.end(`const CACHE = 'solistation-${shortSha}';`);
+      return res.end(`const CACHE = 'vibes-${shortSha}';`);
     }
     res.writeHead(404);
     res.end('Not found');
   });
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const baseUrl = `http://127.0.0.1:${server.address().port}/solistation`;
+  const baseUrl = `http://127.0.0.1:${server.address().port}/vibes`;
   const silent = () => {};
 
   try {
@@ -165,7 +165,7 @@ try {
         totalTimeoutMs: 5000,
         log: silent,
       }),
-      /expected cache "solistation-a1b2c3d4e5f6"/,
+      /expected cache "vibes-a1b2c3d4e5f6"/,
       'smokeLive fails after bounded retries when live sw.js stays stale'
     );
   } finally {
@@ -184,7 +184,7 @@ try {
 
   writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><head><title>Fixture</title></head>', 'utf8');
   writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
-  writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'solistation-dev';\n", 'utf8');
+  writeFileSync(join(fixtureRoot, 'sw.js'), "const CACHE = 'vibes-dev';\n", 'utf8');
   writeFileSync(join(fixtureRoot, 'manifest.webmanifest'), '{"name":"Fixture"}', 'utf8');
   writeFileSync(join(fixtureRoot, 'icon.svg'), '<svg></svg>', 'utf8');
   writeFileSync(join(fixtureRoot, 'LICENSE'), 'MIT', 'utf8');
@@ -276,11 +276,11 @@ try {
   // 7f. Valid build and rebuild into _site succeed; pre-deletion validation preserves existing _site on failure.
   const fixtureOut = join(fixtureRoot, '_site');
   const firstBuild = buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha });
-  ok(firstBuild.cacheName === `solistation-${shortSha}`, 'fixture initial build succeeds');
+  ok(firstBuild.cacheName === `vibes-${shortSha}`, 'fixture initial build succeeds');
 
   const testSha2 = 'fedcba0987654321fedcba0987654321fedcba09';
   const secondBuild = buildSite({ rootDir: fixtureRoot, outDir: fixtureOut, sha: testSha2 });
-  ok(secondBuild.cacheName === `solistation-${testSha2.slice(0, 12)}`, 'fixture rebuild into existing _site succeeds');
+  ok(secondBuild.cacheName === `vibes-${testSha2.slice(0, 12)}`, 'fixture rebuild into existing _site succeeds');
 
   // Missing entry must fail before deleting existing _site.
   rmSync(join(fixtureRoot, 'styles.css'));
@@ -291,7 +291,7 @@ try {
   );
   ok(
     existsSync(join(fixtureOut, 'index.html')) &&
-      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`solistation-${testSha2.slice(0, 12)}`),
+      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`vibes-${testSha2.slice(0, 12)}`),
     'existing _site is preserved when source entry validation fails'
   );
 
@@ -305,7 +305,7 @@ try {
   );
   ok(
     existsSync(join(fixtureOut, 'index.html')) &&
-      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`solistation-${testSha2.slice(0, 12)}`),
+      readFileSync(join(fixtureOut, 'sw.js'), 'utf8').includes(`vibes-${testSha2.slice(0, 12)}`),
     'existing _site is preserved when sw.js validation fails'
   );
 } finally {

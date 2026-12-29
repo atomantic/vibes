@@ -8,9 +8,9 @@
 //
 // The cache name is stamped with the deployed commit SHA by the GitHub Pages
 // workflow (it rewrites _site/sw.js), so every deploy rotates the cache and the
-// activate handler deletes every other 'solistation-' cache. Locally the name
-// stays 'solistation-dev'. Do not hand-edit this value.
-const CACHE = 'solistation-dev';
+// activate handler deletes every other 'vibes-' cache. Locally the name
+// stays 'vibes-dev'. Do not hand-edit this value.
+const CACHE = 'vibes-dev';
 const PRECACHE_CONCURRENCY = 4;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -19,7 +19,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     // Stale-cache cleanup is best effort; it must never block clients.claim().
     try {
-      for (const key of await caches.keys()) if (key.startsWith('solistation-') && key !== CACHE) await caches.delete(key);
+      for (const key of await caches.keys()) if (key.startsWith('vibes-') && key !== CACHE) await caches.delete(key);
     } catch { /* CacheStorage unavailable */ }
     await self.clients.claim();
   })());

@@ -145,7 +145,7 @@ const createModuleLoader = (getCached, load, onHit) => createLazyLoader(
 // Cache the failed attempt for the document, instead of retrying rejected
 // imports every frame. Required restore/transit/build paths keep using the
 // rejecting ensure* functions so missing realms or saved data cannot be ignored.
-const unavailableMessage = (label) => `${label} unavailable. Reload SoliStation to try again.`;
+const unavailableMessage = (label) => `${label} unavailable. Reload Vibes to try again.`;
 const optionalLoader = (factory, label, onUnavailable = () => ui?.flash(unavailableMessage(label))) =>
   createTerminalLoader(factory, label, onUnavailable);
 const loadExterior = optionalLoader(ensureExterior, 'Exterior systems');
@@ -1075,7 +1075,7 @@ function capturePhoto({ download = true } = {}) {
       const a = document.createElement('a');
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       a.href = url;
-      a.download = `solistation-${stamp}.png`;
+      a.download = `vibes-${stamp}.png`;
       a.rel = 'noopener';
       document.body.appendChild(a);
       a.click();
@@ -2210,7 +2210,7 @@ function runStagedExteriorMount({
       }
     } catch (rollbackErr) {
       const terminalErr = new Error(
-        `Exterior systems failed to initialize cleanly and could not roll back. Reload SoliStation to try again. (${rollbackErr?.message || rollbackErr})`,
+        `Exterior systems failed to initialize cleanly and could not roll back. Reload Vibes to try again. (${rollbackErr?.message || rollbackErr})`,
         { cause: rollbackErr },
       );
       onTerminalRollbackError?.(terminalErr, err);
@@ -5484,7 +5484,7 @@ async function build() {
       stopLoop();
       cancelWarmup();
       showFault('Could not restore saved destination', err,
-        'Your saved location was not replaced. Reload to retry, or open SoliStation without title=0 to return to the title screen.');
+        'Your saved location was not replaced. Reload to retry, or open Vibes without title=0 to return to the title screen.');
       return;
     }
     controls.resetInput();
@@ -7159,15 +7159,15 @@ function handleStartupFault(err) {
   const webgl2 = hasWebGL2();
   if (isWebGLStartupFault(err, webgl2)) {
     const message = webgl2
-      ? 'SoliStation could not initialize WebGL graphics. Enable hardware acceleration in your browser settings, close other 3D tabs, or try another browser.'
+      ? 'Vibes could not initialize WebGL graphics. Enable hardware acceleration in your browser settings, close other 3D tabs, or try another browser.'
       : 'WebGL is unavailable in this browser. Enable hardware acceleration in your browser settings or try another browser.';
     showFault('WebGL is unavailable', err, message);
     return;
   }
   showFault(
-    'SoliStation could not start',
+    'Vibes could not start',
     err,
-    'SoliStation hit a problem while loading. Reload to try again.',
+    'Vibes hit a problem while loading. Reload to try again.',
   );
 }
 

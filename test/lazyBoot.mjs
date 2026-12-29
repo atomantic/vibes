@@ -1238,10 +1238,10 @@ function countTypes(root) {
       },
     );
 
-    await assert.rejects(loader(), /Reload SoliStation to try again/);
+    await assert.rejects(loader(), /Reload Vibes to try again/);
     assert.equal(exteriorLoaded, false);
     assert.ok(exteriorTerminalError instanceof Error);
-    await assert.rejects(loader(), /Reload SoliStation to try again/);
+    await assert.rejects(loader(), /Reload Vibes to try again/);
   }
 
   console.log('PASS: runStagedExteriorMount gates readiness on sync, disposes staged resources, restores existing groups/transforms/visibility, and handles terminal rollback failure');

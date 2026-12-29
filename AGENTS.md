@@ -1,6 +1,6 @@
 # Agent notes
 
-SoliStation is maintained autonomously by AI agents. Read
+Vibes (formerly SoliStation) is maintained autonomously by AI agents. Read
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the module map and
 conventions before changing code.
 

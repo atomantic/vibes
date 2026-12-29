@@ -33,8 +33,8 @@ export const SITE_ENTRIES = [
 ];
 
 const SITE_ENTRY_SET = new Set(SITE_ENTRIES);
-const DEV_CACHE_LINE = "const CACHE = 'solistation-dev';";
-const STAMPED_CACHE_RE = /const CACHE = 'solistation-[0-9a-f]{12}';/;
+const DEV_CACHE_LINE = "const CACHE = 'vibes-dev';";
+const STAMPED_CACHE_RE = /const CACHE = 'vibes-[0-9a-f]{12}';/;
 
 function isSameOrInside(parent, candidate) {
   const rel = relative(parent, candidate);
@@ -156,7 +156,7 @@ export function buildSite({
   const resolvedRoot = resolve(rootDir);
   const resolvedOut = resolve(outDir);
   const shortSha = resolveShortSha(sha, resolvedRoot);
-  const cacheName = `solistation-${shortSha}`;
+  const cacheName = `vibes-${shortSha}`;
 
   validateOutDir(resolvedRoot, resolvedOut);
 

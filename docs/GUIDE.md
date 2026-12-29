@@ -1,6 +1,6 @@
 # Player guide
 
-Everything you can do in SoliStation, how to control it, and where to find it.
+Everything you can do in Vibes, how to control it, and where to find it.
 For a short overview see the [README](../README.md).
 
 - [Controls](#controls)
@@ -169,7 +169,7 @@ filters. Arrow keys and the d-pad move between cards and filter chips. All
 
 Sky Run has its own addresses, so you can bookmark or share them:
 `#/sky` opens the course picker and `#/sky/<course>` flies a course, for
-example `https://adameivy.com/solistation/#/sky/first-light`. The course part
+example `https://adameivy.com/vibes/#/sky/first-light`. The course part
 is the name in lower case, with accents dropped and spaces turned into
 hyphens (`twin-peaks`, `moire`). Back and Forward step between the title,
 the picker and the course.
@@ -1307,7 +1307,7 @@ their old spot back.
 
 Clearing the browser's site data erases the expedition and every Sky Run
 record, with no undo. Safari also does this by itself when the game goes seven
-days without a visit. To avoid that, add SoliStation to the Home Screen. The
+days without a visit. To avoid that, add Vibes to the Home Screen. The
 Home Screen app keeps its own separate save, so add it before starting an
 expedition: progress made in Safari does not move across.
 

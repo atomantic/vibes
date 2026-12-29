@@ -348,9 +348,9 @@ async function main() {
       // Page.navigate reports failures in errorText rather than rejecting.
       phase = 'load';
       const nav = await cdp.send('Page.navigate', { url });
-      if (nav.errorText) throw new Error(`Navigation to SoliStation failed: ${nav.errorText}`);
+      if (nav.errorText) throw new Error(`Navigation to Vibes failed: ${nav.errorText}`);
 
-      // Wait for SoliStation scene & debug hooks to finish loading. The budget is
+      // Wait for Vibes scene & debug hooks to finish loading. The budget is
       // generous because software-rendered headless runs can spend tens of seconds
       // loading the world (and RAF-starved machines can spend longer), but a hard
       // budget is still better than hanging forever.
@@ -366,7 +366,7 @@ async function main() {
         await new Promise((r) => setTimeout(r, 200));
       }
       if (!ready) {
-        throw new Error(`SoliStation failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
+        throw new Error(`Vibes failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
       }
 
       // Give the existing debug run realistic saved records to protect, without
@@ -550,7 +550,7 @@ async function main() {
         report.elapsedMs = Date.now() - runStart;
       }
       const headerLabel = SUITE_SELECTION.isAll ? 'Speedrun' : `E2E (${SUITE_LABEL})`;
-      console.log(`\nSoliStation ${headerLabel} Verification (${report.elapsedMs} ms)\n${'─'.repeat(64)}`);
+      console.log(`\nVibes ${headerLabel} Verification (${report.elapsedMs} ms)\n${'─'.repeat(64)}`);
       for (const c of report.checks) {
         const mark = c.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
         console.log(`  [${mark}] ${c.name}${c.detail ? `  (${c.detail})` : ''}`);

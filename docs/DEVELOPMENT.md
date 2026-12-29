@@ -1,6 +1,6 @@
 # Development
 
-SoliStation is plain ES modules and three.js with no build step and no
+Vibes (formerly SoliStation) is plain ES modules and three.js with no build step and no
 dependencies. Edit a file, reload the page.
 
 ## Running locally
@@ -316,7 +316,7 @@ blender -b --factory-startup -P scripts/build_ships_glb.py
 
 ## Sound
 
-The optional recordings in `src/sound/` were generated for SoliStation with
+The optional recordings in `src/sound/` were generated for Vibes with
 OpenAI Sound. The eight MP3s total about 3.4 MiB. The game needs no external
 audio service or build step. The Pages job already copies the entire `src/`
 directory. The service worker caches recordings as they are requested.

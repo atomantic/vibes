@@ -293,7 +293,7 @@ export class KitHud {
 
   render() {
     const body = this._packArgs[0];
-    const unavailable = 'Field Pack unavailable. Reload SoliStation to try again.';
+    const unavailable = 'Field Pack unavailable. Reload Vibes to try again.';
     const fail = (err) => {
       if (!this._packUnavailable && err) console.warn('Field Pack render unavailable:', err);
       this._packUnavailable = true;

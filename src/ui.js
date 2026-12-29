@@ -322,7 +322,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     }
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
     const titleEl = byId('faultTitle');
-    if (titleEl) titleEl.textContent = title || 'SoliStation encountered an error';
+    if (titleEl) titleEl.textContent = title || 'Vibes encountered an error';
     const msgEl = byId('faultMessage');
     if (msgEl) msgEl.textContent = message || '';
     const detailEl = byId('faultDetail');
@@ -1719,7 +1719,7 @@ export class UI {
   }
 
   _renderReceiverPanel(codex) {
-    const unavailable = 'Last Light receiver unavailable. Reload SoliStation to try again.';
+    const unavailable = 'Last Light receiver unavailable. Reload Vibes to try again.';
     const fail = (err) => {
       if (!this._receiverUnavailable && err) console.warn('Last Light receiver render unavailable:', err);
       this._receiverUnavailable = true;

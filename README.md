@@ -1,25 +1,25 @@
-<h1 align="center">SoliStation</h1>
+<h1 align="center">Vibes</h1>
 
 <p align="center">
   <em>Explore Serath from outpost to orbit, or race the canyon gates in Sky Run. Built with three.js.</em>
 </p>
 
 <p align="center">
-  <a href="https://github.com/atomantic/solistation/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/atomantic/solistation/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/atomantic/vibes/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/atomantic/vibes/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7fe3c8.svg"></a>
   <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-0-b79cff.svg">
 </p>
 
 <p align="center">
   <a href="media/SoliStation-X.mp4">
-    <img src="media/solistation-cover.jpg" alt="SoliStation’s Kite banking over the violet mesas below a ringed planet" width="100%">
+    <img src="media/solistation-cover.jpg" alt="Vibes’ Kite banking over the violet mesas below a ringed planet" width="100%">
   </a>
   <br>
   <sub><a href="media/SoliStation-X.mp4">Watch the 30-second trailer</a> · <a href="media/solistation-walkthrough.mp4">Original expedition walkthrough</a></sub>
 </p>
 
 > [!NOTE]
-> **SoliStation is an experimental world that is 100% autonomously developed.**
+> **Vibes (formerly SoliStation) is an experimental world that is 100% autonomously developed**, evolving toward P2P multiplayer.
 > Its code, shaders, procedural art, sound and lore are written and extended by
 > autonomous AI agents, not by hand. It is a living experiment in what an agent
 > can build and keep improving on its own, so expect rough edges, frequent
@@ -152,7 +152,7 @@ glass gong.
 
 ## Play it online
 
-<https://adameivy.com/solistation/>
+<https://adameivy.com/vibes/>
 
 Pushes to `main` that change the game are deployed there with GitHub Pages once
 CI passes. A commit is skipped if a newer change has already landed by then.
@@ -163,8 +163,8 @@ You need [Node.js](https://nodejs.org/) 22.15.0 or newer. There is nothing to
 install.
 
 ```bash
-git clone https://github.com/atomantic/solistation.git
-cd solistation
+git clone https://github.com/atomantic/vibes.git
+cd vibes
 npm run dev
 ```
 
@@ -241,7 +241,7 @@ note that this project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-SoliStation is released under the [MIT License](LICENSE).
+Vibes is released under the [MIT License](LICENSE).
 
 three.js is MIT licensed and is bundled unmodified in `vendor/three/` with its
 license. No other third-party code or assets are included. The visual style

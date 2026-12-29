@@ -859,7 +859,7 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
       ok: false,
       hasProgress: false,
       error: 'invalid-structure',
-      message: 'Backup does not contain recognized SoliStation expedition save data.',
+      message: 'Backup does not contain recognized Vibes expedition save data.',
     };
   }
   const probe = new Codex({ persist: false, listen: false });
