@@ -7,7 +7,7 @@ import { registerThreeLoader } from './helpers.mjs';
 registerThreeLoader();
 
 const THREE = await import('three');
-const { createWarmupQueue } = await import('../src/warmup.js');
+const { createWarmupQueue, prioritizeWarmupStages } = await import('../src/warmup.js');
 const { ToonPost } = await import('../src/post.js');
 
 // Helper: deterministic fake rAF + rIC + timer scheduler.
@@ -590,6 +590,343 @@ function createFakeScheduler({ withRic = true } = {}) {
     /name:\s*'aboard-compile'[^}]*visibleRoots:\s*true/.test(warmupFn),
     'aboard-compile uses visibleRoots: true',
   );
+  assert.ok(
+    /const horizonStages = getHorizonStages\(\)\.filter\(\(stage\) => !stage\.done\);\s*const stages = \[\.\.\.horizonStages\];/.test(warmupFn),
+    'startWarmup prepends unfinished horizon stages',
+  );
+  assert.ok(
+    main.includes('flushHorizonStages();'),
+    'src/main.js preserves horizon stage flushes',
+  );
+  assert.ok(
+    /const priorityRealm = warmupPriorityRealm \|\| \(fade && !fade\.ready && !fade\.failed \? fade\.warmRealm : null\);/.test(warmupFn),
+    'startWarmup prioritizes pending fade target realm as fallback',
+  );
+  assert.ok(
+    /if \(priorityRealm && !prioritizeWarmupStages\(stages, priorityRealm\)\) \{[\s\S]*?if \(warmupPriorityRealm === priorityRealm\) warmupPriorityRealm = null;[\s\S]*?resolveWarmWaiters\(priorityRealm\);[\s\S]*?\}/.test(warmupFn),
+    'startWarmup clears priority and resolves waiters when no stage exists for priorityRealm',
+  );
+  assert.ok(
+    /const isFadeTargetStage = \(stage\) => Boolean\([\s\S]*?fade\.warmRealm && stage\?\.realmKey === fade\.warmRealm/.test(warmupFn),
+    'startWarmup exempts active fade-bound target realm from fade deferral',
+  );
+  assert.ok(
+    /shouldDefer:\s*\(stage\)\s*=>\s*Boolean\(menu\?\.pauseOpen\s*\|\|\s*\(fade\s*&&\s*!isFadeTargetStage\(stage\)\)\)/.test(warmupFn),
+    'startWarmup defers background shader compilation while pause menu or non-target fade transition is active',
+  );
+  const tickWorldFn = main.slice(main.indexOf('tickWorld: (dt) => {'), main.indexOf('isFading: () => Boolean(fade)'));
+  assert.ok(
+    tickWorldFn.includes('warmupQueue.hasStageFor?.(fade.warmRealm)') && tickWorldFn.includes('warmupQueue.stepSync()'),
+    'tickWorld guards stepSync with hasStageFor(fade.warmRealm)',
+  );
+}
+
+// 7. shouldDefer pauses background slices without cancelling and resumes when cleared.
+{
+  const sched = createFakeScheduler({ withRic: true });
+  let deferred = true;
+  const ran = [];
+  const q = createWarmupQueue({
+    shouldDefer: () => deferred,
+    raf: sched.raf,
+    cancelRaf: sched.cancelRaf,
+    ric: sched.ric,
+    cancelRic: sched.cancelRic,
+    setTimer: sched.setTimer,
+    clearTimer: sched.clearTimer,
+    stages: [
+      {
+        name: 'deferred-stage',
+        step() {
+          ran.push('deferred-stage');
+          return true;
+        },
+      },
+    ],
+  });
+  q.start();
+  sched.flushOneFrame();
+  sched.flushOneFrame();
+  assert.deepEqual(ran, [], 'deferred warmup does not run stage slices while paused/fading');
+  assert.equal(q.active, true, 'deferred warmup stays active');
+  assert.equal(q.cancelled, false, 'deferred warmup is not cancelled');
+  assert.equal(q.slices, 0, 'deferred warmup does not increment slice count');
+  assert.equal(q.stepSync(), false, 'stepSync respects shouldDefer and runs no slice while deferred');
+  assert.equal(q.slices, 0, 'deferred stepSync does not increment slice count');
+  deferred = false;
+  sched.flushOneFrame();
+  assert.deepEqual(ran, ['deferred-stage'], 'warmup resumes once shouldDefer clears');
+  assert.equal(q.done, true);
+  assert.equal(q.slices, 1);
+}
+
+// 8. Combined fade-bound target warmup exemption + ordinary background deferral + stepSync semantics.
+{
+  const runScenario = (mode) => {
+    const sched = createFakeScheduler({ withRic: true });
+    const compiledRealms = new Set(['surface']);
+    let pauseOpen = false;
+    let fade = { ready: false, failed: false, warmRealm: 'aboard' };
+    let aboardSlices = 0;
+    const events = [];
+    const budgets = [];
+
+    const isFadeTargetStage = (stage) => Boolean(
+      fade && !fade.ready && !fade.failed && fade.warmRealm && stage?.realmKey === fade.warmRealm,
+    );
+    const q = createWarmupQueue({
+      compiledRealms,
+      budgetMs: 8,
+      maxObjects: 64,
+      shouldDefer: (stage) => Boolean(pauseOpen || (fade && !isFadeTargetStage(stage))),
+      raf: sched.raf,
+      cancelRaf: sched.cancelRaf,
+      ric: sched.ric,
+      cancelRic: sched.cancelRic,
+      setTimer: sched.setTimer,
+      clearTimer: sched.clearTimer,
+      stages: [
+        {
+          name: 'aboard-compile',
+          realmKey: 'aboard',
+          step({ budgetMs, maxObjects }) {
+            aboardSlices++;
+            budgets.push({ budgetMs, maxObjects });
+            events.push(`aboard:${aboardSlices}`);
+            return aboardSlices >= 2;
+          },
+          onComplete() {
+            compiledRealms.add('aboard');
+            fade.ready = true;
+          },
+        },
+        {
+          name: 'orbit-all-compile',
+          realmKey: 'orbit',
+          step({ budgetMs, maxObjects }) {
+            budgets.push({ budgetMs, maxObjects });
+            events.push('orbit:1');
+            return true;
+          },
+          onComplete() {
+            compiledRealms.add('orbit');
+          },
+        },
+      ],
+    });
+
+    q.start();
+    assert.equal(q.hasStageFor('aboard'), true, `${mode}: queue reports pending target stage`);
+    assert.equal(q.hasStageFor('orbit'), true, `${mode}: queue reports pending background stage`);
+    assert.equal(q.hasStageFor('surface'), false, `${mode}: queue reports false for absent/compiled realm`);
+
+    // Pause menu still defers even fade-bound target warmup.
+    pauseOpen = true;
+    if (mode === 'sync') assert.equal(q.stepSync(), false, 'sync: pauseOpen defers target warmup');
+    else sched.flushOneFrame({ timeRemaining: 20 });
+    assert.deepEqual(events, [], `${mode}: pauseOpen defers all warmup slices`);
+    pauseOpen = false;
+
+    // Fade-bound target warmup executes bounded slices during active fade and lets fade complete.
+    if (mode === 'sync') assert.equal(q.stepSync(), true, 'sync: first target slice executes during fade');
+    else sched.flushOneFrame({ timeRemaining: 6 });
+    assert.deepEqual(events, ['aboard:1'], `${mode}: first target slice runs during fade`);
+    assert.equal(fade.ready, false, `${mode}: fade awaits remaining target slice`);
+    assert.ok(budgets[0].budgetMs <= 8 && budgets[0].maxObjects === 64, `${mode}: slice stays bounded`);
+
+    if (mode === 'sync') assert.equal(q.stepSync(), true, 'sync: second target slice finishes target realm');
+    else sched.flushOneFrame({ timeRemaining: 20 });
+    assert.deepEqual(events, ['aboard:1', 'aboard:2'], `${mode}: second target slice finishes target realm`);
+    assert.equal(compiledRealms.has('aboard'), true, `${mode}: target realm marked compiled`);
+    assert.equal(fade.ready, true, `${mode}: fade can complete once target warmup resolves`);
+    assert.equal(q.hasStageFor('aboard'), false, `${mode}: compiled target stage no longer pending`);
+
+    // While fade is still active (holding / fading in), ordinary background work defers.
+    if (mode === 'sync') {
+      assert.equal(q.stepSync(), false, 'sync: ordinary background stage defers while fade is active');
+    } else {
+      sched.flushOneFrame({ timeRemaining: 20 });
+      sched.flushOneFrame({ timeRemaining: 20 });
+    }
+    assert.deepEqual(events, ['aboard:1', 'aboard:2'], `${mode}: ordinary background work stays deferred during fade`);
+    assert.equal(compiledRealms.has('orbit'), false, `${mode}: background realm does not compile during fade`);
+    assert.equal(q.active, true, `${mode}: queue remains active for background stage`);
+
+    // Once fade finishes, ordinary background work resumes and completes.
+    fade = null;
+    if (mode === 'sync') assert.equal(q.stepSync(), true, 'sync: background stage resumes after fade clears');
+    else sched.flushOneFrame({ timeRemaining: 20 });
+    assert.deepEqual(events, ['aboard:1', 'aboard:2', 'orbit:1'], `${mode}: background stage runs after fade completes`);
+    assert.equal(compiledRealms.has('orbit'), true);
+    assert.equal(q.done, true);
+    assert.equal(q.stepSync(), false, `${mode}: stepSync returns false once queue is done`);
+  };
+
+  runScenario('async');
+  runScenario('sync');
+}
+
+// 9. Target present vs target absent priority resolution + background horizon deferral.
+{
+  const runHorizonFadeScenario = ({ mode, targetPresent }) => {
+    const sched = createFakeScheduler({ withRic: true });
+    const compiledRealms = new Set(['surface']);
+    let pauseOpen = false;
+    let warmupPriorityRealm = 'aboard';
+    let fade = { ready: false, failed: false, warmRealm: 'aboard' };
+    let waiterResolved = false;
+    let aboardSlices = 0;
+    const events = [];
+
+    const stages = [
+      {
+        name: 'horizon-clouds',
+        step() {
+          events.push('horizon-clouds');
+          return true;
+        },
+      },
+      {
+        name: 'horizon-varrel',
+        step() {
+          events.push('horizon-varrel');
+          return true;
+        },
+      },
+      {
+        name: 'orbit-all-compile',
+        realmKey: 'orbit',
+        step() {
+          events.push('orbit:1');
+          return true;
+        },
+        onComplete() {
+          compiledRealms.add('orbit');
+        },
+      },
+    ];
+
+    if (targetPresent) {
+      stages.push({
+        name: 'aboard-compile',
+        realmKey: 'aboard',
+        step() {
+          aboardSlices++;
+          events.push(`aboard:${aboardSlices}`);
+          return aboardSlices >= 2;
+        },
+        onComplete() {
+          compiledRealms.add('aboard');
+          if (warmupPriorityRealm === 'aboard') warmupPriorityRealm = null;
+          waiterResolved = true;
+          fade.ready = true;
+        },
+      });
+    }
+
+    const priorityRealm = warmupPriorityRealm || (fade && !fade.ready && !fade.failed ? fade.warmRealm : null);
+    const hasPriorityStage = prioritizeWarmupStages(stages, priorityRealm);
+    if (priorityRealm && !hasPriorityStage) {
+      if (warmupPriorityRealm === priorityRealm) warmupPriorityRealm = null;
+      waiterResolved = true;
+      fade.ready = true;
+    }
+
+    if (targetPresent) {
+      assert.equal(hasPriorityStage, true, `${mode}/present: prioritizeWarmupStages finds target stage`);
+      assert.deepEqual(
+        stages.map((s) => s.name),
+        ['aboard-compile', 'horizon-clouds', 'horizon-varrel', 'orbit-all-compile'],
+        `${mode}/present: target realm sorts ahead of prepended horizon stages while preserving relative order`,
+      );
+      assert.equal(waiterResolved, false, `${mode}/present: waiter stays pending until target stage completes`);
+      assert.equal(warmupPriorityRealm, 'aboard');
+    } else {
+      assert.equal(hasPriorityStage, false, `${mode}/absent: prioritizeWarmupStages reports missing target stage`);
+      assert.deepEqual(
+        stages.map((s) => s.name),
+        ['horizon-clouds', 'horizon-varrel', 'orbit-all-compile'],
+        `${mode}/absent: prepended horizon stages remain in order`,
+      );
+      assert.equal(warmupPriorityRealm, null, `${mode}/absent: missing target clears warmupPriorityRealm`);
+      assert.equal(waiterResolved, true, `${mode}/absent: missing target resolves waiters immediately`);
+    }
+
+    const isFadeTargetStage = (stage) => Boolean(
+      fade && !fade.ready && !fade.failed && fade.warmRealm && stage?.realmKey === fade.warmRealm,
+    );
+    const q = createWarmupQueue({
+      stages,
+      compiledRealms,
+      budgetMs: 8,
+      maxObjects: 64,
+      shouldDefer: (stage) => Boolean(pauseOpen || (fade && !isFadeTargetStage(stage))),
+      raf: sched.raf,
+      cancelRaf: sched.cancelRaf,
+      ric: sched.ric,
+      cancelRic: sched.cancelRic,
+      setTimer: sched.setTimer,
+      clearTimer: sched.clearTimer,
+    });
+    q.start();
+
+    assert.equal(q.hasStageFor('aboard'), targetPresent, `${mode}/${targetPresent ? 'present' : 'absent'}: hasStageFor matches stage availability`);
+
+    const stepOnce = () => (mode === 'sync' ? q.stepSync() : (sched.flushOneFrame({ timeRemaining: 20 }), null));
+
+    if (targetPresent) {
+      pauseOpen = true;
+      if (mode === 'sync') assert.equal(q.stepSync(), false, 'sync/present: pauseOpen defers target');
+      else sched.flushOneFrame({ timeRemaining: 20 });
+      assert.deepEqual(events, [], `${mode}/present: pauseOpen defers target stage`);
+      pauseOpen = false;
+
+      if (mode === 'sync') assert.equal(q.stepSync(), true, 'sync/present: first target slice runs');
+      else sched.flushOneFrame({ timeRemaining: 20 });
+      assert.deepEqual(events, ['aboard:1']);
+
+      if (mode === 'sync') assert.equal(q.stepSync(), true, 'sync/present: second target slice finishes target');
+      else sched.flushOneFrame({ timeRemaining: 20 });
+      assert.deepEqual(events, ['aboard:1', 'aboard:2']);
+      assert.equal(compiledRealms.has('aboard'), true);
+      assert.equal(waiterResolved, true);
+      assert.equal(warmupPriorityRealm, null);
+      assert.equal(fade.ready, true);
+    }
+
+    // While fade is still active, prepended background horizon stages (no realmKey) must defer
+    // in both async rAF/rIC and stepSync().
+    const eventsBeforeDefer = [...events];
+    if (mode === 'sync') {
+      assert.equal(q.stepSync(), false, `sync/${targetPresent ? 'present' : 'absent'}: background horizon stage defers during fade`);
+    } else {
+      sched.flushOneFrame({ timeRemaining: 20 });
+      sched.flushOneFrame({ timeRemaining: 20 });
+    }
+    assert.deepEqual(
+      events,
+      eventsBeforeDefer,
+      `${mode}/${targetPresent ? 'present' : 'absent'}: background horizon stages stay deferred while fade is active`,
+    );
+    assert.equal(q.active, true);
+
+    // Once fade clears, prepended background horizon stages resume in order before orbit.
+    fade = null;
+    stepOnce();
+    stepOnce();
+    stepOnce();
+    assert.deepEqual(
+      events,
+      [...eventsBeforeDefer, 'horizon-clouds', 'horizon-varrel', 'orbit:1'],
+      `${mode}/${targetPresent ? 'present' : 'absent'}: background horizon stages run in order after fade clears`,
+    );
+    assert.equal(q.done, true);
+  };
+
+  for (const mode of ['async', 'sync']) {
+    runHorizonFadeScenario({ mode, targetPresent: true });
+    runHorizonFadeScenario({ mode, targetPresent: false });
+  }
 }
 
 console.log('warmup tests passed');

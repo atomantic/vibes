@@ -1324,6 +1324,37 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .bar { width: 220px; height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; margin: 6px auto 0; }
 .bar i { display: block; height: 100%; width: 0%; background: var(--accent); transition: width 200ms ease; }
 
+.transition-overlay {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 24px;
+  background: rgba(11, 10, 14, 0.72); z-index: 18; pointer-events: none;
+}
+.transition-overlay[hidden] { display: none; }
+.transition-card {
+  display: grid; justify-items: center; gap: 12px; text-align: center;
+  max-width: min(420px, 90vw); padding: 22px 28px;
+  background: rgba(18, 16, 24, 0.88); border: 1px solid var(--line); border-radius: 10px;
+  backdrop-filter: blur(8px);
+}
+.transition-spinner {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--accent);
+  animation: transition-spin 850ms linear infinite;
+}
+.transition-label {
+  font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--text);
+}
+.transition-sub {
+  font-size: 11px; letter-spacing: 0.06em; line-height: 1.45; color: var(--muted);
+}
+.transition-sub[hidden] { display: none; }
+@keyframes transition-spin {
+  to { transform: rotate(360deg); }
+}
+button[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.72;
+}
+
 @media (max-width: 760px) {
   .panel { width: min(86vw, 300px); }
   .keys { display: none; }
@@ -1804,7 +1835,7 @@ body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; visibility: v
 }
 
 /* Sky Run shares the flight deck with the main menu. */
-body.title-open #app > :not(#titleScreen, #flight, #scene, #fault, #loading) { visibility:hidden; }
+body.title-open #app > :not(#titleScreen, #flight, #scene, #fault, #loading, #transitionOverlay) { visibility:hidden; }
 body.arcade-station #app > :not(#flight, #scene, #fault, #loading, #toast) { opacity:0; pointer-events:none; transition:opacity 180ms ease; }
 body.racing #titleScreen { display:none; }
 .flight { position:absolute; inset:0; z-index:12; color:#fff9eb; touch-action:none; user-select:none; }
@@ -2950,4 +2981,5 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 }
 @media (prefers-reduced-motion: reduce) {
   .zone-tag.fresh { animation: none; }
+  .transition-spinner { animation: none; border-color: var(--accent); }
 }

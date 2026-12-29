@@ -15,6 +15,7 @@ const { PlayerRig } = await import('../src/player.js');
 const { buildShip } = await import('../src/ship.js');
 const { Builder } = await import('../src/builder.js');
 const { rng } = await import('../src/util.js');
+const { ActionLock } = await import('../src/actionLock.js');
 
 // The title controls are bound from the static boot graph so they remain live
 // while SkyRun is downloading or after a rejected lazy import.
@@ -106,8 +107,8 @@ function collectStaticGraph(entryRel) {
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
   assert.ok(
-    graph.size <= 66,
-    `Expected trimmed static local boot graph <= 66 files (<= 67 with vendor/three), got ${graph.size}`,
+    graph.size <= 67,
+    `Expected trimmed static local boot graph <= 67 files (<= 68 with vendor/three), got ${graph.size}`,
   );
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
 }
@@ -498,15 +499,20 @@ function countTypes(root) {
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
       loadOrbital, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
+      actionLock, TRANSITION_LABELS,
     } = env;
     let pendingActionGen = 0;
     const beginPendingAction = () => ++pendingActionGen;
     const isCurrentAction = (gen) => gen === pendingActionGen;
+    let expeditionGen = 0;
+    let saveClearedExternally = false;
+    const isStaleExpeditionAction = (startGen) =>
+      expeditionGen !== startGen || Boolean(menu?.titleOpen || saveClearedExternally || faulted);
     ${piece('function takeControls()', '// Other star systems have nowhere to land')}
     ${piece('function openTitle({ initial = false } = {})', '// KSO-R4 shows cyan')}
     ${piece('function resetExpedition()', '// --- spacewalk')}
     ${piece('function startOperation()', 'function hearSignal(')}
-    ${piece('async function startExpedition(kind)', '// Direct jumps that sound like the transit beam')}
+    ${piece('async function runStartExpedition(kind)', '// Direct jumps that sound like the transit beam')}
     ${piece('function goTo(dest)', 'function getWaypoints()')}
     return {
       takeControls,
@@ -516,7 +522,7 @@ function countTypes(root) {
       startOperation,
       startExpedition,
       goTo,
-      triggerExternalErase: () => beginPendingAction(),
+      triggerExternalErase: () => { saveClearedExternally = true; beginPendingAction(); expeditionGen++; },
       setEnv(patch) {
         if ('gear' in patch) gear = patch.gear;
         if ('rover' in patch) rover = patch.rover;
@@ -555,8 +561,10 @@ function countTypes(root) {
     const menu = {
       titleOpen: true,
       open: false,
+      launchBusy: false,
       showTitle() { this.titleOpen = true; events.push(['showTitle']); },
       hideTitle() { this.titleOpen = false; events.push(['hideTitle']); },
+      setLaunchBusy(busy) { this.launchBusy = busy; events.push(['setLaunchBusy', busy]); },
     };
     const env = {
       controls,
@@ -672,6 +680,8 @@ function countTypes(root) {
       ensureOrbital: async () => {},
       groundHeight: () => 0,
       flushHorizonStages: () => {},
+      actionLock: new ActionLock(),
+      TRANSITION_LABELS: { camp: 'Transiting to Camp 04…', pod: 'Transiting to Transit Pod…' },
       ...overrides,
     };
     const api = factory(
@@ -698,16 +708,19 @@ function countTypes(root) {
   assert.match(mainSource, /window\.addEventListener\('storage', \(e\) => \{[\s\S]*?saveClearedExternally = true;\s*beginPendingAction\(\);/);
   assert.match(mainSource, /document\.getElementById\('titleRun'\)\.onclick = \(\) => \{\s*const gen = beginPendingAction\(\);[\s\S]*?if \(isCurrentAction\(gen\) && menu\?\.titleOpen\) sr\.show\('select'\);/);
 
-  // 9a. Cold Combat start superseded by New Expedition must not teleport to blaster locker or trigger finishOp.
+  // 9a. Cold Combat start deduplicates concurrent launch via ActionLock and aborts if superseded by resetExpedition().
   {
     const h = makeHarness();
     const combatPromise = h.api.startOperation();
-    const newPromise = h.api.startExpedition('new');
-    await newPromise;
+    assert.equal(h.menu.launchBusy, true, 'Cold Combat start marks launch busy while ensureExterior is pending');
+    const dupLaunch = h.api.startExpedition('new');
+    assert.equal(dupLaunch, null, 'Concurrent startExpedition(new) during pending Combat launch is deduplicated by ActionLock');
+    h.api.resetExpedition();
     h.api.setEnv({ gear: { caches: [{ gear: 'blaster', x: 50, z: -50 }] }, exteriorLoaded: true });
     h.extGate.resolve();
     await combatPromise;
-    assert.ok(h.events.some(([k]) => k === 'codex.reset'), 'New Expedition should run resetExpedition');
+    assert.equal(h.menu.launchBusy, false, 'Launch busy clears once ActionLock settles');
+    assert.ok(h.events.some(([k]) => k === 'codex.reset'), 'resetExpedition should run');
     assert.ok(!h.events.some(([k]) => k === 'finishOp'), 'Superseded cold Combat callback must not run finishOp');
     assert.ok(!h.events.some(([k, x]) => k === 'teleport' && x === 48), 'Superseded cold Combat callback must not teleport to blaster locker');
   }
