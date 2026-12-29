@@ -2305,6 +2305,7 @@ const exteriorLoader = createModuleLoader(
             sound.play('chime', { gain: 0.22, pitch: 0.9 + p * 0.65 });
             playerRig?.triggerScanPulse?.();
           },
+          onFull: () => ui.flash('No room in your pack. Drop something first.'),
           onComplete: ({ spec, deposited, count, total }) => {
             sound.play('scan', { gain: 0.92, pitch: 1.15 });
             gamepad?.rumble(0.4, 0.7, 170);

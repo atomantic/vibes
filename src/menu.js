@@ -48,6 +48,7 @@ export class Menu {
     this.replayBtn = $('titleReplay');
     this.fullscreenBtns = [$('titleFullscreen'), $('pauseFullscreen')].filter(Boolean);
     this._confirmNew = false;
+    this._confirmRecoveryReset = false;
     this._hasSave = false;
     this._launchBusy = false;
     this._savedTitleStatus = null;
@@ -66,6 +67,7 @@ export class Menu {
       this.newBtn.textContent = 'New expedition';
       this.newBtn.classList.remove('danger');
     });
+    this.recoveryResetBtn?.addEventListener('blur', () => this._resetRecoveryConfirmation());
     on('titleContinue', () => {
       if (storage.writeLocked || this._launchBusy) return;
       handlers.onStart('continue');
@@ -108,6 +110,13 @@ export class Menu {
       if (this.recoveryStatus && !this.recoveryStatus.hidden) this._setRecoveryStatus('');
     });
     on('titleRecoveryReset', () => {
+      if (!this._confirmRecoveryReset) {
+        this._confirmRecoveryReset = true;
+        this.recoveryResetBtn.textContent = 'Erase damaged save and start over?';
+        this.recoveryResetBtn.focus({ preventScroll: true });
+        return;
+      }
+      this._resetRecoveryConfirmation();
       this._bumpRecoveryGen();
       this._setPasteRecoveryOpen(false);
       this._setRecoveryStatus('');
@@ -177,6 +186,14 @@ export class Menu {
     if (typeof ResizeObserver !== 'undefined' && this._pauseControlsEl) {
       this._pauseControlsRO = new ResizeObserver(this._syncPauseControlsFade);
       this._pauseControlsRO.observe(this._pauseControlsEl);
+    }
+  }
+
+  _resetRecoveryConfirmation() {
+    if (!this._confirmRecoveryReset) return;
+    this._confirmRecoveryReset = false;
+    if (this.recoveryResetBtn) {
+      this.recoveryResetBtn.textContent = 'Clear & start fresh';
     }
   }
 
@@ -347,6 +364,7 @@ export class Menu {
       const show = state === STORAGE_STATES.CORRUPT;
       this.recoveryBanner.hidden = !show;
       if (!show) {
+        this._resetRecoveryConfirmation();
         this._setPasteRecoveryOpen(false);
         this._setRecoveryStatus('');
       }

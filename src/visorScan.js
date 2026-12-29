@@ -83,10 +83,11 @@ export const BIO_TOTAL = Object.keys(BIO_SPECIES).length;
 const SCAN_SECONDS = 1.15;
 
 export class VisorScanner {
-  constructor({ codex = null, pack = null, onComplete = null, onTick = null } = {}) {
+  constructor({ codex = null, pack = null, onComplete = null, onFull = null, onTick = null } = {}) {
     this.codex = codex;
     this.pack = pack;
     this.onComplete = onComplete;
+    this.onFull = onFull;
     this.onTick = onTick;
     this.target = null; // { id, spec, dist, scanned, progress }
     this._scanId = null;
@@ -174,6 +175,7 @@ export class VisorScanner {
       this._progress = 0;
       this._tickAcc = 0;
     }
+    const wasComplete = this._progress === 1;
     this._progress = Math.min(1, this._progress + (dt * (this.skillSpeedMul || 1)) / SCAN_SECONDS);
     this._tickAcc += dt;
     if (this._tickAcc >= 0.22 && this._progress < 1) {
@@ -181,18 +183,31 @@ export class VisorScanner {
       this.onTick?.(this._progress, found.spec);
     }
 
-    if (this._progress >= 1) {
-      if (this.codex?.recordBioScan) this.codex.recordBioScan(found.id);
-      else this._localScanned.add(found.id);
-
-      const deposited = {};
-      for (const [item, qty] of Object.entries(found.spec.reward || {})) {
-        const scaled = Math.max(1, Math.round(qty * (this.skillYieldMul || 1)));
-        const took = this.pack ? this.pack.add(item, scaled) : scaled;
-        if (took > 0) deposited[item] = took;
+    // A full pack ends this attempt until the player releases the visor
+    // or aims at another target.
+    if (!wasComplete && this._progress === 1) {
+      const deposited = Object.fromEntries(Object.entries(found.spec.reward).map(([item, qty]) => [
+        item, Math.max(1, Math.round(qty * (this.skillYieldMul || 1))),
+      ]));
+      const { id } = found;
+      let result;
+      if (this.pack) {
+        const scanned = this.codex?.scannedBio ?? this._localScanned;
+        result = this.pack.payOnce(
+          () => this.hasScanned(id),
+          deposited,
+          () => scanned.add(id),
+        );
+        if (result === 'paid') this.codex?.onChange?.();
+      } else if (this.codex) {
+        result = this.codex.recordBioScan(id) ? 'paid' : 'known';
+      } else {
+        this._localScanned.add(id);
+        result = 'paid';
       }
-      this.onComplete?.({ id: found.id, spec: found.spec, deposited, count: this.count, total: BIO_TOTAL });
-      found.scanned = true;
+      found.scanned = result !== 'full';
+      if (result === 'full') this.onFull?.();
+      if (result === 'paid') this.onComplete?.({ id, spec: found.spec, deposited, count: this.count, total: BIO_TOTAL });
     }
 
     this.target = { ...found, progress: this._progress };
