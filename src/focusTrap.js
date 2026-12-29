@@ -147,6 +147,16 @@ export function releaseFocus(root, { restore = true } = {}) {
   return returnTo;
 }
 
+// Page a focused region directly because native animated keyboard scrolling
+// can stall behind expensive WebGL frames. Keep a little reading overlap.
+export function scrollPageWithKey(e, region = e.currentTarget) {
+  if (e.target !== e.currentTarget || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const dir = e.key === 'PageDown' ? 1 : e.key === 'PageUp' ? -1 : 0;
+  if (!dir || region.scrollHeight <= region.clientHeight) return;
+  e.preventDefault();
+  region.scrollTop += dir * Math.max(1, region.clientHeight - 40);
+}
+
 // Toggle .fade-top and .fade-bottom classes on a vertically scrollable container
 // based on whether content extends past its visible top or bottom edges.
 export function syncScrollFade(el) {

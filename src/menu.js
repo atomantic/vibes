@@ -2,7 +2,7 @@
 // rendering behind them. While either is open the body carries `menu-open`,
 // which the rest of the UI treats like an open modal.
 
-import { trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
+import { trapFocus, releaseFocus, scrollPageWithKey, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
 import { getMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -117,6 +117,12 @@ export class Menu {
       }
     });
     this._pauseControlsEl = $('pauseControls');
+    this._pauseControlsEl?.addEventListener('keydown', (e) => {
+      if (e.key !== 'PageDown' && e.key !== 'PageUp') return;
+      // Short viewports let the whole Pause overlay scroll.
+      const region = getComputedStyle(e.currentTarget).overflowY === 'visible' ? this.pauseEl : e.currentTarget;
+      scrollPageWithKey(e, region);
+    });
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
     window.addEventListener('resize', this._syncPauseControlsFade);
