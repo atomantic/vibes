@@ -108,7 +108,7 @@ let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObst
 let terrainAtFn, surfaceAtFn;
 let lastLightMod = null;
 let swRecovery = null;
-let hangarPreloaded = false, exteriorTriggered = false, exteriorLoaded = false;
+let hangarPreloaded = false, exteriorTriggered = false, exteriorLoaded = false, exteriorTerminalError = null;
 let pendingActionGen = 0;
 const beginPendingAction = () => ++pendingActionGen;
 const isCurrentAction = (gen) => gen === pendingActionGen;
@@ -1811,27 +1811,178 @@ const exteriorBundle = () => ({
   meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle,
 });
 
-function runStagedExteriorMount({ scene: targetScene, controls: targetControls, wildlife: targetWildlife, flightObstacles: targetFlightObstacles, interactables: targetInteractables, things: targetThings, stage, publish }) {
-  const prevSceneChildren = new Set(targetScene.children);
+function runStagedExteriorMount({
+  scene: targetScene,
+  controls: targetControls,
+  wildlife: targetWildlife,
+  flightObstacles: targetFlightObstacles,
+  interactables: targetInteractables,
+  things: targetThings,
+  pack: targetPack = null,
+  preservedObjects = [],
+  sharedMaterials = [],
+  sharedTextures = [],
+  compiledRealms: targetCompiledRealms = null,
+  stage,
+  publish,
+  sync,
+  markReady,
+  unpublish,
+  onTerminalRollbackError,
+}) {
+  const MATERIAL_TEXTURE_KEYS = [
+    'map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap', 'emissiveMap',
+    'envMap', 'gradientMap', 'lightMap', 'metalnessMap', 'normalMap',
+    'roughnessMap', 'specularMap',
+  ];
+  const EXTERIOR_CONTROL_KEYS = [
+    'paceMul', 'jetBurn', 'jetPower', 'dashMax', 'dashCharges',
+    'dashRecharge', 'exoPower', 'blasterOut',
+  ];
+  const prevGeos = new Set();
+  const prevMats = new Set();
+  const prevTexs = new Set(sharedTextures.filter(Boolean));
+  const collectMaterial = (mat) => {
+    if (!mat || typeof mat !== 'object') return;
+    if (Array.isArray(mat)) { for (const m of mat) collectMaterial(m); return; }
+    if (prevMats.has(mat)) return;
+    prevMats.add(mat);
+    for (const k of MATERIAL_TEXTURE_KEYS) {
+      const tex = mat[k];
+      if (tex?.isTexture) prevTexs.add(tex);
+    }
+    if (mat.uniforms) {
+      for (const u of Object.values(mat.uniforms)) {
+        if (u?.value?.isTexture) prevTexs.add(u.value);
+      }
+    }
+  };
+  const collectSubtree = (root) => {
+    if (!root) return;
+    const visit = (obj) => {
+      if (obj.geometry) prevGeos.add(obj.geometry);
+      if (obj.material) collectMaterial(obj.material);
+      if (Array.isArray(obj.children)) {
+        for (const ch of obj.children) visit(ch);
+      }
+    };
+    visit(root);
+  };
+  for (const m of sharedMaterials) collectMaterial(m);
+  const existingChildrenByNode = new Map();
+  const snapshotTree = (node) => {
+    if (!node || existingChildrenByNode.has(node)) return;
+    existingChildrenByNode.set(node, new Set(node.children ?? []));
+    for (const ch of node.children ?? []) snapshotTree(ch);
+  };
+  snapshotTree(targetScene);
+  collectSubtree(targetScene);
+  const preservedParents = [];
+  for (const obj of preservedObjects) {
+    if (!obj) continue;
+    preservedParents.push([obj, obj.parent ?? null]);
+    snapshotTree(obj);
+    collectSubtree(obj);
+  }
   const prevObstaclesLen = targetControls.obstacles.length;
+  const prevControlProps = {};
+  for (const k of EXTERIOR_CONTROL_KEYS) prevControlProps[k] = targetControls[k];
   const prevWildlifeLen = targetWildlife.length;
   const prevFlightObstaclesLen = targetFlightObstacles.length;
   const prevInteractablesLen = targetInteractables ? targetInteractables.items.length : 0;
   const prevThingsKeys = new Set(targetThings.keys());
+  const prevPackOnChange = targetPack ? targetPack.onChange : undefined;
+  const prevCompiledRealms = targetCompiledRealms ? new Set(targetCompiledRealms) : null;
+  const disposeSubtree = (root, disposedGeos, disposedMats, disposedTexs) => {
+    if (!root) return;
+    const disposeMaterial = (mat) => {
+      if (!mat || typeof mat !== 'object') return;
+      if (Array.isArray(mat)) { for (const m of mat) disposeMaterial(m); return; }
+      if (prevMats.has(mat) || disposedMats.has(mat)) return;
+      disposedMats.add(mat);
+      for (const k of MATERIAL_TEXTURE_KEYS) {
+        const tex = mat[k];
+        if (tex?.isTexture && !prevTexs.has(tex) && !disposedTexs.has(tex)) {
+          disposedTexs.add(tex);
+          tex.dispose?.();
+        }
+      }
+      if (mat.uniforms) {
+        for (const u of Object.values(mat.uniforms)) {
+          const tex = u?.value;
+          if (tex?.isTexture && !prevTexs.has(tex) && !disposedTexs.has(tex)) {
+            disposedTexs.add(tex);
+            tex.dispose?.();
+          }
+        }
+      }
+      mat.dispose?.();
+    };
+    const visit = (obj) => {
+      if (obj.geometry && !prevGeos.has(obj.geometry) && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose?.();
+      }
+      if (obj.material) disposeMaterial(obj.material);
+      if (Array.isArray(obj.children)) {
+        for (const ch of obj.children) visit(ch);
+      }
+    };
+    visit(root);
+  };
   try {
     const staged = stage();
     publish(staged);
+    sync?.(staged);
+    markReady?.(staged);
     return staged;
   } catch (err) {
-    for (const child of [...targetScene.children]) {
-      if (!prevSceneChildren.has(child)) targetScene.remove(child);
-    }
-    targetControls.obstacles.length = prevObstaclesLen;
-    targetWildlife.length = prevWildlifeLen;
-    targetFlightObstacles.length = prevFlightObstaclesLen;
-    if (targetInteractables) targetInteractables.items.length = prevInteractablesLen;
-    for (const key of [...targetThings.keys()]) {
-      if (!prevThingsKeys.has(key)) targetThings.delete(key);
+    try {
+      unpublish?.();
+      // Restore reparented existing objects (e.g. playerRig.fpArms) before removing/disposing staged trees.
+      for (const [obj, origParent] of preservedParents) {
+        if (obj.parent !== origParent) {
+          if (obj.parent) obj.parent.remove(obj);
+          if (origParent) origParent.add(obj);
+        }
+      }
+      const removedRoots = [];
+      for (const [node, prevSet] of existingChildrenByNode) {
+        if (!Array.isArray(node.children)) continue;
+        for (const child of [...node.children]) {
+          if (!prevSet.has(child)) {
+            node.remove(child);
+            removedRoots.push(child);
+          }
+        }
+      }
+      const disposedGeos = new Set();
+      const disposedMats = new Set();
+      const disposedTexs = new Set();
+      for (const root of removedRoots) disposeSubtree(root, disposedGeos, disposedMats, disposedTexs);
+      targetControls.obstacles.length = prevObstaclesLen;
+      for (const k of EXTERIOR_CONTROL_KEYS) {
+        if (prevControlProps[k] === undefined) delete targetControls[k];
+        else targetControls[k] = prevControlProps[k];
+      }
+      targetWildlife.length = prevWildlifeLen;
+      targetFlightObstacles.length = prevFlightObstaclesLen;
+      if (targetInteractables) targetInteractables.items.length = prevInteractablesLen;
+      for (const key of [...targetThings.keys()]) {
+        if (!prevThingsKeys.has(key)) targetThings.delete(key);
+      }
+      if (targetPack) targetPack.onChange = prevPackOnChange;
+      if (targetCompiledRealms && prevCompiledRealms) {
+        targetCompiledRealms.clear();
+        for (const k of prevCompiledRealms) targetCompiledRealms.add(k);
+      }
+    } catch (rollbackErr) {
+      const terminalErr = new Error(
+        `Exterior systems failed to initialize cleanly and could not roll back. Reload SoliStation to try again. (${rollbackErr?.message || rollbackErr})`,
+        { cause: rollbackErr },
+      );
+      onTerminalRollbackError?.(terminalErr, err);
+      throw terminalErr;
     }
     throw err;
   }
@@ -1839,7 +1990,9 @@ function runStagedExteriorMount({ scene: targetScene, controls: targetControls, 
 
 const exteriorLoader = createModuleLoader(
   () => (exteriorLoaded ? exteriorBundle() : null),
-  () => Promise.all([
+  () => {
+    if (exteriorTerminalError) return Promise.reject(exteriorTerminalError);
+    return Promise.all([
     import('./flora.js'),
     import('./deposits.js'),
     import('./wardens.js'),
@@ -1873,6 +2026,11 @@ const exteriorLoader = createModuleLoader(
       flightObstacles,
       interactables,
       things,
+      pack,
+      preservedObjects: [playerRig?.fpArms],
+      sharedMaterials: Object.values(mats ?? {}),
+      sharedTextures: [toon?.gradientMap],
+      compiledRealms,
       stage: () => {
         const world = {
           floorAt: (x, z, near) => controls.floorAt(x, z, { vehicle: true, near }),
@@ -2110,17 +2268,31 @@ const exteriorLoader = createModuleLoader(
           rover, shuttle, meadow, deposits, wardens, fauna, worldEvents, gear,
           frontier, biomes, visorScanner, weather, exoFx,
         } = staged);
+      },
+      sync: () => {
+        syncWorldFromCodex();
+        syncSkills();
+        if (biomes) biomes.groundLink = codex.dispatches.has('ground-link');
+        compiledRealms.delete('surface-far');
+        setRealm(camera.position.y);
+      },
+      markReady: () => {
         exteriorLoaded = true;
       },
+      unpublish: () => {
+        rover = shuttle = meadow = deposits = wardens = fauna = worldEvents = null;
+        gear = frontier = biomes = visorScanner = weather = exoFx = null;
+        exteriorLoaded = false;
+      },
+      onTerminalRollbackError: (terminalErr) => {
+        exteriorLoaded = false;
+        exteriorTerminalError = terminalErr;
+      },
     });
-    syncWorldFromCodex();
-    syncSkills();
-    if (biomes) biomes.groundLink = codex.dispatches.has('ground-link');
-    compiledRealms.delete('surface-far');
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
-    setRealm(camera.position.y);
     return exteriorBundle();
-  }),
+  });
+  },
 );
 function ensureExterior() {
   return exteriorLoader();
@@ -2212,6 +2384,7 @@ function openArcadeCabinet(locationName, camTarget = null) {
 // The title and arcade render their own scene while the expedition stays frozen.
 function openTitle({ initial = false } = {}) {
   if (positionRestore.blocked || fade || !menu) return;
+  beginPendingAction();
   if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   if (!initial) savePosition();
   firstEntry = initial;
@@ -2279,6 +2452,7 @@ function parkVehicles() {
 
 function resetExpedition() {
   if (positionRestore.blocked || storage.writeLocked) return;
+  beginPendingAction();
   ui.closeAllOverlays();
   intro?.stop();
   dawn?.stop();
@@ -2391,7 +2565,8 @@ function startOperation() {
   const gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
   const fresh = !titleSummary();
-  const finishOp = () => withLastLight((ll) => {
+  const finishOp = (opGen) => withLastLight((ll) => {
+    if (!isCurrentAction(opGen)) return;
     if (ll.operation(codex).complete) {
       ui.openReceiver();
       return;
@@ -2414,7 +2589,7 @@ function startOperation() {
       canvas.focus();
       relock();
       ui.setHint(hintText());
-      return finishOp();
+      return finishOp(gen);
     };
     if (gear) return startFresh();
     return ensureExterior().then(startFresh, (err) => {
@@ -2422,7 +2597,7 @@ function startOperation() {
       ui.flash('Could not load surface systems — try again.');
     });
   }
-  return startExpedition('continue').then((started) => (started ? finishOp() : undefined));
+  return startExpedition('continue').then((started) => (started ? finishOp(pendingActionGen) : undefined));
 }
 
 function hearSignal(id) {
@@ -2509,7 +2684,7 @@ function signalGoals(id, flying) {
 
 async function startExpedition(kind) {
   if (positionRestore.blocked || storage.writeLocked) return false;
-  const gen = beginPendingAction();
+  let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind === 'continue' && (firstEntry || left);
@@ -2528,7 +2703,10 @@ async function startExpedition(kind) {
   if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
   if (startedFromTitle && !menu?.titleOpen) return false;
   firstEntry = false;
-  if (kind === 'new') resetExpedition();
+  if (kind === 'new') {
+    resetExpedition();
+    gen = pendingActionGen;
+  }
   if (kind === 'replay') {
     dawn.stop();
     summaryIn = 0;
@@ -3839,7 +4017,14 @@ async function build() {
       if (controls.mode === 'drive' || controls.mode === 'fly') controls.setMode('walk');
       if (controls.mode === 'sit') controls.standUp();
       for (const k of Object.keys(DEFAULTS)) apply(k, settings[k], { persist: false });
-      if (INTRO) { ui.togglePanel(false); ensureVault().then(() => intro.start(), () => controls.reset()); } // it all starts again
+      if (INTRO) {
+        ui.togglePanel(false);
+        const gen = beginPendingAction();
+        ensureVault().then(
+          () => { if (isCurrentAction(gen) && !fade && !menu?.titleOpen) intro.start(); },
+          () => { if (isCurrentAction(gen)) controls.reset(); },
+        );
+      } // it all starts again
       else if (controls.pos.y > ABOARD_AT) goTo('bay');
       else controls.reset();
     },
@@ -3895,7 +4080,10 @@ async function build() {
   // An erase means a new expedition began elsewhere: removing an already absent
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
-    if (erased && !speedrunActive) saveClearedExternally = true;
+    if (erased && !speedrunActive) {
+      saveClearedExternally = true;
+      beginPendingAction();
+    }
     if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
     syncWorldFromCodex();
     screenMgr?.markAllDirty();
@@ -4104,7 +4292,8 @@ async function build() {
   });
   document.getElementById('titleSound').onclick = toggleSound;
   document.getElementById('titleRun').onclick = () => {
-    const openPicker = (sr) => { if (menu?.titleOpen) sr.show('select'); };
+    const gen = beginPendingAction();
+    const openPicker = (sr) => { if (isCurrentAction(gen) && menu?.titleOpen) sr.show('select'); };
     if (skyRun) openPicker(skyRun);
     else ensureSkyRun().then(openPicker, (err) => {
       console.warn('Sky Run load failed:', err);
@@ -4353,7 +4542,10 @@ async function build() {
   // this tab's stale coordinates back on hide or close. Input here clears it.
   window.addEventListener('storage', (e) => {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
-    if (e.newValue === null) saveClearedExternally = true;
+    if (e.newValue === null) {
+      saveClearedExternally = true;
+      beginPendingAction();
+    }
     if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
   });
   const resumeSaving = () => { saveClearedExternally = false; };
