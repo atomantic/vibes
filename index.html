@@ -313,8 +313,8 @@
                     <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
                   </div>
                 </div>
-                <canvas id="galaxyCanvas" class="galaxy-canvas" aria-label="Interactive 3D Universe and Star System Map"></canvas>
-                <div class="galaxy-canvas-hint">Drag to orbit 3D starmap · Scroll to zoom · Click to lock route · Double-click to engage warp</div>
+                <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
+                <div id="galaxyCanvasHint" class="galaxy-canvas-hint">Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump</div>
               </div>
               <div class="galaxy-side">
                 <div id="galaxyInspect" class="hub-card galaxy-inspect"></div>
