@@ -79,6 +79,76 @@ check('binary PNG not gzipped', bin.status === 200 && !bin.headers['content-enco
 const headGz = await raw('HEAD /src/app.js HTTP/1.1', 'Accept-Encoding: gzip\r\n');
 check('HEAD with gzip has no body', status(headGz) === 200 && /\r\nContent-Encoding: gzip\r\n/i.test(headGz) && /\r\nVary: Accept-Encoding\r\n/i.test(headGz) && headGz.endsWith('\r\n\r\n'));
 
+// Conditional caching (ETag, Last-Modified, Cache-Control: no-cache, HTTP 304) and gzip buffer cache
+check(
+  '200 emits Cache-Control: no-cache, weak ETag, Last-Modified, and gzip Content-Length',
+  gz.headers['cache-control'] === 'no-cache'
+    && /^W\/"[0-9a-f]+-[0-9a-f]+"$/.test(gz.headers['etag'] || '')
+    && Boolean(gz.headers['last-modified'])
+    && Number(gz.headers['content-length']) === gz.body.length,
+);
+const gzRepeat = await req('/src/app.js', { 'Accept-Encoding': 'gzip' });
+check(
+  'gzip buffer cache reuses compressed payload with Content-Length',
+  gzRepeat.status === 200
+    && gzRepeat.headers['content-encoding'] === 'gzip'
+    && Number(gzRepeat.headers['content-length']) === gzRepeat.body.length
+    && gzRepeat.body.equals(gz.body),
+);
+// Regression guard: unchanged conditional GET must return HTTP 304, never 200.
+const notMod = await req('/src/app.js', { 'If-None-Match': gz.headers['etag'], 'Accept-Encoding': 'gzip' });
+check(
+  'matching If-None-Match returns 304 with empty body and required headers',
+  notMod.status === 304
+    && notMod.body.length === 0
+    && notMod.headers['etag'] === gz.headers['etag']
+    && notMod.headers['last-modified'] === gz.headers['last-modified']
+    && notMod.headers['cache-control'] === 'no-cache'
+    && notMod.headers['vary'] === 'Accept-Encoding',
+);
+const binNotMod = await req('/pixel.png', { 'If-None-Match': bin.headers['etag'] });
+check(
+  'non-compressible 304 omits Vary header',
+  binNotMod.status === 304 && binNotMod.body.length === 0 && !binNotMod.headers['vary'] && binNotMod.headers['etag'] === bin.headers['etag'],
+);
+const imsNotMod = await req('/src/app.js', { 'If-Modified-Since': gz.headers['last-modified'] });
+check('matching If-Modified-Since returns 304', imsNotMod.status === 304 && imsNotMod.body.length === 0);
+const inmOverridesIms = await req('/src/app.js', { 'If-None-Match': 'W/"0-0"', 'If-Modified-Since': gz.headers['last-modified'] });
+check('If-None-Match takes precedence over If-Modified-Since', inmOverridesIms.status === 200 && inmOverridesIms.body.toString('utf8') === jsBody);
+
+// Editing a file returns HTTP 200 with updated ETag and fresh gzipped content.
+const updatedJs = jsBody + 'export const edited = true;\n';
+writeFileSync(join(root, 'src', 'app.js'), updatedJs);
+const afterEdit = await req('/src/app.js', { 'If-None-Match': gz.headers['etag'], 'Accept-Encoding': 'gzip' });
+check(
+  'file edit invalidates ETag and gzip cache',
+  afterEdit.status === 200
+    && afterEdit.headers['etag'] !== gz.headers['etag']
+    && gunzipSync(afterEdit.body).toString('utf8') === updatedJs,
+);
+
+// Large files above gzipCacheMaxFileBytes still stream gzipped cleanly.
+const streamSrv = http.createServer(createHandler(root, { gzipCacheMaxFileBytes: 16 }));
+await new Promise((r) => streamSrv.listen(0, '127.0.0.1', r));
+const streamPort = streamSrv.address().port;
+const streamedGz = await new Promise((resolve, reject) => {
+  const r = http.request({ host: '127.0.0.1', port: streamPort, path: '/src/app.js', headers: { 'Accept-Encoding': 'gzip' } }, (res) => {
+    const chunks = [];
+    res.on('data', (c) => chunks.push(c));
+    res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+  });
+  r.on('error', reject);
+  r.end();
+});
+check(
+  'oversized compressible file streams gzipped cleanly',
+  streamedGz.status === 200
+    && streamedGz.headers['content-encoding'] === 'gzip'
+    && !streamedGz.headers['content-length']
+    && gunzipSync(streamedGz.body).toString('utf8') === updatedJs,
+);
+streamSrv.close();
+
 check('still alive', status(await raw('GET / HTTP/1.1')) === 200);
 check('missing file 404', status(await raw('GET /missing.js HTTP/1.1')) === 404);
 
@@ -124,7 +194,7 @@ await new Promise((resolve) => {
 await new Promise((r) => setTimeout(r, 20));
 check('survives client disconnect', status(await raw('GET / HTTP/1.1')) === 200);
 
-// Deterministic req.destroyed guards across lookup catch, post-lookup, and stream open.
+// Deterministic req.destroyed guards across lookup catch, post-lookup, gzip await, and stream open.
 const guardErrors = [];
 const guardHandler = createHandler(root, {
   onError: (s, p) => guardErrors.push([s, p]),
@@ -146,6 +216,17 @@ const resMissing = makeMockRes();
 guardHandler({ method: 'GET', url: '/missing-aborted.js', headers: {}, destroyed: true }, resMissing);
 const resFound = makeMockRes();
 guardHandler({ method: 'GET', url: '/index.html', headers: {}, destroyed: true }, resFound);
+let gzipChecks = 0;
+const resGzipDestroyed = makeMockRes();
+guardHandler(
+  {
+    method: 'GET',
+    url: '/src/app.js',
+    headers: { 'accept-encoding': 'gzip' },
+    get destroyed() { return ++gzipChecks >= 2; },
+  },
+  resGzipDestroyed,
+);
 let openDestroyed = false;
 const resOpen = makeMockRes(() => { openDestroyed = true; });
 guardHandler(
@@ -154,8 +235,8 @@ guardHandler(
 );
 await new Promise((r) => setTimeout(r, 40));
 check(
-  'req.destroyed skips response and error reporting',
-  !resMissing.wroteHead && !resFound.wroteHead && !resOpen.wroteHead && guardErrors.length === 0,
+  'req.destroyed skips response and error reporting across lookup, gzip await, and stream open',
+  !resMissing.wroteHead && !resFound.wroteHead && !resGzipDestroyed.wroteHead && !resOpen.wroteHead && guardErrors.length === 0,
 );
 
 // Default signature createHandler(root) without options still works.
