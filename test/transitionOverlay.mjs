@@ -159,7 +159,7 @@ const deferred = () => {
   const pack = new Pack(new Codex({ persist: false }));
   pack.add('ferrite', 30);
   pack.add('quartz', 30);
-  const busyHtml = packPage(pack, 'tech', null, 'beacon');
+  const busyHtml = packPage(pack, 'tech', null, { deploying: 'beacon' });
   assert.match(busyHtml, /data-deploy="beacon"[^>]*aria-busy="true"[^>]*disabled>Deploying…<\/button>/, 'packPage renders busy state for deploying Field Tech button');
 
   const modal = new MockEl('packModal');
@@ -174,6 +174,8 @@ const deferred = () => {
     pack,
     tab: 'tech',
     deploying: null,
+    notice: null,
+    confirmReplace: null,
     on: {
       deploy: () => {
         deployCalls++;
@@ -219,7 +221,7 @@ const deferred = () => {
   try {
     const failGate = deferred();
     const deployErrors = [];
-    view.deployError = null;
+    view.notice = null;
     view.on.deploy = () => failGate.promise;
     view.on.deployError = (err) => deployErrors.push(err);
 
@@ -237,9 +239,10 @@ const deferred = () => {
     assert.equal(btn.textContent, 'Deploy');
     assert.equal(drawCount, 1, 'open modal redraws after failure');
     assert.equal(deployErrors.length, 1, 'on.deployError invoked on rejection');
-    assert.match(view.deployError, /Could not deploy field tech/, 'actionable error recorded');
-    const errHtml = packPage(pack, 'tech', null, null, view.deployError);
-    assert.match(errHtml, /role="alert"[^>]*>Could not deploy field tech\. Try again\.<\/p>/, 'packPage renders actionable role="alert" deploy error');
+    assert.equal(view.notice?.tone, 'error', 'actionable error tone recorded on Pack notice');
+    assert.match(view.notice?.text ?? '', /Could not deploy field tech/, 'actionable error recorded');
+    const errHtml = packPage(pack, 'tech', null, { notice: view.notice });
+    assert.match(errHtml, /role="alert"><p>Could not deploy field tech\. Try again\.<\/p><\/div>/, 'packPage renders actionable role="alert" deploy error');
 
     // Immediate unawaited Promise.reject (matching DOM click handler + ActionLock sync-throw release)
     // is consumed cleanly without emitting unhandledRejection.

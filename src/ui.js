@@ -546,6 +546,10 @@ export class UI {
       handlers.onResetPos?.();
     });
     this.outsideBtn = this.$('outsideView');
+    this.outsideHint = this.$('outsideViewHint');
+    this._outsideState = null;
+    this.skillFeedback = this.$('skillFeedback');
+    this._skillRejectTimer = null;
     this.outsideBtn?.addEventListener('click', (e) => {
       if (e.detail > 0) this.outsideBtn.blur();
       handlers.onOutside?.();
@@ -803,50 +807,19 @@ export class UI {
     this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
     this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
     window.addEventListener('blur', () => this.releaseHeldTouch());
-    this.lampBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+    this._bindTap(this.lampBtn, () => {
       const on = this.handlers.onLamp?.();
       if (typeof on === 'boolean') this.setLampState(on);
     });
-    this.scanBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onScanPulse?.();
-    });
-    this.dashBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onDash?.();
-    });
-    this.slamBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onSlam?.();
-    });
-    this.ventBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onVent?.();
-    });
-    this.visorBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onVisor?.();
-    });
-    this.swapWeaponBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onSwapWeapon?.();
-    });
-    this.rollBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onRoll?.();
-    });
-    // Keyboard and screen-reader activation arrive as a click with no pointer press.
-    this.rollBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onRoll?.(); });
-    this.camBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      handlers.onCam?.();
-    });
-    this.camBtn?.addEventListener('click', (e) => { if (e.detail === 0) handlers.onCam?.(); });
-    this.actionBtn?.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this._action?.run();
-    });
+    this._bindTap(this.scanBtn, () => handlers.onScanPulse?.());
+    this._bindTap(this.dashBtn, () => handlers.onDash?.());
+    this._bindTap(this.slamBtn, () => handlers.onSlam?.());
+    this._bindTap(this.ventBtn, () => handlers.onVent?.());
+    this._bindTap(this.visorBtn, () => handlers.onVisor?.());
+    this._bindTap(this.swapWeaponBtn, () => handlers.onSwapWeapon?.());
+    this._bindTap(this.rollBtn, () => handlers.onRoll?.());
+    this._bindTap(this.camBtn, () => handlers.onCam?.());
+    this._bindTap(this.actionBtn, () => this._action?.run());
     this.setMode('walk');
 
     bindFaultActions();
@@ -1752,6 +1725,18 @@ export class UI {
     });
   }
 
+  _bindTap(btn, onTap) {
+    if (!btn) return;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      onTap();
+    });
+    // Keyboard and screen-reader activation arrive as a click with no pointer press.
+    btn.addEventListener('click', (e) => {
+      if (e.detail === 0) onTap();
+    });
+  }
+
   _bindHold(btn, onDown, onUp) {
     if (!btn) return () => {};
     let activeId = null;
@@ -2383,12 +2368,66 @@ export class UI {
     this.photoCount.textContent = `${count} ${count === 1 ? 'PHOTO' : 'PHOTOS'}`;
   }
 
-  setOutsideState(enabled, active) {
+  setOutsideState(enabled, active, disabledReason = '') {
     if (!this.outsideBtn) return;
     const wantDisabled = !enabled;
-    if (this.outsideBtn.disabled !== wantDisabled) this.outsideBtn.disabled = wantDisabled;
     const label = active ? 'Back inside' : 'Outside view';
+    const hint = wantDisabled ? (disabledReason || 'Available while walking aboard the Shearwater.') : '';
+    const prev = this._outsideState;
+    if (prev && prev.disabled === wantDisabled && prev.label === label && prev.hint === hint) return;
+    this._outsideState = { disabled: wantDisabled, label, hint };
+    if (this.outsideBtn.disabled !== wantDisabled) this.outsideBtn.disabled = wantDisabled;
     if (this.outsideBtn.textContent !== label) this.outsideBtn.textContent = label;
+    if (wantDisabled) {
+      if (this.outsideBtn.title !== hint) this.outsideBtn.title = hint;
+    } else if (this.outsideBtn.title || this.outsideBtn.getAttribute?.('title')) {
+      if (this.outsideBtn.removeAttribute) this.outsideBtn.removeAttribute('title');
+      else this.outsideBtn.title = '';
+    }
+    if (this.outsideHint) {
+      if (this.outsideHint.hidden !== !wantDisabled) this.outsideHint.hidden = !wantDisabled;
+      if (hint && this.outsideHint.textContent !== hint) this.outsideHint.textContent = hint;
+    }
+  }
+
+  showSkillFeedback(message, { skillId = '' } = {}) {
+    if (this.skillFeedback) {
+      const text = message ? String(message) : '';
+      this.skillFeedback.textContent = text;
+      this.skillFeedback.hidden = !text;
+    }
+    if (this._skillRejectTimer) {
+      clearTimeout(this._skillRejectTimer);
+      this._skillRejectTimer = null;
+    }
+    const grid = this.$('skillTreeGrid');
+    if (!grid) return;
+    const nodes = Array.from(grid.querySelectorAll('.skill-node'));
+    for (const el of nodes) el.classList.remove('is-rejected');
+    if (!skillId) return;
+    const target = nodes.find((el) => el.dataset?.skillId === skillId);
+    if (!target) return;
+    void target.offsetWidth;
+    target.classList.add('is-rejected');
+    this._skillRejectTimer = setTimeout(() => {
+      target.classList.remove('is-rejected');
+      this._skillRejectTimer = null;
+    }, 450);
+  }
+
+  clearSkillFeedback() {
+    if (this._skillRejectTimer) {
+      clearTimeout(this._skillRejectTimer);
+      this._skillRejectTimer = null;
+    }
+    if (this.skillFeedback) {
+      this.skillFeedback.textContent = '';
+      this.skillFeedback.hidden = true;
+    }
+    const grid = this.$('skillTreeGrid');
+    if (grid) {
+      grid.querySelectorAll('.skill-node.is-rejected').forEach((el) => el.classList.remove('is-rejected'));
+    }
   }
 
   resetTouchButtons() {
@@ -2762,6 +2801,7 @@ export class UI {
         });
       }
     }
+    this._syncHubBodyFade?.();
   }
 
   setCockpitHud(data) {
@@ -3031,6 +3071,8 @@ export class UI {
           this._syncHubBodyFade();
         });
       }
+    } else {
+      this.clearSkillFeedback();
     }
     this._syncHubExpanded();
     this._notifyModal();

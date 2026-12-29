@@ -11,6 +11,8 @@ export function createWarmupQueue({
   maxObjects = 256,
   idleTimeoutMs = 32,
   onError = null,
+  onDone = null,
+  onCancel = null,
   raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null,
   cancelRaf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null,
   ric = typeof requestIdleCallback === 'function' ? requestIdleCallback : null,
@@ -50,6 +52,7 @@ export function createWarmupQueue({
     clearHandles();
     active = false;
     cancelled = true;
+    onCancel?.();
   }
 
   function advanceSkippable() {
@@ -61,6 +64,14 @@ export function createWarmupQueue({
       }
       break;
     }
+  }
+
+  function hasStageFor(realmKey) {
+    if (!realmKey || compiledRealms?.has(realmKey)) return false;
+    for (let i = index; i < stages.length; i++) {
+      if (stages[i]?.realmKey === realmKey) return true;
+    }
+    return false;
   }
 
   function scheduleNext() {
@@ -95,7 +106,14 @@ export function createWarmupQueue({
       rafHandle = raf(() => {
         rafHandle = 0;
         if (gen !== generation || !active || cancelled) return;
-        if (shouldDefer()) {
+        advanceSkippable();
+        if (index >= stages.length) {
+          active = false;
+          done = true;
+          onDone?.();
+          return;
+        }
+        if (shouldDefer(stages[index])) {
           scheduleNext();
           return;
         }
@@ -107,37 +125,38 @@ export function createWarmupQueue({
   }
 
   function executeSlice(sliceBudgetMs) {
-    if (!active || done || cancelled) return;
+    if (!active || done || cancelled) return false;
     if (!shouldContinue()) {
       cancel();
-      return;
-    }
-    if (shouldDefer()) {
-      scheduleNext();
-      return;
+      return false;
     }
     advanceSkippable();
     if (index >= stages.length) {
       active = false;
       done = true;
-      return;
+      onDone?.();
+      return false;
     }
 
     const stage = stages[index];
+    if (shouldDefer(stage)) {
+      scheduleNext();
+      return false;
+    }
     sliceRan = true;
     slices++;
-    let stageDone = true;
+    let stageDone;
     try {
       stageDone = stage.step({ budgetMs: sliceBudgetMs, maxObjects, now }) !== false;
     } catch (err) {
       cancel();
       onError?.(err);
-      return;
+      return false;
     }
 
     if (!active || cancelled || !shouldContinue()) {
       cancel();
-      return;
+      return false;
     }
 
     if (stageDone) {
@@ -149,10 +168,12 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
-      return;
+      onDone?.();
+      return true;
     }
 
     scheduleNext();
+    return true;
   }
 
   function start() {
@@ -167,9 +188,17 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
     scheduleNext();
+  }
+
+  function stepSync() {
+    if (!active || done || cancelled) return false;
+    generation++;
+    clearHandles();
+    return executeSlice(budgetMs);
   }
 
   function consumeSliceRan() {
@@ -181,6 +210,8 @@ export function createWarmupQueue({
   return {
     start,
     cancel,
+    stepSync,
+    hasStageFor,
     consumeSliceRan,
     get active() { return active; },
     get done() { return done; },

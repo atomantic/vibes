@@ -159,6 +159,22 @@ export function skillState(codex, skillId) {
   return prog.availablePoints > 0 ? 'available' : 'need-sp';
 }
 
+export function skillUnlockBlockReason(codex, skillId) {
+  const s = SKILL_BY_ID[skillId];
+  if (!s) return '';
+  const state = skillState(codex, skillId);
+  if (state === 'locked') {
+    const req = s.requires ? SKILL_BY_ID[s.requires] : null;
+    return req
+      ? `Unlock ${req.name} first to unlock ${s.name}.`
+      : `Unlock the previous tier first to unlock ${s.name}.`;
+  }
+  if (state === 'need-sp') {
+    return `Need 1 skill point to unlock ${s.name}. Earn XP from visor scans, surveys, or milestones.`;
+  }
+  return '';
+}
+
 export function unlockSkill(codex, skillId) {
   if (!codex || skillState(codex, skillId) !== 'available') return false;
   return codex.unlockSkill(skillId);

@@ -7,6 +7,8 @@ import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
 import { frameArt, itemArt } from './packArt.js';
 
 const TABS = { cargo: 'Cargo', armory: 'Armory', bench: 'Workbench', refine: 'Refinery', tech: 'Deploy' };
+const UNDO_MS = 8000;
+const DEFAULT_MAX_DEPLOY = 12;
 const LOCKER_HINTS = {
   multitool: 'At the foot of the airlock ramp.',
   jetpack: '40 m north of the mining beam locker.',
@@ -49,18 +51,24 @@ function costList(pack, cost) {
   }).join('');
 }
 
-function recipe(pack, kind, id, deploying = null) {
+function recipe(pack, kind, id, deployCtx = null, deploying = null) {
   const upgrade = kind === 'build', batch = kind === 'refine';
   const data = upgrade ? UPGRADES[id] : batch ? REFINERY[id] : TECH_RECIPES[id];
-  const blocked = upgrade ? pack.blocked(id) : batch ? pack.refineBlocked(id)
-    : Object.entries(data.cost).some(([item, n]) => pack.count(item) < n) ? 'cost' : null;
+  const envBlocked = !upgrade && !batch && Boolean(deployCtx?.reason);
+  const blocked = envBlocked ? 'env'
+    : upgrade ? pack.blocked(id)
+      : batch ? pack.refineBlocked(id)
+        : Object.entries(data.cost).some(([item, n]) => pack.count(item) < n) ? 'cost' : null;
   const isDeploying = kind === 'deploy' && deploying === id;
   const reason = { cost: 'Need parts', limit: 'At limit', full: 'Pack full', built: 'Installed' };
   const name = batch ? `${ITEMS[id].name} ×${data.n}` : data.name;
   const badge = upgrade ? data.needs ?? (id === 'frame' ? 'cargo' : 'shield') : id;
   const color = batch ? ITEMS[id].color : upgrade ? '#96f0ee' : `#${data.color.toString(16).padStart(6, '0')}`;
   const desc = batch ? (ITEMS[id].limit ? ITEMS[id].desc : `${pack.count(id)} in pack · ${ITEMS[id].from}`) : data.desc ?? data.note;
-  const action = isDeploying ? 'Deploying…' : blocked ? reason[blocked] : upgrade ? 'Build' : batch ? 'Refine' : 'Deploy';
+  const action = isDeploying ? 'Deploying…'
+    : envBlocked ? (deployCtx.reasonLabel || 'Surface only')
+      : blocked ? reason[blocked]
+        : upgrade ? 'Build' : batch ? 'Refine' : 'Deploy';
   const busyAttr = isDeploying ? ' aria-busy="true"' : '';
   return `<article class="kit-recipe ${blocked === 'built' ? 'installed' : ''}" style="--swatch:${color}">
     <div class="kit-symbol">${batch ? itemArt(id) : glyph(badge)}</div>
@@ -71,7 +79,42 @@ function recipe(pack, kind, id, deploying = null) {
   </article>`;
 }
 
-function cargo(pack, focus) {
+function noticeStrip(tab, state = {}) {
+  const { undo, notice, confirmReplace, deploy } = state;
+  if (tab === 'tech' && confirmReplace) {
+    const dist = Number.isFinite(confirmReplace.dist) ? ` (${confirmReplace.dist} m away)` : '';
+    const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+    const lead = confirmReplace.stale
+      ? `Deployed roster changed (${maxItems} / ${maxItems}). Replace current oldest`
+      : `${maxItems} / ${maxItems} deployed. Replace oldest`;
+    return `<div class="kit-notice warn" role="alert">
+      <p>${lead} <b>${confirmReplace.oldName}</b>${dist} with <b>${confirmReplace.newName}</b>?</p>
+      <div class="kit-notice-actions">
+        <button type="button" class="kit-action kit-drop" data-deploy-replace="${confirmReplace.kind}">Replace oldest</button>
+        <button type="button" class="kit-action kit-ghost" data-deploy-cancel="1">Cancel</button>
+      </div>
+    </div>`;
+  }
+  if (notice?.text) {
+    const tone = notice.tone || 'warn';
+    const role = tone === 'info' ? 'status' : 'alert';
+    return `<div class="kit-notice ${tone}" role="${role}"><p>${notice.text}</p></div>`;
+  }
+  if (undo && ITEMS[undo.item]) {
+    return `<div class="kit-notice info" role="status">
+      <p>Dropped <b>${undo.n} ${ITEMS[undo.item].name}</b> from Cargo</p>
+      <div class="kit-notice-actions">
+        <button type="button" class="kit-action kit-undo" data-undo-drop="1">Undo</button>
+      </div>
+    </div>`;
+  }
+  if (tab === 'tech' && deploy?.reason && deploy.reasonDetail) {
+    return `<div class="kit-notice warn" role="status"><p>${deploy.reasonDetail}</p></div>`;
+  }
+  return '';
+}
+
+function cargo(pack, focus, confirmDrop = null) {
   const slots = pack.slots, stack = slots[focus], frame = equippedFrame(pack.codex);
   const total = Math.max(slots.length, pack.capacity);
   const cells = Array.from({ length: total }, (_, i) => {
@@ -91,13 +134,23 @@ function cargo(pack, focus) {
     </article>`;
   }).join('');
   const over = slots.length > pack.capacity;
+  const confirming = Boolean(
+    stack && confirmDrop && confirmDrop.slot === focus && confirmDrop.id === stack.id && confirmDrop.n === stack.n,
+  );
   return `<div class="kit-columns">
     <section><h3>Cargo <small>${slots.length} / ${pack.capacity} slots${pack.shipCargoBonus ? ` · +${pack.shipCargoBonus} from ship` : ''}</small></h3>
       ${over ? '<p class="kit-short">Over capacity. Fit a larger ship or free a slot.</p>' : ''}
       <ul class="pack-grid">${cells}</ul>
       ${stack ? `<div class="kit-inspect" style="--swatch:${ITEMS[stack.id].color}">
-        <div><h4>${ITEMS[stack.id].name} · ${pack.count(stack.id)} total</h4><p>${ITEMS[stack.id].desc}</p><small>${ITEMS[stack.id].from}</small></div>
-        <button type="button" class="kit-action kit-drop" data-drop="${stack.id}" data-n="${stack.n}">Drop ${stack.n}</button></div>` :
+        <div class="kit-inspect-head"><h4>${ITEMS[stack.id].name} · ${pack.count(stack.id)} total</h4><small>${ITEMS[stack.id].from}</small></div>
+        <p>${ITEMS[stack.id].desc}</p>
+        <div class="kit-inspect-actions">
+          ${stack.n > 10 ? `<button type="button" class="kit-action kit-outline" data-drop-part="${stack.id}" data-n="10">Drop 10</button>` : ''}
+          ${confirming
+            ? `<button type="button" class="kit-action kit-drop" data-drop-confirm="${stack.id}" data-n="${stack.n}">Confirm drop ${stack.n}</button>
+               <button type="button" class="kit-action kit-ghost" data-drop-cancel="1">Cancel</button>`
+            : `<button type="button" class="kit-action kit-drop" data-drop="${stack.id}" data-n="${stack.n}">Drop ${stack.n}</button>`}
+        </div></div>` :
       `<p class="kit-hint">${slots.length ? 'Select a stack to inspect or drop it.' : 'Open salvage pods or mine crystal clusters to fill your pack.'}</p>`}
       ${!pack.built('frame') ? recipe(pack, 'build', 'frame') : ''}
     </section>
@@ -143,21 +196,46 @@ function armory(pack, selected) {
     </article></div>`;
 }
 
-function recipes(pack, tab, deploying = null, deployError = null) {
+function recipes(pack, tab, deployCtx = null, deploying = null) {
   const [catalog, kind, heading, detail] = {
     bench: [UPGRADES, 'build', 'Suit upgrades', 'Spend resources to install permanent upgrades. Track a missing tool to mark its locker.'],
     refine: [REFINERY, 'refine', 'Field refinery', 'Trade spare ore for materials or make emergency supplies. Carry up to two Life Cells and two Hull Patches.'],
-    tech: [TECH_RECIPES, 'deploy', 'Field tech', 'Deploy outside on Serath. Placing more than twelve devices replaces the oldest one.'],
+    tech: [TECH_RECIPES, 'deploy', 'Field tech', 'Deploy outside on Serath. Dismantle active tech below or confirm replacing the oldest device at cap.'],
   }[tab];
-  const errBanner = tab === 'tech' && deployError ? `<p class="kit-short" role="alert">${deployError}</p>` : '';
-  return `<h3>${heading}</h3><p class="kit-hint">${detail}</p>${errBanner}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deploying)).join('')}</div>`;
+  const items = deployCtx?.items ?? [];
+  const maxItems = deployCtx?.maxItems ?? DEFAULT_MAX_DEPLOY;
+  const atCap = items.length >= maxItems;
+  const counter = tab === 'tech' ? ` <small class="${atCap ? 'kit-short' : ''}">${items.length} / ${maxItems} deployed</small>` : '';
+  const roster = tab === 'tech' ? `<section class="kit-deployed-section" aria-labelledby="kitDeployedHeading">
+    <h3 id="kitDeployedHeading">Deployed tech <small class="${atCap ? 'kit-short' : ''}">${items.length} / ${maxItems}</small></h3>
+    ${items.length ? `<div class="kit-roster">${items.map((item, idx) => {
+      const spec = TECH_RECIPES[item.kind];
+      if (!spec) return '';
+      const color = `#${spec.color.toString(16).padStart(6, '0')}`;
+      const dist = deployCtx?.playerPos && item.pos
+        ? `${Math.round(Math.hypot(deployCtx.playerPos.x - item.pos.x, deployCtx.playerPos.z - item.pos.z))} m away`
+        : 'On Serath';
+      const tag = idx === 0 && atCap ? ' <span class="kit-oldest">Oldest</span>' : '';
+      return `<article class="kit-deployed" style="--swatch:${color}">
+        <div class="kit-symbol">${glyph(item.kind)}</div>
+        <div class="kit-info"><h4>${spec.name}${tag}</h4><p>${dist}</p></div>
+        <button type="button" class="kit-action kit-drop" data-dismantle="${item.id}" aria-label="Dismantle ${spec.name}">Dismantle</button>
+      </article>`;
+    }).join('')}</div>` : '<p class="kit-hint">No field tech deployed on Serath yet.</p>'}
+  </section>` : '';
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
-export function packPage(pack, tab, selected, deploying = null, deployError = null) {
+export function packPage(pack, tab, selected, state = {}) {
   const nav = Object.entries(TABS).map(([id, label]) =>
     `<button type="button" data-pack-tab="${id}" aria-pressed="${id === tab}">${glyph(id)} ${label}</button>`).join('');
-  const content = tab === 'cargo' ? cargo(pack, selected) : tab === 'armory' ? armory(pack, selected) : recipes(pack, tab, deploying, deployError);
-  return `<div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div><div class="kit-page">${content}</div>`;
+  const content = tab === 'cargo'
+    ? cargo(pack, selected, state.confirmDrop)
+    : tab === 'armory'
+      ? armory(pack, selected)
+      : recipes(pack, tab, state.deploy, state.deploying ?? null);
+  const notice = noticeStrip(tab, state);
+  return `<div class="kit-sticky"><div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div>${notice}</div><div class="kit-page">${content}</div>`;
 }
 
 export class PackView {
@@ -166,8 +244,13 @@ export class PackView {
     this.pack = pack;
     this.on = on;
     this.tab = 'cargo';
+    this.selected = null;
     this.deploying = null;
-    this.deployError = null;
+    this.confirmDrop = null;
+    this.confirmReplace = null;
+    this.undo = null;
+    this.notice = null;
+    this._undoTimer = null;
     this.summary = document.createElement('div');
     this.summary.className = 'kit-summary';
     this.summary.setAttribute('role', 'status');
@@ -186,16 +269,134 @@ export class PackView {
 
   open() {
     this.selected = null;
-    this.deployError = null;
+    this.confirmDrop = null;
+    this.confirmReplace = null;
+    this.notice = null;
+    if (this.tab === 'tech') this.on.loadDeploy?.();
     this.draw();
     this.body.scrollTop = 0;
-    this.body.querySelector('[data-pack-tab][aria-pressed="true"]').focus({ preventScroll: true });
+    this.body.querySelector('[data-pack-tab][aria-pressed="true"]')?.focus({ preventScroll: true });
   }
 
-  showDeployError(message) {
-    this.deployError = message || null;
-    if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+  showNotice(text, tone = 'warn') {
+    this.notice = text ? { text, tone } : null;
+    this.draw();
+  }
+
+  clearUndo() {
+    clearTimeout(this._undoTimer);
+    this._undoTimer = null;
+    this.undo = null;
+  }
+
+  _undoToken() {
+    const codex = this.pack?.codex;
+    if (!codex) return null;
+    return { epoch: codex._epoch ?? 0, expedition: codex._expedition ?? null };
+  }
+
+  _isUndoValid(undo = this.undo) {
+    if (!undo) return false;
+    const codex = this.pack?.codex;
+    if (!codex || !undo.tx) return true;
+    return (codex._epoch ?? 0) === undo.tx.epoch && (codex._expedition ?? null) === undo.tx.expedition;
+  }
+
+  promptDeployReplace(kind, { stale = false } = {}) {
+    const deploy = this.on.deployState?.();
+    const items = deploy?.items ?? [];
+    const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+    if (items.length < maxItems) {
+      this.confirmReplace = null;
       this.draw();
+      return false;
+    }
+    const oldest = items[0];
+    const dist = deploy?.playerPos && oldest?.pos
+      ? Math.round(Math.hypot(deploy.playerPos.x - oldest.pos.x, deploy.playerPos.z - oldest.pos.z))
+      : null;
+    this.confirmReplace = {
+      kind,
+      oldId: oldest?.id ?? null,
+      oldName: TECH_RECIPES[oldest?.kind]?.name ?? 'oldest device',
+      newName: TECH_RECIPES[kind]?.name ?? kind,
+      dist,
+      stale,
+    };
+    this.notice = null;
+    this.draw();
+    this.body.querySelector('[data-deploy-replace]')?.focus({ preventScroll: true });
+    return true;
+  }
+
+  _dropAndOfferUndo(item, n, focusSelector) {
+    this.confirmDrop = null;
+    this.notice = null;
+    const rawDropped = this.on.drop ? this.on.drop(item, n) : this.pack.drop(item, n);
+    const dropped = Number.isInteger(rawDropped) && rawDropped > 0 ? rawDropped : 0;
+    if (this.selected !== null && !this.pack.slots[this.selected]) this.selected = null;
+    if (dropped > 0) {
+      this.clearUndo();
+      this.undo = { item, n: dropped, tx: this._undoToken() };
+      this._undoTimer = setTimeout(() => {
+        this.clearUndo();
+        if (!this.body.closest('.codex-modal')?.hidden) this.draw();
+      }, UNDO_MS);
+    } else if (this.undo && !this._isUndoValid()) {
+      this.clearUndo();
+    }
+    this.draw();
+    if (focusSelector) this.body.querySelector(focusSelector)?.focus({ preventScroll: true });
+  }
+
+  _runDeploy(button, kind, opts = undefined) {
+    if (this.deploying) return;
+    this.notice = null;
+    let res;
+    try {
+      res = opts === undefined ? this.on.deploy(kind) : this.on.deploy(kind, opts);
+    } catch (err) {
+      console.warn('Field tech deploy failed:', err);
+      this.notice = { tone: 'error', text: 'Could not deploy field tech. Try again.' };
+      this.on.deployError?.(err);
+      if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+        this.draw();
+      }
+      return;
+    }
+    if (res && typeof res.then === 'function') {
+      const origLabel = button.textContent;
+      const origAriaLabel = button.getAttribute('aria-label');
+      this.deploying = kind;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'Deploying…';
+      return Promise.resolve(res).then(
+        (result) => {
+          if (result === 'cap' || result === 'stale' || result?.stale) {
+            this.promptDeployReplace(kind, { stale: true });
+          }
+        },
+        (err) => {
+          console.warn('Field tech deploy failed:', err);
+          this.notice = { tone: 'error', text: 'Could not deploy field tech. Try again.' };
+          this.on.deployError?.(err);
+        },
+      ).finally(() => {
+        this.deploying = null;
+        if (button.isConnected) {
+          button.removeAttribute('aria-busy');
+          button.textContent = origLabel;
+          if (origAriaLabel !== null) button.setAttribute('aria-label', origAriaLabel);
+          button.disabled = false;
+        }
+        if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+          this.draw();
+        }
+      });
+    }
+    if (res === 'cap' || res === 'stale' || res?.stale) {
+      this.promptDeployReplace(kind, { stale: true });
     }
   }
 
@@ -206,66 +407,82 @@ export class PackView {
       this.open();
     } else if (d.slot !== undefined || d.frameId) {
       this.selected = d.frameId || Number(d.slot);
+      this.confirmDrop = null;
       this.draw(button);
       const detail = body.querySelector(d.frameId ? '.kit-hero' : '.kit-inspect');
       // A second confirm equips the inspected frame. Geometric navigation
       // alone can land back on a tab when a card sits far from Equip.
-      if (d.frameId) detail.querySelector('[data-equip]:enabled')?.focus({ preventScroll: true });
-      if (detail.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) detail.scrollIntoView({ block: 'nearest' });
+      if (d.frameId) detail?.querySelector('[data-equip]:enabled')?.focus({ preventScroll: true });
+      if (detail && detail.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) detail.scrollIntoView({ block: 'nearest' });
     } else if (d.locate) on.trackLocker(d.locate);
     else if (d.build) on.build(d.build);
     else if (d.deploy) {
       if (this.deploying) return;
-      this.deployError = null;
-      let res;
-      try {
-        res = on.deploy(d.deploy);
-      } catch (err) {
-        console.warn('Field tech deploy failed:', err);
-        this.deployError = 'Could not deploy field tech. Try again.';
-        on.deployError?.(err);
-        if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
-          this.draw();
-        }
+      const deploy = on.deployState?.();
+      const items = deploy?.items ?? [];
+      const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+      if (items.length >= maxItems) {
+        this.promptDeployReplace(d.deploy);
+      } else {
+        this.confirmReplace = null;
+        return this._runDeploy(button, d.deploy);
+      }
+    } else if (d.deployReplace) {
+      if (this.deploying) return;
+      const kind = d.deployReplace;
+      const expectedOldestId = this.confirmReplace?.oldId ?? null;
+      this.confirmReplace = null;
+      return this._runDeploy(button, kind, { replaceOldest: true, expectedOldestId });
+    } else if (d.deployCancel) {
+      const kind = this.confirmReplace?.kind;
+      this.confirmReplace = null;
+      this.draw();
+      if (kind) body.querySelector(`[data-deploy="${kind}"]:not(:disabled)`)?.focus({ preventScroll: true });
+    } else if (d.dismantle) {
+      this.confirmReplace = null;
+      on.dismantle?.(d.dismantle);
+      this.draw();
+      (body.querySelector('[data-dismantle]') ?? body.querySelector('[data-pack-tab][aria-pressed="true"]'))?.focus({ preventScroll: true });
+    } else if (d.drop) {
+      this.confirmDrop = { slot: this.selected, id: d.drop, n: Number(d.n) };
+      this.draw();
+      body.querySelector('[data-drop-confirm]')?.focus({ preventScroll: true });
+    } else if (d.dropCancel) {
+      this.confirmDrop = null;
+      this.draw();
+      body.querySelector('[data-drop]')?.focus({ preventScroll: true });
+    } else if (d.dropConfirm) {
+      this._dropAndOfferUndo(d.dropConfirm, Number(d.n), '[data-undo-drop]');
+    } else if (d.dropPart) {
+      this._dropAndOfferUndo(d.dropPart, Number(d.n), `[data-drop-part="${d.dropPart}"], [data-undo-drop]`);
+    } else if (d.undoDrop) {
+      const undo = this.undo;
+      if (!undo) return;
+      this.clearUndo();
+      if (!this._isUndoValid(undo)) {
+        this.notice = { tone: 'warn', text: 'Undo expired — expedition save changed.' };
+        this.draw();
         return;
       }
-      if (res && typeof res.then === 'function') {
-        const origLabel = button.textContent;
-        const origAriaLabel = button.getAttribute('aria-label');
-        this.deploying = d.deploy;
-        button.disabled = true;
-        button.setAttribute('aria-busy', 'true');
-        button.textContent = 'Deploying…';
-        return Promise.resolve(res).then(
-          undefined,
-          (err) => {
-            console.warn('Field tech deploy failed:', err);
-            this.deployError = 'Could not deploy field tech. Try again.';
-            on.deployError?.(err);
-          },
-        ).finally(() => {
-          this.deploying = null;
-          if (button.isConnected) {
-            button.removeAttribute('aria-busy');
-            button.textContent = origLabel;
-            if (origAriaLabel !== null) button.setAttribute('aria-label', origAriaLabel);
-            button.disabled = false;
-          }
-          if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
-            this.draw();
-          }
-        });
-      }
-    }
-    else if (d.drop) {
-      this.selected = null;
-      on.drop(d.drop, Number(d.n));
+      const res = on.undoDrop
+        ? on.undoDrop(undo.item, undo.n, undo.tx)
+        : typeof pack.restoreDrop === 'function'
+          ? pack.restoreDrop(undo.item, undo.n, undo.tx)
+          : { restored: pack.add(undo.item, undo.n), expired: false };
+      const expired = Boolean(res && typeof res === 'object' && res.expired);
+      const restored = typeof res === 'number' ? res : (res?.restored ?? 0);
+      const name = ITEMS[undo.item]?.name ?? undo.item;
+      if (expired) this.notice = { tone: 'warn', text: 'Undo expired — expedition save changed.' };
+      else if (restored === undo.n) this.notice = { tone: 'info', text: `Restored ${restored} ${name} to Cargo.` };
+      else if (restored > 0) this.notice = { tone: 'warn', text: `Restored ${restored} of ${undo.n} ${name} — pack is full.` };
+      else this.notice = { tone: 'warn', text: `Pack is full — could not restore ${name}.` };
+      this.draw();
     } else if (d.equip) equipFrame(pack, d.equip);
     else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 
   draw(previous) {
-    const { pack, body, tab } = this;
+    const { pack, body, tab, on } = this;
     const focused = previous ?? (body.contains(document.activeElement) ? document.activeElement : null);
     const key = focused?.getAttributeNames().find((k) => k.startsWith('data-'));
     const y = body.scrollTop;
@@ -274,7 +491,35 @@ export class PackView {
     this.summary.innerHTML = `<span>${itemArt('cell')}${cells} <small>${cells === 1 ? 'Cell' : 'Cells'}</small></span>
       <span>${itemArt('patch')}${patches} <small>${patches === 1 ? 'Patch' : 'Patches'}</small></span>
       <span class="${count >= pack.capacity ? 'kit-short' : ''}">${glyph('cargo')}${count}/${pack.capacity}</span>`;
-    body.innerHTML = packPage(pack, tab, this.selected, this.deploying, this.deployError);
+    if (this.undo && !this._isUndoValid()) this.clearUndo();
+    const deploy = tab === 'tech' ? on.deployState?.() ?? null : null;
+    if (this.confirmReplace) {
+      const items = deploy?.items ?? [];
+      const maxItems = deploy?.maxItems ?? DEFAULT_MAX_DEPLOY;
+      if (!deploy || items.length < maxItems) {
+        this.confirmReplace = null;
+      } else if (this.confirmReplace.oldId != null && items[0]?.id !== this.confirmReplace.oldId) {
+        const oldest = items[0];
+        const dist = deploy?.playerPos && oldest?.pos
+          ? Math.round(Math.hypot(deploy.playerPos.x - oldest.pos.x, deploy.playerPos.z - oldest.pos.z))
+          : null;
+        this.confirmReplace = {
+          ...this.confirmReplace,
+          oldId: oldest?.id ?? null,
+          oldName: TECH_RECIPES[oldest?.kind]?.name ?? 'oldest device',
+          dist,
+          stale: true,
+        };
+      }
+    }
+    body.innerHTML = packPage(pack, tab, this.selected, {
+      confirmDrop: this.confirmDrop,
+      confirmReplace: this.confirmReplace,
+      undo: this.undo,
+      notice: this.notice,
+      deploy,
+      deploying: this.deploying,
+    });
     body.scrollTop = y;
     if (key) {
       // The pack refreshes synchronously after a transaction. Keep focus on
@@ -282,7 +527,7 @@ export class PackView {
       const same = body.querySelector(`[${key}="${focused.getAttribute(key)}"]:not(:disabled)`);
       const source = body.querySelector('.kit-choices [aria-pressed="true"]') ??
         body.querySelector('[data-pack-tab][aria-pressed="true"]');
-      (same ?? source).focus({ preventScroll: true });
+      (same ?? source)?.focus({ preventScroll: true });
     }
   }
 }
