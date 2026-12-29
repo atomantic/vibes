@@ -6,14 +6,20 @@ import { join } from 'node:path';
 
 export const DEFAULT_FAILURE_SCREENSHOT_MS = 15000;
 export const MAX_GITHUB_ANNOTATIONS = 10;
-export const E2E_SUITES = ['speedrun', 'lifecycle', 'touch', 'skyrun', 'startup-fault'];
+export const E2E_SUITES = ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch', 'skyrun', 'startup-fault'];
 const VALID_SUITE_SET = new Set(E2E_SUITES);
+const SUITE_ALIASES = {
+  lifecycle: ['lifecycle-core', 'lifecycle-recovery'],
+};
+const VALID_SUITE_HINT = `all, lifecycle, ${E2E_SUITES.join(', ')}`;
 const MAX_SUMMARY_ITEMS = 50;
 
 /**
  * Parses `--suite <value>` / `--suite=<value>` CLI arguments with an `E2E_SUITE`
  * environment variable fallback. Supports `all` (default) or a comma-separated
- * list of suite names (`speedrun`, `lifecycle`, `touch`, `skyrun`, `startup-fault`).
+ * list of suite names (`speedrun`, `lifecycle-core`, `lifecycle-recovery`,
+ * `touch`, `skyrun`, `startup-fault`, plus `lifecycle` as a convenience alias
+ * for `lifecycle-core,lifecycle-recovery`).
  */
 export function parseSuiteSelection(argv = [], env = {}) {
   const rawTokens = [];
@@ -22,13 +28,13 @@ export function parseSuiteSelection(argv = [], env = {}) {
     if (arg === '--suite') {
       const next = argv[++i];
       if (!next || next.startsWith('--')) {
-        throw new Error(`--suite requires a value (all or comma-separated: ${E2E_SUITES.join(', ')})`);
+        throw new Error(`--suite requires a value (${VALID_SUITE_HINT})`);
       }
       rawTokens.push(next);
     } else if (arg.startsWith('--suite=')) {
       const value = arg.slice('--suite='.length);
       if (!value.trim()) {
-        throw new Error(`--suite requires a value (all or comma-separated: ${E2E_SUITES.join(', ')})`);
+        throw new Error(`--suite requires a value (${VALID_SUITE_HINT})`);
       }
       rawTokens.push(value);
     }
@@ -48,27 +54,24 @@ export function parseSuiteSelection(argv = [], env = {}) {
     const parts = token.split(',').map((s) => s.trim().toLowerCase());
     for (const part of parts) {
       if (!part) {
-        throw new Error(`Invalid empty suite in --suite value "${token}" (valid: all, ${E2E_SUITES.join(', ')})`);
+        throw new Error(`Invalid empty suite in --suite value "${token}" (valid: ${VALID_SUITE_HINT})`);
       }
       if (part === 'all') {
         includeAll = true;
+      } else if (SUITE_ALIASES[part]) {
+        for (const expanded of SUITE_ALIASES[part]) {
+          if (!names.includes(expanded)) names.push(expanded);
+        }
       } else if (VALID_SUITE_SET.has(part)) {
         if (!names.includes(part)) names.push(part);
       } else {
-        throw new Error(`Unknown E2E suite "${part}" (valid: all, ${E2E_SUITES.join(', ')})`);
+        throw new Error(`Unknown E2E suite "${part}" (valid: ${VALID_SUITE_HINT})`);
       }
     }
   }
 
   if (includeAll || names.length === 0) {
     return { suites: [...E2E_SUITES], suiteArg: 'all', isAll: true };
-  }
-  // Reload/restore checks must follow the actual speedrun in the same
-  // browser. A lifecycle selection implicitly requires that prerequisite.
-  if (names.includes('lifecycle')) {
-    const at = names.indexOf('speedrun');
-    if (at >= 0) names.splice(at, 1);
-    names.splice(names.indexOf('lifecycle'), 0, 'speedrun');
   }
   const isAll = names.length === E2E_SUITES.length && E2E_SUITES.every((s) => names.includes(s));
   return {
