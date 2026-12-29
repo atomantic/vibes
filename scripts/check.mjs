@@ -2783,6 +2783,8 @@ async function main() {
   );
 }
 
+// Keep inline instead of importing ./cli.mjs: .githooks/pre-commit extracts
+// scripts/check.mjs alone into a temporary directory without sibling files.
 const isMainEntry = (argv1, metaUrl) => {
   if (!argv1) return false;
   const selfPath = fileURLToPath(metaUrl);

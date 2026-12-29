@@ -2,6 +2,7 @@
 // from, with every landmark, vehicle and herd on it, and the three songs that
 // call the Leviathan alongside. Clicking a landmark pins it to the compass.
 import { clamp } from './util.js';
+import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
 import { SONGS } from './fauna.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
@@ -10,6 +11,8 @@ import { LOCKERS, PODS, VAULTS } from './gearSites.js';
 import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './geysers.js';
 import { isTouch } from './touchText.js';
 import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
+
+export { placeLabels };
 
 const VIEW = { x: -24, z: -112, half: 234 }; // Fossil Ribcage in the west through the eastern salvage pods
 const SIZE = 720;
@@ -23,86 +26,6 @@ const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 
 const toMap = (x, z) => [((x - VIEW.x) / (VIEW.half * 2) + 0.5) * SIZE, ((z - VIEW.z) / (VIEW.half * 2) + 0.5) * SIZE];
 const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-
-function overlapArea(a, b) {
-  const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
-  if (ox <= 0) return 0;
-  const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-  return oy > 0 ? ox * oy : 0;
-}
-
-export function placeLabels(labels, obstacles = [], opts = {}) {
-  const size = opts.size ?? SIZE;
-  const pad = opts.pad ?? 4;
-  const h = opts.labelHeight ?? 15;
-  const labelMargin = opts.labelMargin ?? 2;
-  const farStep = opts.farStep ?? 14;
-  const gapScale = opts.gapScale ?? 1;
-  const ordered = labels.map((item, idx) => ({ item, idx }))
-    .sort((a, b) => (a.item.priority ?? 5) - (b.item.priority ?? 5) || a.idx - b.idx);
-  const placedBoxes = [];
-  const results = [];
-
-  for (const { item } of ordered) {
-    const w = item.width ?? 0;
-    const baseR = Math.max(item.radius ?? 6, 6);
-    const nearGap = baseR + (baseR >= SELECTION_RING_OUTER ? 6 : 4) * gapScale;
-    const farGap = nearGap + farStep;
-    const rings = [
-      { gap: nearGap, outer: false },
-      { gap: farGap, outer: true },
-    ];
-    let best = null;
-
-    for (const ring of rings) {
-      const d = ring.gap;
-      const diag = d * 0.86;
-      const candidates = [
-        [item.x + d, item.y],
-        [item.x - d - w, item.y],
-        [item.x - w / 2, item.y - d - h / 2],
-        [item.x - w / 2, item.y + d + h / 2],
-        [item.x + diag, item.y + diag + h / 2],
-        [item.x + diag, item.y - diag - h / 2],
-        [item.x - diag - w, item.y - diag - h / 2],
-        [item.x - diag - w, item.y + diag + h / 2],
-      ];
-      for (const [rawX, rawCy] of candidates) {
-        const x = clamp(rawX, pad, Math.max(pad, size - pad - w));
-        const cy = clamp(rawCy, pad + h / 2, Math.max(pad + h / 2, size - pad - h / 2));
-        const box = { x0: x, y0: cy - h / 2, x1: x + w, y1: cy + h / 2 };
-        const paddedBox = {
-          x0: box.x0 - labelMargin,
-          y0: box.y0 - labelMargin,
-          x1: box.x1 + labelMargin,
-          y1: box.y1 + labelMargin,
-        };
-        let score = 0;
-        for (const p of placedBoxes) score += overlapArea(paddedBox, p) * 2;
-        for (const o of obstacles) score += overlapArea(box, o);
-        if (score === 0) {
-          best = { x, y: cy, box, outer: ring.outer, score: 0 };
-          break;
-        }
-        if (!best || score < best.score) {
-          best = { x, y: cy, box, outer: ring.outer, score };
-        }
-      }
-      if (best && best.score === 0) break;
-    }
-
-    placedBoxes.push(best.box);
-    results.push({
-      ...item,
-      labelX: best.x,
-      labelY: best.y,
-      box: best.box,
-      outer: best.outer,
-      leader: best.outer || baseR >= SELECTION_RING_OUTER,
-    });
-  }
-  return results;
-}
 
 export class WorldMap {
   constructor({ canvas, songsEl, trailEl, readout, outside, ground, onPin }) {
