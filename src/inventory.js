@@ -134,14 +134,15 @@ export class Pack {
   }
 
   // A one-time discovery reward. `done` reads the saved record, so a claim from
-  // another tab counts, and nothing is paid unless the whole batch fits. After
-  // 'paid' the caller records the discovery.
-  payOnce(done, give) {
+  // another tab counts, and nothing is paid unless the whole batch fits.
+  // An optional record callback saves the discovery in the same edit.
+  payOnce(done, give, record) {
     let result = 'known';
     this._edit(() => {
-      if (done(this.codex)) return;
-      if (!this.canFit(give)) { result = 'full'; return; }
+      if (done(this.codex)) return false;
+      if (!this.canFit(give)) { result = 'full'; return false; }
       for (const [item, n] of Object.entries(give)) this.codex.pack[item] = this.count(item) + n;
+      record?.(this.codex);
       result = 'paid';
     });
     return result;
