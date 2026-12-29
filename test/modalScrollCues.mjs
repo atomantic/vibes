@@ -77,6 +77,12 @@ assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.pane
 assert.match(css, /\.pause-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s, '.pause-card must bound height to viewport');
 assert.match(css, /\.pause-card\s+\.ctl-table\s*\{[^}]*overflow-y:\s*auto;/s, '#pauseControls must scroll internally');
 assert.match(css, /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.hub-foot\s+\.keys-only\s*\{\s*display:\s*none;\s*\}/s, '.hub-foot .keys-only must hide on narrow/coarse viewports');
+assert.match(css, /\.hub-tab-step-prev\s*\{[^}]*grid-column:\s*1;/s, '.hub-tab-step-prev must pin to grid-column 1');
+assert.match(css, /\.hub-tabs\s*\{[^}]*grid-column:\s*2;/s, '.hub-tabs must pin to grid-column 2');
+assert.match(css, /\.hub-tab-step-next\s*\{[^}]*grid-column:\s*3;/s, '.hub-tab-step-next must pin to grid-column 3');
+assert.match(css, /#app\s+\.hub-tabs\s+\.hub-tab:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/s, '.hub-tab:focus-visible must use an inset -2px outline-offset');
+assert.match(css, /\.hub-scroll-hint\s*\{[^}]*display:\s*inline-flex;/s, '.hub-scroll-hint must default to display: inline-flex for desktop and mobile');
+assert.match(css, /\.hub-scroll-hint\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/s, '.hub-scroll-hint[hidden] must remain hidden');
 assert.match(css, /\.scroll-fade\.fade-top\s*\{[^}]*--fade-top:/, '.scroll-fade.fade-top must define --fade-top');
 assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll-fade.fade-bottom must define --fade-bottom');
 
