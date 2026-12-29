@@ -1949,10 +1949,23 @@ body.racing #titleScreen { display:none; }
   border-radius: 12px; box-shadow: 0 20px 54px rgba(0, 0, 0, 0.72);
 }
 .map-body { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; padding: 16px 20px 20px; min-height: 0; overflow-y: auto; }
-.map-frame { display: grid; justify-items: center; gap: 8px; }
+.map-frame { display: grid; justify-items: center; align-content: start; min-width: 0; gap: 8px; }
 .map-frame canvas { width: min(100%, calc(100dvh - 220px)); aspect-ratio: 1; border-radius: 8px; border: 1px solid var(--line); }
 .map-readout { font-size: 13px; color: var(--muted); min-height: 1.3em; }
 .map-side { display: grid; gap: 14px; align-self: start; min-width: 0; }
+.map-trail:not([hidden]) {
+  display: grid; gap: 7px; padding: 12px; border: 1px solid var(--border-cyan);
+  background: rgba(142, 244, 255, 0.05); border-radius: 8px; font-family: var(--font-sans);
+}
+.trail-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; }
+.trail-head h3 { margin: 0; font-size: 17px; }
+#trailCount { font: 12px var(--font-mono); color: var(--cyan); }
+.map-trail progress { width: 100%; height: 6px; accent-color: var(--cyan); }
+.map-trail p { margin: 0; font-size: 13px; line-height: 1.35; }
+#trailSignal { font-weight: 600; color: var(--cyan); }
+#trailHint { color: var(--muted); }
+.map-trail .btn { margin: 2px 0 0; min-height: 44px; }
+.map-trail .btn[hidden] { display: none; }
 .map-songs { font-family: system-ui, -apple-system, sans-serif; align-self: start; display: grid; gap: 10px; }
 .map-songs h3 { margin: 0; font-size: 18px; color: var(--text); text-wrap: balance; }
 .map-songs p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }

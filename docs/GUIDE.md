@@ -1035,6 +1035,14 @@ your fuel; it refills on the ground. Mesa tops are solid, so land on one.
 and where the animals are now. Select a landmark to pin it to the compass.
 Landmarks you have not found show as unsurveyed signals.
 
+Choose **Start trail** to pin the nearest unlogged landmark. The numbered dots
+preview up to three stops. The dashed line shows the direction between them,
+so pick your own way around the mesas. Approach on foot and interact with the
+landmark to pin the next one. Detours count too. The trail skips sites you
+already logged and keeps going after the campaign's fifth discovery.
+**Stop trail** or pin another destination to leave it. Your discoveries stay
+in the Codex. Like other pins, the trail lasts for this session.
+
 **The song.** Something vast circles beyond the mesas. Record the songs of all
 three animals (aim at one and press **E**; the map tracks what is left), then
 resonate the **Choir Spire**. Dusk falls and the Leviathan comes. Look up at
