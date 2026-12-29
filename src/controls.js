@@ -723,7 +723,7 @@ export class Controls {
         if (o.zone !== 'outdoors' || o.vehicleOnly || o.wildlife) return;
         if (!Controls._intersects(o, x, top, z, BODY_RADIUS, BODY_HEIGHT)) return;
         top = Controls._spanAt(o, x, z, BODY_RADIUS).y1;
-      });
+      }, true);
     } while (top > previous);
     return top;
   }
@@ -828,13 +828,19 @@ export class Controls {
     });
   }
 
-  _free(x, z) {
+  _freeFloor(x, z, hereFloor) {
     const floor = this.floorAt(x, z, { near: this.pos.y });
-    if (floor === null) return false;
-    if (floor - this.pos.y > STEP) return false; // too tall a step
-    const here = this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y }) ?? this.pos.y;
-    if (here - floor > 1.0 && !this.canDrop) return false; // never step onto a floor a storey below (gaps between regions)
-    return this.canStandAt(x, Math.max(this.pos.y, floor), z);
+    if (floor === null) return null;
+    if (floor - this.pos.y > STEP) return null; // too tall a step
+    if (!this.canDrop) {
+      const here = hereFloor !== undefined ? (hereFloor ?? this.pos.y) : (this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y }) ?? this.pos.y);
+      if (here - floor > 1.0) return null; // never step onto a floor a storey below (gaps between regions)
+    }
+    return this.canStandAt(x, Math.max(this.pos.y, floor), z) ? floor : null;
+  }
+
+  _free(x, z, hereFloor) {
+    return this._freeFloor(x, z, hereFloor) !== null;
   }
 
   // Coming down beside or on top of something solid slides the walker off it.
@@ -847,7 +853,7 @@ export class Controls {
     index.forEachNear(this.pos.x, this.pos.z, 1.5, py, py + BODY_HEIGHT, (o, slot) => {
       if (!o.low || py >= o.y1 || py + BODY_HEIGHT <= o.y0) return;
       slots.push(slot);
-    });
+    }, true);
     if (slots.length === 0) return;
     if (slots.length > 1) slots.sort((a, b) => a - b);
     const list = this.obstacles;
@@ -961,8 +967,13 @@ export class Controls {
       cam.updateProjectionMatrix();
       return;
     }
+    let hasWalkRegion = false;
+    let walkRegion = null;
     if (this.mode === 'walk') {
-      if (!this.confined) this._clearOverlap();
+      const walkIndex = this._getObstacleIndex();
+      walkIndex?.beginWildlifePass?.();
+      try {
+        if (!this.confined) this._clearOverlap();
       let f = Number(k.has('KeyW')) - Number(k.has('KeyS'));
       let s = Number(k.has('KeyD')) - Number(k.has('KeyA'));
       if (this.joy) { f += this.joy.y; s += this.joy.x; }
@@ -988,7 +999,13 @@ export class Controls {
       if (this.dashTimer <= 0) {
         this.dashCharges = Math.min(this.dashMax, this.dashCharges + dt / (this.dashRecharge || 1.65));
       }
-      const floorBefore = this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y }) ?? this.pos.y;
+      let cachedFloor;
+      const getFloorBefore = () => {
+        if (cachedFloor === undefined) {
+          cachedFloor = this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y });
+        }
+        return cachedFloor ?? this.pos.y;
+      };
       if (!this.exoAllowed || line) {
         this.sliding = false;
         this.slamming = false;
@@ -1020,17 +1037,20 @@ export class Controls {
           this.onExo?.('dash', { pos: this.pos.clone(), dirX: dx, dirZ: dz, airborne: !this.grounded, charges: this.dashCharges });
         }
         // --- Kinetic Ground Slam (KeyC while airborne >= 2.2 m above surface)
-        if (crouchEdge && !this.grounded && !this.slamming && (this.pos.y - floorBefore) >= 2.2) {
-          this.slamming = true;
-          this.slamStartY = this.pos.y;
-          this.dashTimer = 0;
-          this.sliding = false;
-          this.jetting = false;
-          this.vy = -26 * exoPower;
-          this.vel.x *= 0.35;
-          this.vel.z *= 0.35;
-          this.fovKick = Math.max(this.fovKick, 6);
-          this.onExo?.('slamStart', { pos: this.pos.clone(), height: this.pos.y - floorBefore });
+        if (crouchEdge && !this.grounded && !this.slamming) {
+          const floorBefore = getFloorBefore();
+          if ((this.pos.y - floorBefore) >= 2.2) {
+            this.slamming = true;
+            this.slamStartY = this.pos.y;
+            this.dashTimer = 0;
+            this.sliding = false;
+            this.jetting = false;
+            this.vy = -26 * exoPower;
+            this.vel.x *= 0.35;
+            this.vel.z *= 0.35;
+            this.fovKick = Math.max(this.fovKick, 6);
+            this.onExo?.('slamStart', { pos: this.pos.clone(), height: this.pos.y - floorBefore });
+          }
         }
         // --- Power Slide (KeyC or touch SLIDE while moving on ground)
         if (this.grounded && !this.slamming && this.dashTimer <= 0 && !this.sliding && (crouchKey || crouchEdge)) {
@@ -1083,7 +1103,7 @@ export class Controls {
             this.slideDirZ = nzDir / nLen;
           }
           const aheadY = this.floorAt(this.pos.x + this.slideDirX * 1.2, this.pos.z + this.slideDirZ * 1.2, { near: this.pos.y });
-          const slope = aheadY !== null ? (aheadY - floorBefore) / 1.2 : 0;
+          const slope = aheadY !== null ? (aheadY - getFloorBefore()) / 1.2 : 0;
           if (slope < -0.05) {
             this.slideSpeed = Math.min(17.5 * exoPower, this.slideSpeed + (-slope * 14) * dt);
           } else {
@@ -1100,22 +1120,37 @@ export class Controls {
         this.vel.z = damp(this.vel.z, tz, grip, dt);
       }
       // Even at full dash/reel speed a single step cannot skip a thin wall.
-      const steps = Math.max(1, Math.ceil(Math.hypot(this.vel.x, this.vel.z) * dt / BODY_RADIUS));
       let open = true;
-      for (let i = 0; i < steps; i++) {
-        const nx = this.pos.x + this.vel.x * dt / steps, nz = this.pos.z + this.vel.z * dt / steps;
-        if (this._free(nx, nz)) {
-          this.pos.x = nx; this.pos.z = nz;
-        } else {
-          open = false;
-          if (nx !== this.pos.x && this._free(nx, this.pos.z)) { this.pos.x = nx; this.vel.z = 0; }
-          else if (nz !== this.pos.z && this._free(this.pos.x, nz)) { this.pos.z = nz; this.vel.x = 0; }
-          else { this.vel.set(0, 0, 0); this.sliding = false; this.dashTimer = 0; break; }
+      let currentFloor = cachedFloor;
+      if (this.vel.x !== 0 || this.vel.z !== 0 || line) {
+        if (!this.canDrop && currentFloor === undefined) {
+          currentFloor = this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y });
+        }
+        const steps = Math.max(1, Math.ceil(Math.hypot(this.vel.x, this.vel.z) * dt / BODY_RADIUS));
+        for (let i = 0; i < steps; i++) {
+          const nx = this.pos.x + this.vel.x * dt / steps, nz = this.pos.z + this.vel.z * dt / steps;
+          const nextFloor = this._freeFloor(nx, nz, currentFloor);
+          if (nextFloor !== null) {
+            this.pos.x = nx; this.pos.z = nz; currentFloor = nextFloor;
+          } else {
+            open = false;
+            const fx = nx !== this.pos.x ? this._freeFloor(nx, this.pos.z, currentFloor) : null;
+            if (fx !== null) { this.pos.x = nx; this.vel.z = 0; currentFloor = fx; }
+            else {
+              const fz = nz !== this.pos.z ? this._freeFloor(this.pos.x, nz, currentFloor) : null;
+              if (fz !== null) { this.pos.z = nz; this.vel.x = 0; currentFloor = fz; }
+              else { this.vel.set(0, 0, 0); this.sliding = false; this.dashTimer = 0; break; }
+            }
+          }
         }
       }
-      if (this.jetFlight) this._shove();
+      if (this.jetFlight) {
+        const sx = this.pos.x, sz = this.pos.z;
+        this._shove();
+        if (this.pos.x !== sx || this.pos.z !== sz) currentFloor = undefined;
+      }
 
-      const floorY = this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y }) ?? this.pos.y;
+      const floorY = (currentFloor !== undefined ? currentFloor : this.floorAt(this.pos.x, this.pos.z, { near: this.pos.y })) ?? this.pos.y;
       // Follow small steps smoothly, but never leave the feet inside a solid.
       if (floorY > this.pos.y && !this.canStandAt(this.pos.x, this.pos.y, this.pos.z)) this.pos.y = floorY;
       const beforeY = this.pos.y;
@@ -1217,6 +1252,8 @@ export class Controls {
       this.bobAmp = damp(this.bobAmp, this.moving && this.headBob ? 0.035 : 0, 8, dt);
 
       const region = this.regionAt(this.pos.x, this.pos.z, this.pos.y);
+      walkRegion = region;
+      hasWalkRegion = true;
       this._perch = this.grounded && region?.wildlife ? region : null;
       const surface = region?.surface || 'dust';
       const landed = !wasGrounded && this.grounded;
@@ -1279,6 +1316,9 @@ export class Controls {
       }
       cam.rotation.set(this.pitch, this.yaw, this.exoRoll, 'YXZ');
       cam.fov = Math.max(36, this.view + this.fovKick - ADS_FOV * this.adsZoom);
+      } finally {
+        walkIndex?.endWildlifePass?.();
+      }
     } else if (this.mode === 'sit' && this.sitState) {
       if (this.jumpQueued || k.has('KeyW') || k.has('KeyS') || k.has('KeyA') || k.has('KeyD') || (this.pad && Math.hypot(this.pad.x, this.pad.y) > 0.6)) {
         this.jumpQueued = false;
@@ -1318,7 +1358,7 @@ export class Controls {
       cam.fov = this.view / this.gazeZoom;
       this.moving = false;
     }
-    this.zone = this.regionAt(this.pos.x, this.pos.z, this.pos.y)?.zone || 'outdoors';
+    this.zone = (hasWalkRegion ? walkRegion : this.regionAt(this.pos.x, this.pos.z, this.pos.y))?.zone || 'outdoors';
     cam.updateProjectionMatrix();
   }
 
