@@ -182,7 +182,7 @@ export class Vault {
     this._room(fixed);
     this._pods(fixed);
     this._shaft(fixed);
-    this.static = fixed.finish(this.group);
+    fixed.finish(this.group);
     this._platform();
     this._air();
     this.allowed = { x: VAULT.x, z: VAULT.z, r: 6.0, y: VAULT.y, indoor: true, zone: 'cryo', surface: 'deck' };

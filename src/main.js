@@ -118,7 +118,7 @@ let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, s
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
-let terrainAtFn, surfaceAtFn;
+let surfaceAtFn;
 let lastLightMod = null;
 let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false;
@@ -3687,7 +3687,6 @@ async function build() {
   // cross it to reach the recorder between the two halves of the Albatross.
   const terrainAt = (x, z) => Math.max(groundHeight(x, z), biomes?.wreckFloor.span(x, z)?.y1 ?? -Infinity);
   const surfaceAt = (x, z) => Math.max(terrainAt(x, z), outside.mesaTop(x, z) ?? -Infinity);
-  terrainAtFn = terrainAt;
   surfaceAtFn = surfaceAt;
   pack = new Pack(codex);
   deposits = new Deposits(scene, { mats, outside, ground: groundHeight });

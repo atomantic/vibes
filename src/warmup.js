@@ -121,7 +121,7 @@ export function createWarmupQueue({
     const stage = stages[index];
     sliceRan = true;
     slices++;
-    let stageDone = true;
+    let stageDone;
     try {
       stageDone = stage.step({ budgetMs: sliceBudgetMs, maxObjects, now }) !== false;
     } catch (err) {
