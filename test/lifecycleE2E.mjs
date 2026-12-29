@@ -930,8 +930,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
         await waitFor(`window.__pauseScrollEnded && ${scrollRegion}.scrollTop > 0`, `${code} to scroll ${scroller} at ${viewport}`);
         check(`lifecycle: ${code} scrolls ${scroller} with Pause Controls focused at ${viewport}`,
           (await focused()) === 'pauseControls', await focused());
-        await ev(`${scrollRegion}.scrollTop = 0`);
-        await waitForFrames();
+        // Wait for the reset's own scrollend before arming the next key's listener.
+        await ev(`window.__pauseScrollEnded = false;
+          ${scrollRegion}.addEventListener('scrollend', () => { window.__pauseScrollEnded = true; }, { once: true });
+          ${scrollRegion}.scrollTo({ top: 0, behavior: 'instant' });`);
+        await waitFor(`window.__pauseScrollEnded && ${scrollRegion}.scrollTop === 0`, `Pause Controls scroll reset after ${code} at ${viewport}`);
       }
       if (drawer) {
         await key('Tab');
