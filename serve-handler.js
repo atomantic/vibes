@@ -276,7 +276,10 @@ export function createHandler(root = process.cwd(), options = {}) {
       }
     }
 
-    const stream = createReadStream(real);
+    if (!useGzip && st.size === 0) return send(res, 200, '', headers);
+    const stream = !useGzip
+      ? createReadStream(real, { start: 0, end: st.size - 1 })
+      : createReadStream(real);
     let gz = null;
     let closed = false;
     const cleanup = () => {

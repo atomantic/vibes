@@ -175,6 +175,25 @@ check(
 );
 check('no deprecated req.aborted usage', !handlerSrc.includes('req.aborted'));
 
+// Client disconnect before response completion leaves server healthy with no unhandled rejections.
+await new Promise((resolve) => {
+  const s = net.connect(port, '127.0.0.1', () => {
+    s.write('GET /src/app.js HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n');
+    s.destroy();
+  });
+  s.on('error', () => {});
+  s.on('close', resolve);
+});
+await new Promise((resolve) => {
+  const r = http.request({ host: '127.0.0.1', port, path: '/src/app.js', method: 'GET' });
+  r.on('error', () => {});
+  r.on('close', resolve);
+  r.end();
+  r.destroy();
+});
+await new Promise((r) => setTimeout(r, 20));
+check('survives client disconnect', status(await raw('GET / HTTP/1.1')) === 200);
+
 // Deterministic req.destroyed guards across lookup catch, post-lookup, gzip await, and stream open.
 const guardErrors = [];
 const guardHandler = createHandler(root, {
