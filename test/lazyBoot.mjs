@@ -480,7 +480,7 @@ function countTypes(root) {
     'startWarmup() must prepend horizonStages ahead of shader compile stages',
   );
 
-  const orbitalStart = mainSource.indexOf('const orbitalLoader = createLazyLoader(');
+  const orbitalStart = mainSource.indexOf('const orbitalLoader =');
   const orbitalEnd = mainSource.indexOf('async function ensureAllSubsystems()');
   assert.ok(orbitalStart >= 0 && orbitalEnd > orbitalStart, 'Expected orbitalLoader before ensureAllSubsystems');
   const orbitalFn = mainSource.slice(orbitalStart, orbitalEnd);
