@@ -208,6 +208,84 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await lift(1);
     check('JUMP leaves the ground', airborne, JSON.stringify(await player()));
     await until('a.controls.grounded', 120);
+    const safePose = await player();
+
+    // --- Power Slide latch, Slide-Jump, and second-tap cancel via #slamBtn
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await frame();
+    const slamBtn = await button('slamBtn', ['SLIDE']);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await press(2, slamBtn.x, slamBtn.y);
+    await lift(2);
+    await tick(8);
+    const slidingState = await game(`return { sliding: a.controls.sliding, latched: a.controls.touchSlideActive, eyeOffset: a.controls.eyeOffset };`);
+    check('tapping SLIDE latches Power Slide across frames', slidingState.sliding && slidingState.latched && slidingState.eyeOffset < -0.2, JSON.stringify(slidingState));
+    await press(2, jump.x, jump.y);
+    await lift(2);
+    await tick(2);
+    const slideJumpState = await game(`return { grounded: a.controls.grounded, vy: a.controls.vy, sliding: a.controls.sliding, latched: a.controls.touchSlideActive };`);
+    check('tapping JUMP during latched slide executes Slide-Jump', !slideJumpState.grounded && slideJumpState.vy > 4.5 && !slideJumpState.sliding && !slideJumpState.latched, JSON.stringify(slideJumpState));
+    await lift(1);
+    await until('a.controls.grounded', 120);
+
+    // Second tap on SLIDE cancels an active latched slide
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await press(2, slamBtn.x, slamBtn.y);
+    await lift(2);
+    await tick(4);
+    const startedCancel = await game(`return a.controls.sliding && a.controls.touchSlideActive;`);
+    await press(2, slamBtn.x, slamBtn.y);
+    await lift(2);
+    await tick(2);
+    const cancelled = await game(`return !a.controls.sliding && !a.controls.touchSlideActive;`);
+    await lift(1);
+    check('second tap on SLIDE cancels latched Power Slide', startedCancel && cancelled, JSON.stringify({ startedCancel, cancelled }));
+
+    // Synthetic click (detail: 0) activates touch tap buttons (assistive technology)
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await game(`document.getElementById('slamBtn').dispatchEvent(new MouseEvent('click', { detail: 0 }));`);
+    await tick(4);
+    const a11ySlide = await game(`return a.controls.sliding && a.controls.touchSlideActive;`);
+    await game(`document.getElementById('slamBtn').dispatchEvent(new MouseEvent('click', { detail: 0 }));`);
+    await lift(1);
+    await tick(10);
+    check('assistive click (detail: 0) activates #slamBtn', a11ySlide, JSON.stringify({ a11ySlide }));
+
+    // Short keyboard KeyC tap (keydown + keyup between frames) must not latch a touch slide
+    await standBefore(locker, 16, 0);
+    await tick(10);
+    await press(1, 150, 270);
+    await drag(1, 150, 190);
+    await tick(15);
+    await game(`
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyC', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyC', bubbles: true }));
+    `);
+    await tick(4);
+    const keyTapState = await game(`return { sliding: a.controls.sliding, latched: a.controls.touchSlideActive };`);
+    await lift(1);
+    check('between-frames KeyC keydown+keyup does not latch touch slide', !keyTapState.sliding && !keyTapState.latched, JSON.stringify(keyTapState));
+
+    // Restore original pre-movement safe pose and input state before FIRE/map/trail checks
+    while (fingers.size) await lift([...fingers.keys()].at(-1));
+    await game(`const c = a.controls;
+      c.resetInput();
+      a.ui.releaseHeldTouch();
+      c.teleport(new a.THREE.Vector3(${safePose.x}, ${safePose.y}, ${safePose.z}), ${safePose.yaw}, ${safePose.pitch});
+      c.facing = null;`);
+    await tick(5);
+    await frame();
 
     // --- FIRE / MINE, holding the blaster the locker gave
     // Handed over here if that tap failed, so the checks below still speak for themselves.
@@ -240,9 +318,40 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await lift(2);
     await lift(1);
     await game('return a.ensureWorldMap().then(() => true);');
-    await tap(await button('trailToggle', ['Start trail']));
-    check('starting a survey trail pins a signal', await game(`a.updateGoal();
-      return a.pinned?.name === 'SURVEY TRAIL' && a.pinned.id === a.codex.pinnedWaypoint;`));
+    const trailStart = await button('trailToggle', ['Start trail']);
+    await game(`const b = document.getElementById('trailToggle');
+      const diag = { pointerdown: 0, pointerup: 0, click: 0, trustedClick: 0 };
+      const onDown = () => { diag.pointerdown++; };
+      const onUp = () => { diag.pointerup++; };
+      const onClick = (e) => { diag.click++; if (e.isTrusted) diag.trustedClick++; };
+      b.addEventListener('pointerdown', onDown, { passive: true });
+      b.addEventListener('pointerup', onUp, { passive: true });
+      b.addEventListener('click', onClick, { passive: true });
+      window.__trailDiag = { diag, cleanup: () => {
+        b.removeEventListener('pointerdown', onDown);
+        b.removeEventListener('pointerup', onUp);
+        b.removeEventListener('click', onClick);
+      } };`);
+    await tap(trailStart);
+    const trailStartState = await game(`a.updateGoal();
+      const b = document.getElementById('trailToggle');
+      const hit = document.elementFromPoint(${trailStart.x}, ${trailStart.y});
+      const events = window.__trailDiag?.diag;
+      window.__trailDiag?.cleanup?.();
+      delete window.__trailDiag;
+      return {
+        ok: a.pinned?.name === 'SURVEY TRAIL' && a.pinned.id === a.codex.pinnedWaypoint,
+        events,
+        tap: ${JSON.stringify(trailStart)},
+        hit: hit?.id || hit?.className || hit?.tagName || null,
+        button: { hidden: b?.hidden, label: b?.textContent.trim() },
+        trailPin: a.worldMap?.trailPin ?? null,
+        pinnedWaypoint: a.codex.pinnedWaypoint,
+        pinned: a.pinned ? { id: a.pinned.id, name: a.pinned.name } : null,
+        mapOpen: !document.getElementById('mapModal').hidden,
+        input: { joy: Boolean(a.controls.joy), triggerTouch: a.controls.triggerTouch, taps: a.controls.taps.size, sliding: a.controls.sliding, touchSlideActive: a.controls.touchSlideActive },
+      };`);
+    check('starting a survey trail pins a signal', trailStartState.ok, JSON.stringify(trailStartState));
     await tap(await button('trailToggle', ['Stop trail']));
     check('stopping the trail clears the pin', await game('return a.codex.pinnedWaypoint === null;'));
     await game(`a.ui.toggleMap(false);`);

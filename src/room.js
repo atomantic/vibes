@@ -52,15 +52,16 @@ export const ROOM = { W: 18, D: 16, H: 5.2, T: 0.4 };
 export const DOOR = { z0: 1.0, z1: 3.4, h: 2.8, x: -9 };
 export const AIRLOCK = { x0: -8.6, x1: -6.8, h: 2.8, zIn: -8, zOut: -10.9, rampEnd: -18.9 };
 
-export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, screens = null }) {
+export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, lights = scene, lightPool = null, screens = null }) {
   const { W, D, H, T } = ROOM;
   const hw = W / 2, hd = D / 2;
+  const sb = shellBuilder;
   const obstacles = [];
   const sMat = (key, fallback) => (screens?.[key]?.material) || fallback;
 
   // --- floor and ceiling deck plates
-  b.add(slabWithShaft(W, D, 0.1, -0.15), mats.dark, { ink: false });
-  b.box(W + 1, 0.2, D + 1, mats.dark, 0, H + 0.3, 0, { ink: false });
+  sb.add(slabWithShaft(W, D, 0.1, -0.15), mats.dark, { ink: false });
+  sb.box(W + 1, 0.2, D + 1, mats.dark, 0, H + 0.3, 0, { ink: false });
   for (let x = -hw + 1; x < hw; x += 2) {
     for (let z = -hd + 1; z < hd; z += 2) {
       const patch = r.chance(0.22) && [x + r.range(-0.2, 0.2), z + r.range(-0.2, 0.2)];
@@ -106,23 +107,23 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
     for (let i = 0; i < 5; i++) b.box(0.23, 0.01, 0.07, mats.light, s * 2.71, 0.023, 1.2 - i * 2, { ink: false });
   }
 
-  // --- walls
-  b.box(W + 2 * T, H, T, mats.wall, 0, H / 2, hd + T / 2); // back
-  b.box(T, H, D + 2 * T, mats.wall, hw + T / 2, H / 2, 0); // right
+  // --- walls (structural exterior shell)
+  sb.box(W + 2 * T, H, T, mats.wall, 0, H / 2, hd + T / 2); // back
+  sb.box(T, H, D + 2 * T, mats.wall, hw + T / 2, H / 2, 0); // right
   // front wall with window opening x -6.5..6.5, y 1.0..4.0
   const win = { x0: -6.5, x1: 6.5, y0: 1.0, y1: 4.0 };
   const pierW = hw - win.x1 + T;
-  b.box(pierW, H - AIRLOCK.h, T, mats.wall, -(win.x1 + pierW / 2), (H + AIRLOCK.h) / 2, -hd - T / 2);
-  b.box(AIRLOCK.x0 + hw + T, AIRLOCK.h, T, mats.wall, (AIRLOCK.x0 - hw - T) / 2, AIRLOCK.h / 2, -hd - T / 2);
-  b.box(win.x0 - AIRLOCK.x1, AIRLOCK.h, T, mats.wall, (win.x0 + AIRLOCK.x1) / 2, AIRLOCK.h / 2, -hd - T / 2);
-  b.box(pierW, H, T, mats.wall, win.x1 + pierW / 2, H / 2, -hd - T / 2);
-  b.box(win.x1 - win.x0, H - win.y1, T, mats.wall, 0, (H + win.y1) / 2, -hd - T / 2);
-  b.box(win.x1 - win.x0, win.y0, T, mats.wall, 0, win.y0 / 2, -hd - T / 2);
+  sb.box(pierW, H - AIRLOCK.h, T, mats.wall, -(win.x1 + pierW / 2), (H + AIRLOCK.h) / 2, -hd - T / 2);
+  sb.box(AIRLOCK.x0 + hw + T, AIRLOCK.h, T, mats.wall, (AIRLOCK.x0 - hw - T) / 2, AIRLOCK.h / 2, -hd - T / 2);
+  sb.box(win.x0 - AIRLOCK.x1, AIRLOCK.h, T, mats.wall, (win.x0 + AIRLOCK.x1) / 2, AIRLOCK.h / 2, -hd - T / 2);
+  sb.box(pierW, H, T, mats.wall, win.x1 + pierW / 2, H / 2, -hd - T / 2);
+  sb.box(win.x1 - win.x0, H - win.y1, T, mats.wall, 0, (H + win.y1) / 2, -hd - T / 2);
+  sb.box(win.x1 - win.x0, win.y0, T, mats.wall, 0, win.y0 / 2, -hd - T / 2);
   // left wall with doorway
   const segA = DOOR.z0 + hd + T, segB = hd + T - DOOR.z1;
-  b.box(T, H, segA, mats.wall, -hw - T / 2, H / 2, -hd - T + segA / 2);
-  b.box(T, H, segB, mats.wall, -hw - T / 2, H / 2, DOOR.z1 + segB / 2);
-  b.box(T, H - DOOR.h, DOOR.z1 - DOOR.z0, mats.wall, -hw - T / 2, (H + DOOR.h) / 2, (DOOR.z0 + DOOR.z1) / 2);
+  sb.box(T, H, segA, mats.wall, -hw - T / 2, H / 2, -hd - T + segA / 2);
+  sb.box(T, H, segB, mats.wall, -hw - T / 2, H / 2, DOOR.z1 + segB / 2);
+  sb.box(T, H - DOOR.h, DOOR.z1 - DOOR.z0, mats.wall, -hw - T / 2, (H + DOOR.h) / 2, (DOOR.z0 + DOOR.z1) / 2);
 
   // kick plates and cornices
   const trim = (len, x, z, rotY) => {
@@ -148,10 +149,10 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
 
   // --- window frame, glass, ledge, railing
   const fz = -hd + 0.2;
-  b.box(win.x1 - win.x0 + 0.9, 0.32, 0.6, mats.frame, 0, win.y1 + 0.14, fz);
-  b.box(win.x1 - win.x0 + 0.9, 0.32, 0.6, mats.frame, 0, win.y0 - 0.14, fz);
-  b.box(0.32, win.y1 - win.y0 + 0.6, 0.6, mats.frame, win.x0 - 0.14, (win.y0 + win.y1) / 2, fz);
-  b.box(0.32, win.y1 - win.y0 + 0.6, 0.6, mats.frame, win.x1 + 0.14, (win.y0 + win.y1) / 2, fz);
+  sb.box(win.x1 - win.x0 + 0.9, 0.32, 0.6, mats.frame, 0, win.y1 + 0.14, fz);
+  sb.box(win.x1 - win.x0 + 0.9, 0.32, 0.6, mats.frame, 0, win.y0 - 0.14, fz);
+  sb.box(0.32, win.y1 - win.y0 + 0.6, 0.6, mats.frame, win.x0 - 0.14, (win.y0 + win.y1) / 2, fz);
+  sb.box(0.32, win.y1 - win.y0 + 0.6, 0.6, mats.frame, win.x1 + 0.14, (win.y0 + win.y1) / 2, fz);
   b.plane(win.x1 - win.x0, win.y1 - win.y0, mats.glass, 0, (win.y0 + win.y1) / 2, -hd, { ink: false });
   // Chamfered window truss. The lintel doubles as a station identifier
   // framed by the lift doors as they open into the observation bay.
@@ -237,9 +238,21 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
     rotY: Math.PI,
     screenMat: sMat('arcade', mats.screens[0]),
   }));
-  const arcadeGlow = new THREE.PointLight(0x8ef4ff, 3.2, 5.5, 2);
-  arcadeGlow.position.set(arcadePos.x, 1.9, arcadePos.z - 0.7);
-  lights.add(arcadeGlow);
+  if (lightPool) {
+    lightPool.register({
+      position: [arcadePos.x, 1.9, arcadePos.z - 0.7],
+      color: 0x8ef4ff,
+      intensity: 3.2,
+      distance: 5.5,
+      decay: 2,
+      priority: 2,
+      group: lights,
+    });
+  } else {
+    const arcadeGlow = new THREE.PointLight(0x8ef4ff, 3.2, 5.5, 2);
+    arcadeGlow.position.set(arcadePos.x, 1.9, arcadePos.z - 0.7);
+    lights.add(arcadeGlow);
+  }
 
   // sealed bulkhead hatch on the back wall
   b.cyl(1.25, 1.25, 0.18, 24, mats.frame, 0, 1.7, hd - 0.09, { rotX: Math.PI / 2 });
@@ -277,9 +290,9 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
   // --- airlock: inner door in the front wall, vestibule, outer door, ramp down to the apron
   const ax = (AIRLOCK.x0 + AIRLOCK.x1) / 2, aw = AIRLOCK.x1 - AIRLOCK.x0;
   const doorFrame = (z) => {
-    b.box(aw + 0.6, 0.45, 0.6, mats.frame, ax, AIRLOCK.h - 0.025, z);
-    b.box(0.3, AIRLOCK.h + 0.3, 0.6, mats.frame, AIRLOCK.x0, (AIRLOCK.h + 0.3) / 2, z);
-    b.box(0.3, AIRLOCK.h + 0.3, 0.6, mats.frame, AIRLOCK.x1, (AIRLOCK.h + 0.3) / 2, z);
+    sb.box(aw + 0.6, 0.45, 0.6, mats.frame, ax, AIRLOCK.h - 0.025, z);
+    sb.box(0.3, AIRLOCK.h + 0.3, 0.6, mats.frame, AIRLOCK.x0, (AIRLOCK.h + 0.3) / 2, z);
+    sb.box(0.3, AIRLOCK.h + 0.3, 0.6, mats.frame, AIRLOCK.x1, (AIRLOCK.h + 0.3) / 2, z);
     b.box(0.5, 0.08, 0.08, mats.redLamp, ax, AIRLOCK.h + 0.34, z - 0.34, { ink: false });
     b.box(0.5, 0.08, 0.08, mats.redLamp, ax, AIRLOCK.h + 0.34, z + 0.34, { ink: false });
   };
@@ -293,15 +306,15 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
     b.box(0.06, 1.9, 0.04, mats.engineGlow, x, 1.4, AIRLOCK.zIn + 0.35, { ink: false });
   }
   const vd = AIRLOCK.zIn - AIRLOCK.zOut, vz = (AIRLOCK.zIn + AIRLOCK.zOut) / 2 - 0.2; // vestibule ends inside the front wall
-  b.box(aw + 1.8, 0.4, vd + 0.4, mats.dark, ax, -0.2, vz, { ink: false });
+  sb.box(aw + 1.8, 0.4, vd + 0.4, mats.dark, ax, -0.2, vz, { ink: false });
   b.box(aw + 0.6, 0.06, vd - 0.6, mats.floor, ax, 0.0, vz);
   const vh = H + 0.2; // airlock tower matches the bay height so both doors can slide up
-  b.box(0.4, vh + 0.2, vd + 0.4, mats.wall, AIRLOCK.x0 - 0.7, vh / 2, vz);
-  b.box(0.4, vh + 0.2, vd + 0.4, mats.wall, AIRLOCK.x1 + 0.7, vh / 2, vz);
-  b.box(aw + 1.8, 0.4, vd + 0.4, mats.wall, ax, vh + 0.2, vz);
-  b.box(aw + 1.8, vh - AIRLOCK.h, T, mats.wall, ax, (vh + AIRLOCK.h) / 2, AIRLOCK.zOut);
-  b.box(0.9, AIRLOCK.h, T, mats.wall, AIRLOCK.x0 - 0.45, AIRLOCK.h / 2, AIRLOCK.zOut);
-  b.box(0.9, AIRLOCK.h, T, mats.wall, AIRLOCK.x1 + 0.45, AIRLOCK.h / 2, AIRLOCK.zOut);
+  sb.box(0.4, vh + 0.2, vd + 0.4, mats.wall, AIRLOCK.x0 - 0.7, vh / 2, vz);
+  sb.box(0.4, vh + 0.2, vd + 0.4, mats.wall, AIRLOCK.x1 + 0.7, vh / 2, vz);
+  sb.box(aw + 1.8, 0.4, vd + 0.4, mats.wall, ax, vh + 0.2, vz);
+  sb.box(aw + 1.8, vh - AIRLOCK.h, T, mats.wall, ax, (vh + AIRLOCK.h) / 2, AIRLOCK.zOut);
+  sb.box(0.9, AIRLOCK.h, T, mats.wall, AIRLOCK.x0 - 0.45, AIRLOCK.h / 2, AIRLOCK.zOut);
+  sb.box(0.9, AIRLOCK.h, T, mats.wall, AIRLOCK.x1 + 0.45, AIRLOCK.h / 2, AIRLOCK.zOut);
   b.box(1.2, 0.14, 0.6, mats.panelDark, ax, vh - 0.07, vz);
   b.box(1.0, 0.05, 0.3, mats.light, ax, vh - 0.16, vz, { ink: false });
   b.box(aw + 1.0, 0.25, 0.1, mats.panelDark, ax, vh - 0.15, AIRLOCK.zOut + 0.25);
@@ -313,11 +326,11 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
   const rampAng = Math.atan2(drop, rampLen);
   const rampGeo = new THREE.BoxGeometry(aw + 0.8, 0.2, Math.hypot(rampLen, drop));
   rampGeo.rotateX(-rampAng); rampGeo.translate(ax, -drop / 2 - 0.1, (AIRLOCK.zOut + AIRLOCK.rampEnd) / 2);
-  b.add(rampGeo, mats.base);
+  sb.add(rampGeo, mats.base);
   for (const x of [AIRLOCK.x0 - 0.45, AIRLOCK.x1 + 0.45]) {
     const rail = new THREE.BoxGeometry(0.08, 1.0, Math.hypot(rampLen, drop));
     rail.rotateX(-rampAng); rail.translate(x, -drop / 2 + 0.35, (AIRLOCK.zOut + AIRLOCK.rampEnd) / 2);
-    b.add(rail, mats.frame);
+    sb.add(rail, mats.frame);
   }
   for (let i = 1; i < 8; i++) {
     const z = AIRLOCK.zOut - i * (rampLen / 8);
@@ -333,7 +346,7 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
     mesh.add(st);
     mesh.position.set(ax, AIRLOCK.h / 2, z);
     scene.add(mesh);
-    return { mesh, baseY: AIRLOCK.h / 2, center: new THREE.Vector3(ax, 0, z), slide: 2.6 };
+    return { mesh, baseY: AIRLOCK.h / 2, center: new THREE.Vector3(ax, 0, z), slide: 2.6, exterior: true };
   };
   const doors = [makeDoor(AIRLOCK.zIn), makeDoor(AIRLOCK.zOut)];
   const rampY = (x, z) => -drop * Math.min(1, Math.max(0, (AIRLOCK.zOut - z) / rampLen));
@@ -360,12 +373,24 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
   // --- lights
   const bayLights = [];
   for (const x of [-4.5, 4.5]) for (const z of [-4, 4]) {
-    const l = new THREE.PointLight(0xe3f1ff, 20, 18, 2);
-    l.position.set(x, H - 0.4, z);
-    lights.add(l);
-    bayLights.push(l);
+    if (lightPool) {
+      bayLights.push(lightPool.register({
+        position: [x, H - 0.4, z],
+        color: 0xe3f1ff,
+        intensity: 20,
+        distance: 18,
+        decay: 2,
+        priority: 4,
+        group: lights,
+      }));
+    } else {
+      const l = new THREE.PointLight(0xe3f1ff, 20, 18, 2);
+      l.position.set(x, H - 0.4, z);
+      lights.add(l);
+      bayLights.push(l);
+    }
   }
 
-  doors.unshift({ mesh: door, baseY: DOOR.h / 2, center: new THREE.Vector3(DOOR.x, 0, dz), slide: 2.6 });
+  doors.unshift({ mesh: door, baseY: DOOR.h / 2, center: new THREE.Vector3(DOOR.x, 0, dz), slide: 2.6, exterior: false });
   return { doors, obstacles, outdoor, bayLights, arcadePos };
 }

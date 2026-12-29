@@ -75,11 +75,11 @@ function pumpInkQueue() {
       return;
     }
 
+    inkQueue.shift();
     let more = false;
     try {
       more = Boolean(job.step());
     } catch (err) {
-      inkQueue.shift();
       job.reject(err);
       didWork = true;
       if (inkQueue.length && performance.now() - frameStart >= frameBudget) {
@@ -90,8 +90,9 @@ function pumpInkQueue() {
     }
 
     didWork = true;
-    if (!more) {
-      inkQueue.shift();
+    if (more) {
+      inkQueue.push(job);
+    } else {
       job.resolve();
     }
 
@@ -117,7 +118,7 @@ function enqueueInkJob(step, budgetMs) {
 
 /**
  * Incrementally build THREE.EdgesGeometry line segments within a shared per-frame CPU budget.
- * All concurrent callers share one FIFO queue, one rAF/timeout pump, and one frame deadline.
+ * All concurrent callers share one fair round-robin queue, one rAF/timeout pump, and one frame deadline.
  * Each task is { target, geo, inkMaterial, inkAngle, layer?, matrix?, disposeGeo? }.
  * Optional `finalize()` runs inside the same shared budget after all tasks complete;
  * returning `true` yields back to the pump for multi-step/chunked finalization.

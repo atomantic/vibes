@@ -69,6 +69,7 @@ export function buildShip(scene, {
   shipClass = 'fighter',
   shipTheme = 'kestrel',
   autoLoad = false,
+  lightPool = null,
 }, at) {
   const obstacles = [];
   const allowed = [];
@@ -263,9 +264,21 @@ export function buildShip(scene, {
 
   // Interior cabin lights ride with the ship
   for (const x of [-4, 6]) {
-    const l = new THREE.PointLight(0xffe9d2, 10, 11, 2);
-    l.position.set(x, 3.0, 0);
-    group.add(l);
+    if (lightPool) {
+      lightPool.register({
+        position: [x, 3.0, 0],
+        color: 0xffe9d2,
+        intensity: 10,
+        distance: 11,
+        decay: 2,
+        priority: 3,
+        parent: group,
+      });
+    } else {
+      const l = new THREE.PointLight(0xffe9d2, 10, 11, 2);
+      l.position.set(x, 3.0, 0);
+      group.add(l);
+    }
   }
 
   // Toggleable nose searchlight beam (L key in flight)

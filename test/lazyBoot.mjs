@@ -466,6 +466,28 @@ function countTypes(root) {
     }
   };
 
+  const countEdgesCallsAsync = async (fn) => {
+    let calls = 0;
+    let inCopy = 0;
+    const origSetAttr = THREE.BufferGeometry.prototype.setAttribute;
+    const origCopy = THREE.EdgesGeometry.prototype.copy;
+    THREE.EdgesGeometry.prototype.copy = function (...args) {
+      inCopy++;
+      try { return origCopy.apply(this, args); }
+      finally { inCopy--; }
+    };
+    THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+      if (!inCopy && this.type === 'EdgesGeometry' && name === 'position') calls++;
+      return origSetAttr.call(this, name, attr);
+    };
+    try {
+      return { result: await fn(), calls };
+    } finally {
+      THREE.BufferGeometry.prototype.setAttribute = origSetAttr;
+      THREE.EdgesGeometry.prototype.copy = origCopy;
+    }
+  };
+
   // Warm the one-time cached unit box edges template before measuring buildOutside.
   {
     const warm = new Builder();
@@ -513,8 +535,8 @@ function countTypes(root) {
     const outsideScene = new THREE.Scene();
     const mats = makeMats();
     const props = new Builder({ asyncInk: true });
-    const { result: { outside, propsGroup }, calls: syncEdgesCalls } = countEdgesCalls(() => {
-      const out = buildOutside(outsideScene, { mats, rng: rng(4242), props });
+    const { result: { outside, propsGroup }, calls: syncEdgesCalls } = await countEdgesCallsAsync(async () => {
+      const out = await buildOutside(outsideScene, { mats, rng: rng(4242), props });
       const pg = props.finish(outsideScene);
       return { outside: out, propsGroup: pg };
     });

@@ -66,7 +66,18 @@ globalThis.document = {
 };
 
 const { UI, DEFAULTS, showFaultOverlay } = await import('../src/ui.js');
-let camTaps = 0;
+const tapCounts = {
+  lampBtn: 0,
+  scanBtn: 0,
+  dashBtn: 0,
+  slamBtn: 0,
+  ventBtn: 0,
+  visorBtn: 0,
+  swapWeaponBtn: 0,
+  rollBtn: 0,
+  camBtn: 0,
+  actionBtn: 0,
+};
 let missileStates = [];
 const noop = () => {};
 const ui = new UI({ ...DEFAULTS }, {
@@ -74,7 +85,15 @@ const ui = new UI({ ...DEFAULTS }, {
   onGo: noop,
   onResetAll: noop,
   onResetPos: noop,
-  onCam: () => { camTaps++; },
+  onLamp: () => { tapCounts.lampBtn++; return tapCounts.lampBtn % 2 === 1; },
+  onScanPulse: () => { tapCounts.scanBtn++; },
+  onDash: () => { tapCounts.dashBtn++; },
+  onSlam: () => { tapCounts.slamBtn++; },
+  onVent: () => { tapCounts.ventBtn++; },
+  onVisor: () => { tapCounts.visorBtn++; },
+  onSwapWeapon: () => { tapCounts.swapWeaponBtn++; },
+  onRoll: () => { tapCounts.rollBtn++; },
+  onCam: () => { tapCounts.camBtn++; },
   onMissile: (down) => { missileStates.push(down); },
 });
 
@@ -91,9 +110,24 @@ assert.equal(byId.get('camBtn').getAttribute('aria-pressed'), 'false');
 
 // Tapping CAM via pointerdown and keyboard click triggers onCam
 byId.get('camBtn').dispatch('pointerdown');
-assert.equal(camTaps, 1);
+assert.equal(tapCounts.camBtn, 1);
 byId.get('camBtn').dispatch('click', { detail: 0 });
-assert.equal(camTaps, 2);
+assert.equal(tapCounts.camBtn, 2);
+
+// All ten non-hold touch buttons respond once to assistive click (detail: 0)
+// and do not double-fire on pointerdown followed by pointer click (detail: 1).
+ui.setAction({ label: 'USE', run: () => { tapCounts.actionBtn++; } });
+for (const id of Object.keys(tapCounts)) {
+  const before = tapCounts[id];
+  let prevented = false;
+  byId.get(id).dispatch('pointerdown', { preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, `${id} pointerdown must call preventDefault()`);
+  byId.get(id).dispatch('click', { detail: 1 });
+  assert.equal(tapCounts[id], before + 1, `${id} must not double-fire on pointerdown + click(detail:1)`);
+  byId.get(id).dispatch('click', { detail: 0 });
+  assert.equal(tapCounts[id], before + 2, `${id} must activate once on assistive click(detail:0)`);
+}
+ui.setAction(null);
 
 // shuttleCockpit sync updates aria-pressed and diffs steady frames
 ui.setTouchContext({ shuttleAirborne: true, shuttleWeapon: 'beam', shuttleCockpit: true });

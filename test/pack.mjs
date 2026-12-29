@@ -8,9 +8,9 @@ import { FRAMES } from '../src/armory.js';
 import { frameArt, itemArt } from '../src/packArt.js';
 
 registerThreeLoader();
-const { packPage } = await import('../src/packView.js');
+const { packPage, PackView } = await import('../src/packView.js');
 
-mockLocalStorage();
+const store = mockLocalStorage();
 const fresh = () => new Pack(new Codex({ persist: false }));
 
 // A batch may use the slot it empties, never a ninth slot.
@@ -150,6 +150,191 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   assert.equal(b.payOnce(done, give), 'paid', 'a new expedition can claim again without a reload');
   assert.equal(b.count('sungold'), 15);
   b.codex.reset();
+}
+
+// Inline drop safeguards, Undo banner, in-modal deploy status, and deployed roster.
+{
+  const p = fresh();
+  p.add('ferrite', 45);
+  p.add('quartz', 20);
+  const unarmed = packPage(p, 'cargo', 0);
+  assert.match(unarmed, /data-drop-part="ferrite" data-n="10"/, 'stacks over 10 offer partial Drop 10');
+  assert.match(unarmed, /data-drop="ferrite" data-n="45"/, 'full stack drop starts unarmed');
+  assert.doesNotMatch(unarmed, /data-drop-confirm=/, 'confirm button hidden until Drop is clicked');
+
+  const armed = packPage(p, 'cargo', 0, { confirmDrop: { slot: 0, id: 'ferrite', n: 45 } });
+  assert.match(armed, /data-drop-confirm="ferrite" data-n="45"/, 'inline confirm button appears when armed');
+  assert.match(armed, /data-drop-cancel="1"/, 'inline cancel button appears when armed');
+
+  const withUndo = packPage(p, 'cargo', 0, { undo: { item: 'quartz', n: 20 } });
+  assert.match(withUndo, /Dropped <b>20 Lilac Quartz<\/b> from Cargo/, 'undo strip names dropped quantity and item');
+  assert.match(withUndo, /data-undo-drop="1"/, 'undo strip renders Undo button');
+
+  const indoorDeploy = packPage(p, 'tech', null, {
+    deploy: {
+      canDeploy: false,
+      reason: 'surface',
+      reasonLabel: 'Surface only',
+      reasonDetail: 'Step outside onto Serath’s surface to deploy field tech.',
+      items: [],
+      maxItems: 12,
+      playerPos: null,
+    },
+  });
+  assert.match(indoorDeploy, /Step outside onto Serath’s surface to deploy field tech\./, 'indoor deploy shows in-modal status banner');
+  assert.match(indoorDeploy, /data-deploy="beacon"[^>]*disabled>Surface only<\/button>/, 'indoor deploy disables button with Surface only');
+  assert.match(indoorDeploy, /0 \/ 12 deployed/, 'deploy tab shows live deployed count');
+
+  const vehicleDeploy = packPage(p, 'tech', null, {
+    deploy: {
+      canDeploy: false,
+      reason: 'vehicle',
+      reasonLabel: 'Exit vehicle',
+      reasonDetail: 'Exit your vehicle to deploy field tech on foot.',
+      items: [{ id: 'beacon-0', kind: 'beacon', pos: { x: 30, z: 40 } }],
+      maxItems: 12,
+      playerPos: { x: 0, z: 0 },
+    },
+  });
+  assert.match(vehicleDeploy, /data-deploy="beacon"[^>]*disabled>Exit vehicle<\/button>/, 'vehicle deploy disables button with Exit vehicle');
+  assert.match(vehicleDeploy, /1 \/ 12 deployed/, 'live count reflects deployed devices');
+  assert.match(vehicleDeploy, /50 m away/, 'deployed roster shows distance from player');
+  assert.match(vehicleDeploy, /data-dismantle="beacon-0"/, 'deployed roster provides Dismantle button');
+
+  const capItems = Array.from({ length: 12 }, (_, i) => ({ id: `beacon-${i}`, kind: 'beacon', pos: { x: i * 10, z: 0 } }));
+  const capPrompt = packPage(p, 'tech', null, {
+    deploy: { canDeploy: true, reason: null, items: capItems, maxItems: 12, playerPos: { x: 0, z: 0 } },
+    confirmReplace: { kind: 'pylon', oldId: 'beacon-0', oldName: 'Waypoint Beacon', newName: 'Solar Shield Pylon', dist: 12 },
+  });
+  assert.match(capPrompt, /12 \/ 12 deployed/, 'cap counter shows 12 / 12');
+  assert.match(capPrompt, /Replace oldest <b>Waypoint Beacon<\/b> \(12 m away\) with <b>Solar Shield Pylon<\/b>\?/);
+  assert.match(capPrompt, /data-deploy-replace="pylon"/);
+  assert.match(capPrompt, /data-deploy-cancel="1"/);
+  assert.match(capPrompt, /class="kit-oldest">Oldest<\/span>/, 'oldest device is tagged at cap');
+}
+
+// Cross-tab save integrity for Pack.drop, Pack.restoreDrop, and PackView Undo / cap reconfirmation.
+{
+  const makeFakeDom = () => {
+    const summaryHolder = { before() {} };
+    const modal = { hidden: false, addEventListener() {} };
+    const body = {
+      innerHTML: '',
+      scrollTop: 0,
+      addEventListener() {},
+      closest: () => modal,
+      contains: () => false,
+      querySelector: () => null,
+      getBoundingClientRect: () => ({ bottom: 600 }),
+    };
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+      activeElement: null,
+      createElement: () => ({ className: '', innerHTML: '', setAttribute() {} }),
+      getElementById: () => summaryHolder,
+    };
+    return {
+      body,
+      restore: () => { globalThis.document = prevDoc; },
+    };
+  };
+
+  // 1. Stale local quartz=100, stored quartz=10, request Drop 10 -> drops 10 and offers Undo 10 (never Undo 100).
+  const dom = makeFakeDom();
+  try {
+    const tabA = new Pack(new Codex());
+    tabA.codex.reset();
+    tabA.add('quartz', 100);
+    const tabB = new Pack(new Codex());
+    assert.equal(tabB.drop('quartz', 90), 90, 'tabB drops 90 quartz in storage');
+    assert.equal(tabA.count('quartz'), 100, 'tabA still has stale local quartz=100 before sync');
+
+    const view = new PackView(dom.body, tabA, {
+      drop: (item, n) => tabA.drop(item, n),
+      undoDrop: (item, n, tx) => tabA.restoreDrop(item, n, tx),
+    });
+    view._dropAndOfferUndo('quartz', 10);
+    assert.equal(tabA.count('quartz'), 0, 'tabA synced to 10 and dropped 10');
+    assert.equal(view.undo?.n, 10, 'undo offers exact synchronized dropped amount (10), never stale 100');
+
+    view.activate({ dataset: { undoDrop: '1' } });
+    assert.equal(tabA.count('quartz'), 10, 'undo restores only 10 quartz, preventing +90 resource duplication');
+    assert.equal(view.undo, null, 'undo is consumed after restore');
+
+    // 2. Undo is discarded on same-tab reset and never resurrects an erased save.
+    tabA.add('ferrite', 20);
+    view._dropAndOfferUndo('ferrite', 10);
+    assert.equal(view.undo?.n, 10);
+    tabA.codex.reset();
+    assert.equal(store.get('solistation-codex-v1'), undefined, 'reset removed stored codex');
+    view.activate({ dataset: { undoDrop: '1' } });
+    assert.equal(tabA.count('ferrite'), 0, 'reset invalidates pending undo');
+    assert.equal(store.get('solistation-codex-v1'), undefined, 'expired undo does not resurrect erased save');
+    assert.match(view.notice?.text ?? '', /Undo expired/, 'expired undo explains why restore was skipped');
+
+    // 3. Undo is discarded on unsynced cross-tab reset or external replacement.
+    tabA.add('beryl', 30);
+    view._dropAndOfferUndo('beryl', 10);
+    assert.equal(view.undo?.n, 10);
+    const tabC = new Pack(new Codex());
+    tabC.add('beryl', 5); // External replacement of stored save by another tab
+    view.activate({ dataset: { undoDrop: '1' } });
+    assert.equal(tabA.count('beryl'), 25, 'external replacement invalidates undo and preserves tabC state (20 + 5)');
+    assert.match(view.notice?.text ?? '', /Undo expired/, 'external replacement reports expired undo');
+
+    tabA.add('beryl', 10);
+    view._dropAndOfferUndo('beryl', 10);
+    assert.equal(view.undo?.n, 10);
+    tabC.codex.reset(); // External reset without storage event
+    view.activate({ dataset: { undoDrop: '1' } });
+    assert.equal(tabA.count('beryl'), 0, 'unsynced cross-tab reset invalidates undo');
+    assert.equal(store.get('solistation-codex-v1'), undefined, 'unsynced cross-tab reset stays erased');
+
+    // 4. Late cap replacement confirmation reconfirms when another tab changes the oldest device.
+    let roster = Array.from({ length: 12 }, (_, i) => ({
+      id: i === 0 ? 'beacon-0' : i === 1 ? 'miner-1' : `pylon-${i}`,
+      kind: i === 0 ? 'beacon' : i === 1 ? 'miner' : 'pylon',
+      pos: { x: i * 10, z: 0 },
+    }));
+    const deployCalls = [];
+    const capView = new PackView(dom.body, tabA, {
+      deployState: () => ({ canDeploy: true, reason: null, items: roster, maxItems: 12, playerPos: { x: 0, z: 0 } }),
+      deploy: (kind, opts = {}) => {
+        deployCalls.push({ kind, ...opts });
+        if (opts.replaceOldest && opts.expectedOldestId && roster[0]?.id !== opts.expectedOldestId) {
+          return 'stale';
+        }
+        roster = [...roster.slice(1), { id: `${kind}-new`, kind, pos: { x: 99, z: 0 } }];
+        return 'ok';
+      },
+    });
+    capView.tab = 'tech';
+    capView.activate({ dataset: { deploy: 'pylon' } });
+    assert.equal(capView.confirmReplace?.oldId, 'beacon-0', 'initial confirmation captures beacon-0');
+
+    // Another tab replaces beacon-0 so miner-1 becomes oldest before user confirms.
+    roster = [...roster.slice(1), { id: 'jumppad-12', kind: 'jumppad', pos: { x: 120, z: 0 } }];
+    capView.activate({ dataset: { deployReplace: 'pylon' } });
+    assert.equal(deployCalls.length, 1);
+    assert.equal(deployCalls[0].expectedOldestId, 'beacon-0', 'confirmation forwards captured expectedOldestId');
+    assert.equal(roster[0].id, 'miner-1', 'miner-1 was NOT evicted by stale confirmation');
+    assert.equal(capView.confirmReplace?.oldId, 'miner-1', 'PackView re-arms confirmation with new oldest miner-1');
+    assert.equal(capView.confirmReplace?.stale, true, 'reconfirmation flags stale roster change');
+    assert.match(dom.body.innerHTML, /Deployed roster changed.*Auto-Harvester/, 'UI informs player of changed oldest device');
+
+    // Second confirmation with fresh oldId succeeds.
+    capView.activate({ dataset: { deployReplace: 'pylon' } });
+    assert.equal(deployCalls.length, 2);
+    assert.equal(deployCalls[1].expectedOldestId, 'miner-1');
+    assert.equal(capView.confirmReplace, null);
+    assert.equal(roster.at(-1).kind, 'pylon', 'reconfirmed deploy replaces current oldest');
+
+    view.clearUndo();
+    capView.clearUndo();
+    tabA.codex.reset();
+  } finally {
+    dom.restore();
+  }
 }
 
 console.log('pack: caches, refining, reserves, equipment and pack pages passed');

@@ -10,6 +10,8 @@ export function createWarmupQueue({
   maxObjects = 256,
   idleTimeoutMs = 32,
   onError = null,
+  onDone = null,
+  onCancel = null,
   raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null,
   cancelRaf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null,
   ric = typeof requestIdleCallback === 'function' ? requestIdleCallback : null,
@@ -49,6 +51,7 @@ export function createWarmupQueue({
     clearHandles();
     active = false;
     cancelled = true;
+    onCancel?.();
   }
 
   function advanceSkippable() {
@@ -111,13 +114,14 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
 
     const stage = stages[index];
     sliceRan = true;
     slices++;
-    let stageDone = true;
+    let stageDone;
     try {
       stageDone = stage.step({ budgetMs: sliceBudgetMs, maxObjects, now }) !== false;
     } catch (err) {
@@ -140,6 +144,7 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
 
@@ -158,9 +163,18 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
     scheduleNext();
+  }
+
+  function stepSync() {
+    if (!active || done || cancelled) return false;
+    generation++;
+    clearHandles();
+    executeSlice(budgetMs);
+    return true;
   }
 
   function consumeSliceRan() {
@@ -172,6 +186,7 @@ export function createWarmupQueue({
   return {
     start,
     cancel,
+    stepSync,
     consumeSliceRan,
     get active() { return active; },
     get done() { return done; },

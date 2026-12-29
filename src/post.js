@@ -11,10 +11,11 @@ export const PHOTO_FILTERS = ['Standard', 'Noir Ink', 'Violet Dream', 'Amber Dus
 // Layer 2 holds veils: frosted glass that hides the ink of whatever is behind
 // it. A veil's material only thins the alpha of the normal target (see veil()).
 export class ToonPost {
-  constructor(renderer, scene, camera, { samples = 4, stencil = false } = {}) {
+  constructor(renderer, scene, camera, { samples = 4, stencil = false, outlineFar = Infinity } = {}) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
+    this.outlineFar = outlineFar;
 
     this.sceneRT = new THREE.WebGLRenderTarget(2, 2, { samples, depthBuffer: true, stencilBuffer: stencil });
     this.normalRT = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: true });
@@ -29,6 +30,7 @@ export class ToonPost {
       uTexel: { value: new THREE.Vector2(1 / 2, 1 / 2) },
       uNear: { value: camera.near },
       uFar: { value: camera.far },
+      uNormalFar: { value: Number.isFinite(outlineFar) ? Math.min(camera.far, outlineFar) : camera.far },
       uOutline: { value: 0.85 },
       uThickness: { value: 1.2 },
       uExposure: { value: 0 },
@@ -63,20 +65,20 @@ export class ToonPost {
         uniform vec2 uTexel;
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
-        uniform float uNear, uFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
+        uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
         uniform float uSpeedFx, uVisor, uFlash, uDamage, uFilter;
         uniform vec3 uInk, uFadeColor, uWake;
         varying vec2 vUv;
         float linDepth(vec2 uv) {
           float z = texture2D(tDepth, uv).r;
-          return -perspectiveDepthToViewZ(z, uNear, uFar);
+          return -perspectiveDepthToViewZ(z, uNear, uNormalFar);
         }
         // Inverse view distance changes linearly across the screen on any flat
         // surface, so its second difference is zero on a plain seen edge-on and
         // only real silhouettes and folds ink.
         float invDepth(vec2 uv) {
           float z = texture2D(tDepth, uv).r;
-          return (uFar - z * (uFar - uNear)) / (uFar * uNear);
+          return (uNormalFar - z * (uNormalFar - uNear)) / (uNormalFar * uNear);
         }
         float hash21(vec2 p) {
           vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -126,7 +128,13 @@ export class ToonPost {
                         + (1.0 - dot(n, nrm(c0 + vec2(0.0, o.y))))
                         + (1.0 - dot(n, nrm(c0 - vec2(0.0, o.y))));
             nEdge = smoothstep(0.3, 0.9, nEdge);
-            float fade = 1.0 - smoothstep(60.0, 450.0, min(d, dl)) * 0.75;
+            float dist = min(d, dl);
+            float fade = 1.0 - smoothstep(60.0, 450.0, dist) * 0.75;
+            if (uNormalFar < uFar - 0.5) {
+              float fadeStart = min(60.0, uNormalFar * 0.45);
+              float fadeEnd = uNormalFar * 0.92;
+              fade = 1.0 - smoothstep(fadeStart, fadeEnd, dist);
+            }
             float edge = max(dEdge, nEdge) * uOutline * fade * texture2D(tNormal, c0).a * (1.0 - smoothstep(0.0, 0.3, uWake.y));
             col = mix(col, uInk, edge);
           }
@@ -450,6 +458,9 @@ export class ToonPost {
   drawNormals() {
     const { renderer, scene, camera } = this;
     const mask = camera.layers.mask;
+    const priorFar = camera.far;
+    const normalFar = Number.isFinite(this.outlineFar) ? Math.min(priorFar, this.outlineFar) : priorFar;
+    const farChanged = normalFar !== priorFar;
     const priorOverride = scene.overrideMaterial;
     const priorRT = renderer.getRenderTarget();
     const priorFace = renderer.getActiveCubeFace();
@@ -457,7 +468,12 @@ export class ToonPost {
     const priorClear = renderer.getClearColor(this._normalClearBefore);
     const priorAlpha = renderer.getClearAlpha();
     const priorAutoClear = renderer.autoClear;
+    if (this.uniforms?.uNormalFar) this.uniforms.uNormalFar.value = normalFar;
     try {
+      if (farChanged) {
+        camera.far = normalFar;
+        camera.updateProjectionMatrix();
+      }
       camera.layers.set(0);
       scene.overrideMaterial = this.normalMat;
       renderer.setRenderTarget(this.normalRT);
@@ -471,6 +487,10 @@ export class ToonPost {
         renderer.render(scene, camera);
       }
     } finally {
+      if (farChanged) {
+        camera.far = priorFar;
+        camera.updateProjectionMatrix();
+      }
       camera.layers.mask = mask;
       scene.overrideMaterial = priorOverride;
       renderer.autoClear = priorAutoClear;
@@ -484,6 +504,7 @@ export class ToonPost {
     this.uniforms.uTime.value = time;
     this.uniforms.uNear.value = camera.near;
     this.uniforms.uFar.value = camera.far;
+    this.uniforms.uNormalFar.value = Number.isFinite(this.outlineFar) ? Math.min(camera.far, this.outlineFar) : camera.far;
 
     // Nothing moves between the passes, so walk the scene's matrices only once.
     scene.updateMatrixWorld();

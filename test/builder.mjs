@@ -519,6 +519,71 @@ function countEdgesCalls(fn) {
     assert.ok(chunkInk, 'chunked Builder attached merged LineSegments');
     assertEdgesMatch(chunkInk.geometry, syncChunkInk.geometry, 'chunked Builder finalize parity with sync Builder');
 
+    // Eight simultaneous schedulers with 1ms synthetic operations and 4ms budget must
+    // consume <=4ms in a single frame (not 8 * 4ms = 32ms) and make fair round-robin
+    // progress across producers rather than starving smaller jobs behind larger ones.
+    edgeCostMs = 1;
+    edgeDisposeCostMs = 0;
+    const perProducerProgress = [];
+    const eightPromises = [];
+    const frameProducers = [];
+    for (let s = 0; s < 8; s++) {
+      perProducerProgress.push(0);
+      const tasks = [];
+      const count = s === 0 ? 12 : 2;
+      for (let i = 0; i < count; i++) {
+        tasks.push({
+          geo: new THREE.IcosahedronGeometry(0.4, 0),
+          inkAngle: 30,
+          disposeGeo: true,
+        });
+      }
+      eightPromises.push(scheduleInkEdges(tasks, {
+        budgetMs: 4,
+        onEdge: (edges) => {
+          perProducerProgress[s]++;
+          frameProducers.push(s);
+          edges.dispose();
+        },
+      }));
+    }
+    assert.equal(rafQueue.length, 1, '8 simultaneous schedulers share 1 rAF pump');
+
+    // Frame 1: must consume <=4ms (4 tasks), touching 4 distinct producers via round-robin.
+    const f1Start = fakeNow;
+    frameProducers.length = 0;
+    rafQueue.shift()();
+    const f1Elapsed = fakeNow - f1Start;
+    assert.ok(f1Elapsed <= 4 + 1e-6, `8 simultaneous schedulers must stay <=4ms in frame 1 (got ${f1Elapsed}ms)`);
+    assert.equal(frameProducers.length, 4, `frame 1 must run 4 1ms tasks under 4ms budget (got ${frameProducers.length})`);
+    assert.deepEqual(frameProducers, [0, 1, 2, 3], 'round-robin fairness gives first 4 producers 1 task each in frame 1');
+
+    // Frame 2: remaining 4 producers (4..7) each make progress in frame 2.
+    const f2Start = fakeNow;
+    frameProducers.length = 0;
+    rafQueue.shift()();
+    const f2Elapsed = fakeNow - f2Start;
+    assert.ok(f2Elapsed <= 4 + 1e-6, `8 simultaneous schedulers must stay <=4ms in frame 2 (got ${f2Elapsed}ms)`);
+    assert.deepEqual(frameProducers, [4, 5, 6, 7], 'round-robin fairness gives remaining 4 producers 1 task each in frame 2');
+
+    // Drain remaining frames and verify small jobs (1..7, 2 tasks each) finish before big job 0 (12 tasks).
+    const completionOrder = [];
+    eightPromises.forEach((p, idx) => p.then(() => completionOrder.push(idx)));
+    let maxFrameMs = Math.max(f1Elapsed, f2Elapsed);
+    while (rafQueue.length) {
+      const t0 = fakeNow;
+      rafQueue.shift()();
+      const dt = fakeNow - t0;
+      if (dt > maxFrameMs) maxFrameMs = dt;
+    }
+    assert.ok(maxFrameMs <= 4 + 1e-6, `every frame across 8 schedulers must stay <=4ms (got ${maxFrameMs}ms)`);
+    await Promise.all(eightPromises);
+    assert.equal(
+      completionOrder[completionOrder.length - 1],
+      0,
+      `large 12-task producer 0 must not starve smaller 2-task producers (order: ${completionOrder.join(',')})`,
+    );
+
     // Error isolation: a failing finalize rejects only that job without stalling later jobs.
     edgeCostMs = 1;
     edgeDisposeCostMs = 0;
