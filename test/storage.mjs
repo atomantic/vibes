@@ -621,6 +621,21 @@ function makeDomError(name, message = name) {
     assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'corrupt original preserved on unrelated JSON');
     assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup preserved on unrelated JSON');
 
+    // Nested invalid or Codex-discarded payloads also display inline error and preserve quarantine
+    for (const nestedInvalid of [
+      JSON.stringify({ roosts: [99] }),
+      JSON.stringify({ fieldSurveys: [null] }),
+      JSON.stringify({ visitedSystems: ['not-a-real-system'] }),
+      JSON.stringify({ pack: { bogus: 1 } }),
+    ]) {
+      els.titleRecoveryPasteInput.value = nestedInvalid;
+      els.titleRecoveryRestore.click();
+      assert.equal(els.titleRecoveryStatus.hidden, false, `inline error displayed for ${nestedInvalid}`);
+      assert.equal(storage.writeLocked, true, `write lock remains active for ${nestedInvalid}`);
+      assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, `corrupt original preserved for ${nestedInvalid}`);
+      assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, `backup preserved for ${nestedInvalid}`);
+    }
+
     // Importing a valid repaired backup file hides banner, enables buttons, and focuses continueBtn
     const repairedJson = JSON.stringify({ zones: ['bay', 'airlock'] });
     await menu._importCorruptBackupFile({ text: () => Promise.resolve(repairedJson) });
@@ -755,18 +770,84 @@ function makeDomError(name, message = name) {
     assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, 'backup preserved on unrelated JSON');
   }
 
-  // Malformed known codex fields rejected without unlocking or removing backup
+  // Malformed known codex fields (top-level and nested element types) rejected
+  // without unlocking or removing backup
   for (const badField of [
     JSON.stringify({ zones: 'bay' }),
+    JSON.stringify({ zones: [null] }),
+    JSON.stringify({ zones: [123] }),
+    JSON.stringify({ zones: [''] }),
+    JSON.stringify({ crystals: ['bad'] }),
+    JSON.stringify({ gates: [-1] }),
+    JSON.stringify({ roosts: [99] }),
+    JSON.stringify({ roosts: [-1] }),
+    JSON.stringify({ roosts: ['0'] }),
+    JSON.stringify({ fieldSurveys: [null] }),
+    JSON.stringify({ visitedSystems: [null] }),
+    JSON.stringify({ dials: ['bad'] }),
+    JSON.stringify({ dials: [-1] }),
+    JSON.stringify({ pack: { quartz: -1 } }),
+    JSON.stringify({ pack: { quartz: 'lots' } }),
+    JSON.stringify({ armory: { equipped: 42 } }),
+    JSON.stringify({ armory: { finds: [99] } }),
+    JSON.stringify({ dispatches: [null] }),
     JSON.stringify({ orbBest: -5 }),
     JSON.stringify({ synthCalibrated: 'yes' }),
   ]) {
     const res = svc.restoreCorrupt(badField);
     assert.equal(res.ok, false, `malformed codex field rejected: ${badField}`);
-    assert.equal(res.error, 'invalid-structure');
+    assert.equal(res.error, 'invalid-structure', `expected invalid-structure for ${badField}`);
     assert.equal(svc.writeLocked, true);
+    assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt);
     assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt);
   }
+
+  // Recognized fields whose values are discarded by actual Codex hydration
+  // (leaving an empty expedition) are rejected while preserving quarantine
+  for (const discardedPayload of [
+    JSON.stringify({ visitedSystems: ['not-a-real-system'] }),
+    JSON.stringify({ visitedSystems: ['solis-iv'] }),
+    JSON.stringify({ fieldSurveys: ['not-a-real-system'] }),
+    JSON.stringify({ fieldSurveys: ['solis-iv'] }),
+    JSON.stringify({ pack: { bogus: 1 } }),
+    JSON.stringify({ pack: { quartz: 0 } }),
+    JSON.stringify({ armory: { equipped: 'not-a-frame', finds: ['bogus'] } }),
+    JSON.stringify({ dispatches: ['not-a-dispatch'] }),
+    JSON.stringify({ dispatches: ['last-light'] }),
+    JSON.stringify({ dials: [99] }),
+    JSON.stringify({ logs: ['canopy'] }),
+    JSON.stringify({ milestones: ['tinkerer'] }),
+  ]) {
+    const res = svc.restoreCorrupt(discardedPayload);
+    assert.equal(res.ok, false, `Codex-discarded payload rejected: ${discardedPayload}`);
+    assert.equal(res.error, 'empty-save', `expected empty-save for ${discardedPayload}`);
+    assert.equal(svc.writeLocked, true, `write lock stays active for ${discardedPayload}`);
+    assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, `corrupt original preserved for ${discardedPayload}`);
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), rawCorrupt, `backup preserved for ${discardedPayload}`);
+  }
+
+  // Valid hydrated progress across specialized Codex fields succeeds
+  for (const validHydrated of [
+    JSON.stringify({ roosts: [0] }),
+    JSON.stringify({ visitedSystems: ['solis-iv', 'vespera-prime'] }),
+    JSON.stringify({ fieldSurveys: ['vespera-prime'] }),
+    JSON.stringify({ pack: { quartz: 2 } }),
+    JSON.stringify({ armory: { equipped: 'finch', finds: ['ibis'] } }),
+    JSON.stringify({ dispatches: ['bellwether'] }),
+    JSON.stringify({ zones: ['bay', 'bridge'], pack: { futureItem: 3 } }),
+  ]) {
+    mem.setItem('solistation-codex-v1', rawCorrupt);
+    svc.getJSON('solistation-codex-v1', { quarantine: true });
+    const res = svc.restoreCorrupt(validHydrated);
+    assert.equal(res.ok, true, `valid hydrated backup accepted: ${validHydrated}`);
+    assert.equal(svc.writeLocked, false);
+    assert.equal(mem.getItem('solistation-codex-v1'), validHydrated);
+    assert.equal(mem.getItem(CODEX_BACKUP_KEY), null);
+  }
+
+  // Re-quarantine for remaining empty-save and CAS checks
+  mem.setItem('solistation-codex-v1', rawCorrupt);
+  svc.getJSON('solistation-codex-v1', { quarantine: true });
 
   // Structurally valid but empty expedition rejected by default (preserves original)
   const emptySave = JSON.stringify({ expedition: 'exp-1', zones: [], milestones: [] });

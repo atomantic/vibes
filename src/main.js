@@ -26,7 +26,7 @@ import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverl
 import { performPhotoCapture } from './notifications.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
-import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES } from './codex.js';
+import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
 import { ScreenManager, createWorldScreens } from './screens.js';
 import { Interactables } from './interact.js';
@@ -3442,7 +3442,7 @@ async function build() {
       menu.updateTitleSave(titleSummary());
     },
     onRestoreCorruptSave: (raw, opts) => {
-      const res = storage.restoreCorrupt(raw, opts);
+      const res = storage.restoreCorrupt(raw, { ...opts, validate: validateCodexBackup });
       if (!res.ok) {
         if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
           codex.reload();

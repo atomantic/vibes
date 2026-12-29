@@ -13,19 +13,7 @@ export const CODEX_BACKUP_KEY = 'solistation-codex-v1-backup';
 export const PROBE_KEY = 'solistation-storage-probe-v1';
 const WARN_COOLDOWN_MS = 12000;
 
-const CODEX_ARRAY_FIELDS = new Set([
-  'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
-  'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches',
-  'visitedSystems', 'fieldSurveys', 'roosts', 'dials',
-]);
-const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
-const CODEX_BOOL_FIELDS = new Set([
-  'synthCalibrated', 'finaleCompleted', 'crewMet',
-  'podHoloCycled', 'medScanned', 'hydroMisted', 'wreckSalvaged',
-]);
-
-function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
+function fallbackValidateBackup(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return {
       ok: false,
@@ -34,84 +22,13 @@ function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
       message: 'Save data must be a JSON object (for example, {"zones":[...]}).',
     };
   }
-  let recognizedFields = 0;
-  let hasProgress = false;
-  for (const [k, val] of Object.entries(parsed)) {
-    if (k === 'expedition') {
-      if (typeof val !== 'string' || val.length === 0) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "expedition" must be a non-empty string.' };
-      }
-      recognizedFields += 1;
-    } else if (CODEX_ARRAY_FIELDS.has(k)) {
-      if (!Array.isArray(val)) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be an array.` };
-      }
-      recognizedFields += 1;
-      if (k === 'visitedSystems') {
-        if (val.some((id) => typeof id === 'string' && id.length > 0 && id !== 'solis-iv')) hasProgress = true;
-      } else if (k === 'dials') {
-        if (val.some((v) => Number.isInteger(v) && v > 0)) hasProgress = true;
-      } else if (val.length > 0) {
-        hasProgress = true;
-      }
-    } else if (CODEX_COUNT_FIELDS.has(k)) {
-      if (!Number.isInteger(val) || val < 0) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be a non-negative integer.` };
-      }
-      recognizedFields += 1;
-      if (val > 0) hasProgress = true;
-    } else if (k === 'roverBestSec') {
-      if (val !== null && (!Number.isFinite(val) || val <= 0)) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "roverBestSec" must be null or a positive number.' };
-      }
-      recognizedFields += 1;
-      if (typeof val === 'number' && val > 0) hasProgress = true;
-    } else if (CODEX_BOOL_FIELDS.has(k)) {
-      if (typeof val !== 'boolean') {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be true or false.` };
-      }
-      recognizedFields += 1;
-      if (val) hasProgress = true;
-    } else if (k === 'lastCrystal') {
-      if (val !== null && (typeof val !== 'object' || Array.isArray(val) || typeof val.name !== 'string' || typeof val.band !== 'string')) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "lastCrystal" has an invalid format.' };
-      }
-      recognizedFields += 1;
-      if (val !== null) hasProgress = true;
-    } else if (k === 'pack') {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "pack" must be an object.' };
-      }
-      recognizedFields += 1;
-      if (Object.values(val).some((v) => Number.isInteger(v) && v > 0)) hasProgress = true;
-    } else if (k === 'armory') {
-      if (!val || typeof val !== 'object' || Array.isArray(val)) {
-        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "armory" must be an object.' };
-      }
-      recognizedFields += 1;
-      if ((typeof val.equipped === 'string' && val.equipped.length > 0 && val.equipped !== 'rook')
-        || (Array.isArray(val.finds) && val.finds.length > 0)) {
-        hasProgress = true;
-      }
-    }
-  }
-  if (recognizedFields === 0) {
-    return {
-      ok: false,
-      hasProgress: false,
-      error: 'invalid-structure',
-      message: 'Backup does not contain recognized SoliStation expedition save data.',
-    };
-  }
-  if (!hasProgress && !allowEmpty) {
-    return {
-      ok: false,
-      hasProgress: false,
-      error: 'empty-save',
-      message: 'Backup contains no expedition progress. Use "Reset save" if you want to start fresh.',
-    };
-  }
-  return { ok: true, hasProgress, error: null, message: null };
+  return { ok: true, hasProgress: true, error: null, message: null };
+}
+
+let defaultRestoreValidator = fallbackValidateBackup;
+
+export function setDefaultRestoreValidator(fn) {
+  defaultRestoreValidator = typeof fn === 'function' ? fn : fallbackValidateBackup;
 }
 
 function isQuotaError(err) {
@@ -408,6 +325,7 @@ export class StorageService {
     expectedRaw = this._corruptBackup,
     expectedGen = null,
     allowEmpty = false,
+    validate = defaultRestoreValidator,
   } = {}) {
     if (!this._writeLocked || !this._corruptKey || typeof this._corruptBackup !== 'string') {
       return {
@@ -453,7 +371,8 @@ export class StorageService {
         message: `Invalid JSON: ${err?.message || 'could not parse save data.'}`,
       };
     }
-    const validation = validateCodexBackup(parsed, { allowEmpty });
+    const validator = typeof validate === 'function' ? validate : fallbackValidateBackup;
+    const validation = validator(parsed, { allowEmpty });
     if (!validation.ok) {
       return {
         ok: false,
