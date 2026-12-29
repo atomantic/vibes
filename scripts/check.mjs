@@ -2005,7 +2005,7 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
 
   const jobsNode = jobsEntry.value;
   const declaredJobs = new Set(jobsNode.entries.keys());
-  let freshnessStep = null;
+  const freshnessSteps = [];
 
   for (const [jobId, jobEntry] of jobsNode.entries) {
     const jobNode = jobEntry.value;
@@ -2061,7 +2061,7 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
         : `step #${stepIdx + 1} in job "${jobId}"`;
 
       if (stepName === 'Check commit freshness') {
-        freshnessStep = stepNode;
+        freshnessSteps.push({ jobId, stepNode });
       }
 
       // Validate step `uses:` SHA pinning (remote actions) or safe relative path (local actions)
@@ -2132,33 +2132,46 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
       }
     }
 
-    const freshnessRun = freshnessStep ? getYamlMapValue(freshnessStep, 'run') : null;
-    if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
+    if (freshnessSteps.length === 0) {
       onFail(absFile, 'missing "Check commit freshness" step with inline "run:" script in .github/workflows/ci.yml');
       return;
     }
 
-    const caseList = extractFreshnessCasePatterns(freshnessRun.value);
-    if (!caseList || caseList.length === 0) {
-      onFail(absFile, `line ${freshnessRun.line}: could not extract "case" patterns from "Check commit freshness" step`);
-      return;
-    }
-    const casePatterns = new Set(caseList);
+    for (const { jobId, stepNode } of freshnessSteps) {
+      const freshnessRun = getYamlMapValue(stepNode, 'run');
+      if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
+        onFail(
+          absFile,
+          `line ${stepNode.line}: job "${jobId}" "Check commit freshness" step is missing an inline "run:" script`,
+        );
+        continue;
+      }
 
-    const missingInCase = [...ignoredPatterns].filter((p) => !casePatterns.has(p)).sort();
-    const extraInCase = [...casePatterns].filter((p) => !ignoredPatterns.has(p)).sort();
+      const caseList = extractFreshnessCasePatterns(freshnessRun.value);
+      if (!caseList || caseList.length === 0) {
+        onFail(
+          absFile,
+          `line ${freshnessRun.line}: job "${jobId}" could not extract "case" patterns from "Check commit freshness" step`,
+        );
+        continue;
+      }
+      const casePatterns = new Set(caseList);
 
-    if (missingInCase.length > 0) {
-      onFail(
-        absFile,
-        `line ${freshnessRun.line}: "Check commit freshness" case patterns missing on.push.paths-ignore entries: ${missingInCase.join(', ')}`,
-      );
-    }
-    if (extraInCase.length > 0) {
-      onFail(
-        absFile,
-        `line ${freshnessRun.line}: "Check commit freshness" case patterns have extra entries not in on.push.paths-ignore: ${extraInCase.join(', ')}`,
-      );
+      const missingInCase = [...ignoredPatterns].filter((p) => !casePatterns.has(p)).sort();
+      const extraInCase = [...casePatterns].filter((p) => !ignoredPatterns.has(p)).sort();
+
+      if (missingInCase.length > 0) {
+        onFail(
+          absFile,
+          `line ${freshnessRun.line}: job "${jobId}" "Check commit freshness" case patterns missing on.push.paths-ignore entries: ${missingInCase.join(', ')}`,
+        );
+      }
+      if (extraInCase.length > 0) {
+        onFail(
+          absFile,
+          `line ${freshnessRun.line}: job "${jobId}" "Check commit freshness" case patterns have extra entries not in on.push.paths-ignore: ${extraInCase.join(', ')}`,
+        );
+      }
     }
   }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -1326,15 +1326,167 @@ await withFixture(
     const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
     assert.equal(errs.length, 2, `expected 2 parity errors for docs/* vs shell docs/*, got:\n${errs.join('\n')}`);
     assert.ok(
-      errs.some((e) => e.includes('missing on.push.paths-ignore entries: docs/*')),
+      errs.some((e) => e.includes('job "deploy"') && e.includes('missing on.push.paths-ignore entries: docs/*')),
       errs.join('\n'),
     );
     assert.ok(
-      errs.some((e) => e.includes('extra entries not in on.push.paths-ignore: docs/**')),
+      errs.some((e) => e.includes('job "deploy"') && e.includes('extra entries not in on.push.paths-ignore: docs/**')),
       errs.join('\n'),
     );
   },
 );
+
+// 23e (cont). Multi-gate freshness parity: when multiple jobs define "Check commit freshness"
+// (like check-deploy-freshness and deploy in .github/workflows/ci.yml), mutating only the first
+// gate must fail with per-job diagnostics instead of being overwritten by the last gate.
+{
+  const TWO_GATE_CI_WORKFLOW = [
+    'name: CI',
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '    paths-ignore:',
+    "      - 'README.md'",
+    "      - 'docs/**'",
+    "      - '.github/ISSUE_TEMPLATE/**'",
+    'jobs:',
+    '  check-deploy-freshness:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: Check commit freshness',
+    '        shell: bash',
+    '        run: |',
+    '          set -euo pipefail',
+    '          changed_path="README.md"',
+    '          case "$changed_path" in',
+    '            README.md|docs/*|.github/ISSUE_TEMPLATE/*)',
+    '              ;;',
+    '            *)',
+    '              echo "skip"',
+    '              ;;',
+    '          esac',
+    '  deploy:',
+    '    needs: [check-deploy-freshness]',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: Check commit freshness',
+    '        shell: bash',
+    '        run: |',
+    '          set -euo pipefail',
+    '          changed_path="README.md"',
+    '          case "$changed_path" in',
+    '            README.md|docs/*|.github/ISSUE_TEMPLATE/*)',
+    '              ;;',
+    '            *)',
+    '              echo "deploy"',
+    '              ;;',
+    '          esac',
+    '',
+  ].join('\n');
+
+  // Both gates valid -> 0 errors.
+  await withFixture({ '.github/workflows/ci.yml': TWO_GATE_CI_WORKFLOW }, ({ root }) => {
+    const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+    assert.deepEqual(errs, [], `expected 0 errors for valid two-gate workflow, got:\n${errs.join('\n')}`);
+  });
+
+  // First-only mutation (only first gate docs/* -> docs2/*) -> fails on check-deploy-freshness only.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': TWO_GATE_CI_WORKFLOW.replace('|docs/*|', '|docs2/*|'),
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 2, `expected 2 errors for first-gate-only mutation, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing on.push.paths-ignore entries: docs/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('extra entries not in on.push.paths-ignore: docs2/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.every((e) => !e.includes('job "deploy"')),
+        `did not expect errors for intact deploy gate:\n${errs.join('\n')}`,
+      );
+    },
+  );
+
+  // Real repository .github/workflows/ci.yml first-only mutation regression (docs/* -> docs2/*).
+  const realCiSrc = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const firstOnlyMutatedRealCi = realCiSrc.replace('|docs/*|', '|docs2/*|');
+  assert.notEqual(firstOnlyMutatedRealCi, realCiSrc, 'expected real ci.yml to contain |docs/*|');
+  assert.ok(firstOnlyMutatedRealCi.includes('|docs/*|'), 'expected second freshness gate in real ci.yml to still contain |docs/*|');
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': firstOnlyMutatedRealCi,
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 2, `expected 2 errors for first-gate-only mutation on real ci.yml, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing on.push.paths-ignore entries: docs/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('extra entries not in on.push.paths-ignore: docs2/**')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.every((e) => !e.includes('job "deploy"')),
+        `did not expect errors for intact deploy gate in real ci.yml:\n${errs.join('\n')}`,
+      );
+    },
+  );
+
+  // Missing run: in first gate reports per-job diagnostic and still validates second gate.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': [
+        'name: CI',
+        'on:',
+        '  push:',
+        '    branches: [main]',
+        '    paths-ignore:',
+        "      - 'README.md'",
+        'jobs:',
+        '  check-deploy-freshness:',
+        '    runs-on: ubuntu-latest',
+        '    steps:',
+        '      - name: Check commit freshness',
+        `        uses: ${PINNED_CHECKOUT}`,
+        '  deploy:',
+        '    needs: [check-deploy-freshness]',
+        '    runs-on: ubuntu-latest',
+        '    steps:',
+        '      - name: Check commit freshness',
+        '        shell: bash',
+        '        run: |',
+        '          case "$changed_path" in',
+        '            OTHER.md)',
+        '              ;;',
+        '          esac',
+        '',
+      ].join('\n'),
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing an inline "run:" script')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "deploy"') && e.includes('missing on.push.paths-ignore entries: README.md')),
+        errs.join('\n'),
+      );
+      assert.ok(
+        errs.some((e) => e.includes('job "deploy"') && e.includes('extra entries not in on.push.paths-ignore: OTHER.md')),
+        errs.join('\n'),
+      );
+    },
+  );
+}
 
 // 23f. validateFiles rejects YAML symlinks, outside-root paths, and FIFOs fail-closed.
 await withFixture(
