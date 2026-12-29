@@ -6,7 +6,7 @@ import { fbm, clamp, lerp } from './util.js';
 export const FIELD_HALF = 512; // metres from the origin to each edge
 export const FIELD_RES = 512;
 const FIELD_CELL = (FIELD_HALF * 2) / FIELD_RES;
-const MESA_RES = 1024;
+export const MESA_RES = 1024;
 const MESA_CELL = (FIELD_HALF * 2) / MESA_RES;
 
 // Stillwater Lagoon: a shallow mirror-still pool in the open western plains.

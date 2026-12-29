@@ -383,6 +383,155 @@ const mesaTop = (x, z) => {
   } finally {
     globalThis.Worker = prevWorker;
   }
+
+  // 5d. Silent worker (never emits done/error) hits timeout, terminates, and
+  //     falls back to synchronous baking instead of hanging startup.
+  let silentTerminated = 0;
+  class SilentWorker {
+    postMessage() {}
+    terminate() {
+      silentTerminated++;
+    }
+  }
+  globalThis.Worker = SilentWorker;
+  try {
+    const baker = createFieldBaker(mesaGeos, { timeoutMs: 25 });
+    baker.queueField({ road, spots });
+    const res = await baker.finish();
+    assert.equal(silentTerminated, 1, 'silent worker is terminated on timeout');
+    assert.deepEqual(res.field.texture.image.data, syncField.texture.image.data, 'timeout fallback data matches sync');
+    assert.deepEqual(res.field.heights, syncField.heights, 'timeout fallback heights match sync');
+    for (const [x, z] of probeCoords) {
+      assert.equal(res.mesaTop(x, z), syncMesaTop(x, z), `timeout fallback mesaTop matches at (${x}, ${z})`);
+    }
+  } finally {
+    globalThis.Worker = prevWorker;
+  }
+
+  // 5e. dispose() and AbortSignal settle a pending worker wait immediately,
+  //     terminate the worker, and fall back cleanly.
+  let disposeTerminated = 0;
+  class PendingWorker {
+    postMessage() {}
+    terminate() {
+      disposeTerminated++;
+    }
+  }
+  globalThis.Worker = PendingWorker;
+  try {
+    const baker = createFieldBaker(mesaGeos, { timeoutMs: 60000 });
+    baker.queueField({ road, spots });
+    const pendingFinish = baker.finish();
+    baker.dispose();
+    const res = await pendingFinish;
+    assert.equal(disposeTerminated, 1, 'disposed worker is terminated once');
+    assert.deepEqual(res.field.texture.image.data, syncField.texture.image.data, 'dispose fallback data matches sync');
+    assert.deepEqual(res.field.heights, syncField.heights, 'dispose fallback heights match sync');
+
+    const controller = new AbortController();
+    const abortBaker = createFieldBaker(mesaGeos, { timeoutMs: 60000, signal: controller.signal });
+    abortBaker.queueField({ road, spots });
+    const abortFinish = abortBaker.finish();
+    controller.abort();
+    const abortRes = await abortFinish;
+    assert.equal(disposeTerminated, 2, 'aborted worker is terminated once');
+    assert.deepEqual(abortRes.field.texture.image.data, syncField.texture.image.data, 'abort fallback data matches sync');
+    assert.deepEqual(abortRes.field.heights, syncField.heights, 'abort fallback heights match sync');
+  } finally {
+    globalThis.Worker = prevWorker;
+  }
+
+  // 5f. Malformed `done` payloads (missing buffers, wrong typed-array types,
+  //     wrong lengths) do not throw; they terminate the worker and fall back
+  //     to synchronous baking.
+  const validTops = () => new Float32Array(1024 * 1024);
+  const validData = () => new Uint16Array(RES * RES * 4);
+  const validFieldArr = () => new Float32Array(RES * RES);
+  const malformedPayloads = [
+    { label: 'missing buffers', msg: { type: 'done' } },
+    {
+      label: 'wrong data typed-array type',
+      msg: {
+        type: 'done',
+        tops: validTops(),
+        data: new Float32Array(RES * RES * 4),
+        heights: validFieldArr(),
+        density: validFieldArr(),
+        drift: validFieldArr(),
+      },
+    },
+    {
+      label: 'wrong tops typed-array type',
+      msg: {
+        type: 'done',
+        tops: new Uint16Array(1024 * 1024),
+        data: validData(),
+        heights: validFieldArr(),
+        density: validFieldArr(),
+        drift: validFieldArr(),
+      },
+    },
+    {
+      label: 'truncated tops length',
+      msg: {
+        type: 'done',
+        tops: new Float32Array(16),
+        data: validData(),
+        heights: validFieldArr(),
+        density: validFieldArr(),
+        drift: validFieldArr(),
+      },
+    },
+    {
+      label: 'truncated data length',
+      msg: {
+        type: 'done',
+        tops: validTops(),
+        data: new Uint16Array(16),
+        heights: validFieldArr(),
+        density: validFieldArr(),
+        drift: validFieldArr(),
+      },
+    },
+    {
+      label: 'truncated heights length',
+      msg: {
+        type: 'done',
+        tops: validTops(),
+        data: validData(),
+        heights: new Float32Array(16),
+        density: validFieldArr(),
+        drift: validFieldArr(),
+      },
+    },
+  ];
+  for (const { label, msg } of malformedPayloads) {
+    let malformedTerminated = 0;
+    class MalformedDoneWorker {
+      postMessage(sent) {
+        if (sent.type === 'field') {
+          queueMicrotask(() => this.onmessage?.({ data: msg }));
+        }
+      }
+      terminate() {
+        malformedTerminated++;
+      }
+    }
+    globalThis.Worker = MalformedDoneWorker;
+    try {
+      const baker = createFieldBaker(mesaGeos);
+      baker.queueField({ road, spots });
+      const res = await baker.finish();
+      assert.equal(malformedTerminated, 1, `malformed done (${label}) terminates worker`);
+      assert.deepEqual(res.field.texture.image.data, syncField.texture.image.data, `malformed done (${label}) fallback data matches sync`);
+      assert.deepEqual(res.field.heights, syncField.heights, `malformed done (${label}) fallback heights match sync`);
+      for (const [x, z] of probeCoords) {
+        assert.equal(res.mesaTop(x, z), syncMesaTop(x, z), `malformed done (${label}) fallback mesaTop matches at (${x}, ${z})`);
+      }
+    } finally {
+      globalThis.Worker = prevWorker;
+    }
+  }
 }
 
 console.log('field OK');
