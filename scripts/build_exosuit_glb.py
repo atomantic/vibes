@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-Procedural high-craft AAA Exo-Suit GLB generator for SoliStation using Blender 5.x.
+Build the Vibes survey suit in Blender 5.x.
 Exports `src/assets/exosuit.glb` with articulated named parts (origins at exact
 joint pivots), smooth subdivision + beveled hard-surface armor plates, and
-semantic material slots (`suit_primary`, `suit_dark`, `suit_accent`,
-`suit_visor`, `suit_metal`) so PlayerRig can apply cel-shading, ink edges, and
+semantic material slots so PlayerRig can apply cel-shading, ink edges, and
 live color themes at runtime.
 
 Coordinate note:
   Blender (+X right, +Y forward, +Z up) -> glTF (+X right, +Y up, -Z forward),
-  matching SoliStation Controls where -Z is forward and +Y is up!
+  matching Controls where -Z is forward and +Y is up.
 """
 import math
 import os
@@ -22,7 +21,7 @@ _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from blender_glb_helpers import export_glb, finalize_obj, make_mat
+from blender_glb_helpers import export_glb, finalize_obj, link_and_finalize, make_mat
 
 OUT_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "src", "assets", "exosuit.glb")
@@ -40,10 +39,17 @@ MAT_ACCENT  = make_mat("suit_accent",  (0.30, 0.78, 0.73, 1.0), metallic=0.20, r
 MAT_VISOR   = make_mat("suit_visor",   (0.49, 0.96, 1.00, 1.0), metallic=0.05, roughness=0.12, emission=(0.49, 0.96, 1.00, 1.0), emission_strength=2.5)
 MAT_METAL   = make_mat("suit_metal",   (0.55, 0.56, 0.64, 1.0), metallic=0.78, roughness=0.28)
 
+MAT_SAFETY = make_mat("suit_safety", (0.96, 0.24, 0.07, 1.0))
+MAT_FOLD = make_mat("suit_fold", (0.44, 0.05, 0.06, 1.0))
+MAT_INK = make_mat("suit_ink", (0.05, 0.04, 0.10, 1.0))
+MAT_IVORY = make_mat("suit_ivory", (1.0, 0.91, 0.72, 1.0))
+MAT_LENS = make_mat("suit_lens", (0.08, 0.18, 0.27, 1.0))
+
+
 def create_loft(name, rings, mat, cap_bottom=True, cap_top=True, subdiv=1, smooth=True):
     """
     Create an organic or contoured hard-surface lofted mesh from ring specs.
-    Each ring: (z, rx, ry, y_offset, segs_override_optional)
+    Each ring: (z, rx, ry, y_offset, x_offset, front_pinch)
     Uses 16 segments for clean, lightweight smooth silhouettes.
     """
     segs = 16
@@ -150,338 +156,486 @@ def join_into_part(part_name, objs):
     # Optimize/triangulate cleanly on export; ensure normals valid
     return res
 
-# =============================================================================
-# 1. HIPS / PELVIS / UTILITY BELT  (pivot at hip center 0,0,0)
-# =============================================================================
+def strip(name, rows, mat, closed=False, bevel=0, smooth=True):
+    """Stitch polygon loops into a solid, or open arcs into a curved panel."""
+    bm = bmesh.new()
+    loops = [[bm.verts.new(v) for v in row] for row in rows]
+    n = len(loops[0])
+    for a, b in zip(loops, loops[1:]):
+        for i in range(n if closed else n - 1):
+            j = (i + 1) % n
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    if closed:
+        bm.faces.new(list(reversed(loops[0])))
+        bm.faces.new(loops[-1])
+    return link_and_finalize(scene, name, bm, mat, bevel=bevel, smooth=smooth)
+
+
+def plate(name, sections, mat, bearing=0, thickness=0.009, cuts=10, bevel=0.002):
+    """Wrap a tapered plate around a limb. Each arc gives height, radii,
+    half-span, rise at the edges and optional fore/aft and lateral offsets.
+    A bearing of zero looks straight ahead. Positive is the right side.
+    """
+    rows = []
+    for z, rx, ry, span, rise, *offset in sections:
+        cy, cx = (offset + [0, 0])[:2]
+        arc = []
+        for i in range(cuts + 1):
+            t = 2 * i / cuts - 1
+            a = bearing + span * t
+            arc.append(Vector((rx * math.sin(a) + cx, ry * math.cos(a) + cy, z + rise * t * t)))
+        inner = [p - (p - Vector((cx, cy, p.z))).normalized() * thickness for p in reversed(arc)]
+        rows.append(arc + inner)
+    return strip(name, rows, mat, closed=True, bevel=bevel)
+
+
+def hose(name, path, mat, sides=8):
+    """Sweep cross sections through a bend, keeping successive rings aligned."""
+    points = [Vector(p[:3]) for p in path]
+    rows = []
+    tangent = (points[1] - points[0]).normalized()
+    u = tangent.orthogonal().normalized()
+    for i, p in enumerate(points):
+        tangent = (points[min(len(points) - 1, i + 1)] - points[max(0, i - 1)]).normalized()
+        v = tangent.cross(u).normalized()
+        u = v.cross(tangent)
+        r = path[i][3]
+        rows.append([p + r * (math.cos(math.tau * j / sides) * u + math.sin(math.tau * j / sides) * v)
+                     for j in range(sides)])
+    return strip(name, rows, mat, closed=True)
+
+
 def build_hips():
-    parts = []
-    # Contoured undersuit pelvis loft
-    parts.append(create_loft("hip_core", [
-        (-0.11, 0.085, 0.075, 0.0),
-        (-0.05, 0.148, 0.105, 0.005),
-        ( 0.03, 0.162, 0.112, 0.005),
-        ( 0.10, 0.145, 0.102, 0.0),
-    ], MAT_DARK, subdiv=1))
-    # Armored codpiece / front pelvic guard
-    parts.append(create_box("codpiece", (0.12, 0.08, 0.14), (0, 0.088, -0.025), rot=(0.22, 0, 0), mat=MAT_PRIMARY, bevel=0.014, taper_top=1.22))
-    parts.append(create_box("codpiece_back", (0.17, 0.07, 0.13), (0, -0.082, -0.01), rot=(-0.16, 0, 0), mat=MAT_PRIMARY, bevel=0.014, taper_top=1.1))
-    # Sculpted iliac side hip armor plates
-    for sx in (-1, 1):
-        parts.append(create_box(f"hip_plate_{sx}", (0.055, 0.14, 0.12), (sx * 0.155, 0.0, 0.02), rot=(0, sx * -0.18, 0), mat=MAT_PRIMARY, bevel=0.012, taper_top=0.88))
-        # Tactical utility pouches on belt
-        parts.append(create_box(f"pouch_{sx}", (0.052, 0.085, 0.075), (sx * 0.172, 0.045, 0.055), rot=(0, 0, sx * -0.15), mat=MAT_DARK, bevel=0.008))
-        parts.append(create_box(f"pouch_cap_{sx}", (0.056, 0.088, 0.022), (sx * 0.172, 0.045, 0.095), rot=(0, 0, sx * -0.15), mat=MAT_ACCENT, bevel=0.005))
-    # Tactical waist belt + metallic buckle + subtle visor status LED
-    parts.append(create_loft("belt", [
-        (0.055, 0.168, 0.122, 0.004),
-        (0.085, 0.172, 0.125, 0.004),
-        (0.112, 0.165, 0.120, 0.004),
-    ], MAT_DARK, subdiv=0))
-    parts.append(create_box("buckle", (0.088, 0.036, 0.056), (0, 0.125, 0.084), mat=MAT_METAL, bevel=0.007))
-    parts.append(create_box("buckle_glow", (0.042, 0.012, 0.014), (0, 0.142, 0.084), mat=MAT_VISOR, bevel=0.002))
+    parts = [
+        create_loft("hip_core", [
+            (-0.113, 0.088, 0.084), (-0.077, 0.148, 0.107), (0.038, 0.180, 0.119),
+            (0.10, 0.155, 0.108)
+        ], MAT_DARK),
+        plate("saddle", [(-0.09, 0.15, 0.096, 0.38, 0.028),
+                         (0.023, 0.172, 0.122, 0.96, 0.018)], MAT_METAL),
+        create_loft("belt", [(0.04, 0.177, 0.128), (0.06, 0.181, 0.134),
+                             (0.108, 0.176, 0.123)], MAT_INK, subdiv=0),
+        create_box("buckle", (0.092, 0.035, 0.056), (0, 0.128, 0.073), mat=MAT_METAL),
+        create_box("buckle_catch", (0.054, 0.012, 0.021), (0, 0.145, 0.073), mat=MAT_SAFETY, bevel=0.002)
+    ]
+    for s in (-1, 1):
+        parts.extend([
+            create_box("pouch", (0.069, 0.10, 0.103), (s * 0.171, -0.027, 0.032),
+                       rot=(0, s * -0.12, 0), mat=MAT_DARK, bevel=0.012),
+            create_box("pouch_cap", (0.076, 0.105, 0.032), (s * 0.167, -0.027, 0.077),
+                       mat=MAT_PRIMARY, bevel=0.007),
+            create_box("tab", (0.012, 0.028, 0.043), (s * 0.205, -0.027, 0.056),
+                       mat=MAT_ACCENT, bevel=0.003),
+        ])
     return join_into_part("suit_hips", parts)
 
-# =============================================================================
-# 2. TORSO / ARMORED CUIRASS / GORGET COLLAR  (pivot at waist 0,0,0 -> +0.56m up)
-# =============================================================================
+
 def build_torso():
-    parts = []
-    # Athletic V-taper anatomical undersuit torso
-    parts.append(create_loft("torso_under", [
-        (-0.02, 0.140, 0.100, 0.00),
-        ( 0.09, 0.150, 0.106, 0.006),
-        ( 0.22, 0.176, 0.122, 0.012),
-        ( 0.36, 0.212, 0.138, 0.010),
-        ( 0.48, 0.195, 0.124, 0.002),
-        ( 0.54, 0.105, 0.092, -0.005),
-    ], MAT_DARK, subdiv=1))
+    parts = [
+        create_loft("torso", [
+            (-0.06, 0.145, 0.104), (0.12, 0.157, 0.113), (0.23, 0.179, 0.121),
+            (0.34, 0.220, 0.146), (0.432, 0.237, 0.134), (0.494, 0.201, 0.120),
+            (0.539, 0.104, 0.085)
+        ], MAT_DARK),
+        create_cyl("neck", 0.086, 0.077, 0.16, (0, 0, 0.533), mat=MAT_INK),
+    ]
+    for i in range(3):
+        z, r = 0.025 + i * 0.072, 0.16 + 0.015 * i
+        parts.append(plate("plastron", [(z, r, 0.122 + 0.01 * i, 0.91, 0.045),
+                                        (z + 0.07, r, 0.126 + 0.01 * i, 1.06, 0.042)],
+                           MAT_METAL if i == 0 else MAT_PRIMARY, thickness=0.014))
+    parts.extend([
+        plate("cuirass", [(0.238, 0.194, 0.158, 1.08, 0.050),
+                          (0.331, 0.221, 0.176, 1.25, 0.007),
+                          (0.421, 0.225, 0.161, 1.21, -0.006),
+                          (0.485, 0.197, 0.135, 1.28, -0.025)],
+              MAT_PRIMARY, thickness=0.024, cuts=16, bevel=0.005),
+        plate("yoke", [(0.359, 0.223, 0.177, 1.14, 0.045),
+                       (0.411, 0.226, 0.173, 1.23, 0.032),
+                       (0.48, 0.197, 0.141, 1.23, -0.009)],
+              MAT_ACCENT, thickness=0.01, cuts=16),
+        create_cyl("core_seat", 0.059, 0.064, 0.038, (0, 0.172, 0.357),
+                   rot=(math.pi / 2 - 0.10, 0, 0), mat=MAT_INK),
+        create_torus("core", 0.043, 0.007, (0, 0.192, 0.355),
+                     rot=(math.pi / 2 - 0.10, 0, 0), major_seg=20, minor_seg=6),
+        create_sphere("sun", 0.019, (1, 0.53, 1), (0, 0.193, 0.355), mat=MAT_SAFETY, u_segs=12, v_segs=8),
+        create_box("back", (0.27, 0.078, 0.31), (0, -0.101, 0.338), mat=MAT_PRIMARY, bevel=0.018)
+    ])
+    for s in (-1, 1):
+        parts.append(hose("breather", [(s * 0.164, 0.076, 0.305, 0.016),
+                                       (s * 0.172, 0.074, 0.213, 0.019),
+                                       (s * 0.185, -0.031, 0.153, 0.017),
+                                       (s * 0.152, -0.104, 0.175, 0.016)], MAT_ACCENT))
+        parts.append(create_box("clasp", (0.047, 0.036, 0.078), (s * 0.143, 0.132, 0.412),
+                                rot=(0, -s * 0.27, -s * 0.51), mat=MAT_INK))
+        parts.append(create_box("clasp_tab", (0.026, 0.011, 0.045), (s * 0.151, 0.148, 0.414),
+                                rot=(0, -s * 0.27, -s * 0.51), mat=MAT_SAFETY, bevel=0.003))
 
-    # Sculpted Segmented Abdominal Armor Plates (3 curved rib slats)
-    for idx, z in enumerate((0.10, 0.17, 0.24)):
-        w = 0.165 + idx * 0.02
-        parts.append(create_box(f"ab_{idx}", (w, 0.055, 0.052), (0, 0.106 + idx * 0.007, z), rot=(-0.08, 0, 0), mat=MAT_PRIMARY, bevel=0.010))
-
-    # Heroic Split Pectoral Cuirass Plates (beveled sci-fi chest armor!)
-    for sx in (-1, 1):
-        parts.append(create_box(
-            f"pec_{sx}", (0.165, 0.105, 0.19), (sx * 0.098, 0.104, 0.365),
-            rot=(-0.18, sx * 0.16, sx * -0.22), mat=MAT_PRIMARY, bevel=0.018, taper_top=0.86
-        ))
-        # Accent chevron stripe across upper chest / clavicle
-        parts.append(create_box(
-            f"clavicle_trim_{sx}", (0.145, 0.052, 0.036), (sx * 0.108, 0.125, 0.445),
-            rot=(-0.38, sx * 0.22, sx * -0.20), mat=MAT_ACCENT, bevel=0.007
-        ))
-        # Lateral ribcage stabilizers
-        parts.append(create_box(
-            f"rib_side_{sx}", (0.048, 0.15, 0.22), (sx * 0.185, 0.01, 0.31),
-            rot=(0, sx * -0.14, 0), mat=MAT_PRIMARY, bevel=0.012
-        ))
-        # Shoulder yoke armor straps linking front chest to dorsal pack mount
-        parts.append(create_box(
-            f"yoke_{sx}", (0.095, 0.19, 0.052), (sx * 0.135, 0.005, 0.495),
-            rot=(0.12, sx * -0.22, 0), mat=MAT_PRIMARY, bevel=0.012
-        ))
-
-    # Central Sternum Core Module & Glowing Harmonic Emblem
-    parts.append(create_box("sternum_housing", (0.105, 0.068, 0.135), (0, 0.138, 0.365), rot=(-0.14, 0, 0), mat=MAT_METAL, bevel=0.012, taper_top=0.82))
-    parts.append(create_torus("sternum_ring", 0.032, 0.0085, (0, 0.172, 0.372), rot=(math.pi / 2 - 0.14, 0, 0), major_seg=20, minor_seg=8, mat=MAT_VISOR))
-    parts.append(create_sphere("sternum_core", 0.018, (1, 0.55, 1), (0, 0.168, 0.372), mat=MAT_VISOR, u_segs=12, v_segs=8))
-
-    # Dorsal Spine Armor (backside silhouette when viewed in 3rd-person!)
-    parts.append(create_box("back_cuirass", (0.28, 0.08, 0.32), (0, -0.102, 0.34), rot=(0.10, 0, 0), mat=MAT_PRIMARY, bevel=0.018, taper_top=1.12))
-    for i in range(4):
-        parts.append(create_box(f"spine_seg_{i}", (0.075, 0.042, 0.048), (0, -0.136, 0.12 + i * 0.065), mat=MAT_METAL, bevel=0.008))
-
-    # Sculpted Armored Gorget / Neck Collar Ring
-    parts.append(create_torus("neck_collar", 0.098, 0.028, (0, 0.0, 0.515), rot=(0.12, 0, 0), major_seg=22, minor_seg=10, mat=MAT_PRIMARY))
-    parts.append(create_torus("neck_seal", 0.082, 0.014, (0, 0.0, 0.535), rot=(0.08, 0, 0), major_seg=20, minor_seg=8, mat=MAT_ACCENT))
-    # Ribbed neck undersuit column
-    parts.append(create_cyl("neck_col", 0.068, 0.062, 0.08, (0, -0.005, 0.555), segs=14, mat=MAT_DARK, bevel=0.004))
-
+    # An asymmetrical coiled dust scarf. Low folds tuck under the chin.
+    for i in range(3):
+        z = 0.477 + 0.032 * i
+        loop = create_torus("scarf", 0.142 - 0.014 * i, 0.034, (0, 0.008, z),
+                            rot=(-0.16, 0.15 - 0.12 * i, 0),
+                            major_seg=24, minor_seg=8, mat=MAT_FOLD if i == 0 else MAT_SAFETY)
+        loop.scale.x = 1.20
+        parts.append(loop)
+    parts.append(plate("kerchief", [(0.404, 0.174, 0.182, 0.123, 0.009),
+                                    (0.451, 0.184, 0.165, 0.659, 0.025),
+                                    (0.525, 0.172, 0.156, 0.977, 0.009)], MAT_SAFETY, bearing=-0.22))
     return join_into_part("suit_torso", parts)
 
-# =============================================================================
-# 3. ICONIC NO MAN'S SKY / SCI-FI EXO-BACKPACK  (pivot at dorsal mount 0,0,0)
-# =============================================================================
+
 def build_backpack():
-    parts = []
-    # Main beveled hexagonal armor pack shell (extends toward -Y = behind character)
-    parts.append(create_box("pack_body", (0.31, 0.145, 0.42), (0, -0.075, 0.0), mat=MAT_PRIMARY, bevel=0.022, taper_top=0.88))
-    # Dark recessed inner mechanical frame
-    parts.append(create_box("pack_frame", (0.25, 0.165, 0.34), (0, -0.082, -0.01), mat=MAT_DARK, bevel=0.014))
-    # Upper aerodynamic spoiler cowl
-    parts.append(create_box("pack_hood", (0.27, 0.15, 0.095), (0, -0.075, 0.215), rot=(-0.22, 0, 0), mat=MAT_ACCENT, bevel=0.016, taper_top=0.78))
-
-    # Central Recessed Circular Harmonic Reactor Core (iconic NMS focal silhouette!)
-    parts.append(create_cyl("reactor_bezel", 0.095, 0.088, 0.048, (0, -0.158, 0.03), rot=(math.pi / 2, 0, 0), segs=22, mat=MAT_METAL, bevel=0.006))
-    parts.append(create_torus("reactor_halo", 0.068, 0.012, (0, -0.180, 0.03), rot=(math.pi / 2, 0, 0), major_seg=24, minor_seg=8, mat=MAT_VISOR))
-    parts.append(create_sphere("reactor_orb", 0.038, (1, 0.45, 1), (0, -0.175, 0.03), mat=MAT_VISOR, u_segs=14, v_segs=10))
-    # Protective cross-vane struts over reactor core
-    for ang in (0.45, -0.45):
-        parts.append(create_box(f"reactor_vane_{ang}", (0.145, 0.014, 0.014), (0, -0.186, 0.03), rot=(0, ang, 0), mat=MAT_DARK, bevel=0.002))
-
-    # Twin Angled Side Thruster Pods & Flared Vernier Nozzles
-    for sx in (-1, 1):
-        parts.append(create_cyl(f"thruster_pod_{sx}", 0.052, 0.064, 0.27, (sx * 0.168, -0.092, -0.045), rot=(0.14, sx * -0.08, 0), segs=14, mat=MAT_DARK, bevel=0.006))
-        parts.append(create_cyl(f"thruster_cowl_{sx}", 0.068, 0.060, 0.11, (sx * 0.168, -0.096, 0.025), rot=(0.14, sx * -0.08, 0), segs=14, mat=MAT_ACCENT, bevel=0.006))
-        # Flared metallic exhaust nozzle bell
-        parts.append(create_cyl(f"nozzle_{sx}", 0.054, 0.038, 0.085, (sx * 0.174, -0.112, -0.205), rot=(0.18, sx * -0.10, 0), segs=14, mat=MAT_METAL, bevel=0.004))
-        parts.append(create_torus(f"nozzle_glow_{sx}", 0.040, 0.007, (sx * 0.178, -0.120, -0.244), rot=(0.18, sx * -0.10, 0), major_seg=18, minor_seg=6, mat=MAT_VISOR))
-
-    # Comms Aerial Mast (left dorsal) + Scanner Mount Collar (right dorsal)
-    parts.append(create_cyl("aerial_base", 0.022, 0.018, 0.06, (-0.125, -0.072, 0.25), segs=10, mat=MAT_METAL, bevel=0.003))
-    parts.append(create_cyl("aerial_rod", 0.006, 0.003, 0.22, (-0.128, -0.078, 0.37), rot=(-0.10, 0.06, 0), segs=8, mat=MAT_METAL, bevel=0.0))
-    parts.append(create_sphere("aerial_tip", 0.012, (1, 1, 1), (-0.135, -0.089, 0.48), mat=MAT_VISOR, u_segs=10, v_segs=8))
-    parts.append(create_box("scanner_mount", (0.055, 0.055, 0.065), (0.135, -0.065, 0.24), mat=MAT_METAL, bevel=0.008))
-
+    # The pack sits against the back, with a recessed eclipse beacon and twin
+    # bell nozzles. The outer rails leave room for the live fuel / shield bars.
+    parts = [
+        create_loft("tank", [(-0.188, 0.092, 0.068, -0.072), (-0.122, 0.148, 0.081, -0.080),
+                             (0.130, 0.156, 0.091, -0.082), (0.212, 0.115, 0.074, -0.073)], MAT_PRIMARY),
+        create_box("frame", (0.248, 0.118, 0.281), (0, -0.108, 0.017),
+                   mat=MAT_DARK, bevel=0.029, taper_top=0.88),
+        create_loft("hood", [(0.128, 0.146, 0.081, -0.093), (0.165, 0.153, 0.092, -0.091),
+                             (0.211, 0.115, 0.082, -0.083), (0.221, 0.095, 0.061, -0.083)],
+                    MAT_PRIMARY, subdiv=0),
+        plate("hood_band", [(0.153, 0.152, 0.092, 1.48, -0.016, -0.092),
+                            (0.182, 0.147, 0.093, 1.42, -0.003, -0.091)], MAT_ACCENT, bearing=math.pi),
+        create_cyl("bezel", 0.104, 0.095, 0.038, (0, -0.164, 0.031),
+                   rot=(math.pi / 2, 0, 0), segs=24, mat=MAT_METAL),
+        create_cyl("socket", 0.090, 0.086, 0.026, (0, -0.181, 0.031),
+                   rot=(math.pi / 2, 0, 0), segs=24, mat=MAT_INK),
+        create_torus("halo", 0.068, 0.007, (0, -0.196, 0.031),
+                     rot=(math.pi / 2, 0, 0), minor_seg=6),
+        create_sphere("sun", 0.041, (1, 0.31, 1), (0, -0.193, 0.035), mat=MAT_SAFETY, u_segs=16, v_segs=8),
+        create_box("horizon", (0.153, 0.015, 0.016), (0, -0.208, 0.013),
+                   mat=MAT_INK, bevel=0.002),
+        create_box("glint", (0.099, 0.017, 0.007), (0, -0.209, -0.004),
+                   mat=MAT_VISOR, bevel=0.001),
+    ]
+    for i in range(3):
+        parts.append(create_box("louvre", (0.104 - i * 0.016, 0.032, 0.011), (0, -0.165, -0.083 - 0.018 * i),
+                                rot=(-0.24, 0, 0), mat=MAT_METAL, bevel=0.002))
+    for s in (-1, 1):
+        parts.extend([
+            create_loft("thruster", [(-0.188, 0.040, 0.045, -0.108, s * 0.171),
+                                     (-0.145, 0.052, 0.056, -0.105, s * 0.166),
+                                     (0.079, 0.069, 0.074, -0.090, s * 0.160),
+                                     (0.140, 0.048, 0.051, -0.085, s * 0.158)],
+                        MAT_DARK, subdiv=0),
+            create_loft("cowl", [(-0.063, 0.060, 0.065, -0.098, s * 0.162),
+                                 (0.065, 0.074, 0.082, -0.092, s * 0.160),
+                                 (0.123, 0.061, 0.062, -0.087, s * 0.157),
+                                 (0.146, 0.039, 0.045, -0.085, s * 0.151)],
+                        MAT_ACCENT, subdiv=0),
+            create_cyl("mask", 0.055, 0.057, 0.021, (s * 0.167, -0.104, -0.107), mat=MAT_SAFETY),
+            create_cyl("nozzle", 0.054, 0.038, 0.085, (s * 0.174, -0.112, -0.205),
+                       rot=(-0.18, -s * 0.10, 0), segs=14, mat=MAT_METAL),
+            create_torus("nozzle_glow", 0.040, 0.007, (s * 0.178, -0.120, -0.244),
+                         rot=(-0.18, -s * 0.10, 0), major_seg=18, minor_seg=6),
+            hose("return", [(s * 0.161, -0.099, 0.132, 0.012), (s * 0.163, -0.122, 0.186, 0.012),
+                            (s * 0.125, -0.137, 0.210, 0.011), (s * 0.082, -0.130, 0.176, 0.011)], MAT_SAFETY)
+        ])
+    parts.extend([
+        create_cyl("mast", 0.015, 0.009, 0.093, (-0.137, -0.075, 0.197), mat=MAT_DARK),
+        hose("aerial", [(-0.137, -0.075, 0.230, 0.006), (-0.170, -0.091, 0.432, 0.003)], MAT_METAL),
+        create_sphere("tip", 0.011, (1, 1, 1), (-0.170, -0.091, 0.432), mat=MAT_VISOR, u_segs=10, v_segs=6),
+        create_cyl("scanner_mount", 0.041, 0.031, 0.065, (0.159, -0.083, 0.159), mat=MAT_METAL)
+    ])
     return join_into_part("suit_backpack", parts)
 
-# =============================================================================
-# 4. SHOWSTOPPER SCI-FI EXPLORER HELMET  (pivot at head base 0,0,0)
-# =============================================================================
+
 def build_head():
-    parts = []
-    # Smooth sculpted aerodynamic helmet cranium shell
-    parts.append(create_loft("helmet_shell", [
-        (0.00, 0.085, 0.095,  0.005, 0.0, 0.10),
-        (0.05, 0.118, 0.136,  0.008, 0.0, 0.14),
-        (0.11, 0.130, 0.150,  0.002, 0.0, 0.10),
-        (0.18, 0.126, 0.145, -0.005, 0.0, 0.05),
-        (0.24, 0.102, 0.120, -0.008, 0.0, 0.00),
-        (0.28, 0.052, 0.064, -0.006, 0.0, 0.00),
-    ], MAT_PRIMARY, subdiv=1))
-
-    # Sweeping Recessed Panoramic Visor Shield (curved wraparound sci-fi glass!)
-    parts.append(create_sphere("visor_glass", 0.124, (0.98, 0.88, 0.62), (0, 0.058, 0.142), rot=(-0.08, 0, 0), mat=MAT_VISOR, u_segs=22, v_segs=14))
-    # Dark inner visor frame gasket
-    parts.append(create_sphere("visor_bezel", 0.127, (1.01, 0.84, 0.68), (0, 0.048, 0.142), rot=(-0.08, 0, 0), mat=MAT_DARK, u_segs=20, v_segs=12))
-
-    # Sculpted Brow Visor Hood / Sunshield Overhang
-    parts.append(create_box("brow_hood", (0.195, 0.11, 0.042), (0, 0.092, 0.214), rot=(0.24, 0, 0), mat=MAT_PRIMARY, bevel=0.012, taper_top=0.78))
-    parts.append(create_box("brow_accent", (0.155, 0.042, 0.018), (0, 0.136, 0.205), rot=(0.24, 0, 0), mat=MAT_ACCENT, bevel=0.004))
-
-    # Faceted Jawline Respirator Chin-Guard & Intake Vents
-    parts.append(create_box("chin_guard", (0.135, 0.095, 0.072), (0, 0.102, 0.062), rot=(-0.28, 0, 0), mat=MAT_PRIMARY, bevel=0.014, taper_top=1.18))
-    parts.append(create_box("respirator", (0.072, 0.048, 0.045), (0, 0.142, 0.058), rot=(-0.22, 0, 0), mat=MAT_DARK, bevel=0.006))
-    for sx in (-1, 1):
-        parts.append(create_cyl(f"cheek_filter_{sx}", 0.022, 0.020, 0.032, (sx * 0.078, 0.112, 0.068), rot=(math.pi / 2, 0, sx * -0.55), segs=12, mat=MAT_METAL, bevel=0.003))
-        # Sculpted Temple / Ear Comms Pods & Fin Blades
-        parts.append(create_cyl(f"ear_pod_{sx}", 0.044, 0.036, 0.038, (sx * 0.132, -0.005, 0.138), rot=(0, math.pi / 2, 0), segs=14, mat=MAT_DARK, bevel=0.005))
-        parts.append(create_torus(f"ear_ring_{sx}", 0.026, 0.005, (sx * 0.150, -0.005, 0.138), rot=(0, math.pi / 2, 0), major_seg=16, minor_seg=6, mat=MAT_ACCENT))
-        parts.append(create_box(f"ear_fin_{sx}", (0.014, 0.088, 0.036), (sx * 0.142, -0.042, 0.185), rot=(-0.35, 0, sx * 0.1), mat=MAT_ACCENT, bevel=0.003))
-
-    # Beveled Dorsal Crest & Occipital Spine Heatsink (makes 3rd-person back of head look iconic!)
-    parts.append(create_box("crown_crest", (0.048, 0.21, 0.038), (0, -0.015, 0.268), rot=(-0.12, 0, 0), mat=MAT_ACCENT, bevel=0.009, taper_top=0.68))
-    parts.append(create_box("occipital_plate", (0.145, 0.075, 0.125), (0, -0.112, 0.115), rot=(0.24, 0, 0), mat=MAT_DARK, bevel=0.012, taper_top=0.82))
-    parts.append(create_box("nape_glow", (0.078, 0.018, 0.016), (0, -0.146, 0.078), rot=(0.20, 0, 0), mat=MAT_VISOR, bevel=0.003))
-    parts.append(create_box("occipital_vent", (0.062, 0.024, 0.068), (0, -0.145, 0.142), rot=(0.22, 0, 0), mat=MAT_METAL, bevel=0.005))
-
+    parts = [
+        create_loft("crown", [
+            (0.00, 0.084, 0.093, 0.005), (0.038, 0.109, 0.134, 0.010),
+            (0.115, 0.132, 0.147), (0.175, 0.129, 0.145, -0.005),
+            (0.227, 0.104, 0.12, -0.011), (0.267, 0.056, 0.062, -0.006),
+        ], MAT_PRIMARY),
+        plate("gasket", [(0.054, 0.109, 0.165, 0.74, 0.017),
+                         (0.127, 0.136, 0.178, 1.37, -0.008),
+                         (0.189, 0.134, 0.172, 1.34, -0.015),
+                         (0.211, 0.112, 0.157, 1.15, -0.014)], MAT_INK, cuts=22, thickness=0.035),
+        plate("windshield", [(0.079, 0.110, 0.173, 0.73, 0.011),
+                             (0.114, 0.133, 0.184, 1.10, -0.004),
+                             (0.151, 0.137, 0.186, 1.25, -0.011),
+                             (0.181, 0.132, 0.178, 1.25, -0.016),
+                             (0.198, 0.118, 0.169, 1.07, -0.012)], MAT_LENS, cuts=24, thickness=0.016),
+        plate("brow", [(0.196, 0.128, 0.189, 1.16, -0.019),
+                       (0.211, 0.120, 0.176, 1.15, -0.017),
+                       (0.246, 0.087, 0.096, 1.02, -0.010)], MAT_PRIMARY, thickness=0.036, cuts=16),
+        plate("mask", [(0.024, 0.100, 0.146, 0.47, 0.002),
+                       (0.058, 0.119, 0.174, 0.68, 0.033),
+                       (0.084, 0.119, 0.182, 0.38, -0.011)], MAT_DARK, thickness=0.035),
+        plate("chin", [(0.016, 0.100, 0.147, 0.42, 0.003),
+                       (0.037, 0.121, 0.168, 0.48, 0.008)], MAT_ACCENT, thickness=0.042),
+        plate("nape", [(0.042, 0.115, 0.145, 0.81, 0.018),
+                       (0.137, 0.138, 0.158, 0.96, 0.001),
+                       (0.197, 0.130, 0.151, 0.73, -0.012)], MAT_DARK, bearing=math.pi, thickness=0.024),
+        plate("nape_trace", [(0.077, 0.135, 0.158, 0.44, 0.011),
+                             (0.087, 0.136, 0.159, 0.43, 0.011)], MAT_VISOR, bearing=math.pi),
+        plate("keel", [(0.131, 0.136, 0.166, 0.17, -0.004),
+                       (0.204, 0.123, 0.154, 0.30, -0.008),
+                       (0.254, 0.078, 0.077, 0.31, -0.003)], MAT_ACCENT, bearing=math.pi, thickness=0.026)
+    ]
+    for i in range(3):
+        parts.append(create_box("grill", (0.060 - i * 0.009, 0.010, 0.004), (0, 0.182 - 0.004 * i, 0.071 - 0.009 * i),
+                                mat=MAT_METAL, bevel=0.001))
+    for s in (-1, 1):
+        parts.extend([
+            create_cyl("filter", 0.024, 0.020, 0.031, (s * 0.081, 0.120, 0.067),
+                       rot=(math.pi / 2, 0, -s * 0.55), segs=12, mat=MAT_METAL),
+            create_cyl("comm", 0.050, 0.040, 0.038, (s * 0.129, -0.003, 0.128),
+                       rot=(0, s * math.pi / 2, 0), mat=MAT_INK),
+            create_torus("ear_ring", 0.027, 0.006, (s * 0.148, -0.003, 0.128),
+                         rot=(0, math.pi / 2, 0), major_seg=16, minor_seg=6, mat=MAT_ACCENT),
+            create_cyl("stud", 0.013, 0.012, 0.008, (s * 0.149, -0.003, 0.128),
+                       rot=(0, math.pi / 2, 0), segs=10, mat=MAT_SAFETY, bevel=0.002),
+            plate("temple", [(0.164, 0.139, 0.151, 0.44, -0.007),
+                             (0.191, 0.131, 0.151, 0.49, -0.006)], MAT_ACCENT,
+                  bearing=s * 1.75, thickness=0.021, cuts=6),
+        ])
     return join_into_part("suit_head", parts)
 
-# =============================================================================
-# 5. ARTICULATED ARMS (SHOULDER PAULDRON -> BICEP -> ELBOW -> BRACER -> GLOVE)
-#    Origin at shoulder pivot (0,0,0), extends downward along -Z in Blender (-Y in glTF)
-# =============================================================================
+
+def berth_tag():
+    """Flat, inset enamel '05' on the surveyor's right shoulder. The paint
+    sits on one plane to avoid a normal outline around each pen stroke.
+    """
+    badge = [create_box("berth", (0.019, 0.089, 0.082), (0.109, 0, -0.017),
+                        mat=MAT_IVORY, bevel=0.008, smooth=False)]
+    bm = bmesh.new()
+
+    def stroke(x0, y0, x1, y1):
+        points = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        bm.faces.new([bm.verts.new((0.1195, x / 1000, -0.014 + y / 1000)) for x, y in points])
+
+    for x in (-16, 16):
+        stroke(x - 12, 14, x + 12, 21)
+        stroke(x - 12, -21, x + 12, -14)
+        stroke(x - 12, -14 if x < 0 else 4, x - 5, 14)
+        stroke(x + 5, -14, x + 12, 14 if x < 0 else -3)
+    stroke(4, -3, 28, 4)
+    # These are open quads with explicit +X winding. A solid's normal
+    # recalculation could turn an isolated pen stroke toward the arm.
+    mesh = bpy.data.meshes.new("digits")
+    bm.to_mesh(mesh)
+    bm.free()
+    digits = bpy.data.objects.new("digits", mesh)
+    scene.collection.objects.link(digits)
+    badge.append(finalize_obj(digits, MAT_INK, smooth=False))
+    badge.append(create_box("underline", (0.002, 0.056, 0.004), (0.119, 0, -0.043),
+                            mat=MAT_SAFETY, bevel=0))
+    return badge
+
+
 def build_arm(side):
-    """side = -1 for Left, +1 for Right."""
     tag = "R" if side > 0 else "L"
-    parts = []
-    # Sleek Contoured Swept Shoulder Pauldron (tucked cleanly into torso silhouette, never bulbous!)
-    parts.append(create_sphere(f"pauldron_main_{tag}", 0.072, (0.84, 1.02, 0.76), (side * 0.006, 0.0, 0.012), rot=(0, side * -0.22, 0), mat=MAT_PRIMARY, u_segs=16, v_segs=10))
-    parts.append(create_box(f"pauldron_plate_{tag}", (0.078, 0.122, 0.068), (side * 0.032, 0.0, 0.006), rot=(0, side * -0.42, 0), mat=MAT_ACCENT, bevel=0.014, taper_top=0.72))
-    parts.append(create_box(f"pauldron_trim_{tag}", (0.024, 0.112, 0.018), (side * 0.062, 0.0, -0.024), rot=(0, side * -0.32, 0), mat=MAT_METAL, bevel=0.004))
+    parts = [
+        create_loft("arm", [(-0.315, 0.045, 0.045), (-0.244, 0.058, 0.056),
+                            (-0.110, 0.070, 0.069), (0.019, 0.082, 0.083),
+                            (0.068, 0.045, 0.055)], MAT_DARK),
+        create_loft("pauldron", [(-0.086, 0.078, 0.083, 0, side * 0.013),
+                                 (-0.055, 0.091, 0.101, 0, side * 0.010),
+                                 (0.028, 0.101, 0.109), (0.076, 0.075, 0.087),
+                                 (0.093, 0.038, 0.053)], MAT_PRIMARY),
+        plate("shoulder_band", [(-0.077, 0.101, 0.099, 1.12, 0.016),
+                                (-0.011, 0.111, 0.114, 1.36, -0.011),
+                                (0.029, 0.102, 0.106, 1.30, -0.012)],
+              MAT_SAFETY if side < 0 else MAT_ACCENT, bearing=side * math.pi / 2, thickness=0.025),
+        plate("bicep", [(-0.220, 0.070, 0.067, 1.37, 0.024),
+                        (-0.104, 0.079, 0.077, 1.49, -0.015)],
+              MAT_PRIMARY, bearing=side * 1.39, thickness=0.019),
+    ]
+    if side > 0:
+        parts.extend(berth_tag())
+    else:
+        parts.extend([
+            create_cyl("shoulder_badge", 0.031, 0.027, 0.015, (side * 0.108, 0, -0.018),
+                       rot=(0, side * math.pi / 2, 0), mat=MAT_INK),
+            create_cyl("badge_sun", 0.014, 0.012, 0.009, (side * 0.116, 0, -0.018),
+                       rot=(0, side * math.pi / 2, 0), mat=MAT_PRIMARY, bevel=0.002),
+        ])
+    join_into_part(f"suit_arm{tag}", parts)
 
-    # Contoured Bicep + Elbow + Forearm Undersuit Loft (0 -> -0.58m)
-    parts.append(create_loft(f"arm_under_{tag}", [
-        (-0.56, 0.038, 0.034, 0.018, side * 0.01),
-        (-0.44, 0.046, 0.044, 0.014, side * 0.012),
-        (-0.30, 0.050, 0.048, 0.004, side * 0.014),
-        (-0.18, 0.058, 0.056, 0.000, side * 0.014),
-        (-0.04, 0.062, 0.060, 0.000, side * 0.010),
-    ], MAT_DARK, subdiv=1))
+    # Origin at the elbow instead of the shoulder. Both flexion surfaces
+    # overlap the joint, so a bent elbow always has a continuous silhouette.
+    parts = [
+        create_sphere("bellows", 0.059, (1, 1.04, 1), (0, 0, 0), mat=MAT_DARK, u_segs=14, v_segs=8),
+        plate("elbow", [(-0.057, 0.064, 0.069, 1.06, 0.018),
+                        (0.009, 0.066, 0.074, 1.32, 0.008),
+                        (0.044, 0.045, 0.054, 0.76, -0.006)], MAT_METAL, bearing=math.pi),
+        create_loft("bracer", [(-0.263, 0.042, 0.041), (-0.206, 0.049, 0.047),
+                               (-0.100, 0.065, 0.060), (-0.026, 0.051, 0.051)], MAT_DARK),
+        plate("forearm", [(-0.210, 0.053, 0.052, 1.74, 0.011),
+                          (-0.094, 0.070, 0.068, 1.88, -0.012),
+                          (-0.044, 0.062, 0.058, 1.31, -0.021)],
+              MAT_PRIMARY, bearing=side * 1.82, thickness=0.015),
+        plate("bracer_channel", [(-0.192, 0.059, 0.060, 0.14, 0.004),
+                                 (-0.078, 0.072, 0.071, 0.29, -0.006)], MAT_INK,
+              bearing=side * 1.84, cuts=5),
+        create_cyl("wrist", 0.049, 0.055, 0.029, (0, 0, -0.229), mat=MAT_ACCENT),
+        create_cyl("seal", 0.051, 0.052, 0.010, (0, 0, -0.211), mat=MAT_SAFETY, bevel=0.002),
+    ]
+    for i in range(3):
+        z, r = -0.151 + 0.021 * i, 0.069 + 0.003 * i
+        parts.append(plate("telemetry", [(z, r, r, 0.16, 0),
+                                         (z + 0.009, r, r, 0.16, 0)], MAT_VISOR if side < 0 else MAT_ACCENT,
+                           bearing=side * 1.84, cuts=4, bevel=0))
+    join_into_part(f"suit_forearm{tag}", parts)
 
-    # Outer Bicep Armor Cuff
-    parts.append(create_cyl(f"bicep_armor_{tag}", 0.062, 0.066, 0.14, (side * 0.016, 0.0, -0.155), segs=14, mat=MAT_PRIMARY, bevel=0.008))
-    # Articulated Elbow Guard Cup
-    parts.append(create_box(f"elbow_guard_{tag}", (0.078, 0.072, 0.078), (side * 0.018, -0.024, -0.295), rot=(0.18, 0, 0), mat=MAT_METAL, bevel=0.012))
-    # Contoured Armored Forearm Bracer & Wrist Gauntlet
-    parts.append(create_loft(f"forearm_armor_{tag}", [
-        (-0.535, 0.046, 0.042, 0.016, side * 0.010),
-        (-0.460, 0.056, 0.052, 0.014, side * 0.012),
-        (-0.340, 0.062, 0.058, 0.008, side * 0.014),
-    ], MAT_PRIMARY, subdiv=0))
-    parts.append(create_cyl(f"wrist_cuff_{tag}", 0.048, 0.052, 0.042, (side * 0.010, 0.018, -0.525), segs=14, mat=MAT_ACCENT, bevel=0.005))
-    # Left forearm holographic wrist emitter strip
-    if side < 0:
-        parts.append(create_box("wrist_holo_3p", (0.028, 0.042, 0.068), (-0.052, 0.025, -0.455), rot=(0, 0.18, 0), mat=MAT_VISOR, bevel=0.004))
+    # A closed pressure glove. The flexible finger tubes curve around the
+    # handle and double back under the palm.
+    parts = [
+        create_loft("palm", [(-0.094, 0.026, 0.043, 0, side * 0.014),
+                             (-0.076, 0.032, 0.055, 0, side * 0.014),
+                             (-0.031, 0.039, 0.053, 0, side * 0.007),
+                             (0.019, 0.036, 0.036)], MAT_DARK),
+        plate("gauntlet", [(-0.082, 0.049, 0.057, 0.83, 0.009),
+                           (-0.030, 0.052, 0.057, 0.81, 0.003),
+                           (-0.013, 0.045, 0.044, 0.63, -0.004)], MAT_PRIMARY, bearing=side * 1.57),
+        hose("thumb", [(-side * 0.008, 0.023, -0.014, 0.022), (-side * 0.029, 0.037, -0.042, 0.019),
+                       (-side * 0.033, 0.029, -0.071, 0.016), (-side * 0.038, 0.016, -0.079, 0.008)], MAT_DARK)
+    ]
+    for i in range(4):
+        y = 0.033 - i * 0.022
+        h = -0.102 + abs(i - 1) * 0.004
+        parts.append(hose("finger", [(side * 0.030, y, -0.066, 0.013), (side * 0.028, y, h + 0.014, 0.012),
+                                     (side * 0.015, y, h, 0.012), (-side * 0.012, y, h, 0.011),
+                                     (-side * 0.024, y, h + 0.017, 0.008)], MAT_DARK))
+        parts.append(create_cyl("finger_band", 0.013, 0.013, 0.006, (side * 0.028, y, h + 0.014),
+                                rot=(0, side * 0.39, 0), segs=8, mat=MAT_SAFETY, bevel=0))
+        parts.append(create_sphere("knuckle", 0.011, (0.9, 0.88, 1.06), (side * 0.033, y, h + 0.014),
+                                   mat=MAT_METAL, u_segs=8, v_segs=6))
+    join_into_part(f"suit_hand{tag}", parts)
 
-    # Sculpted Tactical EVA Glove & Curled Fingers
-    parts.append(create_box(f"glove_palm_{tag}", (0.048, 0.074, 0.078), (side * 0.010, 0.025, -0.585), rot=(-0.12, 0, 0), mat=MAT_DARK, bevel=0.012))
-    parts.append(create_box(f"glove_knuckle_{tag}", (0.054, 0.036, 0.036), (side * 0.016, 0.028, -0.618), mat=MAT_METAL, bevel=0.007))
-    for f in range(4):
-        fy = 0.048 - f * 0.016
-        parts.append(create_cyl(f"finger_{tag}_{f}", 0.009, 0.007, 0.046, (side * 0.004, fy, -0.642), rot=(0.24, side * -0.22, 0), segs=8, mat=MAT_DARK, bevel=0.002))
-    parts.append(create_cyl(f"thumb_{tag}", 0.011, 0.009, 0.044, (side * -0.018, 0.062, -0.598), rot=(0.65, side * 0.45, 0), segs=8, mat=MAT_DARK, bevel=0.002))
 
-    return join_into_part(f"suit_arm{tag}", parts)
+def build_leg(s):
+    tag = "R" if s > 0 else "L"
+    parts = [
+        create_loft("thigh", [(-0.454, 0.066, 0.066), (-0.346, 0.075, 0.086),
+                              (-0.192, 0.099, 0.111), (-0.058, 0.108, 0.106), (0.054, 0.080, 0.084)], MAT_DARK),
+        plate("thigh_plate", [(-0.354, 0.082, 0.093, 0.70, 0.025),
+                              (-0.242, 0.104, 0.117, 1.39, -0.016),
+                              (-0.122, 0.110, 0.124, 1.62, -0.021),
+                              (-0.072, 0.108, 0.117, 1.37, -0.021)], MAT_PRIMARY,
+              bearing=s * 0.53, thickness=0.018, cuts=14, bevel=0.004),
+        plate("thigh_stripe", [(-0.299, 0.100, 0.110, 0.12, 0),
+                               (-0.166, 0.115, 0.128, 0.30, 0),
+                               (-0.118, 0.112, 0.126, 0.27, 0)], MAT_ACCENT, bearing=s * 1.40, cuts=5),
+        create_cyl("strap", 0.086, 0.092, 0.032, (0, 0, -0.303), mat=MAT_INK),
+        create_box("lock", (0.032, 0.052, 0.043), (s * 0.087, -0.012, -0.303), mat=MAT_SAFETY),
+    ]
+    join_into_part(f"suit_thigh{tag}", parts)
+    parts = [
+        create_sphere("knee", 0.075, (1, 1.07, 1.03), (0, 0, 0), mat=MAT_DARK, u_segs=14, v_segs=8),
+        plate("patella", [(-0.078, 0.070, 0.086, 0.81, 0.025), (-0.003, 0.078, 0.101, 1.24, 0),
+                          (0.063, 0.071, 0.083, 0.90, -0.022)], MAT_PRIMARY, thickness=0.026),
+        create_cyl("hinge", 0.043, 0.040, 0.016, (s * 0.075, 0, 0),
+                   rot=(0, s * math.pi / 2, 0), mat=MAT_METAL),
+        create_loft("shin", [(-0.431, 0.059, 0.067), (-0.303, 0.056, 0.066, -0.007),
+                             (-0.138, 0.078, 0.090, -0.014), (-0.022, 0.069, 0.072)], MAT_DARK),
+        plate("greave", [(-0.347, 0.062, 0.074, 1.15, 0.027), (-0.159, 0.086, 0.088, 1.34, -0.011),
+                         (-0.083, 0.078, 0.077, 1.19, -0.007)], MAT_PRIMARY, thickness=0.020),
+        plate("shin_flute", [(-0.289, 0.076, 0.083, 0.12, 0.003), (-0.155, 0.091, 0.096, 0.26, 0.005),
+                             (-0.105, 0.084, 0.088, 0.31, 0.004)], MAT_ACCENT, cuts=6),
+        plate("calf", [(-0.282, 0.069, 0.085, 0.57, 0.024), (-0.141, 0.087, 0.108, 1.30, 0.001),
+                       (-0.085, 0.080, 0.098, 1.20, -0.015)], MAT_PRIMARY, bearing=math.pi, thickness=0.022),
+        create_cyl("boot_ring", 0.074, 0.070, 0.047, (0, 0, -0.354), mat=MAT_INK),
+        create_cyl("boot_trim", 0.072, 0.071, 0.016, (0, 0, -0.336), mat=MAT_SAFETY),
+    ]
+    join_into_part(f"suit_shin{tag}", parts)
 
-# =============================================================================
-# 6. ARTICULATED LEGS: THIGH (hip pivot) + SHIN & EVA BOOT (knee pivot)
-# =============================================================================
-def build_thigh(side):
-    tag = "R" if side > 0 else "L"
-    parts = []
-    # Anatomical sculpted thigh undersuit (0 -> -0.44m)
-    parts.append(create_loft(f"thigh_under_{tag}", [
-        (-0.44, 0.066, 0.066, -0.004, 0.0),
-        (-0.30, 0.078, 0.082,  0.002, 0.0),
-        (-0.14, 0.092, 0.096,  0.005, 0.0),
-        ( 0.00, 0.088, 0.090,  0.000, 0.0),
-    ], MAT_DARK, subdiv=1))
-    # Beveled Front Quadriceps Armor Plate
-    parts.append(create_box(f"quad_plate_{tag}", (0.118, 0.068, 0.255), (0, 0.064, -0.215), rot=(-0.05, 0, 0), mat=MAT_PRIMARY, bevel=0.016, taper_top=1.12))
-    # Outer Thigh Tactical Stabilizer Fin / Accent Panel
-    parts.append(create_box(f"thigh_side_{tag}", (0.046, 0.118, 0.22), (side * 0.078, 0.0, -0.20), rot=(0, side * -0.08, 0), mat=MAT_PRIMARY, bevel=0.012, taper_top=1.08))
-    parts.append(create_box(f"thigh_stripe_{tag}", (0.018, 0.088, 0.145), (side * 0.098, 0.012, -0.20), mat=MAT_ACCENT, bevel=0.004))
-    # Rear Hamstring Plate
-    parts.append(create_box(f"ham_plate_{tag}", (0.105, 0.055, 0.21), (0, -0.064, -0.20), rot=(0.06, 0, 0), mat=MAT_DARK, bevel=0.012))
-    return join_into_part(f"suit_thigh{tag}", parts)
+    # Independent ankle allows a flat sole on the ground during the stride.
+    parts = [
+        create_loft("boot_upper", [(-0.080, 0.079, 0.141, 0.055), (-0.046, 0.077, 0.138, 0.052),
+                                   (-0.013, 0.069, 0.098, 0.028), (0.056, 0.066, 0.068)], MAT_PRIMARY),
+        create_loft("sole", [(-0.10, 0.074, 0.142, 0.054), (-0.087, 0.078, 0.150, 0.055),
+                             (-0.066, 0.076, 0.147, 0.055)], MAT_INK, subdiv=0),
+        create_loft("bumper", [(-0.076, 0.074, 0.074, 0.128), (-0.034, 0.068, 0.071, 0.128),
+                               (-0.022, 0.051, 0.058, 0.114)], MAT_DARK),
+        create_box("heel", (0.107, 0.065, 0.068), (0, -0.054, -0.037), mat=MAT_METAL, bevel=0.014),
+        create_box("heel_light", (0.054, 0.014, 0.009), (0, -0.087, -0.035), mat=MAT_VISOR, bevel=0.002)
+    ]
+    join_into_part(f"suit_boot{tag}", parts)
 
-def build_shin(side):
-    """Origin at knee pivot (0,0,0); extends down to boot sole at -0.50m."""
-    tag = "R" if side > 0 else "L"
-    parts = []
-    # Articulated Contoured Knee-Cap Armor Cup
-    parts.append(create_box(f"knee_cap_{tag}", (0.096, 0.074, 0.108), (0, 0.058, 0.008), rot=(-0.10, 0, 0), mat=MAT_PRIMARY, bevel=0.016, taper_top=0.84))
-    parts.append(create_box(f"knee_hinge_{tag}", (0.128, 0.048, 0.048), (0, 0.0, 0.0), mat=MAT_METAL, bevel=0.008))
-
-    # Tapered Calf / Shin Undersuit Loft (0 -> -0.42m)
-    parts.append(create_loft(f"shin_under_{tag}", [
-        (-0.42, 0.050, 0.054,  0.000, 0.0),
-        (-0.28, 0.058, 0.064, -0.008, 0.0),
-        (-0.14, 0.072, 0.080, -0.012, 0.0),
-        (-0.02, 0.068, 0.072, -0.004, 0.0),
-    ], MAT_DARK, subdiv=1))
-
-    # Sculpted Front Shin Greave & Calf Thruster Fin
-    parts.append(create_box(f"greave_front_{tag}", (0.098, 0.066, 0.265), (0, 0.048, -0.205), rot=(0.06, 0, 0), mat=MAT_PRIMARY, bevel=0.014, taper_top=1.18))
-    parts.append(create_box(f"greave_accent_{tag}", (0.042, 0.032, 0.18), (0, 0.074, -0.20), rot=(0.06, 0, 0), mat=MAT_ACCENT, bevel=0.006))
-    parts.append(create_box(f"calf_guard_{tag}", (0.092, 0.064, 0.21), (0, -0.058, -0.175), rot=(-0.12, 0, 0), mat=MAT_PRIMARY, bevel=0.014, taper_top=1.15))
-    # Ankle Hydraulic Piston Struts
-    for sx in (-1, 1):
-        parts.append(create_cyl(f"ankle_strut_{tag}_{sx}", 0.011, 0.011, 0.11, (sx * 0.052, -0.012, -0.37), rot=(0.14, 0, 0), segs=8, mat=MAT_METAL, bevel=0.002))
-
-    # Rugged Magnetic EVA Boot (sole sits cleanly at z = -0.50m!)
-    parts.append(create_box(f"boot_upper_{tag}", (0.114, 0.225, 0.082), (0, 0.046, -0.432), rot=(0.06, 0, 0), mat=MAT_PRIMARY, bevel=0.016, taper_top=0.84))
-    parts.append(create_box(f"boot_toe_{tag}", (0.106, 0.098, 0.058), (0, 0.132, -0.452), rot=(0.18, 0, 0), mat=MAT_DARK, bevel=0.014, taper_top=0.78))
-    parts.append(create_box(f"boot_heel_{tag}", (0.108, 0.078, 0.065), (0, -0.045, -0.448), mat=MAT_METAL, bevel=0.010))
-    # Heavy rubberized magnetic sole plate (z = -0.482 -> bottom at -0.500!)
-    parts.append(create_box(f"boot_sole_{tag}", (0.122, 0.275, 0.036), (0, 0.052, -0.482), mat=MAT_DARK, bevel=0.007))
-    parts.append(create_box(f"boot_mag_glow_{tag}", (0.072, 0.018, 0.012), (0, -0.082, -0.452), mat=MAT_VISOR, bevel=0.002))
-
-    return join_into_part(f"suit_shin{tag}", parts)
-
-# =============================================================================
-# 7. FIRST-PERSON HIGH-DETAIL SCULPTED ARMS & GLOVED HANDS
-#    Mounted inside Gear.hand (glTF coords: +X right, +Y up, -Z forward!).
-#    In Blender coords: +X right, +Y = -Z(glTF) forward, +Z = +Y(glTF) up.
-# =============================================================================
-def b_pt(gx, gy, gz):
-    """Convert Three.js/glTF point (x, y, z) to Blender (x, -z, y)."""
-    return Vector((gx, -gz, gy))
-
-def create_limb_seg(name, p0, p1, r0, r1, mat, segs=14):
-    v0, v1 = b_pt(*p0), b_pt(*p1)
-    d = v1 - v0
-    length = d.length
-    mid = (v0 + v1) * 0.5
-    q = Vector((0, 0, 1)).rotation_difference(d.normalized())
-    return create_cyl(name, r0, r1, length, mid, rot=q.to_euler(), segs=segs, mat=mat, bevel=0.004)
 
 def build_fp_arms():
+    # Tool socket coordinates are in glTF axes (+x right, +y up, -z forward).
+    def pt(x, y, z):
+        return Vector((x, -z, y))
+
+    def glove(name, path, mat=MAT_DARK):
+        parts.append(hose(name, [(*pt(*p[:3]), p[3]) for p in path], mat, sides=10))
+
     parts = []
-    # --- Right Arm gripping tool handle ---
-    parts.append(create_limb_seg("fp_r_forearm", (0.165, -0.275, 0.525), (0.032, -0.115, 0.165), 0.068, 0.052, MAT_PRIMARY))
-    parts.append(create_limb_seg("fp_r_bracer",  (0.085, -0.175, 0.305), (0.036, -0.120, 0.175), 0.062, 0.056, MAT_METAL))
-    parts.append(create_limb_seg("fp_r_cuff",    (0.032, -0.115, 0.165), (0.008, -0.088, 0.102), 0.054, 0.046, MAT_ACCENT))
-    # Sculpted right glove palm + armored knuckle guard + wrapped fingers
-    parts.append(create_sphere("fp_r_palm", 0.046, (0.88, 1.25, 0.92), b_pt(0.0, -0.082, 0.066), rot=(0.25, 0, 0), mat=MAT_DARK, u_segs=14, v_segs=10))
-    parts.append(create_box("fp_r_knuckle", (0.066, 0.042, 0.026), b_pt(0.008, -0.054, 0.054), rot=(0.28, 0, 0), mat=MAT_METAL, bevel=0.006))
-    parts.append(create_limb_seg("fp_r_thumb", (-0.022, -0.058, 0.068), (-0.042, -0.038, 0.026), 0.015, 0.012, MAT_DARK, segs=10))
+    for side in (-1, 1):
+        # Model sleeves along local +Z from the wrist, then orient the whole
+        # stack down the natural forearm axis. No flattened end caps in frame.
+        if side < 0:
+            wrist, elbow = pt(-0.050, -0.076, -0.123), pt(-0.370, -0.309, 0.268)
+        else:
+            wrist, elbow = pt(0.016, -0.089, 0.105), pt(0.181, -0.247, 0.541)
+        axis = (elbow - wrist).normalized()
+        basis = Vector((0, 0, 1)).rotation_difference(axis)
+        sleeve = [
+            create_loft("sleeve", [(-0.032, 0.034, 0.036), (0.058, 0.047, 0.044),
+                                   (0.205, 0.056, 0.058), (0.52, 0.070, 0.069)], MAT_DARK),
+            create_loft("vambrace", [(0.065, 0.053, 0.051), (0.081, 0.056, 0.055),
+                                     (0.229, 0.065, 0.065), (0.286, 0.062, 0.063)],
+                        MAT_PRIMARY, subdiv=0),
+            create_cyl("cuff", 0.047, 0.054, 0.034, (0, 0, 0.042), mat=MAT_ACCENT),
+            create_cyl("piping", 0.053, 0.054, 0.010, (0, 0, 0.067), mat=MAT_SAFETY, bevel=0.002),
+            create_cyl("seal", 0.056, 0.057, 0.008, (0, 0, 0.082), mat=MAT_INK, bevel=0.001),
+            create_cyl("band", 0.065, 0.067, 0.033, (0, 0, 0.202), mat=MAT_ACCENT),
+        ]
+        for i in range(3):
+            sleeve.append(create_cyl("flex", 0.043 + i * 0.002, 0.044 + i * 0.002,
+                                     0.007, (0, 0, 0.003 + 0.008 * i), mat=MAT_METAL, bevel=0.002))
+        for part in sleeve:
+            part.location = wrist + axis * part.location.z
+            part.rotation_euler = basis.to_euler()
+        parts.extend(sleeve)
+
+    # Trigger hand. Keep the index at the guard while the other three
+    # fingers curl below it around the grip's raked leading edge.
+    parts.append(create_sphere("palm_r", 0.043, (0.86, 0.75, 1.16), pt(0.017, -0.087, 0.074), mat=MAT_DARK))
+    glove("thumb_r", [(0.012, -0.074, 0.092, 0.028), (-0.018, -0.061, 0.075, 0.021),
+                      (-0.033, -0.048, 0.051, 0.018), (-0.035, -0.046, 0.019, 0.015),
+                      (-0.028, -0.047, 0.006, 0.007)])
+    glove("ring_r", [(-0.034, -0.047, 0.043, 0.019), (-0.034, -0.047, 0.034, 0.018)], MAT_SAFETY)
+    glove("armor_r", [(-0.032, -0.054, 0.081, 0.010), (-0.036, -0.048, 0.069, 0.014),
+                      (-0.043, -0.043, 0.053, 0.010)], MAT_PRIMARY)
     for i in range(4):
-        fz = 0.048 - i * 0.014
-        fy = -0.096 - i * 0.006
-        parts.append(create_limb_seg(f"fp_r_f{i}", (0.026, fy + 0.015, fz), (-0.018, fy, fz - 0.008), 0.011, 0.009, MAT_DARK, segs=8))
-
-    # --- Left Support Arm cradling underbarrel + glowing wrist holo-screen ---
-    parts.append(create_limb_seg("fp_l_forearm", (-0.345, -0.315, 0.285), (-0.082, -0.102, -0.078), 0.068, 0.050, MAT_PRIMARY))
-    parts.append(create_limb_seg("fp_l_bracer",  (-0.185, -0.185, 0.065), (-0.088, -0.105, -0.070), 0.060, 0.054, MAT_METAL))
-    parts.append(create_limb_seg("fp_l_cuff",    (-0.082, -0.102, -0.078), (-0.035, -0.072, -0.135), 0.052, 0.044, MAT_ACCENT))
-    parts.append(create_sphere("fp_l_palm", 0.042, (1.15, 0.95, 0.85), b_pt(-0.016, -0.064, -0.155), mat=MAT_DARK, u_segs=14, v_segs=10))
-    parts.append(create_box("fp_l_knuckle", (0.034, 0.056, 0.026), b_pt(-0.044, -0.048, -0.152), rot=(0, 0.3, 0.2), mat=MAT_METAL, bevel=0.005))
+        y, z = -0.054 - i * 0.022, 0.015 + i * 0.007
+        glove("finger_r", [(0.037, y, z + 0.048, 0.016), (0.035, y, z + 0.011, 0.013),
+                           (0.024, y, z - 0.011, 0.012), (-0.009, y, z - 0.012, 0.011),
+                           (-0.024, y, z + 0.002, 0.006)])
+    # Support hand beneath the jacket. Its thumb is visible against the left
+    # cheek of the receiver, with an armored metacarpal and individual pads.
+    glove("palm_l", [(-0.054, -0.076, -0.110, 0.034), (-0.035, -0.070, -0.136, 0.043),
+                     (-0.023, -0.069, -0.175, 0.038), (-0.020, -0.066, -0.190, 0.028)])
+    glove("thumb_l", [(-0.058, -0.059, -0.116, 0.026), (-0.068, -0.030, -0.131, 0.023),
+                      (-0.066, -0.006, -0.155, 0.018), (-0.061, 0.001, -0.181, 0.015),
+                      (-0.054, 0.000, -0.191, 0.007)])
+    glove("thumb_plate", [(-0.080, -0.035, -0.128, 0.007), (-0.082, -0.021, -0.141, 0.010),
+                          (-0.079, -0.008, -0.153, 0.006)], MAT_PRIMARY)
+    glove("orange_band", [(-0.066, -0.006, -0.155, 0.019), (-0.064, -0.004, -0.163, 0.019)], MAT_SAFETY)
+    glove("thumb_tip", [(-0.078, -0.005, -0.162, 0.007), (-0.074, 0.001, -0.177, 0.007),
+                        (-0.066, 0.003, -0.183, 0.005)], MAT_ACCENT)
     for i in range(4):
-        fz = -0.132 - i * 0.015
-        parts.append(create_limb_seg(f"fp_l_f{i}", (-0.038, -0.062, fz), (0.016, -0.058, fz), 0.011, 0.009, MAT_DARK, segs=8))
-    # Armored Wrist Holo-Emitter Housing + Glowing Telemetry Screen
-    parts.append(create_box("fp_holo_frame", (0.052, 0.074, 0.018), b_pt(-0.066, -0.048, -0.098), rot=(0.35, -0.42, 0.42), mat=MAT_METAL, bevel=0.004))
-    parts.append(create_box("fp_holo_screen", (0.040, 0.060, 0.008), b_pt(-0.063, -0.041, -0.098), rot=(0.35, -0.42, 0.42), mat=MAT_VISOR, bevel=0.002))
+        z = -0.118 - i * 0.022
+        glove("finger_l", [(-0.022, -0.077, z, 0.014), (0.022, -0.061, z, 0.013),
+                           (0.042, -0.052, z, 0.012), (0.052, -0.031, z, 0.011),
+                           (0.050, -0.013, z, 0.006)])
+    join_into_part("suit_fp_arms", parts)
 
-    return join_into_part("suit_fp_arms", parts)
 
-# Build every articulated part
 build_hips()
 build_torso()
 build_backpack()
 build_head()
-build_arm(-1)
-build_arm(+1)
-build_thigh(-1)
-build_thigh(+1)
-build_shin(-1)
-build_shin(+1)
+for side in (-1, 1):
+    build_arm(side)
+    build_leg(side)
 build_fp_arms()
 
-# Export clean binary GLB (Y-up standard glTF 2.0, normals + materials preserved, no Draco needed)
 stats = export_glb(OUT_PATH)
 print(f"Exported {OUT_PATH} ({stats['size_kb']:.1f} KB), {stats['object_count']} articulated parts")

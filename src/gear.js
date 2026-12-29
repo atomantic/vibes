@@ -1415,6 +1415,18 @@ export class Gear {
   }
 
   // --- suit shield
+  takeRaidHit(damage) {
+    if (!this.controls.tryPerfectDash()) {
+      this.hurt(damage);
+      return true;
+    }
+    this._overclockT = Math.max(this._overclockT, 2);
+    this.sound.play('arcChain', { gain: 0.68, pitch: 1.18 });
+    this.on?.style?.('PERFECT DASH', 'OVERCLOCK · +40% DAMAGE', 'cyan');
+    this.on?.haptic?.(0.2, 0.45, 85);
+    return false;
+  }
+
   hurt(n) {
     this.shield -= n;
     this.sinceHit = 0;

@@ -1,17 +1,15 @@
-// Playable Exo-Suit Surveyor character rig: full articulated 3rd-person body
-// with No Man's Sky style backpack (live jetpack flames, diegetic fuel & shield
-// spine bars, deployable shoulder Analysis Scanner), sculpted 1st-person gloved
-// hands & forearms gripping held tools (zero floating weapons!), and 5 color
-// presets. Pure Three.js with zero runtime dependencies.
+// The surveyor's articulated suit. A lightweight rig works immediately, then
+// the Blender model mounts on its joints when a player first needs it.
 import * as THREE from 'three';
-import { Builder } from './builder.js';
+import { Builder, mergeGeometries } from './builder.js';
 import { loadGLB, parseGLB } from './glbLoader.js';
 import { clamp, damp } from './util.js';
+import { stepLength } from './controls.js';
 
 const EXOSUIT_GLB_URL = new URL('./assets/exosuit.glb', import.meta.url).href;
 
 export const SUIT_PRESETS = {
-  kestrel: { name: 'Kestrel White', primary: 0xebe6f2, dark: 0x261f38, accent: 0x4cc7b9, visor: 0x7ef6ff },
+  kestrel: { name: 'Kestrel White', primary: 0xfff4dd, dark: 0x383149, accent: 0x42d4c7, visor: 0x7ef6ff },
   vanguard: { name: 'Crimson Vanguard', primary: 0x352c45, dark: 0x1b1526, accent: 0xe25663, visor: 0xffc94d },
   solar: { name: 'Solar Explorer', primary: 0xf4ebd6, dark: 0x2e253d, accent: 0xf2b05e, visor: 0x7fffe0 },
   aurora: { name: 'Aurora Void', primary: 0x25203b, dark: 0x161224, accent: 0xe074d4, visor: 0x8ff0da },
@@ -98,7 +96,6 @@ function buildFirstPersonArms(mats) {
 export class PlayerRig {
   constructor(scene, { toon, preset = 'kestrel', glbUrl = EXOSUIT_GLB_URL } = {}) {
     this.scene = scene;
-    this._toon = toon;
     this.glbLoaded = false;
     this.presetId = SUIT_PRESETS[preset] ? preset : 'kestrel';
     const p = SUIT_PRESETS[this.presetId];
@@ -109,7 +106,11 @@ export class PlayerRig {
       primary: makeMat(p.primary),
       dark: makeMat(p.dark),
       accent: makeMat(p.accent),
-      metal: makeMat(0x7c8296),
+      metal: makeMat(0x847992),
+      safety: makeMat(0xff662e),
+      fold: makeMat(0xb52e27),
+      ink: makeMat(0x1a132c),
+      ivory: makeMat(0xfff4dd),
       visorGlow: new THREE.MeshBasicMaterial({ color: p.visor, fog: false }),
       flameOuter: new THREE.MeshBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide }),
       flameInner: new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide }),
@@ -118,12 +119,13 @@ export class PlayerRig {
       scanGlow: new THREE.MeshBasicMaterial({ color: 0x8ef4ff, transparent: true, opacity: 0.85, fog: false }),
     };
 
+    this.mats.lens = visorLens(this.mats.visorGlow.color);
     this.root = new THREE.Group();
     this.root.name = 'playerRig';
 
     // --- 1. Hips & Utility Belt (pivot at y = 0.94; local -z is forward to match Controls yaw!)
     this.hips = new THREE.Group();
-    this.hips.position.y = 0.94;
+    this.hips.position.y = 0.958;
     const pelvisMesh = makePart((b) => {
       const pel = new THREE.CylinderGeometry(0.185, 0.16, 0.19, 12);
       pel.scale(1.08, 1, 0.72);
@@ -145,7 +147,8 @@ export class PlayerRig {
     const buildLeg = (side) => {
       const hipPivot = new THREE.Group();
       hipPivot.position.set(side * 0.132, -0.04, 0);
-      hipPivot.rotation.y = side * -0.09; // natural athletic slight toe-out!
+      const toeYaw = side * -0.09;
+      hipPivot.rotation.set(0, toeYaw, 0, 'YZX');
 
       const thighMesh = makePart((b) => {
         b.cyl(0.096, 0.078, 0.44, 10, this.mats.primary, 0, -0.22, 0);
@@ -178,7 +181,10 @@ export class PlayerRig {
       kneePivot.add(shinMesh);
       hipPivot.add(kneePivot);
       this.hips.add(hipPivot);
-      return { hip: hipPivot, knee: kneePivot, thighMesh, shinMesh };
+      const ankle = new THREE.Group();
+      ankle.position.y = -0.40;
+      kneePivot.add(ankle);
+      return { hip: hipPivot, knee: kneePivot, ankle, toeYaw, thighMesh, shinMesh };
     };
     this.legL = buildLeg(-1);
     this.legR = buildLeg(1);
@@ -349,15 +355,18 @@ export class PlayerRig {
       }, { castShadow: true });
       elbow.add(foreMesh);
 
+      const wrist = new THREE.Group();
+      wrist.position.y = -0.258;
+      elbow.add(wrist);
       const handSocket = new THREE.Group();
-      handSocket.position.set(0, -0.31, 0.02);
+      handSocket.position.y = -0.062;
       // Orient handSocket so a tool built pointing -z points forward when arm raises!
       handSocket.rotation.x = -Math.PI / 2;
-      elbow.add(handSocket);
+      wrist.add(handSocket);
 
       shoulder.add(elbow);
       this.upperBody.add(shoulder);
-      return { shoulder, elbow, handSocket, upperMesh, foreMesh };
+      return { shoulder, elbow, wrist, handSocket, upperMesh, foreMesh };
     };
     this.armL = buildArm(-1);
     this.armR = buildArm(1);
@@ -375,7 +384,8 @@ export class PlayerRig {
     this.fpArms = buildFirstPersonArms(this.mats);
 
     this.bodyYaw = 0;
-    this._stride = 0;
+    this._forward = 1;
+    this._strafe = 0;
     this._moveBlend = 0;
     this._airBlend = 0;
     this._slideBlend = 0;
@@ -408,83 +418,59 @@ export class PlayerRig {
     return this._glbPromise;
   }
 
-  _glbOpts({ syncInk = false } = {}) {
+  _glbOpts() {
     return {
-      inkMaterial: this._toon?.ink || null,
-      inkAngle: 46,
-      syncInk,
       materialMap: (name) => {
-        if (name.includes('visor')) return { material: this.mats.visorGlow, layer: 1, ink: false };
-        if (name.includes('accent')) return { material: this.mats.accent, layer: 0, ink: true };
-        if (name.includes('dark')) return { material: this.mats.dark, layer: 0, ink: true };
-        if (name.includes('metal')) return { material: this.mats.metal, layer: 0, ink: true };
-        return { material: this.mats.primary, layer: 0, ink: true };
+        const slot = name.slice('suit_'.length);
+        if (slot === 'visor') return { material: this.mats.visorGlow, layer: 1 };
+        return { material: Object.hasOwn(this.mats, slot) ? this.mats[slot] : this.mats.primary };
       },
     };
   }
 
   /** Synchronously parse & mount an already-loaded GLB ArrayBuffer (used by tests or custom rigs). */
   loadFromBuffer(buffer) {
-    const res = parseGLB(buffer, this._glbOpts({ syncInk: true }));
+    const res = parseGLB(buffer, this._glbOpts());
     return this._mountGLBParts(res.parts);
   }
 
   _mountGLBParts(parts) {
-    if (!parts || !parts.suit_torso || !parts.suit_head) return false;
-    const hideAll = (arr) => { for (const m of arr) if (m) m.visible = false; };
-    hideAll(this._fallbackParts.pelvis);
-    hideAll(this._fallbackParts.torso);
-    hideAll(this._fallbackParts.head);
-    hideAll(this._fallbackParts.thighL);
-    hideAll(this._fallbackParts.shinL);
-    hideAll(this._fallbackParts.thighR);
-    hideAll(this._fallbackParts.shinR);
-    hideAll(this._fallbackParts.armL);
-    hideAll(this._fallbackParts.armR);
-
-    if (parts.suit_hips) this.hips.add(parts.suit_hips);
-    if (parts.suit_torso) this.upperBody.add(parts.suit_torso);
-    if (parts.suit_backpack) {
-      parts.suit_backpack.position.set(0, 0.28, 0.13);
-      this.upperBody.add(parts.suit_backpack);
+    // An older, cached rigid-arm GLB cannot articulate at the new joints.
+    // Keep the working procedural body intact if any attachments are absent.
+    const mounts = {
+      hips: this.hips, torso: this.upperBody, backpack: this.upperBody, head: this.head,
+      thighL: this.legL.hip, thighR: this.legR.hip, shinL: this.legL.knee, shinR: this.legR.knee,
+      bootL: this.legL.ankle, bootR: this.legR.ankle,
+      armL: this.armL.shoulder, armR: this.armR.shoulder,
+      forearmL: this.armL.elbow, forearmR: this.armR.elbow,
+      handL: this.armL.wrist, handR: this.armR.wrist, fp_arms: this.fpArms,
+    };
+    if (!parts || !Object.keys(mounts).every((key) => parts['suit_' + key]?.children.length)) return false;
+    if (this.glbLoaded) return true;
+    this._repaint = batchSuit(parts, this.mats);
+    for (const list of Object.values(this._fallbackParts)) for (const m of list) m.visible = false;
+    for (const child of this.fpArms.children) child.visible = false;
+    for (const [key, pivot] of Object.entries(mounts)) pivot.add(parts['suit_' + key]);
+    parts.suit_backpack.position.set(0, 0.28, 0.13);
+    this.head.position.y = 0.536;
+    this.armL.shoulder.position.x = -0.236;
+    this.armR.shoulder.position.x = 0.236;
+    this.legL.hip.position.x = -0.110;
+    this.legR.hip.position.x = 0.110;
+    this.fpArms.userData.glb = parts.suit_fp_arms;
+    this.bracer = wristDial(this.mats);
+    this.fpArms.add(this.bracer.dial);
+    for (const side of [-1, 1]) {
+      const i = side < 0 ? 0 : 1;
+      this.jetFlames.children[i].position.set(side * 0.178, 0.036, 0.250);
+      this._barBgs[i].position.set(side * 0.115, 0.30, 0.302);
+      this._barBgs[i].scale.x = 0.77;
+      const bar = i ? this.shieldBarMesh : this.fuelBarMesh;
+      bar.position.set(side * 0.115, 0.20, 0.309);
+      bar.scale.x = 0.57;
     }
-    if (parts.suit_head) {
-      this.head.position.set(0, 0.56, 0);
-      this.head.add(parts.suit_head);
-    }
-    if (parts.suit_thighL) this.legL.hip.add(parts.suit_thighL);
-    if (parts.suit_shinL) this.legL.knee.add(parts.suit_shinL);
-    if (parts.suit_thighR) this.legR.hip.add(parts.suit_thighR);
-    if (parts.suit_shinR) this.legR.knee.add(parts.suit_shinR);
-    if (parts.suit_armL) this.armL.shoulder.add(parts.suit_armL);
-    if (parts.suit_armR) {
-      this.armR.shoulder.add(parts.suit_armR);
-      // Reparent weapon socket directly into the Blender right glove palm
-      this.armR.shoulder.add(this.armR.handSocket);
-      this.armR.handSocket.position.set(0.01, -0.60, -0.025);
-    }
-    if (parts.suit_fp_arms) {
-      for (const ch of [...this.fpArms.children]) ch.visible = false;
-      this.fpArms.add(parts.suit_fp_arms);
-      this.fpArms.userData.glb = parts.suit_fp_arms;
-    }
-
-    // Align twin jetpack flame cones with the Blender backpack flared vernier nozzles!
-    if (this.jetFlames?.children?.length === 2) {
-      const [leftPod, rightPod] = this.jetFlames.children;
-      leftPod.position.set(-0.178, 0.03, 0.255);
-      rightPod.position.set(0.178, 0.03, 0.255);
-    }
-    // Align diegetic Fuel & Shield spine bars cleanly outboard on the Blender backpack flanks!
-    if (this._barBgs?.length === 2) {
-      this._barBgs[0].position.set(-0.125, 0.30, 0.295);
-      this._barBgs[1].position.set(0.125, 0.30, 0.295);
-    }
-    this.fuelBarMesh.position.set(-0.125, 0.20, 0.304);
-    this.shieldBarMesh.position.set(0.125, 0.20, 0.304);
-
-    // Align Analysis Scanner arm on right dorsal shoulder collar
-    this.scannerPivot.position.set(0.14, 0.52, 0.19);
+    this.scannerPivot.position.set(0.159, 0.462, 0.213);
+    this.scannerPivot.scale.setScalar(0.78);
     this.glbLoaded = true;
     return true;
   }
@@ -497,6 +483,7 @@ export class PlayerRig {
     this.mats.dark.color.setHex(p.dark);
     this.mats.accent.color.setHex(p.accent);
     this.mats.visorGlow.color.setHex(p.visor);
+    this._repaint?.();
     return true;
   }
 
@@ -562,39 +549,42 @@ export class PlayerRig {
     this._aimBlend = damp(this._aimBlend, tool ? 1 : 0, 14, dt);
     this._recoil = damp(this._recoil, recoil, 16, dt);
 
-    this._stride += hSpeed * dt * 2.35;
-    const s = Math.sin(this._stride);
-    const c = Math.cos(this._stride);
-
-    // Hips bounce, slide drop, and slam dive
-    const walkBob = Math.abs(c) * 0.048 * Math.min(1, this._moveBlend);
-    const breath = Math.sin(t * 1.9) * 0.012;
-    this.hips.position.y = 0.94 + walkBob + breath - this._slideBlend * 0.42;
+    // Walking with a weapon leaves the body facing the camera heading.
+    // Resolve the travel vector in that frame so a strafe opens the stance
+    // and reversing direction sends the lifted boot backwards.
+    if (moving) {
+      const sy = Math.sin(this.bodyYaw), cy = Math.cos(this.bodyYaw);
+      this._forward = damp(this._forward, -(vx * sy + vz * cy) / hSpeed, 18, dt);
+      this._strafe = damp(this._strafe, (vx * cy - vz * sy) / hSpeed, 18, dt);
+    }
+    // The sound and both feet share the Controls heel-strike clock.
+    // A lateral stride leaves the ground sooner to avoid crossing the legs.
+    const stride = clamp(this._moveBlend * 2.2, 0, 1);
+    const phase = (controls.stepPhase ?? 0) % 2;
+    const length = stepLength(hSpeed);
+    const reach = 0.34 - 0.216 * Math.abs(this._strafe);
+    const stance = 2 * reach / length;
+    footPath(this.legL, phase, length, stance, reach);
+    footPath(this.legR, (phase + 1) % 2, length, stance, reach);
+    const airborne = Math.max(0, phase % 1 - stance);
+    const bounce = Math.sin(Math.PI * airborne / (1 - stance)) ** 2;
+    const walkBob = (0.13 * (1 - stance) * bounce - 0.060) * stride;
+    const breath = Math.sin(t * 1.9) * 0.004;
+    this.hips.position.y = 0.958 + walkBob + breath - this._slideBlend * 0.42;
     this.hips.rotation.x = controls.slamming ? -0.78 : this._slideBlend * 0.62 - this._airBlend * 0.14 - (isEva ? controls.pitch * 0.25 : 0);
     this.hips.rotation.z = clamp(angleDiff(this.bodyYaw, targetYaw) * 0.18, -0.2, 0.2) + (controls.exoRoll || 0) * 1.4;
 
-    // Legs procedural IK/kinematics
     if (controls.slamming) {
-      this.legL.hip.rotation.x = 0.65;
+      this.legL.hip.rotation.set(0.65, this.legL.toeYaw, 0);
       this.legL.knee.rotation.x = -1.15;
-      this.legR.hip.rotation.x = -0.35;
+      this.legR.hip.rotation.set(-0.35, this.legR.toeYaw, 0);
       this.legR.knee.rotation.x = -0.6;
-    } else if (this._slideBlend > 0.1) {
-      const sl = this._slideBlend;
-      this.legL.hip.rotation.x = 0.95 * sl;
-      this.legL.knee.rotation.x = -0.22 * sl;
-      this.legR.hip.rotation.x = -0.45 * sl;
-      this.legR.knee.rotation.x = -1.35 * sl;
+      this.legL.ankle.rotation.set(0, 0, 0);
+      this.legR.ankle.rotation.set(0, 0, 0);
     } else {
-      const swing = 0.62 * Math.min(1.2, this._moveBlend);
-      const air = this._airBlend;
-      const idle = Math.max(0, 1 - this._moveBlend) * (1 - air);
-      const hoverSway = Math.sin(t * 2.8) * 0.08 * air;
-      // Athletic staggered combat/explorer idle stance (subtle knee flex, never stiff parallel pipes!)
-      this.legL.hip.rotation.x = s * swing * (1 - air) + (0.36 + hoverSway) * air + 0.11 * idle;
-      this.legL.knee.rotation.x = -Math.max(0, -c) * 0.95 * Math.min(1, this._moveBlend) * (1 - air) - (0.68 + hoverSway * 0.5) * air - 0.15 * idle;
-      this.legR.hip.rotation.x = -s * swing * (1 - air) + (-0.18 - hoverSway) * air - 0.06 * idle;
-      this.legR.knee.rotation.x = -Math.max(0, c) * 0.95 * Math.min(1, this._moveBlend) * (1 - air) - (0.34 - hoverSway * 0.5) * air - 0.08 * idle;
+      inverseHips.copy(this.hips.quaternion).invert();
+      stepLeg(this.legL, 1, this, stride, t);
+      stepLeg(this.legR, -1, this, stride, t);
     }
 
     // Upper torso twist & lean
@@ -606,36 +596,27 @@ export class PlayerRig {
     this.head.rotation.y = aimDelta * (0.65 - this._aimBlend * 0.45);
     this.head.rotation.x = clamp(controls.pitch * 0.72, -0.58, 0.68);
 
-    // Arms: swinging on stroll, or full tactical 2-hand / 1-hand weapon aiming when tool drawn!
-    this.armR.handSocket.rotation.set(-Math.PI / 2, 0, 0, 'ZXY');
+    // Start from an absolute resting pose, then blend the two grip targets
+    // over it. Repeated updates with dt=0 must never accumulate rotations.
+    // The left arm trails the left foot, including when backing up.
+    const counter = (this.legR.travel - this.legL.travel) / (2 * reach);
+    const swing = counter * this._forward * 0.49 * Math.min(1.1, this._moveBlend) * (1 - this._airBlend);
+    const air = this._airBlend;
+    this.armR.wrist.quaternion.identity();
+    this.armL.wrist.quaternion.identity();
     if (controls.slamming) {
       this.armR.shoulder.rotation.set(1.65, 0, -0.25);
-      this.armR.elbow.rotation.x = 0.45;
+      this.armR.elbow.rotation.set(0.45, 0, 0);
       this.armL.shoulder.rotation.set(-0.65, 0, 0.55);
-      this.armL.elbow.rotation.x = 0.65;
-    } else if (this._aimBlend > 0.05) {
-      const ab = this._aimBlend;
-      const aimPitch = clamp(controls.pitch, -0.85, 0.95);
-      const kick = this._recoil * 0.16;
-      // The sculpted sleeve is rigid. Both gloves meet at the grip during
-      // ADS, with a counter-rotation on the socket to keep the barrel level.
-      const rigid = this.armR.handSocket.parent === this.armR.shoulder;
-      const brace = controls.adsZoom ?? (ads ? 1 : 0);
-      const shoulder = (0.06 + 0.32 * brace) * ab;
-      const elbow = rigid ? 0 : 0.14;
-      const aim = Math.PI / 2 - elbow + aimPitch + kick;
-      this.armR.shoulder.rotation.set(aim * ab, 0, -shoulder);
-      this.armR.elbow.rotation.x = elbow * ab;
-      this.armR.handSocket.rotation.z = shoulder;
-      const support = (aim - 0.04) * brace + (0.45 + aimPitch * 0.4) * (1 - brace);
-      this.armL.shoulder.rotation.set(support * ab, 0, (0.12 + 0.26 * brace) * ab);
-      this.armL.elbow.rotation.x = (elbow * brace + 0.42 * (1 - brace)) * ab;
+      this.armL.elbow.rotation.set(0.65, 0, 0);
     } else {
-      const armSwing = 0.52 * Math.min(1.1, this._moveBlend) * (1 - this._airBlend);
-      this.armR.shoulder.rotation.set(-s * armSwing - this._airBlend * 0.18, 0, -0.08 - this._airBlend * 0.22);
-      this.armR.elbow.rotation.x = 0.22 + Math.max(0, -s) * 0.35 * Math.min(1, this._moveBlend);
-      this.armL.shoulder.rotation.set(s * armSwing - this._airBlend * 0.18, 0, 0.08 + this._airBlend * 0.22);
-      this.armL.elbow.rotation.x = 0.22 + Math.max(0, s) * 0.35 * Math.min(1, this._moveBlend);
+      this.armR.shoulder.rotation.set(-swing - air * 0.18, 0, 0.11 + air * 0.22);
+      this.armR.elbow.rotation.set(0.22 + Math.max(0, -swing) * 0.64, 0, 0);
+      this.armL.shoulder.rotation.set(swing - air * 0.18, 0, -0.11 - air * 0.22);
+      this.armL.elbow.rotation.set(0.22 + Math.max(0, swing) * 0.64, 0, 0);
+      if (showWhole && this._aimBlend > 0.001) {
+        braceTool(this, aimDelta, controls.pitch, controls.adsZoom ?? (ads ? 1 : 0));
+      }
     }
 
     // Live twin backpack thruster flames (jetpack, Exo-Dash, or EVA thrust!)
@@ -656,6 +637,7 @@ export class PlayerRig {
     // Diegetic backpack Fuel & Shield status spine bars
     const fClamp = clamp(fuelFrac, 0.04, 1);
     const sClamp = clamp(shieldFrac, 0.04, 1);
+    this.bracer?.update(fuelFrac, shieldFrac);
     this.fuelBarMesh.scale.y = fClamp;
     this.mats.fuelBar.color.setHex(fClamp < 0.25 ? 0xffaa44 : 0x8ef4ff);
     this.shieldBarMesh.scale.y = sClamp;
@@ -665,7 +647,8 @@ export class PlayerRig {
     if (this._scanPing > 0) this._scanPing = Math.max(0, this._scanPing - dt);
     const wantScan = ads || scanning || this._scanPing > 0;
     this._scanDeploy = damp(this._scanDeploy, wantScan ? 1 : 0, 10, dt);
-    this.scannerPivot.rotation.x = 1.25 * (1 - this._scanDeploy);
+    this.scannerPivot.rotation.x = (this.glbLoaded ? 0.86 : 1.25) * (1 - this._scanDeploy);
+    this.scannerPivot.rotation.z = this.glbLoaded ? -0.25 : 0;
     this.scannerPivot.rotation.y = wantScan ? Math.sin(t * 4.5) * 0.32 : 0;
     this.mats.scanGlow.opacity = 0.4 + this._scanDeploy * 0.55;
 
@@ -674,4 +657,211 @@ export class PlayerRig {
       this.fpArms.userData.left.position.set(ads ? 0.03 : 0, ads ? 0.015 : 0, ads ? 0.02 : 0);
     }
   }
+}
+
+// One painted mesh per joint. Keep a list of the colour ranges so changing
+// livery only repaints the buffers. Glass and lights use separate materials.
+function batchSuit(parts, mats) {
+  const paint = mats.primary.clone();
+  paint.color.setHex(0xffffff);
+  paint.vertexColors = true;
+  const batches = [];
+  for (const part of Object.values(parts)) {
+    const pieces = part.children.filter((m) => m.isMesh && m.material !== mats.visorGlow && m.material !== mats.lens);
+    if (pieces.length < 2) continue;
+    const spans = [];
+    let offset = 0;
+    for (const { geometry: geo, material } of pieces) {
+      const end = offset + geo.attributes.position.count;
+      spans.push({ start: offset, end, color: material.color });
+      offset = end;
+      geo.deleteAttribute('uv');
+    }
+    const geometry = mergeGeometries(pieces.map((m) => m.geometry));
+    if (!geometry) continue;
+    const colors = new THREE.BufferAttribute(new Float32Array(offset * 3), 3);
+    geometry.setAttribute('color', colors);
+    const merged = new THREE.Mesh(geometry, paint);
+    merged.castShadow = part !== parts.suit_fp_arms;
+    for (const m of pieces) {
+      part.remove(m);
+      m.geometry.dispose();
+    }
+    part.add(merged);
+    batches.push({ colors, spans });
+  }
+  const repaint = () => {
+    for (const { colors, spans } of batches) {
+      for (const { start, end, color } of spans) {
+        for (let i = start; i < end; i++) colors.setXYZ(i, color.r, color.g, color.b);
+      }
+      colors.needsUpdate = true;
+    }
+  };
+  repaint();
+  return repaint;
+}
+
+// A smoked wraparound faceplate with a reflected band of sky. The glints
+// sweep over its curved surface as the head tracks a passing target.
+function visorLens(tint) {
+  return new THREE.ShaderMaterial({
+    uniforms: { tint: { value: tint } },
+    vertexShader: `
+      varying vec3 facing, eye;
+      void main() {
+        vec4 p = modelViewMatrix * vec4(position, 1.0);
+        // A continuous optical surface across the beveled shell edges.
+        facing = normalMatrix * vec3(position.x * 1.3, (position.y - 0.13) * 1.06, position.z);
+        eye = -p.xyz;
+        gl_Position = projectionMatrix * p;
+      }`,
+    fragmentShader: `
+      uniform vec3 tint;
+      varying vec3 facing, eye;
+      void main() {
+        vec3 n = normalize(facing), v = normalize(eye);
+        vec3 r = reflect(-v, n);
+        float t = r.y + r.x * 0.11;
+        vec3 c = vec3(0.014, 0.010, 0.045) + tint * mix(0.048, 0.37, smoothstep(0.04, 0.83, t));
+        c += tint * 0.20 * smoothstep(0.02, 0.05, t);
+        c += vec3(0.56, 0.17, 0.037) * (1.0 - smoothstep(0.012, 0.051, abs(t + 0.035)));
+        float x = r.x - t * 0.34;
+        float streak = (1.0 - smoothstep(0.035, 0.054, abs(x + 0.48)))
+          + 0.7 * (1.0 - smoothstep(0.008, 0.025, abs(x + 0.36)));
+        c += vec3(0.74, 0.85, 0.92) * streak * smoothstep(0.08, 0.55, t);
+        c += tint * 0.45 * (1.0 - smoothstep(0.28, 0.54, dot(v, n)));
+        gl_FragColor = vec4(c, 0.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// The arcs on the bracer repeat the backpack fuel and shield indicators.
+// Their geometry never changes, only the number of lit segments.
+const MARKS = 24;
+function wristDial(mats) {
+  const dial = new THREE.Group();
+  const up = new THREE.Vector3(0.32, 0.233, -0.391).normalize();
+  const right = up.clone().cross(new THREE.Vector3(-0.16, 0.72, 0.67)).normalize();
+  const normal = right.clone().cross(up);
+  dial.position.set(-0.05, -0.076, -0.123).addScaledVector(up, -0.121).addScaledVector(normal, 0.054);
+  dial.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, normal));
+  const b = new Builder();
+  const flat = { rotX: Math.PI / 2, ink: false };
+  b.cyl(0.048, 0.051, 0.018, 12, mats.ink, 0, 0, 0, flat);
+  b.cyl(0.044, 0.047, 0.009, 12, mats.safety, 0, 0, 0.012, flat);
+  b.cyl(0.039, 0.040, 0.006, 24, mats.ink, 0, 0, 0.016, flat);
+  // The same rising sun as the back of the pack.
+  b.cyl(0.015, 0.015, 0.002, 16, mats.safety, 0, 0.003, 0.020, flat);
+  b.box(0.046, 0.006, 0.003, mats.ink, 0, -0.004, 0.021, { ink: false });
+  b.box(0.030, 0.004, 0.003, mats.primary, 0, -0.012, 0.021, { ink: false });
+  b.finish(dial);
+  const arc = (material, dir) => {
+    const geo = new THREE.RingGeometry(0.025, 0.033, MARKS, 1, -Math.PI / 2 + 0.19, Math.PI - 0.38);
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.scale.x = dir;
+    mesh.position.z = 0.020;
+    mesh.layers.set(1);
+    dial.add(mesh);
+    return geo;
+  };
+  const fuel = arc(mats.fuelBar, -1), shield = arc(mats.shieldBar, 1);
+  return {
+    dial,
+    update(f, s) {
+      fuel.setDrawRange(0, 6 * Math.ceil(clamp(f, 0, 1) * MARKS));
+      shield.setDrawRange(0, 6 * Math.ceil(clamp(s, 0, 1) * MARKS));
+    },
+  };
+}
+
+const target = new THREE.Vector3(), pole = new THREE.Vector3(), joint = new THREE.Vector3();
+const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
+const basis = new THREE.Matrix4(), angles = new THREE.Euler();
+const upper = new THREE.Quaternion(), lower = new THREE.Quaternion(), hand = new THREE.Quaternion();
+const aim = new THREE.Quaternion(), grip = new THREE.Vector3();
+
+// Analytic two-link IK, with the elbow biased down and away from the ribs.
+// Both grip targets are in torso space and follow a single weapon transform.
+function reach(arm, side, blend) {
+  const a = -arm.elbow.position.y, b = -arm.wrist.position.y;
+  const left = side < 0;
+  hand.setFromEuler(angles.set(Math.PI / 2, 0, left ? 0.96 : 0, 'ZXY')).premultiply(aim);
+  target.set(left ? -0.066 : 0, left ? 0.015 : 0, left ? -0.19 : 0)
+    .applyQuaternion(aim).add(grip).sub(arm.shoulder.position);
+  target.sub(y.copy(arm.handSocket.position).applyQuaternion(hand));
+  const distance = clamp(target.length(), Math.abs(a - b) + 0.001, a + b - 0.001);
+  target.normalize();
+  const along = (distance * distance + a * a - b * b) / (2 * distance);
+  pole.set(side * 0.72, -1, 0.04).applyQuaternion(aim);
+  pole.addScaledVector(target, -target.dot(pole)).normalize();
+  joint.copy(target).multiplyScalar(along).addScaledVector(pole, Math.sqrt(Math.max(0, a * a - along * along)));
+  x.crossVectors(pole, target).normalize();
+  y.copy(joint).normalize().negate();
+  upper.setFromRotationMatrix(basis.makeBasis(x, y, z.crossVectors(x, y)));
+  y.copy(joint).addScaledVector(target, -distance).normalize();
+  lower.setFromRotationMatrix(basis.makeBasis(x, y, z.crossVectors(x, y)));
+  arm.shoulder.quaternion.slerp(upper, blend);
+  arm.elbow.quaternion.slerp(upper.invert().multiply(lower), blend);
+  arm.wrist.quaternion.slerp(lower.invert().multiply(hand), blend);
+}
+
+function braceTool(rig, yaw, pitch, brace) {
+  const kick = rig._recoil;
+  aim.multiplyQuaternions(rig.hips.quaternion, rig.upperBody.quaternion).invert()
+    .multiply(hand.setFromEuler(angles.set(clamp(pitch, -0.85, 0.95) + kick * 0.1, yaw, 0, 'YXZ')));
+  grip.set(0.107 - 0.059 * brace, -0.106 + 0.129 * brace, -0.303 - 0.024 * brace + kick * 0.045)
+    .applyQuaternion(aim);
+  grip.y += rig.armR.shoulder.position.y;
+  reach(rig.armR, 1, rig._aimBlend);
+  reach(rig.armL, -1, rig._aimBlend);
+}
+
+const inverseHips = new THREE.Quaternion();
+const hipOffset = new THREE.Vector3();
+
+// Travel at exactly the opposite velocity of the moving root during
+// contact. A cubic returns the lifted foot with matching toe-off and
+// touchdown velocities. Each leg repeats after two steps.
+function footPath(leg, phase, length, stance, reach) {
+  if (phase <= stance) {
+    leg.travel = reach - phase * length;
+    leg.lift = 0;
+    return;
+  }
+  const u = (phase - stance) / (2 - stance);
+  leg.travel = reach * (2 * u * u * (3 - 2 * u) - 1) - length * (2 - stance) * u * (1 - u) * (1 - 2 * u);
+  leg.lift = Math.sin(Math.PI * u);
+}
+
+// Solve in level body space so pitching the hips during a slide cannot
+// rotate a boot through the floor. The lead leg extends, the other tucks.
+function stepLeg(leg, side, rig, stride, t) {
+  const a = -leg.knee.position.y, b = -leg.ankle.position.y;
+  const slide = rig._slideBlend, air = rig._airBlend * (1 - slide);
+  const walk = stride * (1 - slide);
+  const run = side * 0.074 * (1 - stride) + leg.travel * stride * rig._forward;
+  const reach = run * (1 - slide) + (side > 0 ? 0.68 : 0.08) * slide;
+  const across = walk * (clamp(leg.travel * rig._strafe, -0.14, 0.14)
+    - 0.107 * side * Math.abs(rig._strafe)) - side * slide * 0.065;
+  // Undo the natural toe-out so a planted boot does not shear sideways.
+  const sy = Math.sin(leg.toeYaw), cy = Math.cos(leg.toeYaw);
+  const forward = reach * cy - across * sy;
+  const lateral = across * cy + reach * sy;
+  const lift = leg.lift * walk;
+  const offset = hipOffset.copy(leg.hip.position).applyQuaternion(rig.hips.quaternion);
+  const drop = Math.min(rig.hips.position.y + offset.y - 0.10 - lift * 0.19,
+    Math.sqrt((a + b - 0.001) ** 2 - forward ** 2 - lateral ** 2));
+  const spread = Math.atan2(lateral, drop) * (1 - air);
+  const vertical = Math.hypot(drop, lateral);
+  const d = Math.hypot(vertical, forward);
+  const hip = Math.atan2(forward, vertical) + Math.acos(clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1));
+  const knee = -Math.acos(clamp((d * d - a * a - b * b) / (2 * a * b), -1, 1));
+  const sway = Math.sin(t * 2.8) * 0.08;
+  const flex = hip * (1 - air) + air * side * ((side > 0 ? 0.36 : 0.18) + sway);
+  leg.hip.rotation.set(flex, leg.toeYaw, spread);
+  leg.hip.quaternion.premultiply(inverseHips);
+  leg.knee.rotation.x = knee * (1 - air) - air * ((side > 0 ? 0.68 : 0.34) + sway * 0.5);
+  leg.ankle.rotation.set((-hip - knee - lift * 0.44) * (1 - air) - air * 0.12, 0, -spread);
 }

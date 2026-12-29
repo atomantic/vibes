@@ -2400,7 +2400,11 @@ body.racing #titleScreen { display:none; }
 .eg-state.slam { border-color: rgba(255, 166, 230, 0.84); color: #ffd4f2; }
 .eg-state.slide { border-color: rgba(142, 244, 255, 0.78); color: #9df3ff; }
 .eg-state.dash { border-color: rgba(255, 217, 122, 0.86); color: #ffe69c; }
-.eg-flow { border-color: rgba(126, 246, 255, 0.86); color: #8ef4ff; }
+.eg-flow { position: relative; overflow: hidden; border-color: rgba(126, 246, 255, 0.86); color: #8ef4ff; }
+.eg-flow::after {
+  content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 2px;
+  background: currentColor; transform-origin: left; transform: scaleX(var(--remaining, 1));
+}
 .eg-flow.max { border-color: rgba(255, 217, 102, 0.95); color: #ffe271; }
 @media (max-width: 760px) {
   .map-card { max-height: none; }

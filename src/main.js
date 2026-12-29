@@ -20,7 +20,7 @@ import { getShipClass, SHIP_CLASS_IDS } from './ships.js';
 import { buildRover } from './rover.js';
 import { buildOutside, buildStars, groundHeight, PAD } from './outside.js';
 import { ToonPost } from './post.js';
-import { Controls } from './controls.js';
+import { Controls, FLOW_SECONDS } from './controls.js';
 import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
 import { performPhotoCapture } from './notifications.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
@@ -198,6 +198,7 @@ let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0;
 let photoOverrides = null; // { sun, fov } saved while Photo Mode scrubs them
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let kitHinted = false, toolHinted = null, songHinted = false;
+let slideJumpHinted = false;
 let arrowHinted = false; // whether the player knows that a tap on an arrow turns to it
 let summaryIn = 0; // seconds until the summary of a finished campaign comes up
 let litFor = null; // the daylight the rover's headlights were last set for
@@ -2835,6 +2836,7 @@ function resetExpedition() {
   spaceCombat?.reset();
   ui?.setFlightLock?.(null);
   kitHinted = false;
+  slideJumpHinted = false;
   litFor = null;
   summaryIn = 0;
   orbs?.resetAll();
@@ -5071,6 +5073,11 @@ async function build() {
     } else if (ev === 'slideStart') {
       sound.play('exoSlide', { gain: 0.58 });
       gamepad?.rumble(0.22, 0.35, 90);
+      if (!slideJumpHinted) {
+        const jump = gamepad?.active ? padPromptKey('Space', gamepad.profile) : isTouch ? 'JUMP' : 'SPACE';
+        ui.showStyle('SLIDE', `${jump} TO LEAP · BUILD FLOW`, 'cyan');
+        slideJumpHinted = true;
+      }
     } else if (ev === 'slideJump') {
       exoFx?.triggerDash(data.pos, controls.slideDirX, controls.slideDirZ);
       sound.play('exoSlideJump', { gain: 0.75 });
@@ -5096,8 +5103,10 @@ async function build() {
       sound.play('wallKick', { gain: 0.8 });
       gamepad?.rumble(0.36, 0.55, 110);
       ui.showStyle('WALL-KICK', '+AERIAL FLOW', 'cyan');
-    } else if (ev === 'flow' && (data.flow === 3 || data.flow === 5)) {
-      ui.showStyle(`FLOW ×${data.flow}`, data.flow === 5 ? 'MAX SPEED & +40% CRIT' : '+SPEED & +CRIT', data.flow === 5 ? 'amber' : 'cyan');
+    } else if (ev === 'flow' && data.previous < 5 && data.flow === 5) {
+      ui.showStyle('FLOW ×5', 'MAX SPEED · +40% CRIT', 'amber');
+    } else if (ev === 'flow' && data.previous < 3 && data.flow >= 3) {
+      ui.showStyle(`FLOW ×${data.flow}`, 'FASTER COOLING · +SPEED · +CRIT', 'cyan');
     } else if (ev === 'slamLand') {
       exoFx?.triggerSlam(data.pos, data.power);
       shake = Math.max(shake, 0.24 * Math.min(1.5, data.power));
@@ -6148,6 +6157,7 @@ function updateSurface(dt, t) {
     max: controls.dashMax,
     hot: controls.dashTimer > 0 || controls.slamming || controls.sliding || (controls.wallRunSide || 0) !== 0,
     flow: controls.parkourFlow || 0,
+    remaining: controls.parkourFlowTimer / FLOW_SECONDS,
     ...exoState,
   } : null);
   exoFx?.update(awake && !fade ? dt : 0, {

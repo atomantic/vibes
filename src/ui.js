@@ -1300,6 +1300,7 @@ export class UI {
       if (showFlow) {
         const flowText = `FLOW ×${flow}`;
         if (this.exoFlow.textContent !== flowText) this.exoFlow.textContent = flowText;
+        this.exoFlow.style.setProperty('--remaining', Math.max(0, Math.min(1, state.remaining ?? 1)).toFixed(3));
         this.exoFlow.classList.toggle('max', flow >= 5);
       }
     }

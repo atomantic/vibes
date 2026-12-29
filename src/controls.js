@@ -14,6 +14,15 @@ const TAP_MS = 280, TAP_PX = 12;
 const WIDE = 57; // degrees a tall screen shows across at the default field of view
 const KEY_LOOK_RATE = 1.8; // radians per second at default sensitivity
 const ADS_FOV = 14; // degrees removed at full zoom; adsZoom also drives the visor shader
+const JUMP_BUFFER = 0.11, LEDGE_GRACE = 0.09; // seconds before landing and after walking off an edge
+const DASH_SECONDS = 0.22, COUNTER_WINDOW = 0.12;
+export const FLOW_SECONDS = 4.5;
+
+// Metres between successive heel strikes. Keep the sound and suit in step
+// even when camera bob is disabled or the surveyor changes speed.
+export function stepLength(speed) {
+  return (Math.PI / 2.1) * clamp(speed / 5.5, 0.5, 1);
+}
 
 export class Controls {
   static _tmp = new THREE.Vector3();
@@ -46,6 +55,7 @@ export class Controls {
     this.touchLook = null;
     this.joy = null;
     this.bobPhase = 0;
+    this.stepPhase = 0;
     this.bobAmp = 0;
     this.gazeZoom = 1;
     this.gazeYaw = 0;
@@ -62,7 +72,7 @@ export class Controls {
     this.moving = false;
     this.vy = 0;
     this.grounded = true;
-    this.jumpQueued = false;
+    this._clearJump();
     this.dashQueued = false;
     this.slamQueued = false;
     this._prevDashKey = false;
@@ -108,6 +118,7 @@ export class Controls {
     this.dashCharges = 2;
     this.dashRecharge = 1.65;
     this.dashTimer = 0;
+    this.dashGuard = false;
     this.dashDirX = 0;
     this.dashDirZ = 0;
     this.dashQueued = false;
@@ -476,7 +487,7 @@ export class Controls {
     this.pinchDist = null;
     this.lookDX = 0;
     this.lookDY = 0;
-    this.jumpQueued = false;
+    this._clearJump();
     this.dashQueued = false;
     this.slamQueued = false;
     this.touchSlideQueued = false;
@@ -531,7 +542,9 @@ export class Controls {
   }
 
   _resetExo({ full = false } = {}) {
+    this._clearJump();
     this.dashTimer = 0;
+    this.dashGuard = false;
     this.dashQueued = false;
     this._prevDashKey = false;
     this.sliding = false;
@@ -561,10 +574,21 @@ export class Controls {
   }
 
   addParkourFlow(move, gain = 1) {
-    this.parkourFlow = Math.min(5, (this.parkourFlow || 0) + gain);
-    this.parkourFlowTimer = 4.5;
+    const previous = this.parkourFlow || 0;
+    this.parkourFlow = Math.min(5, previous + gain);
+    this.parkourFlowTimer = FLOW_SECONDS;
     this.parkourMove = move;
-    this.onExo?.('flow', { flow: this.parkourFlow, move });
+    this.onExo?.('flow', { previous, flow: this.parkourFlow, move });
+  }
+
+  // A deliberately late dash can catch a single raid strike. The rest
+  // of the burst is movement only, including a second hit on this tick.
+  tryPerfectDash() {
+    if (!this.dashGuard || this.dashTimer < DASH_SECONDS - COUNTER_WINDOW
+      || this.frozen || this.mode !== 'walk' || !this.exoAllowed) return false;
+    this.dashGuard = false;
+    this.addParkourFlow('PERFECT DASH');
+    return true;
   }
 
   _hasWallAt(x, y, z) {
@@ -921,9 +945,35 @@ export class Controls {
 
   jump() { if (!this.frozen) this.jumpQueued = true; }
 
+  _clearJump() {
+    this.jumpQueued = false;
+    this.jumpBuffer = 0;
+    this.ledgeGrace = 0;
+  }
+
+  // Only a fresh press can start a buffer. Held buttons still drive the jet.
+  // Resolve it on the first grounded step so touchdown keeps its own feedback.
+  _takeJump(dt) {
+    if (this.tether || this.slamming || this.mantling || this.wallRunSide) {
+      this._clearJump();
+      return false;
+    }
+    if (this.jetFlight || this.grounded) this.ledgeGrace = 0;
+    if ((this.jumpQueued || this.jumpBuffer > 0) && (this.grounded || this.ledgeGrace > 0)) {
+      this._clearJump();
+      return true;
+    }
+    if (this.jumpQueued && this.vy <= 0) this.jumpBuffer = JUMP_BUFFER;
+    this.jumpQueued = false;
+    if (this.jumpBuffer > 0) this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    if (this.ledgeGrace > 0) this.ledgeGrace = Math.max(0, this.ledgeGrace - dt);
+    return false;
+  }
+
   update(dt) {
     const cam = this.camera;
     if (this.frozen) {
+      this._clearJump();
       if (this.inVehicle && this.vehicle) {
         this.vehicle.update(0, { keys: new Set(), lookDX: 0, lookDY: 0, jump: false }, cam);
         this.pos.copy(this.vehicle.group.position);
@@ -1090,7 +1140,7 @@ export class Controls {
           this.vy = 0;
           this.grounded = false;
           this.jetting = false;
-          this.jumpQueued = false;
+          this._clearJump();
           if (u >= 1) {
             this.pos.copy(this.mantleTo);
             this.mantling = false;
@@ -1141,7 +1191,7 @@ export class Controls {
             this.touchSlideActive = false;
             this.wallRunSide = 0;
             this.vy = 0;
-            this.jumpQueued = false;
+            this._clearJump();
             this.landKick = -0.14;
             this.fovKick = Math.max(this.fovKick, 4.5);
             this.onExo?.('mantle', { vault: isVault, pos: this.pos.clone(), height: rise });
@@ -1187,7 +1237,7 @@ export class Controls {
               this.jetArm = 0.16;
               this.jetFlight = true;
               this.fovKick = Math.max(this.fovKick, 7.5);
-              this.jumpQueued = false;
+              this._clearJump();
               this.onExo?.('wallKick', { pos: this.pos.clone() });
               this.addParkourFlow('WALL-KICK');
             } else {
@@ -1217,7 +1267,8 @@ export class Controls {
           }
           this.dashDirX = dx;
           this.dashDirZ = dz;
-          this.dashTimer = 0.22;
+          this.dashTimer = DASH_SECONDS;
+          this.dashGuard = true;
           const dashSpd = 21 * exoPower;
           this.vel.x = dx * dashSpd;
           this.vel.z = dz * dashSpd;
@@ -1282,7 +1333,7 @@ export class Controls {
         this.vel.z = damp(this.vel.z, pullZ + tz * 0.3, 5, dt);
       } else if (this.dashTimer > 0) {
         this.dashTimer = Math.max(0, this.dashTimer - dt);
-        const taper = 0.65 + 0.35 * (this.dashTimer / 0.22);
+        const taper = 0.65 + 0.35 * (this.dashTimer / DASH_SECONDS);
         const dashSpd = 21 * exoPower * taper;
         this.vel.x = this.dashDirX * dashSpd;
         this.vel.z = this.dashDirZ * dashSpd;
@@ -1361,7 +1412,7 @@ export class Controls {
       const beforeY = this.pos.y;
       const wasGrounded = this.grounded;
       let impactSpeed = 0;
-      if (this.jumpQueued && this.grounded) {
+      if (this._takeJump(dt)) {
         if (this.sliding) {
           // Slide-Jump: convert slide speed into a boosted low-G forward leap
           this.sliding = false;
@@ -1382,7 +1433,6 @@ export class Controls {
           this.jetArm = 0.2;
         }
       }
-      this.jumpQueued = false;
       if (line) {
         // Reeling in: the line carries the weight, and a rock face in the way is climbed.
         const climb = !open && this.pos.y < line.climbTo;
@@ -1429,6 +1479,7 @@ export class Controls {
         }
       } else if (floorY - this.pos.y < -0.45) {
         this.grounded = false; // walked off an edge
+        this.ledgeGrace = LEDGE_GRACE;
         this.sliding = false;
         this.touchSlideActive = false;
         this.vy = 0;
@@ -1461,7 +1512,8 @@ export class Controls {
 
       const v = Math.hypot(this.vel.x, this.vel.z);
       this.moving = v > 0.15 && this.grounded && !this.sliding;
-      const prevBob = this.bobPhase;
+      const prevStep = this.stepPhase ?? 0;
+      this.stepPhase = prevStep + v * dt / stepLength(v);
       this.bobPhase += v * dt * 2.1;
       this.bobAmp = damp(this.bobAmp, this.moving && this.headBob ? 0.035 : 0, 8, dt);
 
@@ -1473,7 +1525,7 @@ export class Controls {
       const landed = !wasGrounded && this.grounded;
       if (landed) {
         this.onStep(surface, 'land', { impact: impactSpeed, hurry: hurrying, obstacle: region });
-      } else if (this.moving && this.grounded && Math.floor(this.bobPhase / Math.PI) > Math.floor(prevBob / Math.PI)) {
+      } else if (this.moving && this.dashTimer <= 0 && Math.floor(this.stepPhase) > Math.floor(prevStep)) {
         this.onStep(surface, 'step', { hurry: hurrying });
       }
 

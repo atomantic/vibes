@@ -131,6 +131,51 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
 
   const press = (code) => handlers.keydown({ code, preventDefault() {} });
   const release = (code) => handlers.keyup({ code });
+
+  // Keyboard and gamepad both send Space. Touch holds climb and calls jump().
+  for (const touch of [false, true]) {
+    const player = controls();
+    player.grounded = false;
+    player.pos.y = 0.1;
+    player.vy = -3;
+    if (touch) { player.touchClimb = true; player.jump(); }
+    else press('Space');
+    for (let i = 0; i < 5; i++) player.update(1 / 60);
+    assert.ok(player.vy > 0, 'a press just before landing launches on the next step');
+    for (let i = 0; i < 60; i++) {
+      if (!touch) handlers.keydown({ code: 'Space', repeat: true, preventDefault() {} });
+      player.update(1 / 60);
+    }
+    assert.ok(player.grounded, 'holding jump does not retrigger the buffer');
+    if (touch) player.touchClimb = false;
+    else release('Space');
+    player.jetAllowed = true;
+    if (touch) { player.touchClimb = true; player.jump(); }
+    else press('Space');
+    for (let i = 0; i < 20; i++) player.update(1 / 60);
+    assert.ok(player.jetting && player.jetFuel < 1, 'holding jump still ignites the jet');
+  }
+
+  for (const interrupt of ['pause', 'blur', 'teleport', 'mode']) {
+    const player = controls();
+    player.grounded = false;
+    player.pos.y = 0.1;
+    player.vy = -3;
+    press('Space');
+    release('Space');
+    player.update(1 / 60);
+    assert.ok(player.jumpBuffer > 0);
+    if (interrupt === 'pause') {
+      player.frozen = true;
+      player.update(1 / 60);
+      player.frozen = false;
+    } else if (interrupt === 'blur') handlers.blur();
+    else if (interrupt === 'teleport') player.teleport(new THREE.Vector3(), 0);
+    else { player.setMode('eva'); player.setMode('walk'); }
+    for (let i = 0; i < 6; i++) player.update(1 / 60);
+    assert.ok(player.grounded, `${interrupt} cancels pending jump`);
+  }
+
   const turn = (mode, fps, { dx = 'ArrowRight', dy = 'ArrowUp', sensitivity = 1, invertY = false } = {}) => {
     const player = controls();
     Object.assign(player, { mode, sensitivity, invertY });
