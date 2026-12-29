@@ -5710,7 +5710,7 @@ function loop(now) {
     ui.setOutsideState(
       outsideEnabled,
       controls.mode === 'outside',
-      outsideEnabled ? '' : 'Available while walking aboard Kestrel Station.',
+      outsideEnabled ? '' : 'Available while walking aboard the Shearwater.',
     );
 
     const pad = activePad();

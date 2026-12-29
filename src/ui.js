@@ -2276,7 +2276,7 @@ export class UI {
     if (!this.outsideBtn) return;
     const wantDisabled = !enabled;
     const label = active ? 'Back inside' : 'Outside view';
-    const hint = wantDisabled ? (disabledReason || 'Available while walking aboard Kestrel Station.') : '';
+    const hint = wantDisabled ? (disabledReason || 'Available while walking aboard the Shearwater.') : '';
     const prev = this._outsideState;
     if (prev && prev.disabled === wantDisabled && prev.label === label && prev.hint === hint) return;
     this._outsideState = { disabled: wantDisabled, label, hint };
@@ -2285,8 +2285,8 @@ export class UI {
     if (wantDisabled) {
       if (this.outsideBtn.title !== hint) this.outsideBtn.title = hint;
     } else if (this.outsideBtn.title || this.outsideBtn.getAttribute?.('title')) {
-      this.outsideBtn.removeAttribute('title');
-      this.outsideBtn.title = '';
+      if (this.outsideBtn.removeAttribute) this.outsideBtn.removeAttribute('title');
+      else this.outsideBtn.title = '';
     }
     if (this.outsideHint) {
       if (this.outsideHint.hidden !== !wantDisabled) this.outsideHint.hidden = !wantDisabled;
