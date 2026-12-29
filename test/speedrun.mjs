@@ -459,45 +459,84 @@ async function main() {
         /Vespera Prime.*crystal asteroid.*choose Serath System and jump/.test(away.helpFirst) &&
         away.serathFlash === 'Land or dock the shuttle first';
       recordCheck({ name: 'another star system names the way home and Help leads back to Serath', ok: strandedOk, detail: strandedOk ? undefined : JSON.stringify(away ?? stranded) });
+
+      // Reload the same Chrome profile to the title screen and verify the real
+      // storage state left by runSpeedrun without any synthetic replacement seed.
+      const reloadUrl = url.replace('?debug=1&', '?debug=1&title=1&');
+      const reloadNav = await cdp.send('Page.navigate', { url: reloadUrl });
+      if (reloadNav.errorText) throw new Error(`Post-speedrun reload navigation failed: ${reloadNav.errorText}`);
+      const reloadStart = Date.now();
+      let titleReady = false;
+      while (Date.now() - reloadStart < LOAD_MS) {
+        const res = await guard(cdp.send('Runtime.evaluate', {
+          expression: 'Boolean(window.__lilac?.menu?.titleOpen)',
+          returnByValue: true,
+        }));
+        if (res.result?.value) { titleReady = true; break; }
+        if (pageErrors.length) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (!titleReady) {
+        throw new Error(`Post-speedrun reload timed out waiting for Title screen within ${Math.round((Date.now() - reloadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
+      }
+      const restoredEval = await guard(cdp.send('Runtime.evaluate', {
+        expression: `JSON.stringify({
+          expedition: window.__lilac.codex._expedition,
+          zone: window.__lilac.codex.zones.has('outdoors'),
+          baseItems: window.__lilac.baseBuild.items.length,
+          codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
+          baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+        })`,
+        returnByValue: true,
+      }));
+      const restored = JSON.parse(restoredEval.result?.value || 'null');
+      const reloadRestored = Boolean(restored) && restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
+        restored.codexRaw === SEEDED_STORAGE.codex && restored.baseRaw === SEEDED_STORAGE.base;
+      recordCheck({ name: 'debug reload restores the original expedition and deployed tech', ok: reloadRestored, detail: reloadRestored ? undefined : JSON.stringify(restored) });
+      if (!reloadRestored) {
+        recordCheck({ name: 'debug reload resumes expedition and deployed tech persistence', ok: false, detail: 'saved records were not restored' });
+      } else {
+        const resumedEval = await guard(cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            window.__lilac.codex.recordStarCatch();
+            window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
+            return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
+          })()`,
+          returnByValue: true,
+        }));
+        const data = JSON.parse(resumedEval.result?.value || 'null');
+        const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
+        recordCheck({ name: 'debug reload resumes expedition and deployed tech persistence', ok: resumedPersistence, detail: resumedPersistence ? undefined : JSON.stringify(data) });
+      }
     }
 
-    // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all.
-    if (SELECTED_SUITES.has('lifecycle')) {
-      phase = 'lifecycle';
-      // Suite selection ensures speedrun has executed first in this profile.
-      // Never seed replacement records here: the original test proves the
-      // actual debug expedition did not corrupt persistence on reload.
+    // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all (sections 1-4).
+    if (SELECTED_SUITES.has('lifecycle-core')) {
+      phase = 'lifecycle-core';
       try {
-        const lifecycle = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+        const lifecycleCore = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
           loadMs: LOAD_MS,
           pageErrors,
-          onInitialTitleReady: async ({ ev, check }) => {
-            const restored = JSON.parse(await ev(`JSON.stringify({
-              expedition: window.__lilac.codex._expedition,
-              zone: window.__lilac.codex.zones.has('outdoors'),
-              baseItems: window.__lilac.baseBuild.items.length,
-              codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
-              baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
-            })`));
-            const reloadRestored = restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
-              restored.codexRaw === SEEDED_STORAGE.codex && restored.baseRaw === SEEDED_STORAGE.base;
-            check('debug reload restores the original expedition and deployed tech', reloadRestored, JSON.stringify(restored));
-            if (!reloadRestored) {
-              check('debug reload resumes expedition and deployed tech persistence', false, 'saved records were not restored');
-              return;
-            }
-            const data = JSON.parse(await ev(`(() => {
-              window.__lilac.codex.recordStarCatch();
-              window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
-              return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
-            })()`));
-            const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
-            check('debug reload resumes expedition and deployed tech persistence', resumedPersistence, JSON.stringify(data));
-          },
+          shard: 'core',
         });
-        for (const c of requireSuiteChecks('lifecycle', lifecycle)) recordCheck(c);
+        for (const c of requireSuiteChecks('lifecycle-core', lifecycleCore)) recordCheck(c);
       } catch (err) {
-        recordCheck({ name: 'lifecycle: completed', ok: false, detail: err?.message || String(err) });
+        recordCheck({ name: 'lifecycle-core: completed', ok: false, detail: err?.message || String(err) });
+      }
+    }
+
+    // Corrupt save recovery, Frontier/Last Light, cold realm restores, transient import failure, and walk-mode reset (sections 5-8).
+    if (SELECTED_SUITES.has('lifecycle-recovery')) {
+      phase = 'lifecycle-recovery';
+      try {
+        const lifecycleRecovery = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+          loadMs: LOAD_MS,
+          pageErrors,
+          shard: 'recovery',
+        });
+        for (const c of requireSuiteChecks('lifecycle-recovery', lifecycleRecovery)) recordCheck(c);
+      } catch (err) {
+        recordCheck({ name: 'lifecycle-recovery: completed', ok: false, detail: err?.message || String(err) });
       }
     }
 

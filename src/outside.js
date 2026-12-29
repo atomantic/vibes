@@ -86,6 +86,53 @@ function isFlatVertexColorCandidate(o, excludedMaterials) {
   return Boolean(o.geometry?.attributes?.position);
 }
 
+function isEmissiveVertexColorCandidate(o, excludedMaterials) {
+  const m = o.material;
+  if (!m || Array.isArray(m) || excludedMaterials.has(m)) return false;
+  if (!m.isMeshToonMaterial || m.transparent || m.map || m.alphaMap || m.emissiveMap || m.vertexColors) return false;
+  if (!m.emissive || m.emissive.getHex() === 0 || (m.emissiveIntensity ?? 1) <= 0) return false;
+  if (m.side !== THREE.FrontSide || !m.depthWrite || !m.fog || m.wireframe || m.flatShading) return false;
+  return Boolean(o.geometry?.attributes?.position);
+}
+
+// Clones the vertex-colored toon material and adds a per-vertex `aEmissive`
+// attribute into `totalEmissiveRadiance`, preserving the toon halftone shader
+// and bloom glow mask (`gl_FragColor.a`) defined in src/builder.js.
+function createEmissiveVertexMaterial(baseVertexMat) {
+  if (!baseVertexMat) return null;
+  const m = baseVertexMat.clone();
+  const baseCompile = m.onBeforeCompile;
+  const baseKey = typeof m.customProgramCacheKey === 'function' ? m.customProgramCacheKey() : 'lilac-toon';
+  m.onBeforeCompile = (shader, renderer) => {
+    baseCompile?.call(m, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <color_pars_vertex>',
+        `#include <color_pars_vertex>
+        attribute vec3 aEmissive;
+        varying vec3 vEmissive;`
+      )
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        vEmissive = aEmissive;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <color_pars_fragment>',
+        `#include <color_pars_fragment>
+        varying vec3 vEmissive;`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vEmissive;`
+      );
+  };
+  m.customProgramCacheKey = () => `${baseKey}-vertex-emissive`;
+  return m;
+}
+
 // Replaces redundant static material clones across `root` with canonical
 // instances from `registry`, skipping animated/referenced materials in `exclude`.
 function deduplicateStaticMaterials(root, registry, exclude, baseMats) {
@@ -134,7 +181,7 @@ function isFixedPart(o, root, pinned) {
 // Folds static opaque meshes under `root` that share a canonical material
 // signature (and layer, draw order, and optional spatial quadrant) into merged
 // meshes baked into `root` space.
-function mergeStaticMeshes(root, pinned, { registry = null, exclude = null, quadrant = false, skipMaterial = null, keepGeometries = null } = {}) {
+function mergeStaticMeshes(root, pinned, { registry = null, exclude = null, quadrant = false, skipMaterials = null, keepGeometries = null } = {}) {
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const bins = new Map();
@@ -144,7 +191,7 @@ function mergeStaticMeshes(root, pinned, { registry = null, exclude = null, quad
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
     // Translucent parts keep their own per-object depth sort.
     if (o.material.transparent) return;
-    if (skipMaterial && o.material === skipMaterial) return;
+    if (skipMaterials?.has(o.material)) return;
     if (o.children.length || !isFixedPart(o, root, pinned)) return;
     const isExcluded = Boolean(exclude?.has(o.material));
     const matKey = isExcluded ? `u:${o.material.uuid}` : (registry?.signatureOf(o.material) || `u:${o.material.uuid}`);
@@ -235,6 +282,76 @@ function mergeFlatToonByQuadrant(group, roots, pinned, excludedMaterials, vertex
   }
 }
 
+// Bakes static, opaque, untextured emissive MeshToonMaterial meshes across
+// stationary landmarks into vertex-colored + vertex-emissive (`aEmissive`)
+// geometry partitioned into 4 spatial quadrants so frustum culling stays effective.
+function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, baseVertexMat, keepGeometries = null) {
+  if (!baseVertexMat) return null;
+  group.updateMatrixWorld(true);
+  const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const bins = new Map();
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const seen = new Set();
+
+  for (const root of roots) {
+    root.traverse((o) => {
+      if (seen.has(o)) return;
+      seen.add(o);
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
+      if (o.children.length || !isFixedPart(o, group, pinned)) return;
+      if (!isEmissiveVertexColorCandidate(o, excludedMaterials)) return;
+      m.multiplyMatrices(toGroup, o.matrixWorld);
+      pos.setFromMatrixPosition(m);
+      const q = (pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0);
+      const layout = attributeLayout(o.geometry);
+      const key = `${q}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key).push(o);
+    });
+  }
+
+  if (!bins.size) return null;
+  const emissiveVertexMat = createEmissiveVertexMaterial(baseVertexMat);
+
+  for (const list of bins.values()) {
+    if (list.length < 1) continue;
+    const baked = list.map((o) => {
+      m.multiplyMatrices(toGroup, o.matrixWorld);
+      const g = o.geometry.clone().applyMatrix4(m);
+      const count = g.attributes.position.count;
+      const c = o.material.color;
+      const e = o.material.emissive;
+      const ei = o.material.emissiveIntensity ?? 1;
+      const er = e.r * ei, eg = e.g * ei, eb = e.b * ei;
+      const colors = new Float32Array(count * 3);
+      const emissives = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const j = i * 3;
+        colors[j] = c.r;
+        colors[j + 1] = c.g;
+        colors[j + 2] = c.b;
+        emissives[j] = er;
+        emissives[j + 1] = eg;
+        emissives[j + 2] = eb;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      g.setAttribute('aEmissive', new THREE.BufferAttribute(emissives, 3));
+      return g;
+    });
+    const merged = mergeGeometries(baked);
+    for (const g of baked) g.dispose();
+    if (!merged) continue;
+    removeParts(group, list, keepGeometries);
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, emissiveVertexMat);
+    mesh.layers.mask = list[0].layers.mask;
+    mesh.renderOrder = list[0].renderOrder;
+    group.add(mesh);
+  }
+  return emissiveVertexMat;
+}
+
 // Collapses static ink and static meshes across landmarks into merged draw
 // calls. `parts` holds [root, movingParts] pairs; anything the API hands out
 // or animates is kept unmerged.
@@ -259,20 +376,34 @@ function mergeLandmarks(parts, api, { group = null, mats = null, animatedMateria
   // Deduplicate static materials across the whole outside group before merging.
   if (group) deduplicateStaticMaterials(group, registry, excludedMaterials, baseMats);
 
+  // Partition moving roots vs stationary landmark roots up front.
+  const stationaryRoots = [];
+  const allMoving = new Set();
+  for (const [root, moving] of parts) {
+    for (const mv of moving) allMoving.add(mv);
+    if (!movingRoots?.has(root)) stationaryRoots.push(root);
+  }
+  const inkPinned = new Set(allMoving);
+  if (movingRoots) for (const mr of movingRoots) inkPinned.add(mr);
+
   // Prepare deferred landmark ink tasks before mesh merging removes static meshes
-  // and disposes their geometries: bake fixed-part matrices into landmark root
-  // space, keep pinned/moving parts targeting their own Object3D, and retain all
-  // pending ink geometries until we know which ones are discarded by merging.
+  // and disposes their geometries: bake fixed stationary parts into group space
+  // by spatial quadrant (matching mergeStaticInk), bake moving-root parts into
+  // their local root, keep pinned/moving parts targeting their own Object3D, and
+  // retain all pending ink geometries until we know which ones are discarded.
   let keepGeometries = null;
   if (pendingInk?.length) {
     keepGeometries = new Set();
     if (group) group.updateMatrixWorld(true);
+    const toGroup = group ? new THREE.Matrix4().copy(group.matrixWorld).invert() : null;
+    const pos = new THREE.Vector3();
     const rootInfo = new Map();
     for (const [root, moving] of parts) {
       root.updateMatrixWorld(true);
       rootInfo.set(root, {
         movingSet: new Set(moving),
         toRoot: new THREE.Matrix4().copy(root.matrixWorld).invert(),
+        isMoving: Boolean(movingRoots?.has(root)),
       });
     }
     for (const task of pendingInk) {
@@ -282,32 +413,59 @@ function mergeLandmarks(parts, api, { group = null, mats = null, animatedMateria
         if (rootInfo.has(p)) { ownerRoot = p; break; }
       }
       if (ownerRoot) {
-        const { movingSet, toRoot } = rootInfo.get(ownerRoot);
-        if (isFixedPart(task.target, ownerRoot, movingSet)) {
-          task.matrix = new THREE.Matrix4().multiplyMatrices(toRoot, task.target.matrixWorld);
-          task.mergeRoot = ownerRoot;
-          task.target = ownerRoot;
+        const { movingSet, toRoot, isMoving } = rootInfo.get(ownerRoot);
+        const fixed = (group && !isMoving)
+          ? isFixedPart(task.target, group, inkPinned)
+          : isFixedPart(task.target, ownerRoot, movingSet);
+        if (fixed) {
+          if (!excludedMaterials.has(task.inkMaterial)) {
+            task.inkMaterial = registry.intern(task.inkMaterial, { exclude: excludedMaterials }) || task.inkMaterial;
+          }
+          if (group && !isMoving) {
+            task.matrix = new THREE.Matrix4().multiplyMatrices(toGroup, task.target.matrixWorld);
+            pos.setFromMatrixPosition(task.matrix);
+            task.mergeBinKey = `${(pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0)}`;
+            task.mergeRoot = group;
+            task.target = group;
+          } else {
+            task.matrix = new THREE.Matrix4().multiplyMatrices(toRoot, task.target.matrixWorld);
+            task.mergeBinKey = '';
+            task.mergeRoot = ownerRoot;
+            task.target = ownerRoot;
+          }
         }
       }
     }
   }
 
-  // Merge static ink per landmark first so ink children detach before mesh merging.
-  for (const [root, moving] of parts) {
-    mergeStaticInk(root, new Set(moving));
+  // Merge static ink first so detached ink children do not block parent meshes
+  // via `o.children.length`. Moving roots merge ink locally; stationary roots
+  // batch across `group` by spatial quadrant and canonical material signature.
+  if (group) {
+    for (const [root, moving] of parts) {
+      if (movingRoots?.has(root)) {
+        mergeStaticInk(root, new Set(moving), { registry, exclude: excludedMaterials, skipObjects: referenced });
+      }
+    }
+    mergeStaticInk(group, inkPinned, {
+      roots: stationaryRoots,
+      registry,
+      exclude: excludedMaterials,
+      quadrant: true,
+      skipObjects: referenced,
+    });
+  } else {
+    for (const [root, moving] of parts) {
+      mergeStaticInk(root, new Set(moving), { registry, exclude: excludedMaterials, skipObjects: referenced });
+    }
   }
 
   // Merge any moving landmark roots (e.g. rotating vaneHead) locally in their own space.
-  const stationaryRoots = [];
-  const allMoving = new Set();
   for (const [root, moving] of parts) {
-    for (const mv of moving) allMoving.add(mv);
     if (movingRoots?.has(root)) {
       const localPinned = new Set([...referenced, ...moving]);
       localPinned.delete(root);
       mergeStaticMeshes(root, localPinned, { registry, exclude: excludedMaterials, keepGeometries });
-    } else {
-      stationaryRoots.push(root);
     }
   }
 
@@ -317,11 +475,20 @@ function mergeLandmarks(parts, api, { group = null, mats = null, animatedMateria
     for (const root of stationaryRoots) pinned.delete(root);
     if (movingRoots) for (const mr of movingRoots) pinned.add(mr);
 
+    const skipMaterials = new Set();
+    if (mats?.mesaVertex) skipMaterials.add(mats.mesaVertex);
+
     // 1. Bake static opaque untextured flat MeshToonMaterial meshes into 4 quadrant bins.
     mergeFlatToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries);
-    // 2. Merge remaining static opaque meshes by canonical material signature & quadrant.
-    mergeStaticMeshes(group, pinned, { registry, exclude: excludedMaterials, quadrant: true, skipMaterial: mats?.mesaVertex, keepGeometries });
-    // 3. Re-check and dispose any orphaned static materials left after vertex-color baking.
+    // 2. Bake static opaque untextured emissive MeshToonMaterial meshes into 4 quadrant bins.
+    const emissiveVertexMat = mergeEmissiveToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries);
+    if (emissiveVertexMat) {
+      excludedMaterials.add(emissiveVertexMat);
+      skipMaterials.add(emissiveVertexMat);
+    }
+    // 3. Merge remaining static opaque meshes by canonical material signature & quadrant.
+    mergeStaticMeshes(group, pinned, { registry, exclude: excludedMaterials, quadrant: true, skipMaterials, keepGeometries });
+    // 4. Re-check and dispose any orphaned static materials left after vertex-color baking.
     deduplicateStaticMaterials(group, registry, excludedMaterials, baseMats);
   } else {
     for (const [root, moving] of parts) {
@@ -356,31 +523,51 @@ function setLandmarkLayers(root) {
   root.traverse((o) => { if (o.isMesh) o.layers.set(0); });
 }
 
-// Folds the ink LineSegments under `root` into one merged LineSegments per
-// material, baked into root space, so a landmark's outlines cost one draw
-// call instead of one per part. Ink riding a pinned (animated or toggled)
-// part stays where it is so it keeps following that part.
-function mergeStaticInk(root, pinned) {
+// Folds the ink LineSegments under `roots` (or `root`) into merged LineSegments
+// keyed by canonical material signature (and optional spatial quadrant), baked
+// into `root` space. Ink riding a pinned (animated or toggled) part stays where
+// it is so it keeps following that part.
+function mergeStaticInk(root, pinned, { roots = null, registry = null, exclude = null, quadrant = false, skipObjects = null } = {}) {
   root.updateMatrixWorld(true);
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const inks = [];
-  root.traverse((o) => { if (o.isLineSegments) inks.push(o); });
+  const seen = new Set();
+  for (const r of roots ?? [root]) {
+    r.traverse((o) => {
+      if (seen.has(o)) return;
+      seen.add(o);
+      if (o.isLineSegments) inks.push(o);
+    });
+  }
   const bins = new Map();
   const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
   for (const ink of inks) {
-    if (!isFixedPart(ink, root, pinned)) continue;
+    if (skipObjects?.has(ink) || !isFixedPart(ink, root, pinned)) continue;
     m.multiplyMatrices(toRoot, ink.matrixWorld);
-    if (!bins.has(ink.material)) bins.set(ink.material, []);
-    bins.get(ink.material).push({ ink, geometry: ink.geometry.clone().applyMatrix4(m) });
+    let qKey = '';
+    if (quadrant) {
+      pos.setFromMatrixPosition(m);
+      qKey = `${(pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0)}|`;
+    }
+    const isExcluded = Boolean(exclude?.has(ink.material));
+    const matKey = isExcluded ? `u:${ink.material.uuid}` : (registry?.signatureOf(ink.material) || `u:${ink.material.uuid}`);
+    const layout = attributeLayout(ink.geometry);
+    const key = `${qKey}${matKey}|${ink.layers.mask}|${ink.renderOrder}|${ink.geometry.index ? 'i' : 'n'}|${layout}`;
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push({ ink, geometry: ink.geometry.clone().applyMatrix4(m) });
   }
-  for (const [material, list] of bins) {
+  for (const list of bins.values()) {
     const merged = mergeGeometries(list.map((e) => e.geometry));
     for (const e of list) e.geometry.dispose();
     if (!merged) continue; // leave the originals in place
+    const first = list[0].ink;
+    const mat = exclude?.has(first.material) ? first.material : (registry?.intern(first.material, { exclude }) || first.material);
     removeParts(root, list.map((e) => e.ink));
     merged.computeBoundingSphere();
-    const lines = new THREE.LineSegments(merged, material);
+    const lines = new THREE.LineSegments(merged, mat);
     lines.layers.set(1); // ink never feeds the normal/depth pass
+    lines.renderOrder = first.renderOrder;
     root.add(lines);
   }
 }
@@ -3954,25 +4141,22 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   const mothBodyMat = mats.dark.clone();
   mothBodyMat.color.setHex(0x2a2117);
   mothBodyMat.emissive.setHex(0x3a2a14).multiplyScalar(0.42);
-  const wingPlane = new THREE.PlaneGeometry(0.26, 0.14);
-  wingPlane.rotateX(-Math.PI / 2); // wings lie flat: span along x, chord along z
-  const wingRGeo = wingPlane.clone().translate(0.13, 0, 0);
-  const wingLGeo = wingPlane.clone().translate(-0.13, 0, 0);
+  const wingRGeo = new THREE.PlaneGeometry(0.26, 0.14);
+  wingRGeo.rotateX(-Math.PI / 2); // wings lie flat: span along x, chord along z
+  wingRGeo.translate(0.13, 0, 0);
   const mothWingMat = mats.base.clone();
   mothWingMat.color.setHex(0xffcf96);
   mothWingMat.emissive.setHex(0x7a5220).multiplyScalar(0.38);
   mothWingMat.side = THREE.DoubleSide;
+  const mothBodies = new THREE.InstancedMesh(mothBodyGeo, mothBodyMat, 8);
+  const mothWings = new THREE.InstancedMesh(wingRGeo, mothWingMat, 16);
+  // Cover the full moth orbit and flare-lift volume so frustum culling never clips animated moths.
+  mothBodies.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.55, 0), 2.6);
+  mothWings.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.55, 0), 2.6);
+  roostGroup.add(mothBodies, mothWings);
   const moths = [];
   for (let i = 0; i < 8; i++) {
     const moth = new THREE.Group();
-    const body = new THREE.Mesh(mothBodyGeo, mothBodyMat);
-    moth.add(body);
-    const wingR = new THREE.Mesh(wingRGeo, mothWingMat);
-    wingR.position.set(0, 0.01, 0);
-    moth.add(wingR);
-    const wingL = new THREE.Mesh(wingLGeo, mothWingMat);
-    wingL.position.set(0, 0.01, 0);
-    moth.add(wingL);
     moth.userData = {
       orbitR: 0.85 + (i % 4) * 0.30,
       height: 2.18 + (i % 3) * 0.28,
@@ -3980,13 +4164,34 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       speed: 0.30 + (i % 3) * 0.09,
       phase: i * 1.37,
       flap: 7.0 + (i % 4) * 1.3,
-      wingL,
-      wingR,
+      wingL: { rotation: { z: 0 } },
+      wingR: { rotation: { z: 0 } },
     };
     moth.scale.setScalar(0.85 + (i % 3) * 0.12);
     roostGroup.add(moth);
     moths.push(moth);
   }
+  const mothScratchMat = new THREE.Matrix4();
+  const mothWingOffsetMat = new THREE.Matrix4().makeTranslation(0, 0.01, 0);
+  const mothWingRotMat = new THREE.Matrix4();
+  const mothWingFlipY = new THREE.Matrix4().makeRotationY(Math.PI);
+  const syncMothInstances = () => {
+    for (let i = 0; i < moths.length; i++) {
+      const moth = moths[i];
+      const u = moth.userData;
+      moth.updateMatrix();
+      mothBodies.setMatrixAt(i, moth.matrix);
+      mothWingRotMat.makeRotationZ(u.wingR.rotation.z);
+      mothScratchMat.multiplyMatrices(moth.matrix, mothWingOffsetMat).multiply(mothWingRotMat);
+      mothWings.setMatrixAt(i * 2, mothScratchMat);
+      mothWingRotMat.makeRotationZ(u.wingL.rotation.z);
+      mothScratchMat.multiplyMatrices(moth.matrix, mothWingOffsetMat).multiply(mothWingRotMat).multiply(mothWingFlipY);
+      mothWings.setMatrixAt(i * 2 + 1, mothScratchMat);
+    }
+    mothBodies.instanceMatrix.needsUpdate = true;
+    mothWings.instanceMatrix.needsUpdate = true;
+  };
+  syncMothInstances();
   setLandmarkLayers(roostGroup);
   landmarkParts.push([roostGroup, []]);
   group.add(roostGroup);
@@ -4028,6 +4233,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       const flareLift = flareOn ? 0.22 : 0;
       moth.position.set(x, y + flareLift, z);
     }
+    syncMothInstances();
     roostRimMat.opacity = 0.12 + target * 0.30;
     roostHaloMat.opacity = 0.07 + target * 0.17 + 0.030 * Math.sin(roostTime * 2.6);
     const haloScale = 1.55 + target * 0.30;
@@ -4049,6 +4255,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       moth.userData.wingL.rotation.z = 0;
       moth.userData.wingR.rotation.z = 0;
     }
+    syncMothInstances();
   };
 
   // --- The Compass: a slim granite post carrying a brass compass head on
@@ -4521,6 +4728,40 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // swing pivots at the pin like a real pendulum instead of rotating about
   // the chime's centre, and its own frequency and phase so the sway never
   // reads as a single rigid tick.
+  const chimePinGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.10, 6);
+  chimePinGeo.translate(0, -0.05, 0);
+  const chimePinMat = mats.dark.clone();
+  const chimeBodyGeo = new THREE.CylinderGeometry(0.085, 0.155, 1, 10);
+  chimeBodyGeo.translate(0, -0.5, 0);
+  const chimeGlassMat = mats.base.clone();
+  chimeGlassMat.color.setHex(0xc4ecf2);
+  chimeGlassMat.emissive.setHex(0x58c8e0).multiplyScalar(0.30);
+  const chimeBeadGeo = new THREE.SphereGeometry(0.055, 8, 6);
+  const chimeBeadMat = mats.base.clone();
+  chimeBeadMat.color.setHex(0xe8f8fb);
+  chimeBeadMat.emissive.setHex(0x58c8e0).multiplyScalar(0.48);
+  const chimePins = new THREE.InstancedMesh(chimePinGeo, chimePinMat, 7);
+  const chimeBodies = new THREE.InstancedMesh(chimeBodyGeo, chimeGlassMat, 7);
+  const chimeBeads = new THREE.InstancedMesh(chimeBeadGeo, chimeBeadMat, 7);
+  // Cover the full chime pendulum swing volume so frustum culling never clips animated parts.
+  const chimeSwingSphere = new THREE.Sphere(new THREE.Vector3(0, -0.55, 0), 2.2);
+  chimePins.boundingSphere = chimeSwingSphere.clone();
+  chimeBodies.boundingSphere = chimeSwingSphere.clone();
+  chimeBeads.boundingSphere = chimeSwingSphere.clone();
+  // Batch all seven swinging chimes' layer-1 ink outlines into one dynamic
+  // LineSegments so the moving chimes keep their crisp ink edges in 1 draw call.
+  const chimeEdgeGeo = new THREE.EdgesGeometry(chimeBodyGeo, 24);
+  const chimeEdgeSrc = new Float32Array(chimeEdgeGeo.attributes.position.array);
+  chimeEdgeGeo.dispose();
+  const chimeInkPositions = new Float32Array(chimeEdgeSrc.length * 7);
+  const chimeInkGeo = new THREE.BufferGeometry();
+  const chimeInkPosAttr = new THREE.BufferAttribute(chimeInkPositions, 3);
+  chimeInkPosAttr.setUsage(THREE.DynamicDrawUsage);
+  chimeInkGeo.setAttribute('position', chimeInkPosAttr);
+  chimeInkGeo.boundingSphere = chimeSwingSphere.clone();
+  const chimeInks = new THREE.LineSegments(chimeInkGeo, chimeInkMat);
+  chimeInks.layers.set(1);
+  crownGroup.add(chimePins, chimeBodies, chimeBeads, chimeInks);
   const chimePivots = [];
   for (let i = 0; i < 7; i++) {
     const ang = (i / 7) * Math.PI * 2;
@@ -4529,30 +4770,42 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     const pivot = new THREE.Group();
     pivot.position.set(px, -0.06, pz);
     crownGroup.add(pivot);
-    const pinGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.10, 6);
-    pinGeo.translate(0, -0.05, 0);
-    const pinMat = mats.dark.clone();
-    const pin = new THREE.Mesh(pinGeo, pinMat);
-    pivot.add(pin);
     const drop = 0.56 + (i % 3) * 0.16;
-    const chimeGeo = new THREE.CylinderGeometry(0.085, 0.155, drop, 10);
-    chimeGeo.translate(0, -0.10 - drop / 2, 0);
-    const chimeGlassMat = mats.base.clone();
-    chimeGlassMat.color.setHex(0xc4ecf2);
-    chimeGlassMat.emissive.setHex(0x58c8e0).multiplyScalar(0.30);
-    const chime = new THREE.Mesh(chimeGeo, chimeGlassMat);
-    queueInk(chime, chimeGeo, 24, chimeInkMat);
-    pivot.add(chime);
-    // A tiny bead at the chime's tip — the note the wind swings.
-    const beadGeo = new THREE.SphereGeometry(0.055, 8, 6);
-    beadGeo.translate(0, -0.10 - drop, 0);
-    const beadMat = mats.base.clone();
-    beadMat.color.setHex(0xe8f8fb);
-    beadMat.emissive.setHex(0x58c8e0).multiplyScalar(0.48);
-    const bead = new THREE.Mesh(beadGeo, beadMat);
-    pivot.add(bead);
-    chimePivots.push({ pivot, pin, bead, glassMat: chimeGlassMat, beadMat, phase: i * 1.31, freq: 2.2 + i * 0.34, speed: 0.85 + (i % 3) * 0.18 });
+    chimePivots.push({ pivot, drop, glassMat: chimeGlassMat, beadMat: chimeBeadMat, phase: i * 1.31, freq: 2.2 + i * 0.34, speed: 0.85 + (i % 3) * 0.18 });
   }
+  const chimeScratchMat = new THREE.Matrix4();
+  const chimeOffsetMat = new THREE.Matrix4();
+  const chimePosVec = new THREE.Vector3();
+  const chimeScaleVec = new THREE.Vector3();
+  const chimeIdentQuat = new THREE.Quaternion();
+  const syncChimeInstances = () => {
+    for (let i = 0; i < chimePivots.length; i++) {
+      const cp = chimePivots[i];
+      cp.pivot.updateMatrix();
+      chimePins.setMatrixAt(i, cp.pivot.matrix);
+      chimeOffsetMat.compose(chimePosVec.set(0, -0.10, 0), chimeIdentQuat, chimeScaleVec.set(1, cp.drop, 1));
+      chimeScratchMat.multiplyMatrices(cp.pivot.matrix, chimeOffsetMat);
+      chimeBodies.setMatrixAt(i, chimeScratchMat);
+      const me = chimeScratchMat.elements;
+      const base = i * chimeEdgeSrc.length;
+      for (let k = 0; k < chimeEdgeSrc.length; k += 3) {
+        const x = chimeEdgeSrc[k];
+        const y = chimeEdgeSrc[k + 1];
+        const z = chimeEdgeSrc[k + 2];
+        chimeInkPositions[base + k] = me[0] * x + me[4] * y + me[8] * z + me[12];
+        chimeInkPositions[base + k + 1] = me[1] * x + me[5] * y + me[9] * z + me[13];
+        chimeInkPositions[base + k + 2] = me[2] * x + me[6] * y + me[10] * z + me[14];
+      }
+      chimeOffsetMat.makeTranslation(0, -0.10 - cp.drop, 0);
+      chimeScratchMat.multiplyMatrices(cp.pivot.matrix, chimeOffsetMat);
+      chimeBeads.setMatrixAt(i, chimeScratchMat);
+    }
+    chimePins.instanceMatrix.needsUpdate = true;
+    chimeBodies.instanceMatrix.needsUpdate = true;
+    chimeBeads.instanceMatrix.needsUpdate = true;
+    chimeInkPosAttr.needsUpdate = true;
+  };
+  syncChimeInstances();
   chimeGroup.add(crownGroup);
   // A soft glacier halo riding the crown — the tree's own still light.
   const chimeTex = moteTexture();
@@ -4565,7 +4818,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   });
   setLandmarkLayers(chimeGroup);
   landmarkParts.push([chimeGroup, [crownGroup]]);
-  for (const cp of chimePivots) cp.bead.layers.set(0);
   group.add(chimeGroup);
   const chimePulse = addRingPulse(group, CHIME_TREE.x, chimeY, CHIME_TREE.z, { color: 0x9fe0ec, inner: 1.9, outer: 2.5, segs: 56, lift: 0.24, dur: 2.7, grow: 5.0, opacity: 0.30 });
   // Keep the trunk and the crown clear of the player's approach — the chime
@@ -4592,14 +4844,13 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       cp.pivot.rotation.z = sway;
       cp.pivot.rotation.x = Math.cos(chimeTime * cp.freq * 0.79 + cp.phase * 1.31) * amp * 0.42 * cp.speed;
     }
+    syncChimeInstances();
     const haloScale = 2.4 + target * 0.42 + (flareOn ? 0.55 : 0);
     chimeHaloMat.opacity = 0.10 + target * 0.20 + (flareOn ? 0.34 : 0) + 0.035 * Math.sin(chimeTime * 4.1);
     chimeHalo.scale.set(haloScale, haloScale, 1);
     chimeRimMat.opacity = 0.12 + target * 0.30;
-    for (const cp of chimePivots) {
-      cp.glassMat.emissive.setHex(0x58c8e0).multiplyScalar(0.30 + target * 0.34 + (flareOn ? 0.55 : 0));
-      cp.beadMat.emissive.setHex(0x58c8e0).multiplyScalar(0.44 + target * 0.36 + (flareOn ? 0.45 : 0));
-    }
+    chimeGlassMat.emissive.setHex(0x58c8e0).multiplyScalar(0.30 + target * 0.34 + (flareOn ? 0.55 : 0));
+    chimeBeadMat.emissive.setHex(0x58c8e0).multiplyScalar(0.44 + target * 0.36 + (flareOn ? 0.45 : 0));
   };
   const pulseChimeTree = () => {
     chimePulse.pulse();
@@ -4614,9 +4865,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     chimeHalo.scale.set(2.4, 2.4, 1);
     for (const cp of chimePivots) {
       cp.pivot.rotation.set(0, 0, 0);
-      cp.glassMat.emissive.setHex(0x58c8e0).multiplyScalar(0.30);
-      cp.beadMat.emissive.setHex(0x58c8e0).multiplyScalar(0.44);
     }
+    syncChimeInstances();
+    chimeGlassMat.emissive.setHex(0x58c8e0).multiplyScalar(0.30);
+    chimeBeadMat.emissive.setHex(0x58c8e0).multiplyScalar(0.44);
   };
 
   // --- Fossil Ribcage: a half-buried arch of ancient ribs on the far western rim
@@ -5451,7 +5703,8 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     ...canopyBlobs.map((b) => b.material),
     ...treeBurst.motes.map((m) => m.material),
     ...glowBurst.motes.map((m) => m.material),
-    ...chimePivots.map((cp) => cp.beadMat),
+    chimeGlassMat,
+    chimeBeadMat,
   ]);
   for (const l of world.landmarks) {
     const obj = l.obj;
@@ -5476,9 +5729,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
         if (task.mergeRoot) {
           let matBins = bins.get(task.mergeRoot);
           if (!matBins) { matBins = new Map(); bins.set(task.mergeRoot, matBins); }
-          let list = matBins.get(task.inkMaterial);
-          if (!list) { list = []; matBins.set(task.inkMaterial, list); }
-          list.push(edges);
+          const key = `${task.mergeBinKey ?? ''}|${task.inkMaterial.uuid}`;
+          let bin = matBins.get(key);
+          if (!bin) { bin = { material: task.inkMaterial, list: [] }; matBins.set(key, bin); }
+          bin.list.push(edges);
         } else {
           const lines = new THREE.LineSegments(edges, task.inkMaterial);
           lines.layers.set(task.layer);
@@ -5487,7 +5741,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       },
     }).then(() => {
       for (const [root, matBins] of bins) {
-        for (const [material, list] of matBins) {
+        for (const { material, list } of matBins.values()) {
           const merged = mergeGeometries(list);
           if (!merged) continue;
           merged.computeBoundingSphere();
@@ -5500,7 +5754,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       console.warn('Optional landmark ink unavailable; keeping solid landmarks:', err);
     }).finally(() => {
       for (const matBins of bins.values()) {
-        for (const list of matBins.values()) {
+        for (const { list } of matBins.values()) {
           for (const g of list) g.dispose();
         }
       }

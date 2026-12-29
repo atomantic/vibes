@@ -370,9 +370,76 @@ function countTypes(root) {
   console.log('PASS: TrophyPedestal and EvaSystem adopt pre-allocated point lights without adding new lights');
 }
 
-// 8. buildOutside defers all landmark EdgesGeometry calls via scheduleInkEdges,
-//    attaches layer-1 outlines on inkReady, and preserves synchronous track offsets
-//    for minable crystals and boulders.
+// 8. createLazyLoader deduplicates in-flight loads, resets on rejection, invokes onHit on cache hits,
+//    tracks isPending(), and replaces the ten manual *Promise variables in src/main.js.
+{
+  const removedVars = [
+    'lastLightPromise', 'skyRunPromise', 'orbitalPromise', 'vaultPromise', 'worldMapPromise',
+    'galaxyMapPromise', 'leviathanPromise', 'skySongPromise', 'trophiesPromise', 'baseBuildPromise',
+  ];
+  for (const name of removedVars) {
+    assert.doesNotMatch(mainSource, new RegExp(`\\b${name}\\b`), `Removed promise variable ${name} must not appear in src/main.js`);
+  }
+  assert.match(mainSource, /!starship && !orbitalLoader\.isPending\(\)/, 'Frame loop must check orbitalLoader.isPending()');
+  assert.match(mainSource, /!trophies && !trophiesLoader\.isPending\(\)/, 'Frame loop must check trophiesLoader.isPending()');
+
+  const helperStart = mainSource.indexOf('function createLazyLoader(');
+  const helperEnd = mainSource.indexOf('\n}', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'Expected createLazyLoader definition in src/main.js');
+  const createLazyLoader = new Function(`${mainSource.slice(helperStart, helperEnd + 2)}\nreturn createLazyLoader;`)();
+
+  let cached = null;
+  let loadCalls = 0;
+  let hitValues = [];
+  let resolveLoad, rejectLoad;
+  const loader = createLazyLoader(
+    () => cached,
+    () => {
+      loadCalls++;
+      return new Promise((res, rej) => { resolveLoad = res; rejectLoad = rej; });
+    },
+    (val) => hitValues.push(val),
+  );
+
+  // Initial state: not pending.
+  assert.equal(loader.isPending(), false);
+
+  // First call starts load; concurrent call shares the exact in-flight promise.
+  const p1 = loader();
+  const p2 = loader();
+  assert.equal(p1, p2, 'Concurrent calls must share one in-flight promise');
+  assert.equal(loader.isPending(), true);
+  await Promise.resolve();
+  assert.equal(loadCalls, 1);
+
+  // Rejection clears pending state and rethrows so subsequent calls retry.
+  rejectLoad(new Error('transient import error'));
+  await assert.rejects(p1, /transient import error/);
+  await assert.rejects(p2, /transient import error/);
+  assert.equal(loader.isPending(), false);
+
+  // Retry succeeds, sets cache, and clears pending state.
+  const p3 = loader();
+  assert.equal(loader.isPending(), true);
+  await Promise.resolve();
+  assert.equal(loadCalls, 2);
+  const instance = { id: 'subsystem' };
+  cached = instance;
+  resolveLoad(instance);
+  assert.equal(await p3, instance);
+  assert.equal(loader.isPending(), false);
+  assert.deepEqual(hitValues, [], 'onHit must not fire during initial load');
+
+  // Subsequent call hits cache and invokes onHit without calling load again.
+  assert.equal(await loader(), instance);
+  assert.equal(loadCalls, 2);
+  assert.deepEqual(hitValues, [instance]);
+  console.log('PASS: createLazyLoader memoization, rejection reset, onHit, and isPending() verified');
+}
+
+// 9. buildOutside defers all static landmark EdgesGeometry calls via scheduleInkEdges,
+//    attaches quadrant-batched layer-1 outlines on inkReady, and preserves synchronous
+//    track offsets for minable crystals and boulders.
 {
   const { buildOutside } = await import('../src/outside.js');
   const { crewFigure, CREW } = await import('../src/crew.js');
@@ -452,12 +519,13 @@ function countTypes(root) {
       return { outside: out, propsGroup: pg };
     });
 
-    // Only tracked boulders (non-cached IcosahedronGeometry) may invoke EdgesGeometry synchronously;
-    // all 61 landmark sites and non-tracked props must be deferred.
+    // Only tracked boulders (non-cached IcosahedronGeometry) plus the 1 shared
+    // dynamic instanced-chime unit cylinder may invoke EdgesGeometry synchronously;
+    // all static landmark sites and non-tracked props must be deferred.
     assert.equal(
       syncEdgesCalls,
-      outside.boulders.length,
-      `Expected synchronous EdgesGeometry calls (${syncEdgesCalls}) to equal tracked boulder count (${outside.boulders.length})`,
+      outside.boulders.length + 1,
+      `Expected synchronous EdgesGeometry calls (${syncEdgesCalls}) to equal tracked boulders (${outside.boulders.length}) + 1 instanced chime template`,
     );
     assert.equal(typeof outside.inkReady?.then, 'function', 'buildOutside must expose world.inkReady promise');
     assert.equal(typeof propsGroup.userData.inkReady?.then, 'function', 'async props group must expose inkReady promise');
@@ -474,9 +542,9 @@ function countTypes(root) {
       assert.ok(b.track[1].attr && b.track[1].count >= 0, 'boulder ink track entry has valid attr');
     }
 
-    // Before inkReady resolves, exterior landmark group has 0 LineSegments.
+    // Before inkReady resolves, exterior landmark group has only the 1 batched dynamic chime LineSegments.
     const beforeOutside = countTypes(outside.group);
-    assert.equal(beforeOutside.lines, 0, 'expected 0 synchronous landmark LineSegments before outside.inkReady');
+    assert.equal(beforeOutside.lines, 1, 'expected only 1 synchronous LineSegments (instanced chimes) before outside.inkReady');
 
     // Track dispose events on live geometries still owned by meshes in outside.group.
     const liveGeosBefore = new Set();
@@ -488,7 +556,8 @@ function countTypes(root) {
 
     assert.equal(liveDisposed, 0, 'deferred landmark ink must not dispose geometries still owned by live meshes');
     const afterOutside = countTypes(outside.group);
-    assert.ok(afterOutside.lines > 0, `expected landmark LineSegments after outside.inkReady (got ${afterOutside.lines})`);
+    assert.ok(afterOutside.lines > 1, `expected landmark LineSegments after outside.inkReady (got ${afterOutside.lines})`);
+    assert.ok(afterOutside.lines <= 26, `expected quadrant-batched landmark LineSegments <= 26 after outside.inkReady (got ${afterOutside.lines})`);
     outside.group.traverse((o) => {
       if (o.isLineSegments) {
         assert.equal(o.layers.mask, 1 << 1, 'all deferred landmark LineSegments must ride layer 1');
@@ -515,7 +584,7 @@ function countTypes(root) {
       if (o.isLineSegments) assert.equal(o.layers.mask, 1 << 1, 'crewFigure LineSegments must ride layer 1');
     });
 
-    console.log(`PASS: buildOutside and crewFigure defer non-tracked EdgesGeometry (sync calls=${syncEdgesCalls} tracked boulders, deferred landmark lines=${afterOutside.lines})`);
+    console.log(`PASS: buildOutside and crewFigure defer non-tracked EdgesGeometry (sync calls=${syncEdgesCalls}, deferred landmark lines=${afterOutside.lines})`);
   } finally {
     if (origDocument === undefined) delete globalThis.document;
     else globalThis.document = origDocument;

@@ -93,7 +93,12 @@ async function deployOnSummit() {
   return { deployed: true, x: pad.pos.x, z: pad.pos.z, y: pad.pos.y, top: outside.mesaTop(pad.pos.x, pad.pos.z), rise: peak - top };
 }
 
-export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTitleReady = null, pageErrors = null } = {}) {
+export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors = null, shard = 'all' } = {}) {
+  if (shard !== 'all' && shard !== 'core' && shard !== 'recovery') {
+    throw new Error(`lifecycle: unknown shard "${shard}" (expected "all", "core", or "recovery")`);
+  }
+  const runCore = shard === 'all' || shard === 'core';
+  const runRecovery = shard === 'all' || shard === 'recovery';
   const checks = [];
   const check = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const ev = async (expression) => {
@@ -163,11 +168,16 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   };
 
 
-  // Load the title page before clearing storage. Callers can inspect an existing
-  // save here; the next navigation below is still a clean cold-title boot.
-  await cdp.send('Page.navigate', { url: baseUrl });
-  await waitFor('Boolean(window.__lilac?.menu?.titleOpen)', 'initial Title screen', loadMs);
-  if (onInitialTitleReady) await onInitialTitleReady({ ev, check, store });
+  // Standalone lifecycle shards start on about:blank; navigate to the app origin
+  // before touching localStorage/sessionStorage to avoid SecurityError.
+  const appOrigin = new URL(baseUrl).origin;
+  const ensureOrigin = async () => {
+    const currentOrigin = await ev('location.origin').catch(() => '');
+    if (currentOrigin !== appOrigin) await boot();
+  };
+
+  if (runCore) {
+  await ensureOrigin();
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
@@ -852,6 +862,9 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   // Pause menu: open, resume, return to Title, two-click erase guard
   await waitFor(`window.__lilac.controls.grounded`, 'player grounded after Continue');
   checks.push(...await ev(`(${playActions.toString()})()`));
+  // playActions restores the WebGL context and starts a fresh shader warmup queue;
+  // let it finish before timed keyboard-scroll checks on a cold SwiftShader profile.
+  await waitFor('!window.__lilac.warmup || window.__lilac.warmup.done', 'post-restore shader warmup', loadMs);
   await press('Escape');
   await waitFor(`window.__lilac.menu.pauseOpen`, 'Pause menu after Continue');
   check('lifecycle: Pause menu visible', await visible('pauseMenu'));
@@ -887,15 +900,32 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
         await ev(`getComputedStyle(${table}).overflowY === '${tableScrolls ? 'auto' : 'visible'}'
           && getComputedStyle(${table}).overscrollBehaviorY === '${tableScrolls ? 'contain' : 'auto'}'`));
       for (const code of ['ArrowDown', 'PageDown']) {
-        // Finish Chromium's animated key scroll before resetting the region
-        // or resizing to the next layout.
-        await ev(`window.__pauseScrollEnded = false;
-          ${scrollRegion}.addEventListener('scrollend', () => { window.__pauseScrollEnded = true; }, { once: true });`);
+        // Record the actual trusted key after Menu's handler runs. The intended
+        // direct scroll must reach its bounded destination on that same event,
+        // not depend on compositor animation or a delayed scrollend event.
+        const otherRegion = tableScrolls ? "document.getElementById('pauseMenu')" : table;
+        const before = await ev(`(() => {
+          const region = ${scrollRegion}, other = ${otherRegion};
+          const state = { top: region.scrollTop, other: other.scrollTop,
+            max: region.scrollHeight - region.clientHeight, height: region.clientHeight };
+          window.__pauseKeyScroll = null;
+          ${table}.addEventListener('keydown', (e) => {
+            window.__pauseKeyScroll = { key: e.key, trusted: e.isTrusted, prevented: e.defaultPrevented,
+              top: region.scrollTop, other: other.scrollTop, focus: document.activeElement?.id };
+          }, { once: true });
+          return state;
+        })()`);
         await key(code);
-        await waitFor(`window.__pauseScrollEnded && ${scrollRegion}.scrollTop > 0`, `${code} to scroll ${scroller} at ${viewport}`);
+        const after = await ev('window.__pauseKeyScroll');
+        const step = code === 'ArrowDown' ? 40 : Math.max(1, before.height - 40);
+        const expected = Math.min(before.max, before.top + step);
         check(`lifecycle: ${code} scrolls ${scroller} with Pause Controls focused at ${viewport}`,
-          (await focused()) === 'pauseControls', await focused());
+          before.top === 0 && expected > 0 && after?.key === code && after.trusted && after.prevented
+            && after.top === expected && after.other === before.other && after.focus === 'pauseControls'
+            && (await focused()) === 'pauseControls',
+          JSON.stringify({ before, after, expected }));
         await ev(`${scrollRegion}.scrollTop = 0`);
+        await waitFor(`${scrollRegion}.scrollTop === 0`, `reset ${scroller} before next key at ${viewport}`);
         await waitForFrames();
       }
       if (drawer) {
@@ -1152,6 +1182,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   } finally {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
   }
+  }
+
+  if (runRecovery) {
+  await ensureOrigin();
 
   // 5. Corrupt Codex + valid surviving position and deployed-base saves:
   //    quarantine must gate ordinary start actions in both UI and handlers so
@@ -1161,6 +1195,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   const survivingBase = JSON.stringify([{ id: 'b-corrupt-1', kind: 'beacon', x: 12, y: 0, z: -8, rotY: 0.5 }]);
   await ev(`(() => {
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(corruptCodex)});
     localStorage.setItem(${JSON.stringify(SAVE_KEY)}, ${JSON.stringify(survivingPos)});
     localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(survivingBase)});
@@ -1531,6 +1566,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
       && freshModeState.storedMode === 'walk',
     JSON.stringify(freshModeState),
   );
+  }
 
   return checks;
 }
