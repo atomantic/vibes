@@ -4,6 +4,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { createGzip, gzip } from 'node:zlib';
+import { collectModuleGraphAsync, injectModulePreloads, parseImportMap } from './scripts/inject-modulepreload.mjs';
 
 const gzipAsync = promisify(gzip);
 
@@ -100,6 +101,70 @@ export function createHandler(root = process.cwd(), options = {}) {
   const gzipCache = new Map();
   const gzipInflight = new Map();
   let gzipCacheBytes = 0;
+  let preloadCache = null;
+  let preloadInflight = null;
+
+  const isPreloadEntryFresh = async (entry, real, st) => {
+    if (!entry || entry.real !== real || entry.indexSize !== st.size || entry.indexMtimeMs !== st.mtimeMs) {
+      return false;
+    }
+    if (!entry.injected) return true;
+    try {
+      const checks = await Promise.all(entry.files.map(async (f) => {
+        const current = await stat(f.real);
+        return current.size === f.size && current.mtimeMs === f.mtimeMs;
+      }));
+      return checks.every(Boolean);
+    } catch {
+      return false;
+    }
+  };
+
+  const getPreloadedIndex = async (real, st) => {
+    if (await isPreloadEntryFresh(preloadCache, real, st)) return preloadCache;
+    if (!preloadInflight) {
+      preloadInflight = (async () => {
+        try {
+          const html = await readFile(real, 'utf8');
+          if (html.includes('<!-- modulepreload:start -->')) {
+            const entry = { real, indexSize: st.size, indexMtimeMs: st.mtimeMs, injected: false, files: [] };
+            preloadCache = entry;
+            return entry;
+          }
+          const importMap = parseImportMap(html);
+          const { hrefs, files } = await collectModuleGraphAsync(REAL_ROOT, 'src/main.js', importMap);
+          const injectedHtml = injectModulePreloads(html, hrefs);
+          const bodyBuf = Buffer.from(injectedHtml, 'utf8');
+          const gzBuf = await gzipAsync(bodyBuf);
+          let maxMtimeMs = st.mtimeMs;
+          for (const f of files) {
+            if (f.mtimeMs > maxMtimeMs) maxMtimeMs = f.mtimeMs;
+          }
+          const etag = makeEtag({ size: bodyBuf.length, mtimeMs: maxMtimeMs });
+          const lastModified = new Date(maxMtimeMs).toUTCString();
+          const entry = {
+            real,
+            indexSize: st.size,
+            indexMtimeMs: st.mtimeMs,
+            injected: true,
+            files,
+            bodyBuf,
+            gzBuf,
+            etag,
+            lastModified,
+            mtimeMs: maxMtimeMs,
+          };
+          preloadCache = entry;
+          return entry;
+        } catch {
+          return null;
+        } finally {
+          preloadInflight = null;
+        }
+      })();
+    }
+    return preloadInflight;
+  };
 
   const getCachedGzip = (real, st) => {
     const entry = gzipCache.get(real);
@@ -228,6 +293,35 @@ export function createHandler(root = process.cwd(), options = {}) {
     const contentType = MIME[extname(file).toLowerCase()] || 'application/octet-stream';
     const compressible = COMPRESSIBLE.has(contentType);
     const useGzip = compressible && acceptsGzip(req.headers['accept-encoding']);
+
+    if (path === '/index.html') {
+      const preloaded = await getPreloadedIndex(real, st);
+      if (res.destroyed || res.writableEnded || req.destroyed) return;
+      if (preloaded?.injected) {
+        if (isNotModified(req, { mtimeMs: preloaded.mtimeMs }, preloaded.etag)) {
+          const notModifiedHeaders = {
+            'Cache-Control': 'no-cache',
+            'ETag': preloaded.etag,
+            'Last-Modified': preloaded.lastModified,
+          };
+          if (compressible) notModifiedHeaders['Vary'] = 'Accept-Encoding';
+          return send(res, 304, '', notModifiedHeaders);
+        }
+        const preloadHeaders = {
+          'Content-Type': contentType,
+          'Cache-Control': 'no-cache',
+          'ETag': preloaded.etag,
+          'Last-Modified': preloaded.lastModified,
+        };
+        if (compressible) preloadHeaders['Vary'] = 'Accept-Encoding';
+        const payload = useGzip ? preloaded.gzBuf : preloaded.bodyBuf;
+        if (useGzip) preloadHeaders['Content-Encoding'] = 'gzip';
+        preloadHeaders['Content-Length'] = payload.length;
+        if (req.method === 'HEAD') return send(res, 200, '', preloadHeaders);
+        return send(res, 200, payload, preloadHeaders);
+      }
+    }
+
     const etag = makeEtag(st);
     const lastModified = st.mtime.toUTCString();
 
@@ -248,6 +342,7 @@ export function createHandler(root = process.cwd(), options = {}) {
       'Last-Modified': lastModified,
     };
     if (compressible) headers['Vary'] = 'Accept-Encoding';
+
     if (useGzip) headers['Content-Encoding'] = 'gzip';
     else headers['Content-Length'] = st.size;
 
@@ -311,6 +406,14 @@ export function createHandler(root = process.cwd(), options = {}) {
     });
     res.once('close', cleanup);
   };
+
+  // Precompute the dev modulepreload graph asynchronously in the background.
+  void lookup(resolve(ROOT, 'index.html'))
+    .then(({ real, st }) => {
+      if (inside(REAL_ROOT, real) && st.isFile()) return getPreloadedIndex(real, st);
+      return null;
+    })
+    .catch(() => null);
 
   return (req, res) => {
     handle(req, res).catch(() => {

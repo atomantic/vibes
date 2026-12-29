@@ -5,8 +5,10 @@
 // motion (gusts, footprints, the glow that rolls out from a radar pulse) is in
 // the vertex shader.
 import * as THREE from 'three';
-import { FIELD_HALF } from './field.js';
+import { FIELD_HALF, FIELD_GLSL, createFieldUniforms } from './field.js';
 import { rng, clamp } from './util.js';
+
+export { createFieldUniforms };
 
 const PUSHERS = 10;
 const GRASS = { count: 34000, radius: 56 };
@@ -95,62 +97,6 @@ class PlantPatches {
       this.output.needsUpdate = true;
     }
   }
-}
-
-// Uniforms shared by the meadow and the ground under it.
-export function createFieldUniforms(field) {
-  return {
-    tField: { value: field.texture },
-    uFieldHalf: { value: FIELD_HALF },
-    uFloraTime: { value: 0 },
-    uNight: { value: 0 },
-    uGust: { value: 0 },
-    // An expanding ring of light: origin x, z, radius, strength.
-    uWave: { value: new THREE.Vector4(0, 0, 0, 0) },
-    uLow: { value: new THREE.Color(0x5b76b4) },
-    uLowAlt: { value: new THREE.Color(0x9a5fae) },
-    uTip: { value: new THREE.Color(0x8ff0da) },
-    uTipAlt: { value: new THREE.Color(0xffb2df) },
-  };
-}
-
-const FIELD_GLSL = /* glsl */ `
-  uniform sampler2D tField;
-  uniform float uFieldHalf, uFloraTime, uNight, uGust;
-  uniform vec4 uWave;
-  uniform vec3 uLow, uLowAlt, uTip, uTipAlt;
-  float waveGlow(vec2 p) {
-    float d = distance(p, uWave.xy) - uWave.z;
-    return uWave.w * (d > 0.0 ? exp(-d * 0.55) : exp(d * 0.07));
-  }`;
-
-// Tints the terrain where meadow grows, so the plains read as grassland to the
-// horizon and the instanced blades melt into the ground they stand on.
-export function tintGround(material, uniforms) {
-  const prev = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => {
-    prev?.call(material, shader, renderer);
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vFieldPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFieldPos = position.xz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec2 vFieldPos;\n${FIELD_GLSL}`)
-      .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
-        vec4 fieldTexel = texture2D(tField, vFieldPos / (uFieldHalf * 2.0) + 0.5);
-        float inField = 1.0 - smoothstep(uFieldHalf * 0.8, uFieldHalf * 0.98, max(abs(vFieldPos.x), abs(vFieldPos.y)));
-        float meadow = fieldTexel.g * inField;
-        // sand: long soft ripples and a rose drift
-        float ripple = sin(vFieldPos.x * 0.34 + sin(vFieldPos.y * 0.11) * 2.2 + vFieldPos.y * 0.16);
-        float farRipple = 1.0 - smoothstep(30.0, 120.0, distance(vFieldPos, cameraPosition.xz));
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.0, 0.9, 0.96), fieldTexel.b * inField * 0.8);
-        diffuseColor.rgb *= 1.0 - 0.055 * farRipple * smoothstep(0.35, 0.9, ripple) * (1.0 - meadow);
-        vec3 turf = mix(mix(uLow, uTip, 0.45), mix(uLowAlt, uTipAlt, 0.4), fieldTexel.b);
-        diffuseColor.rgb = mix(diffuseColor.rgb, turf, meadow * 0.86);`)
-      .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
-        totalEmissiveRadiance += mix(uTip, uTipAlt, fieldTexel.b) * waveGlow(vFieldPos) * (0.1 + 0.5 * meadow);`);
-  };
-  material.customProgramCacheKey = () => 'lilac-ground-field';
 }
 
 // aPart: height along the plant (0 root, 1 tip) and whether it is a glowing head.

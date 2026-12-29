@@ -10,21 +10,12 @@ import { shipNameTexture } from './textures.js';
 import { rng, cameraZoomScale, inEffectRange } from './util.js';
 import { capCollider, stalkColliders } from './fungal.js';
 import { meshSolid } from './staticHull.js';
+import { BIOME_SITES } from './worldData.js';
 
 const STALK_SIDES = 10, BURST_SPORES = 16, MAX_BURSTS = 8;
 const SPORE_ENTER = 105, SPORE_EXIT = 118;
 const SMOKE_ENTER = 135, SMOKE_EXIT = 150;
 const WRECK_DETAIL_ENTER = 90, WRECK_DETAIL_EXIT = 102;
-
-export const BIOME_SITES = {
-  fungal: { x: -96, z: -96, name: 'Bioluminescent Fungal Grove' },
-  freighter: { x: 112, z: -116, name: 'KSS Albatross Wreck' },
-  arches: [
-    { x: -30, z: -194, yaw: 0.25, scale: 1.12 },
-    { x: 54, z: -162, yaw: -0.42, scale: 0.96 },
-    { x: -72, z: -168, yaw: 0.68, scale: 0.88 },
-  ],
-};
 
 // Gently curved organic fungal stalk geometry with flared root buttress & upper annulus ring (0..1 along +y)
 function buildCurvedStalkGeo(far = false) {

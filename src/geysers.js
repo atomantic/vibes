@@ -7,24 +7,9 @@
 import * as THREE from 'three';
 import { Builder } from './builder.js';
 import { clamp, cameraZoomScale, inEffectRange } from './util.js';
+import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, FRONTIER_EXCLUSIONS } from './worldData.js';
 
-export const GEYSER_SITES = [
-  { id: 'geyser-apron', name: 'Apron Rim Vent', x: -28, z: -76 },
-  { id: 'geyser-camp', name: 'Camp 04 Thermal Vent', x: 54, z: -172 },
-  { id: 'geyser-west', name: 'Western Mesa Vent', x: -132, z: -138 },
-  { id: 'geyser-vault', name: 'Eastern Vault Updraft', x: 148, z: -142 },
-  { id: 'geyser-north', name: 'Northern Rim Geyser', x: 44, z: -268 },
-];
-
-export const MONOLITH_SITE = { id: 'monolith', name: 'Obsidian Monolith', x: 112, z: -238, r: 4.5 };
-export const OBSERVATORY_SITE = { id: 'observatory', name: 'Sunken Observatory', x: -154, z: 48, r: 6.2 };
-
-// Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
-export const FRONTIER_EXCLUSIONS = [
-  ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
-  { name: MONOLITH_SITE.id, x: MONOLITH_SITE.x, z: MONOLITH_SITE.z, r: MONOLITH_SITE.r, mesa: 24, scatter: 0, sage: 16 },
-  { name: OBSERVATORY_SITE.id, x: OBSERVATORY_SITE.x, z: OBSERVATORY_SITE.z, r: OBSERVATORY_SITE.r, mesa: 26, scatter: 0, sage: 18 },
-];
+export { GEYSER_SITES, FRONTIER_EXCLUSIONS };
 
 const PLUME_PER_GEYSER = 14;
 const PLUME_ENTER_DIST = 115;

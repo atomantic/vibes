@@ -11,10 +11,9 @@ import { scheduleInkEdges } from './glbLoader.js';
 import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
-import { FRONTIER_EXCLUSIONS } from './geysers.js';
-import { createFieldBaker } from './field.js';
+import { FRONTIER_EXCLUSIONS } from './worldData.js';
+import { createFieldBaker, createFieldUniforms, tintGround } from './field.js';
 import { LAGOON, distToRoad as distToRoadPath, groundHeight } from './fieldCore.js';
-import { createFieldUniforms, tintGround } from './flora.js';
 import { paintRidges } from './horizon.js';
 
 export { groundHeight };

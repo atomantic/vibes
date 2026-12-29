@@ -4,7 +4,7 @@
 // graphics context. (Skill unlocks are covered by the Hub focus checks in lifecycleE2E.mjs.)
 export async function playActions() {
   const a = window.__lilac;
-  const { THREE, controls, ui, menu, ship, pack, baseBuild, worldEvents, interactables, renderer } = a;
+  const { THREE, controls, ui, menu, ship, pack, baseBuild, interactables, renderer } = a;
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name: 'actions: ' + name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const byId = (id) => document.getElementById(id);
@@ -104,6 +104,8 @@ export async function playActions() {
 
   // Crash pod: drop one nearby and walk into it.
   if (beside) controls.teleport(beside, 0, 0);
+  await a.ensureExterior();
+  const { worldEvents } = a;
   step(10);
   const salvage = () => ['quartz', 'sungold', 'core'].map((id) => pack.count(id));
   const carried = salvage();
@@ -124,8 +126,9 @@ export async function playActions() {
   check('walking up to a crash pod adds its salvage to the pack', approach && worldEvents.active !== pod && gained.every((n) => n > 0),
     JSON.stringify({ approach: Boolean(approach), claimed: worldEvents.active !== pod, gained }));
 
-  // Deploy from the Field Pack, outside on Serath.
-  if (beside) controls.teleport(beside, 0, 0);
+  // Deploy from the Field Pack, outside on Serath (clear of the loaded shuttle hull).
+  const deploySpot = standNear(ship.group.position, 18, (at) => controls.free(at.x, at.z - 4.2, 2)) || beside;
+  if (deploySpot) controls.teleport(deploySpot, 0, 0);
   step(10);
   pack.add('ferrite', 40);
   const ferrite = pack.count('ferrite');

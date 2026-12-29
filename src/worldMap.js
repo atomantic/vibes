@@ -4,11 +4,10 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
-import { SONGS } from './fauna.js';
+import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './worldData.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
-import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './geysers.js';
 import { isTouch } from './touchText.js';
 import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
 
@@ -328,19 +327,19 @@ export class WorldMap {
       queueLabel('Observatory', px, py, awoke ? '#8fffe2' : '#ffe69c', { id: 'wonder:observatory', priority: 4, radius: 6.5 });
       add('wonder:observatory', awoke ? 'Sunken Observatory (astrolabe synced)' : 'Sunken Observatory · Ancient Dome', px, py);
     }
-    for (const m of herd) dot(m.pos.x, m.pos.z, 2 + m.s * 2, '#c9a8ff', '#241c2e');
-    {
+    if (herd?.length) {
+      for (const m of herd) dot(m.pos.x, m.pos.z, 2 + m.s * 2, '#c9a8ff', '#241c2e');
       const [hx, hy] = toMap(herd[0].pos.x, herd[0].pos.z);
       addObstacle(hx, hy, 5);
       queueLabel('Striders', hx, hy, '#d9c2ff', { priority: 5, radius: 5 });
     }
-    for (const m of flock) dot(m.pos.x, m.pos.z, 1.6, '#9ff2e4');
-    {
+    if (flock?.length) {
+      for (const m of flock) dot(m.pos.x, m.pos.z, 1.6, '#9ff2e4');
       const [fx, fy] = toMap(flock[0].pos.x, flock[0].pos.z);
       addObstacle(fx, fy, 4);
       queueLabel('Skyrays', fx, fy, '#9ff2e4', { priority: 5, radius: 4 });
     }
-    {
+    if (warren) {
       const [wx, wy] = dot(warren.x, warren.y, 4, '#ffe58a', '#241c2e');
       addObstacle(wx, wy, 5);
       queueLabel('Glimmers', wx, wy, '#ffe58a', { priority: 5, radius: 5 });

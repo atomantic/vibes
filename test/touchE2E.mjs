@@ -134,6 +134,7 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 
     // The blaster locker stands in open ground: room to walk, and a thing to use.
+    await ev('window.__lilac.ensureExterior().then(() => true)');
     const locker = `a.gear.caches.find((c) => c.id === 'blaster')`;
     await standBefore(locker, 14, 0);
     await tick(20);

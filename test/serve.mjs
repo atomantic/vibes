@@ -252,6 +252,141 @@ const defaultRes = await new Promise((resolve) => {
 check('default signature works', defaultRes === 200);
 defaultSrv.close();
 
+// Dynamic <link rel="modulepreload"> injection when serving index.html with src/main.js
+{
+  const preloadRoot = join(base, 'preload-site');
+  mkdirSync(join(preloadRoot, 'src'), { recursive: true });
+  mkdirSync(join(preloadRoot, 'vendor', 'three'), { recursive: true });
+  const rawHtml = [
+    '<!doctype html><html><head>',
+    '  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>',
+    '</head><body></body></html>',
+  ].join('\n');
+  writeFileSync(join(preloadRoot, 'index.html'), rawHtml);
+  writeFileSync(join(preloadRoot, 'vendor', 'three', 'three.module.min.js'), 'export const REVISION = 1;\n');
+  writeFileSync(join(preloadRoot, 'src', 'main.js'), "import * as THREE from 'three';\nimport { dep } from './dep.js';\nconsole.log(THREE, dep);\n");
+  writeFileSync(join(preloadRoot, 'src', 'dep.js'), 'export const dep = 1;\n');
+
+  const pSrv = http.createServer(createHandler(preloadRoot));
+  await new Promise((r) => pSrv.listen(0, '127.0.0.1', r));
+  const pPort = pSrv.address().port;
+  const pReq = (path, headers = {}, method = 'GET') => new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: pPort, path, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    r.on('error', reject);
+    r.end();
+  });
+
+  const plainIdx = await pReq('/');
+  const plainText = plainIdx.body.toString('utf8');
+  check(
+    'injects modulepreload hints into dev index.html',
+    plainIdx.status === 200
+      && Number(plainIdx.headers['content-length']) === plainIdx.body.length
+      && plainText.includes('<link rel="modulepreload" href="./vendor/three/three.module.min.js" />')
+      && plainText.includes('<link rel="modulepreload" href="./src/main.js" />')
+      && plainText.includes('<link rel="modulepreload" href="./src/dep.js" />'),
+  );
+  const gzIdx = await pReq('/index.html', { 'Accept-Encoding': 'gzip' });
+  const gzText = gunzipSync(gzIdx.body).toString('utf8');
+  check(
+    'gzipped dev index.html preserves modulepreload hints',
+    gzIdx.status === 200
+      && gzIdx.headers['content-encoding'] === 'gzip'
+      && gzText === plainText,
+  );
+  const headIdx = await pReq('/', {}, 'HEAD');
+  check(
+    'HEAD on dev index.html reports injected Content-Length with empty body',
+    headIdx.status === 200
+      && Number(headIdx.headers['content-length']) === plainIdx.body.length
+      && headIdx.body.length === 0,
+  );
+  const headGzIdx = await pReq('/', { 'Accept-Encoding': 'gzip' }, 'HEAD');
+  check(
+    'HEAD gzip on dev index.html reports injected gzip Content-Length with empty body',
+    headGzIdx.status === 200
+      && headGzIdx.headers['content-encoding'] === 'gzip'
+      && Number(headGzIdx.headers['content-length']) === gzIdx.body.length
+      && headGzIdx.body.length === 0,
+  );
+  const notModIdx = await pReq('/', { 'If-None-Match': plainIdx.headers['etag'] });
+  check(
+    'conditional GET on dev index.html returns 304 Not Modified when graph unchanged',
+    notModIdx.status === 304 && notModIdx.body.length === 0 && notModIdx.headers['etag'] === plainIdx.headers['etag'],
+  );
+  // Editing a depth-2 module invalidates the cached preload graph & ETag.
+  writeFileSync(join(preloadRoot, 'src', 'dep2.js'), 'export const dep2 = 2;\n');
+  writeFileSync(join(preloadRoot, 'src', 'dep.js'), "import { dep2 } from './dep2.js';\nexport const dep = dep2;\n");
+  const updatedIdx = await pReq('/', { 'If-None-Match': plainIdx.headers['etag'] });
+  const updatedText = updatedIdx.body.toString('utf8');
+  check(
+    'editing module graph invalidates dev preload cache and ETag',
+    updatedIdx.status === 200
+      && updatedIdx.headers['etag'] !== plainIdx.headers['etag']
+      && updatedText.includes('<link rel="modulepreload" href="./src/dep2.js" />'),
+  );
+  check(
+    'source index.html on disk stays unmodified',
+    readFileSync(join(preloadRoot, 'index.html'), 'utf8') === rawHtml,
+  );
+  check(
+    'serve-handler uses async module graph collection (no sync collectModuleGraph call)',
+    handlerSrc.includes('collectModuleGraphAsync') && !/\bcollectModuleGraph\s*\(/.test(handlerSrc),
+  );
+  pSrv.close();
+
+  // Security: root realpath boundary blocks relative traversal, symlink escapes, and unsafe URLs/attributes.
+  const { collectModuleGraph, collectModuleGraphAsync, injectModulePreloads } = await import('../scripts/inject-modulepreload.mjs');
+  const secRoot = join(base, 'sec-site');
+  mkdirSync(join(secRoot, 'src'), { recursive: true });
+  writeFileSync(join(base, 'escape.js'), 'export const leaked = true;\n');
+
+  // Relative traversal out of root
+  writeFileSync(join(secRoot, 'src', 'main.js'), "import '../outside.js';\n");
+  let blockedRel = false;
+  try { await collectModuleGraphAsync(secRoot, 'src/main.js', {}); } catch { blockedRel = true; }
+  let blockedRelSync = false;
+  try { collectModuleGraph(secRoot, 'src/main.js', {}); } catch { blockedRelSync = true; }
+  check('module graph rejects relative traversal outside root', blockedRel && blockedRelSync);
+
+  // Symlink inside src/ pointing outside root
+  symlinkSync(join(base, 'escape.js'), join(secRoot, 'src', 'sym.js'));
+  writeFileSync(join(secRoot, 'src', 'main.js'), "import './sym.js';\n");
+  let blockedSym = false;
+  try { await collectModuleGraphAsync(secRoot, 'src/main.js', {}); } catch { blockedSym = true; }
+  let blockedSymSync = false;
+  try { collectModuleGraph(secRoot, 'src/main.js', {}); } catch { blockedSymSync = true; }
+  check('module graph rejects symlink escaping root realpath', blockedSym && blockedSymSync);
+
+  // Import map traversal / protocol scheme rejection
+  writeFileSync(join(secRoot, 'src', 'main.js'), "import 'evil';\n");
+  let blockedMapTraverse = false;
+  try { await collectModuleGraphAsync(secRoot, 'src/main.js', { evil: '../escape.js' }); } catch { blockedMapTraverse = true; }
+  let blockedMapScheme = false;
+  try { await collectModuleGraphAsync(secRoot, 'src/main.js', { evil: 'javascript:alert(1)' }); } catch { blockedMapScheme = true; }
+  check('module graph rejects unsafe importmap targets', blockedMapTraverse && blockedMapScheme);
+
+  // Special characters in module filename are URL-encoded and safely escaped; raw unsafe hrefs rejected.
+  writeFileSync(join(secRoot, 'src', 'weird & <y>.js'), 'export const w = 1;\n');
+  writeFileSync(join(secRoot, 'src', 'main.js'), "import './weird & <y>.js';\n");
+  const { hrefs: encodedHrefs } = await collectModuleGraphAsync(secRoot, 'src/main.js', {});
+  const injectedWeird = injectModulePreloads('<!doctype html><html><head></head><body></body></html>', encodedHrefs);
+  check(
+    'special filename characters are percent-encoded into safe preload href',
+    encodedHrefs.some((h) => h === './src/weird%20%26%20%3Cy%3E.js')
+      && injectedWeird.includes('href="./src/weird%20%26%20%3Cy%3E.js"'),
+  );
+  let rejectedUnsafeAttr = false;
+  try { injectModulePreloads('<html><head></head></html>', ['./ok.js" onload="alert(1)']); } catch { rejectedUnsafeAttr = true; }
+  let rejectedJsScheme = false;
+  try { injectModulePreloads('<html><head></head></html>', ['javascript:alert(1)']); } catch { rejectedJsScheme = true; }
+  check('injectModulePreloads rejects unsafe attribute/scheme hrefs', rejectedUnsafeAttr && rejectedJsScheme);
+}
+
 await new Promise((r) => setTimeout(r, 10));
 check('no unhandled rejections', unhandled.length === 0);
 
