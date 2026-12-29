@@ -309,7 +309,8 @@ export class GamepadInput {
         return;
       }
       const page = this.menu.titleOpen ? this.menu.titleEl : this.menu.pauseEl;
-      if (page && ry) page.scrollTop += ry * 900 * dt;
+      const scroller = this._menuScroller(page, this.menu.titleOpen);
+      if (scroller && ry) scroller.scrollTop += ry * 900 * dt;
       if (step) this.menu.moveFocus(step);
       if (pressed(0)) this.menu.activate();
       // ○ / B backs out of a Controls drawer before it leaves the menu itself
@@ -505,6 +506,25 @@ export class GamepadInput {
       else if (focused) activateControl(focused);
       else stepFocus(items, 1);
     }
+  }
+
+  _menuScroller(page, isTitle) {
+    if (!page) return null;
+    if (isTitle) {
+      if (!page.classList?.contains('show-controls')) return page;
+      const table = page.querySelector?.('#titleControls, .title-controls .ctl-table');
+      if (table && !table.hidden && table.offsetParent !== null && table.checkVisibility?.() !== false
+          && !(table.scrollHeight <= table.clientHeight)) {
+        return table;
+      }
+      return page;
+    }
+    const table = page.querySelector?.('#pauseControls, .pause-card .ctl-table');
+    if (table && !table.hidden && table.offsetParent !== null && table.checkVisibility?.() !== false
+        && table.scrollHeight > table.clientHeight) {
+      return table;
+    }
+    return page;
   }
 
   // Switch Codex tab: from the focused tab for D-pad moves, from the active

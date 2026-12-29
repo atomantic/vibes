@@ -116,6 +116,14 @@ export class Menu {
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
     });
+    this._titleControlsEl = $('titleControls');
+    this._syncTitleControlsFade = () => syncScrollFade(this._titleControlsEl);
+    this._titleControlsEl?.addEventListener('scroll', this._syncTitleControlsFade, { passive: true });
+    window.addEventListener('resize', this._syncTitleControlsFade);
+    if (typeof ResizeObserver !== 'undefined' && this._titleControlsEl) {
+      this._titleControlsRO = new ResizeObserver(this._syncTitleControlsFade);
+      this._titleControlsRO.observe(this._titleControlsEl);
+    }
     this._pauseControlsEl = $('pauseControls');
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
@@ -135,6 +143,7 @@ export class Menu {
       el.innerHTML = `<table><thead><tr><th scope="col">Action</th><th scope="col">${isTouch ? 'Touch' : 'Keyboard'}</th><th scope="col">${padCol}</th></tr></thead><tbody>${
         rows.map(([a, k, g, t]) => `<tr><td>${a}</td><td>${isTouch ? t : k}</td><td>${g}</td></tr>`).join('')}</tbody></table>`;
     }
+    this._syncTitleControlsFade?.();
     this._syncPauseControlsFade?.();
   }
 
@@ -157,8 +166,17 @@ export class Menu {
 
   _showTitleControls(on) {
     this.titleEl.classList.toggle('show-controls', on);
-    document.getElementById('titleHow').setAttribute('aria-expanded', on);
-    document.getElementById(on ? 'titleClose' : 'titleHow').focus();
+    const opener = document.getElementById('titleHow');
+    opener?.setAttribute('aria-expanded', on);
+    if (on) {
+      this.titleEl.scrollTop = 0;
+      if (this._titleControlsEl) this._titleControlsEl.scrollTop = 0;
+      (this._titleControlsEl || document.getElementById('titleClose'))?.focus({ preventScroll: true });
+      this._syncTitleControlsFade?.();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncTitleControlsFade?.());
+    } else {
+      opener?.focus();
+    }
   }
 
   _showPauseControls(on) {
@@ -201,6 +219,8 @@ export class Menu {
     this._renderSave(save);
     this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
+    document.getElementById('titleHow')?.setAttribute('aria-expanded', 'false');
+    if (this._titleControlsEl) this._titleControlsEl.scrollTop = 0;
     if (this.pauseEl) {
       this.pauseEl.hidden = true;
       releaseFocus(this.pauseEl, { restore: false });
@@ -392,9 +412,9 @@ export class Menu {
     const root = this.titleOpen ? this.titleEl : this.pauseOpen ? this.pauseEl : null;
     if (!root) return;
     const active = document.activeElement;
-    const el = root.contains(active) && active.matches(MENU_ITEMS) && !active.disabled
+    const el = root.contains(active) && active.matches(MENU_ITEMS) && !active.disabled && active.offsetParent !== null
       ? active
-      : root.querySelector('button:not([hidden]):not(:disabled)');
+      : [...root.querySelectorAll(MENU_ITEMS)].find((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
     el?.click();
   }
 }

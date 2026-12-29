@@ -187,6 +187,39 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
   await ev(`document.getElementById('titleClose').dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }))`);
   check('lifecycle: Escape hides Controls', !(await ev(`document.getElementById('titleScreen').classList.contains('show-controls')`)));
 
+  // Short-landscape Title Controls: focus lands on #titleControls, keyboard scrolls the inner table, Tab reaches Close, Escape closes.
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 667, height: 375, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`innerWidth === 667 && innerHeight === 375`, 'Title Controls viewport to resize to 667×375');
+    await waitForFrames();
+    await click('titleHow');
+    const titleTable = `document.getElementById('titleControls')`;
+    check('lifecycle: Title Controls focuses #titleControls at top on short landscape',
+      await ev(`document.getElementById('titleScreen').classList.contains('show-controls')
+        && document.getElementById('titleScreen').scrollTop === 0
+        && ${titleTable}.scrollTop === 0
+        && ${titleTable}.scrollHeight > ${titleTable}.clientHeight`) && (await focused()) === 'titleControls',
+      await focused());
+    for (const code of ['ArrowDown', 'PageDown']) {
+      await ev(`window.__titleScrollEnded = false;
+        ${titleTable}.addEventListener('scrollend', () => { window.__titleScrollEnded = true; }, { once: true });`);
+      await key(code);
+      await waitFor(`window.__titleScrollEnded && ${titleTable}.scrollTop > 0`, `${code} to scroll #titleControls at 667×375`);
+      check(`lifecycle: ${code} scrolls #titleControls with focus preserved at 667×375`, (await focused()) === 'titleControls', await focused());
+      await ev(`${titleTable}.scrollTop = 0`);
+      await waitForFrames();
+    }
+    await key('Tab');
+    check('lifecycle: Tab reaches #titleClose from #titleControls at 667×375', (await focused()) === 'titleClose', await focused());
+    await key('Escape');
+    check('lifecycle: Escape closes Title Controls and returns focus to #titleHow at 667×375',
+      !(await ev(`document.getElementById('titleScreen').classList.contains('show-controls')`)) && (await focused()) === 'titleHow',
+      await focused());
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await waitForFrames();
+  }
+
   // Focus management on the Title (issue #165): focus starts inside, Tab wraps, arrows reach the GitHub link.
   check('lifecycle: Title keeps focus after its Controls overlay closes', await focusIn('titleScreen'), await focused());
   let wrap = await wraps('titleScreen');

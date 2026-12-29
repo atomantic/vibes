@@ -167,6 +167,40 @@ function rig({ mode = 'walk', menu = { open: false }, modal = false, arcade = nu
   r.hold(13); r.step();
   assert.ok(r.log.menu.includes('move:1'));
 }
+// Right stick routes to the visible #titleControls table when Title Controls is open
+{
+  const table = {
+    id: 'titleControls',
+    hidden: false,
+    offsetParent: {},
+    scrollTop: 0,
+    scrollHeight: 774,
+    clientHeight: 280,
+    checkVisibility: () => true,
+  };
+  const titleClasses = new Set();
+  const titleEl = {
+    scrollTop: 0,
+    classList: { contains: (c) => titleClasses.has(c) },
+    querySelector: (sel) => (sel.includes('#titleControls') ? table : null),
+  };
+  const r = rig({ menu: { open: true, titleOpen: true, titleEl } });
+  r.stick(0, 0, 0, 1); r.step(0.5);
+  assert.ok(titleEl.scrollTop > 0, 'right stick scrolls #titleScreen when Controls overlay is closed');
+  assert.equal(table.scrollTop, 0, 'closed #titleControls does not capture right-stick scroll');
+
+  titleEl.scrollTop = 0;
+  titleClasses.add('show-controls');
+  r.stick(0, 0, 0, 1); r.step(0.5);
+  assert.ok(table.scrollTop > 0, 'right stick scrolls visible #titleControls when Controls overlay is open');
+  assert.equal(titleEl.scrollTop, 0, '#titleScreen stays stationary while #titleControls scrolls');
+
+  table.scrollTop = 0;
+  table.scrollHeight = 280;
+  r.stick(0, 0, 0, 1); r.step(0.5);
+  assert.equal(table.scrollTop, 0, 'non-overflowing #titleControls does not capture scroll');
+  assert.ok(titleEl.scrollTop > 0, 'falls back to #titleScreen when #titleControls does not overflow');
+}
 {
   let handled = true;
   const r = rig({ menu: { open: true }, arcade: () => handled });

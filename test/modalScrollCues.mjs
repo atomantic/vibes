@@ -59,6 +59,11 @@ assert.match(html, /id="pauseBtn"[\s\S]*?id="pauseSpBadge"[^>]*class="sp-badge p
 assert.match(html, /id="pauseSkills"[\s\S]*?id="pauseSkillsSpBadge"[^>]*class="sp-badge"/, 'missing pause Skills SP badge');
 assert.match(html, /id="hubBody"[^>]*class="hub-body scroll-fade"/, 'missing scroll-fade on #hubBody');
 assert.match(html, /id="codexBody"[^>]*class="codex-body scroll-fade"/, 'missing scroll-fade on #codexBody');
+assert.match(
+  html,
+  /id="titleControls"[^>]*class="ctl-table scroll-fade"[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="Expedition controls"/,
+  'missing focusable labeled scroll-fade region on #titleControls',
+);
 assert.match(html, /id="pauseControls"[^>]*class="ctl-table scroll-fade"/, 'missing scroll-fade on #pauseControls');
 assert.match(html, /id="hubScrollHint"[^>]*class="hub-scroll-hint"/, 'missing mobile hub scroll hint');
 
@@ -360,6 +365,67 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     assert.equal(pauseClasses.has('show-controls'), false, 'closing controls removes show-controls class');
     assert.equal(attrs.get('aria-expanded'), false, 'closing controls sets aria-expanded=false');
     assert.deepEqual(focusCalls[1], { id: 'pauseControlsBtn', opts: undefined }, 'closing controls focuses Controls button without preventScroll so it scrolls into view');
+  } finally {
+    globalThis.document = origDoc;
+  }
+}
+
+// 6. Title Controls resets scroll, focuses #titleControls for keyboard scroll, and restores focus on close
+{
+  const { Menu } = await import('../src/menu.js');
+  const origDoc = globalThis.document;
+  try {
+    const focusCalls = [];
+    const attrs = new Map();
+    const titleClasses = new Set();
+    let fadeSyncs = 0;
+    const titleHow = {
+      setAttribute(name, value) { attrs.set(name, value); },
+      focus(opts) { focusCalls.push({ id: 'titleHow', opts }); },
+    };
+    const titleClose = {
+      focus(opts) { focusCalls.push({ id: 'titleClose', opts }); },
+    };
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'titleHow') return titleHow;
+        if (id === 'titleClose') return titleClose;
+        return null;
+      },
+    };
+    const fakeMenu = {
+      titleEl: {
+        scrollTop: 120,
+        classList: {
+          toggle(name, force) {
+            if (force) titleClasses.add(name);
+            else titleClasses.delete(name);
+          },
+        },
+      },
+      _titleControlsEl: {
+        scrollTop: 210,
+        focus(opts) { focusCalls.push({ id: 'titleControls', opts }); },
+      },
+      _syncTitleControlsFade() { fadeSyncs++; },
+    };
+
+    Menu.prototype._showTitleControls.call(fakeMenu, true);
+    assert.equal(titleClasses.has('show-controls'), true, 'opening title controls adds show-controls class');
+    assert.equal(attrs.get('aria-expanded'), true, 'opening title controls sets aria-expanded=true');
+    assert.equal(fakeMenu.titleEl.scrollTop, 0, 'opening title controls resets #titleScreen.scrollTop to 0');
+    assert.equal(fakeMenu._titleControlsEl.scrollTop, 0, 'opening title controls resets #titleControls.scrollTop to 0');
+    assert.deepEqual(
+      focusCalls[0],
+      { id: 'titleControls', opts: { preventScroll: true } },
+      'opening title controls focuses #titleControls scroll region for keyboard scrolling',
+    );
+    assert.ok(fadeSyncs >= 1, 'opening title controls syncs scroll fades');
+
+    Menu.prototype._showTitleControls.call(fakeMenu, false);
+    assert.equal(titleClasses.has('show-controls'), false, 'closing title controls removes show-controls class');
+    assert.equal(attrs.get('aria-expanded'), false, 'closing title controls sets aria-expanded=false');
+    assert.deepEqual(focusCalls[1], { id: 'titleHow', opts: undefined }, 'closing title controls restores focus to #titleHow');
   } finally {
     globalThis.document = origDoc;
   }
