@@ -10,6 +10,8 @@ export function createWarmupQueue({
   maxObjects = 256,
   idleTimeoutMs = 32,
   onError = null,
+  onDone = null,
+  onCancel = null,
   raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null,
   cancelRaf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null,
   ric = typeof requestIdleCallback === 'function' ? requestIdleCallback : null,
@@ -49,6 +51,7 @@ export function createWarmupQueue({
     clearHandles();
     active = false;
     cancelled = true;
+    onCancel?.();
   }
 
   function advanceSkippable() {
@@ -111,6 +114,7 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
 
@@ -140,6 +144,7 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
 
@@ -158,6 +163,7 @@ export function createWarmupQueue({
     if (index >= stages.length) {
       active = false;
       done = true;
+      onDone?.();
       return;
     }
     scheduleNext();
