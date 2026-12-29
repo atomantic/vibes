@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fbm, noise2, clamp, lerp, damp } from './util.js';
+import { noise2, clamp, lerp, damp } from './util.js';
 import { ROOM, AIRLOCK, slabWithShaft } from './room.js';
 const AIRLOCK_X = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
 const aw = AIRLOCK.x1 - AIRLOCK.x0;
@@ -11,9 +11,12 @@ import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
 import { FRONTIER_EXCLUSIONS } from './geysers.js';
-import { bakeField, bakeMesaTops } from './field.js';
+import { createFieldBaker } from './field.js';
+import { LAGOON, distToRoad as distToRoadPath, groundHeight } from './fieldCore.js';
 import { createFieldUniforms, tintGround } from './flora.js';
 import { paintRidges } from './horizon.js';
+
+export { groundHeight };
 
 export const PAD = { x: -4, z: -33, top: -2.25, r: 9 };
 
@@ -753,13 +756,6 @@ function addChoirPulse(group, x, y, z) {
 
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-// Stillwater Lagoon: a shallow mirror-still pool in the open western plains.
-// Fixed spot, clear of the road, the apron, the camp, the mesa bands and every
-// other landmark. Declared at module scope so the terrain dip below and the
-// placement loops in buildOutside share one source of truth for it.
-const LAGOON = { x: -120, z: -40, r: 10.6 };
-// The flattened, level bed the pool sits in — a shallow wet basin, not a slab.
-const LAGOON_BED = -3.35;
 // The Hollow Spire: a broken survey tower on the far western rim —
 // a derelict ruin distinct from the Engineered Signal Ridge and the Choir Spire,
 // not a stored hold by default: dark all day, awakened once by the surveyor,
@@ -1057,20 +1053,6 @@ function isNearLandmark(x, z, kind, extra = 0) {
   return false;
 }
 
-export function groundHeight(x, z) {
-  const d = Math.hypot(x + 16, z + 8);
-  const mask = smoothstep(46, 84, d);
-  let h = -3 + mask * (fbm(x * 0.012, z * 0.012, 4) * 2.4 + fbm(x * 0.07, z * 0.07, 3) * 0.3 - 0.9);
-  // Stillwater Lagoon: a level wet meadow in the western plains — the terrain
-  // dips into a shallow basin so the pool and the stones read as sitting in
-  // the ground rather than floating on top of it. The falloff is smooth and
-  // isolated, clear of every landmark and route.
-  const dl = Math.hypot(x - LAGOON.x, z - LAGOON.z);
-  const flat = smoothstep(26, 9, dl);
-  if (flat > 0) h = lerp(h, LAGOON_BED, flat);
-  return h;
-}
-
 function makeMesa(r, index, mat, baseColor) {
   const rb = r.range(5, 26);
   const rt = rb * r.range(0.55, 0.9);
@@ -1126,7 +1108,7 @@ const LENS_RIM_LIT = new THREE.Color(0x8dffe0);
 const LENS_COLLAR_LIT = new THREE.Color(0xd8f6ff);
 const HOLLOW_DAIS_LIT = new THREE.Color(0xe8f8ff);
 
-export function buildOutside(scene, { mats, rng: r, props }) {
+export async function buildOutside(scene, { mats, rng: r, props }) {
   const group = new THREE.Group();
   // [root, movingParts] for each landmark; their static parts are merged
   // once the whole surface (and its API) is built.
@@ -1291,16 +1273,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   // mesas: a near ring across the window's field of view, a far hazy ring all round
   const camp = { x: 162, z: -290 };
   const road = [[6, -46], [40, -95], [95, -180], [150, -268]];
-  const distToRoad = (px, pz) => {
-    let best = Infinity;
-    for (let i = 0; i < road.length - 1; i++) {
-      const [x0, z0] = road[i], [x1, z1] = road[i + 1];
-      const dx = x1 - x0, dz = z1 - z0;
-      const t = clamp(((px - x0) * dx + (pz - z0) * dz) / (dx * dx + dz * dz), 0, 1);
-      best = Math.min(best, Math.hypot(px - (x0 + dx * t), pz - (z0 + dz * t)));
-    }
-    return best;
-  };
+  const distToRoad = (px, pz) => distToRoadPath(px, pz, road);
   const blockers = [];
   const mesaBins = [[], [], [], []];
   const placeMesa = (m, x, z, scale = 1) => {
@@ -1331,19 +1304,25 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     m.scale.set(r.range(1.5, 4), r.range(1, 2.5), r.range(1.5, 4));
     placeMesa(m, Math.sin(a) * dist, Math.cos(a) * dist, 1.6);
   }
-  const mesaTop = bakeMesaTops(mesaBins.flat());
+  const mesaGeos = [];
   for (const bin of mesaBins) {
     if (!bin.length) continue;
     const merged = mergeGeometries(bin);
     if (!merged) {
       // Never drop mesas whose blockers stand: fall back to one mesh each.
-      for (const g of bin) mesasGroup.add(new THREE.Mesh(g, mats.mesaVertex));
+      for (const g of bin) {
+        mesasGroup.add(new THREE.Mesh(g, mats.mesaVertex));
+        mesaGeos.push(g);
+      }
       continue;
     }
     for (const g of bin) g.dispose();
     merged.computeBoundingSphere();
     mesasGroup.add(new THREE.Mesh(merged, mats.mesaVertex));
+    mesaGeos.push(merged);
   }
+  const fieldBaker = createFieldBaker(mesaGeos);
+  try {
 
   // --- a road out to the mining camp, with beacons
   for (let i = 0; i < road.length - 1; i++) {
@@ -5141,17 +5120,10 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   }
 
   // The baked meadow field. Grass keeps off the apron, the road, the camp and
-  // every landmark's own footprint.
-  const field = bakeField({
-    height: groundHeight,
-    clear: (x, z, h) => {
-      const apron = Math.max(-78 - x, x - 46, -50 - z, z - 34); // metres outside the apron
-      if (apron < 0) return 0;
-      const top = mesaTop(x, z);
-      if (top !== undefined && top > h) return 0;
-      const road = x > -10 && x < 170 && z > -290 && z < -30 ? smoothstep(3.2, 7, distToRoad(x, z)) : 1;
-      return smoothstep(0, 9, apron) * road;
-    },
+  // every landmark's own footprint. Queued on the worker so it overlaps with
+  // sky setup and mergeLandmarks below.
+  fieldBaker.queueField({
+    road,
     spots: [
       { x: camp.x, z: camp.z, r: 19, soft: 6 },
       { x: LAGOON.x, z: LAGOON.z, r: LAGOON.r + 0.5, soft: 2 },
@@ -5159,8 +5131,6 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       ...blockers.filter((b) => !b.mesa).map((b) => ({ x: b.x, z: b.z, r: b.r * 0.9, soft: 1.5 })),
     ],
   });
-  const fieldUniforms = createFieldUniforms(field);
-  tintGround(groundMat, fieldUniforms);
 
   // sky dome
   const skyUniforms = {
@@ -5315,7 +5285,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
 
   const setSpace = (v) => { skyUniforms.uSpace.value = v; };
   const world = {
-    group, ground, field, fieldUniforms, mesaTop, sky, skyRig, sunGroup, sun, sunDir: dir, lightDir, hemi, setSun, setShade, setSpace, setSurfaceFade, motes,
+    group, ground, field: null, fieldUniforms: null, mesaTop: null, sky, skyRig, sunGroup, sun, sunDir: dir, lightDir, hemi, setSun, setShade, setSpace, setSurfaceFade, motes,
     // `low` things can be flown over (see Controls.canStandAt)
     blockers: blockers.map((o) => ({ y0: -20, y1: 80, low: !o.mesa && !o.tall, ...o })),
     horizon: skyUniforms.uHorizon.value,
@@ -5777,5 +5747,14 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     animatedMaterials,
     movingRoots: new Set([vaneHead]),
   });
+  const { field, mesaTop } = await fieldBaker.finish();
+  const fieldUniforms = createFieldUniforms(field);
+  tintGround(groundMat, fieldUniforms);
+  world.field = field;
+  world.fieldUniforms = fieldUniforms;
+  world.mesaTop = mesaTop;
   return world;
+  } finally {
+    fieldBaker.dispose();
+  }
 }
