@@ -210,28 +210,62 @@ const deferred = () => {
   assert.equal(btn.textContent, 'Deploy');
   assert.equal(drawCount, 0, 'closed modal is not redrawn unnecessarily');
 
-  // Rejection while modal is open restores button and redraws.
+  // Actual rejecting promise while modal is open: consumes rejection (no unhandledRejection),
+  // clears busy/disabled state, records actionable error, notifies host, and redraws.
   modal.hidden = false;
-  const failGate = deferred();
-  view.on.deploy = () => failGate.promise.catch(() => {});
-  view.activate(btn);
-  assert.equal(view.deploying, 'beacon');
-  failGate.reject(new Error('load failed'));
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.equal(view.deploying, null, 'deploying cleared after failure');
-  assert.equal(btn.disabled, false);
-  assert.equal(drawCount, 1, 'open modal redraws after failure');
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const failGate = deferred();
+    const deployErrors = [];
+    view.deployError = null;
+    view.on.deploy = () => failGate.promise;
+    view.on.deployError = (err) => deployErrors.push(err);
+
+    const tracked = view.activate(btn);
+    assert.ok(tracked && typeof tracked.then === 'function', 'activate returns tracked promise');
+    assert.equal(view.deploying, 'beacon');
+    failGate.reject(new Error('load failed'));
+    await tracked;
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.equal(unhandled.length, 0, 'rejecting deploy promise must not emit unhandledRejection');
+    assert.equal(view.deploying, null, 'deploying cleared after rejection');
+    assert.equal(btn.disabled, false);
+    assert.equal(btn.getAttribute('aria-busy'), null);
+    assert.equal(btn.textContent, 'Deploy');
+    assert.equal(drawCount, 1, 'open modal redraws after failure');
+    assert.equal(deployErrors.length, 1, 'on.deployError invoked on rejection');
+    assert.match(view.deployError, /Could not deploy field tech/, 'actionable error recorded');
+    const errHtml = packPage(pack, 'tech', null, null, view.deployError);
+    assert.match(errHtml, /role="alert"[^>]*>Could not deploy field tech\. Try again\.<\/p>/, 'packPage renders actionable role="alert" deploy error');
+
+    // Immediate unawaited Promise.reject (matching DOM click handler + ActionLock sync-throw release)
+    // is consumed cleanly without emitting unhandledRejection.
+    view.on.deploy = () => Promise.reject(new Error('isolated reject'));
+    view.activate(btn);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(unhandled.length, 0, 'unawaited isolated Promise.reject must not emit unhandledRejection');
+    assert.equal(view.deploying, null);
+    assert.equal(btn.disabled, false);
+    assert.equal(deployErrors.length, 2);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
 }
 
-// 6. Verify src/main.js wires ActionLock and transition overlay across all required entry points.
+// 6. Verify src/main.js wires ActionLock, tracked-action consumption, stale delayed deploy guards, and transition overlay.
 {
   assert.match(mainSrc, /new ActionLock\(\)/, 'main.js creates shared ActionLock');
   assert.match(mainSrc, /TRANSITION_SLOW_LOAD_SEC\s*=\s*8/, 'main.js defines 8s slow-load threshold');
   assert.match(mainSrc, /actionLock\.run\('expedition:launch'/, 'startExpedition/startOperation use expedition:launch lock');
   assert.match(mainSrc, /actionLock\.run\('galaxy:warp'/, 'engageGalaxyJump uses galaxy:warp lock');
   assert.match(mainSrc, /actionLock\.run\('kit:deploy'/, 'kitHud.deploy uses kit:deploy lock');
+  assert.doesNotMatch(mainSrc, /actionLock\.isLocked\('kit:deploy'\)\s*\?\s*task\s*:\s*undefined/, 'kitHud.deploy always returns/consumes tracked task even after lock release');
+  assert.match(mainSrc, /expeditionGen\s*!==\s*startGen/, 'delayed kitHud.deploy guards against stale expedition generation');
+  assert.match(mainSrc, /controls\.mode\s*!==\s*'walk'/, 'kitHud.deploy enforces walk-mode guard before and after async load');
+  assert.match(mainSrc, /deepSpace\?\.active/, 'kitHud.deploy enforces surface guard against deep space');
   assert.match(mainSrc, /actionLock\.run\('eva:enter'/, 'beginEva uses eva:enter lock');
   assert.match(mainSrc, /actionLock\.run\('transit:orbital'/, 'goTo same-realm orbitalReady uses transit:orbital lock');
   assert.match(mainSrc, /ui\?\.showTransition\?\.\(fade\.label\)/, 'stepSimulation shows transition overlay when fade waits on ready');

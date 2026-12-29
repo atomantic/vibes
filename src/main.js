@@ -185,6 +185,7 @@ let summaryIn = 0; // seconds until the summary of a finished campaign comes up
 let litFor = null; // the daylight the rover's headlights were last set for
 let nextTask = null, goalText = '';
 let firstEntry = false; // true until the expedition is first entered
+let expeditionGen = 0; // increments on expedition reset/replay/title return/external clear to cancel stale async actions
 let wasLocked = false;
 let arcadeCam = null; // { pos, look } while seated at an in-station arcade cabinet
 let saveAcc = 0;
@@ -1890,6 +1891,7 @@ function openTitle({ initial = false } = {}) {
   if (positionRestore.blocked || fade || !menu) return;
   if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
   if (!initial) savePosition();
+  expeditionGen++;
   firstEntry = initial;
   ui.closeAllOverlays();
   sound.fadeWorld();
@@ -1954,6 +1956,7 @@ function parkVehicles() {
 }
 
 function resetExpedition() {
+  expeditionGen++;
   if (positionRestore.blocked || storage.writeLocked) return;
   ui.closeAllOverlays();
   intro?.stop();
@@ -2035,17 +2038,18 @@ function beginEva() {
       ui.setHint(hintText());
     });
   };
-  return actionLock.run('eva:enter', () => {
+  const task = actionLock.run('eva:enter', () => {
     if (eva) {
       start();
       return;
     }
     ui.flash('Loading EVA airlock…');
-    return ensureOrbital().then(start, (err) => {
-      console.warn('EVA load failed:', err);
-      ui.flash('Could not load EVA airlock — try again.');
-    });
+    return ensureOrbital().then(start);
   });
+  return task?.catch((err) => {
+    console.warn('EVA load failed:', err);
+    ui.flash('Could not load EVA airlock — try again.');
+  }) ?? null;
 }
 function endEva({ instant = false } = {}) {
   if (controls.mode !== 'eva') return;
@@ -2185,6 +2189,7 @@ async function runStartExpedition(kind) {
   firstEntry = false;
   if (kind === 'new') resetExpedition();
   if (kind === 'replay') {
+    expeditionGen++;
     dawn.stop();
     summaryIn = 0;
     if (controls.mode === 'ride') leviathan?.dismount();
@@ -2389,21 +2394,19 @@ function engageGalaxyJump(sel) {
       },
     });
   };
-  return actionLock.run('galaxy:warp', () => {
+  const task = actionLock.run('galaxy:warp', () => {
     if (starship && galaxyMap) {
       performJump();
       return;
     }
-    return Promise.all([ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(
-      () => {
-        if (starship && galaxyMap) performJump();
-      },
-      (err) => {
-        console.warn('Galaxy jump load failed:', err);
-        ui.flash('Could not load orbital systems — try again.');
-      },
-    );
+    return Promise.all([ensureOrbital(), ensureGalaxyMap(), ship.ensureClassLoaded(settings.shipClass)]).then(() => {
+      if (starship && galaxyMap) performJump();
+    });
   }, { onStateChange: (busy) => ui?.setGalaxyWarpBusy?.(busy) });
+  return task?.catch((err) => {
+    console.warn('Galaxy jump load failed:', err);
+    ui.flash('Could not load orbital systems — try again.');
+  }) ?? null;
 }
 
 function goTo(dest) {
@@ -2474,10 +2477,11 @@ function goTo(dest) {
   if (aboard !== targetAboard) {
     startFade(teleport, orbitalReady, { onError: onTransitFail, label: transitLabel });
   } else if (orbitalReady) {
-    actionLock.run('transit:orbital', () => {
+    const task = actionLock.run('transit:orbital', () => {
       ui.flash(transitLabel);
-      return orbitalReady.then(teleport, onTransitFail);
+      return orbitalReady.then(teleport);
     });
+    task?.catch(onTransitFail);
   } else teleport();
 }
 
@@ -3539,7 +3543,10 @@ async function build() {
   // An erase means a new expedition began elsewhere: removing an already absent
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
-    if (erased && !speedrunActive) saveClearedExternally = true;
+    if (erased && !speedrunActive) {
+      saveClearedExternally = true;
+      expeditionGen++;
+    }
     if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
     syncWorldFromCodex();
     screenMgr?.markAllDirty();
@@ -3969,12 +3976,32 @@ async function build() {
       refreshProgress();
     },
     deploy: (kind) => {
-      if (!inOpen() || camera.position.y >= SPACE_AT) {
-        ui.flash('Step outside onto Serath’s surface to deploy field tech.');
+      const deployGuardMessage = () => {
+        if (!inOpen() || camera.position.y >= SPACE_AT || deepSpace?.active) {
+          return 'Step outside onto Serath’s surface to deploy field tech.';
+        }
+        if (controls.mode !== 'walk') {
+          return controls.mode === 'sit'
+            ? 'Stand up to deploy field tech on foot.'
+            : 'Exit your vehicle to deploy field tech on foot.';
+        }
+        return null;
+      };
+      const initialGuard = deployGuardMessage();
+      if (initialGuard) {
+        ui.flash(initialGuard);
+        kitHud?.view?.showDeployError?.(initialGuard);
         return;
       }
+      const startGen = expeditionGen;
       const runDeploy = (bb) => {
-        if (!bb) return;
+        if (!bb || expeditionGen !== startGen || menu?.titleOpen || saveClearedExternally || faulted || fade) return;
+        const guardMsg = deployGuardMessage();
+        if (guardMsg) {
+          ui.flash(guardMsg);
+          kitHud?.view?.showDeployError?.(guardMsg);
+          return;
+        }
         const fwd = new THREE.Vector3();
         camera.getWorldDirection(fwd);
         fwd.y = 0;
@@ -3985,7 +4012,12 @@ async function build() {
           at.copy(controls.pos);
         }
         const placed = bb.deploy(kind, at, pack);
-        if (!placed) { ui.flash('Not enough resources to deploy that.'); return; }
+        if (!placed) {
+          const msg = 'Not enough resources to deploy that.';
+          ui.flash(msg);
+          kitHud?.view?.showDeployError?.(msg);
+          return;
+        }
         sound.play('craft', { gain: 0.95, pitch: 1.08 });
         gamepad?.rumble(0.45, 0.65, 160);
         ui.togglePack(false);
@@ -3997,12 +4029,15 @@ async function build() {
           runDeploy(baseBuild);
           return;
         }
-        return ensureBaseBuild().then(runDeploy).catch((err) => {
-          console.warn('Base build module load failed:', err);
-          ui.flash('Could not load field tech module. Try again.');
-        });
+        return ensureBaseBuild().then(runDeploy);
       });
-      return actionLock.isLocked('kit:deploy') ? task : undefined;
+      if (!task) return null;
+      return task.catch((err) => {
+        console.warn('Base build module load failed:', err);
+        const msg = 'Could not load field tech module. Try again.';
+        ui.flash(msg);
+        kitHud?.view?.showDeployError?.(msg);
+      });
     },
     drop: (item, n) => { pack.drop(item, n); sound.play('mineChip', { gain: 0.4, pitch: 0.6 }); },
   });
@@ -4213,7 +4248,10 @@ async function build() {
   // this tab's stale coordinates back on hide or close. Input here clears it.
   window.addEventListener('storage', (e) => {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
-    if (e.newValue === null) saveClearedExternally = true;
+    if (e.newValue === null) {
+      saveClearedExternally = true;
+      expeditionGen++;
+    }
     if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
   });
   const resumeSaving = () => { saveClearedExternally = false; };

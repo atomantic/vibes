@@ -143,19 +143,20 @@ function armory(pack, selected) {
     </article></div>`;
 }
 
-function recipes(pack, tab, deploying = null) {
+function recipes(pack, tab, deploying = null, deployError = null) {
   const [catalog, kind, heading, detail] = {
     bench: [UPGRADES, 'build', 'Suit upgrades', 'Spend resources to install permanent upgrades. Track a missing tool to mark its locker.'],
     refine: [REFINERY, 'refine', 'Field refinery', 'Trade spare ore for materials or make emergency supplies. Carry up to two Life Cells and two Hull Patches.'],
     tech: [TECH_RECIPES, 'deploy', 'Field tech', 'Deploy outside on Serath. Placing more than twelve devices replaces the oldest one.'],
   }[tab];
-  return `<h3>${heading}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deploying)).join('')}</div>`;
+  const errBanner = tab === 'tech' && deployError ? `<p class="kit-short" role="alert">${deployError}</p>` : '';
+  return `<h3>${heading}</h3><p class="kit-hint">${detail}</p>${errBanner}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deploying)).join('')}</div>`;
 }
 
-export function packPage(pack, tab, selected, deploying = null) {
+export function packPage(pack, tab, selected, deploying = null, deployError = null) {
   const nav = Object.entries(TABS).map(([id, label]) =>
     `<button type="button" data-pack-tab="${id}" aria-pressed="${id === tab}">${glyph(id)} ${label}</button>`).join('');
-  const content = tab === 'cargo' ? cargo(pack, selected) : tab === 'armory' ? armory(pack, selected) : recipes(pack, tab, deploying);
+  const content = tab === 'cargo' ? cargo(pack, selected) : tab === 'armory' ? armory(pack, selected) : recipes(pack, tab, deploying, deployError);
   return `<div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div><div class="kit-page">${content}</div>`;
 }
 
@@ -166,6 +167,7 @@ export class PackView {
     this.on = on;
     this.tab = 'cargo';
     this.deploying = null;
+    this.deployError = null;
     this.summary = document.createElement('div');
     this.summary.className = 'kit-summary';
     this.summary.setAttribute('role', 'status');
@@ -184,9 +186,17 @@ export class PackView {
 
   open() {
     this.selected = null;
+    this.deployError = null;
     this.draw();
     this.body.scrollTop = 0;
     this.body.querySelector('[data-pack-tab][aria-pressed="true"]').focus({ preventScroll: true });
+  }
+
+  showDeployError(message) {
+    this.deployError = message || null;
+    if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+      this.draw();
+    }
   }
 
   activate(button) {
@@ -206,7 +216,19 @@ export class PackView {
     else if (d.build) on.build(d.build);
     else if (d.deploy) {
       if (this.deploying) return;
-      const res = on.deploy(d.deploy);
+      this.deployError = null;
+      let res;
+      try {
+        res = on.deploy(d.deploy);
+      } catch (err) {
+        console.warn('Field tech deploy failed:', err);
+        this.deployError = 'Could not deploy field tech. Try again.';
+        on.deployError?.(err);
+        if (this.body.isConnected && !this.body.closest?.('.codex-modal')?.hidden) {
+          this.draw();
+        }
+        return;
+      }
       if (res && typeof res.then === 'function') {
         const origLabel = button.textContent;
         const origAriaLabel = button.getAttribute('aria-label');
@@ -214,7 +236,14 @@ export class PackView {
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
         button.textContent = 'Deploying…';
-        res.finally(() => {
+        return Promise.resolve(res).then(
+          undefined,
+          (err) => {
+            console.warn('Field tech deploy failed:', err);
+            this.deployError = 'Could not deploy field tech. Try again.';
+            on.deployError?.(err);
+          },
+        ).finally(() => {
           this.deploying = null;
           if (button.isConnected) {
             button.removeAttribute('aria-busy');
@@ -245,7 +274,7 @@ export class PackView {
     this.summary.innerHTML = `<span>${itemArt('cell')}${cells} <small>${cells === 1 ? 'Cell' : 'Cells'}</small></span>
       <span>${itemArt('patch')}${patches} <small>${patches === 1 ? 'Patch' : 'Patches'}</small></span>
       <span class="${count >= pack.capacity ? 'kit-short' : ''}">${glyph('cargo')}${count}/${pack.capacity}</span>`;
-    body.innerHTML = packPage(pack, tab, this.selected, this.deploying);
+    body.innerHTML = packPage(pack, tab, this.selected, this.deploying, this.deployError);
     body.scrollTop = y;
     if (key) {
       // The pack refreshes synchronously after a transaction. Keep focus on

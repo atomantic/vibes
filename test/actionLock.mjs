@@ -109,6 +109,7 @@ const deferred = () => {
     throw new Error('boom');
   }, { onStateChange: (busy) => errStates.push(busy) });
   assert.equal(lock.isLocked('sync:throw'), false, 'sync throw releases immediately');
+  assert.ok(errP && typeof errP.then === 'function', 'sync throw still returns tracked rejected promise for callers to consume');
   assert.deepEqual(errStates, [true, false]);
   await assert.rejects(errP, /boom/);
 }
