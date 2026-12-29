@@ -1529,6 +1529,7 @@ const orbitalLoader = createModuleLoader(
     starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
     outside.skyRig.add(orbitBackdrop);
+    flushHorizonStages();
     bell = new SignalBell(starship.interior, { origin: ORBIT, mats });
     eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene, lampLight: evaLampLight });
 
@@ -2385,7 +2386,12 @@ function goTo(dest) {
   const targetAboard = aboardDests.has(dest) || ((dest === 'ship' || dest === 'fly') && shipIsAboard);
   const orbitalReady = targetAboard && !starship ? ensureOrbital() : null;
   if (dest === 'ship' || dest === 'fly') ship.ensureClassLoaded(settings.shipClass);
-  if (dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') triggerExteriorAssets();
+  if (targetAboard || dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') {
+    flushHorizonStages();
+  }
+  if (dest === 'camp' || dest === 'rover' || dest === 'ship' || dest === 'fly') {
+    triggerExteriorAssets();
+  }
   if (fade) return;
 
   const teleport = () => {
@@ -4626,6 +4632,17 @@ function cancelWarmup({ keepWaiters = false } = {}) {
   }
 }
 
+function getHorizonStages() {
+  return [
+    ...(outside?.horizonStages ?? []),
+    ...(life?.horizonStages ?? []),
+  ];
+}
+
+function flushHorizonStages() {
+  for (const stage of getHorizonStages()) stage.flush();
+}
+
 // Compile the lazily mounted setups across frame-budgeted animation/idle slices,
 // so none of them freezes the title screen or stalls a realm arrival: the cryo
 // vault, orbital flight, and the starship interior ('aboard'). Because the
@@ -4713,7 +4730,8 @@ function startWarmup() {
     };
   };
 
-  const stages = [];
+  const horizonStages = getHorizonStages().filter((stage) => !stage.done);
+  const stages = [...horizonStages];
 
   if (vault) {
     const vaultShown = [];
@@ -4779,7 +4797,12 @@ function startWarmup() {
   // slices finish before background stages.
   if (warmupPriorityRealm) {
     const target = warmupPriorityRealm;
-    stages.sort((a, b) => Number(b.realmKey === target) - Number(a.realmKey === target));
+    if (!stages.some((stage) => stage.realmKey === target)) {
+      warmupPriorityRealm = null;
+      resolveWarmWaiters(target);
+    } else {
+      stages.sort((a, b) => Number(b.realmKey === target) - Number(a.realmKey === target));
+    }
   }
 
   warmupQueue = createWarmupQueue({
@@ -4810,6 +4833,7 @@ function finalizeStartup() {
   if (showTitle && !menu.titleOpen) openInitialTitle();
   if (!menu.titleOpen) canvas.focus(); // the title focuses its own first button
   if (srMode === '1' || srMode === 'fast') {
+    flushHorizonStages();
     ensureAllSubsystems().then(() => import('./speedrun.js')).then((m) => m.runSpeedrun(speedrunCtx(), { fast: srMode === 'fast', overlay: true }));
   }
   if (showTitle) {
@@ -5472,6 +5496,7 @@ function stepSimulation(dt, fadeDt, t) {
 
   // Lazy-trigger deferred assets & subsystems as the player approaches them.
   if (!exteriorTriggered && (controls.zone === 'airlock' || inOpen())) {
+    flushHorizonStages();
     triggerExteriorAssets();
   }
   if (!starship && !orbitalLoader.isPending() && (camera.position.y > 120 || (controls.mode === 'fly' && !shuttle.landed))) {

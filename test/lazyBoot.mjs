@@ -436,3 +436,80 @@ function countTypes(root) {
   assert.deepEqual(hitValues, [instance]);
   console.log('PASS: createLazyLoader memoization, rejection reset, onHit, and isPending() verified');
 }
+
+// 9. Horizon textures are deferred during boot and baked incrementally in startWarmup,
+//    with synchronous flush on early exterior exit, orbital entry, or srMode speedrun start.
+{
+  const outsideSource = readFileSync(resolve(ROOT, 'src/outside.js'), 'utf8');
+  const lifeSource = readFileSync(resolve(ROOT, 'src/life.js'), 'utf8');
+
+  assert.match(
+    outsideSource,
+    /paintRidges\(\{\s*deferred:\s*true,/,
+    'src/outside.js must call paintRidges with { deferred: true }',
+  );
+  assert.match(
+    outsideSource,
+    /horizonStages:\s*\[ridgesBake\.bake\]/,
+    'src/outside.js must expose horizonStages on the returned world',
+  );
+  assert.match(
+    lifeSource,
+    /buildClouds\(r,\s*\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildClouds with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /buildVarrel\(\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildVarrel with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /this\.horizonStages\s*=\s*this\.cosmicSky\.horizonStages/,
+    'LivingWorld must expose cosmicSky.horizonStages',
+  );
+
+  const warmupFn = mainSource.slice(
+    mainSource.indexOf('function startWarmup()'),
+    mainSource.indexOf('function finalizeStartup()'),
+  );
+  const horizonIdx = warmupFn.indexOf('...horizonStages');
+  const firstCompileIdx = warmupFn.indexOf("name: 'vault-compile'");
+  assert.ok(
+    horizonIdx !== -1 && firstCompileIdx !== -1 && horizonIdx < firstCompileIdx,
+    'startWarmup() must prepend horizonStages ahead of shader compile stages',
+  );
+
+  const orbitalStart = mainSource.indexOf('const orbitalLoader =');
+  const orbitalEnd = mainSource.indexOf('async function ensureAllSubsystems()');
+  assert.ok(orbitalStart >= 0 && orbitalEnd > orbitalStart, 'Expected orbitalLoader before ensureAllSubsystems');
+  const orbitalFn = mainSource.slice(orbitalStart, orbitalEnd);
+  assert.match(
+    orbitalFn,
+    /flushHorizonStages\(\);/,
+    'orbitalLoader / ensureOrbital() must flush horizon stages before orbital frames render',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(targetAboard \|\| dest === 'camp' \|\| dest === 'rover' \|\| dest === 'ship' \|\| dest === 'fly'\)\s*\{\s*flushHorizonStages\(\);\s*\}/,
+    'goTo() must flush horizon stages on exterior and orbital fast-travel',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(!exteriorTriggered && \(controls\.zone === 'airlock' \|\| inOpen\(\)\)\)\s*\{\s*flushHorizonStages\(\);\s*triggerExteriorAssets\(\);/,
+    'main loop must flush incomplete horizon stages on early bay exit',
+  );
+
+  const finalizeFn = mainSource.slice(
+    mainSource.indexOf('function finalizeStartup()'),
+    mainSource.indexOf('function registerServiceWorker()'),
+  );
+  assert.match(
+    finalizeFn,
+    /if\s*\(srMode === '1' \|\| srMode === 'fast'\)\s*\{\s*flushHorizonStages\(\);/,
+    'finalizeStartup() must flush horizon stages when srMode starts a speedrun',
+  );
+  console.log('PASS: deferred horizon textures are scheduled in startWarmup and flushed on early exit / srMode');
+}
