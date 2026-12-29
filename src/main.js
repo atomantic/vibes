@@ -1097,9 +1097,9 @@ function triggerRadarPulse() {
   }
 }
 
-function startFade(teleport, readyPromise = null, { onError = null } = {}) {
+function startFade(teleport, readyPromise = null, { onError = null, warmRealm = null } = {}) {
   if (fade) return;
-  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise, failed: false };
+  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise, failed: false, warmRealm };
   fade = state;
   if (readyPromise) {
     Promise.resolve(readyPromise).then(
@@ -2413,7 +2413,7 @@ function goTo(dest) {
     const readyPromise = orbitalReady
       ? (needsWarm ? orbitalReady.then(() => warmRealmForFade(targetRealm)) : orbitalReady)
       : (needsWarm ? warmRealmForFade(targetRealm) : null);
-    startFade(teleport, readyPromise, { onError: onTransitFail });
+    startFade(teleport, readyPromise, { onError: onTransitFail, warmRealm: needsWarm ? targetRealm : null });
   } else if (orbitalReady) orbitalReady.then(teleport, onTransitFail);
   else teleport();
 }
@@ -4293,6 +4293,17 @@ async function build() {
     setRealm, stationLights, lightPool,
     ensureAllSubsystems,
     tickWorld: (dt) => {
+      if (fade && !fade.ready && !fade.failed && fade.warmRealm) {
+        const assetsReady = fade.warmRealm !== 'aboard' || Boolean(starship && space && orbitBackdrop);
+        if (assetsReady) {
+          if (!compiledRealms.has(fade.warmRealm) && warmupQueue?.active) {
+            warmupQueue.stepSync();
+          }
+          if (compiledRealms.has(fade.warmRealm) || !warmupQueue?.active) {
+            fade.ready = true;
+          }
+        }
+      }
       simTime += dt;
       stepSimulation(dt, dt, simTime);
     },

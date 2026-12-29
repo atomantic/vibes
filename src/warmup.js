@@ -169,6 +169,14 @@ export function createWarmupQueue({
     scheduleNext();
   }
 
+  function stepSync() {
+    if (!active || done || cancelled) return false;
+    generation++;
+    clearHandles();
+    executeSlice(budgetMs);
+    return true;
+  }
+
   function consumeSliceRan() {
     const ran = sliceRan;
     sliceRan = false;
@@ -178,6 +186,7 @@ export function createWarmupQueue({
   return {
     start,
     cancel,
+    stepSync,
     consumeSliceRan,
     get active() { return active; },
     get done() { return done; },
