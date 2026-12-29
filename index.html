@@ -134,11 +134,13 @@
           <circle cx="12" cy="12" r="5.2" /><path d="M12 4.5v2M12 17.5v2M4.5 12h2M17.5 12h2" stroke-linecap="round" />
         </svg>
         <span>CAPTURE</span>
-        <kbd>Enter</kbd>
+        <kbd class="keys-only">Enter</kbd>
+        <kbd class="pad-only" id="photoCaptureGlyph">A</kbd>
       </button>
       <button id="photoExitBtn" class="photo-exit-btn" type="button" title="Exit Photo Mode (P)">
         <span>EXIT</span>
-        <kbd>P</kbd>
+        <kbd class="keys-only">P</kbd>
+        <kbd class="pad-only" id="photoExitGlyph">B</kbd>
       </button>
     </div>
 
@@ -312,8 +314,8 @@
                     <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
                   </div>
                 </div>
-                <canvas id="galaxyCanvas" class="galaxy-canvas" aria-label="Interactive 3D Universe and Star System Map"></canvas>
-                <div class="galaxy-canvas-hint">Drag to orbit 3D starmap · Scroll to zoom · Click to lock route · Double-click to engage warp</div>
+                <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
+                <div id="galaxyCanvasHint" class="galaxy-canvas-hint">Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump</div>
               </div>
               <div class="galaxy-side">
                 <div id="galaxyInspect" class="hub-card galaxy-inspect"></div>
@@ -596,12 +598,23 @@
           </div>
         </div>
         <div id="codexStats" class="codex-stats"></div>
-        <div class="codex-tabs" role="tablist" aria-label="Codex sections">
-          <button id="codexTabMissions" class="codex-tab active" data-tab="missions" type="button" role="tab" aria-selected="true" aria-controls="codexBody" tabindex="0">Missions</button>
-          <button id="codexTabSignal" class="codex-tab" data-tab="lastLight" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Last Light</button>
-          <button id="codexTabZones" class="codex-tab" data-tab="zones" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Zones &amp; Travel</button>
-          <button id="codexTabArchive" class="codex-tab" data-tab="archive" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Logs &amp; Crystals</button>
-          <button id="codexTabToys" class="codex-tab" data-tab="toys" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Toys &amp; Records</button>
+        <div class="codex-tabs-wrap">
+          <button id="codexTabPrev" class="hub-tab-step hub-tab-step-prev" type="button" aria-label="Scroll tabs left" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7" /></svg>
+          </button>
+          <div class="codex-tabs" role="tablist" aria-label="Codex sections">
+            <button id="codexTabMissions" class="codex-tab active" data-tab="missions" type="button" role="tab" aria-selected="true" aria-controls="codexBody" tabindex="0">Missions</button>
+            <button id="codexTabSignal" class="codex-tab" data-tab="lastLight" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Last Light</button>
+            <button id="codexTabZones" class="codex-tab" data-tab="zones" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Zones &amp; Travel</button>
+            <button id="codexTabArchive" class="codex-tab" data-tab="archive" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Logs &amp; Crystals</button>
+            <button id="codexTabToys" class="codex-tab" data-tab="toys" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Toys &amp; Records</button>
+          </div>
+          <button id="codexTabNext" class="hub-tab-step hub-tab-step-next" type="button" aria-label="Scroll tabs right" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
+          </button>
+          <div id="codexTabsTrack" class="hub-tabs-track codex-tabs-track" aria-hidden="true" hidden>
+            <i id="codexTabsThumb" class="hub-tabs-thumb"></i>
+          </div>
         </div>
         <div id="codexBody" class="codex-body scroll-fade" role="tabpanel" aria-labelledby="codexTabMissions" tabindex="0"></div>
       </div>

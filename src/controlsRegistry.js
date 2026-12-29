@@ -651,7 +651,7 @@ export function getGalaxyHint(inputMode = 'keyboard', profile = 'xbox') {
     const g = padGlyphs(profile);
     return `${g.X} change view · ${g.LT} / ${g.RT} select destination · ${g.A} jump`;
   }
-  return 'Drag to orbit · Scroll to zoom · Click a destination · Double-click to jump';
+  return 'Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump';
 }
 
 export function getSurveyMapAriaLabel(inputMode = 'keyboard', profile = 'xbox') {

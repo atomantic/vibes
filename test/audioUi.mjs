@@ -1,65 +1,23 @@
 // Pure-Node unit tests for UI audio unavailable state (KeyM notice + Audio Mix card).
 import assert from 'node:assert/strict';
-import { registerThreeLoader } from './helpers.mjs';
+import { MockElement, registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 
-function makeEl(id, { tagName = 'DIV', type = '' } = {}) {
-  const classes = new Set();
-  const listeners = new Map();
-  return {
-    id,
-    tagName,
-    type,
-    value: '',
-    checked: false,
-    disabled: false,
-    hidden: false,
-    textContent: '',
-    innerHTML: '',
-    dataset: {},
-    style: {},
-    attributes: new Map(),
-    classList: {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
-      contains: (c) => classes.has(c),
-    },
-    setAttribute(k, v) { this.attributes.set(k, String(v)); },
-    getAttribute(k) { return this.attributes.get(k) ?? null; },
-    removeAttribute(k) { this.attributes.delete(k); },
-    addEventListener(typeName, fn) {
-      if (!listeners.has(typeName)) listeners.set(typeName, []);
-      listeners.get(typeName).push(fn);
-    },
-    dispatch(typeName, ev = {}) {
-      for (const fn of listeners.get(typeName) || []) fn(ev);
-    },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    contains() { return false; },
-    focus() {},
-    blur() {},
-  };
-}
-
 const byId = new Map();
 const AUDIO_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
-byId.set('audioMixCard', makeEl('audioMixCard'));
-const noteEl = makeEl('audioUnavailableNote', { tagName: 'P' });
-noteEl.hidden = true;
+byId.set('audioMixCard', new MockElement('div', 'audioMixCard'));
+const noteEl = new MockElement('p', 'audioUnavailableNote', { hidden: true });
 byId.set('audioUnavailableNote', noteEl);
 for (const key of AUDIO_KEYS) {
   const isCheck = key === 'music' || key === 'muted';
-  byId.set(key, makeEl(key, { tagName: 'INPUT', type: isCheck ? 'checkbox' : 'range' }));
-  if (!isCheck) byId.set(`${key}-out`, makeEl(`${key}-out`, { tagName: 'OUTPUT' }));
+  byId.set(key, new MockElement('input', key, { type: isCheck ? 'checkbox' : 'range' }));
+  if (!isCheck) byId.set(`${key}-out`, new MockElement('output', `${key}-out`));
 }
-const panelEl = makeEl('panel');
-panelEl.hidden = true;
+const panelEl = new MockElement('div', 'panel', { hidden: true });
 byId.set('panel', panelEl);
-byId.set('keys', makeEl('keys'));
-byId.set('flash', makeEl('flash'));
+byId.set('keys', new MockElement('div', 'keys'));
+byId.set('flash', new MockElement('div', 'flash'));
 
 const matchMediaStub = () => ({ matches: false, addEventListener() {} });
 const winListeners = new Map();
@@ -77,8 +35,8 @@ globalThis.document = {
   querySelector: () => null,
   querySelectorAll: () => [],
   addEventListener() {},
-  documentElement: makeEl('html'),
-  body: makeEl('body'),
+  documentElement: new MockElement('html'),
+  body: new MockElement('body'),
   hidden: false,
   pointerLockElement: null,
 };
@@ -146,21 +104,20 @@ assert.equal(settings.muted, true, 'KeyM toggles muted when audio is available')
 const { Sound, ensureAudioAvailable, createSoundToggle } = await import('../src/audio.js');
 const { SkyRun } = await import('../src/skyRun.js');
 
-const titleScreenEl = makeEl('titleScreen');
-titleScreenEl.hidden = false;
+const titleScreenEl = new MockElement('div', 'titleScreen');
 byId.set('titleScreen', titleScreenEl);
-const titleSoundBtn = makeEl('titleSound', { tagName: 'BUTTON' });
+const titleSoundBtn = new MockElement('button', 'titleSound');
 byId.set('titleSound', titleSoundBtn);
-const raceSoundBtn = makeEl('raceSound', { tagName: 'BUTTON' });
+const raceSoundBtn = new MockElement('button', 'raceSound');
 byId.set('raceSound', raceSoundBtn);
 for (const id of ['titleRun', 'exitRun', 'routes', 'hold', 'resumeRun', 'retry']) {
-  byId.set(id, makeEl(id, { tagName: 'BUTTON' }));
+  byId.set(id, new MockElement('button', id));
 }
-const gaugeEl = makeEl('twistGauge');
-gaugeEl.querySelector = () => makeEl('span');
+const gaugeEl = new MockElement('div', 'twistGauge');
+gaugeEl.querySelector = () => new MockElement('span');
 byId.set('twistGauge', gaugeEl);
-const flightEl = makeEl('flight');
-flightEl.querySelector = () => makeEl('div');
+const flightEl = new MockElement('div', 'flight');
+flightEl.querySelector = () => new MockElement('div');
 byId.set('flight', flightEl);
 
 function makeMinimalAudioCtx() {
