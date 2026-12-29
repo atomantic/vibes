@@ -1,90 +1,43 @@
 // Pure-Node unit tests for HudNotificationCoordinator, Comms dismiss/mutual-exclusion,
 // toast deduplication, game-clock timer freezing, chapter-card suppression, and Photo Mode.
 import assert from 'node:assert/strict';
+import { MockElement } from './helpers.mjs';
 
-class MockEl {
+class NotificationElement extends MockElement {
   constructor(tag = 'div', id = '') {
-    this.tagName = tag.toUpperCase();
-    this.id = id;
-    this.hidden = true;
-    this.textContent = '';
-    this._innerHTML = '';
-    this.className = '';
-    this.dataset = {};
-    this.offsetWidth = 1;
-    this.children = [];
-    this.parent = null;
-    this._classes = new Set();
-    this._listeners = new Map();
+    super(tag, id, { hidden: true });
     this._kids = {};
   }
-  get classList() {
-    return {
-      add: (...cs) => cs.forEach((c) => this._classes.add(c)),
-      remove: (...cs) => cs.forEach((c) => this._classes.delete(c)),
-      toggle: (c, force) => {
-        const next = force === undefined ? !this._classes.has(c) : Boolean(force);
-        if (next) this._classes.add(c);
-        else this._classes.delete(c);
-        return next;
-      },
-      contains: (c) => this._classes.has(c),
-    };
-  }
-  get firstElementChild() { return this.children[0] ?? null; }
-  set innerHTML(v) { this._innerHTML = String(v); }
-  get innerHTML() { return this._innerHTML; }
-  appendChild(child) {
-    child.parent = this;
-    this.children.push(child);
-    return child;
-  }
-  remove() {
-    if (!this.parent) return;
-    const i = this.parent.children.indexOf(this);
-    if (i >= 0) this.parent.children.splice(i, 1);
-    this.parent = null;
-  }
-  addEventListener(type, fn) {
-    if (!this._listeners.has(type)) this._listeners.set(type, []);
-    this._listeners.get(type).push(fn);
-  }
-  click() {
-    for (const fn of this._listeners.get('click') || []) {
-      fn({ detail: 1, currentTarget: this, stopPropagation() {} });
-    }
-  }
-  blur() {}
   querySelector(sel) {
-    if (sel === '.hud-dismiss') return this._kids[sel] ??= new MockEl('button');
-    return this._kids[sel] ??= new MockEl();
+    if (sel === '.hud-dismiss') return this._kids[sel] ??= new NotificationElement('button');
+    return this._kids[sel] ??= new NotificationElement();
   }
 }
 
 function makeHarness() {
   const els = {
-    caption: new MockEl('div', 'caption'),
-    captionLive: new MockEl('div', 'captionLive'),
-    chapterCard: new MockEl('div', 'chapterCard'),
-    zoneTag: new MockEl('span', 'zoneTag'),
-    zoneBanner: new MockEl('div', 'zoneBanner'),
-    zoneBannerTitle: new MockEl('div', 'zoneBannerTitle'),
-    zoneBannerSub: new MockEl('div', 'zoneBannerSub'),
-    toast: new MockEl('div', 'toast'),
-    toastKicker: new MockEl('div', 'toastKicker'),
-    toastBody: new MockEl('div', 'toastBody'),
-    styleFeed: new MockEl('div', 'styleFeed'),
-    hint: new MockEl('div', 'hint'),
-    status: new MockEl('div', 'status'),
-    photoStatus: new MockEl('span', 'photoStatus'),
+    caption: new NotificationElement('div', 'caption'),
+    captionLive: new NotificationElement('div', 'captionLive'),
+    chapterCard: new NotificationElement('div', 'chapterCard'),
+    zoneTag: new NotificationElement('span', 'zoneTag'),
+    zoneBanner: new NotificationElement('div', 'zoneBanner'),
+    zoneBannerTitle: new NotificationElement('div', 'zoneBannerTitle'),
+    zoneBannerSub: new NotificationElement('div', 'zoneBannerSub'),
+    toast: new NotificationElement('div', 'toast'),
+    toastKicker: new NotificationElement('div', 'toastKicker'),
+    toastBody: new NotificationElement('div', 'toastBody'),
+    styleFeed: new NotificationElement('div', 'styleFeed'),
+    hint: new NotificationElement('div', 'hint'),
+    status: new NotificationElement('div', 'status'),
+    photoStatus: new NotificationElement('span', 'photoStatus'),
   };
-  els.chapterCard.children = [new MockEl('div'), new MockEl('h2'), new MockEl('p')];
+  els.chapterCard.children = [new NotificationElement('div'), new NotificationElement('h2'), new NotificationElement('p')];
   els.styleFeed.hidden = false;
   els.hint.hidden = false;
 
   globalThis.document = {
     getElementById: (id) => els[id] ?? null,
-    createElement: (tag) => new MockEl(tag),
+    createElement: (tag) => new NotificationElement(tag),
   };
 
   let photoMode = false;

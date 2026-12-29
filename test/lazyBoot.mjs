@@ -369,3 +369,70 @@ function countTypes(root) {
   );
   console.log('PASS: TrophyPedestal and EvaSystem adopt pre-allocated point lights without adding new lights');
 }
+
+// 8. createLazyLoader deduplicates in-flight loads, resets on rejection, invokes onHit on cache hits,
+//    tracks isPending(), and replaces the ten manual *Promise variables in src/main.js.
+{
+  const removedVars = [
+    'lastLightPromise', 'skyRunPromise', 'orbitalPromise', 'vaultPromise', 'worldMapPromise',
+    'galaxyMapPromise', 'leviathanPromise', 'skySongPromise', 'trophiesPromise', 'baseBuildPromise',
+  ];
+  for (const name of removedVars) {
+    assert.doesNotMatch(mainSource, new RegExp(`\\b${name}\\b`), `Removed promise variable ${name} must not appear in src/main.js`);
+  }
+  assert.match(mainSource, /!starship && !orbitalLoader\.isPending\(\)/, 'Frame loop must check orbitalLoader.isPending()');
+  assert.match(mainSource, /!trophies && !trophiesLoader\.isPending\(\)/, 'Frame loop must check trophiesLoader.isPending()');
+
+  const helperStart = mainSource.indexOf('function createLazyLoader(');
+  const helperEnd = mainSource.indexOf('\n}', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'Expected createLazyLoader definition in src/main.js');
+  const createLazyLoader = new Function(`${mainSource.slice(helperStart, helperEnd + 2)}\nreturn createLazyLoader;`)();
+
+  let cached = null;
+  let loadCalls = 0;
+  let hitValues = [];
+  let resolveLoad, rejectLoad;
+  const loader = createLazyLoader(
+    () => cached,
+    () => {
+      loadCalls++;
+      return new Promise((res, rej) => { resolveLoad = res; rejectLoad = rej; });
+    },
+    (val) => hitValues.push(val),
+  );
+
+  // Initial state: not pending.
+  assert.equal(loader.isPending(), false);
+
+  // First call starts load; concurrent call shares the exact in-flight promise.
+  const p1 = loader();
+  const p2 = loader();
+  assert.equal(p1, p2, 'Concurrent calls must share one in-flight promise');
+  assert.equal(loader.isPending(), true);
+  await Promise.resolve();
+  assert.equal(loadCalls, 1);
+
+  // Rejection clears pending state and rethrows so subsequent calls retry.
+  rejectLoad(new Error('transient import error'));
+  await assert.rejects(p1, /transient import error/);
+  await assert.rejects(p2, /transient import error/);
+  assert.equal(loader.isPending(), false);
+
+  // Retry succeeds, sets cache, and clears pending state.
+  const p3 = loader();
+  assert.equal(loader.isPending(), true);
+  await Promise.resolve();
+  assert.equal(loadCalls, 2);
+  const instance = { id: 'subsystem' };
+  cached = instance;
+  resolveLoad(instance);
+  assert.equal(await p3, instance);
+  assert.equal(loader.isPending(), false);
+  assert.deepEqual(hitValues, [], 'onHit must not fire during initial load');
+
+  // Subsequent call hits cache and invokes onHit without calling load again.
+  assert.equal(await loader(), instance);
+  assert.equal(loadCalls, 2);
+  assert.deepEqual(hitValues, [instance]);
+  console.log('PASS: createLazyLoader memoization, rejection reset, onHit, and isPending() verified');
+}
