@@ -52,7 +52,7 @@ import { WorldEvents } from './worldEvents.js';
 import { PlayerRig } from './player.js';
 import { VisorScanner } from './visorScan.js';
 import { SerathBiomes, BIOME_SITES } from './biomes.js';
-import { unlockSkill, respecSkills, computeSkillMods, SKILL_BY_ID } from './skills.js';
+import { unlockSkill, respecSkills, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
 import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
@@ -3282,8 +3282,16 @@ async function build() {
     onOpenPause: () => { if (!fade) setPaused(true); },
     onCheckAudio: () => ensureAudioAvailable(sound, onAudioUnavailable),
     onUnlockSkill: (id) => {
-      if (!unlockSkill(codex, id)) return;
+      if (!unlockSkill(codex, id)) {
+        const reason = skillUnlockBlockReason(codex, id);
+        if (reason) {
+          sound?.playEffect('lock', 0.2);
+          ui.showSkillFeedback(reason, { skillId: id });
+        }
+        return;
+      }
       const sk = SKILL_BY_ID[id];
+      ui.clearSkillFeedback();
       sound?.play('craft', { gain: 0.85 });
       gamepad?.rumble(0.35, 0.55, 110);
       syncSkills();
@@ -3291,6 +3299,7 @@ async function build() {
     },
     onRespecSkills: () => {
       if (!respecSkills(codex)) return;
+      ui.clearSkillFeedback();
       sound?.playEffect('click', 0.35);
       syncSkills();
       ui.flash('All skill points refunded');
@@ -5796,7 +5805,12 @@ function loop(now) {
     // HUD, Compass & contextual prompts
     hudAcc += dt;
     ui.setAction(actionFor());
-    ui.setOutsideState(aboard && !fade && (controls.mode === 'walk' || controls.mode === 'outside'), controls.mode === 'outside');
+    const outsideEnabled = aboard && !fade && (controls.mode === 'walk' || controls.mode === 'outside');
+    ui.setOutsideState(
+      outsideEnabled,
+      controls.mode === 'outside',
+      outsideEnabled ? '' : 'Available while walking aboard the Shearwater.',
+    );
 
     const pad = activePad();
     if (controls.mode === 'walk' && pad !== lastPad) { lastPad = pad; ui.setHint(hintText()); }

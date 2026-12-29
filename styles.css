@@ -665,6 +665,15 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
 .hub-respec-btn { width: auto !important; margin: 0 !important; padding: 6px 11px !important; font-size: 10px !important; }
 .hub-xp-bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-top: 10px; }
 .hub-xp-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--teal), var(--cyan), var(--pink)); transition: width 260ms ease; }
+.skill-feedback {
+  padding: 9px 12px; border-radius: 8px;
+  background: rgba(245, 210, 122, 0.12);
+  border: 1px solid rgba(245, 210, 122, 0.42);
+  color: var(--amber);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px; line-height: 1.4; letter-spacing: 0;
+}
+.skill-feedback[hidden] { display: none; }
 
 .skill-tree-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .skill-branch {
@@ -697,6 +706,20 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   border-color: var(--branch-color, var(--cyan));
 }
 .skill-node.locked, .skill-node.need-sp { border-style: dashed; cursor: default; }
+.skill-node.is-rejected {
+  border-color: var(--amber);
+  background: rgba(54, 38, 28, 0.94);
+  box-shadow: 0 0 0 1px rgba(245, 210, 122, 0.45), 0 0 14px rgba(245, 210, 122, 0.22);
+  animation: skillRejectNudge 260ms ease;
+}
+@keyframes skillRejectNudge {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skill-node.is-rejected { animation: none; }
+}
 .sn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .sn-name { font-size: 12px; font-weight: 700; font-family: system-ui, -apple-system, sans-serif; letter-spacing: 0.01em; color: var(--text); }
 .sn-badge {
@@ -988,6 +1011,13 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .btn:disabled:hover { background: var(--panel-2); }
+.hub-control-hint {
+  margin: -2px 0 6px;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 11px; line-height: 1.35; letter-spacing: 0;
+  color: var(--muted);
+}
+.hub-control-hint[hidden] { display: none; }
 .note { color: var(--muted); text-transform: none; letter-spacing: 0; line-height: 1.6; font-size: 11px; }
 kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin: 0 1px; font: inherit; }
 
