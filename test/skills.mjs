@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { Codex } from '../src/codex.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS } from '../src/inventory.js';
 import {
-  SKILLS, SKILL_BRANCHES, computePilotProgress, skillState,
+  SKILLS, SKILL_BRANCHES, computePilotProgress, skillState, skillUnlockBlockReason,
   unlockSkill, respecSkills, computeSkillMods,
 } from '../src/skills.js';
 
@@ -19,12 +19,21 @@ assert.equal(prog.level, 1);
 assert.equal(prog.availablePoints, 1, 'starts with 1 starter skill point');
 assert.equal(skillState(codex, 'van_plating'), 'available', 'tier 1 skill is unlockable immediately');
 assert.equal(skillState(codex, 'van_bolts'), 'locked', 'tier 2 skill requires tier 1');
+assert.equal(skillUnlockBlockReason(codex, 'van_plating'), '', 'available skill has no block reason');
+const lockedReason = skillUnlockBlockReason(codex, 'van_bolts');
+assert.match(lockedReason, /Capacitor Plating/, 'locked block reason names required prerequisite skill');
+assert.ok(!/\bSP\b|\bDMG\b|\bADS\b|\bREQ T\d/.test(lockedReason), 'locked block reason omits forbidden acronyms');
+assert.equal(skillUnlockBlockReason(codex, 'nonexistent'), '', 'unknown skill has no block reason');
 
 // Unlock Tier 1 Vanguard skill
 assert.equal(unlockSkill(codex, 'van_bolts'), false, 'cannot unlock tier 2 before tier 1');
 assert.equal(unlockSkill(codex, 'van_plating'), true, 'unlocks tier 1 skill');
 assert.equal(skillState(codex, 'van_plating'), 'unlocked');
+assert.equal(skillUnlockBlockReason(codex, 'van_plating'), '', 'unlocked skill has no block reason');
 assert.equal(skillState(codex, 'van_bolts'), 'need-sp', 'tier 2 awaits next skill point');
+const needSpReason = skillUnlockBlockReason(codex, 'van_bolts');
+assert.match(needSpReason, /1 skill point/i, 'need-sp block reason states 1 skill point is needed');
+assert.ok(!/\bSP\b|\bDMG\b|\bADS\b|\bREQ T\d/.test(needSpReason), 'need-sp block reason omits forbidden acronyms');
 
 let mods = computeSkillMods(codex);
 assert.equal(mods.shieldBonus, 35, 'Capacitor Plating adds +35 shield');
@@ -78,5 +87,11 @@ for (const code of ['DMG', 'SHD', 'WRP', 'AGI', 'CRG']) {
   assert.ok(!new RegExp(`['"]${code}['"]`).test(uiSrc), `Starship Hangar omits 3-letter stat code ${code}`);
 }
 assert.ok(!/UNLOCK · 1 SP|NEED 1 SP|SP READY/.test(uiSrc), 'Skill tree UI omits unexplained SP codes');
+const skillsSrc = await readFile(new URL('../src/skills.js', import.meta.url), 'utf8');
+const htmlSrc = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const outsideHintMatch = htmlSrc.match(/id="outsideViewHint"[^>]*>([^<]*)</);
+assert.ok(outsideHintMatch && outsideHintMatch[1].trim().length > 0, 'index.html includes #outsideViewHint caption');
+assert.ok(!/\bSP\b|\bDMG\b|\bADS\b|\bREQ T\d/.test(outsideHintMatch[1]), '#outsideViewHint omits forbidden acronyms');
+assert.ok(!/Need 1 SP\b/.test(skillsSrc), 'skillUnlockBlockReason copy omits SP acronym');
 
 console.log('skills: 3-branch skill tree, XP leveling, modifiers & respec passed');

@@ -202,6 +202,7 @@
                   </div>
                   <div class="hub-xp-bar"><i id="hubXpFill" style="width:0%"></i></div>
                 </div>
+                <div id="skillFeedback" class="skill-feedback" role="status" aria-live="polite" hidden></div>
                 <div id="skillTreeGrid" class="skill-tree-grid"></div>
               </div>
 
@@ -333,7 +334,8 @@
                 <button id="transitShip" class="btn accent" type="button">Transit to the Shearwater</button>
                 <button id="flyShip" class="btn" type="button">Fly the Ibis-7</button>
                 <button id="driveRover" class="btn" type="button">Drive the Rover</button>
-                <button id="outsideView" class="btn" type="button" disabled>Outside View</button>
+                <button id="outsideView" class="btn" type="button" aria-describedby="outsideViewHint" title="Available while walking aboard Kestrel Station." disabled>Outside View</button>
+                <p id="outsideViewHint" class="hub-control-hint">Available while walking aboard Kestrel Station.</p>
                 <button id="resetPos" class="btn" type="button">Back to Kestrel Bay</button>
                 <div class="hub-sec-kicker" style="margin-top:14px">EXPEDITION TOOLS</div>
                 <button id="openPackPanel" class="btn" type="button">Field Pack &amp; Base Tech (B)</button>
