@@ -55,6 +55,10 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.match(html, /id="hubTabPrev"[^>]*aria-label="Scroll tabs left"/, 'missing left hub tab stepper');
 assert.match(html, /id="hubTabNext"[^>]*aria-label="Scroll tabs right"/, 'missing right hub tab stepper');
 assert.match(html, /id="hubTabsTrack"[^>]*class="hub-tabs-track"/, 'missing hub tabs scroll track');
+assert.match(html, /id="codexTabPrev"[^>]*aria-label="Scroll tabs left"/, 'missing left codex tab stepper');
+assert.match(html, /id="codexTabNext"[^>]*aria-label="Scroll tabs right"/, 'missing right codex tab stepper');
+assert.match(html, /id="codexTabsTrack"[^>]*class="hub-tabs-track codex-tabs-track"/, 'missing codex tabs scroll track');
+assert.match(html, /id="codexTabsThumb"[^>]*class="hub-tabs-thumb"/, 'missing codex tabs scroll thumb');
 assert.match(html, /id="pauseBtn"[\s\S]*?id="pauseSpBadge"[^>]*class="sp-badge pause-sp-badge"/, 'missing mobile pause SP badge');
 assert.match(html, /id="pauseSkills"[\s\S]*?id="pauseSkillsSpBadge"[^>]*class="sp-badge"/, 'missing pause Skills SP badge');
 assert.match(html, /id="hubBody"[^>]*class="hub-body scroll-fade"/, 'missing scroll-fade on #hubBody');
@@ -255,6 +259,18 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     /\.pause-menu\.show-controls\s+\.pause-controls-back\s*\{\s*display:\s*block;\s*order:\s*-1;\s*\}/,
     'short/landscape viewports must order #pauseControlsBack above the controls table',
   );
+  assert.match(
+    shortViewportCss,
+    /\.codex-card\s+\.codex-stats\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\);/,
+    'short/landscape viewports must keep .codex-stats in a single 5-column row',
+  );
+  assert.match(
+    shortViewportCss,
+    /\.codex-card\s+\.codex-head\s*\{[^}]*padding:\s*8px\s+14px;/,
+    'short/landscape viewports must reduce .codex-head padding',
+  );
+  assert.match(css, /\.codex-tabs\.fade-left\s*\{[^}]*--tab-fade-l:/, '.codex-tabs.fade-left must define --tab-fade-l');
+  assert.match(css, /\.codex-tabs\.fade-right\s*\{[^}]*--tab-fade-r:/, '.codex-tabs.fade-right must define --tab-fade-r');
 }
 {
   const { Menu } = await import('../src/menu.js');
@@ -307,6 +323,133 @@ assert.match(css, /\.scroll-fade\.fade-bottom\s*\{[^}]*--fade-bottom:/, '.scroll
     assert.deepEqual(focusCalls[1], { id: 'pauseControlsBtn', opts: undefined }, 'closing controls focuses Controls button without preventScroll so it scrolls into view');
   } finally {
     globalThis.document = origDoc;
+  }
+}
+
+// 6. Codex tab scroller shares fade/stepper/progress/focus-recovery and reduced-motion stepping
+{
+  const { UI } = await import('../src/ui.js');
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  const origMatchMedia = globalThis.matchMedia;
+  try {
+    const events = [];
+    const makeBtn = (id, { hidden = false, rect = { left: 0, right: 80, top: 0, bottom: 32, width: 80, height: 32 } } = {}) => {
+      let _hidden = hidden;
+      const btn = {
+        id,
+        disabled: false,
+        get hidden() { return _hidden; },
+        set hidden(v) {
+          _hidden = Boolean(v);
+          events.push(`${id}.hidden=${_hidden}`);
+        },
+        contains(node) { return node === btn; },
+        getBoundingClientRect() { return typeof rect === 'function' ? rect() : rect; },
+        focus(opts) {
+          if (_hidden) throw new Error(`focused hidden element ${id}`);
+          globalThis.document.activeElement = btn;
+          events.push(`${id}.focus(${Boolean(opts?.preventScroll)})`);
+        },
+      };
+      return btn;
+    };
+
+    const tabsRect = { left: 32, right: 320, top: 140, bottom: 176, width: 288, height: 36 };
+    let scrollLeft = 0;
+    const missionsTab = makeBtn('codexTabMissions', {
+      rect: () => ({ left: 32 - scrollLeft, right: 120 - scrollLeft, top: 140, bottom: 176, width: 88, height: 36 }),
+    });
+    const toysTab = makeBtn('codexTabToys', {
+      rect: () => ({ left: 480 - scrollLeft, right: 608 - scrollLeft, top: 140, bottom: 176, width: 128, height: 36 }),
+    });
+    const allTabs = [missionsTab, toysTab];
+    const prevBtn = makeBtn('codexTabPrev', { hidden: true, rect: { left: 4, right: 30, top: 144, bottom: 170, width: 26, height: 26 } });
+    const nextBtn = makeBtn('codexTabNext', { hidden: true, rect: { left: 324, right: 350, top: 144, bottom: 170, width: 26, height: 26 } });
+    const closeBtn = makeBtn('codexClose', { rect: { left: 300, right: 356, top: 16, bottom: 48, width: 56, height: 32 } });
+    const track = { hidden: true };
+    const thumb = { style: { width: '', left: '' } };
+    const tabClasses = new Set();
+    let smoothCalls = 0;
+    const tabs = {
+      scrollWidth: 576,
+      clientWidth: 288,
+      get scrollLeft() { return scrollLeft; },
+      set scrollLeft(v) { scrollLeft = v; },
+      scrollTo({ left, behavior }) {
+        if (behavior === 'smooth') smoothCalls++;
+        scrollLeft = left;
+      },
+      getBoundingClientRect() { return tabsRect; },
+      classList: {
+        toggle(name, force) {
+          if (force) tabClasses.add(name);
+          else tabClasses.delete(name);
+        },
+        has(name) { return tabClasses.has(name); },
+      },
+      querySelector(sel) {
+        if (sel.includes('aria-selected="true"') || sel.includes('.codex-tab.active')) return missionsTab;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.codex-tab') return allTabs;
+        return [];
+      },
+    };
+    const codexModal = {
+      hidden: false,
+      querySelector(sel) { return sel === '.codex-tabs' ? tabs : missionsTab; },
+      focus() { globalThis.document.activeElement = codexModal; },
+    };
+    const byId = {
+      codexTabPrev: prevBtn,
+      codexTabNext: nextBtn,
+      codexTabsTrack: track,
+      codexTabsThumb: thumb,
+      codexClose: closeBtn,
+    };
+    const ui = Object.create(UI.prototype);
+    ui.codexModal = codexModal;
+    ui.$ = (id) => byId[id] || null;
+
+    globalThis.document = { activeElement: missionsTab };
+    globalThis.window = { innerWidth: 390, innerHeight: 844 };
+    globalThis.matchMedia = () => ({ matches: false });
+
+    // Initial portrait sync shows right fade, right stepper, and progress track.
+    ui._syncCodexTabFades();
+    assert.equal(tabClasses.has('fade-left'), false);
+    assert.equal(tabClasses.has('fade-right'), true);
+    assert.equal(prevBtn.hidden, true);
+    assert.equal(nextBtn.hidden, false);
+    assert.equal(track.hidden, false);
+    assert.equal(thumb.style.width, '50.0%');
+    assert.equal(thumb.style.left, '0.0%');
+
+    // Stepping right scrolls smoothly when reduced motion is off, reveals left stepper.
+    ui._stepCodexTabScroll(1);
+    assert.equal(smoothCalls, 1, 'uses smooth scroll when reduced motion is off');
+    assert.ok(scrollLeft > 0, 'scrollLeft advances on step right');
+    assert.equal(prevBtn.hidden, false, 'left stepper appears after scrolling right');
+
+    // Stepping to right limit under prefers-reduced-motion uses direct scrollLeft and recovers focus from hiding #codexTabNext.
+    globalThis.matchMedia = () => ({ matches: true });
+    globalThis.document.activeElement = nextBtn;
+    events.length = 0;
+    ui._stepCodexTabScroll(1);
+    assert.equal(smoothCalls, 1, 'respects prefers-reduced-motion without smooth scrollTo');
+    assert.equal(scrollLeft, 288, 'reaches right scroll limit');
+    assert.equal(nextBtn.hidden, true, 'right stepper hides at right limit');
+    assert.equal(globalThis.document.activeElement, prevBtn, 'focus moves to visible opposite stepper before hiding nextBtn');
+    assert.ok(
+      events.indexOf('codexTabPrev.focus(true)') < events.indexOf('codexTabNext.hidden=true'),
+      `focus must transfer before hiding codexTabNext: ${events.join(', ')}`,
+    );
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.window = origWin;
+    globalThis.matchMedia = origMatchMedia;
   }
 }
 
