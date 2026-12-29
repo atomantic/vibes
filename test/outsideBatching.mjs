@@ -90,6 +90,56 @@ const isVisibleInTree = (obj) => {
   assert.equal(glassMats.size, 1, 'chimes share one glass material');
   assert.equal(beadMats.size, 1, 'chime beads share one bead material');
 
+  // Batched moving layer-1 ink outlines for all 7 swinging quartz chimes.
+  const crownDirectInks = chimetree.crown.children.filter((o) => o.isLineSegments);
+  assert.equal(crownDirectInks.length, 1, 'chimetree.crown carries 1 batched moving chime ink LineSegments');
+  const chimeInks = crownDirectInks[0];
+  assert.equal(chimeInks.layers.mask, 2, 'batched chime ink stays on layer 1');
+  assert.ok(chimeInks.material?.isLineBasicMaterial, 'batched chime ink uses LineBasicMaterial');
+  assert.equal(chimeInks.material.color.getHex(), 0x1c1410, 'batched chime ink preserves #1c1410 color');
+  assert.ok(
+    chimeInks.geometry.boundingSphere && chimeInks.geometry.boundingSphere.radius >= 2.0,
+    'batched chime ink geometry has a swing bounding sphere',
+  );
+
+  // Build exact pre-batching per-chime EdgesGeometry(chimeGeo, 24) references
+  // and verify vertex-for-vertex transform parity at rest, mid-swing, and reset.
+  const refChimeEdges = chimetree.chimes.map((cp) => {
+    const refGeo = new THREE.CylinderGeometry(0.085, 0.155, cp.drop, 10);
+    refGeo.translate(0, -0.10 - cp.drop / 2, 0);
+    const edges = new THREE.EdgesGeometry(refGeo, 24);
+    const arr = new Float32Array(edges.attributes.position.array);
+    refGeo.dispose();
+    edges.dispose();
+    return arr;
+  });
+  const totalRefVerts = refChimeEdges.reduce((sum, arr) => sum + arr.length / 3, 0);
+  const inkPosAttr = chimeInks.geometry.attributes.position;
+  assert.equal(inkPosAttr.count, totalRefVerts, 'batched chime ink matches total vertex count of all 7 EdgesGeometry(chimeGeo, 24) outlines');
+
+  const tmpVert = new THREE.Vector3();
+  const assertChimeInkParity = (phase) => {
+    const actual = inkPosAttr.array;
+    let offset = 0;
+    let maxErr = 0;
+    for (let i = 0; i < chimetree.chimes.length; i++) {
+      const cp = chimetree.chimes[i];
+      cp.pivot.updateMatrix();
+      const ref = refChimeEdges[i];
+      for (let k = 0; k < ref.length; k += 3) {
+        tmpVert.set(ref[k], ref[k + 1], ref[k + 2]).applyMatrix4(cp.pivot.matrix);
+        const ex = Math.abs(actual[offset + k] - tmpVert.x);
+        const ey = Math.abs(actual[offset + k + 1] - tmpVert.y);
+        const ez = Math.abs(actual[offset + k + 2] - tmpVert.z);
+        maxErr = Math.max(maxErr, ex, ey, ez);
+      }
+      offset += ref.length;
+    }
+    assert.ok(maxErr < 1e-5, `chime ink geometry/transform parity (${phase}): maxErr=${maxErr}`);
+  };
+  assertChimeInkParity('rest');
+  const restInkSnapshot = new Float32Array(inkPosAttr.array);
+
   const restGlassR = chimetree.chimes[0].glassMat.emissive.r;
   const before = new THREE.Matrix4();
   const after = new THREE.Matrix4();
@@ -101,11 +151,18 @@ const isVisibleInTree = (obj) => {
   assert.ok(!before.equals(after), 'chimetree update advances chime instance matrices');
   const maxSway = chimetree.chimes.reduce((m, cp) => Math.max(m, Math.abs(cp.pivot.rotation.z)), 0);
   assert.ok(maxSway > 0.05, 'chimetree pulse widens pivot sway');
+  let maxInkMove = 0;
+  for (let k = 0; k < restInkSnapshot.length; k++) {
+    maxInkMove = Math.max(maxInkMove, Math.abs(inkPosAttr.array[k] - restInkSnapshot[k]));
+  }
+  assert.ok(maxInkMove > 0.05, 'batched chime ink vertices move with swinging chimes');
+  assertChimeInkParity('swinging');
   assert.ok(chimetree.chimes[0].glassMat.emissive.r > restGlassR, 'shared chime glass emissive brightens on flare');
 
   chimetree.reset();
   assert.ok(chimetree.chimes.every((cp) => cp.pivot.rotation.z === 0 && cp.pivot.rotation.x === 0), 'chimetree reset zeroes pivot rotations');
   assert.ok(Math.abs(chimetree.chimes[0].glassMat.emissive.r - restGlassR) < 1e-6, 'chimetree reset restores glass emissive');
+  assertChimeInkParity('reset');
 }
 
 // 3. Vertex-emissive toon quadrant batches preserve shader + bloom glow mask.

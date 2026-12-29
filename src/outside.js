@@ -4786,7 +4786,20 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   chimePins.boundingSphere = chimeSwingSphere.clone();
   chimeBodies.boundingSphere = chimeSwingSphere.clone();
   chimeBeads.boundingSphere = chimeSwingSphere.clone();
-  crownGroup.add(chimePins, chimeBodies, chimeBeads);
+  // Batch all seven swinging chimes' layer-1 ink outlines into one dynamic
+  // LineSegments so the moving chimes keep their crisp ink edges in 1 draw call.
+  const chimeEdgeGeo = new THREE.EdgesGeometry(chimeBodyGeo, 24);
+  const chimeEdgeSrc = new Float32Array(chimeEdgeGeo.attributes.position.array);
+  chimeEdgeGeo.dispose();
+  const chimeInkPositions = new Float32Array(chimeEdgeSrc.length * 7);
+  const chimeInkGeo = new THREE.BufferGeometry();
+  const chimeInkPosAttr = new THREE.BufferAttribute(chimeInkPositions, 3);
+  chimeInkPosAttr.setUsage(THREE.DynamicDrawUsage);
+  chimeInkGeo.setAttribute('position', chimeInkPosAttr);
+  chimeInkGeo.boundingSphere = chimeSwingSphere.clone();
+  const chimeInks = new THREE.LineSegments(chimeInkGeo, chimeInkMat);
+  chimeInks.layers.set(1);
+  crownGroup.add(chimePins, chimeBodies, chimeBeads, chimeInks);
   const chimePivots = [];
   for (let i = 0; i < 7; i++) {
     const ang = (i / 7) * Math.PI * 2;
@@ -4811,6 +4824,16 @@ export function buildOutside(scene, { mats, rng: r, props }) {
       chimeOffsetMat.compose(chimePosVec.set(0, -0.10, 0), chimeIdentQuat, chimeScaleVec.set(1, cp.drop, 1));
       chimeScratchMat.multiplyMatrices(cp.pivot.matrix, chimeOffsetMat);
       chimeBodies.setMatrixAt(i, chimeScratchMat);
+      const me = chimeScratchMat.elements;
+      const base = i * chimeEdgeSrc.length;
+      for (let k = 0; k < chimeEdgeSrc.length; k += 3) {
+        const x = chimeEdgeSrc[k];
+        const y = chimeEdgeSrc[k + 1];
+        const z = chimeEdgeSrc[k + 2];
+        chimeInkPositions[base + k] = me[0] * x + me[4] * y + me[8] * z + me[12];
+        chimeInkPositions[base + k + 1] = me[1] * x + me[5] * y + me[9] * z + me[13];
+        chimeInkPositions[base + k + 2] = me[2] * x + me[6] * y + me[10] * z + me[14];
+      }
       chimeOffsetMat.makeTranslation(0, -0.10 - cp.drop, 0);
       chimeScratchMat.multiplyMatrices(cp.pivot.matrix, chimeOffsetMat);
       chimeBeads.setMatrixAt(i, chimeScratchMat);
@@ -4818,6 +4841,7 @@ export function buildOutside(scene, { mats, rng: r, props }) {
     chimePins.instanceMatrix.needsUpdate = true;
     chimeBodies.instanceMatrix.needsUpdate = true;
     chimeBeads.instanceMatrix.needsUpdate = true;
+    chimeInkPosAttr.needsUpdate = true;
   };
   syncChimeInstances();
   chimeGroup.add(crownGroup);
