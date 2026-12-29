@@ -1052,6 +1052,52 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .ch-status { font-size: 10px; letter-spacing: 0.14em; color: var(--amber); }
 .chapter-card.done .ch-status { color: var(--teal); }
 .ch-hint { font-size: 11px; color: var(--muted); font-family: system-ui, -apple-system, sans-serif; margin-bottom: 8px; }
+.codex-tracker-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 10px; padding: 7px 11px; border-radius: 7px;
+  background: var(--bg); border: 1px solid var(--line);
+}
+.codex-tracker-text {
+  font-size: 10px; letter-spacing: 0.12em; color: var(--text); text-transform: uppercase;
+}
+.codex-tracker-help {
+  background: none; border: 0; padding: 0; color: var(--cyan); font: inherit; font-size: 10px;
+  letter-spacing: 0.08em; cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
+.codex-tracker-help:hover { color: var(--text-strong); }
+.codex-mc-tasks { gap: 6px; }
+.codex-mc-tasks li.codex-task-row {
+  align-items: stretch; gap: 6px;
+}
+.codex-mc-tasks .mc-task-btn {
+  align-items: center; gap: 8px; margin: 0; padding: 7px 10px;
+  background: rgba(16, 18, 30, 0.72); border: 1px solid var(--line); border-radius: 6px;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.codex-mc-tasks .mc-task-btn:hover {
+  background: rgba(142, 244, 255, 0.1); border-color: rgba(142, 244, 255, 0.42); color: var(--text-strong);
+}
+.codex-task-label { flex: 1 1 auto; min-width: 0; }
+.codex-task-hint-pill {
+  flex-shrink: 0; padding: 2px 7px; border-radius: 4px;
+  border: 1px solid rgba(142, 244, 255, 0.32); background: rgba(142, 244, 255, 0.08);
+  color: var(--cyan); font-family: ui-monospace, monospace; font-size: 9px; font-weight: 700; letter-spacing: 0.12em;
+}
+.codex-mc-tasks .mc-task-btn:hover .codex-task-hint-pill {
+  border-color: var(--cyan); background: rgba(142, 244, 255, 0.18);
+}
+.codex-task-pin {
+  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0 9px; border-radius: 6px; border: 1px solid rgba(245, 210, 122, 0.42);
+  background: rgba(245, 210, 122, 0.08); color: var(--amber);
+  font-family: ui-monospace, monospace; font-size: 9px; font-weight: 700; letter-spacing: 0.1em;
+  cursor: pointer; white-space: nowrap; transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.codex-task-pin:hover,
+.codex-task-pin.active {
+  background: rgba(245, 210, 122, 0.22); border-color: var(--amber); color: var(--text-strong);
+}
+.codex-task-pin:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .zone-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 6px; }
 .zone-chip {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -1119,6 +1165,9 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
   background: linear-gradient(180deg, rgba(22, 24, 38, 0.95) 0%, rgba(14, 13, 22, 0.95) 100%);
   border: 1px solid rgba(245, 210, 122, 0.5); border-radius: 10px; padding: 14px 16px;
   display: grid; gap: 10px;
+}
+.help-spotlight-signal {
+  border-color: rgba(142, 244, 255, 0.5);
 }
 .help-spot-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .help-spot-kicker { font-size: 10px; letter-spacing: 0.18em; color: var(--amber); font-weight: 700; }

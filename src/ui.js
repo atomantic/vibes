@@ -1,4 +1,5 @@
 import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
+import { STAR_SYSTEMS } from './worldData.js';
 import { SYNTH_CHANNELS } from './toys.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
@@ -78,6 +79,88 @@ const FORMAT = {
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
 const STORAGE_KEY = 'lilac-frontier-settings-v1';
+const HOME_SYSTEM_NAME = STAR_SYSTEMS.find((s) => s.id === 'solis-iv')?.name || 'Solis-IV (Serath)';
+const LAST_LIGHT_SIGNAL_COUNT = 5;
+
+export function getTaskPinId(task) {
+  return task?.guide?.waypoint || task?.guide?.actions?.find((a) => a.pin)?.pin || null;
+}
+
+export function resolveActiveMission(missionState, op = null, survey = null) {
+  if (survey) {
+    const count = survey.count ?? 0;
+    const total = survey.total ?? 0;
+    const pct = total > 0 ? (100 * count) / total : 0;
+    return {
+      mode: 'survey',
+      badge: `FIRST CHOIR ${count}/${total}`,
+      kicker: `FIRST CHOIR  /  ${count} OF ${total}`,
+      title: survey.name || 'First Choir Survey',
+      objective: survey.objective || '',
+      progressPct: pct,
+      trackerSummary: `FIRST CHOIR · ${(survey.name || 'SURVEY').toUpperCase()} (${count}/${total})`,
+      trackingSignal: false,
+      finaleReady: false,
+      allDone: false,
+      helpContext: { mode: 'survey', survey, op: null },
+    };
+  }
+  if (op?.tracking) {
+    const receivedCount = op.received?.length ?? 0;
+    const next = op.next || {};
+    const title = next.title || 'Last Light';
+    return {
+      mode: 'lastLight',
+      badge: `LAST LIGHT ${receivedCount}/${LAST_LIGHT_SIGNAL_COUNT}`,
+      kicker: `LAST LIGHT  /  ${receivedCount} OF ${LAST_LIGHT_SIGNAL_COUNT}`,
+      title,
+      objective: next.objective || '',
+      hint: next.hint || '',
+      place: next.place || '',
+      receivedCount,
+      totalSignals: LAST_LIGHT_SIGNAL_COUNT,
+      progressPct: receivedCount * 20,
+      trackerSummary: `LAST LIGHT · ${title.toUpperCase()} (${receivedCount}/${LAST_LIGHT_SIGNAL_COUNT})`,
+      trackingSignal: true,
+      finaleReady: false,
+      allDone: false,
+      helpContext: { mode: 'lastLight', survey: null, op },
+    };
+  }
+  if (!missionState) return null;
+  const ch = missionState.active;
+  const badge = missionState.allDone
+    ? '★ COMPLETE'
+    : missionState.finaleReady
+      ? '★ FINALE READY'
+      : `CH ${ch.num}/${missionState.totalChapters}`;
+  const kicker = missionState.allDone
+    ? 'EXPEDITION COMPLETE'
+    : missionState.finaleReady
+      ? 'FINAL OBJECTIVE · BRIDGE'
+      : `CHAPTER ${ch.num} OF ${missionState.totalChapters}`;
+  const title = missionState.allDone ? 'Serath Aurora Awake' : ch.title;
+  const progressPct = missionState.allDone
+    ? 100
+    : Math.round(((missionState.completedCount + ch.doneCount / Math.max(1, ch.totalCount)) / missionState.totalChapters) * 100);
+  const trackerSummary = missionState.allDone
+    ? 'EXPEDITION COMPLETE · SERATH AURORA AWAKE'
+    : missionState.finaleReady
+      ? `FINAL OBJECTIVE · ${ch.title.toUpperCase()}`
+      : `CHAPTER ${ch.num} OF ${missionState.totalChapters} · ${ch.title.toUpperCase()}`;
+  return {
+    mode: 'campaign',
+    badge,
+    kicker,
+    title,
+    progressPct,
+    trackerSummary,
+    trackingSignal: false,
+    finaleReady: Boolean(missionState.finaleReady),
+    allDone: Boolean(missionState.allDone),
+    helpContext: { mode: 'campaign', survey: null, op: null },
+  };
+}
 const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
 
 const ZONE_GO_MAP = {
@@ -464,7 +547,7 @@ export class UI {
     this.missionBtn?.setAttribute('aria-expanded', String(!!this.missionCard && !this.missionCard.hidden));
     bindClick('missionBtn', () => this.toggleMissionCard());
     bindClick('mcCollapse', () => this.toggleMissionCard(false));
-    bindClick('mcHelp', () => this.trackingSignal ? this.openReceiver() : this.toggleHelp(true));
+    bindClick('mcHelp', () => this.toggleHelp(true));
     bindClick('mcReceiver', () => this.openReceiver());
     bindClick('mcOpenCodex', () => { this.setCodexTab('missions'); this.toggleCodex(true); });
     bindClick('openHelpPanel', () => this.toggleHelp(true));
@@ -1293,8 +1376,9 @@ export class UI {
     this._notifyModal();
   }
 
-  renderHelp(missionState, { zone = '', mode = 'walk', aboard = false, shuttleDocked = false, codex = null, survey = null } = {}) {
+  renderHelp(missionState, { zone = '', mode = 'walk', aboard = false, shuttleDocked = false, codex = null, survey = this._activeMissionSurvey ?? null, op = this._activeMissionOp ?? null } = {}) {
     if (!this.helpBody || !missionState) return;
+    const active = resolveActiveMission(missionState, op, survey);
     const ch = missionState.active;
     let task = null;
     if (!missionState.allDone) {
@@ -1306,6 +1390,7 @@ export class UI {
     let spotlightHtml = '';
     if (missionState.allDone) {
       const sum = codex?.summary?.();
+      const totalLogs = sum ? sum.totalLogs : Object.keys(CREW_LOGS).length;
       spotlightHtml = `
         <div class="help-spotlight">
           <div class="help-spot-top">
@@ -1317,7 +1402,7 @@ export class UI {
           </div>
           <ol class="help-steps">
             <li>Scan any remaining Serath crystal clusters (${sum ? `${sum.crystalTypes}/${sum.totalCrystalTypes} species` : '5 species'}) — press Q outdoors to ping them.</li>
-            <li>Collect all ${sum ? `${sum.logs}/${sum.totalLogs}` : '5'} Crew Logs &amp; Black-Box entries and fly through all ${sum ? `${sum.gates}/${sum.totalGates}` : '6'} Orbital Belt Gates.</li>
+            <li>Collect all ${sum ? `${sum.logs}/${sum.totalLogs}` : totalLogs} Crew Logs &amp; Field Archives and fly through all ${sum ? `${sum.gates}/${sum.totalGates}` : '6'} Orbital Belt Gates.</li>
             <li>Beat your Grav-Orb high score, set a faster Rover Circuit lap, or replay the Aurora resonance pulse from the Bridge!</li>
           </ol>
           <div class="help-actions">
@@ -1364,16 +1449,32 @@ export class UI {
     }
 
     // Away from Serath the campaign goal is out of reach until the ship is home.
-    const surveyBlock = survey ? `
+    const surveyBlock = active?.mode === 'survey' ? `
       <div class="help-spotlight">
         <div>
           <div class="help-spot-kicker">FIRST CHOIR SURVEY</div>
           <div class="help-spot-title">${survey.name}</div>
         </div>
         <div class="help-spot-ctx">${survey.objective}</div>
-        <div class="help-spot-where">To go home, open Galaxy, choose Serath System and jump.</div>
+        <div class="help-spot-where">To go home, open Galaxy, choose ${HOME_SYSTEM_NAME} and jump.</div>
         <div class="help-actions">
           <button class="btn accent" data-help-cmd="galaxy" type="button">Open Galaxy</button>
+        </div>
+      </div>` : '';
+
+    const lastLightBlock = active?.mode === 'lastLight' ? `
+      <div class="help-spotlight help-spotlight-signal">
+        <div class="help-spot-top">
+          <div>
+            <div class="help-spot-kicker">LAST LIGHT · ${active.receivedCount} OF ${active.totalSignals} SIGNALS</div>
+            <div class="help-spot-title">${active.title}</div>
+            ${active.place ? `<div class="help-spot-where">Location: ${active.place}</div>` : ''}
+          </div>
+        </div>
+        <div class="help-spot-ctx"><strong>Current signal:</strong> ${active.objective}</div>
+        ${active.hint ? `<div class="help-spot-where">${this.words(active.hint)}</div>` : ''}
+        <div class="help-actions">
+          <button class="btn accent" data-help-cmd="receiver" type="button">Open Last Light Receiver</button>
         </div>
       </div>` : '';
 
@@ -1383,6 +1484,7 @@ export class UI {
       : getHelpControlRows(isTouch ? 'touch' : 'keyboard');
     const html = `
       ${surveyBlock}
+      ${lastLightBlock}
       ${this.words(spotlightHtml)}
       <div class="codex-sec">
         <h3>Boarding Vehicles &amp; Orbital Travel</h3>
@@ -1457,6 +1559,7 @@ export class UI {
         this.toggleHelp(false);
         if (cmd === 'synth') this.toggleSynth(true);
         else if (cmd === 'codex') { this.setCodexTab('missions'); this.toggleCodex(true); }
+        else if (cmd === 'receiver') this.openReceiver();
         else if (cmd === 'radar') this.handlers.onScanPulse?.();
         else if (cmd === 'galaxy') this.openHub('galaxy');
       });
@@ -1559,67 +1662,52 @@ export class UI {
   }
 
   renderMission(state, op, survey) {
-    if (!state) return;
+    const active = resolveActiveMission(state, op, survey);
+    if (!active) return;
+    this._activeMission = active;
+    this._activeMissionOp = op || null;
+    this._activeMissionSurvey = survey || null;
     if (this.missionBadge) {
-      this.missionBadge.textContent = state.allDone
-        ? '★ COMPLETE'
-        : state.finaleReady
-          ? '★ FINALE READY'
-          : `CH ${state.active.num}/${state.totalChapters}`;
+      this.missionBadge.textContent = active.badge;
     }
     if (this.missionBtn) {
-      this.missionBtn.classList.toggle('ready', state.finaleReady || state.allDone);
+      this.missionBtn.classList.toggle('ready', active.finaleReady || active.allDone);
     }
     if (!this.missionCard) return;
-    this.trackingSignal = !survey && Boolean(op?.tracking);
-    this.missionCard.classList.toggle('tracking-signal', this.trackingSignal);
-    this.missionCard.classList.toggle('finale-ready', !survey && !op?.tracking && state.finaleReady);
-    this.missionCard.classList.toggle('completed', !survey && !op?.tracking && state.allDone);
-    if (survey) {
-      this.mcKicker.textContent = `FIRST CHOIR  /  ${survey.count} OF ${survey.total}`;
-      this.mcTitle.textContent = survey.name;
-      this.mcBarFill.style.width = `${100 * survey.count / survey.total}%`;
+    this.trackingSignal = active.trackingSignal;
+    this.missionCard.classList.toggle('tracking-signal', active.trackingSignal);
+    this.missionCard.classList.toggle('finale-ready', active.finaleReady);
+    this.missionCard.classList.toggle('completed', active.allDone);
+    if (this.mcKicker) this.mcKicker.textContent = active.kicker;
+    if (this.mcTitle) this.mcTitle.textContent = active.title;
+    if (this.mcBarFill) this.mcBarFill.style.width = `${active.progressPct}%`;
+    if (!this.mcTasks) return;
+    if (active.mode === 'survey') {
       this.mcTasks.innerHTML = '<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span></span></button></li>';
-      this.mcTasks.querySelector('span:last-child').textContent = survey.objective;
+      this.mcTasks.querySelector('span:last-child').textContent = active.objective;
       this.mcTasks.querySelector('button').onclick = () => this.openHub('galaxy');
       return;
     }
-    if (op?.tracking) {
-      this.mcKicker.textContent = `LAST LIGHT  /  ${op.received.length} OF 5`;
-      this.mcTitle.textContent = op.next.title;
-      this.mcBarFill.style.width = `${op.received.length * 20}%`;
-      this.mcTasks.innerHTML = `<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span>${op.next.objective}</span></button></li>`;
+    if (active.mode === 'lastLight') {
+      this.mcTasks.innerHTML = '<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span></span></button></li>';
+      this.mcTasks.querySelector('span:last-child').textContent = active.objective;
       this.mcTasks.querySelector('button').onclick = () => this.openReceiver();
       return;
     }
 
     const ch = state.active;
-    if (this.mcKicker) {
-      this.mcKicker.textContent = state.allDone
-        ? 'EXPEDITION COMPLETE'
-        : state.finaleReady
-          ? 'FINAL OBJECTIVE · BRIDGE'
-          : `CHAPTER ${ch.num} OF ${state.totalChapters}`;
-    }
-    if (this.mcTitle) this.mcTitle.textContent = state.allDone ? 'Serath Aurora Awake' : ch.title;
-    if (this.mcBarFill) {
-      const pct = state.allDone ? 100 : Math.round(((state.completedCount + ch.doneCount / Math.max(1, ch.totalCount)) / state.totalChapters) * 100);
-      this.mcBarFill.style.width = `${pct}%`;
-    }
-    if (this.mcTasks) {
-      this.mcTasks.innerHTML = ch.tasks.map((t) => {
-        const inner = `
-          <span class="mc-ico">${t.done ? '✓' : '○'}</span>
-          <span>${this.words(t.label)}</span>
-          ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}`;
-        return t.done
-          ? `<li class="done" data-task-id="${t.id}">${inner}</li>`
-          : `<li data-task-id="${t.id}"><button type="button" class="mc-task-btn" data-task-id="${t.id}" title="Click for step-by-step hint">${inner}</button></li>`;
-      }).join('');
-      this.mcTasks.querySelectorAll('.mc-task-btn').forEach((btn) => {
-        btn.addEventListener('click', () => this.toggleHelp(true, btn.getAttribute('data-task-id')));
-      });
-    }
+    this.mcTasks.innerHTML = ch.tasks.map((t) => {
+      const inner = `
+        <span class="mc-ico">${t.done ? '✓' : '○'}</span>
+        <span>${this.words(t.label)}</span>
+        ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}`;
+      return t.done
+        ? `<li class="done" data-task-id="${t.id}">${inner}</li>`
+        : `<li data-task-id="${t.id}"><button type="button" class="mc-task-btn" data-task-id="${t.id}" title="Click for step-by-step hint">${inner}</button></li>`;
+    }).join('');
+    this.mcTasks.querySelectorAll('.mc-task-btn').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleHelp(true, btn.getAttribute('data-task-id')));
+    });
   }
 
   setCodexTab(tab) {
@@ -2032,6 +2120,12 @@ export class UI {
       return;
     }
     if (this.codexTab === 'missions' && missionState) {
+      const active = this._activeMission || resolveActiveMission(missionState, this._activeMissionOp, this._activeMissionSurvey);
+      const trackerStrip = active ? `
+        <div class="codex-tracker-strip">
+          <span class="codex-tracker-text">ACTIVE TRACKER: ${active.trackerSummary}</span>
+          <button type="button" class="codex-tracker-help" data-codex-help="1">Open Step-by-Step Help (?)</button>
+        </div>` : '';
       const chHtml = missionState.chapters.map((ch) => {
         if (ch.locked) return `<div class="chapter-card">
           <div class="ch-top">
@@ -2041,27 +2135,60 @@ export class UI {
           <div class="ch-hint">Finish Chapter ${ch.num - 1} to unlock.</div>
         </div>`;
         const cls = ch.done ? 'done' : (ch.id === missionState.active.id ? 'active' : '');
-        const tasksHtml = ch.tasks.map((t) => `
-          <li class="${t.done ? 'done' : ''}">
-            <span class="mc-ico">${t.done ? '✓' : '○'}</span>
-            <span>${this.words(t.label)}</span>
-            ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}
-          </li>`).join('');
+        const tasksHtml = ch.tasks.map((t) => {
+          if (t.done) {
+            return `<li class="done" data-task-id="${t.id}">
+              <span class="mc-ico">✓</span>
+              <span>${this.words(t.label)}</span>
+              ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}
+            </li>`;
+          }
+          const pinId = getTaskPinId(t);
+          const isPinned = Boolean(pinId && codex.pinnedWaypoint === pinId);
+          return `<li class="codex-task-row" data-task-id="${t.id}">
+            <button type="button" class="mc-task-btn" data-task-id="${t.id}" title="Open step-by-step hint">
+              <span class="mc-ico">○</span>
+              <span class="codex-task-label">${this.words(t.label)}</span>
+              ${t.progress ? `<span class="mc-prog">${t.progress}</span>` : ''}
+              <span class="codex-task-hint-pill" aria-hidden="true">HINT</span>
+            </button>
+            ${pinId ? `<button type="button" class="codex-task-pin${isPinned ? ' active' : ''}" data-pin-task="${t.id}" data-codex-pin="${pinId}" aria-pressed="${isPinned}" title="${isPinned ? 'Unpin compass waypoint' : 'Pin compass waypoint'}">${isPinned ? '★ PINNED' : '★ PIN'}</button>` : ''}
+          </li>`;
+        }).join('');
         return `<div class="chapter-card ${cls}">
           <div class="ch-top">
             <div class="ch-name">Chapter ${ch.num}: ${ch.title}</div>
             <div class="ch-status">${ch.done ? '✓ COMPLETE' : `${ch.doneCount}/${ch.totalCount}`}</div>
           </div>
           <div class="ch-hint">${this.words(ch.hint)}</div>
-          <ul class="mc-tasks">${tasksHtml}</ul>
+          <ul class="mc-tasks codex-mc-tasks">${tasksHtml}</ul>
         </div>`;
       }).join('');
       this.codexBody.innerHTML = `
         <div class="codex-sec">
           <h3>Operation Harmonic Dawn (${missionState.completedCount}/${missionState.totalChapters} Chapters)</h3>
+          ${trackerStrip}
           <div style="display:grid;gap:10px">${chHtml}</div>
         </div>
       `;
+      this.codexBody.querySelector('[data-codex-help]')?.addEventListener('click', () => {
+        this.toggleCodex(false);
+        this.toggleHelp(true);
+      });
+      this.codexBody.querySelectorAll('.mc-task-btn[data-task-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const taskId = btn.getAttribute('data-task-id');
+          this.toggleCodex(false);
+          this.toggleHelp(true, taskId);
+        });
+      });
+      this.codexBody.querySelectorAll('[data-codex-pin]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const wpId = btn.getAttribute('data-codex-pin');
+          if (onPin) onPin(wpId);
+          else this.handlers.onPinWaypoint?.(wpId);
+        });
+      });
       return;
     }
 

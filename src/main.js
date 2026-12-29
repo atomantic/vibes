@@ -2553,7 +2553,8 @@ function renderHelpState() {
     aboard: Boolean(camera && camera.position.y > ABOARD_AT),
     shuttleDocked: Boolean(shuttle?.docked),
     codex,
-    survey: fieldSurvey?.card,
+    survey: fieldSurvey?.card ?? null,
+    op: getLastLightOp(),
   });
 }
 
