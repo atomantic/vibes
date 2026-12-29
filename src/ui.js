@@ -625,6 +625,10 @@ export class UI {
       handlers.onResetPos?.();
     });
     this.outsideBtn = this.$('outsideView');
+    this.outsideHint = this.$('outsideViewHint');
+    this._outsideState = null;
+    this.skillFeedback = this.$('skillFeedback');
+    this._skillRejectTimer = null;
     this.outsideBtn?.addEventListener('click', (e) => {
       if (e.detail > 0) this.outsideBtn.blur();
       handlers.onOutside?.();
@@ -2506,12 +2510,66 @@ export class UI {
     this.photoCount.textContent = `${count} ${count === 1 ? 'PHOTO' : 'PHOTOS'}`;
   }
 
-  setOutsideState(enabled, active) {
+  setOutsideState(enabled, active, disabledReason = '') {
     if (!this.outsideBtn) return;
     const wantDisabled = !enabled;
-    if (this.outsideBtn.disabled !== wantDisabled) this.outsideBtn.disabled = wantDisabled;
     const label = active ? 'Back inside' : 'Outside view';
+    const hint = wantDisabled ? (disabledReason || 'Available while walking aboard the Shearwater.') : '';
+    const prev = this._outsideState;
+    if (prev && prev.disabled === wantDisabled && prev.label === label && prev.hint === hint) return;
+    this._outsideState = { disabled: wantDisabled, label, hint };
+    if (this.outsideBtn.disabled !== wantDisabled) this.outsideBtn.disabled = wantDisabled;
     if (this.outsideBtn.textContent !== label) this.outsideBtn.textContent = label;
+    if (wantDisabled) {
+      if (this.outsideBtn.title !== hint) this.outsideBtn.title = hint;
+    } else if (this.outsideBtn.title || this.outsideBtn.getAttribute?.('title')) {
+      if (this.outsideBtn.removeAttribute) this.outsideBtn.removeAttribute('title');
+      else this.outsideBtn.title = '';
+    }
+    if (this.outsideHint) {
+      if (this.outsideHint.hidden !== !wantDisabled) this.outsideHint.hidden = !wantDisabled;
+      if (hint && this.outsideHint.textContent !== hint) this.outsideHint.textContent = hint;
+    }
+  }
+
+  showSkillFeedback(message, { skillId = '' } = {}) {
+    if (this.skillFeedback) {
+      const text = message ? String(message) : '';
+      this.skillFeedback.textContent = text;
+      this.skillFeedback.hidden = !text;
+    }
+    if (this._skillRejectTimer) {
+      clearTimeout(this._skillRejectTimer);
+      this._skillRejectTimer = null;
+    }
+    const grid = this.$('skillTreeGrid');
+    if (!grid) return;
+    const nodes = Array.from(grid.querySelectorAll('.skill-node'));
+    for (const el of nodes) el.classList.remove('is-rejected');
+    if (!skillId) return;
+    const target = nodes.find((el) => el.dataset?.skillId === skillId);
+    if (!target) return;
+    void target.offsetWidth;
+    target.classList.add('is-rejected');
+    this._skillRejectTimer = setTimeout(() => {
+      target.classList.remove('is-rejected');
+      this._skillRejectTimer = null;
+    }, 450);
+  }
+
+  clearSkillFeedback() {
+    if (this._skillRejectTimer) {
+      clearTimeout(this._skillRejectTimer);
+      this._skillRejectTimer = null;
+    }
+    if (this.skillFeedback) {
+      this.skillFeedback.textContent = '';
+      this.skillFeedback.hidden = true;
+    }
+    const grid = this.$('skillTreeGrid');
+    if (grid) {
+      grid.querySelectorAll('.skill-node.is-rejected').forEach((el) => el.classList.remove('is-rejected'));
+    }
   }
 
   resetTouchButtons() {
@@ -2882,6 +2940,7 @@ export class UI {
         });
       }
     }
+    this._syncHubBodyFade?.();
   }
 
   setCockpitHud(data) {
@@ -3151,6 +3210,8 @@ export class UI {
           this._syncHubBodyFade();
         });
       }
+    } else {
+      this.clearSkillFeedback();
     }
     this._syncHubExpanded();
     this._notifyModal();

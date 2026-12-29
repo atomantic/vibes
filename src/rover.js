@@ -3,7 +3,7 @@ import { Builder } from './builder.js';
 
 // Six-wheel surface rover. Local +x is forward. Wheels are separate meshes so
 // they can spin; everything else is merged.
-export function buildRover(scene, mats, at) {
+export function buildRover(scene, mats, at, { lightPool = null } = {}) {
   const b = new Builder();
   b.box(3.6, 0.5, 1.9, mats.hull, 0, 0.95, 0);
   b.box(3.0, 0.12, 2.3, mats.hullDark, 0, 0.65, 0);
@@ -100,11 +100,25 @@ export function buildRover(scene, mats, at) {
     beam.layers.set(1);
     headlights.add(beam);
   }
-  // Outside the hidden beam group and dark until switched on: a change in the
-  // number of visible lights rebuilds every lit shader mid-frame.
-  const headLight = new THREE.PointLight(0xfff1d2, 0, 26, 1.8);
-  headLight.position.set(5.5, 1.4, 0);
-  group.add(headLight);
+  // Registered in the global PointLight pool when available so toggling headlights
+  // never changes NUM_POINT_LIGHTS or rebuilds lit shaders mid-frame.
+  let headLight;
+  if (lightPool) {
+    headLight = lightPool.register({
+      position: [5.5, 1.4, 0],
+      color: 0xfff1d2,
+      intensity: 0,
+      distance: 26,
+      decay: 1.8,
+      priority: 8,
+      parent: group,
+      snap: true,
+    });
+  } else {
+    headLight = new THREE.PointLight(0xfff1d2, 0, 26, 1.8);
+    headLight.position.set(5.5, 1.4, 0);
+    group.add(headLight);
+  }
   headlights.visible = false;
   group.add(headlights);
 
