@@ -114,6 +114,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     }
     throw new Error(`lifecycle: timed out waiting for ${label}`);
   };
+  const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
+    let left = ${count};
+    const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  })`);
   const boot = async (url = baseUrl) => {
     const nav = await cdp.send('Page.navigate', { url });
     if (nav.errorText) throw new Error(`lifecycle navigation failed: ${nav.errorText}`);
@@ -196,6 +201,55 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   await click('titleHow');
   await ev(`document.getElementById('titleClose').dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }))`);
   check('lifecycle: Escape hides Controls', !(await ev(`document.getElementById('titleScreen').classList.contains('show-controls')`)));
+
+  // Short-landscape Title Controls: focus lands on #titleControls, keyboard scrolls the inner table, Tab reaches Close, Escape closes.
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 667, height: 375, deviceScaleFactor: 1, mobile: false });
+    await waitFor(`innerWidth === 667 && innerHeight === 375`, 'Title Controls viewport to resize to 667×375');
+    await waitForFrames();
+    await click('titleHow');
+    const titleTable = `document.getElementById('titleControls')`;
+    check('lifecycle: Title Controls focuses #titleControls at top on short landscape',
+      await ev(`document.getElementById('titleScreen').classList.contains('show-controls')
+        && document.getElementById('titleScreen').scrollTop === 0
+        && ${titleTable}.scrollTop === 0
+        && ${titleTable}.scrollHeight > ${titleTable}.clientHeight`) && (await focused()) === 'titleControls',
+      await focused());
+    for (const code of ['ArrowDown', 'PageDown']) {
+      const before = await ev(`(() => {
+        const region = ${titleTable}, other = document.getElementById('titleScreen');
+        const state = { top: region.scrollTop, other: other.scrollTop,
+          max: region.scrollHeight - region.clientHeight, height: region.clientHeight };
+        window.__titleKeyScroll = null;
+        region.addEventListener('keydown', (e) => {
+          window.__titleKeyScroll = { key: e.key, trusted: e.isTrusted, prevented: e.defaultPrevented,
+            top: region.scrollTop, other: other.scrollTop, focus: document.activeElement?.id };
+        }, { once: true });
+        return state;
+      })()`);
+      await key(code);
+      const after = await ev('window.__titleKeyScroll');
+      const step = code === 'ArrowDown' ? 40 : Math.max(1, before.height - 40);
+      const expected = Math.min(before.max, before.top + step);
+      check(`lifecycle: ${code} scrolls #titleControls with focus preserved at 667×375`,
+        before.top === 0 && expected > 0 && after?.key === code && after.trusted && after.prevented
+          && after.top === expected && after.other === before.other && after.focus === 'titleControls'
+          && (await focused()) === 'titleControls',
+        JSON.stringify({ before, after, expected }));
+      await ev(`${titleTable}.scrollTop = 0`);
+      await waitFor(`${titleTable}.scrollTop === 0`, `reset #titleControls before next key at 667×375`);
+      await waitForFrames();
+    }
+    await key('Tab');
+    check('lifecycle: Tab reaches #titleClose from #titleControls at 667×375', (await focused()) === 'titleClose', await focused());
+    await key('Escape');
+    check('lifecycle: Escape closes Title Controls and returns focus to #titleHow at 667×375',
+      !(await ev(`document.getElementById('titleScreen').classList.contains('show-controls')`)) && (await focused()) === 'titleHow',
+      await focused());
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await waitForFrames();
+  }
 
   // Focus management on the Title (issue #165): focus starts inside, Tab wraps, arrows reach the GitHub link.
   check('lifecycle: Title keeps focus after its Controls overlay closes', await focusIn('titleScreen'), await focused());
@@ -398,11 +452,6 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   await click('panelClose');
 
   // Modal focus in the world (issue #165): entry, wrap, and restoration on close.
-  const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
-    let left = ${count};
-    const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
-    requestAnimationFrame(step);
-  })`);
   const readCodexState = () => ev(`(() => {
     const modal = document.getElementById('codexModal');
     const body = document.getElementById('codexBody');
@@ -1375,27 +1424,34 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       JSON.stringify(afterResume));
   }
 
-  await ev(`(() => {
-    if (!window.__lilac.menu.titleOpen) window.__lilac.openTitle();
-    localStorage.clear();
-    sessionStorage.clear();
-    localStorage.setItem(${JSON.stringify(CODEX_KEY)}, JSON.stringify({ zones: ['bay'] }));
-  })()`);
-  await boot();
-  const freshBayTitle = await ev(`({
-    continueHidden: document.getElementById('titleContinue')?.hidden,
-    newDisabled: document.getElementById('titleNew')?.disabled,
-    focusedId: document.activeElement?.id,
-    hasProgress: window.__lilac.codex.hasProgress(),
-    pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
-  })`);
-  check('lifecycle: fresh-bay {zones:[bay]} without saved position keeps Continue hidden and focuses New',
-    freshBayTitle.continueHidden === true
-    && freshBayTitle.newDisabled === false
-    && freshBayTitle.focusedId === 'titleNew'
-    && freshBayTitle.hasProgress === false
-    && freshBayTitle.pos === null,
-    JSON.stringify(freshBayTitle));
+  for (const opening of [
+    { label: 'fresh-bay', zone: 'bay' },
+    { label: 'vault-only', zone: 'cryo' },
+  ]) {
+    await ev(`(() => {
+      if (!window.__lilac.menu.titleOpen) window.__lilac.openTitle();
+      localStorage.clear();
+      sessionStorage.clear();
+      localStorage.setItem(${JSON.stringify(CODEX_KEY)}, JSON.stringify({ zones: [${JSON.stringify(opening.zone)}] }));
+    })()`);
+    await boot();
+    const openingTitle = await ev(`({
+      continueHidden: document.getElementById('titleContinue')?.hidden,
+      newDisabled: document.getElementById('titleNew')?.disabled,
+      focusedId: document.activeElement?.id,
+      opText: document.getElementById('titleOperation')?.textContent || '',
+      hasProgress: window.__lilac.codex.hasProgress(),
+      pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
+    })`);
+    check(`lifecycle: ${opening.label} {zones:[${opening.zone}]} without saved position keeps Continue hidden and focuses New`,
+      openingTitle.continueHidden === true
+      && openingTitle.newDisabled === false
+      && openingTitle.focusedId === 'titleNew'
+      && openingTitle.opText.includes('Combat start')
+      && openingTitle.hasProgress === false
+      && openingTitle.pos === null,
+      JSON.stringify(openingTitle));
+  }
 
   await ev('localStorage.clear(); sessionStorage.clear();');
   await boot();

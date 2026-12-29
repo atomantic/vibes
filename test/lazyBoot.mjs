@@ -436,3 +436,258 @@ function countTypes(root) {
   assert.deepEqual(hitValues, [instance]);
   console.log('PASS: createLazyLoader memoization, rejection reset, onHit, and isPending() verified');
 }
+
+// 9. Horizon textures are deferred during boot and baked incrementally in startWarmup,
+//    with synchronous flush on early exterior exit, orbital entry, or srMode speedrun start.
+{
+  const outsideSource = readFileSync(resolve(ROOT, 'src/outside.js'), 'utf8');
+  const lifeSource = readFileSync(resolve(ROOT, 'src/life.js'), 'utf8');
+
+  assert.match(
+    outsideSource,
+    /paintRidges\(\{\s*deferred:\s*true,/,
+    'src/outside.js must call paintRidges with { deferred: true }',
+  );
+  assert.match(
+    outsideSource,
+    /horizonStages:\s*\[ridgesBake\.bake\]/,
+    'src/outside.js must expose horizonStages on the returned world',
+  );
+  assert.match(
+    lifeSource,
+    /buildClouds\(r,\s*\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildClouds with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /buildVarrel\(\{\s*deferred:\s*true\s*\}\)/,
+    'src/life.js must call buildVarrel with { deferred: true }',
+  );
+  assert.match(
+    lifeSource,
+    /this\.horizonStages\s*=\s*this\.cosmicSky\.horizonStages/,
+    'LivingWorld must expose cosmicSky.horizonStages',
+  );
+
+  const warmupFn = mainSource.slice(
+    mainSource.indexOf('function startWarmup()'),
+    mainSource.indexOf('function finalizeStartup()'),
+  );
+  const horizonIdx = warmupFn.indexOf('...horizonStages');
+  const firstCompileIdx = warmupFn.indexOf("name: 'vault-compile'");
+  assert.ok(
+    horizonIdx !== -1 && firstCompileIdx !== -1 && horizonIdx < firstCompileIdx,
+    'startWarmup() must prepend horizonStages ahead of shader compile stages',
+  );
+
+  const orbitalStart = mainSource.indexOf('const orbitalLoader =');
+  const orbitalEnd = mainSource.indexOf('async function ensureAllSubsystems()');
+  assert.ok(orbitalStart >= 0 && orbitalEnd > orbitalStart, 'Expected orbitalLoader before ensureAllSubsystems');
+  const orbitalFn = mainSource.slice(orbitalStart, orbitalEnd);
+  assert.match(
+    orbitalFn,
+    /flushHorizonStages\(\);/,
+    'orbitalLoader / ensureOrbital() must flush horizon stages before orbital frames render',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(targetAboard \|\| dest === 'camp' \|\| dest === 'rover' \|\| dest === 'ship' \|\| dest === 'fly'\)\s*\{\s*flushHorizonStages\(\);\s*\}/,
+    'goTo() must flush horizon stages on exterior and orbital fast-travel',
+  );
+
+  assert.match(
+    mainSource,
+    /if\s*\(!exteriorTriggered && \(controls\.zone === 'airlock' \|\| inOpen\(\)\)\)\s*\{\s*flushHorizonStages\(\);\s*triggerExteriorAssets\(\);/,
+    'main loop must flush incomplete horizon stages on early bay exit',
+  );
+
+  const finalizeFn = mainSource.slice(
+    mainSource.indexOf('function finalizeStartup()'),
+    mainSource.indexOf('function registerServiceWorker()'),
+  );
+  assert.match(
+    finalizeFn,
+    /if\s*\(srMode === '1' \|\| srMode === 'fast'\)\s*\{\s*flushHorizonStages\(\);/,
+    'finalizeStartup() must flush horizon stages when srMode starts a speedrun',
+  );
+  console.log('PASS: deferred horizon textures are scheduled in startWarmup and flushed on early exit / srMode');
+}
+
+// 10. buildOutside defers all static landmark EdgesGeometry calls via scheduleInkEdges,
+//     attaches quadrant-batched layer-1 outlines on inkReady, and preserves synchronous
+//     track offsets for minable crystals and boulders.
+{
+  const { buildOutside } = await import('../src/outside.js');
+  const { crewFigure, CREW } = await import('../src/crew.js');
+
+  const countEdgesCalls = (fn) => {
+    let calls = 0;
+    let inCopy = 0;
+    const origSetAttr = THREE.BufferGeometry.prototype.setAttribute;
+    const origCopy = THREE.EdgesGeometry.prototype.copy;
+    THREE.EdgesGeometry.prototype.copy = function (...args) {
+      inCopy++;
+      try { return origCopy.apply(this, args); }
+      finally { inCopy--; }
+    };
+    THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+      if (!inCopy && this.type === 'EdgesGeometry' && name === 'position') calls++;
+      return origSetAttr.call(this, name, attr);
+    };
+    try {
+      return { result: fn(), calls };
+    } finally {
+      THREE.BufferGeometry.prototype.setAttribute = origSetAttr;
+      THREE.EdgesGeometry.prototype.copy = origCopy;
+    }
+  };
+
+  const countEdgesCallsAsync = async (fn) => {
+    let calls = 0;
+    let inCopy = 0;
+    const origSetAttr = THREE.BufferGeometry.prototype.setAttribute;
+    const origCopy = THREE.EdgesGeometry.prototype.copy;
+    THREE.EdgesGeometry.prototype.copy = function (...args) {
+      inCopy++;
+      try { return origCopy.apply(this, args); }
+      finally { inCopy--; }
+    };
+    THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+      if (!inCopy && this.type === 'EdgesGeometry' && name === 'position') calls++;
+      return origSetAttr.call(this, name, attr);
+    };
+    try {
+      return { result: await fn(), calls };
+    } finally {
+      THREE.BufferGeometry.prototype.setAttribute = origSetAttr;
+      THREE.EdgesGeometry.prototype.copy = origCopy;
+    }
+  };
+
+  // Warm the one-time cached unit box edges template before measuring buildOutside.
+  {
+    const warm = new Builder();
+    warm.box(1, 1, 1, new THREE.MeshBasicMaterial(), 0, 0, 0);
+    warm.finish(new THREE.Group());
+  }
+
+  const makeMats = () => {
+    const m = (color = 0x9999aa) => new THREE.MeshToonMaterial({ color });
+    return new Proxy({
+      mesaVertex: new THREE.MeshToonMaterial({ vertexColors: true }),
+      screens: [m(0x33ccff), m(0x33ffcc), m(0xffcc33)],
+    }, {
+      get(target, prop) {
+        if (!(prop in target)) target[prop] = m();
+        return target[prop];
+      },
+    });
+  };
+
+  const origDocument = globalThis.document;
+  const origPath2D = globalThis.Path2D;
+  const noopGrad = { addColorStop() {} };
+  const fakeCtx = new Proxy({
+    createRadialGradient: () => noopGrad,
+    createLinearGradient: () => noopGrad,
+    getImageData: () => ({ data: new Uint8ClampedArray(16) }),
+  }, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return () => {};
+    },
+  });
+  globalThis.document = {
+    hidden: false,
+    createElement: () => ({ width: 64, height: 64, getContext: () => fakeCtx }),
+  };
+  globalThis.Path2D = class Path2D {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  };
+
+  try {
+    const outsideScene = new THREE.Scene();
+    const mats = makeMats();
+    const props = new Builder({ asyncInk: true });
+    const { result: { outside, propsGroup }, calls: syncEdgesCalls } = await countEdgesCallsAsync(async () => {
+      const out = await buildOutside(outsideScene, { mats, rng: rng(4242), props });
+      const pg = props.finish(outsideScene);
+      return { outside: out, propsGroup: pg };
+    });
+
+    // Only tracked boulders (non-cached IcosahedronGeometry) plus the 1 shared
+    // dynamic instanced-chime unit cylinder may invoke EdgesGeometry synchronously;
+    // all static landmark sites and non-tracked props must be deferred.
+    assert.equal(
+      syncEdgesCalls,
+      outside.boulders.length + 1,
+      `Expected synchronous EdgesGeometry calls (${syncEdgesCalls}) to equal tracked boulders (${outside.boulders.length}) + 1 instanced chime template`,
+    );
+    assert.equal(typeof outside.inkReady?.then, 'function', 'buildOutside must expose world.inkReady promise');
+    assert.equal(typeof propsGroup.userData.inkReady?.then, 'function', 'async props group must expose inkReady promise');
+
+    // Tracked crystals and boulders have synchronous mesh + ink buffer ranges immediately.
+    assert.ok(outside.crystals.length > 0 && outside.boulders.length > 0, 'expected minable crystals and boulders');
+    for (const c of outside.crystals) {
+      assert.ok(c.track.length >= 2, 'crystal track offsets must be populated synchronously');
+      for (const seg of c.track) assert.ok(seg.attr && seg.count > 0, 'crystal track entry has valid attr and count');
+    }
+    for (const b of outside.boulders) {
+      assert.equal(b.track.length, 2, 'boulder track must record mesh and ink offsets synchronously');
+      assert.ok(b.track[0].attr && b.track[0].count > 0, 'boulder mesh track entry has valid attr and count');
+      assert.ok(b.track[1].attr && b.track[1].count >= 0, 'boulder ink track entry has valid attr');
+    }
+
+    // Before inkReady resolves, exterior landmark group has only the 1 batched dynamic chime LineSegments.
+    const beforeOutside = countTypes(outside.group);
+    assert.equal(beforeOutside.lines, 1, 'expected only 1 synchronous LineSegments (instanced chimes) before outside.inkReady');
+
+    // Track dispose events on live geometries still owned by meshes in outside.group.
+    const liveGeosBefore = new Set();
+    outside.group.traverse((o) => { if (o.isMesh && o.geometry) liveGeosBefore.add(o.geometry); });
+    let liveDisposed = 0;
+    for (const g of liveGeosBefore) g.addEventListener('dispose', () => { liveDisposed++; });
+
+    await Promise.all([outside.inkReady, propsGroup.userData.inkReady]);
+
+    assert.equal(liveDisposed, 0, 'deferred landmark ink must not dispose geometries still owned by live meshes');
+    const afterOutside = countTypes(outside.group);
+    assert.ok(afterOutside.lines > 1, `expected landmark LineSegments after outside.inkReady (got ${afterOutside.lines})`);
+    assert.ok(afterOutside.lines <= 26, `expected quadrant-batched landmark LineSegments <= 26 after outside.inkReady (got ${afterOutside.lines})`);
+    outside.group.traverse((o) => {
+      if (o.isLineSegments) {
+        assert.equal(o.layers.mask, 1 << 1, 'all deferred landmark LineSegments must ride layer 1');
+      }
+    });
+    const propsLines = propsGroup.children.filter((c) => c.isLineSegments);
+    assert.ok(propsLines.length >= 2, 'propsGroup should have both sync (precomputed/tracked) and deferred layer-1 ink');
+    for (const segs of propsLines) {
+      assert.equal(segs.layers.mask, 1 << 1, 'all propsGroup LineSegments must ride layer 1');
+    }
+
+    // Boot-time crewFigure builders also defer non-tracked EdgesGeometry calls.
+    const toonStub = { make: ({ color = 0xffffff } = {}) => new THREE.MeshToonMaterial({ color }) };
+    const { result: fig, calls: crewSyncCalls } = countEdgesCalls(() => crewFigure(mats, toonStub, CREW[0]));
+    assert.equal(crewSyncCalls, 0, `crewFigure must make 0 synchronous EdgesGeometry calls (got ${crewSyncCalls})`);
+    const crewInkPromises = [];
+    fig.traverse((o) => {
+      if (typeof o.userData?.inkReady?.then === 'function') crewInkPromises.push(o.userData.inkReady);
+    });
+    assert.ok(crewInkPromises.length >= 3, 'crewFigure sub-builders must expose inkReady promises');
+    await Promise.all(crewInkPromises);
+    assert.ok(countTypes(fig).lines > 0, 'crewFigure must attach layer-1 LineSegments after inkReady');
+    fig.traverse((o) => {
+      if (o.isLineSegments) assert.equal(o.layers.mask, 1 << 1, 'crewFigure LineSegments must ride layer 1');
+    });
+
+    console.log(`PASS: buildOutside and crewFigure defer non-tracked EdgesGeometry (sync calls=${syncEdgesCalls}, deferred landmark lines=${afterOutside.lines})`);
+  } finally {
+    if (origDocument === undefined) delete globalThis.document;
+    else globalThis.document = origDocument;
+    if (origPath2D === undefined) delete globalThis.Path2D;
+    else globalThis.Path2D = origPath2D;
+  }
+}

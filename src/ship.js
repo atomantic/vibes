@@ -380,14 +380,23 @@ export function buildShip(scene, {
       root.userData.inkReady = scheduleInkEdges(inkTasks, {
         budgetMs: 4,
         onEdge: (edges) => lines.push(edges),
-      }).then(() => {
-        if (!lines.length) return;
-        const contour = new THREE.LineSegments(mergeGeometries(lines), bank.ink);
-        contour.layers.set(1);
-        root.add(contour);
+        finalize: () => {
+          if (!lines.length) return false;
+          const merged = mergeGeometries(lines);
+          for (const g of lines) g.dispose();
+          lines.length = 0;
+          if (!merged) return false;
+          const contour = new THREE.LineSegments(merged, bank.ink);
+          contour.layers.set(1);
+          root.add(contour);
+          return false;
+        },
       }).catch((err) => {
         console.warn('Optional ship ink unavailable; keeping the hull:', err);
-      }).finally(() => { for (const g of lines) g.dispose(); });
+      }).finally(() => {
+        for (const g of lines) g.dispose();
+        lines.length = 0;
+      });
     }
     modelCache.set(classId, root);
     if (classId === activeClassId) {

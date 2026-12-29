@@ -224,7 +224,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
   moon.renderOrder = -2;
   surfaceVista.add(moon);
 
-  const clouds = buildClouds(r);
+  const { mesh: clouds, bake: cloudsBake } = buildClouds(r, { deferred: true });
   surfaceVista.add(clouds);
 
   // Keep these in the sky rig all the way to orbit. Scale the whole group so
@@ -274,7 +274,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
 
   // Face the spin axis toward the observer, then tilt the entire system.
   // Belts, ring plane and the moon's orbit all follow the same orientation.
-  const { mesh: giantMesh, uniforms: giantUniforms, ring: giantRing, radius: giantRadius } = buildVarrel();
+  const { mesh: giantMesh, uniforms: giantUniforms, ring: giantRing, radius: giantRadius, bake: varrelBake } = buildVarrel({ deferred: true });
   const giantGroup = createSkyWorld({ mesh: giantMesh, uniforms: giantUniforms, extras: [giantRing], position: [826, 526, -1455], bob: [0.09, 4] });
   giantGroup.lookAt(0, 0, 0);
   giantGroup.rotateZ(0.31);
@@ -1331,6 +1331,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
     // shimmering tail crossing the high sky over an irregular sweep, never an
     // interaction.
     comet: { group: cometGroup, head: cometHead, tail: cometTail, core: cometCore, uniforms: cometUniforms, radius: 3 },
+    horizonStages: [cloudsBake, varrelBake],
     // Dusk-shimmer metadata for the sky bodies: the audio layer fades each
     // body's hum in once the sun drops below duskStart, over duskSpan.
     skyHums: [
@@ -1544,6 +1545,7 @@ export class LivingWorld {
 
     // 1. Cosmic sky (ring, moon, Indigo Giant, clouds, meteors)
     this.cosmicSky = buildCosmicSky(skyRig, r, outside.sunDir);
+    this.horizonStages = this.cosmicSky.horizonStages;
 
     // 2. Interactive 4-mode Pod Hologram
     this.podHolo = buildInteractiveHolo(pod.holo);

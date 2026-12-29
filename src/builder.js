@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { scheduleInkEdges } from './glbLoader.js';
 
 // Merge plain (non-interleaved, non-morph) geometries into one fresh
 // BufferGeometry. Always copies, so callers may dispose the inputs afterwards.
@@ -362,10 +363,14 @@ function applyPrimitiveTransforms(g, x, y, z, opts) {
 // Collects geometry per material and merges it into a handful of draw calls,
 // plus one merged LineSegments of ink edges.
 export class Builder {
-  constructor({ inkColor = 0x241c2e } = {}) {
+  constructor({ inkColor = 0x241c2e, asyncInk = false, inkBudgetMs = 4 } = {}) {
     this.groups = new Map();
     this.ink = [];
+    this.inkTasks = [];
+    this.keepGeos = null;
     this.inkColor = inkColor;
+    this.asyncInk = asyncInk;
+    this.inkBudgetMs = inkBudgetMs;
   }
 
   // Pass `track: []` to learn where the geometry lands in the merged buffers:
@@ -375,11 +380,17 @@ export class Builder {
     const key = geometry.index ? material : this._flatKey(material);
     if (!this.groups.has(key)) this.groups.set(key, []);
     this.groups.get(key).push(geometry);
+    if (this.asyncInk && ink && !edges && !track) {
+      if (!this.keepGeos) this.keepGeos = new Set();
+      this.keepGeos.add(geometry);
+      this.inkTasks.push({ geo: geometry, inkAngle: angle, disposeGeo: true });
+      return;
+    }
     const inkEdges = ink ? (edges || new THREE.EdgesGeometry(geometry, angle)) : null;
     if (inkEdges) this.ink.push(inkEdges);
     if (track) {
-      geometry.userData.track = track;
-      if (inkEdges) inkEdges.userData.track = track;
+      geometry.userData = { ...geometry.userData, track };
+      if (inkEdges) inkEdges.userData = { ...inkEdges.userData, track };
     }
   }
 
@@ -465,6 +476,7 @@ export class Builder {
   // Pass { frustumCulled: false } for geometry displaced in a vertex shader.
   finish(parent, { layer = 0, frustumCulled = true } = {}) {
     const group = new THREE.Group();
+    const keepGeos = this.keepGeos;
     for (const [key, list] of this.groups) {
       const material = key.flat ? key.material : key;
       const merged = mergeGeometries(list);
@@ -473,7 +485,9 @@ export class Builder {
         // always surface it, or a missing surface is indistinguishable from
         // a far-away one.
         console.warn(`Builder: could not merge ${list.length} geometry(ies) for "${material?.name || 'unnamed material'}" — group dropped`);
-        for (const g of list) g.dispose();
+        for (const g of list) {
+          if (!keepGeos?.has(g)) g.dispose();
+        }
         continue;
       }
       Builder._report(list, merged.attributes.position);
@@ -482,7 +496,9 @@ export class Builder {
       mesh.layers.set(layer);
       mesh.frustumCulled = frustumCulled;
       group.add(mesh);
-      for (const g of list) g.dispose();
+      for (const g of list) {
+        if (!keepGeos?.has(g)) g.dispose();
+      }
     }
     if (this.ink.length) {
       const merged = mergeGeometries(this.ink);
@@ -499,8 +515,88 @@ export class Builder {
         for (const g of this.ink) g.dispose();
       }
     }
+    const inkTasks = this.inkTasks;
+    if (inkTasks.length) {
+      const lastForGeo = new Map();
+      for (const task of inkTasks) {
+        task.disposeGeo = false;
+        lastForGeo.set(task.geo, task);
+      }
+      for (const task of lastForGeo.values()) task.disposeGeo = true;
+      const inkColor = this.inkColor;
+      const lines = [];
+      const MERGE_CHUNK = 16;
+      let mergeOut = null;
+      let mergeIdx = 0;
+      let mergeOffset = 0;
+      const attachMerged = (merged) => {
+        merged.computeBoundingSphere();
+        const segs = new THREE.LineSegments(merged, new THREE.LineBasicMaterial({ color: inkColor }));
+        segs.layers.set(1); // excluded from the normal/depth pass
+        segs.frustumCulled = frustumCulled;
+        group.add(segs);
+      };
+      group.userData.inkReady = scheduleInkEdges(inkTasks, {
+        budgetMs: this.inkBudgetMs,
+        onEdge: (edges) => lines.push(edges),
+        finalize: () => {
+          if (!lines.length) return false;
+          if (!mergeOut) {
+            let totalFloats = 0;
+            let plainPosOnly = true;
+            for (const g of lines) {
+              const pos = g.attributes.position;
+              if (g.index !== null || !pos || !(pos.array instanceof Float32Array)
+                || pos.itemSize !== 3 || pos.normalized || Object.keys(g.attributes).length !== 1) {
+                plainPosOnly = false;
+                break;
+              }
+              totalFloats += pos.array.length;
+            }
+            if (!plainPosOnly) {
+              const merged = mergeGeometries(lines);
+              for (const g of lines) g.dispose();
+              lines.length = 0;
+              if (!merged) {
+                console.warn('Builder: could not merge async ink edge set(s) — ink skipped');
+                return false;
+              }
+              attachMerged(merged);
+              return false;
+            }
+            mergeOut = new Float32Array(totalFloats);
+          }
+          const end = Math.min(mergeIdx + MERGE_CHUNK, lines.length);
+          while (mergeIdx < end) {
+            const g = lines[mergeIdx];
+            lines[mergeIdx] = null;
+            mergeIdx++;
+            const arr = g.attributes.position.array;
+            mergeOut.set(arr, mergeOffset);
+            mergeOffset += arr.length;
+            g.dispose();
+          }
+          if (mergeIdx < lines.length) return true;
+          lines.length = 0;
+          const merged = new THREE.BufferGeometry();
+          merged.setAttribute('position', new THREE.BufferAttribute(mergeOut, 3));
+          mergeOut = null;
+          attachMerged(merged);
+          return false;
+        },
+      }).catch((err) => {
+        console.warn('Optional builder ink unavailable; keeping solid mesh:', err);
+      }).finally(() => {
+        for (const g of lines) g?.dispose();
+        lines.length = 0;
+      });
+    } else if (this.asyncInk) {
+      group.userData.inkReady = Promise.resolve();
+    }
     this.groups.clear();
     this.ink.length = 0;
+    this.inkTasks = [];
+    this.keepGeos = null;
     parent.add(group);
     return group;
   }

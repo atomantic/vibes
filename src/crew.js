@@ -44,7 +44,7 @@ export function crewFigure(mats, toon, who, { pose = who.pose, asleep = false } 
   const accent = toon.make({ color: who.accent }), skin = toon.make({ color: who.skin }), hair = toon.make({ color: who.hair });
 
   // Lower body (sculpted EVA boots, tapered calves/thighs, contoured curved knee guards, tapered anatomical pelvis + utility belt)
-  const lb = new Builder();
+  const lb = new Builder({ asyncInk: true });
   for (const s of [-1, 1]) {
     // Sculpted rounded EVA boot: ankle cuff + rounded heel + tapered toe capsule + heel accent bar
     lb.cyl(0.072, 0.082, 0.12, 10, dark, s * 0.1, 0.08, 0.0);
@@ -76,7 +76,7 @@ export function crewFigure(mats, toon, who, { pose = who.pose, asleep = false } 
   const group = lb.finish(new THREE.Group());
 
   // Upper body pivoted at the waist (y = 1.04) so breathing & talking move torso+arms+head together!
-  const ub = new Builder();
+  const ub = new Builder({ asyncInk: true });
   const torso = new THREE.CylinderGeometry(0.214, 0.165, 0.43, 14);
   torso.scale(1, 1, 0.68);
   torso.translate(0, 0.21, 0);
@@ -114,7 +114,7 @@ export function crewFigure(mats, toon, who, { pose = who.pose, asleep = false } 
   const upperBody = ub.finish(new THREE.Group());
   upperBody.position.y = 1.04;
 
-  const h = new Builder();
+  const h = new Builder({ asyncInk: true });
   h.cyl(0.05, 0.056, 0.09, 10, skin, 0, 0.02, 0, { ink: false });
   ball(h, skin, 0.115, 0, 0.15, 0, 0.94, 1.12, 1, { ink: true, angle: 80 });
   h.box(0.014, 0.032, 0.012, skin, 0, 0.138, 0.114, { ink: false });
@@ -171,7 +171,7 @@ export function crewFigure(mats, toon, who, { pose = who.pose, asleep = false } 
   upperBody.add(head);
   group.add(upperBody);
   group.scale.setScalar(who.tall);
-  group.userData = { who, upperBody, head, blinkMesh, yaw: 0, talkNod: 0 };
+  group.userData = { ...group.userData, who, upperBody, head, blinkMesh, yaw: 0, talkNod: 0 };
   return group;
 }
 
