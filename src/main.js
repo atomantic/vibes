@@ -40,12 +40,13 @@ import { SunShadow, createDynamicCasterTracker } from './sunShadow.js';
 import { Pack, GEAR, TOOLS } from './inventory.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { PlayerRig } from './player.js';
-import { unlockSkill, respecSkills, computeSkillMods, SKILL_BY_ID } from './skills.js';
+import { unlockSkill, respecSkills, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
 import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
 import { createWarmupQueue } from './warmup.js';
+import { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
 import { createPositionRestoreGate } from './positionRestore.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 
@@ -105,7 +106,7 @@ let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, s
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
-let terrainAtFn, surfaceAtFn;
+let surfaceAtFn, terrainAtFn;
 let lastLightMod = null;
 let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false, exteriorLoaded = false, exteriorTerminalError = null;
@@ -207,7 +208,7 @@ let saveAcc = 0;
 let saveClearedExternally = false; // another tab erased the expedition: see codex.onReload and build()'s storage listener
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
-let roomGroup, hallGroup, propsGroup, stationLights, trophyLight, evaLampLight;
+let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight;
 let rover, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
@@ -220,6 +221,8 @@ let faulted = false;
 let contextLost = false;
 let startupFinalized = false;
 let warmupQueue = null;
+let warmupPriorityRealm = null;
+const realmWarmWaiters = new Map();
 let speedrunCtx = null; // set in build(); finalizeStartup() may run later from webglcontextrestored
 let dayPhase = 0;
 const userSet = new Set();
@@ -1145,9 +1148,9 @@ function triggerRadarPulse() {
   }
 }
 
-function startFade(teleport, readyPromise = null, { onError = null } = {}) {
+function startFade(teleport, readyPromise = null, { onError = null, warmRealm = null } = {}) {
   if (fade) return;
-  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise, failed: false };
+  const state = { phase: 'out', t: 0, teleport, ready: !readyPromise, failed: false, warmRealm };
   fade = state;
   if (readyPromise) {
     Promise.resolve(readyPromise).then(
@@ -1549,7 +1552,7 @@ const orbitalLoader = createModuleLoader(
     import('./fieldSurvey.js'),
   ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
-    starship = buildStarship(scene, { mats, rng: rng(4040), screens }, ORBIT);
+    starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
     outside.skyRig.add(orbitBackdrop);
     bell = new SignalBell(starship.interior, { origin: ORBIT, mats });
@@ -1829,6 +1832,7 @@ function runStagedExteriorMount({
   markReady,
   unpublish,
   onTerminalRollbackError,
+  lightPool: targetLightPool = null,
 }) {
   const MATERIAL_TEXTURE_KEYS = [
     'map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap', 'emissiveMap',
@@ -1893,6 +1897,7 @@ function runStagedExteriorMount({
   const prevThingsKeys = new Set(targetThings.keys());
   const prevPackOnChange = targetPack ? targetPack.onChange : undefined;
   const prevCompiledRealms = targetCompiledRealms ? new Set(targetCompiledRealms) : null;
+  const prevLightDescriptors = targetLightPool?.descriptors ? new Set(targetLightPool.descriptors) : null;
   const disposeSubtree = (root, disposedGeos, disposedMats, disposedTexs) => {
     if (!root) return;
     const disposeMaterial = (mat) => {
@@ -1976,6 +1981,11 @@ function runStagedExteriorMount({
         targetCompiledRealms.clear();
         for (const k of prevCompiledRealms) targetCompiledRealms.add(k);
       }
+      if (targetLightPool?.descriptors && prevLightDescriptors) {
+        for (const desc of [...targetLightPool.descriptors]) {
+          if (!prevLightDescriptors.has(desc)) targetLightPool.unregister?.(desc);
+        }
+      }
     } catch (rollbackErr) {
       const terminalErr = new Error(
         `Exterior systems failed to initialize cleanly and could not roll back. Reload SoliStation to try again. (${rollbackErr?.message || rollbackErr})`,
@@ -2031,6 +2041,7 @@ const exteriorLoader = createModuleLoader(
       sharedMaterials: Object.values(mats ?? {}),
       sharedTextures: [toon?.gradientMap],
       compiledRealms,
+      lightPool,
       stage: () => {
         const world = {
           floorAt: (x, z, near) => controls.floorAt(x, z, { vehicle: true, near }),
@@ -2192,7 +2203,7 @@ const exteriorLoader = createModuleLoader(
           },
         });
         const nextGear = new Gear(scene, {
-          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion,
+          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion, lightPool,
           solids: [propsGroup, outside.group, nextDeposits.group, roomGroup, hallGroup, ship.group, roverParts.group],
           ground: terrainAtFn,
           flash: (text) => ui.flash(text),
@@ -2577,7 +2588,7 @@ function startOperation() {
   if (fresh) {
     const startFresh = () => {
       if (!isCurrentAction(gen)) return;
-      if (storage.writeLocked || positionRestore.blocked || fade || !gear || !firstEntry) return;
+      if (storage.writeLocked || positionRestore.blocked || fade || !gear || titleSummary()) return;
       if (startedFromTitle && !menu?.titleOpen) return;
       intro.stop();
       if (controls.mode !== 'walk') { settings.mode = 'walk'; apply('mode', 'walk'); }
@@ -2991,8 +3002,14 @@ function goTo(dest) {
     console.warn(`Transit to ${dest} failed:`, err);
     ui.flash('Transit failed — could not load destination. Try again.');
   };
-  if (aboard !== targetAboard) startFade(teleport, ready, { onError: onTransitFail });
-  else if (ready) {
+  const targetRealm = targetAboard ? 'aboard' : 'surface';
+  const needsWarm = !speedrunActive && bootCompiled && post && !faulted && !contextLost && !compiledRealms.has(targetRealm);
+  if (aboard !== targetAboard) {
+    const readyPromise = ready
+      ? (needsWarm ? ready.then(() => warmRealmForFade(targetRealm)) : ready)
+      : (needsWarm ? warmRealmForFade(targetRealm) : null);
+    startFade(teleport, readyPromise, { onError: onTransitFail, warmRealm: needsWarm ? targetRealm : null });
+  } else if (ready) {
     ready.then(() => {
       if (!isCurrentAction(gen)) return;
       if (fade || menu?.titleOpen || storage.writeLocked || positionRestore.blocked) return;
@@ -3864,8 +3881,16 @@ async function build() {
     onOpenPause: () => { if (!fade) setPaused(true); },
     onCheckAudio: () => ensureAudioAvailable(sound, onAudioUnavailable),
     onUnlockSkill: (id) => {
-      if (!unlockSkill(codex, id)) return;
+      if (!unlockSkill(codex, id)) {
+        const reason = skillUnlockBlockReason(codex, id);
+        if (reason) {
+          sound?.playEffect('lock', 0.2);
+          ui.showSkillFeedback(reason, { skillId: id });
+        }
+        return;
+      }
       const sk = SKILL_BY_ID[id];
+      ui.clearSkillFeedback();
       sound?.play('craft', { gain: 0.85 });
       gamepad?.rumble(0.35, 0.55, 110);
       syncSkills();
@@ -3873,6 +3898,7 @@ async function build() {
     },
     onRespecSkills: () => {
       if (!respecSkills(codex)) return;
+      ui.clearSkillFeedback();
       sound?.playEffect('click', 0.35);
       syncSkills();
       ui.flash('All skill points refunded');
@@ -4119,17 +4145,30 @@ async function build() {
   progress(0.24, 'Assembling the observation bay…');
   await nextFrame();
   if (faulted) return;
+  // Single fixed-size global PointLight pool permanently mounted at the scene
+  // root keeps NUM_POINT_LIGHTS constant across every realm and distance threshold.
+  lightPool = new PointLightPool(scene, { size: DEFAULT_POOL_SIZE });
   stationLights = new THREE.Group();
-  scene.add(stationLights);
-  // Pre-allocate lazy subsystem point lights at intensity 0 so active point-light
-  // counts stay invariant after shader precompilation and warmup.
-  trophyLight = new THREE.PointLight(0x8ef4ff, 0, 4.8, 2);
-  trophyLight.position.set(TROPHY_POS.x, 1.85, TROPHY_POS.z - 0.6);
-  stationLights.add(trophyLight);
-  evaLampLight = new THREE.PointLight(0xffe6c0, 0, 34, 1.7);
-  scene.add(evaLampLight);
+  // Register lazy subsystem light descriptors at intensity 0 on the global pool.
+  trophyLight = lightPool.register({
+    position: [TROPHY_POS.x, 1.85, TROPHY_POS.z - 0.6],
+    color: 0x8ef4ff,
+    intensity: 0,
+    distance: 4.8,
+    decay: 2,
+    priority: 2,
+    group: stationLights,
+  });
+  evaLampLight = lightPool.register({
+    color: 0xffe6c0,
+    intensity: 0,
+    distance: 34,
+    decay: 1.7,
+    priority: 9,
+    snap: true,
+  });
   const rb = new Builder();
-  room = buildRoom(scene, { builder: rb, mats, rng: rng(1337), lights: stationLights, screens });
+  room = buildRoom(scene, { builder: rb, mats, rng: rng(1337), lights: stationLights, lightPool, screens });
   roomGroup = rb.finish(scene);
   crew = new Crew(scene, { mats, toon });
 
@@ -4137,8 +4176,8 @@ async function build() {
   await nextFrame();
   if (faulted) return;
   const hb = new Builder();
-  buildHallway(scene, { builder: hb, mats, rng: rng(99), lights: stationLights });
-  pod = buildPod(scene, { builder: hb, mats, rng: rng(777), lights: stationLights, screens });
+  buildHallway(scene, { builder: hb, mats, rng: rng(99), lights: stationLights, lightPool });
+  pod = buildPod(scene, { builder: hb, mats, rng: rng(777), lights: stationLights, lightPool, screens });
   hallGroup = hb.finish(scene);
 
   progress(0.46, 'Fuelling the starship and rover…');
@@ -4152,8 +4191,9 @@ async function build() {
     screens,
     shipClass: settings.shipClass,
     shipTheme: settings.shipTheme,
+    lightPool,
   }, new THREE.Vector3(PAD.x, PAD.top + 1.3, PAD.z));
-  roverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22));
+  roverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
 
   progress(0.58, 'Raising the mesas and crystal fields…');
   await nextFrame();
@@ -4647,6 +4687,7 @@ async function build() {
   controls.update(0);
   outside.skyRig.position.copy(camera.position);
   setRealm(camera.position.y);
+  lightPool.update(0, camera.position, { immediate: true });
   compiledRealms.add(camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface');
   post.compile();
   bootCompiled = true;
@@ -4690,9 +4731,20 @@ async function build() {
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount: () => photoCount,
     resetExpedition,
-    setRealm, stationLights,
+    setRealm, stationLights, lightPool,
     ensureAllSubsystems,
     tickWorld: (dt) => {
+      if (fade && !fade.ready && !fade.failed && fade.warmRealm) {
+        const assetsReady = fade.warmRealm !== 'aboard' || Boolean(starship && space && orbitBackdrop);
+        if (assetsReady) {
+          if (!compiledRealms.has(fade.warmRealm) && warmupQueue?.active) {
+            warmupQueue.stepSync();
+          }
+          if (compiledRealms.has(fade.warmRealm) || !warmupQueue?.active) {
+            fade.ready = true;
+          }
+        }
+      }
       simTime += dt;
       stepSimulation(dt, dt, simTime);
     },
@@ -4713,6 +4765,7 @@ async function build() {
       get fading() { return Boolean(fade); },
       get warmup() { return warmupQueue; },
       compiledRealms,
+      lightPool,
       get skyRun() { return skyRun; },
       get space() { return space; },
       get orbitBackdrop() { return orbitBackdrop; },
@@ -4821,26 +4874,69 @@ function openInitialTitle() {
   });
 }
 
+function resolveWarmWaiters(realmKey = null) {
+  if (realmKey) {
+    const set = realmWarmWaiters.get(realmKey);
+    if (!set) return;
+    realmWarmWaiters.delete(realmKey);
+    for (const resolve of set) resolve();
+    return;
+  }
+  for (const set of realmWarmWaiters.values()) {
+    for (const resolve of set) resolve();
+  }
+  realmWarmWaiters.clear();
+}
+
 function scheduleLazyWarmup() {
   if (faulted || contextLost || speedrunActive) return;
-  if (fade) { setTimeout(scheduleLazyWarmup, 150); return; }
+  // Run incremental warmup immediately even during a transition fade so target
+  // realms finish compiling behind the fade instead of stalling on arrival.
   startWarmup();
 }
 
-function cancelWarmup() {
-  warmupQueue?.cancel();
+function warmRealmForFade(realmKey) {
+  if (!realmKey || !bootCompiled || !post || speedrunActive || faulted || contextLost || compiledRealms.has(realmKey)) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let set = realmWarmWaiters.get(realmKey);
+    if (!set) {
+      set = new Set();
+      realmWarmWaiters.set(realmKey, set);
+    }
+    set.add(resolve);
+    warmupPriorityRealm = realmKey;
+    startWarmup();
+    // If no stage existed for realmKey (e.g. already done or unavailable), resolve immediately.
+    if (compiledRealms.has(realmKey) || !warmupQueue?.active) {
+      resolveWarmWaiters(realmKey);
+    }
+  });
 }
 
-// Compile the setups the player only reaches later across frame-budgeted
-// animation/idle slices, so none of them freezes the title screen or builds
-// its shaders inside one frame of play: the surface away from the station, and
-// (once lazily mounted) the cryo vault, the climb (see-through ground), orbital
-// flight, and the starship interior ('aboard'). Scene flags are snapshotted and
-// restored around every atomic slice so live frames never render staged warmup
-// geometry.
+function cancelWarmup({ keepWaiters = false } = {}) {
+  warmupQueue?.cancel();
+  if (!keepWaiters) {
+    warmupPriorityRealm = null;
+    resolveWarmWaiters();
+  }
+}
+
+// Compile the lazily mounted setups across frame-budgeted animation/idle slices,
+// so none of them freezes the title screen or stalls a realm arrival: the cryo
+// vault, orbital flight, and the starship interior ('aboard'). Because the
+// global PointLightPool keeps NUM_POINT_LIGHTS constant across all realms,
+// light-count-only variants (surface-far, climb, duplicate orbit) are no longer
+// needed. Scene flags are snapshotted and restored around every atomic slice so
+// live frames never render staged warmup geometry.
 function startWarmup() {
-  cancelWarmup();
-  if (faulted || contextLost) return;
+  cancelWarmup({ keepWaiters: true });
+  if (faulted || contextLost) {
+    warmupPriorityRealm = null;
+    resolveWarmWaiters();
+    return;
+  }
   const stationGroups = [
     roomGroup, hallGroup, propsGroup,
     ...(room?.doors ?? []).map((dr) => dr.mesh),
@@ -4862,7 +4958,7 @@ function startWarmup() {
     ...stationGroups,
     ...surfaceGroups,
     ...orbitalGroups,
-    outside.skyRig, stationLights, starship?.group, starship?.interior, ship.group, orbitBackdrop,
+    outside.skyRig, starship?.group, starship?.interior, ship.group, orbitBackdrop,
   ].filter(Boolean);
 
   const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
@@ -4914,63 +5010,50 @@ function startWarmup() {
     };
   };
 
-  const surfaceFar = [...stationGroups, ...surfaceGroups, outside.skyRig, ship.group];
-  const stages = [
-    // Far from the station its lamps are out, a different light count.
-    makeCompileStage({ name: 'surface-far-compile', shown: surfaceFar, surfaceFade: 0, visibleOnly: true, realmKey: 'surface-far' }),
-    {
-      name: 'surface-far-normals',
-      realmKey: 'surface-far',
-      step() {
-        withStagedState({ shown: surfaceFar, surfaceFade: 0 }, () => {
-          outside.sun.shadow.needsUpdate = true;
-          try { post.drawNormals(); } finally { sunShadow.markDirty(); }
-        });
-        return true;
-      },
-      onComplete: () => compiledRealms.add('surface-far'),
-    },
-  ];
+  const stages = [];
 
   if (vault) {
-    const vaultShown = [stationLights];
+    const vaultShown = [];
     stages.push(
-      // Sealed in the vault, the ship's and rover's lamps are out, another light
-      // count. Show everything down there, its steam and the glove too. The veils
-      // on its glass are drawn with no lights, which compile() cannot stage, so draw them.
+      // Show everything down in the cryo vault, including steam and veils.
       makeCompileStage({ name: 'vault-compile', shown: vaultShown, vaultAllVisible: true, visibleOnly: true, realmKey: 'vault' }),
       {
         name: 'vault-normals',
         realmKey: 'vault',
         step() {
           withStagedState({ shown: vaultShown, vaultAllVisible: true, veiled: true }, () => {
-            outside.sun.shadow.needsUpdate = true; // the ride down casts shadows by these lamps
+            outside.sun.shadow.needsUpdate = true;
             try { post.drawNormals(); } finally { sunShadow.markDirty(); }
           });
           return true;
         },
-        onComplete: () => compiledRealms.add('vault'),
+        onComplete: () => {
+          compiledRealms.add('vault');
+          resolveWarmWaiters('vault');
+        },
       },
     );
   }
 
   if (starship && space && orbitBackdrop) {
-    const orbit = [outside.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group, ...minerMeshes].filter(Boolean);
-    const orbitAll = [...orbit, ship.group, spaceMiner?.beamGroup].filter(Boolean);
-    const climbShown = [...stationGroups, ...surfaceGroups, ...orbit, ship.group];
+    const orbitAll = [
+      outside.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group,
+      ...minerMeshes, ship.group, spaceMiner?.beamGroup,
+    ].filter(Boolean);
     const aboardShown = [outside.skyRig, starship.group, starship.interior, orbitBackdrop];
     stages.push(
-      // The climb is above STATION_LIGHT_RANGE, so the lamps are out there too.
-      makeCompileStage({ name: 'climb-compile', shown: climbShown, surfaceFade: 0.5, visibleOnly: true, realmKey: 'orbit' }),
       // Hidden descendants inside active orbital roots too (raiders, bolts, beam),
       // in place of setRealm()'s own compile on the first arrival.
-      makeCompileStage({ name: 'orbit-all-compile', shown: orbitAll, visibleOnly: false, visibleRoots: true, realmKey: 'orbit' }),
       makeCompileStage({
-        name: 'orbit-compile',
-        shown: orbit,
-        visibleOnly: true,
+        name: 'orbit-all-compile',
+        shown: orbitAll,
+        visibleOnly: false,
+        visibleRoots: true,
         realmKey: 'orbit',
-        onComplete: () => compiledRealms.add('orbit'),
+        onComplete: () => {
+          compiledRealms.add('orbit');
+          resolveWarmWaiters('orbit');
+        },
       }),
       // Starship interior ('aboard'): stage starship.interior and starship.group
       // visible while hiding surface and space groups to match setRealm().
@@ -4980,9 +5063,20 @@ function startWarmup() {
         visibleOnly: false,
         visibleRoots: true,
         realmKey: 'aboard',
-        onComplete: () => compiledRealms.add('aboard'),
+        onComplete: () => {
+          compiledRealms.add('aboard');
+          if (warmupPriorityRealm === 'aboard') warmupPriorityRealm = null;
+          resolveWarmWaiters('aboard');
+        },
       }),
     );
+  }
+
+  // Prioritize the target realm requested by an active transition fade so its
+  // slices finish before background stages.
+  if (warmupPriorityRealm) {
+    const target = warmupPriorityRealm;
+    stages.sort((a, b) => Number(b.realmKey === target) - Number(a.realmKey === target));
   }
 
   warmupQueue = createWarmupQueue({
@@ -4990,7 +5084,13 @@ function startWarmup() {
     compiledRealms,
     shouldContinue: () => !faulted && !contextLost && !renderer?.getContext?.().isContextLost?.(),
     onError: (err) => {
+      warmupPriorityRealm = null;
+      resolveWarmWaiters();
       if (!renderer?.getContext?.().isContextLost?.()) console.error(err);
+    },
+    onDone: () => {
+      warmupPriorityRealm = null;
+      resolveWarmWaiters();
     },
   });
   warmupQueue.start();
@@ -5949,6 +6049,7 @@ function stepSimulation(dt, fadeDt, t) {
   if (trophies) trophies.update(dt, t, roomGroup.visible);
   finale.update(dt, t);
   updateSurface(dt, t);
+  lightPool?.update(dt, camera.position, { immediate: Boolean(fade?.phase === 'hold') });
 
   // AAA screen-space post juice (zero extra render passes): speed lines &
   // chromatic punch, tactical Analysis Visor scanlines, lightning/impact flash,
@@ -6139,7 +6240,12 @@ function loop(now) {
     // HUD, Compass & contextual prompts
     hudAcc += dt;
     ui.setAction(actionFor());
-    ui.setOutsideState(aboard && !fade && (controls.mode === 'walk' || controls.mode === 'outside'), controls.mode === 'outside');
+    const outsideEnabled = aboard && !fade && (controls.mode === 'walk' || controls.mode === 'outside');
+    ui.setOutsideState(
+      outsideEnabled,
+      controls.mode === 'outside',
+      outsideEnabled ? '' : 'Available while walking aboard the Shearwater.',
+    );
 
     const pad = activePad();
     if (controls.mode === 'walk' && pad !== lastPad) { lastPad = pad; ui.setHint(hintText()); }

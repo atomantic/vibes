@@ -106,8 +106,8 @@ function collectStaticGraph(entryRel) {
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
   assert.ok(
-    graph.size <= 65,
-    `Expected trimmed static local boot graph <= 65 files (<= 66 with vendor/three), got ${graph.size}`,
+    graph.size <= 66,
+    `Expected trimmed static local boot graph <= 66 files (<= 67 with vendor/three), got ${graph.size}`,
   );
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
 }
@@ -497,6 +497,7 @@ function countTypes(root) {
       loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
       loadOrbital, ensureExterior, ensureOrbital, groundHeight,
+      bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
     } = env;
     let pendingActionGen = 0;
     const beginPendingAction = () => ++pendingActionGen;
@@ -648,6 +649,12 @@ function countTypes(root) {
       photoCount: 0,
       refreshProgress: () => {},
       loadBaseBuild: async () => null,
+      bootCompiled: false,
+      post: null,
+      faulted: false,
+      contextLost: false,
+      compiledRealms: new Set(),
+      warmRealmForFade: async () => {},
       kitHud: { preload: async () => null },
       loadWorldMap: async () => null,
       resumeExpedition: () => events.push(['resumeExpedition']),
@@ -713,6 +720,19 @@ function countTypes(root) {
     h.extGate.resolve();
     await combatPromise;
     assert.ok(!h.events.some(([k]) => k === 'finishOp'), 'Cold Combat callback must abort if title is no longer open');
+  }
+
+  // 9b2. Fresh Combat start after returning to Title during the opening (firstEntry === false)
+  // must still teleport beside the blaster locker, hide Title, and trigger finishOp.
+  {
+    const h = makeHarness({ firstEntry: false });
+    const combatPromise = h.api.startOperation();
+    h.api.setEnv({ gear: { caches: [{ gear: 'blaster', x: 50, z: -50 }] }, exteriorLoaded: true });
+    h.extGate.resolve();
+    await combatPromise;
+    assert.equal(h.menu.titleOpen, false, 'Fresh Combat start should hide Title even when firstEntry is false');
+    assert.ok(h.events.some(([k, x]) => k === 'teleport' && x === 48), 'Fresh Combat start should teleport beside the blaster locker');
+    assert.ok(h.events.some(([k]) => k === 'finishOp'), 'Fresh Combat start should run finishOp');
   }
 
   // 9c. Same-realm goTo('camp') superseded by goTo('pod') must not teleport to camp when ensureExterior resolves.

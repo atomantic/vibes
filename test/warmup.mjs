@@ -512,6 +512,49 @@ function createFakeScheduler({ withRic = true } = {}) {
   assert.deepEqual(runs, ['orbit', 'orbit']);
 }
 
+// 5c. stepSync() advances one bounded warmup slice synchronously and invalidates pending async handles.
+{
+  const sched = createFakeScheduler({ withRic: true });
+  const compiledRealms = new Set(['surface']);
+  let ticks = 0;
+  let doneCount = 0;
+  const q = createWarmupQueue({
+    compiledRealms,
+    budgetMs: 8,
+    raf: sched.raf,
+    cancelRaf: sched.cancelRaf,
+    ric: sched.ric,
+    cancelRic: sched.cancelRic,
+    onDone: () => { doneCount++; },
+    stages: [{
+      name: 'aboard-compile',
+      realmKey: 'aboard',
+      step() {
+        ticks++;
+        return ticks >= 2;
+      },
+      onComplete() {
+        compiledRealms.add('aboard');
+      },
+    }],
+  });
+  q.start();
+  assert.equal(sched.rafs.size, 1);
+  const staleRaf = [...sched.rafs.values()][0];
+  assert.equal(q.stepSync(), true, 'first stepSync runs first slice');
+  assert.equal(ticks, 1);
+  assert.equal(compiledRealms.has('aboard'), false);
+  // Stale rAF from before stepSync must be ignored.
+  staleRaf();
+  assert.equal(sched.rics.size, 0, 'stale rAF callback was invalidated by stepSync');
+  assert.equal(q.stepSync(), true, 'second stepSync finishes stage');
+  assert.equal(ticks, 2);
+  assert.equal(compiledRealms.has('aboard'), true);
+  assert.equal(q.done, true);
+  assert.equal(doneCount, 1);
+  assert.equal(q.stepSync(), false, 'stepSync returns false once done');
+}
+
 // 6. Static contract on src/main.js for incremental warmup, 'aboard' stage, and lifecycle hooks.
 {
   const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');

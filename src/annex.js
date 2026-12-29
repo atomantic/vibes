@@ -58,7 +58,7 @@ function projectSurvey(group, { mesaTop, field, road, camp, beacon }) {
   group.traverse((o) => o.layers.set(1));
 }
 
-export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, screens = null }) {
+export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, lightPool = null, screens = null }) {
   const { cx, cz } = POD;
   const obstacles = [];
   const seg = (Math.PI * 2) / N;
@@ -184,13 +184,37 @@ export function buildPod(scene, { builder: b, mats, rng: r, lights = scene, scre
   for (const u of [-0.89, 0.89]) b.box(0.05, 1.3, 0.05, mats.frame, u, 4.36, 0, { matrix: transit });
 
   for (const dx of [-2.6, 2.6]) {
-    const l = new THREE.PointLight(0xe8f2ff, 14, 14, 2);
-    l.position.set(cx + dx, H - 0.5, cz);
-    lights.add(l);
+    if (lightPool) {
+      lightPool.register({
+        position: [cx + dx, H - 0.5, cz],
+        color: 0xe8f2ff,
+        intensity: 14,
+        distance: 14,
+        decay: 2,
+        priority: 2,
+        group: lights,
+      });
+    } else {
+      const l = new THREE.PointLight(0xe8f2ff, 14, 14, 2);
+      l.position.set(cx + dx, H - 0.5, cz);
+      lights.add(l);
+    }
   }
-  const glow = new THREE.PointLight(0x7fe3c8, 4, 6, 2);
-  glow.position.set(cx, 1.6, cz);
-  lights.add(glow);
+  if (lightPool) {
+    lightPool.register({
+      position: [cx, 1.6, cz],
+      color: 0x7fe3c8,
+      intensity: 4,
+      distance: 6,
+      decay: 2,
+      priority: 2,
+      group: lights,
+    });
+  } else {
+    const glow = new THREE.PointLight(0x7fe3c8, 4, 6, 2);
+    glow.position.set(cx, 1.6, cz);
+    lights.add(glow);
+  }
 
   return { obstacles, holo, setSurface, allowed: { x: cx, z: cz, r: R - 0.55 }, pad: { x: px, z: pz, r: 1.5 } };
 }
