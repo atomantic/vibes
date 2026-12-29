@@ -316,7 +316,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
@@ -875,6 +875,9 @@ export class UI {
     this.dashBtn = this.$('dashBtn');
     this.slamBtn = this.$('slamBtn');
     this.bikeBtn = this.$('bikeBtn');
+    this.buildBtn = this.$('buildBtn');
+    this.fragBtn = this.$('fragBtn');
+    this.frameBtn = this.$('frameBtn');
     this.ventBtn = this.$('ventBtn');
     this.driftBtn = this.$('driftBtn');
     this.missileBtn = this.$('missileBtn');
@@ -900,6 +903,9 @@ export class UI {
     this._bindTap(this.dashBtn, () => handlers.onDash?.());
     this._bindTap(this.slamBtn, () => handlers.onSlam?.());
     this._bindTap(this.bikeBtn, () => handlers.onSummonBike?.());
+    this._bindTap(this.buildBtn, () => handlers.onToggleBuild?.());
+    this._bindTap(this.fragBtn, () => handlers.onGrenade?.());
+    this._bindTap(this.frameBtn, () => handlers.onCycleFrame?.());
     this._bindTap(this.ventBtn, () => handlers.onVent?.());
     this._bindTap(this.visorBtn, () => handlers.onVisor?.());
     this._bindTap(this.swapWeaponBtn, () => handlers.onSwapWeapon?.());
@@ -1908,6 +1914,9 @@ export class UI {
     if (this.dashBtn) this.dashBtn.hidden = true;
     if (this.slamBtn) this.slamBtn.hidden = true;
     if (this.bikeBtn) this.bikeBtn.hidden = true;
+    if (this.buildBtn) this.buildBtn.hidden = true;
+    if (this.fragBtn) this.fragBtn.hidden = true;
+    if (this.frameBtn) this.frameBtn.hidden = true;
     if (this.ventBtn) this.ventBtn.hidden = true;
     if (this.missileBtn) this.missileBtn.hidden = true;
     if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
@@ -1973,6 +1982,12 @@ export class UI {
       if (this.dashBtn) this.dashBtn.hidden = !v;
       if (this.slamBtn) this.slamBtn.hidden = !v;
       if (this.bikeBtn) this.bikeBtn.hidden = !v;
+      if (this.buildBtn) this.buildBtn.hidden = !v;
+    });
+    const showBlasterTouch = mode === 'walk' && tool === 'blaster';
+    set('blasterTouch', showBlasterTouch, (v) => {
+      if (this.fragBtn) this.fragBtn.hidden = !v;
+      if (this.frameBtn) this.frameBtn.hidden = !v;
     });
     set('slamLabel', airborne ? 'SLAM' : 'SLIDE', (label) => {
       if (this.slamBtn) this.slamBtn.textContent = label;

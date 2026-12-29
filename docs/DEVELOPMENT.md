@@ -203,7 +203,8 @@ src/shipHull.js   baked rigid shuttle airframe surface columns for walking under
 src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
-src/baseBuild.js  deployable frontier base tech (beacons, shield pylons, auto-harvesters, jump-pads)
+src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets
+src/buildMode.js  live 3D holographic base building mode with edge/grid snapping and dismantling
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/speeder.js    Zephyr-9 hover speeder bike with banking, carve-drift, twin pulse cannons & digistruct summon

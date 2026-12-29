@@ -231,6 +231,52 @@ export function buildFrameModel(mats, frame) {
       };
       tip = -0.542;
       break;
+    case 'kestrel':
+      // Compact frosted cryo-fin bullpup SMG with reciprocating bolt shroud.
+      tube(0.032, 0.26, steel, -0.31);
+      for (const s of sides) {
+        b.box(0.014, 0.056, 0.24, white, s * 0.044, 0.024, -0.25, { rotZ: -s * 0.18 });
+        b.box(0.008, 0.028, 0.18, light, s * 0.054, 0.024, -0.27, unlined);
+        b.box(0.016, 0.088, 0.048, enamel, s * 0.032, 0.068, -0.18, { rotX: 0.42 });
+      }
+      moving.box(0.068, 0.034, 0.14, enamel, 0, 0.072, -0.14);
+      moving.box(0.028, 0.014, 0.12, light, 0, 0.089, -0.14, unlined);
+      animate = (kick, vent) => {
+        action.position.z = 0.055 * kick + 0.08 * vent;
+        action.position.y = 0.015 * vent;
+      };
+      tip = muzzle(-0.46, 0, 0.04);
+      break;
+    case 'helion':
+      // Heavy drum-fed solar plasma mortar with recoiling heat-shroud barrel.
+      tube(0.064, 0.28, enamel, -0.24, 0, -0.02);
+      b.cyl(0.072, 0.072, 0.14, 12, steel, 0, -0.055, -0.16, { rotZ: Math.PI / 2 });
+      b.cyl(0.042, 0.042, 0.15, 10, light, 0, -0.055, -0.16, { rotZ: Math.PI / 2, ink: false });
+      moving.cyl(0.068, 0.068, 0.24, 10, white, 0, 0.02, -0.38, flat);
+      for (const z of [-0.31, -0.39, -0.46]) {
+        moving.cyl(0.078, 0.078, 0.022, 10, light, 0, 0.02, z, { ...flat, ink: false });
+      }
+      animate = (kick, vent) => {
+        action.position.z = 0.11 * kick + 0.12 * vent;
+      };
+      tip = muzzle(-0.56, 0, 0.066);
+      break;
+    case 'vortex':
+      // Forked magnetic-ring void emitter with spinning singularity halo.
+      action.position.set(0, 0.02, -0.34);
+      tube(0.026, 0.24, light, -0.26);
+      for (const s of sides) {
+        b.box(0.02, 0.042, 0.34, white, s * 0.058, 0.02, -0.3, { rotY: -s * 0.12 });
+        b.box(0.012, 0.022, 0.26, enamel, s * 0.072, 0.02, -0.34);
+      }
+      moving.add(new THREE.TorusGeometry(0.092, 0.012, 6, 20).translate(0, 0.02, -0.34), light, unlined);
+      moving.add(new THREE.TorusGeometry(0.062, 0.009, 6, 16).rotateY(Math.PI / 2).translate(0, 0.02, -0.34), enamel, unlined);
+      animate = (kick, vent) => {
+        action.rotation.z = 0.52 * kick + 0.8 * vent;
+        action.scale.x = action.scale.y = 1 + 0.14 * kick + 0.18 * vent;
+      };
+      tip = muzzle(-0.48, 0, 0.048);
+      break;
   }
   b.finish(model, { frustumCulled: false });
   // Geometry is specified in receiver space. Recenter at the actual hinge.

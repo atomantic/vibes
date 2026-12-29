@@ -1,0 +1,283 @@
+// No Man's Sky style live 3D holographic Build Mode (deferred exterior module).
+// Projects a snapping holographic ghost onto Serath terrain & existing decks
+// with zero modal obstruction. Supports keyboard, mouse, gamepad & touch.
+import * as THREE from 'three';
+import { buildTechMesh, TECH_RECIPES } from './baseBuild.js';
+
+export const BUILD_ORDER = [
+  'foundation', 'wall', 'ramp', 'roof', 'hab',
+  'turret', 'reactor', 'pad',
+  'pylon', 'miner', 'jumppad', 'beacon',
+];
+
+const COL_OK = new THREE.Color(0x7ef6ff);
+const COL_BAD = new THREE.Color(0xff5468);
+
+export class BuildMode {
+  constructor(scene, baseBuild, { ground = () => 0, onEvent = null } = {}) {
+    this.scene = scene;
+    this.baseBuild = baseBuild;
+    this.ground = ground;
+    this.onEvent = onEvent;
+
+    this.active = false;
+    this.kind = BUILD_ORDER[0];
+    this.yaw = 0;
+    this.snapped = false;
+    this.valid = false;
+    this.affordable = false;
+    this.targetPos = new THREE.Vector3();
+    this.aimedItem = null;
+
+    this.ghostMat = new THREE.MeshBasicMaterial({
+      color: COL_OK.clone(),
+      transparent: true,
+      opacity: 0.42,
+      wireframe: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.ghostWireMat = new THREE.MeshBasicMaterial({
+      color: COL_OK.clone(),
+      transparent: true,
+      opacity: 0.72,
+      wireframe: true,
+      depthWrite: false,
+    });
+    this.group = new THREE.Group();
+    this.group.visible = false;
+    this._ghosts = new Map();
+    scene?.add(this.group);
+
+    this._fwd = new THREE.Vector3();
+    this._probe = new THREE.Vector3();
+    this._best = new THREE.Vector3();
+  }
+
+  _getGhost(kind) {
+    if (this._ghosts.has(kind)) return this._ghosts.get(kind);
+    const mesh = buildTechMesh(kind);
+    mesh.traverse((o) => {
+      if (o.isMesh) {
+        o.material = o.geometry?.type?.includes('Box') || o.geometry?.type?.includes('Cylinder')
+          ? this.ghostMat
+          : this.ghostWireMat;
+        o.layers.set(1);
+        o.frustumCulled = false;
+      }
+    });
+    this._ghosts.set(kind, mesh);
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  toggle(force) {
+    const next = force === undefined ? !this.active : Boolean(force);
+    if (next === this.active) return this.active;
+    this.active = next;
+    this.group.visible = next;
+    if (next) this._syncGhostVisibility();
+    this.onEvent?.('toggle', { active: next, kind: this.kind });
+    return this.active;
+  }
+
+  select(kind) {
+    if (!TECH_RECIPES[kind]) return false;
+    this.kind = kind;
+    this._syncGhostVisibility();
+    this.onEvent?.('select', { kind });
+    return true;
+  }
+
+  cycle(dir = 1) {
+    const idx = BUILD_ORDER.indexOf(this.kind);
+    const next = BUILD_ORDER[(idx + dir + BUILD_ORDER.length) % BUILD_ORDER.length];
+    return this.select(next);
+  }
+
+  rotate(step = Math.PI / 4) {
+    this.yaw = (this.yaw + step) % (Math.PI * 2);
+    this.onEvent?.('rotate', { yaw: this.yaw });
+  }
+
+  _syncGhostVisibility() {
+    for (const [k, m] of this._ghosts.entries()) m.visible = this.active && k === this.kind;
+    if (this.active) this._getGhost(this.kind).visible = true;
+  }
+
+  // Compute snapped world placement from camera gaze.
+  _solveSnap(rawX, rawZ) {
+    const items = this.baseBuild?.items || [];
+    const foundations = items.filter((i) => i.kind === 'foundation');
+    const recipe = TECH_RECIPES[this.kind];
+    const snap = recipe?.snap || 'center';
+    let x = rawX;
+    let z = rawZ;
+    let y = this.ground(x, z);
+    let yaw = this.yaw;
+    let snapped = false;
+
+    if (snap === 'grid' && foundations.length) {
+      let bestDist = 2.6;
+      for (const f of foundations) {
+        const fy = f.yaw || 0;
+        const c = Math.cos(fy), s = Math.sin(fy);
+        for (const [ox, oz] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
+          const sx = f.pos.x + ox * c - oz * s;
+          const sz = f.pos.z + ox * s + oz * c;
+          const d = Math.hypot(rawX - sx, rawZ - sz);
+          if (d < bestDist) {
+            bestDist = d;
+            x = sx;
+            z = sz;
+            y = f.pos.y;
+            yaw = fy;
+            snapped = true;
+          }
+        }
+      }
+    } else if (snap === 'edge' && foundations.length) {
+      let bestDist = 2.4;
+      for (const f of foundations) {
+        const fy = f.yaw || 0;
+        const c = Math.cos(fy), s = Math.sin(fy);
+        for (const [ox, oz, edgeYaw] of [
+          [0, 2, fy],
+          [0, -2, fy + Math.PI],
+          [2, 0, fy + Math.PI * 0.5],
+          [-2, 0, fy - Math.PI * 0.5],
+        ]) {
+          const sx = f.pos.x + ox * c - oz * s;
+          const sz = f.pos.z + ox * s + oz * c;
+          const d = Math.hypot(rawX - sx, rawZ - sz);
+          if (d < bestDist) {
+            bestDist = d;
+            x = sx;
+            z = sz;
+            y = this.kind === 'wall' ? f.pos.y + 1.4 : f.pos.y;
+            yaw = edgeYaw;
+            snapped = true;
+          }
+        }
+      }
+    } else if (snap === 'roof' && foundations.length) {
+      let bestDist = 2.8;
+      for (const f of foundations) {
+        const d = Math.hypot(rawX - f.pos.x, rawZ - f.pos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          x = f.pos.x;
+          z = f.pos.z;
+          y = f.pos.y + 1.6;
+          yaw = f.yaw || 0;
+          snapped = true;
+        }
+      }
+    } else if (snap === 'center' && foundations.length) {
+      let bestDist = 2.4;
+      for (const f of foundations) {
+        const d = Math.hypot(rawX - f.pos.x, rawZ - f.pos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          x = f.pos.x;
+          z = f.pos.z;
+          y = f.pos.y + 1.6;
+          snapped = true;
+        }
+      }
+    }
+
+    return { x, y, z, yaw, snapped };
+  }
+
+  _findAimedItem(camera) {
+    const items = this.baseBuild?.items || [];
+    if (!items.length || !camera) return null;
+    camera.getWorldDirection(this._fwd);
+    let best = null, bestD = 16;
+    for (const item of items) {
+      this._probe.subVectors(item.pos, camera.position);
+      this._probe.y += 1.0;
+      const along = this._probe.dot(this._fwd);
+      if (along < 1.2 || along > bestD) continue;
+      const perpSq = Math.max(0, this._probe.lengthSq() - along * along);
+      if (perpSq <= 2.4 * 2.4) {
+        bestD = along;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  update(dt, t, { camera = null, controls = null, pack = null } = {}) {
+    this.group.visible = this.active;
+    if (!this.active || !camera) return;
+
+    camera.getWorldDirection(this._fwd);
+    const flatLen = Math.hypot(this._fwd.x, this._fwd.z) || 1;
+    const reach = Math.max(5, Math.min(20, 9.5 + (this._fwd.y * 8)));
+    const rawX = camera.position.x + (this._fwd.x / flatLen) * reach;
+    const rawZ = camera.position.z + (this._fwd.z / flatLen) * reach;
+
+    const solved = this._solveSnap(rawX, rawZ);
+    this.targetPos.set(solved.x, solved.y, solved.z);
+    this.snapped = solved.snapped;
+    this._solvedYaw = solved.yaw;
+
+    this.aimedItem = this._findAimedItem(camera);
+    this.affordable = this.baseBuild ? this.baseBuild.canAfford(this.kind, pack) : false;
+    const underCap = (this.baseBuild?.items.length ?? 0) < (this.baseBuild?.maxItems ?? 48);
+    const clearDist = controls ? Math.hypot(rawX - controls.pos.x, rawZ - controls.pos.z) >= 1.5 : true;
+    this.valid = Boolean(this.affordable && underCap && clearDist);
+
+    const ghost = this._getGhost(this.kind);
+    this._syncGhostVisibility();
+    ghost.position.copy(this.targetPos);
+    ghost.rotation.y = solved.yaw;
+
+    const tint = this.valid ? COL_OK : COL_BAD;
+    this.ghostMat.color.copy(tint);
+    this.ghostWireMat.color.copy(tint);
+    this.ghostMat.opacity = 0.34 + 0.08 * Math.sin((t || 0) * 6);
+  }
+
+  place(pack) {
+    if (!this.active || !this.baseBuild || !this.valid) {
+      this.onEvent?.('blocked', { kind: this.kind, affordable: this.affordable });
+      return null;
+    }
+    const rec = this.baseBuild.deploy(this.kind, this.targetPos, pack, {
+      y: this.targetPos.y,
+      yaw: this._solvedYaw ?? this.yaw,
+    });
+    if (rec) this.onEvent?.('place', rec);
+    return rec;
+  }
+
+  scrapAimed(pack) {
+    if (!this.active || !this.baseBuild || !this.aimedItem) return null;
+    const res = this.baseBuild.dismantle(this.aimedItem.id, pack);
+    if (res) {
+      this.aimedItem = null;
+      this.onEvent?.('scrap', res);
+    }
+    return res;
+  }
+
+  getHudState(pack = null) {
+    const spec = TECH_RECIPES[this.kind];
+    return {
+      active: this.active,
+      kind: this.kind,
+      name: spec?.name || this.kind,
+      category: spec?.category || 'tech',
+      cost: spec?.cost || {},
+      affordable: this.baseBuild ? this.baseBuild.canAfford(this.kind, pack) : false,
+      snapped: this.snapped,
+      valid: this.valid,
+      aimedName: this.aimedItem ? (TECH_RECIPES[this.aimedItem.kind]?.name || this.aimedItem.kind) : null,
+      count: this.baseBuild?.items.length ?? 0,
+      maxItems: this.baseBuild?.maxItems ?? 48,
+    };
+  }
+}

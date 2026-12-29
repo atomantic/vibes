@@ -2568,6 +2568,16 @@ const SPEEDER_CUES = {
   speederCannon: { tones: [[0, 0.09, 0.22, 920, 260, 'sawtooth'], [0.01, 0.07, 0.14, 1480, 440, 'triangle']], hiss: [[0, 0.08, 0.24, 2400, 900, 'bandpass', 2.2]] },
 };
 
+// Live 3D Base Building & Elemental Combat cues.
+const BUILD_COMBAT_CUES = {
+  buildPlace: { tones: [[0, 0.09, 0.26, 240, 380, 'triangle'], [0.06, 0.14, 0.18, 480, 720, 'sine']], hiss: [[0, 0.12, 0.28, 1200, 2600, 'bandpass', 1.8]] },
+  buildScrap: { tones: [[0, 0.12, 0.24, 380, 160, 'triangle'], [0.05, 0.12, 0.16, 210, 95, 'sawtooth']], hiss: [[0, 0.14, 0.36, 2400, 700, 'bandpass', 1.4]] },
+  buildRotate: { tones: [[0, 0.05, 0.14, 620, 860, 'sine']] },
+  turretFire: { tones: [[0, 0.08, 0.22, 680, 210, 'sawtooth']], hiss: [[0, 0.09, 0.25, 2200, 850, 'bandpass', 2.0]] },
+  grenadeThrow: { tones: [[0, 0.14, 0.22, 260, 580, 'triangle']], hiss: [[0, 0.18, 0.42, 1100, 3200, 'bandpass', 1.5]] },
+  grenadeBlast: { tones: [[0, 0.42, 0.4, 140, 32, 'triangle'], [0, 0.28, 0.28, 82, 26, 'sine'], [0.03, 0.32, 0.18, 420, 160, 'sawtooth']], hiss: [[0, 0.48, 0.65, 1800, 240, 'lowpass', 0.8]] },
+};
+
 // In-station Sky Run arcade cabinet power-up, exit, and medal fanfare.
 const ARCADE_CUES = {
   arcadeStart: { tones: [[0, 0.08, 0.18, 392, 392, 'square'], [0.08, 0.08, 0.18, 523.25, 523.25, 'square'], [0.16, 0.08, 0.18, 659.25, 659.25, 'square'], [0.24, 0.28, 0.22, 783.99, 1046.5, 'triangle']] },
@@ -2693,7 +2703,7 @@ const HANDLERS = {
   print: printCue,
   holo: holoCue,
   ...COMBAT_FLIGHT_CUES,
-  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...EXO_CUES, ...SPEEDER_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
+  ...Object.fromEntries(Object.entries({ ...KIT_CUES, ...VAULT_CUES, ...ROVER_CUES, ...EXO_CUES, ...SPEEDER_CUES, ...BUILD_COMBAT_CUES, ...ARCADE_CUES, ...FRONTIER_CUES }).map(([name, layers]) => [name, (c) => layered(c, layers)])),
 };
 
 export const CUES = Object.fromEntries(Object.entries(HANDLERS).map(([name, build]) => [name, (c) => {

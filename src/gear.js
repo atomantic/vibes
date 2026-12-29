@@ -7,7 +7,7 @@ import { traceCover } from './cover.js';
 import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
 import { GEAR, ITEMS, JET_BURN_SECONDS } from './inventory.js';
-import { FRAMES, baseDamage, equippedFrame, recoverFrame } from './armory.js';
+import { FRAMES, baseDamage, equipFrame, equippedFrame, frameUnlocked, recoverFrame } from './armory.js';
 import { buildFrameModel } from './frameModels.js';
 import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods } from './skills.js';
@@ -129,7 +129,13 @@ export class Gear {
     this.bits.forEach((_, i) => this.bitMesh.setColorAt(i, COLORS.ferrite));
     this._bit = 0;
     this._bitsActive = false;
-    scene.add(this.hand, this.claw, this.beam, this.halo, this.arc, this.rope, this.spot);
+    // Physical bouncing Resonance Grenade (layer 1, un-inked)
+    this.grenadeCool = 0;
+    this.grenadeState = { active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), timer: 0, element: 'solar', bounced: false };
+    this.grenadeMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 1), glow(0xffd24a));
+    this.grenadeMesh.layers.set(1);
+    this.grenadeMesh.visible = false;
+    scene.add(this.hand, this.claw, this.beam, this.halo, this.arc, this.rope, this.spot, this.grenadeMesh);
 
     this._ray = new THREE.Raycaster();
     this._dir = new THREE.Vector3(); this._tip = new THREE.Vector3(); this._at = new THREE.Vector3(); this._v = new THREE.Vector3(); this._w = new THREE.Vector3();
@@ -358,6 +364,140 @@ export class Gear {
     else if (this.tool) this.select(this.tool);
   }
 
+  // Cycles through all unlocked blaster frames mid-combat.
+  cycleFrame(dir = 1) {
+    if (!this.pack.has('blaster')) return null;
+    const unlocked = FRAMES.filter((f) => frameUnlocked(this.pack.codex, f.id));
+    if (unlocked.length < 2) return null;
+    const cur = equippedFrame(this.pack.codex);
+    const idx = Math.max(0, unlocked.findIndex((f) => f.id === cur.id));
+    const next = unlocked[(idx + dir + unlocked.length) % unlocked.length];
+    if (equipFrame(this.pack, next.id)) {
+      this._draw = 0.3;
+      this.on?.style?.(next.name.toUpperCase(), `${(next.element || 'solar').toUpperCase()} · ${next.type.toUpperCase()}`, next.element === 'cryo' ? 'cyan' : next.element === 'void' ? 'cyan' : 'amber');
+      return next;
+    }
+    return null;
+  }
+
+  // Launches a bouncing Resonance Grenade infused with the equipped frame's element.
+  throwGrenade() {
+    if (!this.allowed || this.paused || this.grenadeCool > 0 || this.grenadeState.active) return false;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const el = this.frame?.element || 'solar';
+    const gs = this.grenadeState;
+    gs.active = true;
+    gs.bounced = false;
+    gs.timer = 1.15;
+    gs.element = el;
+    gs.pos.copy(this.camera.position).addScaledVector(dir, 0.9);
+    gs.vel.copy(dir).multiplyScalar(24);
+    gs.vel.y += 4.5;
+    this.grenadeCool = 7.0;
+    const colHex = el === 'cryo' ? 0x7ce8ff : el === 'void' ? 0xc47dff : el === 'arc' ? 0x8eeaff : 0xffaa3d;
+    this.grenadeMesh.material.color.setHex(colHex);
+    this.grenadeMesh.position.copy(gs.pos);
+    this.grenadeMesh.visible = true;
+    this._kick = Math.max(this._kick, 0.6);
+    this.sound.play('grenadeThrow', { gain: 0.78 });
+    this.on?.haptic?.(0.24, 0.38, 70);
+    return true;
+  }
+
+  _detonateGrenade() {
+    const gs = this.grenadeState;
+    gs.active = false;
+    this.grenadeMesh.visible = false;
+    const el = gs.element || 'solar';
+    const col = this._c.setHex(el === 'cryo' ? 0x7ce8ff : el === 'void' ? 0xc47dff : el === 'arc' ? 0x8eeaff : 0xff8a3d);
+    this._burst(gs.pos, col, 26);
+    this._shatterTime = 0.45;
+    this.ripple?.position.copy(gs.pos);
+    this.sound.play('grenadeBlast', { at: gs.pos, ref: 28, gain: 0.98 });
+    this.on?.haptic?.(0.75, 0.9, 200);
+    const radius = 8.5;
+    let hits = 0;
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (w.dead) continue;
+        const d = w.pos.distanceTo(gs.pos);
+        if (d > radius) continue;
+        const falloff = 1 - 0.3 * (d / radius);
+        let dmg = Math.round(48 * falloff);
+        if (el === 'cryo') {
+          w.cryoT = 4.5;
+        } else if (el === 'solar') {
+          w.burnT = 4.0;
+          w.burnTick = 0;
+        } else if (el === 'void') {
+          w.primed = 6.0;
+          const pull = this._v.subVectors(gs.pos, w.pos).setY(0);
+          const pl = pull.length();
+          if (pl > 1.2) {
+            pull.normalize();
+            w.pos.addScaledVector(pull, Math.min(pl - 1.0, 4.5));
+          }
+        } else if (el === 'arc' && w.charge > 0.2) {
+          dmg = Math.round(dmg * 1.25);
+          w.stagger = 0.4;
+        }
+        this.wardens.damage(w, dmg, { crit: el === 'arc' && w.charge > 0.2 });
+        this.hud?.damagePop?.(dmg, { element: el, worldPos: w.pos, camera: this.camera });
+        hits++;
+      }
+    }
+    if (this.worldEvents?.shatterNear) {
+      this.worldEvents.shatterNear(gs.pos, radius, 60, this.pack, (it, q) => this.hud.gain(it, q));
+    }
+    if (this.deposits?.list) {
+      for (const dep of this.deposits.list) {
+        if (dep.left <= 0) continue;
+        const hd = Math.hypot(dep.x - gs.pos.x, dep.z - gs.pos.z);
+        if (hd > radius + dep.r) continue;
+        const take = Math.min(8, this.pack.room(dep.item));
+        if (take > 0) this._chip(dep, take, true);
+      }
+    }
+    if (hits > 0) {
+      this.hud?.hitMark?.(true);
+      this.on?.style?.(`${el.toUpperCase()} GRENADE`, `${hits} HIT`, el === 'cryo' ? 'cyan' : el === 'void' ? 'cyan' : 'amber');
+    }
+    return hits;
+  }
+
+  _stepGrenade(dt) {
+    if (this.grenadeCool > 0) this.grenadeCool = Math.max(0, this.grenadeCool - dt);
+    const gs = this.grenadeState;
+    if (!gs.active) return;
+    gs.timer -= dt;
+    gs.vel.y -= 18 * dt;
+    gs.pos.addScaledVector(gs.vel, dt);
+    const gy = this.surfaceAt(gs.pos.x, gs.pos.z) + 0.18;
+    if (gs.pos.y <= gy) {
+      gs.pos.y = gy;
+      if (!gs.bounced) {
+        gs.bounced = true;
+        gs.vel.y = Math.abs(gs.vel.y) * 0.42;
+        gs.vel.x *= 0.62;
+        gs.vel.z *= 0.62;
+      } else {
+        gs.vel.multiplyScalar(0.5);
+        gs.vel.y = 0;
+      }
+    }
+    this.grenadeMesh.position.copy(gs.pos);
+    this.grenadeMesh.rotation.x += dt * 9;
+    this.grenadeMesh.rotation.y += dt * 11;
+    let prox = false;
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (!w.dead && w.pos.distanceTo(gs.pos) < 2.4) { prox = true; break; }
+      }
+    }
+    if (gs.timer <= 0 || prox) this._detonateGrenade();
+  }
+
   // Active Thermal Vent (R while hot or jammed): dumps heat immediately and
   // triggers a 3.5s Overclock Surge (+40% damage & mining rate).
   thermalVent() {
@@ -448,6 +588,7 @@ export class Gear {
       this.arc.material.opacity = (this._arcT / 0.22) * 0.9;
     }
     this._stepBolts(dt);
+    this._stepGrenade(dt);
     this.fx.update(dt, visible);
     if (this._shatterTime > 0) {
       this._shatterTime = Math.max(0, this._shatterTime - dt);
@@ -479,6 +620,8 @@ export class Gear {
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
       canVent, overclock: this._overclockT > 0 ? this._overclockT / 3.5 : 0,
+      grenadeReady: this.grenadeCool <= 0,
+      grenadePct: clamp(1 - this.grenadeCool / 7, 0, 1),
       visor: adsOn || visorActive, lanceReady: adsOn && this.tool === 'blaster' && !this.jammed && this._lanceCool <= 0,
       recoil: clamp(this._flashTime / 0.13, 0, 1),
       lanceCharge: clamp(1 - this._lanceCool / (this.lanceUpgraded ? 0.62 : 0.9), 0, 1),
@@ -511,7 +654,8 @@ export class Gear {
         -Math.max(0.235, half * 0.62) + rise + bob * (1 - ads), -0.6 + kick * 0.068);
       hand.position.copy(this._v).applyMatrix4(camera.matrixWorld);
       const pitch = 0.05 + kick * (0.105 - 0.072 * ads) + rise * 1.5;
-      hand.quaternion.copy(camera.quaternion).multiply(this._q.setFromEuler(new THREE.Euler(pitch, 0.13 * (1 - ads), -0.05 * kick)));
+      const slideCant = controls.sliding ? 0.42 : (controls.wallRunSide || 0) * -0.18;
+      hand.quaternion.copy(camera.quaternion).multiply(this._q.setFromEuler(new THREE.Euler(pitch, 0.13 * (1 - ads), -0.05 * kick + slideCant)));
       hand.updateMatrixWorld(true);
     }
 
@@ -888,18 +1032,71 @@ export class Gear {
   }
 
   _strike(shot, warden, crit, dir) {
+    const el = shot.frame.element || 'solar';
     const flowBonus = crit ? (1 + (this.controls?.parkourFlow || 0) * 0.08) : 1;
-    const dmg = Math.round(shot.damage * (crit ? WARDEN_CRIT_MULT : 1) * flowBonus);
+    let extraMul = 1;
+    if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
+    let cryoShatter = false;
+    if (crit && (warden.cryoT || 0) > 0) {
+      extraMul *= 1.5;
+      warden.cryoT = 0;
+      cryoShatter = true;
+    }
+    const dmg = Math.round(shot.damage * (crit ? WARDEN_CRIT_MULT : 1) * flowBonus * extraMul);
     this.wardens.damage(warden, dmg, { crit, dir, point: this._at });
     this._aimT = 0;
     this.impact(this._at, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
     this._burst(this._at, crit ? COLORS.sungold : COLORS.core, crit ? 10 : 6);
-    this.hud.damagePop?.(dmg, { crit });
+    this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera });
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
       this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? 1 : 1.3 });
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
       this.hud.hitMark(crit);
+    }
+
+    // Elemental affinities
+    if (cryoShatter) {
+      this._burst(warden.pos, COLORS.beryl, 14);
+      this.on?.style?.('CRYO SHATTER', '+50% CRIT DMG', 'cyan');
+    }
+    if (shot.frame.id === 'kestrel' && !cryoShatter) {
+      warden.cryoT = 4.0;
+    } else if (shot.frame.id === 'helion') {
+      warden.burnT = 3.5;
+      warden.burnTick = 0;
+      const splashR = shot.frame.splash || 6.5;
+      if (this.wardens?.members) {
+        for (const other of this.wardens.members) {
+          if (other === warden || other.dead) continue;
+          if (other.pos.distanceTo(warden.pos) <= splashR) {
+            const sDmg = Math.round(shot.damage * 0.55);
+            other.burnT = 3.5;
+            other.burnTick = 0;
+            this.wardens.damage(other, sDmg, { crit: false });
+            this.hud.damagePop?.(sDmg, { element: 'solar', worldPos: other.pos, camera: this.camera });
+          }
+        }
+      }
+      this._burst(warden.pos, COLORS.sungold, 14);
+    } else if (shot.frame.id === 'vortex') {
+      warden.primed = 6.0;
+      warden.voidT = 4.0;
+      const pullR = shot.frame.pull || 8.0;
+      if (this.wardens?.members) {
+        for (const other of this.wardens.members) {
+          if (other === warden || other.dead) continue;
+          const d = other.pos.distanceTo(warden.pos);
+          if (d <= pullR && d > 1.0) {
+            const pull = this._v.subVectors(warden.pos, other.pos).setY(0).normalize();
+            other.pos.addScaledVector(pull, Math.min(d - 1.0, 4.5));
+            other.primed = 6.0;
+          }
+        }
+      }
+      this._burst(warden.pos, COLORS.quartz, 12);
+    } else if (el === 'solar' && crit && shot.frame.id !== 'afterglow') {
+      warden.burnT = Math.max(warden.burnT || 0, 3.0);
     }
 
     if (shot.frame.id === 'afterglow') {
@@ -908,7 +1105,7 @@ export class Gear {
         this._burst(warden.pos, COLORS.beryl, 12);
         this.on?.style?.('AFTERGLOW', 'PRIMED · HIT AGAIN TO SHATTER', 'amber');
       }
-    } else if (crit && !this._shatter(warden) && !shot.crit) {
+    } else if (crit && !this._shatter(warden) && !shot.crit && !cryoShatter) {
       this.on?.style?.('EYE CRIT!', `×${WARDEN_CRIT_MULT} DMG`, 'amber');
     }
 
@@ -1142,11 +1339,13 @@ export class Gear {
         const hd = Math.hypot(w.pos.x - pos.x, w.pos.z - pos.z);
         if (hd > wardenRadius || Math.abs(w.pos.y - pos.y) > 6.5) continue;
         const falloff = 1 - 0.35 * (hd / wardenRadius);
-        const slamDmg = Math.max(12, Math.round(dmg * falloff));
+        const chilled = (w.cryoT || 0) > 0;
+        const slamDmg = Math.max(12, Math.round(dmg * falloff * (chilled ? 1.5 : 1)));
+        if (chilled) w.cryoT = 0;
         this.wardens.damage(w, slamDmg, { crit: true });
         w.primed = 6.0;
-        this.hud?.damagePop?.(slamDmg, { crit: true });
-        this._burst(w.pos, COLORS.sungold, 10);
+        this.hud?.damagePop?.(slamDmg, { crit: true, element: chilled ? 'cryo' : null, worldPos: w.pos, camera: this.camera });
+        this._burst(w.pos, chilled ? COLORS.beryl : COLORS.sungold, 10);
         wardensHit++;
       }
       if (wardensHit > 0 && this.pack?.built('capacitor')) {
@@ -1252,6 +1451,9 @@ export class Gear {
     this._arcT = 0;
     this._lanceCool = 0;
     this._overclockT = 0;
+    this.grenadeCool = 0;
+    this.grenadeState.active = false;
+    this.grenadeMesh.visible = false;
     this._wasAds = false;
     this._cool = this._kick = this._flashTime = this._shatterTime = 0;
     this.ripple.visible = false;

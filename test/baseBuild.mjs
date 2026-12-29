@@ -26,7 +26,7 @@ const pack = {
 
 const scene = new THREE.Scene();
 const base = new BaseBuilder(scene, { ground: () => -2.5 });
-assert.equal(Object.keys(TECH_RECIPES).length, 4, '4 deployable field tech structures defined');
+assert.equal(Object.keys(TECH_RECIPES).length, 12, '12 deployable field tech & modular structures defined');
 
 // Deploy Beacon, Shield Pylon, Auto-Harvester, and Jump-Pad
 const b = base.deploy('beacon', new THREE.Vector3(10, 0, -40), pack);
@@ -118,7 +118,7 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
 // 12-device cap never silently evicts; explicit replaceOldest replaces the oldest only when affordable.
 {
   const capBuilder = new BaseBuilder(new THREE.Scene(), { persist: false });
-  const capInv = { ferrite: 500, quartz: 100, beryl: 100, sungold: 100 };
+  const capInv = { ferrite: 1000, quartz: 100, beryl: 100, sungold: 100 };
   const capPack = {
     count: (it) => capInv[it] || 0,
     drop: (it, q) => { capInv[it] -= q; },
@@ -128,9 +128,9 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
   }
   const oldestId = capBuilder.items[0].id;
   const ferriteAtCap = capInv.ferrite;
-  assert.equal(capBuilder.items.length, 12);
+  assert.equal(capBuilder.items.length, 48);
   assert.equal(capBuilder.deploy('pylon', new THREE.Vector3(99, 0, 0), capPack), null, 'deploy at cap without replaceOldest returns null');
-  assert.equal(capBuilder.items.length, 12);
+  assert.equal(capBuilder.items.length, 48);
   assert.equal(capBuilder.items[0].id, oldestId, 'oldest device is not silently evicted');
   assert.equal(capInv.ferrite, ferriteAtCap, 'resources are not deducted when blocked by cap');
 
@@ -143,7 +143,7 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
   capInv.ferrite = 100;
   const replaced = capBuilder.deploy('pylon', new THREE.Vector3(99, 0, 0), capPack, { replaceOldest: true });
   assert.ok(replaced && replaced.kind === 'pylon', 'replaceOldest deploys new tech');
-  assert.equal(capBuilder.items.length, 12);
+  assert.equal(capBuilder.items.length, 48);
   assert.notEqual(capBuilder.items[0].id, oldestId, 'oldest device was replaced');
   assert.equal(capInv.ferrite, 80, 'pylon ferrite cost deducted');
 }
@@ -214,7 +214,7 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
 {
   const tabA = new BaseBuilder(new THREE.Scene(), { persist: true });
   tabA.clearAll();
-  const invA = { ferrite: 500, quartz: 500, beryl: 500, sungold: 500 };
+  const invA = { ferrite: 2000, quartz: 2000, beryl: 2000, sungold: 2000 };
   const packA = {
     count: (it) => invA[it] || 0,
     drop: (it, q) => { invA[it] -= q; return q; },
@@ -225,14 +225,14 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
     assert.ok(tabA.deploy('pylon', new THREE.Vector3(i * 10, 0, 0), packA));
   }
   const tabB = new BaseBuilder(new THREE.Scene(), { persist: true });
-  assert.equal(tabB.items.length, 12);
+  assert.equal(tabB.items.length, 48);
   const confirmedOldId = tabA.items[0].id;
   assert.equal(confirmedOldId, first.id);
 
-  // Another tab dismantles the oldest beacon and deploys a jumppad (roster stays at 12, oldest is now miner).
+  // Another tab dismantles the oldest beacon and deploys a jumppad (roster stays at 48, oldest is now miner).
   assert.ok(tabB.remove(tabB.items[0].id));
   assert.ok(tabB.deploy('jumppad', new THREE.Vector3(200, 0, 0)));
-  assert.equal(tabB.items.length, 12);
+  assert.equal(tabB.items.length, 48);
   assert.equal(tabB.items[0].kind, 'miner');
 
   // Late confirmation in tabA with stale expectedOldestId must fail without spending or evicting the miner.
@@ -245,7 +245,7 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
   assert.equal(rejected, null, 'stale expectedOldestId is rejected after storage sync');
   assert.equal(invA.ferrite, ferriteBefore, 'ferrite is not spent on stale expectedOldestId');
   assert.equal(invA.quartz, quartzBefore, 'quartz is not spent on stale expectedOldestId');
-  assert.equal(tabA.items.length, 12, 'roster remains at cap');
+  assert.equal(tabA.items.length, 48, 'roster remains at cap');
   assert.equal(tabA.items[0].id, second.id, 'unconsented miner is preserved as current oldest');
 
   // Reordering storage externally also rejects stale expectedOldestId.
@@ -268,7 +268,7 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
     expectedOldestId: freshOldId,
   });
   assert.ok(accepted && accepted.kind === 'beacon', 'reconfirmed expectedOldestId deploys cleanly');
-  assert.equal(tabA.items.length, 12);
+  assert.equal(tabA.items.length, 48);
   assert.notEqual(tabA.items[0].id, freshOldId, 'confirmed oldest device was replaced');
   assert.equal(invA.ferrite, ferriteBefore - TECH_RECIPES.beacon.cost.ferrite, 'cost deducted once on confirmed replace');
   tabA.clearAll();

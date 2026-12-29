@@ -8,6 +8,7 @@ const STREAK = 0, STAR = 1, RING = 2, GLINT = 3, SMOKE = 4;
 const LIMIT = 640, TAU = Math.PI * 2;
 const palette = {
   rook: 0xff761b, finch: 0xff344b, ibis: 0x1bcaff, shrike: 0xa354ff, afterglow: 0xffbf20,
+  kestrel: 0x5be4ff, helion: 0xff6e1f, vortex: 0xb866ff, speeder: 0x62f2ff, turret: 0xff5a6e, grenade: 0xffd24a,
   lance: 0x35efde, rover: 0x43ccff, enemy: 0xff3946,
   hot: 0xffefa1, plasma: 0xc4fffe, dust: 0xb47f8c, spore: 0x43ffcf, mist: 0xb29ab0,
 };

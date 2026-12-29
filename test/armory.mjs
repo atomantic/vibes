@@ -239,13 +239,13 @@ assert.ok(!gear._dir.equals(off) && wardens.hit(camera.position, gear._dir, 60),
     assert.equal(a.hp, 500, frame.id + ' respects cover');
     assert.equal(gear.bolts.filter(b => b.life > 0).length, 0);
   }
-  assert.equal(hits.length, 12, 'every barrel strikes the cap');
+  assert.equal(hits.length, FRAMES.reduce((sum, f) => sum + f.pellets, 0), 'every barrel strikes the cap');
   assert.ok(hits.every(([o, p]) => o === leaf && Math.abs(p.z + 3.6) < 0.01));
   resetRange();
   gear._lanceCool = 0;
   gear._fireLance();
   assert.equal(a.hp, 500, 'the lance stops on the near face');
-  assert.equal(hits.length, 13);
+  assert.equal(hits.length, FRAMES.reduce((sum, f) => sum + f.pellets, 0) + 1);
   assert.equal(gear._targetOnRay('multitool').foe, null, 'mining does not prime through a cap');
   controls.obstacles = [slab];
   assert.equal(gear.cover(origin, dir, 8).obstacle, slab);

@@ -47,7 +47,8 @@ For a short overview see the [README](../README.md).
 | J | Summon Zephyr-9 hover speeder bike ahead outdoors | | | |
 | Q | 3D radar pulse scanner (marks nearby unscanned crystals) | Ground radar pulse | Orbital range pulse | Ping nearest node |
 | F | Take the pilot seat when in the cockpit | | Engage Shearwater docking autopilot (in corridor) or leave seat when landed/docked | Return to the airlock |
-| G | Catch a shooting star (reticle on its head) | Catch a shooting star | Catch a shooting star | Catch a shooting star |
+| G | Catch a shooting star (reticle on its head), or throw elemental Resonance Grenade outdoors | Catch a shooting star | Catch a shooting star | Catch a shooting star |
+| H | Toggle live 3D Base Build Mode outdoors | | | |
 | L | | Toggle volumetric headlights | Toggle nose searchlight | Toggle helmet lamp |
 | T | Transit between the pod and the *Shearwater* (on a pad), or ride the lift between the bay and the cryo vault (standing on it) | | | |
 | O | Toggle outside view of the *Shearwater* (while aboard; Esc also returns) | | | |

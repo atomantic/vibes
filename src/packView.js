@@ -26,6 +26,14 @@ const GLYPHS = {
   pylon: 'M2 17a10 10 0 0 1 20 0M8 20h8m-4-6v6M9 9l3 5 3-5',
   miner: 'm3 21 4-11h10l4 11M8 10V5l4-3 4 3v5m-7 3 3 8 3-8M9 16h6',
   jumppad: 'M3 17h18v4H3Zm5-5 4-4 4 4M8 6l4-4 4 4',
+  foundation: 'M3 14h18v4H3Zm3 4v3m12-3v3M3 14l4-5h10l4 5',
+  wall: 'M4 4h16v16H4Zm3 4h10v6H7Z',
+  ramp: 'M3 19h18V5ZM8 19l10-10',
+  roof: 'M2 10l10-5 10 5-10 5Zm0 5l10 5 10-5',
+  hab: 'M3 19h18M4 19a8 8 0 0 1 16 0M12 11V7',
+  turret: 'M12 14v6m-5 0h10M8 10h8v4H8Zm8 2h5',
+  reactor: 'M12 2l5 8-5 8-5-8Zm-5 18h10M12 18v2',
+  pad: 'M3 16h18v3H3Zm3-4 6-6 6 6',
   multitool: 'M2 8h8v6H2ZM4 14v5h3v-5M10 9h3v4h-3m5-2h7m-7-2 6-4m-6 8 6 4',
   grapple: 'M12 21V9m0 12c-5 0-8-5-8-10m8 10c5 0 8-5 8-10M9 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M1 14l3-3 3 3m10 0 3-3 3 3',
   jetpack: 'M3 16V6l3-3 3 3v10Zm12 0V6l3-3 3 3v10ZM9 8h6m-6 5h6M6 19v2m12-2v2',
@@ -223,7 +231,7 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
       </article>`;
     }).join('')}</div>` : '<p class="kit-hint">No field tech deployed on Serath yet.</p>'}
   </section>` : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p><div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${tab === 'tech' ? '<p><button type="button" class="kit-action" data-open-build="1">Open 3D Build Mode</button></p>' : ''}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
@@ -402,6 +410,10 @@ export class PackView {
 
   activate(button) {
     const { pack, on, body } = this, d = button.dataset;
+    if (d.openBuild) {
+      on.openBuildMode?.();
+      return;
+    }
     if (d.packTab || d.open) {
       this.tab = d.packTab || d.open;
       this.open();

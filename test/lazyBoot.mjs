@@ -73,6 +73,7 @@ function collectStaticGraph(entryRel) {
     'src/galaxyMap.js',
     'src/vault.js',
     'src/baseBuild.js',
+    'src/buildMode.js',
     'src/lastLight.js',
     'src/receiver.js',
     'src/packView.js',

@@ -304,6 +304,7 @@ export class Wardens {
     w.wait = 1.65 + w.i * 0.8;
     w.locked = false;
     w.surge = w.salvo = w.primed = 0;
+    w.burnT = w.burnTick = w.cryoT = w.voidT = 0;
     w.spread = w.role.spread;
   }
 
@@ -537,9 +538,22 @@ export class Wardens {
     w.surge = Math.max(0, w.surge - dt * 1.3);
     w.stagger = Math.max(0, w.stagger - dt);
     w.recoilKick = Math.max(0, w.recoilKick - dt * 4.5);
+    if ((w.cryoT || 0) > 0) w.cryoT = Math.max(0, w.cryoT - dt);
+    if ((w.voidT || 0) > 0) w.voidT = Math.max(0, w.voidT - dt);
+    if ((w.burnT || 0) > 0) {
+      w.burnT = Math.max(0, w.burnT - dt);
+      w.burnTick = (w.burnTick || 0) + dt;
+      if (w.burnTick >= 0.6) {
+        w.burnTick -= 0.6;
+        this.damage(w, 6, { crit: false });
+        this.on.burn?.(w, 6);
+        if (w.dead) return;
+      }
+    }
+    const cryoMul = (w.cryoT || 0) > 0 ? 0.55 : 1;
     const fight = s.hostile && exposed, phase = (w.i / PER_VAULT) * Math.PI * 2;
     const primedBoost = (w.primed ?? 0) > 0 ? 5.2 : 0;
-    w.gyroAngle = (w.gyroAngle + dt * ((fight ? 2.4 + w.charge * 6.5 : 0.9) + primedBoost)) % (Math.PI * 2);
+    w.gyroAngle = (w.gyroAngle + dt * cryoMul * ((fight ? 2.4 + w.charge * 6.5 : 0.9) + primedBoost)) % (Math.PI * 2);
 
     const role = w.role;
     const goal = this._v;
@@ -554,7 +568,7 @@ export class Wardens {
     }
     goal.sub(w.pos);
     const far = goal.length();
-    const speed = fight ? (role === TALON ? 16 : 13) : 7;
+    const speed = (fight ? (role === TALON ? 16 : 13) : 7) * cryoMul;
     goal.multiplyScalar(Math.min(speed, far * 1.6) / Math.max(far, 1e-3));
     // A Lancer must brake to line up its long shot. Talons keep strafing
     // until the lock, then kick away from their victim using the recoil.
@@ -573,7 +587,7 @@ export class Wardens {
       return;
     }
 
-    w.wait -= dt;
+    w.wait -= dt * cryoMul;
     if (w.wait > role.charge) return;
     if (!w.locked) {
       w.aim.copy(target);

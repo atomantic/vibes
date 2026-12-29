@@ -792,8 +792,26 @@
       <button id="lampBtn" class="touch-pill lamp" type="button" aria-pressed="false" hidden>LAMP</button>
       <button id="slamBtn" class="touch-pill slam" type="button" hidden>SLIDE</button>
       <button id="bikeBtn" class="touch-pill bike" type="button" hidden>BIKE</button>
+      <button id="buildBtn" class="touch-pill build" type="button" hidden>BUILD</button>
+      <button id="fragBtn" class="touch-pill frag" type="button" hidden>FRAG</button>
+      <button id="frameBtn" class="touch-pill frame" type="button" hidden>FRAME</button>
       <button id="ventBtn" class="touch-pill vent" type="button" hidden>VENT</button>
       <button id="scanBtn" class="touch-pill scan" type="button" hidden>PING</button>
+    </div>
+    <div id="buildHud" class="build-hud" hidden aria-label="3D Base Builder">
+      <div class="build-meta">
+        <strong id="buildPieceName">Hex-Plate Deck</strong>
+        <span id="buildPieceMeta">10 Ferrite</span>
+        <span id="buildCount" class="build-count">0/48</span>
+      </div>
+      <div class="build-actions">
+        <button type="button" id="buildPrevBtn" class="build-btn">‹</button>
+        <button type="button" id="buildNextBtn" class="build-btn">›</button>
+        <button type="button" id="buildRotBtn" class="build-btn">ROT</button>
+        <button type="button" id="buildPlaceBtn" class="build-btn primary">PLACE</button>
+        <button type="button" id="buildScrapBtn" class="build-btn danger" hidden>SCRAP</button>
+        <button type="button" id="buildExitBtn" class="build-btn">EXIT</button>
+      </div>
     </div>
     <div id="touchCluster" class="touch-cluster" role="group" aria-label="Primary touch controls">
       <button id="missileBtn" class="touch-btn missile" type="button" hidden>MISSILE</button>

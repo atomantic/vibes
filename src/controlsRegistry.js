@@ -230,16 +230,33 @@ export const CONTROL_ENTRIES = Object.freeze([
   {
     id: 'starcatch',
     category: 'foot',
-    action: 'Starcatch',
+    action: 'Starcatch / Grenade',
     guideKeys: ['G'],
     menu: {
-      action: 'Starcatch (reticle on comet head)',
-      keyboard: 'G',
+      action: 'Starcatch · elemental grenade',
+      keyboard: 'G · [ ] frame swap',
       gamepad: (g) => g.R3,
-      touch: 'STARCATCH',
+      touch: 'STARCATCH · FRAG · FRAME',
     },
     help: null,
     hub: null,
+  },
+  {
+    id: 'build-mode',
+    category: 'menus',
+    action: '3D Base Build Mode',
+    guideKeys: ['H'],
+    menu: {
+      action: '3D base build mode',
+      keyboard: 'H (outdoors)',
+      gamepad: () => 'Field Pack → Build',
+      touch: 'BUILD',
+    },
+    help: null,
+    hub: {
+      keyboard: { action: '3D Build Mode', keys: ['H'] },
+      touch: { action: '3D Build Mode', value: 'BUILD' },
+    },
   },
   {
     id: 'transit-lamp',

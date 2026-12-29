@@ -13,8 +13,11 @@ const SIGHTS = {
   rook: 'M-13 0h6M7 0h6M0 7v5',
   finch: 'M-15 0h3M12 0h3M-7.5 -13l1.5 2.6M7.5 -13L6 -10.4M-7.5 13l1.5 -2.6M7.5 13L6 10.4',
   ibis: 'M-14 0h9M5 0h9M-10 0v3M10 0v3M0 -9v3',
+  kestrel: 'M-12 0h5M7 0h5M0 -12v5M0 7v5M-8 -8l3 3M8 -8l-3 3',
+  helion: 'M-15 -4a15 15 0 0 1 30 0M-15 4a15 15 0 0 0 30 0M0 -2v4',
   shrike: 'M-12 -4h4v8h-4M12 -4h-4v8h4',
   afterglow: 'M-13 -5l5 5 -5 5M13 -5l-5 5 5 5M-3 11l3 3 3 -3',
+  vortex: 'M0 -13a13 13 0 1 0 0.01 0M-6 0h12M0 -6v12',
 };
 const CHARGE_ARC = 'M-9 -9A12.73 12.73 0 1 0 9 -9';
 
@@ -196,14 +199,31 @@ export class KitHud {
     });
   }
 
-  // Sum pellets landing on the same tick. Keep criticals and arcs distinct.
-  damagePop(amount, { crit = false, arc = false } = {}) {
+  // Sum pellets landing on the same tick. Keep criticals, arcs, and elemental
+  // pops distinct. When worldPos & camera are supplied, project onto screen!
+  damagePop(amount, { crit = false, arc = false, element = null, worldPos = null, camera = null } = {}) {
     if (!this.dmgPops) return;
+    if (worldPos && camera && typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const p = worldPos.clone().project(camera);
+      if (p.z < 1 && p.z > -1) {
+        const sx = (p.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 26;
+        const sy = (-p.y * 0.5 + 0.5) * window.innerHeight + (Math.random() - 0.5) * 18;
+        const el = document.createElement('span');
+        const elCls = element ? ` el-${element}` : '';
+        el.className = `dmg-pop world-pop ${arc ? 'arc' : crit ? 'crit' : 'hit'}${elCls}`;
+        el.style.left = `${Math.round(sx)}px`;
+        el.style.top = `${Math.round(sy)}px`;
+        el.textContent = arc ? `⚡${amount}` : crit ? `${amount}!` : element === 'solar' ? `🔥${amount}` : element === 'cryo' ? `❄${amount}` : element === 'void' ? `✦${amount}` : String(amount);
+        document.body.append(el);
+        setTimeout(() => el.remove(), 700);
+        return;
+      }
+    }
     const type = arc ? 'arc' : crit ? 'crit' : 'hit';
     let row = this.volley.get(type);
     if (!row) {
       row = document.createElement('span');
-      row.className = `dmg-pop ${type}`;
+      row.className = `dmg-pop ${type}${element ? ` el-${element}` : ''}`;
       row.damage = 0;
       this.volley.set(type, row);
       this.dmgPops.append(row);

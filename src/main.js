@@ -213,7 +213,7 @@ let saveClearedExternally = false; // another tab erased the expedition: see cod
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -388,6 +388,7 @@ function setRealm(camY) {
   if (worldEvents) worldEvents.group.visible = outVis;
   if (biomes) biomes.group.visible = outVis;
   if (baseBuild) baseBuild.group.visible = outVis;
+  if (buildMode) buildMode.group.visible = outVis && buildMode.active;
   const orbitVis = home && !aboard && camY > SPACE_AT;
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
@@ -1606,18 +1607,90 @@ function ensureGalaxyMap() {
 
 const baseBuildLoader = createModuleLoader(
   () => baseBuild,
-  () => import('./baseBuild.js').then(({ BaseBuilder }) => {
+  () => Promise.all([
+    import('./baseBuild.js'),
+    import('./buildMode.js'),
+  ]).then(([{ BaseBuilder }, { BuildMode }]) => {
     baseBuild = new BaseBuilder(scene, {
       mats,
       // Mesa summits included: the pads check height, and tech below the rock is lost.
       ground: surfaceAtFn,
       persist: !speedrunActive,
+      obstacles: controls?.obstacles || null,
+      onObstaclesChange: () => { if (controls) controls._obstacleIndex = null; },
+    });
+    buildMode = new BuildMode(scene, baseBuild, {
+      ground: surfaceAtFn,
+      onEvent: (ev, data) => {
+        if (ev === 'place') {
+          sound?.play('buildPlace', { gain: 0.85 });
+          gamepad?.rumble(0.32, 0.52, 110);
+          refreshProgress();
+        } else if (ev === 'scrap') {
+          sound?.play('buildScrap', { gain: 0.78 });
+          gamepad?.rumble(0.28, 0.4, 90);
+          if (data?.refunded) {
+            for (const [it, q] of Object.entries(data.refunded)) kitHud?.gain?.(it, q);
+          }
+          refreshProgress();
+        } else if (ev === 'rotate') {
+          sound?.play('buildRotate', { gain: 0.45 });
+        } else if (ev === 'blocked') {
+          sound?.play('overheat', { gain: 0.4, pitch: 1.3 });
+          ui.flash(data?.affordable === false ? 'Need more resources for this structure' : 'Cannot place here — move slightly clear');
+        }
+        syncBuildHud();
+      },
     });
     return baseBuild;
   }),
 );
 function ensureBaseBuild() {
   return baseBuildLoader();
+}
+function syncBuildHud() {
+  const hud = document.getElementById('buildHud');
+  if (!hud) return;
+  if (!buildMode?.active) {
+    hud.hidden = true;
+    return;
+  }
+  const st = buildMode.getHudState(pack);
+  hud.hidden = false;
+  const nameEl = document.getElementById('buildPieceName');
+  const metaEl = document.getElementById('buildPieceMeta');
+  const countEl = document.getElementById('buildCount');
+  const scrapBtn = document.getElementById('buildScrapBtn');
+  if (nameEl) nameEl.textContent = `${st.name}${st.snapped ? ' · SNAP' : ''}`;
+  if (metaEl) metaEl.textContent = Object.entries(st.cost).map(([it, n]) => `${n} ${it}`).join(' · ');
+  if (countEl) countEl.textContent = `${st.count}/${st.maxItems}`;
+  if (scrapBtn) {
+    scrapBtn.hidden = !st.aimedName;
+    if (st.aimedName) scrapBtn.textContent = `SCRAP ${st.aimedName.toUpperCase()}`;
+  }
+}
+function toggleBuildMode(force) {
+  if (!controls || controls.frozen || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal()) return;
+  if (controls.mode !== 'walk' || camera.position.y > SPACE_AT || !inOpen()) {
+    if (buildMode?.active) { buildMode.toggle(false); syncBuildHud(); return; }
+    ui.flash('Step outside on Serath to enter 3D Build Mode');
+    return;
+  }
+  if (!buildMode) {
+    ensureBaseBuild().then(() => {
+      if (!buildMode || controls.mode !== 'walk' || !inOpen()) return;
+      buildMode.toggle(force ?? true);
+      syncBuildHud();
+      ui.flash('3D Build Mode active · rotate, snap & place structures anywhere on Serath');
+    }).catch((err) => {
+      console.warn('Build Mode load failed:', err);
+      ui.flash('Could not load Build Mode — try again.');
+    });
+    return;
+  }
+  const on = buildMode.toggle(force);
+  syncBuildHud();
+  if (on) ui.flash('3D Build Mode active · rotate, snap & place structures anywhere on Serath');
 }
 
 const leviathanLoader = createModuleLoader(
@@ -2307,6 +2380,7 @@ const exteriorLoader = createModuleLoader(
           mats, surfaceAt: surfaceAtFn,
           on: {
             warn: () => ui.flash('Wardens are watching. Leave the Sungold alone and they will leave you alone.'),
+            burn: (w, dmg) => kitHud?.damagePop?.(dmg, { element: 'solar', worldPos: w.pos, camera }),
             alert: (v) => {
               sound.play('wardenAlert', { at: v.home, ref: 30, gain: 0.9 });
               if (v.boss) pip?.react('overlordEngage', { front: true });
@@ -4264,6 +4338,9 @@ async function build() {
     },
     onVent: ventTool,
     onSummonBike: summonSpeeder,
+    onToggleBuild: () => toggleBuildMode(),
+    onGrenade: () => gear?.throwGrenade?.(),
+    onCycleFrame: () => gear?.cycleFrame?.(1),
     onVisor: () => { if (controls && !controls.frozen && visorAllowed()) controls.adsTouch = !controls.adsTouch; },
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
@@ -4750,6 +4827,7 @@ async function build() {
     vent: ventTool,
     select: selectTool,
     pack: () => ui.togglePack(true),
+    openBuildMode: () => { ui.togglePack(false); toggleBuildMode(true); },
     build: (id) => {
       if (!pack.build(id)) return;
       sound.play('craft', { gain: 0.9 });
@@ -4964,6 +5042,24 @@ async function build() {
   controls.onWheel = cycleTool;
   bindFireButton();
 
+  document.getElementById('buildPrevBtn')?.addEventListener('click', () => buildMode?.cycle(-1));
+  document.getElementById('buildNextBtn')?.addEventListener('click', () => buildMode?.cycle(1));
+  document.getElementById('buildRotBtn')?.addEventListener('click', () => buildMode?.rotate());
+  document.getElementById('buildPlaceBtn')?.addEventListener('click', () => buildMode?.place(pack));
+  document.getElementById('buildScrapBtn')?.addEventListener('click', () => buildMode?.scrapAimed(pack));
+  document.getElementById('buildExitBtn')?.addEventListener('click', () => toggleBuildMode(false));
+  canvas.addEventListener('mousedown', (e) => {
+    if (!buildMode?.active) return;
+    if (e.button === 0) { buildMode.place(pack); }
+    else if (e.button === 2) { buildMode.scrapAimed(pack); }
+  });
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 1 && controls?.mode === 'walk' && inOpen() && !buildMode?.active && gear) {
+      e.preventDefault();
+      gear.throwGrenade?.();
+    }
+  });
+  baseBuild?.setObstacles?.(controls.obstacles, () => { controls._obstacleIndex = null; });
   registerWorldInteractables();
   buildRouter();
 
@@ -5021,6 +5117,7 @@ async function build() {
     }
     if (ui.hasOpenModal() || fade) return;
     if (ui.photoMode) { e.preventDefault(); ui.togglePhotoMode(false); return; }
+    if (buildMode?.active) { e.preventDefault(); toggleBuildMode(false); return; }
     if (controls.mode === 'outside') return;
     setPaused(true);
   }, true);
@@ -5068,6 +5165,13 @@ async function build() {
     if (ui.hasOpenModal() || !ui.panel.hidden || e.defaultPrevented) return;
     // Enter skips the opening unless it is aimed at a button (Pause, Skip) that will take it.
     if (e.code === 'Enter' && !e.repeat && !keyBlockedByTarget(e.target, e.code)) intro.skip();
+    if (buildMode?.active) {
+      if (e.code === 'KeyR' && !e.repeat) { buildMode.rotate(); return; }
+      if (e.code === 'KeyQ' && !e.repeat) { buildMode.cycle(-1); return; }
+      if (e.code === 'KeyE' && !e.repeat) { buildMode.cycle(1); return; }
+      if (e.code === 'KeyF' && !e.repeat) { buildMode.place(pack); return; }
+      if (e.code === 'KeyX' && !e.repeat) { buildMode.scrapAimed(pack); return; }
+    }
     if (e.code === 'KeyE' && !e.repeat) {
       if (intro.use()) return;
       if (controls.mode === 'sit') { controls.standUp(); return; }
@@ -5079,7 +5183,14 @@ async function build() {
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
       if (!gear?.thermalVent()) cycleTool();
     }
-    if (e.code === 'KeyG' && !e.repeat) catchMeteor();
+    if (e.code === 'KeyG' && !e.repeat) {
+      if (starcatchTarget()) catchMeteor();
+      else if (controls.mode === 'walk' && inOpen() && gear) gear.throwGrenade?.();
+      else catchMeteor();
+    }
+    if (e.code === 'KeyH' && !e.repeat) toggleBuildMode();
+    if (e.code === 'BracketRight' && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(1);
+    if (e.code === 'BracketLeft' && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(-1);
     if (e.code === 'KeyJ' && !e.repeat) summonSpeeder();
     if (e.code === 'KeyF' && !e.repeat) {
       if (controls.mode === 'eva') endEva();
@@ -6144,11 +6255,17 @@ function updateSurface(dt, t) {
     controls: awake && !fade ? controls : null,
     gear,
     rover: controls.mode === 'drive' ? rover : null,
+    speeder: controls.mode === 'drive' ? speeder : null,
+    wardens,
     pack,
-    onLaunch: (_o, isRover) => {
-      sound.play('geyserLaunch', { gain: 0.9, pitch: isRover ? 0.88 : 1.1 });
+    onTurretFire: (muzzle, targetPos) => {
+      gear?.fx?.lance(muzzle, targetPos, 'turret', 1.1);
+      sound?.play('turretFire', { at: muzzle, ref: 30, gain: 0.65 });
+    },
+    onLaunch: (_o, isVeh) => {
+      sound.play('geyserLaunch', { gain: 0.9, pitch: isVeh ? 0.88 : 1.1 });
       gamepad?.rumble(0.5, 0.75, 170);
-      ui.showStyle('JUMP-PAD LAUNCH', isRover ? 'ROVER AIRBORNE' : 'JET & DASH FULL', 'cyan');
+      ui.showStyle('JUMP-PAD LAUNCH', isVeh ? 'VEHICLE AIRBORNE' : 'JET & DASH FULL', 'cyan');
     },
     onHarvest: (deposited) => {
       sound.play('mineChip', { gain: 0.6, pitch: 1.15 });
@@ -6163,7 +6280,15 @@ function updateSurface(dt, t) {
       ui.flash('Auto-Harvester ready · Field Pack full. Free a slot to collect.');
     },
   });
-  const visorOn = visorAllowed() && awake && controls.adsActive;
+  if (buildMode?.active) {
+    if (!inOpen() || controls.mode !== 'walk') {
+      buildMode.toggle(false);
+    } else {
+      buildMode.update(dt, t, { camera, controls, pack });
+    }
+    syncBuildHud();
+  }
+  const visorOn = visorAllowed() && awake && controls.adsActive && !buildMode?.active;
   let bioHit = null;
   if (visorScanner) {
     camera.getWorldDirection(_camFwd);
@@ -6197,7 +6322,7 @@ function updateSurface(dt, t) {
   if (gear) {
     gear.visorScan = bioHit;
     gear.update(dt, t, {
-      allowed: controls.canDrop && !fade && !ui.photoMode, paused: controls.frozen, visible: inAir,
+      allowed: controls.canDrop && !fade && !ui.photoMode && !buildMode?.active, paused: controls.frozen, visible: inAir,
       assist: isTouch || Boolean(gamepad?.active),
     });
   }

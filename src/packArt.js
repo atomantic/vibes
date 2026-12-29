@@ -70,6 +70,17 @@ const BARRELS = {
     <circle cx="141" cy="46" r="31" fill="#efecff"/>
     <circle cx="141" cy="46" r="24" fill="#25233a"/>
     <path d="m141 18 6 22 24 6-24 6-6 22-6-22-24-6 24-6Z" stroke="none"/>`,
+  kestrel: `<path d="M84 36h86v18H84Z" fill="#e9f6ff"/>
+    <path d="M96 28h54l12 8H90zm8 26h42l-6 18h-28Z"/>
+    <path d="M170 38h22v14h-22Z" fill="#7ce8ff"/>
+    <path class="edge" d="M112 36v18m16-18v18m16-18v18"/>`,
+  helion: `<path d="M82 31h108v30H82Z" fill="#5b4352"/>
+    <circle cx="112" cy="64" r="18" fill="#463b54"/><circle cx="112" cy="64" r="9"/>
+    <path d="M138 28h14v36h-14zm22 0h14v36h-14zm28 1h18v34h-18Z"/>`,
+  vortex: `<path d="M82 38h88v16H82Z" fill="#efe9fb"/>
+    <path d="M112 24h58l14 14h-72zm0 44h58l14-14h-72Z"/>
+    <circle cx="176" cy="46" r="22" fill="none" stroke="#c47dff" stroke-width="5"/>
+    <circle cx="176" cy="46" r="9"/>`,
 };
 
 export function frameArt(id) {
