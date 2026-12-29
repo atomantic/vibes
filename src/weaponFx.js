@@ -192,6 +192,21 @@ export class WeaponFx {
     this._spawn(SMOKE, front, v.copy(up).multiplyScalar(0.45).addScaledVector(dir, 1.3), colors.mist, 0.105 * scale, 0.32, 0.36);
   }
 
+  // Twin coolant valves on the grip. Exhaust shoots clear of the bore, then
+  // hangs in world space while the player swings away. Keep the reticle free.
+  vent(hand) {
+    if (this.reduced) return;
+    for (const side of [-1, 1]) {
+      a.set(side * 0.056, 0.053, -0.11).applyMatrix4(hand.matrixWorld);
+      for (let i = 0; i < 5; i++) {
+        v.set(side * (0.86 + 0.12 * i), 0.09 + 0.14 * i, -0.42 + 0.12 * i).applyQuaternion(hand.quaternion);
+        this._spawn(STREAK, a, v, i % 2 ? colors.spore : colors.plasma, 0.007, 0.105 + 0.02 * i, 0.92);
+        this._spawn(SMOKE, a, v.multiplyScalar(0.48), colors.lance, 0.076, 0.32 + 0.04 * i, 0.38, -0.26);
+      }
+      this._spawn(GLINT, a, v.set(0, 0, 0), colors.plasma, 0.046, 0.125);
+    }
+  }
+
   // One short wake per projectile. A long rail slug sheds ion rings, the
   // bow trails a pair of gold barbs and the repeater paints twin violet arcs.
   tracer(bolt, frame) {
@@ -265,10 +280,21 @@ export class WeaponFx {
     const color = soft ? colors.spore : kind === 'critical' ? colors.hot : colors[id];
     const scale = power * (this.reduced ? 0.65 : 1);
     a.copy(pos).addScaledVector(dir, -0.065);
-    this._spawn(STAR, a, v.copy(dir).multiplyScalar(-0.7), color, (hot ? 1.45 : 0.85) * scale, 0.117);
+    this._spawn(STAR, a, v.copy(dir).multiplyScalar(-0.7), color, (hot ? 1.13 : 0.85) * scale, 0.117);
     if (this.reduced) return;
     this._spawn(RING, a, v.copy(dir).multiplyScalar(-1.1), color, scale * (soft ? 0.97 : 0.64), 0.215, 0.85);
     across(dir);
+    // On a weak-point hit, four long gold pen strokes break out through
+    // the ring. The empty centre leaves the next target readable.
+    if (kind === 'critical') {
+      for (let i = 0; i < 4; i++) {
+        const angle = (i + 0.5) * Math.PI / 2;
+        b.copy(a).add(radial(angle, 0.24 * scale));
+        const velocity = radial(angle, (i % 2 ? 5.6 : 3.9) * scale).addScaledVector(dir, -0.96);
+        this._spawn(STREAK, b, velocity, colors.hot, 0.061 * scale, 0.21);
+        this._spawn(GLINT, b, velocity.multiplyScalar(0.71), colors.plasma, 0.087 * scale, 0.18);
+      }
+    }
     const n = Math.ceil((hot ? 13 : 8) * scale);
     for (let i = 0; i < n; i++) {
       const vel = radial(i * TAU / n + Math.random() * 0.25, 1 + Math.random() * (soft ? 2 : 7)).addScaledVector(dir, -Math.random() * 4);

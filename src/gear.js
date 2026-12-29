@@ -8,7 +8,7 @@ import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
 import { GEAR, ITEMS, JET_BURN_SECONDS } from './inventory.js';
 import { FRAMES, baseDamage, equipFrame, equippedFrame, frameUnlocked, recoverFrame } from './armory.js';
-import { buildFrameModel } from './frameModels.js';
+import { buildFrameModel, buildFieldTool } from './frameModels.js';
 import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods } from './skills.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
@@ -33,41 +33,6 @@ const boltFlow = (controls, crit) => crit ? 1 + (controls?.parkourFlow || 0) * 0
 export function beamHeatBonus(heat) {
   if (heat < BEAM_SWEET) return 1;
   return 1 + 0.5 * clamp((heat - BEAM_SWEET) / (1 - BEAM_SWEET), 0, 1);
-}
-
-// First-person tools, built pointing down -z with the grip at the origin.
-function buildTools(mats) {
-  const flat = { rotX: Math.PI / 2 };
-  const model = (tip, make) => {
-    const b = new Builder(), holder = new THREE.Group();
-    b.box(0.045, 0.13, 0.06, mats.dark, 0, -0.1, 0.07, { rotX: 0.3 });
-    make(b);
-    b.finish(holder);
-    holder.traverse((o) => { o.frustumCulled = false; });
-    holder.visible = false;
-    holder.scale.setScalar(0.85);
-    holder.userData.tip = new THREE.Vector3(...tip);
-    return holder;
-  };
-  return {
-    multitool: model([0, 0.01, -0.4], (b) => {
-      b.box(0.1, 0.1, 0.27, mats.suitWhite, 0, 0, -0.02);
-      b.box(0.108, 0.03, 0.18, mats.shipTeal, 0, 0.045, -0.02);
-      b.cyl(0.045, 0.055, 0.12, 10, mats.dark, 0, 0.01, -0.21, flat);
-      for (const a of [0, 1, 2]) {
-        const t = (a / 3) * Math.PI * 2 + 0.5;
-        b.box(0.014, 0.014, 0.14, mats.hullDark, Math.cos(t) * 0.05, 0.01 + Math.sin(t) * 0.05, -0.31, { rotZ: t });
-      }
-      b.cyl(0.004, 0.024, 0.1, 6, mats.crystalCyan, 0, 0.01, -0.31, { rotX: -Math.PI / 2, ink: false });
-      b.box(0.03, 0.02, 0.05, mats.crystalCyan, 0, 0.066, 0.05, { ink: false });
-    }),
-    grapple: model([0, 0.01, -0.3], (b) => {
-      b.cyl(0.055, 0.06, 0.26, 12, mats.shipTeal, 0, 0.01, -0.06, flat);
-      b.cyl(0.064, 0.064, 0.03, 12, mats.dark, 0, 0.01, -0.19, flat);
-      b.cyl(0.05, 0.05, 0.05, 12, mats.hullDark, 0.075, -0.02, 0.02, { rotZ: Math.PI / 2 });
-      b.box(0.05, 0.03, 0.1, mats.suitWhite, 0, 0.07, -0.02);
-    }),
-  };
 }
 
 function buildHook(mats) {
@@ -95,7 +60,7 @@ export class Gear {
 
     this.fx = new WeaponFx(scene, reducedMotion, { lightPool });
     this.reducedMotion = reducedMotion;
-    this.models = buildTools(mats);
+    this.models = { multitool: buildFieldTool(mats, 'multitool'), grapple: buildFieldTool(mats, 'grapple') };
     this.mats = mats;
     this.frameModels = new Map();
     this._flashTime = 0;
@@ -512,7 +477,7 @@ export class Gear {
     this.jammed = false;
     this._overclockT = 3.5;
     this._kick = 0.55;
-    this._burst(this._tip, COLORS.beryl, 12);
+    this.fx.vent(this.hand);
     this.sound.play('exoDash', { gain: 0.72, pitch: wasJammed ? 1.15 : 1.32 });
     this.on?.haptic?.(0.35, 0.55, 110);
     this.on?.style?.('THERMAL VENT', 'OVERCLOCK 3.5s · +40% PWR', 'cyan');
@@ -610,14 +575,22 @@ export class Gear {
 
     this.sinceHit += dt;
     if (this.sinceHit > 5) this.shield = Math.min(this.shieldMax, this.shield + dt * 24 * this.skillMods.shieldRegenMul);
-    if (this.models.blaster.visible) {
-      const { gauge, cycle } = this.models.blaster.userData;
-      gauge.scale.x = Math.max(0.04, 1 - this.heat);
-      gauge.material.color.set(this.jammed ? 0xff4335 : this.heat >= 0.42 ? 0x8effde : this.frame.color);
-      const vent = this._overclockT > 3 ? (3.5 - this._overclockT) * 2 : 0;
-      cycle(this._flashTime / 0.13, vent, this.reducedMotion);
-    }
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
+    const lanceCharge = clamp(1 - this._lanceCool / (this.lanceUpgraded ? 0.62 : 0.9), 0, 1);
+    const surge = this._overclockT > 0;
+    if (this.models.blaster.visible) {
+      const { indicate, cycle } = this.models.blaster.userData;
+      indicate(1 - this.heat, lanceCharge, this.jammed, surge);
+      const vent = this._overclockT > 3 ? (3.5 - this._overclockT) * 2 : 0;
+      cycle(this._flashTime / 0.13, vent, this.reducedMotion, lanceCharge);
+    } else if (this.models.multitool.visible) {
+      this.models.multitool.userData.drive(dt, this.beam.visible ? 1 + this.heat : 0, 1 - this.heat, sweet, this.jammed, surge, this.reducedMotion);
+    } else if (this.models.grapple.visible) {
+      const h = this.hook;
+      const speed = h.state === 'idle' ? 0 : h.state === 'out' ? 1 : h.state === 'back' ? -1.4 : -0.65;
+      const reserve = speed ? 1 - this._tip.distanceTo(h.at) / this.hookRange : 1;
+      this.models.grapple.userData.drive(dt, speed, reserve, false, false, h.state === 'reel', this.reducedMotion);
+    }
     const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= 0.42 || this.jammed);
     this.canVent = canVent;
     const visorActive = controls.adsActive && allowed;
@@ -628,7 +601,7 @@ export class Gear {
       grenadePct: clamp(1 - this.grenadeCool / 7, 0, 1),
       visor: adsOn || visorActive, lanceReady: adsOn && this.tool === 'blaster' && !this.jammed && this._lanceCool <= 0,
       recoil: clamp(this._flashTime / 0.13, 0, 1),
-      lanceCharge: clamp(1 - this._lanceCool / (this.lanceUpgraded ? 0.62 : 0.9), 0, 1),
+      lanceCharge,
       visorScan: this.visorScan || null,
       shield: this.shield / this.shieldMax, aim: this.aim, allowed, busy: controls.tether !== null,
       boss: allowed ? this.wardens?.activeBoss ?? null : null,
@@ -652,14 +625,17 @@ export class Gear {
       hand.scale.setScalar(1);
       const half = Math.tan((camera.fov * Math.PI) / 360) * 0.6;
       const ads = this.tool === 'blaster' ? clamp(controls.adsZoom || 0, 0, 1) : 0;
+      // Bring the grip inboard as the viewport narrows. In portrait the
+      // reserve dial rides between the thumbs, clear of the fire control.
+      const shoulder = (1 - ads) * clamp((camera.aspect - 0.56) / 0.44, 0, 1);
       const kick = this.reducedMotion ? this._kick * 0.22 : this._kick;
       const rise = (1 - this._draw) * -0.25, bob = controls.moving ? Math.sin(controls.bobPhase) * 0.008 : Math.sin(t * 1.4) * 0.003;
-      this._v.set(Math.min(0.27, half * camera.aspect * 0.62) * (1 - ads),
+      this._v.set(Math.min(0.27, half * camera.aspect * 0.62) * shoulder,
         -Math.max(0.235, half * 0.62) + rise + bob * (1 - ads), -0.6 + kick * 0.068);
       hand.position.copy(this._v).applyMatrix4(camera.matrixWorld);
       const pitch = 0.05 + kick * (0.105 - 0.072 * ads) + rise * 1.5;
       const slideCant = controls.sliding ? 0.42 : (controls.wallRunSide || 0) * -0.18;
-      hand.quaternion.copy(camera.quaternion).multiply(this._q.setFromEuler(new THREE.Euler(pitch, 0.13 * (1 - ads), -0.05 * kick + slideCant)));
+      hand.quaternion.copy(camera.quaternion).multiply(this._q.setFromEuler(new THREE.Euler(pitch, 0.13 * shoulder, -0.05 * kick + slideCant)));
       hand.updateMatrixWorld(true);
     }
 
