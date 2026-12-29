@@ -3972,8 +3972,11 @@ async function build() {
         fwd.y = 0;
         if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
         fwd.normalize();
+        const onMesaSummit = Number.isFinite(outside.mesaTop(controls.pos.x, controls.pos.z));
         const at = controls.pos.clone().addScaledVector(fwd, 4.2);
-        if (Number.isFinite(outside.mesaTop(at.x, at.z)) || !controls.free(at.x, at.z, 2)) {
+        if (onMesaSummit) {
+          at.copy(controls.pos);
+        } else if (Number.isFinite(outside.mesaTop(at.x, at.z)) || !controls.free(at.x, at.z, 2)) {
           kitHud.showPackNotice('Placement spot ahead is blocked. Move to open ground and try again.', 'warn');
           return;
         }
