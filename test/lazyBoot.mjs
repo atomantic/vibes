@@ -474,9 +474,9 @@ function countTypes(root) {
     mainSource.indexOf('function finalizeStartup()'),
   );
   const horizonIdx = warmupFn.indexOf('...horizonStages');
-  const surfaceCompileIdx = warmupFn.indexOf("name: 'surface-far-compile'");
+  const firstCompileIdx = warmupFn.indexOf("name: 'vault-compile'");
   assert.ok(
-    horizonIdx !== -1 && surfaceCompileIdx !== -1 && horizonIdx < surfaceCompileIdx,
+    horizonIdx !== -1 && firstCompileIdx !== -1 && horizonIdx < firstCompileIdx,
     'startWarmup() must prepend horizonStages ahead of shader compile stages',
   );
 

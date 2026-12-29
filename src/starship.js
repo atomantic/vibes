@@ -251,7 +251,7 @@ function makeShipDoor(mats, doorParent, ax, ay, az, d, floorY, zones) {
 // The Shearwater (KSO-1): 65 m orbital survey tender with full Deck 01 + Deck 02,
 // walkable L-shaped stairwell, two-storey animated Harmonic Drive Core, live screens,
 // wayfinding plaques, Starboard Orbital Flight Deck, docking autopilot & hull bumpers.
-export function buildStarship(scene, { mats, rng: r, screens = null }, at = ORBIT) {
+export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: globalLightPool = null }, at = ORBIT) {
   const ax = at.x ?? ORBIT.x;
   const ay = at.y ?? ORBIT.y;
   const az = at.z ?? ORBIT.z;
@@ -1325,15 +1325,29 @@ export function buildStarship(scene, { mats, rng: r, screens = null }, at = ORBI
   };
 
   // =========================================================================
-  // 13. FIXED LIGHT POOL (6 PointLights smoothly tracking current & neighbor zones)
+  // 13. FIXED LIGHT POOL (6 zone slots feeding the global PointLight pool)
   // =========================================================================
-  const lightPoolGroup = new THREE.Group();
-  interior.add(lightPoolGroup);
+  const lightPoolGroup = globalLightPool ? null : new THREE.Group();
+  if (lightPoolGroup) interior.add(lightPoolGroup);
   const lightPool = [];
   for (let i = 0; i < POOL_SIZE; i++) {
-    const light = new THREE.PointLight(0xfff0dd, 0, 20, 2);
-    light.position.set(0, 3.5, 0);
-    lightPoolGroup.add(light);
+    let light;
+    if (globalLightPool) {
+      light = globalLightPool.register({
+        position: [0, 3.5, 0],
+        color: 0xfff0dd,
+        intensity: 0,
+        distance: 20,
+        decay: 2,
+        priority: 4,
+        parent: interior,
+        snap: true,
+      });
+    } else {
+      light = new THREE.PointLight(0xfff0dd, 0, 20, 2);
+      light.position.set(0, 3.5, 0);
+      lightPoolGroup.add(light);
+    }
     lightPool.push({
       light,
       fromPos: new THREE.Vector3(0, 3.5, 0),

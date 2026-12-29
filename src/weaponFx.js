@@ -133,14 +133,25 @@ function radial(angle, length) {
 }
 
 export class WeaponFx {
-  constructor(scene, reducedMotion = false) {
+  constructor(scene, reducedMotion = false, { lightPool = null } = {}) {
     this.reduced = reducedMotion;
     this.strokes = new Strokes(scene);
     this.particles = Array.from({ length: 256 }, () => ({ ttl: 0, pos: new V(), vel: new V() }));
     this.index = 0;
-    this.light = new THREE.PointLight(0xff7711, 0, 3.6, 1.55);
-    // Keep the light count constant to avoid a shader rebuild on the first shot.
-    scene.add(this.light);
+    if (lightPool) {
+      this.light = lightPool.register({
+        color: 0xff7711,
+        intensity: 0,
+        distance: 3.6,
+        decay: 1.55,
+        priority: 10,
+        snap: true,
+      });
+    } else {
+      this.light = new THREE.PointLight(0xff7711, 0, 3.6, 1.55);
+      // Keep the light count constant to avoid a shader rebuild on the first shot.
+      scene.add(this.light);
+    }
     this.reset();
   }
 

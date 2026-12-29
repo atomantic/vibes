@@ -52,7 +52,7 @@ export const ROOM = { W: 18, D: 16, H: 5.2, T: 0.4 };
 export const DOOR = { z0: 1.0, z1: 3.4, h: 2.8, x: -9 };
 export const AIRLOCK = { x0: -8.6, x1: -6.8, h: 2.8, zIn: -8, zOut: -10.9, rampEnd: -18.9 };
 
-export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, screens = null }) {
+export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, lightPool = null, screens = null }) {
   const { W, D, H, T } = ROOM;
   const hw = W / 2, hd = D / 2;
   const obstacles = [];
@@ -237,9 +237,21 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
     rotY: Math.PI,
     screenMat: sMat('arcade', mats.screens[0]),
   }));
-  const arcadeGlow = new THREE.PointLight(0x8ef4ff, 3.2, 5.5, 2);
-  arcadeGlow.position.set(arcadePos.x, 1.9, arcadePos.z - 0.7);
-  lights.add(arcadeGlow);
+  if (lightPool) {
+    lightPool.register({
+      position: [arcadePos.x, 1.9, arcadePos.z - 0.7],
+      color: 0x8ef4ff,
+      intensity: 3.2,
+      distance: 5.5,
+      decay: 2,
+      priority: 2,
+      group: lights,
+    });
+  } else {
+    const arcadeGlow = new THREE.PointLight(0x8ef4ff, 3.2, 5.5, 2);
+    arcadeGlow.position.set(arcadePos.x, 1.9, arcadePos.z - 0.7);
+    lights.add(arcadeGlow);
+  }
 
   // sealed bulkhead hatch on the back wall
   b.cyl(1.25, 1.25, 0.18, 24, mats.frame, 0, 1.7, hd - 0.09, { rotX: Math.PI / 2 });
@@ -360,10 +372,22 @@ export function buildRoom(scene, { builder: b, mats, rng: r, lights = scene, scr
   // --- lights
   const bayLights = [];
   for (const x of [-4.5, 4.5]) for (const z of [-4, 4]) {
-    const l = new THREE.PointLight(0xe3f1ff, 20, 18, 2);
-    l.position.set(x, H - 0.4, z);
-    lights.add(l);
-    bayLights.push(l);
+    if (lightPool) {
+      bayLights.push(lightPool.register({
+        position: [x, H - 0.4, z],
+        color: 0xe3f1ff,
+        intensity: 20,
+        distance: 18,
+        decay: 2,
+        priority: 4,
+        group: lights,
+      }));
+    } else {
+      const l = new THREE.PointLight(0xe3f1ff, 20, 18, 2);
+      l.position.set(x, H - 0.4, z);
+      lights.add(l);
+      bayLights.push(l);
+    }
   }
 
   doors.unshift({ mesh: door, baseY: DOOR.h / 2, center: new THREE.Vector3(DOOR.x, 0, dz), slide: 2.6 });
