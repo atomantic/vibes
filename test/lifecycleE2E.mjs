@@ -1375,6 +1375,87 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     && afterRecoveryReset.baseItems === 0,
     JSON.stringify(afterRecoveryReset));
 
+  // 5b. Paste-restoring specialized valid backups ({pack:{quartz:2}} and {roosts:[0]})
+  //     with no SAVE_KEY position enables and focuses Continue expedition and resumes
+  //     with the recovered progress intact; fresh-bay {zones:['bay']} with no SAVE_KEY
+  //     remains unresumable (Continue hidden, New focused).
+  for (const spec of [
+    { label: 'pack quartz', payload: JSON.stringify({ pack: { quartz: 2 } }), checkExpr: 'window.__lilac.codex.pack.quartz === 2' },
+    { label: 'roosts', payload: JSON.stringify({ roosts: [0] }), checkExpr: 'window.__lilac.codex.roosts.has(0)' },
+  ]) {
+    await ev(`(() => {
+      if (!window.__lilac.menu.titleOpen) window.__lilac.openTitle();
+      localStorage.clear();
+      sessionStorage.clear();
+      localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(corruptCodex)});
+    })()`);
+    await boot();
+    const afterPaste = await ev(`(() => {
+      document.getElementById('titleRecoveryPasteToggle').click();
+      const input = document.getElementById('titleRecoveryPasteInput');
+      input.value = ${JSON.stringify(spec.payload)};
+      document.getElementById('titleRecoveryRestore').click();
+      return {
+        writeLocked: window.__lilac.storage.writeLocked,
+        bannerHidden: document.getElementById('titleRecoveryBanner')?.hidden,
+        continueHidden: document.getElementById('titleContinue')?.hidden,
+        continueDisabled: document.getElementById('titleContinue')?.disabled,
+        focusedId: document.activeElement?.id,
+        backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
+        pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
+        preserved: ${spec.checkExpr},
+      };
+    })()`);
+    check(`lifecycle: paste-restoring ${spec.label} without position enables and focuses Continue`,
+      !afterPaste.writeLocked
+      && afterPaste.bannerHidden === true
+      && afterPaste.continueHidden === false
+      && afterPaste.continueDisabled === false
+      && afterPaste.focusedId === 'titleContinue'
+      && afterPaste.backup === null
+      && afterPaste.pos === null
+      && afterPaste.preserved === true,
+      JSON.stringify(afterPaste));
+    await click('titleContinue');
+    await waitFor('!window.__lilac.menu.titleOpen && !window.__lilac.fading', `Continue resume after ${spec.label} restore`);
+    const afterResume = await ev(`({ titleOpen: window.__lilac.menu.titleOpen, preserved: ${spec.checkExpr} })`);
+    check(`lifecycle: Continue resumes ${spec.label} backup with recovered progress intact`,
+      afterResume.titleOpen === false && afterResume.preserved === true,
+      JSON.stringify(afterResume));
+  }
+
+  for (const opening of [
+    { label: 'fresh-bay', zone: 'bay' },
+    { label: 'vault-only', zone: 'cryo' },
+  ]) {
+    await ev(`(() => {
+      if (!window.__lilac.menu.titleOpen) window.__lilac.openTitle();
+      localStorage.clear();
+      sessionStorage.clear();
+      localStorage.setItem(${JSON.stringify(CODEX_KEY)}, JSON.stringify({ zones: [${JSON.stringify(opening.zone)}] }));
+    })()`);
+    await boot();
+    const openingTitle = await ev(`({
+      continueHidden: document.getElementById('titleContinue')?.hidden,
+      newDisabled: document.getElementById('titleNew')?.disabled,
+      focusedId: document.activeElement?.id,
+      opText: document.getElementById('titleOperation')?.textContent || '',
+      hasProgress: window.__lilac.codex.hasProgress(),
+      pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
+    })`);
+    check(`lifecycle: ${opening.label} {zones:[${opening.zone}]} without saved position keeps Continue hidden and focuses New`,
+      openingTitle.continueHidden === true
+      && openingTitle.newDisabled === false
+      && openingTitle.focusedId === 'titleNew'
+      && openingTitle.opText.includes('Combat start')
+      && openingTitle.hasProgress === false
+      && openingTitle.pos === null,
+      JSON.stringify(openingTitle));
+  }
+
+  await ev('localStorage.clear(); sessionStorage.clear();');
+  await boot();
+
   await ev('window.__lilac.ensureAllSubsystems?.()');
   checks.push(...await ev(`(${flyFrontier.toString()})()`));
   checks.push(...await ev(`(${syncAcrossTabs.toString()})(${JSON.stringify(CODEX_KEY)})`));

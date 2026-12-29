@@ -4,7 +4,7 @@ import { readArmory } from './armory.js';
 import { SYSTEM_BY_ID, loadDispatches } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES } from './inventory.js';
-import { storage, CODEX_BACKUP_KEY } from './storage.js';
+import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
 
 const CODEX_KEY = 'solistation-codex-v1';
 
@@ -264,7 +264,7 @@ const PROGRESS_SETS = [
 ];
 
 export class Codex {
-  constructor({ persist = true } = {}) {
+  constructor({ persist = true, listen = true } = {}) {
     this.persist = persist; // false keeps every change in memory (automated runs)
     this.pinnedWaypoint = null; // session-only: never persisted, kept across reload()
     this.orbScore = 0; // session-only: the current orb run, kept across reload()
@@ -279,7 +279,7 @@ export class Codex {
     // Another tab of this origin wrote or erased the codex: adopt its state so
     // this tab's next _save() does not overwrite newer progress with a stale
     // snapshot or resurrect an erased expedition. key === null is clear().
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    if (listen && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('storage', (e) => {
         if (!this.persist) return; // automated runs keep their own in-memory state
         if (e.key === CODEX_KEY || e.key === null) this.reload();
@@ -345,77 +345,110 @@ export class Codex {
     const res = storage.getJSON(CODEX_KEY, { quarantine: true, backupKey: CODEX_BACKUP_KEY });
     this._stored = res.raw; // what syncFromStorage() compares the store against
     if (!res.ok || !res.value || typeof res.value !== 'object' || Array.isArray(res.value)) return;
-    const d = res.value;
+    this._applyData(res.value);
+  }
+
+  _applyData(d) {
     // Carry future fields through saves without exposing unknown items to gameplay.
     const { pack: storedPack, ...fields } = d;
     this._unknown = { ...fields, pack: {} };
     if (typeof d.expedition === 'string') this._expedition = d.expedition;
-      for (const k of ['visitedSystems', 'fieldSurveys']) {
-        if (!Array.isArray(d[k])) continue;
-        for (const id of d[k]) {
-          if (typeof id !== 'string' || !Object.hasOwn(SYSTEM_BY_ID, id) || id === 'solis-iv') continue;
-          this.visitedSystems.add(id);
-          this[k].add(id);
-        }
+    for (const k of ['visitedSystems', 'fieldSurveys']) {
+      if (!Array.isArray(d[k])) continue;
+      for (const id of d[k]) {
+        if (typeof id !== 'string' || !Object.hasOwn(SYSTEM_BY_ID, id) || id === 'solis-iv') continue;
+        this.visitedSystems.add(id);
+        this[k].add(id);
       }
-      if (Array.isArray(d.zones)) d.zones.forEach((v) => this.zones.add(v));
-      if (Array.isArray(d.crystals)) d.crystals.forEach((v) => this.crystals.add(v));
-      if (Array.isArray(d.crystalTypes)) d.crystalTypes.forEach((v) => this.crystalTypes.add(v));
-      if (Array.isArray(d.logs)) d.logs.forEach((v) => this.logs.add(v));
-      if (Array.isArray(d.roosts)) for (const n of d.roosts) {
-        if (Number.isInteger(n) && n >= 0 && n < 3) this.roosts.add(n);
-      }
-      if (this.roosts.size === 3) this.logs.add('canopy');
-      else this.logs.delete('canopy');
-      if (Array.isArray(d.milestones)) d.milestones.forEach((v) => this.milestones.add(v));
-      if (Array.isArray(d.gates)) d.gates.forEach((v) => this.gates.add(v));
-      if (Array.isArray(d.hullNodes)) d.hullNodes.forEach((v) => this.hullNodes.add(v));
-      // Only a specimen with text name/band can render on the Survey Lab display.
-      if (isSpecimen(d.lastCrystal)) this.lastCrystal = d.lastCrystal;
-      if (isCount(d.orbBest)) this.orbBest = d.orbBest;
-      if (isCount(d.orbBestStreak)) this.orbBestStreak = d.orbBestStreak;
-      if (isCount(d.goldenGoals)) this.goldenGoals = d.goldenGoals;
-      if (Number.isFinite(d.roverBestSec) && d.roverBestSec > 0) this.roverBestSec = d.roverBestSec;
-      if (Array.isArray(d.circuitMedals)) d.circuitMedals.forEach((v) => this.circuitMedals.add(v));
-      // Saves from before medals existed carry only roverBestSec: backfill the
-      // tier that best lap already earned so the Codex agrees with the HUD.
-      if (this.roverBestSec !== null && this.roverBestSec > 0) {
-        const m = circuitMedal(this.roverBestSec);
-        if (m) this.circuitMedals.add(m.id);
-      }
-      if (Array.isArray(d.echoShards)) d.echoShards.forEach((v) => this.echoShards.add(v));
-      if (Array.isArray(d.starCatches)) d.starCatches.forEach((v) => this.starCatches.add(v));
-      if (Array.isArray(d.resonance)) d.resonance.forEach((v) => this.resonance.add(v));
-      if (Array.isArray(d.songs)) d.songs.forEach((v) => this.songs.add(v));
-      if (Array.isArray(d.heard)) d.heard.forEach((v) => this.heard.add(v));
-      if (Array.isArray(d.scannedBio)) d.scannedBio.forEach((v) => this.scannedBio.add(v));
-      if (Array.isArray(d.skills)) d.skills.forEach((v) => this.skills.add(v));
-      if (Array.isArray(d.upgrades)) d.upgrades.forEach((v) => this.upgrades.add(v));
-      // Tinkerer tracks every workbench upgrade: saves from when there were seven
-      // re-earn it once any newer upgrade is built.
-      if (this.milestones.has('tinkerer') && Object.keys(UPGRADES).some((id) => !this.upgrades.has(id))) {
-        this.milestones.delete('tinkerer');
-      }
-      if (Array.isArray(d.caches)) d.caches.forEach((v) => this.caches.add(v));
-      if (storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)) {
-        this._unknown.pack = Object.fromEntries(Object.entries(storedPack).filter(([id, count]) =>
-          !Object.hasOwn(ITEMS, id) && isCount(count)));
-        for (const id of Object.keys(ITEMS)) if (isCount(storedPack[id])) this.pack[id] = storedPack[id];
-      }
-      if (Array.isArray(d.gear)) d.gear.forEach((v) => this.gear.add(v));
-      // The jetpack used to come with the suit: an expedition that had already
-      // been outside keeps it.
-      else if (this.zones.has('outdoors')) this.gear.add('jetpack');
-      if (isCount(d.bellStrikes)) this.bellStrikes = d.bellStrikes;
-      if (d.synthCalibrated) this.synthCalibrated = true;
-      if (d.finaleCompleted) this.finaleCompleted = true;
-      if (d.crewMet) this.crewMet = true;
-      if (d.podHoloCycled) this.podHoloCycled = true;
-      if (d.medScanned) this.medScanned = true;
-      if (d.hydroMisted) this.hydroMisted = true;
-      if (d.wreckSalvaged) this.wreckSalvaged = true;
+    }
+    if (Array.isArray(d.zones)) d.zones.forEach((v) => this.zones.add(v));
+    if (Array.isArray(d.crystals)) d.crystals.forEach((v) => this.crystals.add(v));
+    if (Array.isArray(d.crystalTypes)) d.crystalTypes.forEach((v) => this.crystalTypes.add(v));
+    if (Array.isArray(d.logs)) d.logs.forEach((v) => this.logs.add(v));
+    if (Array.isArray(d.roosts)) for (const n of d.roosts) {
+      if (Number.isInteger(n) && n >= 0 && n < 3) this.roosts.add(n);
+    }
+    if (this.roosts.size === 3) this.logs.add('canopy');
+    else this.logs.delete('canopy');
+    if (Array.isArray(d.milestones)) d.milestones.forEach((v) => this.milestones.add(v));
+    if (Array.isArray(d.gates)) d.gates.forEach((v) => this.gates.add(v));
+    if (Array.isArray(d.hullNodes)) d.hullNodes.forEach((v) => this.hullNodes.add(v));
+    // Only a specimen with text name/band can render on the Survey Lab display.
+    if (isSpecimen(d.lastCrystal)) this.lastCrystal = d.lastCrystal;
+    if (isCount(d.orbBest)) this.orbBest = d.orbBest;
+    if (isCount(d.orbBestStreak)) this.orbBestStreak = d.orbBestStreak;
+    if (isCount(d.goldenGoals)) this.goldenGoals = d.goldenGoals;
+    if (Number.isFinite(d.roverBestSec) && d.roverBestSec > 0) this.roverBestSec = d.roverBestSec;
+    if (Array.isArray(d.circuitMedals)) d.circuitMedals.forEach((v) => this.circuitMedals.add(v));
+    // Saves from before medals existed carry only roverBestSec: backfill the
+    // tier that best lap already earned so the Codex agrees with the HUD.
+    if (this.roverBestSec !== null && this.roverBestSec > 0) {
+      const m = circuitMedal(this.roverBestSec);
+      if (m) this.circuitMedals.add(m.id);
+    }
+    if (Array.isArray(d.echoShards)) d.echoShards.forEach((v) => this.echoShards.add(v));
+    if (Array.isArray(d.starCatches)) d.starCatches.forEach((v) => this.starCatches.add(v));
+    if (Array.isArray(d.resonance)) d.resonance.forEach((v) => this.resonance.add(v));
+    if (Array.isArray(d.songs)) d.songs.forEach((v) => this.songs.add(v));
+    if (Array.isArray(d.heard)) d.heard.forEach((v) => this.heard.add(v));
+    if (Array.isArray(d.scannedBio)) d.scannedBio.forEach((v) => this.scannedBio.add(v));
+    if (Array.isArray(d.skills)) d.skills.forEach((v) => this.skills.add(v));
+    if (Array.isArray(d.upgrades)) d.upgrades.forEach((v) => this.upgrades.add(v));
+    // Tinkerer tracks every workbench upgrade: saves from when there were seven
+    // re-earn it once any newer upgrade is built.
+    if (this.milestones.has('tinkerer') && Object.keys(UPGRADES).some((id) => !this.upgrades.has(id))) {
+      this.milestones.delete('tinkerer');
+    }
+    if (Array.isArray(d.caches)) d.caches.forEach((v) => this.caches.add(v));
+    if (storedPack && typeof storedPack === 'object' && !Array.isArray(storedPack)) {
+      this._unknown.pack = Object.fromEntries(Object.entries(storedPack).filter(([id, count]) =>
+        !Object.hasOwn(ITEMS, id) && isCount(count)));
+      for (const id of Object.keys(ITEMS)) if (isCount(storedPack[id])) this.pack[id] = storedPack[id];
+    }
+    if (Array.isArray(d.gear)) d.gear.forEach((v) => this.gear.add(v));
+    // The jetpack used to come with the suit: an expedition that had already
+    // been outside keeps it.
+    else if (this.zones.has('outdoors')) this.gear.add('jetpack');
+    if (isCount(d.bellStrikes)) this.bellStrikes = d.bellStrikes;
+    if (d.synthCalibrated) this.synthCalibrated = true;
+    if (d.finaleCompleted) this.finaleCompleted = true;
+    if (d.crewMet) this.crewMet = true;
+    if (d.podHoloCycled) this.podHoloCycled = true;
+    if (d.medScanned) this.medScanned = true;
+    if (d.hydroMisted) this.hydroMisted = true;
+    if (d.wreckSalvaged) this.wreckSalvaged = true;
     this.armory = readArmory(d.armory);
     loadDispatches(this, d);
+  }
+
+  hasProgress() {
+    for (const k of PROGRESS_SETS) {
+      if (k === 'visitedSystems') {
+        for (const id of this.visitedSystems) {
+          if (id !== 'solis-iv') return true;
+        }
+      } else if (k === 'zones') {
+        // A lone starting zone ('bay' or 'cryo' during the opening intro) is
+        // logged on entry and is not meaningful progress on its own; visiting
+        // any other zone or reaching both ('cryo' -> 'bay') counts as progress.
+        if (this.zones.size > 1) return true;
+        for (const id of this.zones) {
+          if (id !== 'bay' && id !== 'cryo') return true;
+        }
+      } else if (this[k].size > 0) {
+        return true;
+      }
+    }
+    if (Array.isArray(this.dials) && this.dials.some((v) => v > 0)) return true;
+    if (Object.values(this.pack).some((v) => v > 0)) return true;
+    if (this.armory && (this.armory.equipped !== 'rook' || this.armory.finds.length > 0)) return true;
+    if (this.lastCrystal !== null) return true;
+    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
+    if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
+    return Boolean(
+      this.synthCalibrated || this.finaleCompleted || this.crewMet
+      || this.podHoloCycled || this.medScanned || this.hydroMisted || this.wreckSalvaged,
+    );
   }
 
   _save() {
@@ -740,3 +773,107 @@ export class Codex {
     };
   }
 }
+
+const CODEX_STRING_ARRAY_FIELDS = new Set([
+  'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
+  'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys',
+]);
+const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
+const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
+const CODEX_BOOL_FIELDS = new Set([
+  'synthCalibrated', 'finaleCompleted', 'crewMet',
+  'podHoloCycled', 'medScanned', 'hydroMisted', 'wreckSalvaged',
+]);
+
+// Validates a candidate save backup against both nested field types and actual
+// Codex hydration so payloads whose recognized fields are malformed or discarded
+// on load cannot erase quarantine and hydrate an empty expedition.
+export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      hasProgress: false,
+      error: 'invalid-structure',
+      message: 'Save data must be a JSON object (for example, {"zones":[...]}).',
+    };
+  }
+  let recognizedFields = 0;
+  for (const [k, val] of Object.entries(parsed)) {
+    if (k === 'expedition') {
+      if (typeof val !== 'string' || val.length === 0) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "expedition" must be a non-empty string.' };
+      }
+      recognizedFields += 1;
+    } else if (CODEX_STRING_ARRAY_FIELDS.has(k)) {
+      if (!Array.isArray(val) || !val.every((v) => typeof v === 'string' && v.length > 0)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be an array of non-empty strings.` };
+      }
+      recognizedFields += 1;
+    } else if (CODEX_INT_ARRAY_FIELDS.has(k)) {
+      if (!Array.isArray(val) || !val.every(isCount)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be an array of non-negative integers.` };
+      }
+      recognizedFields += 1;
+    } else if (k === 'roosts') {
+      if (!Array.isArray(val) || !val.every((n) => Number.isInteger(n) && n >= 0 && n < 3)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "roosts" must be an array of integers between 0 and 2.' };
+      }
+      recognizedFields += 1;
+    } else if (CODEX_COUNT_FIELDS.has(k)) {
+      if (!isCount(val)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be a non-negative integer.` };
+      }
+      recognizedFields += 1;
+    } else if (k === 'roverBestSec') {
+      if (val !== null && (!Number.isFinite(val) || val <= 0)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "roverBestSec" must be null or a positive number.' };
+      }
+      recognizedFields += 1;
+    } else if (CODEX_BOOL_FIELDS.has(k)) {
+      if (typeof val !== 'boolean') {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: `Save field "${k}" must be true or false.` };
+      }
+      recognizedFields += 1;
+    } else if (k === 'lastCrystal') {
+      if (val !== null && (!isSpecimen(val) || Array.isArray(val) || val.name.length === 0 || val.band.length === 0)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "lastCrystal" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'pack') {
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !Object.values(val).every(isCount)) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "pack" must map item names to non-negative integers.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'armory') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)
+        || (val.equipped !== undefined && (typeof val.equipped !== 'string' || val.equipped.length === 0))
+        || (val.finds !== undefined && (!Array.isArray(val.finds) || !val.finds.every((v) => typeof v === 'string' && v.length > 0)))) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "armory" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    }
+  }
+  if (recognizedFields === 0) {
+    return {
+      ok: false,
+      hasProgress: false,
+      error: 'invalid-structure',
+      message: 'Backup does not contain recognized SoliStation expedition save data.',
+    };
+  }
+  const probe = new Codex({ persist: false, listen: false });
+  probe._applyData(parsed);
+  const hasProgress = probe.hasProgress();
+  if (!hasProgress && !allowEmpty) {
+    return {
+      ok: false,
+      hasProgress: false,
+      error: 'empty-save',
+      message: 'Backup contains no valid expedition progress. Use "Reset save" if you want to start fresh.',
+    };
+  }
+  return { ok: true, hasProgress, error: null, message: null };
+}
+
+setDefaultRestoreValidator(validateCodexBackup);
