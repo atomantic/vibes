@@ -8,7 +8,7 @@
 // online-only, cooldown-guarded reload instead of leaving the page broken.
 const RELOAD_STORAGE_KEY = 'solistation:release-reload-at';
 const DEFAULT_RELOAD_COOLDOWN_MS = 30_000;
-const MODULE_LOAD_ERROR_RE = /dynamically imported module|importing a module script|failed to fetch|does not provide an export|not found|load failed/i;
+const MODULE_LOAD_ERROR_RE = /dynamically imported module|importing a module script|failed to fetch|does not provide an export|import not found|importing binding name .* not found|load failed/i;
 
 function isModuleLoadError(err) {
   if (!err) return false;
@@ -58,9 +58,9 @@ export function keepOffline(container, listUrls, schedule = (run) => run(), opti
   };
 
   const recoverOnFailure = async (err) => {
-    if (reloading || !isOnline()) return false;
+    if (reloading || !isOnline() || !isModuleLoadError(err)) return false;
     if (isStale()) return trySafeReload();
-    if (!isModuleLoadError(err) || typeof registration?.update !== 'function') return false;
+    if (typeof registration?.update !== 'function') return false;
     try {
       await registration.update();
     } catch {

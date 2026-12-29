@@ -228,9 +228,10 @@ const isPageCopy = async (got, source) => got !== source
   ok(h.ctx.fetchOpts?.cache === 'no-cache', 'stamped worker revalidates with cache: no-cache');
   await Promise.all(e.waits);
 }
-// Regression: warm-client two-deployment transition must never mix Release A and Release B
-// unversioned JS modules — including cold lazy modules (e.g. vault.js) that were NOT
-// precached on Release A — while Worker A is still active before Worker B activates.
+// Regression: a new visit on a warm Release A client before Worker B activates must receive
+// a consistent Release B graph (including cold lazy modules like vault.js not in Release A's
+// warm cache) rather than mixing cached Release A startup modules with Release B lazy modules.
+// (Existing in-memory Release A tabs cannot pin unversioned assets; they rely on recoverOnFailure.)
 {
   const storage = createCacheStorage();
   const tagged = (release, body) => {
@@ -400,6 +401,11 @@ const isPageCopy = async (got, source) => got !== source
   ok(newWorker.sent.length === 1 && newWorker.sent[0] === list, 'list reaches the new worker after a controller change');
   ok(oldWorker.sent.length === 1, 'outgoing worker is not sent the list again');
   ok(recovery.isStale() === true, 'marked stale after a newer worker replaces the controller');
+  // Ordinary subsystem/renderer setup errors must never trigger a reload even when stale.
+  ok(await recovery.recoverOnFailure(new Error('renderer setup failure')) === false && deployReloads === 0,
+    'stale controller does not reload on non-module setup error');
+  ok(await recovery.recoverOnFailure(new Error('container not found')) === false && deployReloads === 0,
+    'stale controller does not reload on generic "not found" setup error');
   ok(await recovery.recoverOnFailure(new TypeError('Failed to fetch dynamically imported module')) === true && deployReloads === 1,
     'failed old-version module request triggers safe reload when stale');
   ok(await recovery.recoverOnFailure(new TypeError('Failed to fetch dynamically imported module')) === false && deployReloads === 1,
