@@ -495,4 +495,145 @@ function checkDisplacement(o, previous) {
   assert.ok(!leadBody.active, 'leaving collision reach hides Strider hull');
   assert.equal(poseCalls, 0, 'leaving collision reach does not call pose');
 }
+
+// --- Cached planted foot normals and visibility/LOD/indoor update throttling.
+{
+  // 1. Cached planted foot normals avoid repeated _groundNormal sampling while staying accurate on touchdown.
+  let groundCalls = 0;
+  const countedGround = (x, z) => { groundCalls++; return ground(x, z); };
+  const faunaNoCam = new Fauna(new THREE.Scene(), {
+    toon, ground: countedGround, field: { density: () => 1 }, mesas: [],
+  });
+  const calmCtx = { visible: true, viewer: new THREE.Vector3(), speed: 0, facing: 0, night: 0, outdoors: true, calm: true };
+  // Initial reset populates each foot's cached normal matching _groundNormal.
+  const expected = new THREE.Vector3();
+  for (const m of faunaNoCam.herd.members) {
+    for (const f of m.feet) {
+      faunaNoCam.herd._groundNormal(f.at.x, f.at.z, expected);
+      assert.ok(f.normal.distanceTo(expected) < 1e-6, 'reset caches accurate planted foot normal');
+    }
+  }
+  // Stepping while calm (all 20 feet planted, t >= 1) only calls ground() in _home (20 calls), not 4x per foot in _pose.
+  groundCalls = 0;
+  faunaNoCam.herd.update(1 / 60, 0.1, calmCtx);
+  assert.equal(groundCalls, 20, 'planted feet reuse cached normals instead of calling _groundNormal every frame');
+
+  // Walk until at least one foot lifts and lands; verify touchdown refreshes f.normal to match terrain slope.
+  const walkCtx = { ...calmCtx, calm: false };
+  const lifted = new Set();
+  let landed = false;
+  for (let i = 0; i < 200 && !landed; i++) {
+    faunaNoCam.herd.update(0.05, i * 0.05, walkCtx);
+    for (const m of faunaNoCam.herd.members) {
+      for (const f of m.feet) {
+        if (f.t < 1) lifted.add(f);
+        else if (lifted.has(f)) {
+          faunaNoCam.herd._groundNormal(f.at.x, f.at.z, expected);
+          assert.ok(f.normal.distanceTo(expected) < 1e-6, 'touchdown refreshes cached foot normal');
+          landed = true;
+          break;
+        }
+      }
+      if (landed) break;
+    }
+  }
+  assert.ok(landed, 'a walking Strider foot completes a swing and touchdown');
+
+  // 2. Per-species frustum, indoor, and far-LOD throttling + re-entry + collider fallback.
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 2600);
+  const fauna = new Fauna(new THREE.Scene(), {
+    toon, ground, camera, field: { density: () => 1 }, mesas: [],
+  });
+  const dt = 1 / 60;
+  const farAway = new THREE.Vector3(900, 0, 900);
+  const baseCtx = { visible: true, viewer: new THREE.Vector3(), speed: 0, facing: 0, night: 0, outdoors: true, collide: true, colliders: [farAway] };
+
+  // Initial pose
+  camera.position.set(0, 5, 0);
+  camera.lookAt(0, 5, 200);
+  fauna.update(dt, dt, baseCtx);
+
+  // Off-frustum: looking +Z while all fauna are in -Z -> ~6 Hz (~6 uploads in 60 frames).
+  let t = dt;
+  const hV0 = fauna.herd.body.instanceMatrix.version;
+  const fV0 = fauna.flock.body.instanceMatrix.version;
+  const wV0 = fauna.warren.body.instanceMatrix.version;
+  for (let i = 0; i < 60; i++) {
+    t += dt;
+    fauna.update(dt, t, baseCtx);
+  }
+  const hOff = fauna.herd.body.instanceMatrix.version - hV0;
+  const fOff = fauna.flock.body.instanceMatrix.version - fV0;
+  const wOff = fauna.warren.body.instanceMatrix.version - wV0;
+  assert.ok(hOff >= 5 && hOff <= 7, `off-frustum herd throttles to ~6 Hz (got ${hOff})`);
+  assert.ok(fOff >= 5 && fOff <= 7, `off-frustum flock throttles to ~6 Hz (got ${fOff})`);
+  assert.ok(wOff >= 5 && wOff <= 7, `off-frustum warren throttles to ~6 Hz (got ${wOff})`);
+
+  // Indoors (in frustum, outdoors: false) -> ~15 Hz (~15 uploads in 60 frames), while Skyray timeUniform advances every frame.
+  const herdPos = fauna.herd.members[0].pos;
+  camera.position.set(0, 5, 0);
+  camera.lookAt(herdPos);
+  const indoorCtx = { ...baseCtx, outdoors: false, collide: false, colliders: [] };
+  t += dt;
+  fauna.update(dt, t, indoorCtx); // re-entry step
+  const hIn0 = fauna.herd.body.instanceMatrix.version;
+  const fIn0 = fauna.flock.body.instanceMatrix.version;
+  for (let i = 0; i < 60; i++) {
+    t += dt;
+    fauna.update(dt, t, indoorCtx);
+    assert.equal(fauna.flock.timeUniform.value, t, 'Skyray wing timeUniform stays at 60 Hz when throttled');
+  }
+  const hIn = fauna.herd.body.instanceMatrix.version - hIn0;
+  const fIn = fauna.flock.body.instanceMatrix.version - fIn0;
+  assert.ok(hIn >= 14 && hIn <= 16, `indoor herd throttles to ~15 Hz (got ${hIn})`);
+  assert.ok(fIn >= 14 && fIn <= 16, `indoor flock throttles to ~15 Hz (got ${fIn})`);
+
+  // Far LOD outdoors (in frustum, detail.far === true) -> ~15 Hz.
+  camera.position.set(0, 120, 220);
+  camera.lookAt(herdPos);
+  t += dt;
+  fauna.update(dt, t, baseCtx);
+  assert.equal(fauna.detail[0].far, true, 'distant camera puts herd in far LOD');
+  const hFar0 = fauna.herd.body.instanceMatrix.version;
+  for (let i = 0; i < 60; i++) {
+    t += dt;
+    fauna.update(dt, t, baseCtx);
+  }
+  const hFar = fauna.herd.body.instanceMatrix.version - hFar0;
+  assert.ok(hFar >= 14 && hFar <= 16, `far-LOD herd throttles to ~15 Hz (got ${hFar})`);
+
+  // Frustum re-entry + close-range outdoors: steps immediately on entry and runs at 60 Hz.
+  camera.position.set(0, 5, 0);
+  camera.lookAt(0, 5, 200);
+  t += dt;
+  fauna.update(dt, t, baseCtx); // ensure herd is off-frustum
+  const hRe0 = fauna.herd.body.instanceMatrix.version;
+  camera.position.set(herdPos.x, herdPos.y + 4, herdPos.z + 25);
+  camera.lookAt(herdPos);
+  t += dt;
+  fauna.update(dt, t, baseCtx);
+  assert.equal(fauna.herd.body.instanceMatrix.version, hRe0 + 1, 'entering frustum steps herd immediately');
+  for (let i = 0; i < 15; i++) {
+    t += dt;
+    fauna.update(dt, t, baseCtx);
+  }
+  assert.equal(fauna.herd.body.instanceMatrix.version, hRe0 + 16, 'visible near outdoors herd steps at 60 Hz');
+
+  // Full-rate collider fallback: off-frustum herd with a nearby collider steps every frame, while warren stays throttled.
+  camera.position.set(0, 5, 0);
+  camera.lookAt(0, 5, 200);
+  t += dt;
+  fauna.update(dt, t, baseCtx);
+  const leadBody = fauna.obstacles.find((o) => o.species === 'strider' && o.part === 'body' && o.i === 0);
+  const hCol0 = fauna.herd.body.instanceMatrix.version;
+  const wCol0 = fauna.warren.body.instanceMatrix.version;
+  for (let i = 0; i < 20; i++) {
+    t += dt;
+    const nearLead = fauna.herd.members[0].pos.clone();
+    fauna.update(dt, t, { ...baseCtx, colliders: [nearLead] });
+    assert.ok(leadBody.active, 'nearby collider keeps off-frustum Strider hull active');
+  }
+  assert.equal(fauna.herd.body.instanceMatrix.version - hCol0, 20, 'nearby collider forces 60 Hz herd updates');
+  assert.ok(fauna.warren.body.instanceMatrix.version - wCol0 <= 3, 'unrelated off-frustum species stays throttled');
+}
 console.log('wildlife tests passed');

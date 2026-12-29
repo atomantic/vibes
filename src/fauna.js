@@ -27,6 +27,11 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Qua
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _s = new THREE.Vector3();
 const _d = new THREE.Vector3(), _f = new THREE.Vector3(), _knee = new THREE.Vector3(), _nrm = new THREE.Vector3(), _sh = new THREE.Vector3();
 const _e = new THREE.Euler();
+const _frustum = new THREE.Frustum();
+const _projScreen = new THREE.Matrix4();
+const FAR_STEP = 1 / 15 - 1e-4;
+const OFF_STEP = 1 / 6 - 1e-4;
+const MAX_STEP_DT = 0.25;
 
 const angleTo = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
@@ -548,7 +553,7 @@ class Herd {
     this.members = HERD.map((h, i) => ({
       ...h, i, pos: new THREE.Vector3(), yaw: 0, speed: 0, head: 0, look: 0, call: 0, phase: i * 1.7,
       gaitDrop: 0, roll: 0, pitch: 0, yawVel: 0, tailLag: 0,
-      feet: HIPS.map(() => ({ at: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1 })),
+      feet: HIPS.map(() => ({ at: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), t: 1 })),
     }));
     this.onStep = null;
     this.reset();
@@ -577,7 +582,7 @@ class Herd {
       m.pos.set(x0 - Math.cos(yaw) * m.back - Math.sin(yaw) * m.side, 0, z0 + Math.sin(yaw) * m.back - Math.cos(yaw) * m.side);
       m.speed = 0; m.call = 0; m.gaitDrop = 0; m.roll = 0; m.pitch = 0; m.yawVel = 0; m.tailLag = 0;
       m.pos.y = this.ground(m.pos.x, m.pos.z) + HIP * m.s;
-      m.feet.forEach((f, k) => { this._home(m, k, 0, f.at); f.t = 1; });
+      m.feet.forEach((f, k) => { this._home(m, k, 0, f.at); this._groundNormal(f.at.x, f.at.z, f.normal); f.t = 1; });
     }
   }
 
@@ -668,6 +673,7 @@ class Herd {
           f.at.y += Math.sin(Math.PI * Math.pow(f.t, 0.8)) * 1.85 * m.s;
           if (f.t >= 1) {
             f.at.copy(f.to);
+            this._groundNormal(f.at.x, f.at.z, f.normal);
             m.gaitDrop = Math.min(0.42, m.gaitDrop + 0.16);
             this._spawnDust(f.at, m.s);
             this.onStep?.(f.at, m.s);
@@ -860,7 +866,9 @@ class Herd {
       this.kneeCap.setMatrixAt(n, _m.compose(_knee, _q2, _s.setScalar(s * 0.82)));
 
       // Terrain-normal aligned 3-toed foot when planted; natural toe-lift during swing
-      if (f.t >= 0.98) {
+      if (f.t >= 1) {
+        _q.setFromUnitVectors(UP, f.normal).multiply(_q2);
+      } else if (f.t >= 0.98) {
         this._groundNormal(f.at.x, f.at.z, _nrm);
         _q.setFromUnitVectors(UP, _nrm).multiply(_q2);
       } else {
@@ -1392,6 +1400,11 @@ export class Fauna {
       member, reachSq: (14 * member.size + 18) ** 2, hulls: [], active: false,
     }));
     this._hullGroups = [...herdGroups, ...flockGroups];
+    this._species = [this.herd, this.flock, this.warren];
+    this._speciesHullGroups = [herdGroups, flockGroups, null];
+    this._accum = [0, 0, 0];
+    this._inView = [false, false, false];
+    this._stepped = [false, false, false];
     const cover = (part, mesh, groups, flock) => {
       const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
       const box = new THREE.Box3().setFromBufferAttribute(g.attributes.position);
@@ -1418,6 +1431,8 @@ export class Fauna {
     this.herd.reset(); this.flock.reset(); this.warren.reset();
     for (const o of this.obstacles) o.hide();
     for (const g of this._hullGroups) g.active = false;
+    this._accum.fill(0);
+    this._inView.fill(false);
     this._called = 9;
     this._posed = false;
   }
@@ -1430,31 +1445,57 @@ export class Fauna {
     }
   }
 
-  _updateHulls(ctx) {
+  _hasNearCollider(groups, ctx) {
+    if (!groups || ctx.collide === false) return false;
+    const colliders = ctx.colliders;
+    if (!colliders || !colliders.length) return false;
+    for (const g of groups) {
+      const p = g.member.pos;
+      for (let i = 0; i < colliders.length; i++) {
+        if (p.distanceToSquared(colliders[i]) <= g.reachSq) return true;
+      }
+    }
+    return false;
+  }
+
+  _updateHulls(ctx, stepped) {
     if (ctx.collide === false) {
       this._hideHulls();
       return;
     }
     const colliders = ctx.colliders;
-    if (!colliders) {
-      for (const g of this._hullGroups) {
-        for (const o of g.hulls) o.update();
-        g.active = true;
+    for (let s = 0; s < 2; s++) {
+      const groups = this._speciesHullGroups[s];
+      if (!stepped[s]) {
+        if (colliders) {
+          for (const g of groups) {
+            if (!g.active) continue;
+            for (const o of g.hulls) o.hide();
+            g.active = false;
+          }
+        }
+        continue;
       }
-      return;
-    }
-    for (const g of this._hullGroups) {
-      let near = false;
-      const p = g.member.pos;
-      for (let i = 0; i < colliders.length; i++) {
-        if (p.distanceToSquared(colliders[i]) <= g.reachSq) { near = true; break; }
+      if (!colliders) {
+        for (const g of groups) {
+          for (const o of g.hulls) o.update();
+          g.active = true;
+        }
+        continue;
       }
-      if (near) {
-        for (const o of g.hulls) o.update();
-        g.active = true;
-      } else if (g.active) {
-        for (const o of g.hulls) o.hide();
-        g.active = false;
+      for (const g of groups) {
+        let near = false;
+        const p = g.member.pos;
+        for (let i = 0; i < colliders.length; i++) {
+          if (p.distanceToSquared(colliders[i]) <= g.reachSq) { near = true; break; }
+        }
+        if (near) {
+          for (const o of g.hulls) o.update();
+          g.active = true;
+        } else if (g.active) {
+          for (const o of g.hulls) o.hide();
+          g.active = false;
+        }
       }
     }
   }
@@ -1484,22 +1525,55 @@ export class Fauna {
     const wasVisible = this.group.visible;
     if (!ctx.visible) {
       if (wasVisible) this._hideHulls();
+      this._accum.fill(0);
+      this._inView.fill(false);
       this.group.visible = false;
       return;
     }
     this.group.visible = true;
-    const step = dt > 0 || !this._posed || !wasVisible;
-    if (step) {
-      this.herd.update(dt, t, ctx);
-      this.flock.update(dt, t, ctx);
-      this.warren.update(dt, t, ctx);
-      this._updateHulls(ctx);
-      this._posed = true;
-    } else if (ctx.collide === false) {
-      this._hideHulls();
-    }
+    const forceAll = !this._posed || !wasVisible;
+    const eye = this.camera?.position ?? ctx.viewer;
     const zoom = this.camera ? Math.max(1, 0.7 / Math.tan(this.camera.getEffectiveFOV() * Math.PI / 360)) : 1;
-    for (const detail of this.detail) detail.update(this.camera?.position ?? ctx.viewer, zoom);
+
+    if (dt === 0 && !forceAll) {
+      if (ctx.collide === false) this._hideHulls();
+      for (const detail of this.detail) detail.update(eye, zoom);
+      return;
+    }
+
+    if (dt > 0) this.flock.timeUniform.value = t;
+    if (this.camera) {
+      this.camera.updateMatrixWorld();
+      _frustum.setFromProjectionMatrix(_projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    }
+    if (!forceAll) {
+      for (const detail of this.detail) detail.update(eye, zoom);
+    }
+
+    const stepped = this._stepped;
+    for (let s = 0; s < 3; s++) {
+      const detail = this.detail[s];
+      const inView = !this.camera || (!forceAll && _frustum.intersectsSphere(detail.bound));
+      const nearCollider = this._hasNearCollider(this._speciesHullGroups[s], ctx);
+      const force = forceAll || !this.camera || nearCollider || (inView && !this._inView[s]);
+      const interval = force || (inView && ctx.outdoors && !detail.far) ? 0 : inView ? FAR_STEP : OFF_STEP;
+      this._accum[s] += dt;
+      if (force || this._accum[s] >= interval) {
+        const stepDt = Math.min(this._accum[s], MAX_STEP_DT);
+        this._accum[s] = 0;
+        this._species[s].update(stepDt, t, ctx);
+        detail.update(eye, zoom);
+        stepped[s] = true;
+        this._inView[s] = !this.camera || _frustum.intersectsSphere(detail.bound);
+      } else {
+        stepped[s] = false;
+        this._inView[s] = inView;
+      }
+    }
+
+    this._updateHulls(ctx, stepped);
+    this._posed = true;
+
     if (dt > 0 && (this._called -= dt) <= 0) {
       this._called = 9 + (Math.sin(t * 12.9898) * 0.5 + 0.5) * 12;
       const species = SONGS[Math.floor(t) % 3].id;

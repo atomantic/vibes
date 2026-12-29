@@ -167,6 +167,10 @@ function lookTouchRow(rows) {
     assert.ok(typeof text === 'string' && text.length > 0, 'touch string is non-empty');
     assert.doesNotMatch(text, DESKTOP_COPY, `touch string leaks desktop copy: "${text}"`);
   }
+  const kbGalaxyHint = getGalaxyHint('keyboard');
+  assert.match(kbGalaxyHint, /←\/→/, 'keyboard galaxy hint mentions arrow selection');
+  assert.match(kbGalaxyHint, /\+\/-/, 'keyboard galaxy hint mentions +/- zoom');
+  assert.match(kbGalaxyHint, /\bEnter\b/, 'keyboard galaxy hint mentions Enter to jump');
 }
 
 console.log(`controlsRegistry: ${CONTROL_ENTRIES.length} entries verified (uniqueness, GUIDE.md parity, Command Hub naming, touch-safe copy)`);

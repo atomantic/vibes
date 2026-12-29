@@ -2662,24 +2662,34 @@ export class UI {
     const qList = this.$('galaxyQuickList');
     if (qList) {
       const items = isSys ? gal._systemBodies : gal._starSystems.filter((s) => gal.matchesFilter(s));
-      qList.innerHTML = items.map((o) => {
-        const active = o.id === gal.selectedId;
-        const visited = !isSys && gal.visitedSystems?.has(o.id);
-        const tag = !isSys && o.id === gal.currentSystemId
-          ? 'HERE'
-          : isSys
-            ? o.kind.split('·')[0].trim()
-            : `${visited ? '✓ ' : ''}${o.ly} LY`;
-        return `<button type="button" class="gal-quick-btn ${active ? 'active' : ''}" aria-pressed="${active}" data-gal-id="${o.id}">
-          <span>${o.name}</span><small>${tag}</small>
-        </button>`;
-      }).join('');
-      qList.querySelectorAll('[data-gal-id]').forEach((b) => {
-        b.addEventListener('click', () => {
-          gal.select(b.dataset.galId);
-          this.$('galWarpBtn')?.focus();
+      if (!items.length) {
+        qList.innerHTML = `<div class="gal-empty-state">
+          <p class="gal-empty-msg">No charted star systems match this filter.</p>
+          <button type="button" id="galFilterResetBtn" class="gal-chip active">SHOW ALL STARS</button>
+        </div>`;
+        qList.querySelector('#galFilterResetBtn')?.addEventListener('click', () => {
+          this.handlers.onGalaxyFilter?.('all');
         });
-      });
+      } else {
+        qList.innerHTML = items.map((o) => {
+          const active = o.id === gal.selectedId;
+          const visited = !isSys && gal.visitedSystems?.has(o.id);
+          const tag = !isSys && o.id === gal.currentSystemId
+            ? 'HERE'
+            : isSys
+              ? o.kind.split('·')[0].trim()
+              : `${visited ? '✓ ' : ''}${o.ly} LY`;
+          return `<button type="button" class="gal-quick-btn ${active ? 'active' : ''}" aria-pressed="${active}" data-gal-id="${o.id}">
+            <span>${o.name}</span><small>${tag}</small>
+          </button>`;
+        }).join('');
+        qList.querySelectorAll('[data-gal-id]').forEach((b) => {
+          b.addEventListener('click', () => {
+            gal.select(b.dataset.galId);
+            this.$('galWarpBtn')?.focus();
+          });
+        });
+      }
     }
   }
 
@@ -2708,6 +2718,10 @@ export class UI {
     if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} COMMAND HUB · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
     const closeGlyph = this.$('hubCloseGlyph');
     if (closeGlyph) closeGlyph.textContent = g.B;
+    const photoCaptureGlyph = this.$('photoCaptureGlyph');
+    if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
+    const photoExitGlyph = this.$('photoExitGlyph');
+    if (photoExitGlyph) photoExitGlyph.textContent = g.B;
     const bL = this.$('hubBumperL');
     const bR = this.$('hubBumperR');
     if (bL) bL.textContent = g.LB;

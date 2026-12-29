@@ -1,15 +1,15 @@
 // Offline support. Every file is asked of the server each time (cache:
 // 'no-cache', so an unchanged file costs a 304) and handed to the page marked
 // no-cache, so neither the browser's HTTP cache nor its memory cache can pair a
-// new page with old scripts after a deploy or a local edit. The offline copy
-// only answers when the network cannot. The page tells the worker which files
-// it loaded, so there is no file list to keep in step with the source tree.
+// new page with old scripts or mix lazy ES modules across releases after a
+// deploy or a local edit. The offline copy only answers when the network
+// cannot. The page tells the worker which files it loaded, so there is no file
+// list to keep in step with the source tree.
 //
 // The cache name is stamped with the deployed commit SHA by the GitHub Pages
 // workflow (it rewrites _site/sw.js), so every deploy rotates the cache and the
 // activate handler deletes every other 'solistation-' cache. Locally the name
-// stays 'solistation-dev' (the dev server sends no-store). Do not hand-edit
-// this value.
+// stays 'solistation-dev'. Do not hand-edit this value.
 const CACHE = 'solistation-dev';
 const PRECACHE_CONCURRENCY = 4;
 

@@ -119,6 +119,9 @@ export class Menu {
       }
     });
     this._pauseControlsEl = $('pauseControls');
+    // Native animated keyboard scrolling may stall behind expensive WebGL
+    // frames. Page the focused Controls region synchronously instead.
+    this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
     window.addEventListener('resize', this._syncPauseControlsFade);
@@ -161,6 +164,32 @@ export class Menu {
     this.titleEl.classList.toggle('show-controls', on);
     document.getElementById('titleHow').setAttribute('aria-expanded', on);
     document.getElementById(on ? 'titleClose' : 'titleHow').focus();
+  }
+
+  _handlePauseControlsKeydown(e) {
+    const table = this._pauseControlsEl;
+    if (!this.pauseOpen || e.target !== table || e.defaultPrevented ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // At short viewport heights the table is overflow-visible and the
+    // entire Pause dialog scrolls. Otherwise the table owns the scroll.
+    const overflowY = getComputedStyle(table).overflowY;
+    const scroller = table.scrollHeight > table.clientHeight && /^(auto|scroll|overlay)$/.test(overflowY)
+      ? table : this.pauseEl;
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (!maxTop) return;
+    const page = Math.max(1, scroller.clientHeight - 40);
+    let next;
+    switch (e.key) {
+      case 'ArrowDown': next = scroller.scrollTop + 40; break;
+      case 'ArrowUp': next = scroller.scrollTop - 40; break;
+      case 'PageDown': next = scroller.scrollTop + page; break;
+      case 'PageUp': next = scroller.scrollTop - page; break;
+      case 'Home': next = 0; break;
+      case 'End': next = maxTop; break;
+      default: return;
+    }
+    e.preventDefault();
+    scroller.scrollTop = Math.max(0, Math.min(maxTop, next));
   }
 
   _showPauseControls(on) {
@@ -416,7 +445,9 @@ export class Menu {
     const items = [...root.querySelectorAll(MENU_ITEMS)].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement);
-    items[(idx + dir + items.length) % items.length].focus({ preventScroll: true });
+    const next = items[(idx + dir + items.length) % items.length];
+    next.focus({ preventScroll: true });
+    next.scrollIntoView?.({ block: 'nearest' });
   }
 
   activate() {
