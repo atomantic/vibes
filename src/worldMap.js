@@ -4,13 +4,14 @@
 import { clamp } from './util.js';
 import { keepFocus } from './focusTrap.js';
 import { SONGS } from './fauna.js';
+import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
 import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './geysers.js';
 import { isTouch } from './touchText.js';
 import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
 
-const VIEW = { x: 2, z: -112, half: 234 }; // include the rim and its salvage pods
+const VIEW = { x: -24, z: -112, half: 234 }; // Fossil Ribcage in the west through the eastern salvage pods
 const SIZE = 720;
 const RELIEF = 360;
 const LABEL_PX = 13;
@@ -21,6 +22,7 @@ const SELECTION_RING_OUTER = 16; // 13px radius + 3px half-stroke of 6px outer o
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const toMap = (x, z) => [((x - VIEW.x) / (VIEW.half * 2) + 0.5) * SIZE, ((z - VIEW.z) / (VIEW.half * 2) + 0.5) * SIZE];
+const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 function overlapArea(a, b) {
   const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
@@ -103,15 +105,25 @@ export function placeLabels(labels, obstacles = [], opts = {}) {
 }
 
 export class WorldMap {
-  constructor({ canvas, songsEl, readout, outside, ground, onPin }) {
+  constructor({ canvas, songsEl, trailEl, readout, outside, ground, onPin }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.songsEl = songsEl;
+    this.trailEl = trailEl;
+    trailEl?.querySelector('#trailToggle').addEventListener('click', () => {
+      if (!this.trailPin) return;
+      this.hover = this.trailPin.replace('trail:', 'lm:');
+      onPin(this.trailPin);
+    });
     this.readout = readout;
     this.outside = outside;
     this.ground = ground;
     this.relief = null;
     this.spots = [];
+    this.trailLabels = [];
+    // Canvas spots keep their normal landmark IDs while the session pin
+    // distinguishes a trail from a one-off visit to that same site.
+    const select = (id) => onPin(id === this.pinned ? this._frame.pinned : id);
     canvas.width = canvas.height = SIZE;
     canvas.tabIndex = 0;
     canvas.setAttribute('role', 'button');
@@ -134,7 +146,7 @@ export class WorldMap {
         this._read(spot);
       } else if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
-        if (!e.repeat && this.spots.some((s) => s.id === this.hover)) onPin(this.hover);
+        if (!e.repeat && this.spots.some((s) => s.id === this.hover)) select(this.hover);
       }
     });
     // A rotated or resized window changes the label scale; repaint at once.
@@ -146,6 +158,9 @@ export class WorldMap {
     const hit = (e) => {
       const r = canvas.getBoundingClientRect();
       const mx = ((e.clientX - r.left) / r.width) * SIZE, my = ((e.clientY - r.top) / r.height) * SIZE;
+      for (const label of this.trailLabels) {
+        if (Math.hypot(label.x - mx, label.y - my) <= label.r) return this.spots.find((s) => s.id === label.id);
+      }
       let best = null, d = Math.max(HIT_RADIUS, MIN_SCREEN_HIT * this._scale());
       for (const s of this.spots) { const k = Math.hypot(s.x - mx, s.y - my); if (k < d) { d = k; best = s; } }
       return best;
@@ -157,7 +172,7 @@ export class WorldMap {
     });
     canvas.addEventListener('click', (e) => {
       const s = hit(e);
-      if (s) { this.hover = s.id; onPin(s.id); }
+      if (s) { this.hover = s.id; select(s.id); }
     });
     songsEl.addEventListener('click', (e) => {
       const b = e.target.closest('[data-track]');
@@ -175,6 +190,35 @@ export class WorldMap {
     const nav = this.canvas.dataset.navigation || getSurveyMapNavigationHint(isTouch ? 'touch' : 'keyboard');
     const text = `${title} · ${nav}`;
     if (this.readout.textContent !== text) this.readout.textContent = text;
+  }
+
+  _trail({ logged, stops, pin }, player, active) {
+    const el = this.trailEl, total = this.outside.landmarks.length;
+    this.trailPin = pin;
+    let signal = 'All landmarks logged';
+    if (stops.length) {
+      const at = landmarkPoint(stops[0]);
+      const dx = at.x - player.x, dz = at.z - player.z;
+      const bearing = bearings[(Math.round(Math.atan2(dx, -dz) * 4 / Math.PI) + 8) % 8];
+      const distance = Math.round(Math.hypot(dx, dz));
+      signal = distance ? `${active ? 'Next' : 'Nearest'} signal · ${distance} m ${bearing}` : 'At the signal';
+    }
+    const button = el.querySelector('#trailToggle');
+    const progress = el.querySelector('progress');
+    if (progress.max !== total || progress.value !== logged) {
+      progress.max = total;
+      progress.value = logged;
+      el.querySelector('#trailCount').textContent = `${logged} / ${total} logged`;
+    }
+    const readout = el.querySelector('#trailSignal');
+    if (readout.textContent !== signal) readout.textContent = signal;
+    const action = active ? 'Stop trail' : 'Start trail';
+    if (button.textContent !== action) button.textContent = action;
+    if (button.hidden !== !pin) keepFocus(el, () => {
+      button.hidden = !pin;
+      el.querySelector('#trailHint').hidden = !pin;
+    });
+    if (el.hidden) el.hidden = false;
   }
 
   // Shaded relief, painted once.
@@ -224,7 +268,8 @@ export class WorldMap {
   }
 
   draw(frame) {
-    const { player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens, pinned } = frame;
+    const { player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens } = frame;
+    const pinned = frame.pinned?.replace(/^trail:/, 'lm:');
     this._frame = frame;
     this._width = this.canvas.clientWidth;
     const labelPx = Math.max(LABEL_PX, MIN_SCREEN_LABEL * this._scale());
@@ -250,7 +295,8 @@ export class WorldMap {
         text,
         x: px,
         y: py,
-        width: g.measureText(text).width,
+        width: meta.step ? 17 * ratio : g.measureText(text).width,
+        step: meta.step,
         color,
         priority: meta.priority ?? 5,
         radius: meta.radius ?? 6,
@@ -266,12 +312,37 @@ export class WorldMap {
 
     this.spots = [];
     const add = (id, name, px, py) => this.spots.push({ id, name, x: px, y: py });
+    const [ux, uy] = toMap(clamp(player.x, VIEW.x - VIEW.half + 8, VIEW.x + VIEW.half - 8), clamp(player.z, VIEW.z - VIEW.half + 8, VIEW.z + VIEW.half - 8));
+    const trail = surveyTrail(outside.landmarks, codex.milestones, player, frame.pinned);
+    const active = Boolean(trail.pin && frame.pinned === trail.pin);
+    this._trail(trail, player, active);
+    if (active) {
+      g.save();
+      g.beginPath(); g.moveTo(ux, uy);
+      for (const lm of trail.stops) {
+        const at = landmarkPoint(lm);
+        g.lineTo(...toMap(at.x, at.z));
+      }
+      g.setLineDash([6, 7]);
+      g.lineWidth = 5; g.strokeStyle = '#17112c'; g.stroke();
+      g.lineWidth = 2.5; g.strokeStyle = '#7fffe0'; g.stroke();
+      g.restore();
+    }
     for (const c of outside.crystals) dot(c.x, c.z, 2.6, codex.crystals.has(c.index) ? '#7fffe0' : '#ff9fe0');
     for (const lm of outside.landmarks) {
-      const seen = codex.milestones.has(lm.milestone), id = `lm:${lm.key}`;
-      const [px, py] = dot(lm.obj.x, lm.obj.z, 5, seen ? '#f5d27a' : 'rgba(20,16,34,0.8)', pinned === id ? '#8ef4ff' : seen ? '#3b2a12' : '#b9a6dc');
-      addObstacle(px, py, 6);
-      add(id, seen ? names[lm.milestone].title : 'Unsurveyed signal', px, py);
+      const seen = codex.milestones.has(lm.milestone), at = landmarkPoint(lm);
+      const step = active ? trail.stops.indexOf(lm) + 1 : 0;
+      const id = `lm:${lm.key}`;
+      if (step) {
+        const [px, py] = dot(at.x, at.z, 6, step === 1 ? '#7fffe0' : '#17112c', step === 1 ? '#17112c' : '#7fffe0');
+        queueLabel(String(step), px, py, '#7fffe0', { id, step, priority: 0 });
+        addObstacle(px, py, 7);
+        add(id, `Survey Trail · Stop ${step}`, px, py);
+      } else {
+        const [px, py] = dot(at.x, at.z, 5, seen ? '#f5d27a' : 'rgba(20,16,34,0.8)', pinned === id ? '#8ef4ff' : seen ? '#3b2a12' : '#b9a6dc');
+        addObstacle(px, py, 6);
+        add(id, seen ? names[lm.milestone].title : 'Unsurveyed signal', px, py);
+      }
     }
     const place = (id, name, x, z, color, priority) => {
       const [px, py] = dot(x, z, 6, color, pinned === id ? '#8ef4ff' : '#17111f');
@@ -360,7 +431,6 @@ export class WorldMap {
         queueLabel('The Leviathan', lx, ly, '#ffd3ee', { priority: 5, radius: 8 });
       }
     }
-    const [ux, uy] = toMap(clamp(player.x, VIEW.x - VIEW.half + 8, VIEW.x + VIEW.half - 8), clamp(player.z, VIEW.z - VIEW.half + 8, VIEW.z + VIEW.half - 8));
     g.save(); g.translate(ux, uy); g.rotate(-yaw);
     g.fillStyle = '#fff'; g.strokeStyle = '#17111f'; g.lineWidth = 2.5;
     g.beginPath(); g.moveTo(0, -13); g.lineTo(8, 9); g.lineTo(0, 4); g.lineTo(-8, 9); g.closePath(); g.stroke(); g.fill(); g.restore();
@@ -395,7 +465,7 @@ export class WorldMap {
     g.lineCap = 'round';
     g.strokeStyle = 'rgba(239, 232, 255, 0.45)';
     for (const item of placed) {
-      if (!item.leader) continue;
+      if (!item.leader || item.step) continue;
       const nx = clamp(item.x, item.box.x0, item.box.x1);
       const ny = clamp(item.y, item.box.y0, item.box.y1);
       const dx = nx - item.x, dy = ny - item.y, dist = Math.hypot(dx, dy);
@@ -413,7 +483,24 @@ export class WorldMap {
     g.lineWidth = 4 * ratio;
     g.strokeStyle = 'rgba(14,11,26,0.85)';
     g.lineJoin = 'round';
+    this.trailLabels = [];
     for (const item of placed) {
+      if (item.step) {
+        // Offset the numbers like labels so close pairs stay legible even on a phone.
+        const x = item.labelX + item.width / 2;
+        this.trailLabels.push({ id: item.id, x, y: item.labelY, r: item.width / 2 });
+        g.save();
+        g.beginPath(); g.moveTo(item.x, item.y); g.lineTo(x, item.labelY);
+        g.lineWidth = 1.5 * ratio; g.strokeStyle = item.color; g.stroke();
+        g.beginPath(); g.arc(x, item.labelY, item.width / 2, 0, Math.PI * 2);
+        g.fillStyle = item.step === 1 ? item.color : '#17112c';
+        g.strokeStyle = item.step === 1 ? '#17112c' : item.color;
+        g.lineWidth = 1.5 * ratio; g.fill(); g.stroke();
+        g.textAlign = 'center'; g.fillStyle = g.strokeStyle;
+        g.fillText(item.text, x, item.labelY);
+        g.restore();
+        continue;
+      }
       g.strokeText(item.text, item.labelX, item.labelY);
       g.fillStyle = item.color;
       g.fillText(item.text, item.labelX, item.labelY);

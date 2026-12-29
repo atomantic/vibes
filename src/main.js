@@ -32,6 +32,7 @@ import { ScreenManager, createWorldScreens } from './screens.js';
 import { Interactables } from './interact.js';
 import { LivingWorld } from './life.js';
 import { MissionManager, CHAPTERS } from './missions.js';
+import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { Router, nextStop, worthDriving, gap, NEEDS, ABOARD } from './guide.js';
 import { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem, SignalBell } from './toys.js';
 import { Menu } from './menu.js';
@@ -1392,6 +1393,7 @@ async function ensureWorldMap() {
   worldMapPromise ??= import('./worldMap.js').then(({ WorldMap }) => {
     worldMap = new WorldMap({
       canvas: document.getElementById('mapCanvas'), songsEl: document.getElementById('mapSongs'), readout: document.getElementById('mapReadout'),
+      trailEl: document.getElementById('mapTrail'),
       outside, ground: groundHeight,
       onPin: (id) => {
         codex.pinnedWaypoint = codex.pinnedWaypoint === id ? null : id;
@@ -2445,8 +2447,14 @@ function getWaypoints() {
   }
   // Landmarks and singers join the compass only once they are pinned on the map.
   const [kind, key] = (codex.pinnedWaypoint ?? '').split(':');
-  const lm = kind === 'lm' && outside.landmarks.find((l) => l.key === key);
-  if (lm) pts.push({ id: codex.pinnedWaypoint, label: codex.milestones.has(lm.milestone) ? MILESTONES[lm.milestone].title.toUpperCase() : 'UNSURVEYED SIGNAL', pos: new THREE.Vector3(lm.obj.x, lm.obj.y + 2, lm.obj.z), kind: 'poi', realm: 'surface' });
+  const lm = (kind === 'lm' || kind === 'trail') && outside.landmarks.find((l) => l.key === key);
+  if (lm) {
+    const at = landmarkPoint(lm);
+    const label = kind === 'trail' ? 'SURVEY TRAIL'
+      : codex.milestones.has(lm.milestone) ? MILESTONES[lm.milestone].title.toUpperCase() : 'UNSURVEYED SIGNAL';
+    const pos = new THREE.Vector3(at.x, at.y + (lm.interact.anchor ? 0 : 2), at.z);
+    pts.push({ id: codex.pinnedWaypoint, label, pos, kind: 'poi', realm: 'surface' });
+  }
   const song = kind === 'song' && SONGS.find((s) => s.id === key);
   const site = kind === 'gear' && (gear.caches.find((c) => c.id === key) ?? VAULTS.find((v) => v.id === key));
   if (site) pts.push({ id: codex.pinnedWaypoint, label: site.gear ? `${GEAR[site.gear].name.toUpperCase()} LOCKER` : site.give ? 'SALVAGE POD' : 'WARDEN VAULT', pos: new THREE.Vector3(site.x, groundHeight(site.x, site.z) + 2, site.z), kind: 'poi', realm: 'surface' });
@@ -2551,6 +2559,11 @@ function renderHelpState() {
 
 function refreshProgress() {
   if (!missions || !ui || !codex) return;
+  // Milestones may be logged here or adopted from another tab. Proximity
+  // alone never advances a trail, and replacing the pin ends it.
+  if (codex.pinnedWaypoint?.startsWith('trail:')) {
+    codex.pinnedWaypoint = surveyTrail(outside.landmarks, codex.milestones, controls.pos, codex.pinnedWaypoint).pin;
+  }
   const st = missions.checkProgress(), was = nextTask;
   const task = st.active.tasks.find(t => !t.done);
   nextTask = task?.id ?? null;
@@ -2778,7 +2791,7 @@ function registerWorldInteractables() {
   // crystal species; the Gale Horn sweeps the dust drift.
   for (const lm of outside.landmarks) {
     const it = lm.interact;
-    const at = it.anchor ? lm.obj[it.anchor] : lm.obj;
+    const at = landmarkPoint(lm);
     interactables.add({
       id: it.id,
       pos: new THREE.Vector3(at.x, at.y + (it.y ?? 0), at.z),
@@ -3455,6 +3468,7 @@ async function build() {
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
     if (erased && !speedrunActive) saveClearedExternally = true;
+    if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
     syncWorldFromCodex();
     screenMgr?.markAllDirty();
     if (menu?.titleOpen) menu.updateTitleSave(titleSummary());

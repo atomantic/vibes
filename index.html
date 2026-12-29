@@ -645,6 +645,16 @@
             <div id="mapReadout" class="map-readout" role="status"></div>
           </div>
           <div class="map-side">
+            <section id="mapTrail" class="map-trail" aria-labelledby="trailTitle" hidden>
+              <div class="trail-head">
+                <h3 id="trailTitle">Survey Trail</h3>
+                <span id="trailCount"></span>
+              </div>
+              <progress aria-label="Landmarks logged"></progress>
+              <p id="trailSignal"></p>
+              <p id="trailHint">Log a site on foot to pin the next signal.</p>
+              <button id="trailToggle" class="btn accent" type="button" aria-describedby="trailSignal trailHint"></button>
+            </section>
             <div id="mapSongs" class="map-songs"></div>
             <div id="mapLegend" class="map-legend" aria-label="Map symbol legend">
               <span class="map-key"><i class="mk-dot mk-unsurveyed" aria-hidden="true"></i>Unsurveyed</span>

@@ -147,7 +147,7 @@ const mesaTop = (x, z) => {
     assert.ok(fallbackGroundCalls > 0, 'WorldMap._paintRelief falls back to this.ground when field.height is absent');
 
     // Reference unbuffered direct-groundHeight relief calculation.
-    const VIEW = { x: 2, z: -112, half: 234 };
+    const VIEW = { x: -24, z: -112, half: 234 };
     const RELIEF = 360;
     const step = (VIEW.half * 2) / RELIEF;
     const lerpN = (a, b, t) => a + (b - a) * t;

@@ -811,8 +811,14 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, onInitialTit
 
   await ev(`document.getElementById('mapBtn').click()`);
   await waitFor(`Boolean(document.querySelector('#mapSongs [data-track]'))`, 'the song tracker', loadMs);
+  await ev(`document.getElementById('trailToggle').focus()`);
+  await activate();
+  check('lifecycle: starting the Survey Trail keeps keyboard focus and previews three signals',
+    (await focused()) === 'trailToggle' && await ev(`window.__lilac.codex.pinnedWaypoint?.startsWith('trail:') && window.__lilac.worldMap.trailLabels.length === 3`));
   const song = await ev(`(() => { const b = document.querySelector('#mapSongs [data-track]'); b.focus(); window.__pressed = b; return b.dataset.track; })()`);
   await activate();
+  check('lifecycle: a song pin takes over from the trail', await ev(`window.__lilac.codex.pinnedWaypoint`) === song
+    && await ev(`window.__lilac.worldMap.trailLabels.length === 0`));
   const tracked = await ev(`({ id: document.activeElement?.dataset.track, rebuilt: !window.__pressed.isConnected })`);
   check('lifecycle: tracking a song on the survey map keeps focus on it', tracked.id === song && tracked.rebuilt, JSON.stringify({ expected: song, ...tracked }));
   await activate(); // untrack

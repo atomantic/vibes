@@ -26,6 +26,37 @@
 const held = (o) => o.isHeld?.() === true;
 const swell = (_o, ctx) => ({ swell: ctx.windSwell });
 
+// Aim for the interaction itself (the cup on the shore, not the middle of the lagoon).
+export function landmarkPoint(lm) {
+  return lm.interact.anchor ? lm.obj[lm.interact.anchor] : lm.obj;
+}
+
+// The trail lives in the session pin. Keep the first stop fixed through detours,
+// then measure the next leg from that site, just as the map preview did.
+export function surveyTrail(landmarks, milestones, from, pin) {
+  const remaining = landmarks.filter((lm) => !milestones.has(lm.milestone));
+  const logged = landmarks.length - remaining.length;
+  const current = landmarks.find((lm) => pin === `trail:${lm.key}`);
+  let origin = current ? landmarkPoint(current) : from;
+  const stops = [];
+  if (current && !milestones.has(current.milestone)) {
+    stops.push(current);
+    remaining.splice(remaining.indexOf(current), 1);
+  }
+  while (remaining.length && stops.length < 3) {
+    let best = Infinity, nearest = 0;
+    for (const [i, lm] of remaining.entries()) {
+      const at = landmarkPoint(lm);
+      const distance = Math.hypot(at.x - origin.x, at.z - origin.z);
+      if (distance < best) { nearest = i; best = distance; }
+    }
+    const [stop] = remaining.splice(nearest, 1);
+    stops.push(stop);
+    origin = landmarkPoint(stop);
+  }
+  return { logged, stops, pin: stops.length ? `trail:${stops[0].key}` : null };
+}
+
 export const LANDMARKS = [
   {
     key: 'beacon', milestone: 'ridge', persistent: true, update: [],

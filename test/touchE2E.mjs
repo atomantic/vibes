@@ -239,6 +239,12 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
       JSON.stringify({ held, ...released }));
     await lift(2);
     await lift(1);
+    await game('return a.ensureWorldMap().then(() => true);');
+    await tap(await button('trailToggle', ['Start trail']));
+    check('starting a survey trail pins a signal', await game(`a.updateGoal();
+      return a.pinned?.name === 'SURVEY TRAIL' && a.pinned.id === a.codex.pinnedWaypoint;`));
+    await tap(await button('trailToggle', ['Stop trail']));
+    check('stopping the trail clears the pin', await game('return a.codex.pinnedWaypoint === null;'));
     await game(`a.ui.toggleMap(false);`);
     await tick(10);
 

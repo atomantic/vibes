@@ -385,7 +385,7 @@ export const CHAPTERS = [
         guide: {
           where: 'Serath · From Signal Ridge to the Fossil Ribcage',
           steps: [
-            'Return to the plains. Start at the road to Camp 04 or pin one of the remaining sites below.',
+            'Return to the plains. Choose Start trail on the Survey Map or pin one of the remaining sites below.',
             'Approach on foot, aim at the landmark and press E when its action appears. Each site adds one sample.',
             'Earlier readings count. Once you have five, take the chord back to the Shearwater bridge.',
           ],

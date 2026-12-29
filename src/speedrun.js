@@ -3004,7 +3004,38 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       record('Audio: crystal resonance hum never throws', false, String(err?.message || err));
     }
 
-    for (const row of SURFACE_LANDMARKS) await verifySurfaceLandmark(row);
+    // Start beside the beacon, then use the real landmark interactions below.
+    // The player's detours through the other sites must not strand the trail.
+    const beacon = outside.beacon;
+    controls.teleport(new THREE.Vector3(beacon.x + 5, beacon.y, beacon.z), 0);
+    ui.toggleMap(true);
+    const spots = ctx.worldMap.spots;
+    const signals = spots.filter((s) => s.id.startsWith('lm:'));
+    record('Survey map: every landmark fits inside the map with its selection ring',
+      signals.length === outside.landmarks.length && signals.every((s) => Math.min(s.x, s.y, 720 - s.x, 720 - s.y) >= 16));
+    const cup = outside.lagoon.cup;
+    record('Survey map: lagoon distance leads to the shore cup',
+      signals.find((s) => s.id === 'lm:lagoon')?.distance === Math.round(Math.hypot(cup.x - controls.pos.x, cup.z - controls.pos.z)));
+    const trailToggle = document.getElementById('trailToggle');
+    trailToggle.click();
+    const preview = ctx.worldMap.spots.find((s) => s.name === 'Survey Trail · Stop 2');
+    record('Survey Trail: nearest unlogged signal stays pinned in interaction range',
+      codex.pinnedWaypoint === 'trail:beacon' && preview && !codex.milestones.has('ridge'), codex.pinnedWaypoint);
+    ui.toggleMap(false);
+    controls.frozen = false;
+    for (const row of SURFACE_LANDMARKS) {
+      await verifySurfaceLandmark(row);
+      if (row.landmark === 'beacon') {
+        record('Survey Trail: logging the beacon pins the previewed second signal',
+          preview && codex.pinnedWaypoint === preview.id.replace('lm:', 'trail:'), codex.pinnedWaypoint);
+      }
+    }
+    ui.toggleMap(true);
+    const surveyProgress = document.querySelector('#mapTrail progress');
+    record('Survey Trail: last discovery clears the pin and retires the trail button',
+      codex.pinnedWaypoint === null && trailToggle.hidden && surveyProgress.value === outside.landmarks.length);
+    ui.toggleMap(false);
+    controls.frozen = false;
 
     // Dynamic Frontier Wonders: Obsidian Monolith awakening & Prism Geyser updraft launch
     if (ctx.frontier) {
