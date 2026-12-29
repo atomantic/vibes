@@ -5723,6 +5723,8 @@ export function buildOutside(scene, { mats, rng: r, props }) {
   });
   if (pendingInk.length) {
     const bins = new Map();
+    let binQueue = null;
+    let binIdx = 0;
     world.inkReady = scheduleInkEdges(pendingInk, {
       budgetMs: 4,
       onEdge: (edges, task) => {
@@ -5739,17 +5741,29 @@ export function buildOutside(scene, { mats, rng: r, props }) {
           task.target.add(lines);
         }
       },
-    }).then(() => {
-      for (const [root, matBins] of bins) {
-        for (const { material, list } of matBins.values()) {
-          const merged = mergeGeometries(list);
-          if (!merged) continue;
-          merged.computeBoundingSphere();
-          const lines = new THREE.LineSegments(merged, material);
-          lines.layers.set(1);
-          root.add(lines);
+      finalize: () => {
+        if (!binQueue) {
+          binQueue = [];
+          for (const [root, matBins] of bins) {
+            for (const bin of matBins.values()) {
+              binQueue.push({ root, material: bin.material, list: bin.list });
+            }
+          }
+          bins.clear();
+          if (!binQueue.length) return false;
         }
-      }
+        const bin = binQueue[binIdx++];
+        const merged = mergeGeometries(bin.list);
+        for (const g of bin.list) g.dispose();
+        bin.list.length = 0;
+        if (merged) {
+          merged.computeBoundingSphere();
+          const lines = new THREE.LineSegments(merged, bin.material);
+          lines.layers.set(1);
+          bin.root.add(lines);
+        }
+        return binIdx < binQueue.length;
+      },
     }).catch((err) => {
       console.warn('Optional landmark ink unavailable; keeping solid landmarks:', err);
     }).finally(() => {
@@ -5759,6 +5773,12 @@ export function buildOutside(scene, { mats, rng: r, props }) {
         }
       }
       bins.clear();
+      if (binQueue) {
+        for (let i = binIdx; i < binQueue.length; i++) {
+          for (const g of binQueue[i].list) g.dispose();
+          binQueue[i].list.length = 0;
+        }
+      }
     });
   } else {
     world.inkReady = Promise.resolve();

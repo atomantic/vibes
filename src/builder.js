@@ -525,25 +525,70 @@ export class Builder {
       for (const task of lastForGeo.values()) task.disposeGeo = true;
       const inkColor = this.inkColor;
       const lines = [];
-      group.userData.inkReady = scheduleInkEdges(inkTasks, {
-        budgetMs: this.inkBudgetMs,
-        onEdge: (edges) => lines.push(edges),
-      }).then(() => {
-        if (!lines.length) return;
-        const merged = mergeGeometries(lines);
-        if (!merged) {
-          console.warn(`Builder: could not merge ${lines.length} async ink edge set(s) — ink skipped`);
-          return;
-        }
+      const MERGE_CHUNK = 16;
+      let mergeOut = null;
+      let mergeIdx = 0;
+      let mergeOffset = 0;
+      const attachMerged = (merged) => {
         merged.computeBoundingSphere();
         const segs = new THREE.LineSegments(merged, new THREE.LineBasicMaterial({ color: inkColor }));
         segs.layers.set(1); // excluded from the normal/depth pass
         segs.frustumCulled = frustumCulled;
         group.add(segs);
+      };
+      group.userData.inkReady = scheduleInkEdges(inkTasks, {
+        budgetMs: this.inkBudgetMs,
+        onEdge: (edges) => lines.push(edges),
+        finalize: () => {
+          if (!lines.length) return false;
+          if (!mergeOut) {
+            let totalFloats = 0;
+            let plainPosOnly = true;
+            for (const g of lines) {
+              const pos = g.attributes.position;
+              if (g.index !== null || !pos || !(pos.array instanceof Float32Array)
+                || pos.itemSize !== 3 || pos.normalized || Object.keys(g.attributes).length !== 1) {
+                plainPosOnly = false;
+                break;
+              }
+              totalFloats += pos.array.length;
+            }
+            if (!plainPosOnly) {
+              const merged = mergeGeometries(lines);
+              for (const g of lines) g.dispose();
+              lines.length = 0;
+              if (!merged) {
+                console.warn('Builder: could not merge async ink edge set(s) — ink skipped');
+                return false;
+              }
+              attachMerged(merged);
+              return false;
+            }
+            mergeOut = new Float32Array(totalFloats);
+          }
+          const end = Math.min(mergeIdx + MERGE_CHUNK, lines.length);
+          while (mergeIdx < end) {
+            const g = lines[mergeIdx];
+            lines[mergeIdx] = null;
+            mergeIdx++;
+            const arr = g.attributes.position.array;
+            mergeOut.set(arr, mergeOffset);
+            mergeOffset += arr.length;
+            g.dispose();
+          }
+          if (mergeIdx < lines.length) return true;
+          lines.length = 0;
+          const merged = new THREE.BufferGeometry();
+          merged.setAttribute('position', new THREE.BufferAttribute(mergeOut, 3));
+          mergeOut = null;
+          attachMerged(merged);
+          return false;
+        },
       }).catch((err) => {
         console.warn('Optional builder ink unavailable; keeping solid mesh:', err);
       }).finally(() => {
-        for (const g of lines) g.dispose();
+        for (const g of lines) g?.dispose();
+        lines.length = 0;
       });
     } else if (this.asyncInk) {
       group.userData.inkReady = Promise.resolve();

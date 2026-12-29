@@ -5,6 +5,7 @@ import { registerThreeLoader } from './helpers.mjs';
 registerThreeLoader();
 const THREE = await import('three');
 const { mergeGeometries, Builder, cloneUnitCone } = await import('../src/builder.js');
+const { scheduleInkEdges } = await import('../src/glbLoader.js');
 
 assert.equal(mergeGeometries([]), null, 'empty input');
 assert.equal(mergeGeometries(null), null, 'non-array input');
@@ -372,6 +373,191 @@ function countEdgesCalls(fn) {
   for (const segs of allInks) assert.equal(segs.layers.mask, 1 << 1, 'all ink LineSegments ride layer 1');
   assert.equal(track[0].attr, meshAttr, 'mesh track offset preserved after inkReady');
   assert.equal(track[1].attr, syncInkAttr, 'ink track offset preserved after inkReady');
+}
+
+// Multi-producer shared queue/deadline regression:
+// Concurrent Builder({ asyncInk: true }) and scheduleInkEdges producers must share
+// a single rAF pump and global per-frame CPU budget, and chunked Builder finalization
+// must yield within that shared deadline without stalling other jobs on error.
+{
+  const origRaf = globalThis.requestAnimationFrame;
+  const origDoc = globalThis.document;
+  const origNow = performance.now.bind(performance);
+  const origSetAttr = THREE.BufferGeometry.prototype.setAttribute;
+  const origDispose = THREE.BufferGeometry.prototype.dispose;
+  const rafQueue = [];
+  let fakeNow = 1000;
+  let edgesBuilt = 0;
+  let edgeCostMs = 1.5;
+  let edgeDisposeCostMs = 0;
+
+  globalThis.document = { hidden: false };
+  globalThis.requestAnimationFrame = (cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  };
+  performance.now = () => fakeNow;
+  THREE.BufferGeometry.prototype.setAttribute = function (name, attr) {
+    if (this.type === 'EdgesGeometry' && name === 'position') {
+      edgesBuilt++;
+      fakeNow += edgeCostMs;
+    }
+    return origSetAttr.call(this, name, attr);
+  };
+  THREE.BufferGeometry.prototype.dispose = function () {
+    if (this.type === 'EdgesGeometry' && edgeDisposeCostMs > 0) {
+      fakeNow += edgeDisposeCostMs;
+    }
+    return origDispose.call(this);
+  };
+
+  try {
+    const mat = new THREE.MeshBasicMaterial();
+    const groups = [];
+    for (let p = 0; p < 4; p++) {
+      const b = new Builder({ asyncInk: true, inkBudgetMs: 4 });
+      for (let i = 0; i < 6; i++) {
+        const g = new THREE.IcosahedronGeometry(0.8, 0);
+        g.translate(p * 3, i, 0);
+        b.add(g, mat, { angle: 30 });
+      }
+      groups.push(b.finish(new THREE.Group()));
+    }
+    const extraRoot = new THREE.Group();
+    const extraTasks = [];
+    for (let i = 0; i < 6; i++) {
+      extraTasks.push({
+        target: extraRoot,
+        geo: new THREE.IcosahedronGeometry(0.6, 0),
+        inkMaterial: new THREE.LineBasicMaterial({ color: 0x111111 }),
+        inkAngle: 30,
+        layer: 1,
+        disposeGeo: true,
+      });
+    }
+    const extraReady = scheduleInkEdges(extraTasks, { budgetMs: 4 });
+
+    // All 5 concurrent producers must share a single scheduled rAF callback.
+    assert.equal(rafQueue.length, 1, 'concurrent producers must schedule only 1 shared rAF pump');
+
+    let frames = 0;
+    let maxEdgesPerFrame = 0;
+    let maxElapsedPerFrame = 0;
+    while (rafQueue.length) {
+      assert.equal(rafQueue.length, 1, `frame ${frames}: strictly 1 rAF callback pending at a time`);
+      const cb = rafQueue.shift();
+      const beforeEdges = edgesBuilt;
+      const beforeNow = fakeNow;
+      cb();
+      frames++;
+      const frameEdges = edgesBuilt - beforeEdges;
+      const frameElapsed = fakeNow - beforeNow;
+      if (frameEdges > maxEdgesPerFrame) maxEdgesPerFrame = frameEdges;
+      if (frameElapsed > maxElapsedPerFrame) maxElapsedPerFrame = frameElapsed;
+      assert.ok(frames < 200, 'shared queue pump must terminate');
+    }
+
+    assert.equal(edgesBuilt, 30, 'all 30 tasks across 5 producers completed');
+    assert.ok(
+      maxEdgesPerFrame <= 3,
+      `shared 4ms deadline must cap concurrent producers to <=3 tasks/frame (got ${maxEdgesPerFrame})`,
+    );
+    assert.ok(
+      maxElapsedPerFrame <= 4.5 + 1e-6,
+      `shared 4ms frame elapsed must stay <= 4.5ms across all producers (got ${maxElapsedPerFrame}ms)`,
+    );
+    assert.ok(frames >= 10, `30 tasks at <=3/frame must span >=10 frames (got ${frames})`);
+
+    await Promise.all([...groups.map((g) => g.userData.inkReady), extraReady]);
+    for (const g of groups) {
+      const inks = g.children.filter((c) => c.isLineSegments);
+      assert.equal(inks.length, 1, 'each concurrent Builder attached 1 consolidated layer-1 LineSegments');
+      assert.equal(inks[0].layers.mask, 1 << 1, 'concurrent Builder ink rides layer 1');
+    }
+    assert.equal(extraRoot.children.filter((c) => c.isLineSegments).length, 6, 'concurrent scheduleInkEdges producer attached all 6 outlines');
+
+    // Chunked Builder finalize: 40 geometries (> MERGE_CHUNK=16) must yield across
+    // frames during finalize when disposal/copy work reaches budgetMs, and match sync parity.
+    edgeCostMs = 2.5;
+    edgeDisposeCostMs = 0.5;
+    const syncB = new Builder();
+    const chunkB = new Builder({ asyncInk: true, inkBudgetMs: 4 });
+    let inputDisposed = 0;
+    for (let i = 0; i < 40; i++) {
+      const sg = new THREE.IcosahedronGeometry(0.5, 0);
+      sg.translate(i * 1.5, 0, 0);
+      syncB.add(sg, mat, { angle: 30 });
+      const ag = new THREE.IcosahedronGeometry(0.5, 0);
+      ag.translate(i * 1.5, 0, 0);
+      ag.addEventListener('dispose', () => { inputDisposed++; });
+      chunkB.add(ag, mat, { angle: 30 });
+    }
+    const syncChunkGroup = syncB.finish(new THREE.Group());
+    edgesBuilt = 0;
+    const chunkGroup = chunkB.finish(new THREE.Group());
+
+    let finalizeFrames = 0;
+    let totalChunkFrames = 0;
+    while (rafQueue.length) {
+      assert.equal(rafQueue.length, 1, 'chunked finalize keeps single rAF pump');
+      const cb = rafQueue.shift();
+      const edgesBefore = edgesBuilt;
+      cb();
+      totalChunkFrames++;
+      if (edgesBefore === 40) finalizeFrames++;
+      assert.ok(totalChunkFrames < 200, 'chunked finalize must terminate');
+    }
+
+    assert.ok(
+      finalizeFrames >= 3,
+      `40-part Builder finalize must yield across >=3 frames under 4ms budget (got ${finalizeFrames})`,
+    );
+    await chunkGroup.userData.inkReady;
+    assert.equal(inputDisposed, 40, 'all 40 input geometries disposed once');
+    const chunkInk = chunkGroup.children.find((c) => c.isLineSegments);
+    const syncChunkInk = syncChunkGroup.children.find((c) => c.isLineSegments);
+    assert.ok(chunkInk, 'chunked Builder attached merged LineSegments');
+    assertEdgesMatch(chunkInk.geometry, syncChunkInk.geometry, 'chunked Builder finalize parity with sync Builder');
+
+    // Error isolation: a failing finalize rejects only that job without stalling later jobs.
+    edgeCostMs = 1;
+    edgeDisposeCostMs = 0;
+    const okTarget = new THREE.Group();
+    const failJob = scheduleInkEdges(
+      [{ geo: new THREE.IcosahedronGeometry(0.5, 0), inkAngle: 30, disposeGeo: true }],
+      {
+        budgetMs: 4,
+        onEdge: (edges) => { edges.dispose(); },
+        finalize: () => { throw new Error('simulated finalize failure'); },
+      },
+    );
+    const okJob = scheduleInkEdges(
+      [{
+        target: okTarget,
+        geo: new THREE.IcosahedronGeometry(0.5, 0),
+        inkMaterial: new THREE.LineBasicMaterial({ color: 0x111111 }),
+        inkAngle: 30,
+        layer: 1,
+        disposeGeo: true,
+      }],
+      { budgetMs: 4 },
+    );
+    while (rafQueue.length) {
+      const cb = rafQueue.shift();
+      cb();
+    }
+    await assert.rejects(failJob, /simulated finalize failure/);
+    await okJob;
+    assert.equal(okTarget.children.filter((c) => c.isLineSegments).length, 1, 'later queued job still succeeds after prior finalize error');
+  } finally {
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origDoc === undefined) delete globalThis.document;
+    else globalThis.document = origDoc;
+    performance.now = origNow;
+    THREE.BufferGeometry.prototype.setAttribute = origSetAttr;
+    THREE.BufferGeometry.prototype.dispose = origDispose;
+  }
 }
 
 console.log('builder tests passed');

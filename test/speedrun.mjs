@@ -165,9 +165,6 @@ async function main() {
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
     '--disable-background-timer-throttling',
-    // Prevent animated keyboard scrolls from aborting with scrollend at scrollTop=0
-    // when software SwiftShader WebGL frames stall the main thread.
-    '--disable-smooth-scrolling',
     // Keep the throwaway profile tiny: no component/model downloads or telemetry.
     '--disable-background-networking',
     '--disable-component-update',
