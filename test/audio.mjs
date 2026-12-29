@@ -10,8 +10,10 @@ function param(value) {
   return {
     value,
     last: undefined,
-    setTargetAtTime(v) { this.last = v; },
-    setValueAtTime(v) { this.last = v; },
+    targetCalls: 0,
+    valueCalls: 0,
+    setTargetAtTime(v) { this.last = v; this.targetCalls++; },
+    setValueAtTime(v) { this.last = v; this.valueCalls++; },
     linearRampToValueAtTime(v, t) { this.last = v; this.linear = { value: v, time: t }; },
     exponentialRampToValueAtTime(v) { this.last = v; },
     cancelScheduledValues() {},
@@ -1289,6 +1291,195 @@ const everything = (active) => {
   const hullActive = scene.live.get('hull').level;
   scene.world({ zone: 'bay', camera, paused: true }, true);
   assert.ok(scene.live.get('hull').level < hullActive * 0.5, 'hull loop ducks during pause');
+}
+
+// --- Dirty-checking: AudioParam & listener calls drop to 0 when steady -------
+{
+  function countParamCalls(ctx) {
+    let targets = 0;
+    let values = 0;
+    for (const node of ctx.nodes) {
+      for (const v of Object.values(node)) {
+        if (v && typeof v === 'object' && typeof v.targetCalls === 'number') {
+          targets += v.targetCalls;
+          values += v.valueCalls;
+        }
+      }
+    }
+    return { targets, values };
+  }
+
+  function makeCam(px, py, pz, yaw = 0) {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    return {
+      position: { y: py },
+      matrixWorld: {
+        elements: [
+          c, 0, -s, 0,
+          0, 1, 0, 0,
+          s, 0, c, 0,
+          px, py, pz, 1,
+        ],
+      },
+    };
+  }
+
+  // 1. Stationary outdoors: first frame initializes everything; steady-state frames emit 0 calls
+  const s = fresh();
+  const parkedRover = { speed: 0, throttle: 0, boosting: false, drifting: false, airborne: false };
+  const landedShuttle = { thrust: 0, space: 0, landed: true, boosting: false, cockpit: false };
+  const cam0 = makeCam(12, 2, -8, 0);
+
+  const initBefore = countParamCalls(s.ctx);
+  s.update({ zone: 'outdoors', camera: cam0, rover: parkedRover, shuttle: landedShuttle });
+  const initAfter = countParamCalls(s.ctx);
+  assert.equal(initAfter.values - initBefore.values, 9, 'first frame initializes all 9 listener AudioParams');
+  assert.ok(initAfter.targets - initBefore.targets >= 21, 'first frame initializes all 21 continuous AudioParams');
+
+  // Settle the 0.5s wind bed crossfade
+  for (let i = 0; i < 40; i++) {
+    s.ctx.currentTime += 1 / 30;
+    s.update({ zone: 'outdoors', camera: cam0, rover: parkedRover, shuttle: landedShuttle });
+  }
+
+  // Repeated stationary frames should schedule 0 setTargetAtTime and 0 setValueAtTime calls
+  const steadyBefore = countParamCalls(s.ctx);
+  for (let i = 0; i < 10; i++) {
+    s.ctx.currentTime += 1 / 60;
+    s.update({ zone: 'outdoors', camera: cam0, rover: parkedRover, shuttle: landedShuttle });
+  }
+  const steadyAfter = countParamCalls(s.ctx);
+  assert.equal(steadyAfter.targets - steadyBefore.targets, 0, 'stationary outdoors frames emit 0 setTargetAtTime calls');
+  assert.equal(steadyAfter.values - steadyBefore.values, 0, 'stationary outdoors frames emit 0 setValueAtTime calls');
+
+  // 2. Camera movement: translation only, rotation only, and sub-epsilon jitter
+  const camJitter = makeCam(12 + 1e-5, 2, -8 - 1e-5, 1e-5);
+  const jitterBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camJitter, rover: parkedRover, shuttle: landedShuttle });
+  const jitterAfter = countParamCalls(s.ctx);
+  assert.equal(jitterAfter.values - jitterBefore.values, 0, 'sub-epsilon camera jitter emits 0 listener calls');
+  assert.equal(s._listenerPos, camJitter.matrixWorld.elements, '_listenerPos always tracks latest camera matrix');
+
+  const camMoved = makeCam(15, 2, -8, 0);
+  const moveBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camMoved, rover: parkedRover, shuttle: landedShuttle });
+  const moveAfter = countParamCalls(s.ctx);
+  assert.equal(moveAfter.values - moveBefore.values, 3, 'pure translation updates only the 3 position AudioParams');
+  assert.equal(s.ctx.listener.positionX.eff, 15, 'listener positionX updates on translation');
+
+  const camRotated = makeCam(15, 2, -8, Math.PI / 4);
+  const rotBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle });
+  const rotAfter = countParamCalls(s.ctx);
+  assert.equal(rotAfter.values - rotBefore.values, 6, 'pure rotation updates only the 6 orientation AudioParams');
+
+  // 3. Exact transition to 0 always schedules even from a tiny non-zero cached value
+  const tinyParam = s._nodes.stationBus.gain;
+  s._setTarget(tinyParam, 0.1, s.ctx.currentTime, 0.03);
+  s._setTarget(tinyParam, 5e-5, s.ctx.currentTime, 0.03);
+  const zeroBefore = tinyParam.targetCalls;
+  s._setTarget(tinyParam, 0, s.ctx.currentTime, 0.03);
+  assert.equal(tinyParam.targetCalls - zeroBefore, 1, 'exact transition from tiny non-zero to 0 always schedules');
+  assert.equal(tinyParam.eff, 0, 'exact transition to 0 sets target to 0');
+  s._setTarget(tinyParam, 0, s.ctx.currentTime, 0.03);
+  assert.equal(tinyParam.targetCalls - zeroBefore, 1, 'subsequent 0 target is skipped once cached at 0');
+
+  // 4. Pause toggles schedule ducking/restore, then settle back to 0 calls
+  const pauseToggleBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle, paused: true });
+  const pauseToggleAfter = countParamCalls(s.ctx);
+  assert.ok(pauseToggleAfter.targets > pauseToggleBefore.targets, 'pausing schedules ducked bus targets');
+
+  const pausedSteadyBefore = countParamCalls(s.ctx);
+  for (let i = 0; i < 5; i++) {
+    s.ctx.currentTime += 1 / 60;
+    s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle, paused: true });
+  }
+  const pausedSteadyAfter = countParamCalls(s.ctx);
+  assert.equal(pausedSteadyAfter.targets - pausedSteadyBefore.targets, 0, 'repeated paused frames emit 0 setTargetAtTime calls');
+  assert.equal(pausedSteadyAfter.values - pausedSteadyBefore.values, 0, 'repeated paused frames emit 0 setValueAtTime calls');
+
+  const windBeforeResume = s._nodes.windBus.gain.eff;
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle, paused: false });
+  assert.ok(s._nodes.windBus.gain.eff > windBeforeResume * 2, 'resuming from pause restores windBus gain');
+
+  // 5. Vehicle motion updates affected params and drops back to 0 when steady or parked
+  const movingRover = { speed: 12, throttle: 0.7, boosting: false, drifting: false, airborne: false };
+  const activeShuttle = { thrust: 0.6, space: 0.2, landed: false, boosting: false, cockpit: false };
+  const vehBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: movingRover, shuttle: activeShuttle });
+  const vehAfter = countParamCalls(s.ctx);
+  assert.ok(vehAfter.targets > vehBefore.targets, 'vehicle motion schedules rover and thruster AudioParams');
+  assert.ok(s._nodes.roverBus.gain.eff > 0.1 && s._nodes.thrusterBus.gain.eff > 0.1, 'vehicle buses engage on motion');
+
+  const vehSteadyBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: movingRover, shuttle: activeShuttle });
+  const vehSteadyAfter = countParamCalls(s.ctx);
+  assert.equal(vehSteadyAfter.targets - vehSteadyBefore.targets, 0, 'steady vehicle cruise emits 0 setTargetAtTime calls');
+
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle });
+  assert.equal(s._nodes.roverBus.gain.eff, 0, 'parked rover returns roverBus gain to 0');
+  assert.equal(s._nodes.thrusterBus.gain.eff, 0, 'landed shuttle returns thrusterBus gain to 0');
+  const postParkBefore = countParamCalls(s.ctx);
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle });
+  const postParkAfter = countParamCalls(s.ctx);
+  assert.equal(postParkAfter.targets - postParkBefore.targets, 0, 'steady parked state returns to 0 setTargetAtTime calls');
+
+  // 6. fadeWorld syncs target cache so the next update restores every active bus gain cleanly
+  const preFadeWind = s._nodes.windBus.gain.eff;
+  const preFadeMusic = s._nodes.musicBus.gain.eff;
+  assert.ok(preFadeWind > 0.1, 'windBus is audible before fadeWorld');
+  assert.ok(preFadeMusic > 0.05, 'musicBus is audible before fadeWorld');
+  s.fadeWorld();
+  assert.equal(s._nodes.windBus.gain.eff, 0, 'fadeWorld fades windBus to 0');
+  assert.equal(s._nodes.musicBus.gain.eff, 0, 'fadeWorld fades musicBus to 0');
+
+  s.ctx.currentTime += 1 / 60;
+  s.update({ zone: 'outdoors', camera: camRotated, rover: parkedRover, shuttle: landedShuttle });
+  assert.ok(Math.abs(s._nodes.windBus.gain.eff - preFadeWind) < 1e-6, 'next update after fadeWorld restores windBus gain');
+  assert.ok(Math.abs(s._nodes.musicBus.gain.eff - preFadeMusic) < 1e-6, 'next update after fadeWorld restores musicBus gain');
+
+  // 7. Legacy webkitAudioContext listener fallbacks also dirty-check position & orientation
+  const savedWindow = globalThis.window;
+  try {
+    class LegacyDirtyCtx extends MockCtx {
+      constructor() {
+        super();
+        const listener = this._node('listener');
+        listener.posCalls = 0;
+        listener.oriCalls = 0;
+        listener.setPosition = () => { listener.posCalls++; };
+        listener.setOrientation = () => { listener.oriCalls++; };
+        this.listener = listener;
+      }
+    }
+    globalThis.window = { webkitAudioContext: LegacyDirtyCtx };
+    const leg = new Sound();
+    leg.unlock();
+    leg.update({ zone: 'outdoors', camera: cam0 });
+    assert.equal(leg.ctx.listener.posCalls, 1, 'legacy listener sets position on first frame');
+    assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener sets orientation on first frame');
+    leg.ctx.currentTime += 1 / 60;
+    leg.update({ zone: 'outdoors', camera: cam0 });
+    assert.equal(leg.ctx.listener.posCalls, 1, 'legacy listener skips redundant setPosition');
+    assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener skips redundant setOrientation');
+    leg.ctx.currentTime += 1 / 60;
+    leg.update({ zone: 'outdoors', camera: camMoved });
+    assert.equal(leg.ctx.listener.posCalls, 2, 'legacy listener calls setPosition on translation');
+    assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener skips setOrientation on pure translation');
+  } finally {
+    globalThis.window = savedWindow;
+  }
 }
 
 console.log('audio: all ambient voice and cue tests passed');
