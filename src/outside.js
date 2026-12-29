@@ -447,10 +447,26 @@ function mergeLandmarks(parts, api, { group = null, mats = null, animatedMateria
 }
 
 // Landmark meshes go on layer 0 so they feed the normal/depth pass that draws
-// outlines. That includes translucent glass and rim veils: the outline is what
-// lets a glass bulb or a faint veil read at all, so they keep it.
-function setLandmarkLayers(root) {
-  root.traverse((o) => { if (o.isMesh) o.layers.set(0); });
+// outlines. Translucent glass bulbs and rim veils stay on layer 0 so their
+// outlines read at all, while tiny opaque decorative details (bounding radius
+// below `minOutlineRadius`) move to layer 1 so they still render in sceneRT
+// without inflating normalRT.
+const _landmarkScale = new THREE.Vector3();
+function setLandmarkLayers(root, { minOutlineRadius = 0.35 } = {}) {
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material?.transparent || o.isInstancedMesh) {
+      o.layers.set(0);
+      return;
+    }
+    const geo = o.geometry;
+    if (geo && !geo.boundingSphere) geo.computeBoundingSphere();
+    const baseRadius = geo?.boundingSphere?.radius ?? 0;
+    o.getWorldScale(_landmarkScale);
+    const maxScale = Math.max(Math.abs(_landmarkScale.x), Math.abs(_landmarkScale.y), Math.abs(_landmarkScale.z));
+    o.layers.set(baseRadius * maxScale < minOutlineRadius ? 1 : 0);
+  });
 }
 
 // Folds the ink LineSegments under `roots` (or `root`) into merged LineSegments
@@ -3394,7 +3410,6 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   });
   setLandmarkLayers(kiteGroup);
   landmarkParts.push([kiteGroup, [canopyGroup, ...tailLinks.map((l) => l.group)]]);
-  for (const mote of tailLinks) { if (mote.link.isMesh) mote.link.layers.set(0); }
   group.add(kiteGroup);
   const kitePulse = addRingPulse(group, KITE.x, kiteY, KITE.z, { color: 0xa9e9ff, inner: 1.7, outer: 2.3, segs: 56, lift: 0.26, dur: 2.6, grow: 5.2, opacity: 0.30 });
   // Keep the mast and canopy clear of the player's approach — the kite is a
