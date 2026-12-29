@@ -46,12 +46,17 @@ export function keepOffline(container, listUrls, schedule = (run) => run(), opti
 
   const trySafeReload = () => {
     if (reloading || !isOnline()) return false;
+    if (typeof storage?.getItem !== 'function' || typeof storage?.setItem !== 'function') return false;
     const ts = now();
+    const stamp = String(ts);
     try {
-      const prev = Number(storage?.getItem?.(RELOAD_STORAGE_KEY) || 0);
+      const prev = Number(storage.getItem(RELOAD_STORAGE_KEY) || 0);
       if (Number.isFinite(prev) && prev > 0 && ts - prev < cooldownMs) return false;
-      storage?.setItem?.(RELOAD_STORAGE_KEY, String(ts));
-    } catch { /* storage unavailable; fall back to in-memory guard */ }
+      storage.setItem(RELOAD_STORAGE_KEY, stamp);
+      if (storage.getItem(RELOAD_STORAGE_KEY) !== stamp) return false;
+    } catch {
+      return false;
+    }
     reloading = true;
     reload();
     return true;
@@ -66,7 +71,7 @@ export function keepOffline(container, listUrls, schedule = (run) => run(), opti
     } catch {
       return false;
     }
-    if (isStale() || Boolean(registration?.installing)) return trySafeReload();
+    if (isStale()) return trySafeReload();
     return false;
   };
 

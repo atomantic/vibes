@@ -462,6 +462,91 @@ const isPageCopy = async (got, source) => got !== source
     && updateCalls === 1 && updateReloads === 1,
     'module load failure checks registration.update() and reloads when a new worker is waiting');
 
+  // Worker installing alone must not trigger a reload; require actual activation/controllerchange.
+  let installingReloads = 0;
+  const installingContainer = container({
+    controller: oldWorker,
+    update: async () => {
+      installingContainer.reg.installing = newWorker;
+    },
+  });
+  const installingRecovery = keepOffline(installingContainer, () => list, (run) => run(), {
+    reload: () => installingReloads++,
+    isOnline: () => true,
+    storage: makeStorage(),
+  });
+  await settle();
+  ok(await installingRecovery.recoverOnFailure(new TypeError('Failed to fetch dynamically imported module')) === false && installingReloads === 0,
+    'installing worker alone does not trigger reload before activation/controllerchange');
+  installingContainer.takeOver(newWorker);
+  ok(await installingRecovery.recoverOnFailure(new TypeError('Failed to fetch dynamically imported module')) === true && installingReloads === 1,
+    'reload triggers once actual controllerchange occurs');
+
+  // Privacy/storage-disabled mode: across three fresh document/helper instances where
+  // sessionStorage is unavailable, throwing, or silently dropping writes, recoverOnFailure
+  // must fail closed to manual reload (never reload repeatedly).
+  const brokenStorages = [
+    ['null storage', null],
+    ['throwing getItem/setItem', {
+      getItem() { throw new Error('SecurityError'); },
+      setItem() { throw new Error('QuotaExceededError'); },
+    }],
+    ['throwing setItem only', {
+      getItem() { return null; },
+      setItem() { throw new Error('QuotaExceededError'); },
+    }],
+    ['no-op storage', {
+      getItem() { return null; },
+      setItem() {},
+    }],
+  ];
+  for (const [label, brokenStorage] of brokenStorages) {
+    let brokenReloads = 0;
+    for (let doc = 0; doc < 3; doc++) {
+      const c = container({
+        controller: oldWorker,
+        update: async () => { c.reg.installing = newWorker; c.reg.waiting = newWorker; },
+      });
+      const r = keepOffline(c, () => list, (run) => run(), {
+        reload: () => brokenReloads++,
+        isOnline: () => true,
+        storage: brokenStorage,
+      });
+      await settle();
+      c.takeOver(newWorker);
+      const didReload = await r.recoverOnFailure(new TypeError('Failed to fetch dynamically imported module'));
+      ok(didReload === false, `${label} doc #${doc + 1} fails closed without auto-reload`);
+    }
+    ok(brokenReloads === 0, `${label} triggers 0 reloads across 3 fresh documents (got ${brokenReloads})`);
+  }
+
+  // Throwing globalThis.sessionStorage getter (default storage option) also fails closed across fresh documents.
+  {
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get() { throw new Error('SecurityError'); },
+    });
+    try {
+      let getterReloads = 0;
+      for (let doc = 0; doc < 3; doc++) {
+        const c = container({ controller: oldWorker });
+        const r = keepOffline(c, () => list, (run) => run(), {
+          reload: () => getterReloads++,
+          isOnline: () => true,
+        });
+        await settle();
+        c.takeOver(newWorker);
+        ok(await r.recoverOnFailure(new TypeError('Failed to fetch dynamically imported module')) === false,
+          `throwing global sessionStorage doc #${doc + 1} fails closed`);
+      }
+      ok(getterReloads === 0, `throwing global sessionStorage triggers 0 reloads across 3 fresh documents (got ${getterReloads})`);
+    } finally {
+      if (prevDesc) Object.defineProperty(globalThis, 'sessionStorage', prevDesc);
+      else delete globalThis.sessionStorage;
+    }
+  }
+
   // Non-stale module failure with no new worker available does not reload.
   let noUpdateReloads = 0;
   const sameContainer = container({ controller: oldWorker, update: async () => {} });
