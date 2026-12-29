@@ -57,7 +57,7 @@ import { FRAMES } from './armory.js';
 import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
-import { createWarmupQueue } from './warmup.js';
+import { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
 import { ActionLock } from './actionLock.js';
 import { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
 import { createPositionRestoreGate } from './positionRestore.js';
@@ -4906,13 +4906,9 @@ function startWarmup() {
   // Prioritize the target realm requested by an active transition fade so its
   // slices finish before background stages.
   const priorityRealm = warmupPriorityRealm || (fade && !fade.ready && !fade.failed ? fade.warmRealm : null);
-  if (priorityRealm) {
-    if (!stages.some((stage) => stage.realmKey === priorityRealm)) {
-      if (warmupPriorityRealm === priorityRealm) warmupPriorityRealm = null;
-      resolveWarmWaiters(priorityRealm);
-    } else {
-      stages.sort((a, b) => Number(b.realmKey === priorityRealm) - Number(a.realmKey === priorityRealm));
-    }
+  if (priorityRealm && !prioritizeWarmupStages(stages, priorityRealm)) {
+    if (warmupPriorityRealm === priorityRealm) warmupPriorityRealm = null;
+    resolveWarmWaiters(priorityRealm);
   }
 
   const isFadeTargetStage = (stage) => Boolean(

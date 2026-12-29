@@ -2,6 +2,16 @@
 // Runs at most one bounded step per animation/idle slice so background shader
 // compilation never freezes the title screen or active gameplay.
 
+// Move stages matching priorityRealm to the front while preserving relative
+// order of all other stages (such as prepended background horizon stages).
+// Returns true when at least one stage matches priorityRealm, false otherwise.
+export function prioritizeWarmupStages(stages, priorityRealm) {
+  if (!priorityRealm) return false;
+  if (!stages.some((stage) => stage?.realmKey === priorityRealm)) return false;
+  stages.sort((a, b) => Number(b?.realmKey === priorityRealm) - Number(a?.realmKey === priorityRealm));
+  return true;
+}
+
 export function createWarmupQueue({
   stages = [],
   shouldContinue = () => true,
