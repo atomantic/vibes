@@ -9,6 +9,7 @@
 // - Static CSS validation (unmatched braces, unclosed comments/strings)
 // - Python syntax validation (`python3 -m py_compile`) across the repository
 // - Shell hook and script syntax validation (`sh -n`) for .githooks/* and *.sh
+// - Zero-dependency YAML and GitHub Actions workflow validation (.github/**/*.yml/.yaml)
 // - .editorconfig formatting validation across non-binary text files
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -140,6 +141,12 @@ export function discoverShellFiles(root = ROOT) {
     files.add(shFile);
   }
   return [...files].sort();
+}
+
+export function discoverYamlFiles(root = ROOT) {
+  const githubDir = join(root, '.github');
+  if (!isRealDirectory(githubDir)) return [];
+  return walkFiles(githubDir, /\.(yml|yaml)$/i).sort();
 }
 
 function lineAt(src, idx) {
@@ -1163,7 +1170,1022 @@ export function checkShellFiles({ root = ROOT, report, ci = Boolean(process.env.
   return { count: shellFiles.length, errors: localErrors };
 }
 
-// 9. Zero-dependency .editorconfig parser and validator.
+// 9. Zero-dependency YAML parser and GitHub Actions workflow validator.
+const WORKFLOW_SHA_PIN_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+@[0-9a-f]{40}$/;
+const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)$/;
+
+function stripYamlInlineComment(text) {
+  let inSingle = false;
+  let inDouble = false;
+  let flowDepth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "'") {
+        if (text[i + 1] === "'") { i++; continue; }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < text.length) { i++; continue; }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'" && (i === 0 || /[\s\[{,:]/.test(text[i - 1]))) {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"' && (i === 0 || /[\s\[{,:]/.test(text[i - 1]))) {
+      inDouble = true;
+      continue;
+    }
+    if (ch === '[' || ch === '{') {
+      flowDepth++;
+      continue;
+    }
+    if ((ch === ']' || ch === '}') && flowDepth > 0) {
+      flowDepth--;
+      continue;
+    }
+    if (ch === '#' && flowDepth === 0 && (i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t')) {
+      return text.slice(0, i).trimEnd();
+    }
+  }
+  return text.trimEnd();
+}
+
+function unquoteYamlString(raw, lineNum, errors) {
+  const quote = raw[0];
+  if (quote === "'") {
+    let out = '';
+    let i = 1;
+    while (i < raw.length) {
+      if (raw[i] === "'") {
+        if (raw[i + 1] === "'") {
+          out += "'";
+          i += 2;
+          continue;
+        }
+        const trailing = stripYamlInlineComment(raw.slice(i + 1)).trim();
+        if (trailing.length > 0) {
+          errors.push(`line ${lineNum}: unexpected trailing content after single-quoted string`);
+        }
+        return { value: out, ok: true };
+      }
+      out += raw[i];
+      i++;
+    }
+    errors.push(`line ${lineNum}: unbalanced single quote`);
+    return { value: out, ok: false };
+  }
+  if (quote === '"') {
+    let out = '';
+    let i = 1;
+    while (i < raw.length) {
+      if (raw[i] === '\\') {
+        if (i + 1 >= raw.length) {
+          errors.push(`line ${lineNum}: unbalanced double quote`);
+          return { value: out, ok: false };
+        }
+        const esc = raw[i + 1];
+        if (esc === 'n') out += '\n';
+        else if (esc === 'r') out += '\r';
+        else if (esc === 't') out += '\t';
+        else if (esc === '"' || esc === '\\' || esc === '/') out += esc;
+        else out += esc;
+        i += 2;
+        continue;
+      }
+      if (raw[i] === '"') {
+        const trailing = stripYamlInlineComment(raw.slice(i + 1)).trim();
+        if (trailing.length > 0) {
+          errors.push(`line ${lineNum}: unexpected trailing content after double-quoted string`);
+        }
+        return { value: out, ok: true };
+      }
+      out += raw[i];
+      i++;
+    }
+    errors.push(`line ${lineNum}: unbalanced double quote`);
+    return { value: out, ok: false };
+  }
+  return { value: raw, ok: true };
+}
+
+function splitYamlMappingLine(text, lineNum, errors) {
+  if (!text) return null;
+  if (text[0] === "'" || text[0] === '"') {
+    const quote = text[0];
+    let i = 1;
+    let keyVal = '';
+    while (i < text.length) {
+      if (quote === "'") {
+        if (text[i] === "'") {
+          if (text[i + 1] === "'") { keyVal += "'"; i += 2; continue; }
+          break;
+        }
+      } else {
+        if (text[i] === '\\' && i + 1 < text.length) {
+          keyVal += text[i + 1];
+          i += 2;
+          continue;
+        }
+        if (text[i] === '"') break;
+      }
+      keyVal += text[i];
+      i++;
+    }
+    if (i >= text.length || text[i] !== quote) {
+      errors.push(`line ${lineNum}: unbalanced ${quote === "'" ? 'single' : 'double'} quote in mapping key`);
+      return { key: null, rest: '', malformed: true };
+    }
+    let j = i + 1;
+    while (j < text.length && text[j] === ' ') j++;
+    if (text[j] === ':' && (j + 1 === text.length || text[j + 1] === ' ' || text[j + 1] === '\t')) {
+      return { key: keyVal, rest: text.slice(j + 1).trimStart(), malformed: false };
+    }
+    return null;
+  }
+
+  let flowDepth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '[' || ch === '{') { flowDepth++; continue; }
+    if ((ch === ']' || ch === '}') && flowDepth > 0) { flowDepth--; continue; }
+    if (flowDepth > 0) continue;
+    if (ch === '#' && (i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t')) break;
+    if (ch === ':' && (i + 1 === text.length || text[i + 1] === ' ' || text[i + 1] === '\t')) {
+      const key = text.slice(0, i).trim();
+      if (!key) {
+        errors.push(`line ${lineNum}: empty mapping key`);
+        return { key: null, rest: '', malformed: true };
+      }
+      return { key, rest: text.slice(i + 1).trimStart(), malformed: false };
+    }
+  }
+  return null;
+}
+
+function parseYamlFlowValue(rawText, startLine, errors) {
+  const src = rawText.trim();
+  let pos = 0;
+  let line = startLine;
+
+  const skipWs = () => {
+    while (pos < src.length) {
+      const ch = src[pos];
+      if (ch === '\n') { line++; pos++; continue; }
+      if (ch === ' ' || ch === '\t' || ch === '\r') { pos++; continue; }
+      if (ch === '#') {
+        while (pos < src.length && src[pos] !== '\n') pos++;
+        continue;
+      }
+      break;
+    }
+  };
+
+  const parseQuoted = () => {
+    const qLine = line;
+    const quote = src[pos++];
+    let out = '';
+    while (pos < src.length) {
+      const ch = src[pos++];
+      if (ch === '\n') line++;
+      if (quote === "'") {
+        if (ch === "'") {
+          if (src[pos] === "'") { out += "'"; pos++; continue; }
+          return { kind: 'scalar', line: qLine, value: out, style: 'single' };
+        }
+        out += ch;
+      } else {
+        if (ch === '\\') {
+          if (pos >= src.length) break;
+          const esc = src[pos++];
+          if (esc === '\n') line++;
+          if (esc === 'n') out += '\n';
+          else if (esc === 'r') out += '\r';
+          else if (esc === 't') out += '\t';
+          else out += esc;
+          continue;
+        }
+        if (ch === '"') {
+          return { kind: 'scalar', line: qLine, value: out, style: 'double' };
+        }
+        out += ch;
+      }
+    }
+    errors.push(`line ${qLine}: unbalanced ${quote === "'" ? 'single' : 'double'} quote in flow collection`);
+    return { kind: 'scalar', line: qLine, value: out, style: quote === "'" ? 'single' : 'double' };
+  };
+
+  const parseNode = (stopChars) => {
+    skipWs();
+    if (pos >= src.length) return null;
+    const ch = src[pos];
+    if (ch === '[') return parseSeq();
+    if (ch === '{') return parseMap();
+    if (ch === "'" || ch === '"') return parseQuoted();
+    const sLine = line;
+    let start = pos;
+    while (pos < src.length) {
+      const c = src[pos];
+      if (stopChars.includes(c)) break;
+      if (c === '\n') line++;
+      pos++;
+    }
+    const val = src.slice(start, pos).trim();
+    return { kind: 'scalar', line: sLine, value: val, style: 'plain' };
+  };
+
+  const parseSeq = () => {
+    const seqLine = line;
+    pos++; // consume '['
+    const items = [];
+    skipWs();
+    if (src[pos] === ']') {
+      pos++;
+      return { kind: 'seq', line: seqLine, items };
+    }
+    while (pos < src.length) {
+      skipWs();
+      if (pos >= src.length) break;
+      if (src[pos] === ']') {
+        pos++;
+        return { kind: 'seq', line: seqLine, items };
+      }
+      if (src[pos] === '}') {
+        errors.push(`line ${line}: unbalanced flow bracket (unexpected "}")`);
+        pos++;
+        return { kind: 'seq', line: seqLine, items };
+      }
+      const item = parseNode(',]}');
+      if (item) items.push(item);
+      skipWs();
+      if (src[pos] === ',') {
+        pos++;
+        continue;
+      }
+      if (src[pos] === ']') {
+        pos++;
+        return { kind: 'seq', line: seqLine, items };
+      }
+      if (src[pos] === '}') {
+        errors.push(`line ${line}: unbalanced flow bracket (expected "]", got "}")`);
+        pos++;
+        return { kind: 'seq', line: seqLine, items };
+      }
+      if (pos < src.length) {
+        errors.push(`line ${line}: expected "," or "]" in flow sequence, got "${src[pos]}"`);
+        return { kind: 'seq', line: seqLine, items };
+      }
+    }
+    errors.push(`line ${seqLine}: unbalanced flow bracket (unclosed "[")`);
+    return { kind: 'seq', line: seqLine, items };
+  };
+
+  const parseMap = () => {
+    const mapLine = line;
+    pos++; // consume '{'
+    const entries = new Map();
+    skipWs();
+    if (src[pos] === '}') {
+      pos++;
+      return { kind: 'map', line: mapLine, entries };
+    }
+    while (pos < src.length) {
+      skipWs();
+      if (pos >= src.length) break;
+      if (src[pos] === '}') {
+        pos++;
+        return { kind: 'map', line: mapLine, entries };
+      }
+      if (src[pos] === ']') {
+        errors.push(`line ${line}: unbalanced flow bracket (unexpected "]")`);
+        pos++;
+        return { kind: 'map', line: mapLine, entries };
+      }
+      const kLine = line;
+      const keyNode = (src[pos] === "'" || src[pos] === '"') ? parseQuoted() : parseNode(':,}]');
+      skipWs();
+      if (src[pos] !== ':') {
+        errors.push(`line ${kLine}: invalid flow mapping entry (missing ":")`);
+        return { kind: 'map', line: mapLine, entries };
+      }
+      pos++; // consume ':'
+      const valNode = parseNode(',}]') || { kind: 'scalar', line: kLine, value: null, style: 'plain' };
+      const keyStr = keyNode ? String(keyNode.value ?? '') : '';
+      if (entries.has(keyStr)) {
+        errors.push(`line ${kLine}: duplicate key "${keyStr}" (first defined on line ${entries.get(keyStr).line})`);
+      } else {
+        entries.set(keyStr, { key: keyStr, line: kLine, value: valNode });
+      }
+      skipWs();
+      if (src[pos] === ',') {
+        pos++;
+        continue;
+      }
+      if (src[pos] === '}') {
+        pos++;
+        return { kind: 'map', line: mapLine, entries };
+      }
+      if (src[pos] === ']') {
+        errors.push(`line ${line}: unbalanced flow bracket (expected "}", got "]")`);
+        pos++;
+        return { kind: 'map', line: mapLine, entries };
+      }
+      if (pos < src.length) {
+        errors.push(`line ${line}: expected "," or "}" in flow mapping, got "${src[pos]}"`);
+        return { kind: 'map', line: mapLine, entries };
+      }
+    }
+    errors.push(`line ${mapLine}: unbalanced flow bracket (unclosed "{")`);
+    return { kind: 'map', line: mapLine, entries };
+  };
+
+  const node = parseNode('');
+  skipWs();
+  if (pos < src.length) {
+    errors.push(`line ${line}: unexpected trailing token "${src.slice(pos).trim()}" after flow collection`);
+  }
+  return node;
+}
+
+function countFlowBracketDelta(text) {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "'") {
+        if (text[i + 1] === "'") { i++; continue; }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < text.length) { i++; continue; }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'" && (i === 0 || /[\s\[{,:]/.test(text[i - 1]))) { inSingle = true; continue; }
+    if (ch === '"' && (i === 0 || /[\s\[{,:]/.test(text[i - 1]))) { inDouble = true; continue; }
+    if (ch === '#' && depth === 0 && (i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t')) break;
+    if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') depth--;
+  }
+  return depth;
+}
+
+export function parseYamlDocument(src) {
+  const errors = [];
+  const lines = src.replace(/\r\n/g, '\n').split('\n');
+  const stack = [];
+  let root = null;
+  let lastScalarParent = null;
+
+  const setPendingValue = (frame, node) => {
+    if (frame.type === 'map' && frame.pendingKey !== null) {
+      frame.node.entries.get(frame.pendingKey).value = node;
+      frame.pendingKey = null;
+    } else if (frame.type === 'seq' && frame.pendingItem) {
+      frame.node.items[frame.node.items.length - 1] = node;
+      frame.pendingItem = false;
+    }
+  };
+
+  const hasPendingSlot = (frame) => (
+    (frame.type === 'map' && frame.pendingKey !== null)
+    || (frame.type === 'seq' && frame.pendingItem)
+  );
+
+  const finalizePendingAsNull = (frame, lineNum) => {
+    if (frame.type === 'map' && frame.pendingKey !== null) {
+      const entry = frame.node.entries.get(frame.pendingKey);
+      if (entry.value === null) {
+        entry.value = { kind: 'scalar', line: entry.line, value: null, style: 'plain' };
+      }
+      frame.pendingKey = null;
+    } else if (frame.type === 'seq' && frame.pendingItem) {
+      frame.node.items[frame.node.items.length - 1] = {
+        kind: 'scalar',
+        line: lineNum,
+        value: null,
+        style: 'plain',
+      };
+      frame.pendingItem = false;
+    }
+  };
+
+  let idx = 0;
+
+  const parseBlockScalar = (headerText, parentIndent, headerLine) => {
+    const cleanHeader = stripYamlInlineComment(headerText).trim();
+    if (!BLOCK_SCALAR_HEADER_RE.test(cleanHeader)) {
+      errors.push(`line ${headerLine}: malformed block scalar header "${cleanHeader}"`);
+      return { kind: 'scalar', line: headerLine, contentLine: headerLine + 1, value: '', style: 'block' };
+    }
+    const styleChar = cleanHeader[0];
+    const chomp = cleanHeader.includes('-') ? 'strip' : cleanHeader.includes('+') ? 'keep' : 'clip';
+    const indentDigitMatch = cleanHeader.match(/[1-9]/);
+    let blockIndent = indentDigitMatch ? parentIndent + Number(indentDigitMatch[0]) : null;
+    const rawBlockLines = [];
+    let firstContentLine = headerLine + 1;
+    let sawContent = false;
+
+    while (idx + 1 < lines.length) {
+      const nextRaw = lines[idx + 1];
+      const nextLineNum = idx + 2;
+      if (nextRaw.trim() === '') {
+        rawBlockLines.push({ empty: true, raw: nextRaw, lineNum: nextLineNum });
+        idx++;
+        continue;
+      }
+      // Check leading whitespace for tabs before blockIndent
+      let leadingSpaces = 0;
+      let tabBeforeContent = false;
+      for (let k = 0; k < nextRaw.length; k++) {
+        if (nextRaw[k] === ' ') {
+          leadingSpaces++;
+        } else if (nextRaw[k] === '\t') {
+          if (blockIndent === null || leadingSpaces < blockIndent) {
+            tabBeforeContent = true;
+          }
+          break;
+        } else {
+          break;
+        }
+      }
+      if (tabBeforeContent) {
+        errors.push(`line ${nextLineNum}: tab indentation is not allowed in YAML`);
+        idx++;
+        continue;
+      }
+      if (blockIndent === null) {
+        if (leadingSpaces <= parentIndent) break;
+        blockIndent = leadingSpaces;
+      } else if (leadingSpaces < blockIndent) {
+        break;
+      }
+      if (!sawContent) {
+        sawContent = true;
+        firstContentLine = nextLineNum;
+      }
+      rawBlockLines.push({ empty: false, raw: nextRaw.slice(blockIndent), lineNum: nextLineNum });
+      idx++;
+    }
+
+    // Trim trailing empty lines according to chomping indicator
+    let trailingEmpty = 0;
+    while (rawBlockLines.length > 0 && rawBlockLines[rawBlockLines.length - 1].empty) {
+      rawBlockLines.pop();
+      trailingEmpty++;
+    }
+
+    const contentLines = rawBlockLines.map((entry) => (entry.empty ? '' : entry.raw));
+    let value;
+    if (styleChar === '>') {
+      value = contentLines.join(' ');
+    } else {
+      value = contentLines.join('\n');
+    }
+    if (chomp === 'clip' && contentLines.length > 0) value += '\n';
+    else if (chomp === 'keep') value += '\n'.repeat(trailingEmpty + (contentLines.length > 0 ? 1 : 0));
+
+    return {
+      kind: 'scalar',
+      line: headerLine,
+      contentLine: firstContentLine,
+      value,
+      style: 'block',
+    };
+  };
+
+  const parseInlineValue = (rawRest, parentIndent, lineNum) => {
+    const trimmed = rawRest.trimStart();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return null;
+    }
+    if (trimmed[0] === '|' || trimmed[0] === '>') {
+      return parseBlockScalar(trimmed, parentIndent, lineNum);
+    }
+    if (trimmed[0] === '[' || trimmed[0] === '{') {
+      let flowBuf = trimmed;
+      let delta = countFlowBracketDelta(flowBuf);
+      while (delta > 0 && idx + 1 < lines.length) {
+        idx++;
+        const contRaw = lines[idx];
+        const contLineNum = idx + 1;
+        if (/^ *\t/.test(contRaw)) {
+          errors.push(`line ${contLineNum}: tab indentation is not allowed in YAML`);
+        }
+        flowBuf += `\n${contRaw}`;
+        delta += countFlowBracketDelta(contRaw);
+      }
+      return parseYamlFlowValue(flowBuf, lineNum, errors);
+    }
+    if (trimmed[0] === "'" || trimmed[0] === '"') {
+      const { value } = unquoteYamlString(trimmed, lineNum, errors);
+      return {
+        kind: 'scalar',
+        line: lineNum,
+        value,
+        style: trimmed[0] === "'" ? 'single' : 'double',
+      };
+    }
+    const clean = stripYamlInlineComment(trimmed);
+    // Catch stray unmatched closing flow brackets at end of unquoted scalar only if clearly broken
+    // while allowing valid GitHub Actions expressions like ${{ ... }}
+    if (clean.includes('${{')) {
+      const opens = (clean.match(/\$\{\{/g) || []).length;
+      const closes = (clean.match(/\}\}/g) || []).length;
+      if (opens !== closes) {
+        errors.push(`line ${lineNum}: unbalanced GitHub expression braces "\${{ ... }}"`);
+      }
+    }
+    return { kind: 'scalar', line: lineNum, value: clean, style: 'plain' };
+  };
+
+  for (idx = 0; idx < lines.length; idx++) {
+    const raw = lines[idx];
+    const lineNum = idx + 1;
+
+    if (raw.trim() === '') continue;
+
+    // Detect tab indentation before non-whitespace
+    if (/^ *\t/.test(raw)) {
+      errors.push(`line ${lineNum}: tab indentation is not allowed in YAML`);
+      continue;
+    }
+
+    let indent = 0;
+    while (indent < raw.length && raw[indent] === ' ') indent++;
+    const content = raw.slice(indent);
+
+    if (content.startsWith('#')) continue;
+    if (indent === 0 && (content === '---' || content === '...')) continue;
+
+    const isSeqItem = content === '-' || content.startsWith('- ');
+
+    // Pop stack frames with greater indentation
+    while (stack.length > 0 && indent < stack[stack.length - 1].indent) {
+      finalizePendingAsNull(stack[stack.length - 1], lineNum);
+      stack.pop();
+    }
+
+    // If we're at the same indent as a sequence frame, but this line is NOT a sequence item,
+    // pop the sequence frame (handles zero-indented sequences under a mapping key).
+    if (stack.length > 0 && stack[stack.length - 1].type === 'seq' && indent === stack[stack.length - 1].indent && !isSeqItem) {
+      finalizePendingAsNull(stack[stack.length - 1], lineNum);
+      stack.pop();
+    }
+
+    // Check if this is a multi-line plain scalar continuation
+    if (
+      stack.length > 0
+      && indent > stack[stack.length - 1].indent
+      && !hasPendingSlot(stack[stack.length - 1])
+    ) {
+      if (
+        lastScalarParent
+        && lastScalarParent.frame === stack[stack.length - 1]
+        && lastScalarParent.node.style === 'plain'
+        && !isSeqItem
+        && !splitYamlMappingLine(content, lineNum, [])
+      ) {
+        const contClean = stripYamlInlineComment(content);
+        lastScalarParent.node.value = `${lastScalarParent.node.value} ${contClean}`;
+        continue;
+      }
+      errors.push(`line ${lineNum}: bad indentation (unexpected indent at column ${indent + 1})`);
+      continue;
+    }
+
+    lastScalarParent = null;
+
+    // Check dedent alignment against stack top
+    if (stack.length > 0 && indent !== stack[stack.length - 1].indent) {
+      const top = stack[stack.length - 1];
+      if (!(indent > top.indent && hasPendingSlot(top))) {
+        errors.push(`line ${lineNum}: bad indentation (expected column ${top.indent + 1}, got ${indent + 1})`);
+        continue;
+      }
+    }
+
+    if (isSeqItem) {
+      let seqFrame;
+      if (stack.length === 0) {
+        const seqNode = { kind: 'seq', line: lineNum, items: [] };
+        root = seqNode;
+        seqFrame = { type: 'seq', indent, node: seqNode, pendingItem: false };
+        stack.push(seqFrame);
+      } else {
+        const top = stack[stack.length - 1];
+        if (top.type === 'seq' && top.indent === indent) {
+          finalizePendingAsNull(top, lineNum);
+          seqFrame = top;
+        } else if (hasPendingSlot(top) && (indent > top.indent || (top.type === 'map' && indent === top.indent))) {
+          const seqNode = { kind: 'seq', line: lineNum, items: [] };
+          setPendingValue(top, seqNode);
+          seqFrame = { type: 'seq', indent, node: seqNode, pendingItem: false };
+          stack.push(seqFrame);
+        } else {
+          errors.push(`line ${lineNum}: unexpected sequence item "-"`);
+          continue;
+        }
+      }
+
+      const afterDashRaw = content.slice(1);
+      const afterDashSpaces = afterDashRaw.length - afterDashRaw.trimStart().length;
+      const afterDash = afterDashRaw.trimStart();
+
+      if (!afterDash || afterDash.startsWith('#')) {
+        seqFrame.node.items.push(null);
+        seqFrame.pendingItem = true;
+        continue;
+      }
+
+      // Check for inline mapping inside sequence item: `- key: value`
+      const inlineMap = splitYamlMappingLine(afterDash, lineNum, errors);
+      if (inlineMap && inlineMap.malformed) {
+        seqFrame.node.items.push({ kind: 'scalar', line: lineNum, value: null, style: 'plain' });
+        continue;
+      }
+      if (inlineMap) {
+        const itemMapIndent = indent + 1 + afterDashSpaces;
+        const itemMapNode = { kind: 'map', line: lineNum, entries: new Map() };
+        seqFrame.node.items.push(itemMapNode);
+        const itemMapFrame = { type: 'map', indent: itemMapIndent, node: itemMapNode, pendingKey: null };
+        stack.push(itemMapFrame);
+
+        const valNode = parseInlineValue(inlineMap.rest, itemMapIndent, lineNum);
+        itemMapNode.entries.set(inlineMap.key, { key: inlineMap.key, line: lineNum, value: valNode });
+        if (valNode === null) {
+          itemMapFrame.pendingKey = inlineMap.key;
+        } else if (valNode.kind === 'scalar' && valNode.style === 'plain') {
+          lastScalarParent = { frame: itemMapFrame, node: valNode };
+        }
+        continue;
+      }
+
+      // Otherwise it's a scalar or flow collection sequence item
+      const valNode = parseInlineValue(afterDash, indent, lineNum);
+      seqFrame.node.items.push(valNode || { kind: 'scalar', line: lineNum, value: null, style: 'plain' });
+      continue;
+    }
+
+    // Mapping entry
+    const mapSplit = splitYamlMappingLine(content, lineNum, errors);
+    if (mapSplit && mapSplit.malformed) continue;
+    if (!mapSplit) {
+      errors.push(`line ${lineNum}: invalid mapping entry "${content}"`);
+      continue;
+    }
+
+    let mapFrame;
+    if (stack.length === 0) {
+      const mapNode = { kind: 'map', line: lineNum, entries: new Map() };
+      root = mapNode;
+      mapFrame = { type: 'map', indent, node: mapNode, pendingKey: null };
+      stack.push(mapFrame);
+    } else {
+      const top = stack[stack.length - 1];
+      if (top.type === 'map' && top.indent === indent) {
+        finalizePendingAsNull(top, lineNum);
+        mapFrame = top;
+      } else if (hasPendingSlot(top) && indent > top.indent) {
+        const mapNode = { kind: 'map', line: lineNum, entries: new Map() };
+        setPendingValue(top, mapNode);
+        mapFrame = { type: 'map', indent, node: mapNode, pendingKey: null };
+        stack.push(mapFrame);
+      } else {
+        errors.push(`line ${lineNum}: bad indentation for mapping key "${mapSplit.key}"`);
+        continue;
+      }
+    }
+
+    if (mapFrame.node.entries.has(mapSplit.key)) {
+      const prevLine = mapFrame.node.entries.get(mapSplit.key).line;
+      errors.push(`line ${lineNum}: duplicate key "${mapSplit.key}" (first defined on line ${prevLine})`);
+      // Still parse the inline value (e.g. block scalar) so its body doesn't cause cascading errors
+      parseInlineValue(mapSplit.rest, indent, lineNum);
+      continue;
+    }
+
+    const valNode = parseInlineValue(mapSplit.rest, indent, lineNum);
+    mapFrame.node.entries.set(mapSplit.key, { key: mapSplit.key, line: lineNum, value: valNode });
+    if (valNode === null) {
+      mapFrame.pendingKey = mapSplit.key;
+    } else if (valNode.kind === 'scalar' && valNode.style === 'plain') {
+      lastScalarParent = { frame: mapFrame, node: valNode };
+    }
+  }
+
+  while (stack.length > 0) {
+    finalizePendingAsNull(stack[stack.length - 1], lines.length);
+    stack.pop();
+  }
+
+  return { ast: root, errors };
+}
+
+function getYamlMapValue(node, key) {
+  if (!node || node.kind !== 'map') return null;
+  const entry = node.entries.get(key);
+  return entry ? entry.value : null;
+}
+
+function getYamlMapEntry(node, key) {
+  if (!node || node.kind !== 'map') return null;
+  return node.entries.get(key) || null;
+}
+
+function normalizePathIgnorePattern(pattern) {
+  return pattern.trim().replace(/^['"]|['"]$/g, '').replace(/\/\*\*$/, '/*');
+}
+
+function extractFreshnessCasePatterns(script) {
+  const caseMatch = script.match(/case\s+[^\n]+\s+in\b([\s\S]*?)\besac\b/);
+  if (!caseMatch) return null;
+  const body = caseMatch[1];
+  const patterns = [];
+  // Match case arms like `pattern1|pattern2)` before the wildcard `*)`
+  const armRe = /^\s*([^#\n]+?)\)\s*(?:;;\s*)?(?:#.*)?$/gm;
+  for (const m of body.matchAll(armRe)) {
+    const rawArm = m[1].trim();
+    if (rawArm === '*') continue;
+    for (const part of rawArm.split('|')) {
+      const norm = normalizePathIgnorePattern(part);
+      if (norm) patterns.push(norm);
+    }
+  }
+  return patterns;
+}
+
+function neutralizeGithubExpressions(script) {
+  return script.replace(/\$\{\{[\s\S]*?\}\}/g, (match) => {
+    const newlines = (match.match(/\n/g) || []).length;
+    return `__GHA_EXPR__${'\n'.repeat(newlines)}`;
+  });
+}
+
+function getEffectiveShellName(stepNode, jobNode, rootNode) {
+  const stepShell = getYamlMapValue(stepNode, 'shell');
+  const jobDefaults = getYamlMapValue(jobNode, 'defaults');
+  const jobRunDefaults = getYamlMapValue(jobDefaults, 'run');
+  const jobShell = getYamlMapValue(jobRunDefaults, 'shell');
+  const wfDefaults = getYamlMapValue(rootNode, 'defaults');
+  const wfRunDefaults = getYamlMapValue(wfDefaults, 'run');
+  const wfShell = getYamlMapValue(wfRunDefaults, 'shell');
+
+  const rawShell = stepShell?.kind === 'scalar' && stepShell.value
+    ? String(stepShell.value)
+    : jobShell?.kind === 'scalar' && jobShell.value
+      ? String(jobShell.value)
+      : wfShell?.kind === 'scalar' && wfShell.value
+        ? String(wfShell.value)
+        : 'bash';
+
+  return rawShell.trim().split(/\s+/)[0].toLowerCase();
+}
+
+function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, shBin, shellState }) {
+  if (!ast || ast.kind !== 'map') {
+    onFail(absFile, 'workflow file must have a top-level YAML mapping');
+    return;
+  }
+
+  const onEntry = getYamlMapEntry(ast, 'on');
+  if (!onEntry || !onEntry.value || (onEntry.value.kind === 'scalar' && onEntry.value.value === null)) {
+    onFail(absFile, 'workflow is missing required top-level "on:" trigger configuration');
+  }
+
+  const jobsEntry = getYamlMapEntry(ast, 'jobs');
+  if (!jobsEntry || !jobsEntry.value || jobsEntry.value.kind !== 'map' || jobsEntry.value.entries.size === 0) {
+    onFail(absFile, 'workflow is missing required top-level "jobs:" mapping');
+    return;
+  }
+
+  const jobsNode = jobsEntry.value;
+  const declaredJobs = new Set(jobsNode.entries.keys());
+  let freshnessStep = null;
+
+  for (const [jobId, jobEntry] of jobsNode.entries) {
+    const jobNode = jobEntry.value;
+    if (!jobNode || jobNode.kind !== 'map') continue;
+
+    // Validate `needs:` references
+    const needsNode = getYamlMapValue(jobNode, 'needs');
+    if (needsNode) {
+      const neededRefs = [];
+      if (needsNode.kind === 'scalar' && needsNode.value) {
+        neededRefs.push({ id: String(needsNode.value), line: needsNode.line });
+      } else if (needsNode.kind === 'seq') {
+        for (const item of needsNode.items) {
+          if (item && item.kind === 'scalar' && item.value) {
+            neededRefs.push({ id: String(item.value), line: item.line });
+          }
+        }
+      }
+      for (const ref of neededRefs) {
+        if (!declaredJobs.has(ref.id)) {
+          onFail(absFile, `line ${ref.line}: job "${jobId}" references unknown job "${ref.id}" in "needs"`);
+        }
+      }
+    }
+
+    // Validate job-level `uses:` (reusable workflows)
+    const jobUses = getYamlMapValue(jobNode, 'uses');
+    if (jobUses && jobUses.kind === 'scalar' && jobUses.value) {
+      const ref = String(jobUses.value).trim();
+      if (!WORKFLOW_SHA_PIN_RE.test(ref)) {
+        onFail(absFile, `line ${jobUses.line}: action/workflow reference "${ref}" must be pinned to a 40-character lowercase hex commit SHA`);
+      }
+    }
+
+    // Validate steps
+    const stepsNode = getYamlMapValue(jobNode, 'steps');
+    if (!stepsNode || stepsNode.kind !== 'seq') continue;
+
+    for (let stepIdx = 0; stepIdx < stepsNode.items.length; stepIdx++) {
+      const stepNode = stepsNode.items[stepIdx];
+      if (!stepNode || stepNode.kind !== 'map') continue;
+
+      const stepNameNode = getYamlMapValue(stepNode, 'name');
+      const stepName = stepNameNode && stepNameNode.kind === 'scalar' && stepNameNode.value
+        ? String(stepNameNode.value)
+        : `step #${stepIdx + 1} in job "${jobId}"`;
+
+      if (stepName === 'Check commit freshness') {
+        freshnessStep = stepNode;
+      }
+
+      // Validate step `uses:` SHA pinning
+      const usesNode = getYamlMapValue(stepNode, 'uses');
+      if (usesNode && usesNode.kind === 'scalar' && usesNode.value) {
+        const ref = String(usesNode.value).trim();
+        if (!WORKFLOW_SHA_PIN_RE.test(ref)) {
+          onFail(absFile, `line ${usesNode.line}: action reference "${ref}" must be pinned to a 40-character lowercase hex commit SHA`);
+        }
+      }
+
+      // Validate multi-line inline `run:` shell blocks
+      const runNode = getYamlMapValue(stepNode, 'run');
+      if (runNode && runNode.kind === 'scalar' && runNode.style === 'block' && typeof runNode.value === 'string') {
+        const shellName = getEffectiveShellName(stepNode, jobNode, ast);
+        if (shellName !== 'bash' && shellName !== 'sh') continue;
+
+        const bin = shellName === 'sh' ? shBin : bashBin;
+        if (shellState.missingBins.has(bin)) continue;
+
+        const script = neutralizeGithubExpressions(runNode.value);
+        const res = spawnSync(bin, ['-n'], {
+          input: script,
+          encoding: 'utf8',
+          env,
+        });
+
+        if (res.error) {
+          if (res.error.code === 'ENOENT' && !ci) {
+            shellState.missingBins.add(bin);
+            console.warn(`WARN: ${bin} not found; skipping workflow inline shell check outside CI`);
+            continue;
+          }
+          shellState.missingBins.add(bin);
+          onFail(absFile, `line ${runNode.line}: ${bin} failed to run: ${res.error.message}`);
+          continue;
+        }
+
+        if (res.status !== 0) {
+          const detail = (res.stderr || res.stdout || `${bin} -n failed`).trim();
+          onFail(absFile, `line ${runNode.line}: inline ${shellName} syntax error in "${stepName}":\n${detail}`);
+        }
+      }
+    }
+  }
+
+  // Validate `paths-ignore` parity in `.github/workflows/ci.yml`
+  if (relPath === '.github/workflows/ci.yml') {
+    const pushNode = getYamlMapValue(onEntry?.value, 'push');
+    const pathsIgnoreEntry = getYamlMapEntry(pushNode, 'paths-ignore');
+    if (!pathsIgnoreEntry || !pathsIgnoreEntry.value || pathsIgnoreEntry.value.kind !== 'seq') {
+      onFail(absFile, 'missing "on.push.paths-ignore" sequence in .github/workflows/ci.yml');
+      return;
+    }
+
+    const ignoredPatterns = new Set();
+    for (const item of pathsIgnoreEntry.value.items) {
+      if (item && item.kind === 'scalar' && item.value) {
+        const norm = normalizePathIgnorePattern(String(item.value));
+        if (norm) ignoredPatterns.add(norm);
+      }
+    }
+
+    const freshnessRun = freshnessStep ? getYamlMapValue(freshnessStep, 'run') : null;
+    if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
+      onFail(absFile, 'missing "Check commit freshness" step with inline "run:" script in .github/workflows/ci.yml');
+      return;
+    }
+
+    const caseList = extractFreshnessCasePatterns(freshnessRun.value);
+    if (!caseList || caseList.length === 0) {
+      onFail(absFile, `line ${freshnessRun.line}: could not extract "case" patterns from "Check commit freshness" step`);
+      return;
+    }
+    const casePatterns = new Set(caseList);
+
+    const missingInCase = [...ignoredPatterns].filter((p) => !casePatterns.has(p)).sort();
+    const extraInCase = [...casePatterns].filter((p) => !ignoredPatterns.has(p)).sort();
+
+    if (missingInCase.length > 0) {
+      onFail(
+        absFile,
+        `line ${freshnessRun.line}: "Check commit freshness" case patterns missing on.push.paths-ignore entries: ${missingInCase.join(', ')}`,
+      );
+    }
+    if (extraInCase.length > 0) {
+      onFail(
+        absFile,
+        `line ${freshnessRun.line}: "Check commit freshness" case patterns have extra entries not in on.push.paths-ignore: ${extraInCase.join(', ')}`,
+      );
+    }
+  }
+}
+
+export function checkYamlFile(
+  filePath,
+  {
+    root = ROOT,
+    report,
+    env = process.env,
+    ci = Boolean(env.CI),
+    bashBin = 'bash',
+    shBin = 'sh',
+    shellState = { missingBins: new Set() },
+  } = {},
+) {
+  const localErrors = [];
+  const onFail = report || ((f, msg) => localErrors.push(`${relative(root, f)}: ${msg}`));
+  const absFile = resolve(root, filePath);
+  if (!isContainedRegularFile(absFile, root)) {
+    onFail(absFile, 'YAML file does not exist or is not a contained regular file');
+    return localErrors;
+  }
+
+  const src = readFileSync(absFile, 'utf8');
+  const { ast, errors: parseErrors } = parseYamlDocument(src);
+  for (const err of parseErrors) {
+    onFail(absFile, err);
+  }
+
+  const relPath = relative(root, absFile).replace(/\\/g, '/');
+  if (relPath.startsWith('.github/workflows/') && parseErrors.length === 0) {
+    validateWorkflowAst(ast, absFile, relPath, {
+      onFail,
+      env,
+      ci,
+      bashBin,
+      shBin,
+      shellState,
+    });
+  }
+
+  return localErrors;
+}
+
+export function checkYamlFiles(yamlFilesOrOpts, maybeOpts) {
+  const hasExplicitFiles = Array.isArray(yamlFilesOrOpts);
+  const opts = hasExplicitFiles ? (maybeOpts || {}) : (yamlFilesOrOpts || {});
+  const {
+    root = ROOT,
+    report,
+    env = process.env,
+    ci = Boolean(env.CI),
+    bashBin = 'bash',
+    shBin = 'sh',
+  } = opts;
+  const localErrors = [];
+  const onFail = report || ((f, msg) => localErrors.push(`${relative(root, f)}: ${msg}`));
+  const yamlFiles = hasExplicitFiles ? yamlFilesOrOpts : discoverYamlFiles(root);
+  if (yamlFiles.length === 0) return { count: 0, errors: localErrors };
+
+  const shellState = { missingBins: new Set() };
+  for (const yamlFile of yamlFiles) {
+    checkYamlFile(yamlFile, {
+      root,
+      report: onFail,
+      env,
+      ci,
+      bashBin,
+      shBin,
+      shellState,
+    });
+  }
+  return { count: yamlFiles.length, errors: localErrors };
+}
+
+// 10. Zero-dependency .editorconfig parser and validator.
 export function parseEditorConfig(content) {
   const sections = [];
   let current = null;
@@ -1389,7 +2411,7 @@ export function checkEditorConfig({ root = ROOT, report } = {}) {
   return { count: checkedCount, errors: localErrors };
 }
 
-// 10. Shared single-file dispatcher and staged-only pre-commit validator.
+// 11. Shared single-file dispatcher and staged-only pre-commit validator.
 export async function validateFiles(
   files,
   {
@@ -1397,7 +2419,10 @@ export async function validateFiles(
     report,
     pycachePrefix,
     env = process.env,
+    ci = Boolean(env.CI),
     pythonBin = 'python3',
+    bashBin = 'bash',
+    shBin = 'sh',
   } = {},
 ) {
   const localErrors = [];
@@ -1407,6 +2432,7 @@ export async function validateFiles(
   const jsonList = [];
   const cssList = [];
   const pyList = [];
+  const yamlList = [];
 
   for (const file of files) {
     const lower = file.toLowerCase();
@@ -1418,6 +2444,8 @@ export async function validateFiles(
       cssList.push(file);
     } else if (lower.endsWith('.py')) {
       pyList.push(file);
+    } else if (lower.endsWith('.yml') || lower.endsWith('.yaml')) {
+      yamlList.push(file);
     }
   }
 
@@ -1431,7 +2459,10 @@ export async function validateFiles(
     checkCssFile(file, { root, report: onFail });
   }
   if (pyList.length > 0) {
-    checkPythonFiles(pyList, { root, report: onFail, pycachePrefix, env, pythonBin });
+    checkPythonFiles(pyList, { root, report: onFail, pycachePrefix, env, ci, pythonBin });
+  }
+  if (yamlList.length > 0) {
+    checkYamlFiles(yamlList, { root, report: onFail, env, ci, bashBin, shBin });
   }
 
   return localErrors;
@@ -1445,6 +2476,8 @@ const STAGED_PATHSPECS = [
   '*.webmanifest',
   '*.css',
   '*.py',
+  '*.yml',
+  '*.yaml',
   '.githooks/*',
 ];
 export const STAGED_VALIDATOR_PROTOCOL = 'SOLISTATION_STAGED_VALIDATOR_V1';
@@ -1476,6 +2509,7 @@ export async function checkStagedFiles({
   cwd = process.cwd(),
   env = process.env,
   pythonBin = 'python3',
+  bashBin = 'bash',
   shBin = 'sh',
 } = {}) {
   const localErrors = [];
@@ -1644,6 +2678,8 @@ export async function checkStagedFiles({
         report,
         env,
         pythonBin,
+        bashBin,
+        shBin,
       });
     }
 
@@ -1694,6 +2730,7 @@ async function main() {
   const cssCount = checkCssFiles();
   const { count: pyCount } = checkPythonFiles({ root: ROOT, report: fail });
   const { count: shellCount } = checkShellFiles({ root: ROOT, report: fail });
+  const { count: yamlCount } = checkYamlFiles({ root: ROOT, report: fail });
   const { count: editorConfigCount } = checkEditorConfig({ root: ROOT, report: fail });
 
   if (errors.length > 0) {
@@ -1705,7 +2742,7 @@ async function main() {
   console.log(
     `${jsFiles.length - syntaxFailed}/${jsFiles.length} JS/MJS/CJS files, `
     + `${jsonCount} JSON files, ${cssCount} CSS files, ${pyCount} Python files, `
-    + `${shellCount} shell scripts, ${editorConfigCount} EditorConfig-checked files, `
+    + `${shellCount} shell scripts, ${yamlCount} YAML files, ${editorConfigCount} EditorConfig-checked files, `
     + `HTML/manifest assets, and sw.js deploy marker passed static checks`,
   );
 }

@@ -23,7 +23,7 @@ copy of every file so the game works offline and can be installed as an app.
 
 ```bash
 npm run hooks:install # enable local .githooks/ (zero dependencies)
-npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell, formatting & deploy marker
+npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell, .github YAML/workflows, formatting & deploy marker
 npm run verify:site   # build _site/, verify referenced assets & stamped sw.js (no Chrome)
 npm test              # unit tests (Node + Python) + full playthrough in headless Chrome
 npm run test:unit     # Node + Python unit tests only (no Chrome)
@@ -41,11 +41,12 @@ different `core.hooksPath` or active executable hooks in Git's default hooks
 directory unless you opt in with `npm run hooks:install -- --force`.
 
 - **`.githooks/pre-commit`**: validates staged index blobs for `.js`, `.mjs`,
-  `.cjs`, `.json`, `.webmanifest`, `.css`, and `.py` files using the shared
-  single-file validators in `scripts/check.mjs` (`node --check`, `JSON.parse`,
-  static CSS checks, and `python3 -m py_compile`), plus staged `.githooks/*`
-  shell scripts with `sh -n`, so syntax errors are caught before a commit is
-  created.
+  `.cjs`, `.json`, `.webmanifest`, `.css`, `.py`, `.yml`, and `.yaml` files
+  using the shared single-file validators in `scripts/check.mjs` (`node --check`,
+  `JSON.parse`, static CSS checks, `python3 -m py_compile`, and zero-dependency
+  YAML/workflow checks including SHA pinning, inline `bash -n`, and `ci.yml`
+  `paths-ignore` parity), plus staged `.githooks/*` shell scripts with `sh -n`,
+  so syntax and workflow errors are caught before a commit is created.
 - **`.githooks/pre-push`**: keeps local pushes aligned with GitHub Actions CI
   (`.github/workflows/ci.yml`). Pushes to `main` verify Chrome/Chromium is
   available (failing with a reminder to set `CHROME_PATH` if missing) and run
