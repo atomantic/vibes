@@ -686,7 +686,7 @@ const everything = (active) => {
 
 // --- Lazy zone IRs, 2-slot convolver pool, and lazy footstep synthesis -------
 {
-  // Register 20 extra zones and verify prepare() stays lightweight (< 5 ms, no synthesis).
+  // Register 20 extra zones and verify registerZones() stays lightweight (< 50 ms, no synthesis).
   const extraZones = Array.from({ length: 20 }, (_, i) => ({
     id: `_testZone${i}`,
     acoustics: { dims: [10 + i, 4, 8], absorption: 0.15 },
@@ -694,11 +694,10 @@ const everything = (active) => {
   const bootSound = new Sound();
   const t0 = performance.now();
   bootSound.registerZones(extraZones);
-  bootSound.prepare();
   const prepMs = performance.now() - t0;
-  assert.ok(prepMs < 50, `registerZones + prepare stays lightweight (${prepMs.toFixed(2)} ms)`);
-  assert.equal(bootSound._irBuffers.size, 0, 'prepare() allocates no zone IR AudioBuffers');
-  assert.equal(bootSound._footsteps, null, 'prepare() allocates no footstep AudioBuffers');
+  assert.ok(prepMs < 50, `registerZones stays lightweight (${prepMs.toFixed(2)} ms)`);
+  assert.equal(bootSound._irBuffers.size, 0, 'registerZones() allocates no zone IR AudioBuffers');
+  assert.equal(bootSound._footsteps, null, 'registerZones() allocates no footstep AudioBuffers');
 
   try {
     // Unlock at both 44.1 kHz and 48 kHz: exactly 2 ConvolverNodes wired to master, 0 upfront IRs/footsteps.
@@ -1076,24 +1075,6 @@ const everything = (active) => {
     matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, -5, 1] },
   };
 
-  class LegacyMockCtx extends MockCtx {
-    constructor() {
-      super();
-      const listener = this._node('listener');
-      listener.posCalls = [];
-      listener.oriCalls = [];
-      listener.setPosition = (x, y, z) => listener.posCalls.push([x, y, z]);
-      listener.setOrientation = (fx, fy, fz, ux, uy, uz) => listener.oriCalls.push([fx, fy, fz, ux, uy, uz]);
-      this.listener = listener;
-    }
-    createPanner() {
-      const p = this._node('panner');
-      p.posCalls = [];
-      p.setPosition = (x, y, z) => p.posCalls.push([x, y, z]);
-      return p;
-    }
-  }
-
   class PartialMockCtx extends MockCtx {
     constructor() {
       super();
@@ -1133,27 +1114,7 @@ const everything = (active) => {
       'standard panner updates positionX/Y/Z AudioParams',
     );
 
-    // 2. Legacy webkitAudioContext + setPosition/setOrientation fallbacks
-    globalThis.window = { webkitAudioContext: LegacyMockCtx };
-    const legacy = new Sound();
-    legacy.unlock();
-    assert.equal(legacy.disabled, false, 'Sound initializes via window.webkitAudioContext fallback');
-    assert.equal(legacy.unlocked, true, 'Sound unlocks with webkitAudioContext');
-    assert.ok(legacy.ctx instanceof LegacyMockCtx, 'uses webkitAudioContext constructor');
-    legacy.update({ zone: 'bay', camera: testCam });
-    assert.deepEqual(legacy.ctx.listener.posCalls.at(-1), [10, 2, -5], 'listener falls back to setPosition');
-    assert.deepEqual(
-      legacy.ctx.listener.oriCalls.at(-1).map((v) => v + 0),
-      [0, 0, -1, 0, 1, 0],
-      'listener falls back to setOrientation',
-    );
-    legacy.play('scan', { at: { x: 4, y: 5, z: -6 } });
-    const legacyPanner = legacy.ctx.nodes.find((n) => n.kind === 'panner');
-    assert.ok(legacyPanner, 'spatial cue creates a panner under webkitAudioContext');
-    assert.deepEqual(legacyPanner.posCalls.at(-1), [4, 5, -6], 'panner falls back to setPosition');
-    assert.equal(warnings.length, 0, 'no warnings emitted when webkitAudioContext succeeds');
-
-    // 3. Partial Web Audio implementation lacking both AudioParams and legacy setters
+    // 2. Partial Web Audio implementation lacking AudioParam spatial setters
     globalThis.window = { AudioContext: PartialMockCtx };
     const partial = new Sound();
     partial.unlock();
@@ -1162,7 +1123,7 @@ const everything = (active) => {
     partial.play('scan', { at: { x: 1, y: 2, z: 3 } });
     assert.equal(warnings.length, 0, 'partial listener/panner without spatial setters does not throw');
 
-    // 4. Missing both AudioContext and webkitAudioContext disables cleanly
+    // 3. Missing AudioContext disables cleanly
     globalThis.window = {};
     const missing = new Sound();
     const missingReasons = [];
@@ -1180,7 +1141,7 @@ const everything = (active) => {
     assert.equal(warnings.length, 1, 'subsequent calls stay silent after disabling');
     assert.equal(missingReasons.length, 1, 'unavailable handler is not re-fired');
 
-    // 5. AudioContext constructor throwing disables cleanly and never retries
+    // 4. AudioContext constructor throwing disables cleanly and never retries
     let attempts = 0;
     globalThis.window = {
       AudioContext: class BrokenCtx {
@@ -1535,39 +1496,7 @@ const everything = (active) => {
   assert.ok(Math.abs(s._nodes.windBus.gain.eff - preFadeWind) < 1e-6, 'next update after fadeWorld restores windBus gain');
   assert.ok(Math.abs(s._nodes.musicBus.gain.eff - preFadeMusic) < 1e-6, 'next update after fadeWorld restores musicBus gain');
 
-  // 7. Legacy webkitAudioContext listener fallbacks also dirty-check position & orientation
-  const savedWindow = globalThis.window;
-  try {
-    class LegacyDirtyCtx extends MockCtx {
-      constructor() {
-        super();
-        const listener = this._node('listener');
-        listener.posCalls = 0;
-        listener.oriCalls = 0;
-        listener.setPosition = () => { listener.posCalls++; };
-        listener.setOrientation = () => { listener.oriCalls++; };
-        this.listener = listener;
-      }
-    }
-    globalThis.window = { webkitAudioContext: LegacyDirtyCtx };
-    const leg = new Sound();
-    leg.unlock();
-    leg.update({ zone: 'outdoors', camera: cam0 });
-    assert.equal(leg.ctx.listener.posCalls, 1, 'legacy listener sets position on first frame');
-    assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener sets orientation on first frame');
-    leg.ctx.currentTime += 1 / 60;
-    leg.update({ zone: 'outdoors', camera: cam0 });
-    assert.equal(leg.ctx.listener.posCalls, 1, 'legacy listener skips redundant setPosition');
-    assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener skips redundant setOrientation');
-    leg.ctx.currentTime += 1 / 60;
-    leg.update({ zone: 'outdoors', camera: camMoved });
-    assert.equal(leg.ctx.listener.posCalls, 2, 'legacy listener calls setPosition on translation');
-    assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener skips setOrientation on pure translation');
-  } finally {
-    globalThis.window = savedWindow;
-  }
-
-  // 8. Lazy ambient voices delta-check bus gain, frequency sweeps, and panner positions,
+  // 7. Lazy ambient voices delta-check bus gain, frequency sweeps, and panner positions,
   //    and clear cached parameter targets on retirement.
   {
     const lv = fresh();

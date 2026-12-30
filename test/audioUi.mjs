@@ -224,7 +224,6 @@ console.warn = () => {};
 try {
   // 6. Ordinary default title startup with unsupported Web Audio (no AudioContext)
   delete globalThis.window.AudioContext;
-  delete globalThis.window.webkitAudioContext;
   ui.setAudioAvailable(true);
   const unsupportedSound = new Sound();
   const f1 = bindTitleRaceFixture(unsupportedSound);
