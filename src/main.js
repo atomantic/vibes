@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
   ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-  isSkyRouteHash, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES,
+  isSkyRouteHash, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
 } from './worldData.js';
 import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
@@ -28,11 +28,10 @@ window.removeEventListener('error', window.__solistationStartupGuard, true);
 let Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR;
 let Intro, Dawn, Comms, Companion, Crew;
 let WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN;
-let buildHallway, HALL, buildPod, POD, buildShip, getShipClass, SHIP_CLASS_IDS, buildRover;
-let buildOutside, buildStars, groundHeight, PAD, ToonPost, Controls, FLOW_SECONDS, UI;
-let performPhotoCapture, ScreenManager, createWorldScreens, Interactables, signalTint;
-let LivingWorld, landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD;
-let GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem, SignalBell;
+let buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS;
+let ToonPost, Controls, FLOW_SECONDS, UI;
+let performPhotoCapture, ScreenManager, createWorldScreens, Interactables;
+let landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD;
 let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
 let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
 let unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
@@ -96,9 +95,12 @@ let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, fin
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
 let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
 let surfaceAtFn, terrainAtFn;
+let groundHeight = () => -2.75;
+let signalTint = () => 0xff9ce9;
 let lastLightMod = null;
 let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false, exteriorLoaded = false, exteriorTerminalError = null;
+let surfaceWorldLoaded = false, surfaceWorldTerminalError = null;
 let pendingActionGen = 0;
 const beginPendingAction = () => ++pendingActionGen;
 const isCurrentAction = (gen) => gen === pendingActionGen;
@@ -363,18 +365,22 @@ function setRealm(camY) {
   if (trophies) trophies.group.visible = bayVis;
   crew.group.visible = bayVis && crew.up;
   hallGroup.visible = bayVis;
-  propsGroup.visible = bayVis;
+  if (propsGroup) propsGroup.visible = bayVis;
   // Their longest range is 18 m, so far from the station they only cost frame time.
   // The vault borrows them, and the lit bay shows through its windows from nearby.
   stationLights.visible = surfaceVis && camY < STATION_LIGHT_RANGE
     && Math.hypot(camera.position.x, camera.position.z) < STATION_LIGHT_RANGE;
   for (const dr of room.doors) dr.mesh.visible = bayVis;
   pod.holo.visible = bayVis;
-  if (!outVis && outside.group.visible) interactables?.clearSignals();
-  outside.group.visible = outVis;
-  outside.skyRig.visible = home && (!surfaceVis || outVis);
-  roverParts.group.visible = outVis;
-  if (roverParts.dustMesh) roverParts.dustMesh.visible = outVis;
+  if (outside) {
+    if (!outVis && outside.group.visible) interactables?.clearSignals();
+    outside.group.visible = outVis;
+    outside.skyRig.visible = home && (!surfaceVis || outVis);
+  }
+  if (roverParts) {
+    roverParts.group.visible = outVis;
+    if (roverParts.dustMesh) roverParts.dustMesh.visible = outVis;
+  }
   if (speederParts) {
     speederParts.group.visible = outVis;
     if (speederParts.dustMesh) speederParts.dustMesh.visible = outVis;
@@ -399,8 +405,10 @@ function setRealm(camY) {
   }
   if (spaceCombat) spaceCombat.group.visible = orbitVis;
 
-  const shuttleHigh = ship.group.position.y > ABOARD_AT;
-  ship.group.visible = controls?.mode === 'fly' || (aboard ? shuttleHigh : !shuttleHigh && (!surfaceVis || outVis));
+  if (ship) {
+    const shuttleHigh = ship.group.position.y > ABOARD_AT;
+    ship.group.visible = controls?.mode === 'fly' || (aboard ? shuttleHigh : !shuttleHigh && (!surfaceVis || outVis));
+  }
 
   if (orbitBackdrop) orbitBackdrop.visible = home && (camY > 180);
   if (starship) {
@@ -463,6 +471,7 @@ const _atmoNight = new THREE.Color(0x3e4c7a);
 const _rimDay = new THREE.Color(0xffe3b0);
 const _rimNight = new THREE.Color(0x8ef4ff);
 function applySky() {
+  if (!outside) return null;
   const s = sunNow();
   const horizon = outside.setSun(s);
   if (orbitBackdrop) orbitBackdrop.userData.uSunDir.value.copy(outside.sunDir);
@@ -582,8 +591,10 @@ function apply(key, value, { persist = true } = {}) {
     case 'sun': {
       persisted.sun = value;
       const horizon = applySky();
-      scene.fog.color.copy(horizon);
-      post.clearScene.copy(horizon);
+      if (horizon) {
+        scene.fog.color.copy(horizon);
+        post.clearScene.copy(horizon);
+      }
       break;
     }
     case 'outline': post.uniforms.uOutline.value = value; break;
@@ -610,7 +621,7 @@ function apply(key, value, { persist = true } = {}) {
     case 'vibration': if (gamepad) gamepad.vibration = value; break;
     case 'invertY': controls.invertY = value; break;
     case 'headBob': controls.headBob = value; break;
-    case 'shadows': sunShadow.setEnabled(value); break;
+    case 'shadows': sunShadow?.setEnabled(value); break;
     case 'meadow': meadow?.setAmount(value * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1)); break;
   }
   if (ui) ui.setHint(hintText());
@@ -1632,50 +1643,74 @@ function ensureGalaxyMap() {
   return galaxyMapLoader();
 }
 
+let baseBuildTerminalError = null;
 const baseBuildLoader = createModuleLoader(
-  () => baseBuild,
-  () => Promise.all([
-    import('./baseBuild.js'),
-    import('./buildMode.js'),
-  ]).then(([{ BaseBuilder }, { BuildMode }]) => {
-    baseBuild = new BaseBuilder(scene, {
-      mats,
-      // Mesa summits included: the pads check height, and tech below the rock is lost.
-      ground: surfaceAtFn,
-      persist: !speedrunActive,
-      obstacles: controls?.obstacles || null,
-      onObstaclesChange: () => { if (controls) controls._obstacleIndex = null; },
-    });
-    buildMode = new BuildMode(scene, baseBuild, {
-      ground: surfaceAtFn,
-      onEvent: (ev, data) => {
-        if (ev === 'place') {
-          sound?.play('buildPlace', { gain: 0.85 });
-          gamepad?.rumble(0.32, 0.52, 110);
-          refreshProgress();
-        } else if (ev === 'scrap') {
-          sound?.play('buildScrap', { gain: 0.78 });
-          gamepad?.rumble(0.28, 0.4, 90);
-          if (data?.refunded) {
-            for (const [it, q] of Object.entries(data.refunded)) kitHud?.gain?.(it, q);
+  () => (baseBuild && buildMode ? baseBuild : null),
+  async () => {
+    if (baseBuildTerminalError) throw baseBuildTerminalError;
+    const [{ BaseBuilder }, { BuildMode }] = await Promise.all([
+      import('./baseBuild.js'),
+      import('./buildMode.js'),
+    ]);
+    if (!surfaceWorldLoaded || typeof surfaceAtFn !== 'function' || faulted) {
+      throw new Error('Surface terrain is not ready for saved base structures');
+    }
+    try {
+      // Legacy saved structures without y must use the published terrain.
+      const baseGround = (x, z) => surfaceAtFn(x, z);
+      baseBuild = new BaseBuilder(scene, {
+        mats,
+        // Mesa summits included: the pads check height, and tech below the rock is lost.
+        ground: baseGround,
+        persist: !speedrunActive,
+        obstacles: controls?.obstacles || null,
+        onObstaclesChange: () => { if (controls) controls._obstacleIndex = null; },
+      });
+      buildMode = new BuildMode(scene, baseBuild, {
+        ground: baseGround,
+        onEvent: (ev, data) => {
+          if (ev === 'place') {
+            sound?.play('buildPlace', { gain: 0.85 });
+            gamepad?.rumble(0.32, 0.52, 110);
+            refreshProgress();
+          } else if (ev === 'scrap') {
+            sound?.play('buildScrap', { gain: 0.78 });
+            gamepad?.rumble(0.28, 0.4, 90);
+            if (data?.refunded) {
+              for (const [it, q] of Object.entries(data.refunded)) kitHud?.gain?.(it, q);
+            }
+            refreshProgress();
+          } else if (ev === 'rotate') {
+            sound?.play('buildRotate', { gain: 0.45 });
+          } else if (ev === 'blocked') {
+            sound?.play('overheat', { gain: 0.4, pitch: 1.3 });
+            ui.flash(data?.affordable === false ? 'Need more resources for this structure'
+              : data?.atCap ? `Base limit reached (${data.maxItems}/${data.maxItems}) — scrap a structure first`
+                : 'Cannot place here — move slightly clear');
           }
-          refreshProgress();
-        } else if (ev === 'rotate') {
-          sound?.play('buildRotate', { gain: 0.45 });
-        } else if (ev === 'blocked') {
-          sound?.play('overheat', { gain: 0.4, pitch: 1.3 });
-          ui.flash(data?.affordable === false ? 'Need more resources for this structure'
-            : data?.atCap ? `Base limit reached (${data.maxItems}/${data.maxItems}) — scrap a structure first`
-              : 'Cannot place here — move slightly clear');
-        }
-        syncBuildHud();
-        if (ev === 'toggle') ui.setHint(hintText()); // the hint names this mode's keys
-      },
-    });
-    return baseBuild;
-  }),
+          syncBuildHud();
+          if (ev === 'toggle') ui.setHint(hintText()); // the hint names this mode's keys
+        },
+      });
+      return baseBuild;
+    } catch (err) {
+      // Constructors register scene objects/obstacles and storage listeners.
+      // A partial mount cannot safely be repeated; require a fresh page.
+      baseBuildTerminalError = Object.assign(
+        new Error('Saved base failed to initialize cleanly. Reload Vibes to try again.', { cause: err }),
+        { baseMountPartial: true },
+      );
+      throw baseBuildTerminalError;
+    }
+  },
 );
-function ensureBaseBuild() {
+async function ensureBaseBuild() {
+  // BaseBuilder hydrates storage in its constructor. Never mount it against
+  // provisional ground, even if an optional UI request arrives during boot.
+  if (!surfaceWorldLoaded) await ensureSurfaceWorld();
+  if (!surfaceWorldLoaded || typeof surfaceAtFn !== 'function' || faulted) {
+    throw new Error('Surface terrain is not ready for saved base structures');
+  }
   return baseBuildLoader();
 }
 function syncBuildHud() {
@@ -1794,11 +1829,12 @@ const orbitalLoader = createModuleLoader(
     import('./eva.js'),
     import('./deepSpace.js'),
     import('./fieldSurvey.js'),
-  ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }]) => {
+    import('./toys.js'),
+  ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
     starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
-    outside.skyRig.add(orbitBackdrop);
+    outside?.skyRig?.add(orbitBackdrop);
     flushHorizonStages();
     bell = new SignalBell(starship.interior, { origin: ORBIT, mats });
     eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene, lampLight: evaLampLight });
@@ -2692,6 +2728,521 @@ function ensureExterior() {
   return exteriorLoader();
 }
 
+async function runStagedSurfaceWorldMount({
+  scene: targetScene,
+  controls: targetControls = null,
+  interactables: targetInteractables = null,
+  things: targetThings = null,
+  preservedObjects = [],
+  sharedMaterials = [],
+  sharedTextures = [],
+  compiledRealms: targetCompiledRealms = null,
+  lightPool: targetLightPool = null,
+  renderer: targetRenderer = null,
+  post: targetPost = null,
+  toon: targetToon = null,
+  stage,
+  publish,
+  sync,
+  markReady,
+  unpublish,
+  onTerminalRollbackError,
+}) {
+  const MATERIAL_TEXTURE_KEYS = [
+    'map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap', 'emissiveMap',
+    'envMap', 'gradientMap', 'lightMap', 'metalnessMap', 'normalMap',
+    'roughnessMap', 'specularMap',
+  ];
+  const prevGeos = new Set();
+  const prevMats = new Set();
+  const prevTexs = new Set(sharedTextures.filter(Boolean));
+  const collectMaterial = (mat) => {
+    if (!mat || typeof mat !== 'object') return;
+    if (Array.isArray(mat)) { for (const m of mat) collectMaterial(m); return; }
+    if (prevMats.has(mat)) return;
+    prevMats.add(mat);
+    for (const k of MATERIAL_TEXTURE_KEYS) {
+      const tex = mat[k];
+      if (tex?.isTexture) prevTexs.add(tex);
+    }
+    if (mat.uniforms) {
+      for (const u of Object.values(mat.uniforms)) {
+        if (u?.value?.isTexture) prevTexs.add(u.value);
+      }
+    }
+  };
+  const collectSubtree = (root) => {
+    if (!root) return;
+    const visit = (obj) => {
+      if (obj.geometry) prevGeos.add(obj.geometry);
+      if (obj.material) collectMaterial(obj.material);
+      if (obj.shadow?.map) prevTexs.add(obj.shadow.map);
+      if (Array.isArray(obj.children)) {
+        for (const ch of obj.children) visit(ch);
+      }
+    };
+    visit(root);
+  };
+  for (const m of sharedMaterials) collectMaterial(m);
+  const existingChildrenByNode = new Map();
+  const existingNodeState = new Map();
+  const snapshotTree = (node) => {
+    if (!node || existingChildrenByNode.has(node)) return;
+    existingChildrenByNode.set(node, new Set(node.children ?? []));
+    existingNodeState.set(node, {
+      position: node.position?.clone?.() ?? null,
+      quaternion: node.quaternion?.clone?.() ?? null,
+      rotationOrder: node.rotation?.order ?? null,
+      scale: node.scale?.clone?.() ?? null,
+      visible: typeof node.visible === 'boolean' ? node.visible : undefined,
+    });
+    for (const ch of node.children ?? []) snapshotTree(ch);
+  };
+  snapshotTree(targetScene);
+  collectSubtree(targetScene);
+  const preservedParents = [];
+  for (const obj of preservedObjects) {
+    if (!obj) continue;
+    preservedParents.push([obj, obj.parent ?? null]);
+    snapshotTree(obj);
+    collectSubtree(obj);
+  }
+  const prevAllowed = targetControls?.allowed ? [...targetControls.allowed] : null;
+  const prevObstaclesLen = targetControls?.obstacles ? targetControls.obstacles.length : 0;
+  const prevMesaTop = targetControls ? targetControls.mesaTop : undefined;
+  const prevInteractablesLen = targetInteractables ? targetInteractables.items.length : 0;
+  const prevThingsKeys = targetThings ? new Set(targetThings.keys()) : null;
+  const prevCompiledRealms = targetCompiledRealms ? new Set(targetCompiledRealms) : null;
+  const prevLightDescriptors = targetLightPool?.descriptors ? new Set(targetLightPool.descriptors) : null;
+  const prevShadowMapEnabled = targetRenderer?.shadowMap?.enabled;
+  const prevShadowMapType = targetRenderer?.shadowMap?.type;
+  const prevFogColor = targetScene?.fog?.color?.clone?.() ?? null;
+  const prevClearScene = targetPost?.clearScene?.clone?.() ?? null;
+  const prevAtmoColor = targetPost?.uniforms?.uAtmoColor?.value?.clone?.() ?? null;
+  const prevRimColor = targetToon?.uniforms?.uRimColor?.value?.clone?.() ?? null;
+
+  const disposeSubtree = (root, disposedGeos, disposedMats, disposedTexs) => {
+    if (!root) return;
+    const disposeMaterial = (mat) => {
+      if (!mat || typeof mat !== 'object') return;
+      if (Array.isArray(mat)) { for (const m of mat) disposeMaterial(m); return; }
+      if (prevMats.has(mat) || disposedMats.has(mat)) return;
+      disposedMats.add(mat);
+      for (const k of MATERIAL_TEXTURE_KEYS) {
+        const tex = mat[k];
+        if (tex?.isTexture && !prevTexs.has(tex) && !disposedTexs.has(tex)) {
+          disposedTexs.add(tex);
+          tex.dispose?.();
+        }
+      }
+      if (mat.uniforms) {
+        for (const u of Object.values(mat.uniforms)) {
+          const tex = u?.value;
+          if (tex?.isTexture && !prevTexs.has(tex) && !disposedTexs.has(tex)) {
+            disposedTexs.add(tex);
+            tex.dispose?.();
+          }
+        }
+      }
+      mat.dispose?.();
+    };
+    const visit = (obj) => {
+      if (obj.geometry && !prevGeos.has(obj.geometry) && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose?.();
+      }
+      if (obj.material) disposeMaterial(obj.material);
+      if (obj.shadow?.map && !prevTexs.has(obj.shadow.map) && !disposedTexs.has(obj.shadow.map)) {
+        disposedTexs.add(obj.shadow.map);
+        obj.shadow.map.dispose?.();
+      }
+      if (Array.isArray(obj.children)) {
+        for (const ch of obj.children) visit(ch);
+      }
+    };
+    visit(root);
+  };
+
+  const rollback = () => {
+    unpublish?.();
+    for (const [obj, origParent] of preservedParents) {
+      if (obj.parent !== origParent) {
+        if (obj.parent) obj.parent.remove(obj);
+        if (origParent) origParent.add(obj);
+      }
+    }
+    const removedRoots = [];
+    for (const [node, prevSet] of existingChildrenByNode) {
+      if (!Array.isArray(node.children)) continue;
+      for (const child of [...node.children]) {
+        if (!prevSet.has(child)) {
+          node.remove(child);
+          removedRoots.push(child);
+        }
+      }
+    }
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    const disposedTexs = new Set();
+    for (const root of removedRoots) disposeSubtree(root, disposedGeos, disposedMats, disposedTexs);
+    for (const [node, snap] of existingNodeState) {
+      if (snap.position && node.position?.copy) node.position.copy(snap.position);
+      if (snap.rotationOrder && node.rotation) node.rotation.order = snap.rotationOrder;
+      if (snap.quaternion && node.quaternion?.copy) node.quaternion.copy(snap.quaternion);
+      if (snap.scale && node.scale?.copy) node.scale.copy(snap.scale);
+      if (snap.visible !== undefined) node.visible = snap.visible;
+    }
+    for (const [node] of existingNodeState) {
+      if (!node.parent && typeof node.updateMatrixWorld === 'function') node.updateMatrixWorld(true);
+    }
+    if (targetControls?.allowed && prevAllowed) {
+      targetControls.allowed.splice(0, targetControls.allowed.length, ...prevAllowed);
+    }
+    if (targetControls?.obstacles) {
+      targetControls.obstacles.length = prevObstaclesLen;
+      targetControls._obstacleIndex = null;
+    }
+    if (targetControls) {
+      if (prevMesaTop === undefined) delete targetControls.mesaTop;
+      else targetControls.mesaTop = prevMesaTop;
+    }
+    if (targetInteractables) targetInteractables.items.length = prevInteractablesLen;
+    if (targetThings && prevThingsKeys) {
+      for (const key of [...targetThings.keys()]) {
+        if (!prevThingsKeys.has(key)) targetThings.delete(key);
+      }
+    }
+    if (targetCompiledRealms && prevCompiledRealms) {
+      targetCompiledRealms.clear();
+      for (const k of prevCompiledRealms) targetCompiledRealms.add(k);
+    }
+    if (targetLightPool?.descriptors && prevLightDescriptors) {
+      for (const desc of [...targetLightPool.descriptors]) {
+        if (!prevLightDescriptors.has(desc)) targetLightPool.unregister?.(desc);
+      }
+    }
+    if (targetRenderer?.shadowMap) {
+      if (prevShadowMapEnabled !== undefined) targetRenderer.shadowMap.enabled = prevShadowMapEnabled;
+      if (prevShadowMapType !== undefined) targetRenderer.shadowMap.type = prevShadowMapType;
+    }
+    if (prevFogColor && targetScene?.fog?.color?.copy) targetScene.fog.color.copy(prevFogColor);
+    if (prevClearScene && targetPost?.clearScene?.copy) targetPost.clearScene.copy(prevClearScene);
+    if (prevAtmoColor && targetPost?.uniforms?.uAtmoColor?.value?.copy) {
+      targetPost.uniforms.uAtmoColor.value.copy(prevAtmoColor);
+    }
+    if (prevRimColor && targetToon?.uniforms?.uRimColor?.value?.copy) {
+      targetToon.uniforms.uRimColor.value.copy(prevRimColor);
+    }
+  };
+
+  try {
+    const staged = await stage();
+    if (!staged) {
+      rollback();
+      return null;
+    }
+    publish(staged);
+    sync?.(staged);
+    markReady?.(staged);
+    return staged;
+  } catch (err) {
+    try {
+      rollback();
+    } catch (rollbackErr) {
+      const terminalErr = new Error(
+        `Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again. (${rollbackErr?.message || rollbackErr})`,
+        { cause: rollbackErr },
+      );
+      onTerminalRollbackError?.(terminalErr, err);
+      throw terminalErr;
+    }
+    throw err;
+  }
+}
+
+const surfaceWorldBundle = () => ({
+  ship, roverParts, outside, propsGroup, life, orbs, circuit, echoShards, finale, synth, sunShadow,
+});
+const surfaceWorldLoader = createModuleLoader(
+  () => (surfaceWorldLoaded ? surfaceWorldBundle() : null),
+  async () => {
+    if (surfaceWorldTerminalError) throw surfaceWorldTerminalError;
+    const [
+      { buildOutside, buildStars, groundHeight: nextGroundHeight },
+      { signalTint: nextSignalTint },
+      { LivingWorld },
+      { buildShip },
+      { buildRover },
+      { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem },
+    ] = await Promise.all([
+      import('./outside.js'),
+      import('./field.js'),
+      import('./life.js'),
+      import('./ship.js'),
+      import('./rover.js'),
+      import('./toys.js'),
+    ]);
+    if (faulted) return null;
+    const prevGroundHeight = groundHeight;
+    const prevSignalTint = signalTint;
+    const prevTerrainAtFn = terrainAtFn;
+    const prevSurfaceAtFn = surfaceAtFn;
+    const prevPipLife = pip ? pip.life : null;
+    const prevIntroLife = intro ? intro.life : null;
+    const prevDawnFinale = dawn ? dawn.finale : null;
+    const prevSynth = synth ?? null;
+
+    const mounted = await runStagedSurfaceWorldMount({
+      scene,
+      controls,
+      interactables,
+      things,
+      preservedObjects: [starship?.interior],
+      sharedMaterials: Object.values(mats ?? {}),
+      sharedTextures: [toon?.gradientMap],
+      compiledRealms,
+      lightPool,
+      renderer,
+      post,
+      toon,
+      stage: async () => {
+        const nextShip = buildShip(scene, {
+          builder: new Builder({ asyncInk: true }),
+          mats,
+          toon,
+          rng: rng(2024),
+          screens,
+          shipClass: settings.shipClass,
+          shipTheme: settings.shipTheme,
+          lightPool,
+        }, new THREE.Vector3(PAD.x, PAD.top + 1.3, PAD.z));
+        const nextRoverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
+
+        const props = new Builder({ asyncInk: true });
+        const nextOutside = await buildOutside(scene, { mats, rng: rng(4242), props });
+        if (faulted) return null;
+        pod?.setSurface(nextOutside);
+        const nextPropsGroup = props.finish(scene);
+        nextOutside.skyRig.add(buildStars(rng(55)));
+
+        const nextLife = new LivingWorld(scene, {
+          mats, reducedMotion, outside: nextOutside, pod, starship: starship ?? null, skyRig: nextOutside.skyRig, rng: rng(8080),
+        });
+        if (starship && nextLife.aboardGroup) starship.interior.add(nextLife.aboardGroup);
+        const nextOrbs = new GravOrbSystem(scene, starship?.interior ?? null, {
+          // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
+          camp: { x: nextOutside.camp.x, y: nextOutside.camp.y, z: nextOutside.camp.z },
+          groundHeight: nextGroundHeight,
+          onBounce: (o, vol) => sound?.play('orbBounce', { at: o.worldPos, gain: 0.55 * vol, pitch: 0.9 + Math.random() * 0.25 }),
+          onScore: (orb, streak, golden) => {
+            const res = codex.recordOrbGoal(streak, golden);
+            // A golden bonus window — the break in the chain earned a triple-point
+            // goal. Its own fanfare and toast, in place of the goal/cascade/dynasty
+            // rewards (and it is a distinct record, not a long streak).
+            if (golden) {
+              sound?.play('solar', { gain: 0.95, pitch: 1 + Math.min(Math.max(0, streak - 1) * 0.03, 0.25) });
+              ui.showToast('GOLDEN GOAL!', `Triple-point bonus · Score ${res.score} · Best ${res.best} · Golden ×${codex.goldenGoals}${res.isBest ? ' · NEW BEST!' : ''}`, 'amber');
+              return;
+            }
+            // A long streak earns its own distinct cascade fanfare (brighter the longer
+            // the chain) in place of the quick goalScore arpeggio.
+            if (streak >= 6) {
+              sound?.play('dynasty', { gain: 0.95, pitch: 1 + Math.min((streak - 6) * 0.05, 0.35) });
+              ui.showToast(`GRAV-ORB DYNASTY ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
+            } else if (streak >= 3) {
+              sound?.play('streak', { gain: 0.9, pitch: 1 + Math.min((streak - 3) * 0.06, 0.4) });
+              ui.showToast(`GRAV-ORB STREAK ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
+            } else if (res.isBest) {
+              // A plain goal that sets a new best score — the orb's own record moment,
+              // in place of the quick goalScore arpeggio.
+              sound?.play('orbBest', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
+              const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
+              ui.showToast('NEW GRAV-ORB RECORD!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'cyan');
+            } else {
+              sound?.play('goalScore', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
+              const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
+              ui.showToast('GRAV-ORB GOAL!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'amber');
+            }
+          },
+        });
+        const nextCircuit = new RoverCircuit(scene, nextGroundHeight, {
+          onGate: (idx, total, isStart) => {
+            sound?.play('gate', { gain: 0.75, pitch: 0.9 + idx * 0.1 });
+            if (isStart) ui.showToast('ROVER CIRCUIT STARTED', `Race through all ${total} glowing apron gates!`, 'cyan');
+          },
+          onLapComplete: (sec) => {
+            const res = codex.recordRoverLap(sec);
+            circuit.bestSec = res.best;
+            // A medal ceremony — the first lap to earn a tier — is the headliner:
+            // it replaces the record fanfare and is its own toast. Ordinary record
+            // laps keep the sparkling new-record fanfare; a plain completed lap keeps
+            // the quick goal cue.
+            if (res.isNewMedal && res.medal) {
+              sound?.play('medal', { gain: 0.95, pitch: res.medal.id === 'gold' ? 1.25 : res.medal.id === 'silver' ? 1.1 : 1.0 });
+              ui.showToast(
+                `NEW CIRCUIT MEDAL — ${res.medal.label}!`,
+                `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s`,
+                'cyan',
+              );
+              return;
+            }
+            const medalBit = res.medal ? ` · ${res.medal.label}` : '';
+            if (res.isBest) sound?.play('newRecord', { gain: 0.9 });
+            else sound?.play('goalScore', { gain: 0.95 });
+            ui.showToast(
+              res.isBest ? 'NEW ROVER CIRCUIT RECORD!' : 'ROVER CIRCUIT COMPLETE',
+              `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s${medalBit}`,
+              'amber',
+            );
+          },
+        });
+        const nextEchoShards = new EchoShardSystem(scene, {
+          onCollect: (shard) => {
+            const res = codex.recordEchoShard(shard.id);
+            if (!res.isNew) return;
+            sound?.play('shard', { gain: 0.9, freq: CRYSTAL_HZ[shard.speciesIdx % CRYSTAL_HZ.length] });
+            if (res.count === 5) pip?.react('echoAll');
+            ui.showToast(
+              'ECHO SHARD RECOVERED',
+              `${CRYSTAL_TYPES[shard.speciesIdx % CRYSTAL_TYPES.length].name} · ${res.count}/5 recovered${res.count === 5 ? ' · BELT SWEPT CLEAN!' : ''}`,
+              'cyan',
+            );
+          },
+        });
+        const nextFinale = new HarmonicFinale(scene, nextOutside.skyRig);
+        const nextSynth = new HarmonicSynth({
+          sound,
+          codex,
+          onCalibrated: () => {
+            screenMgr.markAllDirty();
+            refreshProgress();
+            ui.showToast('CHOIR CALIBRATION COMPLETE', 'Harmonic Array locked at 100% — Serath resonance ready!', 'amber');
+          },
+          onState: (ev) => ui.updateSynthUI(ev),
+        });
+
+        const nextSunShadow = new SunShadow(renderer, nextOutside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
+        const nextDynamicShadowCasters = createDynamicCasterTracker([
+          nextRoverParts.group,
+          nextShip.group,
+          ...room.doors.filter((d) => d.exterior).map((d) => d.mesh),
+        ]);
+        for (const root of [nextPropsGroup, nextOutside.group, nextShip.group, nextRoverParts.group]) SunShadow.mark(root);
+        nextOutside.ground.castShadow = false;
+
+        // The impact apron slopes up from the plains. Walkers and vehicles can
+        // cross it to reach the recorder between the two halves of the Albatross.
+        const nextTerrainAt = (x, z) => Math.max(nextGroundHeight(x, z), biomes?.wreckFloor.span(x, z)?.y1 ?? -Infinity);
+        const nextSurfaceAt = (x, z) => Math.max(nextTerrainAt(x, z), nextOutside.mesaTop(x, z) ?? -Infinity);
+
+        if (controls) {
+          controls.allowed.unshift(...nextShip.allowed);
+          controls.allowed.push(
+            { x: nextOutside.camp.x, z: nextOutside.camp.z, r: 22, y: (x, z) => nextGroundHeight(x, z), zone: 'miningCamp', surface: 'pad' },
+            { all: true, y: nextTerrainAt, zone: 'outdoors', surface: 'dust' },
+          );
+          controls.obstacles.push(...nextShip.obstacles, nextRoverParts.obstacle, ...nextOutside.blockers);
+          controls._obstacleIndex = null;
+          controls.mesaTop = nextOutside.mesaTop;
+        }
+
+        registerSurfaceInteractables({
+          outside: nextOutside,
+          life: nextLife,
+          orbs: nextOrbs,
+          roverParts: nextRoverParts,
+          ship: nextShip,
+        });
+
+        return {
+          groundHeight: nextGroundHeight,
+          signalTint: nextSignalTint,
+          terrainAtFn: nextTerrainAt,
+          surfaceAtFn: nextSurfaceAt,
+          ship: nextShip,
+          roverParts: nextRoverParts,
+          outside: nextOutside,
+          propsGroup: nextPropsGroup,
+          life: nextLife,
+          orbs: nextOrbs,
+          circuit: nextCircuit,
+          echoShards: nextEchoShards,
+          finale: nextFinale,
+          synth: nextSynth,
+          sunShadow: nextSunShadow,
+          dynamicShadowCasters: nextDynamicShadowCasters,
+        };
+      },
+      publish: (staged) => {
+        ({
+          groundHeight,
+          signalTint,
+          terrainAtFn,
+          surfaceAtFn,
+          ship,
+          roverParts,
+          outside,
+          propsGroup,
+          life,
+          orbs,
+          circuit,
+          echoShards,
+          finale,
+          synth,
+          sunShadow,
+          dynamicShadowCasters,
+        } = staged);
+        ui?.bindSynth(synth);
+        if (pip) pip.life = life;
+        if (intro) intro.life = life;
+        if (dawn) dawn.finale = finale;
+      },
+      sync: () => {
+        sunShadow.setEnabled(settings.shadows);
+        applyShipClass(settings.shipClass, { notify: false, load: false });
+        outside.setSpace(0);
+        const horizon = applySky();
+        if (horizon) {
+          scene.fog.color.copy(horizon);
+          post.clearScene.copy(horizon);
+        }
+        outside.skyRig.position.copy(camera.position);
+        syncWorldFromCodex();
+        refreshProgress();
+        if (bootCompiled && post) {
+          compiledRealms.delete('surface');
+          setRealm(camera.position.y);
+        }
+      },
+      markReady: () => {
+        surfaceWorldLoaded = true;
+      },
+      unpublish: () => {
+        ship = roverParts = outside = propsGroup = life = orbs = circuit = echoShards = finale = synth = sunShadow = dynamicShadowCasters = null;
+        groundHeight = prevGroundHeight;
+        signalTint = prevSignalTint;
+        terrainAtFn = prevTerrainAtFn;
+        surfaceAtFn = prevSurfaceAtFn;
+        ui?.bindSynth?.(prevSynth);
+        if (pip) pip.life = prevPipLife;
+        if (intro) intro.life = prevIntroLife;
+        if (dawn) dawn.finale = prevDawnFinale;
+        surfaceWorldLoaded = false;
+      },
+      onTerminalRollbackError: (terminalErr) => {
+        surfaceWorldLoaded = false;
+        surfaceWorldTerminalError = terminalErr;
+      },
+    });
+    if (!mounted) return null;
+    if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
+    return surfaceWorldBundle();
+  },
+);
+function ensureSurfaceWorld() {
+  return surfaceWorldLoader();
+}
+
 async function loadExpeditionModules() {
   if (expeditionModulesLoaded) return;
   const mod = await import('./expeditionModules.js');
@@ -2699,11 +3250,10 @@ async function loadExpeditionModules() {
     Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR,
     Intro, Dawn, Comms, Companion, Crew,
     WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN,
-    buildHallway, HALL, buildPod, POD, buildShip, getShipClass, SHIP_CLASS_IDS, buildRover,
-    buildOutside, buildStars, groundHeight, PAD, ToonPost, Controls, FLOW_SECONDS, UI,
-    performPhotoCapture, ScreenManager, createWorldScreens, Interactables, signalTint,
-    LivingWorld, landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD,
-    GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem, SignalBell,
+    buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS,
+    ToonPost, Controls, FLOW_SECONDS, UI,
+    performPhotoCapture, ScreenManager, createWorldScreens, Interactables,
+    landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD,
     SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible,
     Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
     unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
@@ -2768,6 +3318,7 @@ function ensureExpeditionReady() {
 
 async function ensureAllSubsystems() {
   await ensureExpeditionReady();
+  await ensureSurfaceWorld();
   await Promise.all([
     ensureExterior(),
     ensureSkyRun(),
@@ -3050,13 +3601,52 @@ function endEva({ instant = false } = {}) {
   startFade(back);
 }
 
+function reportLaunchFailure(err, { terminal = false, title, message, retryMessage }) {
+  if (terminal) {
+    menu?.setLaunchError?.(message);
+    faulted = true;
+    stopLoop();
+    cancelWarmup();
+    showFault(title, err, message);
+    return;
+  }
+  if (menu?.titleOpen && typeof menu.setLaunchError === 'function') {
+    menu.setLaunchError(retryMessage);
+  } else {
+    ui?.flash?.(retryMessage);
+  }
+}
+
+function hasSavedBase() {
+  return !speedrunActive && Boolean(storage.getItem(BASE_SAVE_KEY).value);
+}
+
+async function hydrateSavedBaseForLaunch(gen, startedFromTitle) {
+  const current = () => !faulted && isCurrentAction(gen) && !positionRestore.blocked
+    && !storage.writeLocked && (!startedFromTitle || menu?.titleOpen);
+  if (!current()) return false;
+  try {
+    await ensureBaseBuild();
+  } catch (err) {
+    console.warn('Could not restore saved base:', err);
+    if (current()) reportLaunchFailure(err, {
+      terminal: Boolean(err?.baseMountPartial),
+      title: 'Saved base failed to initialize',
+      message: 'Saved base failed to initialize cleanly. Reload Vibes to try again.',
+      retryMessage: 'Could not load saved base — try again.',
+    });
+    return false;
+  }
+  return current();
+}
+
 // `kind`: continue, new, or replay for the opening over again with all progress kept.
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
-  if (storage.writeLocked || positionRestore.blocked) return;
+  if (faulted || storage.writeLocked || positionRestore.blocked) return;
   return actionLock.run('expedition:launch', async () => {
-    if (storage.writeLocked || positionRestore.blocked) return;
+    if (faulted || storage.writeLocked || positionRestore.blocked) return;
     const gen = beginPendingAction();
     const startedFromTitle = Boolean(menu?.titleOpen);
     if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
@@ -3099,13 +3689,38 @@ function startOperation() {
         ui.setHint(hintText());
         return finishOp(gen);
       };
-      if (gear) return startFresh();
-      try {
-        await ensureExterior();
-      } catch (err) {
-        console.warn('Could not load exterior for Last Light:', err);
-        if (isCurrentAction(gen)) ui.flash('Could not load surface systems — try again.');
-        return;
+      if (!surfaceWorldLoaded) {
+        try {
+          await ensureSurfaceWorld();
+        } catch (err) {
+          console.warn('Could not load surface world for Last Light:', err);
+          if (isCurrentAction(gen) && !positionRestore.blocked && !storage.writeLocked && (!startedFromTitle || menu?.titleOpen)) {
+            reportLaunchFailure(surfaceWorldTerminalError || err, {
+              terminal: Boolean(surfaceWorldTerminalError),
+              title: 'Surface world failed to initialize',
+              message: 'Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.',
+              retryMessage: 'Could not load surface world — try again.',
+            });
+          }
+          return;
+        }
+      }
+      if (!surfaceWorldLoaded || faulted || (hasSavedBase() && !await hydrateSavedBaseForLaunch(gen, startedFromTitle))) return;
+      if (!gear) {
+        try {
+          await ensureExterior();
+        } catch (err) {
+          console.warn('Could not load exterior for Last Light:', err);
+          if (isCurrentAction(gen) && !positionRestore.blocked && !storage.writeLocked && (!startedFromTitle || menu?.titleOpen)) {
+            reportLaunchFailure(exteriorTerminalError || err, {
+              terminal: Boolean(exteriorTerminalError),
+              title: 'Surface systems failed to initialize',
+              message: 'Surface systems failed to initialize cleanly and could not roll back. Reload Vibes to try again.',
+              retryMessage: 'Could not load surface systems — try again.',
+            });
+          }
+          return;
+        }
       }
       return startFresh();
     }
@@ -3197,7 +3812,7 @@ function signalGoals(id, flying) {
 }
 
 async function runStartExpedition(kind) {
-  if (positionRestore.blocked || storage.writeLocked) return false;
+  if (faulted || positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
   if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
@@ -3213,6 +3828,23 @@ async function runStartExpedition(kind) {
     if (!expeditionReady || faulted || !isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
     if (startedFromTitle && !menu?.titleOpen) return false;
   }
+  if (!surfaceWorldLoaded) {
+    try {
+      await ensureSurfaceWorld();
+    } catch (err) {
+      console.warn('Could not load surface world:', err);
+      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
+      reportLaunchFailure(surfaceWorldTerminalError || err, {
+        terminal: Boolean(surfaceWorldTerminalError),
+        title: 'Surface world failed to initialize',
+        message: 'Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.',
+        retryMessage: 'Could not load surface world — try again.',
+      });
+      return false;
+    }
+    if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
+  }
+  if (!surfaceWorldLoaded || faulted || (hasSavedBase() && !await hydrateSavedBaseForLaunch(gen, startedFromTitle))) return false;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind === 'continue' && (firstEntry || left);
   if (restore && settings.mode === 'walk') {
@@ -3223,7 +3855,10 @@ async function runStartExpedition(kind) {
       } catch (err) {
         console.warn('Could not load saved realm:', err);
         if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
-        ui.flash('Could not load saved destination — try Continue again.');
+        reportLaunchFailure(err, {
+          terminal: false,
+          retryMessage: 'Could not load saved destination — try Continue again.',
+        });
         return false;
       }
     }
@@ -3311,7 +3946,7 @@ function scheduleExpeditionUiPrefetch(gen) {
 }
 
 function startExpedition(kind) {
-  if (positionRestore.blocked || storage.writeLocked) return;
+  if (faulted || positionRestore.blocked || storage.writeLocked) return;
   return actionLock.run('expedition:launch', () => runStartExpedition(kind), {
     onStateChange: (busy) => menu?.setLaunchBusy?.(busy),
   });
@@ -3596,6 +4231,7 @@ function goTo(dest) {
 
 function getWaypoints() {
   if (deepSpace?.active) return orbitalTargets().map((o) => ({ ...o, label: o.name, realm: 'space' }));
+  if (!outside) return [];
   const pts = [
     { id: 'outpost', label: 'KESTREL PAD', pos: new THREE.Vector3(PAD.x, PAD.top, PAD.z), kind: 'poi', realm: 'surface' },
     { id: 'camp', label: 'CAMP 04', pos: new THREE.Vector3(outside.camp.x, outside.camp.y, outside.camp.z), kind: 'poi', realm: 'surface' },
@@ -4076,89 +4712,8 @@ function registerWorldInteractables() {
     },
   });
 
-  // 4. Mining Camp 04 Deep-Core Extractor Toggle
-  interactables.add({
-    id: 'miningRig',
-    pos: new THREE.Vector3(outside.camp.x, outside.camp.y + 2.4, outside.camp.z),
-    radius: 3.4, maxDist: 16.0, realm: 'surface', modes: ['walk', 'drive'],
-    label: 'TOGGLE DEEP-CORE EXTRACTOR', action: 'RIG',
-    onInteract: () => {
-      const active = life.toggleMining();
-      sound.play('coreShift', { gain: 0.9, pitch: active ? 1.25 : 0.75 });
-      if (active) codex.unlockMilestone('mining');
-      screenMgr.markAllDirty();
-      ui.showToast('MINING CAMP 04', active ? 'Deep-core laser extractor ONLINE · ore conveyor moving' : 'Deep-core extractor placed on STANDBY');
-    },
-  });
-
-  // 5. All Serath Crystal Clusters (Interactive Field Sampling!)
-  for (const c of outside.crystals) {
-    interactables.add({
-      id: `crystal-${c.index}`,
-      pos: new THREE.Vector3(c.x, c.y + 1.4, c.z),
-      radius: 2.2, maxDist: 11.5, realm: 'surface', modes: ['walk', 'drive'],
-      get label() {
-        const verb = codex.crystals.has(c.index) ? 'RE-SCAN' : codex.crystalTypes.has(CRYSTAL_TYPES[c.typeIndex].id) ? 'SCAN' : 'SCAN NEW';
-        return `${verb} · ${crystalName(c.typeIndex)}`;
-      },
-      action: 'SCAN',
-      onInteract: () => {
-        const res = codex.scanCrystal(c.index, c.typeIndex);
-        const pitch = 0.85 + (c.typeIndex % 5) * 0.12;
-        sound.play('scan', { gain: 0.85, pitch });
-        const point = new THREE.Vector3(c.x, c.y, c.z);
-        interactables.triggerScanBeam(point, signalTint(c.typeIndex));
-        if (res.isNewCluster) {
-          // Relay the signal from the specimen. A re-scan cannot farm energy.
-          surveyPulse(point, radarSamples(outside.crystals, codex, point));
-          if (controls.mode === 'drive') {
-            const veh = activeGroundVehicle();
-            veh.boostFuel = 1;
-            veh.boostLock = false;
-            veh.boostRegenDelay = 0;
-            ui.showStyle('RESONANCE', 'BOOST REFILLED', 'cyan');
-          } else if (controls.chargeEcho()) {
-            ui.showStyle('ECHO DASH', 'JUMP THEN DASH · FREE BURST', 'cyan');
-          }
-        }
-        screenMgr.markAllDirty();
-        if (!res.isNewType && !res.isNewCluster) {
-          ui.flash(`Harmonic signature confirmed: ${res.type.name} (${res.type.band})`);
-        }
-      },
-    });
-  }
-
-  // 5'. Field kit lockers and salvage pods register lazily in ensureExterior().
-
-  // 5a. The surface landmarks (src/landmarks.js) — the frontier the surveyor
-  // walks. Every one plays its cue, fires its one-shot pulse and logs its
-  // milestone; a persistent landmark also holds its signal lit until a fresh
-  // expedition disarms it. A few answer with more: the Meridian Lens's survey
-  // reaches the beacon, the spire and the cavity; the Choir Spire reveals its
-  // crystal species; the Gale Horn sweeps the dust drift.
-  for (const lm of outside.landmarks) {
-    const it = lm.interact;
-    const at = landmarkPoint(lm);
-    interactables.add({
-      id: it.id,
-      pos: new THREE.Vector3(at.x, at.y + (it.y ?? 0), at.z),
-      radius: it.radius, maxDist: it.maxDist, realm: 'surface', modes: ['walk'],
-      get label() { return lm.key === 'spire' && codex.songs.size >= SONGS.length && !leviathan?.near ? 'SING TO THE LEVIATHAN' : it.label; },
-      action: it.action,
-      onInteract: () => {
-        sound.play(it.cue, { gain: it.gain });
-        lm.obj.pulse();
-        for (const key of it.answers ?? []) outside[key]?.pulse?.();
-        const isNew = codex.unlockMilestone(lm.milestone);
-        if (lm.persistent) lm.obj.hold(true);
-        const flash = it.onInteract?.({ life, codex }, isNew);
-        if (lm.key === 'well') pip?.react('wellMystery');
-        if (lm.key === 'spire' && callLeviathan()) return;
-        ui.flash(flash ?? (isNew ? it.flashNew : it.flashRepeat));
-      },
-    });
-  }
+  // 4-6 & 18-21: Surface world interactables (miningRig, crystals, landmarks, drones, orbs, rover, shuttle)
+  // register lazily in registerSurfaceInteractables() when ensureSurfaceWorld() resolves.
 
   // 5b. Wildlife song interactables register lazily in ensureExterior().
   const _levFallback = new THREE.Vector3();
@@ -4170,28 +4725,6 @@ function registerWorldInteractables() {
     label: 'RIDE THE LEVIATHAN', action: 'RIDE',
     onInteract: () => rideLeviathan(),
   });
-
-  // 6. Autonomous Drones (PIP-1, TERN-2, GULL-3)
-  for (const d of life.drones) {
-    interactables.add({
-      id: `drone-${d.id}`,
-      pos: () => d.worldPos,
-      radius: 1.2, focusRadius: 0.51, maxDist: 6.5, realm: d.realm,
-      enabled: () => !intro.running && !(d.id === 'pip' && pip.busy), // not while it shows the way
-      get label() { return `GREET ${d.id === 'pip' ? pip.name : `${d.name} DRONE`}`; }, action: 'GREET',
-      onInteract: () => {
-        life.greetDrone(d.id, controls.pos);
-        sound.play('drone', { at: d.worldPos, gain: 0.9 });
-        codex.unlockMilestone('drone');
-        const hello = DRONE_HELLO[d.id];
-        if (hello) {
-          comms.say(hello, { who: d.name, kind: d.id === 'gull' ? 'gull' : 'pip', pitch: d.id === 'gull' ? 1.28 : 1.08, front: true, at: d.worldPos });
-        } else {
-          ui.flash(`${d.name} chirps happily and tilts its optical ring at you!`);
-        }
-      },
-    });
-  }
 
   // 7. Orbital interactables (derelictRelay, vesperaBeacon, halcyonCore) register lazily in ensureOrbital().
   // 7c-7e. Frontier wonders & Albatross wreck salvage register lazily in ensureExterior().
@@ -4404,9 +4937,124 @@ function registerWorldInteractables() {
     },
   });
 
+  // 18c. Serath Signal Bell registers lazily in ensureOrbital().
+}
+
+function registerSurfaceInteractables({
+  outside: targetOutside = outside,
+  life: targetLife = life,
+  orbs: targetOrbs = orbs,
+  roverParts: targetRoverParts = roverParts,
+  ship: targetShip = ship,
+} = {}) {
+  if (!interactables || !targetOutside || !targetLife || !targetOrbs || !targetRoverParts || !targetShip) return;
+  const addItem = (item) => {
+    interactables.add(item);
+    things.set(item.id, item);
+  };
+
+  // 4. Mining Camp 04 Deep-Core Extractor Toggle
+  addItem({
+    id: 'miningRig',
+    pos: new THREE.Vector3(targetOutside.camp.x, targetOutside.camp.y + 2.4, targetOutside.camp.z),
+    radius: 3.4, maxDist: 16.0, realm: 'surface', modes: ['walk', 'drive'],
+    label: 'TOGGLE DEEP-CORE EXTRACTOR', action: 'RIG',
+    onInteract: () => {
+      const active = life.toggleMining();
+      sound.play('coreShift', { gain: 0.9, pitch: active ? 1.25 : 0.75 });
+      if (active) codex.unlockMilestone('mining');
+      screenMgr.markAllDirty();
+      ui.showToast('MINING CAMP 04', active ? 'Deep-core laser extractor ONLINE · ore conveyor moving' : 'Deep-core extractor placed on STANDBY');
+    },
+  });
+
+  // 5. All Serath Crystal Clusters (Interactive Field Sampling!)
+  for (const c of targetOutside.crystals) {
+    addItem({
+      id: `crystal-${c.index}`,
+      pos: new THREE.Vector3(c.x, c.y + 1.4, c.z),
+      radius: 2.2, maxDist: 11.5, realm: 'surface', modes: ['walk', 'drive'],
+      get label() {
+        const verb = codex.crystals.has(c.index) ? 'RE-SCAN' : codex.crystalTypes.has(CRYSTAL_TYPES[c.typeIndex].id) ? 'SCAN' : 'SCAN NEW';
+        return `${verb} · ${crystalName(c.typeIndex)}`;
+      },
+      action: 'SCAN',
+      onInteract: () => {
+        const res = codex.scanCrystal(c.index, c.typeIndex);
+        const pitch = 0.85 + (c.typeIndex % 5) * 0.12;
+        sound.play('scan', { gain: 0.85, pitch });
+        const point = new THREE.Vector3(c.x, c.y, c.z);
+        interactables.triggerScanBeam(point, signalTint(c.typeIndex));
+        if (res.isNewCluster) {
+          // Relay the signal from the specimen. A re-scan cannot farm energy.
+          surveyPulse(point, radarSamples(outside.crystals, codex, point));
+          if (controls.mode === 'drive') {
+            const veh = activeGroundVehicle();
+            veh.boostFuel = 1;
+            veh.boostLock = false;
+            veh.boostRegenDelay = 0;
+            ui.showStyle('RESONANCE', 'BOOST REFILLED', 'cyan');
+          } else if (controls.chargeEcho()) {
+            ui.showStyle('ECHO DASH', 'JUMP THEN DASH · FREE BURST', 'cyan');
+          }
+        }
+        screenMgr.markAllDirty();
+        if (!res.isNewType && !res.isNewCluster) {
+          ui.flash(`Harmonic signature confirmed: ${res.type.name} (${res.type.band})`);
+        }
+      },
+    });
+  }
+
+  // 5a. The surface landmarks (src/landmarks.js)
+  for (const lm of targetOutside.landmarks) {
+    const it = lm.interact;
+    const at = landmarkPoint(lm);
+    addItem({
+      id: it.id,
+      pos: new THREE.Vector3(at.x, at.y + (it.y ?? 0), at.z),
+      radius: it.radius, maxDist: it.maxDist, realm: 'surface', modes: ['walk'],
+      get label() { return lm.key === 'spire' && codex.songs.size >= SONGS.length && !leviathan?.near ? 'SING TO THE LEVIATHAN' : it.label; },
+      action: it.action,
+      onInteract: () => {
+        sound.play(it.cue, { gain: it.gain });
+        lm.obj.pulse();
+        for (const key of it.answers ?? []) outside[key]?.pulse?.();
+        const isNew = codex.unlockMilestone(lm.milestone);
+        if (lm.persistent) lm.obj.hold(true);
+        const flash = it.onInteract?.({ life, codex }, isNew);
+        if (lm.key === 'well') pip?.react('wellMystery');
+        if (lm.key === 'spire' && callLeviathan()) return;
+        ui.flash(flash ?? (isNew ? it.flashNew : it.flashRepeat));
+      },
+    });
+  }
+
+  // 6. Autonomous Drones (PIP-1, TERN-2, GULL-3)
+  for (const d of targetLife.drones) {
+    addItem({
+      id: `drone-${d.id}`,
+      pos: () => d.worldPos,
+      radius: 1.2, focusRadius: 0.51, maxDist: 6.5, realm: d.realm,
+      enabled: () => !intro.running && !(d.id === 'pip' && pip.busy), // not while it shows the way
+      get label() { return `GREET ${d.id === 'pip' ? pip.name : `${d.name} DRONE`}`; }, action: 'GREET',
+      onInteract: () => {
+        life.greetDrone(d.id, controls.pos);
+        sound.play('drone', { at: d.worldPos, gain: 0.9 });
+        codex.unlockMilestone('drone');
+        const hello = DRONE_HELLO[d.id];
+        if (hello) {
+          comms.say(hello, { who: d.name, kind: d.id === 'gull' ? 'gull' : 'pip', pitch: d.id === 'gull' ? 1.28 : 1.08, front: true, at: d.worldPos });
+        } else {
+          ui.flash(`${d.name} chirps happily and tilts its optical ring at you!`);
+        }
+      },
+    });
+  }
+
   // 18. Playable Harmonic Grav-Orbs (Kestrel Bay, Shearwater Concourse & Mining Camp 04)
-  for (const orb of orbs.orbs) {
-    interactables.add({
+  for (const orb of targetOrbs.orbs) {
+    addItem({
       id: orb.id,
       pos: () => orb.worldPos,
       radius: 0.9, maxDist: 4.5, realm: orb.realm, zone: orb.realm === 'aboard' ? orb.zone : undefined,
@@ -4418,11 +5066,9 @@ function registerWorldInteractables() {
     });
   }
 
-  // 18c. Serath Signal Bell registers lazily in ensureOrbital().
-
   // 19. Surface Rover Boarding (Apron & Serath frontier)
   const _roverPos = new THREE.Vector3();
-  interactables.add({
+  addItem({
     id: 'roverBoard',
     pos: () => roverParts.group.localToWorld(_roverPos.set(0.4, 1.55, 0)),
     radius: 2.8, maxDist: 6.5, minDot: 0.72, realm: 'surface', modes: ['walk'],
@@ -4433,7 +5079,7 @@ function registerWorldInteractables() {
 
   // 20. Ibis-7 Shuttle Boarding Hatch (exterior starboard ramp / doorway)
   const _hatchPos = new THREE.Vector3();
-  interactables.add({
+  addItem({
     id: 'shuttleHatch',
     pos: () => ship.group.localToWorld(_hatchPos.set(1.3, 1.35, 3.6)),
     radius: 3.4, maxDist: 9.0, minDot: 0.65, modes: ['walk'],
@@ -4449,7 +5095,7 @@ function registerWorldInteractables() {
 
   // 21. Ibis-7 Shuttle Cockpit Pilot Controls (inside cabin / cockpit)
   const _pilotPos = new THREE.Vector3();
-  interactables.add({
+  addItem({
     id: 'shuttlePilot',
     pos: () => ship.group.localToWorld(_pilotPos.set(7.1, 1.45, 0)),
     radius: 2.5, maxDist: 6.0, minDot: 0.65, modes: ['walk'],
@@ -4741,141 +5387,16 @@ async function buildExpeditionWorld() {
   hallGroup = hb.finish(scene);
   const hallShellGroup = hsb.finish(hallGroup);
 
-  progress(0.46, 'Fuelling the starship and rover…');
-  await nextFrame();
-  if (faulted) return;
-  ship = buildShip(scene, {
-    builder: new Builder({ asyncInk: true }),
-    mats,
-    toon,
-    rng: rng(2024),
-    screens,
-    shipClass: settings.shipClass,
-    shipTheme: settings.shipTheme,
-    lightPool,
-  }, new THREE.Vector3(PAD.x, PAD.top + 1.3, PAD.z));
-  roverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
-
-  progress(0.58, 'Raising the mesas and crystal fields…');
-  await nextFrame();
-  if (faulted) return;
-  const props = new Builder({ asyncInk: true });
-  outside = await buildOutside(scene, { mats, rng: rng(4242), props });
-  if (faulted) return;
-  pod.setSurface(outside);
-  propsGroup = props.finish(scene);
-  outside.skyRig.add(buildStars(rng(55)));
-
-  progress(0.75, 'Waking drones, toys & cosmic atmosphere…');
+  progress(0.55, 'Lighting the station…');
   await nextFrame();
   if (faulted) return;
   interactables = new Interactables(scene);
-  life = new LivingWorld(scene, { mats, reducedMotion, outside, pod, starship: null, skyRig: outside.skyRig, rng: rng(8080) });
-  orbs = new GravOrbSystem(scene, null, {
-    // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
-    camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
-    groundHeight,
-    onBounce: (o, vol) => sound?.play('orbBounce', { at: o.worldPos, gain: 0.55 * vol, pitch: 0.9 + Math.random() * 0.25 }),
-    onScore: (orb, streak, golden) => {
-      const res = codex.recordOrbGoal(streak, golden);
-      // A golden bonus window — the break in the chain earned a triple-point
-      // goal. Its own fanfare and toast, in place of the goal/cascade/dynasty
-      // rewards (and it is a distinct record, not a long streak).
-      if (golden) {
-        sound?.play('solar', { gain: 0.95, pitch: 1 + Math.min(Math.max(0, streak - 1) * 0.03, 0.25) });
-        ui.showToast('GOLDEN GOAL!', `Triple-point bonus · Score ${res.score} · Best ${res.best} · Golden ×${codex.goldenGoals}${res.isBest ? ' · NEW BEST!' : ''}`, 'amber');
-        return;
-      }
-      // A long streak earns its own distinct cascade fanfare (brighter the longer
-      // the chain) in place of the quick goalScore arpeggio.
-      if (streak >= 6) {
-        sound?.play('dynasty', { gain: 0.95, pitch: 1 + Math.min((streak - 6) * 0.05, 0.35) });
-        ui.showToast(`GRAV-ORB DYNASTY ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
-      } else if (streak >= 3) {
-        sound?.play('streak', { gain: 0.9, pitch: 1 + Math.min((streak - 3) * 0.06, 0.4) });
-        ui.showToast(`GRAV-ORB STREAK ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
-      } else if (res.isBest) {
-        // A plain goal that sets a new best score — the orb's own record moment,
-        // in place of the quick goalScore arpeggio.
-        sound?.play('orbBest', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
-        const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
-        ui.showToast('NEW GRAV-ORB RECORD!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'cyan');
-      } else {
-        sound?.play('goalScore', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
-        const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
-        ui.showToast('GRAV-ORB GOAL!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'amber');
-      }
-    },
-  });
-  circuit = new RoverCircuit(scene, groundHeight, {
-    onGate: (idx, total, isStart) => {
-      sound?.play('gate', { gain: 0.75, pitch: 0.9 + idx * 0.1 });
-      if (isStart) ui.showToast('ROVER CIRCUIT STARTED', `Race through all ${total} glowing apron gates!`, 'cyan');
-    },
-    onLapComplete: (sec) => {
-      const res = codex.recordRoverLap(sec);
-      circuit.bestSec = res.best;
-      // A medal ceremony — the first lap to earn a tier — is the headliner:
-      // it replaces the record fanfare and is its own toast. Ordinary record
-      // laps keep the sparkling new-record fanfare; a plain completed lap keeps
-      // the quick goal cue.
-      if (res.isNewMedal && res.medal) {
-        sound?.play('medal', { gain: 0.95, pitch: res.medal.id === 'gold' ? 1.25 : res.medal.id === 'silver' ? 1.1 : 1.0 });
-        ui.showToast(
-          `NEW CIRCUIT MEDAL — ${res.medal.label}!`,
-          `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s`,
-          'cyan',
-        );
-        return;
-      }
-      const medalBit = res.medal ? ` · ${res.medal.label}` : '';
-      if (res.isBest) sound?.play('newRecord', { gain: 0.9 });
-      else sound?.play('goalScore', { gain: 0.95 });
-      ui.showToast(
-        res.isBest ? 'NEW ROVER CIRCUIT RECORD!' : 'ROVER CIRCUIT COMPLETE',
-        `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s${medalBit}`,
-        'amber',
-      );
-    },
-  });
-  echoShards = new EchoShardSystem(scene, {
-    onCollect: (shard) => {
-      const res = codex.recordEchoShard(shard.id);
-      if (!res.isNew) return;
-      sound?.play('shard', { gain: 0.9, freq: CRYSTAL_HZ[shard.speciesIdx % CRYSTAL_HZ.length] });
-      if (res.count === 5) pip?.react('echoAll');
-      ui.showToast(
-        'ECHO SHARD RECOVERED',
-        `${CRYSTAL_TYPES[shard.speciesIdx % CRYSTAL_TYPES.length].name} · ${res.count}/5 recovered${res.count === 5 ? ' · BELT SWEPT CLEAN!' : ''}`,
-        'cyan',
-      );
-    },
-  });
-  finale = new HarmonicFinale(scene, outside.skyRig);
-
-  progress(0.88, 'Lighting the station…');
-  await nextFrame();
-  if (faulted) return;
-  sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
-  dynamicShadowCasters = createDynamicCasterTracker([
-    roverParts.group,
-    ship.group,
-    ...room.doors.filter((d) => d.exterior).map((d) => d.mesh),
-  ]);
   for (const root of [roomGroup, hallGroup]) SunShadow.mark(root, { cast: false });
-  for (const root of [roomShellGroup, hallShellGroup, propsGroup, outside.group, ship.group, roverParts.group]) SunShadow.mark(root);
+  for (const root of [roomShellGroup, hallShellGroup]) SunShadow.mark(root);
   for (const d of room.doors) SunShadow.mark(d.mesh, { cast: !!d.exterior });
-  outside.ground.castShadow = false;
-
-  // The impact apron slopes up from the plains. Walkers and vehicles can
-  // cross it to reach the recorder between the two halves of the Albatross.
-  const terrainAt = (x, z) => Math.max(groundHeight(x, z), biomes?.wreckFloor.span(x, z)?.y1 ?? -Infinity);
-  const surfaceAt = (x, z) => Math.max(terrainAt(x, z), outside.mesaTop(x, z) ?? -Infinity);
-  terrainAtFn = terrainAt;
-  surfaceAtFn = surfaceAt;
   pack = new Pack(codex);
 
-  progress(0.91, 'Inking the outlines…');
+  progress(0.72, 'Inking the outlines…');
   await nextFrame();
   if (faulted) return;
   post = new ToonPost(renderer, scene, camera, {
@@ -4884,35 +5405,21 @@ async function buildExpeditionWorld() {
     outlineFar: SURFACE_OUTLINE_FAR,
   });
 
-  progress(0.95, 'Tuning the acoustics…');
+  progress(0.84, 'Tuning the acoustics…');
   await nextFrame();
   if (faulted) return;
-  synth = new HarmonicSynth({
-    sound,
-    codex,
-    onCalibrated: () => {
-      screenMgr.markAllDirty();
-      refreshProgress();
-      ui.showToast('CHOIR CALIBRATION COMPLETE', 'Harmonic Array locked at 100% — Serath resonance ready!', 'amber');
-    },
-    onState: (ev) => ui.updateSynthUI(ev),
-  });
-  ui.bindSynth(synth);
 
   const hw = ROOM.W / 2, hd = ROOM.D / 2;
   controls = new Controls(camera, canvas, {
     allowed: [
-      ...ship.allowed,
       ...room.outdoor.allowed.map((r) => ({ ...r, indoor: true })),
       { x: PAD.x, z: PAD.z, r: PAD.r - 0.3, y: PAD.top, zone: 'outdoors', surface: 'pad' },
       { x0: -hw + 0.45, x1: hw - 0.45, z0: -hd + 0.45, z1: hd - 0.45, y: 0, indoor: true, zone: 'bay', surface: 'deck' },
       { x0: HALL.x0 - 0.8, x1: -hw + 0.9, z0: HALL.z0 + 0.4, z1: HALL.z1 - 0.4, y: 0, indoor: true, zone: 'hallway', surface: 'deck' },
       { ...pod.allowed, y: 0, indoor: true, zone: 'pod', surface: 'deck' },
       { x0: -73, x1: 41, z0: -45, z1: 29, y: -2.75, zone: 'outdoors', surface: 'dust' },
-      { x: outside.camp.x, z: outside.camp.z, r: 22, y: (x, z) => groundHeight(x, z), zone: 'miningCamp', surface: 'pad' },
-      { all: true, y: terrainAt, zone: 'outdoors', surface: 'dust' },
     ],
-    obstacles: [...room.obstacles, ...crew.obstacles, ...pod.obstacles, ...ship.obstacles, roverParts.obstacle, ...room.outdoor.obstacles, ...stationExterior(hw, hd), ...outside.blockers],
+    obstacles: [...room.obstacles, ...crew.obstacles, ...pod.obstacles, ...room.outdoor.obstacles, ...stationExterior(hw, hd)],
     start: { pos: new THREE.Vector3(0, 0, 5.5), yaw: 0, pitch: 0 },
     gaze: { pos: new THREE.Vector3(0, 0, -5.4), yaw: 0, pitch: 0.02 },
     cinematic: CINEMATIC,
@@ -4925,9 +5432,9 @@ async function buildExpeditionWorld() {
     onCaptionChange: () => ui?.notifications?.syncCommsState(),
   });
   ui.attachComms(comms);
-  pip = new Companion({ life, comms, met: () => codex.milestones.has('drone'), codex });
+  pip = new Companion({ life: null, comms, met: () => codex.milestones.has('drone'), codex });
   intro = new Intro({
-    controls, camera, vault: null, life, comms, pip, wake: post.uniforms.uWake.value,
+    controls, camera, vault: null, life: null, comms, pip, wake: post.uniforms.uWake.value,
     on: {
       cue: (name, opts) => sound.play(name, opts),
       input: () => (gamepad.active ? 'pad' : isTouch ? 'touch' : controls.locked ? 'mouse' : 'drag'),
@@ -4936,11 +5443,10 @@ async function buildExpeditionWorld() {
     },
   });
   dawn = new Dawn({
-    controls, finale,
+    controls, finale: null,
     on: { fade: startFade, open: watchDawn, done: () => { if (dawn.summary) summaryIn = 0.7; } },
   });
   controls.onTap = tap;
-  controls.mesaTop = outside.mesaTop;
   controls.onStateChange = () => {
     ui.setHint(hintText());
     ui.setMode(controls.mode);
@@ -5355,15 +5861,27 @@ async function buildExpeditionWorld() {
   ui.setMode(controls.mode);
   resize();
 
+  if (!wantsInitialTitle()) {
+    progress(0.92, 'Raising the mesas and crystal fields…');
+    await nextFrame();
+    if (faulted) return;
+    await ensureSurfaceWorld();
+    if (faulted) return;
+    // Direct boot has no title launch boundary. Hydrate before first frame
+    // and before build() validates/restores the saved player position.
+    if (hasSavedBase()) await ensureBaseBuild();
+    if (faulted) return;
+  }
+
   // Precompile the active starting realm once against ToonPost's render targets
   // (not the canvas) so cached programs match live frames. Other realms compile
   // lazily on first entry via setRealm() with their exact active light setup.
-  outside.setSpace(0);
+  if (outside) outside.setSpace(0);
   controls.update(0);
-  outside.skyRig.position.copy(camera.position);
+  if (outside) outside.skyRig.position.copy(camera.position);
   setRealm(camera.position.y);
   lightPool.update(0, camera.position, { immediate: true });
-  compiledRealms.add(camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface');
+  if (outside) compiledRealms.add(camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface');
   post.compile();
   bootCompiled = true;
   renderer.setRenderTarget(null);
@@ -5399,15 +5917,25 @@ async function buildExpeditionWorld() {
     get exoFx() { return exoFx; },
     get rover() { return rover; },
     get shuttle() { return shuttle; },
-    controls, camera, room, rideLift, intro, dawn, comms, pip, crew, pod, ship, sound,
-    outside, interactables, life, codex, ui, settings, groundHeight,
-    missions, pack, playerRig, kitHud, sunShadow, leapOff, drawMap, getSun: sunNow,
-    orbs, circuit, finale, synth, echoShards, beginEva, endEva, triggerHarmonicDawn,
+    get ship() { return ship; },
+    get outside() { return outside; },
+    get life() { return life; },
+    get groundHeight() { return groundHeight; },
+    get sunShadow() { return sunShadow; },
+    get orbs() { return orbs; },
+    get circuit() { return circuit; },
+    get finale() { return finale; },
+    get synth() { return synth; },
+    get echoShards() { return echoShards; },
+    controls, camera, room, rideLift, intro, dawn, comms, pip, crew, pod, sound,
+    interactables, codex, ui, settings,
+    missions, pack, playerRig, kitHud, leapOff, drawMap, getSun: sunNow,
+    beginEva, endEva, triggerHarmonicDawn,
     goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle,
     capturePhoto, getPhotoCount: () => photoCount,
     resetExpedition,
     setRealm, stationLights, lightPool,
-    ensureAllSubsystems,
+    ensureSurfaceWorld, ensureAllSubsystems,
     tickWorld: (dt) => {
       if (fade && !fade.ready && !fade.failed && fade.warmRealm) {
         const assetsReady = fade.warmRealm !== 'aboard' || Boolean(starship && space && orbitBackdrop);
@@ -5428,9 +5956,6 @@ async function buildExpeditionWorld() {
     restartLoop: () => scheduleLoop(),
   });
 
-  if (!speedrunActive && storage.getItem(BASE_SAVE_KEY).value) {
-    await ensureBaseBuild();
-  }
   if (faulted) return;
   expeditionReady = true;
   expeditionBuildState = 'ready';
@@ -5717,6 +6242,7 @@ async function build() {
       get outside() { return outside; },
       THREE,
       get ship() { return ship; },
+      get roverParts() { return roverParts; },
       get pod() { return pod; },
       rideLift,
       get intro() { return intro; },
@@ -5739,10 +6265,11 @@ async function build() {
       get finale() { return finale; },
       get synth() { return synth; },
       get echoShards() { return echoShards; },
+      get groundHeight() { return groundHeight; },
       get ui() { return ui; },
       menu, storage, gamepad, setPaused, openTitle, beginEva, endEva,
       goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle, triggerHarmonicDawn,
-      ensureExpeditionReady,
+      ensureExpeditionReady, ensureSurfaceWorld,
       ensureExterior, ensureOrbital, ensureVault, ensureTrophies, ensureWorldMap, ensureGalaxyMap, ensureLeviathan, ensureBaseBuild, ensureAllSubsystems,
       updateGoal, get way() { return way; }, get pinned() { return pinned; },
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,
@@ -5907,7 +6434,7 @@ function startWarmup() {
     trophies?.group, crew?.group, pod?.holo,
   ].filter(Boolean);
   const surfaceGroups = [
-    outside.group, roverParts.group, roverParts.dustMesh,
+    outside?.group, ...(roverParts ? [roverParts.group, roverParts.dustMesh] : []),
     biomes?.group, fauna?.group, wardens?.meshes, meadow?.group,
     frontier?.group, weather?.group, worldEvents?.group, exoFx?.group,
     baseBuild?.group, leviathan?.meshes,
@@ -5922,7 +6449,7 @@ function startWarmup() {
     ...stationGroups,
     ...surfaceGroups,
     ...orbitalGroups,
-    outside.skyRig, starship?.group, starship?.interior, ship.group, orbitBackdrop,
+    outside?.skyRig, starship?.group, starship?.interior, ship?.group, orbitBackdrop,
   ].filter(Boolean);
 
   const withStagedState = ({ shown, surfaceFade, vaultAllVisible = false, veiled }, fn) => {
@@ -5934,7 +6461,7 @@ function startWarmup() {
     const prevVeiled = post.veiled;
     let vaultWas = null;
     try {
-      if (surfaceFade !== undefined) outside.setSurfaceFade(surfaceFade);
+      if (surfaceFade !== undefined) outside?.setSurfaceFade(surfaceFade);
       if (vaultAllVisible && vault) {
         vaultWas = [];
         vault.group.traverse((o) => {
@@ -5952,7 +6479,7 @@ function startWarmup() {
       if (vaultWas) {
         for (const [o, visible, culled] of vaultWas) Object.assign(o, { visible, frustumCulled: culled });
       }
-      if (surfaceFade !== undefined) outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+      if (surfaceFade !== undefined) outside?.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
       toggled.forEach((o, i) => { o.visible = was[i]; });
     }
   };
@@ -5987,8 +6514,8 @@ function startWarmup() {
         realmKey: 'vault',
         step() {
           withStagedState({ shown: vaultShown, vaultAllVisible: true, veiled: true }, () => {
-            outside.sun.shadow.needsUpdate = true;
-            try { post.drawNormals(); } finally { sunShadow.markDirty(); }
+            if (outside?.sun) outside.sun.shadow.needsUpdate = true;
+            try { post.drawNormals(); } finally { sunShadow?.markDirty(); }
           });
           return true;
         },
@@ -6002,10 +6529,10 @@ function startWarmup() {
 
   if (starship && space && orbitBackdrop) {
     const orbitAll = [
-      outside.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group,
-      ...minerMeshes, ship.group, spaceMiner?.beamGroup,
+      outside?.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group,
+      ...minerMeshes, ship?.group, spaceMiner?.beamGroup,
     ].filter(Boolean);
-    const aboardShown = [outside.skyRig, starship.group, starship.interior, orbitBackdrop];
+    const aboardShown = [outside?.skyRig, starship.group, starship.interior, orbitBackdrop].filter(Boolean);
     stages.push(
       // Hidden descendants inside active orbital roots too (raiders, bolts, beam),
       // in place of setRealm()'s own compile on the first arrival.
@@ -6160,7 +6687,7 @@ function buildRouter() {
   for (const item of interactables.items) things.set(item.id, item);
   const spot = (x, y, z) => new THREE.Vector3(x, y, z);
   const door = (a, b, pos) => ({ id: `${a}|${b}`, a: { zone: a, pos }, b: { zone: b, pos } });
-  const north = (AIRLOCK.x0 + AIRLOCK.x1) / 2, hatch = things.get('shuttleHatch'), seat = new THREE.Vector3();
+  const north = (AIRLOCK.x0 + AIRLOCK.x1) / 2, seat = new THREE.Vector3();
   const ways = [
     door('bay', 'hallway', spot(HALL.x1, 1.6, POD.cz)),
     door('hallway', 'pod', spot(HALL.x0, 1.6, POD.cz)),
@@ -6168,7 +6695,7 @@ function buildRouter() {
     door('airlock', 'outdoors', spot(north, 1.4, AIRLOCK.zOut)),
     { id: 'lift', act: 'LIFT', cost: 8, a: { zone: 'cryo', pos: spot(LIFT.x, VAULT.y + 0.8, LIFT.z) }, b: { zone: 'bay', pos: spot(LIFT.x, 0.8, LIFT.z) } },
     { id: 'pad', act: 'TRANSIT PAD', cost: 60, a: { zone: 'pod', pos: spot(pod.pad.x, 0.9, pod.pad.z) }, b: { zone: 'concourse', pos: spot(ORBIT.x - 3.8, ORBIT.y + 0.9, ORBIT.z + 1.4) } },
-    { id: 'shuttleHatch', a: { get zone() { return shuttle?.docked ? 'flightDeck' : 'outdoors'; }, get pos() { return hatch.pos(); } }, b: { zone: 'cabin', get pos() { return hatch.pos(); } } },
+    { id: 'shuttleHatch', a: { get zone() { return shuttle?.docked ? 'flightDeck' : 'outdoors'; }, get pos() { return things.get('shuttleHatch').pos(); } }, b: { zone: 'cabin', get pos() { return things.get('shuttleHatch').pos(); } } },
     { id: 'cabin|cockpit', a: { zone: 'cabin', get pos() { return ship.group.localToWorld(seat.set(3.2, 1.6, 0)); } }, b: { zone: 'cockpit', get pos() { return ship.group.localToWorld(seat.set(3.2, 1.6, 0)); } } },
     door('stairwell', 'stairLower', spot(ORBIT.x + 12.5, ORBIT.y - 1, ORBIT.z + 4.45)),
   ];
@@ -6361,9 +6888,9 @@ function updateSurface(dt, t) {
   if (onSurface && meadow) {
     const p = controls.pos;
     if (controls.mode === 'walk') meadow.push(p.x, p.z, 1.5, controls.grounded ? 1 : 0.5);
-    meadow.push(roverParts.group.position.x, roverParts.group.position.z, 3, 1);
+    if (roverParts) meadow.push(roverParts.group.position.x, roverParts.group.position.z, 3, 1);
     const alt = !shuttle || shuttle.landed ? Infinity : shuttle.altitude;
-    if (alt < 26) meadow.push(ship.group.position.x, ship.group.position.z, 9 + (26 - alt) * 0.5, 1 - alt / 26);
+    if (alt < 26 && ship) meadow.push(ship.group.position.x, ship.group.position.z, 9 + (26 - alt) * 0.5, 1 - alt / 26);
   }
   const night = clamp((0.3 - sunNow()) / 0.25, 0, 1), riding = controls.mode === 'ride';
   const inAir = camera.position.y < 540 && (vault ? vault.level(controls.pos) !== 1 : true), awake = inAir && !controls.frozen;
@@ -6372,7 +6899,7 @@ function updateSurface(dt, t) {
     leviathan.meshes.visible = inAir;
     leviathan.shine(t, night);
   }
-  const faunaVisible = outside.group.visible;
+  const faunaVisible = Boolean(outside?.group.visible);
   const outdoors = inOpen();
   const collide = faunaVisible && (outdoors || controls.mode === 'drive' || controls.mode === 'fly');
   _faunaColliders.length = 0;
@@ -6429,7 +6956,7 @@ function updateSurface(dt, t) {
       pip.kit(() => gear?.nextLocker?.id === 'multitool' && controls.mode === 'walk' && inOpen());
     }
   }
-  if (controls.canDrop && controls.grounded && !codex.milestones.has('summit') && (outside.mesaTop(controls.pos.x, controls.pos.z) ?? -Infinity) > groundHeight(controls.pos.x, controls.pos.z) + 6) codex.unlockMilestone('summit');
+  if (controls.canDrop && controls.grounded && outside && !codex.milestones.has('summit') && (outside.mesaTop(controls.pos.x, controls.pos.z) ?? -Infinity) > groundHeight(controls.pos.x, controls.pos.z) + 6) codex.unlockMilestone('summit');
   ui.setJet(controls.jetAllowed && (controls.jetFlight || controls.jetFuel < 0.98) ? controls.jetFuel : null);
   const exoShow = controls.exoAllowed && (
     controls.dashTimer > 0
@@ -6753,11 +7280,13 @@ function updateSurface(dt, t) {
   meadow?.update(dt, { camera, sun: sunNow(), gust: clamp((life?.windSwellT ?? 0) / 2.2, 0, 1), visible: onSurface });
   const shadowActive = onSurface && isSurfaceShadowVisible(camera, controls.zone);
   const dynamicMoved = shadowActive && dynamicShadowCasters ? dynamicShadowCasters.poll() : false;
-  sunShadow.update(camera.position, outside.lightDir, {
-    active: shadowActive,
-    strength: clamp(0.35 + sunNow() * 5, 0, 1),
-    dynamicMoved,
-  });
+  if (sunShadow && outside) {
+    sunShadow.update(camera.position, outside.lightDir, {
+      active: shadowActive,
+      strength: clamp(0.35 + sunNow() * 5, 0, 1),
+      dynamicMoved,
+    });
+  }
 }
 
 function stepSimulation(dt, fadeDt, t) {
@@ -6880,23 +7409,25 @@ function stepSimulation(dt, fadeDt, t) {
   for (const dr of activeDoors) {
     const sameStorey = Math.abs(controls.pos.y - dr.center.y) < 2.2;
     const d = sameStorey ? Math.hypot(controls.pos.x - dr.center.x, controls.pos.z - dr.center.z) : Infinity;
-    const guide = life.drones[0].worldPos; // PIP-1 goes ahead to show the way
-    const wantOpen = d < 3.2 || (!aboard && pip.leading && Math.hypot(guide.x - dr.center.x, guide.z - dr.center.z) < 2.2);
+    const guide = life?.drones?.[0]?.worldPos; // PIP-1 goes ahead to show the way
+    const wantOpen = d < 3.2 || (!aboard && pip.leading && guide && Math.hypot(guide.x - dr.center.x, guide.z - dr.center.z) < 2.2);
     if (dr.open !== undefined && dr.open !== wantOpen) sound.play('door', { at: dr.worldPos || dr.mesh.position, gain: 0.7 });
     dr.open = wantOpen;
     dr.mesh.position.y = damp(dr.mesh.position.y, dr.baseY + (wantOpen ? dr.slide : 0), 6, dt);
   }
 
   // Update shuttle boarding ramp, landing gear, dual-core ion plumes & slipstream streaks!
-  ship.setDeployed(shuttle?.gearOpen ?? 1);
-  ship.updateFlightFx(live, t, {
-    thrust: shuttle?.thrust ?? 0,
-    boosting: Boolean(shuttle?.boosting),
-    surge: (shuttle?.boostTimer ?? 0) > 0,
-    speed: shuttle?.speed ?? 0,
-    space: shuttle?.space ?? 0,
-    landed: shuttle ? shuttle.landed : true,
-  });
+  if (ship) {
+    ship.setDeployed(shuttle?.gearOpen ?? 1);
+    ship.updateFlightFx(live, t, {
+      thrust: shuttle?.thrust ?? 0,
+      boosting: Boolean(shuttle?.boosting),
+      surge: (shuttle?.boostTimer ?? 0) > 0,
+      speed: shuttle?.speed ?? 0,
+      space: shuttle?.space ?? 0,
+      landed: shuttle ? shuttle.landed : true,
+    });
+  }
 
   // Orbital pulse cannon, Homing Micro-Missiles, Raider dogfighting & crystalline asteroid harvesting
   const shuttleAirborne = Boolean(shuttle) && controls.mode === 'fly' && !shuttle.landed && !shuttle.autopilot && !shuttle.warp;
@@ -7008,7 +7539,7 @@ function stepSimulation(dt, fadeDt, t) {
     orbitBackdrop.userData.planet.rotation.y += dt * 0.008;
   }
   if (!aboard) {
-    if (outside.group.visible) {
+    if (outside?.group.visible) {
       pod.holo.rotation.y = t * 0.25;
       pod.holo.position.y = 1.05 + Math.sin(t * 1.3) * 0.03;
       // Kestrel Bay's window dust only reads near the bay; skip updating and
@@ -7039,26 +7570,28 @@ function stepSimulation(dt, fadeDt, t) {
   }
 
   // Sky, twilight stars, and seamless curved planet transition into space
-  outside.skyRig.position.copy(camera.position);
   const spaceMix = clamp((camera.position.y - SPACE_AT) / 250, 0, 1);
   const sm = spaceMix * spaceMix * (3 - 2 * spaceMix);
-  outside.setSpace(sm);
-  outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+  if (outside) {
+    outside.skyRig.position.copy(camera.position);
+    outside.setSpace(sm);
+    outside.setSurfaceFade(clamp((camera.position.y - 260) / 260, 0, 1));
+    const twilightStars = clamp((0.24 - sunNow()) / 0.22, 0, 1) * 0.72;
+    outside.skyRig.children.forEach((c) => { if (c.isPoints) c.material.opacity = Math.max(sm, twilightStars); });
+
+    fogColor.copy(outside.horizon).lerp(darkSky, sm);
+    scene.fog.color.copy(fogColor);
+    post.clearScene.copy(fogColor);
+    scene.fog.near = lerp(180, 1200, sm);
+    scene.fog.far = lerp(820, 4200, sm);
+  }
   orbitBackdrop?.userData.setOrbitView?.(
     clamp((camera.position.y - 180) / 240, 0, 1),
     clamp((camera.position.y - 240) / 1260, 0, 1),
   );
-  const twilightStars = clamp((0.24 - sunNow()) / 0.22, 0, 1) * 0.72;
-  outside.skyRig.children.forEach((c) => { if (c.isPoints) c.material.opacity = Math.max(sm, twilightStars); });
-
-  fogColor.copy(outside.horizon).lerp(darkSky, sm);
-  scene.fog.color.copy(fogColor);
-  post.clearScene.copy(fogColor);
-  scene.fog.near = lerp(180, 1200, sm);
-  scene.fog.far = lerp(820, 4200, sm);
 
   // Living world update (drones, cosmic sky, mining rig, sparks, dust, orbital gates!)
-  life.update(dt, t, {
+  life?.update(dt, t, {
     aboard: aboard || Boolean(deepSpace?.active),
     spaceMix: deepSpace?.active ? 0 : sm,
     sunHeight: sunNow(),
@@ -7093,12 +7626,12 @@ function stepSimulation(dt, fadeDt, t) {
   }
 
   // Playable toys & Grand Finale spectacle
-  orbs.update(dt, t, { aboard, playerPos: controls.pos, playerVel: controls.vel, visibleZones: starship?.visibleZones, paused: controls.frozen });
-  circuit.update(dt, t, { aboard, mode: controls.mode, rover, paused: controls.frozen });
-  echoShards.update(dt, t, { shuttle, aboard: aboard || Boolean(deepSpace?.active) || Boolean(shuttle?.warp), spaceMix: deepSpace?.active || shuttle?.warp ? 0 : sm });
+  orbs?.update(dt, t, { aboard, playerPos: controls.pos, playerVel: controls.vel, visibleZones: starship?.visibleZones, paused: controls.frozen });
+  circuit?.update(dt, t, { aboard, mode: controls.mode, rover, paused: controls.frozen });
+  echoShards?.update(dt, t, { shuttle, aboard: aboard || Boolean(deepSpace?.active) || Boolean(shuttle?.warp), spaceMix: deepSpace?.active || shuttle?.warp ? 0 : sm });
   bell?.update(dt, t);
   // Surface landmarks are invisible (and unreachable) while aboard in orbit.
-  if (outside.group.visible) {
+  if (outside?.group.visible) {
     outside.landmarkUpdater.update(dt, {
       t,
       sun: sunNow(),
@@ -7108,10 +7641,10 @@ function stepSimulation(dt, fadeDt, t) {
       outdoors: inOpen(),
     });
   } else {
-    outside.landmarkUpdater.markHidden();
+    outside?.landmarkUpdater?.markHidden();
   }
   if (trophies) trophies.update(dt, t, roomGroup.visible);
-  finale.update(dt, t);
+  finale?.update(dt, t);
   updateSurface(dt, t);
   lightPool?.update(dt, camera.position, { immediate: Boolean(fade?.phase === 'hold') });
 
@@ -7143,7 +7676,7 @@ function stepSimulation(dt, fadeDt, t) {
   damagePulse = Math.max(0, damagePulse - dt * 2.4);
   post.uniforms.uSpeedFx.value = speedFx;
   post.uniforms.uVisor.value = visorFx;
-  post.uniforms.uFlash.value = Math.min(1, Math.max(screenFlash, (weather?.flash ?? 0) * (outside.group.visible && inOpen() ? 0.85 : 0)));
+  post.uniforms.uFlash.value = Math.min(1, Math.max(screenFlash, (weather?.flash ?? 0) * (outside?.group.visible && inOpen() ? 0.85 : 0)));
   post.uniforms.uDamage.value = damagePulse;
 
   // Gaze interactables & center reticle prompt
@@ -7215,10 +7748,10 @@ function loop(now) {
       sun: sunNow(),
       stationMood: settings.stationMood,
       coreMode: starship?.coreMode ?? 'NOMINAL',
-      miningActive: life.miningActive,
-      mistActive: life.mistTimer > 0,
-      assayActive: life.assayTimer > 0,
-      bioscanActive: life.bioscanTimer > 0,
+      miningActive: Boolean(life?.miningActive),
+      mistActive: (life?.mistTimer ?? 0) > 0,
+      assayActive: (life?.assayTimer ?? 0) > 0,
+      bioscanActive: (life?.bioscanTimer ?? 0) > 0,
       crystalsScanned: codex.crystals.size,
       lastCrystal: codex.lastCrystal,
       gatesPassed: codex.gates.size,
@@ -7233,7 +7766,7 @@ function loop(now) {
     // Nearest Serath crystal cluster drives a quiet spatial resonance hum (and
     // its distance gates the level). Scanned clusters hum as a lower shimmer.
     let crystalHum = null;
-    if (!aboard) {
+    if (!aboard && outside) {
       let best = null;
       let bestD = Infinity;
       for (const c of outside.crystals) {
@@ -7255,7 +7788,7 @@ function loop(now) {
     // fades as you walk away, so the world's deepest machine is audible from
     // the road before you reach the rig. No hum over an orbiting flight.
     let miningHum = null;
-    if (!aboard && life.miningActive) {
+    if (!aboard && life?.miningActive && outside) {
       const d = Math.hypot(outside.camp.x - controls.pos.x, outside.camp.z - controls.pos.z);
       if (d <= 46) {
         miningHum = { x: outside.camp.x, y: outside.camp.y + 2, z: outside.camp.z, active: true, dist: d };
@@ -7266,7 +7799,7 @@ function loop(now) {
     // (or the cavity's sun-derived resonance) for the rest, and silent beyond
     // the voice's own range. No hum over an orbiting flight.
     const landmarkHums = {};
-    if (!aboard) {
+    if (!aboard && outside) {
       const humCtx = { windSwell: life?.windSwellT ?? 0 };
       for (const lm of outside.landmarks) {
         const { hum, obj } = lm;
@@ -7294,7 +7827,7 @@ function loop(now) {
       coreMode: starship?.coreMode ?? 'NOMINAL',
       aboard,
       sun: sunNow(),
-      gust: clamp((life.windSwellT ?? 0) / 2.2, 0, 1),
+      gust: clamp((life?.windSwellT ?? 0) / 2.2, 0, 1),
       jetting: controls.jetting,
       riding: controls.mode === 'ride',
       listening: !ui.synthModal.hidden || (skySong?.level ?? 0) > .03 || intro.hush,

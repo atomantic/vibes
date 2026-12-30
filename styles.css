@@ -1623,6 +1623,15 @@ body.title-open .fps {
 #titleName { margin: 16px 0; line-height: 0; filter: drop-shadow(0 6px 18px rgba(9, 7, 16, 0.65)); }
 #titleName svg { width: min(100%, 420px); height: auto; display: block; }
 .title-status { margin: 0 0 18px; font: 500 clamp(15px,1.25vw,19px)/1.5 var(--font-sans); color: var(--text); text-wrap: balance; }
+.title-status.launch-error {
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 107, 139, 0.55);
+  border-left: 3px solid #ff6b8b;
+  border-radius: 4px;
+  background: rgba(29, 15, 42, 0.92);
+  color: #ffd6e0;
+  max-width: 520px;
+}
 .title-storage-note {
   margin: -4px 0 14px;
   padding: 8px 12px;

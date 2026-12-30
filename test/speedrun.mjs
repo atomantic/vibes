@@ -476,21 +476,59 @@ async function main() {
       if (!titleReady) {
         throw new Error(`Post-speedrun reload timed out waiting for Title screen within ${Math.round((Date.now() - reloadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
       }
-      const restoredEval = await guard(cdp.send('Runtime.evaluate', {
+      const titleStorageEval = await guard(cdp.send('Runtime.evaluate', {
         expression: `JSON.stringify({
-          expedition: window.__lilac.codex._expedition,
-          zone: window.__lilac.codex.zones.has('outdoors'),
-          baseItems: window.__lilac.baseBuild.items.length,
+          baseLoaded: Boolean(window.__lilac.baseBuild),
           codexRaw: localStorage.getItem(${JSON.stringify(CODEX_KEY)}),
           baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
         })`,
         returnByValue: true,
       }));
+      const titleStorage = JSON.parse(titleStorageEval.result?.value || 'null');
+      const titlePreserved = titleStorage && !titleStorage.baseLoaded &&
+        titleStorage.codexRaw === SEEDED_STORAGE.codex && titleStorage.baseRaw === SEEDED_STORAGE.base;
+      recordCheck({ name: 'debug reload leaves exact saved records untouched on lazy Title', ok: Boolean(titlePreserved), detail: titlePreserved ? undefined : JSON.stringify(titleStorage) });
+      await guard(cdp.send('Runtime.evaluate', {
+        expression: "document.getElementById('titleContinue').click()",
+        returnByValue: true,
+      }));
+      const continueStart = Date.now();
+      let continued = false;
+      while (Date.now() - continueStart < LOAD_MS) {
+        const res = await guard(cdp.send('Runtime.evaluate', {
+          expression: 'Boolean(window.__lilac && !window.__lilac.menu.titleOpen && window.__lilac.baseBuild)',
+          returnByValue: true,
+        }));
+        if (res.result?.value) { continued = true; break; }
+        if (pageErrors.length) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (!continued) throw new Error('Post-speedrun Continue did not restore the saved base');
+      const restoredEval = await guard(cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const l = window.__lilac;
+          const beacon = l.baseBuild.items[0];
+          const { x, y, z } = beacon.pos;
+          return JSON.stringify({
+            expedition: l.codex._expedition,
+            zone: l.codex.zones.has('outdoors'),
+            baseItems: l.baseBuild.items.length,
+            kind: beacon.kind, x, y, z, meshY: beacon.mesh.position.y,
+            terrainY: Math.max(l.groundHeight(x, z), l.outside.mesaTop(x, z) ?? -Infinity),
+            baseRaw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+          });
+        })()`,
+        returnByValue: true,
+      }));
       const restored = JSON.parse(restoredEval.result?.value || 'null');
       const reloadRestored = Boolean(restored) && restored.expedition === 'issue-341-preserved' && restored.zone && restored.baseItems === 1 &&
-        restored.codexRaw === SEEDED_STORAGE.codex && restored.baseRaw === SEEDED_STORAGE.base;
+        restored.baseRaw === SEEDED_STORAGE.base;
+      const legacyGrounded = Boolean(restored) && restored.kind === 'beacon' && restored.x === 3.25 && restored.z === -4.5 &&
+        Number.isFinite(restored.terrainY) && Math.abs(restored.terrainY) > 0.01 &&
+        Math.abs(restored.y - restored.terrainY) < 0.01 && Math.abs(restored.meshY - restored.terrainY) < 0.01;
+      recordCheck({ name: 'Continue restores legacy base tech missing y on published terrain', ok: legacyGrounded, detail: legacyGrounded ? undefined : JSON.stringify(restored) });
       recordCheck({ name: 'debug reload restores the original expedition and deployed tech', ok: reloadRestored, detail: reloadRestored ? undefined : JSON.stringify(restored) });
-      if (!reloadRestored) {
+      if (!reloadRestored || !legacyGrounded || !titlePreserved) {
         recordCheck({ name: 'debug reload resumes expedition and deployed tech persistence', ok: false, detail: 'saved records were not restored' });
       } else {
         const resumedEval = await guard(cdp.send('Runtime.evaluate', {

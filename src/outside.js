@@ -11,14 +11,12 @@ import { scheduleInkEdges } from './glbLoader.js';
 import { createMaterialRegistry } from './materials.js';
 import { LANDMARKS } from './landmarks.js';
 import { GEAR_EXCLUSIONS } from './gearSites.js';
-import { FRONTIER_EXCLUSIONS } from './worldData.js';
+import { FRONTIER_EXCLUSIONS, PAD } from './worldData.js';
 import { createFieldBaker, createFieldUniforms, tintGround, growCluster, crystalMaterial, bedrock } from './field.js';
 import { LAGOON, distToRoad as distToRoadPath, groundHeight } from './fieldCore.js';
 import { paintRidges } from './horizon.js';
 
-export { groundHeight };
-
-export const PAD = { x: -4, z: -33, top: -2.25, r: 9 };
+export { groundHeight, PAD };
 
 export const LANDMARK_FAR_STEP = 1 / 15 - 1e-4;
 export const LANDMARK_OFF_STEP = 1 / 6 - 1e-4;

@@ -1,5 +1,5 @@
 // Regression tests for cold-startup lazy loading, GLB deferral, and async incremental ink edges.
-import { registerThreeLoader } from './helpers.mjs';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 registerThreeLoader();
 
 import assert from 'node:assert/strict';
@@ -105,6 +105,17 @@ function collectStaticGraph(entryRel) {
     'src/vehicles.js',
     'src/speeder.js',
     'src/surfaceFlight.js',
+    // Deferred surface world, vehicle, and toy modules (loaded via ensureSurfaceWorld / ensureOrbital)
+    'src/outside.js',
+    'src/field.js',
+    'src/fieldCore.js',
+    'src/horizon.js',
+    'src/life.js',
+    'src/ship.js',
+    'src/shipDetail.js',
+    'src/shipHull.js',
+    'src/rover.js',
+    'src/toys.js',
     // Deferred expedition-only world, HUD & gameplay modules (loaded via ensureExpeditionReady)
     'src/expeditionModules.js',
     'src/builder.js',
@@ -112,16 +123,11 @@ function collectStaticGraph(entryRel) {
     'src/room.js',
     'src/hallway.js',
     'src/annex.js',
-    'src/ship.js',
-    'src/rover.js',
-    'src/outside.js',
     'src/post.js',
     'src/controls.js',
     'src/ui.js',
     'src/screens.js',
     'src/interact.js',
-    'src/life.js',
-    'src/toys.js',
     'src/sunShadow.js',
     'src/player.js',
     'src/kitHud.js',
@@ -136,6 +142,24 @@ function collectStaticGraph(entryRel) {
     graph.size <= 30,
     `Expected trimmed title-first static local boot graph <= 30 files, got ${graph.size}`,
   );
+  const expeditionGraph = collectStaticGraph('src/expeditionModules.js');
+  for (const rel of [
+    'src/outside.js',
+    'src/field.js',
+    'src/fieldCore.js',
+    'src/horizon.js',
+    'src/life.js',
+    'src/ship.js',
+    'src/shipDetail.js',
+    'src/shipHull.js',
+    'src/rover.js',
+    'src/toys.js',
+  ]) {
+    assert.ok(
+      !expeditionGraph.has(rel),
+      `Expected src/expeditionModules.js static graph to exclude deferred surface module ${rel}`,
+    );
+  }
   assert.match(mainSource, /function ensureExpeditionReady\(\)/, 'main.js exposes idempotent ensureExpeditionReady()');
   assert.match(mainSource, /if \(faulted \|\| contextLost \|\| !expeditionReady\)/, 'startWarmup() does not run before expeditionReady');
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
@@ -541,7 +565,7 @@ function countTypes(root) {
       controls, ui, menu, storage, positionRestore, settings, persisted, speedrunActive,
       fade, firstEntry, intro, dawn, summaryIn, leviathan, deepSpace, sound, canvas, camera,
       ship, starship, outside, pod, playerRig, lastPad, lastZoneId,
-      gear, rover, speeder, shuttle, encounters, exteriorLoaded,
+      gear, rover, speeder, shuttle, encounters, exteriorLoaded, exteriorTerminalError, surfaceWorldLoaded, surfaceWorldTerminalError,
       inShip, nearRover, inOpen, titleSummary, withLastLight, receiverCommand, pip, codex,
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
       switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, ensureSkyRun,
@@ -552,8 +576,9 @@ function countTypes(root) {
       orbs, life, fauna, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
       loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
-      loadOrbital, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
+      loadOrbital, ensureSurfaceWorld, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
+      stopLoop, cancelWarmup, showFault,
       actionLock, TRANSITION_LABELS,
     } = env;
     let navPingedUntil = 0;
@@ -569,7 +594,7 @@ function countTypes(root) {
     ${piece('function takeControls()', '// Other star systems have nowhere to land')}
     ${piece('function openTitle({ initial = false } = {})', '// KSO-R4 shows cyan')}
     ${piece('function resetExpedition()', '// --- spacewalk')}
-    ${piece('function startOperation()', 'function hearSignal(')}
+    ${piece('function reportLaunchFailure(', 'function hearSignal(')}
     ${piece('async function runStartExpedition(kind)', '// Direct jumps that sound like the transit beam')}
     ${piece('function goTo(dest)', 'function getWaypoints()')}
     return {
@@ -587,8 +612,14 @@ function countTypes(root) {
         if ('rover' in patch) rover = patch.rover;
         if ('shuttle' in patch) shuttle = patch.shuttle;
         if ('exteriorLoaded' in patch) exteriorLoaded = patch.exteriorLoaded;
+        if ('exteriorTerminalError' in patch) exteriorTerminalError = patch.exteriorTerminalError;
+        if ('surfaceWorldLoaded' in patch) surfaceWorldLoaded = patch.surfaceWorldLoaded;
+        if ('surfaceWorldTerminalError' in patch) surfaceWorldTerminalError = patch.surfaceWorldTerminalError;
+        if ('faulted' in patch) faulted = patch.faulted;
         if ('fade' in patch) fade = patch.fade;
         if ('firstEntry' in patch) firstEntry = patch.firstEntry;
+        if ('outside' in patch) outside = patch.outside;
+        if ('ensureSurfaceWorld' in patch) ensureSurfaceWorld = patch.ensureSurfaceWorld;
         if ('ensureExterior' in patch) ensureExterior = patch.ensureExterior;
         if ('ensureRealmForPosition' in patch) ensureRealmForPosition = patch.ensureRealmForPosition;
         if ('savedPositionNeedsRealm' in patch) savedPositionNeedsRealm = patch.savedPositionNeedsRealm;
@@ -598,7 +629,7 @@ function countTypes(root) {
         if ('ensureBaseBuild' in patch) ensureBaseBuild = patch.ensureBaseBuild;
         if ('inOpen' in patch) inOpen = patch.inOpen;
       },
-      getState: () => ({ firstEntry, pendingActionGen }),
+      getState: () => ({ firstEntry, pendingActionGen, faulted }),
     };`,
   );
 
@@ -624,9 +655,11 @@ function countTypes(root) {
       titleOpen: true,
       open: false,
       launchBusy: false,
-      showTitle() { this.titleOpen = true; events.push(['showTitle']); },
-      hideTitle() { this.titleOpen = false; events.push(['hideTitle']); },
-      setLaunchBusy(busy) { this.launchBusy = busy; events.push(['setLaunchBusy', busy]); },
+      launchError: '',
+      showTitle() { this.titleOpen = true; this.launchError = ''; events.push(['showTitle']); },
+      hideTitle() { this.titleOpen = false; this.launchError = ''; events.push(['hideTitle']); },
+      setLaunchBusy(busy) { this.launchBusy = busy; if (busy) this.launchError = ''; events.push(['setLaunchBusy', busy]); },
+      setLaunchError(msg = '') { this.launchError = msg; events.push(['setLaunchError', msg]); },
     };
     const env = {
       controls,
@@ -641,7 +674,7 @@ function countTypes(root) {
         clearToasts: () => {},
       },
       menu,
-      storage: { writeLocked: false, removeItem: () => {} },
+      storage: { writeLocked: false, getItem: () => ({ value: null }), removeItem: () => {} },
       positionRestore: { blocked: false },
       settings: { mode: 'walk', shipClass: 'fighter' },
       persisted: {},
@@ -667,6 +700,9 @@ function countTypes(root) {
       rover: null,
       shuttle: null,
       exteriorLoaded: false,
+      exteriorTerminalError: null,
+      surfaceWorldLoaded: true,
+      surfaceWorldTerminalError: null,
       inShip: () => state.inShip,
       nearRover: () => state.nearRover,
       inOpen: () => true,
@@ -731,6 +767,9 @@ function countTypes(root) {
       contextLost: false,
       compiledRealms: new Set(),
       warmRealmForFade: async () => {},
+      stopLoop: () => events.push(['stopLoop']),
+      cancelWarmup: () => events.push(['cancelWarmup']),
+      showFault: (title, err, message) => events.push(['showFault', title, message, err?.message || String(err || '')]),
       kitHud: { preload: async () => null },
       loadWorldMap: async () => null,
       resumeExpedition: () => events.push(['resumeExpedition']),
@@ -744,6 +783,7 @@ function countTypes(root) {
       startFade: (cb) => { events.push(['startFade']); cb(); },
       triggerExteriorAssets: () => {},
       loadOrbital: () => {},
+      ensureSurfaceWorld: async () => {},
       ensureExterior: () => extGate.promise,
       ensureOrbital: async () => {},
       groundHeight: () => 0,
@@ -765,7 +805,7 @@ function countTypes(root) {
       new Set(['bay', 'hall', 'pod', 'camp']),
       introEnabled,
       'solistation-pos',
-      'solistation-base',
+      'solistation-base-v1',
       { pointerLockElement: null },
       env,
     );
@@ -1193,7 +1233,395 @@ function countTypes(root) {
     }
   }
 
-  console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch callbacks guarded by action generation and post-await state');
+  // 9l. Title-visible recovery DOM (not mocked HUD ui.flash):
+  //     - index.html places #titleStatus inside #titleScreen and styles.css keeps #titleScreen/#fault
+  //       visible under body.title-open (unlike HUD #hint/#status which are hidden) and styles .title-status.launch-error.
+  //     - Recoverable ensureSurfaceWorld() failure on Begin Expedition and Last Light renders visible
+  //       #titleStatus.launch-error inside #titleScreen via real Menu.setLaunchError, unlocks buttons, and clears on retry.
+  //     - Terminal rollback failure renders the actual #fault overlay with Reload guidance & focus via
+  //       real bootUi showFaultOverlay(), sets faulted=true, stops loop/warmup, and blocks further launches.
+  {
+    const htmlSource = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    const cssSource = readFileSync(resolve(ROOT, 'styles.css'), 'utf8');
+    const titleStart = htmlSource.indexOf('<div id="titleScreen"');
+    const titleEnd = htmlSource.indexOf('<div id="pauseMenu"', titleStart);
+    assert.ok(titleStart > 0 && titleEnd > titleStart, 'Expected #titleScreen section in index.html');
+    assert.match(
+      htmlSource.slice(titleStart, titleEnd),
+      /id="titleStatus"\s+class="title-status"/,
+      '#titleStatus element must live inside #titleScreen so body.title-open does not hide it',
+    );
+    assert.ok(
+      !htmlSource.includes('id="titleLaunchError"'),
+      'index.html must not keep a duplicate #titleLaunchError element alongside #titleStatus',
+    );
+    assert.match(
+      cssSource,
+      /body\.title-open\s+#app\s*>\s*:not\([^)]*#titleScreen[^)]*#fault[^)]*\)/,
+      'styles.css must keep #titleScreen and #fault visible while body.title-open is active',
+    );
+    assert.match(
+      cssSource,
+      /\.title-status\.launch-error\b/,
+      'styles.css must style .title-status.launch-error for visible title launch recovery',
+    );
+
+    const makeClassList = () => {
+      const set = new Set();
+      return {
+        add(...cls) { for (const c of cls) set.add(c); },
+        remove(...cls) { for (const c of cls) set.delete(c); },
+        contains(c) { return set.has(c); },
+        toggle(c, force) {
+          const on = force === undefined ? !set.has(c) : Boolean(force);
+          if (on) set.add(c); else set.delete(c);
+          return on;
+        },
+      };
+    };
+
+    const createTitleFaultDom = () => {
+      const body = { classList: makeClassList(), style: {} };
+      const byId = Object.create(null);
+      const makeEl = (id, { hidden = false, parent = null, tagName = 'DIV' } = {}) => {
+        const el = {
+          id,
+          tagName,
+          hidden,
+          disabled: false,
+          textContent: '',
+          innerHTML: '',
+          value: '',
+          scrollTop: 0,
+          dataset: {},
+          style: {},
+          classList: makeClassList(),
+          attributes: Object.create(null),
+          children: [],
+          listeners: Object.create(null),
+          parentNode: parent,
+          offsetParent: hidden ? null : body,
+          addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+          removeEventListener() {},
+          setAttribute(k, v) { this.attributes[k] = String(v); },
+          removeAttribute(k) { delete this.attributes[k]; },
+          hasAttribute(k) { return k in this.attributes; },
+          matches: () => false,
+          closest: () => null,
+          checkVisibility() { return !this.hidden; },
+          querySelector: (sel) => (sel === '#titleOperation span' ? opSpan : null),
+          querySelectorAll() { return this.children; },
+          contains(target) {
+            let cur = target;
+            while (cur) {
+              if (cur === this) return true;
+              cur = cur.parentNode || null;
+            }
+            return false;
+          },
+          focus() { doc.activeElement = this; },
+        };
+        if (parent) parent.children.push(el);
+        if (id) byId[id] = el;
+        return el;
+      };
+
+      const titleScreen = makeEl('titleScreen', { hidden: true });
+      const titleStatus = makeEl('titleStatus', { parent: titleScreen });
+      const titleStorageNote = makeEl('titleStorageNote', { hidden: true, parent: titleScreen });
+      const titleStorageBadge = makeEl('titleStorageBadge', { parent: titleScreen });
+      const titleContinue = makeEl('titleContinue', { hidden: true, parent: titleScreen, tagName: 'BUTTON' });
+      const titleNew = makeEl('titleNew', { parent: titleScreen, tagName: 'BUTTON' });
+      const titleOperation = makeEl('titleOperation', { parent: titleScreen, tagName: 'BUTTON' });
+      const opSpan = makeEl('', { parent: titleOperation, tagName: 'SPAN' });
+      const titleReplay = makeEl('titleReplay', { hidden: true, parent: titleScreen, tagName: 'BUTTON' });
+      const pauseMenu = makeEl('pauseMenu', { hidden: true });
+      const loading = makeEl('loading', { hidden: true });
+      const fault = makeEl('fault', { hidden: true });
+      const faultTitle = makeEl('faultTitle', { parent: fault });
+      const faultMessage = makeEl('faultMessage', { parent: fault });
+      const faultDetail = makeEl('faultDetail', { parent: fault });
+      const faultReload = makeEl('faultReload', { parent: fault, tagName: 'BUTTON' });
+      const faultCopy = makeEl('faultCopy', { parent: fault, tagName: 'BUTTON' });
+
+      const doc = {
+        body,
+        activeElement: body,
+        documentElement: { requestFullscreen: null },
+        getElementById: (id) => byId[id] || null,
+        querySelector: (sel) => (sel === '#titleOperation span' ? opSpan : null),
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      return {
+        doc,
+        body,
+        els: {
+          titleScreen, titleStatus, titleStorageNote, titleStorageBadge,
+          titleContinue, titleNew, titleOperation, titleReplay, pauseMenu, loading,
+          fault, faultTitle, faultMessage, faultDetail, faultReload, faultCopy,
+        },
+      };
+    };
+
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevMatchMedia = globalThis.matchMedia;
+    const prevNavigator = globalThis.navigator;
+    const dom = createTitleFaultDom();
+    globalThis.document = dom.doc;
+    globalThis.window = {
+      __solistationFaultActionsBound: true,
+      addEventListener() {},
+      removeEventListener() {},
+      innerWidth: 1280,
+      innerHeight: 720,
+      devicePixelRatio: 1,
+    };
+    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { maxTouchPoints: 0, userAgent: 'node-test' },
+    });
+
+    try {
+      const { Menu } = await import('../src/menu.js');
+      const { showFaultOverlay } = await import('../src/bootUi.js');
+
+      const makeRealDomScenario = (overrides = {}) => {
+        const realMenu = new Menu({
+          onStart() {},
+          onOperation() {},
+          onResume() {},
+          onSettings() {},
+          onCodex() {},
+          onReceiver() {},
+          onPack() {},
+          onSynth() {},
+          onPhoto() {},
+          onBay() {},
+          onTitle() {},
+        });
+        realMenu.showTitle(null);
+        dom.els.fault.hidden = true;
+        dom.els.faultTitle.textContent = '';
+        dom.els.faultMessage.textContent = '';
+        dom.els.faultDetail.textContent = '';
+        let h;
+        h = makeHarness({
+          menu: realMenu,
+          outside: null,
+          surfaceWorldLoaded: false,
+          showFault: (title, err, message) => {
+            showFaultOverlay(title, err?.message || String(err || ''), message);
+          },
+          ...overrides,
+        });
+        return { h, realMenu };
+      };
+
+      // 9l-1: Recoverable Begin Expedition failure renders visible #titleStatus.launch-error inside #titleScreen
+      // while body.title-open is active, unlocks buttons, and clears on successful retry.
+      {
+        let attempts = 0;
+        let scenario;
+        scenario = makeRealDomScenario({
+          ensureSurfaceWorld: async () => {
+            attempts++;
+            if (attempts === 1) throw new Error('Simulated surface module import failure');
+            scenario.h.api.setEnv({
+              outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+              surfaceWorldLoaded: true,
+            });
+          },
+        });
+        const first = await scenario.h.api.startExpedition('new');
+        assert.equal(first, false, 'Failed ensureSurfaceWorld must abort expedition launch');
+        assert.equal(dom.els.titleScreen.hidden, false, 'Title screen must stay visible after recoverable launch failure');
+        assert.equal(dom.body.classList.contains('title-open'), true, 'body.title-open remains active while title is open');
+        assert.equal(dom.els.titleNew.disabled, false, 'Launch buttons must unlock after failed ensureSurfaceWorld');
+        assert.equal(dom.els.titleStatus.hidden, false, 'Title-owned #titleStatus must stay visible on recoverable failure');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true, '#titleStatus must carry .launch-error on failure');
+        assert.ok(
+          dom.els.titleScreen.contains(dom.els.titleStatus),
+          '#titleStatus must be rendered inside #titleScreen (not HUD #hint/#status)',
+        );
+        assert.match(dom.els.titleStatus.textContent, /Could not load surface world — try again\./);
+        assert.equal(dom.els.fault.hidden, true, 'Recoverable failure must not show fatal #fault overlay');
+        assert.ok(
+          !scenario.h.events.some(([k]) => k === 'flash'),
+          'Title launch failure must not rely on hidden HUD ui.flash while title is open',
+        );
+
+        const retry = await scenario.h.api.startExpedition('new');
+        assert.equal(retry, true, 'Retry after failed ensureSurfaceWorld must succeed once ActionLock is released');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false, 'Successful retry must clear .launch-error on #titleStatus');
+        assert.doesNotMatch(dom.els.titleStatus.textContent, /Could not load surface world/);
+        assert.equal(dom.els.titleScreen.hidden, true, 'Retry must hide title screen and enter expedition');
+        assert.equal(dom.body.classList.contains('title-open'), false, 'body.title-open clears on expedition entry');
+        assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
+      }
+
+      // Legacy base rows pre-date saved y. The surface must publish before
+      // BaseBuilder's constructor reads them, including a retry after failed mount.
+      {
+        const { BaseBuilder } = await import('../src/baseBuild.js');
+        const saved = JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]);
+        const prevStorage = globalThis.localStorage;
+        mockLocalStorage();
+        localStorage.setItem('solistation-base-v1', saved);
+        let attempts = 0, mounts = 0, terrain = null, builder = null;
+        let scenario;
+        try {
+          scenario = makeRealDomScenario({
+            storage: { writeLocked: false, getItem: key => ({ value: localStorage.getItem(key) }), removeItem: key => localStorage.removeItem(key) },
+            ensureSurfaceWorld: async () => {
+              attempts++;
+              if (attempts === 1) throw new Error('Simulated pre-terrain surface failure');
+              terrain = () => -2.75;
+              scenario.h.api.setEnv({ surfaceWorldLoaded: true, outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] } });
+            },
+            ensureBaseBuild: async () => {
+              assert.ok(terrain, 'Saved-base hydration cannot run before surface publication');
+              if (!builder) {
+                mounts++;
+                builder = new BaseBuilder(new THREE.Scene(), { ground: terrain });
+              }
+              return builder;
+            },
+            loadPosition: () => {
+              assert.equal(builder?.items.length, 1, 'Saved base must mount before position validation');
+              assert.equal(builder.items[0].pos.y, -2.75, 'Legacy y is evaluated from published terrain');
+              return { pos: new THREE.Vector3(5, -2.75, -4), yaw: 0, pitch: 0 };
+            },
+          });
+          assert.equal(await scenario.h.api.startExpedition('continue'), false);
+          assert.equal(mounts, 0, 'Recoverable surface failure mounts no provisional base');
+          assert.equal(scenario.h.events.some(([event]) => event === 'teleport' || event === 'reset'), false);
+          assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true);
+          assert.equal(localStorage.getItem('solistation-base-v1'), saved);
+          assert.equal(await scenario.h.api.startExpedition('continue'), true);
+          assert.equal(mounts, 1);
+          assert.equal(builder.items.length, 1);
+          assert.equal(builder.items[0].mesh.position.y, -2.75);
+          assert.equal(scenario.h.events.filter(([event]) => event === 'teleport').length, 1);
+          assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false);
+          assert.equal(dom.els.titleScreen.hidden, true);
+          assert.equal(localStorage.getItem('solistation-base-v1'), saved, 'Hydration is read-only');
+        } finally {
+          globalThis.localStorage = prevStorage;
+        }
+      }
+
+      // A partial constructor failure cannot be retried on the same page.
+      {
+        let attempts = 0;
+        const scenario = makeRealDomScenario({
+          storage: { writeLocked: false, getItem: () => ({ value: '[{"kind":"beacon"}]' }), removeItem() {} },
+          surfaceWorldLoaded: true,
+          ensureBaseBuild: async () => {
+            attempts++;
+            throw Object.assign(new Error('Simulated partial base constructor'), { baseMountPartial: true });
+          },
+        });
+        assert.equal(await scenario.h.api.startExpedition('continue'), false);
+        assert.equal(scenario.h.api.getState().faulted, true);
+        assert.equal(dom.els.fault.hidden, false);
+        assert.match(dom.els.faultTitle.textContent, /Saved base failed to initialize/);
+        assert.equal(scenario.h.events.some(([event]) => event === 'teleport' || event === 'reset'), false);
+        assert.equal(await scenario.h.api.startExpedition('continue'), undefined);
+        assert.equal(attempts, 1);
+      }
+
+      // 9l-2: Recoverable Last Light (startOperation) failure renders visible #titleStatus.launch-error and allows retry.
+      {
+        let attempts = 0;
+        let scenario;
+        scenario = makeRealDomScenario({
+          gear: null,
+          ensureSurfaceWorld: async () => {
+            attempts++;
+            if (attempts === 1) throw new Error('Simulated Last Light surface failure');
+            scenario.h.api.setEnv({
+              outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+              surfaceWorldLoaded: true,
+            });
+          },
+          ensureExterior: async () => {
+            scenario.h.api.setEnv({
+              gear: { caches: [{ gear: 'blaster', x: 10, z: -12 }] },
+              exteriorLoaded: true,
+            });
+          },
+        });
+        await scenario.h.api.startOperation();
+        assert.equal(dom.els.titleScreen.hidden, false, 'Title screen must stay visible after Last Light surface failure');
+        assert.equal(dom.els.titleOperation.disabled, false, 'Last Light button must unlock for retry');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true, 'Last Light failure must flag #titleStatus.launch-error');
+        assert.match(dom.els.titleStatus.textContent, /Could not load surface world — try again\./);
+        assert.equal(dom.els.fault.hidden, true, 'Recoverable Last Light failure must not show #fault');
+
+        await scenario.h.api.startOperation();
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false, 'Last Light retry clears .launch-error on #titleStatus');
+        assert.doesNotMatch(dom.els.titleStatus.textContent, /Could not load surface world/);
+        assert.equal(dom.els.titleScreen.hidden, true, 'Last Light retry enters world');
+        assert.equal(attempts, 2, 'Expected 2 Last Light surface load attempts');
+      }
+
+      // 9l-3: Terminal surface-world rollback failure from Begin Expedition shows real #fault overlay with Reload.
+      {
+        let termAttempts = 0;
+        let scenario;
+        scenario = makeRealDomScenario({
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, // stale outside must still be gated by surfaceWorldLoaded=false
+          surfaceWorldLoaded: false,
+          ensureSurfaceWorld: async () => {
+            termAttempts++;
+            const err = new Error('Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.');
+            scenario.h.api.setEnv({ surfaceWorldTerminalError: err, surfaceWorldLoaded: false, outside: null });
+            throw err;
+          },
+        });
+        assert.equal(await scenario.h.api.startExpedition('new'), false, 'Terminal ensureSurfaceWorld failure must abort launch');
+        assert.equal(termAttempts, 1, 'surfaceWorldLoaded=false must not bypass ensureSurfaceWorld');
+        assert.equal(scenario.h.api.getState().faulted, true, 'Terminal rollback failure must set faulted=true');
+        assert.equal(dom.els.fault.hidden, false, 'Terminal rollback failure must display actual #fault overlay');
+        assert.match(dom.els.faultTitle.textContent, /Surface world failed to initialize/);
+        assert.match(dom.els.faultMessage.textContent, /Reload Vibes to try again/i);
+        assert.equal(dom.els.faultReload.hidden, false, '#faultReload button must be visible');
+        assert.equal(dom.doc.activeElement, dom.els.faultReload, '#faultReload must receive focus on terminal fault');
+        assert.ok(scenario.h.events.some(([k]) => k === 'stopLoop'), 'Terminal rollback fault must stop simulation loop');
+        assert.ok(scenario.h.events.some(([k]) => k === 'cancelWarmup'), 'Terminal rollback fault must cancel warmup');
+        // Subsequent launch attempts while faulted must be blocked.
+        assert.equal(await scenario.h.api.startExpedition('new'), undefined, 'Faulted state blocks subsequent launch attempts');
+        assert.equal(termAttempts, 1, 'Faulted state must not re-invoke ensureSurfaceWorld');
+      }
+
+      // 9l-4: Terminal surface-world rollback failure from Last Light (startOperation) also shows real #fault overlay with Reload.
+      {
+        let scenario;
+        scenario = makeRealDomScenario({
+          ensureSurfaceWorld: async () => {
+            const err = new Error('Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.');
+            scenario.h.api.setEnv({ surfaceWorldTerminalError: err, surfaceWorldLoaded: false, outside: null });
+            throw err;
+          },
+        });
+        await scenario.h.api.startOperation();
+        assert.equal(scenario.h.api.getState().faulted, true, 'Terminal Last Light failure must set faulted=true');
+        assert.equal(dom.els.fault.hidden, false, 'Terminal Last Light failure must display actual #fault overlay');
+        assert.match(dom.els.faultMessage.textContent, /Reload Vibes to try again/i);
+        assert.equal(dom.doc.activeElement, dom.els.faultReload, 'Terminal Last Light fault must focus #faultReload');
+      }
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.matchMedia = prevMatchMedia;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNavigator });
+    }
+  }
+
+  console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch/surface-world callbacks guarded by action generation and post-await state');
 }
 
 // 10. Atomic exterior readiness gate: post-publish sync throw rolls back readiness, disposes newly
@@ -1772,7 +2200,351 @@ function countTypes(root) {
   }
 }
 
-// 13. Title-first recovery contracts: explicit expeditionBuildState (safe retry only before
+// 13. Atomic surface-world readiness gate: earlier buildOutside failure, mid-mount installation
+//     failure after buildOutside, post-publish sync throw, and terminal rollback failure all leave
+//     no partial world or duplicate ship/rover roots and retry cleanly (or fail closed terminally).
+{
+  assert.match(mainSource, /const surfaceWorldLoader = createModuleLoader\(/, 'ensureSurfaceWorld must use shared createModuleLoader');
+  assert.match(mainSource, /\(\) => \(surfaceWorldLoaded \? surfaceWorldBundle\(\) : null\)/, 'surfaceWorldLoader must gate cache hits on surfaceWorldLoaded');
+  const loaderStart = mainSource.indexOf('function createLazyLoader(');
+  const loaderEnd = mainSource.indexOf('\n}', loaderStart);
+  assert.ok(loaderStart >= 0 && loaderEnd > loaderStart, 'Expected createLazyLoader helper in src/main.js');
+  const createLazyLoader = new Function(`${mainSource.slice(loaderStart, loaderEnd + 2)}\nreturn createLazyLoader;`)();
+
+  const swStart = mainSource.indexOf('async function runStagedSurfaceWorldMount(');
+  const swEnd = mainSource.indexOf('\nconst surfaceWorldBundle =', swStart);
+  assert.ok(swStart >= 0 && swEnd > swStart, 'Expected runStagedSurfaceWorldMount helper in src/main.js');
+  const runStagedSurfaceWorldMount = new Function(`${mainSource.slice(swStart, swEnd)}\nreturn runStagedSurfaceWorldMount;`)();
+
+  const { buildRover } = await import('../src/rover.js');
+  const makeMats = () => {
+    const m = (color = 0x9999aa) => new THREE.MeshBasicMaterial({ color });
+    return new Proxy({ screens: [m(0x33ccff), m(0x33ffcc), m(0xffcc33)] }, {
+      get(target, prop) {
+        if (!(prop in target)) target[prop] = m();
+        return target[prop];
+      },
+    });
+  };
+  const makeLightPool = () => ({
+    descriptors: new Set(),
+    register(desc) { this.descriptors.add(desc); return desc; },
+    unregister(desc) { this.descriptors.delete(desc); },
+  });
+
+  // 13a. Earlier buildOutside failure after real buildShip + buildRover mount must roll back
+  //      attached ship/rover roots and lightPool descriptors so retry never duplicates roots.
+  {
+    const scene = new THREE.Scene();
+    const roomGroup = new THREE.Group();
+    roomGroup.name = 'roomGroup';
+    scene.add(roomGroup);
+
+    const mats = makeMats();
+    const lightPool = makeLightPool();
+    const baseDesc = { id: 'station-light' };
+    lightPool.register(baseDesc);
+
+    let outside = null;
+    let ship = null;
+    let roverParts = null;
+    let surfaceWorldLoaded = false;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { outside, ship, roverParts } : null),
+      async () => {
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          sharedMaterials: Object.values(mats),
+          lightPool,
+          stage: async () => {
+            const nextShip = buildShip(scene, {
+              builder: new Builder(), mats, rng: rng(2024), autoLoad: false, lightPool,
+            }, new THREE.Vector3(0, 0, 0));
+            const nextRoverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
+            assert.ok(scene.children.includes(nextShip.group), 'buildShip attaches ship root to scene');
+            assert.ok(scene.children.includes(nextRoverParts.group), 'buildRover attaches rover root to scene');
+            if (attempts === 1) {
+              throw new Error('Simulated buildOutside failure after ship and rover attached');
+            }
+            const nextOutside = { group: new THREE.Group(), skyRig: new THREE.Group() };
+            nextOutside.group.name = 'outsideGroup';
+            scene.add(nextOutside.group, nextOutside.skyRig);
+            return { ship: nextShip, roverParts: nextRoverParts, outside: nextOutside };
+          },
+          publish: (staged) => {
+            ({ ship, roverParts, outside } = staged);
+          },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => {
+            ship = roverParts = outside = null;
+            surfaceWorldLoaded = false;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Simulated buildOutside failure after ship and rover attached/);
+    assert.equal(surfaceWorldLoaded, false, 'Earlier buildOutside failure must keep surfaceWorldLoaded false');
+    assert.equal(outside, null, 'Earlier buildOutside failure must keep outside null');
+    assert.equal(ship, null, 'Earlier buildOutside failure must keep ship null');
+    assert.equal(roverParts, null, 'Earlier buildOutside failure must keep roverParts null');
+    assert.deepEqual(scene.children, [roomGroup], 'Rollback must remove attached ship and rover roots from scene');
+    assert.deepEqual([...lightPool.descriptors], [baseDesc], 'Rollback must unregister ship/rover lightPool descriptors');
+
+    const bundle = await loader();
+    assert.equal(attempts, 2, 'Retry must re-run surface world loader');
+    assert.equal(surfaceWorldLoaded, true, 'Retry must mark surfaceWorldLoaded true');
+    assert.ok(bundle.ship && bundle.roverParts && bundle.outside, 'Retry must publish full surface bundle');
+    const shipCount = scene.children.filter((c) => c === bundle.ship.group).length;
+    const roverCount = scene.children.filter((c) => c === bundle.roverParts.group).length;
+    assert.equal(shipCount, 1, 'Retry must mount exactly 1 ship root');
+    assert.equal(roverCount, 1, 'Retry must mount exactly 1 rover root');
+    assert.equal(
+      scene.children.length,
+      1 + 1 + (bundle.roverParts.dustMesh ? 2 : 1) + 2,
+      'Retry must mount exact single-copy scene roots with zero duplicates from failed attempt',
+    );
+  }
+
+  // 13b. Mid-mount failure AFTER buildOutside + pod.setSurface + props.finish + controls/interactables
+  //      must NOT leave outside truthy, must roll back pod survey/controls/interactables/shadowMap,
+  //      and must retry cleanly instead of bypassing load.
+  {
+    const scene = new THREE.Scene();
+    const podHolo = new THREE.Group();
+    const podSurvey = new THREE.Group();
+    podHolo.add(podSurvey);
+    scene.add(podHolo);
+
+    const baseAllowed = [{ zone: 'bay' }, { zone: 'pod' }];
+    const controls = {
+      allowed: [...baseAllowed],
+      obstacles: [{ id: 'room-obs' }],
+      mesaTop: undefined,
+      _obstacleIndex: { cached: true },
+    };
+    const interactables = { items: [{ id: 'door-bay' }], add(it) { this.items.push(it); } };
+    const things = new Map([['door-bay', interactables.items[0]]]);
+    const renderer = { shadowMap: { enabled: false, type: 0 } };
+    const pip = { life: null };
+    const intro = { life: null };
+    const dawn = { finale: null };
+    const ui = { _synthRef: null, bindSynth(s) { this._synthRef = s; } };
+
+    let stagedGeoDisposed = 0;
+    let stagedMatDisposed = 0;
+    let stagedTexDisposed = 0;
+    let outside = null;
+    let life = null;
+    let surfaceWorldLoaded = false;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { outside, life } : null),
+      async () => {
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          controls,
+          interactables,
+          things,
+          renderer,
+          stage: async () => {
+            const nextOutside = { group: new THREE.Group(), skyRig: new THREE.Group(), mesaTop: () => 4 };
+            const terrainGeo = new THREE.BoxGeometry(1, 1, 1);
+            const terrainTex = new THREE.DataTexture(new Uint8Array([1, 2, 3, 255]), 1, 1);
+            const terrainMat = new THREE.MeshBasicMaterial({ map: terrainTex });
+            terrainGeo.dispose = () => { stagedGeoDisposed++; };
+            terrainMat.dispose = () => { stagedMatDisposed++; };
+            terrainTex.dispose = () => { stagedTexDisposed++; };
+            nextOutside.group.add(new THREE.Mesh(terrainGeo, terrainMat));
+            scene.add(nextOutside.group, nextOutside.skyRig);
+
+            // Simulate pod.setSurface(nextOutside) adding meshes to existing podSurvey group
+            podSurvey.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshBasicMaterial()));
+            // Simulate props.finish(scene)
+            const nextProps = new THREE.Group();
+            scene.add(nextProps);
+            // Simulate SunShadow mutating renderer.shadowMap
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFShadowMap;
+            // Simulate controls.allowed unshift + push, obstacles push, mesaTop assignment
+            controls.allowed.unshift({ zone: 'ship-cabin' });
+            controls.allowed.push({ zone: 'miningCamp' }, { all: true, zone: 'outdoors' });
+            controls.obstacles.push({ id: 'ship-obs' }, { id: 'mesa-obs' });
+            controls.mesaTop = nextOutside.mesaTop;
+            // Simulate registerSurfaceInteractables
+            const item = { id: 'miningRig' };
+            interactables.add(item);
+            things.set(item.id, item);
+
+            if (attempts === 1) {
+              throw new Error('Simulated mid-mount failure during LivingWorld/toys/interactables');
+            }
+            return { outside: nextOutside, life: { id: 'life' }, synth: { id: 'synth' }, finale: { id: 'finale' } };
+          },
+          publish: (staged) => {
+            ({ outside, life } = staged);
+            pip.life = life;
+            intro.life = life;
+            dawn.finale = staged.finale;
+            ui.bindSynth(staged.synth);
+          },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => {
+            outside = life = null;
+            pip.life = null;
+            intro.life = null;
+            dawn.finale = null;
+            ui.bindSynth(null);
+            surfaceWorldLoaded = false;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Simulated mid-mount failure during LivingWorld\/toys\/interactables/);
+    assert.equal(surfaceWorldLoaded, false, 'Mid-mount failure must keep surfaceWorldLoaded false');
+    assert.equal(outside, null, 'Mid-mount failure must NOT leave outside truthy');
+    assert.deepEqual(scene.children, [podHolo], 'Mid-mount failure must remove staged outside/props from scene');
+    assert.equal(podSurvey.children.length, 0, 'Mid-mount failure must remove pod.setSurface meshes from podSurvey');
+    assert.equal(stagedGeoDisposed, 1, 'Staged terrain geometry must be disposed on rollback');
+    assert.equal(stagedMatDisposed, 1, 'Staged terrain material must be disposed on rollback');
+    assert.equal(stagedTexDisposed, 1, 'Staged terrain texture must be disposed on rollback');
+    assert.deepEqual(controls.allowed, baseAllowed, 'controls.allowed must roll back both unshifted and pushed entries');
+    assert.deepEqual(controls.obstacles, [{ id: 'room-obs' }], 'controls.obstacles must roll back');
+    assert.equal(controls.mesaTop, undefined, 'controls.mesaTop must roll back');
+    assert.equal(controls._obstacleIndex, null, 'controls._obstacleIndex must be invalidated on rollback');
+    assert.deepEqual(interactables.items.map((i) => i.id), ['door-bay'], 'interactables.items must roll back');
+    assert.deepEqual([...things.keys()], ['door-bay'], 'things map must roll back');
+    assert.equal(renderer.shadowMap.enabled, false, 'renderer.shadowMap.enabled must roll back');
+    assert.equal(renderer.shadowMap.type, 0, 'renderer.shadowMap.type must roll back');
+    assert.equal(pip.life, null);
+    assert.equal(intro.life, null);
+    assert.equal(dawn.finale, null);
+    assert.equal(ui._synthRef, null);
+
+    // Retry must NOT bypass load and must succeed with single-copy state.
+    const bundle = await loader();
+    assert.equal(attempts, 2, 'Retry after mid-mount failure must re-run loader');
+    assert.equal(surfaceWorldLoaded, true);
+    assert.ok(bundle.outside && outside === bundle.outside);
+    assert.equal(podSurvey.children.length, 1, 'Retry populates podSurvey once');
+    assert.equal(controls.allowed.length, baseAllowed.length + 3, 'Retry populates controls.allowed once');
+    assert.equal(controls.obstacles.length, 3, 'Retry populates controls.obstacles once');
+    assert.equal(interactables.items.length, 2, 'Retry registers surface interactables once');
+    const cachedBundle = await loader();
+    assert.equal(cachedBundle.outside, bundle.outside, 'Subsequent call after readiness hits cache');
+    assert.equal(attempts, 2, 'Cached call does not re-run loader');
+  }
+
+  // 13c. Post-publish sync() throw must unpublish outside/refs, restore fog/clearScene/compiledRealms,
+  //      and allow a clean retry.
+  {
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x112233, 0.002);
+    const post = {
+      clearScene: new THREE.Color(0x112233),
+      uniforms: { uAtmoColor: { value: new THREE.Color(0x223344) } },
+    };
+    const toon = { uniforms: { uRimColor: { value: new THREE.Color(0x334455) } } };
+    const compiledRealms = new Set(['surface']);
+
+    let outside = null;
+    let surfaceWorldLoaded = false;
+    let shouldFailSync = true;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { outside } : null),
+      async () => {
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          compiledRealms,
+          post,
+          toon,
+          stage: async () => {
+            const nextOutside = { group: new THREE.Group() };
+            scene.add(nextOutside.group);
+            return { outside: nextOutside };
+          },
+          publish: (staged) => { outside = staged.outside; },
+          sync: () => {
+            scene.fog.color.setHex(0xabcdef);
+            post.clearScene.setHex(0xabcdef);
+            post.uniforms.uAtmoColor.value.setHex(0xfedcba);
+            toon.uniforms.uRimColor.value.setHex(0x654321);
+            compiledRealms.delete('surface');
+            if (shouldFailSync) throw new Error('Simulated post-publish surface sync failure');
+          },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => {
+            outside = null;
+            surfaceWorldLoaded = false;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Simulated post-publish surface sync failure/);
+    assert.equal(surfaceWorldLoaded, false, 'Post-publish sync throw must keep surfaceWorldLoaded false');
+    assert.equal(outside, null, 'Post-publish sync throw must unpublish outside');
+    assert.equal(scene.children.length, 0, 'Post-publish sync throw must remove staged scene children');
+    assert.equal(scene.fog.color.getHex(), 0x112233, 'scene.fog.color must roll back');
+    assert.equal(post.clearScene.getHex(), 0x112233, 'post.clearScene must roll back');
+    assert.equal(post.uniforms.uAtmoColor.value.getHex(), 0x223344, 'post uAtmoColor must roll back');
+    assert.equal(toon.uniforms.uRimColor.value.getHex(), 0x334455, 'toon uRimColor must roll back');
+    assert.ok(compiledRealms.has('surface'), 'compiledRealms must roll back');
+
+    shouldFailSync = false;
+    const bundle = await loader();
+    assert.equal(attempts, 2);
+    assert.equal(surfaceWorldLoaded, true);
+    assert.ok(bundle.outside && outside === bundle.outside);
+  }
+
+  // 13d. If rollback itself throws, fail closed terminally with explicit reload guidance and never return partial world.
+  {
+    const scene = new THREE.Scene();
+    let surfaceWorldLoaded = false;
+    let surfaceWorldTerminalError = null;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { ready: true } : null),
+      async () => {
+        if (surfaceWorldTerminalError) throw surfaceWorldTerminalError;
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          stage: async () => ({ ok: true }),
+          publish: () => {},
+          sync: () => { throw new Error('surface sync exploded'); },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => { throw new Error('surface unpublish exploded'); },
+          onTerminalRollbackError: (terminalErr) => {
+            surfaceWorldLoaded = false;
+            surfaceWorldTerminalError = terminalErr;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Reload Vibes to try again/);
+    assert.equal(surfaceWorldLoaded, false);
+    assert.ok(surfaceWorldTerminalError instanceof Error);
+    await assert.rejects(loader(), /Reload Vibes to try again/);
+    assert.equal(attempts, 1, 'Terminal rollback error must fail closed without re-running mount');
+  }
+
+  console.log('PASS: runStagedSurfaceWorldMount handles buildOutside failure, mid-mount failure, post-publish sync throw, and terminal rollback failure');
+}
+
+// 14. Title-first recovery contracts: explicit expeditionBuildState (safe retry only before
 //     side effects, terminal fault overlay on partial build failure) and early storage/progress
 //     callback guards when stage === 'running' before expeditionReady is true.
 {
@@ -1875,7 +2647,7 @@ function countTypes(root) {
     };
   };
 
-  // 13a. Pre-side-effect import failure resets state to 'idle' so a subsequent retry succeeds cleanly.
+  // 14a. Pre-side-effect import failure resets state to 'idle' so a subsequent retry succeeds cleanly.
   {
     const h = buildRecoveryHarness({
       onLoad: (attempt) => {
@@ -1898,7 +2670,7 @@ function countTypes(root) {
     assert.equal(h.getCounts().buildCalls, 1, 'buildExpeditionWorld ran exactly once');
   }
 
-  // 13b. Post-side-effect build failure transitions terminally to 'failed', shows fault overlay,
+  // 14b. Post-side-effect build failure transitions terminally to 'failed', shows fault overlay,
   //      and refuses subsequent retries so listeners/objects cannot duplicate.
   {
     const h = buildRecoveryHarness({
@@ -1918,7 +2690,7 @@ function countTypes(root) {
     assert.equal(h.getCounts().buildCalls, 1, 'Retry after partial build failure never re-runs buildExpeditionWorld');
   }
 
-  // 13c. Early storage/progress callbacks when stage === 'running' and expeditionReady === false
+  // 14c. Early storage/progress callbacks when stage === 'running' and expeditionReady === false
   //      (both with ui === null and mid-build with ui !== null and pip === null) never throw.
   {
     const h = buildRecoveryHarness({ ui: null, pip: null, intro: null, comms: null });

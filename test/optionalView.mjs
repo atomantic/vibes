@@ -270,7 +270,15 @@ console.log('optionalView: terminal GLB/module failures, visible fallback, healt
     // Required orbital saved-position restoration and persisted base mount
     // intentionally still reject; only the optional background call is safe.
     assert.match(piece('async function ensureRealmForPosition(', '\n}'), /await ensureOrbital\(\)/);
-    assert.match(src, /if \(!speedrunActive && storage\.getItem\(BASE_SAVE_KEY\)\.value\) \{\s*await ensureBaseBuild\(\)/);
+    assert.match(piece('function hasSavedBase()', '\n}'), /return !speedrunActive && Boolean\(storage\.getItem\(BASE_SAVE_KEY\)\.value\)/);
+    assert.match(piece('if (!wantsInitialTitle()) {\n    progress(0.92', '\n  }'), /await ensureSurfaceWorld\(\);[\s\S]*?if \(hasSavedBase\(\)\) await ensureBaseBuild\(\);/);
+    assert.match(piece('async function hydrateSavedBaseForLaunch(', '\n}'), /await ensureBaseBuild\(\);[\s\S]*?catch \(err\)[\s\S]*?return false;/);
+    assert.match(piece('function startOperation()', '\n}'), /hasSavedBase\(\) && !await hydrateSavedBaseForLaunch\(gen, startedFromTitle\)/);
+    assert.match(piece('async function runStartExpedition(', '\n}'), /hasSavedBase\(\) && !await hydrateSavedBaseForLaunch\(gen, startedFromTitle\)/);
+    const requiredBase = new Function('surfaceWorldLoaded', 'surfaceAtFn', 'faulted', 'ensureSurfaceWorld', 'baseBuildLoader',
+      piece('async function ensureBaseBuild()', '\n}') + '\n} return ensureBaseBuild;')(
+      true, () => 1, false, () => assert.fail('surface is already ready'), ensure.BaseBuild);
+    await assert.rejects(requiredBase(), /module missing/);
     await assert.rejects(ensure.Orbital(), /module missing/);
   } finally {
     process.off('unhandledRejection', onUnhandled);
