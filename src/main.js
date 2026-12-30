@@ -21,7 +21,7 @@ import { Controls, FLOW_SECONDS } from './controls.js';
 import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
 import { performPhotoCapture } from './notifications.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
-import { LANDMARK_HUM_DEFS } from './ambientVoices.js';
+import { LANDMARK_HUM_DEFS, buildDuskSkyPayloads } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
 import { ScreenManager, createWorldScreens } from './screens.js';
@@ -1709,21 +1709,37 @@ function syncBuildHud() {
   }
 }
 function toggleBuildMode(force) {
-  if (!controls || controls.frozen || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal()) return;
+  const canUseBuildMode = () => Boolean(
+    controls && !controls.frozen && !fade && !menu?.titleOpen && !menu?.open && !ui?.hasOpenModal(),
+  );
+  if (!canUseBuildMode()) return;
   if (controls.mode !== 'walk' || camera.position.y > SPACE_AT || !inOpen()) {
     if (buildMode?.active) { buildMode.toggle(false); syncBuildHud(); return; }
     ui.flash('Step outside on Serath to enter 3D Build Mode');
     return;
   }
   if (!buildMode) {
+    if (force === false) return;
+    const gen = beginPendingAction();
+    const startGen = expeditionGen;
     ensureBaseBuild().then(() => {
-      if (!buildMode || controls.mode !== 'walk' || !inOpen()) return;
-      buildMode.toggle(force ?? true);
+      if (
+        !buildMode
+        || !isCurrentAction(gen)
+        || isStaleExpeditionAction(startGen)
+        || !canUseBuildMode()
+        || controls.mode !== 'walk'
+        || camera.position.y > SPACE_AT
+        || !inOpen()
+      ) return;
+      const on = buildMode.toggle(force ?? true);
       syncBuildHud();
-      ui.flash('3D Build Mode active · rotate, snap & place structures anywhere on Serath');
+      if (on) ui.flash('3D Build Mode active · rotate, snap & place structures anywhere on Serath');
     }).catch((err) => {
       console.warn('Build Mode load failed:', err);
-      ui.flash('Could not load Build Mode — try again.');
+      if (isCurrentAction(gen) && !isStaleExpeditionAction(startGen) && canUseBuildMode()) {
+        ui.flash('Could not load Build Mode — try again.');
+      }
     });
     return;
   }
@@ -3098,6 +3114,7 @@ function resetExpedition() {
   // cancels any in-flight swell outright.
   life?.swellWind?.(0);
   for (const lm of outside?.landmarks ?? []) lm.obj.reset?.();
+  outside?.landmarkUpdater?.reset();
   parkVehicles();
   photoCount = 0;
   ui?.setPhotoCount?.(0);
@@ -3369,7 +3386,6 @@ async function runStartExpedition(kind) {
     }
     controls.reset();
   }
-  await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
   if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
   menu.hideTitle();
   lastZoneId = null;
@@ -3392,7 +3408,18 @@ async function runStartExpedition(kind) {
   canvas.focus();
   relock();
   ui.setHint(hintText());
+  scheduleExpeditionUiPrefetch(gen);
   return true;
+}
+
+function scheduleExpeditionUiPrefetch(gen) {
+  if (speedrunActive) return;
+  const run = () => {
+    if (speedrunActive || !isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || menu?.titleOpen) return;
+    void Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
+  else setTimeout(run, 0);
 }
 
 function startExpedition(kind) {
@@ -6998,20 +7025,16 @@ function stepSimulation(dt, fadeDt, t) {
   bell?.update(dt, t);
   // Surface landmarks are invisible (and unreachable) while aboard in orbit.
   if (outside?.group.visible) {
-    // Each landmark animates from its own update signature (src/landmarks.js).
-    // Proximity shimmer is derived, never stored and never reset: it breathes
-    // toward the player from the landmark (or its anchor, e.g. the lagoon's
-    // shore-cup dais) out to the landmark's shimmer range.
-    const frame = { t, shimmer: 0, sun: sunNow(), windSwell: life?.windSwellT ?? 0, player: controls?.pos ?? null };
-    for (const lm of outside.landmarks) {
-      frame.shimmer = 0;
-      if (lm.shimmer && controls?.pos) {
-        const at = lm.shimmer.anchor ? lm.obj[lm.shimmer.anchor] : lm.obj;
-        if (at) frame.shimmer = clamp(1 - Math.hypot(at.x - controls.pos.x, at.z - controls.pos.z) / lm.shimmer.range, 0, 1);
-      }
-      const [a, b] = lm.update;
-      lm.obj.update?.(dt, frame[a], frame[b]);
-    }
+    outside.landmarkUpdater.update(dt, {
+      t,
+      sun: sunNow(),
+      windSwell: life?.windSwellT ?? 0,
+      player: controls?.pos ?? null,
+      camera,
+      outdoors: inOpen(),
+    });
+  } else {
+    outside?.landmarkUpdater?.markHidden();
   }
   if (trophies) trophies.update(dt, t, roomGroup.visible);
   finale?.update(dt, t);
@@ -7158,17 +7181,6 @@ function loop(now) {
         miningHum = { x: outside.camp.x, y: outside.camp.y + 2, z: outside.camp.z, active: true, dist: d };
       }
     }
-    // The Ember Comet — a slow ember world crossing the high sky, reading
-    // brighter as the dusk deepens. A derived state from the arc, like the
-    // Lantern Dwarf — no stored hold, and no proximity gate: the whole sky
-    // reads the ember. Not heard while aboard.
-    let cometHum = null;
-    if (!aboard && life?.cosmicSky?.comet && sunNow() < 0.62) {
-      const cs = life.cosmicSky.cometState?.();
-      if (cs?.active && cs.fade > 0.05) {
-        cometHum = { active: true, fade: cs.fade };
-      }
-    }
     // Surface landmark hums (src/landmarks.js), keyed by their voice in
     // ambientVoices.js: always on near a derived landmark, gated on the hold
     // (or the cavity's sun-derived resonance) for the rest, and silent beyond
@@ -7184,17 +7196,14 @@ function loop(now) {
         landmarkHums[hum.key] = { x: obj.x, y: obj.y + hum.y, z: obj.z, active: true, dist: d, ...hum.extra?.(obj, humCtx) };
       }
     }
-    // Dusk shimmer for each sky body: a derived state from the sun (no stored
-    // hold, no proximity gate), faded in as the sun sinks below the body's
-    // threshold. Not heard while aboard.
-    const skyHumPayloads = {};
-    if (!aboard && life?.cosmicSky) {
-      for (const { key, humKey, duskStart, duskSpan } of life.cosmicSky.skyHums) {
-        if (life.cosmicSky[key] && sunNow() < duskStart) {
-          skyHumPayloads[humKey] = { active: true, fade: clamp((duskStart - sunNow()) / duskSpan, 0, 1) };
-        }
-      }
-    }
+    // Dusk shimmer for each sky body + the Ember Comet: derived from sun height
+    // (no stored hold, no proximity gate). Not heard while aboard or indoors.
+    const { cometHum, skyHumPayloads } = buildDuskSkyPayloads({
+      aboard,
+      zone: controls.zone,
+      cosmicSky: life?.cosmicSky,
+      sun: sunNow(),
+    });
     sound.update({
       ...skyHumPayloads,
       zone: controls.zone,

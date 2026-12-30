@@ -447,6 +447,9 @@ export function createAmbientVoice(ctx, def, { out, reverb = null, noise = null 
     oscillators: sources.filter((s) => s.frequency).length,
     fresh: true, // until its first audible update has set its params
     silentSince: null,
+    gainTarget: undefined,
+    gainTc: undefined,
+    paramTargets: new Map(),
   };
 }
 
@@ -457,13 +460,57 @@ export function retireAmbientVoice(voice) {
     try { src.stop(); } catch { /* already stopped */ }
   }
   for (const node of voice.nodes) node.disconnect();
+  voice.paramTargets?.clear();
+  voice.gainTarget = undefined;
+  voice.gainTc = undefined;
 }
 
+export const isOutdoorAudioZone = (zone) => zone === 'outdoors' || zone === 'miningCamp';
+
+// Builds the per-frame dusk sky shimmer and comet hum payloads for Sound.update().
+// Both are derived from sun height and heard only outdoors while not aboard.
+export function buildDuskSkyPayloads({ aboard = false, zone = 'bay', cosmicSky = null, sun = 1 }) {
+  const skyHumPayloads = {};
+  let cometHum = null;
+  if (aboard || !isOutdoorAudioZone(zone) || !cosmicSky) {
+    return { cometHum, skyHumPayloads };
+  }
+  if (cosmicSky.comet && sun < 0.62) {
+    const cs = cosmicSky.cometState?.();
+    if (cs?.active && cs.fade > 0.05) {
+      cometHum = { active: true, fade: cs.fade };
+    }
+  }
+  if (Array.isArray(cosmicSky.skyHums)) {
+    for (const { key, humKey, duskStart, duskSpan } of cosmicSky.skyHums) {
+      if (cosmicSky[key] && sun < duskStart) {
+        skyHumPayloads[humKey] = { active: true, fade: clamp((duskStart - sun) / duskSpan, 0, 1) };
+      }
+    }
+  }
+  return { cometHum, skyHumPayloads };
+}
+
+const VOICE_PARAM_EPS = 0.05;
+
 // Sets an AudioParam: jumps straight to the value on a voice's first audible
-// frame (so a fresh voice never glides up from its build pitch), glides after.
-export function setVoiceParam(voice, param, value, now, tc) {
-  if (voice.fresh) param.setValueAtTime(value, now);
-  else param.setTargetAtTime(value, now, tc);
+// frame (so a fresh voice never glides up from its build pitch), glides after,
+// skipping redundant schedules while the target stays within `eps`.
+export function setVoiceParam(voice, param, value, now, tc, eps = VOICE_PARAM_EPS) {
+  let cache = voice.paramTargets;
+  if (!cache) {
+    cache = new Map();
+    voice.paramTargets = cache;
+  }
+  if (voice.fresh) {
+    cache.set(param, value);
+    param.setValueAtTime(value, now);
+    return;
+  }
+  const prev = cache.get(param);
+  if (prev !== undefined && Math.abs(value - prev) <= eps) return;
+  cache.set(param, value);
+  param.setTargetAtTime(value, now, tc);
 }
 
 const sweepValue = (sweep, x, m) => sweep[0] + x * sweep[1] + (sweep[2] ? m * sweep[2] : 0);

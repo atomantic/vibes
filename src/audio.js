@@ -339,7 +339,26 @@ function countCreated(ctx, counts, build) {
   }
 }
 
+const PARAM_TARGET_EPS = 1e-4;
+const LISTENER_POS_EPS = 1e-4;
+const LISTENER_ORI_EPS = 1e-4;
+const _nodePosCache = new WeakMap();
+
 function setNodePos(node, x, y, z, t) {
+  const prev = _nodePosCache.get(node);
+  if (
+    prev
+    && Math.abs(x - prev[0]) <= LISTENER_POS_EPS
+    && Math.abs(y - prev[1]) <= LISTENER_POS_EPS
+    && Math.abs(z - prev[2]) <= LISTENER_POS_EPS
+  ) {
+    return;
+  }
+  if (prev) {
+    prev[0] = x; prev[1] = y; prev[2] = z;
+  } else {
+    _nodePosCache.set(node, [x, y, z]);
+  }
   if (node.positionX) {
     node.positionX.setValueAtTime(x, t);
     node.positionY.setValueAtTime(y, t);
@@ -361,10 +380,6 @@ function setListenerOrientation(listener, fx, fy, fz, ux, uy, uz, t) {
     listener.setOrientation(fx, fy, fz, ux, uy, uz);
   }
 }
-
-const PARAM_TARGET_EPS = 1e-4;
-const LISTENER_POS_EPS = 1e-4;
-const LISTENER_ORI_EPS = 1e-4;
 
 export class Sound {
   constructor() {
@@ -899,7 +914,11 @@ export class Sound {
         this._voices.set(def.id, v);
       }
       v.silentSince = null;
-      v.bus.gain.setTargetAtTime(target, now, def.gainTc); // always glide: a jump would click
+      if (v.gainTarget === undefined || v.gainTc !== def.gainTc || Math.abs(target - v.gainTarget) > PARAM_TARGET_EPS) {
+        v.gainTarget = target;
+        v.gainTc = def.gainTc;
+        v.bus.gain.setTargetAtTime(target, now, def.gainTc); // always glide: a jump would click
+      }
       return v;
     }
     if (v) this._silenceVoice(v, now, def.gainTc);
@@ -907,7 +926,11 @@ export class Sound {
   }
 
   _silenceVoice(v, now, tc) {
-    v.bus.gain.setTargetAtTime(0, now, tc);
+    if (v.gainTarget !== 0 || v.gainTc !== tc) {
+      v.gainTarget = 0;
+      v.gainTc = tc;
+      v.bus.gain.setTargetAtTime(0, now, tc);
+    }
     if (v.silentSince === null) v.silentSince = now;
     else if (now - v.silentSince >= Math.max(VOICE_GRACE_SEC, v.def.gainTc * 6)) {
       retireAmbientVoice(v);

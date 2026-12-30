@@ -73,7 +73,8 @@ function syncAcrossTabs(key) {
 async function deployOnSummit() {
   const { groundHeight } = await import('/src/outside.js');
   const l = window.__lilac;
-  const { controls, outside, baseBuild, pack, ui, THREE } = l;
+  const [baseBuild] = await Promise.all([l.ensureBaseBuild(), l.kitHud.preload()]);
+  const { controls, outside, pack, ui, THREE } = l;
   const mesa = outside.blockers.find((b) => b.mesa && outside.mesaTop(b.x, b.z) > groundHeight(b.x, b.z) + 6);
   const top = outside.mesaTop(mesa.x, mesa.z);
   const tick = (n) => { for (let i = 0; i < n; i++) l.tickWorld(1 / 30); };
@@ -291,6 +292,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     await click('titleNew');
     await waitFor('window.__lilac.intro.running && !window.__lilac.fading', 'the opening before ' + route, loadMs);
     if (combat) {
+      await waitFor('Boolean(window.__lilac.baseBuild)', 'background BaseBuilder prefetch', loadMs);
       const resetBase = await ev(`({
         saved: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
         loaded: Boolean(window.__lilac.baseBuild),
