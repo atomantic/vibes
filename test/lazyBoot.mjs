@@ -1427,7 +1427,7 @@ function countTypes(root) {
       const { Menu } = await import('../src/menu.js');
       const { showFaultOverlay } = await import('../src/bootUi.js');
 
-      const makeRealDomScenario = (overrides = {}) => {
+      const makeRealDomScenario = (overrides = {}, harnessOpts = {}) => {
         for (const el of [dom.els.titleContinue, dom.els.titleNew, dom.els.titleOperation, dom.els.titleReplay, dom.els.titleRun]) {
           el.listeners = Object.create(null);
           el.disabled = false;
@@ -1461,7 +1461,7 @@ function countTypes(root) {
             showFaultOverlay(title, err?.message || String(err || ''), message);
           },
           ...overrides,
-        });
+        }, harnessOpts);
         return { h, realMenu };
       };
 
@@ -1909,6 +1909,81 @@ function countTypes(root) {
         assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true);
         assert.equal(dom.els.titleStatus.textContent, 'Could not load Sky Run — try again.');
         assert.equal(dom.els.titleRun.disabled, false);
+
+        // (f) Post-vault queued #/sky route (reconciling #629 vault wait): while ensureVault() is pending
+        // on a new intro launch, navigating to #/sky aborts intro.start() and hideTitle() on vault resolve
+        // and hands off cleanly to followSkyRoute().
+        const vaultGate = deferred();
+        const vaultSkyGate = deferred();
+        const vaultRouted = [];
+        const vaultLoc = { hash: '' };
+        const vaultScenario = makeRealDomScenario({
+          location: vaultLoc,
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+          surfaceWorldLoaded: true,
+          ensureVault: () => vaultGate.promise,
+          ensureSkyRun: () => vaultSkyGate.promise,
+        }, { intro: true });
+        const vaultLaunch = vaultScenario.h.api.startExpedition('new');
+        assert.equal(dom.els.titleScreen.hidden, false, '#titleScreen stays open while ensureVault() is pending');
+        assert.equal(dom.els.titleRun.disabled, true, '#titleRun stays disabled while ensureVault() is pending');
+        vaultLoc.hash = '#/sky';
+        assert.equal(vaultScenario.h.api.followSkyRoute(), null, 'followSkyRoute() queues while ensureVault() holds launch lock');
+        vaultGate.resolve();
+        assert.equal(await vaultLaunch, false, 'Post-vault launch yields when a #/sky route is queued');
+        assert.ok(!vaultScenario.h.events.some(([k]) => k === 'intro.start'), 'Queued #/sky route must prevent stale intro.start()');
+        assert.equal(dom.els.titleScreen.hidden, false, '#titleScreen stays open for queued #/sky handoff after vault resolve');
+        assert.equal(dom.els.titleStatus.textContent, 'Loading Sky Run…');
+        vaultSkyGate.resolve({ mode: 'title', route: (h) => vaultRouted.push(h), show: () => {} });
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(vaultRouted, ['#/sky'], 'Queued #/sky route executes after post-vault handoff');
+        assert.equal(dom.els.titleRun.disabled, false);
+
+        // (g) Post-vault rejection with queued #/sky route: catch path also yields without hiding title,
+        // flashing fallback toast, or calling arriveInBay(false), and hands off to Sky Run.
+        const vaultFailGate = deferred();
+        const vaultFailRouted = [];
+        const vaultFailLoc = { hash: '' };
+        const vaultFailScenario = makeRealDomScenario({
+          location: vaultFailLoc,
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+          surfaceWorldLoaded: true,
+          ensureVault: () => vaultFailGate.promise,
+          ensureSkyRun: async () => ({ mode: 'title', route: (h) => vaultFailRouted.push(h), show: () => {} }),
+        });
+        const vaultFailLaunch = vaultFailScenario.h.api.startExpedition('replay');
+        vaultFailLoc.hash = '#/sky';
+        assert.equal(vaultFailScenario.h.api.followSkyRoute(), null);
+        vaultFailGate.reject(new Error('Simulated vault load failure during queued #/sky'));
+        assert.equal(await vaultFailLaunch, false, 'Post-vault catch yields when a #/sky route is queued');
+        assert.equal(dom.els.titleScreen.hidden, false, 'Post-vault catch with queued #/sky must not hide #titleScreen');
+        assert.ok(!vaultFailScenario.h.events.some(([k]) => k === 'arriveInBay'), 'Post-vault catch with queued #/sky must not call arriveInBay');
+        assert.ok(!vaultFailScenario.h.events.some(([k]) => k === 'flash'), 'Post-vault catch with queued #/sky must not flash fallback toast');
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(vaultFailRouted, ['#/sky'], 'Queued #/sky route still executes after post-vault rejection');
+
+        // (h) Post-vault #/sky then Back ('') before vault resolves coalesces and starts intro cleanly.
+        const vaultBackGate = deferred();
+        const vaultBackRouted = [];
+        const vaultBackLoc = { hash: '' };
+        const vaultBackScenario = makeRealDomScenario({
+          location: vaultBackLoc,
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+          surfaceWorldLoaded: true,
+          ensureVault: () => vaultBackGate.promise,
+          ensureSkyRun: async () => ({ mode: 'title', route: (h) => vaultBackRouted.push(h), show: () => {} }),
+        }, { intro: true });
+        const vaultBackLaunch = vaultBackScenario.h.api.startExpedition('new');
+        vaultBackLoc.hash = '#/sky';
+        assert.equal(vaultBackScenario.h.api.followSkyRoute(), null);
+        vaultBackLoc.hash = '';
+        assert.equal(vaultBackScenario.h.api.followSkyRoute(), null);
+        vaultBackGate.resolve();
+        assert.equal(await vaultBackLaunch, true, 'Navigating back to empty hash before vault settles starts intro cleanly');
+        assert.ok(vaultBackScenario.h.events.some(([k]) => k === 'intro.start'), 'intro.start runs when user navigated back before vault resolved');
+        assert.equal(dom.els.titleScreen.hidden, true, '#titleScreen hides cleanly after intro starts');
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(vaultBackRouted, [], 'No stale #/sky route fires after navigating back before vault resolved');
       }
     } finally {
       globalThis.document = prevDocument;

@@ -3930,13 +3930,13 @@ async function runStartExpedition(kind) {
   if (needsCryoIntro) {
     try {
       await ensureVault();
-      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || fade || (startedFromTitle && !menu?.titleOpen)) return false;
+      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || fade || (startedFromTitle && (!menu?.titleOpen || hasQueuedSkyRoute()))) return false;
       lastZoneId = null;
       intro.start();
       menu.hideTitle();
     } catch (err) {
       console.warn('Cryo vault load failed:', err);
-      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || fade || (startedFromTitle && !menu?.titleOpen)) return false;
+      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || fade || (startedFromTitle && (!menu?.titleOpen || hasQueuedSkyRoute()))) return false;
       lastZoneId = null;
       menu.hideTitle();
       ui.flash('Could not load cryo vault — starting in observation bay.');
