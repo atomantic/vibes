@@ -970,4 +970,132 @@ process.on('exit', () => clearStorage());
   }
 }
 
+// --- gameplay mutations after failed deferred read must not overwrite peer state ---
+{
+  useStorage();
+  const baseStorage = globalThis.localStorage;
+  let readMode = 'ok'; // 'ok' | 'fail-all' | 'fail-second'
+  let readCalls = 0;
+  let setCalls = 0;
+  globalThis.localStorage = {
+    getItem: (k) => {
+      readCalls++;
+      if (readMode === 'fail-all' || (readMode === 'fail-second' && readCalls === 2)) {
+        throw new Error('storage read failed');
+      }
+      return baseStorage.getItem(k);
+    },
+    setItem: (k, v) => {
+      setCalls++;
+      return baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+  };
+  try {
+    // Case 1: A starts with [bridge], has pending +5 ferrite; B persists outdoors;
+    // getItem throws while setItem works; A.markHeard('crew-test') (plus visitZone & edit)
+    // must NOT write stale snapshot or clear dirty, and must reconcile on recovery.
+    const tabA = new Codex({ flushDelayMs: 400 });
+    const packA = new Pack(tabA);
+    tabA.visitZone('bridge');
+    const tabB = new Codex({ flushDelayMs: 400 });
+
+    assert.equal(packA.add('ferrite', 5), 5);
+    assert.equal(tabA._dirty, true);
+    tabB.visitZone('outdoors');
+
+    readMode = 'fail-all';
+    setCalls = 0;
+    assert.equal(tabA.markHeard('crew-test'), true, 'markHeard still applies in memory');
+    assert.equal(setCalls, 0, 'markHeard does not write stale snapshot when getItem fails');
+    assert.equal(tabA._dirty, true, 'dirty remains true after failed-sync mutation');
+    assert.equal(tabA._flushTimer, null, 'no dangling flush timer left');
+    assert.deepEqual({ ...tabA._pendingPackDeltas }, { ferrite: 5 }, 'pending pack deltas preserved');
+    assert.deepEqual(
+      JSON.parse(baseStorage.getItem('solistation-codex-v1')).zones,
+      ['bridge', 'outdoors'],
+      'peer outdoors zone is not overwritten by stale snapshot',
+    );
+
+    // Additional gameplay mutations while reads still fail also avoid stale writes.
+    assert.equal(tabA.visitZone('hallway'), true);
+    assert.equal(tabA.edit(() => { tabA.pack.beryl = (tabA.pack.beryl ?? 0) + 3; }), true);
+    assert.equal(setCalls, 0, 'subsequent mutations do not write while getItem fails');
+    assert.deepEqual(
+      JSON.parse(baseStorage.getItem('solistation-codex-v1')).zones,
+      ['bridge', 'outdoors'],
+      'peer state remains intact',
+    );
+
+    // Recovery: reads work again; flush reconciles peer state + pending pack + journaled mutations.
+    readMode = 'ok';
+    assert.equal(tabA.flush(), true, 'recovery flush succeeds');
+    assert.equal(tabA._dirty, false);
+    assert.equal(tabA._pendingPackDeltas, null);
+    assert.equal(tabA._pendingMutations, null);
+    const afterCase1 = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(
+      afterCase1.zones.includes('bridge') && afterCase1.zones.includes('outdoors') && afterCase1.zones.includes('hallway'),
+      'recovery preserves bridge, peer outdoors, and local hallway',
+    );
+    assert.ok(afterCase1.heard.includes('crew-test'), 'recovery persists journaled markHeard');
+    assert.equal(afterCase1.pack.ferrite, 5, 'recovery persists +5 ferrite without duplication');
+    assert.equal(afterCase1.pack.beryl, 3, 'recovery persists journaled edit beryl');
+
+    // Case 2: Clean tab (_dirty === false) calling markHeard while getItem throws and setItem works.
+    tabB.visitZone('pod');
+    readMode = 'fail-all';
+    setCalls = 0;
+    assert.equal(tabA.markHeard('crew-clean'), true);
+    assert.equal(setCalls, 0, 'clean mutation does not write stale snapshot on read failure');
+    assert.equal(tabA._dirty, true, 'failed-sync mutation marks codex dirty for recovery');
+    assert.ok(
+      JSON.parse(baseStorage.getItem('solistation-codex-v1')).zones.includes('pod'),
+      'peer pod zone preserved',
+    );
+    readMode = 'ok';
+    assert.equal(tabA.flush(), true, 'recovery flush persists clean-tab journaled mutation');
+    const afterCase2 = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(afterCase2.zones.includes('pod'), 'peer pod zone retained after recovery');
+    assert.ok(afterCase2.heard.includes('crew-clean'), 'journaled crew-clean persisted');
+
+    // Case 3: Second-read failure inside reload() during gameplay mutation with pending deferred delta.
+    tabB.visitZone('miningCamp');
+    assert.equal(packA.add('quartz', 4), 4);
+    readMode = 'fail-second';
+    readCalls = 0;
+    setCalls = 0;
+    const logRes = tabA.unlockLog('cabin1');
+    assert.equal(logRes.isNew, true);
+    assert.equal(setCalls, 0, 'unlockLog does not write after failed second read');
+    assert.equal(tabA._dirty, true);
+    assert.ok(
+      JSON.parse(baseStorage.getItem('solistation-codex-v1')).zones.includes('miningCamp'),
+      'peer miningCamp zone preserved on second-read failure',
+    );
+    readMode = 'ok';
+    assert.equal(tabA.flush(), true);
+    const afterCase3 = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(afterCase3.zones.includes('miningCamp'), 'peer miningCamp retained');
+    assert.ok(afterCase3.logs.includes('cabin1'), 'journaled cabin1 log persisted');
+    assert.equal(afterCase3.pack.quartz, 4, 'pending +4 quartz persisted');
+
+    // Case 4: External erase during failed read drops both pending deltas and journaled mutations.
+    assert.equal(packA.add('ferrite', 2), 2);
+    readMode = 'fail-all';
+    setCalls = 0;
+    assert.equal(tabA.markHeard('crew-erased'), true);
+    assert.equal(setCalls, 0);
+    readMode = 'ok';
+    tabB.reset();
+    assert.equal(tabA.flush(), false, 'flush after external erase does not resurrect');
+    assert.equal(baseStorage.getItem('solistation-codex-v1'), null, 'erased expedition stays erased');
+    assert.equal(tabA._dirty, false);
+    assert.equal(tabA._pendingPackDeltas, null);
+    assert.equal(tabA._pendingMutations, null);
+  } finally {
+    clearStorage();
+  }
+}
+
 console.log('codex OK');

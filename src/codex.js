@@ -295,6 +295,7 @@ export class Codex {
     this._dirty = false;
     this._flushTimer = null;
     this._pendingPackDeltas = null;
+    this._pendingMutations = null;
     this._packCargoBonus = 0;
     this.pinnedWaypoint = null; // session-only: never persisted, kept across reload()
     this.orbScore = 0; // session-only: the current orb run, kept across reload()
@@ -363,6 +364,7 @@ export class Codex {
     }
     const hadDirty = this._dirty;
     const pendingDeltas = this._pendingPackDeltas;
+    const pendingMutations = this._pendingMutations;
     const was = this._expedition;
     this._cancelFlushTimer();
     this._epoch += 1;
@@ -379,24 +381,38 @@ export class Codex {
     if (erased || peek.corrupt) {
       this._dirty = false;
       this._pendingPackDeltas = null;
-    } else if (hadDirty && pendingDeltas) {
-      const reconciled = this._reconcilePackDeltas(pendingDeltas);
-      overflow = reconciled.overflow;
-      if (reconciled.hasApplied) {
-        this._dirty = true;
-        this._pendingPackDeltas = reconciled.applied;
-        if (scheduleFlush) this._scheduleFlush();
+      this._pendingMutations = null;
+    } else if (hadDirty) {
+      let stillDirty = false;
+      if (pendingDeltas) {
+        const reconciled = this._reconcilePackDeltas(pendingDeltas);
+        overflow = reconciled.overflow;
+        if (reconciled.hasApplied) {
+          this._pendingPackDeltas = reconciled.applied;
+          stillDirty = true;
+        } else {
+          this._pendingPackDeltas = null;
+        }
       } else {
-        this._dirty = false;
         this._pendingPackDeltas = null;
       }
-    } else if (hadDirty) {
-      this._dirty = true;
-      this._pendingPackDeltas = null;
-      if (scheduleFlush) this._scheduleFlush();
+      if (pendingMutations && pendingMutations.length > 0) {
+        const appliedMutations = this._reconcilePendingMutations(pendingMutations);
+        if (appliedMutations.length > 0) {
+          this._pendingMutations = appliedMutations;
+          stillDirty = true;
+        } else {
+          this._pendingMutations = null;
+        }
+      } else {
+        this._pendingMutations = null;
+      }
+      this._dirty = stillDirty || (!pendingDeltas && !pendingMutations);
+      if (this._dirty && scheduleFlush) this._scheduleFlush();
     } else {
       this._dirty = false;
       this._pendingPackDeltas = null;
+      this._pendingMutations = null;
     }
 
     this.onReload({ erased, overflow });
@@ -501,9 +517,53 @@ export class Codex {
     return { applied, overflow, hasApplied };
   }
 
+  _reconcilePendingMutations(mutations) {
+    const applied = [];
+    for (const mutate of mutations) {
+      if (mutate() !== false) applied.push(mutate);
+    }
+    return applied;
+  }
+
+  _queuePendingMutation(mutate) {
+    if (!this.persist || typeof mutate !== 'function') return;
+    (this._pendingMutations ??= []).push(mutate);
+  }
+
   _syncBeforeMutation() {
-    if (this._dirty) this.flush();
-    else this.syncFromStorage();
+    if (!this.persist) return true;
+    if (this._dirty) {
+      const { ok, erased } = this.syncFromStorage({ scheduleFlush: false });
+      if (!ok) {
+        this._cancelFlushTimer();
+        return false;
+      }
+      if (!erased && this._dirty) {
+        this._save();
+      }
+      return true;
+    }
+    const { ok } = this.syncFromStorage();
+    return ok;
+  }
+
+  // Persist a mutation only when storage was verified in sync; if the pre-save
+  // read failed (e.g. getItem threw while setItem still works), keep the
+  // in-memory mutation and journal it for reconciliation on recovery rather
+  // than writing a stale snapshot that would clobber another tab's progress.
+  _commitMutation(syncOk, replay) {
+    if (!this.persist) return false;
+    if (!syncOk) {
+      this._dirty = true;
+      this._queuePendingMutation(replay);
+      return false;
+    }
+    const saved = this._save();
+    if (!saved) {
+      this._dirty = true;
+      this._queuePendingMutation(replay);
+    }
+    return saved;
   }
 
   // Synchronously persist any pending deferred writes without losing queued
@@ -681,42 +741,59 @@ export class Codex {
       this._stored = res.raw;
       this._dirty = false;
       this._pendingPackDeltas = null;
+      this._pendingMutations = null;
       this._cancelFlushTimer();
     }
     return Boolean(res.ok);
   }
 
   markHeard(id) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.heard.has(id)) return false;
     this.heard.add(id);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.heard.has(id)) return false;
+      this.heard.add(id);
+      return true;
+    });
     return true;
   }
 
   recordBioScan(id) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.scannedBio.has(id)) return false;
     this.scannedBio.add(id);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.scannedBio.has(id)) return false;
+      this.scannedBio.add(id);
+      return true;
+    });
     this.onChange();
     return true;
   }
 
   unlockSkill(id) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.skills.has(id)) return false;
     this.skills.add(id);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.skills.has(id)) return false;
+      this.skills.add(id);
+      return true;
+    });
     this.onChange();
     return true;
   }
 
   respecSkills() {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (!this.skills.size) return false;
     this.skills.clear();
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (!this.skills.size) return false;
+      this.skills.clear();
+      return true;
+    });
     this.onChange();
     return true;
   }
@@ -725,6 +802,7 @@ export class Codex {
     this._cancelFlushTimer();
     this._dirty = false;
     this._pendingPackDeltas = null;
+    this._pendingMutations = null;
     this._epoch += 1;
     this._clearProgress();
     this.pinnedWaypoint = null;
@@ -737,10 +815,14 @@ export class Codex {
   }
 
   markFlag(key) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this[key]) return false;
     this[key] = true;
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this[key]) return false;
+      this[key] = true;
+      return true;
+    });
     this.onChange();
     return true;
   }
@@ -759,14 +841,14 @@ export class Codex {
       }
       return true;
     }
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (fn() === false) return false;
-    this._save();
+    this._commitMutation(syncOk, fn);
     return true;
   }
 
   recordOrbGoal(streak = 1, golden = false) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     // A golden bonus goal scores three points (a triple-point shot through a
     // golden window) instead of the usual single point.
     const prevBest = this.orbBest;
@@ -774,14 +856,20 @@ export class Codex {
     if (this.orbScore > this.orbBest) this.orbBest = this.orbScore;
     if (streak > this.orbBestStreak) this.orbBestStreak = streak;
     if (golden) this.goldenGoals += 1;
-    this._save();
+    const scoreAtGoal = this.orbScore;
+    this._commitMutation(syncOk, () => {
+      if (scoreAtGoal > this.orbBest) this.orbBest = scoreAtGoal;
+      if (streak > this.orbBestStreak) this.orbBestStreak = streak;
+      if (golden) this.goldenGoals += 1;
+      return true;
+    });
     this.unlockMilestone('orb');
     this.onChange();
     return { score: this.orbScore, best: this.orbBest, bestStreak: this.orbBestStreak, streak, golden, isBest: this.orbBest > prevBest };
   }
 
   recordRoverLap(sec) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     // Judge on the rounded, displayed time so stored best and medal agree.
     sec = Math.round(sec * 100) / 100;
     const medal = circuitMedal(sec);
@@ -791,17 +879,32 @@ export class Codex {
     // earns it, so the medal ceremony fires once per tier, not per lap.
     const isNewMedal = Boolean(medal) && !this.circuitMedals.has(medal.id);
     if (isNewMedal) this.circuitMedals.add(medal.id);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      let changed = false;
+      if (this.roverBestSec === null || sec < this.roverBestSec) {
+        this.roverBestSec = sec;
+        changed = true;
+      }
+      if (medal && !this.circuitMedals.has(medal.id)) {
+        this.circuitMedals.add(medal.id);
+        changed = true;
+      }
+      return changed;
+    });
     this.unlockMilestone('circuit');
     this.onChange();
     return { sec, best: this.roverBestSec, isBest, medal, isNewMedal };
   }
 
   recordStarCatch() {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     const id = `star-${this.starCatches.size + 1}`;
     this.starCatches.add(id);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      this.starCatches.add(`star-${this.starCatches.size + 1}`);
+      if (this.starCatches.size >= 3) this.milestones.add('skywatch');
+      return true;
+    });
     // Three caught comets make the Skywatcher milestone — once per expedition.
     if (this.starCatches.size >= 3) this.unlockMilestone('skywatch');
     this.onChange();
@@ -809,10 +912,15 @@ export class Codex {
   }
 
   recordEchoShard(shardId) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.echoShards.has(shardId)) return { count: this.echoShards.size, isNew: false };
     this.echoShards.add(shardId);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.echoShards.has(shardId)) return false;
+      this.echoShards.add(shardId);
+      if (this.echoShards.size === 5) this.milestones.add('echo');
+      return true;
+    });
     // A full belt sweep is the Echo Hunter milestone — once per expedition.
     if (this.echoShards.size === 5) this.unlockMilestone('echo');
     this.onChange();
@@ -823,22 +931,32 @@ export class Codex {
   // its flight recorder together, including when another tab just landed.
   recordRoost(n) {
     if (!Number.isInteger(n) || n < 0 || n >= 3) return false;
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.roosts.has(n)) return false;
     this.roosts.add(n);
     if (this.roosts.size === 3) this.logs.add('canopy');
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.roosts.has(n)) return false;
+      this.roosts.add(n);
+      if (this.roosts.size === 3) this.logs.add('canopy');
+      return true;
+    });
     this.onChange();
     return true;
   }
 
   // One animal's part of the Leviathan's song; `total` parts complete it.
   recordSong(id, total) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     const isNew = !this.songs.has(id);
     if (isNew) {
       this.songs.add(id);
-      this._save();
+      this._commitMutation(syncOk, () => {
+        if (this.songs.has(id)) return false;
+        this.songs.add(id);
+        if (this.songs.size >= total) this.milestones.add('songbook');
+        return true;
+      });
       if (this.songs.size >= total) this.unlockMilestone('songbook');
       this.onChange();
     }
@@ -846,13 +964,18 @@ export class Codex {
   }
 
   recordBellRing(speciesIdx) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     // Every strike counts toward the tally (the codex tracks the five species
     // and the strike count, not the order).
     this.bellStrikes += 1;
     const isNew = !this.resonance.has(speciesIdx);
     this.resonance.add(speciesIdx);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      this.bellStrikes += 1;
+      this.resonance.add(speciesIdx);
+      if (this.resonance.size >= 5) this.milestones.add('carillon');
+      return true;
+    });
     // All five species rung is the Carillon milestone — once per expedition.
     if (this.resonance.size >= 5) this.unlockMilestone('carillon');
     this.onChange();
@@ -861,10 +984,14 @@ export class Codex {
 
   visitZone(zoneId) {
     if (!zoneId || this.zones.has(zoneId)) return false; // checked every frame: no storage read
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.zones.has(zoneId)) return false;
     this.zones.add(zoneId);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.zones.has(zoneId)) return false;
+      this.zones.add(zoneId);
+      return true;
+    });
     this.onChange();
     return true;
   }
@@ -874,27 +1001,37 @@ export class Codex {
   // reveals still counts as a discovery (it is rare and otherwise scary to
   // find), so the survey log and the chapter-2 task both advance.
   discoverSpecies(typeIndex) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     const type = CRYSTAL_TYPES[typeIndex % CRYSTAL_TYPES.length];
     const isNewType = !this.crystalTypes.has(type.id);
     if (!isNewType) return { type, isNewType: false };
     this.crystalTypes.add(type.id);
     this.lastCrystal = type;
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.crystalTypes.has(type.id)) return false;
+      this.crystalTypes.add(type.id);
+      this.lastCrystal = type;
+      return true;
+    });
     this.onNotify('NEW SPECIMEN CATALOGUED', `${type.name} · ${type.band}`);
     this.onChange();
     return { type, isNewType: true };
   }
 
   scanCrystal(index, typeIndex) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     const type = CRYSTAL_TYPES[typeIndex % CRYSTAL_TYPES.length];
     const isNewCluster = !this.crystals.has(index);
     const isNewType = !this.crystalTypes.has(type.id);
     this.crystals.add(index);
     this.crystalTypes.add(type.id);
     this.lastCrystal = type;
-    this._save();
+    this._commitMutation(syncOk, () => {
+      this.crystals.add(index);
+      this.crystalTypes.add(type.id);
+      this.lastCrystal = type;
+      return true;
+    });
     if (isNewType) {
       this.onNotify('NEW SPECIMEN CATALOGUED', `${type.name} · ${type.band}`);
     } else if (isNewCluster) {
@@ -907,11 +1044,15 @@ export class Codex {
   unlockLog(id) {
     const entry = CREW_LOGS[id];
     if (!entry) return null;
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     const isNew = !this.logs.has(id);
     if (isNew) {
       this.logs.add(id);
-      this._save();
+      this._commitMutation(syncOk, () => {
+        if (this.logs.has(id)) return false;
+        this.logs.add(id);
+        return true;
+      });
       this.onNotify('LOG RECOVERED', `${entry.title} — ${entry.author}`);
       this.onChange();
     }
@@ -921,20 +1062,29 @@ export class Codex {
   unlockMilestone(key) {
     const m = MILESTONES[key];
     if (!m || this.milestones.has(key)) return false; // checked every frame: no storage read
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.milestones.has(key)) return false;
     this.milestones.add(key);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.milestones.has(key)) return false;
+      this.milestones.add(key);
+      return true;
+    });
     this.onNotify('SURVEY MILESTONE', m.title);
     this.onChange();
     return true;
   }
 
   calibrateHullNode(id, name, total) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     if (this.hullNodes.has(id)) return false;
     this.hullNodes.add(id);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.hullNodes.has(id)) return false;
+      this.hullNodes.add(id);
+      if (this.hullNodes.size >= total) this.milestones.add('hullSurvey');
+      return true;
+    });
     this.onNotify('HULL SENSOR RECALIBRATED', `${name} · ${this.hullNodes.size}/${total} nodes aligned`);
     if (this.hullNodes.size >= total) this.unlockMilestone('hullSurvey');
     this.onChange();
@@ -942,10 +1092,14 @@ export class Codex {
   }
 
   passGate(idx) {
-    this._syncBeforeMutation();
+    const syncOk = this._syncBeforeMutation();
     const isNew = !this.gates.has(idx);
     this.gates.add(idx);
-    this._save();
+    this._commitMutation(syncOk, () => {
+      if (this.gates.has(idx)) return false;
+      this.gates.add(idx);
+      return true;
+    });
     if (isNew) {
       this.onNotify('TELEMETRY GATE LOGGED', `Belt Gate ${idx + 1} · ${this.gates.size}/6 passed`);
       this.onChange();
