@@ -235,11 +235,14 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: 'Starcatch · elemental grenade',
       keyboard: 'G · [ ] frame swap',
-      gamepad: (g) => g.R3,
+      // A pad never throws a grenade: R3 only catches a comet, frames change in Field Pack → Armory.
+      gamepad: (g) => `${g.R3} at a comet head · frames in Field Pack → Armory`,
       touch: 'STARCATCH · FRAG · FRAME',
     },
     help: null,
-    hub: null,
+    hub: {
+      touch: { action: 'Transit / Starcatch', value: 'TRANSIT · STARCATCH' },
+    },
   },
   {
     id: 'build-mode',
@@ -249,7 +252,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: '3D base build mode',
       keyboard: '5 (outdoors)',
-      gamepad: () => 'Field Pack → Build',
+      gamepad: () => 'Field Pack → Deploy',
       touch: 'BUILD',
     },
     help: null,
@@ -393,7 +396,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     hub: {
       keyboard: { action: 'Pulse Boost / Barrel Roll', keys: ['R', '/', 'Z'] },
       controller: (g) => ({ action: 'Pulse Boost / Barrel Roll', value: `${g.B} / ${g.RB}` }),
-      touch: { action: 'Transit / Starcatch', value: 'TRANSIT · STARCATCH' },
+      touch: { action: 'Pulse Boost / Barrel Roll', value: 'Push left thumb further / ROLL' },
     },
   },
   {
@@ -505,7 +508,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: 'Field pack · change tabs',
       keyboard: 'B · arrows',
-      gamepad: (g) => `↑ outdoors or ${g.LT} inside · ${g.LB}/${g.RB}`,
+      gamepad: (g) => `↑ outdoors / ${g.LT} indoors · ${g.LB}/${g.RB}`,
       touch: 'Bag icon',
     },
     help: {
@@ -514,7 +517,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     },
     hub: {
       keyboard: { action: MENU_LABELS.fieldPack, keys: ['B'] },
-      controller: () => ({ action: MENU_LABELS.fieldPack, value: '↑' }),
+      controller: (g) => ({ action: MENU_LABELS.fieldPack, value: `↑ outdoors / ${g.LT} indoors` }),
       touch: { action: MENU_LABELS.fieldPack, value: 'Bag icon' },
     },
   },
