@@ -63,7 +63,7 @@ function render(state) {
   const text = render({ aboard: true, shipName: 'Albatross-IV', padProfile: 'xbox' });
   assert.ok(text.includes('PRESS RB'), 'transit on RB');
   assert.ok(text.includes('PRESS X TO PLAY ARCADE'), 'arcade on X');
-  assert.ok(text.includes('LIGHTS: OFF · Y TOGGLE'), 'rover lights on Y');
+  assert.ok(text.includes('LIGHTS: OFF · Y WHILE DRIVING'), 'rover lights on Y, only from the driver seat');
   assert.ok(text.includes('BELT GATES: 0/6 · Y PILOT'), 'pilot on Y');
   assert.ok(text.includes('SHUTTLE · ALBATROSS-IV'));
   assert.ok(!text.some((t) => /\[[A-Z]\]/.test(t)), `keyboard prompt left: ${text.join(' | ')}`);

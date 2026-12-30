@@ -733,7 +733,8 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.fillText(`RANGE: ${rDist} m · SPD: ${rSpd} m/s`, 48, 150);
       ctx.fillStyle = PAL.teal;
       const pad = st.padProfile;
-      const lightsKey = pad ? ` · ${padPromptKey('L', pad)} TOGGLE` : isTouch ? '' : ' · [L] TOGGLE';
+      // On foot in the bay that button boards the shuttle, so say when it works the lights.
+      const lightsKey = pad ? ` · ${padPromptKey('L', pad)} WHILE DRIVING` : isTouch ? '' : ' · [L] TOGGLE';
       ctx.fillText(rv?.headlights ? 'LIGHTS: ON · RADAR READY' : `LIGHTS: OFF${lightsKey}`, 48, 178);
 
       // Shuttle card
