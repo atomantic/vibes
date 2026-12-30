@@ -2,10 +2,9 @@
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { keepOffline } from '../src/offline.js';
 
-const defaultSwPath = fileURLToPath(new URL('../sw.js', import.meta.url));
+const defaultSwPath = resolve(import.meta.dirname, '..', 'sw.js');
 const swPath = process.argv[2] ? resolve(process.argv[2]) : defaultSwPath;
 const isRootSw = swPath === defaultSwPath;
 const src = readFileSync(swPath, 'utf8');

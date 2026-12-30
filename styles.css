@@ -2234,8 +2234,9 @@ body.racing #titleScreen { display:none; }
 .flight .chip { padding:5px 11px; border:1px solid #eadbff44; border-radius:99px; background:#181437cf; font:600 13px system-ui,sans-serif; }
 .flight .chip em { margin-left:6px; font:bold 10px monospace; font-style:normal; opacity:.85; }
 .flight .chip[aria-pressed="true"] em { opacity:1; }
-.flight .chip:hover { background:#433770; }
+.flight .chip:hover:not(:disabled) { background:#433770; }
 .flight .chip[aria-pressed="true"] { background:#ff8156; color:#20152a; border-color:transparent; }
+.flight .chip:disabled { opacity:.4; cursor:not-allowed; border-color:transparent; background:#1814378c; color:#b7adc9; }
 #courses { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(212px,1fr)); gap:12px; padding-bottom:12px; }
 .flight .course-card {
   position:relative; display:flex; flex-direction:column; overflow:hidden; text-align:left;
@@ -2258,6 +2259,10 @@ body.racing #titleScreen { display:none; }
 .cc-body b { font:italic 900 18px/1.1 system-ui,sans-serif; letter-spacing:-.02em; }
 .cc-meta { display:flex; justify-content:space-between; align-items:center; gap:6px; }
 .cc-twist { font:bold 10px monospace; font-style:normal; letter-spacing:.12em; text-transform:uppercase; padding:2px 6px; border-radius:3px; background:var(--tw,#d8cef0); color:#19132d; }
+.cc-twist[data-twist-group="wind"] { --tw:#7ef0d6; }
+.cc-twist[data-twist-group="gate"] { --tw:#a8f082; }
+.cc-twist[data-twist-group="pace"] { --tw:#ffe67a; }
+.cc-twist[data-twist-group="line"] { --tw:#ff9ec6; }
 .cc-twist[data-twist="classic"] { --tw:#ffc197; }
 .cc-twist[data-twist="gale"] { --tw:#bfe6ff; }
 .cc-twist[data-twist="drift"] { --tw:#b7a6ff; }
@@ -2307,8 +2312,11 @@ body.racing #titleScreen { display:none; }
 .fuel { height:8px; width:min(28vw,210px); margin:6px 0; background:#211a3c; transform:skewX(-12deg); }
 #fuel { height:100%; background:#70faff; transform-origin:0 0; box-shadow:0 0 9px #63fffa; }
 #hold, #burn { right:5%; pointer-events:auto; touch-action:none; background:#191132bd; border:1px solid #fffb; border-radius:50%; font:bold 20px system-ui; width:46px; height:46px; }
-#burn { font:bold 13px monospace; width:76px; height:76px; border-color:#80ffff; }
+#burn { display:none; font:bold 13px monospace; width:76px; height:76px; border-color:#80ffff; }
 #burn:active { background:#693c82; }
+@media (pointer: coarse) {
+  #burn { display:block; }
+}
 #cue, #bearing { position:absolute; transform:translate(-50%,-50%); left:50%; top:23%; color:#fffad9; text-align:center; white-space:nowrap; font:italic 950 clamp(22px,3vw,46px)/1 system-ui,sans-serif; }
 #bearing { color:#70ffff; transform-origin:center; font-size:26px; }
 /* Narrow viewports: twist gauges drop to their own row under timing/gate-count/pause so nothing overlaps (#244). */
@@ -2362,16 +2370,20 @@ body.racing #titleScreen { display:none; }
   .race-menu.picking .title-kicker, .race-menu.picking #summary { display:none; }
 }
 @media (max-width: 620px) {
+  .race-menu.picking { padding:16px 14px; gap:8px; }
+  .race-menu.picking #summary { font-size:12px; line-height:1.35; }
+  #picker { gap:8px; }
+  #progress { gap:14px; font-size:11px; }
+  #progress b { font-size:18px; }
   #courses { grid-template-columns:repeat(2,1fr); gap:8px; }
   .cc-body { padding:6px 8px 8px; }
   .cc-body b { font-size:15px; }
   .cc-meta { flex-direction:column; align-items:flex-start; }
-  .filter-row small { width:100%; }
-  .flight .chip { padding:4px 9px; font-size:12px; }
+  .filter-row { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  .filter-row::-webkit-scrollbar { display:none; }
+  .filter-row small { width:76px; flex-shrink:0; letter-spacing:.1em; }
+  .flight .chip { flex-shrink:0; white-space:nowrap; padding:4px 9px; font-size:12px; }
 }
-
-.style-drawer { display:flex; flex-wrap:wrap; gap:6px; }
-.style-drawer[hidden] { display:none; }
 
 :root { --topbar-h: 40px; }
 .btn.danger { border-color: rgba(255, 138, 138, 0.7); color: #ffb4b4; }

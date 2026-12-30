@@ -25,12 +25,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git', '_site', '__pycache__']);
 export const REQUIRED_JSON_FILES = ['package.json', 'manifest.webmanifest', '.quality.json'];
+const REQUIRED_CORE_FILES = new Set([
+  ...REQUIRED_JSON_FILES,
+  'index.html',
+  'sw.js',
+  '.editorconfig',
+  'scripts/check.mjs',
+  '.githooks/pre-commit',
+  '.githooks/pre-push',
+]);
 const BINARY_EXTENSIONS = new Set([
   '.glb', '.mp4', '.webm', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.ico',
   '.avif', '.bmp', '.mp3', '.ogg', '.wav', '.woff', '.woff2', '.ttf', '.otf',
@@ -368,42 +377,34 @@ export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inher
   return { failed, errors: localErrors };
 }
 
-// 2. Parse import map & validate HTML local asset references.
-export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
-  const localErrors = [];
-  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
-  const htmlPath = join(root, 'index.html');
-  if (!isRegularFile(htmlPath)) {
-    onFail(htmlPath, 'index.html does not exist or is not a regular file');
-    return { importMap: {}, errors: localErrors };
-  }
-  const html = readFileSync(htmlPath, 'utf8');
+function validateIndexHtmlContent(
+  html,
+  { checkLocalPath, onFail, missingTargetSuffix = 'does not exist on disk' },
+) {
   const importMap = {};
 
   const mapMatch = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
   if (!mapMatch) {
-    onFail(htmlPath, 'missing <script type="importmap">');
+    onFail('missing <script type="importmap">');
   } else {
     try {
       const parsed = JSON.parse(mapMatch[1]);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        onFail(htmlPath, 'importmap JSON must be an object');
+        onFail('importmap JSON must be an object');
       } else if (!parsed.imports || typeof parsed.imports !== 'object' || Array.isArray(parsed.imports)) {
-        onFail(htmlPath, 'importmap JSON is missing a valid "imports" object');
+        onFail('importmap JSON is missing a valid "imports" object');
       } else {
         for (const [spec, target] of Object.entries(parsed.imports)) {
           importMap[spec] = target;
           if (typeof target === 'string' && !/^(https?:|\/\/|data:)/i.test(target)) {
-            const clean = target.split(/[?#]/)[0];
-            const resolved = resolve(root, clean);
-            if (!existsSync(resolved)) {
-              onFail(htmlPath, `importmap target "${spec}" -> "${target}" does not exist on disk`);
+            if (!checkLocalPath(target)) {
+              onFail(`importmap target "${spec}" -> "${target}" ${missingTargetSuffix}`);
             }
           }
         }
       }
     } catch (err) {
-      onFail(htmlPath, `invalid importmap JSON: ${err.message}`);
+      onFail(`invalid importmap JSON: ${err.message}`);
     }
   }
 
@@ -417,13 +418,33 @@ export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
     for (const m of strippedHtml.matchAll(re)) {
       const ref = m[1].trim();
       if (!ref || /^(https?:|\/\/|data:|#|mailto:|javascript:)/i.test(ref)) continue;
-      const clean = ref.split(/[?#]/)[0];
-      const resolved = resolve(root, clean);
-      if (!existsSync(resolved)) {
-        onFail(htmlPath, `referenced local asset "${ref}" does not exist on disk`);
+      if (!checkLocalPath(ref)) {
+        onFail(`referenced local asset "${ref}" ${missingTargetSuffix}`);
       }
     }
   }
+
+  return importMap;
+}
+
+// 2. Parse import map & validate HTML local asset references.
+export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const htmlPath = join(root, 'index.html');
+  if (!isRegularFile(htmlPath)) {
+    onFail(htmlPath, 'index.html does not exist or is not a regular file');
+    return { importMap: {}, errors: localErrors };
+  }
+  const html = readFileSync(htmlPath, 'utf8');
+  const importMap = validateIndexHtmlContent(html, {
+    checkLocalPath: (ref) => {
+      const clean = ref.split(/[?#]/)[0];
+      const resolved = resolve(root, clean);
+      return existsSync(resolved);
+    },
+    onFail: (msg) => onFail(htmlPath, msg),
+  });
 
   return { importMap, errors: localErrors };
 }
@@ -1189,6 +1210,44 @@ const WORKFLOW_SHA_PIN_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_./-]+@[0-9a
 const LOCAL_ACTION_USES_RE = /^\.\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/;
 const LOCAL_WORKFLOW_USES_RE = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.(?:yml|yaml)$/;
 const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)$/;
+const WORKFLOW_PERMISSION_SCOPES = new Set([
+  'actions',
+  'artifact-metadata',
+  'attestations',
+  'checks',
+  'contents',
+  'deployments',
+  'discussions',
+  'id-token',
+  'issues',
+  'models',
+  'packages',
+  'pages',
+  'pull-requests',
+  'repository-projects',
+  'security-events',
+  'statuses',
+]);
+const WORKFLOW_PERMISSION_LEVELS = new Set(['read', 'write', 'none']);
+const WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS = new Set(['read', 'none']);
+const UNTRUSTED_WORKFLOW_CONTEXT_PATHS = [
+  ['github', 'head_ref'],
+  ['github', 'event', 'issue'],
+  ['github', 'event', 'comment'],
+  ['github', 'event', 'review'],
+  ['github', 'event', 'review_comment'],
+  ['github', 'event', 'discussion'],
+  ['github', 'event', 'commits'],
+  ['github', 'event', 'head_commit'],
+  ['github', 'event', 'pages'],
+  ['github', 'event', 'pull_request', 'title'],
+  ['github', 'event', 'pull_request', 'body'],
+  ['github', 'event', 'pull_request', 'head', 'ref'],
+  ['github', 'event', 'pull_request', 'head', 'label'],
+  ['github', 'event', 'pull_request', 'head', 'repo', 'default_branch'],
+  ['github', 'event', 'workflow_run', 'head_branch'],
+  ['github', 'event', 'workflow_run', 'head_commit'],
+];
 
 function isValidLocalActionUses(ref) {
   if (!LOCAL_ACTION_USES_RE.test(ref)) return false;
@@ -1959,11 +2018,344 @@ function extractFreshnessCasePatterns(script) {
   return patterns;
 }
 
+function extractGithubExpressions(script) {
+  const expressions = [];
+  let i = 0;
+  while (i < script.length) {
+    const start = script.indexOf('${{', i);
+    if (start === -1) break;
+    let j = start + 3;
+    let closed = false;
+    while (j < script.length) {
+      if (script[j] === "'") {
+        j++;
+        while (j < script.length) {
+          if (script[j] === "'") {
+            if (script[j + 1] === "'") {
+              j += 2;
+              continue;
+            }
+            j++;
+            break;
+          }
+          j++;
+        }
+        continue;
+      }
+      if (script[j] === '}' && script[j + 1] === '}') {
+        expressions.push({ body: script.slice(start + 3, j), index: start });
+        i = j + 2;
+        closed = true;
+        break;
+      }
+      j++;
+    }
+    if (!closed) break;
+  }
+  return expressions;
+}
+
+function tokenizeGithubExpression(expr) {
+  const tokens = [];
+  let i = 0;
+  const n = expr.length;
+  while (i < n) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      const start = i;
+      i++;
+      let value = '';
+      while (i < n) {
+        if (expr[i] === "'") {
+          if (expr[i + 1] === "'") {
+            value += "'";
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        value += expr[i];
+        i++;
+      }
+      tokens.push({ type: 'string', value, raw: expr.slice(start, i), start, end: i });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[A-Za-z0-9_-]/.test(expr[i])) i++;
+      const value = expr.slice(start, i);
+      tokens.push({ type: 'ident', value, raw: value, start, end: i });
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      if (ch === '0' && (expr[i + 1] === 'x' || expr[i + 1] === 'X')) {
+        i += 2;
+        while (i < n && /[0-9a-fA-F]/.test(expr[i])) i++;
+      } else {
+        while (i < n && /[0-9]/.test(expr[i])) i++;
+        if (expr[i] === '.' && /[0-9]/.test(expr[i + 1] || '')) {
+          i++;
+          while (i < n && /[0-9]/.test(expr[i])) i++;
+        }
+        if ((expr[i] === 'e' || expr[i] === 'E') && /^[+-]?[0-9]/.test(expr.slice(i + 1, i + 3))) {
+          i++;
+          if (expr[i] === '+' || expr[i] === '-') i++;
+          while (i < n && /[0-9]/.test(expr[i])) i++;
+        }
+      }
+      const value = expr.slice(start, i);
+      tokens.push({ type: 'number', value, raw: value, start, end: i });
+      continue;
+    }
+    const two = expr.slice(i, i + 2);
+    if (two === '&&' || two === '||' || two === '==' || two === '!=' || two === '<=' || two === '>=') {
+      tokens.push({ type: 'punct', value: two, raw: two, start: i, end: i + 2 });
+      i += 2;
+      continue;
+    }
+    tokens.push({ type: 'punct', value: ch, raw: ch, start: i, end: i + 1 });
+    i++;
+  }
+  return tokens;
+}
+
+function isUntrustedContextChain(segments) {
+  if (segments.length === 0 || segments[0].kind !== 'prop') return false;
+  for (const target of UNTRUSTED_WORKFLOW_CONTEXT_PATHS) {
+    let matched = true;
+    for (let i = 0; i < target.length; i++) {
+      if (i >= segments.length) {
+        // Reading a parent object (e.g. `github`, `github.event`, `github.event.pull_request`)
+        // exposes untrusted descendants (for instance via `toJSON(github.event)`).
+        return true;
+      }
+      const seg = segments[i];
+      if (seg.kind === 'dynamic' || seg.kind === 'wildcard') {
+        // Dynamic index (`github.event[key]`) or wildcard (`github.event.*`) on a parent
+        // object can evaluate to untrusted descendants.
+        return true;
+      }
+      if (seg.kind !== 'prop' || seg.value.toLowerCase() !== target[i]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+function formatContextChain(segments) {
+  let out = '';
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (i === 0) {
+      out += seg.value;
+    } else if (seg.kind === 'prop') {
+      if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(seg.value)) {
+        out += `.${seg.value}`;
+      } else {
+        out += `['${seg.value.replace(/'/g, "''")}']`;
+      }
+    } else if (seg.kind === 'index') {
+      out += `[${seg.value}]`;
+    } else if (seg.kind === 'wildcard') {
+      out += '.*';
+    } else if (seg.kind === 'dynamic') {
+      out += `[${seg.raw}]`;
+    }
+  }
+  return out;
+}
+
+function collectUntrustedChainsFromTokens(tokens, expr, out) {
+  let i = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    if (tok.type !== 'ident') {
+      i++;
+      continue;
+    }
+    // Function call (e.g. `toJSON(...)`, `format(...)`): skip function name and inspect arguments.
+    if (tokens[i + 1]?.type === 'punct' && tokens[i + 1].value === '(') {
+      i++;
+      continue;
+    }
+
+    const segments = [{ kind: 'prop', value: tok.value }];
+    i++;
+
+    while (i < tokens.length) {
+      const next = tokens[i];
+      if (next.type === 'punct' && next.value === '.') {
+        const after = tokens[i + 1];
+        if (after && after.type === 'ident') {
+          segments.push({ kind: 'prop', value: after.value });
+          i += 2;
+          continue;
+        }
+        if (after && after.type === 'punct' && after.value === '*') {
+          segments.push({ kind: 'wildcard' });
+          i += 2;
+          continue;
+        }
+        break;
+      }
+
+      if (next.type === 'punct' && next.value === '[') {
+        let depth = 1;
+        let j = i + 1;
+        while (j < tokens.length && depth > 0) {
+          if (tokens[j].type === 'punct' && tokens[j].value === '[') depth++;
+          else if (tokens[j].type === 'punct' && tokens[j].value === ']') depth--;
+          if (depth > 0) j++;
+        }
+        const innerTokens = tokens.slice(i + 1, j);
+        const closed = j < tokens.length && tokens[j].type === 'punct' && tokens[j].value === ']';
+        if (closed && innerTokens.length === 1 && innerTokens[0].type === 'string') {
+          segments.push({ kind: 'prop', value: innerTokens[0].value });
+        } else if (closed && innerTokens.length === 1 && innerTokens[0].type === 'number') {
+          segments.push({ kind: 'index', value: innerTokens[0].value });
+        } else {
+          const rawStart = innerTokens.length > 0 ? innerTokens[0].start : next.end;
+          const rawEnd = innerTokens.length > 0 ? innerTokens[innerTokens.length - 1].end : next.end;
+          const rawInner = expr.slice(rawStart, rawEnd).trim();
+          segments.push({ kind: 'dynamic', raw: rawInner || '...' });
+          if (innerTokens.length > 0) {
+            collectUntrustedChainsFromTokens(innerTokens, expr, out);
+          }
+        }
+        i = closed ? j + 1 : j;
+        continue;
+      }
+
+      break;
+    }
+
+    if (isUntrustedContextChain(segments)) {
+      out.push(formatContextChain(segments));
+    }
+  }
+}
+
+function findUntrustedRunExpressions(script, baseLine) {
+  const findings = [];
+  for (const { body, index } of extractGithubExpressions(script)) {
+    const lineOffset = (script.slice(0, index).match(/\n/g) || []).length;
+    const exprLine = baseLine + lineOffset;
+    const tokens = tokenizeGithubExpression(body);
+    const matched = [];
+    collectUntrustedChainsFromTokens(tokens, body, matched);
+    const seen = new Set();
+    for (const expr of matched) {
+      const key = expr.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      findings.push({ expr, line: exprLine });
+    }
+  }
+  return findings;
+}
+
+function validateWorkflowPermissions(permEntry, { level, jobId, absFile, onFail }) {
+  const isTopLevel = level === 'workflow';
+  const label = isTopLevel ? 'top-level "permissions:"' : `job "${jobId}" "permissions:"`;
+
+  if (!permEntry) {
+    if (isTopLevel) {
+      onFail(
+        absFile,
+        'workflow is missing required top-level "permissions:" declaration (add e.g. "permissions: { contents: read }" or "permissions: {}")',
+      );
+    }
+    return;
+  }
+
+  const permNode = permEntry.value;
+  if (!permNode || (permNode.kind === 'scalar' && permNode.value === null)) {
+    onFail(
+      absFile,
+      `line ${permEntry.line}: ${label} must not be empty/null (use "permissions: {}", "permissions: read-all", or a mapping of scopes)`,
+    );
+    return;
+  }
+
+  if (permNode.kind === 'scalar') {
+    const val = String(permNode.value).trim();
+    if (val === 'write-all') {
+      onFail(
+        absFile,
+        `line ${permNode.line}: ${label} must not use "write-all" (grant only the minimum required scopes per job)`,
+      );
+    } else if (val !== 'read-all') {
+      onFail(
+        absFile,
+        `line ${permNode.line}: ${label} has invalid scalar value "${val}" (expected "read-all", "{}", or a mapping of permission scopes)`,
+      );
+    }
+    return;
+  }
+
+  if (permNode.kind !== 'map') {
+    onFail(
+      absFile,
+      `line ${permNode.line}: ${label} must be "read-all", "{}", or a mapping of permission scopes`,
+    );
+    return;
+  }
+
+  const expectedLevels = isTopLevel ? '"read" or "none"' : '"read", "write", or "none"';
+  for (const [scope, scopeEntry] of permNode.entries) {
+    if (!WORKFLOW_PERMISSION_SCOPES.has(scope)) {
+      onFail(
+        absFile,
+        `line ${scopeEntry.line}: ${label} contains unknown permission scope "${scope}"`,
+      );
+    }
+    const valNode = scopeEntry.value;
+    if (!valNode || valNode.kind !== 'scalar' || valNode.value === null) {
+      onFail(
+        absFile,
+        `line ${scopeEntry.line}: ${label} scope "${scope}" must have an access level of ${expectedLevels}`,
+      );
+      continue;
+    }
+    const access = String(valNode.value).trim();
+    if (!WORKFLOW_PERMISSION_LEVELS.has(access)) {
+      onFail(
+        absFile,
+        `line ${valNode.line}: ${label} scope "${scope}" has invalid access level "${access}" (expected ${expectedLevels})`,
+      );
+    } else if (isTopLevel && !WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS.has(access)) {
+      onFail(
+        absFile,
+        `line ${valNode.line}: top-level "permissions:" must not grant "${scope}: ${access}" (restrict top-level permissions to "read"/"none" or "{}" and grant "write" only on specific jobs)`,
+      );
+    }
+  }
+}
+
 function neutralizeGithubExpressions(script) {
-  return script.replace(/\$\{\{[\s\S]*?\}\}/g, (match) => {
-    const newlines = (match.match(/\n/g) || []).length;
-    return `__GHA_EXPR__${'\n'.repeat(newlines)}`;
-  });
+  const expressions = extractGithubExpressions(script);
+  if (expressions.length === 0) return script;
+  let out = '';
+  let lastEnd = 0;
+  for (const expr of expressions) {
+    const end = expr.index + 3 + expr.body.length + 2;
+    out += script.slice(lastEnd, expr.index);
+    const newlines = (expr.body.match(/\n/g) || []).length;
+    out += `__GHA_EXPR__${'\n'.repeat(newlines)}`;
+    lastEnd = end;
+  }
+  out += script.slice(lastEnd);
+  return out;
 }
 
 function getEffectiveShellName(stepNode, jobNode, rootNode) {
@@ -1997,6 +2389,12 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
     onFail(absFile, 'workflow is missing required top-level "on:" trigger configuration');
   }
 
+  validateWorkflowPermissions(getYamlMapEntry(ast, 'permissions'), {
+    level: 'workflow',
+    absFile,
+    onFail,
+  });
+
   const jobsEntry = getYamlMapEntry(ast, 'jobs');
   if (!jobsEntry || !jobsEntry.value || jobsEntry.value.kind !== 'map' || jobsEntry.value.entries.size === 0) {
     onFail(absFile, 'workflow is missing required top-level "jobs:" mapping');
@@ -2010,6 +2408,17 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
   for (const [jobId, jobEntry] of jobsNode.entries) {
     const jobNode = jobEntry.value;
     if (!jobNode || jobNode.kind !== 'map') continue;
+
+    // Validate optional job-level `permissions:`
+    const jobPermEntry = getYamlMapEntry(jobNode, 'permissions');
+    if (jobPermEntry) {
+      validateWorkflowPermissions(jobPermEntry, {
+        level: 'job',
+        jobId,
+        absFile,
+        onFail,
+      });
+    }
 
     // Validate `needs:` references
     const needsNode = getYamlMapValue(jobNode, 'needs');
@@ -2080,9 +2489,17 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
         }
       }
 
-      // Validate multi-line inline `run:` shell blocks
+      // Validate inline `run:` steps (plain, quoted, and block scalars)
       const runNode = getYamlMapValue(stepNode, 'run');
-      if (runNode && runNode.kind === 'scalar' && runNode.style === 'block' && typeof runNode.value === 'string') {
+      if (runNode && runNode.kind === 'scalar' && typeof runNode.value === 'string') {
+        const baseLine = runNode.style === 'block' ? (runNode.contentLine || runNode.line) : runNode.line;
+        for (const finding of findUntrustedRunExpressions(runNode.value, baseLine)) {
+          onFail(
+            absFile,
+            `line ${finding.line}: untrusted GitHub expression "${finding.expr}" in "run:" step "${stepName}" (pass untrusted values through step "env:" and reference the environment variable instead)`,
+          );
+        }
+
         const shellName = getEffectiveShellName(stepNode, jobNode, ast);
         if (shellName !== 'bash' && shellName !== 'sh') continue;
 
@@ -2577,6 +2994,23 @@ function splitNulBuffer(buf) {
   return out;
 }
 
+function normalizeIndexAssetPath(rawRef) {
+  const clean = rawRef.split(/[?#]/)[0];
+  if (!clean || clean.startsWith('/')) return null;
+  const normalized = posix.normalize(clean.replace(/\\/g, '/'));
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null;
+  }
+  return normalized;
+}
+
+function isRegularIndexFile(indexMap, indexPath) {
+  if (!indexPath) return false;
+  const entries = indexMap.get(indexPath);
+  if (!entries || entries.length !== 1 || entries[0].stage !== '0') return false;
+  return REGULAR_FILE_MODES.has(entries[0].mode);
+}
+
 function resolveInside(baseDir, relPath) {
   const target = resolve(baseDir, relPath);
   const relPathFromBase = relative(baseDir, target);
@@ -2612,7 +3046,7 @@ export async function checkStagedFiles({
 
   const diffRes = spawnSync(
     'git',
-    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTU'],
+    ['diff', '--cached', '--name-status', '-z', '--no-renames'],
     {
       cwd: repoRoot,
       env,
@@ -2628,13 +3062,38 @@ export async function checkStagedFiles({
 
   const stagedPaths = [];
   const stagedPathSet = new Set();
-  for (const p of splitNulBuffer(diffRes.stdout)) {
-    if (!stagedPathSet.has(p)) {
+  const deletedPaths = [];
+  const deletedPathSet = new Set();
+  const diffTokens = splitNulBuffer(diffRes.stdout);
+  for (let i = 0; i < diffTokens.length; ) {
+    const status = diffTokens[i++];
+    if (!status) continue;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const oldPath = diffTokens[i++];
+      const newPath = diffTokens[i++];
+      if (status.startsWith('R') && oldPath && !deletedPathSet.has(oldPath)) {
+        deletedPathSet.add(oldPath);
+        deletedPaths.push(oldPath);
+      }
+      if (newPath && !stagedPathSet.has(newPath)) {
+        stagedPathSet.add(newPath);
+        stagedPaths.push(newPath);
+      }
+      continue;
+    }
+    const p = diffTokens[i++];
+    if (!p) continue;
+    if (status === 'D') {
+      if (!deletedPathSet.has(p)) {
+        deletedPathSet.add(p);
+        deletedPaths.push(p);
+      }
+    } else if (!stagedPathSet.has(p)) {
       stagedPathSet.add(p);
       stagedPaths.push(p);
     }
   }
-  if (stagedPaths.length === 0) return localErrors;
+  if (stagedPaths.length === 0 && deletedPaths.length === 0) return localErrors;
 
   const lsRes = spawnSync('git', ['ls-files', '-s', '-z'], {
     cwd: repoRoot,
@@ -2705,6 +3164,12 @@ export async function checkStagedFiles({
       }
     }
 
+    for (const relPath of deletedPaths) {
+      if (REQUIRED_CORE_FILES.has(relPath)) {
+        localErrors.push(`${relPath}: cannot delete required core file`);
+      }
+    }
+
     // Load .editorconfig from the git index so staged .editorconfig updates apply immediately.
     // Fail closed if .editorconfig is missing, unmerged, non-regular, or unreadable.
     const ecEntries = indexMap.get('.editorconfig');
@@ -2730,6 +3195,7 @@ export async function checkStagedFiles({
     const editorConfigSections = parseEditorConfig(ecBlob.data.toString('utf8'));
 
     const targetsToValidate = [];
+    let stagedIndexHtml = null;
 
     for (const relPath of stagedPaths) {
       const entries = indexMap.get(relPath);
@@ -2763,8 +3229,10 @@ export async function checkStagedFiles({
       const needsEditorConfig = !skippedDir && !isBinaryExt;
       const isShellScript = isHook || (!skippedDir && relPath.toLowerCase().endsWith('.sh'));
       const needsCodeSyntax = !isShellScript && isCodeSyntaxFile(relPath);
+      const isSwMarkerTarget = relPath === 'sw.js';
+      const isIndexHtmlTarget = relPath === 'index.html';
 
-      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax) {
+      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax && !isSwMarkerTarget && !isIndexHtmlTarget) {
         continue;
       }
 
@@ -2778,6 +3246,17 @@ export async function checkStagedFiles({
         validateEditorConfigBuffer(blob.data, relPath, editorConfigSections, (msg) => {
           localErrors.push(`${relPath}: ${msg}`);
         });
+      }
+
+      if (isSwMarkerTarget) {
+        const swSrc = blob.data.toString('utf8');
+        if (!swSrc.includes(SW_CACHE_MARKER)) {
+          localErrors.push(`sw.js: missing required deploy cache marker: ${SW_CACHE_MARKER}`);
+        }
+      }
+
+      if (isIndexHtmlTarget) {
+        stagedIndexHtml = blob.data.toString('utf8');
       }
 
       if (isShellScript) {
@@ -2797,6 +3276,36 @@ export async function checkStagedFiles({
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
         targetsToValidate.push(target);
+      }
+    }
+
+    if (stagedPathSet.has('index.html') || deletedPaths.length > 0) {
+      let htmlToValidate = stagedIndexHtml;
+      if (htmlToValidate === null && !stagedPathSet.has('index.html')) {
+        const htmlEntries = indexMap.get('index.html');
+        if (htmlEntries && htmlEntries.length > 0) {
+          if (htmlEntries.length !== 1 || htmlEntries[0].stage !== '0') {
+            localErrors.push('index.html: unmerged index entry (resolve conflicts before committing)');
+          } else if (!REGULAR_FILE_MODES.has(htmlEntries[0].mode)) {
+            localErrors.push(
+              `index.html: unsupported index mode ${htmlEntries[0].mode} (expected regular file 100644 or 100755)`,
+            );
+          } else {
+            const htmlBlob = readBlob(htmlEntries[0].oid);
+            if (!htmlBlob.ok) {
+              localErrors.push(`index.html: failed to read index blob ${htmlEntries[0].oid}: ${htmlBlob.error}`);
+            } else {
+              htmlToValidate = htmlBlob.data.toString('utf8');
+            }
+          }
+        }
+      }
+      if (htmlToValidate !== null) {
+        validateIndexHtmlContent(htmlToValidate, {
+          checkLocalPath: (ref) => isRegularIndexFile(indexMap, normalizeIndexAssetPath(ref)),
+          onFail: (msg) => localErrors.push(`index.html: ${msg}`),
+          missingTargetSuffix: 'does not exist as a regular file in git index',
+        });
       }
     }
 
