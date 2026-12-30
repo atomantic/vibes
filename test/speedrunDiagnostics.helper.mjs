@@ -121,7 +121,14 @@ export function isChromeAlive(chrome) {
 }
 
 export function isFatalRunnerError(err) {
-  return Boolean(err && (err.fatal === true || err.code === 'E2E_TIMEOUT' || err.code === 'E2E_CHROME_EXITED'));
+  return Boolean(
+    err && (
+      err.fatal === true ||
+      err.code === 'E2E_TIMEOUT' ||
+      err.code === 'E2E_CHROME_EXITED' ||
+      err.code === 'E2E_SIGNAL'
+    )
+  );
 }
 
 export function capSignalScreenshotTimeoutMs(requestedMs, fallbackMs = DEFAULT_FAILURE_SCREENSHOT_MS) {

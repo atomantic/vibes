@@ -196,6 +196,7 @@ async function main() {
 
   const chrome = spawn(chromeBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   const chromeExited = new Promise((res) => chrome.once('exit', res));
+  let rawCdp = null;
   let cdp = null;
   let phase = 'startup';
   const pageErrors = [];
@@ -205,12 +206,26 @@ async function main() {
   let stderrTail = '';
   chrome.stderr.on('data', (chunk) => { stderrTail = (stderrTail + chunk).slice(-4000); });
   let chromeGone = false;
+  let signalHandled = false;
+  let signalError = null;
+  let rejectOnSignal = null;
+  const signalAborted = new Promise((_, rej) => { rejectOnSignal = rej; });
+  signalAborted.catch(() => {});
+  let dispatchStoppedError = null;
+  const stopDispatch = (err) => {
+    if (!dispatchStoppedError) dispatchStoppedError = err;
+  };
+  const sleep = (ms) => new Promise((r) => {
+    const timer = setTimeout(r, ms);
+    timer.unref?.();
+  });
   // Fails fast when Chrome dies mid-run; the noop catch avoids an unhandled rejection after cleanup.
   const chromeDied = chromeExited.then((code) => {
     if (chromeGone) return new Promise(() => {});
     const err = new Error(`Chrome exited unexpectedly (code ${code}).\n${stderrTail}`);
     err.code = 'E2E_CHROME_EXITED';
     err.fatal = true;
+    stopDispatch(err);
     throw err;
   });
   chromeDied.catch(() => {});
@@ -218,20 +233,25 @@ async function main() {
   const guard = (p, label = phase) => {
     const guarded = Promise.resolve(p);
     guarded.catch(() => {});
-    return runDeadline.race(Promise.race([guarded, chromeDied]), label);
+    if (signalError) return Promise.reject(signalError);
+    return runDeadline.race(Promise.race([guarded, chromeDied, signalAborted]), label).catch((err) => {
+      if (isFatalRunnerError(err)) stopDispatch(err);
+      throw err;
+    });
   };
 
   let cleanupPromise = null;
-  let signalHandled = false;
   const cleanup = () => (cleanupPromise ??= doCleanup());
 
   const recordFailureDiagnostics = createSingleFlightDiagnostics(async ({
     reason,
+    phase: onsetPhase = phase,
     error = null,
     screenshotTimeoutMs = FAILURE_SCREENSHOT_MS,
   }) => {
+    const capturedPhase = onsetPhase;
     const { screenshot, screenshotError } = await captureFailureScreenshot({
-      cdp,
+      cdp: rawCdp,
       chrome,
       chromeExited,
       diagnosticsDir: DIAGNOSTICS_DIR,
@@ -242,7 +262,7 @@ async function main() {
     }
     const payload = buildDiagnosticsReport({
       reason,
-      phase,
+      phase: capturedPhase,
       suite: SUITE_SELECTION.suiteArg,
       shard: SHARD,
       error,
@@ -265,17 +285,27 @@ async function main() {
   const onSignal = (sig, code) => {
     if (signalHandled) return;
     signalHandled = true;
+    const onsetPhase = phase;
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
-    const message = `Process received ${sig} during phase "${phase}"`;
+    const message = `Process received ${sig} during phase "${onsetPhase}"`;
+    const err = new Error(message);
+    err.code = 'E2E_SIGNAL';
+    err.fatal = true;
+    err.signal = sig;
+    err.exitCode = code;
+    signalError = err;
+    stopDispatch(err);
+    rejectOnSignal(err);
     console.error(`\n${message}`);
     recordFailureDiagnostics({
       reason: 'signal',
+      phase: onsetPhase,
       error: message,
       screenshotTimeoutMs: SIGNAL_SCREENSHOT_MS,
     })
-      .catch((err) => {
-        console.warn(`Warning: failed to record signal diagnostics: ${err?.message || err}`);
+      .catch((diagErr) => {
+        console.warn(`Warning: failed to record signal diagnostics: ${diagErr?.message || diagErr}`);
       })
       .finally(() => cleanup().finally(() => process.exit(code)));
   };
@@ -288,15 +318,15 @@ async function main() {
     chromeGone = true;
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
-    if (cdp) {
+    if (rawCdp) {
       // A quit through DevTools lets Chrome remove its own temp folder; SIGTERM on macOS leaves it behind.
       let quitTimer;
       await Promise.race([
-        cdp.send('Browser.close').catch(() => {}).then(() => chromeExited),
+        rawCdp.send('Browser.close').catch(() => {}).then(() => chromeExited),
         new Promise((r) => { quitTimer = setTimeout(r, 2000); }),
       ]);
       clearTimeout(quitTimer);
-      cdp.close();
+      rawCdp.close();
     }
     if (chrome.exitCode === null) {
       chrome.kill('SIGTERM');
@@ -311,7 +341,7 @@ async function main() {
   };
 
   try {
-    const devToolsWs = await runDeadline.race(new Promise((res, rej) => {
+    const devToolsWs = await guard(new Promise((res, rej) => {
       let buf = '';
       const START_MS = Number(process.env.SPEEDRUN_START_MS) || 30000;
       const timer = setTimeout(() => rej(new Error(`Chrome DevTools did not start within ${Math.round(START_MS / 1000)}s.\n${buf}`)), START_MS);
@@ -330,21 +360,39 @@ async function main() {
     const dbgPort = new URL(devToolsWs).port;
     let pageTarget = null;
     for (let i = 0; i < 30 && !pageTarget; i++) {
+      const fetchController = new AbortController();
       try {
-        const resp = await guard(fetch(`http://127.0.0.1:${dbgPort}/json/list`), 'startup');
+        const resp = await guard(fetch(`http://127.0.0.1:${dbgPort}/json/list`, {
+          signal: fetchController.signal,
+        }), 'startup');
         if (resp.ok) {
-          const list = await resp.json();
+          const list = await guard(resp.json(), 'startup');
           pageTarget = list.find((t) => t.type === 'page' && t.url.startsWith('about:blank'));
+        } else {
+          await resp.body?.cancel?.().catch(() => {});
         }
       } catch (err) {
+        fetchController.abort();
         if (isFatalRunnerError(err)) throw err;
         // Transient DevTools startup error: retry within the attempt budget.
       }
-      if (!pageTarget) await guard(new Promise((r) => setTimeout(r, 100)), 'startup');
+      if (!pageTarget) await guard(sleep(100), 'startup');
     }
     if (!pageTarget) throw new Error('Could not find the blank Chrome page target');
 
-    cdp = await guard(connectCDP(pageTarget.webSocketDebuggerUrl));
+    rawCdp = await guard(connectCDP(pageTarget.webSocketDebuggerUrl));
+    cdp = {
+      send(method, params = {}) {
+        if (dispatchStoppedError) return Promise.reject(dispatchStoppedError);
+        return rawCdp.send(method, params);
+      },
+      on(event, fn) {
+        return rawCdp.on(event, fn);
+      },
+      close() {
+        return rawCdp.close();
+      },
+    };
     if (SCREENSHOT_DIR) mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
     // Listeners attach before the domains are enabled: enabling Runtime and Log
@@ -661,6 +709,7 @@ async function main() {
       },
       suites: selectedDownstreamSuites,
     });
+    if (signalHandled) return;
     phase = 'complete';
     // Non-200 asset responses count as page errors so they fail the run.
     const allPageErrors = [...pageErrors, ...httpErrors.map((e) => `HTTP ${e}`)];
@@ -673,13 +722,16 @@ async function main() {
 
     const allOk = report.ok && downstream.allCompleted && downstream.ok && allPageErrors.length === 0;
 
+    if (signalHandled) return;
     if (SCREENSHOT_DIR && allOk) {
+      phase = 'screenshots';
       const snap = async (file, setupExpr) => {
         if (setupExpr) {
-          await cdp.send('Runtime.evaluate', { expression: setupExpr, awaitPromise: true });
-          await new Promise((r) => setTimeout(r, 260));
+          await guard(cdp.send('Runtime.evaluate', { expression: setupExpr, awaitPromise: true }), 'screenshots');
+          await guard(sleep(260), 'screenshots');
         }
-        const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        const shot = await guard(cdp.send('Page.captureScreenshot', { format: 'png' }), 'screenshots');
+        if (signalHandled) return;
         writeFileSync(join(SCREENSHOT_DIR, file), Buffer.from(shot.data, 'base64'));
       };
       // 1. Shearwater Main Spine hallway (fixed hallway + fixed Medbay culling + Mission Card!)
@@ -734,22 +786,30 @@ async function main() {
         l.ui.togglePhotoMode(true);
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       })()`);
+      if (signalHandled) return;
       console.log(`Saved 6 UI verification screenshots to ${SCREENSHOT_DIR}`);
+      phase = 'complete';
     }
 
+    if (signalHandled) return;
     if (!allOk) {
-      await recordFailureDiagnostics({ reason: 'checks_failed' });
+      await recordFailureDiagnostics({ reason: 'checks_failed', phase });
     }
 
+    if (signalHandled) return;
     await cleanup();
+    if (signalHandled) return;
     process.exit(allOk ? 0 : 1);
   } catch (err) {
     if (signalHandled) return;
+    const failurePhase = phase;
     const message = err?.message || String(err);
     console.error('\nSpeedrun runner error:', message);
     const reason = err?.code === 'E2E_TIMEOUT' || /timed out|did not start|failed to initialize/i.test(message) ? 'timeout' : 'error';
-    await recordFailureDiagnostics({ reason, error: message });
+    await recordFailureDiagnostics({ reason, phase: failurePhase, error: message });
+    if (signalHandled) return;
     await cleanup();
+    if (signalHandled) return;
     process.exit(1);
   }
 }

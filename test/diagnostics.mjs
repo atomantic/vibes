@@ -1,8 +1,10 @@
 // Pure-Node unit tests for E2E failure diagnostics helpers.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildDiagnosticsReport,
   capSignalScreenshotTimeoutMs,
@@ -455,6 +457,7 @@ try {
   assert.throws(() => createRunDeadline({ timeoutMs: 0 }), /Invalid run deadline timeoutMs/);
   assert.equal(isFatalRunnerError(new Error('non-fatal check failure')), false);
   assert.equal(isFatalRunnerError(Object.assign(new Error('chrome died'), { code: 'E2E_CHROME_EXITED' })), true);
+  assert.equal(isFatalRunnerError(Object.assign(new Error('sigterm'), { code: 'E2E_SIGNAL' })), true);
 
   // 18. Signal-triggered diagnostics capture is bounded and deduplicated across overlapping timeout/signal paths
   assert.equal(DEFAULT_SIGNAL_SCREENSHOT_MS, 3000);
@@ -522,7 +525,435 @@ try {
   assert.match(lifecycleBlocks, /await guard\(runLifecycle\([\s\S]*shard: 'recovery'/);
   assert.match(lifecycleBlocks, /if \(isFatalRunnerError\(err\)\) throw err;/);
 
-  console.log('PASS: diagnostics helpers (18/18 checks)');
+  // 19-22. Subprocess fake-Chrome transport regressions against actual test/speedrun.mjs
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const speedrunScript = fileURLToPath(new URL('./speedrun.mjs', import.meta.url));
+  const fakeChromePath = join(workDir, 'fake-chrome.mjs');
+  writeFileSync(fakeChromePath, `#!/usr/bin/env node
+import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { appendFileSync, writeFileSync } from 'node:fs';
+
+const mode = process.env.FAKE_CHROME_MODE || 'stalled-json-list';
+const readyFile = process.env.FAKE_CHROME_READY_FILE || '';
+const logFile = process.env.FAKE_CHROME_LOG_FILE || '';
+const fakePng = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
+const SEEDED_CODEX = JSON.stringify({ expedition: 'issue-341-preserved', zones: ['bay', 'outdoors'], milestones: ['relay'] });
+const SEEDED_BASE = JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]);
+const openResponses = new Set();
+
+function logEvent(line) {
+  if (logFile) appendFileSync(logFile, line + '\\n', 'utf8');
+}
+
+function sendWsText(socket, text) {
+  if (socket.destroyed) return;
+  const payload = Buffer.from(text, 'utf8');
+  let header;
+  if (payload.length < 126) {
+    header = Buffer.from([0x81, payload.length]);
+  } else if (payload.length < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(payload.length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(payload.length), 2);
+  }
+  socket.write(Buffer.concat([header, payload]));
+}
+
+function reply(socket, id, result = {}) {
+  sendWsText(socket, JSON.stringify({ id, result }));
+}
+
+function handleRuntimeEvaluate(expr) {
+  if (expr.includes('typeof window.__lilac.runSpeedrun')) {
+    return { result: { value: true } };
+  }
+  if (expr.includes('localStorage.setItem')) {
+    return { result: { value: true } };
+  }
+  if (expr.includes('window.__lilac.runSpeedrun(')) {
+    return {
+      result: {
+        value: {
+          ok: true,
+          checks: [{ name: 'fake speedrun check', ok: true }],
+          total: 1,
+          passed: 1,
+          failed: 0,
+          elapsedMs: 12,
+        },
+      },
+    };
+  }
+  if (expr.includes('deployed: Boolean(deployed)')) {
+    return {
+      result: {
+        value: JSON.stringify({
+          records: [SEEDED_CODEX, SEEDED_BASE],
+          deployed: true,
+          baseItems: 1,
+        }),
+      },
+    };
+  }
+  if (expr.includes('vespera-prime')) {
+    return {
+      result: {
+        value: JSON.stringify({
+          arrived: true,
+          home: true,
+          tab: 'galaxy',
+          flashes: [
+            'Return to Serath first · press Y for the Galaxy map',
+            'Return to Serath first · press Y for the Galaxy map',
+            'Return to Serath first · press Y for the Galaxy map',
+          ],
+          helpFirst: 'Vespera Prime crystal asteroid choose Solis-IV (Serath) and jump',
+          serathFlash: 'Land or dock the shuttle first',
+        }),
+      },
+    };
+  }
+  if (expr.includes('window.__lilac?.menu?.titleOpen')) {
+    return { result: { value: true } };
+  }
+  if (expr.includes('baseLoaded: Boolean(window.__lilac.baseBuild)')) {
+    return {
+      result: {
+        value: JSON.stringify({
+          baseLoaded: false,
+          codexRaw: SEEDED_CODEX,
+          baseRaw: SEEDED_BASE,
+        }),
+      },
+    };
+  }
+  if (expr.includes('titleContinue')) {
+    return { result: { value: true } };
+  }
+  if (expr.includes('!window.__lilac.menu.titleOpen && window.__lilac.baseBuild')) {
+    return { result: { value: true } };
+  }
+  if (expr.includes('terrainY: Math.max')) {
+    return {
+      result: {
+        value: JSON.stringify({
+          expedition: 'issue-341-preserved',
+          zone: true,
+          baseItems: 1,
+          kind: 'beacon',
+          x: 3.25,
+          y: 1.5,
+          z: -4.5,
+          meshY: 1.5,
+          terrainY: 1.5,
+          baseRaw: SEEDED_BASE,
+        }),
+      },
+    };
+  }
+  if (expr.includes('codex: JSON.parse(localStorage.getItem')) {
+    return {
+      result: {
+        value: JSON.stringify({
+          codex: { starCatches: [1] },
+          base: [{ kind: 'beacon' }, { kind: 'beacon' }],
+        }),
+      },
+    };
+  }
+  return { result: { value: true } };
+}
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/json/list') {
+    if (mode === 'stalled-json-list') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('[');
+      openResponses.add(res);
+      res.on('close', () => openResponses.delete(res));
+      return;
+    }
+    const addr = server.address();
+    const body = JSON.stringify([
+      {
+        id: 'fake-page',
+        type: 'page',
+        url: 'about:blank',
+        webSocketDebuggerUrl: \`ws://127.0.0.1:\${addr.port}/devtools/page/fake-page\`,
+      },
+    ]);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(body);
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+let pendingResumed = null;
+let sawFailureScreenshot = false;
+
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  const accept = createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64');
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\\r\\n' +
+    'Upgrade: websocket\\r\\n' +
+    'Connection: Upgrade\\r\\n' +
+    \`Sec-WebSocket-Accept: \${accept}\\r\\n\\r\\n\`
+  );
+
+  let buf = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const opcode = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) return;
+        len = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (buf.length < offset + maskLen + len) return;
+      const mask = masked ? buf.subarray(offset, offset + 4) : null;
+      const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + len));
+      buf = buf.subarray(offset + maskLen + len);
+      if (mask) {
+        for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+      }
+      if (opcode === 0x8) {
+        socket.end();
+        return;
+      }
+      if (opcode !== 0x1) continue;
+      const msg = JSON.parse(payload.toString('utf8'));
+      const { id, method, params = {} } = msg;
+      if (sawFailureScreenshot && method !== 'Browser.close') {
+        logEvent(\`post-signal:\${method}\`);
+      }
+      if (method === 'Browser.close') {
+        reply(socket, id, {});
+        setTimeout(() => process.exit(0), 10);
+        return;
+      }
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params.expression || '');
+        if (mode === 'stalled-screenshot-setup' && expr.includes('l.controls.teleport(new l.THREE.Vector3(7.1, 3000, 0)')) {
+          return;
+        }
+        if (mode === 'signal-race-success' && expr.includes('codex: JSON.parse(localStorage.getItem')) {
+          pendingResumed = { socket, id, result: handleRuntimeEvaluate(expr) };
+          if (readyFile) writeFileSync(readyFile, 'ready\\n', 'utf8');
+          return;
+        }
+        reply(socket, id, handleRuntimeEvaluate(expr));
+        return;
+      }
+      if (method === 'Page.captureScreenshot') {
+        if (mode === 'stalled-screenshot-capture' && !params.optimizeForSpeed) {
+          return;
+        }
+        if (mode === 'signal-race-success' && params.optimizeForSpeed) {
+          sawFailureScreenshot = true;
+          if (pendingResumed) {
+            const p = pendingResumed;
+            pendingResumed = null;
+            reply(p.socket, p.id, p.result);
+          }
+          setTimeout(() => reply(socket, id, { data: fakePng }), 200);
+          return;
+        }
+        reply(socket, id, { data: fakePng });
+        return;
+      }
+      reply(socket, id, {});
+    }
+  });
+});
+
+process.on('SIGTERM', () => {
+  for (const res of openResponses) res.destroy();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 50).unref();
+});
+
+server.listen(0, '127.0.0.1', () => {
+  const { port } = server.address();
+  process.stderr.write(\`DevTools listening on ws://127.0.0.1:\${port}/devtools/browser/fake\\n\`);
+});
+`, 'utf8');
+  chmodSync(fakeChromePath, 0o755);
+
+  const runFakeRunner = ({ args = ['--suite', 'speedrun'], env = {}, hardKillMs = 4000, onSpawn = null }) =>
+    new Promise((resolveRun, rejectRun) => {
+      const start = Date.now();
+      const child = spawn(process.execPath, [speedrunScript, ...args], {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          CHROME_PATH: fakeChromePath,
+          SPEEDRUN_NO_SANDBOX: '1',
+          ...env,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let killedByHarness = false;
+      child.stdout.on('data', (c) => { stdout += c; });
+      child.stderr.on('data', (c) => { stderr += c; });
+      const watchdog = setTimeout(() => {
+        killedByHarness = true;
+        child.kill('SIGTERM');
+      }, hardKillMs);
+      watchdog.unref?.();
+      if (onSpawn) onSpawn(child);
+      child.on('error', (err) => {
+        clearTimeout(watchdog);
+        rejectRun(err);
+      });
+      child.on('exit', (code, signal) => {
+        clearTimeout(watchdog);
+        resolveRun({
+          code,
+          signal,
+          stdout,
+          stderr,
+          elapsedMs: Date.now() - start,
+          killedByHarness,
+        });
+      });
+    });
+
+  // 19. Stalled /json/list HTTP 200 body with partial '[' must trip run deadline as timeout, not hang until SIGTERM
+  const stalledBodyDiagDir = join(workDir, 'sub-stalled-body');
+  const stalledBodyRun = runFakeRunner({
+    args: ['--suite', 'touch'],
+    env: {
+      FAKE_CHROME_MODE: 'stalled-json-list',
+      SPEEDRUN_TIMEOUT_MS: '500',
+      SPEEDRUN_DIAGNOSTICS_DIR: stalledBodyDiagDir,
+      E2E_SHARD: 'touch',
+    },
+    hardKillMs: 2500,
+  });
+
+  // 20. Stalled optional screenshot setupExpr must trip run deadline during phase "screenshots"
+  const stalledSetupDiagDir = join(workDir, 'sub-stalled-ss-setup-diag');
+  const stalledSetupShotsDir = join(workDir, 'sub-stalled-ss-setup-out');
+  const stalledSetupRun = runFakeRunner({
+    args: ['--suite', 'speedrun', '--screenshots', stalledSetupShotsDir],
+    env: {
+      FAKE_CHROME_MODE: 'stalled-screenshot-setup',
+      SPEEDRUN_TIMEOUT_MS: '700',
+      SPEEDRUN_DIAGNOSTICS_DIR: stalledSetupDiagDir,
+      E2E_SHARD: 'speedrun',
+    },
+    hardKillMs: 3000,
+  });
+
+  // 21. Stalled optional screenshot capture (after setup + 260ms sleep) must trip run deadline during phase "screenshots"
+  const stalledCaptureDiagDir = join(workDir, 'sub-stalled-ss-cap-diag');
+  const stalledCaptureShotsDir = join(workDir, 'sub-stalled-ss-cap-out');
+  const stalledCaptureRun = runFakeRunner({
+    args: ['--suite', 'speedrun', '--screenshots', stalledCaptureShotsDir],
+    env: {
+      FAKE_CHROME_MODE: 'stalled-screenshot-capture',
+      SPEEDRUN_TIMEOUT_MS: '900',
+      SPEEDRUN_DIAGNOSTICS_DIR: stalledCaptureDiagDir,
+      E2E_SHARD: 'speedrun',
+    },
+    hardKillMs: 3500,
+  });
+
+  // 22. SIGTERM during in-flight speedrun must reject/stop dispatch, capture onset phase, and fence main() from exiting 0
+  const signalRaceDiagDir = join(workDir, 'sub-signal-race-diag');
+  const signalRaceReadyFile = join(workDir, 'signal-race-ready');
+  const signalRaceLogFile = join(workDir, 'signal-race-cdp.log');
+  const signalRaceRun = runFakeRunner({
+    args: ['--suite', 'speedrun'],
+    env: {
+      FAKE_CHROME_MODE: 'signal-race-success',
+      FAKE_CHROME_READY_FILE: signalRaceReadyFile,
+      FAKE_CHROME_LOG_FILE: signalRaceLogFile,
+      SPEEDRUN_TIMEOUT_MS: '10000',
+      SPEEDRUN_DIAGNOSTICS_DIR: signalRaceDiagDir,
+      E2E_SHARD: 'speedrun',
+    },
+    hardKillMs: 4000,
+    onSpawn: (child) => {
+      const poll = setInterval(() => {
+        if (existsSync(signalRaceReadyFile)) {
+          clearInterval(poll);
+          child.kill('SIGTERM');
+        }
+      }, 15);
+      poll.unref?.();
+      child.once('exit', () => clearInterval(poll));
+    },
+  });
+
+  const [stalledBodyRes, stalledSetupRes, stalledCaptureRes, signalRaceRes] = await Promise.all([
+    stalledBodyRun,
+    stalledSetupRun,
+    stalledCaptureRun,
+    signalRaceRun,
+  ]);
+
+  // Assert 19: stalled /json/list body
+  assert.equal(stalledBodyRes.killedByHarness, false, `stalled /json/list body hung until watchdog (${stalledBodyRes.elapsedMs}ms): ${stalledBodyRes.stderr}`);
+  assert.equal(stalledBodyRes.code, 1, `expected exit code 1 for stalled /json/list body, got ${stalledBodyRes.code}: ${stalledBodyRes.stderr}`);
+  const stalledBodyDiag = JSON.parse(readFileSync(join(stalledBodyDiagDir, 'diagnostics.json'), 'utf8'));
+  assert.equal(stalledBodyDiag.reason, 'timeout');
+  assert.equal(stalledBodyDiag.phase, 'startup');
+  assert.match(stalledBodyDiag.error, /startup timed out after 500ms/);
+
+  // Assert 20: stalled optional screenshot setup
+  assert.equal(stalledSetupRes.killedByHarness, false, `stalled screenshot setup hung until watchdog (${stalledSetupRes.elapsedMs}ms): ${stalledSetupRes.stderr}`);
+  assert.equal(stalledSetupRes.code, 1, `expected exit code 1 for stalled screenshot setup, got ${stalledSetupRes.code}: ${stalledSetupRes.stderr}`);
+  const stalledSetupDiag = JSON.parse(readFileSync(join(stalledSetupDiagDir, 'diagnostics.json'), 'utf8'));
+  assert.equal(stalledSetupDiag.reason, 'timeout');
+  assert.equal(stalledSetupDiag.phase, 'screenshots');
+  assert.equal(stalledSetupDiag.screenshot, 'failure.png');
+  assert.ok(existsSync(join(stalledSetupDiagDir, 'failure.png')));
+
+  // Assert 21: stalled optional screenshot capture
+  assert.equal(stalledCaptureRes.killedByHarness, false, `stalled screenshot capture hung until watchdog (${stalledCaptureRes.elapsedMs}ms): ${stalledCaptureRes.stderr}`);
+  assert.equal(stalledCaptureRes.code, 1, `expected exit code 1 for stalled screenshot capture, got ${stalledCaptureRes.code}: ${stalledCaptureRes.stderr}`);
+  const stalledCaptureDiag = JSON.parse(readFileSync(join(stalledCaptureDiagDir, 'diagnostics.json'), 'utf8'));
+  assert.equal(stalledCaptureDiag.reason, 'timeout');
+  assert.equal(stalledCaptureDiag.phase, 'screenshots');
+  assert.equal(stalledCaptureDiag.screenshot, 'failure.png');
+  assert.ok(existsSync(join(stalledCaptureDiagDir, 'failure.png')));
+
+  // Assert 22: SIGTERM racing main() toward success exit
+  assert.equal(signalRaceRes.killedByHarness, false, `signal race hung until watchdog (${signalRaceRes.elapsedMs}ms): ${signalRaceRes.stderr}`);
+  assert.equal(signalRaceRes.code, 143, `expected exit code 143 on SIGTERM race (not 0), got ${signalRaceRes.code}: ${signalRaceRes.stderr}`);
+  const signalRaceDiag = JSON.parse(readFileSync(join(signalRaceDiagDir, 'diagnostics.json'), 'utf8'));
+  assert.equal(signalRaceDiag.reason, 'signal');
+  assert.equal(signalRaceDiag.phase, 'speedrun', `expected onset phase "speedrun", got "${signalRaceDiag.phase}"`);
+  assert.equal(signalRaceDiag.screenshot, 'failure.png');
+  assert.ok(existsSync(join(signalRaceDiagDir, 'failure.png')));
+  const postSignalLog = existsSync(signalRaceLogFile) ? readFileSync(signalRaceLogFile, 'utf8').trim() : '';
+  assert.equal(postSignalLog, '', `unexpected post-signal CDP dispatch: ${postSignalLog}`);
+
+  console.log('PASS: diagnostics helpers (22/22 checks)');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }
