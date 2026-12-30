@@ -319,6 +319,39 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await lift(2);
     await lift(1);
     await game('return a.ensureWorldMap().then(() => true);');
+    // TEMPORARY probe: on the CI runner this tap sometimes raises no click. Repeat it and
+    // record whether the click is late or lost, with and without a pause after the last touch.
+    await game(`const b = document.getElementById('trailToggle'); window.__probe = {};
+      for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'dblclick', 'click']) {
+        b.addEventListener(t, () => { const p = window.__probe; if (p) { p[t] = (p[t] || 0) + 1; p[t + 'At'] ||= Date.now(); } }, { passive: true });
+      }`);
+    const probed = { quick: { onTime: 0, lag: [], lost: [] }, paused: { onTime: 0, lag: [], lost: [] } };
+    for (let i = 0, stop = Date.now() + 40000; i < 60 && Date.now() < stop; i++) {
+      const kind = probed[i % 2 ? 'paused' : 'quick'];
+      await game(`a.ui.toggleMap(false); a.codex.pinnedWaypoint = null;`);
+      await press(1, 150, 270);
+      await drag(1, 150, 222);
+      await press(2, fire.x, fire.y);
+      await tick(5);
+      await game(`document.getElementById('mapBtn').click();`);
+      await lift(2);
+      await lift(1);
+      const lifted = Date.now();
+      await game(`return a.ensureWorldMap().then(() => { a.updateGoal(); window.__probe = {}; return true; });`);
+      const spot = await button('trailToggle', ['Start trail', 'Stop trail']);
+      if (i % 2) await sleep(400);
+      const down = Date.now();
+      await tap(spot);
+      const back = Date.now();
+      let seen = await game('return { ...__probe };');
+      if (seen.click) { kind.onTime++; continue; }
+      while (!seen.click && Date.now() - back < 1500) { await sleep(20); seen = await game('return { ...__probe };'); }
+      if (seen.click) kind.lag.push(seen.clickAt - back);
+      else kind.lost.push({ i, gap: down - lifted, took: back - down, ...seen, scale: await game('return visualViewport.scale;') });
+    }
+    console.log('PROBE', JSON.stringify(probed));
+    await game(`delete window.__probe; const b = document.getElementById('trailToggle'); a.updateGoal();
+      if (b.textContent === 'Stop trail') { b.click(); a.updateGoal(); }`);
     const trailStart = await button('trailToggle', ['Start trail']);
     await game(`const b = document.getElementById('trailToggle');
       const diag = { pointerdown: 0, pointerup: 0, click: 0, trustedClick: 0 };
