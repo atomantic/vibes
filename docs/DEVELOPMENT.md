@@ -163,7 +163,9 @@ the title screen is in use, so `?debug=1` and `?speedrun=1` ignore them.
 index.html        page shell, import map, HUD, panel & codex markup
 styles.css        UI, compass, reticle, codex & photo-mode styling
 serve.js          zero-dependency static dev server
-src/main.js       bootstraps renderer, builds world, runs loop & interactions
+src/main.js       bootstraps renderer, title-first Sky Run path, deferred expedition build, loop & interactions
+src/bootUi.js     lightweight settings, loading-overlay and fault-overlay helpers for title-first boot
+src/expeditionModules.js  deferred dynamic-import bundle of expedition-only world, HUD and gameplay modules
 src/worldData.js  lightweight world constants and zone tables, so boot avoids heavy modules
 src/warmup.js     frame-budgeted warmup queue for shaders and distant sky textures
 src/actionLock.js  keyed lock that ignores a repeated async action until the first one settles

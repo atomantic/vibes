@@ -1,53 +1,45 @@
 import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
-import { Toon, Builder } from './builder.js';
-import { createMaterials } from './materials.js';
-import { buildRoom, ROOM, AIRLOCK, DOOR } from './room.js';
 import {
   ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
   isSkyRouteHash, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
 } from './worldData.js';
-import { Intro } from './intro.js';
-import { Dawn } from './dawn.js';
-import { Comms } from './comms.js';
-import { Companion } from './companion.js';
-import { Crew } from './crew.js';
-import { WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN } from './story.js';
-import { buildHallway, HALL } from './hallway.js';
-import { buildPod, POD } from './annex.js';
-import { getShipClass, SHIP_CLASS_IDS } from './ships.js';
-import { ToonPost } from './post.js';
-import { Controls, FLOW_SECONDS } from './controls.js';
-import { UI, DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay } from './ui.js';
-import { performPhotoCapture } from './notifications.js';
+import {
+  DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
+  setLoadingProgress, finishLoadingOverlay,
+} from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { LANDMARK_HUM_DEFS, buildDuskSkyPayloads } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
-import { ScreenManager, createWorldScreens } from './screens.js';
-import { Interactables } from './interact.js';
 import { MissionManager, CHAPTERS, buildTitleSummary } from './missions.js';
-import { landmarkPoint, surveyTrail } from './landmarks.js';
-import { Router, nextStop, worthDriving, gap, NEEDS, ABOARD } from './guide.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
-import { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
-import { Pack, GEAR, TOOLS, UPGRADES, ITEMS } from './inventory.js';
-import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
-import { PlayerRig, SUIT_PRESETS } from './player.js';
-import { unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
-import { FRAMES } from './armory.js';
-import { KitHud } from './kitHud.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
-import { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
 import { ActionLock } from './actionLock.js';
-import { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
 import { createPositionRestoreGate } from './positionRestore.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
 window.removeEventListener('error', window.__solistationStartupGuard, true);
+
+// Expedition-only module bindings populated on demand by ensureExpeditionReady().
+let Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR;
+let Intro, Dawn, Comms, Companion, Crew;
+let WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN;
+let buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS;
+let ToonPost, Controls, FLOW_SECONDS, UI;
+let performPhotoCapture, ScreenManager, createWorldScreens, Interactables;
+let landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD;
+let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
+let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
+let unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
+let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
+let expeditionModulesLoaded = false;
+let expeditionBuildState = 'idle'; // 'idle' | 'loading' | 'building' | 'ready' | 'failed'
+let expeditionBuildError = null;
+let expeditionReady = false;
 
 const canvas = document.getElementById('scene');
 const settings = loadSettings();
@@ -231,8 +223,9 @@ let dayPhase = 0;
 const userSet = new Set();
 
 function progress(p, label) {
-  stage = label;
-  ui.setProgress(p, label);
+  if (stage !== 'running') stage = label;
+  if (ui) ui.setProgress(p, label);
+  else setLoadingProgress(p, label);
 }
 
 function hasWebGL2() {
@@ -278,6 +271,11 @@ function showFault(title, err, message) {
   const detail = formatDiagnostics(err);
   if (ui) ui.fault(title, detail, message);
   else showFaultOverlay(title, detail, message);
+}
+
+function clearFault() {
+  if (ui) ui.clearFault();
+  else clearFaultOverlay();
 }
 
 function scheduleLoop() {
@@ -605,11 +603,11 @@ function apply(key, value, { persist = true } = {}) {
     case 'grain': post.uniforms.uGrain.value = value; break;
     case 'glow': post.uniforms.uBloom.value = value; break;
     case 'vignette': post.uniforms.uVignette.value = value; break;
-    case 'volume': sound.setVolume(value); break;
-    case 'music': sound.setMusic(value); break;
-    case 'musicLevel': case 'effectsLevel': case 'ambienceLevel': sound.setLevel(key, value); break;
+    case 'volume': sound?.setVolume(value); break;
+    case 'music': sound?.setMusic(value); break;
+    case 'musicLevel': case 'effectsLevel': case 'ambienceLevel': sound?.setLevel(key, value); break;
     case 'muted':
-      sound.setMuted(value);
+      sound?.setMuted(value);
       syncTitleSoundButton();
       skyRun?.syncSound();
       break;
@@ -625,12 +623,12 @@ function apply(key, value, { persist = true } = {}) {
     case 'shadows': sunShadow?.setEnabled(value); break;
     case 'meadow': meadow?.setAmount(value * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1)); break;
   }
-  ui.setHint(hintText());
+  if (ui) ui.setHint(hintText());
   if (persist && !speedrunActive) saveSettings({ ...settings, ...persisted });
 }
 
 function resize() {
-  if (!renderer || !post || contextLost) return;
+  if (!renderer || contextLost) return;
   const w = window.innerWidth, h = window.innerHeight;
   // A collapsed viewport (0 wide or tall) would make camera.aspect NaN or
   // Infinity; keep the last valid size until the window is restored.
@@ -638,6 +636,7 @@ function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2);
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
+  if (!post || !camera) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   const scale = dpr * settings.resolution * renderScaleParam;
@@ -921,7 +920,7 @@ function talkTo(id) {
 const INTRO = params.get('intro') !== '0';
 
 function openChapter(ch, kicker = `CHAPTER ${ch.num}`) {
-  comms.announce(kicker, ch.title, ch.subtitle);
+  comms?.announce(kicker, ch.title, ch.subtitle);
 }
 
 // The surveyor is standing in the bay, with the opening behind them.
@@ -3217,7 +3216,81 @@ function ensureSurfaceWorld() {
   return surfaceWorldLoader();
 }
 
+async function loadExpeditionModules() {
+  if (expeditionModulesLoaded) return;
+  const mod = await import('./expeditionModules.js');
+  ({
+    Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR,
+    Intro, Dawn, Comms, Companion, Crew,
+    WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN,
+    buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS,
+    ToonPost, Controls, FLOW_SECONDS, UI,
+    performPhotoCapture, ScreenManager, createWorldScreens, Interactables,
+    landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD,
+    SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible,
+    Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
+    unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
+    FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
+  } = mod);
+  expeditionModulesLoaded = true;
+}
+
+const expeditionLoader = createModuleLoader(
+  () => (expeditionBuildState === 'ready' ? true : null),
+  async () => {
+    if (expeditionBuildState === 'failed') {
+      throw expeditionBuildError || new Error('Expedition build failed');
+    }
+    if (faulted) {
+      throw new Error('Expedition build aborted after fault');
+    }
+    expeditionBuildState = 'loading';
+    try {
+      await loadExpeditionModules();
+    } catch (err) {
+      expeditionBuildState = 'idle';
+      throw err;
+    }
+    if (faulted) {
+      expeditionBuildState = 'idle';
+      throw new Error('Expedition build aborted after fault');
+    }
+    expeditionBuildState = 'building';
+    try {
+      await buildExpeditionWorld();
+    } catch (err) {
+      expeditionBuildState = 'failed';
+      expeditionBuildError = err;
+      if (stage === 'running' && !faulted) {
+        faulted = true;
+        stopLoop();
+        cancelWarmup();
+        controls?.resetInput();
+        ui?.releaseHeldTouch();
+        sound?.fadeWorld();
+        showFault(
+          'Could not start expedition',
+          err,
+          'Vibes hit a problem while preparing the expedition. Reload the page to try again.',
+        );
+      }
+      throw err;
+    }
+    if (!expeditionReady || faulted) {
+      expeditionBuildState = 'failed';
+      expeditionBuildError = new Error('Expedition build did not complete');
+      throw expeditionBuildError;
+    }
+    expeditionBuildState = 'ready';
+    return true;
+  },
+);
+function ensureExpeditionReady() {
+  return expeditionLoader();
+}
+
 async function ensureAllSubsystems() {
+  await ensureExpeditionReady();
   await ensureSurfaceWorld();
   await Promise.all([
     ensureExterior(),
@@ -3309,9 +3382,9 @@ function openTitle({ initial = false } = {}) {
   if (!initial) savePosition();
   expeditionGen++;
   firstEntry = initial;
-  ui.closeAllOverlays();
-  sound.fadeWorld();
-  controls.resetInput();
+  ui?.closeAllOverlays();
+  sound?.fadeWorld();
+  controls?.resetInput();
   menu.showTitle(titleSummary());
   syncTitleSoundButton();
   return ensureSkyRun().then(() => undefined, (err) => {
@@ -3334,7 +3407,8 @@ function setRelayRecovered(on) {
 // that tab mines: it replays no fanfare and leaves a matching object alone.
 // Optional chaining covers a reload that lands while the world is still building.
 function syncWorldFromCodex() {
-  missions.syncFromCodex();
+  missions?.syncFromCodex();
+  if (!expeditionReady) return;
   eva?.setDone(codex.hullNodes);
   bell?.setRungs(codex.resonance);
   refreshSuit();
@@ -3376,7 +3450,7 @@ function resetExpedition() {
   expeditionGen++;
   if (positionRestore.blocked || storage.writeLocked) return;
   beginPendingAction();
-  ui.closeAllOverlays();
+  ui?.closeAllOverlays();
   intro?.stop();
   dawn?.stop();
   comms?.reset();
@@ -3521,6 +3595,19 @@ function startOperation() {
     if (faulted || storage.writeLocked || positionRestore.blocked) return;
     const gen = beginPendingAction();
     const startedFromTitle = Boolean(menu?.titleOpen);
+    if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
+      try {
+        await ensureExpeditionReady();
+      } catch (err) {
+        console.warn('Could not load expedition for Last Light:', err);
+        if (!faulted && expeditionBuildState !== 'failed' && isCurrentAction(gen) && menu?.titleOpen) {
+          menu?.setLaunchError?.('Could not load expedition — check your connection and try again.');
+        }
+        return;
+      }
+      if (!expeditionReady || faulted || !isCurrentAction(gen) || storage.writeLocked || positionRestore.blocked) return;
+      if (startedFromTitle && !menu?.titleOpen) return;
+    }
     const fresh = !titleSummary();
     const finishOp = (opGen) => withLastLight((ll) => {
       if (!isCurrentAction(opGen)) return;
@@ -3675,6 +3762,19 @@ async function runStartExpedition(kind) {
   if (faulted || positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
+  if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
+    try {
+      await ensureExpeditionReady();
+    } catch (err) {
+      console.warn('Could not load expedition world:', err);
+      if (!faulted && expeditionBuildState !== 'failed' && isCurrentAction(gen) && menu?.titleOpen) {
+        menu?.setLaunchError?.('Could not load expedition — check your connection and try again.');
+      }
+      return false;
+    }
+    if (!expeditionReady || faulted || !isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
+    if (startedFromTitle && !menu?.titleOpen) return false;
+  }
   if (!surfaceWorldLoaded) {
     try {
       await ensureSurfaceWorld();
@@ -4218,17 +4318,17 @@ function renderHelpState() {
 }
 
 function refreshProgress() {
-  if (!missions || !ui || !codex) return;
+  if (!expeditionReady || !missions || !ui || !codex) return;
   // Milestones may be logged here or adopted from another tab. Proximity
   // alone never advances a trail, and replacing the pin ends it.
-  if (codex.pinnedWaypoint?.startsWith('trail:') && outside) {
+  if (codex.pinnedWaypoint?.startsWith('trail:') && outside && controls) {
     codex.pinnedWaypoint = surveyTrail(outside.landmarks, codex.milestones, controls.pos, codex.pinnedWaypoint).pin;
   }
   const st = missions.checkProgress(), was = nextTask;
   const task = st.active.tasks.find(t => !t.done);
   nextTask = task?.id ?? null;
   goalText = task ? task.short + (task.progress ? ` (${task.progress})` : '') : codex.crewMet ? '' : 'Come home and meet the crew';
-  if (nextTask !== was && stage === 'running') taskChanged(was);
+  if (nextTask !== was && stage === 'running' && expeditionReady) taskChanged(was);
   ui.setSongs(codex.songs.size, SONGS.length);
   const lit = trophies?.sync(codex) ?? 0;
   if (lit >= 3) pip?.react('trophiesThree');
@@ -4246,6 +4346,7 @@ function refreshProgress() {
 // Gear applies upgrades and skills to the suit, but it mounts with the exterior.
 // Until then the open Field Pack and the walking pace still follow the codex.
 function refreshSuit() {
+  if (!expeditionReady) return;
   if (gear) { gear.refresh(); return; }
   if (controls) controls.paceMul = computeSkillMods(codex).speedMul;
   kitHud?.refresh();
@@ -4266,7 +4367,7 @@ function cycleTool(dir) {
 }
 
 function syncSkills() {
-  if (!codex || !ui) return;
+  if (!expeditionReady || !codex || !ui) return;
   const sk = computeSkillMods(codex);
   refreshSuit();
   if (visorScanner) {
@@ -4282,7 +4383,8 @@ const CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
 
 // PIP-1 introduces the next task, unless the expedition is only being set up.
 function taskChanged(was) {
-  if (!was || !nextTask || menu.titleOpen || intro.running) { pip.next(nextTask, { quiet: true }); return; }
+  if (!expeditionReady || !pip) return;
+  if (!was || !nextTask || menu?.titleOpen || intro?.running) { pip.next(nextTask, { quiet: true }); return; }
   pip.next(nextTask, { early: CAMPAIGN.indexOf(nextTask) > CAMPAIGN.indexOf(was) + 1 });
 }
 
@@ -4941,24 +5043,8 @@ function registerSurfaceInteractables({
   });
 }
 
-async function build() {
-  if (!speedrunActive) storage.probe();
-  codex = new Codex({ persist: !speedrunActive });
-  missions = new MissionManager(codex, {
-    onChapterComplete: (ch, state, completed) => {
-      const last = completed[completed.length - 1];
-      if (ch !== last) return;
-      sound?.play('chapterComplete', { gain: 0.85 });
-      if (!state.allDone) {
-        const first = completed[0];
-        const heading = first === last ? `CHAPTER ${ch.num}` : `CHAPTERS ${first.num}–${last.num}`;
-        openChapter(state.active, `${heading} COMPLETE · UP NEXT`);
-      }
-    },
-    onFinaleReady: () => {
-      ui?.showToast('FINALE UNLOCKED', 'Head to the Shearwater Bridge Astrogation Table to initiate Harmonic Dawn!', 'amber');
-    },
-  });
+async function buildExpeditionWorld() {
+  if (expeditionReady || faulted) return;
   ui = new UI(settings, {
     onChange: (k, v) => {
       if (fade && k === 'mode') {
@@ -5181,97 +5267,8 @@ async function build() {
       else controls.reset();
     },
   });
+  if (sound?.disabled) ui.setAudioAvailable(false, sound.unavailableReason);
 
-  menu = new Menu({
-    onStart: startExpedition,
-    onOperation: startOperation,
-    onClearCorruptSave: () => {
-      storage.clearCorrupt();
-      resetExpedition();
-      menu.setStorageStatus(storage.status);
-      menu.updateTitleSave(titleSummary());
-    },
-    onRestoreCorruptSave: (raw, opts) => {
-      const res = storage.restoreCorrupt(raw, { ...opts, validate: validateCodexBackup });
-      if (!res.ok) {
-        if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
-          codex.reload();
-          menu.setStorageStatus(storage.status);
-          menu.updateTitleSave(titleSummary());
-        }
-        return res;
-      }
-      codex.reload();
-      menu.setStorageStatus(storage.status);
-      menu.updateTitleSave(titleSummary());
-      return res;
-    },
-    onReceiver: () => { menu.showPause(false); ui.openReceiver(); },
-    onResume: () => setPaused(false),
-    onSettings: () => { menu.showPause(false); ui.openHub('settings'); },
-    onSkills: () => { menu.showPause(false); ui.openHub('skills'); },
-    onGalaxy: () => { menu.showPause(false); ui.openHub('galaxy'); },
-    onHelp: () => { menu.showPause(false); ui.toggleHelp(true); },
-    onCodex: () => { menu.showPause(false); ui.setCodexTab('missions'); ui.toggleCodex(true); },
-    onPack: () => { menu.showPause(false); ui.togglePack(true); },
-    onSynth: () => { menu.showPause(false); ui.toggleSynth(true); },
-    onPhoto: () => { menu.showPause(false); ui.togglePhotoMode(true); },
-    onBay: () => { menu.showPause(false); canvas.focus(); goTo('bay'); },
-    onTitle: () => { menu.showPause(false); openTitle(); },
-    onChange: () => ui._notifyModal(),
-  });
-  storage.subscribe(({ status }) => {
-    menu?.setStorageStatus(status);
-  });
-  storage.onWriteWarning(({ status }) => {
-    if (speedrunActive) return;
-    if (status === STORAGE_STATES.QUOTA_EXCEEDED) {
-      ui.showToast('STORAGE FULL', 'Browser storage is full — new progress is kept for this session only.', 'amber');
-    } else {
-      ui.showToast('SESSION ONLY', 'Browser storage is unavailable — progress lasts for this session only.', 'amber');
-    }
-  });
-  menu.setStorageStatus(storage.status);
-
-  codex.onNotify = (kicker, body) => {
-    const isMilestone = kicker.includes('MILESTONE');
-    // Milestone toasts are surveys' biggest rewards — give them their own fanfare
-    // rather than falling back to silence (chapters get chapterComplete separately).
-    if (isMilestone) sound?.play('milestone', { gain: 0.85 });
-    ui.showToast(kicker, body, isMilestone ? 'amber' : 'default');
-  };
-  codex.onChange = () => refreshProgress();
-  // Another tab rewrote or erased the codex (Codex.reload ran): adopt its
-  // chapters and world state silently (syncWorldFromCodex) and refresh the
-  // title's Continue summary; onChange then refreshes the HUD and Codex panel.
-  // An erase means a new expedition began elsewhere: removing an already absent
-  // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
-  codex.onReload = ({ erased }) => {
-    if (erased && !speedrunActive) {
-      saveClearedExternally = true;
-      beginPendingAction();
-      expeditionGen++;
-    }
-    if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
-    kitHud?.clearPackUndo?.();
-    syncWorldFromCodex();
-    screenMgr?.markAllDirty();
-    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
-  };
-
-  progress(0.05, 'Warming up the renderer…');
-  await nextFrame();
-  if (faulted) return;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: params.get('nomsaa') !== '1', powerPreference: 'high-performance' });
-  } catch (err) {
-    const webglErr = err instanceof Error ? err : new Error(String(err));
-    webglErr.isWebGLInitError = true;
-    throw webglErr;
-  }
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.info.autoReset = false;
   scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xd3c2ec, 180, 820);
   camera = new THREE.PerspectiveCamera(settings.fov, 1, parseFloat(params.get('near')) || 0.1, 2600);
@@ -5348,32 +5345,6 @@ async function build() {
   progress(0.84, 'Tuning the acoustics…');
   await nextFrame();
   if (faulted) return;
-  sound = new Sound();
-  sound.setUnavailableHandler(onAudioUnavailable);
-  if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
-  toggleSound = createSoundToggle({
-    sound,
-    settings,
-    applyMuted: (muted) => apply('muted', muted),
-    syncUI: () => ui.sync(),
-    syncSkyRun: () => {
-      syncTitleSoundButton();
-      skyRun?.syncSound();
-    },
-    onUnavailable: onAudioUnavailable,
-    flash: (msg) => ui?.flash(msg),
-  });
-  document.getElementById('titleSound').onclick = toggleSound;
-  document.getElementById('titleRun').onclick = () => {
-    const gen = beginPendingAction();
-    const openPicker = (sr) => { if (isCurrentAction(gen) && menu?.titleOpen) sr.show('select'); };
-    if (skyRun) openPicker(skyRun);
-    else ensureSkyRun().then(openPicker, (err) => {
-      console.warn('Sky Run load failed:', err);
-      if (isCurrentAction(gen) && menu?.titleOpen) ui.flash('Could not load Sky Run — try again.');
-    });
-  };
-  sound.registerZones(ZONES);
 
   const hw = ROOM.W / 2, hd = ROOM.D / 2;
   controls = new Controls(camera, canvas, {
@@ -5693,47 +5664,15 @@ async function build() {
   registerWorldInteractables();
   buildRouter();
 
-  gamepad = new GamepadInput({
-    controls,
-    menu,
-    ui,
-    onPause: setPaused,
-    onCommandMenu: (tab) => {
-      if (fade || menu?.open) return;
-      if (!ui.panel.hidden && ui.hubTab === tab) ui.togglePanel(false);
-      else ui.openHub(tab);
-    },
-    arcade: (...args) => {
-      if (!skyRun || skyRun.mode === 'title') return false;
-      skyRun.gamepad(...args);
-      return true;
-    },
-    toolReady: () => Boolean(gear?.ready),
-    canInteract: () => Boolean(interactables.active),
-    canStarcatch: () => Boolean(starcatchTarget()),
-    buildActive: () => Boolean(buildMode?.active),
-    exoReady: () => Boolean(controls.exoAllowed),
-    onPad: () => Boolean(activePad()),
-    nearPilot: () => Boolean(inCockpit() || nearShipOutside(6)),
-    aboard: () => controls.pos.y > ABOARD_AT,
-    shuttleAirborne: () => Boolean(shuttle) && controls.mode === 'fly' && !shuttle.landed && !shuttle.autopilot,
-    onProfile: (profile, name) => {
-      ui.updatePadProfileUI(profile);
-      document.body.classList.toggle('pad-ps', profile === 'playstation');
-      menu.setPadProfile(profile, name);
+  if (gamepad) {
+    gamepad.controls = controls;
+    gamepad.ui = ui;
+    if (gamepad.connected) ui.updatePadProfileUI(gamepad.profile);
+    if (gamepad.active) {
+      ui.padPrompts = true;
       ui.refreshWording();
-      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
-      ui.setHint(hintText());
-    },
-    onActive: (on) => {
-      ui.padPrompts = on;
-      document.body.classList.toggle('pad-active', on);
-      if (on) ui.updatePadProfileUI(gamepad.profile);
-      ui.refreshWording();
-      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
-      ui.setHint(hintText());
-    },
-  });
+    }
+  }
 
   // Esc pauses. With the mouse captured the browser swallows Esc and only
   // releases the pointer, so losing the capture pauses too.
@@ -5767,29 +5706,6 @@ async function build() {
     if (ui.hasOpenModal() || fade) return;
     setPaused(true);
   });
-  // Another tab erased the saved spot (New expedition / Reset all): do not write
-  // this tab's stale coordinates back on hide or close. Input here clears it.
-  window.addEventListener('storage', (e) => {
-    if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
-    if (e.newValue === null) {
-      saveClearedExternally = true;
-      beginPendingAction();
-      expeditionGen++;
-    }
-    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
-  });
-  const resumeSaving = () => { saveClearedExternally = false; };
-  window.addEventListener('keydown', resumeSaving, true);
-  window.addEventListener('pointerdown', resumeSaving, true);
-  window.addEventListener('pagehide', savePosition);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) savePosition(); });
-
-  // Safari on iOS only lets sound start as a touch ends, and stops it again
-  // after a call or a locked screen, so every gesture may (re)start it.
-  const unlockSound = () => {
-    if (!sound.disabled && sound.ctx?.state !== 'running') sound.unlock();
-  };
-  for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, unlockSound, { passive: true });
 
   window.addEventListener('keydown', (e) => {
     if (faulted || contextLost) return;
@@ -5880,10 +5796,7 @@ async function build() {
 
   for (const k of Object.keys(DEFAULTS)) apply(k, settings[k], { persist: false });
   ui.setMode(controls.mode);
-  refreshProgress();
   resize();
-  window.addEventListener('resize', resize);
-  screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 200));
 
   if (!wantsInitialTitle()) {
     progress(0.92, 'Raising the mesas and crystal fields…');
@@ -5976,19 +5889,244 @@ async function build() {
     restartLoop: () => scheduleLoop(),
   });
 
-  syncWorldFromCodex(); // restore the saved expedition
-  if (codex.dispatches.has('tracking')) loadLastLight().then((loaded) => { if (loaded) refreshProgress(); });
   if (!speedrunActive && storage.getItem(BASE_SAVE_KEY).value) {
     await ensureBaseBuild();
   }
+  if (faulted) return;
+  expeditionReady = true;
+  expeditionBuildState = 'ready';
+  syncWorldFromCodex(); // restore the saved expedition
+  refreshProgress();
+  if (codex.dispatches.has('tracking')) loadLastLight().then((loaded) => { if (loaded) refreshProgress(); });
+  if (startupFinalized && !faulted && !contextLost && !speedrunActive) startWarmup();
+}
+
+async function build() {
+  if (!speedrunActive) storage.probe();
+  codex = new Codex({ persist: !speedrunActive });
+  missions = new MissionManager(codex, {
+    onChapterComplete: (ch, state, completed) => {
+      if (!expeditionReady) return;
+      const last = completed[completed.length - 1];
+      if (ch !== last) return;
+      sound?.play('chapterComplete', { gain: 0.85 });
+      if (!state.allDone) {
+        const first = completed[0];
+        const heading = first === last ? `CHAPTER ${ch.num}` : `CHAPTERS ${first.num}–${last.num}`;
+        openChapter(state.active, `${heading} COMPLETE · UP NEXT`);
+      }
+    },
+    onFinaleReady: () => {
+      if (!expeditionReady) return;
+      ui?.showToast('FINALE UNLOCKED', 'Head to the Shearwater Bridge Astrogation Table to initiate Harmonic Dawn!', 'amber');
+    },
+  });
+
+  menu = new Menu({
+    onStart: startExpedition,
+    onOperation: startOperation,
+    onClearCorruptSave: () => {
+      storage.clearCorrupt();
+      resetExpedition();
+      menu.setStorageStatus(storage.status);
+      menu.updateTitleSave(titleSummary());
+    },
+    onRestoreCorruptSave: (raw, opts) => {
+      const res = storage.restoreCorrupt(raw, { ...opts, validate: validateCodexBackup });
+      if (!res.ok) {
+        if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
+          codex.reload();
+          menu.setStorageStatus(storage.status);
+          menu.updateTitleSave(titleSummary());
+        }
+        return res;
+      }
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      menu.updateTitleSave(titleSummary());
+      return res;
+    },
+    onReceiver: () => { menu.showPause(false); ui?.openReceiver(); },
+    onResume: () => setPaused(false),
+    onSettings: () => { menu.showPause(false); ui?.openHub('settings'); },
+    onSkills: () => { menu.showPause(false); ui?.openHub('skills'); },
+    onGalaxy: () => { menu.showPause(false); ui?.openHub('galaxy'); },
+    onHelp: () => { menu.showPause(false); ui?.toggleHelp(true); },
+    onCodex: () => { menu.showPause(false); ui?.setCodexTab('missions'); ui?.toggleCodex(true); },
+    onPack: () => { menu.showPause(false); ui?.togglePack(true); },
+    onSynth: () => { menu.showPause(false); ui?.toggleSynth(true); },
+    onPhoto: () => { menu.showPause(false); ui?.togglePhotoMode(true); },
+    onBay: () => { menu.showPause(false); canvas.focus(); goTo('bay'); },
+    onTitle: () => { menu.showPause(false); openTitle(); },
+    onChange: () => ui?._notifyModal(),
+  });
+  storage.subscribe(({ status }) => {
+    menu?.setStorageStatus(status);
+  });
+  storage.onWriteWarning(({ status }) => {
+    if (speedrunActive) return;
+    if (status === STORAGE_STATES.QUOTA_EXCEEDED) {
+      ui?.showToast('STORAGE FULL', 'Browser storage is full — new progress is kept for this session only.', 'amber');
+    } else {
+      ui?.showToast('SESSION ONLY', 'Browser storage is unavailable — progress lasts for this session only.', 'amber');
+    }
+  });
+  menu.setStorageStatus(storage.status);
+
+  codex.onNotify = (kicker, body) => {
+    const isMilestone = kicker.includes('MILESTONE');
+    // Milestone toasts are surveys' biggest rewards — give them their own fanfare
+    // rather than falling back to silence (chapters get chapterComplete separately).
+    if (isMilestone) sound?.play('milestone', { gain: 0.85 });
+    ui?.showToast(kicker, body, isMilestone ? 'amber' : 'default');
+  };
+  codex.onChange = () => refreshProgress();
+  // Another tab rewrote or erased the codex (Codex.reload ran): adopt its
+  // chapters and world state silently (syncWorldFromCodex) and refresh the
+  // title's Continue summary; onChange then refreshes the HUD and Codex panel.
+  // An erase means a new expedition began elsewhere: removing an already absent
+  // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
+  codex.onReload = ({ erased }) => {
+    if (erased && !speedrunActive) {
+      saveClearedExternally = true;
+      beginPendingAction();
+      expeditionGen++;
+    }
+    if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
+    kitHud?.clearPackUndo?.();
+    syncWorldFromCodex();
+    screenMgr?.markAllDirty();
+    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
+  };
+
+  progress(0.05, 'Warming up the renderer…');
+  await nextFrame();
+  if (faulted) return;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: params.get('nomsaa') !== '1', powerPreference: 'high-performance' });
+  } catch (err) {
+    const webglErr = err instanceof Error ? err : new Error(String(err));
+    webglErr.isWebGLInitError = true;
+    throw webglErr;
+  }
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.info.autoReset = false;
+
+  sound = new Sound();
+  sound.setUnavailableHandler(onAudioUnavailable);
+  if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
+  sound.registerZones(ZONES);
+  sound.setVolume(settings.volume);
+  sound.setMusic(settings.music);
+  sound.setLevel('musicLevel', settings.musicLevel);
+  sound.setLevel('effectsLevel', settings.effectsLevel);
+  sound.setLevel('ambienceLevel', settings.ambienceLevel);
+  sound.setMuted(settings.muted);
+  toggleSound = createSoundToggle({
+    sound,
+    settings,
+    applyMuted: (muted) => apply('muted', muted),
+    syncUI: () => ui?.sync(),
+    syncSkyRun: () => {
+      syncTitleSoundButton();
+      skyRun?.syncSound();
+    },
+    onUnavailable: onAudioUnavailable,
+    flash: (msg) => ui?.flash(msg),
+  });
+  document.getElementById('titleSound').onclick = toggleSound;
+  document.getElementById('titleRun').onclick = () => {
+    const gen = beginPendingAction();
+    const openPicker = (sr) => { if (isCurrentAction(gen) && menu?.titleOpen) sr.show('select'); };
+    if (skyRun) openPicker(skyRun);
+    else ensureSkyRun().then(openPicker, (err) => {
+      console.warn('Sky Run load failed:', err);
+      if (isCurrentAction(gen) && menu?.titleOpen) ui?.flash('Could not load Sky Run — try again.');
+    });
+  };
+
+  gamepad = new GamepadInput({
+    controls: null,
+    menu,
+    ui: null,
+    onPause: setPaused,
+    onCommandMenu: (tab) => {
+      if (fade || menu?.open || !ui) return;
+      if (!ui.panel.hidden && ui.hubTab === tab) ui.togglePanel(false);
+      else ui.openHub(tab);
+    },
+    arcade: (...args) => {
+      if (!skyRun || skyRun.mode === 'title') return false;
+      skyRun.gamepad(...args);
+      return true;
+    },
+    toolReady: () => Boolean(gear?.ready),
+    canInteract: () => Boolean(interactables?.active),
+    canStarcatch: () => Boolean(controls && starcatchTarget()),
+    buildActive: () => Boolean(buildMode?.active),
+    exoReady: () => Boolean(controls?.exoAllowed),
+    onPad: () => Boolean(activePad()),
+    nearPilot: () => Boolean(inCockpit() || nearShipOutside(6)),
+    aboard: () => Boolean(controls && controls.pos.y > ABOARD_AT),
+    shuttleAirborne: () => Boolean(shuttle) && controls?.mode === 'fly' && !shuttle.landed && !shuttle.autopilot,
+    onProfile: (profile, name) => {
+      ui?.updatePadProfileUI(profile);
+      document.body.classList.toggle('pad-ps', profile === 'playstation');
+      menu.setPadProfile(profile, name);
+      ui?.refreshWording();
+      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
+      if (ui) ui.setHint(hintText());
+    },
+    onActive: (on) => {
+      if (ui) ui.padPrompts = on;
+      document.body.classList.toggle('pad-active', on);
+      if (on) ui?.updatePadProfileUI(gamepad.profile);
+      ui?.refreshWording();
+      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
+      if (ui) ui.setHint(hintText());
+    },
+  });
+  gamepad.deadzone = settings.deadzone;
+  gamepad.vibration = settings.vibration;
+
+  // Another tab erased the saved spot (New expedition / Reset all): do not write
+  // this tab's stale coordinates back on hide or close. Input here clears it.
+  window.addEventListener('storage', (e) => {
+    if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
+    if (e.newValue === null) {
+      saveClearedExternally = true;
+      beginPendingAction();
+      expeditionGen++;
+    }
+    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
+  });
+  const resumeSaving = () => { saveClearedExternally = false; };
+  window.addEventListener('keydown', resumeSaving, true);
+  window.addEventListener('pointerdown', resumeSaving, true);
+  window.addEventListener('pagehide', savePosition);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) savePosition(); });
+
+  // Safari on iOS only lets sound start as a touch ends, and stops it again
+  // after a call or a locked screen, so every gesture may (re)start it.
+  const unlockSound = () => {
+    if (!sound.disabled && sound.ctx?.state !== 'running') sound.unlock();
+  };
+  for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, unlockSound, { passive: true });
+
+  resize();
+  window.addEventListener('resize', resize);
+  screen.orientation?.addEventListener?.('change', () => setTimeout(resize, 200));
 
   if (params.get('debug') === '1') {
     window.__lilac = {
-      get tickWorld() { return speedrunCtx().tickWorld; },
+      get tickWorld() { return speedrunCtx?.().tickWorld; },
       get fading() { return Boolean(fade); },
       get warmup() { return warmupQueue; },
+      get expeditionReady() { return expeditionReady; },
+      get expeditionBuildState() { return expeditionBuildState; },
       compiledRealms,
-      lightPool,
+      get lightPool() { return lightPool; },
       get skyRun() { return skyRun; },
       get space() { return space; },
       get orbitBackdrop() { return orbitBackdrop; },
@@ -6024,23 +6162,46 @@ async function build() {
       get exoFx() { return exoFx; },
       get rover() { return rover; },
       get shuttle() { return shuttle; },
+      get controls() { return controls; },
+      renderer,
+      get scene() { return scene; },
+      get camera() { return camera; },
+      settings,
+      get mats() { return mats; },
+      get toon() { return toon; },
+      get post() { return post; },
       get outside() { return outside; },
+      THREE,
       get ship() { return ship; },
       get roverParts() { return roverParts; },
+      get pod() { return pod; },
+      rideLift,
+      get intro() { return intro; },
+      get dawn() { return dawn; },
+      get comms() { return comms; },
+      get pip() { return pip; },
+      get crew() { return crew; },
+      wakeCrew, sound, codex,
+      get screens() { return screens; },
+      get interactables() { return interactables; },
       get life() { return life; },
+      missions,
+      get pack() { return pack; },
+      get playerRig() { return playerRig; },
+      get kitHud() { return kitHud; },
       get sunShadow() { return sunShadow; },
+      leapOff, drawMap, getSun: sunNow,
       get orbs() { return orbs; },
       get circuit() { return circuit; },
       get finale() { return finale; },
       get synth() { return synth; },
       get echoShards() { return echoShards; },
       get groundHeight() { return groundHeight; },
-      controls, renderer, scene, camera, settings, mats, toon, post, THREE,
-      pod, rideLift, intro, dawn, comms, pip, crew, wakeCrew, sound, codex, screens, interactables,
-      missions, pack, playerRig, kitHud, leapOff, drawMap, getSun: sunNow,
-      ui, menu, storage, gamepad, setPaused, openTitle, beginEva, endEva,
+      get ui() { return ui; },
+      menu, storage, gamepad, setPaused, openTitle, beginEva, endEva,
       goTo, actionFor, triggerRadarPulse, toggleOutsideView, leaveVehicle, triggerHarmonicDawn,
-      ensureSurfaceWorld, ensureExterior, ensureOrbital, ensureVault, ensureTrophies, ensureWorldMap, ensureGalaxyMap, ensureLeviathan, ensureBaseBuild, ensureAllSubsystems,
+      ensureExpeditionReady, ensureSurfaceWorld,
+      ensureExterior, ensureOrbital, ensureVault, ensureTrophies, ensureWorldMap, ensureGalaxyMap, ensureLeviathan, ensureBaseBuild, ensureAllSubsystems,
       updateGoal, get way() { return way; }, get pinned() { return pinned; },
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,
       runSpeedrun: async (opts = {}) => {
@@ -6054,43 +6215,51 @@ async function build() {
       },
     };
   }
-  // Restore before the first simulation frame, while loading still covers
-  // the world. Visibility/pagehide handlers are already bound; the gate was
-  // armed before build began, so none may save default bay coordinates.
-  if (positionRestore.pending) {
-    controls.frozen = true;
-    controls.resetInput();
-    ui.releaseHeldTouch();
-    progress(0.99, 'Restoring saved location…');
-    const raw = storage.getJSON(SAVE_KEY);
-    const captured = readSavedPosition(raw);
-    try {
-      await positionRestore.restore(captured, {
-        needsRealm: savedPositionNeedsRealm,
-        ensureRealm: ensureRealmForPosition,
-        isCurrent: () => {
-          const current = storage.getItem(SAVE_KEY);
-          return !faulted && !storage.writeLocked && !saveClearedExternally
-            && raw.ok && current.ok && raw.raw === current.value;
-        },
-        validate: loadPosition,
-        teleport: (saved) => controls.teleport(saved.pos, saved.yaw, saved.pitch),
-      });
-    } catch (err) {
-      console.warn('Could not restore saved destination:', err);
-      faulted = true;
-      stopLoop();
-      cancelWarmup();
-      showFault('Could not restore saved destination', err,
-        'Your saved location was not replaced. Reload to retry, or open Vibes without title=0 to return to the title screen.');
-      return;
+
+  const deferExpeditionBoot = wantsInitialTitle() && params.get('debug') !== '1' && !srMode;
+  if (!deferExpeditionBoot) {
+    await ensureExpeditionReady();
+    if (faulted) return;
+    // Restore before the first simulation frame, while loading still covers
+    // the world. Visibility/pagehide handlers are already bound; the gate was
+    // armed before build began, so none may save default bay coordinates.
+    if (positionRestore.pending) {
+      controls.frozen = true;
+      controls.resetInput();
+      ui.releaseHeldTouch();
+      progress(0.99, 'Restoring saved location…');
+      const raw = storage.getJSON(SAVE_KEY);
+      const captured = readSavedPosition(raw);
+      try {
+        await positionRestore.restore(captured, {
+          needsRealm: savedPositionNeedsRealm,
+          ensureRealm: ensureRealmForPosition,
+          isCurrent: () => {
+            const current = storage.getItem(SAVE_KEY);
+            return !faulted && !storage.writeLocked && !saveClearedExternally
+              && raw.ok && current.ok && raw.raw === current.value;
+          },
+          validate: loadPosition,
+          teleport: (saved) => controls.teleport(saved.pos, saved.yaw, saved.pitch),
+        });
+      } catch (err) {
+        console.warn('Could not restore saved destination:', err);
+        faulted = true;
+        stopLoop();
+        cancelWarmup();
+        showFault('Could not restore saved destination', err,
+          'Your saved location was not replaced. Reload to retry, or open Vibes without title=0 to return to the title screen.');
+        return;
+      }
+      controls.resetInput();
+      controls.frozen = false;
     }
-    controls.resetInput();
-    controls.frozen = false;
+    progress(1, 'Ready');
+    await nextFrame();
+    if (faulted) return;
+  } else {
+    finishLoadingOverlay();
   }
-  progress(1, 'Ready');
-  await nextFrame();
-  if (faulted) return;
   stage = 'running';
   last = performance.now();
   simTime = last / 1000;
@@ -6183,7 +6352,7 @@ function flushHorizonStages() {
 // live frames never render staged warmup geometry.
 function startWarmup() {
   cancelWarmup({ keepWaiters: true });
-  if (faulted || contextLost) {
+  if (faulted || contextLost || !expeditionReady) {
     warmupPriorityRealm = null;
     resolveWarmWaiters();
     return;
@@ -6358,7 +6527,8 @@ function startWarmup() {
 function finalizeStartup() {
   if (startupFinalized || positionRestore.blocked) return;
   startupFinalized = true;
-  ui.finishLoading();
+  if (ui) ui.finishLoading();
+  else finishLoadingOverlay();
   // A context lost mid-build skipped the early title in build(): open it now,
   // before the loop restored alongside this call draws its first frame.
   const showTitle = wantsInitialTitle();
@@ -7465,6 +7635,10 @@ function loop(now) {
       scheduleLoop();
       return;
     }
+    if (!expeditionReady) {
+      scheduleLoop();
+      return;
+    }
     if (skyRun?.inStation && skyRun.mode !== 'title') {
       renderer.info.reset();
       if (skyRun.mode === 'race') {
@@ -7745,7 +7919,13 @@ canvas?.addEventListener('webglcontextrestored', () => {
   compiledRealms.clear();
   sunShadow?.markDirty();
   if (faulted) return;
-  ui?.clearFault();
+  clearFault();
+  if (menu?.titleOpen && !menu.titleEl?.contains(document.activeElement)) {
+    const target = storage.writeLocked
+      ? (menu.recoveryCopyBtn || menu.recoveryResetBtn)
+      : (menu.continueBtn && !menu.continueBtn.hidden ? menu.continueBtn : menu.newBtn);
+    target?.focus({ preventScroll: true });
+  }
   if (stage === 'running') {
     resize();
     last = performance.now();

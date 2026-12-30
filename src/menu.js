@@ -53,6 +53,7 @@ export class Menu {
     this._hasSave = false;
     this._launchBusy = false;
     this._savedTitleStatus = null;
+    this._launchError = '';
     this._padProfile = 'xbox';
     this._copyTimer = 0;
     this._downloadTimer = 0;
@@ -462,23 +463,43 @@ export class Menu {
   }
 
   setLaunchError(message = '') {
-    if (!this.launchError) return;
     const text = message ? String(message) : '';
-    this.launchError.textContent = text;
-    this.launchError.hidden = !text;
+    this._launchError = text;
+    if (this.launchError) {
+      this.launchError.textContent = text;
+      this.launchError.hidden = !text;
+    }
+    if (this.titleStatus) {
+      this.titleStatus.classList?.toggle('launch-error', Boolean(text));
+      if (!this._launchBusy) {
+        if (text) this.titleStatus.textContent = text;
+        else if (this._savedTitleStatus !== null) this.titleStatus.textContent = this._savedTitleStatus;
+      }
+    }
   }
 
   setLaunchBusy(busy) {
     const next = Boolean(busy);
     if (this._launchBusy === next) return;
     this._launchBusy = next;
-    if (next) this.setLaunchError('');
     this._syncLaunchButtons();
-    if (this.titleStatus) {
-      if (next) {
-        this._savedTitleStatus = this.titleStatus.textContent;
+    if (next) {
+      if (this.titleStatus && !this._launchError) this._savedTitleStatus = this.titleStatus.textContent;
+      this._launchError = '';
+      if (this.launchError) {
+        this.launchError.textContent = '';
+        this.launchError.hidden = true;
+      }
+      if (this.titleStatus) {
+        this.titleStatus.classList?.remove('launch-error');
         this.titleStatus.textContent = 'Loading expedition…';
+      }
+    } else if (this.titleStatus) {
+      if (this._launchError) {
+        this.titleStatus.classList?.add('launch-error');
+        this.titleStatus.textContent = this._launchError;
       } else if (this._savedTitleStatus !== null) {
+        this.titleStatus.classList?.remove('launch-error');
         this.titleStatus.textContent = this._savedTitleStatus;
         this._savedTitleStatus = null;
       }
@@ -648,6 +669,12 @@ export class Menu {
   _renderSave(save) {
     this._hasSave = Boolean(save);
     this._confirmNew = false;
+    this._launchError = '';
+    if (this.launchError) {
+      this.launchError.textContent = '';
+      this.launchError.hidden = true;
+    }
+    this.titleStatus?.classList?.remove('launch-error');
     this.newBtn.classList.remove('danger');
     this.replayBtn.hidden = !save;
     document.querySelector('#titleOperation span').textContent = save ? 'Side mission' : 'Combat start';

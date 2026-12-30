@@ -1,0 +1,32 @@
+// Deferred bundle of expedition-only modules loaded dynamically by
+// ensureExpeditionReady() in src/main.js so default title-first Sky Run loads
+// never download or evaluate the expedition world-building graph.
+export { Toon, Builder } from './builder.js';
+export { createMaterials } from './materials.js';
+export { buildRoom, ROOM, AIRLOCK, DOOR } from './room.js';
+export { Intro } from './intro.js';
+export { Dawn } from './dawn.js';
+export { Comms } from './comms.js';
+export { Companion } from './companion.js';
+export { Crew } from './crew.js';
+export { WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN } from './story.js';
+export { buildHallway, HALL } from './hallway.js';
+export { buildPod, POD } from './annex.js';
+export { getShipClass, SHIP_CLASS_IDS } from './ships.js';
+export { ToonPost } from './post.js';
+export { Controls, FLOW_SECONDS } from './controls.js';
+export { UI } from './ui.js';
+export { performPhotoCapture } from './notifications.js';
+export { ScreenManager, createWorldScreens } from './screens.js';
+export { Interactables } from './interact.js';
+export { landmarkPoint, surveyTrail } from './landmarks.js';
+export { Router, nextStop, worthDriving, gap, NEEDS, ABOARD } from './guide.js';
+export { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
+export { Pack, GEAR, TOOLS, UPGRADES, ITEMS } from './inventory.js';
+export { CACHES, LOCKERS, VAULTS } from './gearSites.js';
+export { PlayerRig, SUIT_PRESETS } from './player.js';
+export { unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
+export { FRAMES } from './armory.js';
+export { KitHud } from './kitHud.js';
+export { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
+export { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
