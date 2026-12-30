@@ -506,26 +506,21 @@ export class Menu {
       clearTimeout(this._copyTimer);
       this._copyTimer = setTimeout(() => { btn.textContent = 'Copy backup'; }, 2000);
     };
-    const fallbackCopy = () => {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = raw;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand?.('copy');
-        ta.remove();
-        flash(ok ? 'Copied backup' : 'Copy failed');
-      } catch {
-        flash('Copy failed');
-      }
+    const onFail = () => {
+      flash('Copy failed');
+      this._setRecoveryStatus('Could not copy to clipboard — use "Download backup" instead.');
     };
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(raw).then(() => flash('Copied backup'), fallbackCopy);
+    if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+      try {
+        Promise.resolve(navigator.clipboard.writeText(raw)).then(() => {
+          this._setRecoveryStatus('');
+          flash('Copied backup');
+        }, onFail);
+      } catch {
+        onFail();
+      }
     } else {
-      fallbackCopy();
+      onFail();
     }
   }
 
