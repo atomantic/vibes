@@ -10,7 +10,7 @@ const { Controls } = await import('../src/controls.js');
 const { ABOARD_AT, CELL_SIZE } = await import('../src/obstacleIndex.js');
 const { traceCover } = await import('../src/cover.js');
 const { SerathBiomes } = await import('../src/biomes.js');
-const { ORBIT } = await import('../src/starship.js');
+const { ORBIT } = await import('../src/worldData.js');
 
 const BODY_HEIGHT = 1.8, BODY_RADIUS = 0.35, STEP = 0.7;
 

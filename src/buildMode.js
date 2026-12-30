@@ -51,7 +51,6 @@ export class BuildMode {
 
     this._fwd = new THREE.Vector3();
     this._probe = new THREE.Vector3();
-    this._best = new THREE.Vector3();
   }
 
   // Read live: a place or scrap can change the count between updates.

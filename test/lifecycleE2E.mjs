@@ -1220,7 +1220,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   };
   await finishReset();
   const after = await ev(`({ settings: JSON.stringify(window.__lilac.settings) })`);
-  const defaults = await ev(`import('/src/ui.js').then((m) => JSON.stringify(m.DEFAULTS))`);
+  const defaults = await ev(`import('/src/bootUi.js').then((m) => JSON.stringify(m.DEFAULTS))`);
   const live = JSON.parse(after.settings);
   const want = JSON.parse(defaults);
   check('lifecycle: Reset all restores DEFAULTS', Object.keys(want).every((k) => live[k] === want[k]), after.settings);

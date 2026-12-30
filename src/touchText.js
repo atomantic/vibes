@@ -40,7 +40,7 @@ const RULES = [
   [/Hold LMB \/ R2 on/g, 'Hold BEAM on'],
   [/ in Codex, K\)/g, ' in the Codex)'],
   [/\[[A-Z?]\] /g, ''],
-  [/ \([A-Z?]\)/g, ''],
+  [/ \((?:Esc|U \/ Y \/ I|[A-Z0-9?])\)/g, ''],
 ];
 
 export const touchText = (text) => RULES.reduce((s, [from, to]) => s.replace(from, to), text);
@@ -66,9 +66,12 @@ const PAD_RULES = [
   [/, E to align it, and F to return/g, ', {X} to align it, and {Y} to return'],
   [/\(F returns you/g, '({Y} returns you'],
   [/\bQ pings\b/g, '{LB} pings'],
-  [/pack \(B\)/g, 'pack (D-pad {DUp})'],
+  [/in your pack \(B\)/g, 'in your pack (D-pad {DUp})'],
   [/\[L\] LIGHTS/g, '[{Y}] LIGHTS'],
   [/\[L\] OFF/g, '[{RB}] OFF'],
+  [/\(U \/ Y \/ I\)/g, '({Menu} / {View})'],
+  [/ \((?:Esc|[1-3]|[JKNB])\)/g, ''],
+  [/\(\?\)/g, '({Guide})'],
   [/\(E\/F\)/g, '({X}/{Y})'],
   [/\(([EFQTH])\)/g, '({key:$1})'],
   [/\(OR ([EF])\)/g, '(OR {key:$1})'],

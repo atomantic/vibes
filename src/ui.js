@@ -25,16 +25,11 @@ import {
 import { HudNotificationCoordinator, HINT_FADE_WALK_SEC, HINT_FADE_OTHER_SEC } from './notifications.js';
 import {
   DEFAULTS,
-  loadSettings,
-  saveSettings,
-  resetSettings,
   bindFaultActions,
   showFaultOverlay,
   clearFaultOverlay,
   prefersReducedMotion,
 } from './bootUi.js';
-
-export { DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay };
 
 export const VISUAL_PRESET_KEYS = ['outline', 'lineWeight', 'steps', 'halftone', 'glow', 'vignette', 'grain'];
 export const VISUAL_PRESETS = {
@@ -75,7 +70,6 @@ const FORMAT = {
   meadow: (v) => v.toFixed(2),
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
-const STORAGE_KEY = 'lilac-frontier-settings-v1';
 const HOME_SYSTEM_NAME = STAR_SYSTEMS.find((s) => s.id === 'solis-iv')?.name || 'Solis-IV (Serath)';
 const LAST_LIGHT_SIGNAL_COUNT = 5;
 
@@ -159,6 +153,7 @@ export function resolveActiveMission(missionState, op = null, survey = null) {
   };
 }
 const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
+const WORDED_TITLE_IDS = ['missionBtn', 'codexBtn', 'mapBtn', 'packBtn', 'hubBtn', 'pauseBtn', 'mcCollapse', 'mcHelp'];
 
 const ZONE_GO_MAP = {
   bay: 'bay',
@@ -735,6 +730,7 @@ export class UI {
         if (!el.childElementCount) el.textContent = keyText(el.textContent);
       }
     }
+    this._refreshHudTitles();
     this._navBlocks = [];
     this._chapterCard = this.$('chapterCard');
     this._fg = {};
@@ -842,7 +838,6 @@ export class UI {
     this._releaseDown = this._bindHold(this.downBtn, () => handlers.onDescend?.(true), () => handlers.onDescend?.(false));
     this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
     this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
-    window.addEventListener('blur', () => this.releaseHeldTouch());
     this._bindTap(this.lampBtn, () => {
       const on = this.handlers.onLamp?.();
       if (typeof on === 'boolean') this.setLampState(on);
@@ -959,10 +954,11 @@ export class UI {
       if (k) k.classList.remove('on');
     });
     const resetAll = () => {
-      this.keysBox.querySelectorAll('.on').forEach((k) => k.classList.remove('on'));
+      this.keysBox?.querySelectorAll('.on').forEach((k) => k.classList.remove('on'));
       this.resetTouchButtons();
     };
     window.addEventListener('blur', resetAll);
+    window.addEventListener('pagehide', resetAll);
     document.addEventListener('visibilitychange', () => { if (document.hidden) resetAll(); });
     this.sync();
   }
@@ -1006,6 +1002,7 @@ export class UI {
       returnTo ??= releaseFocus(m, { restore: false }) ?? undefined;
     }
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+    this.releaseHeldTouch();
     el.hidden = false;
     const initialTarget = this.overlays ? this.overlays.resolveInitialFocus(el, initial) : initial;
     if (!wasOpen) trapFocus(el, { initial: initialTarget, returnTo });
@@ -1740,11 +1737,54 @@ export class UI {
     });
   }
 
+  _isScrollableUtility(btn) {
+    const strip = this.$('touchUtility');
+    if (!strip || !btn || (btn.parentElement !== strip && !strip.contains?.(btn))) return false;
+    if ((strip.scrollWidth ?? 0) > (strip.clientWidth ?? 0) + 1) return true;
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(strip) : null;
+    const overflowX = style?.overflowX || style?.getPropertyValue?.('overflow-x') || '';
+    return overflowX === 'auto' || overflowX === 'scroll';
+  }
+
   _bindTap(btn, onTap) {
     if (!btn) return;
+    let pending = null;
+    const strip = this.$('touchUtility');
+    const clearPending = (e) => {
+      if (!pending) return;
+      if (e?.pointerId !== undefined && pending.id !== e.pointerId) return;
+      pending = null;
+    };
     btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      onTap();
+      if (!this._isScrollableUtility(btn)) {
+        e.preventDefault();
+        onTap();
+        return;
+      }
+      pending = {
+        id: e.pointerId ?? 0,
+        x: e.clientX ?? 0,
+        y: e.clientY ?? 0,
+        scrollLeft: strip?.scrollLeft ?? 0,
+        cancelled: false,
+      };
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!pending || pending.id !== (e.pointerId ?? 0)) return;
+      const dx = (e.clientX ?? pending.x) - pending.x;
+      const dy = (e.clientY ?? pending.y) - pending.y;
+      const scrolled = Math.abs((strip?.scrollLeft ?? 0) - pending.scrollLeft);
+      if (Math.hypot(dx, dy) > 10 || scrolled > 2) pending.cancelled = true;
+    });
+    btn.addEventListener('pointercancel', clearPending);
+    btn.addEventListener('pointerup', (e) => {
+      if (!pending || pending.id !== (e.pointerId ?? 0)) return;
+      const dx = (e.clientX ?? pending.x) - pending.x;
+      const dy = (e.clientY ?? pending.y) - pending.y;
+      const scrolled = Math.abs((strip?.scrollLeft ?? 0) - pending.scrollLeft);
+      const ok = !pending.cancelled && Math.hypot(dx, dy) <= 10 && scrolled <= 2;
+      pending = null;
+      if (ok) onTap();
     });
     // Keyboard and screen-reader activation arrive as a click with no pointer press.
     btn.addEventListener('click', (e) => {
@@ -2178,7 +2218,7 @@ export class UI {
       const trackerStrip = active ? `
         <div class="codex-tracker-strip">
           <span class="codex-tracker-text">ACTIVE TRACKER: ${active.trackerSummary}</span>
-          <button type="button" class="codex-tracker-help" data-codex-help="1">Open Step-by-Step Help (?)</button>
+          <button type="button" class="codex-tracker-help" data-codex-help="1">${this.words('Open Step-by-Step Help (?)')}</button>
         </div>` : '';
       const chHtml = missionState.chapters.map((ch) => {
         if (ch.locked) return `<div class="chapter-card">
@@ -2519,8 +2559,7 @@ export class UI {
   }
 
   resetTouchButtons() {
-    this._releaseJump();
-    this._releaseDown();
+    this.releaseHeldTouch();
   }
 
   _refreshOutput(key) {
@@ -2919,6 +2958,8 @@ export class UI {
       const closeGlyph = this.$(id);
       if (closeGlyph) closeGlyph.textContent = g.B;
     }
+    const skipIntroGlyph = this.$('skipIntroGlyph');
+    if (skipIntroGlyph) skipIntroGlyph.textContent = g.B;
     const photoCaptureGlyph = this.$('photoCaptureGlyph');
     if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
     const photoExitGlyph = this.$('photoExitGlyph');
@@ -3185,8 +3226,24 @@ export class UI {
     return this.padPrompts ? padText(text, this.padProfile) : keyText(text);
   }
 
+  _refreshHudTitles() {
+    for (const id of WORDED_TITLE_IDS) {
+      const el = this.$(id);
+      if (!el) continue;
+      const base = el.dataset?.titleBase ?? el.getAttribute?.('title') ?? el.title ?? '';
+      if (!base) continue;
+      if (el.dataset && !el.dataset.titleBase) el.dataset.titleBase = base;
+      const next = this.words(base);
+      if ((el.getAttribute?.('title') ?? el.title) !== next) {
+        el.setAttribute?.('title', next);
+        el.title = next;
+      }
+    }
+  }
+
   // The player picked up a controller, put it down or swapped it: reword what is open.
   refreshWording() {
+    this._refreshHudTitles();
     if (this.helpModal && !this.helpModal.hidden) this.handlers.onHelpOpen?.();
     if (this.codexModal && !this.codexModal.hidden && this._lastCodexArgs) {
       const { codex, waypoints, onPin, missionState } = this._lastCodexArgs;

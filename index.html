@@ -149,7 +149,7 @@
       </div>
     </div>
     <p id="coach" class="coach" role="status" hidden></p>
-    <button id="skipIntro" class="skip-btn" type="button" hidden>Skip <kbd class="keys-only">Enter</kbd></button>
+    <button id="skipIntro" class="skip-btn" type="button" hidden>Skip <kbd class="keys-only">Enter</kbd><kbd class="pad-only" id="skipIntroGlyph">B</kbd></button>
 
     <div id="photoCapture" class="photo-capture" aria-label="Photo capture controls">
       <span class="photo-count" id="photoCount" aria-live="polite">0 PHOTOS</span>
@@ -776,13 +776,14 @@
     </div>
     <div id="hurt" class="hurt" aria-hidden="true"></div>
     <div id="encounterHud" class="encounter-hud" hidden aria-live="polite"></div>
-    <div id="bossBar" class="boss-bar" hidden aria-hidden="true">
+    <div id="bossBar" class="boss-bar" role="progressbar" aria-label="Boss health" aria-valuemin="0" aria-valuemax="260" aria-valuenow="260" hidden>
       <div class="boss-head"><span>WARDEN OVERLORD · SOVEREIGN VAULT</span><b class="boss-hp">260 / 260</b></div>
-      <div class="boss-track"><i class="boss-fill"></i></div>
+      <div class="boss-track" aria-hidden="true"><i class="boss-fill"></i></div>
     </div>
-    <div id="shield" class="shield" hidden aria-hidden="true"><i></i><span>SHIELD</span></div>
+    <div id="shield" class="shield" role="progressbar" aria-label="Suit shield" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden><i aria-hidden="true"></i><span aria-hidden="true">SHIELD</span></div>
+    <div id="combatStatusLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="gains" class="gains" aria-hidden="true"></div>
-    <div id="toolbelt" class="toolbelt" hidden></div>
+    <div id="toolbelt" class="toolbelt" role="toolbar" aria-label="Field kit" hidden></div>
 
     <div id="keys" class="keys" aria-hidden="true">
       <div class="k" data-key="KeyW">W</div>
@@ -911,7 +912,8 @@
           <p id="noMatch" hidden>No courses match these filters. <button id="clearFilters" type="button">Clear filters</button></p>
         </div>
         <button class="launch accent" id="resumeRun" type="button">Resume</button>
-        <button class="launch" id="retry" type="button">Fly again</button>
+        <button class="launch" id="nextCourse" type="button" hidden aria-keyshortcuts="n"><span class="launch-label">Next course</span><kbd class="launch-kbd keys-only" aria-hidden="true">N</kbd></button>
+        <button class="launch" id="retry" type="button" aria-keyshortcuts="r"><span class="launch-label">Fly again</span><kbd class="launch-kbd keys-only" aria-hidden="true">R</kbd></button>
         <button class="launch" id="routes" type="button">Change course</button>
         <div class="flight-actions">
           <button class="back" id="exitRun" type="button">← &nbsp; Back to title</button>
