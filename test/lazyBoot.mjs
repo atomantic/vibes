@@ -1984,6 +1984,30 @@ function countTypes(root) {
         assert.equal(dom.els.titleScreen.hidden, true, '#titleScreen hides cleanly after intro starts');
         await new Promise((r) => setTimeout(r, 0));
         assert.deepEqual(vaultBackRouted, [], 'No stale #/sky route fires after navigating back before vault resolved');
+
+        // (i) Post-vault rejection after #/sky then Back ('') coalesces and runs observation-bay fallback cleanly.
+        const vaultFailBackGate = deferred();
+        const vaultFailBackRouted = [];
+        const vaultFailBackLoc = { hash: '' };
+        const vaultFailBackScenario = makeRealDomScenario({
+          location: vaultFailBackLoc,
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+          surfaceWorldLoaded: true,
+          ensureVault: () => vaultFailBackGate.promise,
+          ensureSkyRun: async () => ({ mode: 'title', route: (h) => vaultFailBackRouted.push(h), show: () => {} }),
+        });
+        const vaultFailBackLaunch = vaultFailBackScenario.h.api.startExpedition('replay');
+        vaultFailBackLoc.hash = '#/sky';
+        assert.equal(vaultFailBackScenario.h.api.followSkyRoute(), null);
+        vaultFailBackLoc.hash = '';
+        assert.equal(vaultFailBackScenario.h.api.followSkyRoute(), null);
+        vaultFailBackGate.reject(new Error('Simulated vault load failure after back-to-empty'));
+        assert.equal(await vaultFailBackLaunch, true, 'Navigating back to empty hash before vault rejects runs fallback cleanly');
+        assert.equal(dom.els.titleScreen.hidden, true, '#titleScreen hides cleanly on observation-bay fallback after back-to-empty');
+        assert.ok(vaultFailBackScenario.h.events.some(([k]) => k === 'flash'), 'Fallback toast flashes when vault rejects after back-to-empty');
+        assert.ok(vaultFailBackScenario.h.events.some(([k]) => k === 'arriveInBay'), 'arriveInBay runs when vault rejects after back-to-empty');
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(vaultFailBackRouted, [], 'No stale #/sky route fires after back-to-empty vault rejection');
       }
     } finally {
       globalThis.document = prevDocument;

@@ -448,6 +448,15 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
       }
       const heldHit3 = heldRequests.length > 0;
       const whileVaultHeld = await ev(`(async () => {
+        window.__vaultTitleHid = false;
+        const titleEl = document.getElementById('titleScreen');
+        window.__vaultTitleObserver?.disconnect?.();
+        if (titleEl) {
+          window.__vaultTitleObserver = new MutationObserver(() => {
+            if (titleEl.hidden) window.__vaultTitleHid = true;
+          });
+          window.__vaultTitleObserver.observe(titleEl, { attributes: true, attributeFilter: ['hidden'] });
+        }
         location.hash = '#/sky';
         await new Promise((r) => setTimeout(r, 200));
         return {
@@ -455,6 +464,7 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
           flightHidden: Boolean(document.getElementById('flight')?.hidden),
           racing: document.body.classList.contains('racing'),
           cinema: document.body.classList.contains('cinema'),
+          wakeHidden: Boolean(document.getElementById('wake')?.hidden),
           titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
           hash: location.hash,
         };
@@ -462,7 +472,8 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
       check(
         'Delayed-vault route arbitration: #/sky waits while cryo vault is loading on Begin',
         heldHit3 && whileVaultHeld.titleRunDisabled && whileVaultHeld.flightHidden
-          && !whileVaultHeld.racing && !whileVaultHeld.cinema && !whileVaultHeld.titleHidden && whileVaultHeld.hash === '#/sky',
+          && !whileVaultHeld.racing && !whileVaultHeld.cinema && whileVaultHeld.wakeHidden
+          && !whileVaultHeld.titleHidden && whileVaultHeld.hash === '#/sky',
         `held=${heldHit3}, state=${JSON.stringify(whileVaultHeld)}`,
       );
 
@@ -483,18 +494,23 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
         await new Promise((r) => setTimeout(r, 100));
       }
       await new Promise((r) => setTimeout(r, 250));
-      const postVaultBeat = await ev(`({
-        flightHidden: Boolean(document.getElementById('flight')?.hidden),
-        racing: document.body.classList.contains('racing'),
-        cinema: document.body.classList.contains('cinema'),
-        wakeHidden: Boolean(document.getElementById('wake')?.hidden),
-        titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
-        hash: location.hash,
-      })`);
+      const postVaultBeat = await ev(`(() => {
+        window.__vaultTitleObserver?.disconnect?.();
+        return {
+          flightHidden: Boolean(document.getElementById('flight')?.hidden),
+          racing: document.body.classList.contains('racing'),
+          cinema: document.body.classList.contains('cinema'),
+          wakeHidden: Boolean(document.getElementById('wake')?.hidden),
+          titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
+          titleHidDuringRelease: Boolean(window.__vaultTitleHid),
+          hash: location.hash,
+        };
+      })()`);
       check(
         'Delayed-vault route arbitration: releasing vault hands off cleanly to #/sky without starting stale cryo intro',
         Boolean(settledVaultSky) && !postVaultBeat.flightHidden && postVaultBeat.racing
-          && !postVaultBeat.cinema && !postVaultBeat.titleHidden
+          && !postVaultBeat.cinema && postVaultBeat.wakeHidden && !postVaultBeat.titleHidden
+          && !postVaultBeat.titleHidDuringRelease
           && postVaultBeat.hash === '#/sky' && pageErrors.length === routeErrorsBefore,
         `postVaultBeat=${JSON.stringify(postVaultBeat)}, errors=${pageErrors.length - routeErrorsBefore}`,
       );
