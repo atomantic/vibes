@@ -1,7 +1,5 @@
 import * as THREE from 'three';
 
-export const PHOTO_FILTERS = ['Standard', 'Noir Ink', 'Violet Dream', 'Amber Dusk', 'Moebius Ink'];
-
 // Two passes: a normal+depth pass of layer 0 (room, hallway, terrain), then
 // the lit scene. A composite pass inks silhouettes and creases, applies
 // exposure and a little paper grain, plus zero-cost AAA screen-space juice

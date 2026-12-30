@@ -1,9 +1,9 @@
 // Pure-Node unit tests for the 3D Universe / Galaxy Map & Serath System Orrery (src/galaxyMap.js).
 import assert from 'node:assert/strict';
+import { GalaxyMap, computeHyperRoute } from '../src/galaxyMap.js';
 import {
-  GalaxyMap, STAR_SYSTEMS, SYSTEM_BODIES, GALAXY_FILTERS,
-  SYSTEM_BY_ID, BODY_BY_ID, computeHyperRoute,
-} from '../src/galaxyMap.js';
+  STAR_SYSTEMS, SYSTEM_BODIES, GALAXY_FILTERS, SYSTEM_BY_ID, BODY_BY_ID,
+} from '../src/worldData.js';
 
 assert.ok(STAR_SYSTEMS.length >= 14, '14 charted First Choir star systems');
 assert.ok(SYSTEM_BODIES.length >= 6, '6 orbital destinations in Serath system');

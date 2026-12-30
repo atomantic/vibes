@@ -89,7 +89,8 @@ globalThis.document = {
   addEventListener(type, fn) { addTo(docListeners, type, fn); },
 };
 
-const { UI, DEFAULTS, showFaultOverlay } = await import('../src/ui.js');
+const { UI } = await import('../src/ui.js');
+const { DEFAULTS, showFaultOverlay } = await import('../src/bootUi.js');
 const tapCounts = {
   lampBtn: 0,
   scanBtn: 0,

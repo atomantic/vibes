@@ -34,13 +34,10 @@ export class Menu {
     this.recoveryBanner = $('titleRecoveryBanner');
     this.recoveryCopyBtn = $('titleRecoveryCopy');
     this.recoveryDownloadBtn = $('titleRecoveryDownload');
-    this.recoveryImportBtn = $('titleRecoveryImport');
     this.recoveryFileInput = $('titleRecoveryFile');
     this.recoveryPasteToggleBtn = $('titleRecoveryPasteToggle');
     this.recoveryPastePanel = $('titleRecoveryPastePanel');
     this.recoveryPasteInput = $('titleRecoveryPasteInput');
-    this.recoveryRestoreBtn = $('titleRecoveryRestore');
-    this.recoveryPasteCancelBtn = $('titleRecoveryPasteCancel');
     this.recoveryStatus = $('titleRecoveryStatus');
     this.recoveryResetBtn = $('titleRecoveryReset');
     this.continueBtn = $('titleContinue');
