@@ -6,9 +6,9 @@ import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 registerThreeLoader();
 const store = mockLocalStorage();
 const {
-  UI, loadSettings, saveSettings, resetSettings, DEFAULTS,
-  VISUAL_PRESETS, VISUAL_PRESET_KEYS, detectVisualPreset,
+  UI, VISUAL_PRESETS, VISUAL_PRESET_KEYS, detectVisualPreset,
 } = await import('../src/ui.js');
+const { loadSettings, saveSettings, resetSettings, DEFAULTS } = await import('../src/bootUi.js');
 const { SUIT_PRESET_IDS } = await import('../src/player.js');
 const { SHIP_CLASS_IDS, SHIP_THEME_IDS } = await import('../src/ships.js');
 const KEY = 'lilac-frontier-settings-v1';

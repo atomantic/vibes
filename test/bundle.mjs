@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { buildSite, REPO_ROOT } from '../scripts/build-site.mjs';
 import { verifySite } from '../scripts/verify-site.mjs';
 import { smokeLive } from '../scripts/smoke-live.mjs';
@@ -310,11 +310,13 @@ try {
   const fixtureWorkspace = join(tmp, 'safety-workspace');
   const fixtureRoot = join(fixtureWorkspace, 'repo');
   const fixtureSibling = join(fixtureWorkspace, 'sibling-project');
+  const allowedTmp = join(fixtureWorkspace, 'allowed-tmp');
   mkdirSync(join(fixtureRoot, 'src'), { recursive: true });
   mkdirSync(join(fixtureRoot, 'vendor', 'three'), { recursive: true });
   mkdirSync(join(fixtureRoot, 'docs'), { recursive: true });
   mkdirSync(join(fixtureRoot, '.git'), { recursive: true });
   mkdirSync(fixtureSibling, { recursive: true });
+  mkdirSync(allowedTmp, { recursive: true });
 
   writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><head><title>Fixture</title></head>', 'utf8');
   writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
@@ -344,11 +346,20 @@ try {
   );
   ok(existsSync(join(fixtureSibling, 'important.txt')), 'sibling project survives rejected ancestor build');
 
-  // 7b. Reject output root outside rootDir and os.tmpdir() (e.g., sibling of REPO_ROOT).
+  // 7b. Reject output root outside rootDir and tmpDir, and allow output inside tmpDir.
+  const outsideSibling = join(fixtureWorkspace, 'outside-sibling');
   await expectReject(
-    () => buildSite({ rootDir: REPO_ROOT, outDir: resolve(REPO_ROOT, '..', 'solistation-outside-sibling'), sha: testSha }),
+    () => buildSite({ rootDir: fixtureRoot, outDir: outsideSibling, sha: testSha, tmpDir: allowedTmp }),
     /must be strictly inside/,
     'buildSite rejects outDir outside allowed roots'
+  );
+  ok(!existsSync(outsideSibling), 'rejected outside sibling directory is not created');
+
+  const allowedTmpOut = join(allowedTmp, 'site-out');
+  const tmpBuild = buildSite({ rootDir: fixtureRoot, outDir: allowedTmpOut, sha: testSha, tmpDir: allowedTmp });
+  ok(
+    tmpBuild.cacheName === `vibes-${shortSha}` && existsSync(join(allowedTmpOut, 'index.html')),
+    'buildSite accepts outDir strictly inside custom tmpDir'
   );
 
   // 7c. Reject source entry overlaps (--out src, --out src/nested) and .git overlap.

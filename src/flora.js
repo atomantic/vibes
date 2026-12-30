@@ -5,10 +5,8 @@
 // motion (gusts, footprints, the glow that rolls out from a radar pulse) is in
 // the vertex shader.
 import * as THREE from 'three';
-import { FIELD_HALF, FIELD_GLSL, createFieldUniforms } from './field.js';
+import { FIELD_HALF, FIELD_GLSL } from './field.js';
 import { rng, clamp } from './util.js';
-
-export { createFieldUniforms };
 
 const PUSHERS = 10;
 const GRASS = { count: 34000, radius: 56 };

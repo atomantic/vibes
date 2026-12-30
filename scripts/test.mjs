@@ -119,13 +119,47 @@ function runUnitTest(testDir, file) {
   });
 }
 
+// Known heavy unit suites dispatched first in runUnitPool so multi-worker runs
+// avoid long serial tails, while discoverUnitTests stays alphabetically sorted.
+export const HEAVY_UNIT_TESTS = [
+  'hooksPreCommit.mjs',
+  'hooksPreCommitAssets.mjs',
+  'hooksPreCommitSecurity.mjs',
+  'hooksPrePush.mjs',
+  'hooksInstaller.mjs',
+  'check.mjs',
+  'wildlife.mjs',
+  'lazyBoot.mjs',
+  'field.mjs',
+  'bundle.mjs',
+];
+
+const HEAVY_UNIT_PRIORITY = new Map(
+  HEAVY_UNIT_TESTS.map((name, index) => [name, index]),
+);
+
+export function orderUnitTestsForExecution(files) {
+  const heavy = [];
+  const regular = [];
+  for (const file of files) {
+    if (HEAVY_UNIT_PRIORITY.has(file)) {
+      heavy.push(file);
+    } else {
+      regular.push(file);
+    }
+  }
+  heavy.sort((a, b) => HEAVY_UNIT_PRIORITY.get(a) - HEAVY_UNIT_PRIORITY.get(b));
+  return [...heavy, ...regular];
+}
+
 async function runUnitPool(testDir, files, concurrency) {
+  const queue = orderUnitTestsForExecution(files);
   const results = [];
   let nextIndex = 0;
 
   async function worker() {
-    while (nextIndex < files.length) {
-      const file = files[nextIndex++];
+    while (nextIndex < queue.length) {
+      const file = queue[nextIndex++];
       const result = await runUnitTest(testDir, file);
       results.push(result);
       if (result.ok) {
@@ -136,7 +170,7 @@ async function runUnitPool(testDir, files, concurrency) {
     }
   }
 
-  const workerCount = Math.min(concurrency, files.length);
+  const workerCount = Math.min(concurrency, queue.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return results;
 }

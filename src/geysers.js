@@ -7,9 +7,7 @@
 import * as THREE from 'three';
 import { Builder } from './builder.js';
 import { clamp, cameraZoomScale, inEffectRange } from './util.js';
-import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, FRONTIER_EXCLUSIONS } from './worldData.js';
-
-export { GEYSER_SITES, FRONTIER_EXCLUSIONS };
+import { GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './worldData.js';
 
 const PLUME_PER_GEYSER = 14;
 const PLUME_ENTER_DIST = 115;

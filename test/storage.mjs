@@ -10,7 +10,7 @@ const THREE = await import('three');
 const { StorageService, STORAGE_STATES, CODEX_BACKUP_KEY, PROBE_KEY, storage } = await import('../src/storage.js');
 const { Codex } = await import('../src/codex.js');
 const { BaseBuilder } = await import('../src/baseBuild.js');
-const { loadSettings, saveSettings } = await import('../src/ui.js');
+const { loadSettings, saveSettings } = await import('../src/bootUi.js');
 
 function makeMemoryStore() {
   const data = new Map();

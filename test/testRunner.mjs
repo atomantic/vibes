@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { discoverUnitTests, isUnitTestFile } from '../scripts/test.mjs';
+import { discoverUnitTests, isUnitTestFile, orderUnitTestsForExecution } from '../scripts/test.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const RUNNER_PATH = join(ROOT, 'scripts', 'test.mjs');
@@ -11,6 +11,7 @@ const RUNNER_PATH = join(ROOT, 'scripts', 'test.mjs');
 // Direct contract checks for helper exclusions
 assert.equal(isUnitTestFile('flight.mjs'), true);
 assert.equal(isUnitTestFile('helpers.mjs'), false);
+assert.equal(isUnitTestFile('hooks.helper.mjs'), false);
 assert.equal(isUnitTestFile('three-loader.mjs'), false);
 assert.equal(isUnitTestFile('custom-loader.mjs'), false);
 assert.equal(isUnitTestFile('fixture.helper.mjs'), false);
@@ -27,12 +28,59 @@ const repoTests = discoverUnitTests();
 assert.ok(repoTests.includes('flight.mjs'), 'should discover real unit tests');
 assert.ok(repoTests.includes('testRunner.mjs'), 'should discover testRunner.mjs');
 assert.ok(repoTests.includes('test_blender_glb_helpers.py'), 'should discover Python unit tests');
+assert.ok(repoTests.includes('hooksInstaller.mjs'), 'should discover hooksInstaller.mjs');
+assert.ok(repoTests.includes('hooksPreCommit.mjs'), 'should discover hooksPreCommit.mjs');
+assert.ok(repoTests.includes('hooksPreCommitAssets.mjs'), 'should discover hooksPreCommitAssets.mjs');
+assert.ok(repoTests.includes('hooksPreCommitSecurity.mjs'), 'should discover hooksPreCommitSecurity.mjs');
+assert.ok(repoTests.includes('hooksPrePush.mjs'), 'should discover hooksPrePush.mjs');
+assert.ok(!repoTests.includes('hooks.helper.mjs'), 'should exclude hooks.helper.mjs');
 assert.ok(!repoTests.includes('speedrun.mjs'), 'should exclude speedrun.mjs');
 assert.ok(!repoTests.includes('helpers.mjs'), 'should exclude helpers.mjs');
 assert.ok(!repoTests.includes('three-loader.mjs'), 'should exclude three-loader.mjs');
 assert.ok(
   repoTests.every((file) => !file.endsWith('E2E.mjs')),
   'should exclude *E2E.mjs helpers',
+);
+
+// Execution ordering prioritizes split hook suites ahead of fast alphabetical tests
+// without mutating or changing discoverUnitTests()'s alphabetical order.
+const sampleAlphabetical = [
+  'actionLock.mjs',
+  'audio.mjs',
+  'hooksInstaller.mjs',
+  'hooksPreCommit.mjs',
+  'hooksPreCommitAssets.mjs',
+  'hooksPreCommitSecurity.mjs',
+  'hooksPrePush.mjs',
+  'util.mjs',
+];
+const ordered = orderUnitTestsForExecution(sampleAlphabetical);
+assert.deepEqual(
+  ordered,
+  [
+    'hooksPreCommit.mjs',
+    'hooksPreCommitAssets.mjs',
+    'hooksPreCommitSecurity.mjs',
+    'hooksPrePush.mjs',
+    'hooksInstaller.mjs',
+    'actionLock.mjs',
+    'audio.mjs',
+    'util.mjs',
+  ],
+);
+assert.deepEqual(
+  sampleAlphabetical,
+  [
+    'actionLock.mjs',
+    'audio.mjs',
+    'hooksInstaller.mjs',
+    'hooksPreCommit.mjs',
+    'hooksPreCommitAssets.mjs',
+    'hooksPreCommitSecurity.mjs',
+    'hooksPrePush.mjs',
+    'util.mjs',
+  ],
+  'orderUnitTestsForExecution must not mutate its input array',
 );
 
 // End-to-end regression fixture proving imported helpers are never executed or counted,

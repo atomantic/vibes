@@ -12,6 +12,12 @@ import { trapFocus, releaseFocus } from './focusTrap.js';
 import { storage } from './storage.js';
 
 const $ = id => document.getElementById(id);
+const setLaunchLabel = (btn, text) => {
+  if (!btn) return;
+  const label = btn.querySelector?.('.launch-label');
+  if (label) label.textContent = text;
+  else btn.textContent = text;
+};
 const FILTER_KEY = 'solistation-kite-filters';
 const BEST_KEY = 'solistation-kite-v1-';
 
@@ -251,6 +257,7 @@ export class SkyRun {
     if (titleEl) titleEl.textContent = `${locationName.toUpperCase()} · SKY RUN MK-IV`;
     const exitBtn = $('exitRun');
     if (exitBtn) exitBtn.textContent = '← \u00A0 Step away from cabinet';
+    this.mode = 'title';
     this.show('select');
   }
 
@@ -292,6 +299,12 @@ export class SkyRun {
     $('titleSound').onclick = $('raceSound').onclick = onToggleSound;
     $('hold').onclick = () => this.pause();
     $('resumeRun').onclick = () => this.show('race');
+    if ($('nextCourse')) {
+      $('nextCourse').onclick = () => {
+        const next = this.nextCourseIndex();
+        if (next != null) this.start(next);
+      };
+    }
     $('retry').onclick = () => this.start(this.index);
 
     const RACE_KEYS = new Set([
@@ -316,6 +329,15 @@ export class SkyRun {
         e.preventDefault();
         this.keys.add(e.code);
         if (e.code === 'KeyR' && !e.repeat) this.start(this.index);
+      } else if ((this.mode === 'paused' || this.mode === 'finish') && e.code === 'KeyR' && !e.repeat) {
+        e.preventDefault();
+        this.start(this.index);
+      } else if (this.mode === 'finish' && e.code === 'KeyN' && !e.repeat) {
+        const next = this.nextCourseIndex();
+        if (next != null) {
+          e.preventDefault();
+          this.start(next);
+        }
       } else if (e.code.startsWith('Arrow')) {
         e.preventDefault();
         this.navigate(e.code.slice(5).toLowerCase());
@@ -411,6 +433,7 @@ export class SkyRun {
     if (!side && Math.abs(x) > .6 && Math.abs(x) > Math.abs(y) && now > (this.padNav ?? 0)) side = Math.sign(x);
     if (side) this.padNav = now + 220;
     if (pressed(1) || (pressed(9) && this.mode === 'paused')) this.back();
+    else if (pressed(2) && (this.mode === 'paused' || this.mode === 'finish')) this.start(this.index);
     else if (side) this.navigate(side < 0 ? 'left' : 'right');
     else if (step && (pressed(12) || pressed(13) || Math.abs(y) >= Math.abs(x))) this.navigate(step < 0 ? 'up' : 'down');
     else if (pressed(0) && this.panel.contains(document.activeElement)) document.activeElement.click();
@@ -810,7 +833,16 @@ export class SkyRun {
     } else history.replaceState({ sky: depth }, '', url);
   }
 
+  nextCourseIndex(from = this.index) {
+    if (!Number.isInteger(from) || from < 0 || from >= COURSES.length - 1) return null;
+    for (let i = from + 1; i < this.cards.length; i++) {
+      if (!this.cards[i]?.card?.hidden) return i;
+    }
+    return from + 1;
+  }
+
   show(mode) {
+    const prevMode = this.mode;
     this.mode = mode;
     if (mode !== 'select') this.stopPreviewObserver();
     this.syncUrl();
@@ -861,26 +893,38 @@ export class SkyRun {
       $('picker').hidden = !select;
       this.panel.classList.toggle('picking', select);
       $('medalReport').hidden = select;
+      const finish = mode === 'finish';
+      const nextIndex = finish ? this.nextCourseIndex() : null;
+      const medal = finish && this.run ? flightMedal(this.run.course, this.run.time) : null;
+      const promoteNext = Boolean(finish && medal && nextIndex != null);
+      const nextBtn = $('nextCourse');
+      if (nextBtn) {
+        nextBtn.hidden = !finish || nextIndex == null;
+        if (nextIndex != null) setLaunchLabel(nextBtn, 'Next course: ' + COURSES[nextIndex].name);
+        nextBtn.classList.toggle('accent', promoteNext);
+      }
       $('resumeRun').hidden = !paused;
       $('retry').hidden = $('routes').hidden = select;
-      $('retry').textContent = paused ? 'Restart' : 'Fly again';
-      $('retry').classList.toggle('accent', mode === 'finish');
-      $('raceTitle').textContent = select ? 'Sky Run' : paused ? 'Paused' : 'Finish';
+      setLaunchLabel($('retry'), paused ? 'Restart' : 'Fly again');
+      $('retry').classList.toggle('accent', finish && !promoteNext);
+      $('raceTitle').textContent = select ? 'Sky Run' : paused ? 'Paused' : 'Course Complete';
       if (select) {
         const input = matchMedia('(pointer: coarse)').matches ? 'Drag to steer. Hold BOOST to accelerate.'
           : 'Steer with WASD or arrows and boost with Space or Shift, and press R to restart. On gamepad, use the left stick and A.';
         $('summary').textContent = input + ' Hit inner rings to refuel faster. Each miss adds 3 seconds to the clock.';
         this.refreshPicker();
       } else this.showReport();
-      document.activeElement?.blur();
+      document.activeElement?.blur?.();
       let target = null;
       if (select) {
+        const nextCard = prevMode === 'finish' ? this.cards[this.nextCourseIndex()]?.card : null;
         const last = this.cards[this.index ?? 0]?.card;
-        target = last && !last.hidden ? last : this.cards.find(c => !c.card.hidden)?.card ?? null;
+        const first = this.cards.find(c => !c.card.hidden)?.card ?? null;
+        target = nextCard && !nextCard.hidden ? nextCard : last && !last.hidden ? last : first;
       } else if (paused) {
         target = $('resumeRun');
-      } else if (mode === 'finish') {
-        target = $('retry');
+      } else if (finish) {
+        target = promoteNext && nextBtn && !nextBtn.hidden ? nextBtn : $('retry');
       }
       if (target && !target.hidden) target.focus();
       else this.focusStep(1);
@@ -918,6 +962,7 @@ export class SkyRun {
         : 'Projected finish ' + formatTime(time) + (medal ? ' · ' + medal.name + ' pace' : ' · Outside medals');
       return;
     }
+    $('raceTitle').textContent = this.record ? 'New Personal Best' : medal ? medal.name + ' Earned' : 'Course Complete';
     note.textContent = medal ? medal.name + ' earned' : 'No medal';
     const next = medal ? medals[medals.indexOf(medal) - 1] : medals.at(-1);
     if (next) {
