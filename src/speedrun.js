@@ -1072,23 +1072,44 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     for (const spec of SKY_BODY_SPECS) await verifySkyBody(spec);
 
     // The Stillwater Lagoon hangs in the open western plains, not in the sky rig:
-    // a shallow pool with a glossy skin that shimmers over time. A regression
-    // here would only be caught by a walk out to the frontier — assert the wiring
-    // and the shader clock instead.
+    // a shallow pool with a glossy skin that shimmers over time. Position the
+    // player near and facing the pool to verify full-rate clock advance while
+    // visible, then return offscreen to verify deliberate throttled catch-up.
     const lagoon = outside?.lagoon;
     if (!lagoon) {
       record('World: Stillwater Lagoon holds still water', false, 'lagoon missing');
     } else {
-      const t0 = lagoon.uniforms?.uTime?.value ?? 0;
+      const savedPos = controls.pos.clone();
+      const savedYaw = controls.yaw;
+      const savedPitch = controls.pitch;
+      const nearX = lagoon.x + 20;
+      const nearZ = lagoon.z;
+      const nearY = ctx.groundHeight ? ctx.groundHeight(nearX, nearZ) : lagoon.y;
+      controls.teleport(new THREE.Vector3(nearX, nearY, nearZ), Math.PI / 2, -0.08);
+      simStep(1 / 60);
+      const tNear0 = lagoon.uniforms?.uTime?.value ?? 0;
       simStep(0.05);
-      const t1 = lagoon.uniforms?.uTime?.value ?? 0;
+      const tNear1 = lagoon.uniforms?.uTime?.value ?? 0;
+
+      controls.teleport(savedPos, savedYaw, savedPitch);
+      const tOff0 = lagoon.uniforms?.uTime?.value ?? 0;
+      simStep(0.05);
+      const tOffHold = lagoon.uniforms?.uTime?.value ?? 0;
+      simStep(0.05);
+      simStep(0.05);
+      simStep(0.05);
+      const tOffCatchup = lagoon.uniforms?.uTime?.value ?? 0;
+      lagoon.reset?.();
+
       record(
         'World: Stillwater Lagoon holds still water',
         Boolean(lagoon.water?.visible)
           && lagoon.water.parent === outside.group
           && lagoon.radius > 6 && lagoon.radius < 13
-          && t1 > t0,
-        `group@(${lagoon.x.toFixed(0)}, ${lagoon.y.toFixed(1)}, ${lagoon.z.toFixed(0)}) r=${lagoon.radius.toFixed(1)} lap=${(t1 - t0).toFixed(2)}s`,
+          && tNear1 > tNear0
+          && tOffHold === tOff0
+          && tOffCatchup > tOffHold,
+        `group@(${lagoon.x.toFixed(0)}, ${lagoon.y.toFixed(1)}, ${lagoon.z.toFixed(0)}) r=${lagoon.radius.toFixed(1)} near=${(tNear1 - tNear0).toFixed(2)}s offHold=${(tOffHold - tOff0).toFixed(2)}s catchup=${(tOffCatchup - tOffHold).toFixed(2)}s`,
       );
       record(
         'World: Stillwater Lagoon shore cup hangs',

@@ -290,24 +290,44 @@ const makeCamera = (pos, target, fov = 70) => {
     assert.equal(count, 61, `real outside.${key} expanded ring edge in zoomed FOV=10 frustum runs at full rate (got ${count}/61)`);
   }
 
-  // Stillwater Lagoon shader clock regression: uTime advances on every frame
-  // (including a single 0.05s step while distant/off-screen), while lagoon.update
-  // itself remains throttled.
+  // Stillwater Lagoon shader clock regression: near & visible advances uTime
+  // at full rate on a 0.05s step, while off-screen deliberately holds uTime
+  // across 0.05s (< LANDMARK_OFF_STEP) and catches up once the throttle elapses.
   outside.lagoon.reset();
   outside.landmarkUpdater.reset();
-  outside.landmarkUpdater.update(dt, { t: 1.0, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
   let lagoonUpdateCalls = 0;
   const origLagoonUpdate = outside.lagoon.update;
   outside.lagoon.update = (...args) => {
     lagoonUpdateCalls++;
     return origLagoonUpdate(...args);
   };
-  const t0 = outside.lagoon.uniforms.uTime.value;
-  outside.landmarkUpdater.update(0.05, { t: 1.05, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
-  const t1 = outside.lagoon.uniforms.uTime.value;
+  const nearLagoonPos = new THREE.Vector3(outside.lagoon.x + 20, outside.lagoon.y + 1.7, outside.lagoon.z);
+  const nearLagoonCam = makeCamera(nearLagoonPos, { x: outside.lagoon.x, y: outside.lagoon.y, z: outside.lagoon.z });
+  outside.landmarkUpdater.update(dt, { t: 1.0, sun: 0.5, windSwell: 0, player: nearLagoonPos, camera: nearLagoonCam, outdoors: true });
+  lagoonUpdateCalls = 0;
+  const tNear0 = outside.lagoon.uniforms.uTime.value;
+  outside.landmarkUpdater.update(0.05, { t: 1.05, sun: 0.5, windSwell: 0, player: nearLagoonPos, camera: nearLagoonCam, outdoors: true });
+  const tNear1 = outside.lagoon.uniforms.uTime.value;
+  assert.ok(tNear1 > tNear0, `lagoon uTime advances at full rate when near and visible (tNear0=${tNear0}, tNear1=${tNear1})`);
+  assert.equal(lagoonUpdateCalls, 1, 'lagoon update runs immediately on a 0.05s step when near and visible');
+
+  // Move off-screen: a 0.05s step deliberately holds uTime, then stepping past
+  // LANDMARK_OFF_STEP (~0.167s) catches uTime up cleanly to simulation time.
+  lagoonUpdateCalls = 0;
+  const tOff0 = outside.lagoon.uniforms.uTime.value;
+  outside.landmarkUpdater.update(0.05, { t: 1.10, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
+  const tOffHold = outside.lagoon.uniforms.uTime.value;
+  assert.equal(tOffHold, tOff0, `lagoon uTime deliberately holds on a 0.05s off-screen step (tOff0=${tOff0}, tOffHold=${tOffHold})`);
+  assert.equal(lagoonUpdateCalls, 0, 'lagoon JS update throttles on a 0.05s step while off-screen');
+
+  outside.landmarkUpdater.update(0.05, { t: 1.15, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
+  outside.landmarkUpdater.update(0.05, { t: 1.20, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
+  outside.landmarkUpdater.update(0.05, { t: 1.25, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
+  const tOffCatchup = outside.lagoon.uniforms.uTime.value;
   outside.lagoon.update = origLagoonUpdate;
-  assert.ok(t1 > t0, `lagoon uTime shader clock advances on a 0.05s step while distant (t0=${t0}, t1=${t1})`);
-  assert.equal(lagoonUpdateCalls, 0, 'lagoon JS update still throttles on a 0.05s step while distant');
+  assert.ok(tOffCatchup > tOffHold, `lagoon uTime catches up after off-screen throttle interval (tOffHold=${tOffHold}, tOffCatchup=${tOffCatchup})`);
+  assert.equal(tOffCatchup, 1.25, 'lagoon uTime catches up to exact simulation time t');
+  assert.equal(lagoonUpdateCalls, 1, 'lagoon update fires once on off-screen catch-up');
 
   // Cavity sun-driven resonance stays accurate for ambient hum queries even while throttled.
   outside.cavity.reset();
