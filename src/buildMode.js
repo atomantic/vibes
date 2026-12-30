@@ -54,6 +54,11 @@ export class BuildMode {
     this._best = new THREE.Vector3();
   }
 
+  // Read live: a place or scrap can change the count between updates.
+  get atCap() {
+    return (this.baseBuild?.items.length ?? 0) >= (this.baseBuild?.maxItems ?? 48);
+  }
+
   _getGhost(kind) {
     if (this._ghosts.has(kind)) return this._ghosts.get(kind);
     const mesh = buildTechMesh(kind);
@@ -226,9 +231,8 @@ export class BuildMode {
 
     this.aimedItem = this._findAimedItem(camera);
     this.affordable = this.baseBuild ? this.baseBuild.canAfford(this.kind, pack) : false;
-    const underCap = (this.baseBuild?.items.length ?? 0) < (this.baseBuild?.maxItems ?? 48);
     const clearDist = controls ? Math.hypot(rawX - controls.pos.x, rawZ - controls.pos.z) >= 1.5 : true;
-    this.valid = Boolean(this.affordable && underCap && clearDist);
+    this.valid = Boolean(this.affordable && !this.atCap && clearDist);
 
     const ghost = this._getGhost(this.kind);
     this._syncGhostVisibility();
@@ -243,7 +247,12 @@ export class BuildMode {
 
   place(pack) {
     if (!this.active || !this.baseBuild || !this.valid) {
-      this.onEvent?.('blocked', { kind: this.kind, affordable: this.affordable });
+      this.onEvent?.('blocked', {
+        kind: this.kind,
+        affordable: this.affordable,
+        atCap: this.atCap,
+        maxItems: this.baseBuild?.maxItems ?? 48,
+      });
       return null;
     }
     const rec = this.baseBuild.deploy(this.kind, this.targetPos, pack, {

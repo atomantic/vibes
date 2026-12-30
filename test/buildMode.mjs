@@ -126,4 +126,32 @@ bm.update(0.016, 1, { camera: cam, controls, pack });
 assert.equal(bm.valid, false, 'unaffordable build marked invalid');
 assert.equal(bm.place(pack), null, 'cannot place when unaffordable');
 
+// 10. Blocked payload tells the base cap apart from cost and proximity
+let blocked = null;
+bm.onEvent = (ev, data) => { if (ev === 'blocked') blocked = data; };
+bm.place(pack);
+assert.equal(blocked.affordable, false);
+assert.equal(blocked.atCap, false, 'cost block is not a cap block');
+
+inv.ferrite = 10000;
+inv.quartz = inv.beryl = inv.sungold = 10000;
+bm.update(0.016, 1, { camera: cam, controls: { pos: bm.targetPos.clone() }, pack });
+assert.equal(bm.place(pack), null);
+assert.equal(blocked.affordable, true);
+assert.equal(blocked.atCap, false, 'proximity block is not a cap block');
+
+while (base.items.length < base.maxItems) {
+  assert.ok(base.deploy('beacon', new THREE.Vector3(100 + base.items.length * 3, 0, 100), pack));
+}
+bm.update(0.016, 1, { camera: cam, controls, pack });
+assert.equal(bm.place(pack), null, 'cannot place at the structure cap');
+assert.equal(blocked.affordable, true);
+assert.equal(blocked.atCap, true);
+assert.equal(blocked.maxItems, base.maxItems);
+
+// The count is read live, so a scrap before the next update clears the cap
+base.dismantle(base.items.at(-1).id, pack);
+bm.place(pack);
+assert.equal(blocked.atCap, false);
+
 console.log('buildMode tests passed');
