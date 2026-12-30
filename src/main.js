@@ -6088,7 +6088,7 @@ async function build() {
 
   sound = new Sound();
   sound.setUnavailableHandler(onAudioUnavailable);
-  if (!window.AudioContext && !window.webkitAudioContext) sound.unlock();
+  if (!window.AudioContext) sound.unlock();
   sound.registerZones(ZONES);
   sound.setVolume(settings.volume);
   sound.setMusic(settings.music);
