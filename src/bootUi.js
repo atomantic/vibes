@@ -120,7 +120,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'buildHud', 'encounterHud', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }
