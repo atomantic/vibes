@@ -127,8 +127,11 @@ export function createLandmarkUpdater(landmarks) {
   const wake = new Float64Array(n);
   const bounds = new Float64Array(n * 6);
   const keyToIdx = new Map();
+  const uTimeUniforms = [];
   for (let i = 0; i < n; i++) {
     keyToIdx.set(landmarks[i].key, i);
+    const uTime = landmarks[i].obj?.uniforms?.uTime;
+    if (uTime && typeof uTime.value === 'number') uTimeUniforms.push(uTime);
     computeLandmarkBounds(landmarks[i].obj, _lmBox);
     const b = i * 6;
     bounds[b] = _lmBox.min.x;
@@ -158,11 +161,15 @@ export function createLandmarkUpdater(landmarks) {
     if (idx !== undefined) wake[idx] = Math.max(wake[idx], duration);
   };
 
-  const update = (dt, { t = 0, sun = 0, windSwell = 0, player = null, camera = null, outdoors = true } = {}) => {
-    frame.t = t;
+  const update = (dt, { t, sun = 0, windSwell = 0, player = null, camera = null, outdoors = true } = {}) => {
+    frame.t = t ?? 0;
     frame.sun = sun;
     frame.windSwell = windSwell;
     frame.player = player;
+
+    for (let i = 0; i < uTimeUniforms.length; i++) {
+      uTimeUniforms[i].value = t ?? (uTimeUniforms[i].value + dt);
+    }
 
     const hasCam = Boolean(camera);
     if (hasCam) {
