@@ -1639,51 +1639,74 @@ function ensureGalaxyMap() {
   return galaxyMapLoader();
 }
 
+let baseBuildTerminalError = null;
 const baseBuildLoader = createModuleLoader(
-  () => baseBuild,
-  () => Promise.all([
-    import('./baseBuild.js'),
-    import('./buildMode.js'),
-  ]).then(([{ BaseBuilder }, { BuildMode }]) => {
-    const baseGround = (x, z) => (surfaceAtFn ? surfaceAtFn(x, z) : 0);
-    baseBuild = new BaseBuilder(scene, {
-      mats,
-      // Mesa summits included: the pads check height, and tech below the rock is lost.
-      ground: baseGround,
-      persist: !speedrunActive,
-      obstacles: controls?.obstacles || null,
-      onObstaclesChange: () => { if (controls) controls._obstacleIndex = null; },
-    });
-    buildMode = new BuildMode(scene, baseBuild, {
-      ground: baseGround,
-      onEvent: (ev, data) => {
-        if (ev === 'place') {
-          sound?.play('buildPlace', { gain: 0.85 });
-          gamepad?.rumble(0.32, 0.52, 110);
-          refreshProgress();
-        } else if (ev === 'scrap') {
-          sound?.play('buildScrap', { gain: 0.78 });
-          gamepad?.rumble(0.28, 0.4, 90);
-          if (data?.refunded) {
-            for (const [it, q] of Object.entries(data.refunded)) kitHud?.gain?.(it, q);
+  () => (baseBuild && buildMode ? baseBuild : null),
+  async () => {
+    if (baseBuildTerminalError) throw baseBuildTerminalError;
+    const [{ BaseBuilder }, { BuildMode }] = await Promise.all([
+      import('./baseBuild.js'),
+      import('./buildMode.js'),
+    ]);
+    if (!surfaceWorldLoaded || typeof surfaceAtFn !== 'function' || faulted) {
+      throw new Error('Surface terrain is not ready for saved base structures');
+    }
+    try {
+      // Legacy saved structures without y must use the published terrain.
+      const baseGround = (x, z) => surfaceAtFn(x, z);
+      baseBuild = new BaseBuilder(scene, {
+        mats,
+        // Mesa summits included: the pads check height, and tech below the rock is lost.
+        ground: baseGround,
+        persist: !speedrunActive,
+        obstacles: controls?.obstacles || null,
+        onObstaclesChange: () => { if (controls) controls._obstacleIndex = null; },
+      });
+      buildMode = new BuildMode(scene, baseBuild, {
+        ground: baseGround,
+        onEvent: (ev, data) => {
+          if (ev === 'place') {
+            sound?.play('buildPlace', { gain: 0.85 });
+            gamepad?.rumble(0.32, 0.52, 110);
+            refreshProgress();
+          } else if (ev === 'scrap') {
+            sound?.play('buildScrap', { gain: 0.78 });
+            gamepad?.rumble(0.28, 0.4, 90);
+            if (data?.refunded) {
+              for (const [it, q] of Object.entries(data.refunded)) kitHud?.gain?.(it, q);
+            }
+            refreshProgress();
+          } else if (ev === 'rotate') {
+            sound?.play('buildRotate', { gain: 0.45 });
+          } else if (ev === 'blocked') {
+            sound?.play('overheat', { gain: 0.4, pitch: 1.3 });
+            ui.flash(data?.affordable === false ? 'Need more resources for this structure'
+              : data?.atCap ? `Base limit reached (${data.maxItems}/${data.maxItems}) — scrap a structure first`
+                : 'Cannot place here — move slightly clear');
           }
-          refreshProgress();
-        } else if (ev === 'rotate') {
-          sound?.play('buildRotate', { gain: 0.45 });
-        } else if (ev === 'blocked') {
-          sound?.play('overheat', { gain: 0.4, pitch: 1.3 });
-          ui.flash(data?.affordable === false ? 'Need more resources for this structure'
-            : data?.atCap ? `Base limit reached (${data.maxItems}/${data.maxItems}) — scrap a structure first`
-              : 'Cannot place here — move slightly clear');
-        }
-        syncBuildHud();
-        if (ev === 'toggle') ui.setHint(hintText()); // the hint names this mode's keys
-      },
-    });
-    return baseBuild;
-  }),
+          syncBuildHud();
+          if (ev === 'toggle') ui.setHint(hintText()); // the hint names this mode's keys
+        },
+      });
+      return baseBuild;
+    } catch (err) {
+      // Constructors register scene objects/obstacles and storage listeners.
+      // A partial mount cannot safely be repeated; require a fresh page.
+      baseBuildTerminalError = Object.assign(
+        new Error('Saved base failed to initialize cleanly. Reload Vibes to try again.', { cause: err }),
+        { baseMountPartial: true },
+      );
+      throw baseBuildTerminalError;
+    }
+  },
 );
-function ensureBaseBuild() {
+async function ensureBaseBuild() {
+  // BaseBuilder hydrates storage in its constructor. Never mount it against
+  // provisional ground, even if an optional UI request arrives during boot.
+  if (!surfaceWorldLoaded) await ensureSurfaceWorld();
+  if (!surfaceWorldLoaded || typeof surfaceAtFn !== 'function' || faulted) {
+    throw new Error('Surface terrain is not ready for saved base structures');
+  }
   return baseBuildLoader();
 }
 function syncBuildHud() {
@@ -3586,6 +3609,29 @@ function reportLaunchFailure(err, { terminal = false, title, message, retryMessa
   }
 }
 
+function hasSavedBase() {
+  return !speedrunActive && Boolean(storage.getItem(BASE_SAVE_KEY).value);
+}
+
+async function hydrateSavedBaseForLaunch(gen, startedFromTitle) {
+  const current = () => !faulted && isCurrentAction(gen) && !positionRestore.blocked
+    && !storage.writeLocked && (!startedFromTitle || menu?.titleOpen);
+  if (!current()) return false;
+  try {
+    await ensureBaseBuild();
+  } catch (err) {
+    console.warn('Could not restore saved base:', err);
+    if (current()) reportLaunchFailure(err, {
+      terminal: Boolean(err?.baseMountPartial),
+      title: 'Saved base failed to initialize',
+      message: 'Saved base failed to initialize cleanly. Reload Vibes to try again.',
+      retryMessage: 'Could not load saved base — try again.',
+    });
+    return false;
+  }
+  return current();
+}
+
 // `kind`: continue, new, or replay for the opening over again with all progress kept.
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
@@ -3635,7 +3681,6 @@ function startOperation() {
         ui.setHint(hintText());
         return finishOp(gen);
       };
-      if (gear && surfaceWorldLoaded) return startFresh();
       if (!surfaceWorldLoaded) {
         try {
           await ensureSurfaceWorld();
@@ -3652,7 +3697,7 @@ function startOperation() {
           return;
         }
       }
-      if (!isCurrentAction(gen)) return;
+      if (!surfaceWorldLoaded || faulted || (hasSavedBase() && !await hydrateSavedBaseForLaunch(gen, startedFromTitle))) return;
       if (!gear) {
         try {
           await ensureExterior();
@@ -3791,6 +3836,7 @@ async function runStartExpedition(kind) {
     }
     if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
   }
+  if (!surfaceWorldLoaded || faulted || (hasSavedBase() && !await hydrateSavedBaseForLaunch(gen, startedFromTitle))) return false;
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
   const restore = kind === 'continue' && (firstEntry || left);
   if (restore && settings.mode === 'walk') {
@@ -5804,6 +5850,10 @@ async function buildExpeditionWorld() {
     if (faulted) return;
     await ensureSurfaceWorld();
     if (faulted) return;
+    // Direct boot has no title launch boundary. Hydrate before first frame
+    // and before build() validates/restores the saved player position.
+    if (hasSavedBase()) await ensureBaseBuild();
+    if (faulted) return;
   }
 
   // Precompile the active starting realm once against ToonPost's render targets
@@ -5889,9 +5939,6 @@ async function buildExpeditionWorld() {
     restartLoop: () => scheduleLoop(),
   });
 
-  if (!speedrunActive && storage.getItem(BASE_SAVE_KEY).value) {
-    await ensureBaseBuild();
-  }
   if (faulted) return;
   expeditionReady = true;
   expeditionBuildState = 'ready';

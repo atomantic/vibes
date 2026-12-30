@@ -1,5 +1,5 @@
 // Regression tests for cold-startup lazy loading, GLB deferral, and async incremental ink edges.
-import { registerThreeLoader } from './helpers.mjs';
+import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 registerThreeLoader();
 
 import assert from 'node:assert/strict';
@@ -673,7 +673,7 @@ function countTypes(root) {
         clearToasts: () => {},
       },
       menu,
-      storage: { writeLocked: false, removeItem: () => {} },
+      storage: { writeLocked: false, getItem: () => ({ value: null }), removeItem: () => {} },
       positionRestore: { blocked: false },
       settings: { mode: 'walk', shipClass: 'fighter' },
       persisted: {},
@@ -804,7 +804,7 @@ function countTypes(root) {
       new Set(['bay', 'hall', 'pod', 'camp']),
       introEnabled,
       'solistation-pos',
-      'solistation-base',
+      'solistation-base-v1',
       { pointerLockElement: null },
       env,
     );
@@ -1459,6 +1459,77 @@ function countTypes(root) {
         assert.equal(dom.els.titleScreen.hidden, true, 'Retry must hide title screen and enter expedition');
         assert.equal(dom.body.classList.contains('title-open'), false, 'body.title-open clears on expedition entry');
         assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
+      }
+
+      // Legacy base rows pre-date saved y. The surface must publish before
+      // BaseBuilder's constructor reads them, including a retry after failed mount.
+      {
+        const { BaseBuilder } = await import('../src/baseBuild.js');
+        const saved = JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]);
+        const prevStorage = globalThis.localStorage;
+        mockLocalStorage();
+        localStorage.setItem('solistation-base-v1', saved);
+        let attempts = 0, mounts = 0, terrain = null, builder = null;
+        let scenario;
+        try {
+          scenario = makeRealDomScenario({
+            storage: { writeLocked: false, getItem: key => ({ value: localStorage.getItem(key) }), removeItem: key => localStorage.removeItem(key) },
+            ensureSurfaceWorld: async () => {
+              attempts++;
+              if (attempts === 1) throw new Error('Simulated pre-terrain surface failure');
+              terrain = () => -2.75;
+              scenario.h.api.setEnv({ surfaceWorldLoaded: true, outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] } });
+            },
+            ensureBaseBuild: async () => {
+              assert.ok(terrain, 'Saved-base hydration cannot run before surface publication');
+              if (!builder) {
+                mounts++;
+                builder = new BaseBuilder(new THREE.Scene(), { ground: terrain });
+              }
+              return builder;
+            },
+            loadPosition: () => {
+              assert.equal(builder?.items.length, 1, 'Saved base must mount before position validation');
+              assert.equal(builder.items[0].pos.y, -2.75, 'Legacy y is evaluated from published terrain');
+              return { pos: new THREE.Vector3(5, -2.75, -4), yaw: 0, pitch: 0 };
+            },
+          });
+          assert.equal(await scenario.h.api.startExpedition('continue'), false);
+          assert.equal(mounts, 0, 'Recoverable surface failure mounts no provisional base');
+          assert.equal(scenario.h.events.some(([event]) => event === 'teleport' || event === 'reset'), false);
+          assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true);
+          assert.equal(localStorage.getItem('solistation-base-v1'), saved);
+          assert.equal(await scenario.h.api.startExpedition('continue'), true);
+          assert.equal(mounts, 1);
+          assert.equal(builder.items.length, 1);
+          assert.equal(builder.items[0].mesh.position.y, -2.75);
+          assert.equal(scenario.h.events.filter(([event]) => event === 'teleport').length, 1);
+          assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false);
+          assert.equal(dom.els.titleScreen.hidden, true);
+          assert.equal(localStorage.getItem('solistation-base-v1'), saved, 'Hydration is read-only');
+        } finally {
+          globalThis.localStorage = prevStorage;
+        }
+      }
+
+      // A partial constructor failure cannot be retried on the same page.
+      {
+        let attempts = 0;
+        const scenario = makeRealDomScenario({
+          storage: { writeLocked: false, getItem: () => ({ value: '[{"kind":"beacon"}]' }), removeItem() {} },
+          surfaceWorldLoaded: true,
+          ensureBaseBuild: async () => {
+            attempts++;
+            throw Object.assign(new Error('Simulated partial base constructor'), { baseMountPartial: true });
+          },
+        });
+        assert.equal(await scenario.h.api.startExpedition('continue'), false);
+        assert.equal(scenario.h.api.getState().faulted, true);
+        assert.equal(dom.els.fault.hidden, false);
+        assert.match(dom.els.faultTitle.textContent, /Saved base failed to initialize/);
+        assert.equal(scenario.h.events.some(([event]) => event === 'teleport' || event === 'reset'), false);
+        assert.equal(await scenario.h.api.startExpedition('continue'), undefined);
+        assert.equal(attempts, 1);
       }
 
       // 9l-2: Recoverable Last Light (startOperation) failure renders visible #titleStatus.launch-error and allows retry.
