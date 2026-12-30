@@ -656,6 +656,7 @@ function applyShipClass(classId, { notify = false, load = false } = {}) {
   if (flyBtn) flyBtn.textContent = `Fly ${spec.shortName}`;
   const boardBtn = document.getElementById('boardShip');
   if (boardBtn) boardBtn.textContent = `Board ${spec.shortName}`;
+  screenMgr?.markAllDirty(); // bridge and bay displays carry the ship name
   if (notify && ui) {
     sound?.play('craft', { gain: 0.72, pitch: 1.05 });
     ui.showToast('STARSHIP COMMISSIONED', `${spec.name} · ${spec.classLabel}`, 'cyan');
@@ -5233,6 +5234,7 @@ async function build() {
       document.body.classList.toggle('pad-ps', profile === 'playstation');
       menu.setPadProfile(profile, name);
       ui.refreshWording();
+      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
       ui.setHint(hintText());
     },
     onActive: (on) => {
@@ -5240,6 +5242,7 @@ async function build() {
       document.body.classList.toggle('pad-active', on);
       if (on) ui.updatePadProfileUI(gamepad.profile);
       ui.refreshWording();
+      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
       ui.setHint(hintText());
     },
   });
@@ -6970,6 +6973,8 @@ function loop(now) {
     // Live throttled canvas displays (<= 4 uploads/sec total, visibility-gated!)
     screenMgr.update(t, {
       aboard,
+      shipName: ship?.spec?.shortName,
+      padProfile: gamepad?.active ? gamepad.profile : null,
       zone: controls.zone,
       visibleZones: starship?.visibleZones,
       shuttle,
