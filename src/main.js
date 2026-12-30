@@ -2896,6 +2896,7 @@ function resetExpedition() {
   // cancels any in-flight swell outright.
   life?.swellWind?.(0);
   for (const lm of outside?.landmarks ?? []) lm.obj.reset?.();
+  outside?.landmarkUpdater?.reset();
   parkVehicles();
   photoCount = 0;
   ui?.setPhotoCount?.(0);
@@ -6873,20 +6874,16 @@ function stepSimulation(dt, fadeDt, t) {
   bell?.update(dt, t);
   // Surface landmarks are invisible (and unreachable) while aboard in orbit.
   if (outside.group.visible) {
-    // Each landmark animates from its own update signature (src/landmarks.js).
-    // Proximity shimmer is derived, never stored and never reset: it breathes
-    // toward the player from the landmark (or its anchor, e.g. the lagoon's
-    // shore-cup dais) out to the landmark's shimmer range.
-    const frame = { t, shimmer: 0, sun: sunNow(), windSwell: life?.windSwellT ?? 0, player: controls?.pos ?? null };
-    for (const lm of outside.landmarks) {
-      frame.shimmer = 0;
-      if (lm.shimmer && controls?.pos) {
-        const at = lm.shimmer.anchor ? lm.obj[lm.shimmer.anchor] : lm.obj;
-        if (at) frame.shimmer = clamp(1 - Math.hypot(at.x - controls.pos.x, at.z - controls.pos.z) / lm.shimmer.range, 0, 1);
-      }
-      const [a, b] = lm.update;
-      lm.obj.update?.(dt, frame[a], frame[b]);
-    }
+    outside.landmarkUpdater.update(dt, {
+      t,
+      sun: sunNow(),
+      windSwell: life?.windSwellT ?? 0,
+      player: controls?.pos ?? null,
+      camera,
+      outdoors: inOpen(),
+    });
+  } else {
+    outside.landmarkUpdater.markHidden();
   }
   if (trophies) trophies.update(dt, t, roomGroup.visible);
   finale.update(dt, t);
