@@ -15,6 +15,8 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
   const t0 = Date.now();
   let blockedHits = 0;
   let activeBlockPattern = BLOCKED;
+  let holdPattern = null;
+  let heldRequests = [];
   let requestedPaths = null;
 
   cdp.on('Fetch.requestPaused', (params) => {
@@ -22,7 +24,9 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
     if (requestedPaths) {
       try { requestedPaths.push(new URL(url).pathname); } catch { /* ignore */ }
     }
-    if (activeBlockPattern && activeBlockPattern.test(url)) {
+    if (holdPattern && holdPattern.test(url)) {
+      heldRequests.push(params.requestId);
+    } else if (activeBlockPattern && activeBlockPattern.test(url)) {
       blockedHits++;
       cdp.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'ConnectionReset' }).catch(() => {});
     } else {
@@ -280,7 +284,245 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
         `launched=${launched}, errors=${pageErrors.length - titleErrorsBefore}`,
       );
     }
+
+    // --- Delayed-load hash / back-forward launch arbitration regression (cold title) ---
+    // 1. Hold expeditionModules.js on a cold title screen, click Begin, set location.hash='#/sky'.
+    //    Verify #flight stays hidden while Begin is pending, then after releasing expeditionModules.js
+    //    verify clean Sky Run handoff (flight visible, body.racing=true, titleScreen NOT hidden / expedition NOT running behind it).
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }).catch(() => {});
+    const waitColdTitle = async (tag) => {
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await new Promise((r) => setTimeout(r, 50));
+      await cdp.send('Storage.clearDataForOrigin', { origin: baseUrl, storageTypes: 'local_storage' }).catch(() => {});
+      await cdp.send('Page.navigate', { url: `${baseUrl}/?nosw=1&autoquality=0&nomsaa=1&renderscale=0.5&routeTest=${tag}` });
+      const tStart = Date.now();
+      while (Date.now() - tStart < 60000) {
+        const ready = await ev(`(() => {
+          if (!location.search.includes(${JSON.stringify(`routeTest=${tag}`)})) return false;
+          const title = document.getElementById('titleScreen');
+          const loading = document.getElementById('loading');
+          return Boolean(title && !title.hidden && (!loading || loading.classList.contains('done')));
+        })()`).catch(() => false);
+        if (ready) return true;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return false;
+    };
+    const releaseHeld = async () => {
+      const ids = heldRequests.splice(0);
+      for (const requestId of ids) {
+        await cdp.send('Fetch.continueRequest', { requestId }).catch(() => {});
+      }
+    };
+
+    const routeErrorsBefore = pageErrors.length;
+    holdPattern = null;
+    heldRequests = [];
+    const coldReady1 = await waitColdTitle('sky-handoff');
+    if (coldReady1) {
+      holdPattern = /\/src\/expeditionModules\.js(\?|$)/;
+      await ev(`document.getElementById('titleNew')?.click()`);
+      const waitHoldStart = Date.now();
+      while (Date.now() - waitHoldStart < 15000 && heldRequests.length === 0) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const heldHit = heldRequests.length > 0;
+      const whileHeld = await ev(`(async () => {
+        location.hash = '#/sky';
+        await new Promise((r) => setTimeout(r, 200));
+        return {
+          titleRunDisabled: Boolean(document.getElementById('titleRun')?.disabled),
+          titleRunBusy: document.getElementById('titleRun')?.getAttribute('aria-busy'),
+          flightHidden: Boolean(document.getElementById('flight')?.hidden),
+          racing: document.body.classList.contains('racing'),
+          titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
+          hash: location.hash,
+        };
+      })()`);
+      check(
+        'Delayed-load route arbitration: #/sky hashchange does not open flight overlay while Begin is pending',
+        heldHit && whileHeld.titleRunDisabled && whileHeld.titleRunBusy === 'true'
+          && whileHeld.flightHidden && !whileHeld.racing && !whileHeld.titleHidden && whileHeld.hash === '#/sky',
+        `held=${heldHit}, state=${JSON.stringify(whileHeld)}`,
+      );
+
+      holdPattern = null;
+      await releaseHeld();
+      let settledSky = null;
+      const waitSkyStart = Date.now();
+      while (Date.now() - waitSkyStart < 30000) {
+        settledSky = await ev(`(() => {
+          const flight = document.getElementById('flight');
+          const title = document.getElementById('titleScreen');
+          const runBtn = document.getElementById('titleRun');
+          if (flight && !flight.hidden && document.body.classList.contains('racing') && runBtn && !runBtn.disabled) {
+            return {
+              flightHidden: flight.hidden,
+              racing: document.body.classList.contains('racing'),
+              titleHidden: Boolean(title?.hidden),
+              hash: location.hash,
+            };
+          }
+          return null;
+        })()`);
+        if (settledSky) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      // Give an extra beat to confirm expedition does not subsequently hide #titleScreen behind #flight.
+      await new Promise((r) => setTimeout(r, 250));
+      const postBeat = await ev(`({
+        flightHidden: Boolean(document.getElementById('flight')?.hidden),
+        racing: document.body.classList.contains('racing'),
+        titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
+        hash: location.hash,
+      })`);
+      check(
+        'Delayed-load route arbitration: releasing expedition hands off cleanly to #/sky without running expedition behind flight overlay',
+        Boolean(settledSky) && !postBeat.flightHidden && postBeat.racing && !postBeat.titleHidden
+          && postBeat.hash === '#/sky' && pageErrors.length === routeErrorsBefore,
+        `postBeat=${JSON.stringify(postBeat)}, errors=${pageErrors.length - routeErrorsBefore}`,
+      );
+    } else {
+      check('Delayed-load route arbitration: cold title screen reached ready state', false);
+    }
+
+    // 2. Hold expeditionModules.js, click Begin, navigate to #/sky then Back (''), release -> expedition enters cleanly with no flight overlay.
+    holdPattern = null;
+    heldRequests = [];
+    const coldReady2 = await waitColdTitle('back-coalesce');
+    if (coldReady2) {
+      holdPattern = /\/src\/expeditionModules\.js(\?|$)/;
+      await ev(`document.getElementById('titleNew')?.click()`);
+      const waitHold2 = Date.now();
+      while (Date.now() - waitHold2 < 15000 && heldRequests.length === 0) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const heldHit2 = heldRequests.length > 0;
+      await ev(`(async () => {
+        location.hash = '#/sky';
+        await new Promise((r) => setTimeout(r, 100));
+        history.back();
+        await new Promise((r) => setTimeout(r, 120));
+      })()`);
+      holdPattern = null;
+      await releaseHeld();
+      let enteredClean = null;
+      const waitExpStart = Date.now();
+      while (Date.now() - waitExpStart < 60000) {
+        enteredClean = await ev(`(() => {
+          const title = document.getElementById('titleScreen');
+          if (title?.hidden) {
+            return {
+              titleHidden: true,
+              flightHidden: Boolean(document.getElementById('flight')?.hidden),
+              racing: document.body.classList.contains('racing'),
+              hash: location.hash,
+            };
+          }
+          return null;
+        })()`);
+        if (enteredClean) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      check(
+        'Delayed-load route arbitration: #/sky then Back while Begin is pending coalesces to latest route and enters expedition cleanly',
+        heldHit2 && Boolean(enteredClean) && enteredClean.titleHidden && enteredClean.flightHidden
+          && !enteredClean.racing && pageErrors.length === routeErrorsBefore,
+        `held=${heldHit2}, state=${JSON.stringify(enteredClean)}, errors=${pageErrors.length - routeErrorsBefore}`,
+      );
+    } else {
+      check('Delayed-load route arbitration (back-forward): cold title screen reached ready state', false);
+    }
+
+    // 3. Hold vault.js during Begin (post-expeditionModules, cryo intro wait from #629), navigate to #/sky,
+    //    verify flight waits until vault.js releases, then hands off cleanly to #/sky without starting stale cryo intro.
+    holdPattern = null;
+    heldRequests = [];
+    const coldReady3 = await waitColdTitle('vault-sky-handoff');
+    if (coldReady3) {
+      holdPattern = /\/src\/vault\.js(\?|$)/;
+      await ev(`document.getElementById('titleNew')?.click()`);
+      const waitHold3 = Date.now();
+      while (Date.now() - waitHold3 < 30000 && heldRequests.length === 0) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const heldHit3 = heldRequests.length > 0;
+      const whileVaultHeld = await ev(`(async () => {
+        window.__vaultTitleHid = false;
+        const titleEl = document.getElementById('titleScreen');
+        window.__vaultTitleObserver?.disconnect?.();
+        if (titleEl) {
+          window.__vaultTitleObserver = new MutationObserver(() => {
+            if (titleEl.hidden) window.__vaultTitleHid = true;
+          });
+          window.__vaultTitleObserver.observe(titleEl, { attributes: true, attributeFilter: ['hidden'] });
+        }
+        location.hash = '#/sky';
+        await new Promise((r) => setTimeout(r, 200));
+        return {
+          titleRunDisabled: Boolean(document.getElementById('titleRun')?.disabled),
+          flightHidden: Boolean(document.getElementById('flight')?.hidden),
+          racing: document.body.classList.contains('racing'),
+          cinema: document.body.classList.contains('cinema'),
+          wakeHidden: Boolean(document.getElementById('wake')?.hidden),
+          titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
+          hash: location.hash,
+        };
+      })()`);
+      check(
+        'Delayed-vault route arbitration: #/sky waits while cryo vault is loading on Begin',
+        heldHit3 && whileVaultHeld.titleRunDisabled && whileVaultHeld.flightHidden
+          && !whileVaultHeld.racing && !whileVaultHeld.cinema && whileVaultHeld.wakeHidden
+          && !whileVaultHeld.titleHidden && whileVaultHeld.hash === '#/sky',
+        `held=${heldHit3}, state=${JSON.stringify(whileVaultHeld)}`,
+      );
+
+      holdPattern = null;
+      await releaseHeld();
+      let settledVaultSky = null;
+      const waitVaultSkyStart = Date.now();
+      while (Date.now() - waitVaultSkyStart < 30000) {
+        settledVaultSky = await ev(`(() => {
+          const flight = document.getElementById('flight');
+          const runBtn = document.getElementById('titleRun');
+          if (flight && !flight.hidden && document.body.classList.contains('racing') && runBtn && !runBtn.disabled) {
+            return true;
+          }
+          return null;
+        })()`);
+        if (settledVaultSky) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await new Promise((r) => setTimeout(r, 250));
+      const postVaultBeat = await ev(`(() => {
+        window.__vaultTitleObserver?.disconnect?.();
+        return {
+          flightHidden: Boolean(document.getElementById('flight')?.hidden),
+          racing: document.body.classList.contains('racing'),
+          cinema: document.body.classList.contains('cinema'),
+          wakeHidden: Boolean(document.getElementById('wake')?.hidden),
+          titleHidden: Boolean(document.getElementById('titleScreen')?.hidden),
+          titleHidDuringRelease: Boolean(window.__vaultTitleHid),
+          hash: location.hash,
+        };
+      })()`);
+      check(
+        'Delayed-vault route arbitration: releasing vault hands off cleanly to #/sky without starting stale cryo intro',
+        Boolean(settledVaultSky) && !postVaultBeat.flightHidden && postVaultBeat.racing
+          && !postVaultBeat.cinema && postVaultBeat.wakeHidden && !postVaultBeat.titleHidden
+          && !postVaultBeat.titleHidDuringRelease
+          && postVaultBeat.hash === '#/sky' && pageErrors.length === routeErrorsBefore,
+        `postVaultBeat=${JSON.stringify(postVaultBeat)}, errors=${pageErrors.length - routeErrorsBefore}`,
+      );
+    } else {
+      check('Delayed-vault route arbitration: cold title screen reached ready state', false);
+    }
   } finally {
+    holdPattern = null;
+    for (const requestId of heldRequests.splice(0)) {
+      await cdp.send('Fetch.continueRequest', { requestId }).catch(() => {});
+    }
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }).catch(() => {});
     await cdp.send('Fetch.disable').catch(() => {});
   }
 

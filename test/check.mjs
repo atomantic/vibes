@@ -991,6 +991,8 @@ const VALID_CI_WORKFLOW = [
   "      - '.github/ISSUE_TEMPLATE/**'",
   '  pull_request:',
   '    types: [opened, synchronize]',
+  'permissions:',
+  '  contents: read',
   'jobs:',
   '  unit:',
   '    runs-on: ubuntu-latest',
@@ -1127,6 +1129,8 @@ await withFixture(
     '.github/workflows/bad-needs.yml': [
       'name: Bad Needs',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  build:',
       '    needs: [ghost-job]',
@@ -1138,6 +1142,8 @@ await withFixture(
     '.github/workflows/unpinned.yml': [
       'name: Unpinned',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  remote-reusable:',
       '    uses: org/repo/.github/workflows/reusable.yml@main',
@@ -1153,6 +1159,8 @@ await withFixture(
     '.github/workflows/local-uses-valid.yml': [
       'name: Local Uses Valid',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  call-local-yml:',
       '    uses: ./.github/workflows/reusable.yml',
@@ -1171,6 +1179,8 @@ await withFixture(
     '.github/workflows/local-uses-invalid.yml': [
       'name: Local Uses Invalid',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  bad-local-wf-dir:',
       '    uses: ./.github/actions/test',
@@ -1234,6 +1244,8 @@ await withFixture(
     '.github/workflows/bad-bash.yml': [
       'name: Bad Bash',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  test:',
       '    runs-on: ubuntu-latest',
@@ -1248,6 +1260,8 @@ await withFixture(
     '.github/workflows/unpinned-and-bash.yml': [
       'name: Unpinned And Bash',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  test:',
       '    runs-on: ubuntu-latest',
@@ -1349,6 +1363,8 @@ await withFixture(
     "      - 'README.md'",
     "      - 'docs/**'",
     "      - '.github/ISSUE_TEMPLATE/**'",
+    'permissions:',
+    '  contents: read',
     'jobs:',
     '  check-deploy-freshness:',
     '    runs-on: ubuntu-latest',
@@ -1450,6 +1466,8 @@ await withFixture(
         '    branches: [main]',
         '    paths-ignore:',
         "      - 'README.md'",
+        'permissions:',
+        '  contents: read',
         'jobs:',
         '  check-deploy-freshness:',
         '    runs-on: ubuntu-latest',
@@ -1553,10 +1571,410 @@ await withFixture(
       badErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error')),
       `expected inline bash error in staged ci.yml, got:\n${badErrs.join('\n')}`,
     );
+
+    // Stage workflow edits with single-line run: syntax error, untrusted expression, and write-all permissions -> fails
+    const extendedBrokenWorkflow = VALID_CI_WORKFLOW
+      .replace('permissions:\n  contents: read', 'permissions: write-all')
+      .replace('run: npm run check', 'run: if [ -n "${{ github.event.pull_request.title }}" ]; then');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'ci.yml'), extendedBrokenWorkflow);
+    assert.equal(g(['add', '.github/workflows/ci.yml']).status, 0);
+    const extBadErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('must not use "write-all"')),
+      `expected write-all permissions error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
+    );
+    assert.ok(
+      extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('untrusted GitHub expression "github.event.pull_request.title"')),
+      `expected untrusted expression error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
+    );
+    assert.ok(
+      extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error in "Run check"')),
+      `expected single-line run: bash error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
+    );
+
+    // Stage workflow edits with indexed/bracketed untrusted expressions, whole-event reads, and dynamic parent reads -> fails
+    const stagedExprWorkflow = [
+      'name: Staged Untrusted Expr',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Indexed and parent reads',
+      '        run: |',
+      "          echo \"${{ github['event']['pull_request']['title'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['ref'] }}\"",
+      '          echo "${{ github.event.pull_request }}"',
+      '          echo "${{ toJSON(github.event) }}"',
+      '          echo "${{ github.event.pull_request[matrix.field] }}"',
+      '',
+    ].join('\n');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'triage.yml'), stagedExprWorkflow);
+    assert.equal(g(['reset', 'HEAD', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['checkout', '--', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['add', '.github/workflows/triage.yml']).status, 0);
+    const stagedExprErrs = await checkStagedFiles({ cwd: gitRoot });
+    for (const expectedExpr of [
+      'github.event.pull_request.title',
+      'github.event.pull_request.head.ref',
+      'github.event.pull_request',
+      'github.event',
+      'github.event.pull_request[matrix.field]',
+    ]) {
+      assert.ok(
+        stagedExprErrs.some((e) => e.includes('.github/workflows/triage.yml') && e.includes(`untrusted GitHub expression "${expectedExpr}"`)),
+        `expected staged untrusted expression "${expectedExpr}", got:\n${stagedExprErrs.join('\n')}`,
+      );
+    }
+
+    // Stage workflow with standalone quoted strings and safe indexed contexts -> 0 errors
+    const stagedSafeExprWorkflow = [
+      'name: Staged Safe Expr',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Safe quoted and indexed',
+      '        run: |',
+      "          echo \"${{ 'github.event.pull_request.title' }}\"",
+      "          echo \"${{ github['sha'] }}\"",
+      "          echo \"${{ github['event']['pull_request']['number'] }}\"",
+      '',
+    ].join('\n');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'triage.yml'), stagedSafeExprWorkflow);
+    assert.equal(g(['add', '.github/workflows/triage.yml']).status, 0);
+    const stagedSafeErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.deepEqual(stagedSafeErrs, [], `expected 0 errors for safe staged expressions, got:\n${stagedSafeErrs.join('\n')}`);
   } finally {
     rmSync(gitRoot, { recursive: true, force: true });
   }
 }
+
+// 23h. Single-line and multi-line run: shell syntax checks (plain, single-quoted, double-quoted, block, sh).
+await withFixture(
+  {
+    '.github/workflows/single-line-broken.yml': [
+      'name: Single Line Broken',
+      'on: [push]',
+      'permissions: {}',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Plain broken',
+      '        run: if [ -n "x" ]; then',
+      '      - name: Single quoted broken',
+      "        run: 'for x in 1 2; do'",
+      '      - name: Double quoted broken',
+      '        run: "while true; do"',
+      '      - name: Sh broken',
+      '        shell: sh',
+      '        run: case "$x" in',
+      '      - name: Block broken',
+      '        run: |',
+      '          if true; then',
+      '            echo "no fi"',
+      '',
+    ].join('\n'),
+    '.github/workflows/single-line-valid.yml': [
+      'name: Single Line Valid',
+      'on: [push]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Plain valid with safe expression',
+      '        run: npm run test:e2e -- --suite ${{ matrix.suite }}',
+      '      - name: Single quoted valid',
+      "        run: 'echo ok'",
+      '      - name: Double quoted valid',
+      '        run: "test -n \\"$HOME\\""',
+      '      - name: Sh valid',
+      '        shell: sh',
+      '        run: echo "sh ok"',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const brokenErrs = checkYamlFile(join(root, '.github/workflows/single-line-broken.yml'), { root, ci: true });
+    assert.equal(brokenErrs.length, 5, `expected 5 shell syntax errors, got:\n${brokenErrs.join('\n')}`);
+    assert.ok(brokenErrs.some((e) => e.includes('line 9:') && e.includes('inline bash syntax error in "Plain broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 11:') && e.includes('inline bash syntax error in "Single quoted broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 13:') && e.includes('inline bash syntax error in "Double quoted broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 16:') && e.includes('inline sh syntax error in "Sh broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 18:') && e.includes('inline bash syntax error in "Block broken"')), brokenErrs.join('\n'));
+
+    const validErrs = checkYamlFile(join(root, '.github/workflows/single-line-valid.yml'), { root, ci: true });
+    assert.deepEqual(validErrs, [], `expected 0 errors for valid single-line run: steps, got:\n${validErrs.join('\n')}`);
+  },
+);
+
+// 23i. Untrusted GitHub event expressions in run: scripts vs safe contexts and env: indirection.
+await withFixture(
+  {
+    '.github/workflows/untrusted-expr.yml': [
+      'name: Untrusted Expr',
+      'on: [pull_request, issue_comment]',
+      'permissions: read-all',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Direct PR title',
+      '        run: echo "${{ github.event.pull_request.title }}"',
+      '      - name: Direct head ref',
+      '        run: echo "${{ github.head_ref }}"',
+      '      - name: Multi-line untrusted',
+      '        run: |',
+      '          echo "safe line"',
+      '          echo "${{ github.event.issue.body }}"',
+      '          echo "${{ github.event.pull_request.body }}"',
+      '          echo "${{ github.event.pull_request.head.ref }}"',
+      '          echo "${{ github.event.pull_request.head.label }}"',
+      '          echo "${{ github.event.comment.body }}"',
+      '          echo "${{ github.event.review.body }}"',
+      '          echo "${{ github.event.discussion.title }}"',
+      '          echo "${{ github.event.commits[0].message }}"',
+      '          echo "${{ github.event.head_commit.message }}"',
+      '      - name: Indexed and parent reads',
+      '        run: |',
+      "          echo \"${{ github['event']['pull_request']['title'] }}\"",
+      "          echo \"${{ github.event.pull_request['title'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['ref'] }}\"",
+      "          echo \"${{ github['head_ref'] }}\"",
+      "          echo \"${{ github['event']['commits'][0]['message'] }}\"",
+      "          echo \"${{ GitHub[ 'Event' ].pull_request[ 'body' ] }}\"",
+      '          echo "${{ github.event.pull_request }}"',
+      '          echo "${{ toJSON(github.event) }}"',
+      '          echo "${{ toJSON(github) }}"',
+      "          echo \"${{ github['event']['pull_request']['head'] }}\"",
+      '          echo "${{ github.event.workflow_run }}"',
+      '          echo "${{ github.event[matrix.field] }}"',
+      '          echo "${{ github.event.pull_request[inputs.prop] }}"',
+      '          echo "${{ github.event.pull_request.* }}"',
+      '          echo "${{ github[matrix.key] }}"',
+      "          echo \"${{ vars[github.event.pull_request['title']] }}\"",
+      "          echo \"${{ format('}} {0}', github.event.pull_request['title']) }}\"",
+      '',
+    ].join('\n'),
+    '.github/workflows/safe-expr-and-env.yml': [
+      'name: Safe Expr And Env',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Safe env indirection',
+      '        env:',
+      '          PR_TITLE: ${{ github.event.pull_request.title }}',
+      '          HEAD_REF: ${{ github.head_ref }}',
+      '          ISSUE_BODY: ${{ github.event.issue.body }}',
+      '        run: |',
+      '          printf "%s %s %s\\n" "$PR_TITLE" "$HEAD_REF" "$ISSUE_BODY"',
+      '      - name: Safe contexts in run',
+      '        run: |',
+      '          echo "${{ matrix.shard }}"',
+      '          echo "${{ github.sha }}"',
+      '          echo "${{ github.run_id }}"',
+      '          echo "${{ github.run_attempt }}"',
+      '          echo "${{ runner.temp }}"',
+      '          echo "${{ steps.build.outputs.url }}"',
+      '          echo "${{ github.event.pull_request.number }}"',
+      "          echo \"${{ github['sha'] }}\"",
+      "          echo \"${{ github['event']['pull_request']['number'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['sha'] }}\"",
+      "          echo \"${{ github.event['action'] }}\"",
+      "          echo \"${{ 'github.event.pull_request.title' }}\"",
+      "          echo \"${{ format('github.event.pull_request.title={0}', github.sha) }}\"",
+      "          echo \"${{ format('}} {0}', github['sha']) }}\"",
+      '          echo "${{ matrix.github.event.pull_request.title }}"',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const untrustedErrs = checkYamlFile(join(root, '.github/workflows/untrusted-expr.yml'), { root, ci: true });
+    const expectedContexts = [
+      { line: 9, ctx: 'github.event.pull_request.title', step: 'Direct PR title' },
+      { line: 11, ctx: 'github.head_ref', step: 'Direct head ref' },
+      { line: 15, ctx: 'github.event.issue.body', step: 'Multi-line untrusted' },
+      { line: 16, ctx: 'github.event.pull_request.body', step: 'Multi-line untrusted' },
+      { line: 17, ctx: 'github.event.pull_request.head.ref', step: 'Multi-line untrusted' },
+      { line: 18, ctx: 'github.event.pull_request.head.label', step: 'Multi-line untrusted' },
+      { line: 19, ctx: 'github.event.comment.body', step: 'Multi-line untrusted' },
+      { line: 20, ctx: 'github.event.review.body', step: 'Multi-line untrusted' },
+      { line: 21, ctx: 'github.event.discussion.title', step: 'Multi-line untrusted' },
+      { line: 22, ctx: 'github.event.commits[0].message', step: 'Multi-line untrusted' },
+      { line: 23, ctx: 'github.event.head_commit.message', step: 'Multi-line untrusted' },
+      { line: 26, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 27, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 28, ctx: 'github.event.pull_request.head.ref', step: 'Indexed and parent reads' },
+      { line: 29, ctx: 'github.head_ref', step: 'Indexed and parent reads' },
+      { line: 30, ctx: 'github.event.commits[0].message', step: 'Indexed and parent reads' },
+      { line: 31, ctx: 'GitHub.Event.pull_request.body', step: 'Indexed and parent reads' },
+      { line: 32, ctx: 'github.event.pull_request', step: 'Indexed and parent reads' },
+      { line: 33, ctx: 'github.event', step: 'Indexed and parent reads' },
+      { line: 34, ctx: 'github', step: 'Indexed and parent reads' },
+      { line: 35, ctx: 'github.event.pull_request.head', step: 'Indexed and parent reads' },
+      { line: 36, ctx: 'github.event.workflow_run', step: 'Indexed and parent reads' },
+      { line: 37, ctx: 'github.event[matrix.field]', step: 'Indexed and parent reads' },
+      { line: 38, ctx: 'github.event.pull_request[inputs.prop]', step: 'Indexed and parent reads' },
+      { line: 39, ctx: 'github.event.pull_request.*', step: 'Indexed and parent reads' },
+      { line: 40, ctx: 'github[matrix.key]', step: 'Indexed and parent reads' },
+      { line: 41, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 42, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+    ];
+    assert.equal(
+      untrustedErrs.length,
+      expectedContexts.length,
+      `expected ${expectedContexts.length} untrusted expression errors, got:\n${untrustedErrs.join('\n')}`,
+    );
+    for (const exp of expectedContexts) {
+      assert.ok(
+        untrustedErrs.some(
+          (e) => e.includes(`line ${exp.line}:`)
+            && e.includes(`untrusted GitHub expression "${exp.ctx}"`)
+            && e.includes(`"${exp.step}"`)
+            && e.includes('step "env:"'),
+        ),
+        `missing expected error for ${exp.ctx} on line ${exp.line}, got:\n${untrustedErrs.join('\n')}`,
+      );
+    }
+
+    const safeErrs = checkYamlFile(join(root, '.github/workflows/safe-expr-and-env.yml'), { root, ci: true });
+    assert.deepEqual(safeErrs, [], `expected 0 errors for safe env: indirection and safe contexts, got:\n${safeErrs.join('\n')}`);
+  },
+);
+
+// 23j. Workflow and job permissions validation.
+await withFixture(
+  {
+    '.github/workflows/missing-perms.yml': [
+      'name: Missing Perms',
+      'on: [push]',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/top-write-all.yml': [
+      'name: Top Write All',
+      'on: [push]',
+      'permissions: write-all',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/top-write-scope.yml': [
+      'name: Top Write Scope',
+      'on: [push]',
+      'permissions:',
+      '  contents: write',
+      '  unknown-scope: read',
+      '  issues: admin',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/job-bad-perms.yml': [
+      'name: Job Bad Perms',
+      'on: [push]',
+      'permissions: {}',
+      'jobs:',
+      '  bad-write-all:',
+      '    runs-on: ubuntu-latest',
+      '    permissions: write-all',
+      '    steps:',
+      '      - run: echo ok',
+      '  bad-scope-and-level:',
+      '    runs-on: ubuntu-latest',
+      '    permissions:',
+      '      bogus-scope: write',
+      '      pages: full',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/valid-perms-scoped-job.yml': [
+      'name: Valid Scoped Perms',
+      'on: [push]',
+      'permissions:',
+      '  contents: read',
+      '  packages: none',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo build',
+      '  deploy:',
+      '    needs: [build]',
+      '    runs-on: ubuntu-latest',
+      '    permissions:',
+      '      contents: read',
+      '      pages: write',
+      '      id-token: write',
+      '      attestations: write',
+      '    steps:',
+      '      - run: echo deploy',
+      '',
+    ].join('\n'),
+    '.github/workflows/valid-perms-empty.yml': [
+      'name: Valid Empty Perms',
+      'on: [push]',
+      'permissions: {}',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    permissions: read-all',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const missingErrs = checkYamlFile(join(root, '.github/workflows/missing-perms.yml'), { root, ci: true });
+    assert.equal(missingErrs.length, 1, missingErrs.join('\n'));
+    assert.ok(missingErrs[0].includes('missing required top-level "permissions:"'), missingErrs[0]);
+
+    const topWriteAllErrs = checkYamlFile(join(root, '.github/workflows/top-write-all.yml'), { root, ci: true });
+    assert.equal(topWriteAllErrs.length, 1, topWriteAllErrs.join('\n'));
+    assert.ok(topWriteAllErrs[0].includes('line 3:') && topWriteAllErrs[0].includes('must not use "write-all"'), topWriteAllErrs[0]);
+
+    const topWriteScopeErrs = checkYamlFile(join(root, '.github/workflows/top-write-scope.yml'), { root, ci: true });
+    assert.equal(topWriteScopeErrs.length, 3, `expected 3 top-level permissions errors, got:\n${topWriteScopeErrs.join('\n')}`);
+    assert.ok(topWriteScopeErrs.some((e) => e.includes('line 4:') && e.includes('must not grant "contents: write"')), topWriteScopeErrs.join('\n'));
+    assert.ok(topWriteScopeErrs.some((e) => e.includes('line 5:') && e.includes('unknown permission scope "unknown-scope"')), topWriteScopeErrs.join('\n'));
+    assert.ok(topWriteScopeErrs.some((e) => e.includes('line 6:') && e.includes('invalid access level "admin"')), topWriteScopeErrs.join('\n'));
+
+    const jobBadErrs = checkYamlFile(join(root, '.github/workflows/job-bad-perms.yml'), { root, ci: true });
+    assert.equal(jobBadErrs.length, 3, `expected 3 job permissions errors, got:\n${jobBadErrs.join('\n')}`);
+    assert.ok(jobBadErrs.some((e) => e.includes('line 7:') && e.includes('job "bad-write-all"') && e.includes('must not use "write-all"')), jobBadErrs.join('\n'));
+    assert.ok(jobBadErrs.some((e) => e.includes('line 13:') && e.includes('unknown permission scope "bogus-scope"')), jobBadErrs.join('\n'));
+    assert.ok(jobBadErrs.some((e) => e.includes('line 14:') && e.includes('invalid access level "full"')), jobBadErrs.join('\n'));
+
+    const validScopedErrs = checkYamlFile(join(root, '.github/workflows/valid-perms-scoped-job.yml'), { root, ci: true });
+    assert.deepEqual(validScopedErrs, [], `expected 0 errors for valid scoped job permissions, got:\n${validScopedErrs.join('\n')}`);
+
+    const validEmptyErrs = checkYamlFile(join(root, '.github/workflows/valid-perms-empty.yml'), { root, ci: true });
+    assert.deepEqual(validEmptyErrs, [], `expected 0 errors for valid empty/read-all permissions, got:\n${validEmptyErrs.join('\n')}`);
+  },
+);
 
 // 24. checkStagedFiles enforces .editorconfig (from git index), *.sh syntax, and .githooks/* executable mode.
 {
@@ -1793,5 +2211,325 @@ await withFixture(
     rmSync(gitRoot, { recursive: true, force: true });
   }
 }
+
+// Batched `await Promise.all([ ... ])` dynamic import resolution and dead-export reporting.
+await withFixture(
+  {
+    'src/alpha.js': 'export const a = 1;\nexport const deadA = 2;\n',
+    'src/beta.js': 'export const b = 3;\nexport const bRenamed = 4;\nexport const deadB = 5;\n',
+    'test/consumer.mjs': [
+      'export async function load() {',
+      '  const [',
+      '    { a },',
+      '    { b, bRenamed: renamed },',
+      '  ] = await Promise.all([',
+      "    import('../src/alpha.js'),",
+      "    import('../src/beta.js'),",
+      '  ]);',
+      '  return a + b + renamed;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 2, `expected 2 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/alpha.js') && e.includes('unreferenced export "deadA"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/beta.js') && e.includes('unreferenced export "deadB"')), errs.join('\n'));
+  },
+);
+
+// Batched `Promise.all([ ... ]).then(([ ... ]) => ...)` dynamic import resolution and dead-export reporting.
+await withFixture(
+  {
+    'src/one.js': 'export const first = 1;\nexport const unusedOne = 2;\n',
+    'src/two.js': 'export const second = 3;\nexport const unusedTwo = 4;\n',
+    'test/consumer.mjs': [
+      'export function load() {',
+      '  return Promise.all([',
+      "    import('../src/one.js'),",
+      "    import('../src/two.js'),",
+      '  ]).then(async ([{ first }, { second: s }]) => first + s);',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 2, `expected 2 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/one.js') && e.includes('unreferenced export "unusedOne"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/two.js') && e.includes('unreferenced export "unusedTwo"')), errs.join('\n'));
+  },
+);
+
+// `Promise.all` elements with missing, non-object, empty, rest, computed, or spread-shifted slots
+// must fall back conservatively to wildcard (0 errors).
+await withFixture(
+  {
+    'src/missingSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/nonObjSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/emptySlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/restSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/computedSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/spreadArgs.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/arrayRest.js': 'export const a = 1;\nexport const b = 2;\n',
+    'test/consumer.mjs': [
+      'export async function load(extra) {',
+      '  const [ns, {}, { a, ...rest }, { ["a"]: c }] = await Promise.all([',
+      "    import('../src/nonObjSlot.js'),",
+      "    import('../src/emptySlot.js'),",
+      "    import('../src/restSlot.js'),",
+      "    import('../src/computedSlot.js'),",
+      "    import('../src/missingSlot.js'),",
+      '  ]);',
+      '  const [{ a: sa }] = await Promise.all([...extra, import("../src/spreadArgs.js")]);',
+      '  const [...all] = await Promise.all([import("../src/arrayRest.js")]);',
+      '  return [ns, a, rest, c, sa, all];',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for conservative Promise.all fallbacks, got:\n${errs.join('\n')}`);
+  },
+);
+
+// Variable-bound dynamic imports (`const|let|var mod = await import(...)`) with dot access,
+// optional chaining, and destructuring assignments report dead exports accurately.
+await withFixture(
+  {
+    'src/dotMod.js': 'export const used = 1;\nexport const optUsed = 2;\nexport const deadDot = 3;\n',
+    'src/destrDecl.js': 'export const alpha = 1;\nexport const deadDecl = 2;\n',
+    'src/destrAssign.js': 'export const beta = 1;\nexport const gamma = 2;\nexport const deadAssign = 3;\n',
+    'src/varHoisted.js': 'export const hoisted = 1;\nexport const deadVar = 2;\n',
+    'test/consumer.mjs': [
+      'let beta, gamma;',
+      'export async function run(cond) {',
+      "  const m = await import('../src/dotMod.js');",
+      '  const x = m.used + (m?.optUsed ?? 0);',
+      "  let d = await import('../src/destrDecl.js');",
+      '  const { alpha } = d;',
+      "  const a = await import('../src/destrAssign.js');",
+      '  ({ beta, gamma } = a);',
+      '  if (cond) {',
+      "    var v = await import('../src/varHoisted.js');",
+      '  }',
+      '  return x + alpha + beta + gamma + v.hoisted;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 4, `expected 4 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/dotMod.js') && e.includes('unreferenced export "deadDot"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/destrDecl.js') && e.includes('unreferenced export "deadDecl"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/destrAssign.js') && e.includes('unreferenced export "deadAssign"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/varHoisted.js') && e.includes('unreferenced export "deadVar"')), errs.join('\n'));
+  },
+);
+
+// Variable-bound dynamic imports whose namespace escapes (reassigned, passed as argument,
+// returned, spread, bracket-accessed, shadowed, or exported) fall back to wildcard (0 errors).
+await withFixture(
+  {
+    'src/passed.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/returned.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/spreadVar.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/bracketVar.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/reassigned.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/shadowed.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/exportedVar.js': 'export const a = 1;\nexport const b = 2;\n',
+    'test/consumer.mjs': [
+      'function inspect(ns) { return Object.values(ns); }',
+      "export const exportedNs = await import('../src/exportedVar.js');",
+      'export async function run(other) {',
+      "  const passed = await import('../src/passed.js');",
+      '  inspect(passed);',
+      "  const spreadMod = await import('../src/spreadVar.js');",
+      '  const copy = { ...spreadMod };',
+      "  const bracketMod = await import('../src/bracketVar.js');",
+      "  const val = bracketMod['a'];",
+      "  let reassigned = await import('../src/reassigned.js');",
+      '  reassigned = other;',
+      "  const shadowed = await import('../src/shadowed.js');",
+      '  const inner = (shadowed) => shadowed.a;',
+      "  const ret = await import('../src/returned.js');",
+      '  return { copy, val, reassigned, inner: inner(shadowed), ret };',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for escaped variable namespaces, got:\n${errs.join('\n')}`);
+  },
+);
+
+// Pass-through `.then(() => import(...)).then((m) => m.used())` chains resolve named exports.
+await withFixture(
+  {
+    'src/chained.js': 'export function used() { return 1; }\nexport function unused() { return 2; }\n',
+    'test/consumer.mjs': [
+      'export function run(ready) {',
+      "  return ready().then(() => import('../src/chained.js')).then((m) => m.used());",
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 unreferenced export error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('src/chained.js') && errs[0].includes('unreferenced export "unused"'), errs[0]);
+  },
+);
+
+// Hoisted `var` dynamic imports inside control headers with nested parentheses (`if (cond())`,
+// `for (let i = 0; i < cond(); i++)`), nested `try`/`for`/`if`/`catch`/`finally` blocks,
+// and pre-declaration hoisted closure references must not falsely flag used exports.
+await withFixture(
+  {
+    'src/ifCall.js': 'export const inside = 1;\nexport const outside = 2;\nexport const deadIf = 3;\n',
+    'src/forCall.js': 'export const a = 1;\nexport const b = 2;\nexport const deadFor = 3;\n',
+    'src/nestedVar.js': 'export const beforeDecl = 1;\nexport const inIf = 2;\nexport const inCatch = 3;\nexport const afterAll = 4;\nexport const deadNested = 5;\n',
+    'src/catchVar.js': 'export const fromCatch = 1;\nexport const afterCatch = 2;\nexport const deadCatch = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runIf(cond) {',
+      '  if (cond()) {',
+      "    var m = await import('../src/ifCall.js');",
+      '    console.log(m.inside);',
+      '  }',
+      '  return m.outside;',
+      '}',
+      'export async function runFor(cond) {',
+      '  for (let i = 0; i < cond(); i++) {',
+      "    var m = await import('../src/forCall.js');",
+      '    const x = m.a;',
+      '    console.log(x);',
+      '  }',
+      '  return m.b;',
+      '}',
+      'export async function runNested(cond, getItems) {',
+      '  const readBefore = () => n.beforeDecl;',
+      '  try {',
+      '    for await (const item of getItems()) {',
+      '      if (cond(item)) {',
+      "        var n = await import('../src/nestedVar.js');",
+      '        console.log(n.inIf);',
+      '      }',
+      '    }',
+      '  } catch (err) {',
+      '    console.log(n?.inCatch, err);',
+      '  }',
+      '  return readBefore() + n.afterAll;',
+      '}',
+      'export async function runCatch(check, getCode) {',
+      '  try {',
+      '    throw new Error("x");',
+      '  } catch ({ code = getCode() }) {',
+      '    if (check(code)) {',
+      "      var c = await import('../src/catchVar.js');",
+      '      console.log(c.fromCatch);',
+      '    }',
+      '  }',
+      '  return c.afterCatch;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 4, `expected 4 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/ifCall.js') && e.includes('unreferenced export "deadIf"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/forCall.js') && e.includes('unreferenced export "deadFor"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/nestedVar.js') && e.includes('unreferenced export "deadNested"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/catchVar.js') && e.includes('unreferenced export "deadCatch"')), errs.join('\n'));
+  },
+);
+
+// Ambiguous block headers (e.g. ASI call followed by a bare block) must fall back
+// conservatively to wildcard rather than stopping `var` scope early.
+await withFixture(
+  {
+    'src/asiVar.js': 'export const inside = 1;\nexport const outside = 2;\nexport const other = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runAsi(foo) {',
+      '  foo()',
+      '  {',
+      "    var m = await import('../src/asiVar.js');",
+      '    console.log(m.inside);',
+      '  }',
+      '  return m.outside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for ambiguous var block header, got:\n${errs.join('\n')}`);
+  },
+);
+
+// Pre-declaration lexical closure capture for `const` dynamic import bindings must record
+// referenced exports captured before initialization and still flag dead exports.
+await withFixture(
+  {
+    'src/fixture.js': 'export const inside = 1;\nexport const outside = 2;\nexport const unused = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runConstCapture() {',
+      '  const get = () => m.inside;',
+      "  const m = await import('../src/fixture.js');",
+      '  return get() + m.outside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 unreferenced export error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('src/fixture.js') && errs[0].includes('unreferenced export "unused"'), errs[0]);
+  },
+);
+
+// Pre-declaration lexical closure capture for `let` dynamic import bindings must record
+// referenced exports captured before initialization and still flag dead exports.
+await withFixture(
+  {
+    'src/fixture.js': 'export const inside = 1;\nexport const outside = 2;\nexport const unused = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runLetCapture() {',
+      '  const get = () => m.inside;',
+      "  let m = await import('../src/fixture.js');",
+      '  return get() + m.outside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 unreferenced export error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('src/fixture.js') && errs[0].includes('unreferenced export "unused"'), errs[0]);
+  },
+);
+
+// Escaping pre-declaration lexical closure capture (`() => m`) must fall back conservatively to wildcard.
+await withFixture(
+  {
+    'src/fixture.js': 'export const inside = 1;\nexport const outside = 2;\n',
+    'test/consumer.mjs': [
+      'export async function runEscapedCapture() {',
+      '  const get = () => m;',
+      "  const m = await import('../src/fixture.js');",
+      '  return get().inside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for escaping pre-declaration capture, got:\n${errs.join('\n')}`);
+  },
+);
 
 console.log('check.mjs static checker tests ok');

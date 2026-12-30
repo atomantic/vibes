@@ -364,6 +364,7 @@ function setNodePos(node, x, y, z, t) {
     node.positionY.setValueAtTime(y, t);
     node.positionZ.setValueAtTime(z, t);
   } else if (typeof node.setPosition === 'function') {
+    // Firefox AudioListener still lacks positionX/Y/Z AudioParams (bug 1283029)
     node.setPosition(x, y, z);
   }
 }
@@ -377,6 +378,7 @@ function setListenerOrientation(listener, fx, fy, fz, ux, uy, uz, t) {
     listener.upY.setValueAtTime(uy, t);
     listener.upZ.setValueAtTime(uz, t);
   } else if (typeof listener.setOrientation === 'function') {
+    // Firefox AudioListener still lacks forwardX/Y/Z and upX/Y/Z AudioParams (bug 1283029)
     listener.setOrientation(fx, fy, fz, ux, uy, uz);
   }
 }
@@ -448,13 +450,6 @@ export class Sound {
     }
   }
 
-  // Lightweight metadata step kept for backwards compatibility; room IRs and
-  // footstep banks are synthesized lazily at AudioContext.sampleRate on demand.
-  prepare(sampleRate = DEFAULT_SAMPLE_RATE) {
-    for (const zone of Object.keys(ZONE_ACOUSTICS)) assignZoneSeed(zone);
-    return { sampleRate };
-  }
-
   setUnavailableHandler(fn) {
     this._onUnavailable = typeof fn === 'function' ? fn : null;
     if (this.disabled && this._onUnavailable) this._onUnavailable(this.unavailableReason);
@@ -473,7 +468,7 @@ export class Sound {
 
   _init() {
     if (this.ctx || this.disabled) return Boolean(this.ctx);
-    const Ctx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    const Ctx = typeof window !== 'undefined' && window.AudioContext;
     if (!Ctx) {
       this._fail(new Error('AudioContext not supported'));
       return false;
