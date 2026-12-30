@@ -1072,6 +1072,7 @@
       var copyTimer = 0;
       function bindGuardFaultActions() {
         if (window.__solistationFaultActionsBound) return;
+        var play = document.getElementById('faultPlay');
         var reload = document.getElementById('faultReload');
         var faultCopy = document.getElementById('faultCopy');
         if (!reload && !faultCopy) return;
@@ -1115,7 +1116,8 @@
           document.addEventListener('keydown', function (ev) {
             var fault = document.getElementById('fault');
             if (!fault || fault.hidden || ev.key !== 'Tab') return;
-            var targets = [reload, faultCopy].filter(Boolean);
+            // DOM order of the actions; only the one the startup error shows (play on file:, reload otherwise).
+            var targets = [play, reload, faultCopy].filter(function (el) { return el && !el.hidden; });
             if (!targets.length) return;
             var first = targets[0];
             var last = targets[targets.length - 1];
