@@ -123,6 +123,7 @@ function runUnitTest(testDir, file) {
 // avoid long serial tails, while discoverUnitTests stays alphabetically sorted.
 export const HEAVY_UNIT_TESTS = [
   'hooksPreCommit.mjs',
+  'hooksPreCommitAssets.mjs',
   'hooksPreCommitSecurity.mjs',
   'hooksPrePush.mjs',
   'hooksInstaller.mjs',

@@ -30,6 +30,7 @@ assert.ok(repoTests.includes('testRunner.mjs'), 'should discover testRunner.mjs'
 assert.ok(repoTests.includes('test_blender_glb_helpers.py'), 'should discover Python unit tests');
 assert.ok(repoTests.includes('hooksInstaller.mjs'), 'should discover hooksInstaller.mjs');
 assert.ok(repoTests.includes('hooksPreCommit.mjs'), 'should discover hooksPreCommit.mjs');
+assert.ok(repoTests.includes('hooksPreCommitAssets.mjs'), 'should discover hooksPreCommitAssets.mjs');
 assert.ok(repoTests.includes('hooksPreCommitSecurity.mjs'), 'should discover hooksPreCommitSecurity.mjs');
 assert.ok(repoTests.includes('hooksPrePush.mjs'), 'should discover hooksPrePush.mjs');
 assert.ok(!repoTests.includes('hooks.helper.mjs'), 'should exclude hooks.helper.mjs');
@@ -48,6 +49,7 @@ const sampleAlphabetical = [
   'audio.mjs',
   'hooksInstaller.mjs',
   'hooksPreCommit.mjs',
+  'hooksPreCommitAssets.mjs',
   'hooksPreCommitSecurity.mjs',
   'hooksPrePush.mjs',
   'util.mjs',
@@ -57,6 +59,7 @@ assert.deepEqual(
   ordered,
   [
     'hooksPreCommit.mjs',
+    'hooksPreCommitAssets.mjs',
     'hooksPreCommitSecurity.mjs',
     'hooksPrePush.mjs',
     'hooksInstaller.mjs',
@@ -72,6 +75,7 @@ assert.deepEqual(
     'audio.mjs',
     'hooksInstaller.mjs',
     'hooksPreCommit.mjs',
+    'hooksPreCommitAssets.mjs',
     'hooksPreCommitSecurity.mjs',
     'hooksPrePush.mjs',
     'util.mjs',

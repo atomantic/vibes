@@ -293,8 +293,7 @@ export class SkyRun {
       if (e.code === 'KeyM' && !e.repeat) {
         onToggleSound();
       } else if (e.code === 'Escape' && !e.repeat) {
-        if (this.mode === 'race') this.pause();
-        else this.show(this.mode === 'paused' ? 'race' : 'title');
+        this.back();
       } else if (this.mode === 'race') {
         if (!RACE_KEYS.has(e.code)) return;
         e.preventDefault();
@@ -394,7 +393,7 @@ export class SkyRun {
     let side = pressed(14) ? -1 : pressed(15) ? 1 : 0;
     if (!side && Math.abs(x) > .6 && Math.abs(x) > Math.abs(y) && now > (this.padNav ?? 0)) side = Math.sign(x);
     if (side) this.padNav = now + 220;
-    if (pressed(1) || (pressed(9) && this.mode === 'paused')) this.show(this.mode === 'paused' ? 'race' : 'title');
+    if (pressed(1) || (pressed(9) && this.mode === 'paused')) this.back();
     else if (side) this.navigate(side < 0 ? 'left' : 'right');
     else if (step && (pressed(12) || pressed(13) || Math.abs(y) >= Math.abs(x))) this.navigate(step < 0 ? 'up' : 'down');
     else if (pressed(0) && this.panel.contains(document.activeElement)) document.activeElement.click();
@@ -476,6 +475,7 @@ export class SkyRun {
         host.id = 'styleDrawer';
         host.className = 'style-drawer';
         host.hidden = true;
+        f.drawer = host;
         f.toggle.onclick = () => {
           host.hidden = !host.hidden;
           f.toggle.setAttribute('aria-expanded', String(!host.hidden));
@@ -759,6 +759,33 @@ export class SkyRun {
     if (this.mode === 'race') this.show('paused');
   }
 
+  back() {
+    if (this.mode === 'race') {
+      this.pause();
+      return;
+    }
+    if (this.mode === 'paused') {
+      this.show('race');
+      return;
+    }
+    if (this.mode === 'finish') {
+      this.show('select');
+      return;
+    }
+    if (this.mode === 'select') {
+      const tf = this._styleFilter;
+      const drawer = tf?.drawer ?? $('styleDrawer');
+      if (drawer && !drawer.hidden) {
+        drawer.hidden = true;
+        tf?.toggle?.setAttribute('aria-expanded', 'false');
+        this.updateStyleToggle(tf);
+        tf?.toggle?.focus();
+        return;
+      }
+      this.show('title');
+    }
+  }
+
   // Bring the arcade in line with a hash route (see parseSkyRoute). Calling it
   // again for the screen already showing does nothing, so popstate and
   // hashchange can both call it.
@@ -857,11 +884,17 @@ export class SkyRun {
         $('summary').textContent = input + ' Hit inner rings to refuel faster. Each miss adds 3 seconds to the clock.';
         this.refreshPicker();
       } else this.showReport();
-      document.activeElement.blur();
-      const last = select && this.cards[this.index ?? 0]?.card;
-      const first = select && this.cards.find(c => !c.card.hidden)?.card;
-      if (last && !last.hidden) last.focus();
-      else if (first) first.focus();
+      document.activeElement?.blur();
+      let target = null;
+      if (select) {
+        const last = this.cards[this.index ?? 0]?.card;
+        target = last && !last.hidden ? last : this.cards.find(c => !c.card.hidden)?.card ?? null;
+      } else if (paused) {
+        target = $('resumeRun');
+      } else if (mode === 'finish') {
+        target = $('retry');
+      }
+      if (target && !target.hidden) target.focus();
       else this.focusStep(1);
     } else document.activeElement.blur();
   }
