@@ -111,6 +111,16 @@ try {
     '<script type="module" src="./src/main.js"></script>';
   const server = http.createServer((req, res) => {
     const url = req.url || '/';
+    if (mode === 'slow-assets') {
+      const timer = setTimeout(() => {
+        if (!res.writableEnded) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(validRootHtml);
+        }
+      }, 150);
+      req.on('close', () => clearTimeout(timer));
+      return;
+    }
     if (url === '/vibes/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       if (mode === 'missing-html-main') {
@@ -273,6 +283,25 @@ try {
         label
       );
     }
+
+    mode = 'slow-assets';
+    const slowStart = Date.now();
+    await expectReject(
+      () => smokeLive({
+        url: baseUrl,
+        sha: testSha,
+        maxAttempts: 2,
+        initialDelayMs: 10,
+        maxDelayMs: 20,
+        requestTimeoutMs: 500,
+        totalTimeoutMs: 220,
+        log: silent,
+      }),
+      /total timeout exceeded/,
+      'smokeLive enforces totalTimeoutMs across sequential per-asset checks'
+    );
+    const slowElapsed = Date.now() - slowStart;
+    ok(slowElapsed < 750, `smokeLive stops promptly at totalTimeoutMs (${slowElapsed}ms)`);
   } finally {
     await new Promise((r) => server.close(r));
   }

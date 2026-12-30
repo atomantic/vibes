@@ -24,7 +24,7 @@ function resolveExpectedCache(rawSha) {
   return `vibes-${shortSha}`;
 }
 
-async function runSingleCheck(baseUrl, expectedCache, requestTimeoutMs) {
+async function runSingleCheck(baseUrl, expectedCache, requestTimeoutMs, deadline) {
   const checks = [
     {
       path: '',
@@ -43,12 +43,19 @@ async function runSingleCheck(baseUrl, expectedCache, requestTimeoutMs) {
   const failures = [];
   for (const check of checks) {
     const url = new URL(check.path, baseUrl).toString();
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      failures.push(`${check.label} (${url}): total timeout exceeded`);
+      break;
+    }
+
+    const perRequestTimeout = Math.max(1, Math.min(requestTimeoutMs, remaining));
     let res;
     try {
       res = await fetch(url, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
-        signal: AbortSignal.timeout(requestTimeoutMs),
+        signal: AbortSignal.timeout(perRequestTimeout),
       });
     } catch (err) {
       failures.push(`${check.label} (${url}): request error: ${err.message}`);
@@ -120,8 +127,7 @@ export async function smokeLive({
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
 
-    const perRequestTimeout = Math.max(100, Math.min(requestTimeoutMs, remaining));
-    lastFailures = await runSingleCheck(baseUrl, expectedCache, perRequestTimeout);
+    lastFailures = await runSingleCheck(baseUrl, expectedCache, requestTimeoutMs, deadline);
     if (lastFailures.length === 0) {
       log(`smoke-live ok on attempt ${attempt}/${maxAttempts} (${baseUrl}, cache=${expectedCache})`);
       return { baseUrl, expectedCache, attempts: attempt };
