@@ -25,12 +25,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git', '_site', '__pycache__']);
 export const REQUIRED_JSON_FILES = ['package.json', 'manifest.webmanifest', '.quality.json'];
+const REQUIRED_CORE_FILES = new Set([
+  ...REQUIRED_JSON_FILES,
+  'index.html',
+  'sw.js',
+  '.editorconfig',
+  'scripts/check.mjs',
+  '.githooks/pre-commit',
+  '.githooks/pre-push',
+]);
 const BINARY_EXTENSIONS = new Set([
   '.glb', '.mp4', '.webm', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.ico',
   '.avif', '.bmp', '.mp3', '.ogg', '.wav', '.woff', '.woff2', '.ttf', '.otf',
@@ -368,42 +377,34 @@ export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inher
   return { failed, errors: localErrors };
 }
 
-// 2. Parse import map & validate HTML local asset references.
-export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
-  const localErrors = [];
-  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
-  const htmlPath = join(root, 'index.html');
-  if (!isRegularFile(htmlPath)) {
-    onFail(htmlPath, 'index.html does not exist or is not a regular file');
-    return { importMap: {}, errors: localErrors };
-  }
-  const html = readFileSync(htmlPath, 'utf8');
+function validateIndexHtmlContent(
+  html,
+  { checkLocalPath, onFail, missingTargetSuffix = 'does not exist on disk' },
+) {
   const importMap = {};
 
   const mapMatch = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
   if (!mapMatch) {
-    onFail(htmlPath, 'missing <script type="importmap">');
+    onFail('missing <script type="importmap">');
   } else {
     try {
       const parsed = JSON.parse(mapMatch[1]);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        onFail(htmlPath, 'importmap JSON must be an object');
+        onFail('importmap JSON must be an object');
       } else if (!parsed.imports || typeof parsed.imports !== 'object' || Array.isArray(parsed.imports)) {
-        onFail(htmlPath, 'importmap JSON is missing a valid "imports" object');
+        onFail('importmap JSON is missing a valid "imports" object');
       } else {
         for (const [spec, target] of Object.entries(parsed.imports)) {
           importMap[spec] = target;
           if (typeof target === 'string' && !/^(https?:|\/\/|data:)/i.test(target)) {
-            const clean = target.split(/[?#]/)[0];
-            const resolved = resolve(root, clean);
-            if (!existsSync(resolved)) {
-              onFail(htmlPath, `importmap target "${spec}" -> "${target}" does not exist on disk`);
+            if (!checkLocalPath(target)) {
+              onFail(`importmap target "${spec}" -> "${target}" ${missingTargetSuffix}`);
             }
           }
         }
       }
     } catch (err) {
-      onFail(htmlPath, `invalid importmap JSON: ${err.message}`);
+      onFail(`invalid importmap JSON: ${err.message}`);
     }
   }
 
@@ -417,13 +418,33 @@ export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
     for (const m of strippedHtml.matchAll(re)) {
       const ref = m[1].trim();
       if (!ref || /^(https?:|\/\/|data:|#|mailto:|javascript:)/i.test(ref)) continue;
-      const clean = ref.split(/[?#]/)[0];
-      const resolved = resolve(root, clean);
-      if (!existsSync(resolved)) {
-        onFail(htmlPath, `referenced local asset "${ref}" does not exist on disk`);
+      if (!checkLocalPath(ref)) {
+        onFail(`referenced local asset "${ref}" ${missingTargetSuffix}`);
       }
     }
   }
+
+  return importMap;
+}
+
+// 2. Parse import map & validate HTML local asset references.
+export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const htmlPath = join(root, 'index.html');
+  if (!isRegularFile(htmlPath)) {
+    onFail(htmlPath, 'index.html does not exist or is not a regular file');
+    return { importMap: {}, errors: localErrors };
+  }
+  const html = readFileSync(htmlPath, 'utf8');
+  const importMap = validateIndexHtmlContent(html, {
+    checkLocalPath: (ref) => {
+      const clean = ref.split(/[?#]/)[0];
+      const resolved = resolve(root, clean);
+      return existsSync(resolved);
+    },
+    onFail: (msg) => onFail(htmlPath, msg),
+  });
 
   return { importMap, errors: localErrors };
 }
@@ -2577,6 +2598,23 @@ function splitNulBuffer(buf) {
   return out;
 }
 
+function normalizeIndexAssetPath(rawRef) {
+  const clean = rawRef.split(/[?#]/)[0];
+  if (!clean || clean.startsWith('/')) return null;
+  const normalized = posix.normalize(clean.replace(/\\/g, '/'));
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null;
+  }
+  return normalized;
+}
+
+function isRegularIndexFile(indexMap, indexPath) {
+  if (!indexPath) return false;
+  const entries = indexMap.get(indexPath);
+  if (!entries || entries.length !== 1 || entries[0].stage !== '0') return false;
+  return REGULAR_FILE_MODES.has(entries[0].mode);
+}
+
 function resolveInside(baseDir, relPath) {
   const target = resolve(baseDir, relPath);
   const relPathFromBase = relative(baseDir, target);
@@ -2612,7 +2650,7 @@ export async function checkStagedFiles({
 
   const diffRes = spawnSync(
     'git',
-    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTU'],
+    ['diff', '--cached', '--name-status', '-z', '--no-renames'],
     {
       cwd: repoRoot,
       env,
@@ -2628,13 +2666,38 @@ export async function checkStagedFiles({
 
   const stagedPaths = [];
   const stagedPathSet = new Set();
-  for (const p of splitNulBuffer(diffRes.stdout)) {
-    if (!stagedPathSet.has(p)) {
+  const deletedPaths = [];
+  const deletedPathSet = new Set();
+  const diffTokens = splitNulBuffer(diffRes.stdout);
+  for (let i = 0; i < diffTokens.length; ) {
+    const status = diffTokens[i++];
+    if (!status) continue;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const oldPath = diffTokens[i++];
+      const newPath = diffTokens[i++];
+      if (status.startsWith('R') && oldPath && !deletedPathSet.has(oldPath)) {
+        deletedPathSet.add(oldPath);
+        deletedPaths.push(oldPath);
+      }
+      if (newPath && !stagedPathSet.has(newPath)) {
+        stagedPathSet.add(newPath);
+        stagedPaths.push(newPath);
+      }
+      continue;
+    }
+    const p = diffTokens[i++];
+    if (!p) continue;
+    if (status === 'D') {
+      if (!deletedPathSet.has(p)) {
+        deletedPathSet.add(p);
+        deletedPaths.push(p);
+      }
+    } else if (!stagedPathSet.has(p)) {
       stagedPathSet.add(p);
       stagedPaths.push(p);
     }
   }
-  if (stagedPaths.length === 0) return localErrors;
+  if (stagedPaths.length === 0 && deletedPaths.length === 0) return localErrors;
 
   const lsRes = spawnSync('git', ['ls-files', '-s', '-z'], {
     cwd: repoRoot,
@@ -2705,6 +2768,12 @@ export async function checkStagedFiles({
       }
     }
 
+    for (const relPath of deletedPaths) {
+      if (REQUIRED_CORE_FILES.has(relPath)) {
+        localErrors.push(`${relPath}: cannot delete required core file`);
+      }
+    }
+
     // Load .editorconfig from the git index so staged .editorconfig updates apply immediately.
     // Fail closed if .editorconfig is missing, unmerged, non-regular, or unreadable.
     const ecEntries = indexMap.get('.editorconfig');
@@ -2730,6 +2799,7 @@ export async function checkStagedFiles({
     const editorConfigSections = parseEditorConfig(ecBlob.data.toString('utf8'));
 
     const targetsToValidate = [];
+    let stagedIndexHtml = null;
 
     for (const relPath of stagedPaths) {
       const entries = indexMap.get(relPath);
@@ -2763,8 +2833,10 @@ export async function checkStagedFiles({
       const needsEditorConfig = !skippedDir && !isBinaryExt;
       const isShellScript = isHook || (!skippedDir && relPath.toLowerCase().endsWith('.sh'));
       const needsCodeSyntax = !isShellScript && isCodeSyntaxFile(relPath);
+      const isSwMarkerTarget = relPath === 'sw.js';
+      const isIndexHtmlTarget = relPath === 'index.html';
 
-      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax) {
+      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax && !isSwMarkerTarget && !isIndexHtmlTarget) {
         continue;
       }
 
@@ -2778,6 +2850,17 @@ export async function checkStagedFiles({
         validateEditorConfigBuffer(blob.data, relPath, editorConfigSections, (msg) => {
           localErrors.push(`${relPath}: ${msg}`);
         });
+      }
+
+      if (isSwMarkerTarget) {
+        const swSrc = blob.data.toString('utf8');
+        if (!swSrc.includes(SW_CACHE_MARKER)) {
+          localErrors.push(`sw.js: missing required deploy cache marker: ${SW_CACHE_MARKER}`);
+        }
+      }
+
+      if (isIndexHtmlTarget) {
+        stagedIndexHtml = blob.data.toString('utf8');
       }
 
       if (isShellScript) {
@@ -2797,6 +2880,36 @@ export async function checkStagedFiles({
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
         targetsToValidate.push(target);
+      }
+    }
+
+    if (stagedPathSet.has('index.html') || deletedPaths.length > 0) {
+      let htmlToValidate = stagedIndexHtml;
+      if (htmlToValidate === null && !stagedPathSet.has('index.html')) {
+        const htmlEntries = indexMap.get('index.html');
+        if (htmlEntries && htmlEntries.length > 0) {
+          if (htmlEntries.length !== 1 || htmlEntries[0].stage !== '0') {
+            localErrors.push('index.html: unmerged index entry (resolve conflicts before committing)');
+          } else if (!REGULAR_FILE_MODES.has(htmlEntries[0].mode)) {
+            localErrors.push(
+              `index.html: unsupported index mode ${htmlEntries[0].mode} (expected regular file 100644 or 100755)`,
+            );
+          } else {
+            const htmlBlob = readBlob(htmlEntries[0].oid);
+            if (!htmlBlob.ok) {
+              localErrors.push(`index.html: failed to read index blob ${htmlEntries[0].oid}: ${htmlBlob.error}`);
+            } else {
+              htmlToValidate = htmlBlob.data.toString('utf8');
+            }
+          }
+        }
+      }
+      if (htmlToValidate !== null) {
+        validateIndexHtmlContent(htmlToValidate, {
+          checkLocalPath: (ref) => isRegularIndexFile(indexMap, normalizeIndexAssetPath(ref)),
+          onFail: (msg) => localErrors.push(`index.html: ${msg}`),
+          missingTargetSuffix: 'does not exist as a regular file in git index',
+        });
       }
     }
 
