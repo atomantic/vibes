@@ -7036,9 +7036,9 @@ function loop(now) {
     // The Ember Comet — a slow ember world crossing the high sky, reading
     // brighter as the dusk deepens. A derived state from the arc, like the
     // Lantern Dwarf — no stored hold, and no proximity gate: the whole sky
-    // reads the ember. Not heard while aboard.
+    // reads the ember. Not heard while aboard or indoors.
     let cometHum = null;
-    if (!aboard && life?.cosmicSky?.comet && sunNow() < 0.62) {
+    if (!aboard && inOpen() && life?.cosmicSky?.comet && sunNow() < 0.62) {
       const cs = life.cosmicSky.cometState?.();
       if (cs?.active && cs.fade > 0.05) {
         cometHum = { active: true, fade: cs.fade };
@@ -7061,9 +7061,9 @@ function loop(now) {
     }
     // Dusk shimmer for each sky body: a derived state from the sun (no stored
     // hold, no proximity gate), faded in as the sun sinks below the body's
-    // threshold. Not heard while aboard.
+    // threshold. Not heard while aboard or indoors.
     const skyHumPayloads = {};
-    if (!aboard && life?.cosmicSky) {
+    if (!aboard && inOpen() && life?.cosmicSky) {
       for (const { key, humKey, duskStart, duskSpan } of life.cosmicSky.skyHums) {
         if (life.cosmicSky[key] && sunNow() < duskStart) {
           skyHumPayloads[humKey] = { active: true, fade: clamp((duskStart - sunNow()) / duskSpan, 0, 1) };

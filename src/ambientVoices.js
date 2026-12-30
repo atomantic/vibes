@@ -447,6 +447,8 @@ export function createAmbientVoice(ctx, def, { out, reverb = null, noise = null 
     oscillators: sources.filter((s) => s.frequency).length,
     fresh: true, // until its first audible update has set its params
     silentSince: null,
+    gainTarget: undefined,
+    paramTargets: new Map(),
   };
 }
 
@@ -457,13 +459,30 @@ export function retireAmbientVoice(voice) {
     try { src.stop(); } catch { /* already stopped */ }
   }
   for (const node of voice.nodes) node.disconnect();
+  voice.paramTargets?.clear();
+  voice.gainTarget = undefined;
 }
 
+const VOICE_PARAM_EPS = 0.05;
+
 // Sets an AudioParam: jumps straight to the value on a voice's first audible
-// frame (so a fresh voice never glides up from its build pitch), glides after.
-export function setVoiceParam(voice, param, value, now, tc) {
-  if (voice.fresh) param.setValueAtTime(value, now);
-  else param.setTargetAtTime(value, now, tc);
+// frame (so a fresh voice never glides up from its build pitch), glides after,
+// skipping redundant schedules while the target stays within `eps`.
+export function setVoiceParam(voice, param, value, now, tc, eps = VOICE_PARAM_EPS) {
+  let cache = voice.paramTargets;
+  if (!cache) {
+    cache = new Map();
+    voice.paramTargets = cache;
+  }
+  if (voice.fresh) {
+    cache.set(param, value);
+    param.setValueAtTime(value, now);
+    return;
+  }
+  const prev = cache.get(param);
+  if (prev !== undefined && Math.abs(value - prev) <= eps) return;
+  cache.set(param, value);
+  param.setTargetAtTime(value, now, tc);
 }
 
 const sweepValue = (sweep, x, m) => sweep[0] + x * sweep[1] + (sweep[2] ? m * sweep[2] : 0);

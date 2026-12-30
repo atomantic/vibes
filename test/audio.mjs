@@ -1559,6 +1559,133 @@ const everything = (active) => {
   } finally {
     globalThis.window = savedWindow;
   }
+
+  // 8. Lazy ambient voices delta-check bus gain, frequency sweeps, and panner positions,
+  //    and clear cached parameter targets on retirement.
+  {
+    const lv = fresh();
+    const camSteady = makeCam(10, 2, -6, 0);
+    const frostInput = { active: true, fade: 0.8 };
+    const gateInput = { active: true, x: 25, y: 2, z: -10, dist: 8 };
+
+    // Settle static beds first so we isolate lazy voice AudioParam calls
+    for (let i = 0; i < 40; i++) {
+      lv.ctx.currentTime += 1 / 30;
+      lv.update({ zone: 'outdoors', camera: camSteady });
+    }
+
+    // First audible frame builds voices, glides bus gain, jumps sweeps (fresh), and sets panner position
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({ zone: 'outdoors', camera: camSteady, frost: frostInput, gate: gateInput });
+    const frostVoice = lv._voices.get('frost');
+    const gateVoice = lv._voices.get('gate');
+    assert.ok(frostVoice && gateVoice, 'frost and gate voices built on first audible frame');
+    assert.equal(frostVoice.bus.gain.targetCalls, 1, 'fresh sky voice schedules initial gain glide');
+    assert.equal(gateVoice.bus.gain.targetCalls, 1, 'fresh landmark voice schedules initial gain glide');
+    assert.equal(gateVoice.panner.positionX.valueCalls, 1, 'fresh landmark sets panner positionX');
+    assert.equal(gateVoice.panner.positionY.valueCalls, 1, 'fresh landmark sets panner positionY');
+    assert.equal(gateVoice.panner.positionZ.valueCalls, 1, 'fresh landmark sets panner positionZ');
+    assert.ok(frostVoice.paramTargets.size > 0, 'fresh sky voice caches initial sweep targets');
+
+    // Repeated steady frames with identical inputs schedule 0 AudioParam calls on both voices
+    const beforeSteady = countParamCalls(lv.ctx);
+    for (let i = 0; i < 10; i++) {
+      lv.ctx.currentTime += 1 / 60;
+      lv.update({ zone: 'outdoors', camera: camSteady, frost: frostInput, gate: gateInput });
+    }
+    const afterSteady = countParamCalls(lv.ctx);
+    assert.equal(afterSteady.targets - beforeSteady.targets, 0, 'steady lazy voices emit 0 setTargetAtTime calls');
+    assert.equal(afterSteady.values - beforeSteady.values, 0, 'steady landmark panner emits 0 setValueAtTime calls');
+
+    // Sub-epsilon deltas (gain <= 1e-4, freq <= 0.05 Hz, pos <= 1e-4) are skipped
+    const beforeSubEps = countParamCalls(lv.ctx);
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({
+      zone: 'outdoors',
+      camera: camSteady,
+      frost: { active: true, fade: 0.8 + 1e-5 },
+      gate: { active: true, x: 25 + 5e-5, y: 2 - 5e-5, z: -10 + 5e-5, dist: 8 },
+    });
+    const afterSubEps = countParamCalls(lv.ctx);
+    assert.equal(afterSubEps.targets - beforeSubEps.targets, 0, 'sub-epsilon voice gain and sweep deltas are skipped');
+    assert.equal(afterSubEps.values - beforeSubEps.values, 0, 'sub-epsilon panner jitter is skipped');
+
+    // Above-epsilon changes in fade/dist and panner coordinates do schedule updates
+    const gainCallsBefore = frostVoice.bus.gain.targetCalls;
+    const freqCallsBefore = frostVoice.filter.frequency.targetCalls;
+    const panCallsBefore = gateVoice.panner.positionX.valueCalls;
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({
+      zone: 'outdoors',
+      camera: camSteady,
+      frost: { active: true, fade: 0.5 },
+      gate: { active: true, x: 26, y: 2, z: -10, dist: 12 },
+    });
+    assert.equal(frostVoice.bus.gain.targetCalls - gainCallsBefore, 1, 'above-epsilon gain change schedules setTargetAtTime');
+    assert.equal(frostVoice.filter.frequency.targetCalls - freqCallsBefore, 1, 'above-epsilon frequency sweep schedules setTargetAtTime');
+    assert.equal(gateVoice.panner.positionX.valueCalls - panCallsBefore, 1, 'above-epsilon panner move updates position');
+
+    // Silencing schedules setTargetAtTime(0) once and skips redundant calls during grace period
+    const silenceBefore = frostVoice.bus.gain.targetCalls;
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({ zone: 'outdoors', camera: camSteady });
+    assert.equal(frostVoice.bus.gain.targetCalls - silenceBefore, 1, 'silencing voice schedules zero target once');
+    assert.equal(frostVoice.bus.gain.eff, 0, 'silenced voice targets 0');
+
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({ zone: 'outdoors', camera: camSteady });
+    assert.equal(frostVoice.bus.gain.targetCalls - silenceBefore, 1, 'grace-period silence frames skip redundant zero target');
+
+    // Retirement clears cached parameter targets so retired nodes retain no AudioParam refs
+    lv.ctx.currentTime += 3;
+    lv.update({ zone: 'outdoors', camera: camSteady });
+    assert.ok(!lv._voices.has('frost') && !lv._voices.has('gate'), 'silent voices retire after grace period');
+    assert.equal(frostVoice.paramTargets.size, 0, 'retireAmbientVoice clears cached paramTargets');
+    assert.equal(frostVoice.gainTarget, undefined, 'retireAmbientVoice clears cached gainTarget');
+  }
+
+  // 9. Steady-state outdoor dusk (16 sky voices + 2 static landmarks) schedules < 5 AudioParam events/frame,
+  //    and indoor dusk with empty sky payloads stays at 20 static oscillators and 0 sky voices.
+  {
+    const dusk = fresh();
+    const camSteady = makeCam(0, 2, 0, 0);
+    const skyPayloads = {};
+    for (const d of SKY_SHIMMER_DEFS) skyPayloads[d.id] = { active: true, fade: 0.8 };
+    const landmarks = {
+      gate: { active: true, x: 12, y: 2, z: -8, dist: 8 },
+      horn: { active: true, x: -10, y: 2, z: 6, dist: 10 },
+    };
+
+    // Settle static beds and build all 16 sky voices + 2 static landmarks
+    for (let i = 0; i < 40; i++) {
+      dusk.ctx.currentTime += 1 / 30;
+      dusk.update({ zone: 'outdoors', sun: 0.1, camera: camSteady, sky: skyPayloads, landmarks });
+    }
+    assert.equal(dusk.ambientStats().voices.length, SKY_SHIMMER_DEFS.length + 2, '16 sky voices + 2 landmarks built outdoors');
+
+    // Steady-state frame: only modulating voices (vigil, stormmere, armillary) may emit events (< 5/frame)
+    const before = countParamCalls(dusk.ctx);
+    dusk.ctx.currentTime += 1 / 60;
+    dusk.update({ zone: 'outdoors', sun: 0.1, camera: camSteady, sky: skyPayloads, landmarks });
+    const after = countParamCalls(dusk.ctx);
+    const frameEvents = (after.targets - before.targets) + (after.values - before.values);
+    assert.ok(frameEvents < 5, `steady-state outdoor dusk emits < 5 AudioParam events/frame (got ${frameEvents})`);
+
+    // Indoor dusk with gated (empty) sky payloads runs only the 20 static oscillators and 0 sky voices
+    const indoor = fresh();
+    for (let i = 0; i < 40; i++) {
+      indoor.ctx.currentTime += 1 / 30;
+      indoor.update({ zone: 'bay', sun: 0.1, camera: camSteady, sky: {}, comet: null });
+    }
+    const indoorStats = indoor.ambientStats();
+    assert.equal(indoorStats.oscillators, 20, 'indoor dusk runs 20 static oscillators');
+    assert.deepEqual(indoorStats.voices, [], 'indoor dusk builds 0 sky voices');
+    const inBefore = countParamCalls(indoor.ctx);
+    indoor.ctx.currentTime += 1 / 60;
+    indoor.update({ zone: 'bay', sun: 0.1, camera: camSteady, sky: {}, comet: null });
+    const inAfter = countParamCalls(indoor.ctx);
+    assert.equal((inAfter.targets - inBefore.targets) + (inAfter.values - inBefore.values), 0, 'steady indoor dusk emits 0 AudioParam events');
+  }
 }
 
 console.log('audio: all ambient voice and cue tests passed');
