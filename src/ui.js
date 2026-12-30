@@ -2202,6 +2202,7 @@ export class UI {
     }
     if (!this.codexModal || this.codexModal.hidden) return;
 
+    this.codexStats.hidden = this.codexTab === 'lastLight';
     this.codexStats.innerHTML = [
       [sum.zones, sum.totalZones, 'ZONES'],
       [sum.crystalTypes, sum.totalCrystalTypes, 'SPECIES'],

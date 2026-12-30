@@ -77,8 +77,32 @@ assert.match(css, /\.hub-tab-step-prev\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\
 assert.match(css, /\.hub-tabs\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;/, 'tab strip must stay in the middle column');
 assert.match(css, /\.hub-tab-step-next\s*\{[^}]*grid-column:\s*3;[^}]*grid-row:\s*1;/, 'right stepper must stay in the last column');
 assert.match(css, /\.hub-tabs-track\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;[^}]*grid-row:\s*2;/, 'scroll track must span the second row');
-assert.match(css, /--z-modal:\s*15;/, ':root must define --z-modal: 15');
+assert.match(css, /:root\s*\{[^}]*--z-hud:\s*6;[^}]*--z-menu-pause:\s*13;[^}]*--z-modal:\s*15;[^}]*--z-modal-hub:\s*16;[^}]*--z-transition:\s*18;/s, ':root must define the semantic overlay z-index token scale');
 assert.match(css, /\.codex-modal\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*z-index:\s*var\(--z-modal\);/s, '.codex-modal must be fixed inset: 0 z-index: var(--z-modal)');
+assert.match(css, /\.panel\.cmd-hub\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*z-index:\s*var\(--z-modal-hub\);/s, '.panel.cmd-hub must be fixed inset: 0 z-index: var(--z-modal-hub)');
+assert.match(css, /\.pause-menu\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*z-index:\s*var\(--z-menu-pause\);/s, '.pause-menu must be fixed inset: 0 z-index: var(--z-menu-pause)');
+assert.match(css, /\.overlay-backdrop--pause\s*\{[^}]*z-index:\s*var\(--z-menu-pause\);/, 'shared pause backdrop must use the same pause token');
+for (const token of ['--z-modal', '--z-transition', '--z-menu-pause']) {
+  assert.equal([...css.matchAll(new RegExp(`${token}:`, 'g'))].length, 1, `${token} must be defined exactly once`);
+}
+assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.panel\b[^{]*\{\s*margin-top:\s*var\(--st\);/, '.panel must not use legacy margin-top: var(--st)');
+assert.doesNotMatch(css, /\.panel:not\(\[hidden\]\)\s*~\s*\.(?:mission-card|keys|toolbelt)\b/, 'legacy .panel sibling HUD shift rules must be removed');
+assert.equal(
+  css.split('\n').filter((line) => line.includes('system-ui') && !line.includes('--font-sans:')).length,
+  0,
+  'styles.css must have zero raw system-ui declarations outside :root',
+);
+{
+  const packCss = readFileSync(new URL('../src/pack.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(packCss, /#(?:ffd4da|b4f8ff)\b/i, 'src/pack.css must use semantic tokens instead of hardcoded accent hex values');
+  const receiverCss = readFileSync(new URL('../src/receiver.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(receiverCss, /#codexModal:has\(#codexTabSignal\.active\)\s*\.codex-stats/, 'src/receiver.css must not hide .codex-stats via :has()');
+  assert.ok(
+    html.indexOf('class="codex-tabs-wrap"') < html.indexOf('id="codexStats"'),
+    'Survey Codex tab strip must precede #codexStats so tab bar never shifts vertically',
+  );
+  assert.match(html, /id="pauseClose"[^>]*class="modal-close-btn"/, 'Pause Menu header must include a standard #pauseClose.modal-close-btn');
+}
 assert.doesNotMatch(css, /\.compass,\s*\.zone-banner,\s*\.mission-card,\s*\.panel,\s*\.codex-modal\s*\{\s*margin-top:\s*var\(--st\);/, '.codex-modal must not use margin-top: var(--st)');
 assert.match(css, /\.pause-card\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*40px\s*-\s*var\(--st\)\s*-\s*var\(--sb\)\);[^}]*overflow:\s*hidden;/s, '.pause-card must bound height to viewport');
 assert.match(css, /\.pause-card\s+\.ctl-table\s*\{[^}]*overflow-y:\s*auto;/s, '#pauseControls must scroll internally');
