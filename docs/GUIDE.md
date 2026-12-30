@@ -354,6 +354,12 @@ the command hub. **□ / X** switches
 between the local system and the cluster. Step through destinations with
 **L2 / R2**, then press **× / A** to jump.
 
+To build outdoors on Serath, open the pack, pick **Deploy**, then **Open 3D
+Build Mode**. While it is open **L1 / R1** (**LB / RB**) step through the
+pieces, **△ / Y** rotates, **R2 / RT** places, **□ / X** scraps the structure
+you are looking at, and **○ / B** leaves. **× / A** still jumps. The build bar
+shows the buttons for your controller.
+
 In menus the D-pad or left stick moves the highlight, A selects and B backs out
 (B first closes the Controls list on the title screen or Pause menu). The same
 works in the Codex, Mission Help, the Crystal Synth, the finale card and the

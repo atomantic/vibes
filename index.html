@@ -840,12 +840,12 @@
         <span id="buildCount" class="build-count">0/48</span>
       </div>
       <div class="build-actions">
-        <button type="button" id="buildPrevBtn" class="build-btn">‹ <kbd class="keys-only">Q</kbd></button>
-        <button type="button" id="buildNextBtn" class="build-btn">› <kbd class="keys-only">E</kbd></button>
-        <button type="button" id="buildRotBtn" class="build-btn">ROT <kbd class="keys-only">R</kbd></button>
-        <button type="button" id="buildPlaceBtn" class="build-btn primary">PLACE <kbd class="keys-only">F</kbd></button>
-        <button type="button" id="buildScrapBtn" class="build-btn danger" hidden>SCRAP <kbd class="keys-only">X</kbd></button>
-        <button type="button" id="buildExitBtn" class="build-btn">EXIT <kbd class="keys-only">5</kbd></button>
+        <button type="button" id="buildPrevBtn" class="build-btn">‹ <kbd class="keys-only">Q</kbd><kbd class="pad-only" id="buildPrevGlyph">LB</kbd></button>
+        <button type="button" id="buildNextBtn" class="build-btn">› <kbd class="keys-only">E</kbd><kbd class="pad-only" id="buildNextGlyph">RB</kbd></button>
+        <button type="button" id="buildRotBtn" class="build-btn">ROT <kbd class="keys-only">R</kbd><kbd class="pad-only" id="buildRotGlyph">Y</kbd></button>
+        <button type="button" id="buildPlaceBtn" class="build-btn primary">PLACE <kbd class="keys-only">F</kbd><kbd class="pad-only" id="buildPlaceGlyph">RT</kbd></button>
+        <button type="button" id="buildScrapBtn" class="build-btn danger" hidden><span id="buildScrapLabel">SCRAP</span> <kbd class="keys-only">X</kbd><kbd class="pad-only" id="buildScrapGlyph">X</kbd></button>
+        <button type="button" id="buildExitBtn" class="build-btn">EXIT <kbd class="keys-only">5</kbd><kbd class="pad-only" id="buildExitGlyph">B</kbd></button>
       </div>
     </div>
     <div id="touchCluster" class="touch-cluster" role="group" aria-label="Primary touch controls">
