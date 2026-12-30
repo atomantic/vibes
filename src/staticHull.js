@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { triangle } from './wildlifeHull.js';
+import { MIN_GRID_TRIANGLES, TriGrid, triangle } from './wildlifeHull.js';
 
 const SKIN = 0.01;
 
@@ -12,18 +12,35 @@ export function solid({ x, y, z }, vertices, indices, properties) {
     y0 = Math.min(y0, v.y - SKIN);
     y1 = Math.max(y1, v.y + SKIN);
   }
+  const points = new Array(indices.length);
+  for (let i = 0; i < indices.length; i++) points[i] = vertices[indices[i]];
+  const triCount = (points.length / 3) | 0;
+  let grid = null;
+  if (triCount > MIN_GRID_TRIANGLES) {
+    grid = new TriGrid(triCount, vertices.length);
+    grid.build(vertices, indices);
+    grid.releaseScratch();
+  }
+  const scratch = { y0: Infinity, y1: -Infinity };
   return {
     x, y, z, r, y0, y1, zone: 'outdoors', ...properties,
     span(px, pz, margin = 0) {
       if ((px - x) ** 2 + (pz - z) ** 2 > (r + margin) ** 2) return null;
-      const hit = { y0: Infinity, y1: -Infinity };
-      for (let i = 0; i < indices.length; i += 3) {
-        triangle(hit, vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]], px, pz, margin + SKIN);
+      scratch.y0 = Infinity;
+      scratch.y1 = -Infinity;
+      const radius = margin + SKIN;
+      if (grid) {
+        grid.query(scratch, points, px, pz, radius);
+      } else {
+        for (let i = 0; i < points.length; i += 3) {
+          triangle(scratch, points[i], points[i + 1], points[i + 2], px, pz, radius);
+        }
       }
-      if (hit.y0 > hit.y1) return null;
-      hit.y0 = Math.max(y0, hit.y0 - SKIN);
-      hit.y1 = Math.min(y1, hit.y1 + SKIN);
-      return hit;
+      if (scratch.y0 > scratch.y1) return null;
+      return {
+        y0: Math.max(y0, scratch.y0 - SKIN),
+        y1: Math.min(y1, scratch.y1 + SKIN),
+      };
     },
   };
 }

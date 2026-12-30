@@ -39,6 +39,9 @@ export function computeHyperRoute(fromId, toId) {
   return { ids: [fromId, toId], jumps: 1, totalLy: distLy(SYSTEM_BY_ID[fromId], SYSTEM_BY_ID[toId]) };
 }
 
+const IDLE_FRAME_INTERVAL = 1 / 12; // Cap settled ambient redraws to 12 FPS
+const CAMERA_EPS = 1e-3;
+
 const NEBULA_CLOUDS = [
   { x: -1.4, y: 0.9, z: -1.8, r: 2.3, color: 'rgba(155, 86, 255, 0.14)' },
   { x: 1.5, y: -0.4, z: -0.9, r: 2.1, color: 'rgba(255, 190, 88, 0.10)' },
@@ -73,10 +76,28 @@ export class GalaxyMap {
     this._lastPlacedLabels = [];
     this._lastLabelObstacles = [];
     this._drag = null;
+    this._cssWidth = 0;
+    this._cssHeight = 0;
+    this._sizeStale = false;
+    this._dirty = true;
+    this._idleAcc = 0;
+    this._lastDpr = null;
+    this._lastHoveredId = null;
+    this._lastCurrentSystemId = this.currentSystemId;
+    this._lastView = this.view;
+    this._lastFilter = this.filter;
+    this._lastSelectedId = this.selectedId;
+    this._lastVisitedMask = null;
+    this._lastVisitedSize = null;
+    this._lastShipAltNorm = null;
+    this._bgCache = null;
+    this._textWidthCache = new Map();
     this._motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
     this.reducedMotion = Boolean(this._motionQuery?.matches);
     this._onMotionChange = (e) => {
-      this.reducedMotion = Boolean(e?.matches);
+      const next = Boolean(e?.matches);
+      if (next !== this.reducedMotion) this._dirty = true;
+      this.reducedMotion = next;
       if (this.reducedMotion) this._snapCamera();
     };
     this._motionQuery?.addEventListener?.('change', this._onMotionChange);
@@ -90,29 +111,86 @@ export class GalaxyMap {
         const angle = frac * Math.PI * 3.4 + arm * Math.PI + ((i * 17) % 10) * 0.08;
         const rad = 0.6 + frac * 4.4;
         const y = (((i * 29) % 100) / 100 - 0.5) * (0.9 - frac * 0.45);
+        const alpha = 0.18 + (i % 5) * 0.09;
+        const tint = i % 4 === 0 ? '255,214,150' : i % 3 === 0 ? '150,242,255' : '225,210,255';
         return {
           x: Math.cos(angle) * rad,
           y,
           z: Math.sin(angle) * rad,
           s: 0.75 + (i % 3) * 0.45,
-          alpha: 0.18 + (i % 5) * 0.09,
-          tint: i % 4 === 0 ? '255,214,150' : i % 3 === 0 ? '150,242,255' : '225,210,255',
+          alpha,
+          tint,
+          fillStyle: `rgba(${tint}, ${alpha})`,
         };
       }
       const a = i * 2.39996;
       const z = ((i * 37) % 200) / 100 - 1;
       const r = Math.sqrt(Math.max(0.01, 1 - z * z));
+      const alpha = 0.22 + (i % 5) * 0.1;
+      const tint = '225,232,255';
       return {
         x: Math.cos(a) * r * 5.6,
         y: z * 4.8,
         z: Math.sin(a) * r * 5.6,
         s: 0.65 + (i % 3) * 0.4,
-        alpha: 0.22 + (i % 5) * 0.1,
-        tint: '225,232,255',
+        alpha,
+        tint,
+        fillStyle: `rgba(${tint}, ${alpha})`,
       };
     });
 
-    if (canvas) this._bindInput(canvas);
+    if (canvas) {
+      if (typeof ResizeObserver !== 'undefined') {
+        this._resizeObserver = new ResizeObserver((entries) => {
+          const rect = entries[entries.length - 1]?.contentRect;
+          if (!rect) return;
+          const w = rect.width;
+          const h = rect.height;
+          if (w > 0 && h > 0 && (w !== this._cssWidth || h !== this._cssHeight)) {
+            this._cssWidth = w;
+            this._cssHeight = h;
+            this._dirty = true;
+          }
+        });
+        this._resizeObserver.observe(canvas);
+      } else {
+        this._syncFallbackSize();
+        this._onWindowResize = () => {
+          this._sizeStale = true;
+          this._syncFallbackSize();
+        };
+        if (typeof window !== 'undefined') {
+          window.addEventListener?.('resize', this._onWindowResize);
+        }
+      }
+      this._bindInput(canvas);
+    }
+  }
+
+  _syncFallbackSize() {
+    if (!this.canvas || this._resizeObserver) return;
+    const w = this.canvas.clientWidth || 0;
+    const h = this.canvas.clientHeight || 0;
+    if (w > 0 && h > 0) {
+      if (w !== this._cssWidth || h !== this._cssHeight) {
+        this._cssWidth = w;
+        this._cssHeight = h;
+        this._dirty = true;
+      }
+      this._sizeStale = false;
+    } else {
+      this._sizeStale = true;
+    }
+  }
+
+  _visitedMask() {
+    const vs = this.visitedSystems;
+    if (!vs) return 0;
+    let mask = 0;
+    for (let i = 0; i < STAR_SYSTEMS.length; i++) {
+      if (vs.has(STAR_SYSTEMS[i].id)) mask |= (1 << i);
+    }
+    return mask;
   }
 
   _bindInput(canvas) {
@@ -141,14 +219,22 @@ export class GalaxyMap {
         this._targetPitch = Math.max(-1.15, Math.min(1.22, this._targetPitch + dy * 0.0075));
         this.yaw = this._targetYaw;
         this.pitch = this._targetPitch;
+        this._dirty = true;
       } else {
         const hit = this._hitTest(px, py);
-        this.hoveredId = hit?.id || null;
+        const nextHover = hit?.id || null;
+        if (nextHover !== this.hoveredId) {
+          this.hoveredId = nextHover;
+          this._dirty = true;
+        }
         canvas.style.cursor = hit ? 'pointer' : 'grab';
       }
     });
     canvas.addEventListener('pointerleave', () => {
-      this.hoveredId = null;
+      if (this.hoveredId !== null) {
+        this.hoveredId = null;
+        this._dirty = true;
+      }
     });
     const end = (e) => {
       if (!this._drag || this._drag.id !== e.pointerId) return;
@@ -216,6 +302,7 @@ export class GalaxyMap {
 
   zoomBy(factor) {
     this._targetZoom = Math.max(0.55, Math.min(2.25, this._targetZoom * factor));
+    this._dirty = true;
     if (this.reducedMotion) this._snapCamera();
   }
 
@@ -224,11 +311,15 @@ export class GalaxyMap {
     this._targetPitch = this.view === 'galaxy' ? 0.36 : 0.54;
     this._targetZoom = this.view === 'galaxy' ? 0.56 : 0.92;
     this._targetFocus = { x: 0, y: 0, z: 0 };
+    this._dirty = true;
     if (this.reducedMotion) this._snapCamera();
   }
 
   markVisited(systemId) {
-    if (SYSTEM_BY_ID[systemId]) this.visitedSystems.add(systemId);
+    if (SYSTEM_BY_ID[systemId]) {
+      this.visitedSystems.add(systemId);
+      this._dirty = true;
+    }
   }
 
   getRoute(toId = this.selectedId) {
@@ -250,6 +341,7 @@ export class GalaxyMap {
   setView(view) {
     if (view !== 'system' && view !== 'galaxy') return;
     this.view = view;
+    this._dirty = true;
     this.selectedId = view === 'system'
       ? 'prism-belt'
       : (this.currentSystemId === 'solis-iv' ? 'vespera-prime' : 'solis-iv');
@@ -268,6 +360,7 @@ export class GalaxyMap {
   setFilter(filter) {
     if (!GALAXY_FILTERS.includes(filter)) return;
     this.filter = filter;
+    this._dirty = true;
     if (this.view === 'galaxy') {
       const current = this._starSystems.find((s) => s.id === this.selectedId);
       if (!current || !this.matchesFilter(current)) {
@@ -301,6 +394,7 @@ export class GalaxyMap {
     const valid = this.view === 'system' ? Boolean(BODY_BY_ID[id]) : Boolean(SYSTEM_BY_ID[id]);
     if (!valid) return false;
     this.selectedId = id;
+    this._dirty = true;
     this._focusSelected();
     this.onSelect?.(this.getSelected());
     return true;
@@ -315,6 +409,7 @@ export class GalaxyMap {
     const start = idx < 0 ? (dir > 0 ? -1 : 0) : idx;
     const next = list[(start + dir + list.length) % list.length];
     this.selectedId = next.id;
+    this._dirty = true;
     this._focusSelected();
     const sel = this.getSelected();
     this.onSelect?.(sel);
@@ -338,11 +433,27 @@ export class GalaxyMap {
     const best = this._hitTest(px, py);
     if (best) {
       this.selectedId = best.id;
+      this._dirty = true;
       this._focusSelected();
       this.onSelect?.(this.getSelected());
       return best.id;
     }
     return null;
+  }
+
+  _measureText(ctx, font, text) {
+    let byText = this._textWidthCache.get(font);
+    if (!byText) {
+      byText = new Map();
+      this._textWidthCache.set(font, byText);
+    }
+    let w = byText.get(text);
+    if (w === undefined) {
+      ctx.font = font;
+      w = ctx.measureText(text).width;
+      byText.set(text, w);
+    }
+    return w;
   }
 
   _project(x, y, z, w, h, scale) {
@@ -366,9 +477,47 @@ export class GalaxyMap {
   }
 
   render(dt = 0.016, { shipPos = null } = {}) {
-    if (this._motionQuery) this.reducedMotion = Boolean(this._motionQuery.matches);
+    if (!this._resizeObserver && (this._sizeStale || this._cssWidth <= 0 || this._cssHeight <= 0)) {
+      this._syncFallbackSize();
+    }
+    if (this._motionQuery) {
+      const next = Boolean(this._motionQuery.matches);
+      if (next !== this.reducedMotion) {
+        this.reducedMotion = next;
+        this._dirty = true;
+      }
+    }
+    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+    const w = this._cssWidth || 720;
+    const h = this._cssHeight || 420;
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (dpr !== this._lastDpr) this._dirty = true;
+    if (this.canvas && (this.canvas.width !== targetW || this.canvas.height !== targetH)) {
+      this._dirty = true;
+    }
+    if (this.hoveredId !== this._lastHoveredId) this._dirty = true;
+    if (this.currentSystemId !== this._lastCurrentSystemId) this._dirty = true;
+    if (this.view !== this._lastView) this._dirty = true;
+    if (this.filter !== this._lastFilter) this._dirty = true;
+    if (this.selectedId !== this._lastSelectedId) this._dirty = true;
+    const visitedMask = this._visitedMask();
+    const visitedSize = this.visitedSystems ? this.visitedSystems.size : 0;
+    if (visitedMask !== this._lastVisitedMask || visitedSize !== this._lastVisitedSize) {
+      this._dirty = true;
+    }
+    if (this.view === 'system') {
+      const altNorm = shipPos ? Math.min(0.95, Math.max(0.14, (shipPos.y || 0) / 2450)) : 0.16;
+      if (this._lastShipAltNorm === null || Math.abs(altNorm - this._lastShipAltNorm) > 1e-4) {
+        this._lastShipAltNorm = altNorm;
+        this._dirty = true;
+      }
+    }
+
+    let cameraSettled = true;
     if (this.reducedMotion) {
       this._snapCamera();
+      if (!this.canvas || !this._dirty) return;
     } else {
       this._t += dt;
       // Smooth damped camera & focus easing
@@ -379,27 +528,42 @@ export class GalaxyMap {
       this._focus.x += (this._targetFocus.x - this._focus.x) * k;
       this._focus.y += (this._targetFocus.y - this._focus.y) * k;
       this._focus.z += (this._targetFocus.z - this._focus.z) * k;
+      cameraSettled =
+        Math.abs(this._targetYaw - this.yaw) < CAMERA_EPS &&
+        Math.abs(this._targetPitch - this.pitch) < CAMERA_EPS &&
+        Math.abs(this._targetZoom - this.zoom) < CAMERA_EPS &&
+        Math.abs(this._targetFocus.x - this._focus.x) < CAMERA_EPS &&
+        Math.abs(this._targetFocus.y - this._focus.y) < CAMERA_EPS &&
+        Math.abs(this._targetFocus.z - this._focus.z) < CAMERA_EPS;
     }
 
     if (!this.canvas) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = this.canvas.clientWidth || 720;
-    const h = this.canvas.clientHeight || 420;
-    if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
-      this.canvas.width = Math.round(w * dpr);
-      this.canvas.height = Math.round(h * dpr);
+    if (!this.reducedMotion && cameraSettled && !this._drag && !this._dirty) {
+      this._idleAcc += dt;
+      if (this._idleAcc < IDLE_FRAME_INTERVAL) return;
+      this._idleAcc %= IDLE_FRAME_INTERVAL;
+    } else {
+      this._idleAcc = 0;
+    }
+
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Deep space backdrop
-    const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
-    bg.addColorStop(0, this.view === 'galaxy' ? 'rgba(34, 20, 66, 1)' : 'rgba(24, 18, 48, 1)');
-    bg.addColorStop(0.55, 'rgba(10, 9, 20, 1)');
-    bg.addColorStop(1, 'rgba(4, 4, 10, 1)');
-    ctx.fillStyle = bg;
+    // Deep space backdrop (cached per canvas size and view)
+    if (!this._bgCache || this._bgCache.ctx !== ctx || this._bgCache.w !== w || this._bgCache.h !== h || this._bgCache.view !== this.view) {
+      const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+      bg.addColorStop(0, this.view === 'galaxy' ? 'rgba(34, 20, 66, 1)' : 'rgba(24, 18, 48, 1)');
+      bg.addColorStop(0.55, 'rgba(10, 9, 20, 1)');
+      bg.addColorStop(1, 'rgba(4, 4, 10, 1)');
+      this._bgCache = { ctx, w, h, view: this.view, grad: bg };
+    }
+    ctx.fillStyle = this._bgCache.grad;
     ctx.fillRect(0, 0, w, h);
 
     const scale = Math.min(w, h) * 0.35 * this.zoom;
@@ -421,7 +585,7 @@ export class GalaxyMap {
     // Parallax spiral dust & background stars
     for (const st of this._bgStars) {
       const p = this._project(st.x, st.y, st.z, w, h, scale * 0.62);
-      ctx.fillStyle = `rgba(${st.tint}, ${st.alpha})`;
+      ctx.fillStyle = st.fillStyle;
       ctx.beginPath();
       ctx.arc(p.x, p.y, st.s * p.persp, 0, Math.PI * 2);
       ctx.fill();
@@ -438,6 +602,15 @@ export class GalaxyMap {
     // Crisp floating canvas HUD header & route readout
     this._renderCanvasOverlay(ctx, w, h);
     ctx.restore();
+    this._dirty = false;
+    this._lastDpr = dpr;
+    this._lastHoveredId = this.hoveredId;
+    this._lastCurrentSystemId = this.currentSystemId;
+    this._lastView = this.view;
+    this._lastFilter = this.filter;
+    this._lastSelectedId = this.selectedId;
+    this._lastVisitedMask = visitedMask;
+    this._lastVisitedSize = visitedSize;
   }
 
   _drawReferenceGrid(ctx, w, h, scale, radii, labels) {
@@ -716,8 +889,7 @@ export class GalaxyMap {
       if (onScreen) {
         const font = selected ? '700 11px ui-monospace, monospace' : '600 10px ui-monospace, monospace';
         const text = b.name.toUpperCase();
-        ctx.font = font;
-        const width = ctx.measureText(text).width + 4;
+        const width = this._measureText(ctx, font, text) + 4;
         pendingLabels.push({
           id: b.id,
           text,
@@ -760,13 +932,12 @@ export class GalaxyMap {
         y1: sp.y + 8,
       });
       const youFont = '700 9px ui-monospace, monospace';
-      ctx.font = youFont;
       pendingLabels.push({
         id: '__you__',
         text: 'YOU',
         x: sp.x,
         y: sp.y,
-        width: ctx.measureText('YOU').width + 4,
+        width: this._measureText(ctx, youFont, 'YOU') + 4,
         height: 12,
         radius: 9,
         radiusX: 8,
@@ -960,13 +1131,12 @@ export class GalaxyMap {
         const prefix = here ? '★ ' : visited ? '✓ ' : '';
         const text = `${prefix}${s.name.toUpperCase()}`;
         const font = selected || here ? '700 10px ui-monospace, monospace' : '500 9px ui-monospace, monospace';
-        ctx.font = font;
         pendingLabels.push({
           id: s.id,
           text,
           x: proj.x,
           y: proj.y,
-          width: ctx.measureText(text).width + 4,
+          width: this._measureText(ctx, font, text) + 4,
           height: selected || here ? 13 : 12,
           radius: obsR,
           leaderStartR: obsR,
@@ -1023,8 +1193,8 @@ export class GalaxyMap {
       const p = this._projected.find((item) => item.id === this.hoveredId);
       if (p) {
         const txt = `${p.label.toUpperCase()} · ${p.sub}`;
-        ctx.font = '600 10px ui-monospace, monospace';
-        const tw = ctx.measureText(txt).width + 16;
+        const calloutFont = '600 10px ui-monospace, monospace';
+        const tw = this._measureText(ctx, calloutFont, txt) + 16;
         const bx = Math.max(10, Math.min(w - tw - 10, p.x - tw * 0.5));
         const by = Math.max(30, p.y - p.r - 32);
         ctx.fillStyle = 'rgba(10, 11, 24, 0.88)';
@@ -1032,6 +1202,7 @@ export class GalaxyMap {
         ctx.lineWidth = 1;
         ctx.fillRect(bx, by, tw, 20);
         ctx.strokeRect(bx, by, tw, 20);
+        ctx.font = calloutFont;
         ctx.fillStyle = '#ffe082';
         ctx.textAlign = 'left';
         ctx.fillText(txt, bx + 8, by + 13);

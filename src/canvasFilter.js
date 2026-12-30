@@ -40,21 +40,37 @@ export function filterMatrix(filter) {
 }
 
 // Draws `image` over the whole canvas of `ctx` through a CSS filter string.
-export function drawFiltered(ctx, image, filter, { native = 'filter' in ctx } = {}) {
+export function drawFiltered(ctx, image, filter, { native = 'filter' in ctx, sourceData = null } = {}) {
   if (!filter || native) {
     if (filter) ctx.filter = filter;
     ctx.drawImage(image, 0, 0);
     if (filter) ctx.filter = 'none';
     return;
   }
-  ctx.drawImage(image, 0, 0);
-  const img = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height), d = img.data; // clamps on write
+  const w = ctx.canvas.width, h = ctx.canvas.height;
+  let img, src;
+  if (sourceData?.data?.length === w * h * 4) {
+    src = sourceData.data;
+    img = typeof ctx.createImageData === 'function'
+      ? ctx.createImageData(w, h)
+      : { width: w, height: h, data: new Uint8ClampedArray(src.length) };
+  } else {
+    ctx.drawImage(image, 0, 0);
+    img = ctx.getImageData(0, 0, w, h);
+    src = img.data;
+  }
+  const d = img.data; // clamps on write
   const [a, b, c] = filterMatrix(filter);
+  const a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3] * 255;
+  const b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3] * 255;
+  const c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3] * 255;
+  const copyAlpha = src !== d;
   for (let i = 0; i < d.length; i += 4) {
-    const r = d[i], g = d[i + 1], u = d[i + 2];
-    d[i] = a[0] * r + a[1] * g + a[2] * u + a[3] * 255;
-    d[i + 1] = b[0] * r + b[1] * g + b[2] * u + b[3] * 255;
-    d[i + 2] = c[0] * r + c[1] * g + c[2] * u + c[3] * 255;
+    const r = src[i], g = src[i + 1], u = src[i + 2];
+    d[i] = a0 * r + a1 * g + a2 * u + a3;
+    d[i + 1] = b0 * r + b1 * g + b2 * u + b3;
+    d[i + 2] = c0 * r + c1 * g + c2 * u + c3;
+    if (copyAlpha) d[i + 3] = src[i + 3];
   }
   ctx.putImageData(img, 0, 0);
 }

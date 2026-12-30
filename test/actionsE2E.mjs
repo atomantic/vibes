@@ -4,7 +4,7 @@
 // graphics context. (Skill unlocks are covered by the Hub focus checks in lifecycleE2E.mjs.)
 export async function playActions() {
   const a = window.__lilac;
-  const { THREE, controls, ui, menu, ship, pack, baseBuild, interactables, renderer } = a;
+  const { THREE, controls, ui, menu, ship, pack, interactables, renderer } = a;
   const results = [];
   const check = (name, ok, detail = '') => results.push({ name: 'actions: ' + name, ok: Boolean(ok), detail: ok ? '' : String(detail) });
   const byId = (id) => document.getElementById(id);
@@ -130,6 +130,7 @@ export async function playActions() {
   const deploySpot = standNear(ship.group.position, 18, (at) => controls.free(at.x, at.z - 4.2, 2)) || beside;
   if (deploySpot) controls.teleport(deploySpot, 0, 0);
   step(10);
+  const [baseBuild] = await Promise.all([a.ensureBaseBuild(), a.kitHud.preload()]);
   pack.add('ferrite', 40);
   const ferrite = pack.count('ferrite');
   const devices = baseBuild.items.length;
