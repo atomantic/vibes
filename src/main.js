@@ -1703,21 +1703,37 @@ function syncBuildHud() {
   }
 }
 function toggleBuildMode(force) {
-  if (!controls || controls.frozen || fade || menu?.titleOpen || menu?.open || ui?.hasOpenModal()) return;
+  const canUseBuildMode = () => Boolean(
+    controls && !controls.frozen && !fade && !menu?.titleOpen && !menu?.open && !ui?.hasOpenModal(),
+  );
+  if (!canUseBuildMode()) return;
   if (controls.mode !== 'walk' || camera.position.y > SPACE_AT || !inOpen()) {
     if (buildMode?.active) { buildMode.toggle(false); syncBuildHud(); return; }
     ui.flash('Step outside on Serath to enter 3D Build Mode');
     return;
   }
   if (!buildMode) {
+    if (force === false) return;
+    const gen = beginPendingAction();
+    const startGen = expeditionGen;
     ensureBaseBuild().then(() => {
-      if (!buildMode || controls.mode !== 'walk' || !inOpen()) return;
-      buildMode.toggle(force ?? true);
+      if (
+        !buildMode
+        || !isCurrentAction(gen)
+        || isStaleExpeditionAction(startGen)
+        || !canUseBuildMode()
+        || controls.mode !== 'walk'
+        || camera.position.y > SPACE_AT
+        || !inOpen()
+      ) return;
+      const on = buildMode.toggle(force ?? true);
       syncBuildHud();
-      ui.flash('3D Build Mode active · rotate, snap & place structures anywhere on Serath');
+      if (on) ui.flash('3D Build Mode active · rotate, snap & place structures anywhere on Serath');
     }).catch((err) => {
       console.warn('Build Mode load failed:', err);
-      ui.flash('Could not load Build Mode — try again.');
+      if (isCurrentAction(gen) && !isStaleExpeditionAction(startGen) && canUseBuildMode()) {
+        ui.flash('Could not load Build Mode — try again.');
+      }
     });
     return;
   }
@@ -3145,7 +3161,6 @@ async function runStartExpedition(kind) {
     }
     controls.reset();
   }
-  await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
   if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
   menu.hideTitle();
   lastZoneId = null;
@@ -3168,7 +3183,18 @@ async function runStartExpedition(kind) {
   canvas.focus();
   relock();
   ui.setHint(hintText());
+  scheduleExpeditionUiPrefetch(gen);
   return true;
+}
+
+function scheduleExpeditionUiPrefetch(gen) {
+  if (speedrunActive) return;
+  const run = () => {
+    if (speedrunActive || !isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || menu?.titleOpen) return;
+    void Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
+  else setTimeout(run, 0);
 }
 
 function startExpedition(kind) {
