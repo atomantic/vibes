@@ -236,14 +236,14 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
 
 export function packPage(pack, tab, selected, state = {}) {
   const nav = Object.entries(TABS).map(([id, label]) =>
-    `<button type="button" data-pack-tab="${id}" aria-pressed="${id === tab}">${glyph(id)} ${label}</button>`).join('');
+    `<button type="button" class="overlay-tab" data-pack-tab="${id}" aria-pressed="${id === tab}">${glyph(id)} ${label}</button>`).join('');
   const content = tab === 'cargo'
     ? cargo(pack, selected, state.confirmDrop)
     : tab === 'armory'
       ? armory(pack, selected)
       : recipes(pack, tab, state.deploy, state.deploying ?? null);
   const notice = noticeStrip(tab, state);
-  return `<div class="kit-sticky"><div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div>${notice}</div><div class="kit-page">${content}</div>`;
+  return `<div class="kit-sticky"><div class="kit-tabs overlay-tabs" role="group" aria-label="Pack sections">${nav}</div>${notice}</div><div class="kit-page">${content}</div>`;
 }
 
 export class PackView {
