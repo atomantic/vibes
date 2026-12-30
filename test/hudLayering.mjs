@@ -114,7 +114,7 @@ const { showFaultOverlay } = await import('../src/bootUi.js');
   }
 
   // Mobile responsive breakpoint for .build-hud remains intact.
-  const compactMedia = css.match(/@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{([\s\S]*?)\n\}/);
+  const compactMedia = css.match(/@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*and\s*\(orientation:\s*landscape\)\s*\{([\s\S]*?)\n\}/);
   assert.ok(compactMedia, 'mobile landscape @media block must exist');
   assert.match(
     compactMedia[1],
