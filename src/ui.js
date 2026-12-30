@@ -838,7 +838,6 @@ export class UI {
     this._releaseDown = this._bindHold(this.downBtn, () => handlers.onDescend?.(true), () => handlers.onDescend?.(false));
     this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
     this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
-    window.addEventListener('blur', () => this.releaseHeldTouch());
     this._bindTap(this.lampBtn, () => {
       const on = this.handlers.onLamp?.();
       if (typeof on === 'boolean') this.setLampState(on);
@@ -1005,10 +1004,11 @@ export class UI {
       if (k) k.classList.remove('on');
     });
     const resetAll = () => {
-      this.keysBox.querySelectorAll('.on').forEach((k) => k.classList.remove('on'));
+      this.keysBox?.querySelectorAll('.on').forEach((k) => k.classList.remove('on'));
       this.resetTouchButtons();
     };
     window.addEventListener('blur', resetAll);
+    window.addEventListener('pagehide', resetAll);
     document.addEventListener('visibilitychange', () => { if (document.hidden) resetAll(); });
     this.sync();
   }
@@ -1055,6 +1055,7 @@ export class UI {
       returnTo ??= releaseFocus(m, { restore: false }) ?? undefined;
     }
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+    this.releaseHeldTouch();
     el.hidden = false;
     if (!wasOpen) trapFocus(el, { initial, returnTo });
   }
@@ -1777,11 +1778,54 @@ export class UI {
     });
   }
 
+  _isScrollableUtility(btn) {
+    const strip = this.$('touchUtility');
+    if (!strip || !btn || (btn.parentElement !== strip && !strip.contains?.(btn))) return false;
+    if ((strip.scrollWidth ?? 0) > (strip.clientWidth ?? 0) + 1) return true;
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(strip) : null;
+    const overflowX = style?.overflowX || style?.getPropertyValue?.('overflow-x') || '';
+    return overflowX === 'auto' || overflowX === 'scroll';
+  }
+
   _bindTap(btn, onTap) {
     if (!btn) return;
+    let pending = null;
+    const strip = this.$('touchUtility');
+    const clearPending = (e) => {
+      if (!pending) return;
+      if (e?.pointerId !== undefined && pending.id !== e.pointerId) return;
+      pending = null;
+    };
     btn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      onTap();
+      if (!this._isScrollableUtility(btn)) {
+        e.preventDefault();
+        onTap();
+        return;
+      }
+      pending = {
+        id: e.pointerId ?? 0,
+        x: e.clientX ?? 0,
+        y: e.clientY ?? 0,
+        scrollLeft: strip?.scrollLeft ?? 0,
+        cancelled: false,
+      };
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!pending || pending.id !== (e.pointerId ?? 0)) return;
+      const dx = (e.clientX ?? pending.x) - pending.x;
+      const dy = (e.clientY ?? pending.y) - pending.y;
+      const scrolled = Math.abs((strip?.scrollLeft ?? 0) - pending.scrollLeft);
+      if (Math.hypot(dx, dy) > 10 || scrolled > 2) pending.cancelled = true;
+    });
+    btn.addEventListener('pointercancel', clearPending);
+    btn.addEventListener('pointerup', (e) => {
+      if (!pending || pending.id !== (e.pointerId ?? 0)) return;
+      const dx = (e.clientX ?? pending.x) - pending.x;
+      const dy = (e.clientY ?? pending.y) - pending.y;
+      const scrolled = Math.abs((strip?.scrollLeft ?? 0) - pending.scrollLeft);
+      const ok = !pending.cancelled && Math.hypot(dx, dy) <= 10 && scrolled <= 2;
+      pending = null;
+      if (ok) onTap();
     });
     // Keyboard and screen-reader activation arrive as a click with no pointer press.
     btn.addEventListener('click', (e) => {
@@ -2556,8 +2600,7 @@ export class UI {
   }
 
   resetTouchButtons() {
-    this._releaseJump();
-    this._releaseDown();
+    this.releaseHeldTouch();
   }
 
   _refreshOutput(key) {

@@ -1508,10 +1508,26 @@ kbd[hidden] { display: none; }
   #app:has(.encounter-hud:not([hidden])) .gains { left: calc(50vw - 99px); bottom: calc(8px + var(--sb)); max-width: 148px; }
 }
 .encounter-hud.night { background: rgba(24, 14, 52, 0.88); border-color: rgba(126, 246, 255, 0.85); color: #b8f6ff; }
-@media (max-width: 900px) and (max-height: 460px) {
-  .touch-utility { flex-wrap: wrap; max-width: 48vw; row-gap: 5px; }
-  .touch-utility .touch-pill { padding: 5px 8px; font-size: 0.62rem; }
-  .build-hud { bottom: max(8px, env(safe-area-inset-bottom)); padding: 6px 10px; gap: 6px 8px; }
+@media (max-width: 900px) and (max-height: 460px) and (orientation: landscape) {
+  .touch-utility {
+    flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; max-width: 48vw;
+    scrollbar-width: none; touch-action: pan-x; -webkit-overflow-scrolling: touch;
+  }
+  .touch-utility::-webkit-scrollbar { display: none; }
+  .touch-utility .touch-pill { padding: 5px 8px; font-size: 0.62rem; flex: 0 0 auto; touch-action: pan-x; }
+  .build-hud {
+    left: calc(10px + var(--sl)); right: auto; bottom: max(66px, calc(env(safe-area-inset-bottom) + 66px));
+    transform: none; max-width: min(calc(100vw - 154px - var(--sl) - var(--sr)), 560px);
+    padding: 4px 8px; gap: 4px 8px; flex-direction: column; align-items: stretch;
+  }
+  .build-meta { gap: 6px; font-size: 0.68rem; line-height: 1.2; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+  .build-meta strong { font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; }
+  .build-count { padding: 1px 6px; flex: 0 0 auto; }
+  .build-actions { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; gap: 4px; scrollbar-width: none; }
+  .build-actions::-webkit-scrollbar { display: none; }
+  .build-btn { padding: 4px 8px; font-size: 0.68rem; white-space: nowrap; flex: 0 0 auto; }
+  #buildScrapBtn { flex: 0 1 auto; min-width: 56px; overflow: hidden; }
+  #buildScrapLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 .touch-pill.lamp { border-color: var(--amber); color: var(--amber); }
 .touch-pill:active, .touch-pill.pressed, .touch-pill[aria-pressed="true"] {
@@ -2364,7 +2380,9 @@ body.racing #titleScreen { display:none; }
   :root { --topbar-h: 48px; }
   .topbar .pill-btn { min-height: 40px; min-width: 40px; }
   .topbar { gap: 6px; }
-  .mc-toggle, .mc-link { min-height: 36px; min-width: 36px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; }
+  .mc-toggle, .mc-link { min-height: 44px; min-width: 44px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; }
+  .build-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+  .hud-dismiss::after { content: ''; position: absolute; inset: -11px; }
   .utilities { gap: 14px; }
   .utilities :is(button, a) { min-height: 44px; }
   .flight .chip { min-height: 36px; }
@@ -2955,10 +2973,64 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   body.cinema .title-card { top: auto; bottom: 9%; left: 0; right: 45%; }
   body.cinema .title-card h2 { font-size: 40px; }
   .coach { bottom: 16%; }
-  .touch-utility { top: calc(var(--topbar-h) + var(--st) + 54px); left: calc(10px + var(--sl)); right: auto; max-width: min(54vw, 380px); justify-content: flex-start; gap: 6px; }
+  .touch-utility {
+    top: calc(var(--topbar-h) + var(--st) + 54px); left: calc(10px + var(--sl)); right: auto;
+    max-width: min(54vw, 380px); flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start;
+    gap: 6px; scrollbar-width: none; touch-action: pan-x; -webkit-overflow-scrolling: touch;
+  }
+  .touch-utility::-webkit-scrollbar { display: none; }
+  .touch-utility .touch-pill { flex: 0 0 auto; touch-action: pan-x; }
   .touch-cluster { right: 14px; bottom: 14px; grid-template-columns: repeat(2, 56px); grid-auto-rows: 56px; gap: 10px; }
   .touch-btn { width: 56px; height: 56px; font-size: 10px; }
   .touch-cluster .action { width: 58px; height: 58px; }
+  .build-hud {
+    left: calc(10px + var(--sl)); right: auto; bottom: max(66px, calc(env(safe-area-inset-bottom) + 66px));
+    transform: none; max-width: min(calc(100vw - 154px - var(--sl) - var(--sr)), 560px);
+    padding: 4px 8px; gap: 4px 8px; flex-direction: column; align-items: stretch;
+  }
+  .build-meta { gap: 6px; font-size: 0.68rem; line-height: 1.2; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+  .build-meta strong { font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; }
+  .build-count { padding: 1px 6px; flex: 0 0 auto; }
+  .build-actions { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; gap: 4px; scrollbar-width: none; }
+  .build-actions::-webkit-scrollbar { display: none; }
+  .build-btn { padding: 4px 8px; font-size: 0.68rem; white-space: nowrap; flex: 0 0 auto; }
+  #buildScrapBtn { flex: 0 1 auto; min-width: 56px; overflow: hidden; }
+  #buildScrapLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  .build-hud {
+    left: 50%; right: auto; bottom: max(238px, calc(env(safe-area-inset-bottom) + 238px));
+    transform: translateX(-50%); max-width: calc(100vw - 16px - var(--sl) - var(--sr));
+    padding: 6px 8px; gap: 4px 8px; flex-direction: column; align-items: stretch;
+  }
+  .build-meta { gap: 6px; font-size: 0.7rem; line-height: 1.2; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+  .build-meta strong { font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; }
+  .build-count { padding: 1px 6px; flex: 0 0 auto; }
+  .build-actions { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; gap: 4px; scrollbar-width: none; }
+  .build-actions::-webkit-scrollbar { display: none; }
+  .build-btn { padding: 4px 8px; font-size: 0.68rem; white-space: nowrap; flex: 0 0 auto; }
+  #buildScrapBtn { flex: 0 1 auto; min-width: 56px; overflow: hidden; }
+  #buildScrapLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (pointer: coarse) and (orientation: portrait) and (max-height: 660px) {
+  .touch-cluster { right: 14px; bottom: 14px; grid-template-columns: repeat(2, 56px); grid-auto-rows: 56px; gap: 10px; }
+  .touch-btn { width: 56px; height: 56px; font-size: 10px; }
+  .touch-cluster .action { width: 58px; height: 58px; }
+  .toolbelt { right: 148px; bottom: 18px; }
+  .build-hud { bottom: max(144px, calc(env(safe-area-inset-bottom) + 144px)); padding: 4px 8px; }
+}
+@media (pointer: coarse) and (orientation: portrait) and (max-height: 520px) {
+  .touch-utility {
+    flex-wrap: nowrap; overflow-x: auto; justify-content: safe center;
+    scrollbar-width: none; touch-action: pan-x; -webkit-overflow-scrolling: touch;
+  }
+  .touch-utility::-webkit-scrollbar { display: none; }
+  .touch-utility .touch-pill { flex: 0 0 auto; touch-action: pan-x; }
+  .touch-cluster { right: 10px; bottom: 10px; grid-template-columns: repeat(2, 48px); grid-auto-rows: 48px; gap: 8px; }
+  .touch-btn { width: 48px; height: 48px; font-size: 9.5px; }
+  .touch-cluster .action { width: 50px; height: 50px; }
+  .toolbelt { right: 122px; bottom: 12px; }
+  .build-hud { bottom: max(120px, calc(env(safe-area-inset-bottom) + 120px)); padding: 4px 8px; }
 }
 
 /* --- Starship Fleet Hangar & Stats Inspector (Command Hub) --- */
