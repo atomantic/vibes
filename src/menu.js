@@ -19,6 +19,8 @@ const STORAGE_NOTES = {
   [STORAGE_STATES.QUOTA_EXCEEDED]: 'Browser storage is full — new progress cannot be saved to disk.',
 };
 
+const DEFAULT_LAUNCH_LABEL = 'Loading expedition…';
+
 export class Menu {
   constructor(handlers) {
     this.handlers = handlers;
@@ -44,17 +46,22 @@ export class Menu {
     this.newBtn = $('titleNew');
     this.operationBtn = $('titleOperation');
     this.replayBtn = $('titleReplay');
+    this.skyRunBtn = $('titleRun');
     this.fullscreenBtns = [$('titleFullscreen'), $('pauseFullscreen')].filter(Boolean);
     this._confirmNew = false;
     this._confirmRecoveryReset = false;
     this._hasSave = false;
     this._launchBusy = false;
+    this._launchBusyLabel = DEFAULT_LAUNCH_LABEL;
     this._savedTitleStatus = null;
     this._launchError = '';
     this._padProfile = 'xbox';
     this._copyTimer = 0;
+    this._copyAttempt = 0;
     this._downloadTimer = 0;
     this._recoveryGen = 0;
+    this._recoveryStatusOwner = null;
+    this._recoveryStatusRev = 0;
     this._lastQuarantineGen = storage.quarantineGen;
     this._renderControlsTable();
     this.setStorageStatus(storage.status);
@@ -89,6 +96,10 @@ export class Menu {
       if (storage.writeLocked || this._launchBusy) return;
       handlers.onStart('replay');
     });
+    on('titleRun', () => {
+      if (this._launchBusy) return;
+      handlers.onSkyRun?.();
+    });
     on('titleHow', () => this._showTitleControls(true));
     on('titleClose', () => this._showTitleControls(false));
     on('titleRecoveryCopy', () => this._copyCorruptBackup());
@@ -116,6 +127,7 @@ export class Menu {
         return;
       }
       this._resetRecoveryConfirmation();
+      this._resetCopyFeedback();
       this._bumpRecoveryGen();
       this._setPasteRecoveryOpen(false);
       this._setRecoveryStatus('');
@@ -407,7 +419,8 @@ export class Menu {
   setStorageStatus(status = storage.status) {
     const state = Object.hasOwn(STORAGE_BADGES, status) ? status : STORAGE_STATES.OK;
     const locked = state === STORAGE_STATES.CORRUPT || storage.writeLocked;
-    if (state !== STORAGE_STATES.CORRUPT || storage.quarantineGen !== this._lastQuarantineGen) {
+    const quarantineChanged = storage.quarantineGen !== this._lastQuarantineGen;
+    if (state !== STORAGE_STATES.CORRUPT || quarantineChanged) {
       this._bumpRecoveryGen();
       this._lastQuarantineGen = storage.quarantineGen;
     }
@@ -432,7 +445,12 @@ export class Menu {
       this.recoveryBanner.hidden = !show;
       if (!show) {
         this._resetRecoveryConfirmation();
+        this._resetCopyFeedback();
         this._setPasteRecoveryOpen(false);
+        this._setRecoveryStatus('');
+      } else if (quarantineChanged) {
+        this._resetRecoveryConfirmation();
+        this._resetCopyFeedback();
         this._setRecoveryStatus('');
       }
       if (this.titleOpen) {
@@ -456,6 +474,11 @@ export class Menu {
       if (this._launchBusy) btn.setAttribute('aria-busy', 'true');
       else btn.removeAttribute('aria-busy');
     }
+    if (this.skyRunBtn) {
+      this.skyRunBtn.disabled = Boolean(this._launchBusy);
+      if (this._launchBusy) this.skyRunBtn.setAttribute('aria-busy', 'true');
+      else this.skyRunBtn.removeAttribute('aria-busy');
+    }
   }
 
   setLaunchError(message) {
@@ -469,17 +492,25 @@ export class Menu {
     }
   }
 
-  setLaunchBusy(busy) {
+  setLaunchBusy(busy, label = DEFAULT_LAUNCH_LABEL) {
     const next = Boolean(busy);
-    if (this._launchBusy === next) return;
+    const nextLabel = label || DEFAULT_LAUNCH_LABEL;
+    if (this._launchBusy === next) {
+      if (next && this._launchBusyLabel !== nextLabel) {
+        this._launchBusyLabel = nextLabel;
+        if (this.titleStatus) this.titleStatus.textContent = nextLabel;
+      }
+      return;
+    }
     this._launchBusy = next;
+    this._launchBusyLabel = next ? nextLabel : DEFAULT_LAUNCH_LABEL;
     this._syncLaunchButtons();
     if (this.titleStatus) {
       if (next) {
         if (!this._launchError) this._savedTitleStatus = this.titleStatus.textContent;
         this._launchError = '';
         this.titleStatus.classList?.remove('launch-error');
-        this.titleStatus.textContent = 'Loading expedition…';
+        this.titleStatus.textContent = this._launchBusyLabel;
       } else if (this._launchError) {
         this.titleStatus.classList?.add('launch-error');
         this.titleStatus.textContent = this._launchError;
@@ -495,35 +526,56 @@ export class Menu {
     return this.handlers.getCorruptBackup?.() ?? storage.corruptBackup ?? '';
   }
 
+  _resetCopyFeedback() {
+    clearTimeout(this._copyTimer);
+    this._copyTimer = 0;
+    if (this.recoveryCopyBtn) this.recoveryCopyBtn.textContent = 'Copy backup';
+  }
+
   _copyCorruptBackup() {
     const btn = this.recoveryCopyBtn;
     if (!btn) return;
     const raw = this._getCorruptBackup();
+    const attempt = ++this._copyAttempt;
+    const gen = this._recoveryGen;
+    const statusRev = this._recoveryStatusRev;
+    const expectedGen = storage.quarantineGen;
+    const expectedRaw = storage.corruptBackup;
+    const wasLocked = storage.writeLocked;
+    const isStale = () => (
+      attempt !== this._copyAttempt
+      || gen !== this._recoveryGen
+      || storage.quarantineGen !== expectedGen
+      || storage.corruptBackup !== expectedRaw
+      || (wasLocked && !storage.writeLocked)
+      || !this.titleOpen
+      || Boolean(this.recoveryBanner?.hidden)
+    );
     const flash = (label) => {
       btn.textContent = label;
       clearTimeout(this._copyTimer);
       this._copyTimer = setTimeout(() => { btn.textContent = 'Copy backup'; }, 2000);
     };
-    const fallbackCopy = () => {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = raw;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand?.('copy');
-        ta.remove();
-        flash(ok ? 'Copied backup' : 'Copy failed');
-      } catch {
-        flash('Copy failed');
+    const onSuccess = () => {
+      if (isStale()) return;
+      if (this._recoveryStatusOwner === 'copy') this._setRecoveryStatus('');
+      flash('Copied backup');
+    };
+    const onFail = () => {
+      if (isStale()) return;
+      flash('Copy failed');
+      if (this._recoveryStatusRev === statusRev || this._recoveryStatusOwner === 'copy') {
+        this._setRecoveryStatus('Could not copy to clipboard — use "Download backup" instead.', 'copy');
       }
     };
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(raw).then(() => flash('Copied backup'), fallbackCopy);
+    if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+      try {
+        Promise.resolve(navigator.clipboard.writeText(raw)).then(onSuccess, onFail);
+      } catch {
+        onFail();
+      }
     } else {
-      fallbackCopy();
+      onFail();
     }
   }
 
@@ -550,8 +602,10 @@ export class Menu {
     }
   }
 
-  _setRecoveryStatus(message = '') {
+  _setRecoveryStatus(message = '', owner = null) {
     if (!this.recoveryStatus) return;
+    this._recoveryStatusOwner = message ? owner : null;
+    this._recoveryStatusRev += 1;
     this.recoveryStatus.textContent = message;
     this.recoveryStatus.hidden = !message;
   }
@@ -609,7 +663,8 @@ export class Menu {
       },
       () => {
         if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
-        this._setRecoveryStatus('Could not read the selected backup file.');
+        this._bumpRecoveryGen();
+        this._setRecoveryStatus('Could not read the selected backup file.', 'import');
         return { ok: false, error: 'read-failed' };
       },
     );
@@ -622,7 +677,7 @@ export class Menu {
       : storage.restoreCorrupt(rawText, opts);
     if (!res?.ok) {
       if (storage.writeLocked && this.recoveryBanner && !this.recoveryBanner.hidden) {
-        this._setRecoveryStatus(res?.message || 'Save data could not be restored.');
+        this._setRecoveryStatus(res?.message || 'Save data could not be restored.', 'restore');
       }
       return res;
     }
@@ -674,7 +729,7 @@ export class Menu {
     }
     if (this._launchBusy && this.titleStatus) {
       this._savedTitleStatus = this.titleStatus.textContent;
-      this.titleStatus.textContent = 'Loading expedition…';
+      this.titleStatus.textContent = this._launchBusyLabel || DEFAULT_LAUNCH_LABEL;
     }
   }
 
