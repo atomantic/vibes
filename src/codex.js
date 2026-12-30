@@ -294,8 +294,7 @@ export class Codex {
     this._flushDelayMs = Math.max(0, Number(flushDelayMs) || 0);
     this._dirty = false;
     this._flushTimer = null;
-    this._pendingPackDeltas = null;
-    this._pendingMutations = null;
+    this._pendingOps = null;
     this._packCargoBonus = 0;
     this.pinnedWaypoint = null; // session-only: never persisted, kept across reload()
     this.orbScore = 0; // session-only: the current orb run, kept across reload()
@@ -309,6 +308,9 @@ export class Codex {
     // Called when reconciling pending pack deltas against another tab's write
     // hits Pack.room capacity or item limits.
     this.onPackConflict = () => {};
+    // Called when a journaled critical mutation (such as a Pack transaction)
+    // cannot be replayed against another tab's state during recovery.
+    this.onMutationConflict = () => {};
     if (this.persist) this._load();
     // Another tab of this origin wrote or erased the codex: adopt its state so
     // this tab's next _save() does not overwrite newer progress with a stale
@@ -351,20 +353,20 @@ export class Codex {
 
   // Re-read the stored codex (an empty store means a fresh expedition) and
   // replace this tab's in-memory progress with it. Never writes storage.
-  // onReload receives { erased, overflow }: erased is true when another tab
-  // started a new expedition or reset everything — the store is verified empty,
-  // or it now holds a different expedition. Pending deferred pack deltas are
-  // preserved and reconciled against shared Pack.room capacity on same-expedition
-  // reloads, and dropped only on verified erase / new expedition / corrupt lock.
+  // onReload receives { erased, overflow, failedMutations }: erased is true
+  // when another tab started a new expedition or reset everything — the store
+  // is verified empty, or it now holds a different expedition. Pending deferred
+  // pack deltas and journaled immediate mutations are preserved and replayed in
+  // chronological order on same-expedition reloads, and dropped only on
+  // verified erase / new expedition / corrupt lock.
   reload({ scheduleFlush = true } = {}) {
-    if (!this.persist) return { ok: true, erased: false, overflow: null };
+    if (!this.persist) return { ok: true, erased: false, overflow: null, failedMutations: 0 };
     const peek = storage.getJSON(CODEX_KEY, { quarantine: true, backupKey: CODEX_BACKUP_KEY });
     if (!peek.ok && !peek.corrupt) {
-      return { ok: false, erased: false, overflow: null };
+      return { ok: false, erased: false, overflow: null, failedMutations: 0 };
     }
     const hadDirty = this._dirty;
-    const pendingDeltas = this._pendingPackDeltas;
-    const pendingMutations = this._pendingMutations;
+    const pendingOps = this._pendingOps;
     const was = this._expedition;
     this._cancelFlushTimer();
     this._epoch += 1;
@@ -378,53 +380,44 @@ export class Codex {
     const erased = verifiedEmpty || newExpedition;
 
     let overflow = null;
+    let appliedDeltas = null;
+    let failedMutations = 0;
     if (erased || peek.corrupt) {
       this._dirty = false;
-      this._pendingPackDeltas = null;
-      this._pendingMutations = null;
+      this._pendingOps = null;
     } else if (hadDirty) {
-      let stillDirty = false;
-      if (pendingDeltas) {
-        const reconciled = this._reconcilePackDeltas(pendingDeltas);
+      if (pendingOps && pendingOps.length > 0) {
+        const reconciled = this._reconcilePendingOps(pendingOps);
         overflow = reconciled.overflow;
-        if (reconciled.hasApplied) {
-          this._pendingPackDeltas = reconciled.applied;
-          stillDirty = true;
-        } else {
-          this._pendingPackDeltas = null;
-        }
+        appliedDeltas = reconciled.appliedDeltas;
+        failedMutations = reconciled.failedMutations;
+        this._pendingOps = reconciled.ops.length > 0 ? reconciled.ops : null;
+        this._dirty = reconciled.ops.length > 0;
       } else {
-        this._pendingPackDeltas = null;
+        this._pendingOps = null;
+        this._dirty = true;
       }
-      if (pendingMutations && pendingMutations.length > 0) {
-        const appliedMutations = this._reconcilePendingMutations(pendingMutations);
-        if (appliedMutations.length > 0) {
-          this._pendingMutations = appliedMutations;
-          stillDirty = true;
-        } else {
-          this._pendingMutations = null;
-        }
-      } else {
-        this._pendingMutations = null;
-      }
-      this._dirty = stillDirty || (!pendingDeltas && !pendingMutations);
       if (this._dirty && scheduleFlush) this._scheduleFlush();
     } else {
       this._dirty = false;
-      this._pendingPackDeltas = null;
-      this._pendingMutations = null;
+      this._pendingOps = null;
     }
 
-    this.onReload({ erased, overflow });
+    this.onReload({ erased, overflow, failedMutations });
     if (overflow) {
       const summary = Object.entries(overflow)
         .map(([id, n]) => `${n} ${ITEMS[id]?.name ?? id}`)
         .join(', ');
       this.onNotify('PACK FULL', `Could not fit ${summary} after syncing with another tab.`);
-      this.onPackConflict({ overflow: { ...overflow }, applied: this._pendingPackDeltas ? { ...this._pendingPackDeltas } : {} });
+      this.onPackConflict({ overflow: { ...overflow }, applied: appliedDeltas ? { ...appliedDeltas } : {} });
+    }
+    if (failedMutations > 0) {
+      const noun = failedMutations === 1 ? 'action' : 'actions';
+      this.onNotify('SYNC CONFLICT', `Could not replay ${failedMutations} pending ${noun} after syncing with another tab.`);
+      this.onMutationConflict({ count: failedMutations });
     }
     this.onChange();
-    return { ok: true, erased, overflow };
+    return { ok: true, erased, overflow, failedMutations };
   }
 
   // Storage events arrive asynchronously (and not at all for a no-op write),
@@ -432,15 +425,15 @@ export class Codex {
   // wrote: if another tab changed it meanwhile, adopt that first so the next
   // _save() builds on it instead of overwriting it with a stale snapshot.
   syncFromStorage({ scheduleFlush = true } = {}) {
-    if (!this.persist) return { ok: true, reloaded: false, erased: false, overflow: null };
+    if (!this.persist) return { ok: true, reloaded: false, erased: false, overflow: null, failedMutations: 0 };
     const res = storage.getItem(CODEX_KEY, { suppressStatus: true });
-    if (!res.ok) return { ok: false, reloaded: false, erased: false, overflow: null };
+    if (!res.ok) return { ok: false, reloaded: false, erased: false, overflow: null, failedMutations: 0 };
     if (res.value !== this._stored) {
-      const { ok, erased, overflow } = this.reload({ scheduleFlush });
-      if (!ok) return { ok: false, reloaded: false, erased: false, overflow: null };
-      return { ok: true, reloaded: true, erased, overflow };
+      const { ok, erased, overflow, failedMutations } = this.reload({ scheduleFlush });
+      if (!ok) return { ok: false, reloaded: false, erased: false, overflow: null, failedMutations: 0 };
+      return { ok: true, reloaded: true, erased, overflow, failedMutations };
     }
-    return { ok: true, reloaded: false, erased: false, overflow: null };
+    return { ok: true, reloaded: false, erased: false, overflow: null, failedMutations: 0 };
   }
 
   _scheduleFlush() {
@@ -460,18 +453,67 @@ export class Codex {
     }
   }
 
+  get _pendingPackDeltas() {
+    if (!this._pendingOps) return null;
+    let merged = null;
+    for (const op of this._pendingOps) {
+      if (op.kind !== 'pack') continue;
+      merged ??= Object.create(null);
+      for (const [id, delta] of Object.entries(op.deltas)) {
+        if (!delta) continue;
+        const next = (merged[id] ?? 0) + delta;
+        if (next === 0) delete merged[id];
+        else merged[id] = next;
+      }
+    }
+    return merged && Object.keys(merged).length > 0 ? merged : null;
+  }
+
+  get _pendingMutations() {
+    if (!this._pendingOps) return null;
+    const list = [];
+    for (const op of this._pendingOps) {
+      if (op.kind === 'mutation') list.push(op.replay);
+    }
+    return list.length > 0 ? list : null;
+  }
+
   _recordPackDeltas(before) {
     if (!before) return;
-    const deltas = (this._pendingPackDeltas ??= Object.create(null));
+    let diffs = null;
     for (const k of Object.keys(this.pack)) {
       const diff = (this.pack[k] ?? 0) - (before[k] ?? 0);
-      if (diff !== 0) deltas[k] = (deltas[k] ?? 0) + diff;
+      if (diff !== 0) {
+        diffs ??= Object.create(null);
+        diffs[k] = (diffs[k] ?? 0) + diff;
+      }
     }
     for (const k of Object.keys(before)) {
       if (!Object.hasOwn(this.pack, k)) {
         const diff = -(before[k] ?? 0);
-        if (diff !== 0) deltas[k] = (deltas[k] ?? 0) + diff;
+        if (diff !== 0) {
+          diffs ??= Object.create(null);
+          diffs[k] = (diffs[k] ?? 0) + diff;
+        }
       }
+    }
+    if (!diffs) return;
+    const ops = (this._pendingOps ??= []);
+    const tail = ops[ops.length - 1];
+    // Coalesce adjacent deferred pack-delta groups only; preserve boundaries
+    // across intervening immediate operations.
+    if (tail && tail.kind === 'pack') {
+      for (const [k, diff] of Object.entries(diffs)) {
+        const next = (tail.deltas[k] ?? 0) + diff;
+        if (next === 0) delete tail.deltas[k];
+        else tail.deltas[k] = next;
+      }
+      if (Object.keys(tail.deltas).length === 0) {
+        ops.pop();
+        if (ops.length === 0) this._pendingOps = null;
+      }
+    } else {
+      ops.push({ kind: 'pack', deltas: diffs });
     }
   }
 
@@ -517,17 +559,43 @@ export class Codex {
     return { applied, overflow, hasApplied };
   }
 
-  _reconcilePendingMutations(mutations) {
-    const applied = [];
-    for (const mutate of mutations) {
-      if (mutate() !== false) applied.push(mutate);
+  _reconcilePendingOps(pendingOps) {
+    const ops = [];
+    let overflow = null;
+    let appliedDeltas = null;
+    let failedMutations = 0;
+
+    for (const op of pendingOps) {
+      if (op.kind === 'pack') {
+        const reconciled = this._reconcilePackDeltas(op.deltas);
+        if (reconciled.overflow) {
+          overflow ??= Object.create(null);
+          for (const [id, n] of Object.entries(reconciled.overflow)) {
+            overflow[id] = (overflow[id] ?? 0) + n;
+          }
+        }
+        if (reconciled.hasApplied) {
+          ops.push({ kind: 'pack', deltas: reconciled.applied });
+          appliedDeltas ??= Object.create(null);
+          for (const [id, n] of Object.entries(reconciled.applied)) {
+            appliedDeltas[id] = (appliedDeltas[id] ?? 0) + n;
+          }
+        }
+      } else if (op.kind === 'mutation') {
+        if (op.replay() !== false) {
+          ops.push(op);
+        } else if (op.critical) {
+          failedMutations += 1;
+        }
+      }
     }
-    return applied;
+
+    return { ops, overflow, appliedDeltas, failedMutations };
   }
 
-  _queuePendingMutation(mutate) {
-    if (!this.persist || typeof mutate !== 'function') return;
-    (this._pendingMutations ??= []).push(mutate);
+  _queuePendingMutation(replay, { critical = false } = {}) {
+    if (!this.persist || typeof replay !== 'function') return;
+    (this._pendingOps ??= []).push({ kind: 'mutation', replay, critical });
   }
 
   _syncBeforeMutation() {
@@ -551,17 +619,17 @@ export class Codex {
   // read failed (e.g. getItem threw while setItem still works), keep the
   // in-memory mutation and journal it for reconciliation on recovery rather
   // than writing a stale snapshot that would clobber another tab's progress.
-  _commitMutation(syncOk, replay) {
+  _commitMutation(syncOk, replay, opts) {
     if (!this.persist) return false;
     if (!syncOk) {
       this._dirty = true;
-      this._queuePendingMutation(replay);
+      this._queuePendingMutation(replay, opts);
       return false;
     }
     const saved = this._save();
     if (!saved) {
       this._dirty = true;
-      this._queuePendingMutation(replay);
+      this._queuePendingMutation(replay, opts);
     }
     return saved;
   }
@@ -740,8 +808,7 @@ export class Codex {
       this._expedition = expedition;
       this._stored = res.raw;
       this._dirty = false;
-      this._pendingPackDeltas = null;
-      this._pendingMutations = null;
+      this._pendingOps = null;
       this._cancelFlushTimer();
     }
     return Boolean(res.ok);
@@ -801,8 +868,7 @@ export class Codex {
   reset() {
     this._cancelFlushTimer();
     this._dirty = false;
-    this._pendingPackDeltas = null;
-    this._pendingMutations = null;
+    this._pendingOps = null;
     this._epoch += 1;
     this._clearProgress();
     this.pinnedWaypoint = null;
@@ -843,7 +909,7 @@ export class Codex {
     }
     const syncOk = this._syncBeforeMutation();
     if (fn() === false) return false;
-    this._commitMutation(syncOk, fn);
+    this._commitMutation(syncOk, fn, { critical: true });
     return true;
   }
 

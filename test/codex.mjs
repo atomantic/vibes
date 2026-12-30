@@ -1098,4 +1098,180 @@ process.on('exit', () => clearStorage());
   }
 }
 
+// --- chronological journal replay (no false overflow) & failed critical replay ---
+{
+  useStorage();
+  const baseStorage = globalThis.localStorage;
+  let readFail = false;
+  let setCalls = 0;
+  globalThis.localStorage = {
+    getItem: (k) => {
+      if (readFail) throw new Error('storage read failed');
+      return baseStorage.getItem(k);
+    },
+    setItem: (k, v) => {
+      setCalls++;
+      return baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+  };
+  try {
+    // 1. Exact fixture: capacity 8, baseline ferrite 700, Tab B changes only zone (no peer
+    // inventory conflict); Tab A deferred quartz 100 (split across two adjacent adds), read fails,
+    // A drops ferrite 100, A adds beryl 100 (split across two adjacent adds). Local accepted 8 slots.
+    // Recovery must replay in chronological order (coalescing adjacent additions only) with 0
+    // overflow and 0 failed critical replays, persisting 8 slots (ferrite 600, quartz 100, beryl 100).
+    const tabA = new Codex({ flushDelayMs: 400 });
+    const packA = new Pack(tabA);
+    tabA.visitZone('bridge');
+    assert.equal(packA.capacity, 8);
+    assert.equal(packA.add('ferrite', 700), 700);
+    assert.equal(tabA.flush(), true);
+
+    const tabB = new Codex({ flushDelayMs: 400 });
+    tabB.visitZone('outdoors'); // zone-only peer change: no peer inventory conflict
+
+    // Adjacent deferred additions before the drop coalesce into one pack op.
+    assert.equal(packA.add('quartz', 40), 40);
+    assert.equal(packA.add('quartz', 60), 60);
+    assert.equal(packA.slots.length, 8);
+    assert.equal(tabA._pendingOps.length, 1);
+    assert.deepEqual({ ...tabA._pendingOps[0].deltas }, { quartz: 100 });
+
+    // Read fails before immediate drop and subsequent deferred additions.
+    readFail = true;
+    setCalls = 0;
+    assert.equal(packA.drop('ferrite', 100), 100);
+    assert.equal(setCalls, 0, 'drop does not write stale snapshot when read fails');
+    assert.equal(packA.slots.length, 7);
+    assert.equal(packA.add('beryl', 30), 30);
+    assert.equal(packA.add('beryl', 70), 70);
+    assert.equal(setCalls, 0, 'subsequent deferred additions do not write');
+    assert.equal(packA.slots.length, 8, 'local pack accepted 8 slots');
+
+    // Journal preserves chronological order across [pack, mutation, pack], coalescing adjacent adds only.
+    assert.deepEqual(
+      tabA._pendingOps.map((op) => op.kind),
+      ['pack', 'mutation', 'pack'],
+      'journal preserves chronological order and coalesces adjacent additions only',
+    );
+    assert.deepEqual({ ...tabA._pendingOps[0].deltas }, { quartz: 100 });
+    assert.equal(tabA._pendingOps[1].critical, true);
+    assert.deepEqual({ ...tabA._pendingOps[2].deltas }, { beryl: 100 });
+
+    const reloadEvents = [];
+    const packConflicts = [];
+    const mutationConflicts = [];
+    const notifications = [];
+    tabA.onReload = (info) => reloadEvents.push(info);
+    tabA.onPackConflict = (info) => packConflicts.push(info);
+    tabA.onMutationConflict = (info) => mutationConflicts.push(info);
+    tabA.onNotify = (kicker, body) => notifications.push({ kicker, body });
+
+    // Recovery: no false overflow, all 8 slots preserved, peer zone preserved.
+    readFail = false;
+    assert.equal(tabA.flush(), true, 'ordered recovery flush succeeds');
+    assert.equal(tabA._dirty, false);
+    assert.equal(tabA._pendingOps, null);
+    assert.equal(packA.slots.length, 8, 'in-memory pack retains all 8 slots');
+    assert.equal(packA.count('ferrite'), 600);
+    assert.equal(packA.count('quartz'), 100);
+    assert.equal(packA.count('beryl'), 100);
+    assert.equal(packConflicts.length, 0, 'no false pack overflow conflict');
+    assert.equal(mutationConflicts.length, 0, 'no critical replay failure');
+    assert.equal(notifications.length, 0, 'no false PACK FULL or SYNC CONFLICT notification');
+    assert.deepEqual(reloadEvents, [{ erased: false, overflow: null, failedMutations: 0 }]);
+
+    const storedOrdered = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(storedOrdered.zones.includes('bridge') && storedOrdered.zones.includes('outdoors'), 'peer zone preserved');
+    assert.equal(storedOrdered.pack.ferrite, 600);
+    assert.equal(storedOrdered.pack.quartz, 100);
+    assert.equal(storedOrdered.pack.beryl, 100);
+    assert.equal(new Pack(new Codex()).slots.length, 8, 'reloaded pack has all 8 slots');
+
+    // 2. Failed critical replay is explicitly distinguished when peer inventory conflicts.
+    tabA.reset();
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 60), 60);
+    assert.equal(packA.add('quartz', 20), 20);
+    assert.equal(tabA.flush(), true);
+    const packB = new Pack(tabB);
+    assert.equal(packB.drop('ferrite', 60), 60, 'peer tab spends ferrite');
+
+    readFail = true;
+    setCalls = 0;
+    assert.equal(packA.build('frame'), true, 'critical build applies locally during read failure');
+    assert.equal(setCalls, 0);
+
+    reloadEvents.length = 0;
+    packConflicts.length = 0;
+    mutationConflicts.length = 0;
+    notifications.length = 0;
+    readFail = false;
+    const conflictSync = tabA.syncFromStorage({ scheduleFlush: false });
+    assert.equal(conflictSync.ok, true);
+    assert.equal(conflictSync.reloaded, true);
+    assert.equal(conflictSync.overflow, null);
+    assert.equal(conflictSync.failedMutations, 1, 'failed critical build replay is reported');
+    assert.equal(tabA.upgrades.has('frame'), false, 'failed critical build does not double-spend');
+    assert.equal(tabA._dirty, false, 'no dirty state left when only critical mutation failed');
+    assert.equal(tabA.flush(), false, 'flush writes nothing after failed critical replay');
+    assert.equal(packConflicts.length, 0, 'not misclassified as pack overflow');
+    assert.deepEqual(mutationConflicts, [{ count: 1 }], 'onMutationConflict fires for failed critical replay');
+    assert.deepEqual(reloadEvents, [{ erased: false, overflow: null, failedMutations: 1 }]);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].kicker, 'SYNC CONFLICT');
+
+    // 3. Peer inventory conflict during ordered sequence: drop fails (critical replay failure)
+    // and subsequent beryl addition genuinely overflows, while quartz still fits cleanly.
+    tabA.reset();
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 700), 700);
+    assert.equal(tabA.flush(), true);
+    // Tab B replaces all 700 ferrite with 700 sungold (true peer inventory conflict).
+    assert.equal(packB.drop('ferrite', 700), 700);
+    assert.equal(packB.add('sungold', 700), 700);
+    assert.equal(tabB.flush(), true);
+
+    assert.equal(packA.add('quartz', 100), 100);
+    readFail = true;
+    assert.equal(packA.drop('ferrite', 100), 100);
+    assert.equal(packA.add('beryl', 100), 100);
+
+    reloadEvents.length = 0;
+    packConflicts.length = 0;
+    mutationConflicts.length = 0;
+    notifications.length = 0;
+    readFail = false;
+    assert.equal(tabA.flush(), true, 'partial recovery persists admitted quartz');
+    assert.equal(packA.slots.length, 8);
+    assert.equal(packA.count('sungold'), 700);
+    assert.equal(packA.count('quartz'), 100);
+    assert.equal(packA.count('beryl'), 0);
+    assert.equal(packA.count('ferrite'), 0);
+    assert.deepEqual(mutationConflicts, [{ count: 1 }], 'failed critical drop reported');
+    assert.deepEqual(packConflicts, [{ overflow: { beryl: 100 }, applied: { quartz: 100 } }], 'genuine beryl overflow reported');
+    assert.deepEqual(reloadEvents.map((e) => ({ erased: e.erased, overflow: { ...e.overflow }, failedMutations: e.failedMutations })), [
+      { erased: false, overflow: { beryl: 100 }, failedMutations: 1 },
+    ]);
+
+    // 4. Non-critical idempotent replay returning false (peer already visited zone) is NOT a failed critical replay.
+    tabB.visitZone('hallway');
+    readFail = true;
+    assert.equal(tabA.visitZone('hallway'), true);
+    reloadEvents.length = 0;
+    mutationConflicts.length = 0;
+    notifications.length = 0;
+    readFail = false;
+    const idempotentSync = tabA.syncFromStorage({ scheduleFlush: false });
+    assert.equal(idempotentSync.ok, true);
+    assert.equal(idempotentSync.failedMutations, 0, 'idempotent already-applied mutation is not a critical replay failure');
+    assert.equal(mutationConflicts.length, 0);
+    assert.equal(notifications.length, 0);
+    assert.deepEqual(reloadEvents, [{ erased: false, overflow: null, failedMutations: 0 }]);
+  } finally {
+    clearStorage();
+  }
+}
+
 console.log('codex OK');
