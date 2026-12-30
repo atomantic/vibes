@@ -274,4 +274,61 @@ assert.equal(writes, writesBeforeNonpersistentEvent, 'persist false does not wri
   tabA.clearAll();
 }
 
+// Legacy saved rows missing optional y rebase onto actual ground once surfaceAtFn loads,
+// while preserving explicit-y rows and never writing to storage during rebase.
+{
+  const { groundHeight } = await import('../src/outside.js');
+  let surfaceAtFn = null;
+  const baseGround = (x, z) => (surfaceAtFn ? surfaceAtFn(x, z) : 0);
+  const obstacles = [];
+  let obstacleInvalidations = 0;
+
+  store.set('solistation-base-v1', JSON.stringify([
+    { kind: 'beacon', x: 3.25, z: -4.5 },
+    { kind: 'foundation', x: 8, z: -4.5 },
+    { kind: 'pylon', x: 6, y: 1.5, z: -4.5 },
+  ]));
+  const writesBefore = writes;
+  const legacy = new BaseBuilder(new THREE.Scene(), {
+    ground: baseGround,
+    persist: true,
+    obstacles,
+    onObstaclesChange: () => { obstacleInvalidations++; },
+  });
+  const [legacyBeacon, legacyFoundation, explicitPylon] = legacy.items;
+  assert.equal(legacyBeacon.pos.y, 0, 'legacy beacon initially hydrates with fallback 0 before surface loads');
+  assert.equal(legacyBeacon.mesh.position.y, 0);
+  assert.equal(legacyFoundation.pos.y, 0, 'legacy foundation initially hydrates with fallback 0 before surface loads');
+  assert.equal(explicitPylon.pos.y, 1.5, 'modern row with explicit y preserves saved elevation');
+
+  const expectedBeaconY = groundHeight(3.25, -4.5);
+  const expectedFoundationY = groundHeight(8, -4.5);
+  assert.ok(Number.isFinite(expectedBeaconY) && expectedBeaconY !== 0, 'actual ground at (3.25, -4.5) is non-zero');
+  assert.ok(Number.isFinite(expectedFoundationY) && expectedFoundationY !== 0, 'actual ground at (8, -4.5) is non-zero');
+
+  surfaceAtFn = groundHeight;
+  const invalidationsBefore = obstacleInvalidations;
+  assert.equal(legacy.rebaseGround(), true, 'rebaseGround reports changes when legacy rows move to actual ground');
+  assert.equal(legacyBeacon.pos.y, expectedBeaconY, 'legacy beacon pos.y rebases to actual ground');
+  assert.equal(legacyBeacon.mesh.position.y, expectedBeaconY, 'legacy beacon mesh.position.y rebases to actual ground');
+  assert.equal(legacyBeacon.mesh.matrixWorld.elements[13], expectedBeaconY, 'legacy beacon matrixWorld updates on rebase');
+  assert.equal(legacyFoundation.pos.y, expectedFoundationY, 'legacy foundation pos.y rebases to actual ground');
+  assert.equal(legacyFoundation.mesh.matrixWorld.elements[13], expectedFoundationY, 'legacy foundation obstacle frame matrixWorld updates');
+  assert.equal(explicitPylon.pos.y, 1.5, 'explicit-y pylon is untouched by rebaseGround');
+  assert.equal(explicitPylon.mesh.position.y, 1.5);
+  assert.equal(legacy._powerDirty, true, 'rebaseGround marks power grid dirty');
+  assert.ok(obstacleInvalidations > invalidationsBefore, 'rebaseGround invalidates obstacle spatial index');
+  assert.equal(writes, writesBefore, 'rebaseGround never writes to localStorage');
+  assert.equal(legacy.rebaseGround(), false, 'subsequent rebaseGround is a no-op once rebased');
+
+  // Rolling surfaceAtFn back to null restores legacy rows cleanly while preserving explicit-y rows.
+  surfaceAtFn = null;
+  assert.equal(legacy.rebaseGround(), true);
+  assert.equal(legacyBeacon.pos.y, 0);
+  assert.equal(legacyBeacon.mesh.position.y, 0);
+  assert.equal(explicitPylon.pos.y, 1.5);
+
+  legacy.clearAll();
+}
+
 console.log('baseBuild: deployable beacons, shield pylons, auto-harvesters, jump-pads & cross-tab persistence passed');

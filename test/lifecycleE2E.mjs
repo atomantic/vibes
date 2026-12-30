@@ -1505,6 +1505,21 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   check('lifecycle: after a reload the jump-pad is still on the summit',
     reloadedPad && Math.abs(reloadedPad.y - reloadedPad.top) < 0.01, JSON.stringify(reloadedPad));
 
+  // Legacy saved base rows missing optional y must rebase onto actual ground once surface loads.
+  await ev(`localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(JSON.stringify([{ kind: 'beacon', x: 3.25, z: -4.5 }]))})`);
+  await boot();
+  await ev('window.__lilac.ensureSurfaceWorld?.().then(() => true)');
+  const legacyBeacon = await ev(`(() => {
+    const b = window.__lilac.baseBuild?.items.find((o) => o.kind === 'beacon' && o.pos.x === 3.25 && o.pos.z === -4.5);
+    const ground = Math.max(window.__lilac.groundHeight(3.25, -4.5), window.__lilac.outside?.mesaTop(3.25, -4.5) ?? -Infinity);
+    return b && { posY: b.pos.y, meshY: b.mesh.position.y, ground };
+  })()`);
+  check('lifecycle: legacy saved base row missing y rebases onto actual surface ground',
+    legacyBeacon && legacyBeacon.ground !== 0
+    && Math.abs(legacyBeacon.posY - legacyBeacon.ground) < 0.01
+    && Math.abs(legacyBeacon.meshY - legacyBeacon.ground) < 0.01,
+    JSON.stringify(legacyBeacon));
+
   // 6. Cold-reload Continue from valid saved positions in Shearwater and the cryo vault:
   //    must load the target realm before validating/restoring rather than resetting to the bay.
   const shearwaterSpot = { x: 0, y: 3000, z: 0, yaw: 0.7, pitch: -0.1 };

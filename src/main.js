@@ -3180,6 +3180,7 @@ const surfaceWorldLoader = createModuleLoader(
           post.clearScene.copy(horizon);
         }
         outside.skyRig.position.copy(camera.position);
+        baseBuild?.rebaseGround?.();
         syncWorldFromCodex();
         refreshProgress();
         if (bootCompiled && post) {
@@ -3196,6 +3197,7 @@ const surfaceWorldLoader = createModuleLoader(
         signalTint = prevSignalTint;
         terrainAtFn = prevTerrainAtFn;
         surfaceAtFn = prevSurfaceAtFn;
+        baseBuild?.rebaseGround?.();
         ui?.bindSynth?.(prevSynth);
         if (pip) pip.life = prevPipLife;
         if (intro) intro.life = prevIntroLife;

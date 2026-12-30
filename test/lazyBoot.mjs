@@ -2469,7 +2469,92 @@ function countTypes(root) {
     assert.equal(attempts, 1, 'Terminal rollback error must fail closed without re-running mount');
   }
 
-  console.log('PASS: runStagedSurfaceWorldMount handles buildOutside failure, mid-mount failure, post-publish sync throw, and terminal rollback failure');
+  // 13e. Legacy saved BASE_SAVE_KEY rows (missing optional y) hydrated before surfaceWorldLoaded
+  //      must rebase onto actual groundHeight when surface world mounts, roll back to fallback 0
+  //      if post-publish sync() throws, and rebase cleanly to actual ground on retry.
+  {
+    const surfaceLoaderSrc = mainSource.slice(
+      mainSource.indexOf('const surfaceWorldLoader = createModuleLoader('),
+      mainSource.indexOf('function ensureSurfaceWorld()'),
+    );
+    assert.match(surfaceLoaderSrc, /sync:\s*\(\)\s*=>\s*\{[\s\S]*?baseBuild\?\.rebaseGround\?\.\(\);/, 'surfaceWorldLoader sync() must rebase legacy baseBuild ground heights');
+    assert.match(surfaceLoaderSrc, /unpublish:\s*\(\)\s*=>\s*\{[\s\S]*?surfaceAtFn = prevSurfaceAtFn;\s*baseBuild\?\.rebaseGround\?\.\(\);/, 'surfaceWorldLoader unpublish() must roll back baseBuild ground heights after restoring surfaceAtFn');
+
+    const { mockLocalStorage } = await import('./helpers.mjs');
+    const prevStorage = globalThis.localStorage;
+    const prevWindow = globalThis.window;
+    const store = mockLocalStorage();
+    globalThis.window = { addEventListener() {} };
+    try {
+      const { BaseBuilder } = await import('../src/baseBuild.js');
+      const { groundHeight: actualGroundHeight } = await import('../src/outside.js');
+      const expectedY = actualGroundHeight(3.25, -4.5);
+      assert.ok(Number.isFinite(expectedY) && expectedY !== 0, 'actual groundHeight(3.25, -4.5) must be finite and non-zero');
+
+      store.set('solistation-base-v1', JSON.stringify([
+        { kind: 'beacon', x: 3.25, z: -4.5 },
+        { kind: 'pylon', x: 6, y: 1.5, z: -4.5 },
+      ]));
+
+      const scene = new THREE.Scene();
+      let surfaceAtFn = null;
+      const baseGround = (x, z) => (surfaceAtFn ? surfaceAtFn(x, z) : 0);
+      const baseBuild = new BaseBuilder(scene, { ground: baseGround, persist: true });
+      assert.equal(baseBuild.items.length, 2);
+      assert.equal(baseBuild.items[0].pos.y, 0, 'legacy beacon starts at fallback 0 before surfaceWorldLoaded');
+      assert.equal(baseBuild.items[0].mesh.position.y, 0);
+      assert.equal(baseBuild.items[1].pos.y, 1.5, 'explicit-y pylon keeps saved y before surfaceWorldLoaded');
+
+      let surfaceWorldLoaded = false;
+      let shouldFailSync = true;
+      const loader = createLazyLoader(
+        () => (surfaceWorldLoaded ? { surfaceAtFn } : null),
+        async () => {
+          const prevSurfaceAtFn = surfaceAtFn;
+          return runStagedSurfaceWorldMount({
+            scene,
+            stage: async () => {
+              const outsideGroup = new THREE.Group();
+              scene.add(outsideGroup);
+              return { surfaceAtFn: actualGroundHeight, outsideGroup };
+            },
+            publish: (staged) => { surfaceAtFn = staged.surfaceAtFn; },
+            sync: () => {
+              baseBuild?.rebaseGround?.();
+              if (shouldFailSync) throw new Error('Simulated sync failure after baseBuild rebase');
+            },
+            markReady: () => { surfaceWorldLoaded = true; },
+            unpublish: () => {
+              surfaceAtFn = prevSurfaceAtFn;
+              baseBuild?.rebaseGround?.();
+              surfaceWorldLoaded = false;
+            },
+          });
+        },
+      );
+
+      await assert.rejects(loader(), /Simulated sync failure after baseBuild rebase/);
+      assert.equal(surfaceWorldLoaded, false);
+      assert.equal(surfaceAtFn, null);
+      assert.equal(baseBuild.items[0].pos.y, 0, 'sync throw rollback restores legacy beacon pos.y to fallback 0');
+      assert.equal(baseBuild.items[0].mesh.position.y, 0, 'sync throw rollback restores legacy beacon mesh.position.y to 0');
+      assert.equal(baseBuild.items[1].pos.y, 1.5, 'sync throw rollback preserves explicit-y pylon');
+
+      shouldFailSync = false;
+      await loader();
+      assert.equal(surfaceWorldLoaded, true);
+      assert.equal(baseBuild.items[0].pos.y, expectedY, 'retry rebases legacy beacon pos.y to actual ground (-2.75)');
+      assert.equal(baseBuild.items[0].mesh.position.y, expectedY, 'retry rebases legacy beacon mesh.position.y to actual ground (-2.75)');
+      assert.equal(baseBuild.items[1].pos.y, 1.5, 'retry preserves explicit-y pylon');
+    } finally {
+      if (prevStorage === undefined) delete globalThis.localStorage;
+      else globalThis.localStorage = prevStorage;
+      if (prevWindow === undefined) delete globalThis.window;
+      else globalThis.window = prevWindow;
+    }
+  }
+
+  console.log('PASS: runStagedSurfaceWorldMount handles buildOutside failure, mid-mount failure, post-publish sync throw, terminal rollback failure, and legacy baseBuild ground rebasing');
 }
 
 // 14. Title-first recovery contracts: explicit expeditionBuildState (safe retry only before

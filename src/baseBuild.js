@@ -426,7 +426,8 @@ export class BaseBuilder {
   }
 
   _buildItem(kind, x, z, y = null, yaw = 0) {
-    const groundY = Number.isFinite(y) ? y : this.ground(x, z);
+    const explicitY = Number.isFinite(y);
+    const groundY = explicitY ? y : this.ground(x, z);
     const pos = new THREE.Vector3(x, groundY, z);
     const mesh = buildTechMesh(kind, this.mats);
     mesh.position.copy(pos);
@@ -438,6 +439,7 @@ export class BaseBuilder {
       kind,
       pos,
       yaw: yaw || 0,
+      explicitY,
       mesh,
       obstacle,
       powered: false,
@@ -445,6 +447,24 @@ export class BaseBuilder {
       fireCool: 0,
       fullCool: 0,
     };
+  }
+
+  rebaseGround() {
+    let changed = false;
+    for (const item of this.items) {
+      if (item.explicitY) continue;
+      const nextY = this.ground(item.pos.x, item.pos.z);
+      if (!Number.isFinite(nextY) || item.pos.y === nextY) continue;
+      item.pos.y = nextY;
+      item.mesh.position.y = nextY;
+      item.mesh.updateMatrixWorld(true);
+      changed = true;
+    }
+    if (changed) {
+      this._powerDirty = true;
+      if (this.obstacles) this.onObstaclesChange?.();
+    }
+    return changed;
   }
 
   _rebuildPowerGrid() {
