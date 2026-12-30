@@ -9,6 +9,12 @@ for (const [i, course] of COURSES.entries()) {
 for (const course of COURSES) {
   assert.ok(!course.twist || TWISTS[course.twist], course.name + ' names a known twist');
 }
+for (const [key, twist] of Object.entries(TWISTS)) {
+  assert.ok(typeof twist.blurb === 'string' && twist.blurb.length > 0, key + ' defines a non-empty blurb');
+  if (key === 'classic') continue;
+  assert.ok(typeof twist.tip === 'string' && twist.tip.length > 0, key + ' defines a non-empty tip');
+  assert.ok(twist.tip.length <= 65, `${key} tip exceeds 65 chars (${twist.tip.length}): ${twist.tip}`);
+}
 const tiers = COURSES.map(c => courseDifficulty(c).tier);
 DIFFICULTY.forEach((name, tier) => assert.ok(tiers.includes(tier), 'some course is rated ' + name));
 
