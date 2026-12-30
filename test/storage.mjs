@@ -954,6 +954,42 @@ function makeDomError(name, message = name) {
     assert.match(els.titleRecoveryStatus.textContent, /Download backup/, 'Download backup guidance preserved after stale Copy resolves');
     clearTimeout(menu._copyTimer);
 
+    // Delayed file import read failure racing with deferred Copy rejection must not overwrite import error
+    const deferredImportRead = makeDeferred();
+    const pendingFailedImport = menu._importCorruptBackupFile({ text: () => deferredImportRead.promise });
+    deferredCopy = makeDeferred();
+    setMockNavigator({ clipboard: { writeText: () => deferredCopy.promise } });
+    els.titleRecoveryCopy.textContent = 'Copy backup';
+    els.titleRecoveryCopy.click();
+    deferredImportRead.reject(new Error('Disk read error'));
+    const failedImportRes = await pendingFailedImport;
+    assert.equal(failedImportRes.ok, false, 'failed file read returns error');
+    assert.equal(failedImportRes.error, 'read-failed', 'failed file read reports read-failed');
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'file read failure shows recovery status');
+    assert.equal(
+      els.titleRecoveryStatus.textContent,
+      'Could not read the selected backup file.',
+      'file read failure shows expected import error',
+    );
+    deferredCopy.reject(new Error('Late clipboard denial after import read failure'));
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'prior clipboard rejection keeps import error visible');
+    assert.equal(
+      els.titleRecoveryStatus.textContent,
+      'Could not read the selected backup file.',
+      'prior clipboard rejection does not overwrite newer import read error',
+    );
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copy backup', 'prior clipboard rejection does not flash Copy failed');
+
+    // Fresh Copy failure after import read failure still provides Download backup fallback guidance
+    setMockNavigator({ clipboard: { writeText: () => Promise.reject(new Error('Fresh clipboard denial')) } });
+    els.titleRecoveryCopy.click();
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copy failed', 'fresh Copy failure flashes Copy failed');
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'fresh Copy failure shows recovery status');
+    assert.match(els.titleRecoveryStatus.textContent, /Download backup/, 'fresh Copy failure preserves Download backup fallback');
+    clearTimeout(menu._copyTimer);
+
     // Delayed Copy success and rejection across Reset are ignored
     for (const outcome of ['resolve', 'reject']) {
       mem.setItem('solistation-codex-v1', `{"zones":["reset-${outcome}"`);

@@ -59,6 +59,7 @@ export class Menu {
     this._downloadTimer = 0;
     this._recoveryGen = 0;
     this._recoveryStatusOwner = null;
+    this._recoveryStatusRev = 0;
     this._lastQuarantineGen = storage.quarantineGen;
     this._renderControlsTable();
     this.setStorageStatus(storage.status);
@@ -518,6 +519,7 @@ export class Menu {
     const raw = this._getCorruptBackup();
     const attempt = ++this._copyAttempt;
     const gen = this._recoveryGen;
+    const statusRev = this._recoveryStatusRev;
     const expectedGen = storage.quarantineGen;
     const expectedRaw = storage.corruptBackup;
     const wasLocked = storage.writeLocked;
@@ -543,7 +545,9 @@ export class Menu {
     const onFail = () => {
       if (isStale()) return;
       flash('Copy failed');
-      this._setRecoveryStatus('Could not copy to clipboard — use "Download backup" instead.', 'copy');
+      if (this._recoveryStatusRev === statusRev || this._recoveryStatusOwner === 'copy') {
+        this._setRecoveryStatus('Could not copy to clipboard — use "Download backup" instead.', 'copy');
+      }
     };
     if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
       try {
@@ -582,6 +586,7 @@ export class Menu {
   _setRecoveryStatus(message = '', owner = null) {
     if (!this.recoveryStatus) return;
     this._recoveryStatusOwner = message ? owner : null;
+    this._recoveryStatusRev += 1;
     this.recoveryStatus.textContent = message;
     this.recoveryStatus.hidden = !message;
   }
@@ -639,6 +644,7 @@ export class Menu {
       },
       () => {
         if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
+        this._bumpRecoveryGen();
         this._setRecoveryStatus('Could not read the selected backup file.', 'import');
         return { ok: false, error: 'read-failed' };
       },
