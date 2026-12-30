@@ -15,6 +15,7 @@ const { buildShip } = await import('../src/ship.js');
 const { Builder } = await import('../src/builder.js');
 const { rng } = await import('../src/util.js');
 const { ActionLock } = await import('../src/actionLock.js');
+const { runStagedExteriorMount, runStagedSurfaceWorldMount } = await import('../src/stagedMount.js');
 const { isSkyRouteHash } = await import('../src/worldData.js');
 
 // The title controls are bound from the static boot graph so they remain live
@@ -2030,11 +2031,6 @@ function countTypes(root) {
   assert.ok(loaderStart >= 0 && loaderEnd > loaderStart, 'Expected createLazyLoader helper in src/main.js');
   const createLazyLoader = new Function(`${mainSource.slice(loaderStart, loaderEnd + 2)}\nreturn createLazyLoader;`)();
 
-  const start = mainSource.indexOf('function runStagedExteriorMount(');
-  const end = mainSource.indexOf('\nconst exteriorLoader =', start);
-  assert.ok(start >= 0 && end > start, 'Expected runStagedExteriorMount helper in src/main.js');
-  const runStagedExteriorMount = new Function(`${mainSource.slice(start, end)}\nreturn runStagedExteriorMount;`)();
-
   // 10a. Post-publish sync throw must NOT leave exteriorLoaded=true or return cached bundle on next call.
   {
     const scene = new THREE.Scene();
@@ -2607,11 +2603,6 @@ function countTypes(root) {
   assert.ok(loaderStart >= 0 && loaderEnd > loaderStart, 'Expected createLazyLoader helper in src/main.js');
   const createLazyLoader = new Function(`${mainSource.slice(loaderStart, loaderEnd + 2)}\nreturn createLazyLoader;`)();
 
-  const swStart = mainSource.indexOf('async function runStagedSurfaceWorldMount(');
-  const swEnd = mainSource.indexOf('\nconst surfaceWorldBundle =', swStart);
-  assert.ok(swStart >= 0 && swEnd > swStart, 'Expected runStagedSurfaceWorldMount helper in src/main.js');
-  const runStagedSurfaceWorldMount = new Function(`${mainSource.slice(swStart, swEnd)}\nreturn runStagedSurfaceWorldMount;`)();
-
   const { buildRover } = await import('../src/rover.js');
   const makeMats = () => {
     const m = (color = 0x9999aa) => new THREE.MeshBasicMaterial({ color });
@@ -2935,6 +2926,50 @@ function countTypes(root) {
     assert.ok(surfaceWorldTerminalError instanceof Error);
     await assert.rejects(loader(), /Reload Vibes to try again/);
     assert.equal(attempts, 1, 'Terminal rollback error must fail closed without re-running mount');
+  }
+
+  // 13e. Shadow map tracking parity: runStagedSurfaceWorldMount tracks/disposes staged shadow maps
+  //      while preserving pre-existing ones; runStagedExteriorMount leaves shadow maps untouched.
+  {
+    let existingShadowDisposed = 0;
+    let stagedSurfaceShadowDisposed = 0;
+    let stagedExteriorShadowDisposed = 0;
+
+    const surfaceScene = new THREE.Scene();
+    const existingLight = new THREE.DirectionalLight();
+    existingLight.shadow.map = { dispose() { existingShadowDisposed++; } };
+    surfaceScene.add(existingLight);
+
+    await assert.rejects(runStagedSurfaceWorldMount({
+      scene: surfaceScene,
+      stage: async () => {
+        const stagedLight = new THREE.DirectionalLight();
+        stagedLight.shadow.map = { dispose() { stagedSurfaceShadowDisposed++; } };
+        surfaceScene.add(stagedLight);
+        throw new Error('shadow map surface rollback check');
+      },
+      publish: () => {},
+    }), /shadow map surface rollback check/);
+    assert.equal(existingShadowDisposed, 0, 'Pre-existing shadow.map must not be disposed on surface rollback');
+    assert.equal(stagedSurfaceShadowDisposed, 1, 'Staged shadow.map must be disposed on surface rollback');
+
+    const exteriorScene = new THREE.Scene();
+    assert.throws(() => runStagedExteriorMount({
+      scene: exteriorScene,
+      controls: { obstacles: [] },
+      wildlife: [],
+      flightObstacles: [],
+      interactables: { items: [] },
+      things: new Map(),
+      stage: () => {
+        const stagedLight = new THREE.DirectionalLight();
+        stagedLight.shadow.map = { dispose() { stagedExteriorShadowDisposed++; } };
+        exteriorScene.add(stagedLight);
+        throw new Error('shadow map exterior rollback check');
+      },
+      publish: () => {},
+    }), /shadow map exterior rollback check/);
+    assert.equal(stagedExteriorShadowDisposed, 0, 'runStagedExteriorMount must keep shadow.map disposal disabled');
   }
 
   console.log('PASS: runStagedSurfaceWorldMount handles buildOutside failure, mid-mount failure, post-publish sync throw, and terminal rollback failure');

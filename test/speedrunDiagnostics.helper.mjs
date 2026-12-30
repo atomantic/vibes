@@ -7,20 +7,30 @@ import { join } from 'node:path';
 export const DEFAULT_FAILURE_SCREENSHOT_MS = 15000;
 export const DEFAULT_SIGNAL_SCREENSHOT_MS = 3000;
 export const MAX_GITHUB_ANNOTATIONS = 10;
-export const E2E_SUITES = ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch', 'skyrun', 'startup-fault'];
+export const E2E_SUITES = [
+  'speedrun-world',
+  'speedrun-surface',
+  'speedrun-campaign',
+  'lifecycle-core',
+  'lifecycle-recovery',
+  'touch',
+  'skyrun',
+  'startup-fault',
+];
 const VALID_SUITE_SET = new Set(E2E_SUITES);
 const SUITE_ALIASES = {
+  speedrun: ['speedrun-world', 'speedrun-surface', 'speedrun-campaign'],
   lifecycle: ['lifecycle-core', 'lifecycle-recovery'],
 };
-const VALID_SUITE_HINT = `all, lifecycle, ${E2E_SUITES.join(', ')}`;
+const VALID_SUITE_HINT = `all, speedrun, lifecycle, ${E2E_SUITES.join(', ')}`;
 const MAX_SUMMARY_ITEMS = 50;
 
 /**
  * Parses `--suite <value>` / `--suite=<value>` CLI arguments with an `E2E_SUITE`
  * environment variable fallback. Supports `all` (default) or a comma-separated
- * list of suite names (`speedrun`, `lifecycle-core`, `lifecycle-recovery`,
- * `touch`, `skyrun`, `startup-fault`, plus `lifecycle` as a convenience alias
- * for `lifecycle-core,lifecycle-recovery`).
+ * list of suite names (`speedrun-world`, `speedrun-surface`, `speedrun-campaign`,
+ * `lifecycle-core`, `lifecycle-recovery`, `touch`, `skyrun`, `startup-fault`,
+ * plus `speedrun` and `lifecycle` as convenience aliases).
  */
 export function parseSuiteSelection(argv = [], env = {}) {
   const rawTokens = [];

@@ -101,8 +101,8 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     check('the page plays as a touch device', await game('return a.controls.isTouch && !a.ui.hasOpenModal();'));
 
     await ev(`document.getElementById('pauseBtn').click();`);
-    check('Pause menu exposes four Expedition container buttons on touch', await ev(`(() => {
-      const ids = ['pauseMap', 'pausePack', 'pauseCodex', 'pauseSettings'];
+    check('Pause menu exposes five canonical Expedition launchers on touch', await ev(`(() => {
+      const ids = ['pauseMap', 'pausePack', 'pauseCodex', 'pauseSettings', 'pauseSynth'];
       return ids.every((id) => Boolean(document.getElementById(id)))
         && !document.getElementById('pauseSkills')
         && !document.getElementById('pauseGalaxy');
@@ -128,6 +128,53 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await ev("document.getElementById('pauseResume').click()");
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+
+    // A touch player in the starting Bay must be able to reach free play before
+    // the contextual calibration mission or the physical Survey Lab is available.
+    const synthAccess = await game(`
+      document.getElementById('pauseBtn').click();
+      document.getElementById('pauseSynth').click();
+      const opened = !a.ui.synthModal.hidden && !a.menu.pauseOpen;
+      const freePlay = Boolean(document.getElementById('synthCalibrateBtn')) && a.controls.zone !== 'surveyLab';
+      document.getElementById('synthClose').click();
+      // Universal access must not depend on the current mission or calibration.
+      const original = a.codex.synthCalibrated;
+      a.codex.synthCalibrated = true;
+      document.getElementById('pauseBtn').click();
+      document.getElementById('pauseSynth').click();
+      const reopened = !a.ui.synthModal.hidden;
+      document.getElementById('synthClose').click();
+      a.codex.synthCalibrated = original;
+      return {opened, freePlay, reopened};`);
+    check('Pause opens the Crystal Synth anywhere on touch, before and after calibration',
+      synthAccess.opened && synthAccess.freePlay && synthAccess.reopened, JSON.stringify(synthAccess));
+
+    // The Xbox-accessible Hub footer remains the route to Pause and Maps.
+    const hubRoute = await game(`
+      a.ui.openHub('settings');
+      document.getElementById('hubPauseMenuBtn').click();
+      const pause = a.menu.pauseOpen;
+      document.getElementById('pauseMap').click();
+      const map = !a.ui.mapModal.hidden && a.ui.mapMode === 'surface';
+      a.ui.setMapMode('galaxy', {focusContent:true});
+      return {pause,map};`);
+    check('Hub footer leads to Pause and the canonical Maps modal', hubRoute.pause && hubRoute.map, JSON.stringify(hubRoute));
+    await ev('window.__lilac.ensureGalaxyMap().then(() => true)');
+    for (const [width,height] of [[844,390],[1024,600],[1280,720]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:false});
+      const scroll = await game(`
+        a.ui.handlers.onGalaxyOpen();
+        const root=a.ui.mapModal, pane=document.getElementById('mapPaneGalaxy');
+        root.scrollTop=0; pane.scrollTop=0;
+        const paneOwns=pane.scrollHeight>pane.clientHeight, rootOwns=root.scrollHeight>root.clientHeight;
+        for(let i=0;i<10;i++) a.gamepad._modal(()=>false,0,0,1,1/30);
+        return {paneOwns,rootOwns,paneTop:pane.scrollTop,rootTop:root.scrollTop};`);
+      check(`right stick scrolls the visible Galaxy scroll owner at ${width}×${height}`,
+        (scroll.paneOwns && scroll.paneTop>0) || (scroll.rootOwns && scroll.rootTop>0), JSON.stringify(scroll));
+    }
+    await game('a.ui.toggleMap(false);');
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width:WIDTH,height:HEIGHT,deviceScaleFactor:1,mobile:true});
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:5});
 
     // The blaster locker stands in open ground: room to walk, and a thing to use.
     await ev('window.__lilac.ensureExterior().then(() => true)');

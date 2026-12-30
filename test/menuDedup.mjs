@@ -42,16 +42,16 @@ const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')
   assert.match(html, /id="hangarBoardBtn"/, 'Command Hub Starship retains #hangarBoardBtn');
 }
 
-// 4. Pause Menu Expedition section lists only the four symmetric top-level containers.
+// 4. Pause Menu Expedition section lists only the five canonical launchers, including universal Synth.
 {
   const pauseSection = html.match(/<div class="pause-group-label">EXPEDITION<\/div>\s*<div class="pause-grid">([\s\S]*?)<\/div>/)?.[1] || '';
   const pauseIds = [...pauseSection.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     pauseIds.filter((id) => !id.endsWith('SpBadge')),
-    ['pauseMap', 'pausePack', 'pauseCodex', 'pauseSettings'],
-    'Pause Menu Expedition grid has 4 symmetric container buttons',
+    ['pauseMap', 'pausePack', 'pauseCodex', 'pauseSettings', 'pauseSynth'],
+    'Pause Menu Expedition grid has 5 canonical launchers',
   );
-  for (const removed of ['pauseSkills', 'pauseGalaxy', 'pauseOperation', 'pauseSynth']) {
+  for (const removed of ['pauseSkills', 'pauseGalaxy', 'pauseOperation']) {
     assert.doesNotMatch(html, new RegExp(`id="${removed}"`), `Pause Menu removes sub-tab duplicate #${removed}`);
   }
 }
@@ -105,4 +105,4 @@ const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')
   }
 }
 
-console.log('menuDedup: dual-mode map modal, 4-tab hub, canonical travel list & 4-button pause menu verified');
+console.log('menuDedup: dual-mode map modal, 4-tab hub, canonical travel list & 5-button pause menu verified');

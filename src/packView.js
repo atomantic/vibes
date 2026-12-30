@@ -2,7 +2,7 @@
 // catalogs. Only ids and quantities cross the Codex boundary.
 import { FRAMES, frameUnlocked, equippedFrame, equipFrame, frameStats } from './armory.js';
 import { TECH_RECIPES } from './worldData.js';
-import { focusables, moveFocus } from './focusNav.js';
+import { bindTabs, keepFocus } from './focusTrap.js';
 import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
 import { frameArt, itemArt } from './packArt.js';
 
@@ -15,7 +15,6 @@ const LOCKER_HINTS = {
   blaster: 'Northeast of Kestrel. Holds two frames.',
   grapple: 'Beyond the blaster locker, another 80 m east.',
 };
-const DIRECTIONS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 const GLYPHS = {
   cargo: 'm4 7 8-4 8 4v10l-8 4-8-4Zm0 0 8 4 8-4m-8 4v10M8 5l8 4v4',
   armory: 'm3 8 3-3h11v2h5v4h-6l-2 2H9l-2 6H3l2-8H3Zm9 5v3H8',
@@ -236,14 +235,14 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
 
 export function packPage(pack, tab, selected, state = {}) {
   const nav = Object.entries(TABS).map(([id, label]) =>
-    `<button type="button" data-pack-tab="${id}" aria-pressed="${id === tab}">${glyph(id)} ${label}</button>`).join('');
+    `<button type="button" class="overlay-tab" id="packTab-${id}" role="tab" data-pack-tab="${id}" aria-selected="${id === tab}" aria-controls="packPage" tabindex="${id === tab ? 0 : -1}">${glyph(id)} ${label}</button>`).join('');
   const content = tab === 'cargo'
     ? cargo(pack, selected, state.confirmDrop)
     : tab === 'armory'
       ? armory(pack, selected)
       : recipes(pack, tab, state.deploy, state.deploying ?? null);
   const notice = noticeStrip(tab, state);
-  return `<div class="kit-sticky"><div class="kit-tabs" role="group" aria-label="Pack sections">${nav}</div>${notice}</div><div class="kit-page">${content}</div>`;
+  return `<div class="kit-sticky"><div class="kit-tabs overlay-tabs" role="tablist" aria-label="Pack sections">${nav}</div>${notice}</div><div id="packPage" class="kit-page" role="tabpanel" aria-labelledby="packTab-${tab}">${content}</div>`;
 }
 
 export class PackView {
@@ -265,13 +264,7 @@ export class PackView {
     document.getElementById('packClose').before(this.summary);
     body.addEventListener('click', (event) => {
       const button = event.target.closest('button');
-      if (button && !button.disabled) this.activate(button);
-    });
-    const modal = body.closest('.codex-modal');
-    modal.addEventListener('keydown', (e) => {
-      if (!Object.hasOwn(DIRECTIONS, e.key)) return;
-      e.preventDefault();
-      moveFocus(focusables(modal), ...DIRECTIONS[e.key]);
+      if (button && !button.disabled && !button.dataset?.packTab) this.activate(button);
     });
   }
 
@@ -283,7 +276,6 @@ export class PackView {
     if (this.tab === 'tech') this.on.loadDeploy?.();
     this.draw();
     this.body.scrollTop = 0;
-    this.body.querySelector('[data-pack-tab][aria-pressed="true"]')?.focus({ preventScroll: true });
   }
 
   showNotice(text, tone = 'warn') {
@@ -411,6 +403,10 @@ export class PackView {
     if (d.packTab || d.open) {
       this.tab = d.packTab || d.open;
       this.open();
+      const selectedTab = body.querySelector('[data-pack-tab][aria-selected="true"]');
+      if (selectedTab && document.activeElement !== selectedTab) {
+        selectedTab.focus({ preventScroll: true });
+      }
     } else if (d.slot !== undefined || d.frameId) {
       this.selected = d.frameId || Number(d.slot);
       this.confirmDrop = null;
@@ -448,7 +444,7 @@ export class PackView {
       this.confirmReplace = null;
       on.dismantle?.(d.dismantle);
       this.draw();
-      (body.querySelector('[data-dismantle]') ?? body.querySelector('[data-pack-tab][aria-pressed="true"]'))?.focus({ preventScroll: true });
+      (body.querySelector('[data-dismantle]') ?? body.querySelector('[data-pack-tab][aria-selected="true"]'))?.focus({ preventScroll: true });
     } else if (d.drop) {
       this.confirmDrop = { slot: this.selected, id: d.drop, n: Number(d.n) };
       this.draw();
@@ -487,10 +483,8 @@ export class PackView {
     else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 
-  draw(previous) {
+  draw() {
     const { pack, body, tab, on } = this;
-    const focused = previous ?? (body.contains(document.activeElement) ? document.activeElement : null);
-    const key = focused?.getAttributeNames().find((k) => k.startsWith('data-'));
     const y = body.scrollTop;
     const count = pack.slots.length;
     const cells = pack.count('cell'), patches = pack.count('patch');
@@ -518,22 +512,21 @@ export class PackView {
         };
       }
     }
-    body.innerHTML = packPage(pack, tab, this.selected, {
-      confirmDrop: this.confirmDrop,
-      confirmReplace: this.confirmReplace,
-      undo: this.undo,
-      notice: this.notice,
-      deploy,
-      deploying: this.deploying,
+    keepFocus(body, () => {
+      body.innerHTML = packPage(pack, tab, this.selected, {
+        confirmDrop: this.confirmDrop,
+        confirmReplace: this.confirmReplace,
+        undo: this.undo,
+        notice: this.notice,
+        deploy,
+        deploying: this.deploying,
+      });
+      const tablist = body.querySelector('.kit-tabs');
+      bindTabs(tablist, '[role="tab"]', (btn) => {
+        this.activate(btn);
+        return body.querySelector(`[data-pack-tab="${this.tab}"]`);
+      });
     });
     body.scrollTop = y;
-    if (key) {
-      // The pack refreshes synchronously after a transaction. Keep focus on
-      // that action or its source instead of letting it fall out of the dialog.
-      const same = body.querySelector(`[${key}="${focused.getAttribute(key)}"]:not(:disabled)`);
-      const source = body.querySelector('.kit-choices [aria-pressed="true"]') ??
-        body.querySelector('[data-pack-tab][aria-pressed="true"]');
-      (same ?? source)?.focus({ preventScroll: true });
-    }
   }
 }

@@ -104,18 +104,21 @@ GitHub Actions runs parallel CI jobs on every pull request and on pushes to
 `main` that change files outside the `paths-ignore` list in
 [the workflow](../.github/workflows/ci.yml) (docs, media and issue templates
 are skipped): `unit` (`npm run check`, `npm run verify:site`, and
-`npm run test:unit`) and a five-shard `e2e-shards` matrix (`fail-fast: false`)
-sharded across `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`, and
+`npm run test:unit`) and a seven-shard `e2e-shards` matrix (`fail-fast: false`)
+sharded across `speedrun-world`, `speedrun-surface`, `speedrun-campaign`,
+`lifecycle-core`, `lifecycle-recovery`, `touch`, and
 `skyrun-fault` (`skyrun,startup-fault`). The stable `e2e` aggregate fails
 if any shard fails, skips or cancels. On pushes to `main`, `deploy` waits for
 `unit`, all shards and the aggregate to pass. The `check-deploy-freshness` job
 then skips the deploy if `main` has already moved on to a newer commit that
 changes anything outside `paths-ignore`; that commit's own run deploys instead.
-Locally, run all six browser suites with `npm run test:e2e`, or isolate one
+Locally, run all eight browser suites with `npm run test:e2e`, or isolate one
 or more suites with `npm run test:e2e -- --suite <name>` (accepting `all` or
-comma-separated `speedrun`, `lifecycle-core`, `lifecycle-recovery`, `touch`,
-`skyrun`, `startup-fault`, plus `lifecycle` as a convenience alias for
-`lifecycle-core,lifecycle-recovery`, with `E2E_SUITE` env fallback). `speedrun`
+comma-separated `speedrun-world`, `speedrun-surface`, `speedrun-campaign`,
+`lifecycle-core`, `lifecycle-recovery`, `touch`, `skyrun`, `startup-fault`,
+plus `speedrun` as a convenience alias for `speedrun-world,speedrun-surface,speedrun-campaign`
+and `lifecycle` as a convenience alias for `lifecycle-core,lifecycle-recovery`,
+with `E2E_SUITE` env fallback). `speedrun-world`
 verifies the real post-speedrun reload persistence in the same Chrome profile
 without synthetic storage seeding. On slow, software-rendered machines raise the
 runner's time budgets:
@@ -171,6 +174,7 @@ src/warmup.js     frame-budgeted warmup queue for shaders and distant sky textur
 src/actionLock.js  keyed lock that ignores a repeated async action until the first one settles
 src/optionalView.js  load-once wrapper and fallback status for optional UI modules
 src/positionRestore.js  locks input and saving until a saved position is restored
+src/stagedMount.js  shared scene snapshotting, GPU disposal, and atomic rollback for staged world mounts
 src/glbLoader.js  loads the committed glTF models in src/assets/
 src/assets/       Blender-built exosuit and ship models used by the game
 scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender
@@ -279,7 +283,8 @@ src/ambientVoices.js declarative tables (SKY_SHIMMER_DEFS, LANDMARK_HUM_DEFS) fo
 src/lanternMoths.js  moths that gather around the Bellwether's lanterns
 src/menu.js       title screen and pause menu
 src/touchText.js  rewords keyboard prompts for on-screen buttons on touch, and for controller buttons
-src/focusTrap.js  focus entry, Tab wrapping and focus return for modal overlays
+src/focusTrap.js  focus entry, Tab wrapping, canonical focusable selector, tablist binding and focus return for modal overlays
+src/overlayRegistry.js  declarative overlay registry for modal focus, Escape handling, close glyphs and gamepad traversal
 src/skyRun.js     course picker cards and filters, input, race camera and ghost
 src/flight.js     courses, twists, difficulty and fixed-step time trial simulation
 src/canvasFilter.js  CSS colour filters for canvases, with a pixel fallback for Safari

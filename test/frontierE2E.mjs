@@ -30,8 +30,55 @@ export function flyFrontier() {
     step(6);
     check('DualSense Square recovers the first signal', gamepad.profile === 'playstation' && gamepad.active && codex.gear.has('blaster') && a.gear.tool === 'blaster');
     tap(12);
+    const packTabState = () => {
+      const active = document.activeElement;
+      const selected = document.querySelector('#packBody [data-pack-tab][aria-selected="true"]');
+      const cargoTab = document.getElementById('packTab-cargo');
+      return {
+        activeId: active?.id || null,
+        activeSelected: active?.getAttribute?.('aria-selected') ?? null,
+        activeTabIndex: active?.tabIndex ?? null,
+        selectedId: selected?.id || null,
+        cargoSelected: cargoTab?.getAttribute('aria-selected') ?? null,
+        cargoTabIndex: cargoTab?.tabIndex ?? null,
+      };
+    };
+    const packBefore = packTabState();
     tap(5);
-    check('D-pad opens pack and R1 reaches the armory', !ui.packModal.hidden && document.querySelector('#packBody [data-frame-id="finch"]'));
+    const packAfterR1 = packTabState();
+    tap(0);
+    const packAfterConfirm = packTabState();
+    tap(4);
+    const packAfterL1 = packTabState();
+    tap(4);
+    const packAfterL1Wrap = packTabState();
+    tap(5);
+    const packAfterR1Wrap = packTabState();
+    tap(5);
+    check(
+      'D-pad opens pack and R1 reaches the armory',
+      !ui.packModal.hidden && document.querySelector('#packBody [data-frame-id="finch"]'),
+    );
+    check(
+      'Field Pack R1/L1 bumpers move focus to the newly selected tab and Cross stays on Armory',
+      packBefore.activeId === 'packTab-cargo'
+        && packBefore.selectedId === 'packTab-cargo'
+        && packAfterR1.selectedId === 'packTab-armory'
+        && packAfterR1.activeId === 'packTab-armory'
+        && packAfterR1.activeSelected === 'true'
+        && packAfterR1.activeTabIndex === 0
+        && packAfterR1.cargoSelected === 'false'
+        && packAfterR1.cargoTabIndex === -1
+        && packAfterConfirm.selectedId === 'packTab-armory'
+        && packAfterConfirm.activeId === 'packTab-armory'
+        && packAfterL1.selectedId === 'packTab-cargo'
+        && packAfterL1.activeId === 'packTab-cargo'
+        && packAfterL1Wrap.selectedId === 'packTab-tech'
+        && packAfterL1Wrap.activeId === 'packTab-tech'
+        && packAfterR1Wrap.selectedId === 'packTab-cargo'
+        && packAfterR1Wrap.activeId === 'packTab-cargo',
+      JSON.stringify({ packBefore, packAfterR1, packAfterConfirm, packAfterL1, packAfterL1Wrap, packAfterR1Wrap }),
+    );
     tap(1);
     check('Circle releases the pack without firing or pausing', ui.packModal.hidden && !controls.frozen && !controls.keys.has('KeyX'));
 

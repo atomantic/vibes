@@ -179,9 +179,9 @@
     </div>
 
 
-    <aside id="panel" class="panel cmd-hub" role="dialog" aria-modal="true" aria-label="Command Hub" hidden>
-      <div class="hub-shell">
-        <header class="hub-head">
+    <aside id="panel" class="panel cmd-hub overlay-backdrop" role="dialog" aria-modal="true" aria-label="Command Hub" hidden>
+      <div class="hub-shell overlay-card">
+        <header class="hub-head overlay-head">
           <div class="hub-brand">
             <div class="hub-kicker">SOLIS OS // EXO-SUIT COMMAND</div>
             <div class="hub-pilot-row">
@@ -194,12 +194,12 @@
             <button id="hubTabPrev" class="hub-tab-step hub-tab-step-prev" type="button" aria-label="Scroll tabs left" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7" /></svg>
             </button>
-            <nav class="hub-tabs" role="tablist" aria-label="Command Hub sections">
+            <nav class="hub-tabs overlay-tabs" role="tablist" aria-label="Command Hub sections">
               <span class="hub-bumper pad-only" id="hubBumperL">L1</span>
-              <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" aria-controls="hubBody" tabindex="0" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
-              <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="starship" type="button">STARSHIP</button>
-              <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
-              <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="settings" type="button">SETTINGS</button>
+              <button id="hubTabSkills" class="hub-tab overlay-tab active" role="tab" aria-selected="true" aria-controls="hubBody" tabindex="0" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
+              <button id="hubTabStarship" class="hub-tab overlay-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="starship" type="button">STARSHIP</button>
+              <button id="hubTabWorld" class="hub-tab overlay-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
+              <button id="hubTabSettings" class="hub-tab overlay-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="settings" type="button">SETTINGS</button>
               <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
             </nav>
             <button id="hubTabNext" class="hub-tab-step hub-tab-step-next" type="button" aria-label="Scroll tabs right" hidden>
@@ -209,7 +209,7 @@
               <i id="hubTabsThumb" class="hub-tabs-thumb"></i>
             </div>
           </div>
-          <div class="hub-head-actions">
+          <div class="hub-head-actions overlay-head-actions">
             <button id="panelClose" class="modal-close-btn hub-close-btn" type="button" aria-label="Close Command Hub">
               <span>CLOSE</span>
               <kbd class="keys-only">ESC</kbd>
@@ -565,29 +565,28 @@
     </section>
 
     <!-- Tabbed Field Survey Codex Modal -->
-    <div id="codexModal" class="codex-modal" role="dialog" aria-modal="true" aria-labelledby="codexTitle" hidden>
-      <div class="codex-card">
-        <div class="codex-head">
+    <div id="codexModal" class="codex-modal overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="codexTitle" hidden>
+      <div class="codex-card overlay-card">
+        <div class="codex-head overlay-head">
           <div>
             <div class="codex-kicker">SERATH SECTOR · KSO-1 SURVEY ARCHIVE</div>
             <h2 id="codexTitle">Field Survey Codex</h2>
           </div>
-          <div class="codex-head-right">
+          <div class="codex-head-right overlay-head-actions">
             <span id="codexRankBadge" class="rank-pill">NEW ARRIVAL</span>
-            <button id="codexClose" class="modal-close-btn" type="button" aria-label="Close codex"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+            <button id="codexClose" class="modal-close-btn" type="button" aria-label="Close codex"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="codexCloseGlyph">○</kbd></button>
           </div>
         </div>
-        <div id="codexStats" class="codex-stats"></div>
         <div class="codex-tabs-wrap">
           <button id="codexTabPrev" class="hub-tab-step hub-tab-step-prev" type="button" aria-label="Scroll tabs left" hidden>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7" /></svg>
           </button>
-          <div class="codex-tabs" role="tablist" aria-label="Codex sections">
-            <button id="codexTabMissions" class="codex-tab active" data-tab="missions" type="button" role="tab" aria-selected="true" aria-controls="codexBody" tabindex="0">Missions</button>
-            <button id="codexTabSignal" class="codex-tab" data-tab="lastLight" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Last Light</button>
-            <button id="codexTabZones" class="codex-tab" data-tab="zones" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Zones &amp; Travel</button>
-            <button id="codexTabArchive" class="codex-tab" data-tab="archive" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Logs &amp; Crystals</button>
-            <button id="codexTabToys" class="codex-tab" data-tab="toys" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Toys &amp; Records</button>
+          <div class="codex-tabs overlay-tabs" role="tablist" aria-label="Codex sections">
+            <button id="codexTabMissions" class="codex-tab overlay-tab active" data-tab="missions" type="button" role="tab" aria-selected="true" aria-controls="codexBody" tabindex="0">Missions</button>
+            <button id="codexTabSignal" class="codex-tab overlay-tab" data-tab="lastLight" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Last Light</button>
+            <button id="codexTabZones" class="codex-tab overlay-tab" data-tab="zones" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Zones &amp; Travel</button>
+            <button id="codexTabArchive" class="codex-tab overlay-tab" data-tab="archive" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Logs &amp; Crystals</button>
+            <button id="codexTabToys" class="codex-tab overlay-tab" data-tab="toys" type="button" role="tab" aria-selected="false" aria-controls="codexBody" tabindex="-1">Toys &amp; Records</button>
           </div>
           <button id="codexTabNext" class="hub-tab-step hub-tab-step-next" type="button" aria-label="Scroll tabs right" hidden>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
@@ -596,6 +595,7 @@
             <i id="codexTabsThumb" class="hub-tabs-thumb"></i>
           </div>
         </div>
+        <div id="codexStats" class="codex-stats"></div>
         <div id="codexBody" class="codex-body scroll-fade" role="tabpanel" aria-labelledby="codexTabMissions" tabindex="0"></div>
       </div>
     </div>
@@ -608,7 +608,7 @@
             <div class="codex-kicker">SERATH ACOUSTIC ARRAY · 5-CRYSTAL RESONATOR</div>
             <h2 id="synthTitle">Crystal Harmonic Synth</h2>
           </div>
-          <button id="synthClose" class="modal-close-btn" type="button" aria-label="Close synth"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="synthClose" class="modal-close-btn" type="button" aria-label="Close synth"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="synthCloseGlyph">○</kbd></button>
         </div>
         <div class="synth-body">
           <canvas id="synthWave" class="synth-wave" width="540" height="92"></canvas>
@@ -634,12 +634,12 @@
             <button id="mapTabSurface" class="map-mode-tab active" role="tab" aria-selected="true" aria-controls="mapPaneSurface" tabindex="0" data-map-mode="surface" type="button">Serath Surface<kbd class="keys-only">N</kbd></button>
             <button id="mapTabGalaxy" class="map-mode-tab" role="tab" aria-selected="false" aria-controls="mapPaneGalaxy" tabindex="-1" data-map-mode="galaxy" type="button">System &amp; Galaxy<kbd class="keys-only">Y</kbd></button>
           </div>
-          <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="mapCloseGlyph">○</kbd></button>
         </div>
         <section id="mapPaneSurface" class="map-pane" data-map-pane="surface" role="tabpanel" aria-labelledby="mapTabSurface">
           <div class="map-body">
             <div class="map-frame">
-              <canvas id="mapCanvas" tabindex="0" role="img" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
+              <canvas id="mapCanvas" tabindex="0" role="application" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
               <div id="mapReadout" class="map-readout" role="status"></div>
             </div>
             <div class="map-side">
@@ -688,7 +688,7 @@
                   <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
                 </div>
               </div>
-              <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
+              <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" role="application" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
               <div id="galaxyCanvasHint" class="galaxy-canvas-hint">Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump</div>
             </div>
             <div class="galaxy-side">
@@ -711,7 +711,7 @@
             <div class="codex-kicker">KESTREL EXPEDITION FIELD GUIDE · CONTEXTUAL HINTS</div>
             <h2 id="helpTitle">Mission Help &amp; Next Goal</h2>
           </div>
-          <button id="helpClose" class="modal-close-btn" type="button" aria-label="Close help"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="helpClose" class="modal-close-btn" type="button" aria-label="Close help"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="helpCloseGlyph">○</kbd></button>
         </div>
         <div id="helpBody" class="help-body"></div>
       </div>
@@ -720,7 +720,10 @@
     <!-- Grand Finale Expedition Completion Modal -->
     <div id="finaleModal" class="codex-modal" role="dialog" aria-modal="true" aria-labelledby="finaleTitle" hidden>
       <div class="finale-card">
-        <div class="finale-badge">OPERATION HARMONIC DAWN · COMPLETE</div>
+        <div class="finale-head">
+          <div class="finale-badge">OPERATION HARMONIC DAWN · COMPLETE</div>
+          <button id="finaleClose" class="modal-close-btn" type="button" aria-label="Close finale summary"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="finaleCloseGlyph">○</kbd></button>
+        </div>
         <h2 id="finaleTitle">Serath’s Aurora Is Awake</h2>
         <p class="finale-sub">The <em>Shearwater</em>’s harmonic drive has phase-locked with Serath’s deep-mantle crystal lattice. A luminous violet-teal aurora now crowns the frontier sky.</p>
         <div id="finaleRankBox" class="finale-rank-box"></div>
@@ -734,14 +737,16 @@
     </div>
 
     <!-- Field pack (B) -->
-    <div id="packModal" class="codex-modal" role="dialog" aria-modal="true" aria-labelledby="packTitle" hidden>
-      <div class="pack-card">
-        <div class="codex-head">
+    <div id="packModal" class="codex-modal overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="packTitle" hidden>
+      <div class="pack-card overlay-card">
+        <div class="codex-head overlay-head">
           <div>
             <div class="codex-kicker">SURVEY SUIT · FIELD KIT</div>
             <h2 id="packTitle">Field Pack</h2>
           </div>
-          <button id="packClose" class="modal-close-btn" type="button" aria-label="Close field pack"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <div class="overlay-head-actions">
+            <button id="packClose" class="modal-close-btn" type="button" aria-label="Close field pack"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="packCloseGlyph">○</kbd></button>
+          </div>
         </div>
         <div id="packBody" class="pack-body"></div>
       </div>
@@ -980,43 +985,51 @@
       </div>
       <div class="title-foot"><span id="titleStorageBadge" class="title-storage-badge" data-status="ok">LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
       <div class="title-controls">
-        <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+        <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="titleCloseGlyph">○</kbd></button>
         <h2>Expedition controls</h2>
         <div id="titleControls" class="ctl-table scroll-fade" tabindex="0" role="region" aria-label="Expedition controls"></div>
       </div>
     </div>
 
-    <div id="pauseMenu" class="pause-menu" role="dialog" aria-modal="true" aria-labelledby="pauseTitleText" hidden>
-      <div class="pause-card">
-        <div class="pause-col">
-          <div class="pause-head">
+    <div id="pauseMenu" class="pause-menu overlay-backdrop overlay-backdrop--pause" role="dialog" aria-modal="true" aria-labelledby="pauseTitleText" hidden>
+      <div class="pause-card overlay-card">
+        <div class="pause-head overlay-head">
+          <div>
             <div class="codex-kicker"><i class="pause-dot" aria-hidden="true"></i>EXPEDITION PAUSED</div>
             <h2 id="pauseTitleText">Vibes</h2>
           </div>
-          <button id="pauseResume" class="btn accent menu-btn pause-resume-btn" type="button"><span>Resume</span><kbd class="menu-kbd keys-only">ESC</kbd></button>
-
-          <div class="pause-group-label">EXPEDITION</div>
-          <div class="pause-grid">
-            <button id="pauseMap" class="btn menu-btn" type="button"><span>Maps</span><kbd class="menu-kbd keys-only">N</kbd></button>
-            <button id="pausePack" class="btn menu-btn" type="button"><span>Field Pack</span><kbd class="menu-kbd keys-only">B</kbd></button>
-            <button id="pauseCodex" class="btn menu-btn" type="button"><span>Survey Codex</span><kbd class="menu-kbd keys-only">K</kbd></button>
-            <button id="pauseSettings" class="btn menu-btn menu-btn-with-badge pause-hub-btn" type="button"><span class="pause-btn-main"><span>Command Hub</span><span id="pauseHubSpBadge" class="sp-badge" hidden>1 Skill Pt</span></span><kbd class="menu-kbd keys-only">I</kbd></button>
-          </div>
-
-          <div class="pause-group-label">SYSTEM</div>
-          <div class="pause-system">
-            <div class="pause-grid">
-              <button id="pausePhoto" class="btn menu-btn" type="button"><span>Photo Mode</span><kbd class="menu-kbd keys-only">P</kbd></button>
-              <button id="pauseHelp" class="btn menu-btn" type="button"><span>Help</span><kbd class="menu-kbd keys-only">?</kbd></button>
-              <button id="pauseBay" class="btn menu-btn" type="button"><span>Return to Bay</span></button>
-              <button id="pauseFullscreen" class="btn menu-btn" type="button"><span>Full Screen</span></button>
-              <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false"><span>Controls</span></button>
-            </div>
-            <button id="pauseTitle" class="btn menu-btn pause-quit-btn" type="button"><span>Quit to Title</span></button>
+          <div class="overlay-head-actions">
+            <button id="pauseClose" class="modal-close-btn" type="button" aria-label="Close pause menu"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
           </div>
         </div>
-        <div id="pauseControls" class="ctl-table scroll-fade" tabindex="0" role="region" aria-label="Expedition controls"></div>
-        <button id="pauseControlsBack" class="btn menu-btn pause-controls-back" type="button">Back</button>
+        <div class="pause-body">
+          <div class="pause-col">
+            <button id="pauseResume" class="btn accent menu-btn pause-resume-btn" type="button"><span>Resume</span><kbd class="menu-kbd keys-only">ESC</kbd></button>
+
+            <div class="pause-group-label">EXPEDITION</div>
+            <div class="pause-grid">
+              <button id="pauseMap" class="btn menu-btn" type="button"><span>Maps</span><kbd class="menu-kbd keys-only">N</kbd></button>
+              <button id="pausePack" class="btn menu-btn" type="button"><span>Field Pack</span><kbd class="menu-kbd keys-only">B</kbd></button>
+              <button id="pauseCodex" class="btn menu-btn" type="button"><span>Survey Codex</span><kbd class="menu-kbd keys-only">K</kbd></button>
+              <button id="pauseSettings" class="btn menu-btn menu-btn-with-badge pause-hub-btn" type="button"><span class="pause-btn-main"><span>Command Hub</span><span id="pauseHubSpBadge" class="sp-badge" hidden>1 Skill Pt</span></span><kbd class="menu-kbd keys-only">I</kbd></button>
+              <button id="pauseSynth" class="btn menu-btn" type="button"><span>Crystal Synth</span><kbd class="menu-kbd keys-only">H</kbd></button>
+            </div>
+
+            <div class="pause-group-label">SYSTEM</div>
+            <div class="pause-system">
+              <div class="pause-grid">
+                <button id="pausePhoto" class="btn menu-btn" type="button"><span>Photo Mode</span><kbd class="menu-kbd keys-only">P</kbd></button>
+                <button id="pauseHelp" class="btn menu-btn" type="button"><span>Help</span><kbd class="menu-kbd keys-only">?</kbd></button>
+                <button id="pauseBay" class="btn menu-btn" type="button"><span>Return to Bay</span></button>
+                <button id="pauseFullscreen" class="btn menu-btn" type="button"><span>Full Screen</span></button>
+                <button id="pauseControlsBtn" class="btn menu-btn pause-controls-btn" type="button" aria-expanded="false"><span>Controls</span></button>
+              </div>
+              <button id="pauseTitle" class="btn menu-btn pause-quit-btn" type="button"><span>Quit to Title</span></button>
+            </div>
+          </div>
+          <div id="pauseControls" class="ctl-table scroll-fade" tabindex="0" role="region" aria-label="Expedition controls"></div>
+          <button id="pauseControlsBack" class="btn menu-btn pause-controls-back" type="button">Back</button>
+        </div>
       </div>
     </div>
 

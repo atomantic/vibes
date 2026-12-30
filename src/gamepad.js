@@ -1,6 +1,9 @@
 // PlayStation DualSense, Xbox and Nintendo gamepads. Bind actions by context
 // so each mode can use the full set of sticks, triggers and face buttons.
-import { FOCUSABLE, activateControl, adjustControl, focusables, moveFocus, stepFocus } from './focusNav.js';
+import { activateControl, adjustControl, focusables, moveFocus, stepFocus } from './focusNav.js';
+import { CLOSE_BTN, getOverlayFocusables } from './overlayRegistry.js';
+
+export { CLOSE_BTN };
 
 const DEFAULT_DEADZONE = 0.16;
 const TRIGGER_PRESS = 0.25; // hair-trigger threshold for analog L2 / R2
@@ -109,13 +112,6 @@ export const BUILD_GLYPHS = {
 
 // Synth pads, in □ △ × L1 R1 (X Y A LB RB) order: Digit1..5 play the five crystals.
 const SYNTH_PADS = [2, 3, 0, 4, 5];
-// The synth's crystal pads play from the face buttons, so only its actions
-// and close button take focus.
-const MODAL_ITEMS = {
-  synthModal: '.synth-actions button, #synthClose',
-  mapModal: '#mapCanvas, #galaxyCanvas, button',
-};
-export const CLOSE_BTN = '.codex-head .modal-close-btn';
 const SCROLLER = '.codex-body, .help-body, .synth-body, .finale-card, .pack-body, .map-body';
 
 // Apply one circular dead zone around the centre. Rescaling components
@@ -509,7 +505,7 @@ export class GamepadInput {
           return;
         }
         if (pressed(4) || pressed(5)) {
-          this.ui.setMapMode?.('surface');
+          this.ui.setMapMode?.('surface', { focusContent: true });
           return;
         }
       } else if (pressed(4) || pressed(5) || pressed(2)) {
@@ -524,14 +520,22 @@ export class GamepadInput {
     }
     if (root.id === 'packModal' && (pressed(4) || pressed(5))) {
       const tabs = focusables(root, '.pack-body button[data-pack-tab]');
-      const i = tabs.findIndex((tab) => tab.getAttribute('aria-pressed') === 'true');
-      if (tabs.length) tabs[(i + (pressed(4) ? -1 : 1) + tabs.length) % tabs.length].click();
+      const i = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true');
+      if (tabs.length) {
+        const next = tabs[(i + (pressed(4) ? -1 : 1) + tabs.length) % tabs.length];
+        next.click();
+        const selected = root.querySelector?.('.pack-body button[data-pack-tab][aria-selected="true"]');
+        const target = selected && selected.isConnected !== false ? selected : next;
+        if (target && target.isConnected !== false && document.activeElement !== target) {
+          target.focus?.({ preventScroll: true });
+        }
+      }
       return;
     }
     const [dx, dy] = this._navDir(pressed, lx, ly);
     // Avoid a style/layout query for every focusable control on idle frames.
     if (!dx && !dy && !ry && !ly && ![0, 2, 3, 4, 5].some(pressed)) return;
-    const items = focusables(root, MODAL_ITEMS[root.id] || FOCUSABLE, CLOSE_BTN);
+    const items = getOverlayFocusables(root, root.id);
     const current = () => (items.includes(document.activeElement) ? document.activeElement : null);
     const tab = current()?.classList.contains('codex-tab') ? current() : null;
     if (root.id === 'synthModal' && (dx || dy)) {
@@ -546,7 +550,11 @@ export class GamepadInput {
     // read focus after navigating, so × / A in the same frame acts on the new highlight
     const focused = current();
     const body = root.querySelector(SCROLLER);
-    const scroller = body && body.scrollHeight <= body.clientHeight ? root : body;
+    // Galaxy moved from the Hub into a dual-mode modal. Its visible pane owns
+    // overflow in a bounded card; short viewports instead scroll the backdrop.
+    const scroller = root.id === 'mapModal'
+      ? findScroller(root, ['.map-pane:not([hidden]) .map-body', '.map-pane:not([hidden])'])
+      : body && body.scrollHeight <= body.clientHeight ? root : body;
     const scroll = ry || (items.length ? 0 : ly);
     if (scroller && scroll) scroller.scrollTop += scroll * 900 * dt;
 
@@ -564,7 +572,7 @@ export class GamepadInput {
       return;
     }
     if (pressed(0)) {
-      if (focused?.id === 'mapCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
+      if (focused?.id === 'mapCanvas' || focused?.id === 'galaxyCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
       else if (focused) activateControl(focused);
       else stepFocus(items, 1);
     }
@@ -601,13 +609,14 @@ export class GamepadInput {
     }
     const [dx, dy] = this._navDir(pressed, lx, ly);
     if (!dx && !dy && !pressed(0)) return;
-    const items = focusables(panel);
+    const items = getOverlayFocusables(panel, 'panel');
     const current = () => (items.includes(document.activeElement) ? document.activeElement : null);
     if (dx && current() && adjustControl(current(), dx)) return;
     if (dx || dy) moveFocus(items, dx, dy);
     const focused = current();
     if (pressed(0)) {
-      if (focused) activateControl(focused);
+      if (focused?.id === 'galaxyCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
+      else if (focused) activateControl(focused);
       else stepFocus(items, 1);
     }
   }

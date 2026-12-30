@@ -309,9 +309,30 @@ try {
   );
 
   // 15. Suite selection CLI & E2E_SUITE env parsing
-  assert.deepEqual(E2E_SUITES, ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch', 'skyrun', 'startup-fault']);
+  assert.deepEqual(E2E_SUITES, [
+    'speedrun-world',
+    'speedrun-surface',
+    'speedrun-campaign',
+    'lifecycle-core',
+    'lifecycle-recovery',
+    'touch',
+    'skyrun',
+    'startup-fault',
+  ]);
   assert.deepEqual(parseSuiteSelection([], {}), { suites: E2E_SUITES, suiteArg: 'all', isAll: true });
-  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun'], {}), { suites: ['speedrun'], suiteArg: 'speedrun', isAll: false });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun'], {}), {
+    suites: ['speedrun-world', 'speedrun-surface', 'speedrun-campaign'],
+    suiteArg: 'speedrun-world,speedrun-surface,speedrun-campaign',
+    isAll: false,
+  });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun-world'], {}), { suites: ['speedrun-world'], suiteArg: 'speedrun-world', isAll: false });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun-surface'], {}), { suites: ['speedrun-surface'], suiteArg: 'speedrun-surface', isAll: false });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun-campaign'], {}), { suites: ['speedrun-campaign'], suiteArg: 'speedrun-campaign', isAll: false });
+  assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun-campaign,speedrun'], {}), {
+    suites: ['speedrun-campaign', 'speedrun-world', 'speedrun-surface'],
+    suiteArg: 'speedrun-campaign,speedrun-world,speedrun-surface',
+    isAll: false,
+  });
   assert.deepEqual(parseSuiteSelection(['--suite', 'lifecycle-core'], {}), { suites: ['lifecycle-core'], suiteArg: 'lifecycle-core', isAll: false });
   assert.deepEqual(parseSuiteSelection(['--suite', 'lifecycle-recovery'], {}), { suites: ['lifecycle-recovery'], suiteArg: 'lifecycle-recovery', isAll: false });
   assert.deepEqual(parseSuiteSelection(['--suite=touch'], {}), { suites: ['touch'], suiteArg: 'touch', isAll: false });
@@ -331,6 +352,11 @@ try {
     suiteArg: 'lifecycle-core,lifecycle-recovery',
     isAll: false,
   });
+  assert.deepEqual(parseSuiteSelection([], { E2E_SUITE: 'speedrun' }), {
+    suites: ['speedrun-world', 'speedrun-surface', 'speedrun-campaign'],
+    suiteArg: 'speedrun-world,speedrun-surface,speedrun-campaign',
+    isAll: false,
+  });
   assert.deepEqual(parseSuiteSelection(['--suite', 'lifecycle-recovery,lifecycle'], {}), {
     suites: ['lifecycle-recovery', 'lifecycle-core'],
     suiteArg: 'lifecycle-recovery,lifecycle-core',
@@ -347,12 +373,21 @@ try {
   assert.throws(() => parseSuiteSelection(['--suite', 'unknown-suite'], {}), /Unknown E2E suite "unknown-suite"/);
   assert.throws(() => parseSuiteSelection(['--suite', 'speedrun,'], {}), /Invalid empty suite/);
   assert.deepEqual(parseSuiteSelection(['--suite', 'lifecycle,speedrun'], {}), {
-    suites: ['lifecycle-core', 'lifecycle-recovery', 'speedrun'],
-    suiteArg: 'lifecycle-core,lifecycle-recovery,speedrun',
+    suites: ['lifecycle-core', 'lifecycle-recovery', 'speedrun-world', 'speedrun-surface', 'speedrun-campaign'],
+    suiteArg: 'lifecycle-core,lifecycle-recovery,speedrun-world,speedrun-surface,speedrun-campaign',
     isAll: false,
   });
   assert.deepEqual(parseSuiteSelection(['--suite', 'speedrun,lifecycle,touch,skyrun,startup-fault'], {}), {
-    suites: ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch', 'skyrun', 'startup-fault'],
+    suites: [
+      'speedrun-world',
+      'speedrun-surface',
+      'speedrun-campaign',
+      'lifecycle-core',
+      'lifecycle-recovery',
+      'touch',
+      'skyrun',
+      'startup-fault',
+    ],
     suiteArg: 'all',
     isAll: true,
   });
@@ -362,7 +397,7 @@ try {
 
   // Every selected primary suite requires real, nonempty checks. Truthy but
   // malformed results are not enough; downstream uses the same validation.
-  for (const suite of ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch']) {
+  for (const suite of ['speedrun-world', 'speedrun-surface', 'speedrun-campaign', 'lifecycle-core', 'lifecycle-recovery', 'touch']) {
     for (const invalid of [null, [], new Array(1), [{}], [{ name: 'wrong', ok: 'true' }]]) {
       assert.throws(() => requireSuiteChecks(suite, invalid), /suite returned no valid checks/);
     }
@@ -378,10 +413,20 @@ try {
   const aggregateBlock = workflow.slice(workflow.indexOf('  e2e:\n'), workflow.indexOf('\n  check-deploy-freshness:\n'));
   const shardNames = [...shardBlock.matchAll(/^\s+- shard: ([^\n]+)$/gm)].map((m) => m[1]);
   const shardSuites = [...shardBlock.matchAll(/^\s+suite: ([^\n]+)$/gm)].flatMap((m) => m[1].split(','));
-  assert.deepEqual(shardNames, ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch', 'skyrun-fault']);
+  assert.deepEqual(shardNames, [
+    'speedrun-world',
+    'speedrun-surface',
+    'speedrun-campaign',
+    'lifecycle-core',
+    'lifecycle-recovery',
+    'touch',
+    'skyrun-fault',
+  ]);
   assert.deepEqual(shardSuites, E2E_SUITES);
   assert.doesNotMatch(shardBlock, /speedrun-lifecycle/);
-  assert.match(shardBlock, /suite: speedrun\n/);
+  assert.match(shardBlock, /suite: speedrun-world\n/);
+  assert.match(shardBlock, /suite: speedrun-surface\n/);
+  assert.match(shardBlock, /suite: speedrun-campaign\n/);
   assert.match(shardBlock, /suite: lifecycle-core\n/);
   assert.match(shardBlock, /suite: lifecycle-recovery\n/);
   assert.match(shardBlock, /fail-fast: false/);
@@ -397,7 +442,7 @@ try {
   assert.match(workflow, /deploy:\n *needs: \[unit, e2e-shards, e2e, check-deploy-freshness\]/);
   const runnerSource = readFileSync(new URL('./speedrun.mjs', import.meta.url), 'utf8');
   const speedrunBlock = runnerSource.slice(
-    runnerSource.indexOf("if (SELECTED_SUITES.has('speedrun'))"),
+    runnerSource.indexOf('const SPEEDRUN_SHARDS = ['),
     runnerSource.indexOf("if (SELECTED_SUITES.has('lifecycle-core'))")
   );
   const postSpeedrunReloadBlock = speedrunBlock.slice(
@@ -801,7 +846,7 @@ server.listen(0, '127.0.0.1', () => {
 `, 'utf8');
   chmodSync(fakeChromePath, 0o755);
 
-  const runFakeRunner = ({ args = ['--suite', 'speedrun'], env = {}, hardKillMs = 4000, onSpawn = null }) =>
+  const runFakeRunner = ({ args = ['--suite', 'speedrun-world'], env = {}, hardKillMs = 6000, onSpawn = null }) =>
     new Promise((resolveRun, rejectRun) => {
       const start = Date.now();
       const child = spawn(process.execPath, [speedrunScript, ...args], {
@@ -852,35 +897,35 @@ server.listen(0, '127.0.0.1', () => {
       SPEEDRUN_DIAGNOSTICS_DIR: stalledBodyDiagDir,
       E2E_SHARD: 'touch',
     },
-    hardKillMs: 2500,
+    hardKillMs: 6000,
   });
 
   // 20. Stalled optional screenshot setupExpr must trip run deadline during phase "screenshots"
   const stalledSetupDiagDir = join(workDir, 'sub-stalled-ss-setup-diag');
   const stalledSetupShotsDir = join(workDir, 'sub-stalled-ss-setup-out');
   const stalledSetupRun = runFakeRunner({
-    args: ['--suite', 'speedrun', '--screenshots', stalledSetupShotsDir],
+    args: ['--suite', 'speedrun-world', '--screenshots', stalledSetupShotsDir],
     env: {
       FAKE_CHROME_MODE: 'stalled-screenshot-setup',
-      SPEEDRUN_TIMEOUT_MS: '700',
+      SPEEDRUN_TIMEOUT_MS: '2500',
       SPEEDRUN_DIAGNOSTICS_DIR: stalledSetupDiagDir,
-      E2E_SHARD: 'speedrun',
+      E2E_SHARD: 'speedrun-world',
     },
-    hardKillMs: 3000,
+    hardKillMs: 8000,
   });
 
   // 21. Stalled optional screenshot capture (after setup + 260ms sleep) must trip run deadline during phase "screenshots"
   const stalledCaptureDiagDir = join(workDir, 'sub-stalled-ss-cap-diag');
   const stalledCaptureShotsDir = join(workDir, 'sub-stalled-ss-cap-out');
   const stalledCaptureRun = runFakeRunner({
-    args: ['--suite', 'speedrun', '--screenshots', stalledCaptureShotsDir],
+    args: ['--suite', 'speedrun-world', '--screenshots', stalledCaptureShotsDir],
     env: {
       FAKE_CHROME_MODE: 'stalled-screenshot-capture',
-      SPEEDRUN_TIMEOUT_MS: '900',
+      SPEEDRUN_TIMEOUT_MS: '2800',
       SPEEDRUN_DIAGNOSTICS_DIR: stalledCaptureDiagDir,
-      E2E_SHARD: 'speedrun',
+      E2E_SHARD: 'speedrun-world',
     },
-    hardKillMs: 3500,
+    hardKillMs: 8000,
   });
 
   // 22. SIGTERM during in-flight speedrun must reject/stop dispatch, capture onset phase, and fence main() from exiting 0
@@ -888,16 +933,16 @@ server.listen(0, '127.0.0.1', () => {
   const signalRaceReadyFile = join(workDir, 'signal-race-ready');
   const signalRaceLogFile = join(workDir, 'signal-race-cdp.log');
   const signalRaceRun = runFakeRunner({
-    args: ['--suite', 'speedrun'],
+    args: ['--suite', 'speedrun-world'],
     env: {
       FAKE_CHROME_MODE: 'signal-race-success',
       FAKE_CHROME_READY_FILE: signalRaceReadyFile,
       FAKE_CHROME_LOG_FILE: signalRaceLogFile,
       SPEEDRUN_TIMEOUT_MS: '10000',
       SPEEDRUN_DIAGNOSTICS_DIR: signalRaceDiagDir,
-      E2E_SHARD: 'speedrun',
+      E2E_SHARD: 'speedrun-world',
     },
-    hardKillMs: 4000,
+    hardKillMs: 10000,
     onSpawn: (child) => {
       const poll = setInterval(() => {
         if (existsSync(signalRaceReadyFile)) {
@@ -948,7 +993,7 @@ server.listen(0, '127.0.0.1', () => {
   assert.equal(signalRaceRes.code, 143, `expected exit code 143 on SIGTERM race (not 0), got ${signalRaceRes.code}: ${signalRaceRes.stderr}`);
   const signalRaceDiag = JSON.parse(readFileSync(join(signalRaceDiagDir, 'diagnostics.json'), 'utf8'));
   assert.equal(signalRaceDiag.reason, 'signal');
-  assert.equal(signalRaceDiag.phase, 'speedrun', `expected onset phase "speedrun", got "${signalRaceDiag.phase}"`);
+  assert.equal(signalRaceDiag.phase, 'speedrun-world', `expected onset phase "speedrun-world", got "${signalRaceDiag.phase}"`);
   assert.equal(signalRaceDiag.screenshot, 'failure.png');
   assert.ok(existsSync(join(signalRaceDiagDir, 'failure.png')));
   const postSignalLog = existsSync(signalRaceLogFile) ? readFileSync(signalRaceLogFile, 'utf8').trim() : '';

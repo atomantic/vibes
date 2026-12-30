@@ -422,7 +422,7 @@ process.on('exit', () => clearStorage());
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8');
-  const tablist = html.match(/<div class="codex-tabs"[^>]*>([\s\S]*?)<\/div>/);
+  const tablist = html.match(/<div class="codex-tabs(?:\s+[^"]*)?"[^>]*>([\s\S]*?)<\/div>/);
   assert.ok(tablist, 'codex tablist markup present');
   assert.match(tablist[0], /role="tablist"[^>]*aria-label="Codex sections"/, 'tablist labelled');
   const tabs = [...tablist[1].matchAll(/<button [^>]*role="tab"[^>]*>/g)].map((m) => m[0]);
@@ -439,7 +439,9 @@ process.on('exit', () => clearStorage());
   assert.match(html, /id="codexBody"[^>]*role="tabpanel"[^>]*aria-labelledby="codexTabMissions"/, 'panel labelled by default tab');
   assert.match(ui, /setAttribute\('aria-selected'/, 'setCodexTab keeps aria-selected in sync');
   assert.match(ui, /setAttribute\('aria-labelledby', btn\.id\)/, 'setCodexTab keeps panel labelledby in sync');
-  assert.match(ui, /'ArrowRight'[\s\S]*'ArrowLeft'[\s\S]*'Home'[\s\S]*'End'/, 'arrow/Home/End keyboard handler');
+  assert.match(ui, /bindTabs\(document\.querySelector\('\.codex-tabs'\), '\.codex-tab'/, 'Codex uses shared tab binding');
+  const focusTrap = readFileSync(new URL('../src/focusTrap.js', import.meta.url), 'utf8');
+  assert.match(focusTrap, /'ArrowRight'[\s\S]*'ArrowLeft'[\s\S]*'Home'[\s\S]*'End'/, 'shared arrow/Home/End keyboard handler');
 }
 
 // --- reload(): adopt another tab's stored codex -----------------------------

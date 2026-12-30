@@ -65,8 +65,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: speedrun
-            suite: speedrun
+          - shard: speedrun-world
+            suite: speedrun-world
+            timeout_minutes: 8
+            speedrun_timeout_ms: 300000
+          - shard: speedrun-surface
+            suite: speedrun-surface
+            timeout_minutes: 8
+            speedrun_timeout_ms: 300000
+          - shard: speedrun-campaign
+            suite: speedrun-campaign
             timeout_minutes: 8
             speedrun_timeout_ms: 300000
           - shard: lifecycle-core

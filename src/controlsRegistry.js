@@ -434,7 +434,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     },
     help: {
       keyboard: ['I / U', `${MENU_LABELS.commandHub} / ${MENU_LABELS.skillsHub}`],
-      touch: ['PAUSE', `Maps, Field Pack, Survey Codex, Help & ${MENU_LABELS.commandHub}`],
+      touch: ['PAUSE', `Maps, Field Pack, Survey Codex, Crystal Synth, Help & ${MENU_LABELS.commandHub}`],
     },
     hub: {
       keyboard: { action: MENU_LABELS.commandHub, keys: ['I'] },
@@ -463,7 +463,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: MENU_LABELS.galaxyMap,
       keyboard: 'Y',
-      gamepad: (g, profile) => (profile === 'playstation' ? `${g.Touch} in flight` : 'Maps → System & Galaxy'),
+      gamepad: (g, profile) => (profile === 'playstation' ? `${g.Touch} in flight` : 'Command Hub → Pause → Maps'),
       touch: 'MAP → System & Galaxy',
     },
     help: {
@@ -474,7 +474,7 @@ export const CONTROL_ENTRIES = Object.freeze([
       keyboard: { action: MENU_LABELS.galaxyMap, keys: ['Y'] },
       controller: (g, profile) => ({
         action: MENU_LABELS.galaxyMap,
-        value: profile === 'playstation' ? `${g.Touch} in flight` : 'Maps → System & Galaxy',
+        value: profile === 'playstation' ? `${g.Touch} in flight` : 'Command Hub → Pause → Maps',
       }),
       touch: { action: MENU_LABELS.galaxyMap, value: 'MAP → System & Galaxy' },
     },
