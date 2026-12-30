@@ -77,29 +77,21 @@ export class KitHud {
     });
     this.belt.innerHTML = TOOLS.map((id) => `<button type="button" class="tool-slot" data-tool="${id}" aria-pressed="false" aria-label="${GEAR[id].name}" title="${GEAR[id].name} (${GEAR[id].tool})"><kbd class="keys-only" aria-hidden="true">${GEAR[id].tool}</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg></button>`).join('')
       + `<button type="button" class="tool-slot bag" data-tool="bag" aria-pressed="false" aria-label="Field pack" title="Field pack (B)"><kbd class="keys-only" aria-hidden="true">B</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.bag}</svg><b id="bagFill"></b></button>`;
-    this._lastPointerTool = null;
-    this._lastPointerAt = 0;
     const activateTool = (tool) => {
       if (tool === 'bag') on.pack();
       else on.select(tool);
     };
+    // Prevent primary pointer press from stealing focus from the canvas while
+    // letting native click handle mouse, touch, keyboard, and AT activation once.
     this.belt.addEventListener('pointerdown', (e) => {
       if (e.button != null && e.button !== 0) return;
       const b = e.target.closest?.('[data-tool]');
       if (!b || b.hidden) return;
       e.preventDefault();
-      this._lastPointerTool = b.dataset.tool;
-      this._lastPointerAt = Date.now();
-      activateTool(b.dataset.tool);
     });
     this.belt.addEventListener('click', (e) => {
       const b = e.target.closest?.('[data-tool]');
       if (!b || b.hidden) return;
-      if (this._lastPointerTool === b.dataset.tool && (Date.now() - this._lastPointerAt) < 500) {
-        this._lastPointerTool = null;
-        return;
-      }
-      this._lastPointerTool = null;
       activateTool(b.dataset.tool);
     });
     this.refreshWording();

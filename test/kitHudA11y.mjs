@@ -188,20 +188,49 @@ for (const btn of belt.children) {
 // Pointer click (pointerdown + click) fires once; rapid second pointer click fires once again.
 const blasterBtn = belt.children.find((b) => b.dataset.tool === 'blaster');
 const bagBtn = belt.children.find((b) => b.dataset.tool === 'bag');
-belt.dispatch('pointerdown', { target: blasterBtn, button: 0 });
-belt.dispatch('click', { target: blasterBtn });
+let prevented = 0;
+const makeEvent = (extra) => ({ ...extra, preventDefault() { prevented++; } });
+
+belt.dispatch('pointerdown', makeEvent({ target: blasterBtn, button: 0, pointerId: 1 }));
+assert.equal(prevented, 1, 'primary pointerdown prevents focus steal');
+assert.equal(events.length, 0, 'pointerdown alone does not activate before native click');
+belt.dispatch('click', makeEvent({ target: blasterBtn, detail: 1 }));
 assert.deepEqual(events, [['select', 'blaster']], 'pointerdown + click triggers tool selection once');
 
-belt.dispatch('pointerdown', { target: blasterBtn, button: 0 });
-belt.dispatch('click', { target: blasterBtn });
+belt.dispatch('pointerdown', makeEvent({ target: blasterBtn, button: 0, pointerId: 2 }));
+belt.dispatch('click', makeEvent({ target: blasterBtn, detail: 1 }));
 assert.deepEqual(events, [['select', 'blaster'], ['select', 'blaster']], 'second pointerdown + click triggers once');
 
-// Non-primary mouse button does not trigger on pointerdown.
-belt.dispatch('pointerdown', { target: blasterBtn, button: 2 });
-assert.equal(events.length, 2, 'right-click pointerdown is ignored');
+// Long mouse press (>500ms) on blaster activates once on release, never double-toggling.
+const realNow = Date.now;
+try {
+  let fakeNow = 10_000;
+  Date.now = () => fakeNow;
+  belt.dispatch('pointerdown', makeEvent({ target: blasterBtn, button: 0, pointerId: 3 }));
+  fakeNow += 800;
+  belt.dispatch('click', makeEvent({ target: blasterBtn, detail: 1 }));
+} finally {
+  Date.now = realNow;
+}
+assert.equal(events.length, 3, 'long mouse press (>500ms) triggers blaster once on release');
+assert.deepEqual(events.at(-1), ['select', 'blaster']);
+
+// Cancelled pointer gesture (no click after pointerdown) never swallows an immediate same-tool keyboard/AT click.
+belt.dispatch('pointerdown', makeEvent({ target: blasterBtn, button: 0, pointerId: 4 }));
+belt.dispatch('pointercancel', makeEvent({ target: blasterBtn, pointerId: 4 }));
+assert.equal(events.length, 3, 'cancelled pointer gesture does not activate tool');
+belt.dispatch('click', makeEvent({ target: blasterBtn, detail: 0 }));
+assert.equal(events.length, 4, 'keyboard/AT click (detail === 0) on same tool after cancelled pointer still activates');
+assert.deepEqual(events.at(-1), ['select', 'blaster']);
+
+// Non-primary mouse button does not prevent default or trigger on pointerdown.
+const preventedBeforeRightClick = prevented;
+belt.dispatch('pointerdown', makeEvent({ target: blasterBtn, button: 2, pointerId: 5 }));
+assert.equal(prevented, preventedBeforeRightClick, 'right-click pointerdown does not preventDefault');
+assert.equal(events.length, 4, 'right-click pointerdown is ignored');
 
 // Keyboard Enter / Space (click without pointerdown) triggers once.
-belt.dispatch('click', { target: bagBtn, detail: 0 });
+belt.dispatch('click', makeEvent({ target: bagBtn, detail: 0 }));
 assert.deepEqual(events.at(-1), ['pack'], 'keyboard click opens Field Pack');
 
 // Toolbelt wording refresh across gamepad profiles and back to keyboard.
