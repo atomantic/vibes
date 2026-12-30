@@ -582,8 +582,15 @@ export class Codex {
           }
         }
       } else if (op.kind === 'mutation') {
-        if (op.replay() !== false) {
+        const res = op.replay();
+        if (res !== false) {
           ops.push(op);
+          if (res && typeof res === 'object' && res.overflow) {
+            overflow ??= Object.create(null);
+            for (const [id, n] of Object.entries(res.overflow)) {
+              overflow[id] = (overflow[id] ?? 0) + n;
+            }
+          }
         } else if (op.critical) {
           failedMutations += 1;
         }
@@ -896,7 +903,7 @@ export class Codex {
   // One change to the field pack: sync, change, save. Mining calls this several
   // times a second, so unlike the other records it does not fire onChange and
   // can coalesce hot additive writes via `{ defer: true }`.
-  edit(fn, { defer = false } = {}) {
+  edit(fn, { defer = false, replay = null } = {}) {
     if (defer) {
       const before = this.persist ? { ...this.pack } : null;
       if (fn() === false) return false;
@@ -909,7 +916,7 @@ export class Codex {
     }
     const syncOk = this._syncBeforeMutation();
     if (fn() === false) return false;
-    this._commitMutation(syncOk, fn, { critical: true });
+    this._commitMutation(syncOk, replay ?? fn, { critical: true });
     return true;
   }
 

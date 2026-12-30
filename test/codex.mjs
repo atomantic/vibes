@@ -1274,4 +1274,169 @@ process.on('exit', () => clearStorage());
   }
 }
 
+// --- already-validated restoreDrop undo intent across same-expedition reload ---
+{
+  useStorage();
+  const baseStorage = globalThis.localStorage;
+  let readFail = false;
+  let writeFail = false;
+  let setCalls = 0;
+  globalThis.localStorage = {
+    getItem: (k) => {
+      if (readFail) throw new Error('storage read failed');
+      return baseStorage.getItem(k);
+    },
+    setItem: (k, v) => {
+      if (writeFail) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      setCalls += 1;
+      return baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+  };
+  try {
+    const tabA = new Codex({ flushDelayMs: 400 });
+    const packA = new Pack(tabA);
+    assert.equal(packA.add('ferrite', 100), 100);
+    assert.equal(tabA.flush(), true);
+
+    const tabB = new Codex({ flushDelayMs: 400 });
+    const packB = new Pack(tabB);
+
+    // 1. Baseline ferrite=100, peer only changes zone, read fails:
+    // drop(100) + undo restoreDrop(100, tx) must preserve ferrite=100 and peer zone on recovery.
+    assert.equal(tabB.visitZone('outdoors'), true);
+
+    readFail = true;
+    setCalls = 0;
+    assert.equal(packA.drop('ferrite', 100), 100, 'drop applies locally during read failure');
+    const tx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const undoRes = packA.restoreDrop('ferrite', 100, tx);
+    assert.deepEqual(undoRes, { restored: 100, expired: false }, 'validated undo reports restored=100, expired=false');
+    assert.equal(setCalls, 0, 'no writes performed while read is failing');
+    assert.equal(packA.count('ferrite'), 100);
+
+    const reloadEvents = [];
+    const packConflicts = [];
+    const mutationConflicts = [];
+    const notifications = [];
+    tabA.onReload = (info) => reloadEvents.push(info);
+    tabA.onPackConflict = (info) => packConflicts.push(info);
+    tabA.onMutationConflict = (info) => mutationConflicts.push(info);
+    tabA.onNotify = (kicker, body) => notifications.push({ kicker, body });
+
+    const epochBeforeRecovery = tabA._epoch;
+    readFail = false;
+    assert.equal(tabA.flush(), true, 'recovery flush succeeds');
+    assert.equal(tabA._epoch, epochBeforeRecovery + 1, 'reload incremented _epoch before journal replay');
+    assert.equal(packA.count('ferrite'), 100, 'validated undo preserves ferrite=100 across same-expedition reload');
+    assert.equal(tabA.zones.has('outdoors'), true, 'peer zone preserved');
+    assert.deepEqual(reloadEvents, [{ erased: false, overflow: null, failedMutations: 0 }]);
+    assert.equal(packConflicts.length, 0);
+    assert.equal(mutationConflicts.length, 0);
+    assert.equal(notifications.length, 0);
+    const storedRecovered = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.equal(storedRecovered.pack.ferrite, 100, 'persisted ferrite is 100 (no data loss)');
+    assert.ok(storedRecovered.zones.includes('outdoors'), 'persisted peer zone retained');
+
+    // 2. Verified erase while read fails still rejects pending drop + undo and never resurrects save.
+    tabB.reset();
+    readFail = true;
+    assert.equal(packA.drop('ferrite', 100), 100);
+    const eraseTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    assert.deepEqual(packA.restoreDrop('ferrite', 100, eraseTx), { restored: 100, expired: false });
+    readFail = false;
+    assert.equal(tabA.flush(), false, 'verified erase drops pending undo and skips write');
+    assert.equal(baseStorage.getItem('solistation-codex-v1'), null, 'erased save is not resurrected');
+    assert.equal(packA.count('ferrite'), 0);
+
+    // 3. New expedition while read fails rejects pending drop + undo and keeps new expedition clean.
+    assert.equal(packA.add('ferrite', 100), 100);
+    assert.equal(tabA.flush(), true);
+    tabB.reload();
+    tabB.reset();
+    assert.equal(tabB.visitZone('pod'), true);
+    readFail = true;
+    assert.equal(packA.drop('ferrite', 100), 100);
+    const newExpTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    assert.deepEqual(packA.restoreDrop('ferrite', 100, newExpTx), { restored: 100, expired: false });
+    readFail = false;
+    assert.equal(tabA.flush(), false, 'new expedition drops pending undo and skips write');
+    const storedNewExp = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.deepEqual(storedNewExp.zones, ['pod']);
+    assert.equal(storedNewExp.pack.ferrite ?? 0, 0, 'stale undo does not leak into new expedition');
+
+    // 4. Capacity cap is strictly enforced when replaying validated undo after peer fills capacity.
+    tabA.reset();
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 100), 100);
+    assert.equal(packA.add('quartz', 600), 600);
+    assert.equal(tabA.flush(), true);
+    assert.equal(packB.add('sungold', 100), 100);
+    assert.equal(tabB.flush(), true); // Peer fills slot 8: ferrite 100, quartz 600, sungold 100.
+
+    readFail = true;
+    assert.equal(packA.drop('ferrite', 100), 100);
+    const capTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    assert.equal(packA.add('beryl', 100), 100);
+    assert.deepEqual(packA.restoreDrop('ferrite', 100, capTx), { restored: 100, expired: false });
+
+    reloadEvents.length = 0;
+    mutationConflicts.length = 0;
+    readFail = false;
+    assert.equal(tabA.flush(), true);
+    assert.equal(packA.slots.length, 8, 'pack capacity cap (8 slots) is strictly enforced on undo replay');
+    assert.equal(packA.count('ferrite'), 0, 'undo that no longer fits after peer fill is rejected');
+    assert.equal(packA.count('quartz'), 600);
+    assert.equal(packA.count('sungold'), 100);
+    assert.equal(packA.count('beryl'), 100);
+    assert.deepEqual(mutationConflicts, [{ count: 1 }], 'rejected cap-blocked undo reports failedMutations=1');
+
+    // 5. Peer inventory conflict (peer already spent/dropped ferrite) must NOT duplicate ferrite on undo replay.
+    tabA.reset();
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 100), 100);
+    assert.equal(tabA.flush(), true);
+    assert.equal(packB.drop('ferrite', 100), 100); // Peer drops all ferrite.
+
+    readFail = true;
+    assert.equal(packA.drop('ferrite', 100), 100);
+    const dupTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    assert.deepEqual(packA.restoreDrop('ferrite', 100, dupTx), { restored: 100, expired: false });
+
+    mutationConflicts.length = 0;
+    readFail = false;
+    const dupSync = tabA.syncFromStorage({ scheduleFlush: false });
+    assert.equal(dupSync.ok, true);
+    assert.equal(dupSync.failedMutations, 2, 'failed pending drop blocks paired undo from duplicating spent ferrite');
+    assert.equal(packA.count('ferrite'), 0, 'peer-dropped ferrite is not duplicated');
+    assert.equal(tabA.flush(), false);
+    assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 0);
+
+    // 6. Write failure (QuotaExceededError) after validated undo + peer zone change also replays cleanly.
+    tabA.reset();
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 100), 100);
+    assert.equal(tabA.flush(), true);
+    assert.equal(packA.drop('ferrite', 100), 100);
+    const quotaTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    writeFail = true;
+    assert.deepEqual(packA.restoreDrop('ferrite', 100, quotaTx), { restored: 100, expired: false });
+    assert.equal(tabA._dirty, true, 'failed write journals validated undo');
+    writeFail = false;
+    assert.equal(tabB.visitZone('hallway'), true);
+    mutationConflicts.length = 0;
+    assert.equal(tabA.flush(), true, 'retry flush after quota recovery replays validated undo');
+    assert.equal(mutationConflicts.length, 0);
+    assert.equal(packA.count('ferrite'), 100);
+    assert.equal(tabA.zones.has('hallway'), true);
+    assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 100);
+  } finally {
+    clearStorage();
+  }
+}
+
 console.log('codex OK');
