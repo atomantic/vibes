@@ -2,19 +2,22 @@
 // card picker: which controls can take focus, stepping and directional moves,
 // and D-pad edits to sliders and dropdowns.
 
-export const FOCUSABLE = 'button, input, select, summary';
+import { FOCUSABLE, isVisible } from './focusTrap.js';
 
-// :disabled covers a disabled ancestor <fieldset>; checkVisibility catches
-// visibility:hidden, which still has client rects but cannot take focus.
-const shown = (el) => !el.matches(':disabled') && !el.closest('[hidden]') && el.getClientRects().length > 0
-  && (el.checkVisibility?.({ visibilityProperty: true }) ?? true);
+export { FOCUSABLE, isVisible };
+
+// :disabled covers a disabled ancestor <fieldset>; isVisible catches hidden,
+// inert, display:none, and visibility:hidden elements.
+const shown = (el) => !el.disabled && !el.matches?.(':disabled') && isVisible(el);
+
+const matchesAny = (el, selector) => selector.split(',').some((part) => el.matches?.(part.trim()));
 
 // Visible, enabled controls under root in document order; `last` matches the
 // ones to move to the end (a header ✕ should not be the first stop).
 export function focusables(root, selector = FOCUSABLE, last = null) {
   const items = [...root.querySelectorAll(selector)].filter(shown);
   if (!last) return items;
-  const tail = items.filter((el) => el.matches(last));
+  const tail = items.filter((el) => matchesAny(el, last));
   return [...items.filter((el) => !tail.includes(el)), ...tail];
 }
 

@@ -279,7 +279,8 @@ src/ambientVoices.js declarative tables (SKY_SHIMMER_DEFS, LANDMARK_HUM_DEFS) fo
 src/lanternMoths.js  moths that gather around the Bellwether's lanterns
 src/menu.js       title screen and pause menu
 src/touchText.js  rewords keyboard prompts for on-screen buttons on touch, and for controller buttons
-src/focusTrap.js  focus entry, Tab wrapping and focus return for modal overlays
+src/focusTrap.js  focus entry, Tab wrapping, canonical focusable selector, tablist binding and focus return for modal overlays
+src/overlayRegistry.js  declarative overlay registry for modal focus, Escape handling, close glyphs and gamepad traversal
 src/skyRun.js     course picker cards and filters, input, race camera and ghost
 src/flight.js     courses, twists, difficulty and fixed-step time trial simulation
 src/canvasFilter.js  CSS colour filters for canvases, with a pixel fallback for Safari

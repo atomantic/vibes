@@ -3,19 +3,48 @@
 // Tab / Shift+Tab cycling inside it; releaseFocus() hands focus back. Open
 // overlays stack, so the most recently opened one owns Tab.
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+export const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
-function isVisible(el) {
-  if (!el?.isConnected) return false;
+export function isVisible(el) {
+  if (!el || el.isConnected === false) return false;
+  if (el.hidden || el.closest?.('[hidden]') || el.closest?.('[inert]')) return false;
   if (el.checkVisibility) return el.checkVisibility({ visibilityProperty: true });
-  return el.getClientRects().length > 0;
+  if (el.getClientRects) return el.getClientRects().length > 0;
+  return el.offsetParent !== null;
 }
 
 // The overlay's tabbable elements in document order. Roving-tabindex widgets
-// (the Codex tablist) keep their inactive members at tabindex -1, so those stay out.
+// (tablists) keep their inactive members at tabindex -1, so those stay out.
 export function focusableIn(root) {
   return [...root.querySelectorAll(FOCUSABLE)]
-    .filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && isVisible(el));
+    .filter((el) => el.tabIndex >= 0 && !el.matches?.(':disabled') && !el.disabled && isVisible(el));
+}
+
+// Arrow keys, Home and End move focus and activate tabs in a WAI-ARIA tablist.
+// If activate(tab) redraws the tablist and returns the replacement tab element,
+// focus moves to that replacement instead of the detached node.
+export function bindTabs(strip, selector, activate) {
+  if (!strip) return;
+  const tabs = [...strip.querySelectorAll(selector)];
+  for (const tab of tabs) tab.addEventListener('click', () => {
+    const target = activate(tab);
+    if (target && target.isConnected !== false && document.activeElement !== target) {
+      target.focus({ preventScroll: true });
+    }
+  });
+  strip.addEventListener('keydown', (e) => {
+    const index = tabs.indexOf(e.target);
+    if (index < 0) return;
+    let next;
+    if (e.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    const target = activate(tabs[next]);
+    (target && target.isConnected !== false ? target : tabs[next])?.focus();
+  });
 }
 
 function keyboardFocused(el) {
