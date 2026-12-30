@@ -504,7 +504,7 @@ function countTypes(root) {
       controls, ui, menu, storage, positionRestore, settings, persisted, speedrunActive,
       fade, firstEntry, intro, dawn, summaryIn, leviathan, deepSpace, sound, canvas, camera,
       ship, starship, outside, pod, playerRig, lastPad, lastZoneId,
-      gear, rover, speeder, shuttle, encounters, exteriorLoaded,
+      gear, rover, speeder, shuttle, encounters, exteriorLoaded, surfaceWorldLoaded, surfaceWorldTerminalError,
       inShip, nearRover, inOpen, titleSummary, withLastLight, receiverCommand, pip, codex,
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
       switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, ensureSkyRun,
@@ -549,6 +549,8 @@ function countTypes(root) {
         if ('rover' in patch) rover = patch.rover;
         if ('shuttle' in patch) shuttle = patch.shuttle;
         if ('exteriorLoaded' in patch) exteriorLoaded = patch.exteriorLoaded;
+        if ('surfaceWorldLoaded' in patch) surfaceWorldLoaded = patch.surfaceWorldLoaded;
+        if ('surfaceWorldTerminalError' in patch) surfaceWorldTerminalError = patch.surfaceWorldTerminalError;
         if ('fade' in patch) fade = patch.fade;
         if ('firstEntry' in patch) firstEntry = patch.firstEntry;
         if ('outside' in patch) outside = patch.outside;
@@ -631,6 +633,8 @@ function countTypes(root) {
       rover: null,
       shuttle: null,
       exteriorLoaded: false,
+      surfaceWorldLoaded: true,
+      surfaceWorldTerminalError: null,
       inShip: () => state.inShip,
       nearRover: () => state.nearRover,
       inOpen: () => true,
@@ -1158,16 +1162,21 @@ function countTypes(root) {
     }
   }
 
-  // 9l. Failed ensureSurfaceWorld() flashes retry message, releases ActionLock/launchBusy, and allows retry.
+  // 9l. Failed ensureSurfaceWorld() flashes retry message, releases ActionLock/launchBusy, allows retry,
+  //     and surfaces reload guidance on terminal rollback error without bypassing load.
   {
     let attempts = 0;
     let h;
     h = makeHarness({
       outside: null,
+      surfaceWorldLoaded: false,
       ensureSurfaceWorld: async () => {
         attempts++;
         if (attempts === 1) throw new Error('Simulated surface module import failure');
-        h.api.setEnv({ outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] } });
+        h.api.setEnv({
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+          surfaceWorldLoaded: true,
+        });
       },
     });
     const first = await h.api.startExpedition('new');
@@ -1182,6 +1191,26 @@ function countTypes(root) {
     assert.equal(retry, true, 'Retry after failed ensureSurfaceWorld must succeed once ActionLock is released');
     assert.equal(h.menu.titleOpen, false, 'Retry must hide title and enter expedition');
     assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
+
+    // Terminal failure must stay fail-closed and prompt reload instead of entering a partial world.
+    let termAttempts = 0;
+    let hTerm;
+    hTerm = makeHarness({
+      outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, // even if stale outside existed, surfaceWorldLoaded=false gates load
+      surfaceWorldLoaded: false,
+      ensureSurfaceWorld: async () => {
+        termAttempts++;
+        const err = new Error('Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.');
+        hTerm.api.setEnv({ surfaceWorldTerminalError: err, surfaceWorldLoaded: false, outside: null });
+        throw err;
+      },
+    });
+    assert.equal(await hTerm.api.startExpedition('new'), false, 'Terminal ensureSurfaceWorld failure must abort launch');
+    assert.equal(termAttempts, 1, 'surfaceWorldLoaded=false must not bypass ensureSurfaceWorld');
+    assert.ok(
+      hTerm.events.some(([k, m]) => k === 'flash' && /reload Vibes/i.test(m)),
+      'Terminal surface world error must flash reload guidance',
+    );
   }
 
   console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch/surface-world callbacks guarded by action generation and post-await state');
@@ -1761,4 +1790,348 @@ function countTypes(root) {
     if (origPath2D === undefined) delete globalThis.Path2D;
     else globalThis.Path2D = origPath2D;
   }
+}
+
+// 13. Atomic surface-world readiness gate: earlier buildOutside failure, mid-mount installation
+//     failure after buildOutside, post-publish sync throw, and terminal rollback failure all leave
+//     no partial world or duplicate ship/rover roots and retry cleanly (or fail closed terminally).
+{
+  assert.match(mainSource, /const surfaceWorldLoader = createModuleLoader\(/, 'ensureSurfaceWorld must use shared createModuleLoader');
+  assert.match(mainSource, /\(\) => \(surfaceWorldLoaded \? surfaceWorldBundle\(\) : null\)/, 'surfaceWorldLoader must gate cache hits on surfaceWorldLoaded');
+  const loaderStart = mainSource.indexOf('function createLazyLoader(');
+  const loaderEnd = mainSource.indexOf('\n}', loaderStart);
+  assert.ok(loaderStart >= 0 && loaderEnd > loaderStart, 'Expected createLazyLoader helper in src/main.js');
+  const createLazyLoader = new Function(`${mainSource.slice(loaderStart, loaderEnd + 2)}\nreturn createLazyLoader;`)();
+
+  const swStart = mainSource.indexOf('async function runStagedSurfaceWorldMount(');
+  const swEnd = mainSource.indexOf('\nconst surfaceWorldBundle =', swStart);
+  assert.ok(swStart >= 0 && swEnd > swStart, 'Expected runStagedSurfaceWorldMount helper in src/main.js');
+  const runStagedSurfaceWorldMount = new Function(`${mainSource.slice(swStart, swEnd)}\nreturn runStagedSurfaceWorldMount;`)();
+
+  const { buildRover } = await import('../src/rover.js');
+  const makeMats = () => {
+    const m = (color = 0x9999aa) => new THREE.MeshBasicMaterial({ color });
+    return new Proxy({ screens: [m(0x33ccff), m(0x33ffcc), m(0xffcc33)] }, {
+      get(target, prop) {
+        if (!(prop in target)) target[prop] = m();
+        return target[prop];
+      },
+    });
+  };
+  const makeLightPool = () => ({
+    descriptors: new Set(),
+    register(desc) { this.descriptors.add(desc); return desc; },
+    unregister(desc) { this.descriptors.delete(desc); },
+  });
+
+  // 13a. Earlier buildOutside failure after real buildShip + buildRover mount must roll back
+  //      attached ship/rover roots and lightPool descriptors so retry never duplicates roots.
+  {
+    const scene = new THREE.Scene();
+    const roomGroup = new THREE.Group();
+    roomGroup.name = 'roomGroup';
+    scene.add(roomGroup);
+
+    const mats = makeMats();
+    const lightPool = makeLightPool();
+    const baseDesc = { id: 'station-light' };
+    lightPool.register(baseDesc);
+
+    let outside = null;
+    let ship = null;
+    let roverParts = null;
+    let surfaceWorldLoaded = false;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { outside, ship, roverParts } : null),
+      async () => {
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          sharedMaterials: Object.values(mats),
+          lightPool,
+          stage: async () => {
+            const nextShip = buildShip(scene, {
+              builder: new Builder(), mats, rng: rng(2024), autoLoad: false, lightPool,
+            }, new THREE.Vector3(0, 0, 0));
+            const nextRoverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
+            assert.ok(scene.children.includes(nextShip.group), 'buildShip attaches ship root to scene');
+            assert.ok(scene.children.includes(nextRoverParts.group), 'buildRover attaches rover root to scene');
+            if (attempts === 1) {
+              throw new Error('Simulated buildOutside failure after ship and rover attached');
+            }
+            const nextOutside = { group: new THREE.Group(), skyRig: new THREE.Group() };
+            nextOutside.group.name = 'outsideGroup';
+            scene.add(nextOutside.group, nextOutside.skyRig);
+            return { ship: nextShip, roverParts: nextRoverParts, outside: nextOutside };
+          },
+          publish: (staged) => {
+            ({ ship, roverParts, outside } = staged);
+          },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => {
+            ship = roverParts = outside = null;
+            surfaceWorldLoaded = false;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Simulated buildOutside failure after ship and rover attached/);
+    assert.equal(surfaceWorldLoaded, false, 'Earlier buildOutside failure must keep surfaceWorldLoaded false');
+    assert.equal(outside, null, 'Earlier buildOutside failure must keep outside null');
+    assert.equal(ship, null, 'Earlier buildOutside failure must keep ship null');
+    assert.equal(roverParts, null, 'Earlier buildOutside failure must keep roverParts null');
+    assert.deepEqual(scene.children, [roomGroup], 'Rollback must remove attached ship and rover roots from scene');
+    assert.deepEqual([...lightPool.descriptors], [baseDesc], 'Rollback must unregister ship/rover lightPool descriptors');
+
+    const bundle = await loader();
+    assert.equal(attempts, 2, 'Retry must re-run surface world loader');
+    assert.equal(surfaceWorldLoaded, true, 'Retry must mark surfaceWorldLoaded true');
+    assert.ok(bundle.ship && bundle.roverParts && bundle.outside, 'Retry must publish full surface bundle');
+    const shipCount = scene.children.filter((c) => c === bundle.ship.group).length;
+    const roverCount = scene.children.filter((c) => c === bundle.roverParts.group).length;
+    assert.equal(shipCount, 1, 'Retry must mount exactly 1 ship root');
+    assert.equal(roverCount, 1, 'Retry must mount exactly 1 rover root');
+    assert.equal(
+      scene.children.length,
+      1 + 1 + (bundle.roverParts.dustMesh ? 2 : 1) + 2,
+      'Retry must mount exact single-copy scene roots with zero duplicates from failed attempt',
+    );
+  }
+
+  // 13b. Mid-mount failure AFTER buildOutside + pod.setSurface + props.finish + controls/interactables
+  //      must NOT leave outside truthy, must roll back pod survey/controls/interactables/shadowMap,
+  //      and must retry cleanly instead of bypassing load.
+  {
+    const scene = new THREE.Scene();
+    const podHolo = new THREE.Group();
+    const podSurvey = new THREE.Group();
+    podHolo.add(podSurvey);
+    scene.add(podHolo);
+
+    const baseAllowed = [{ zone: 'bay' }, { zone: 'pod' }];
+    const controls = {
+      allowed: [...baseAllowed],
+      obstacles: [{ id: 'room-obs' }],
+      mesaTop: undefined,
+      _obstacleIndex: { cached: true },
+    };
+    const interactables = { items: [{ id: 'door-bay' }], add(it) { this.items.push(it); } };
+    const things = new Map([['door-bay', interactables.items[0]]]);
+    const renderer = { shadowMap: { enabled: false, type: 0 } };
+    const pip = { life: null };
+    const intro = { life: null };
+    const dawn = { finale: null };
+    const ui = { _synthRef: null, bindSynth(s) { this._synthRef = s; } };
+
+    let stagedGeoDisposed = 0;
+    let stagedMatDisposed = 0;
+    let stagedTexDisposed = 0;
+    let outside = null;
+    let life = null;
+    let surfaceWorldLoaded = false;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { outside, life } : null),
+      async () => {
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          controls,
+          interactables,
+          things,
+          renderer,
+          stage: async () => {
+            const nextOutside = { group: new THREE.Group(), skyRig: new THREE.Group(), mesaTop: () => 4 };
+            const terrainGeo = new THREE.BoxGeometry(1, 1, 1);
+            const terrainTex = new THREE.DataTexture(new Uint8Array([1, 2, 3, 255]), 1, 1);
+            const terrainMat = new THREE.MeshBasicMaterial({ map: terrainTex });
+            terrainGeo.dispose = () => { stagedGeoDisposed++; };
+            terrainMat.dispose = () => { stagedMatDisposed++; };
+            terrainTex.dispose = () => { stagedTexDisposed++; };
+            nextOutside.group.add(new THREE.Mesh(terrainGeo, terrainMat));
+            scene.add(nextOutside.group, nextOutside.skyRig);
+
+            // Simulate pod.setSurface(nextOutside) adding meshes to existing podSurvey group
+            podSurvey.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshBasicMaterial()));
+            // Simulate props.finish(scene)
+            const nextProps = new THREE.Group();
+            scene.add(nextProps);
+            // Simulate SunShadow mutating renderer.shadowMap
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFShadowMap;
+            // Simulate controls.allowed unshift + push, obstacles push, mesaTop assignment
+            controls.allowed.unshift({ zone: 'ship-cabin' });
+            controls.allowed.push({ zone: 'miningCamp' }, { all: true, zone: 'outdoors' });
+            controls.obstacles.push({ id: 'ship-obs' }, { id: 'mesa-obs' });
+            controls.mesaTop = nextOutside.mesaTop;
+            // Simulate registerSurfaceInteractables
+            const item = { id: 'miningRig' };
+            interactables.add(item);
+            things.set(item.id, item);
+
+            if (attempts === 1) {
+              throw new Error('Simulated mid-mount failure during LivingWorld/toys/interactables');
+            }
+            return { outside: nextOutside, life: { id: 'life' }, synth: { id: 'synth' }, finale: { id: 'finale' } };
+          },
+          publish: (staged) => {
+            ({ outside, life } = staged);
+            pip.life = life;
+            intro.life = life;
+            dawn.finale = staged.finale;
+            ui.bindSynth(staged.synth);
+          },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => {
+            outside = life = null;
+            pip.life = null;
+            intro.life = null;
+            dawn.finale = null;
+            ui.bindSynth(null);
+            surfaceWorldLoaded = false;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Simulated mid-mount failure during LivingWorld\/toys\/interactables/);
+    assert.equal(surfaceWorldLoaded, false, 'Mid-mount failure must keep surfaceWorldLoaded false');
+    assert.equal(outside, null, 'Mid-mount failure must NOT leave outside truthy');
+    assert.deepEqual(scene.children, [podHolo], 'Mid-mount failure must remove staged outside/props from scene');
+    assert.equal(podSurvey.children.length, 0, 'Mid-mount failure must remove pod.setSurface meshes from podSurvey');
+    assert.equal(stagedGeoDisposed, 1, 'Staged terrain geometry must be disposed on rollback');
+    assert.equal(stagedMatDisposed, 1, 'Staged terrain material must be disposed on rollback');
+    assert.equal(stagedTexDisposed, 1, 'Staged terrain texture must be disposed on rollback');
+    assert.deepEqual(controls.allowed, baseAllowed, 'controls.allowed must roll back both unshifted and pushed entries');
+    assert.deepEqual(controls.obstacles, [{ id: 'room-obs' }], 'controls.obstacles must roll back');
+    assert.equal(controls.mesaTop, undefined, 'controls.mesaTop must roll back');
+    assert.equal(controls._obstacleIndex, null, 'controls._obstacleIndex must be invalidated on rollback');
+    assert.deepEqual(interactables.items.map((i) => i.id), ['door-bay'], 'interactables.items must roll back');
+    assert.deepEqual([...things.keys()], ['door-bay'], 'things map must roll back');
+    assert.equal(renderer.shadowMap.enabled, false, 'renderer.shadowMap.enabled must roll back');
+    assert.equal(renderer.shadowMap.type, 0, 'renderer.shadowMap.type must roll back');
+    assert.equal(pip.life, null);
+    assert.equal(intro.life, null);
+    assert.equal(dawn.finale, null);
+    assert.equal(ui._synthRef, null);
+
+    // Retry must NOT bypass load and must succeed with single-copy state.
+    const bundle = await loader();
+    assert.equal(attempts, 2, 'Retry after mid-mount failure must re-run loader');
+    assert.equal(surfaceWorldLoaded, true);
+    assert.ok(bundle.outside && outside === bundle.outside);
+    assert.equal(podSurvey.children.length, 1, 'Retry populates podSurvey once');
+    assert.equal(controls.allowed.length, baseAllowed.length + 3, 'Retry populates controls.allowed once');
+    assert.equal(controls.obstacles.length, 3, 'Retry populates controls.obstacles once');
+    assert.equal(interactables.items.length, 2, 'Retry registers surface interactables once');
+    const cachedBundle = await loader();
+    assert.equal(cachedBundle.outside, bundle.outside, 'Subsequent call after readiness hits cache');
+    assert.equal(attempts, 2, 'Cached call does not re-run loader');
+  }
+
+  // 13c. Post-publish sync() throw must unpublish outside/refs, restore fog/clearScene/compiledRealms,
+  //      and allow a clean retry.
+  {
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x112233, 0.002);
+    const post = {
+      clearScene: new THREE.Color(0x112233),
+      uniforms: { uAtmoColor: { value: new THREE.Color(0x223344) } },
+    };
+    const toon = { uniforms: { uRimColor: { value: new THREE.Color(0x334455) } } };
+    const compiledRealms = new Set(['surface']);
+
+    let outside = null;
+    let surfaceWorldLoaded = false;
+    let shouldFailSync = true;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { outside } : null),
+      async () => {
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          compiledRealms,
+          post,
+          toon,
+          stage: async () => {
+            const nextOutside = { group: new THREE.Group() };
+            scene.add(nextOutside.group);
+            return { outside: nextOutside };
+          },
+          publish: (staged) => { outside = staged.outside; },
+          sync: () => {
+            scene.fog.color.setHex(0xabcdef);
+            post.clearScene.setHex(0xabcdef);
+            post.uniforms.uAtmoColor.value.setHex(0xfedcba);
+            toon.uniforms.uRimColor.value.setHex(0x654321);
+            compiledRealms.delete('surface');
+            if (shouldFailSync) throw new Error('Simulated post-publish surface sync failure');
+          },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => {
+            outside = null;
+            surfaceWorldLoaded = false;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Simulated post-publish surface sync failure/);
+    assert.equal(surfaceWorldLoaded, false, 'Post-publish sync throw must keep surfaceWorldLoaded false');
+    assert.equal(outside, null, 'Post-publish sync throw must unpublish outside');
+    assert.equal(scene.children.length, 0, 'Post-publish sync throw must remove staged scene children');
+    assert.equal(scene.fog.color.getHex(), 0x112233, 'scene.fog.color must roll back');
+    assert.equal(post.clearScene.getHex(), 0x112233, 'post.clearScene must roll back');
+    assert.equal(post.uniforms.uAtmoColor.value.getHex(), 0x223344, 'post uAtmoColor must roll back');
+    assert.equal(toon.uniforms.uRimColor.value.getHex(), 0x334455, 'toon uRimColor must roll back');
+    assert.ok(compiledRealms.has('surface'), 'compiledRealms must roll back');
+
+    shouldFailSync = false;
+    const bundle = await loader();
+    assert.equal(attempts, 2);
+    assert.equal(surfaceWorldLoaded, true);
+    assert.ok(bundle.outside && outside === bundle.outside);
+  }
+
+  // 13d. If rollback itself throws, fail closed terminally with explicit reload guidance and never return partial world.
+  {
+    const scene = new THREE.Scene();
+    let surfaceWorldLoaded = false;
+    let surfaceWorldTerminalError = null;
+    let attempts = 0;
+
+    const loader = createLazyLoader(
+      () => (surfaceWorldLoaded ? { ready: true } : null),
+      async () => {
+        if (surfaceWorldTerminalError) throw surfaceWorldTerminalError;
+        attempts++;
+        return runStagedSurfaceWorldMount({
+          scene,
+          stage: async () => ({ ok: true }),
+          publish: () => {},
+          sync: () => { throw new Error('surface sync exploded'); },
+          markReady: () => { surfaceWorldLoaded = true; },
+          unpublish: () => { throw new Error('surface unpublish exploded'); },
+          onTerminalRollbackError: (terminalErr) => {
+            surfaceWorldLoaded = false;
+            surfaceWorldTerminalError = terminalErr;
+          },
+        });
+      },
+    );
+
+    await assert.rejects(loader(), /Reload Vibes to try again/);
+    assert.equal(surfaceWorldLoaded, false);
+    assert.ok(surfaceWorldTerminalError instanceof Error);
+    await assert.rejects(loader(), /Reload Vibes to try again/);
+    assert.equal(attempts, 1, 'Terminal rollback error must fail closed without re-running mount');
+  }
+
+  console.log('PASS: runStagedSurfaceWorldMount handles buildOutside failure, mid-mount failure, post-publish sync throw, and terminal rollback failure');
 }

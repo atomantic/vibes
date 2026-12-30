@@ -108,6 +108,7 @@ let signalTint = () => 0xff9ce9;
 let lastLightMod = null;
 let swRecovery = null;
 let hangarPreloaded = false, exteriorTriggered = false, exteriorLoaded = false, exteriorTerminalError = null;
+let surfaceWorldLoaded = false, surfaceWorldTerminalError = null;
 let pendingActionGen = 0;
 const beginPendingAction = () => ++pendingActionGen;
 const isCurrentAction = (gen) => gen === pendingActionGen;
@@ -2701,12 +2702,245 @@ function ensureExterior() {
   return exteriorLoader();
 }
 
+async function runStagedSurfaceWorldMount({
+  scene: targetScene,
+  controls: targetControls = null,
+  interactables: targetInteractables = null,
+  things: targetThings = null,
+  preservedObjects = [],
+  sharedMaterials = [],
+  sharedTextures = [],
+  compiledRealms: targetCompiledRealms = null,
+  lightPool: targetLightPool = null,
+  renderer: targetRenderer = null,
+  post: targetPost = null,
+  toon: targetToon = null,
+  stage,
+  publish,
+  sync,
+  markReady,
+  unpublish,
+  onTerminalRollbackError,
+}) {
+  const MATERIAL_TEXTURE_KEYS = [
+    'map', 'alphaMap', 'aoMap', 'bumpMap', 'displacementMap', 'emissiveMap',
+    'envMap', 'gradientMap', 'lightMap', 'metalnessMap', 'normalMap',
+    'roughnessMap', 'specularMap',
+  ];
+  const prevGeos = new Set();
+  const prevMats = new Set();
+  const prevTexs = new Set(sharedTextures.filter(Boolean));
+  const collectMaterial = (mat) => {
+    if (!mat || typeof mat !== 'object') return;
+    if (Array.isArray(mat)) { for (const m of mat) collectMaterial(m); return; }
+    if (prevMats.has(mat)) return;
+    prevMats.add(mat);
+    for (const k of MATERIAL_TEXTURE_KEYS) {
+      const tex = mat[k];
+      if (tex?.isTexture) prevTexs.add(tex);
+    }
+    if (mat.uniforms) {
+      for (const u of Object.values(mat.uniforms)) {
+        if (u?.value?.isTexture) prevTexs.add(u.value);
+      }
+    }
+  };
+  const collectSubtree = (root) => {
+    if (!root) return;
+    const visit = (obj) => {
+      if (obj.geometry) prevGeos.add(obj.geometry);
+      if (obj.material) collectMaterial(obj.material);
+      if (obj.shadow?.map) prevTexs.add(obj.shadow.map);
+      if (Array.isArray(obj.children)) {
+        for (const ch of obj.children) visit(ch);
+      }
+    };
+    visit(root);
+  };
+  for (const m of sharedMaterials) collectMaterial(m);
+  const existingChildrenByNode = new Map();
+  const existingNodeState = new Map();
+  const snapshotTree = (node) => {
+    if (!node || existingChildrenByNode.has(node)) return;
+    existingChildrenByNode.set(node, new Set(node.children ?? []));
+    existingNodeState.set(node, {
+      position: node.position?.clone?.() ?? null,
+      quaternion: node.quaternion?.clone?.() ?? null,
+      rotationOrder: node.rotation?.order ?? null,
+      scale: node.scale?.clone?.() ?? null,
+      visible: typeof node.visible === 'boolean' ? node.visible : undefined,
+    });
+    for (const ch of node.children ?? []) snapshotTree(ch);
+  };
+  snapshotTree(targetScene);
+  collectSubtree(targetScene);
+  const preservedParents = [];
+  for (const obj of preservedObjects) {
+    if (!obj) continue;
+    preservedParents.push([obj, obj.parent ?? null]);
+    snapshotTree(obj);
+    collectSubtree(obj);
+  }
+  const prevAllowed = targetControls?.allowed ? [...targetControls.allowed] : null;
+  const prevObstaclesLen = targetControls?.obstacles ? targetControls.obstacles.length : 0;
+  const prevMesaTop = targetControls ? targetControls.mesaTop : undefined;
+  const prevInteractablesLen = targetInteractables ? targetInteractables.items.length : 0;
+  const prevThingsKeys = targetThings ? new Set(targetThings.keys()) : null;
+  const prevCompiledRealms = targetCompiledRealms ? new Set(targetCompiledRealms) : null;
+  const prevLightDescriptors = targetLightPool?.descriptors ? new Set(targetLightPool.descriptors) : null;
+  const prevShadowMapEnabled = targetRenderer?.shadowMap?.enabled;
+  const prevShadowMapType = targetRenderer?.shadowMap?.type;
+  const prevFogColor = targetScene?.fog?.color?.clone?.() ?? null;
+  const prevClearScene = targetPost?.clearScene?.clone?.() ?? null;
+  const prevAtmoColor = targetPost?.uniforms?.uAtmoColor?.value?.clone?.() ?? null;
+  const prevRimColor = targetToon?.uniforms?.uRimColor?.value?.clone?.() ?? null;
+
+  const disposeSubtree = (root, disposedGeos, disposedMats, disposedTexs) => {
+    if (!root) return;
+    const disposeMaterial = (mat) => {
+      if (!mat || typeof mat !== 'object') return;
+      if (Array.isArray(mat)) { for (const m of mat) disposeMaterial(m); return; }
+      if (prevMats.has(mat) || disposedMats.has(mat)) return;
+      disposedMats.add(mat);
+      for (const k of MATERIAL_TEXTURE_KEYS) {
+        const tex = mat[k];
+        if (tex?.isTexture && !prevTexs.has(tex) && !disposedTexs.has(tex)) {
+          disposedTexs.add(tex);
+          tex.dispose?.();
+        }
+      }
+      if (mat.uniforms) {
+        for (const u of Object.values(mat.uniforms)) {
+          const tex = u?.value;
+          if (tex?.isTexture && !prevTexs.has(tex) && !disposedTexs.has(tex)) {
+            disposedTexs.add(tex);
+            tex.dispose?.();
+          }
+        }
+      }
+      mat.dispose?.();
+    };
+    const visit = (obj) => {
+      if (obj.geometry && !prevGeos.has(obj.geometry) && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose?.();
+      }
+      if (obj.material) disposeMaterial(obj.material);
+      if (obj.shadow?.map && !prevTexs.has(obj.shadow.map) && !disposedTexs.has(obj.shadow.map)) {
+        disposedTexs.add(obj.shadow.map);
+        obj.shadow.map.dispose?.();
+      }
+      if (Array.isArray(obj.children)) {
+        for (const ch of obj.children) visit(ch);
+      }
+    };
+    visit(root);
+  };
+
+  const rollback = () => {
+    unpublish?.();
+    for (const [obj, origParent] of preservedParents) {
+      if (obj.parent !== origParent) {
+        if (obj.parent) obj.parent.remove(obj);
+        if (origParent) origParent.add(obj);
+      }
+    }
+    const removedRoots = [];
+    for (const [node, prevSet] of existingChildrenByNode) {
+      if (!Array.isArray(node.children)) continue;
+      for (const child of [...node.children]) {
+        if (!prevSet.has(child)) {
+          node.remove(child);
+          removedRoots.push(child);
+        }
+      }
+    }
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    const disposedTexs = new Set();
+    for (const root of removedRoots) disposeSubtree(root, disposedGeos, disposedMats, disposedTexs);
+    for (const [node, snap] of existingNodeState) {
+      if (snap.position && node.position?.copy) node.position.copy(snap.position);
+      if (snap.rotationOrder && node.rotation) node.rotation.order = snap.rotationOrder;
+      if (snap.quaternion && node.quaternion?.copy) node.quaternion.copy(snap.quaternion);
+      if (snap.scale && node.scale?.copy) node.scale.copy(snap.scale);
+      if (snap.visible !== undefined) node.visible = snap.visible;
+    }
+    for (const [node] of existingNodeState) {
+      if (!node.parent && typeof node.updateMatrixWorld === 'function') node.updateMatrixWorld(true);
+    }
+    if (targetControls?.allowed && prevAllowed) {
+      targetControls.allowed.splice(0, targetControls.allowed.length, ...prevAllowed);
+    }
+    if (targetControls?.obstacles) {
+      targetControls.obstacles.length = prevObstaclesLen;
+      targetControls._obstacleIndex = null;
+    }
+    if (targetControls) {
+      if (prevMesaTop === undefined) delete targetControls.mesaTop;
+      else targetControls.mesaTop = prevMesaTop;
+    }
+    if (targetInteractables) targetInteractables.items.length = prevInteractablesLen;
+    if (targetThings && prevThingsKeys) {
+      for (const key of [...targetThings.keys()]) {
+        if (!prevThingsKeys.has(key)) targetThings.delete(key);
+      }
+    }
+    if (targetCompiledRealms && prevCompiledRealms) {
+      targetCompiledRealms.clear();
+      for (const k of prevCompiledRealms) targetCompiledRealms.add(k);
+    }
+    if (targetLightPool?.descriptors && prevLightDescriptors) {
+      for (const desc of [...targetLightPool.descriptors]) {
+        if (!prevLightDescriptors.has(desc)) targetLightPool.unregister?.(desc);
+      }
+    }
+    if (targetRenderer?.shadowMap) {
+      if (prevShadowMapEnabled !== undefined) targetRenderer.shadowMap.enabled = prevShadowMapEnabled;
+      if (prevShadowMapType !== undefined) targetRenderer.shadowMap.type = prevShadowMapType;
+    }
+    if (prevFogColor && targetScene?.fog?.color?.copy) targetScene.fog.color.copy(prevFogColor);
+    if (prevClearScene && targetPost?.clearScene?.copy) targetPost.clearScene.copy(prevClearScene);
+    if (prevAtmoColor && targetPost?.uniforms?.uAtmoColor?.value?.copy) {
+      targetPost.uniforms.uAtmoColor.value.copy(prevAtmoColor);
+    }
+    if (prevRimColor && targetToon?.uniforms?.uRimColor?.value?.copy) {
+      targetToon.uniforms.uRimColor.value.copy(prevRimColor);
+    }
+  };
+
+  try {
+    const staged = await stage();
+    if (!staged) {
+      rollback();
+      return null;
+    }
+    publish(staged);
+    sync?.(staged);
+    markReady?.(staged);
+    return staged;
+  } catch (err) {
+    try {
+      rollback();
+    } catch (rollbackErr) {
+      const terminalErr = new Error(
+        `Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again. (${rollbackErr?.message || rollbackErr})`,
+        { cause: rollbackErr },
+      );
+      onTerminalRollbackError?.(terminalErr, err);
+      throw terminalErr;
+    }
+    throw err;
+  }
+}
+
 const surfaceWorldBundle = () => ({
   ship, roverParts, outside, propsGroup, life, orbs, circuit, echoShards, finale, synth, sunShadow,
 });
 const surfaceWorldLoader = createModuleLoader(
-  () => (outside ? surfaceWorldBundle() : null),
+  () => (surfaceWorldLoaded ? surfaceWorldBundle() : null),
   async () => {
+    if (surfaceWorldTerminalError) throw surfaceWorldTerminalError;
     const [
       { buildOutside, buildStars, groundHeight: nextGroundHeight },
       { signalTint: nextSignalTint },
@@ -2723,170 +2957,258 @@ const surfaceWorldLoader = createModuleLoader(
       import('./toys.js'),
     ]);
     if (faulted) return null;
-    groundHeight = nextGroundHeight;
-    signalTint = nextSignalTint;
+    const prevGroundHeight = groundHeight;
+    const prevSignalTint = signalTint;
+    const prevTerrainAtFn = terrainAtFn;
+    const prevSurfaceAtFn = surfaceAtFn;
+    const prevPipLife = pip ? pip.life : null;
+    const prevIntroLife = intro ? intro.life : null;
+    const prevDawnFinale = dawn ? dawn.finale : null;
+    const prevSynth = synth ?? null;
 
-    ship = buildShip(scene, {
-      builder: new Builder({ asyncInk: true }),
-      mats,
-      toon,
-      rng: rng(2024),
-      screens,
-      shipClass: settings.shipClass,
-      shipTheme: settings.shipTheme,
+    const mounted = await runStagedSurfaceWorldMount({
+      scene,
+      controls,
+      interactables,
+      things,
+      preservedObjects: [starship?.interior],
+      sharedMaterials: Object.values(mats ?? {}),
+      sharedTextures: [toon?.gradientMap],
+      compiledRealms,
       lightPool,
-    }, new THREE.Vector3(PAD.x, PAD.top + 1.3, PAD.z));
-    roverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
+      renderer,
+      post,
+      toon,
+      stage: async () => {
+        const nextShip = buildShip(scene, {
+          builder: new Builder({ asyncInk: true }),
+          mats,
+          toon,
+          rng: rng(2024),
+          screens,
+          shipClass: settings.shipClass,
+          shipTheme: settings.shipTheme,
+          lightPool,
+        }, new THREE.Vector3(PAD.x, PAD.top + 1.3, PAD.z));
+        const nextRoverParts = buildRover(scene, mats, new THREE.Vector3(8, -2.25, -22), { lightPool });
 
-    const props = new Builder({ asyncInk: true });
-    outside = await buildOutside(scene, { mats, rng: rng(4242), props });
-    if (faulted) return null;
-    pod?.setSurface(outside);
-    propsGroup = props.finish(scene);
-    outside.skyRig.add(buildStars(rng(55)));
+        const props = new Builder({ asyncInk: true });
+        const nextOutside = await buildOutside(scene, { mats, rng: rng(4242), props });
+        if (faulted) return null;
+        pod?.setSurface(nextOutside);
+        const nextPropsGroup = props.finish(scene);
+        nextOutside.skyRig.add(buildStars(rng(55)));
 
-    life = new LivingWorld(scene, { mats, reducedMotion, outside, pod, starship: starship ?? null, skyRig: outside.skyRig, rng: rng(8080) });
-    if (starship && life.aboardGroup) starship.interior.add(life.aboardGroup);
-    orbs = new GravOrbSystem(scene, starship?.interior ?? null, {
-      // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
-      camp: { x: outside.camp.x, y: outside.camp.y, z: outside.camp.z },
-      groundHeight,
-      onBounce: (o, vol) => sound?.play('orbBounce', { at: o.worldPos, gain: 0.55 * vol, pitch: 0.9 + Math.random() * 0.25 }),
-      onScore: (orb, streak, golden) => {
-        const res = codex.recordOrbGoal(streak, golden);
-        // A golden bonus window — the break in the chain earned a triple-point
-        // goal. Its own fanfare and toast, in place of the goal/cascade/dynasty
-        // rewards (and it is a distinct record, not a long streak).
-        if (golden) {
-          sound?.play('solar', { gain: 0.95, pitch: 1 + Math.min(Math.max(0, streak - 1) * 0.03, 0.25) });
-          ui.showToast('GOLDEN GOAL!', `Triple-point bonus · Score ${res.score} · Best ${res.best} · Golden ×${codex.goldenGoals}${res.isBest ? ' · NEW BEST!' : ''}`, 'amber');
-          return;
-        }
-        // A long streak earns its own distinct cascade fanfare (brighter the longer
-        // the chain) in place of the quick goalScore arpeggio.
-        if (streak >= 6) {
-          sound?.play('dynasty', { gain: 0.95, pitch: 1 + Math.min((streak - 6) * 0.05, 0.35) });
-          ui.showToast(`GRAV-ORB DYNASTY ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
-        } else if (streak >= 3) {
-          sound?.play('streak', { gain: 0.9, pitch: 1 + Math.min((streak - 3) * 0.06, 0.4) });
-          ui.showToast(`GRAV-ORB STREAK ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
-        } else if (res.isBest) {
-          // A plain goal that sets a new best score — the orb's own record moment,
-          // in place of the quick goalScore arpeggio.
-          sound?.play('orbBest', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
-          const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
-          ui.showToast('NEW GRAV-ORB RECORD!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'cyan');
-        } else {
-          sound?.play('goalScore', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
-          const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
-          ui.showToast('GRAV-ORB GOAL!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'amber');
-        }
-      },
-    });
-    circuit = new RoverCircuit(scene, groundHeight, {
-      onGate: (idx, total, isStart) => {
-        sound?.play('gate', { gain: 0.75, pitch: 0.9 + idx * 0.1 });
-        if (isStart) ui.showToast('ROVER CIRCUIT STARTED', `Race through all ${total} glowing apron gates!`, 'cyan');
-      },
-      onLapComplete: (sec) => {
-        const res = codex.recordRoverLap(sec);
-        circuit.bestSec = res.best;
-        // A medal ceremony — the first lap to earn a tier — is the headliner:
-        // it replaces the record fanfare and is its own toast. Ordinary record
-        // laps keep the sparkling new-record fanfare; a plain completed lap keeps
-        // the quick goal cue.
-        if (res.isNewMedal && res.medal) {
-          sound?.play('medal', { gain: 0.95, pitch: res.medal.id === 'gold' ? 1.25 : res.medal.id === 'silver' ? 1.1 : 1.0 });
-          ui.showToast(
-            `NEW CIRCUIT MEDAL — ${res.medal.label}!`,
-            `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s`,
-            'cyan',
+        const nextLife = new LivingWorld(scene, {
+          mats, reducedMotion, outside: nextOutside, pod, starship: starship ?? null, skyRig: nextOutside.skyRig, rng: rng(8080),
+        });
+        if (starship && nextLife.aboardGroup) starship.interior.add(nextLife.aboardGroup);
+        const nextOrbs = new GravOrbSystem(scene, starship?.interior ?? null, {
+          // Mining Camp 04's clear apron region — an extra Striker toy outside the station.
+          camp: { x: nextOutside.camp.x, y: nextOutside.camp.y, z: nextOutside.camp.z },
+          groundHeight: nextGroundHeight,
+          onBounce: (o, vol) => sound?.play('orbBounce', { at: o.worldPos, gain: 0.55 * vol, pitch: 0.9 + Math.random() * 0.25 }),
+          onScore: (orb, streak, golden) => {
+            const res = codex.recordOrbGoal(streak, golden);
+            // A golden bonus window — the break in the chain earned a triple-point
+            // goal. Its own fanfare and toast, in place of the goal/cascade/dynasty
+            // rewards (and it is a distinct record, not a long streak).
+            if (golden) {
+              sound?.play('solar', { gain: 0.95, pitch: 1 + Math.min(Math.max(0, streak - 1) * 0.03, 0.25) });
+              ui.showToast('GOLDEN GOAL!', `Triple-point bonus · Score ${res.score} · Best ${res.best} · Golden ×${codex.goldenGoals}${res.isBest ? ' · NEW BEST!' : ''}`, 'amber');
+              return;
+            }
+            // A long streak earns its own distinct cascade fanfare (brighter the longer
+            // the chain) in place of the quick goalScore arpeggio.
+            if (streak >= 6) {
+              sound?.play('dynasty', { gain: 0.95, pitch: 1 + Math.min((streak - 6) * 0.05, 0.35) });
+              ui.showToast(`GRAV-ORB DYNASTY ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
+            } else if (streak >= 3) {
+              sound?.play('streak', { gain: 0.9, pitch: 1 + Math.min((streak - 3) * 0.06, 0.4) });
+              ui.showToast(`GRAV-ORB STREAK ×${streak}!`, `Score ${res.score} · Personal Best: ${res.best} · Best Streak: ×${res.bestStreak}`, 'cyan');
+            } else if (res.isBest) {
+              // A plain goal that sets a new best score — the orb's own record moment,
+              // in place of the quick goalScore arpeggio.
+              sound?.play('orbBest', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
+              const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
+              ui.showToast('NEW GRAV-ORB RECORD!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'cyan');
+            } else {
+              sound?.play('goalScore', { gain: 0.9, pitch: 1 + Math.min((streak - 1) * 0.05, 0.35) });
+              const streakBit = streak >= 2 ? ` · Streak ×${streak}` : '';
+              ui.showToast('GRAV-ORB GOAL!', `Score ${res.score} · Personal Best: ${res.best}${streakBit}${res.bestStreak > 1 ? ` · Best Streak: ×${res.bestStreak}` : ''}`, 'amber');
+            }
+          },
+        });
+        const nextCircuit = new RoverCircuit(scene, nextGroundHeight, {
+          onGate: (idx, total, isStart) => {
+            sound?.play('gate', { gain: 0.75, pitch: 0.9 + idx * 0.1 });
+            if (isStart) ui.showToast('ROVER CIRCUIT STARTED', `Race through all ${total} glowing apron gates!`, 'cyan');
+          },
+          onLapComplete: (sec) => {
+            const res = codex.recordRoverLap(sec);
+            circuit.bestSec = res.best;
+            // A medal ceremony — the first lap to earn a tier — is the headliner:
+            // it replaces the record fanfare and is its own toast. Ordinary record
+            // laps keep the sparkling new-record fanfare; a plain completed lap keeps
+            // the quick goal cue.
+            if (res.isNewMedal && res.medal) {
+              sound?.play('medal', { gain: 0.95, pitch: res.medal.id === 'gold' ? 1.25 : res.medal.id === 'silver' ? 1.1 : 1.0 });
+              ui.showToast(
+                `NEW CIRCUIT MEDAL — ${res.medal.label}!`,
+                `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s`,
+                'cyan',
+              );
+              return;
+            }
+            const medalBit = res.medal ? ` · ${res.medal.label}` : '';
+            if (res.isBest) sound?.play('newRecord', { gain: 0.9 });
+            else sound?.play('goalScore', { gain: 0.95 });
+            ui.showToast(
+              res.isBest ? 'NEW ROVER CIRCUIT RECORD!' : 'ROVER CIRCUIT COMPLETE',
+              `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s${medalBit}`,
+              'amber',
+            );
+          },
+        });
+        const nextEchoShards = new EchoShardSystem(scene, {
+          onCollect: (shard) => {
+            const res = codex.recordEchoShard(shard.id);
+            if (!res.isNew) return;
+            sound?.play('shard', { gain: 0.9, freq: CRYSTAL_HZ[shard.speciesIdx % CRYSTAL_HZ.length] });
+            if (res.count === 5) pip?.react('echoAll');
+            ui.showToast(
+              'ECHO SHARD RECOVERED',
+              `${CRYSTAL_TYPES[shard.speciesIdx % CRYSTAL_TYPES.length].name} · ${res.count}/5 recovered${res.count === 5 ? ' · BELT SWEPT CLEAN!' : ''}`,
+              'cyan',
+            );
+          },
+        });
+        const nextFinale = new HarmonicFinale(scene, nextOutside.skyRig);
+        const nextSynth = new HarmonicSynth({
+          sound,
+          codex,
+          onCalibrated: () => {
+            screenMgr.markAllDirty();
+            refreshProgress();
+            ui.showToast('CHOIR CALIBRATION COMPLETE', 'Harmonic Array locked at 100% — Serath resonance ready!', 'amber');
+          },
+          onState: (ev) => ui.updateSynthUI(ev),
+        });
+
+        const nextSunShadow = new SunShadow(renderer, nextOutside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
+        const nextDynamicShadowCasters = createDynamicCasterTracker([
+          nextRoverParts.group,
+          nextShip.group,
+          ...room.doors.filter((d) => d.exterior).map((d) => d.mesh),
+        ]);
+        for (const root of [nextPropsGroup, nextOutside.group, nextShip.group, nextRoverParts.group]) SunShadow.mark(root);
+        nextOutside.ground.castShadow = false;
+
+        // The impact apron slopes up from the plains. Walkers and vehicles can
+        // cross it to reach the recorder between the two halves of the Albatross.
+        const nextTerrainAt = (x, z) => Math.max(nextGroundHeight(x, z), biomes?.wreckFloor.span(x, z)?.y1 ?? -Infinity);
+        const nextSurfaceAt = (x, z) => Math.max(nextTerrainAt(x, z), nextOutside.mesaTop(x, z) ?? -Infinity);
+
+        if (controls) {
+          controls.allowed.unshift(...nextShip.allowed);
+          controls.allowed.push(
+            { x: nextOutside.camp.x, z: nextOutside.camp.z, r: 22, y: (x, z) => nextGroundHeight(x, z), zone: 'miningCamp', surface: 'pad' },
+            { all: true, y: nextTerrainAt, zone: 'outdoors', surface: 'dust' },
           );
-          return;
+          controls.obstacles.push(...nextShip.obstacles, nextRoverParts.obstacle, ...nextOutside.blockers);
+          controls._obstacleIndex = null;
+          controls.mesaTop = nextOutside.mesaTop;
         }
-        const medalBit = res.medal ? ` · ${res.medal.label}` : '';
-        if (res.isBest) sound?.play('newRecord', { gain: 0.9 });
-        else sound?.play('goalScore', { gain: 0.95 });
-        ui.showToast(
-          res.isBest ? 'NEW ROVER CIRCUIT RECORD!' : 'ROVER CIRCUIT COMPLETE',
-          `Lap time ${sec.toFixed(2)}s · Best: ${res.best.toFixed(2)}s${medalBit}`,
-          'amber',
-        );
+
+        registerSurfaceInteractables({
+          outside: nextOutside,
+          life: nextLife,
+          orbs: nextOrbs,
+          roverParts: nextRoverParts,
+          ship: nextShip,
+        });
+
+        return {
+          groundHeight: nextGroundHeight,
+          signalTint: nextSignalTint,
+          terrainAtFn: nextTerrainAt,
+          surfaceAtFn: nextSurfaceAt,
+          ship: nextShip,
+          roverParts: nextRoverParts,
+          outside: nextOutside,
+          propsGroup: nextPropsGroup,
+          life: nextLife,
+          orbs: nextOrbs,
+          circuit: nextCircuit,
+          echoShards: nextEchoShards,
+          finale: nextFinale,
+          synth: nextSynth,
+          sunShadow: nextSunShadow,
+          dynamicShadowCasters: nextDynamicShadowCasters,
+        };
       },
-    });
-    echoShards = new EchoShardSystem(scene, {
-      onCollect: (shard) => {
-        const res = codex.recordEchoShard(shard.id);
-        if (!res.isNew) return;
-        sound?.play('shard', { gain: 0.9, freq: CRYSTAL_HZ[shard.speciesIdx % CRYSTAL_HZ.length] });
-        if (res.count === 5) pip?.react('echoAll');
-        ui.showToast(
-          'ECHO SHARD RECOVERED',
-          `${CRYSTAL_TYPES[shard.speciesIdx % CRYSTAL_TYPES.length].name} · ${res.count}/5 recovered${res.count === 5 ? ' · BELT SWEPT CLEAN!' : ''}`,
-          'cyan',
-        );
+      publish: (staged) => {
+        ({
+          groundHeight,
+          signalTint,
+          terrainAtFn,
+          surfaceAtFn,
+          ship,
+          roverParts,
+          outside,
+          propsGroup,
+          life,
+          orbs,
+          circuit,
+          echoShards,
+          finale,
+          synth,
+          sunShadow,
+          dynamicShadowCasters,
+        } = staged);
+        ui?.bindSynth(synth);
+        if (pip) pip.life = life;
+        if (intro) intro.life = life;
+        if (dawn) dawn.finale = finale;
       },
-    });
-    finale = new HarmonicFinale(scene, outside.skyRig);
-    synth = new HarmonicSynth({
-      sound,
-      codex,
-      onCalibrated: () => {
-        screenMgr.markAllDirty();
+      sync: () => {
+        sunShadow.setEnabled(settings.shadows);
+        applyShipClass(settings.shipClass, { notify: false, load: false });
+        outside.setSpace(0);
+        const horizon = applySky();
+        if (horizon) {
+          scene.fog.color.copy(horizon);
+          post.clearScene.copy(horizon);
+        }
+        outside.skyRig.position.copy(camera.position);
+        syncWorldFromCodex();
         refreshProgress();
-        ui.showToast('CHOIR CALIBRATION COMPLETE', 'Harmonic Array locked at 100% — Serath resonance ready!', 'amber');
+        if (bootCompiled && post) {
+          compiledRealms.delete('surface');
+          setRealm(camera.position.y);
+        }
       },
-      onState: (ev) => ui.updateSynthUI(ev),
+      markReady: () => {
+        surfaceWorldLoaded = true;
+      },
+      unpublish: () => {
+        ship = roverParts = outside = propsGroup = life = orbs = circuit = echoShards = finale = synth = sunShadow = dynamicShadowCasters = null;
+        groundHeight = prevGroundHeight;
+        signalTint = prevSignalTint;
+        terrainAtFn = prevTerrainAtFn;
+        surfaceAtFn = prevSurfaceAtFn;
+        ui?.bindSynth?.(prevSynth);
+        if (pip) pip.life = prevPipLife;
+        if (intro) intro.life = prevIntroLife;
+        if (dawn) dawn.finale = prevDawnFinale;
+        surfaceWorldLoaded = false;
+      },
+      onTerminalRollbackError: (terminalErr) => {
+        surfaceWorldLoaded = false;
+        surfaceWorldTerminalError = terminalErr;
+      },
     });
-    ui?.bindSynth(synth);
-
-    sunShadow = new SunShadow(renderer, outside.sun, { size: isTouch ? 1024 : 2048, every: isTouch ? 3 : 2 });
-    dynamicShadowCasters = createDynamicCasterTracker([
-      roverParts.group,
-      ship.group,
-      ...room.doors.filter((d) => d.exterior).map((d) => d.mesh),
-    ]);
-    for (const root of [propsGroup, outside.group, ship.group, roverParts.group]) SunShadow.mark(root);
-    outside.ground.castShadow = false;
-
-    // The impact apron slopes up from the plains. Walkers and vehicles can
-    // cross it to reach the recorder between the two halves of the Albatross.
-    const terrainAt = (x, z) => Math.max(groundHeight(x, z), biomes?.wreckFloor.span(x, z)?.y1 ?? -Infinity);
-    const surfaceAt = (x, z) => Math.max(terrainAt(x, z), outside.mesaTop(x, z) ?? -Infinity);
-    terrainAtFn = terrainAt;
-    surfaceAtFn = surfaceAt;
-
-    if (pip) pip.life = life;
-    if (intro) intro.life = life;
-    if (dawn) dawn.finale = finale;
-    if (controls) {
-      controls.allowed.unshift(...ship.allowed);
-      controls.allowed.push(
-        { x: outside.camp.x, z: outside.camp.z, r: 22, y: (x, z) => groundHeight(x, z), zone: 'miningCamp', surface: 'pad' },
-        { all: true, y: terrainAtFn, zone: 'outdoors', surface: 'dust' },
-      );
-      controls.obstacles.push(...ship.obstacles, roverParts.obstacle, ...outside.blockers);
-      controls._obstacleIndex = null;
-      controls.mesaTop = outside.mesaTop;
-    }
-
-    registerSurfaceInteractables();
-    sunShadow.setEnabled(settings.shadows);
-    applyShipClass(settings.shipClass, { notify: false, load: false });
-    outside.setSpace(0);
-    const horizon = applySky();
-    if (horizon) {
-      scene.fog.color.copy(horizon);
-      post.clearScene.copy(horizon);
-    }
-    outside.skyRig.position.copy(camera.position);
-    syncWorldFromCodex();
-    refreshProgress();
-
-    if (bootCompiled && post) {
-      compiledRealms.delete('surface');
-      setRealm(camera.position.y);
-    }
+    if (!mounted) return null;
     if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
     return surfaceWorldBundle();
   },
@@ -3210,13 +3532,17 @@ function startOperation() {
         ui.setHint(hintText());
         return finishOp(gen);
       };
-      if (gear && outside) return startFresh();
-      if (!outside) {
+      if (gear && surfaceWorldLoaded) return startFresh();
+      if (!surfaceWorldLoaded) {
         try {
           await ensureSurfaceWorld();
         } catch (err) {
           console.warn('Could not load surface world for Last Light:', err);
-          if (isCurrentAction(gen)) ui.flash('Could not load surface world — try again.');
+          if (isCurrentAction(gen)) {
+            ui.flash(surfaceWorldTerminalError
+              ? 'Surface world failed to initialize — reload Vibes to try again.'
+              : 'Could not load surface world — try again.');
+          }
           return;
         }
       }
@@ -3323,13 +3649,15 @@ async function runStartExpedition(kind) {
   if (positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
-  if (!outside) {
+  if (!surfaceWorldLoaded) {
     try {
       await ensureSurfaceWorld();
     } catch (err) {
       console.warn('Could not load surface world:', err);
       if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
-      ui.flash('Could not load surface world — try again.');
+      ui.flash(surfaceWorldTerminalError
+        ? 'Surface world failed to initialize — reload Vibes to try again.'
+        : 'Could not load surface world — try again.');
       return false;
     }
     if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
@@ -4415,8 +4743,14 @@ function registerWorldInteractables() {
   // 18c. Serath Signal Bell registers lazily in ensureOrbital().
 }
 
-function registerSurfaceInteractables() {
-  if (!interactables || !outside || !life || !orbs || !roverParts || !ship) return;
+function registerSurfaceInteractables({
+  outside: targetOutside = outside,
+  life: targetLife = life,
+  orbs: targetOrbs = orbs,
+  roverParts: targetRoverParts = roverParts,
+  ship: targetShip = ship,
+} = {}) {
+  if (!interactables || !targetOutside || !targetLife || !targetOrbs || !targetRoverParts || !targetShip) return;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -4425,7 +4759,7 @@ function registerSurfaceInteractables() {
   // 4. Mining Camp 04 Deep-Core Extractor Toggle
   addItem({
     id: 'miningRig',
-    pos: new THREE.Vector3(outside.camp.x, outside.camp.y + 2.4, outside.camp.z),
+    pos: new THREE.Vector3(targetOutside.camp.x, targetOutside.camp.y + 2.4, targetOutside.camp.z),
     radius: 3.4, maxDist: 16.0, realm: 'surface', modes: ['walk', 'drive'],
     label: 'TOGGLE DEEP-CORE EXTRACTOR', action: 'RIG',
     onInteract: () => {
@@ -4438,7 +4772,7 @@ function registerSurfaceInteractables() {
   });
 
   // 5. All Serath Crystal Clusters (Interactive Field Sampling!)
-  for (const c of outside.crystals) {
+  for (const c of targetOutside.crystals) {
     addItem({
       id: `crystal-${c.index}`,
       pos: new THREE.Vector3(c.x, c.y + 1.4, c.z),
@@ -4476,7 +4810,7 @@ function registerSurfaceInteractables() {
   }
 
   // 5a. The surface landmarks (src/landmarks.js)
-  for (const lm of outside.landmarks) {
+  for (const lm of targetOutside.landmarks) {
     const it = lm.interact;
     const at = landmarkPoint(lm);
     addItem({
@@ -4500,7 +4834,7 @@ function registerSurfaceInteractables() {
   }
 
   // 6. Autonomous Drones (PIP-1, TERN-2, GULL-3)
-  for (const d of life.drones) {
+  for (const d of targetLife.drones) {
     addItem({
       id: `drone-${d.id}`,
       pos: () => d.worldPos,
@@ -4522,7 +4856,7 @@ function registerSurfaceInteractables() {
   }
 
   // 18. Playable Harmonic Grav-Orbs (Kestrel Bay, Shearwater Concourse & Mining Camp 04)
-  for (const orb of orbs.orbs) {
+  for (const orb of targetOrbs.orbs) {
     addItem({
       id: orb.id,
       pos: () => orb.worldPos,
