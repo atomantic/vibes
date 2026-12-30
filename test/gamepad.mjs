@@ -760,11 +760,21 @@ for (const tool of [false, true]) {
 }
 
 {
-  const tabs = [0, 1, 2].map((i) => el('pack' + i, { getAttribute: () => i === 0 ? 'true' : 'false' }));
-  dom({ modal: box('packModal', tabs) });
+  let selectedIdx = 0;
+  const tabs = [0, 1, 2].map((i) => el('pack' + i, {
+    getAttribute: () => (i === selectedIdx ? 'true' : 'false'),
+    onclick() { selectedIdx = i; },
+  }));
+  const packModal = box('packModal', tabs);
+  packModal.querySelector = (sel) => (sel.includes('aria-selected="true"') ? tabs[selectedIdx] : packModal.scroller);
+  dom({ modal: packModal });
+  tabs[0].focus();
   const r = rig({ modal: true });
-  r.hold(4); r.step(); r.hold(5); r.step();
-  assert.deepEqual(tabs.map((t) => t.clicks), [0, 1, 1], 'bumpers wrap through pack tabs');
+  r.hold(4); r.step();
+  assert.equal(document.activeElement, tabs[2], 'L bumper wraps and focuses the newly selected pack tab');
+  r.hold(5); r.step();
+  assert.equal(document.activeElement, tabs[0], 'R bumper wraps forward and focuses the newly selected pack tab');
+  assert.deepEqual(tabs.map((t) => t.clicks), [1, 0, 1], 'bumpers wrap through pack tabs');
   const canvas = el('mapCanvas', { dispatchEvent(e) { canvas.events.push(e.code); } });
   dom({ modal: box('mapModal', [canvas], canvas) });
   r.hold(4); r.step(); r.hold(5); r.step(); r.hold(2); r.step();

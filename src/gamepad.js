@@ -510,7 +510,15 @@ export class GamepadInput {
     if (root.id === 'packModal' && (pressed(4) || pressed(5))) {
       const tabs = focusables(root, '.pack-body button[data-pack-tab]');
       const i = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true');
-      if (tabs.length) tabs[(i + (pressed(4) ? -1 : 1) + tabs.length) % tabs.length].click();
+      if (tabs.length) {
+        const next = tabs[(i + (pressed(4) ? -1 : 1) + tabs.length) % tabs.length];
+        next.click();
+        const selected = root.querySelector?.('.pack-body button[data-pack-tab][aria-selected="true"]');
+        const target = selected && selected.isConnected !== false ? selected : next;
+        if (target && target.isConnected !== false && document.activeElement !== target) {
+          target.focus?.({ preventScroll: true });
+        }
+      }
       return;
     }
     const [dx, dy] = this._navDir(pressed, lx, ly);

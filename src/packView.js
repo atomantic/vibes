@@ -403,6 +403,10 @@ export class PackView {
     if (d.packTab || d.open) {
       this.tab = d.packTab || d.open;
       this.open();
+      const selectedTab = body.querySelector('[data-pack-tab][aria-selected="true"]');
+      if (selectedTab && document.activeElement !== selectedTab) {
+        selectedTab.focus({ preventScroll: true });
+      }
     } else if (d.slot !== undefined || d.frameId) {
       this.selected = d.frameId || Number(d.slot);
       this.confirmDrop = null;

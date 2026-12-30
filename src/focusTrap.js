@@ -26,7 +26,12 @@ export function focusableIn(root) {
 export function bindTabs(strip, selector, activate) {
   if (!strip) return;
   const tabs = [...strip.querySelectorAll(selector)];
-  for (const tab of tabs) tab.addEventListener('click', () => activate(tab));
+  for (const tab of tabs) tab.addEventListener('click', () => {
+    const target = activate(tab);
+    if (target && target.isConnected !== false && document.activeElement !== target) {
+      target.focus({ preventScroll: true });
+    }
+  });
   strip.addEventListener('keydown', (e) => {
     const index = tabs.indexOf(e.target);
     if (index < 0) return;

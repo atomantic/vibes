@@ -334,8 +334,211 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     assert.equal(activated.at(-1), 'packTab-cargo');
     assert.equal(send('ArrowLeft', tabs[0]), true);
     assert.equal(activated.at(-1), 'packTab-bench', 'ArrowLeft wraps to last tab');
+
+    // Clicking a tab whose activate() redraws the tablist moves focus to the replacement tab
+    // even when focus was previously on a different tab (e.g. gamepad bumper or programmatic click).
+    tabs[0].focus();
+    tabs[1].click();
+    assert.equal(activated.at(-1), 'packTab-armory');
+    assert.equal(globalThis.document.activeElement, replacement, 'bindTabs click focuses replacement tab after redraw');
   } finally {
     globalThis.document = prevDoc;
+  }
+}
+
+// 7b. Field Pack bumper/click switches focus the newly selected tab (not the old tab id restored
+//     by keepFocus), subsequent A stays on the new tab, L1/R1 reverse/wrap move focus cleanly,
+//     and content redraws preserve focus on the active control.
+{
+  const { Codex } = await import('../src/codex.js');
+  const { Pack } = await import('../src/inventory.js');
+  const { PackView } = await import('../src/packView.js');
+
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevKbd = globalThis.KeyboardEvent;
+  try {
+    globalThis.KeyboardEvent = class KeyboardEvent {
+      constructor(type, init = {}) { this.type = type; Object.assign(this, init); }
+    };
+    globalThis.window = { addEventListener() {} };
+
+    // Minimal reactive DOM for PackView that re-parses rendered tabs + slot button on innerHTML redraws.
+    let currentNodes = [];
+    let currentTabs = [];
+    let currentTablist = null;
+    const bodyListeners = new Map();
+    const parseButtons = (html) => {
+      const nodes = [];
+      const re = /<button\b([^>]*)>/g;
+      let m;
+      while ((m = re.exec(html))) {
+        const raw = m[1];
+        const attrs = {};
+        const attrRe = /([\w-]+)="([^"]*)"/g;
+        let a;
+        while ((a = attrRe.exec(raw))) attrs[a[1]] = a[2];
+        const disabled = /\bdisabled\b/.test(raw);
+        const dataset = {};
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k.startsWith('data-')) {
+            const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+            dataset[camel] = v;
+          }
+        }
+        const node = makeEl(attrs.id || '', {
+          tag: 'BUTTON',
+          disabled,
+          attrs,
+          dataset,
+          tabIndex: attrs.tabindex !== undefined ? Number(attrs.tabindex) : 0,
+        });
+        node.parentElement = body;
+        node.closest = (sel) => (sel === 'button' ? node : sel === '.codex-modal' ? modal : null);
+        const origClick = node.click;
+        node.click = () => {
+          origClick();
+          for (const fn of bodyListeners.get('click') ?? []) fn({ target: node });
+        };
+        nodes.push(node);
+      }
+      return nodes;
+    };
+
+    const modal = {
+      id: 'packModal',
+      hidden: false,
+      contains: (el) => currentNodes.includes(el),
+      querySelector: (sel) => {
+        if (sel.includes('aria-selected="true"')) {
+          return currentTabs.find((t) => t.getAttribute('aria-selected') === 'true') || null;
+        }
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel.includes('data-pack-tab')) return currentTabs;
+        return currentNodes;
+      },
+    };
+    let htmlValue = '';
+    const body = {
+      scrollTop: 0,
+      isConnected: true,
+      get innerHTML() { return htmlValue; },
+      set innerHTML(val) {
+        for (const n of currentNodes) n.isConnected = false;
+        if (currentNodes.includes(globalThis.document.activeElement)) {
+          globalThis.document.activeElement = globalThis.document.body;
+        }
+        htmlValue = val;
+        currentNodes = parseButtons(val);
+        currentTabs = currentNodes.filter((n) => n.dataset.packTab);
+        currentTablist = {
+          querySelectorAll: () => currentTabs,
+          addEventListener() {},
+        };
+      },
+      addEventListener(type, fn) {
+        if (!bodyListeners.has(type)) bodyListeners.set(type, []);
+        bodyListeners.get(type).push(fn);
+      },
+      closest: (sel) => (sel === '.codex-modal' || sel === '[role="dialog"]' ? modal : null),
+      contains: (el) => currentNodes.includes(el),
+      querySelector: (sel) => {
+        if (sel === '.kit-tabs') return currentTablist;
+        if (sel === '[data-pack-tab][aria-selected="true"]') {
+          return currentTabs.find((t) => t.getAttribute('aria-selected') === 'true') || null;
+        }
+        const tabMatch = sel.match(/^\[data-pack-tab="([^"]+)"\]$/);
+        if (tabMatch) return currentTabs.find((t) => t.dataset.packTab === tabMatch[1]) || null;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === '[id]') return currentNodes.filter((n) => n.id);
+        const attrMatch = sel.match(/^\[([^\]]+)\]$/);
+        if (attrMatch) return currentNodes.filter((n) => n.hasAttribute(attrMatch[1]));
+        return currentNodes;
+      },
+      getBoundingClientRect: () => ({ bottom: 600 }),
+    };
+
+    const summaryAnchor = { before() {} };
+    globalThis.document = {
+      activeElement: null,
+      body: { classList: { contains: () => true } },
+      createElement: () => ({ className: '', innerHTML: '', setAttribute() {} }),
+      getElementById: (id) => (id === 'packClose' ? summaryAnchor : null),
+      querySelector: (sel) => (sel === '.codex-modal:not([hidden])' ? modal : null),
+      querySelectorAll: () => [],
+    };
+
+    const pack = new Pack(new Codex({ persist: false }));
+    pack.add('ferrite', 25);
+    const view = new PackView(body, pack, {});
+    view.open();
+    const initialCargo = body.querySelector('[data-pack-tab="cargo"]');
+    initialCargo.focus();
+    assert.equal(globalThis.document.activeElement.id, 'packTab-cargo');
+
+    const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+    const pad = { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons };
+    Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => [pad] }, configurable: true });
+    const gp = new GamepadInput({
+      controls: { pad: null, mode: 'walk', _look() {} },
+      menu: { open: false },
+      ui: { panel: null, hasOpenModal: () => true, flash() {} },
+      onPause() {},
+      onActive() {},
+      arcade: null,
+    });
+    const tapPad = (idx) => {
+      buttons[idx].pressed = true; gp.update(0.016);
+      buttons[idx].pressed = false; gp.update(0.016);
+    };
+    gp.update(0.016);
+
+    // R bumper: Cargo -> Armory must select AND focus Armory (not restore old Cargo ID)
+    tapPad(5);
+    assert.equal(view.tab, 'armory', 'R bumper switches Field Pack to Armory');
+    assert.equal(globalThis.document.activeElement.id, 'packTab-armory', 'R bumper focuses newly selected Armory tab');
+    assert.equal(globalThis.document.activeElement.getAttribute('aria-selected'), 'true');
+    assert.equal(globalThis.document.activeElement.tabIndex, 0);
+    const cargoAfter = body.querySelector('[data-pack-tab="cargo"]');
+    assert.equal(cargoAfter.getAttribute('aria-selected'), 'false');
+    assert.equal(cargoAfter.tabIndex, -1);
+
+    // Subsequent A press must stay on Armory, not bounce back to Cargo
+    tapPad(0);
+    assert.equal(view.tab, 'armory', 'subsequent A press stays on Armory');
+    assert.equal(globalThis.document.activeElement.id, 'packTab-armory');
+
+    // L bumper reverse navigation: Armory -> Cargo -> wrap to Deploy
+    tapPad(4);
+    assert.equal(view.tab, 'cargo', 'L bumper returns to Cargo');
+    assert.equal(globalThis.document.activeElement.id, 'packTab-cargo', 'L bumper focuses Cargo tab');
+    tapPad(4);
+    assert.equal(view.tab, 'tech', 'L bumper wraps from Cargo to Deploy');
+    assert.equal(globalThis.document.activeElement.id, 'packTab-tech', 'L bumper wrap focuses Deploy tab');
+
+    // R bumper forward wrap: Deploy -> Cargo
+    tapPad(5);
+    assert.equal(view.tab, 'cargo', 'R bumper wraps from Deploy back to Cargo');
+    assert.equal(globalThis.document.activeElement.id, 'packTab-cargo', 'R bumper wrap focuses Cargo tab');
+
+    // Content redraw preserves focus on an in-page control (Cargo slot 0) via keepFocus
+    const slot0Before = currentNodes.find((n) => n.dataset.slot === '0');
+    assert.ok(slot0Before, 'Cargo slot 0 button exists');
+    slot0Before.focus();
+    view.draw();
+    assert.equal(globalThis.document.activeElement.dataset.slot, '0', 'content redraw preserves focus on active slot button');
+    assert.notEqual(globalThis.document.activeElement, slot0Before, 'focus moved to the newly rendered slot 0 button');
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.KeyboardEvent = prevKbd;
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    else delete globalThis.navigator;
   }
 }
 
