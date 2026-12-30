@@ -3496,13 +3496,29 @@ function endEva({ instant = false } = {}) {
   startFade(back);
 }
 
+function reportLaunchFailure(err, { terminal = false, title, message, retryMessage }) {
+  if (terminal) {
+    menu?.setLaunchError?.(message);
+    faulted = true;
+    stopLoop();
+    cancelWarmup();
+    showFault(title, err, message);
+    return;
+  }
+  if (menu?.titleOpen && typeof menu.setLaunchError === 'function') {
+    menu.setLaunchError(retryMessage);
+  } else {
+    ui?.flash?.(retryMessage);
+  }
+}
+
 // `kind`: continue, new, or replay for the opening over again with all progress kept.
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
-  if (storage.writeLocked || positionRestore.blocked) return;
+  if (faulted || storage.writeLocked || positionRestore.blocked) return;
   return actionLock.run('expedition:launch', async () => {
-    if (storage.writeLocked || positionRestore.blocked) return;
+    if (faulted || storage.writeLocked || positionRestore.blocked) return;
     const gen = beginPendingAction();
     const startedFromTitle = Boolean(menu?.titleOpen);
     const fresh = !titleSummary();
@@ -3538,10 +3554,13 @@ function startOperation() {
           await ensureSurfaceWorld();
         } catch (err) {
           console.warn('Could not load surface world for Last Light:', err);
-          if (isCurrentAction(gen)) {
-            ui.flash(surfaceWorldTerminalError
-              ? 'Surface world failed to initialize — reload Vibes to try again.'
-              : 'Could not load surface world — try again.');
+          if (isCurrentAction(gen) && !positionRestore.blocked && !storage.writeLocked && (!startedFromTitle || menu?.titleOpen)) {
+            reportLaunchFailure(surfaceWorldTerminalError || err, {
+              terminal: Boolean(surfaceWorldTerminalError),
+              title: 'Surface world failed to initialize',
+              message: 'Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.',
+              retryMessage: 'Could not load surface world — try again.',
+            });
           }
           return;
         }
@@ -3552,7 +3571,14 @@ function startOperation() {
           await ensureExterior();
         } catch (err) {
           console.warn('Could not load exterior for Last Light:', err);
-          if (isCurrentAction(gen)) ui.flash('Could not load surface systems — try again.');
+          if (isCurrentAction(gen) && !positionRestore.blocked && !storage.writeLocked && (!startedFromTitle || menu?.titleOpen)) {
+            reportLaunchFailure(exteriorTerminalError || err, {
+              terminal: Boolean(exteriorTerminalError),
+              title: 'Surface systems failed to initialize',
+              message: 'Surface systems failed to initialize cleanly and could not roll back. Reload Vibes to try again.',
+              retryMessage: 'Could not load surface systems — try again.',
+            });
+          }
           return;
         }
       }
@@ -3646,7 +3672,7 @@ function signalGoals(id, flying) {
 }
 
 async function runStartExpedition(kind) {
-  if (positionRestore.blocked || storage.writeLocked) return false;
+  if (faulted || positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
   if (!surfaceWorldLoaded) {
@@ -3655,9 +3681,12 @@ async function runStartExpedition(kind) {
     } catch (err) {
       console.warn('Could not load surface world:', err);
       if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
-      ui.flash(surfaceWorldTerminalError
-        ? 'Surface world failed to initialize — reload Vibes to try again.'
-        : 'Could not load surface world — try again.');
+      reportLaunchFailure(surfaceWorldTerminalError || err, {
+        terminal: Boolean(surfaceWorldTerminalError),
+        title: 'Surface world failed to initialize',
+        message: 'Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.',
+        retryMessage: 'Could not load surface world — try again.',
+      });
       return false;
     }
     if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
@@ -3672,7 +3701,10 @@ async function runStartExpedition(kind) {
       } catch (err) {
         console.warn('Could not load saved realm:', err);
         if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || (startedFromTitle && !menu?.titleOpen)) return false;
-        ui.flash('Could not load saved destination — try Continue again.');
+        reportLaunchFailure(err, {
+          terminal: false,
+          retryMessage: 'Could not load saved destination — try Continue again.',
+        });
         return false;
       }
     }
@@ -3751,7 +3783,7 @@ function scheduleExpeditionUiPrefetch(gen) {
 }
 
 function startExpedition(kind) {
-  if (positionRestore.blocked || storage.writeLocked) return;
+  if (faulted || positionRestore.blocked || storage.writeLocked) return;
   return actionLock.run('expedition:launch', () => runStartExpedition(kind), {
     onStateChange: (busy) => menu?.setLaunchBusy?.(busy),
   });

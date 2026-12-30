@@ -1611,7 +1611,7 @@ body.title-open .fps {
   animation: menu-in 500ms ease both; overflow: auto;
   color: var(--text-strong); padding: 9vh 7vw; user-select: none;
 }
-.title-screen[hidden], .pause-menu[hidden], .title-screen button[hidden], .title-storage-note[hidden], .title-recovery[hidden], .title-recovery-paste[hidden], .title-recovery-status[hidden] { display: none; }
+.title-screen[hidden], .pause-menu[hidden], .title-screen button[hidden], .title-storage-note[hidden], .title-launch-error[hidden], .title-recovery[hidden], .title-recovery-paste[hidden], .title-recovery-status[hidden] { display: none; }
 .mast, .title-foot, .title-kicker, .utilities, .utilities :is(button, a) { display:flex; align-items: center; }
 .mast, .title-foot { position: absolute; left: 5vw; right: 5vw; }
 .mast { top: 5vh; gap: 10px; font: 700 15px/1 var(--font-sans); letter-spacing: .12em; color: var(--text-strong); }
@@ -1631,6 +1631,17 @@ body.title-open .fps {
   border-radius: 4px;
   background: rgba(28, 22, 48, 0.84);
   color: #fae6b1;
+  font: 500 13px/1.45 var(--font-sans);
+  max-width: 520px;
+}
+.title-launch-error {
+  margin: -4px 0 14px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 107, 139, 0.55);
+  border-left: 3px solid #ff6b8b;
+  border-radius: 4px;
+  background: rgba(29, 15, 42, 0.92);
+  color: #ffd6e0;
   font: 500 13px/1.45 var(--font-sans);
   max-width: 520px;
 }

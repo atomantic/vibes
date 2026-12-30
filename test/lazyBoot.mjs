@@ -504,7 +504,7 @@ function countTypes(root) {
       controls, ui, menu, storage, positionRestore, settings, persisted, speedrunActive,
       fade, firstEntry, intro, dawn, summaryIn, leviathan, deepSpace, sound, canvas, camera,
       ship, starship, outside, pod, playerRig, lastPad, lastZoneId,
-      gear, rover, speeder, shuttle, encounters, exteriorLoaded, surfaceWorldLoaded, surfaceWorldTerminalError,
+      gear, rover, speeder, shuttle, encounters, exteriorLoaded, exteriorTerminalError, surfaceWorldLoaded, surfaceWorldTerminalError,
       inShip, nearRover, inOpen, titleSummary, withLastLight, receiverCommand, pip, codex,
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
       switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, ensureSkyRun,
@@ -517,6 +517,7 @@ function countTypes(root) {
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
       loadOrbital, ensureSurfaceWorld, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
+      stopLoop, cancelWarmup, showFault,
       actionLock, TRANSITION_LABELS,
     } = env;
     let navPingedUntil = 0;
@@ -531,7 +532,7 @@ function countTypes(root) {
     ${piece('function takeControls()', '// Other star systems have nowhere to land')}
     ${piece('function openTitle({ initial = false } = {})', '// KSO-R4 shows cyan')}
     ${piece('function resetExpedition()', '// --- spacewalk')}
-    ${piece('function startOperation()', 'function hearSignal(')}
+    ${piece('function reportLaunchFailure(', 'function hearSignal(')}
     ${piece('async function runStartExpedition(kind)', '// Direct jumps that sound like the transit beam')}
     ${piece('function goTo(dest)', 'function getWaypoints()')}
     return {
@@ -549,8 +550,10 @@ function countTypes(root) {
         if ('rover' in patch) rover = patch.rover;
         if ('shuttle' in patch) shuttle = patch.shuttle;
         if ('exteriorLoaded' in patch) exteriorLoaded = patch.exteriorLoaded;
+        if ('exteriorTerminalError' in patch) exteriorTerminalError = patch.exteriorTerminalError;
         if ('surfaceWorldLoaded' in patch) surfaceWorldLoaded = patch.surfaceWorldLoaded;
         if ('surfaceWorldTerminalError' in patch) surfaceWorldTerminalError = patch.surfaceWorldTerminalError;
+        if ('faulted' in patch) faulted = patch.faulted;
         if ('fade' in patch) fade = patch.fade;
         if ('firstEntry' in patch) firstEntry = patch.firstEntry;
         if ('outside' in patch) outside = patch.outside;
@@ -564,7 +567,7 @@ function countTypes(root) {
         if ('ensureBaseBuild' in patch) ensureBaseBuild = patch.ensureBaseBuild;
         if ('inOpen' in patch) inOpen = patch.inOpen;
       },
-      getState: () => ({ firstEntry, pendingActionGen }),
+      getState: () => ({ firstEntry, pendingActionGen, faulted }),
     };`,
   );
 
@@ -590,9 +593,11 @@ function countTypes(root) {
       titleOpen: true,
       open: false,
       launchBusy: false,
-      showTitle() { this.titleOpen = true; events.push(['showTitle']); },
-      hideTitle() { this.titleOpen = false; events.push(['hideTitle']); },
-      setLaunchBusy(busy) { this.launchBusy = busy; events.push(['setLaunchBusy', busy]); },
+      launchError: '',
+      showTitle() { this.titleOpen = true; this.launchError = ''; events.push(['showTitle']); },
+      hideTitle() { this.titleOpen = false; this.launchError = ''; events.push(['hideTitle']); },
+      setLaunchBusy(busy) { this.launchBusy = busy; if (busy) this.launchError = ''; events.push(['setLaunchBusy', busy]); },
+      setLaunchError(msg = '') { this.launchError = msg; events.push(['setLaunchError', msg]); },
     };
     const env = {
       controls,
@@ -633,6 +638,7 @@ function countTypes(root) {
       rover: null,
       shuttle: null,
       exteriorLoaded: false,
+      exteriorTerminalError: null,
       surfaceWorldLoaded: true,
       surfaceWorldTerminalError: null,
       inShip: () => state.inShip,
@@ -699,6 +705,9 @@ function countTypes(root) {
       contextLost: false,
       compiledRealms: new Set(),
       warmRealmForFade: async () => {},
+      stopLoop: () => events.push(['stopLoop']),
+      cancelWarmup: () => events.push(['cancelWarmup']),
+      showFault: (title, err, message) => events.push(['showFault', title, message, err?.message || String(err || '')]),
       kitHud: { preload: async () => null },
       loadWorldMap: async () => null,
       resumeExpedition: () => events.push(['resumeExpedition']),
@@ -1162,55 +1171,310 @@ function countTypes(root) {
     }
   }
 
-  // 9l. Failed ensureSurfaceWorld() flashes retry message, releases ActionLock/launchBusy, allows retry,
-  //     and surfaces reload guidance on terminal rollback error without bypassing load.
+  // 9l. Title-visible recovery DOM (not mocked HUD ui.flash):
+  //     - index.html places #titleLaunchError inside #titleScreen and styles.css keeps #titleScreen/#fault
+  //       visible under body.title-open (unlike HUD #hint/#status which are hidden).
+  //     - Recoverable ensureSurfaceWorld() failure on Begin Expedition and Last Light renders visible
+  //       #titleLaunchError inside #titleScreen via real Menu, unlocks buttons, and clears on retry.
+  //     - Terminal rollback failure renders the actual #fault overlay with Reload guidance & focus via
+  //       real showFaultOverlay(), sets faulted=true, stops loop/warmup, and blocks further launches.
   {
-    let attempts = 0;
-    let h;
-    h = makeHarness({
-      outside: null,
-      surfaceWorldLoaded: false,
-      ensureSurfaceWorld: async () => {
-        attempts++;
-        if (attempts === 1) throw new Error('Simulated surface module import failure');
-        h.api.setEnv({
-          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
-          surfaceWorldLoaded: true,
-        });
-      },
-    });
-    const first = await h.api.startExpedition('new');
-    assert.equal(first, false, 'Failed ensureSurfaceWorld must abort expedition launch');
-    assert.equal(h.menu.launchBusy, false, 'Launch busy must clear after failed ensureSurfaceWorld');
-    assert.equal(h.menu.titleOpen, true, 'Title must stay open after failed ensureSurfaceWorld');
-    assert.ok(
-      h.events.some(([k, m]) => k === 'flash' && /Could not load surface world/.test(m)),
-      'Failed ensureSurfaceWorld must flash retry message',
+    const htmlSource = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+    const cssSource = readFileSync(resolve(ROOT, 'styles.css'), 'utf8');
+    const titleStart = htmlSource.indexOf('<div id="titleScreen"');
+    const titleEnd = htmlSource.indexOf('<div id="pauseMenu"', titleStart);
+    assert.ok(titleStart > 0 && titleEnd > titleStart, 'Expected #titleScreen section in index.html');
+    assert.match(
+      htmlSource.slice(titleStart, titleEnd),
+      /id="titleLaunchError"[^>]*role="alert"/,
+      '#titleLaunchError alert element must live inside #titleScreen so body.title-open does not hide it',
     );
-    const retry = await h.api.startExpedition('new');
-    assert.equal(retry, true, 'Retry after failed ensureSurfaceWorld must succeed once ActionLock is released');
-    assert.equal(h.menu.titleOpen, false, 'Retry must hide title and enter expedition');
-    assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
+    assert.match(
+      cssSource,
+      /body\.title-open\s+#app\s*>\s*:not\([^)]*#titleScreen[^)]*#fault[^)]*\)/,
+      'styles.css must keep #titleScreen and #fault visible while body.title-open is active',
+    );
 
-    // Terminal failure must stay fail-closed and prompt reload instead of entering a partial world.
-    let termAttempts = 0;
-    let hTerm;
-    hTerm = makeHarness({
-      outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, // even if stale outside existed, surfaceWorldLoaded=false gates load
-      surfaceWorldLoaded: false,
-      ensureSurfaceWorld: async () => {
-        termAttempts++;
-        const err = new Error('Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.');
-        hTerm.api.setEnv({ surfaceWorldTerminalError: err, surfaceWorldLoaded: false, outside: null });
-        throw err;
-      },
+    const makeClassList = () => {
+      const set = new Set();
+      return {
+        add(...cls) { for (const c of cls) set.add(c); },
+        remove(...cls) { for (const c of cls) set.delete(c); },
+        contains(c) { return set.has(c); },
+        toggle(c, force) {
+          const on = force === undefined ? !set.has(c) : Boolean(force);
+          if (on) set.add(c); else set.delete(c);
+          return on;
+        },
+      };
+    };
+
+    const createTitleFaultDom = () => {
+      const body = { classList: makeClassList(), style: {} };
+      const byId = Object.create(null);
+      const makeEl = (id, { hidden = false, parent = null, tagName = 'DIV' } = {}) => {
+        const el = {
+          id,
+          tagName,
+          hidden,
+          disabled: false,
+          textContent: '',
+          innerHTML: '',
+          value: '',
+          scrollTop: 0,
+          dataset: {},
+          style: {},
+          classList: makeClassList(),
+          attributes: Object.create(null),
+          children: [],
+          listeners: Object.create(null),
+          parentNode: parent,
+          offsetParent: hidden ? null : body,
+          addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+          removeEventListener() {},
+          setAttribute(k, v) { this.attributes[k] = String(v); },
+          removeAttribute(k) { delete this.attributes[k]; },
+          hasAttribute(k) { return k in this.attributes; },
+          matches: () => false,
+          closest: () => null,
+          checkVisibility() { return !this.hidden; },
+          querySelector: (sel) => (sel === '#titleOperation span' ? opSpan : null),
+          querySelectorAll() { return this.children; },
+          contains(target) {
+            let cur = target;
+            while (cur) {
+              if (cur === this) return true;
+              cur = cur.parentNode || null;
+            }
+            return false;
+          },
+          focus() { doc.activeElement = this; },
+        };
+        if (parent) parent.children.push(el);
+        if (id) byId[id] = el;
+        return el;
+      };
+
+      const titleScreen = makeEl('titleScreen', { hidden: true });
+      const titleStatus = makeEl('titleStatus', { parent: titleScreen });
+      const titleStorageNote = makeEl('titleStorageNote', { hidden: true, parent: titleScreen });
+      const titleLaunchError = makeEl('titleLaunchError', { hidden: true, parent: titleScreen });
+      const titleStorageBadge = makeEl('titleStorageBadge', { parent: titleScreen });
+      const titleContinue = makeEl('titleContinue', { hidden: true, parent: titleScreen, tagName: 'BUTTON' });
+      const titleNew = makeEl('titleNew', { parent: titleScreen, tagName: 'BUTTON' });
+      const titleOperation = makeEl('titleOperation', { parent: titleScreen, tagName: 'BUTTON' });
+      const opSpan = makeEl('', { parent: titleOperation, tagName: 'SPAN' });
+      const titleReplay = makeEl('titleReplay', { hidden: true, parent: titleScreen, tagName: 'BUTTON' });
+      const pauseMenu = makeEl('pauseMenu', { hidden: true });
+      const loading = makeEl('loading', { hidden: true });
+      const fault = makeEl('fault', { hidden: true });
+      const faultTitle = makeEl('faultTitle', { parent: fault });
+      const faultMessage = makeEl('faultMessage', { parent: fault });
+      const faultDetail = makeEl('faultDetail', { parent: fault });
+      const faultReload = makeEl('faultReload', { parent: fault, tagName: 'BUTTON' });
+      const faultCopy = makeEl('faultCopy', { parent: fault, tagName: 'BUTTON' });
+
+      const doc = {
+        body,
+        activeElement: body,
+        documentElement: { requestFullscreen: null },
+        getElementById: (id) => byId[id] || null,
+        querySelector: (sel) => (sel === '#titleOperation span' ? opSpan : null),
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      return {
+        doc,
+        body,
+        els: {
+          titleScreen, titleStatus, titleStorageNote, titleLaunchError, titleStorageBadge,
+          titleContinue, titleNew, titleOperation, titleReplay, pauseMenu, loading,
+          fault, faultTitle, faultMessage, faultDetail, faultReload, faultCopy,
+        },
+      };
+    };
+
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevMatchMedia = globalThis.matchMedia;
+    const prevNavigator = globalThis.navigator;
+    const dom = createTitleFaultDom();
+    globalThis.document = dom.doc;
+    globalThis.window = {
+      __solistationFaultActionsBound: true,
+      addEventListener() {},
+      removeEventListener() {},
+      innerWidth: 1280,
+      innerHeight: 720,
+      devicePixelRatio: 1,
+    };
+    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { maxTouchPoints: 0, userAgent: 'node-test' },
     });
-    assert.equal(await hTerm.api.startExpedition('new'), false, 'Terminal ensureSurfaceWorld failure must abort launch');
-    assert.equal(termAttempts, 1, 'surfaceWorldLoaded=false must not bypass ensureSurfaceWorld');
-    assert.ok(
-      hTerm.events.some(([k, m]) => k === 'flash' && /reload Vibes/i.test(m)),
-      'Terminal surface world error must flash reload guidance',
-    );
+
+    try {
+      const { Menu } = await import('../src/menu.js');
+      const { showFaultOverlay } = await import('../src/ui.js');
+
+      const makeRealDomScenario = (overrides = {}) => {
+        const realMenu = new Menu({
+          onStart() {},
+          onOperation() {},
+          onResume() {},
+          onSettings() {},
+          onCodex() {},
+          onReceiver() {},
+          onPack() {},
+          onSynth() {},
+          onPhoto() {},
+          onBay() {},
+          onTitle() {},
+        });
+        realMenu.showTitle(null);
+        dom.els.fault.hidden = true;
+        dom.els.faultTitle.textContent = '';
+        dom.els.faultMessage.textContent = '';
+        dom.els.faultDetail.textContent = '';
+        let h;
+        h = makeHarness({
+          menu: realMenu,
+          outside: null,
+          surfaceWorldLoaded: false,
+          showFault: (title, err, message) => {
+            showFaultOverlay(title, err?.message || String(err || ''), message);
+          },
+          ...overrides,
+        });
+        return { h, realMenu };
+      };
+
+      // 9l-1: Recoverable Begin Expedition failure renders visible #titleLaunchError inside #titleScreen
+      // while body.title-open is active, unlocks buttons, and clears on successful retry.
+      {
+        let attempts = 0;
+        let scenario;
+        scenario = makeRealDomScenario({
+          ensureSurfaceWorld: async () => {
+            attempts++;
+            if (attempts === 1) throw new Error('Simulated surface module import failure');
+            scenario.h.api.setEnv({
+              outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+              surfaceWorldLoaded: true,
+            });
+          },
+        });
+        const first = await scenario.h.api.startExpedition('new');
+        assert.equal(first, false, 'Failed ensureSurfaceWorld must abort expedition launch');
+        assert.equal(dom.els.titleScreen.hidden, false, 'Title screen must stay visible after recoverable launch failure');
+        assert.equal(dom.body.classList.contains('title-open'), true, 'body.title-open remains active while title is open');
+        assert.equal(dom.els.titleNew.disabled, false, 'Launch buttons must unlock after failed ensureSurfaceWorld');
+        assert.equal(dom.els.titleLaunchError.hidden, false, 'Title-owned #titleLaunchError must be visible on recoverable failure');
+        assert.ok(
+          dom.els.titleScreen.contains(dom.els.titleLaunchError),
+          '#titleLaunchError must be rendered inside #titleScreen (not HUD #hint/#status)',
+        );
+        assert.match(dom.els.titleLaunchError.textContent, /Could not load surface world — try again\./);
+        assert.equal(dom.els.fault.hidden, true, 'Recoverable failure must not show fatal #fault overlay');
+        assert.ok(
+          !scenario.h.events.some(([k]) => k === 'flash'),
+          'Title launch failure must not rely on hidden HUD ui.flash while title is open',
+        );
+
+        const retry = await scenario.h.api.startExpedition('new');
+        assert.equal(retry, true, 'Retry after failed ensureSurfaceWorld must succeed once ActionLock is released');
+        assert.equal(dom.els.titleLaunchError.hidden, true, 'Successful retry must clear #titleLaunchError');
+        assert.equal(dom.els.titleScreen.hidden, true, 'Retry must hide title screen and enter expedition');
+        assert.equal(dom.body.classList.contains('title-open'), false, 'body.title-open clears on expedition entry');
+        assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
+      }
+
+      // 9l-2: Recoverable Last Light (startOperation) failure renders visible #titleLaunchError and allows retry.
+      {
+        let attempts = 0;
+        let scenario;
+        scenario = makeRealDomScenario({
+          gear: null,
+          ensureSurfaceWorld: async () => {
+            attempts++;
+            if (attempts === 1) throw new Error('Simulated Last Light surface failure');
+            scenario.h.api.setEnv({
+              outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+              surfaceWorldLoaded: true,
+            });
+          },
+          ensureExterior: async () => {
+            scenario.h.api.setEnv({
+              gear: { caches: [{ gear: 'blaster', x: 10, z: -12 }] },
+              exteriorLoaded: true,
+            });
+          },
+        });
+        await scenario.h.api.startOperation();
+        assert.equal(dom.els.titleScreen.hidden, false, 'Title screen must stay visible after Last Light surface failure');
+        assert.equal(dom.els.titleOperation.disabled, false, 'Last Light button must unlock for retry');
+        assert.equal(dom.els.titleLaunchError.hidden, false, 'Last Light failure must show visible #titleLaunchError');
+        assert.match(dom.els.titleLaunchError.textContent, /Could not load surface world — try again\./);
+        assert.equal(dom.els.fault.hidden, true, 'Recoverable Last Light failure must not show #fault');
+
+        await scenario.h.api.startOperation();
+        assert.equal(dom.els.titleLaunchError.hidden, true, 'Last Light retry clears #titleLaunchError');
+        assert.equal(dom.els.titleScreen.hidden, true, 'Last Light retry enters world');
+        assert.equal(attempts, 2, 'Expected 2 Last Light surface load attempts');
+      }
+
+      // 9l-3: Terminal surface-world rollback failure from Begin Expedition shows real #fault overlay with Reload.
+      {
+        let termAttempts = 0;
+        let scenario;
+        scenario = makeRealDomScenario({
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, // stale outside must still be gated by surfaceWorldLoaded=false
+          surfaceWorldLoaded: false,
+          ensureSurfaceWorld: async () => {
+            termAttempts++;
+            const err = new Error('Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.');
+            scenario.h.api.setEnv({ surfaceWorldTerminalError: err, surfaceWorldLoaded: false, outside: null });
+            throw err;
+          },
+        });
+        assert.equal(await scenario.h.api.startExpedition('new'), false, 'Terminal ensureSurfaceWorld failure must abort launch');
+        assert.equal(termAttempts, 1, 'surfaceWorldLoaded=false must not bypass ensureSurfaceWorld');
+        assert.equal(scenario.h.api.getState().faulted, true, 'Terminal rollback failure must set faulted=true');
+        assert.equal(dom.els.fault.hidden, false, 'Terminal rollback failure must display actual #fault overlay');
+        assert.match(dom.els.faultTitle.textContent, /Surface world failed to initialize/);
+        assert.match(dom.els.faultMessage.textContent, /Reload Vibes to try again/i);
+        assert.equal(dom.els.faultReload.hidden, false, '#faultReload button must be visible');
+        assert.equal(dom.doc.activeElement, dom.els.faultReload, '#faultReload must receive focus on terminal fault');
+        assert.ok(scenario.h.events.some(([k]) => k === 'stopLoop'), 'Terminal rollback fault must stop simulation loop');
+        assert.ok(scenario.h.events.some(([k]) => k === 'cancelWarmup'), 'Terminal rollback fault must cancel warmup');
+        // Subsequent launch attempts while faulted must be blocked.
+        assert.equal(await scenario.h.api.startExpedition('new'), undefined, 'Faulted state blocks subsequent launch attempts');
+        assert.equal(termAttempts, 1, 'Faulted state must not re-invoke ensureSurfaceWorld');
+      }
+
+      // 9l-4: Terminal surface-world rollback failure from Last Light (startOperation) also shows real #fault overlay with Reload.
+      {
+        let scenario;
+        scenario = makeRealDomScenario({
+          ensureSurfaceWorld: async () => {
+            const err = new Error('Surface world failed to initialize cleanly and could not roll back. Reload Vibes to try again.');
+            scenario.h.api.setEnv({ surfaceWorldTerminalError: err, surfaceWorldLoaded: false, outside: null });
+            throw err;
+          },
+        });
+        await scenario.h.api.startOperation();
+        assert.equal(scenario.h.api.getState().faulted, true, 'Terminal Last Light failure must set faulted=true');
+        assert.equal(dom.els.fault.hidden, false, 'Terminal Last Light failure must display actual #fault overlay');
+        assert.match(dom.els.faultMessage.textContent, /Reload Vibes to try again/i);
+        assert.equal(dom.doc.activeElement, dom.els.faultReload, 'Terminal Last Light fault must focus #faultReload');
+      }
+    } finally {
+      globalThis.document = prevDocument;
+      globalThis.window = prevWindow;
+      globalThis.matchMedia = prevMatchMedia;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNavigator });
+    }
   }
 
   console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch/surface-world callbacks guarded by action generation and post-await state');

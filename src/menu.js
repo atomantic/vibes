@@ -30,6 +30,7 @@ export class Menu {
     this.titleStatus = $('titleStatus');
     this.storageBadge = $('titleStorageBadge');
     this.storageNote = $('titleStorageNote');
+    this.launchError = $('titleLaunchError');
     this.recoveryBanner = $('titleRecoveryBanner');
     this.recoveryCopyBtn = $('titleRecoveryCopy');
     this.recoveryDownloadBtn = $('titleRecoveryDownload');
@@ -387,6 +388,7 @@ export class Menu {
     this._bumpRecoveryGen();
     this._launchBusy = false;
     this._savedTitleStatus = null;
+    this.setLaunchError('');
     this._renderSave(save);
     this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
@@ -459,10 +461,18 @@ export class Menu {
     }
   }
 
+  setLaunchError(message = '') {
+    if (!this.launchError) return;
+    const text = message ? String(message) : '';
+    this.launchError.textContent = text;
+    this.launchError.hidden = !text;
+  }
+
   setLaunchBusy(busy) {
     const next = Boolean(busy);
     if (this._launchBusy === next) return;
     this._launchBusy = next;
+    if (next) this.setLaunchError('');
     this._syncLaunchButtons();
     if (this.titleStatus) {
       if (next) {
@@ -663,6 +673,7 @@ export class Menu {
   hideTitle() {
     if (!this.titleOpen) return;
     this._bumpRecoveryGen();
+    this.setLaunchError('');
     this.titleEl.hidden = true;
     releaseFocus(this.titleEl, { restore: false }); // the caller focuses the world
     this._sync();
