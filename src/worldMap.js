@@ -43,6 +43,9 @@ export class WorldMap {
     this.relief = null;
     this.spots = [];
     this.trailLabels = [];
+    this._width = 0;
+    this._lastDrawSig = null;
+    this._textWidthCache = new Map();
     // Canvas spots keep their normal landmark IDs while the session pin
     // distinguishes a trail from a one-off visit to that same site.
     const select = (id) => onPin(id === this.pinned ? this._frame.pinned : id);
@@ -53,8 +56,11 @@ export class WorldMap {
     canvas.setAttribute('aria-describedby', readout.id);
     canvas.addEventListener('focus', () => {
       const spot = this.spots.find((s) => s.id === this.hover) ?? this.spots.find((s) => s.id === this.pinned) ?? this.spots[0];
-      this.hover = spot?.id;
+      const nextHover = spot?.id;
+      const changed = nextHover !== this.hover;
+      this.hover = nextHover;
       this._read(spot);
+      if (changed && this._frame) this.draw(this._frame);
     });
     canvas.addEventListener('keydown', (e) => {
       if (!this.spots.length) return;
@@ -64,8 +70,10 @@ export class WorldMap {
         const i = this.spots.findIndex((s) => s.id === this.hover);
         const start = i < 0 ? (dir > 0 ? -1 : 0) : i;
         const spot = this.spots[(start + dir + this.spots.length) % this.spots.length];
+        const changed = spot.id !== this.hover;
         this.hover = spot.id;
         this._read(spot);
+        if (changed && this._frame) this.draw(this._frame);
       } else if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         if (!e.repeat && this.spots.some((s) => s.id === this.hover)) select(this.hover);
@@ -73,9 +81,16 @@ export class WorldMap {
     });
     // A rotated or resized window changes the label scale; repaint at once.
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => {
-        if (this._frame && canvas.clientWidth && canvas.clientWidth !== this._width) this.draw(this._frame);
-      }).observe(canvas);
+      this._resizeObserver = new ResizeObserver((entries) => {
+        const w = entries[entries.length - 1]?.contentRect?.width;
+        if (w > 0 && w !== this._width) {
+          this._width = w;
+          if (this._frame) this.draw(this._frame);
+        }
+      });
+      this._resizeObserver.observe(canvas);
+    } else {
+      this._width = canvas.clientWidth || 0;
     }
     const hit = (e) => {
       const r = canvas.getBoundingClientRect();
@@ -83,14 +98,19 @@ export class WorldMap {
       for (const label of this.trailLabels) {
         if (Math.hypot(label.x - mx, label.y - my) <= label.r) return this.spots.find((s) => s.id === label.id);
       }
-      let best = null, d = Math.max(HIT_RADIUS, MIN_SCREEN_HIT * this._scale());
+      const scale = r.width > 0 ? SIZE / r.width : this._scale();
+      let best = null, d = Math.max(HIT_RADIUS, MIN_SCREEN_HIT * scale);
       for (const s of this.spots) { const k = Math.hypot(s.x - mx, s.y - my); if (k < d) { d = k; best = s; } }
       return best;
     };
     canvas.addEventListener('pointermove', (e) => {
       const s = hit(e);
       canvas.style.cursor = s ? 'pointer' : 'default';
-      if (s?.id !== this.hover) { this.hover = s?.id; this._read(s); }
+      if (s?.id !== this.hover) {
+        this.hover = s?.id;
+        this._read(s);
+        if (this._frame) this.draw(this._frame);
+      }
     });
     canvas.addEventListener('click', (e) => {
       const s = hit(e);
@@ -104,7 +124,58 @@ export class WorldMap {
 
   // Canvas units per CSS pixel: the 720 px canvas is scaled down by CSS.
   _scale() {
-    return this.canvas.clientWidth ? SIZE / this.canvas.clientWidth : 1;
+    return this._width ? SIZE / this._width : 1;
+  }
+
+  _measureText(font, text) {
+    let byText = this._textWidthCache.get(font);
+    if (!byText) {
+      if (this._textWidthCache.size >= 16) this._textWidthCache.clear();
+      byText = new Map();
+      this._textWidthCache.set(font, byText);
+    }
+    let w = byText.get(text);
+    if (w === undefined) {
+      this.ctx.font = font;
+      w = this.ctx.measureText(text).width;
+      byText.set(text, w);
+    }
+    return w;
+  }
+
+  _frameSignature(frame) {
+    const { player, yaw, rover, shuttle, codex, herd, flock, warren, leviathan, wardens } = frame;
+    let sig = `${Math.round(player.x * 4)},${Math.round(player.z * 4)},${Math.round((yaw || 0) * 100)}`
+      + `|${rover ? `${Math.round(rover.x * 4)},${Math.round(rover.z * 4)}` : ''}`
+      + `|${shuttle ? `${Math.round(shuttle.x * 4)},${Math.round(shuttle.z * 4)},${shuttle.y < 300 ? 1 : 0}` : ''}`
+      + `|${codex.crystals.size},${codex.milestones.size},${codex.gear.size},${codex.caches.size},${codex.songs.size}`
+      + `,${codex.milestones.has('monolith') ? 1 : 0}${codex.milestones.has('observatory') ? 1 : 0}${codex.milestones.has('leviathan') ? 1 : 0}`
+      + `|${frame.pinned || ''}|${this.hover || ''}|${this._width}`;
+    if (wardens?.sites?.length) {
+      let ws = '';
+      for (let i = 0; i < wardens.sites.length; i++) {
+        const s = wardens.sites[i];
+        ws += (s.cleared ? 2 : 0) | (s.hostile ? 1 : 0);
+      }
+      sig += `|w:${ws}`;
+    }
+    if (herd?.length) {
+      sig += '|h:';
+      for (let i = 0; i < herd.length; i++) {
+        const p = herd[i].pos;
+        sig += `${Math.round(p.x * 2)},${Math.round(p.z * 2)};`;
+      }
+    }
+    if (flock?.length) {
+      sig += '|f:';
+      for (let i = 0; i < flock.length; i++) {
+        const p = flock[i].pos;
+        sig += `${Math.round(p.x * 2)},${Math.round(p.z * 2)};`;
+      }
+    }
+    if (warren) sig += `|r:${Math.round(warren.x * 2)},${Math.round(warren.y * 2)}`;
+    if (leviathan) sig += `|l:${Math.round(leviathan.pos.x * 2)},${Math.round(leviathan.pos.z * 2)},${Math.round((leviathan.yaw || 0) * 50)}`;
+    return sig;
   }
 
   _read(s) {
@@ -193,7 +264,9 @@ export class WorldMap {
     const { player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens } = frame;
     const pinned = frame.pinned?.replace(/^trail:/, 'lm:');
     this._frame = frame;
-    this._width = this.canvas.clientWidth;
+    const sig = this._frameSignature(frame);
+    if (this.relief && sig === this._lastDrawSig) return;
+    this._lastDrawSig = sig;
     const labelPx = Math.max(LABEL_PX, MIN_SCREEN_LABEL * this._scale());
     const ratio = labelPx / LABEL_PX;
     const labelFont = `600 ${labelPx}px system-ui, sans-serif`;
@@ -217,7 +290,7 @@ export class WorldMap {
         text,
         x: px,
         y: py,
-        width: meta.step ? 17 * ratio : g.measureText(text).width,
+        width: meta.step ? 17 * ratio : this._measureText(labelFont, text),
         step: meta.step,
         color,
         priority: meta.priority ?? 5,
