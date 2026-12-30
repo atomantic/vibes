@@ -673,7 +673,6 @@ function escapeRegExp(s) {
 
 const MATCHING_CLOSE = { '(': ')', '[': ']', '{': '}' };
 const MATCHING_OPEN = { ')': '(', ']': '[', '}': '{' };
-const CONTROL_BLOCK_HEAD_RE = /(?:^|[;{}\n])\s*(?:if|for|while|with|switch|catch)\s*\([^)]*\)\s*$|(?:\b(?:try|else|do|finally)\s*)$/;
 
 function isEscapedAt(code, idx) {
   let backslashes = 0;
@@ -908,7 +907,55 @@ function tryRecordPromiseAllImport(code, matchStart, matchEnd, target, markExpor
   return true;
 }
 
-function findEnclosingScopeEnd(code, fromIdx, declKind, isMasked) {
+function classifyBlockHeader(code, openBraceIdx, isMasked) {
+  let prevIdx = openBraceIdx - 1;
+  while (prevIdx >= 0 && /\s/.test(code[prevIdx])) prevIdx--;
+  if (prevIdx < 0) return 'block';
+
+  // Arrow function block body: `=> {`
+  if (code[prevIdx] === '>' && prevIdx > 0 && code[prevIdx - 1] === '=') {
+    return 'function';
+  }
+
+  // Parenthesized header: `(...) {`
+  if (code[prevIdx] === ')') {
+    const openParenIdx = findMatchingBracket(code, prevIdx, -1, isMasked);
+    if (openParenIdx === -1) return 'ambiguous';
+    const beforeParen = code.slice(Math.max(0, openParenIdx - 64), openParenIdx);
+    if (/(?:^|[^.\w$])(?:if|while|with|switch|catch|for(?:\s+await)?)\s*$/.test(beforeParen)) {
+      return 'block';
+    }
+    if (/(?:^|[^.\w$])function(?:\s*\*)?(?:\s+[A-Za-z_$][\w$]*)?\s*$/.test(beforeParen)) {
+      return 'function';
+    }
+    if (
+      /(?:^|[^.\w$])(?:async|get|set)\s+(?:\*\s*)?(?:[A-Za-z_$][\w$]*|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+      || /(?:^|[;{}\n,])\s*\*\s*(?:[A-Za-z_$][\w$]*|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+    ) {
+      return 'function';
+    }
+    const hasNewline = /[\r\n]/.test(code.slice(prevIdx + 1, openBraceIdx));
+    if (
+      !hasNewline
+      && /(?:^|[;{}\n,])\s*(?:(?:async|get|set)\s+)?(?:\*\s*)?(?:[A-Za-z_$][\w$]*|\]|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+    ) {
+      return 'function';
+    }
+    return 'ambiguous';
+  }
+
+  const beforeBrace = code.slice(Math.max(0, openBraceIdx - 32), openBraceIdx);
+  if (/(?:^|[^.\w$])static\s*$/.test(beforeBrace)) return 'function';
+  if (
+    /(?:^|[^.\w$])(?:try|else|do|finally|catch)\s*$/.test(beforeBrace)
+    || /(?:^|[;{}\n:])\s*$/.test(beforeBrace)
+  ) {
+    return 'block';
+  }
+  return 'ambiguous';
+}
+
+function findEnclosingScopeBounds(code, fromIdx, declKind, isMasked) {
   const n = code.length;
   const stack = [];
   for (let i = fromIdx; i < n; i++) {
@@ -922,31 +969,30 @@ function findEnclosingScopeEnd(code, fromIdx, declKind, isMasked) {
       }
       continue;
     }
-    if (!isMasked && (ch === '`' || ch === '/')) return -1;
+    if (!isMasked && (ch === '`' || ch === '/')) return null;
     if (ch === '(' || ch === '[' || ch === '{') {
       stack.push(ch);
     } else if (ch === ')' || ch === ']' || ch === '}') {
       if (stack.length === 0) {
-        if (ch !== '}') return -1;
-        if (declKind !== 'var') return i;
+        if (ch !== '}') return null;
         const openBraceIdx = findMatchingBracket(code, i, -1, isMasked);
-        if (openBraceIdx === -1) return -1;
-        const beforeBrace = code.slice(Math.max(0, openBraceIdx - 200), openBraceIdx);
-        const isFunctionBody = /=>\s*$/.test(beforeBrace)
-          || (!CONTROL_BLOCK_HEAD_RE.test(beforeBrace) && /\)\s*$/.test(beforeBrace));
-        if (isFunctionBody) return i;
+        if (openBraceIdx === -1) return null;
+        if (declKind !== 'var') return { start: openBraceIdx + 1, end: i };
+        const headerKind = classifyBlockHeader(code, openBraceIdx, isMasked);
+        if (headerKind === 'function') return { start: openBraceIdx + 1, end: i };
+        if (headerKind === 'ambiguous') return null;
         continue;
       }
-      if (MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return -1;
+      if (MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return null;
       stack.pop();
     }
   }
-  return n;
+  return { start: 0, end: n };
 }
 
 function tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked) {
   const before = code.slice(Math.max(0, matchStart - 200), matchStart);
-  const varMatch = before.match(/(?:^|[;{}\n])\s*(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+$/);
+  const varMatch = before.match(/((?:^|[;{}\n])\s*)(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+$/);
   if (!varMatch) return false;
 
   const after = code.slice(matchEnd);
@@ -955,61 +1001,67 @@ function tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markEx
     return true;
   }
 
-  const declKind = varMatch[1];
-  const ident = varMatch[2];
-  const scopeEnd = findEnclosingScopeEnd(code, matchEnd, declKind, isMasked);
-  if (scopeEnd === -1) {
+  const declKind = varMatch[2];
+  const ident = varMatch[3];
+  const declStart = matchStart - varMatch[0].length + varMatch[1].length;
+  const scope = findEnclosingScopeBounds(code, matchEnd, declKind, isMasked);
+  if (!scope) {
     markWildcard(target);
     return true;
   }
 
-  const scopeBody = code.slice(matchEnd, scopeEnd);
+  const scopeSlices = declKind === 'var'
+    ? [code.slice(scope.start, declStart), code.slice(matchEnd, scope.end)]
+    : [code.slice(matchEnd, scope.end)];
   const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(ident)}(?![\\w$])`, 'g');
   const props = [];
   let allResolved = true;
   let matchCount = 0;
 
-  for (const pm of scopeBody.matchAll(refRe)) {
-    const beforeRef = scopeBody.slice(0, pm.index);
-    if (/(?<!\.\.)\.\s*$/.test(beforeRef)) continue;
+  for (const scopeBody of scopeSlices) {
+    for (const pm of scopeBody.matchAll(refRe)) {
+      const beforeRef = scopeBody.slice(0, pm.index);
+      if (/(?<!\.\.)\.\s*$/.test(beforeRef)) continue;
 
-    matchCount++;
-    const afterRef = scopeBody.slice(pm.index + ident.length);
+      matchCount++;
+      const afterRef = scopeBody.slice(pm.index + ident.length);
 
-    // 1. Dot or optional-chaining property access: `ident.prop` or `ident?.prop`
-    const dotMatch = afterRef.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
-    if (dotMatch) {
-      props.push(dotMatch[1]);
-      continue;
-    }
-
-    // 2. Object destructuring declaration: `const|let|var { ... } = ident`
-    const declDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+\{([^{}]*)\}\s*=\s*$/);
-    if (declDestrMatch && /^\s*(?:[;\n}]|$)/.test(afterRef)) {
-      const { names, hasDynamic } = parseDestructuredProps(declDestrMatch[1]);
-      if (hasDynamic || names.length === 0) {
-        allResolved = false;
-        break;
+      // 1. Dot or optional-chaining property access: `ident.prop` or `ident?.prop`
+      const dotMatch = afterRef.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
+      if (dotMatch) {
+        props.push(dotMatch[1]);
+        continue;
       }
-      props.push(...names);
-      continue;
-    }
 
-    // 3. Parenthesized object destructuring assignment: `({ ... } = ident)`
-    const assignDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*\(\s*\{([^{}]*)\}\s*=\s*$/);
-    if (assignDestrMatch && /^\s*\)\s*(?:[;\n}]|$)/.test(afterRef)) {
-      const { names, hasDynamic } = parseDestructuredProps(assignDestrMatch[1]);
-      if (hasDynamic || names.length === 0) {
-        allResolved = false;
-        break;
+      // 2. Object destructuring declaration: `const|let|var { ... } = ident`
+      const declDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+\{([^{}]*)\}\s*=\s*$/);
+      if (declDestrMatch && /^\s*(?:[;\n}]|$)/.test(afterRef)) {
+        const { names, hasDynamic } = parseDestructuredProps(declDestrMatch[1]);
+        if (hasDynamic || names.length === 0) {
+          allResolved = false;
+          break;
+        }
+        props.push(...names);
+        continue;
       }
-      props.push(...names);
-      continue;
-    }
 
-    // Any other use (reassignment, argument, return, spread, bracket access, shadowing) escapes conservatively.
-    allResolved = false;
-    break;
+      // 3. Parenthesized object destructuring assignment: `({ ... } = ident)`
+      const assignDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*\(\s*\{([^{}]*)\}\s*=\s*$/);
+      if (assignDestrMatch && /^\s*\)\s*(?:[;\n}]|$)/.test(afterRef)) {
+        const { names, hasDynamic } = parseDestructuredProps(assignDestrMatch[1]);
+        if (hasDynamic || names.length === 0) {
+          allResolved = false;
+          break;
+        }
+        props.push(...names);
+        continue;
+      }
+
+      // Any other use (reassignment, argument, return, spread, bracket access, shadowing) escapes conservatively.
+      allResolved = false;
+      break;
+    }
+    if (!allResolved) break;
   }
 
   if (matchCount > 0 && allResolved) {

@@ -1967,4 +1967,90 @@ await withFixture(
   },
 );
 
+// Hoisted `var` dynamic imports inside control headers with nested parentheses (`if (cond())`,
+// `for (let i = 0; i < cond(); i++)`), nested `try`/`for`/`if`/`catch`/`finally` blocks,
+// and pre-declaration hoisted closure references must not falsely flag used exports.
+await withFixture(
+  {
+    'src/ifCall.js': 'export const inside = 1;\nexport const outside = 2;\nexport const deadIf = 3;\n',
+    'src/forCall.js': 'export const a = 1;\nexport const b = 2;\nexport const deadFor = 3;\n',
+    'src/nestedVar.js': 'export const beforeDecl = 1;\nexport const inIf = 2;\nexport const inCatch = 3;\nexport const afterAll = 4;\nexport const deadNested = 5;\n',
+    'src/catchVar.js': 'export const fromCatch = 1;\nexport const afterCatch = 2;\nexport const deadCatch = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runIf(cond) {',
+      '  if (cond()) {',
+      "    var m = await import('../src/ifCall.js');",
+      '    console.log(m.inside);',
+      '  }',
+      '  return m.outside;',
+      '}',
+      'export async function runFor(cond) {',
+      '  for (let i = 0; i < cond(); i++) {',
+      "    var m = await import('../src/forCall.js');",
+      '    const x = m.a;',
+      '    console.log(x);',
+      '  }',
+      '  return m.b;',
+      '}',
+      'export async function runNested(cond, getItems) {',
+      '  const readBefore = () => n.beforeDecl;',
+      '  try {',
+      '    for await (const item of getItems()) {',
+      '      if (cond(item)) {',
+      "        var n = await import('../src/nestedVar.js');",
+      '        console.log(n.inIf);',
+      '      }',
+      '    }',
+      '  } catch (err) {',
+      '    console.log(n?.inCatch, err);',
+      '  }',
+      '  return readBefore() + n.afterAll;',
+      '}',
+      'export async function runCatch(check, getCode) {',
+      '  try {',
+      '    throw new Error("x");',
+      '  } catch ({ code = getCode() }) {',
+      '    if (check(code)) {',
+      "      var c = await import('../src/catchVar.js');",
+      '      console.log(c.fromCatch);',
+      '    }',
+      '  }',
+      '  return c.afterCatch;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 4, `expected 4 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/ifCall.js') && e.includes('unreferenced export "deadIf"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/forCall.js') && e.includes('unreferenced export "deadFor"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/nestedVar.js') && e.includes('unreferenced export "deadNested"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/catchVar.js') && e.includes('unreferenced export "deadCatch"')), errs.join('\n'));
+  },
+);
+
+// Ambiguous block headers (e.g. ASI call followed by a bare block) must fall back
+// conservatively to wildcard rather than stopping `var` scope early.
+await withFixture(
+  {
+    'src/asiVar.js': 'export const inside = 1;\nexport const outside = 2;\nexport const other = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runAsi(foo) {',
+      '  foo()',
+      '  {',
+      "    var m = await import('../src/asiVar.js');",
+      '    console.log(m.inside);',
+      '  }',
+      '  return m.outside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for ambiguous var block header, got:\n${errs.join('\n')}`);
+  },
+);
+
 console.log('check.mjs static checker tests ok');
