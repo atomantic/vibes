@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const DEFAULT_FAILURE_SCREENSHOT_MS = 15000;
+export const DEFAULT_SIGNAL_SCREENSHOT_MS = 3000;
 export const MAX_GITHUB_ANNOTATIONS = 10;
 export const E2E_SUITES = ['speedrun', 'lifecycle-core', 'lifecycle-recovery', 'touch', 'skyrun', 'startup-fault'];
 const VALID_SUITE_SET = new Set(E2E_SUITES);
@@ -117,6 +118,70 @@ export function escapeAnnotationProperty(value) {
 
 export function isChromeAlive(chrome) {
   return Boolean(chrome && chrome.exitCode === null && chrome.signalCode === null);
+}
+
+export function isFatalRunnerError(err) {
+  return Boolean(err && (err.fatal === true || err.code === 'E2E_TIMEOUT' || err.code === 'E2E_CHROME_EXITED'));
+}
+
+export function capSignalScreenshotTimeoutMs(requestedMs, fallbackMs = DEFAULT_FAILURE_SCREENSHOT_MS) {
+  const parsed = Number(requestedMs);
+  const candidate = Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackMs;
+  return Math.min(DEFAULT_SIGNAL_SCREENSHOT_MS, candidate);
+}
+
+/**
+ * Tracks a single run-level timeout budget from `runStart` across all selected
+ * suites and post-suite checks.
+ */
+export function createRunDeadline({ runStart = Date.now(), timeoutMs, now = Date.now } = {}) {
+  const budgetMs = Number(timeoutMs);
+  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+    throw new Error(`Invalid run deadline timeoutMs: ${timeoutMs}`);
+  }
+  const deadlineAt = runStart + budgetMs;
+  const remainingMs = () => Math.max(0, deadlineAt - now());
+  const isExpired = () => now() >= deadlineAt;
+  const makeTimeoutError = (label) => {
+    const err = new Error(`${label} timed out after ${budgetMs}ms`);
+    err.code = 'E2E_TIMEOUT';
+    err.fatal = true;
+    err.timeoutMs = budgetMs;
+    return err;
+  };
+  const race = async (promise, label = 'E2E run') => {
+    const guarded = Promise.resolve(promise);
+    guarded.catch(() => {});
+    const left = remainingMs();
+    if (left <= 0) {
+      throw makeTimeoutError(label);
+    }
+    let timer;
+    const timeoutPromise = new Promise((_, rej) => {
+      timer = setTimeout(() => rej(makeTimeoutError(label)), Math.min(left, 2147483647));
+    });
+    timeoutPromise.catch(() => {});
+    try {
+      return await Promise.race([guarded, timeoutPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return { runStart, timeoutMs: budgetMs, deadlineAt, remainingMs, isExpired, race };
+}
+
+/**
+ * Ensures failure diagnostics capture and emission run at most once even when
+ * a timeout/error path and a termination signal overlap.
+ */
+export function createSingleFlightDiagnostics(recordFn) {
+  let pending = null;
+  return (options) => {
+    if (!pending) {
+      pending = Promise.resolve().then(() => recordFn(options));
+    }
+    return pending;
+  };
 }
 
 export function describeDownstreamSkipReason({ chrome, pageErrors = [] } = {}) {
@@ -341,7 +406,11 @@ export function writeDiagnosticsJson(diagnosticsDir, payload, fileName = 'diagno
 export function formatAnnotations(payload, maxAnnotations = MAX_GITHUB_ANNOTATIONS) {
   const items = [];
   if (payload.error) {
-    const label = payload.reason === 'timeout' ? 'E2E Timeout' : 'E2E Runner Error';
+    const label = payload.reason === 'timeout'
+      ? 'E2E Timeout'
+      : payload.reason === 'signal'
+        ? 'E2E Signal'
+        : 'E2E Runner Error';
     items.push({ title: label, message: `[${payload.phase}] ${payload.error}` });
   }
   for (const c of payload.failedChecks || []) {

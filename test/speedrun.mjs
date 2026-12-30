@@ -19,10 +19,14 @@ import { runStartupFaultE2E } from './startupFaultE2E.mjs';
 import { runTouch } from './touchE2E.mjs';
 import {
   buildDiagnosticsReport,
+  capSignalScreenshotTimeoutMs,
   captureFailureScreenshot,
+  createRunDeadline,
+  createSingleFlightDiagnostics,
   DEFAULT_FAILURE_SCREENSHOT_MS,
   emitGitHubDiagnostics,
   formatSuiteLabel,
+  isFatalRunnerError,
   parseSuiteSelection,
   requireSuiteChecks,
   runRequiredDownstreamSuites,
@@ -48,8 +52,16 @@ const ssIdx = process.argv.indexOf('--screenshots');
 const SCREENSHOT_DIR = ssIdx >= 0 ? resolve(process.argv[ssIdx + 1] || 'screenshots') : null;
 const rawDiagnosticsDir = (process.env.SPEEDRUN_DIAGNOSTICS_DIR || '').trim();
 const DIAGNOSTICS_DIR = rawDiagnosticsDir ? resolve(rawDiagnosticsDir) : null;
-const TIMEOUT_MS = Number(process.env.SPEEDRUN_TIMEOUT_MS) || 180000;
+const DEFAULT_SUITE_TIMEOUT_MS = 180000;
+const rawTimeoutMs = Number(process.env.SPEEDRUN_TIMEOUT_MS);
+const TIMEOUT_MS = Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+  ? rawTimeoutMs
+  : DEFAULT_SUITE_TIMEOUT_MS * Math.max(1, SUITE_SELECTION.suites.length);
 const FAILURE_SCREENSHOT_MS = Number(process.env.SPEEDRUN_FAILURE_SCREENSHOT_MS) || DEFAULT_FAILURE_SCREENSHOT_MS;
+const SIGNAL_SCREENSHOT_MS = capSignalScreenshotTimeoutMs(
+  process.env.SPEEDRUN_SIGNAL_SCREENSHOT_MS,
+  FAILURE_SCREENSHOT_MS
+);
 const CODEX_KEY = 'solistation-codex-v1';
 const BASE_KEY = 'solistation-base-v1';
 const SEEDED_STORAGE = {
@@ -196,15 +208,76 @@ async function main() {
   // Fails fast when Chrome dies mid-run; the noop catch avoids an unhandled rejection after cleanup.
   const chromeDied = chromeExited.then((code) => {
     if (chromeGone) return new Promise(() => {});
-    throw new Error(`Chrome exited unexpectedly (code ${code}).\n${stderrTail}`);
+    const err = new Error(`Chrome exited unexpectedly (code ${code}).\n${stderrTail}`);
+    err.code = 'E2E_CHROME_EXITED';
+    err.fatal = true;
+    throw err;
   });
   chromeDied.catch(() => {});
-  const guard = (p) => Promise.race([p, chromeDied]);
+  const runDeadline = createRunDeadline({ runStart, timeoutMs: TIMEOUT_MS });
+  const guard = (p, label = phase) => {
+    const guarded = Promise.resolve(p);
+    guarded.catch(() => {});
+    return runDeadline.race(Promise.race([guarded, chromeDied]), label);
+  };
 
   let cleanupPromise = null;
+  let signalHandled = false;
   const cleanup = () => (cleanupPromise ??= doCleanup());
+
+  const recordFailureDiagnostics = createSingleFlightDiagnostics(async ({
+    reason,
+    error = null,
+    screenshotTimeoutMs = FAILURE_SCREENSHOT_MS,
+  }) => {
+    const { screenshot, screenshotError } = await captureFailureScreenshot({
+      cdp,
+      chrome,
+      chromeExited,
+      diagnosticsDir: DIAGNOSTICS_DIR,
+      timeoutMs: screenshotTimeoutMs,
+    });
+    if (screenshotError && DIAGNOSTICS_DIR) {
+      console.warn(`Warning: failure screenshot skipped (${screenshotError})`);
+    }
+    const payload = buildDiagnosticsReport({
+      reason,
+      phase,
+      suite: SUITE_SELECTION.suiteArg,
+      shard: SHARD,
+      error,
+      report,
+      skyChecks,
+      pageErrors,
+      httpErrors,
+      stderrTail,
+      elapsedMs: Date.now() - runStart,
+      screenshot,
+      screenshotError,
+    });
+    const jsonPath = writeDiagnosticsJson(DIAGNOSTICS_DIR, payload);
+    if (jsonPath) {
+      console.error(`Saved failure diagnostics to ${DIAGNOSTICS_DIR}`);
+    }
+    emitGitHubDiagnostics(payload);
+  });
+
   const onSignal = (sig, code) => {
-    cleanup().finally(() => process.exit(code));
+    if (signalHandled) return;
+    signalHandled = true;
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+    const message = `Process received ${sig} during phase "${phase}"`;
+    console.error(`\n${message}`);
+    recordFailureDiagnostics({
+      reason: 'signal',
+      error: message,
+      screenshotTimeoutMs: SIGNAL_SCREENSHOT_MS,
+    })
+      .catch((err) => {
+        console.warn(`Warning: failed to record signal diagnostics: ${err?.message || err}`);
+      })
+      .finally(() => cleanup().finally(() => process.exit(code)));
   };
   const onSigint = () => onSignal('SIGINT', 130);
   const onSigterm = () => onSignal('SIGTERM', 143);
@@ -237,44 +310,12 @@ async function main() {
     try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* ignore */ }
   };
 
-  const recordFailureDiagnostics = async ({ reason, error = null }) => {
-    const { screenshot, screenshotError } = await captureFailureScreenshot({
-      cdp,
-      chrome,
-      chromeExited,
-      diagnosticsDir: DIAGNOSTICS_DIR,
-      timeoutMs: FAILURE_SCREENSHOT_MS,
-    });
-    if (screenshotError && DIAGNOSTICS_DIR) {
-      console.warn(`Warning: failure screenshot skipped (${screenshotError})`);
-    }
-    const payload = buildDiagnosticsReport({
-      reason,
-      phase,
-      suite: SUITE_SELECTION.suiteArg,
-      shard: SHARD,
-      error,
-      report,
-      skyChecks,
-      pageErrors,
-      httpErrors,
-      stderrTail,
-      elapsedMs: Date.now() - runStart,
-      screenshot,
-      screenshotError,
-    });
-    const jsonPath = writeDiagnosticsJson(DIAGNOSTICS_DIR, payload);
-    if (jsonPath) {
-      console.error(`Saved failure diagnostics to ${DIAGNOSTICS_DIR}`);
-    }
-    emitGitHubDiagnostics(payload);
-  };
-
   try {
-    const devToolsWs = await new Promise((res, rej) => {
+    const devToolsWs = await runDeadline.race(new Promise((res, rej) => {
       let buf = '';
       const START_MS = Number(process.env.SPEEDRUN_START_MS) || 30000;
       const timer = setTimeout(() => rej(new Error(`Chrome DevTools did not start within ${Math.round(START_MS / 1000)}s.\n${buf}`)), START_MS);
+      timer.unref?.();
       chrome.stderr.on('data', (chunk) => {
         buf += chunk;
         const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
@@ -284,22 +325,22 @@ async function main() {
         clearTimeout(timer);
         rej(new Error(`Chrome exited early (${code}).\n${buf}`));
       });
-    });
+    }), 'startup');
 
     const dbgPort = new URL(devToolsWs).port;
     let pageTarget = null;
     for (let i = 0; i < 30 && !pageTarget; i++) {
       try {
-        const resp = await guard(fetch(`http://127.0.0.1:${dbgPort}/json/list`));
+        const resp = await guard(fetch(`http://127.0.0.1:${dbgPort}/json/list`), 'startup');
         if (resp.ok) {
           const list = await resp.json();
           pageTarget = list.find((t) => t.type === 'page' && t.url.startsWith('about:blank'));
         }
       } catch (err) {
-        if (/Chrome exited/.test(err?.message)) throw err;
+        if (isFatalRunnerError(err)) throw err;
         // Transient DevTools startup error: retry within the attempt budget.
       }
-      if (!pageTarget) await new Promise((r) => setTimeout(r, 100));
+      if (!pageTarget) await guard(new Promise((r) => setTimeout(r, 100)), 'startup');
     }
     if (!pageTarget) throw new Error('Could not find the blank Chrome page target');
 
@@ -325,16 +366,16 @@ async function main() {
         pageErrors.push(`log: ${entry.text}${entry.url ? ` (${entry.url})` : ''}`);
       }
     });
-    await cdp.send('Page.enable');
+    await guard(cdp.send('Page.enable'));
     // A connected pad can steer the scripted player even in headless Chrome.
     // Frontier supplies its own pad on navigator and deletes it after the test.
-    if (!HEADED) await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    if (!HEADED) await guard(cdp.send('Page.addScriptToEvaluateOnNewDocument', {
       source: "Object.defineProperty(Navigator.prototype, 'getGamepads', { configurable: true, writable: true, value: () => [] });",
-    });
-    await cdp.send('Page.bringToFront');
-    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await cdp.send('Runtime.enable');
-    await cdp.send('Log.enable');
+    }));
+    await guard(cdp.send('Page.bringToFront'));
+    await guard(cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }));
+    await guard(cdp.send('Runtime.enable'));
+    await guard(cdp.send('Log.enable'));
 
     const LOAD_MS = Number(process.env.SPEEDRUN_LOAD_MS) || 120000;
     const recordCheck = (c) => {
@@ -347,7 +388,7 @@ async function main() {
     if (SELECTED_SUITES.has('speedrun')) {
       // Page.navigate reports failures in errorText rather than rejecting.
       phase = 'load';
-      const nav = await cdp.send('Page.navigate', { url });
+      const nav = await guard(cdp.send('Page.navigate', { url }));
       if (nav.errorText) throw new Error(`Navigation to Vibes failed: ${nav.errorText}`);
 
       // Wait for Vibes scene & debug hooks to finish loading. The budget is
@@ -363,7 +404,7 @@ async function main() {
         }));
         if (res.result?.value) { ready = true; break; }
         if (pageErrors.length) break;
-        await new Promise((r) => setTimeout(r, 200));
+        await guard(new Promise((r) => setTimeout(r, 200)));
       }
       if (!ready) {
         throw new Error(`Vibes failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
@@ -379,23 +420,11 @@ async function main() {
 
       // Run the in-world speedrun
       phase = 'speedrun';
-      const evalPromise = cdp.send('Runtime.evaluate', {
+      const evalRes = await guard(cdp.send('Runtime.evaluate', {
         expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
         awaitPromise: true,
         returnByValue: true,
-      });
-      let timeoutTimer;
-      const timeoutPromise = new Promise((_, rej) => {
-        timeoutTimer = setTimeout(() => rej(new Error(`Speedrun timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
-      });
-      evalPromise.catch(() => {});
-      timeoutPromise.catch(() => {});
-      let evalRes;
-      try {
-        evalRes = await guard(Promise.race([evalPromise, timeoutPromise]));
-      } finally {
-        clearTimeout(timeoutTimer);
-      }
+      }), 'speedrun');
       report = evalRes.result?.value;
       if (!report) throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
       requireSuiteChecks('speedrun', report.checks);
@@ -460,7 +489,7 @@ async function main() {
       // Reload the same Chrome profile to the title screen and verify the real
       // storage state left by runSpeedrun without any synthetic replacement seed.
       const reloadUrl = url.replace('?debug=1&', '?debug=1&title=1&');
-      const reloadNav = await cdp.send('Page.navigate', { url: reloadUrl });
+      const reloadNav = await guard(cdp.send('Page.navigate', { url: reloadUrl }));
       if (reloadNav.errorText) throw new Error(`Post-speedrun reload navigation failed: ${reloadNav.errorText}`);
       const reloadStart = Date.now();
       let titleReady = false;
@@ -471,7 +500,7 @@ async function main() {
         }));
         if (res.result?.value) { titleReady = true; break; }
         if (pageErrors.length) break;
-        await new Promise((r) => setTimeout(r, 100));
+        await guard(new Promise((r) => setTimeout(r, 100)));
       }
       if (!titleReady) {
         throw new Error(`Post-speedrun reload timed out waiting for Title screen within ${Math.round((Date.now() - reloadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
@@ -501,7 +530,7 @@ async function main() {
         }));
         if (res.result?.value) { continued = true; break; }
         if (pageErrors.length) break;
-        await new Promise((r) => setTimeout(r, 100));
+        await guard(new Promise((r) => setTimeout(r, 100)));
       }
       if (!continued) throw new Error('Post-speedrun Continue did not restore the saved base');
       const restoredEval = await guard(cdp.send('Runtime.evaluate', {
@@ -549,13 +578,14 @@ async function main() {
     if (SELECTED_SUITES.has('lifecycle-core')) {
       phase = 'lifecycle-core';
       try {
-        const lifecycleCore = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+        const lifecycleCore = await guard(runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
           loadMs: LOAD_MS,
           pageErrors,
           shard: 'core',
-        });
+        }), 'lifecycle-core');
         for (const c of requireSuiteChecks('lifecycle-core', lifecycleCore)) recordCheck(c);
       } catch (err) {
+        if (isFatalRunnerError(err)) throw err;
         recordCheck({ name: 'lifecycle-core: completed', ok: false, detail: err?.message || String(err) });
       }
     }
@@ -564,13 +594,14 @@ async function main() {
     if (SELECTED_SUITES.has('lifecycle-recovery')) {
       phase = 'lifecycle-recovery';
       try {
-        const lifecycleRecovery = await runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
+        const lifecycleRecovery = await guard(runLifecycle(cdp, url.replace('?debug=1&', '?debug=1&title=1&'), {
           loadMs: LOAD_MS,
           pageErrors,
           shard: 'recovery',
-        });
+        }), 'lifecycle-recovery');
         for (const c of requireSuiteChecks('lifecycle-recovery', lifecycleRecovery)) recordCheck(c);
       } catch (err) {
+        if (isFatalRunnerError(err)) throw err;
         recordCheck({ name: 'lifecycle-recovery: completed', ok: false, detail: err?.message || String(err) });
       }
     }
@@ -578,7 +609,7 @@ async function main() {
     // Touch play: stick, look, tap and on-screen buttons, as a phone held sideways.
     if (SELECTED_SUITES.has('touch')) {
       phase = 'touch';
-      const touch = await guard(runTouch(cdp, url, { loadMs: LOAD_MS }));
+      const touch = await guard(runTouch(cdp, url, { loadMs: LOAD_MS }), 'touch');
       for (const c of requireSuiteChecks('touch', touch)) recordCheck(c);
     }
 
@@ -602,26 +633,13 @@ async function main() {
         id: 'skyrun',
         label: 'Sky Run',
         phase: 'skyrun',
-        run: async () => {
-          let skyTimeoutTimer;
-          const skyPromise = runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors });
-          const skyTimeoutPromise = new Promise((_, rej) => {
-            skyTimeoutTimer = setTimeout(() => rej(new Error(`Sky Run checks timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
-          });
-          skyPromise.catch(() => {});
-          skyTimeoutPromise.catch(() => {});
-          try {
-            return await guard(Promise.race([skyPromise, skyTimeoutPromise]));
-          } finally {
-            clearTimeout(skyTimeoutTimer);
-          }
-        },
+        run: () => guard(runSkyRunE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors }), 'skyrun'),
       },
       {
         id: 'startup-fault',
         label: 'Startup Fault',
         phase: 'startup-fault',
-        run: () => guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors })),
+        run: () => guard(runStartupFaultE2E({ cdp, baseUrl: `http://127.0.0.1:${port}`, pageErrors }), 'startup-fault'),
       },
     ];
     const selectedDownstreamSuites = allDownstreamSuites.filter((suite) => SELECTED_SUITES.has(suite.id));
@@ -726,9 +744,10 @@ async function main() {
     await cleanup();
     process.exit(allOk ? 0 : 1);
   } catch (err) {
+    if (signalHandled) return;
     const message = err?.message || String(err);
     console.error('\nSpeedrun runner error:', message);
-    const reason = /timed out|did not start|failed to initialize/i.test(message) ? 'timeout' : 'error';
+    const reason = err?.code === 'E2E_TIMEOUT' || /timed out|did not start|failed to initialize/i.test(message) ? 'timeout' : 'error';
     await recordFailureDiagnostics({ reason, error: message });
     await cleanup();
     process.exit(1);

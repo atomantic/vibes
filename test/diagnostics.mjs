@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildDiagnosticsReport,
+  capSignalScreenshotTimeoutMs,
   captureFailureScreenshot,
+  createRunDeadline,
+  createSingleFlightDiagnostics,
+  DEFAULT_SIGNAL_SCREENSHOT_MS,
   describeDownstreamSkipReason,
   E2E_SUITES,
   emitGitHubDiagnostics,
@@ -14,6 +18,7 @@ import {
   formatAnnotations,
   formatStepSummary,
   formatSuiteLabel,
+  isFatalRunnerError,
   parseSuiteSelection,
   requireSuiteChecks,
   runRequiredDownstreamSuites,
@@ -378,6 +383,11 @@ try {
   assert.match(shardBlock, /suite: lifecycle-core\n/);
   assert.match(shardBlock, /suite: lifecycle-recovery\n/);
   assert.match(shardBlock, /fail-fast: false/);
+  assert.match(
+    shardBlock,
+    /- name: Upload failure diagnostics\n\s+if: failure\(\) \|\| cancelled\(\)\n/,
+    'Upload failure diagnostics must run on both failed and cancelled shard runs'
+  );
   assert.match(aggregateBlock, /needs: \[e2e-shards\]/);
   assert.match(aggregateBlock, /always\(\)/);
   assert.match(aggregateBlock, /run: test "\$SHARDS_RESULT" = success/);
@@ -419,7 +429,100 @@ try {
   assert.match(shardSummary, /## Vibes E2E Failure Summary \(skyrun-fault \(skyrun,startup-fault\)\)/);
   assert.match(shardSummary, /- \*\*Shard \/ Suite:\*\* `skyrun-fault \(skyrun,startup-fault\)`/);
 
-  console.log('PASS: diagnostics helpers (16/16 checks)');
+  // 17. Run-level deadline tracks cumulative remaining time and rejects hung promises fatally
+  let fakeNow = 1000;
+  const deadline = createRunDeadline({ runStart: 1000, timeoutMs: 200, now: () => fakeNow });
+  assert.equal(deadline.remainingMs(), 200);
+  assert.equal(deadline.isExpired(), false);
+  fakeNow = 1125;
+  assert.equal(deadline.remainingMs(), 75);
+  assert.equal(await deadline.race(Promise.resolve('ok'), 'speedrun'), 'ok');
+  fakeNow = 1200;
+  assert.equal(deadline.remainingMs(), 0);
+  assert.equal(deadline.isExpired(), true);
+  await assert.rejects(
+    () => deadline.race(new Promise(() => {}), 'startup-fault'),
+    (err) => err.code === 'E2E_TIMEOUT' && err.fatal === true && isFatalRunnerError(err) && /startup-fault timed out after 200ms/.test(err.message)
+  );
+
+  const liveDeadline = createRunDeadline({ runStart: Date.now(), timeoutMs: 60 });
+  const deadlineStart = Date.now();
+  await assert.rejects(
+    () => liveDeadline.race(new Promise(() => {}), 'lifecycle-core'),
+    (err) => err.code === 'E2E_TIMEOUT' && err.fatal === true && /lifecycle-core timed out after 60ms/.test(err.message)
+  );
+  assert.ok(Date.now() - deadlineStart < 1000, 'live run deadline must abort promptly');
+  assert.throws(() => createRunDeadline({ timeoutMs: 0 }), /Invalid run deadline timeoutMs/);
+  assert.equal(isFatalRunnerError(new Error('non-fatal check failure')), false);
+  assert.equal(isFatalRunnerError(Object.assign(new Error('chrome died'), { code: 'E2E_CHROME_EXITED' })), true);
+
+  // 18. Signal-triggered diagnostics capture is bounded and deduplicated across overlapping timeout/signal paths
+  assert.equal(DEFAULT_SIGNAL_SCREENSHOT_MS, 3000);
+  assert.equal(capSignalScreenshotTimeoutMs(undefined, 15000), 3000);
+  assert.equal(capSignalScreenshotTimeoutMs(8000, 15000), 3000);
+  assert.equal(capSignalScreenshotTimeoutMs(1200, 15000), 1200);
+  assert.equal(capSignalScreenshotTimeoutMs('bad', 2000), 2000);
+
+  let recordCalls = 0;
+  const recordedPayloads = [];
+  const signalDir = join(workDir, 'signal-out');
+  const recordOnce = createSingleFlightDiagnostics(async ({ reason, phase, error, screenshotTimeoutMs }) => {
+    recordCalls += 1;
+    const { screenshot, screenshotError } = await captureFailureScreenshot({
+      cdp: { send: async () => ({ data: fakePng }) },
+      chrome: { exitCode: null, signalCode: null },
+      chromeExited: new Promise(() => {}),
+      diagnosticsDir: signalDir,
+      timeoutMs: screenshotTimeoutMs,
+    });
+    const payload = buildDiagnosticsReport({
+      reason,
+      phase,
+      shard: 'touch',
+      suite: 'touch',
+      error,
+      elapsedMs: 4321,
+      screenshot,
+      screenshotError,
+    });
+    writeDiagnosticsJson(signalDir, payload);
+    recordedPayloads.push(payload);
+    return payload;
+  });
+
+  const [firstResult, secondResult] = await Promise.all([
+    recordOnce({
+      reason: 'signal',
+      phase: 'touch',
+      error: 'Process received SIGTERM during phase "touch"',
+      screenshotTimeoutMs: capSignalScreenshotTimeoutMs(undefined, 15000),
+    }),
+    recordOnce({
+      reason: 'timeout',
+      phase: 'touch',
+      error: 'touch timed out after 240000ms',
+      screenshotTimeoutMs: 15000,
+    }),
+  ]);
+  assert.equal(recordCalls, 1, 'overlapping signal and timeout diagnostics must execute only once');
+  assert.equal(firstResult, secondResult);
+  assert.equal(recordedPayloads.length, 1);
+  const signalJson = JSON.parse(readFileSync(join(signalDir, 'diagnostics.json'), 'utf8'));
+  assert.equal(signalJson.reason, 'signal');
+  assert.equal(signalJson.phase, 'touch');
+  assert.equal(signalJson.screenshot, 'failure.png');
+  assert.match(formatAnnotations(signalJson)[0], /^::error title=E2E Signal::\[touch\] Process received SIGTERM/);
+  assert.match(formatStepSummary(signalJson), /`signal` \(phase: `touch`\)/);
+
+  // Verify speedrun.mjs wires the shared deadline, lifecycle guards, and signal diagnostics
+  assert.match(runnerSource, /createRunDeadline\(/);
+  assert.match(runnerSource, /createSingleFlightDiagnostics\(/);
+  assert.match(runnerSource, /reason: 'signal'/);
+  assert.match(lifecycleBlocks, /await guard\(runLifecycle\([\s\S]*shard: 'core'/);
+  assert.match(lifecycleBlocks, /await guard\(runLifecycle\([\s\S]*shard: 'recovery'/);
+  assert.match(lifecycleBlocks, /if \(isFatalRunnerError\(err\)\) throw err;/);
+
+  console.log('PASS: diagnostics helpers (18/18 checks)');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }
