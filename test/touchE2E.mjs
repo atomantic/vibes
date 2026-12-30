@@ -469,6 +469,102 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
         }
       `).catch(() => {});
     }
+
+    // --- Overflowing #touchUtility real CDP touch swipe at 568×320 (exo + blaster + visor/vent/scan)
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 568, height: 320, deviceScaleFactor: 1, mobile: true });
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await game(`
+      const h = a.ui.handlers;
+      window.__utilSwipePrev = {
+        onGrenade: h.onGrenade,
+        onCycleFrame: h.onCycleFrame,
+        onVent: h.onVent,
+        onScanPulse: h.onScanPulse,
+      };
+      window.__utilSwipeCounts = { frag: 0, frame: 0, vent: 0, scan: 0 };
+      h.onGrenade = () => { window.__utilSwipeCounts.frag++; };
+      h.onCycleFrame = () => { window.__utilSwipeCounts.frame++; };
+      h.onVent = () => { window.__utilSwipeCounts.vent++; };
+      h.onScanPulse = () => { window.__utilSwipeCounts.scan++; };
+      a.ui.setMode('walk');
+      a.ui.setTouchContext({ exo: true, airborne: false, canVent: true, visorReady: true, visorOn: false, tool: 'blaster' });
+      const strip = document.getElementById('touchUtility');
+      strip.scrollLeft = 0;
+    `);
+    try {
+      const beforeSwipe = await game(`
+        const strip = document.getElementById('touchUtility');
+        const sr = strip.getBoundingClientRect();
+        const frag = document.getElementById('fragBtn');
+        const fr = frag.getBoundingClientRect();
+        return {
+          clientWidth: strip.clientWidth,
+          scrollWidth: strip.scrollWidth,
+          scrollLeft: strip.scrollLeft,
+          touchAction: getComputedStyle(frag).touchAction,
+          frag: { x: fr.left + fr.width / 2, y: fr.top + fr.height / 2, inStrip: fr.left >= sr.left && fr.right <= sr.right + 0.5 },
+        };
+      `);
+      check('568×320 exo+blaster utility strip overflows horizontally with pan-x',
+        beforeSwipe.scrollWidth > beforeSwipe.clientWidth && beforeSwipe.touchAction === 'pan-x' && beforeSwipe.frag.inStrip,
+        JSON.stringify(beforeSwipe));
+
+      // Genuine CDP touch swipe starting directly on FRAG pill
+      await press(3, beforeSwipe.frag.x, beforeSwipe.frag.y);
+      await drag(3, Math.max(12, beforeSwipe.frag.x - 160), beforeSwipe.frag.y, 10);
+      await lift(3);
+      await sleep(120);
+
+      const afterSwipe = await game(`
+        const strip = document.getElementById('touchUtility');
+        const sr = strip.getBoundingClientRect();
+        const probe = (id) => {
+          const b = document.getElementById(id);
+          const r = b.getBoundingClientRect();
+          const x = r.left + r.width / 2, y = r.top + r.height / 2;
+          const hit = document.elementFromPoint(x, y);
+          return {
+            x, y,
+            inStrip: r.left >= sr.left - 0.5 && r.right <= sr.right + 0.5,
+            hittable: Boolean(hit && b.contains(hit)),
+            hitId: hit?.id || hit?.tagName || null,
+          };
+        };
+        return {
+          scrollLeft: strip.scrollLeft,
+          maxScroll: strip.scrollWidth - strip.clientWidth,
+          counts: { ...window.__utilSwipeCounts },
+          vent: probe('ventBtn'),
+          scan: probe('scanBtn'),
+        };
+      `);
+      check('real touch swipe on FRAG scrolls #touchUtility without firing FRAG/FRAME and exposes VENT/PING',
+        afterSwipe.scrollLeft > 0
+        && afterSwipe.counts.frag === 0
+        && afterSwipe.counts.frame === 0
+        && afterSwipe.vent.inStrip && afterSwipe.vent.hittable
+        && afterSwipe.scan.inStrip && afterSwipe.scan.hittable,
+        JSON.stringify(afterSwipe));
+
+      // Tap revealed VENT and PING pills to confirm post-swipe activation
+      await tap({ x: afterSwipe.vent.x, y: afterSwipe.vent.y });
+      await tap({ x: afterSwipe.scan.x, y: afterSwipe.scan.y });
+      const postTapCounts = await game(`return { ...window.__utilSwipeCounts };`);
+      check('revealed VENT and PING activate on tap after horizontal swipe',
+        postTapCounts.vent === 1 && postTapCounts.scan === 1 && postTapCounts.frag === 0 && postTapCounts.frame === 0,
+        JSON.stringify(postTapCounts));
+    } finally {
+      await game(`
+        const prev = window.__utilSwipePrev;
+        if (prev) {
+          Object.assign(a.ui.handlers, prev);
+          delete window.__utilSwipePrev;
+          delete window.__utilSwipeCounts;
+        }
+        const strip = document.getElementById('touchUtility');
+        if (strip) strip.scrollLeft = 0;
+      `).catch(() => {});
+    }
   } catch (err) {
     check('completed', false, err?.message || String(err));
   } finally {

@@ -35,14 +35,23 @@ reg('panel', 'aside', true);
 reg('helpModal', 'div', true);
 reg('reticle', 'div', false);
 reg('joystick', 'div', true);
-reg('touchCluster', 'div', false);
-reg('touchUtility', 'div', false);
+const touchClusterEl = reg('touchCluster', 'div', false);
+const touchUtilityEl = reg('touchUtility', 'div', false);
 const faultEl = reg('fault', 'div', true);
 const faultReload = reg('faultReload', 'button', false);
 faultEl.appendChild(faultReload);
 reg('scene', 'canvas', false);
 reg('loading', 'div', true);
-for (const id of [...CLUSTER_IDS, ...UTILITY_IDS]) reg(id, 'button', true);
+for (const id of CLUSTER_IDS) {
+  const el = reg(id, 'button', true);
+  touchClusterEl.appendChild(el);
+  el.parentElement = touchClusterEl;
+}
+for (const id of [...UTILITY_IDS, 'fragBtn', 'frameBtn']) {
+  const el = reg(id, 'button', true);
+  touchUtilityEl.appendChild(el);
+  el.parentElement = touchUtilityEl;
+}
 
 const winListeners = new Map();
 const docListeners = new Map();
@@ -54,9 +63,13 @@ const fireOn = (map, type, ev = {}) => {
   for (const fn of map.get(type) ?? []) fn(ev);
 };
 
+let utilityOverflowX = 'visible';
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.matchMedia = (q) => ({ matches: q.includes('pointer: coarse'), addEventListener() {} });
-globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0' });
+globalThis.getComputedStyle = (el) => ({
+  overflowX: el === touchUtilityEl ? utilityOverflowX : 'visible',
+  getPropertyValue: (prop) => (el === touchUtilityEl && prop === 'overflow-x' ? utilityOverflowX : '0'),
+});
 globalThis.window = {
   innerWidth: 390,
   innerHeight: 844,
@@ -89,6 +102,8 @@ const tapCounts = {
   camBtn: 0,
   actionBtn: 0,
 };
+let fragTaps = 0;
+let frameTaps = 0;
 let climbStates = [];
 let descendStates = [];
 let driftStates = [];
@@ -111,6 +126,8 @@ const ui = new UI({ ...DEFAULTS }, {
   onSwapWeapon: () => { tapCounts.swapWeaponBtn++; },
   onRoll: () => { tapCounts.rollBtn++; },
   onCam: () => { tapCounts.camBtn++; },
+  onGrenade: () => { fragTaps++; },
+  onCycleFrame: () => { frameTaps++; },
   onMissile: (down) => { missileStates.push(down); },
 });
 
@@ -335,18 +352,72 @@ assertAllReleased('_setModal(open)');
 ui._setModal(helpModal, false);
 assert.equal(helpModal.hidden, true);
 
-// 7. Static HTML/CSS contract checks
+// 7. Scrollable #touchUtility cancel-aware tap activation (scoped pan-x)
+utilityOverflowX = 'auto';
+touchUtilityEl.scrollWidth = 396;
+touchUtilityEl.clientWidth = 307;
+touchUtilityEl.scrollLeft = 0;
+
+// pointerdown on a scrolling utility pill must NOT call preventDefault() or fire onTap()
+fragTaps = 0;
+let fragPrevented = false;
+byId.get('fragBtn').dispatch('pointerdown', {
+  pointerId: 21,
+  clientX: 180,
+  clientY: 120,
+  preventDefault() { fragPrevented = true; },
+});
+assert.equal(fragPrevented, false, 'scrolling utility pointerdown must not preventDefault()');
+assert.equal(fragTaps, 0, 'scrolling utility pointerdown must not fire FRAG before release');
+
+// Native pan-x scroll takeover fires pointercancel -> no activation
+touchUtilityEl.scrollLeft = 89;
+byId.get('fragBtn').dispatch('pointercancel', { pointerId: 21 });
+byId.get('fragBtn').dispatch('pointerup', { pointerId: 21, clientX: 90, clientY: 120 });
+assert.equal(fragTaps, 0, 'pointercancel during swipe must cancel FRAG activation');
+
+// Horizontal drag past slop threshold (or scrollLeft change) without pointercancel also cancels activation
+frameTaps = 0;
+touchUtilityEl.scrollLeft = 0;
+byId.get('frameBtn').dispatch('pointerdown', { pointerId: 22, clientX: 220, clientY: 120, preventDefault: noop });
+byId.get('frameBtn').dispatch('pointermove', { pointerId: 22, clientX: 180, clientY: 120 });
+byId.get('frameBtn').dispatch('pointerup', { pointerId: 22, clientX: 180, clientY: 120 });
+assert.equal(frameTaps, 0, 'drag > 10px on scrolling utility pill must not fire FRAME');
+
+// Stationary tap (pointerdown -> pointerup) fires once, and follow-up click(detail:1) does not double-fire
+byId.get('fragBtn').dispatch('pointerdown', { pointerId: 23, clientX: 180, clientY: 120, preventDefault: noop });
+byId.get('fragBtn').dispatch('pointerup', { pointerId: 23, clientX: 182, clientY: 121 });
+assert.equal(fragTaps, 1, 'stationary tap on scrolling utility pill must fire on pointerup');
+byId.get('fragBtn').dispatch('click', { detail: 1 });
+assert.equal(fragTaps, 1, 'scrolling utility pill must not double-fire on click(detail:1)');
+byId.get('fragBtn').dispatch('click', { detail: 0 });
+assert.equal(fragTaps, 2, 'scrolling utility pill must still fire on assistive click(detail:0)');
+
+// Cluster buttons (#touchCluster) remain immediate pointerdown activation even when #touchUtility scrolls
+const dashBefore = tapCounts.dashBtn;
+let dashPrevented = false;
+byId.get('dashBtn').dispatch('pointerdown', { pointerId: 24, preventDefault() { dashPrevented = true; } });
+assert.equal(dashPrevented, true, 'cluster button pointerdown must still call preventDefault()');
+assert.equal(tapCounts.dashBtn, dashBefore + 1, 'cluster button must still activate on pointerdown');
+
+utilityOverflowX = 'visible';
+touchUtilityEl.scrollWidth = 0;
+touchUtilityEl.clientWidth = 0;
+touchUtilityEl.scrollLeft = 0;
+
+// 8. Static HTML/CSS contract checks
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 assert.match(html, /id="touchUtility"[\s\S]*id="camBtn"[\s\S]*id="touchCluster"/);
 assert.match(css, /body:has\(\.fault:not\(\[hidden\]\)\)\s*:is\(\.touch-cluster,\s*\.touch-utility\)/, 'fault CSS must hide touch containers while #fault is open');
 assert.doesNotMatch(css, /\.photo-capture\s*\{\s*bottom:\s*88px/, 'coarse photo-capture bottom: 88px override must be removed');
+assert.match(css, /\.touch-pill\s*\{[^}]*touch-action:\s*none/, 'base .touch-pill must remain touch-action: none outside scrolling utility');
 assert.match(css, /\.touch-pill\s*\{[^}]*min-height:\s*44px/, 'coarse touch-pill must keep >= 44px touch target height');
 assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.mc-toggle,\s*\.mc-link\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px/, 'coarse .mc-toggle and .mc-link must be >= 44x44px');
 assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.build-btn\s*\{[^}]*min-height:\s*44px/, 'coarse .build-btn must be >= 44px tall');
 assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.hud-dismiss::after\s*\{[^}]*inset:\s*-11px/, 'coarse .hud-dismiss::after must expand hit area to 44x44px');
 assert.doesNotMatch(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{/, 'short-height .build-hud rule must be scoped to orientation: landscape so portrait is not crushed');
-assert.match(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*and\s*\(orientation:\s*landscape\)\s*\{[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(66px,\s*calc\(env\(safe-area-inset-bottom\)\s*\+\s*66px\)\)[^}]*max-width:\s*min\(calc\(100vw\s*-\s*154px/, 'short landscape .build-hud must lift above bottom controls and clear .touch-cluster without wrapping into the reticle');
-assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*and\s*\(orientation:\s*portrait\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?\.touch-cluster\s*\{[^}]*48px[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(120px/, 'short portrait coarse layout must reflow .touch-cluster and .build-hud with >= 44px targets');
+assert.match(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*and\s*\(orientation:\s*landscape\)\s*\{[\s\S]*?\.touch-utility\s*\{[^}]*overflow-x:\s*auto[^}]*touch-action:\s*pan-x[\s\S]*?\.touch-utility\s+\.touch-pill\s*\{[^}]*touch-action:\s*pan-x[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(66px,\s*calc\(env\(safe-area-inset-bottom\)\s*\+\s*66px\)\)[^}]*max-width:\s*min\(calc\(100vw\s*-\s*154px/, 'short landscape scrolling .touch-utility must scope pan-x and .build-hud must clear controls');
+assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*and\s*\(orientation:\s*portrait\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?\.touch-utility\s*\{[^}]*overflow-x:\s*auto[^}]*touch-action:\s*pan-x[\s\S]*?\.touch-utility\s+\.touch-pill\s*\{[^}]*touch-action:\s*pan-x[\s\S]*?\.touch-cluster\s*\{[^}]*48px[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(120px/, 'short portrait coarse layout must scope pan-x on scrolling .touch-utility and reflow .touch-cluster and .build-hud with >= 44px targets');
 
 console.log('touchControls: all thumb cluster, utility strip, camBtn, held-release, and mobile HUD checks passed');

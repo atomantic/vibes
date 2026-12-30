@@ -1509,9 +1509,12 @@ kbd[hidden] { display: none; }
 }
 .encounter-hud.night { background: rgba(24, 14, 52, 0.88); border-color: rgba(126, 246, 255, 0.85); color: #b8f6ff; }
 @media (max-width: 900px) and (max-height: 460px) and (orientation: landscape) {
-  .touch-utility { flex-wrap: nowrap; overflow-x: auto; max-width: 48vw; scrollbar-width: none; }
+  .touch-utility {
+    flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; max-width: 48vw;
+    scrollbar-width: none; touch-action: pan-x; -webkit-overflow-scrolling: touch;
+  }
   .touch-utility::-webkit-scrollbar { display: none; }
-  .touch-utility .touch-pill { padding: 5px 8px; font-size: 0.62rem; flex: 0 0 auto; }
+  .touch-utility .touch-pill { padding: 5px 8px; font-size: 0.62rem; flex: 0 0 auto; touch-action: pan-x; }
   .build-hud {
     left: calc(10px + var(--sl)); right: auto; bottom: max(66px, calc(env(safe-area-inset-bottom) + 66px));
     transform: none; max-width: min(calc(100vw - 154px - var(--sl) - var(--sr)), 560px);
@@ -2958,7 +2961,13 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   body.cinema .title-card { top: auto; bottom: 9%; left: 0; right: 45%; }
   body.cinema .title-card h2 { font-size: 40px; }
   .coach { bottom: 16%; }
-  .touch-utility { top: calc(var(--topbar-h) + var(--st) + 54px); left: calc(10px + var(--sl)); right: auto; max-width: min(54vw, 380px); justify-content: flex-start; gap: 6px; }
+  .touch-utility {
+    top: calc(var(--topbar-h) + var(--st) + 54px); left: calc(10px + var(--sl)); right: auto;
+    max-width: min(54vw, 380px); flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start;
+    gap: 6px; scrollbar-width: none; touch-action: pan-x; -webkit-overflow-scrolling: touch;
+  }
+  .touch-utility::-webkit-scrollbar { display: none; }
+  .touch-utility .touch-pill { flex: 0 0 auto; touch-action: pan-x; }
   .touch-cluster { right: 14px; bottom: 14px; grid-template-columns: repeat(2, 56px); grid-auto-rows: 56px; gap: 10px; }
   .touch-btn { width: 56px; height: 56px; font-size: 10px; }
   .touch-cluster .action { width: 58px; height: 58px; }
@@ -2999,9 +3008,12 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .build-hud { bottom: max(144px, calc(env(safe-area-inset-bottom) + 144px)); padding: 4px 8px; }
 }
 @media (pointer: coarse) and (orientation: portrait) and (max-height: 520px) {
-  .touch-utility { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .touch-utility {
+    flex-wrap: nowrap; overflow-x: auto; justify-content: safe center;
+    scrollbar-width: none; touch-action: pan-x; -webkit-overflow-scrolling: touch;
+  }
   .touch-utility::-webkit-scrollbar { display: none; }
-  .touch-utility .touch-pill { flex: 0 0 auto; }
+  .touch-utility .touch-pill { flex: 0 0 auto; touch-action: pan-x; }
   .touch-cluster { right: 10px; bottom: 10px; grid-template-columns: repeat(2, 48px); grid-auto-rows: 48px; gap: 8px; }
   .touch-btn { width: 48px; height: 48px; font-size: 9.5px; }
   .touch-cluster .action { width: 50px; height: 50px; }
