@@ -718,19 +718,162 @@ process.on('exit', () => clearStorage());
   assert.equal(gets, 0);
   assert.equal(sets, 0);
 
-  // Throwing storage survives deferred edit + flush without leaving a dangling timer.
+  // Throwing storage survives deferred edit + flush without leaving a dangling timer,
+  // reports false on failed write, and retains dirty/deltas for retry.
   const boom = () => { throw new Error('quota'); };
   globalThis.localStorage = { getItem: boom, setItem: boom, removeItem: boom };
   const resilient = new Codex({ flushDelayMs: 400 });
+  let failedFlushResult;
   assert.doesNotThrow(() => {
     resilient.edit(() => { resilient.pack.ferrite = 15; }, { defer: true });
-    resilient.flush();
+    failedFlushResult = resilient.flush();
   });
+  assert.equal(failedFlushResult, false, 'failed write reports false');
   assert.equal(resilient.pack.ferrite, 15);
-  assert.equal(resilient._flushTimer, null);
-  assert.equal(resilient._dirty, false);
+  assert.equal(resilient._flushTimer, null, 'no dangling timer after failed flush');
+  assert.equal(resilient._dirty, true, 'dirty flag retained for retry after failed write');
+  assert.deepEqual({ ...resilient._pendingPackDeltas }, { ferrite: 15 }, 'retryable deltas retained');
 
   clearStorage();
+}
+
+// --- same-expedition storage listener & direct sync preserve pending deltas ---
+{
+  useStorage();
+  const listeners = [];
+  globalThis.window = { addEventListener: (type, fn) => { if (type === 'storage') listeners.push(fn); } };
+  try {
+    const tabA = new Codex({ flushDelayMs: 400 });
+    const packA = new Pack(tabA);
+    tabA.visitZone('bay');
+    const tabB = new Codex({ flushDelayMs: 400 });
+
+    // 1. Real same-expedition storage event preserves pending +5 mined ferrite.
+    assert.equal(packA.add('ferrite', 5), 5);
+    assert.equal(tabA._dirty, true);
+    tabB.visitZone('bridge');
+    tabB.edit(() => { tabB.pack.beryl = 4; });
+    const rawAfterB = localStorage.getItem('solistation-codex-v1');
+    for (const fn of listeners) fn({ key: 'solistation-codex-v1', newValue: rawAfterB });
+    assert.ok(tabA.zones.has('bridge'), 'storage event adopts other tab zone');
+    assert.equal(tabA.pack.beryl, 4, 'storage event adopts other tab pack');
+    assert.equal(tabA.pack.ferrite, 5, 'storage event preserves pending +5 ferrite');
+    assert.equal(tabA._dirty, true, 'codex stays dirty until pending ferrite is persisted');
+    assert.equal(tabA.flush(), true, 'later flush persists preserved ferrite');
+    const afterStorageEventFlush = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+    assert.equal(afterStorageEventFlush.pack.ferrite, 5, 'persisted ferrite is exact (no loss, no duplication)');
+    assert.equal(afterStorageEventFlush.pack.beryl, 4);
+
+    // 2. Direct syncFromStorage() on same-expedition write also preserves pending +5 ferrite.
+    assert.equal(packA.add('ferrite', 5), 5);
+    tabB.visitZone('hallway');
+    const syncRes = tabA.syncFromStorage();
+    assert.equal(syncRes.reloaded, true);
+    assert.equal(syncRes.erased, false);
+    assert.equal(tabA.pack.ferrite, 10, 'direct syncFromStorage preserves pending +5 ferrite');
+    assert.equal(tabA._dirty, true);
+    assert.equal(tabA.flush(), true, 'flush after direct sync persists preserved ferrite');
+    const afterDirectSync = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+    assert.equal(afterDirectSync.pack.ferrite, 10, 'persisted ferrite is 10 without duplication');
+    assert.ok(afterDirectSync.zones.includes('hallway'));
+
+    // 3. Verified erase (reset) drops pending deltas and never resurrects.
+    assert.equal(packA.add('ferrite', 5), 5);
+    tabB.reset();
+    for (const fn of listeners) fn({ key: 'solistation-codex-v1', newValue: null });
+    assert.equal(tabA.pack.ferrite ?? 0, 0, 'verified erase drops pending ferrite');
+    assert.equal(tabA._dirty, false);
+    assert.equal(tabA.flush(), false, 'flush after verified erase is a no-op');
+    assert.equal(localStorage.getItem('solistation-codex-v1'), null);
+
+    // 4. Verified new expedition drops pending deltas from old expedition.
+    tabA.visitZone('bay');
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 5), 5);
+    tabB.reset();
+    tabB.visitZone('pod');
+    const newExpSync = tabA.syncFromStorage();
+    assert.equal(newExpSync.erased, true);
+    assert.equal(tabA.pack.ferrite ?? 0, 0, 'new expedition drops stale pending ferrite');
+    assert.equal(tabA._dirty, false);
+    assert.equal(tabA.flush(), false);
+    const storedNewExp = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+    assert.equal(storedNewExp.pack.ferrite ?? 0, 0);
+    assert.deepEqual(storedNewExp.zones, ['pod']);
+
+    // 5. Unreadable storage during reload() is not treated as a verified erase.
+    assert.equal(packA.add('ferrite', 5), 5);
+    const prevStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: () => { throw new Error('storage read failed'); },
+      setItem: () => { throw new Error('storage write failed'); },
+      removeItem: () => { throw new Error('storage remove failed'); },
+    };
+    const unreadable = tabA.reload();
+    assert.equal(unreadable.erased, false, 'read error is not an erase');
+    assert.equal(tabA.pack.ferrite, 5, 'pending ferrite survives unreadable storage reload');
+    assert.equal(tabA._dirty, true);
+    globalThis.localStorage = prevStorage;
+    assert.equal(tabA.flush(), true, 'flush succeeds once storage is readable again');
+    assert.equal(JSON.parse(localStorage.getItem('solistation-codex-v1')).pack.ferrite, 5);
+  } finally {
+    delete globalThis.window;
+    clearStorage();
+  }
+}
+
+// --- transient quota write failure recovery (e.g. pagehide) without duplication ---
+{
+  useStorage();
+  const baseStorage = globalThis.localStorage;
+  let quotaFail = false;
+  globalThis.localStorage = {
+    getItem: (k) => baseStorage.getItem(k),
+    setItem: (k, v) => {
+      if (quotaFail) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      return baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+  };
+  try {
+    const c = new Codex({ flushDelayMs: 400 });
+    const p = new Pack(c);
+    assert.equal(p.add('ferrite', 10), 10);
+    assert.equal(c.flush(), true, 'baseline save succeeds');
+
+    // Earn 9 more items while storage temporarily throws QuotaExceededError.
+    assert.equal(p.add('ferrite', 9), 9);
+    quotaFail = true;
+    assert.equal(c.flush(), false, 'quota write failure returns false');
+    assert.equal(c._dirty, true, 'dirty remains true after failed write');
+    assert.equal(c._flushTimer, null, 'no dangling timer left after failed flush');
+    assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 10);
+
+    // Storage recovers before pagehide flush: persists all 9 earned items once.
+    quotaFail = false;
+    assert.equal(c.flush(), true, 'pagehide retry after recovery returns true');
+    assert.equal(c._dirty, false);
+    assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 19, '9 earned items persisted without duplication');
+
+    // Recovery after another tab wrote concurrently also merges without duplication.
+    const tabB = new Codex({ flushDelayMs: 400 });
+    assert.equal(p.add('ferrite', 9), 9);
+    quotaFail = true;
+    assert.equal(c.flush(), false, 'second quota failure returns false');
+    assert.equal(c._dirty, true);
+    quotaFail = false;
+    tabB.edit(() => { tabB.pack.beryl = 6; });
+    assert.equal(c.flush(), true, 'retry after concurrent write succeeds');
+    const finalStored = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.equal(finalStored.pack.ferrite, 28, '19 + 9 = 28 without duplication');
+    assert.equal(finalStored.pack.beryl, 6, 'concurrent beryl preserved');
+  } finally {
+    clearStorage();
+  }
 }
 
 console.log('codex OK');

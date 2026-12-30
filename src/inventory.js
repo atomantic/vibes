@@ -50,13 +50,36 @@ export const JET_BURN_SECONDS = { base: 3.6, tanks: 6.4 };
 export const BLASTER_DAMAGE = { base: 20, coil: 34 };
 
 export const STACK = 100;
-const SLOTS = 8;
+const BASE_SLOTS = 8;
 const FRAME_SLOTS = 6;
+
+function packSlotsUsed(pack) {
+  let used = 0;
+  for (const id of Object.keys(ITEMS)) {
+    const n = pack[id] ?? 0;
+    if (n > 0) used += Math.ceil(n / STACK);
+  }
+  return used;
+}
+
+export function packCapacity(upgrades, shipCargoBonus = 0) {
+  const hasFrame = Boolean(upgrades && typeof upgrades.has === 'function' && upgrades.has('frame'));
+  return BASE_SLOTS + (hasFrame ? FRAME_SLOTS : 0) + Math.max(0, Math.floor(Number(shipCargoBonus) || 0));
+}
+
+export function packRoom(pack, item, capacity) {
+  if (!Object.hasOwn(ITEMS, item)) return 0;
+  const count = pack[item] ?? 0;
+  const loose = count % STACK;
+  const space = Math.max(0, capacity - packSlotsUsed(pack)) * STACK + (loose ? STACK - loose : 0);
+  return Math.max(0, Math.min(space, (ITEMS[item].limit ?? Infinity) - count));
+}
 
 export class Pack {
   constructor(codex) {
     this.codex = codex;
     this.shipCargoBonus = 0;
+    if (this.codex && this.codex._packCargoBonus === undefined) this.codex._packCargoBonus = 0;
     this.onChange = () => {};
   }
 
@@ -64,13 +87,14 @@ export class Pack {
     const next = Math.max(0, Math.floor(Number(slots) || 0));
     if (next === this.shipCargoBonus) return;
     this.shipCargoBonus = next;
+    if (this.codex) this.codex._packCargoBonus = next;
     this.onChange();
   }
 
   has(gear) { return this.codex.gear.has(gear); }
   built(upgrade) { return this.codex.upgrades.has(upgrade); }
   count(item) { return this.codex.pack[item] ?? 0; }
-  get capacity() { return SLOTS + (this.built('frame') ? FRAME_SLOTS : 0) + this.shipCargoBonus; }
+  get capacity() { return packCapacity(this.codex.upgrades, this.shipCargoBonus); }
   get tools() { return TOOLS.filter((id) => this.has(id)); }
 
   // One entry per occupied slot; a full stack spills into the next slot.
@@ -82,10 +106,7 @@ export class Pack {
 
   // How many more of an item fit.
   room(item) {
-    if (!Object.hasOwn(ITEMS, item)) return 0;
-    const loose = this.count(item) % STACK;
-    const space = Math.max(0, this.capacity - this.slots.length) * STACK + (loose ? STACK - loose : 0);
-    return Math.max(0, Math.min(space, (ITEMS[item].limit ?? Infinity) - this.count(item)));
+    return packRoom(this.codex.pack, item, this.capacity);
   }
 
   // Check the entire batch together. Spending a stack can free a slot for

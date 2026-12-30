@@ -414,6 +414,62 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     assert.equal(txCodex._dirty, false, 'build flushes pending writes synchronously');
     assert.equal(new Pack(new Codex()).built('frame'), true);
     txCodex.reset();
+
+    // 5. Concurrent capacity-8 tabs cannot bypass shared Pack.room capacity on sequential flush.
+    const capCodexA = new Codex({ flushDelayMs: 400 });
+    capCodexA.visitZone('bay');
+    const capCodexB = new Codex({ flushDelayMs: 400 });
+    const capPackA = new Pack(capCodexA);
+    const capPackB = new Pack(capCodexB);
+    assert.equal(capPackA.capacity, 8);
+    assert.equal(capPackB.capacity, 8);
+    assert.equal(capPackA.add('ferrite', 8 * STACK), 8 * STACK);
+    assert.equal(capPackB.add('quartz', 8 * STACK), 8 * STACK);
+
+    const conflicts = [];
+    const notifications = [];
+    const reloadEvents = [];
+    capCodexB.onPackConflict = (info) => conflicts.push(info);
+    capCodexB.onNotify = (kicker, body) => notifications.push({ kicker, body });
+    capCodexB.onReload = (info) => reloadEvents.push(info);
+
+    assert.equal(capCodexA.flush(), true, 'first tab persists its 8 slots');
+    assert.equal(capCodexB.flush(), false, 'second tab cannot admit 8 more slots into a full 8-slot pack');
+    assert.equal(capPackB.slots.length, 8, 'reconciled pack never exceeds capacity 8');
+    assert.equal(capPackB.count('ferrite'), 800);
+    assert.equal(capPackB.count('quartz'), 0);
+    const storedAfterFull = new Pack(new Codex());
+    assert.equal(storedAfterFull.slots.length, 8, 'stored pack never overfills to 16 slots');
+    assert.equal(storedAfterFull.count('ferrite'), 800);
+    assert.equal(storedAfterFull.count('quartz'), 0);
+    assert.deepEqual(conflicts, [{ overflow: { quartz: 800 }, applied: {} }], 'conflict reports exact rejected overflow');
+    assert.equal(reloadEvents.length, 1);
+    assert.deepEqual({ ...reloadEvents[0].overflow }, { quartz: 800 });
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].kicker, 'PACK FULL');
+    capCodexA.reset();
+
+    // 6. Partial remaining capacity admits what fits and reports the exact overflow.
+    const partCodexA = new Codex({ flushDelayMs: 400 });
+    partCodexA.visitZone('bay');
+    const partCodexB = new Codex({ flushDelayMs: 400 });
+    const partPackA = new Pack(partCodexA);
+    const partPackB = new Pack(partCodexB);
+    assert.equal(partPackA.add('ferrite', 550), 550); // 6 slots (5 full + 50 loose)
+    assert.equal(partPackB.add('quartz', 500), 500); // 5 slots requested, only 2 free after A flushes
+    const partConflicts = [];
+    partCodexB.onPackConflict = (info) => partConflicts.push(info);
+    assert.equal(partCodexA.flush(), true);
+    assert.equal(partCodexB.flush(), true, 'partial admission persists the 200 quartz that fit');
+    assert.equal(partPackB.slots.length, 8, 'partial merge stays within capacity 8');
+    assert.equal(partPackB.count('ferrite'), 550);
+    assert.equal(partPackB.count('quartz'), 200);
+    assert.deepEqual(partConflicts, [{ overflow: { quartz: 300 }, applied: { quartz: 200 } }]);
+    const storedAfterPartial = new Pack(new Codex());
+    assert.equal(storedAfterPartial.slots.length, 8);
+    assert.equal(storedAfterPartial.count('ferrite'), 550);
+    assert.equal(storedAfterPartial.count('quartz'), 200);
+    partCodexA.reset();
   } finally {
     globalThis.localStorage = origStorage;
   }

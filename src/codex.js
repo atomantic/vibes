@@ -3,7 +3,7 @@
 import { readArmory } from './armory.js';
 import { SYSTEM_BY_ID, loadDispatches } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
-import { ITEMS, UPGRADES } from './inventory.js';
+import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
 
 const CODEX_KEY = 'solistation-codex-v1';
@@ -295,6 +295,7 @@ export class Codex {
     this._dirty = false;
     this._flushTimer = null;
     this._pendingPackDeltas = null;
+    this._packCargoBonus = 0;
     this.pinnedWaypoint = null; // session-only: never persisted, kept across reload()
     this.orbScore = 0; // session-only: the current orb run, kept across reload()
     this._epoch = 0; // increments on reset() and reload() so transient UI undo tokens expire
@@ -304,6 +305,9 @@ export class Codex {
     // Called by reload() before onChange so owners can re-sync derived state
     // (mission chapters) without replaying notifications for it.
     this.onReload = () => {};
+    // Called when reconciling pending pack deltas against another tab's write
+    // hits Pack.room capacity or item limits.
+    this.onPackConflict = () => {};
     if (this.persist) this._load();
     // Another tab of this origin wrote or erased the codex: adopt its state so
     // this tab's next _save() does not overwrite newer progress with a stale
@@ -346,36 +350,80 @@ export class Codex {
 
   // Re-read the stored codex (an empty store means a fresh expedition) and
   // replace this tab's in-memory progress with it. Never writes storage.
-  // onReload receives { erased }: true when another tab started a new
-  // expedition or reset everything — the store is empty, or it now holds a
-  // different expedition (that tab already wrote its fresh one).
-  reload() {
-    this._cancelFlushTimer();
-    this._dirty = false;
-    this._pendingPackDeltas = null;
+  // onReload receives { erased, overflow }: erased is true when another tab
+  // started a new expedition or reset everything — the store is verified empty,
+  // or it now holds a different expedition. Pending deferred pack deltas are
+  // preserved and reconciled against shared Pack.room capacity on same-expedition
+  // reloads, and dropped only on verified erase / new expedition / corrupt lock.
+  reload({ scheduleFlush = true } = {}) {
+    if (!this.persist) return { erased: false, overflow: null };
+    const peek = storage.getJSON(CODEX_KEY, { quarantine: true, backupKey: CODEX_BACKUP_KEY });
+    if (!peek.ok && !peek.corrupt) {
+      return { erased: false, overflow: null };
+    }
+    const hadDirty = this._dirty;
+    const pendingDeltas = this._pendingPackDeltas;
     const was = this._expedition;
+    this._cancelFlushTimer();
     this._epoch += 1;
     this._clearProgress();
-    this._load();
-    const erased = this._stored === null || (was !== null && this._expedition !== null && this._expedition !== was);
-    this.onReload({ erased });
+    this._stored = peek.raw;
+    if (peek.ok && peek.value && typeof peek.value === 'object' && !Array.isArray(peek.value)) {
+      this._applyData(peek.value);
+    }
+    const verifiedEmpty = peek.ok && (peek.raw === null || peek.raw === '');
+    const newExpedition = was !== null && this._expedition !== null && this._expedition !== was;
+    const erased = verifiedEmpty || newExpedition;
+
+    let overflow = null;
+    if (erased || peek.corrupt) {
+      this._dirty = false;
+      this._pendingPackDeltas = null;
+    } else if (hadDirty && pendingDeltas) {
+      const reconciled = this._reconcilePackDeltas(pendingDeltas);
+      overflow = reconciled.overflow;
+      if (reconciled.hasApplied) {
+        this._dirty = true;
+        this._pendingPackDeltas = reconciled.applied;
+        if (scheduleFlush) this._scheduleFlush();
+      } else {
+        this._dirty = false;
+        this._pendingPackDeltas = null;
+      }
+    } else if (hadDirty) {
+      this._dirty = true;
+      this._pendingPackDeltas = null;
+      if (scheduleFlush) this._scheduleFlush();
+    } else {
+      this._dirty = false;
+      this._pendingPackDeltas = null;
+    }
+
+    this.onReload({ erased, overflow });
+    if (overflow) {
+      const summary = Object.entries(overflow)
+        .map(([id, n]) => `${n} ${ITEMS[id]?.name ?? id}`)
+        .join(', ');
+      this.onNotify('PACK FULL', `Could not fit ${summary} after syncing with another tab.`);
+      this.onPackConflict({ overflow: { ...overflow }, applied: this._pendingPackDeltas ? { ...this._pendingPackDeltas } : {} });
+    }
     this.onChange();
-    return { erased };
+    return { erased, overflow };
   }
 
   // Storage events arrive asynchronously (and not at all for a no-op write),
   // so before mutating, compare the store with what this tab last read or
   // wrote: if another tab changed it meanwhile, adopt that first so the next
   // _save() builds on it instead of overwriting it with a stale snapshot.
-  syncFromStorage() {
-    if (!this.persist) return { reloaded: false, erased: false };
+  syncFromStorage({ scheduleFlush = true } = {}) {
+    if (!this.persist) return { reloaded: false, erased: false, overflow: null };
     const res = storage.getItem(CODEX_KEY, { suppressStatus: true });
-    if (!res.ok) return { reloaded: false, erased: false };
+    if (!res.ok) return { reloaded: false, erased: false, overflow: null };
     if (res.value !== this._stored) {
-      const { erased } = this.reload();
-      return { reloaded: true, erased };
+      const { erased, overflow } = this.reload({ scheduleFlush });
+      return { reloaded: true, erased, overflow };
     }
-    return { reloaded: false, erased: false };
+    return { reloaded: false, erased: false, overflow: null };
   }
 
   _scheduleFlush() {
@@ -410,6 +458,48 @@ export class Codex {
     }
   }
 
+  _reconcilePackDeltas(deltas) {
+    const capacity = packCapacity(this.upgrades, this._packCargoBonus);
+    const applied = Object.create(null);
+    let overflow = null;
+    let hasApplied = false;
+
+    // Apply negative deltas first so freed slots are available to positive deltas.
+    for (const [id, delta] of Object.entries(deltas)) {
+      if (!delta || delta >= 0) continue;
+      const cur = this.pack[id] ?? 0;
+      const next = Math.max(0, cur + delta);
+      const actual = next - cur;
+      if (actual !== 0) {
+        this.pack[id] = next;
+        applied[id] = actual;
+        hasApplied = true;
+      }
+    }
+
+    // Apply positive deltas bounded by shared Pack.room capacity and item limits.
+    for (const [id, delta] of Object.entries(deltas)) {
+      if (!delta || delta <= 0) continue;
+      const cur = this.pack[id] ?? 0;
+      const room = Object.hasOwn(ITEMS, id)
+        ? packRoom(this.pack, id, capacity)
+        : Infinity;
+      const admit = Math.min(delta, room);
+      const dropped = delta - admit;
+      if (admit > 0) {
+        this.pack[id] = cur + admit;
+        applied[id] = (applied[id] ?? 0) + admit;
+        hasApplied = true;
+      }
+      if (dropped > 0) {
+        overflow ??= Object.create(null);
+        overflow[id] = (overflow[id] ?? 0) + dropped;
+      }
+    }
+
+    return { applied, overflow, hasApplied };
+  }
+
   _syncBeforeMutation() {
     if (this._dirty) this.flush();
     else this.syncFromStorage();
@@ -417,33 +507,23 @@ export class Codex {
 
   // Synchronously persist any pending deferred writes without losing queued
   // pack deltas if another tab updated the same expedition in the meantime.
+  // Returns true only when storage was actually written; on a failed write,
+  // retains dirty state and retryable deltas so a later flush (e.g. pagehide)
+  // can persist them once storage recovers.
   flush() {
     this._cancelFlushTimer();
-    if (!this._dirty) return false;
-    const deltas = this._pendingPackDeltas;
-    this._dirty = false;
-    this._pendingPackDeltas = null;
-    if (!this.persist) return false;
-    const { reloaded, erased } = this.syncFromStorage();
-    if (reloaded) {
-      if (erased) return false;
-      if (deltas) {
-        for (const [id, delta] of Object.entries(deltas)) {
-          if (!delta) continue;
-          const limit = ITEMS[id]?.limit ?? Infinity;
-          this.pack[id] = Math.min(limit, Math.max(0, (this.pack[id] ?? 0) + delta));
-        }
-      }
-    }
-    this._save();
-    return true;
+    if (!this._dirty || !this.persist) return false;
+    const { erased } = this.syncFromStorage({ scheduleFlush: false });
+    if (erased || !this._dirty) return false;
+    return this._save();
   }
 
   _load() {
     const res = storage.getJSON(CODEX_KEY, { quarantine: true, backupKey: CODEX_BACKUP_KEY });
-    this._stored = res.raw; // what syncFromStorage() compares the store against
-    if (!res.ok || !res.value || typeof res.value !== 'object' || Array.isArray(res.value)) return;
+    this._stored = res.ok || res.corrupt ? res.raw : null; // what syncFromStorage() compares the store against
+    if (!res.ok || !res.value || typeof res.value !== 'object' || Array.isArray(res.value)) return res;
     this._applyData(res.value);
+    return res;
   }
 
   _applyData(d) {
@@ -550,12 +630,12 @@ export class Codex {
   }
 
   _save() {
-    if (!this.persist) return;
+    if (!this.persist) return false;
     // Saves from before expedition ids get one on their first write.
-    this._expedition ??= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const expedition = this._expedition ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const res = storage.setJSON(CODEX_KEY, {
       ...this._unknown,
-      expedition: this._expedition,
+      expedition,
       zones: [...this.zones],
       crystals: [...this.crystals],
       crystalTypes: [...this.crystalTypes],
@@ -595,7 +675,14 @@ export class Codex {
       hydroMisted: this.hydroMisted,
       wreckSalvaged: this.wreckSalvaged,
     });
-    if (res.ok) this._stored = res.raw;
+    if (res.ok) {
+      this._expedition = expedition;
+      this._stored = res.raw;
+      this._dirty = false;
+      this._pendingPackDeltas = null;
+      this._cancelFlushTimer();
+    }
+    return Boolean(res.ok);
   }
 
   markHeard(id) {
@@ -634,7 +721,9 @@ export class Codex {
   }
 
   reset() {
-    this.flush();
+    this._cancelFlushTimer();
+    this._dirty = false;
+    this._pendingPackDeltas = null;
     this._epoch += 1;
     this._clearProgress();
     this.pinnedWaypoint = null;
