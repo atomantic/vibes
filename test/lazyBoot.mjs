@@ -5,9 +5,8 @@ registerThreeLoader();
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = resolve(import.meta.dirname, '..');
 const mainSource = readFileSync(resolve(ROOT, 'src/main.js'), 'utf8');
 const THREE = await import('three');
 const { parseGLB, loadGLB } = await import('../src/glbLoader.js');

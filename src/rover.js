@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Builder } from './builder.js';
+import { buildHeadlights, buildBoostPlumes, buildBrakeLamps, buildDustMesh } from './groundVehicle.js';
 
 // Six-wheel surface rover. Local +x is forward. Wheels are separate meshes so
 // they can spin; everything else is merged.
@@ -89,60 +90,19 @@ export function buildRover(scene, mats, at, { lightPool = null } = {}) {
     wheels.push(w);
   }
   // Toggleable volumetric twin headlight beams + warm pool (L key while driving)
-  const headlights = new THREE.Group();
-  const beamGeo = new THREE.ConeGeometry(2.4, 14, 12, 1, true);
-  beamGeo.rotateZ(Math.PI / 2);
-  beamGeo.translate(7.0, 0, 0);
-  for (const z of [-0.65, 0.65]) {
-    const beam = new THREE.Mesh(beamGeo, mats.beam);
-    beam.position.set(1.85, 1.0, z);
-    beam.rotation.z = -0.1;
-    beam.layers.set(1);
-    headlights.add(beam);
-  }
   // Registered in the global PointLight pool when available so toggling headlights
   // never changes NUM_POINT_LIGHTS or rebuilds lit shaders mid-frame.
-  let headLight;
-  if (lightPool) {
-    headLight = lightPool.register({
-      position: [5.5, 1.4, 0],
-      color: 0xfff1d2,
-      intensity: 0,
-      distance: 26,
-      decay: 1.8,
-      priority: 8,
-      parent: group,
-      snap: true,
-    });
-  } else {
-    headLight = new THREE.PointLight(0xfff1d2, 0, 26, 1.8);
-    headLight.position.set(5.5, 1.4, 0);
-    group.add(headLight);
-  }
-  headlights.visible = false;
-  group.add(headlights);
+  const { headlights, headLight } = buildHeadlights(group, mats.beam, {
+    beamRadius: 2.4, beamLength: 14, positions: [[1.85, 1.0, -0.65], [1.85, 1.0, 0.65]], rotZ: -0.1,
+    lightPos: [5.5, 1.4, 0], lightColor: 0xfff1d2, lightDistance: 26, lightDecay: 1.8, lightPool,
+  });
 
   // Twin rear plasma turbo plumes (layer 1 for bloom without outlines)
-  const boostPlumes = new THREE.Group();
-  const outerPlumeGeo = new THREE.ConeGeometry(0.22, 2.2, 10, 1, true);
-  outerPlumeGeo.rotateZ(-Math.PI / 2);
-  outerPlumeGeo.translate(-1.1, 0, 0);
-  const innerPlumeGeo = new THREE.ConeGeometry(0.11, 1.4, 8, 1, true);
-  innerPlumeGeo.rotateZ(-Math.PI / 2);
-  innerPlumeGeo.translate(-0.7, 0, 0);
-  const boostOuterMat = new THREE.MeshBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide });
-  const boostInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
-  for (const z of [-0.42, 0.42]) {
-    const outer = new THREE.Mesh(outerPlumeGeo, boostOuterMat);
-    const inner = new THREE.Mesh(innerPlumeGeo, boostInnerMat);
-    outer.position.set(-2.18, 1.22, z);
-    inner.position.set(-2.18, 1.22, z);
-    outer.layers.set(1);
-    inner.layers.set(1);
-    boostPlumes.add(outer, inner);
-  }
-  boostPlumes.visible = false;
-  group.add(boostPlumes);
+  const { boostPlumes, boostOuterMat } = buildBoostPlumes(group, {
+    outer: { radius: 0.22, length: 2.2, translateX: -1.1, color: 0x7ef6ff, opacity: 0.72 },
+    inner: { radius: 0.11, length: 1.4, translateX: -0.7, color: 0xfff3c4, opacity: 0.9 },
+    positions: [[-2.18, 1.22, -0.42], [-2.18, 1.22, 0.42]],
+  });
 
   // Four ventral jump-jet thruster cones
   const jumpPlumes = new THREE.Group();
@@ -160,28 +120,14 @@ export function buildRover(scene, mats, at, { lightPool = null } = {}) {
   group.add(jumpPlumes);
 
   // Bright brake / drift tail glow strips
-  const brakeLamps = new THREE.Group();
-  const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff3b4e, transparent: true, opacity: 0.95 });
-  const brakeGeo = new THREE.BoxGeometry(0.1, 0.24, 0.36);
-  for (const z of [-0.7, 0.7]) {
-    const lamp = new THREE.Mesh(brakeGeo, brakeMat);
-    lamp.position.set(-1.87, 1.05, z);
-    lamp.layers.set(1);
-    brakeLamps.add(lamp);
-  }
-  brakeLamps.visible = false;
-  group.add(brakeLamps);
+  const brakeLamps = buildBrakeLamps(group, {
+    color: 0xff3b4e,
+    size: [0.1, 0.24, 0.36],
+    positions: [[-1.87, 1.05, -0.7], [-1.87, 1.05, 0.7]],
+  });
 
   // World-space Serath dust plumes (1 instanced draw call while driving, 0 when parked)
-  const dustMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62, depthWrite: false });
-  const dustMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.32, 0), dustMat, 40);
-  dustMesh.layers.set(1);
-  dustMesh.frustumCulled = false;
-  dustMesh.count = 0;
-  const baseDust = new THREE.Color(0xcab2e0);
-  for (let i = 0; i < 40; i++) dustMesh.setColorAt(i, baseDust);
-  if (dustMesh.instanceColor) dustMesh.instanceColor.needsUpdate = true;
-  scene.add(dustMesh);
+  const dustMesh = buildDustMesh(scene, { radius: 0.32, count: 40, baseColor: 0xcab2e0 });
 
   // Pivoting Roof-Mounted Pulse/Mining Turret (chamfered armored housing, sensor pod & dual muzzle brakes!)
   const turretYaw = new THREE.Group();
