@@ -3910,23 +3910,30 @@ async function runStartExpedition(kind) {
     controls.reset();
   }
   if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
-  menu.hideTitle();
-  lastZoneId = null;
-  if (kind === 'continue') {
-    resumeExpedition();
-  } else if (controls.mode === 'walk' && !speedrunActive && !fade) {
-    if (INTRO || kind === 'replay') {
-      try {
-        await ensureVault();
-        if (!isCurrentAction(gen) || fade || menu?.titleOpen) return false;
-        intro.start();
-      } catch (err) {
-        console.warn('Cryo vault load failed:', err);
-        if (!isCurrentAction(gen) || fade || menu?.titleOpen) return false;
-        ui.flash('Could not load cryo vault — starting in observation bay.');
-        arriveInBay(false);
-      }
-    } else arriveInBay(false);
+  const needsCryoIntro = kind !== 'continue' && controls.mode === 'walk' && !speedrunActive && !fade && (INTRO || kind === 'replay');
+  if (needsCryoIntro) {
+    try {
+      await ensureVault();
+      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || fade || (startedFromTitle && !menu?.titleOpen)) return false;
+      lastZoneId = null;
+      intro.start();
+      menu.hideTitle();
+    } catch (err) {
+      console.warn('Cryo vault load failed:', err);
+      if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || fade || (startedFromTitle && !menu?.titleOpen)) return false;
+      lastZoneId = null;
+      menu.hideTitle();
+      ui.flash('Could not load cryo vault — starting in observation bay.');
+      arriveInBay(false);
+    }
+  } else {
+    menu.hideTitle();
+    lastZoneId = null;
+    if (kind === 'continue') {
+      resumeExpedition();
+    } else if (controls.mode === 'walk' && !speedrunActive && !fade) {
+      arriveInBay(false);
+    }
   }
   canvas.focus();
   relock();

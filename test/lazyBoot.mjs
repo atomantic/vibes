@@ -992,18 +992,21 @@ function countTypes(root) {
     assert.ok(h.events.some(([k]) => k === 'arriveInBay'), 'Uninterrupted startExpedition(new) must arrive in bay');
   }
 
-  // 9i. Delayed Cryo rejection in startExpedition catch must NOT call arriveInBay after stale generation or title reopen.
+  // 9i. Delayed Cryo rejection in startExpedition catch must NOT hide title or call arriveInBay after stale generation or title reopen.
   {
     const vaultGate1 = deferred();
     const h1 = makeHarness({ ensureVault: () => vaultGate1.promise });
     const exp1 = h1.api.startExpedition('replay');
     await Promise.resolve();
     await Promise.resolve();
+    assert.equal(h1.menu.titleOpen, true, 'startExpedition(replay) keeps title open while Cryo vault is loading');
     h1.api.openTitle();
-    assert.equal(h1.menu.titleOpen, true, 'openTitle reopens title while Cryo vault is loading');
+    assert.equal(h1.menu.titleOpen, true, 'openTitle keeps title open while Cryo vault is loading');
     vaultGate1.reject(new Error('Simulated delayed Cryo failure'));
     const started1 = await exp1;
     assert.equal(started1, false, 'Stale Cryo rejection after openTitle must return false');
+    assert.equal(h1.menu.titleOpen, true, 'Stale Cryo rejection after openTitle leaves title open');
+    assert.ok(!h1.events.some(([k]) => k === 'hideTitle'), 'Stale Cryo rejection must not hide title');
     assert.ok(!h1.events.some(([k]) => k === 'arriveInBay'), 'Stale Cryo rejection must not call arriveInBay');
     assert.ok(!h1.events.some(([k]) => k === 'flash'), 'Stale Cryo rejection must not flash fallback toast');
 
@@ -1012,21 +1015,27 @@ function countTypes(root) {
     const exp2 = h2.api.startExpedition('replay');
     await Promise.resolve();
     await Promise.resolve();
+    assert.equal(h2.menu.titleOpen, true, 'startExpedition(replay) keeps title open before external erase');
     h2.api.triggerExternalErase();
     vaultGate2.reject(new Error('Simulated superseded Cryo failure'));
     const started2 = await exp2;
     assert.equal(started2, false, 'Stale Cryo rejection after superseded action must return false');
+    assert.equal(h2.menu.titleOpen, true, 'Superseded Cryo rejection leaves title untouched');
+    assert.ok(!h2.events.some(([k]) => k === 'hideTitle'), 'Superseded Cryo rejection must not hide title');
     assert.ok(!h2.events.some(([k]) => k === 'arriveInBay'), 'Superseded Cryo rejection must not call arriveInBay');
 
-    // Non-stale Cryo rejection still falls back cleanly to arriveInBay.
+    // Non-stale Cryo rejection still hides title, flashes warning, and falls back cleanly to arriveInBay.
     const vaultGate3 = deferred();
     const h3 = makeHarness({ ensureVault: () => vaultGate3.promise });
     const exp3 = h3.api.startExpedition('replay');
     await Promise.resolve();
     await Promise.resolve();
+    assert.equal(h3.menu.titleOpen, true, 'startExpedition(replay) keeps title open until Cryo vault settles');
     vaultGate3.reject(new Error('Simulated live Cryo failure'));
     const started3 = await exp3;
     assert.equal(started3, true, 'Live Cryo rejection falls back to observation bay');
+    assert.equal(h3.menu.titleOpen, false, 'Live Cryo rejection hides title before falling back');
+    assert.ok(h3.events.some(([k]) => k === 'flash'), 'Live Cryo rejection flashes fallback toast');
     assert.ok(h3.events.some(([k]) => k === 'arriveInBay'), 'Live Cryo rejection calls arriveInBay');
   }
 
@@ -1052,7 +1061,7 @@ function countTypes(root) {
       };
     };
 
-    // New run with INTRO enabled: hideTitle and ensureVault run while optional UI loaders are unresolved.
+    // New run with INTRO enabled: title stays open while ensureVault is pending, then intro.start precedes hideTitle.
     const uiNew = makeUnresolvedUiLoaders();
     const vaultNew = deferred();
     let ensureVaultNewCalls = 0;
@@ -1061,17 +1070,20 @@ function countTypes(root) {
       ensureVault: () => { ensureVaultNewCalls++; return vaultNew.promise; },
     }, { intro: true });
     const expNew = hNew.api.startExpedition('new');
-    assert.equal(hNew.menu.titleOpen, false, 'startExpedition(new) dismisses title without waiting for optional UI loaders');
-    assert.equal(ensureVaultNewCalls, 1, 'startExpedition(new) starts ensureVault immediately after hideTitle');
+    assert.equal(hNew.menu.titleOpen, true, 'startExpedition(new) keeps title open while ensureVault is pending');
+    assert.equal(ensureVaultNewCalls, 1, 'startExpedition(new) starts ensureVault without waiting for optional UI loaders');
     assert.deepEqual(uiNew.calls, { baseBuild: 0, packView: 0, worldMap: 0 }, 'Optional UI prefetch does not start before launch settles');
     vaultNew.resolve();
     assert.equal(await expNew, true, 'startExpedition(new) resolves while optional UI loaders remain unresolved');
-    assert.ok(hNew.events.some(([k]) => k === 'intro.start'), 'startExpedition(new) starts intro after ensureVault');
+    assert.equal(hNew.menu.titleOpen, false, 'startExpedition(new) hides title after ensureVault resolves');
+    const newIntroIdx = hNew.events.findIndex(([k]) => k === 'intro.start');
+    const newHideIdx = hNew.events.findIndex(([k]) => k === 'hideTitle');
+    assert.ok(newIntroIdx >= 0 && newHideIdx > newIntroIdx, 'startExpedition(new) starts intro before hiding title');
     assert.equal(hNew.menu.launchBusy, false, 'expedition:launch lock is released without waiting for optional UI loaders');
     await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(uiNew.calls, { baseBuild: 1, packView: 1, worldMap: 1 }, 'Optional UI loaders are prefetched in background after new run settles');
 
-    // Replay run: hideTitle and ensureVault run while optional UI loaders are unresolved.
+    // Replay run: title stays open while ensureVault is pending, then intro.start precedes hideTitle.
     const uiReplay = makeUnresolvedUiLoaders();
     const vaultReplay = deferred();
     let ensureVaultReplayCalls = 0;
@@ -1080,11 +1092,14 @@ function countTypes(root) {
       ensureVault: () => { ensureVaultReplayCalls++; return vaultReplay.promise; },
     });
     const expReplay = hReplay.api.startExpedition('replay');
-    assert.equal(hReplay.menu.titleOpen, false, 'startExpedition(replay) dismisses title without waiting for optional UI loaders');
-    assert.equal(ensureVaultReplayCalls, 1, 'startExpedition(replay) starts ensureVault immediately after hideTitle');
+    assert.equal(hReplay.menu.titleOpen, true, 'startExpedition(replay) keeps title open while ensureVault is pending');
+    assert.equal(ensureVaultReplayCalls, 1, 'startExpedition(replay) starts ensureVault without waiting for optional UI loaders');
     vaultReplay.resolve();
     assert.equal(await expReplay, true, 'startExpedition(replay) resolves while optional UI loaders remain unresolved');
-    assert.ok(hReplay.events.some(([k]) => k === 'intro.start'), 'startExpedition(replay) starts intro after ensureVault');
+    assert.equal(hReplay.menu.titleOpen, false, 'startExpedition(replay) hides title after ensureVault resolves');
+    const replayIntroIdx = hReplay.events.findIndex(([k]) => k === 'intro.start');
+    const replayHideIdx = hReplay.events.findIndex(([k]) => k === 'hideTitle');
+    assert.ok(replayIntroIdx >= 0 && replayHideIdx > replayIntroIdx, 'startExpedition(replay) starts intro before hiding title');
     assert.equal(hReplay.menu.launchBusy, false, 'expedition:launch lock is released after replay settles');
     await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(uiReplay.calls, { baseBuild: 1, packView: 1, worldMap: 1 }, 'Optional UI loaders are prefetched in background after replay settles');
