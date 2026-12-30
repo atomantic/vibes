@@ -282,7 +282,6 @@ export class SkyRun {
       if (this.mode === 'select') this.refreshPicker();
       else this.applyFilters();
     });
-    $('titleRun').onclick = () => this.show('select');
     $('exitRun').onclick = () => this.show('title');
     if ($('arcadeStepAway')) $('arcadeStepAway').onclick = () => this.show('title');
     $('routes').onclick = () => this.show('select');

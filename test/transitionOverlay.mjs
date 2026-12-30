@@ -125,6 +125,7 @@ const deferred = () => {
   const newBtn = new MockEl('titleNew');
   const operationBtn = new MockEl('titleOperation');
   const replayBtn = new MockEl('titleReplay');
+  const skyRunBtn = new MockEl('titleRun');
   const titleStatus = new MockEl('titleStatus');
   titleStatus.textContent = 'Chapter 1 · Wake';
 
@@ -133,24 +134,43 @@ const deferred = () => {
     newBtn,
     operationBtn,
     replayBtn,
+    skyRunBtn,
     titleStatus,
     _launchBusy: false,
     _savedTitleStatus: null,
   });
 
   menu.setLaunchBusy(true);
-  for (const btn of [continueBtn, newBtn, operationBtn, replayBtn]) {
+  for (const btn of [continueBtn, newBtn, operationBtn, replayBtn, skyRunBtn]) {
     assert.equal(btn.disabled, true, `${btn.id} disabled while launching`);
     assert.equal(btn.getAttribute('aria-busy'), 'true', `${btn.id} exposes aria-busy="true"`);
   }
   assert.equal(titleStatus.textContent, 'Loading expedition…');
 
   menu.setLaunchBusy(false);
-  for (const btn of [continueBtn, newBtn, operationBtn, replayBtn]) {
+  for (const btn of [continueBtn, newBtn, operationBtn, replayBtn, skyRunBtn]) {
     assert.equal(btn.disabled, false, `${btn.id} re-enabled after launch settles`);
     assert.equal(btn.getAttribute('aria-busy'), null, `${btn.id} clears aria-busy`);
   }
   assert.equal(titleStatus.textContent, 'Chapter 1 · Wake', 'title status text restored');
+
+  menu.setLaunchBusy(true, 'Loading Sky Run…');
+  for (const btn of [continueBtn, newBtn, operationBtn, replayBtn, skyRunBtn]) {
+    assert.equal(btn.disabled, true, `${btn.id} disabled while launching Sky Run`);
+    assert.equal(btn.getAttribute('aria-busy'), 'true', `${btn.id} exposes aria-busy="true" while launching Sky Run`);
+  }
+  assert.equal(titleStatus.textContent, 'Loading Sky Run…');
+
+  menu.setLaunchBusy(false);
+  assert.equal(titleStatus.textContent, 'Chapter 1 · Wake', 'title status text restored after Sky Run busy clears');
+
+  menu._syncLaunchButtons(true);
+  for (const btn of [continueBtn, newBtn, operationBtn, replayBtn]) {
+    assert.equal(btn.disabled, true, `${btn.id} disabled when writeLocked`);
+    assert.equal(btn.getAttribute('aria-disabled'), 'true');
+  }
+  assert.equal(skyRunBtn.disabled, false, 'titleRun stays enabled when only writeLocked is active');
+  assert.equal(skyRunBtn.getAttribute('aria-disabled'), null);
 }
 
 // 5. PackView deploy button marks busy/disabled, deduplicates clicks, and restores on resolve/reject/close.

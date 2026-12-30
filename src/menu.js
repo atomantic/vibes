@@ -20,6 +20,7 @@ const STORAGE_NOTES = {
 };
 
 const MENU_ITEMS = 'button, a[href]';
+const DEFAULT_LAUNCH_LABEL = 'Loading expedition…';
 
 export class Menu {
   constructor(handlers) {
@@ -46,11 +47,13 @@ export class Menu {
     this.newBtn = $('titleNew');
     this.operationBtn = $('titleOperation');
     this.replayBtn = $('titleReplay');
+    this.skyRunBtn = $('titleRun');
     this.fullscreenBtns = [$('titleFullscreen'), $('pauseFullscreen')].filter(Boolean);
     this._confirmNew = false;
     this._confirmRecoveryReset = false;
     this._hasSave = false;
     this._launchBusy = false;
+    this._launchBusyLabel = DEFAULT_LAUNCH_LABEL;
     this._savedTitleStatus = null;
     this._launchError = '';
     this._padProfile = 'xbox';
@@ -93,6 +96,10 @@ export class Menu {
     on('titleReplay', () => {
       if (storage.writeLocked || this._launchBusy) return;
       handlers.onStart('replay');
+    });
+    on('titleRun', () => {
+      if (this._launchBusy) return;
+      handlers.onSkyRun?.();
     });
     on('titleHow', () => this._showTitleControls(true));
     on('titleClose', () => this._showTitleControls(false));
@@ -468,6 +475,11 @@ export class Menu {
       if (this._launchBusy) btn.setAttribute('aria-busy', 'true');
       else btn.removeAttribute('aria-busy');
     }
+    if (this.skyRunBtn) {
+      this.skyRunBtn.disabled = Boolean(this._launchBusy);
+      if (this._launchBusy) this.skyRunBtn.setAttribute('aria-busy', 'true');
+      else this.skyRunBtn.removeAttribute('aria-busy');
+    }
   }
 
   setLaunchError(message) {
@@ -481,17 +493,25 @@ export class Menu {
     }
   }
 
-  setLaunchBusy(busy) {
+  setLaunchBusy(busy, label = DEFAULT_LAUNCH_LABEL) {
     const next = Boolean(busy);
-    if (this._launchBusy === next) return;
+    const nextLabel = label || DEFAULT_LAUNCH_LABEL;
+    if (this._launchBusy === next) {
+      if (next && this._launchBusyLabel !== nextLabel) {
+        this._launchBusyLabel = nextLabel;
+        if (this.titleStatus) this.titleStatus.textContent = nextLabel;
+      }
+      return;
+    }
     this._launchBusy = next;
+    this._launchBusyLabel = next ? nextLabel : DEFAULT_LAUNCH_LABEL;
     this._syncLaunchButtons();
     if (this.titleStatus) {
       if (next) {
         if (!this._launchError) this._savedTitleStatus = this.titleStatus.textContent;
         this._launchError = '';
         this.titleStatus.classList?.remove('launch-error');
-        this.titleStatus.textContent = 'Loading expedition…';
+        this.titleStatus.textContent = this._launchBusyLabel;
       } else if (this._launchError) {
         this.titleStatus.classList?.add('launch-error');
         this.titleStatus.textContent = this._launchError;
@@ -710,7 +730,7 @@ export class Menu {
     }
     if (this._launchBusy && this.titleStatus) {
       this._savedTitleStatus = this.titleStatus.textContent;
-      this.titleStatus.textContent = 'Loading expedition…';
+      this.titleStatus.textContent = this._launchBusyLabel || DEFAULT_LAUNCH_LABEL;
     }
   }
 
