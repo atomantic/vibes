@@ -192,6 +192,62 @@ try {
   assert.match(badParse.stdout, /::error::Failed to parse on\.push\.paths-ignore/);
   assert.equal(badParse.output, '', 'failed parse must not emit should_deploy');
 
+  // Nested single-star glob (`docs/*.md` with `docs/sub/notes.md`) -> fail closed (never treat `*` as crossing `/`)
+  const singleStarWorkflowPath = join(workDir, 'single-star-ci.yml');
+  writeFileSync(
+    singleStarWorkflowPath,
+    "name: CI\non:\n  push:\n    branches: [main]\n    paths-ignore:\n      - 'docs/*.md'\njobs: {}\n",
+  );
+  const singleStar = runFreshness(c1, c2Docs, { WORKFLOW_FILE: singleStarWorkflowPath });
+  assert.notEqual(singleStar.status, 0, 'single-star glob docs/*.md must fail closed');
+  assert.match(singleStar.stdout, /::error::Unsupported on\.push\.paths-ignore pattern 'docs\/\*\.md'/);
+  assert.equal(singleStar.output, '', 'unsupported single-star glob must not emit should_deploy');
+
+  // Flow sequence (`paths-ignore: ['docs/*.md']`) -> fail closed
+  const flowSeqWorkflowPath = join(workDir, 'flow-seq-ci.yml');
+  writeFileSync(
+    flowSeqWorkflowPath,
+    "name: CI\non:\n  push:\n    branches: [main]\n    paths-ignore: ['docs/*.md']\njobs: {}\n",
+  );
+  const flowSeq = runFreshness(c1, c2Docs, { WORKFLOW_FILE: flowSeqWorkflowPath });
+  assert.notEqual(flowSeq.status, 0, 'inline flow-sequence paths-ignore must fail closed');
+  assert.match(flowSeq.stdout, /::error::Unsupported inline on\.push\.paths-ignore syntax/);
+  assert.equal(flowSeq.output, '', 'inline flow-sequence paths-ignore must not emit should_deploy');
+
+  // Partial list containing a valid literal followed by an unsupported glob or YAML entry -> fail closed
+  const partialGlobWorkflowPath = join(workDir, 'partial-glob-ci.yml');
+  writeFileSync(
+    partialGlobWorkflowPath,
+    "name: CI\non:\n  push:\n    branches: [main]\n    paths-ignore:\n      - 'README.md'\n      - 'docs/*.md'\njobs: {}\n",
+  );
+  const partialGlob = runFreshness(c1, c2Docs, { WORKFLOW_FILE: partialGlobWorkflowPath });
+  assert.notEqual(partialGlob.status, 0, 'partial list with unsupported glob must fail closed');
+  assert.match(partialGlob.stdout, /::error::Unsupported on\.push\.paths-ignore pattern 'docs\/\*\.md'/);
+  assert.equal(partialGlob.output, '', 'partial list with unsupported glob must not emit should_deploy');
+
+  const partialYamlWorkflowPath = join(workDir, 'partial-yaml-ci.yml');
+  writeFileSync(
+    partialYamlWorkflowPath,
+    "name: CI\non:\n  push:\n    branches: [main]\n    paths-ignore:\n      - 'README.md'\n      - |\n        docs/**\njobs: {}\n",
+  );
+  const partialYaml = runFreshness(c1, c2Docs, { WORKFLOW_FILE: partialYamlWorkflowPath });
+  assert.notEqual(partialYaml.status, 0, 'partial list with unsupported YAML block scalar must fail closed');
+  assert.match(partialYaml.stdout, /::error::Unsupported YAML scalar in on\.push\.paths-ignore/);
+  assert.equal(partialYaml.output, '', 'partial list with unsupported YAML entry must not emit should_deploy');
+
+  // Other unsupported GitHub glob metacharacters (negation, ?, [], middle **) -> fail closed
+  for (const unsupportedPat of ['!docs/keep.md', 'docs/?.md', 'docs/[ab].md', 'docs/**/notes.md']) {
+    const p = join(workDir, `unsupported-${Math.random().toString(36).slice(2)}.yml`);
+    writeFileSync(
+      p,
+      `name: CI\non:\n  push:\n    branches: [main]\n    paths-ignore:\n      - '${unsupportedPat}'\njobs: {}\n`,
+    );
+    const res = runFreshness(c1, c2Docs, { WORKFLOW_FILE: p });
+    assert.notEqual(res.status, 0, `unsupported pattern ${unsupportedPat} must fail closed`);
+    assert.match(res.stdout, /::error::Unsupported on\.push\.paths-ignore pattern/);
+    assert.equal(res.output, '', `unsupported pattern ${unsupportedPat} must not emit should_deploy`);
+  }
+
   const missingWorkflow = runFreshness(c1, c2Docs, { WORKFLOW_FILE: join(workDir, 'missing.yml') });
   assert.notEqual(missingWorkflow.status, 0, 'missing workflow file must exit non-zero');
   assert.match(missingWorkflow.stdout, /::error::Workflow file not found/);

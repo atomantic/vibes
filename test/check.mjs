@@ -1517,6 +1517,55 @@ await withFixture(
     },
   );
 
+  // Unsupported single-star glob, negation, or flow-sequence paths-ignore with shared script -> fails static check.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW.replace("      - 'docs/**'", "      - 'docs/*.md'"),
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 1, `expected 1 error for unsupported docs/*.md pattern, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs[0].includes('unsupported "on.push.paths-ignore" pattern "docs/*.md"'),
+        errs.join('\n'),
+      );
+    },
+  );
+
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW.replace("      - 'docs/**'", "      - '!docs/keep.md'"),
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 1, `expected 1 error for unsupported negation pattern, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs[0].includes('unsupported "on.push.paths-ignore" pattern "!docs/keep.md"'),
+        errs.join('\n'),
+      );
+    },
+  );
+
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW.replace(
+        "    paths-ignore:\n      - 'README.md'\n      - 'docs/**'",
+        "    paths-ignore: ['docs/*.md']",
+      ),
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 1, `expected 1 error for flow-sequence paths-ignore, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs[0].includes('"on.push.paths-ignore" must be a YAML block sequence'),
+        errs.join('\n'),
+      );
+    },
+  );
+
   // Real repository .github/workflows/ci.yml + scripts/check-deploy-freshness.sh passes with 0 errors.
   const realCiSrc = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const realFreshnessSrc = readFileSync(new URL('../scripts/check-deploy-freshness.sh', import.meta.url), 'utf8');

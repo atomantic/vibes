@@ -1443,19 +1443,19 @@ function parseYamlFlowValue(rawText, startLine, errors) {
     skipWs();
     if (src[pos] === ']') {
       pos++;
-      return { kind: 'seq', line: seqLine, items };
+      return { kind: 'seq', style: 'flow', line: seqLine, items };
     }
     while (pos < src.length) {
       skipWs();
       if (pos >= src.length) break;
       if (src[pos] === ']') {
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (src[pos] === '}') {
         errors.push(`line ${line}: unbalanced flow bracket (unexpected "}")`);
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       const item = parseNode(',]}');
       if (item) items.push(item);
@@ -1466,20 +1466,20 @@ function parseYamlFlowValue(rawText, startLine, errors) {
       }
       if (src[pos] === ']') {
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (src[pos] === '}') {
         errors.push(`line ${line}: unbalanced flow bracket (expected "]", got "}")`);
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (pos < src.length) {
         errors.push(`line ${line}: expected "," or "]" in flow sequence, got "${src[pos]}"`);
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
     }
     errors.push(`line ${seqLine}: unbalanced flow bracket (unclosed "[")`);
-    return { kind: 'seq', line: seqLine, items };
+    return { kind: 'seq', style: 'flow', line: seqLine, items };
   };
 
   const parseMap = () => {
@@ -1999,6 +1999,17 @@ function getEffectiveShellName(stepNode, jobNode, rootNode) {
 const SHARED_FRESHNESS_SCRIPT = 'scripts/check-deploy-freshness.sh';
 const SHARED_FRESHNESS_RUN_RE = /^(?:bash\s+)?(?:\.\/)?scripts\/check-deploy-freshness\.sh$/;
 
+function isSupportedFreshnessPathIgnorePattern(pattern) {
+  if (typeof pattern !== 'string' || pattern.length === 0) return false;
+  const literalPart = pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern;
+  if (!literalPart || literalPart.startsWith('/') || literalPart.endsWith('/') || literalPart.includes('//')) {
+    return false;
+  }
+  if (literalPart.startsWith('!')) return false;
+  if (/[*?[\]+\\]/.test(literalPart)) return false;
+  return true;
+}
+
 function validateWorkflowAst(ast, absFile, relPath, { root = ROOT, onFail, env, ci, bashBin, shBin, shellState }) {
   if (!ast || ast.kind !== 'map') {
     onFail(absFile, 'workflow file must have a top-level YAML mapping');
@@ -2151,6 +2162,7 @@ function validateWorkflowAst(ast, absFile, relPath, { root = ROOT, onFail, env, 
     }
 
     let sharedScriptCheckResult = null;
+    let validatedSharedPatterns = false;
     for (const { jobId, stepNode } of freshnessSteps) {
       const freshnessRun = getYamlMapValue(stepNode, 'run');
       if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
@@ -2162,6 +2174,38 @@ function validateWorkflowAst(ast, absFile, relPath, { root = ROOT, onFail, env, 
       }
 
       if (SHARED_FRESHNESS_RUN_RE.test(freshnessRun.value.trim())) {
+        if (!validatedSharedPatterns) {
+          validatedSharedPatterns = true;
+          if (pathsIgnoreEntry.value.style === 'flow') {
+            onFail(
+              absFile,
+              `line ${pathsIgnoreEntry.value.line}: "on.push.paths-ignore" must be a YAML block sequence for "${SHARED_FRESHNESS_SCRIPT}"`,
+            );
+          } else if (pathsIgnoreEntry.value.items.length === 0) {
+            onFail(
+              absFile,
+              `line ${pathsIgnoreEntry.value.line}: "on.push.paths-ignore" must not be empty for "${SHARED_FRESHNESS_SCRIPT}"`,
+            );
+          } else {
+            for (const item of pathsIgnoreEntry.value.items) {
+              if (!item || item.kind !== 'scalar' || item.style === 'block' || typeof item.value !== 'string' || !item.value.trim()) {
+                onFail(
+                  absFile,
+                  `line ${item?.line ?? pathsIgnoreEntry.value.line}: unsupported YAML entry in "on.push.paths-ignore" for "${SHARED_FRESHNESS_SCRIPT}"`,
+                );
+                continue;
+              }
+              const pat = normalizeWorkflowPathIgnorePattern(item.value);
+              if (!isSupportedFreshnessPathIgnorePattern(pat)) {
+                onFail(
+                  absFile,
+                  `line ${item.line}: unsupported "on.push.paths-ignore" pattern "${pat}" for "${SHARED_FRESHNESS_SCRIPT}" (only exact literal paths and trailing "/**" directory globs are supported)`,
+                );
+              }
+            }
+          }
+        }
+
         const scriptAbs = resolve(root, SHARED_FRESHNESS_SCRIPT);
         if (!isContainedRegularFile(scriptAbs, root)) {
           onFail(

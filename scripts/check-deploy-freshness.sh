@@ -2,7 +2,43 @@
 set -euo pipefail
 
 workflow_file="${WORKFLOW_FILE:-.github/workflows/ci.yml}"
-ignored_patterns=()
+ignored_literals=()
+ignored_prefixes=()
+
+validate_and_add_pattern() {
+  local pat="$1"
+  local literal_part=""
+  local is_prefix=0
+
+  if [[ "$pat" == *'/**' ]]; then
+    is_prefix=1
+    literal_part="${pat%/\*\*}"
+  else
+    literal_part="$pat"
+  fi
+
+  if [ -z "$literal_part" ] \
+    || [[ "$literal_part" == /* ]] \
+    || [[ "$literal_part" == */ ]] \
+    || [[ "$literal_part" == *//* ]] \
+    || [[ "$literal_part" == '!'* ]]; then
+    echo "::error::Unsupported on.push.paths-ignore pattern '${pat}' in ${workflow_file} (only exact literal paths and trailing '/**' directory globs are supported)"
+    exit 1
+  fi
+
+  case "$literal_part" in
+    *'*'*|*'?'*|*'['*|*']'*|*'+'*|*'\'*)
+      echo "::error::Unsupported on.push.paths-ignore pattern '${pat}' in ${workflow_file} (only exact literal paths and trailing '/**' directory globs are supported)"
+      exit 1
+      ;;
+  esac
+
+  if [ "$is_prefix" -eq 1 ]; then
+    ignored_prefixes+=("$literal_part")
+  else
+    ignored_literals+=("$literal_part")
+  fi
+}
 
 load_paths_ignore() {
   if [ ! -f "$workflow_file" ]; then
@@ -15,6 +51,8 @@ load_paths_ignore() {
   local push_indent=0
   local in_paths_ignore=0
   local pi_indent=0
+  local item_indent=-1
+  local found_paths_ignore=0
   local line trimmed leading indent raw pat
 
   while IFS= read -r line || [ -n "$line" ]; do
@@ -27,18 +65,35 @@ load_paths_ignore() {
     indent="${#leading}"
 
     if [ "$in_on" -eq 0 ]; then
-      if [[ "$line" =~ ^on:[[:space:]]*(#.*)?$ ]]; then
+      if [[ "$line" =~ ^on:(.*)$ ]]; then
+        if [[ ! "${BASH_REMATCH[1]}" =~ ^[[:space:]]*(#.*)?$ ]]; then
+          echo "::error::Unsupported inline 'on:' syntax in ${workflow_file}"
+          exit 1
+        fi
         in_on=1
       fi
       continue
     fi
 
     if [ "$indent" -eq 0 ]; then
+      if [[ "$line" == $'\t'* ]]; then
+        echo "::error::Unsupported tab indentation in ${workflow_file}"
+        exit 1
+      fi
       break
     fi
 
+    if [[ "${line:$indent:1}" == $'\t' ]]; then
+      echo "::error::Unsupported tab indentation in ${workflow_file}"
+      exit 1
+    fi
+
     if [ "$in_push" -eq 0 ]; then
-      if [[ "$line" =~ ^[[:space:]]+push:[[:space:]]*(#.*)?$ ]]; then
+      if [[ "$line" =~ ^[[:space:]]+push:(.*)$ ]]; then
+        if [[ ! "${BASH_REMATCH[1]}" =~ ^[[:space:]]*(#.*)?$ ]]; then
+          echo "::error::Unsupported inline 'on.push:' syntax in ${workflow_file}"
+          exit 1
+        fi
         in_push=1
         push_indent="$indent"
       fi
@@ -46,51 +101,89 @@ load_paths_ignore() {
     fi
 
     if [ "$indent" -le "$push_indent" ]; then
+      if [ "$found_paths_ignore" -eq 1 ]; then
+        break
+      fi
       in_push=0
       in_paths_ignore=0
       continue
     fi
 
     if [ "$in_paths_ignore" -eq 0 ]; then
-      if [[ "$line" =~ ^[[:space:]]+paths-ignore:[[:space:]]*(#.*)?$ ]]; then
+      if [[ "$line" =~ ^[[:space:]]+paths-ignore:(.*)$ ]]; then
+        if [[ ! "${BASH_REMATCH[1]}" =~ ^[[:space:]]*(#.*)?$ ]]; then
+          echo "::error::Unsupported inline on.push.paths-ignore syntax in ${workflow_file} (expected YAML block sequence)"
+          exit 1
+        fi
         in_paths_ignore=1
+        found_paths_ignore=1
         pi_indent="$indent"
       fi
       continue
     fi
 
-    if [ "$indent" -le "$pi_indent" ]; then
+    if [ "$indent" -lt "$pi_indent" ]; then
+      break
+    fi
+    if [ "$indent" -eq "$pi_indent" ] && [[ ! "$line" =~ ^[[:space:]]*-[[:space:]]*$ ]] && [[ ! "$line" =~ ^[[:space:]]*-[[:space:]] ]]; then
       break
     fi
 
-    if [[ "$line" =~ ^[[:space:]]+-[[:space:]]+(.+)$ ]]; then
-      raw="${BASH_REMATCH[1]}"
-      # Trim leading and trailing whitespace
-      trimmed="${raw#"${raw%%[![:space:]]*}"}"
-      trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+    if [[ ! "$line" =~ ^[[:space:]]+-[[:space:]]+(.+)$ ]]; then
+      echo "::error::Unsupported YAML entry in on.push.paths-ignore in ${workflow_file}: ${line}"
+      exit 1
+    fi
+
+    if [ "$item_indent" -eq -1 ]; then
+      item_indent="$indent"
+    elif [ "$indent" -ne "$item_indent" ]; then
+      echo "::error::Inconsistent indentation in on.push.paths-ignore in ${workflow_file}: ${line}"
+      exit 1
+    fi
+
+    raw="${BASH_REMATCH[1]}"
+    # Trim leading and trailing whitespace
+    trimmed="${raw#"${raw%%[![:space:]]*}"}"
+    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+
+    if [[ "$trimmed" == \'* ]]; then
       if [[ "$trimmed" =~ ^\'([^\']*)\'([[:space:]]*(#.*)?)?$ ]]; then
         pat="${BASH_REMATCH[1]}"
-      elif [[ "$trimmed" =~ ^\"([^\"]*)\"([[:space:]]*(#.*)?)?$ ]]; then
-        pat="${BASH_REMATCH[1]}"
       else
-        pat="${trimmed%%[[:space:]]#*}"
-        pat="${pat%"${pat##*[![:space:]]}"}"
-      fi
-
-      if [ -z "$pat" ]; then
-        echo "::error::Failed to parse empty on.push.paths-ignore entry in ${workflow_file}"
+        echo "::error::Unsupported single-quoted YAML entry in on.push.paths-ignore in ${workflow_file}: ${trimmed}"
         exit 1
       fi
-
-      # In bash glob matching, `*` matches across `/`, so trailing `/**` maps to `/*`.
-      if [[ "$pat" == *'/**' ]]; then
-        pat="${pat%/\*\*}/*"
+    elif [[ "$trimmed" == \"* ]]; then
+      if [[ "$trimmed" =~ ^\"([^\"\\]*)\"([[:space:]]*(#.*)?)?$ ]]; then
+        pat="${BASH_REMATCH[1]}"
+      else
+        echo "::error::Unsupported double-quoted YAML entry in on.push.paths-ignore in ${workflow_file}: ${trimmed}"
+        exit 1
       fi
-      ignored_patterns+=("$pat")
+    else
+      case "$trimmed" in
+        '|'*|'>'*|'['*|'{'*|'&'*|'*'*|'!'*|'%'*|'@'*|'`'*|','*|'?'*|':'*|'-'*|'#'*)
+          echo "::error::Unsupported YAML scalar in on.push.paths-ignore in ${workflow_file}: ${trimmed}"
+          exit 1
+          ;;
+      esac
+      pat="${trimmed%%[[:space:]]#*}"
+      pat="${pat%"${pat##*[![:space:]]}"}"
+      if [[ "$pat" =~ :([[:space:]]|$) ]]; then
+        echo "::error::Unsupported YAML mapping in on.push.paths-ignore in ${workflow_file}: ${trimmed}"
+        exit 1
+      fi
     fi
+
+    if [ -z "$pat" ]; then
+      echo "::error::Failed to parse empty on.push.paths-ignore entry in ${workflow_file}"
+      exit 1
+    fi
+
+    validate_and_add_pattern "$pat"
   done < "$workflow_file"
 
-  if [ "${#ignored_patterns[@]}" -eq 0 ]; then
+  if [ "$(( ${#ignored_literals[@]} + ${#ignored_prefixes[@]} ))" -eq 0 ]; then
     echo "::error::Failed to parse on.push.paths-ignore from ${workflow_file}"
     exit 1
   fi
@@ -98,13 +191,21 @@ load_paths_ignore() {
 
 is_ignored_path() {
   local path="$1"
-  local pat
-  for pat in "${ignored_patterns[@]}"; do
-    # shellcheck disable=SC2053
-    if [[ "$path" == $pat ]]; then
-      return 0
-    fi
-  done
+  local item
+  if [ "${#ignored_literals[@]}" -gt 0 ]; then
+    for item in "${ignored_literals[@]}"; do
+      if [ "$path" = "$item" ]; then
+        return 0
+      fi
+    done
+  fi
+  if [ "${#ignored_prefixes[@]}" -gt 0 ]; then
+    for item in "${ignored_prefixes[@]}"; do
+      if [[ "$path" == "${item}/"* ]]; then
+        return 0
+      fi
+    done
+  fi
   return 1
 }
 
