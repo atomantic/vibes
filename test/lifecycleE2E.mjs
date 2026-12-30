@@ -174,16 +174,17 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   };
 
 
-  // Standalone lifecycle shards start on about:blank; navigate to the app origin
-  // before touching localStorage/sessionStorage to avoid SecurityError.
+  // Standalone lifecycle shards start on about:blank. A prior shard may also
+  // have resumed gameplay. Reach the app Title before seeding fixtures so the
+  // previous scene's pagehide autosave cannot overwrite their raw records.
   const appOrigin = new URL(baseUrl).origin;
-  const ensureOrigin = async () => {
+  const ensureTitle = async () => {
     const currentOrigin = await ev('location.origin').catch(() => '');
-    if (currentOrigin !== appOrigin) await boot();
+    if (currentOrigin !== appOrigin || !await ev('Boolean(window.__lilac?.menu?.titleOpen)')) await boot();
   };
 
   if (runCore) {
-  await ensureOrigin();
+  await ensureTitle();
   await ev('localStorage.clear(), sessionStorage.clear(), true');
 
   // 1. Cold Title boot
@@ -1272,7 +1273,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   }
 
   if (runRecovery) {
-  await ensureOrigin();
+  await ensureTitle();
 
   // 5. Corrupt Codex + valid surviving position and deployed-base saves:
   //    quarantine must gate ordinary start actions in both UI and handlers so
@@ -1300,7 +1301,8 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     opDisabled: document.getElementById('titleOperation')?.disabled,
     replayDisabled: document.getElementById('titleReplay')?.disabled,
     backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
-    baseItems: window.__lilac.baseBuild.items.length,
+    baseLoaded: Boolean(window.__lilac.baseBuild),
+    base: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
   })`);
   check('lifecycle: corrupt Codex with surviving saves shows recovery banner and disables ordinary starts',
     corruptBoot.status === 'corrupt'
@@ -1311,7 +1313,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     && corruptBoot.focusedId === 'titleRecoveryCopy'
     && corruptBoot.continueDisabled && corruptBoot.newDisabled && corruptBoot.opDisabled && corruptBoot.replayDisabled
     && corruptBoot.backup === corruptCodex
-    && corruptBoot.baseItems === 1,
+    && !corruptBoot.baseLoaded && corruptBoot.base === survivingBase,
     JSON.stringify(corruptBoot));
 
   // Attempt both normal UI click and direct/bypassed handler invocations while quarantined.
@@ -1334,7 +1336,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
       pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
       base: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
-      baseItems: window.__lilac.baseBuild.items.length,
+      baseLoaded: Boolean(window.__lilac.baseBuild),
     };
   })()`);
   check('lifecycle: ordinary start/reset actions while quarantined preserve surviving position and base saves',
@@ -1344,7 +1346,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     && afterGatedAttempts.backup === corruptCodex
     && afterGatedAttempts.pos === survivingPos
     && afterGatedAttempts.base === survivingBase
-    && afterGatedAttempts.baseItems === 1,
+    && !afterGatedAttempts.baseLoaded,
     JSON.stringify(afterGatedAttempts));
 
   // Explicit Recovery Reset clears corrupt Codex + backup + surviving saves and re-enables starts.
@@ -1386,7 +1388,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     backup: localStorage.getItem(${JSON.stringify(CODEX_BACKUP_KEY)}),
     pos: localStorage.getItem(${JSON.stringify(SAVE_KEY)}),
     base: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
-    baseItems: window.__lilac.baseBuild.items.length,
+    baseLoaded: Boolean(window.__lilac.baseBuild),
   })`);
   check('lifecycle: explicit Recovery Reset clears quarantined and surviving saves and re-enables starts',
     afterRecoveryReset.status === 'ok'
@@ -1400,8 +1402,20 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     && afterRecoveryReset.backup === null
     && afterRecoveryReset.pos === null
     && afterRecoveryReset.base === null
-    && afterRecoveryReset.baseItems === 0,
+    && !afterRecoveryReset.baseLoaded,
     JSON.stringify(afterRecoveryReset));
+
+  // The title has not mounted the builder; verify the actual builder is empty
+  // once ordinary gameplay is allowed again, not just that its save is absent.
+  await click('titleNew');
+  await waitFor('!window.__lilac.menu.titleOpen', 'new expedition after Recovery Reset', loadMs);
+  await ev('window.__lilac.ensureBaseBuild().then(() => true)');
+  const recoveredBase = await ev(`({
+    items: window.__lilac.baseBuild.items.length,
+    raw: localStorage.getItem(${JSON.stringify(BASE_KEY)}),
+  })`);
+  check('lifecycle: after Recovery Reset, legitimate launch mounts an empty base',
+    recoveredBase.items === 0 && recoveredBase.raw === null, JSON.stringify(recoveredBase));
 
   // 5b. Paste-restoring specialized valid backups ({pack:{quartz:2}} and {roosts:[0]})
   //     with no SAVE_KEY position enables and focuses Continue expedition and resumes
@@ -1496,8 +1510,13 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   const summit = await ev(`(${deployOnSummit.toString()})()`);
   check('lifecycle: a jump-pad deployed on a mesa summit sits on it and launches',
     summit.deployed && Math.abs(summit.y - summit.top) < 0.01 && summit.rise > 5, JSON.stringify(summit));
+  const summitRaw = await store(BASE_KEY);
   await boot();
-  await ev('window.__lilac.ensureSurfaceWorld?.().then(() => true)');
+  const summitTitle = await ev(`({ loaded: Boolean(window.__lilac.baseBuild), raw: localStorage.getItem(${JSON.stringify(BASE_KEY)}) })`);
+  check('lifecycle: summit reload leaves saved tech unmoved on the Title',
+    !summitTitle.loaded && summitTitle.raw === summitRaw && JSON.parse(summitTitle.raw)?.some(item => item.kind === 'jumppad'), JSON.stringify(summitTitle));
+  await click('titleContinue');
+  await waitFor('!window.__lilac.menu.titleOpen && Boolean(window.__lilac.baseBuild)', 'restored summit base', loadMs);
   const reloadedPad = await ev(`(() => {
     const pad = window.__lilac.baseBuild.items.find((o) => o.kind === 'jumppad');
     return pad && { y: pad.pos.y, top: window.__lilac.outside.mesaTop(pad.pos.x, pad.pos.z) };
