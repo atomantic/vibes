@@ -24,16 +24,11 @@ import {
 import { HudNotificationCoordinator, HINT_FADE_WALK_SEC, HINT_FADE_OTHER_SEC } from './notifications.js';
 import {
   DEFAULTS,
-  loadSettings,
-  saveSettings,
-  resetSettings,
   bindFaultActions,
   showFaultOverlay,
   clearFaultOverlay,
   prefersReducedMotion,
 } from './bootUi.js';
-
-export { DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay };
 
 export const VISUAL_PRESET_KEYS = ['outline', 'lineWeight', 'steps', 'halftone', 'glow', 'vignette', 'grain'];
 export const VISUAL_PRESETS = {
@@ -74,7 +69,6 @@ const FORMAT = {
   meadow: (v) => v.toFixed(2),
   fov: (v) => String(Math.round(v)), resolution: (v) => v.toFixed(2),
 };
-const STORAGE_KEY = 'lilac-frontier-settings-v1';
 const HOME_SYSTEM_NAME = STAR_SYSTEMS.find((s) => s.id === 'solis-iv')?.name || 'Solis-IV (Serath)';
 const LAST_LIGHT_SIGNAL_COUNT = 5;
 

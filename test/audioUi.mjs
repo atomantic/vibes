@@ -43,7 +43,8 @@ globalThis.document = {
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0px' });
 globalThis.matchMedia = matchMediaStub;
 
-const { UI, DEFAULTS } = await import('../src/ui.js');
+const { UI } = await import('../src/ui.js');
+const { DEFAULTS } = await import('../src/bootUi.js');
 
 const settings = { ...DEFAULTS };
 const changes = [];

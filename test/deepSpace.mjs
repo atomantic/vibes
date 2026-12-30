@@ -4,7 +4,7 @@ import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
 registerThreeLoader();
 const THREE = await import('three');
-const { STAR_SYSTEMS } = await import('../src/galaxyMap.js');
+const { STAR_SYSTEMS } = await import('../src/worldData.js');
 const { DeepSpace, SURVEYS } = await import('../src/deepSpace.js');
 const { SpaceMiner } = await import('../src/spaceMining.js');
 const { FieldSurvey } = await import('../src/fieldSurvey.js');
