@@ -16,6 +16,7 @@ const { buildShip } = await import('../src/ship.js');
 const { Builder } = await import('../src/builder.js');
 const { rng } = await import('../src/util.js');
 const { ActionLock } = await import('../src/actionLock.js');
+const { isSkyRouteHash } = await import('../src/worldData.js');
 
 // The title controls are bound from the static boot graph so they remain live
 // while SkyRun is downloading or after a rejected lazy import.
@@ -25,6 +26,9 @@ assert.doesNotMatch(mainSource, /document\.getElementById\('titleRun'\)\.onclick
 assert.doesNotMatch(skyRunSource, /\$\('titleRun'\)\.onclick\s*=/, 'skyRun.js must not overwrite #titleRun.onclick during bind()');
 assert.match(mainSource, /new Menu\(\{[\s\S]*?onSkyRun:\s*startSkyRun/);
 assert.match(mainSource, /function startSkyRun\(\)[\s\S]*?runTitleLaunch\([\s\S]*?ensureSkyRun\(\)[\s\S]*?reportLaunchFailure\(err,\s*\{[\s\S]*?Could not load Sky Run — try again\.[\s\S]*?label:\s*'Loading Sky Run…'/);
+assert.match(mainSource, /function followSkyRoute\(\)[\s\S]*?actionLock\.isLocked\('expedition:launch'\)[\s\S]*?pendingRouteSync = true;[\s\S]*?runTitleLaunch\([\s\S]*?sr\.route\(location\.hash\)/);
+assert.match(mainSource, /function openInitialTitle\(\) \{\s*openTitle\(\{ initial: true \}\);\s*if \(menu\?\.titleOpen && isSkyRouteHash\(location\.hash\)\) \{\s*void followSkyRoute\(\);\s*\}\s*\}/);
+assert.doesNotMatch(mainSource, /ensureSkyRun\(\)\.then\(\(sr\) => \{ if \(menu\.titleOpen\) sr\.route\(\); \}\)/, 'finalizeStartup route listener must not bypass launch arbitration');
 assert.match(mainSource, /function syncTitleSoundButton\(\)[\s\S]*?button\.disabled = unavailable;[\s\S]*?button\.removeAttribute\('aria-pressed'\)/);
 assert.match(mainSource, /syncTitleSoundButton\(\);\s*skyRun\?\.syncSound\(\);/);
 
@@ -583,7 +587,7 @@ function countTypes(root) {
       loadOrbital, ensureSurfaceWorld, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
       stopLoop, cancelWarmup, showFault,
-      actionLock, TRANSITION_LABELS,
+      actionLock, TRANSITION_LABELS, isSkyRouteHash, location,
     } = env;
     let navPingedUntil = 0;
     let pendingActionGen = 0;
@@ -597,6 +601,7 @@ function countTypes(root) {
     ${piece('function toggleBuildMode(force)', 'const leviathanLoader = createModuleLoader(')}
     ${piece('function takeControls()', '// Other star systems have nowhere to land')}
     ${piece('function openTitle({ initial = false } = {})', '// KSO-R4 shows cyan')}
+    ${piece('function openInitialTitle()', 'function resolveWarmWaiters(')}
     ${piece('function resetExpedition()', '// --- spacewalk')}
     ${piece('function reportLaunchFailure(', 'function hearSignal(')}
     ${piece('async function runStartExpedition(kind)', '// Direct jumps that sound like the transit beam')}
@@ -606,10 +611,12 @@ function countTypes(root) {
       takeControls,
       enterRover,
       openTitle,
+      openInitialTitle,
       resetExpedition,
       startOperation,
       startExpedition,
       startSkyRun,
+      followSkyRoute,
       goTo,
       triggerExternalErase: () => { saveClearedExternally = true; beginPendingAction(); expeditionGen++; },
       setEnv(patch) {
@@ -800,6 +807,8 @@ function countTypes(root) {
       flushHorizonStages: () => {},
       actionLock: new ActionLock(),
       TRANSITION_LABELS: { camp: 'Transiting to Camp 04…', pod: 'Transiting to Transit Pod…' },
+      isSkyRouteHash,
+      location: { hash: '' },
       ...overrides,
     };
     const api = factory(
@@ -825,7 +834,7 @@ function countTypes(root) {
   // Source guards for external save erase and title Sky Run selection.
   assert.match(mainSource, /codex\.onReload = \(\{ erased \}\) => \{[\s\S]*?saveClearedExternally = true;\s*beginPendingAction\(\);/);
   assert.match(mainSource, /window\.addEventListener\('storage', \(e\) => \{[\s\S]*?saveClearedExternally = true;\s*beginPendingAction\(\);/);
-  assert.match(mainSource, /function startSkyRun\(\) \{[\s\S]*?return runTitleLaunch\(async \(\) => \{[\s\S]*?const gen = beginPendingAction\(\);[\s\S]*?if \(!sr \|\| faulted \|\| !isCurrentAction\(gen\) \|\| !menu\?\.titleOpen\) return false;\s*sr\.show\('select'\);/);
+  assert.match(mainSource, /function startSkyRun\(\) \{[\s\S]*?return runTitleLaunch\(async \(\) => \{[\s\S]*?const gen = beginPendingAction\(\);[\s\S]*?if \(!sr \|\| faulted \|\| !isCurrentAction\(gen\) \|\| !menu\?\.titleOpen \|\| pendingRouteSync\) return false;\s*sr\.show\('select'\);/);
 
   // 9a. Cold Combat start deduplicates concurrent launch via ActionLock and aborts if superseded by resetExpedition().
   {
@@ -1758,6 +1767,134 @@ function countTypes(root) {
         assert.deepEqual(shown, ['select'], 'Clicking #titleRun while launch lock is held must be blocked by Menu');
         gate.resolve();
         await lockTask;
+      }
+
+      // 9l-8: Hash/popstate and initial-route callbacks share the expedition:launch lock with
+      // explicit latest-route queueing and no stale async route callbacks.
+      {
+        // (a) Delayed expedition load + #/sky queues latest route while locked, then hands off
+        // cleanly to Sky Run without hiding #titleScreen or starting the expedition behind it.
+        const surfGate = deferred();
+        const skyGate = deferred();
+        const routed = [];
+        const loc = { hash: '' };
+        const scenario = makeRealDomScenario({
+          location: loc,
+          ensureSurfaceWorld: () => surfGate.promise,
+          ensureSkyRun: () => skyGate.promise,
+        });
+        const expLaunch = scenario.h.api.startExpedition('new');
+        assert.equal(dom.els.titleRun.disabled, true, '#titleRun disables while expedition launch is pending');
+        loc.hash = '#/sky';
+        assert.equal(scenario.h.api.followSkyRoute(), null, 'followSkyRoute() while expedition launch is pending queues instead of opening immediately');
+        assert.deepEqual(routed, [], 'Sky Run must not route while expedition launch holds the lock');
+
+        // Release expedition load; because #/sky is queued, expedition aborts title hide and hands off.
+        scenario.h.api.setEnv({ outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, surfaceWorldLoaded: true });
+        surfGate.resolve();
+        assert.equal(await expLaunch, false, 'Expedition launch yields when a #/sky route is queued');
+        assert.equal(dom.els.titleScreen.hidden, false, '#titleScreen stays open during queued #/sky handoff');
+        assert.equal(dom.els.titleRun.disabled, true, 'Queued followSkyRoute() acquires launch lock while loading Sky Run');
+        assert.equal(dom.els.titleStatus.textContent, 'Loading Sky Run…');
+        skyGate.resolve({ mode: 'title', route: (h) => routed.push(h), show: () => {} });
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(routed, ['#/sky'], 'Queued #/sky route executes once Sky Run resolves');
+        assert.equal(dom.els.titleScreen.hidden, false, '#titleScreen remains open (expedition not running behind Sky Run)');
+        assert.equal(dom.els.titleRun.disabled, false, 'Launch buttons unlock after queued route finishes');
+
+        // (b) Delayed expedition load + #/sky then Back ('') coalesces to latest route ('') and lets expedition start cleanly.
+        const surfGate2 = deferred();
+        const routed2 = [];
+        const loc2 = { hash: '' };
+        const scenario2 = makeRealDomScenario({
+          location: loc2,
+          ensureSurfaceWorld: () => surfGate2.promise,
+          ensureSkyRun: async () => ({ mode: 'title', route: (h) => routed2.push(h), show: () => {} }),
+        });
+        const expLaunch2 = scenario2.h.api.startExpedition('new');
+        loc2.hash = '#/sky';
+        assert.equal(scenario2.h.api.followSkyRoute(), null);
+        loc2.hash = '';
+        assert.equal(scenario2.h.api.followSkyRoute(), null);
+        scenario2.h.api.setEnv({ outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, surfaceWorldLoaded: true });
+        surfGate2.resolve();
+        assert.equal(await expLaunch2, true, 'Expedition completes when user navigated back to non-sky hash before load finished');
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(dom.els.titleScreen.hidden, true, '#titleScreen hides cleanly for expedition');
+        assert.deepEqual(routed2, [], 'No stale #/sky route fires after navigating back to empty hash');
+
+        // (c) Initial deep-link (openInitialTitle with #/sky) acquires launch lock and blocks concurrent Begin;
+        // initial cold load on '' does not acquire lock and leaves no stale async route callback.
+        const initSkyGate = deferred();
+        const initRouted = [];
+        const initLoc = { hash: '#/sky' };
+        const initScenario = makeRealDomScenario({
+          location: initLoc,
+          ensureSkyRun: () => initSkyGate.promise,
+        });
+        initScenario.h.api.openInitialTitle();
+        const genDuringInit = initScenario.h.api.getState().pendingActionGen;
+        assert.equal(dom.els.titleNew.disabled, true, 'Initial #/sky deep-link disables title buttons while Sky Run loads');
+        assert.equal(dom.els.titleStatus.textContent, 'Loading Sky Run…');
+        assert.equal(initScenario.h.api.startExpedition('new'), null, 'Concurrent Begin during initial #/sky deep-link is rejected');
+        assert.equal(initScenario.h.api.getState().pendingActionGen, genDuringInit, 'Rejected Begin does not increment pendingActionGen');
+        initSkyGate.resolve({ mode: 'title', route: (h) => initRouted.push(h), show: () => {} });
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(initRouted, ['#/sky'], 'Initial #/sky deep-link routes once Sky Run loads');
+        assert.equal(dom.els.titleNew.disabled, false, 'Title buttons unlock after initial #/sky deep-link settles');
+
+        // Cold load on '' with slow skyRun preload: Begin starts immediately and resolving skyRun does NOT route.
+        const bgSkyGate = deferred();
+        const bgRouted = [];
+        const bgLoc = { hash: '' };
+        const bgScenario = makeRealDomScenario({
+          location: bgLoc,
+          ensureSkyRun: () => bgSkyGate.promise,
+          outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] },
+          surfaceWorldLoaded: true,
+        });
+        bgScenario.h.api.openInitialTitle();
+        assert.equal(dom.els.titleNew.disabled, false, 'Initial cold load on empty hash does not lock title buttons');
+        const bgExp = bgScenario.h.api.startExpedition('new');
+        bgSkyGate.resolve({ mode: 'title', route: (h) => bgRouted.push(h), show: () => {} });
+        assert.equal(await bgExp, true);
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(bgRouted, [], 'Background skyRun preload on empty hash must not fire stale route() callback');
+
+        // (d) startSkyRun() with newer #/sky/first-light hashchange while loading defers to latest route.
+        const courseSkyGate = deferred();
+        const courseEvents = [];
+        const courseLoc = { hash: '' };
+        const courseScenario = makeRealDomScenario({
+          location: courseLoc,
+          ensureSkyRun: () => courseSkyGate.promise,
+        });
+        const skyBtnLaunch = courseScenario.h.api.startSkyRun();
+        courseLoc.hash = '#/sky/first-light';
+        assert.equal(courseScenario.h.api.followSkyRoute(), null, 'Hash change during startSkyRun queues latest route');
+        const srObj = {
+          mode: 'title',
+          show: (m) => courseEvents.push(['show', m]),
+          route: (h) => courseEvents.push(['route', h]),
+        };
+        courseScenario.h.api.setEnv({ skyRun: srObj });
+        courseSkyGate.resolve(srObj);
+        assert.equal(await skyBtnLaunch, false, 'startSkyRun defers to queued hash route instead of clobbering it with show(select)');
+        await new Promise((r) => setTimeout(r, 0));
+        assert.deepEqual(courseEvents, [['route', '#/sky/first-light']], 'Queued course route runs directly without show(select) overwrite');
+
+        // (e) Failed ensureSkyRun() during #/sky route surfaces visible .launch-error in #titleStatus.
+        const failLoc = { hash: '#/sky' };
+        const failScenario = makeRealDomScenario({
+          ui: undefined,
+          location: failLoc,
+          ensureSkyRun: async () => { throw new Error('Simulated route Sky Run failure'); },
+        });
+        const failRes = await failScenario.h.api.followSkyRoute();
+        assert.equal(failRes, false);
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true);
+        assert.equal(dom.els.titleStatus.textContent, 'Could not load Sky Run — try again.');
+        assert.equal(dom.els.titleRun.disabled, false);
       }
     } finally {
       globalThis.document = prevDocument;
