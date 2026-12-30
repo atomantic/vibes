@@ -403,6 +403,13 @@ export class SkyRun {
   // One card per course, built once. Filters only hide and show them.
   buildPicker() {
     this.filters = loadFilters();
+    this._previewBase = null;
+    this._previewBaseCtx = null;
+    this._previewBaseData = null;
+    this._previewObserver = null;
+    this._observedCards = new Set();
+    this._previewBatchHandle = null;
+    this._cardByEl = new Map();
     this.cards = COURSES.map((course, i) => {
       const card = document.createElement('button');
       card.type = 'button';
@@ -438,9 +445,17 @@ export class SkyRun {
       const item = document.createElement('li');
       item.append(card);
       $('courses').append(item);
-      return { card, item, canvas, medalEl, bestEl, medal: null, best: null, course, index: i, tier: level.tier, twist: course.twist ?? 'classic' };
+      const entry = { card, item, canvas, medalEl, bestEl, medal: null, best: null, painted: false, course, index: i, tier: level.tier, twist: course.twist ?? 'classic' };
+      this._cardByEl.set(card, entry);
+      return entry;
     });
-    for (const f of FILTERS) {
+    this._filterRows = FILTERS.map(f => ({ ...f }));
+    this._filterCounts = {};
+    this._styleToggleLabel = 'Style: All (0)';
+    for (const f of this._filterRows) {
+      const rowCounts = Object.create(null);
+      for (const [value] of f.options) rowCounts[value] = 0;
+      this._filterCounts[f.key] = rowCounts;
       const row = document.createElement('div');
       row.className = 'filter-row';
       row.setAttribute('role', 'group');
@@ -451,6 +466,7 @@ export class SkyRun {
       // The long Style list lives in a drawer behind a one-line toggle.
       let host = row;
       if (f.key === 'twist') {
+        this._styleFilter = f;
         f.toggle = document.createElement('button');
         f.toggle.type = 'button';
         f.toggle.className = 'chip style-toggle';
@@ -463,7 +479,7 @@ export class SkyRun {
         f.toggle.onclick = () => {
           host.hidden = !host.hidden;
           f.toggle.setAttribute('aria-expanded', String(!host.hidden));
-          this.applyFilters();
+          this.updateStyleToggle(f);
         };
         f.reset = document.createElement('button');
         f.reset.type = 'button';
@@ -477,25 +493,32 @@ export class SkyRun {
         chip.type = 'button';
         chip.className = 'chip';
         chip.dataset.value = value;
-        chip.append(text, ' ', document.createElement('em'));
+        const countEl = document.createElement('em');
+        chip.append(text, ' ', countEl);
         chip.onclick = () => {
           this.filters[f.key] = value;
-          if (FILTERS.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(FILTER_KEY);
+          if (this._filterRows.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(FILTER_KEY);
           else storage.setJSON(FILTER_KEY, this.filters);
           this.applyFilters();
         };
         host.append(chip);
-        return chip;
+        return { chip, countEl, value };
       });
       $('filters').append(row);
       if (host !== row) $('filters').append(host);
     }
     $('clearFilters').onclick = () => {
-      FILTERS.forEach(f => { this.filters[f.key] = 'all'; });
+      this._filterRows.forEach(f => { this.filters[f.key] = 'all'; });
       storage.removeItem(FILTER_KEY);
       this.applyFilters();
       this.cards[0].card.focus();
     };
+  }
+
+  updateStyleToggle(tf = this._styleFilter) {
+    if (!tf?.toggle) return;
+    const expanded = tf.toggle.getAttribute('aria-expanded') === 'true';
+    tf.toggle.textContent = `${this._styleToggleLabel} ${expanded ? '▴' : '▾'}`;
   }
 
   clearSavedProgress() {
@@ -509,7 +532,7 @@ export class SkyRun {
 
   // Refresh each card's best time and medal, then the filters and progress.
   refreshPicker() {
-    if (!this.previewed) this.paintPreviews();
+    let gold = 0, medals = 0, flown = 0;
     for (const c of this.cards) {
       c.best = this.best[c.index];
       c.medal = flightMedal(c.course, c.best?.time)?.name ?? null;
@@ -518,10 +541,10 @@ export class SkyRun {
       c.medalEl.dataset.state = c.medal ? 'medal' : c.best ? 'flown' : 'new';
       c.bestEl.textContent = (c.best ? 'Best ' + formatTime(c.best.time) : 'Gold ≤ ' + c.course.medals[0].limit + 's')
         + ' · ' + c.course.points.length + ' gates';
+      if (c.medal === 'Gold') gold++;
+      if (c.medal) medals++;
+      if (c.best) flown++;
     }
-    const gold = this.cards.filter(c => c.medal === 'Gold').length;
-    const medals = this.cards.filter(c => c.medal).length;
-    const flown = this.cards.filter(c => c.best).length;
     $('progress').replaceChildren(...[[gold, 'gold'], [medals, 'medals'], [flown, 'flown']].map(([n, label]) => {
       const cell = document.createElement('span');
       const b = document.createElement('b');
@@ -529,62 +552,206 @@ export class SkyRun {
       cell.append(b, ' / ' + COURSES.length + ' ' + label);
       return cell;
     }));
+    this.previewed = true;
     this.applyFilters();
   }
 
   applyFilters() {
-    const passes = (c, skip) => FILTERS.every(f => f === skip || this.filters[f.key] === 'all' || f.test(this.filters[f.key], c));
+    const tierFilter = this.filters.tier;
+    const progressFilter = this.filters.progress;
+    const twistFilter = this.filters.twist;
+    const tierNum = tierFilter === 'all' ? -1 : Number(tierFilter);
+    const tierCounts = this._filterCounts.tier;
+    const progressCounts = this._filterCounts.progress;
+    const twistCounts = this._filterCounts.twist;
+    for (const k in tierCounts) tierCounts[k] = 0;
+    for (const k in progressCounts) progressCounts[k] = 0;
+    for (const k in twistCounts) twistCounts[k] = 0;
+
     let shown = 0;
     for (const c of this.cards) {
-      c.item.hidden = c.card.hidden = !passes(c);
-      if (!c.card.hidden) shown++;
+      const tierOk = tierNum < 0 || c.tier === tierNum;
+      const progressOk = progressFilter === 'all'
+        || (progressFilter === 'unflown' ? !c.best
+          : progressFilter === 'medal' ? !!c.medal
+            : progressFilter === 'gold' ? c.medal === 'Gold' : c.medal !== 'Gold');
+      const twistOk = twistFilter === 'all' || c.twist === twistFilter;
+
+      const visible = tierOk && progressOk && twistOk;
+      c.item.hidden = c.card.hidden = !visible;
+      if (visible) shown++;
+
+      if (progressOk && twistOk) {
+        tierCounts.all++;
+        tierCounts[String(c.tier)]++;
+      }
+      if (tierOk && twistOk) {
+        progressCounts.all++;
+        if (!c.best) progressCounts.unflown++;
+        if (c.medal) progressCounts.medal++;
+        if (c.medal === 'Gold') progressCounts.gold++;
+        else progressCounts.nogold++;
+      }
+      if (tierOk && progressOk) {
+        twistCounts.all++;
+        if (c.twist in twistCounts) twistCounts[c.twist]++;
+      }
     }
+
     // Each chip counts the courses it would show alongside the other rows.
-    for (const f of FILTERS) {
-      f.chips.forEach(chip => {
-        const value = chip.dataset.value;
-        chip.setAttribute('aria-pressed', String(this.filters[f.key] === value));
-        chip.querySelector('em').textContent = this.cards.filter(c => passes(c, f) && (value === 'all' || f.test(value, c))).length;
-      });
+    for (const f of this._filterRows) {
+      const counts = this._filterCounts[f.key];
+      const selected = this.filters[f.key];
+      for (const { chip, countEl, value } of f.chips) {
+        chip.setAttribute('aria-pressed', String(selected === value));
+        countEl.textContent = counts[value];
+      }
     }
-    const tf = FILTERS.find(f => f.key === 'twist');
-    const active = this.filters.twist !== 'all';
-    const name = active ? TWISTS[this.filters.twist]?.name ?? this.filters.twist : 'All';
-    const count = this.cards.filter(c => passes(c, tf)).length;
-    tf.toggle.textContent = `Style: ${name} (${active ? this.cards.filter(c => passes(c)).length : count}) ${tf.toggle.getAttribute('aria-expanded') === 'true' ? '▴' : '▾'}`;
-    tf.reset.hidden = !FILTERS.some(f => this.filters[f.key] !== 'all');
+
+    const tf = this._styleFilter;
+    const active = twistFilter !== 'all';
+    const name = active ? TWISTS[twistFilter]?.name ?? twistFilter : 'All';
+    this._styleToggleLabel = `Style: ${name} (${active ? shown : twistCounts.all})`;
+    this.updateStyleToggle(tf);
+    tf.reset.hidden = tierFilter === 'all' && progressFilter === 'all' && twistFilter === 'all';
     $('noMatch').hidden = shown > 0;
     const status = shown ? `Showing ${shown} of ${this.cards.length} courses` : 'No courses match these filters';
     if ($('filterStatus').textContent !== status) $('filterStatus').textContent = status;
+    if (this.mode === 'select') this.syncPreviewObservation();
+  }
+
+  // Prepare the shared 320x150 cropped sky base once for card previews.
+  ensurePreviewBase() {
+    if (this._previewBase) return this._previewBase;
+    const sky = this.sky.image;
+    const base = document.createElement('canvas');
+    base.width = 320;
+    base.height = 150;
+    const crop = sky.height * base.width / base.height;
+    const baseCtx = base.getContext('2d');
+    baseCtx.drawImage(sky, (sky.width - crop) * .6, 0, crop, sky.height, 0, 0, base.width, base.height);
+    this._previewBase = base;
+    this._previewBaseCtx = baseCtx;
+    this._previewBaseData = null;
+    return base;
+  }
+
+  // Paint one course card preview at most once.
+  paintCardPreview(c) {
+    if (!c || c.painted) return false;
+    const base = this.ensurePreviewBase();
+    const ctx = c.canvas.getContext('2d');
+    const look = COURSE_LOOK[c.index] ?? COURSE_LOOK[0];
+    const pal = look.canyon;
+    const { width: w, height: h } = c.canvas;
+    const native = 'filter' in ctx;
+    let sourceData = null;
+    if (look.tint && !native) {
+      this._previewBaseData ??= this._previewBaseCtx.getImageData(0, 0, base.width, base.height);
+      sourceData = this._previewBaseData;
+    }
+    drawFiltered(ctx, base, look.tint, { native, sourceData });
+    if (c.twist === 'blackout') {
+      ctx.fillStyle = '#05040fa0';
+      ctx.fillRect(0, 0, w, h);
+    }
+    const fog = ctx.createLinearGradient(0, h * .45, 0, h);
+    fog.addColorStop(0, hex(look.fog ?? 0xffab99) + '00');
+    fog.addColorStop(1, hex(look.fog ?? 0xffab99) + 'aa');
+    ctx.fillStyle = fog;
+    ctx.fillRect(0, 0, w, h);
+    silhouette(ctx, twistOf(c.course).kit, c.index, pal, w, h);
+    trace(ctx, c.course, pal, w, h, c.twist);
+    c.painted = true;
+    if (this._previewObserver && this._observedCards.has(c)) {
+      this._previewObserver.unobserve(c.card);
+      this._observedCards.delete(c);
+    }
+    return true;
   }
 
   // Each card shows the course's own tinted sky, its twist's scenery in
   // silhouette, and the gate path as the pilot will see it from behind.
   paintPreviews() {
     this.previewed = true;
-    const sky = this.sky.image;
-    const base = document.createElement('canvas');
-    base.width = 320;
-    base.height = 150;
-    const crop = sky.height * base.width / base.height;
-    base.getContext('2d').drawImage(sky, (sky.width - crop) * .6, 0, crop, sky.height, 0, 0, base.width, base.height);
+    if (this.mode === 'select') this.syncPreviewObservation();
+  }
+
+  syncPreviewObservation() {
+    if (this.mode !== 'select') return;
+    let hasUnpainted = false;
     for (const c of this.cards) {
-      const ctx = c.canvas.getContext('2d');
-      const look = COURSE_LOOK[c.index] ?? COURSE_LOOK[0];
-      const pal = look.canyon;
-      const { width: w, height: h } = c.canvas;
-      drawFiltered(ctx, base, look.tint);
-      if (c.twist === 'blackout') {
-        ctx.fillStyle = '#05040fa0';
-        ctx.fillRect(0, 0, w, h);
+      if (!c.painted) {
+        hasUnpainted = true;
+        break;
       }
-      const fog = ctx.createLinearGradient(0, h * .45, 0, h);
-      fog.addColorStop(0, hex(look.fog ?? 0xffab99) + '00');
-      fog.addColorStop(1, hex(look.fog ?? 0xffab99) + 'aa');
-      ctx.fillStyle = fog;
-      ctx.fillRect(0, 0, w, h);
-      silhouette(ctx, twistOf(c.course).kit, c.index, pal, w, h);
-      trace(ctx, c.course, pal, w, h, c.twist);
+    }
+    if (!hasUnpainted) {
+      this.stopPreviewObserver();
+      return;
+    }
+    if (typeof IntersectionObserver === 'function') {
+      if (!this._previewObserver) {
+        this._previewObserver = new IntersectionObserver(entries => {
+          if (this.mode !== 'select') return;
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const c = this._cardByEl.get(entry.target);
+            if (c && !c.card.hidden && !c.painted) this.paintCardPreview(c);
+          }
+          if (this.cards.every(c => c.painted)) this.stopPreviewObserver();
+        }, { root: this.panel, rootMargin: '200px 0px' });
+      }
+      for (const c of this.cards) {
+        if (c.painted || c.card.hidden) {
+          if (this._observedCards.has(c)) {
+            this._previewObserver.unobserve(c.card);
+            this._observedCards.delete(c);
+          }
+        } else if (!this._observedCards.has(c)) {
+          this._previewObserver.observe(c.card);
+          this._observedCards.add(c);
+        }
+      }
+    } else {
+      this.schedulePreviewBatch();
+    }
+  }
+
+  schedulePreviewBatch() {
+    if (this.mode !== 'select' || this._previewBatchHandle != null) return;
+    const schedule = typeof requestAnimationFrame === 'function'
+      ? cb => ({ raf: true, id: requestAnimationFrame(cb) })
+      : cb => ({ raf: false, id: setTimeout(cb, 0) });
+    this._previewBatchHandle = schedule(() => {
+      this._previewBatchHandle = null;
+      if (this.mode !== 'select') return;
+      let painted = 0;
+      const BATCH_SIZE = 4;
+      for (const c of this.cards) {
+        if (c.painted || c.card.hidden) continue;
+        this.paintCardPreview(c);
+        if (++painted >= BATCH_SIZE) break;
+      }
+      if (this.cards.some(c => !c.painted && !c.card.hidden)) {
+        this.schedulePreviewBatch();
+      }
+    });
+  }
+
+  stopPreviewObserver() {
+    if (this._previewObserver) {
+      this._previewObserver.disconnect();
+      this._previewObserver = null;
+    }
+    this._observedCards?.clear();
+    if (this._previewBatchHandle != null) {
+      if (this._previewBatchHandle.raf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this._previewBatchHandle.id);
+      } else {
+        clearTimeout(this._previewBatchHandle.id);
+      }
+      this._previewBatchHandle = null;
     }
   }
 
@@ -630,6 +797,7 @@ export class SkyRun {
 
   show(mode) {
     this.mode = mode;
+    if (mode !== 'select') this.stopPreviewObserver();
     this.syncUrl();
     if (mode !== 'race') this.score.update(false);
     this.keys.clear();

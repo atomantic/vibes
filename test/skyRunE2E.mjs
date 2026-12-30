@@ -40,23 +40,51 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     throw new Error('Sky Run did not construct within 120s');
   };
 
-  // 1. Picker and course cards.
+  // 1. Picker and course cards (lazy viewport previews).
   await open('#/sky');
-  const picker = await ev(`(() => {
+  const picker = await ev(`(async () => {
     const sr = window.__lilac.skyRun;
+    const panel = sr.panel;
     const cards = [...document.querySelectorAll('#courses .course-card')];
-    const painted = cards.filter((c) => {
+    const isPainted = (c) => {
       const cv = c.querySelector('canvas'), d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
       const seen = new Set();
       for (let i = 0; i < d.length && seen.size < 8; i += 4 * 97) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
       return seen.size >= 8;
-    }).length;
-    return { mode: sr.mode, hash: location.hash, flightHidden: document.getElementById('flight').hidden,
-      cards: cards.length, painted, visible: cards.filter((c) => !c.hidden).length };
+    };
+    const nextFrames = async (n = 3) => {
+      for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+    };
+    await nextFrames(4);
+    const panelRect = panel.getBoundingClientRect();
+    const inViewCards = cards.filter((c) => {
+      const r = c.getBoundingClientRect();
+      return r.bottom > panelRect.top && r.top < panelRect.bottom;
+    });
+    const inViewPainted = inViewCards.filter(isPainted).length;
+    const paintedOnOpen = cards.filter(isPainted).length;
+    // Scroll down through the grid so remaining cards enter the viewport and paint.
+    const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
+    const step = Math.max(200, Math.floor(panel.clientHeight * 0.8));
+    for (let y = 0; y <= maxScroll + step; y += step) {
+      panel.scrollTop = Math.min(y, maxScroll);
+      await nextFrames(3);
+    }
+    panel.scrollTop = 0;
+    await nextFrames(2);
+    const paintedAfterScroll = cards.filter(isPainted).length;
+    return {
+      mode: sr.mode, hash: location.hash, flightHidden: document.getElementById('flight').hidden,
+      cards: cards.length, visible: cards.filter((c) => !c.hidden).length,
+      inViewCount: inViewCards.length, inViewPainted, paintedOnOpen, paintedAfterScroll,
+    };
   })()`);
   check('Sky Run: #/sky opens the picker', picker.mode === 'select' && !picker.flightHidden && picker.hash === '#/sky', `mode=${picker.mode}`);
   check(`Sky Run: ${COURSES.length} course cards render`, picker.cards === COURSES.length && picker.visible === COURSES.length, `${picker.cards} cards`);
-  check('Sky Run: every card preview is painted', picker.painted === COURSES.length, `${picker.painted}/${COURSES.length}`);
+  check('Sky Run: visible card previews paint lazily on open while off-screen cards defer',
+    picker.inViewCount > 0 && picker.inViewPainted === picker.inViewCount && picker.paintedOnOpen < COURSES.length,
+    `inView=${picker.inViewPainted}/${picker.inViewCount}, open=${picker.paintedOnOpen}/${COURSES.length}`);
+  check('Sky Run: scrolling paints every remaining card preview', picker.paintedAfterScroll === COURSES.length, `${picker.paintedAfterScroll}/${COURSES.length}`);
 
   // The picker covers the title screen, so trusted Tab presses wrap inside it (issue #165).
   const tab = async (shift) => {
