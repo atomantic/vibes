@@ -275,6 +275,71 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     keyGuards.spacePrevented && keyGuards.spaceRecorded && keyGuards.faultIgnored,
     JSON.stringify(keyGuards));
 
+  // 7. Twist tip lower HUD pill timing, Pause rule display, and picker rule strip.
+  const twistRules = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const tipEl = document.getElementById('twistTip');
+    const reportEl = document.getElementById('reportTwist');
+    const pickerRuleEl = document.getElementById('pickerRule');
+    const slipIdx = sr.cards.findIndex((c) => c.twist === 'slipstream');
+    const classicIdx = sr.cards.findIndex((c) => c.twist === 'classic');
+
+    // Picker: focusing a non-classic card shows its full blurb in #pickerRule.
+    sr.show('select');
+    sr.cards[slipIdx].card.focus();
+    const cardRuleText = pickerRuleEl.textContent;
+    const cardRuleVisible = !pickerRuleEl.hidden;
+
+    // Picker: choosing a Style filter updates #pickerRule even without card focus.
+    const galeChip = [...document.querySelectorAll('#styleDrawer .chip[data-value]')].find((b) => b.dataset.value === 'gale');
+    galeChip.click();
+    const filterRuleText = pickerRuleEl.textContent;
+    document.getElementById('clearFilters').click();
+
+    // Classic course leaves #twistTip empty and hides #reportTwist on Pause.
+    sr.start(classicIdx);
+    const classicTip = tipEl.textContent;
+    sr.pause();
+    const classicReportHidden = reportEl.hidden;
+
+    // Non-classic course shows twist.tip during countdown, clears after 0.5s, and shows full blurb on Pause.
+    sr.start(slipIdx);
+    const launchTip = tipEl.textContent;
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    for (let i = 0; i < 18; i++) sr.fly(1 / 60); // ~0.3s elapsed
+    const tipAt03 = tipEl.textContent;
+    for (let i = 0; i < 20; i++) sr.fly(1 / 60); // >0.5s elapsed
+    const tipAfter05 = tipEl.textContent;
+    sr.pause();
+    const pauseReportVisible = !reportEl.hidden;
+    const pauseReportText = reportEl.textContent;
+    sr.show('select');
+    return {
+      cardRuleVisible, cardRuleText, filterRuleText,
+      classicTip, classicReportHidden,
+      launchTip, tipAt03, tipAfter05,
+      pauseReportVisible, pauseReportText,
+    };
+  })()`);
+  check('Sky Run: picker rule strip displays full blurb on card focus and Style filter',
+    twistRules.cardRuleVisible
+      && twistRules.cardRuleText.includes(TWISTS.slipstream.name)
+      && twistRules.cardRuleText.includes(TWISTS.slipstream.blurb)
+      && twistRules.filterRuleText.includes(TWISTS.gale.blurb),
+    JSON.stringify({ card: twistRules.cardRuleText.slice(0, 60), filter: twistRules.filterRuleText.slice(0, 60) }));
+  check('Sky Run: #twistTip shows concise tip at launch, clears after 0.5s, and stays empty on Classic',
+    twistRules.classicTip === ''
+      && twistRules.launchTip === TWISTS.slipstream.tip
+      && twistRules.tipAt03 === TWISTS.slipstream.tip
+      && twistRules.tipAfter05 === '',
+    JSON.stringify({ classicTip: twistRules.classicTip, launchTip: twistRules.launchTip, tipAfter05: twistRules.tipAfter05 }));
+  check('Sky Run: Pause report displays active twist badge and full blurb for non-classic courses',
+    twistRules.classicReportHidden
+      && twistRules.pauseReportVisible
+      && twistRules.pauseReportText.includes(TWISTS.slipstream.name)
+      && twistRules.pauseReportText.includes(TWISTS.slipstream.blurb),
+    twistRules.pauseReportText.slice(0, 80));
+
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };
 }

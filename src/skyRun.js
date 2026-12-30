@@ -410,11 +410,22 @@ export class SkyRun {
     this._observedCards = new Set();
     this._previewBatchHandle = null;
     this._cardByEl = new Map();
+    this._ruleTwist = null;
+    this._pickerRuleKey = null;
     this.cards = COURSES.map((course, i) => {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'course-card';
+      const twistKey = course.twist ?? 'classic';
       card.onclick = () => this.start(i);
+      card.onfocus = () => {
+        this._ruleTwist = twistKey;
+        this.updatePickerRule(twistKey);
+      };
+      card.onpointerenter = () => {
+        this._ruleTwist = twistKey;
+        this.updatePickerRule(twistKey);
+      };
       const canvas = document.createElement('canvas');
       canvas.width = 320;
       canvas.height = 150;
@@ -497,10 +508,14 @@ export class SkyRun {
         chip.append(text, ' ', countEl);
         chip.onclick = () => {
           this.filters[f.key] = value;
+          if (f.key === 'twist') this._ruleTwist = value === 'all' ? null : value;
           if (this._filterRows.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(FILTER_KEY);
           else storage.setJSON(FILTER_KEY, this.filters);
           this.applyFilters();
         };
+        if (f.key === 'twist' && value !== 'all') {
+          chip.onfocus = () => this.updatePickerRule(value);
+        }
         host.append(chip);
         return { chip, countEl, value };
       });
@@ -509,10 +524,35 @@ export class SkyRun {
     }
     $('clearFilters').onclick = () => {
       this._filterRows.forEach(f => { this.filters[f.key] = 'all'; });
+      this._ruleTwist = null;
       storage.removeItem(FILTER_KEY);
       this.applyFilters();
       this.cards[0].card.focus();
     };
+  }
+
+  updatePickerRule(twistKey) {
+    const el = $('pickerRule');
+    if (!el) return;
+    const twist = twistKey ? TWISTS[twistKey] : null;
+    if (!twist) {
+      if (this._pickerRuleKey !== null) {
+        this._pickerRuleKey = null;
+        el.hidden = true;
+        el.replaceChildren();
+      }
+      return;
+    }
+    if (this._pickerRuleKey === twistKey) return;
+    this._pickerRuleKey = twistKey;
+    const badge = document.createElement('i');
+    badge.className = 'cc-twist';
+    badge.dataset.twist = twistKey;
+    badge.textContent = twist.name;
+    const text = document.createElement('span');
+    text.textContent = twist.blurb;
+    el.replaceChildren(badge, text);
+    el.hidden = false;
   }
 
   updateStyleToggle(tf = this._styleFilter) {
@@ -569,6 +609,7 @@ export class SkyRun {
     for (const k in twistCounts) twistCounts[k] = 0;
 
     let shown = 0;
+    let firstVisibleTwist = null;
     for (const c of this.cards) {
       const tierOk = tierNum < 0 || c.tier === tierNum;
       const progressOk = progressFilter === 'all'
@@ -579,7 +620,10 @@ export class SkyRun {
 
       const visible = tierOk && progressOk && twistOk;
       c.item.hidden = c.card.hidden = !visible;
-      if (visible) shown++;
+      if (visible) {
+        shown++;
+        if (firstVisibleTwist === null) firstVisibleTwist = c.twist;
+      }
 
       if (progressOk && twistOk) {
         tierCounts.all++;
@@ -617,6 +661,7 @@ export class SkyRun {
     $('noMatch').hidden = shown > 0;
     const status = shown ? `Showing ${shown} of ${this.cards.length} courses` : 'No courses match these filters';
     if ($('filterStatus').textContent !== status) $('filterStatus').textContent = status;
+    this.updatePickerRule(active ? twistFilter : (this._ruleTwist ?? firstVisibleTwist));
     if (this.mode === 'select') this.syncPreviewObservation();
   }
 
@@ -892,6 +937,23 @@ export class SkyRun {
       return cell;
     }));
     const note = $('medalNote');
+    const reportTwist = $('reportTwist');
+    if (reportTwist) {
+      if (r.twist === 'classic') {
+        reportTwist.hidden = true;
+        reportTwist.replaceChildren();
+      } else {
+        const twist = twistOf(r.course);
+        const badge = document.createElement('i');
+        badge.className = 'cc-twist';
+        badge.dataset.twist = r.twist;
+        badge.textContent = twist.name;
+        const rule = document.createElement('span');
+        rule.textContent = twist.blurb;
+        reportTwist.replaceChildren(badge, rule);
+        reportTwist.hidden = false;
+      }
+    }
     if (!r.finished) {
       note.textContent = time == null ? 'Cross the first gate to see your pace.'
         : 'Projected finish ' + formatTime(time) + (medal ? ' · ' + medal.name + ' pace' : ' · Outside medals');
@@ -941,7 +1003,7 @@ export class SkyRun {
     this.remainder = 0;
     this.show('race');
     $('route').textContent = (this.run.course.name + (this.run.twist === 'classic' ? '' : ' · ' + twist.name)).toUpperCase();
-    $('twistTip').textContent = this.run.twist === 'classic' ? '' : twist.blurb;
+    $('twistTip').textContent = this.run.twist === 'classic' ? '' : (twist.tip ?? twist.blurb);
     this.twistUI = TWIST_UI[this.run.twist] ?? {};
     const { el, icon, label, value } = this.gauge, gauge = this.twistUI.gauge;
     if (gauge) {
@@ -1059,7 +1121,7 @@ export class SkyRun {
       else this.onRumble?.(0.15, 0.35, 65);
     }
     if (this.feedback <= 0) $('cue').textContent = '';
-    if (r.elapsed > 2.5) $('twistTip').textContent = '';
+    if (r.elapsed > .5) $('twistTip').textContent = '';
     this.updatePace();
     if (r.finished) {
       // Compare against what is stored now, so a slower finish never
