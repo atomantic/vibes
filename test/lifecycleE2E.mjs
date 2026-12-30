@@ -346,8 +346,21 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       return renderer.info.render.frame;
     })()`);
     await waitFor(`window.__lilac.renderer.info.render.frame > ${frame}`, 'a rendered frame after 60 simulation seconds on ' + route);
-    await ev('localStorage.clear(), sessionStorage.clear(), true');
+    // Leaving an active expedition can flush its Codex and autosave its pose
+    // on pagehide. Enter Title first, then clear the disposable profile's data.
+    await waitFor('!window.__lilac.fading', 'the expedition to settle after ' + route, loadMs);
+    await ev('window.__lilac.openTitle()');
+    await waitFor('window.__lilac.menu.titleOpen', 'Title before clearing ' + route, loadMs);
+    const previousOrigin = await ev('performance.timeOrigin');
+    await ev(`localStorage.clear(); sessionStorage.clear();
+      window.dispatchEvent(new Event('pagehide')); true`);
     await boot();
+    await waitFor(`performance.timeOrigin !== ${previousOrigin} && Boolean(window.__lilac?.menu?.titleOpen)`,
+      'fresh Title document after ' + route, loadMs);
+    const clean = !(await visible('titleContinue')) && (await text('titleNew')) === 'Begin expedition'
+      && (await store(SAVE_KEY)) === null && (await store(CODEX_KEY)) === null;
+    check(`lifecycle: ${route} leaves a fresh Title with no recreated save`, clean);
+    if (!clean) throw new Error(`lifecycle: ${route} recreated a save before the next Begin expedition`);
   }
 
   // 2. Begin, change settings, save position, reload
