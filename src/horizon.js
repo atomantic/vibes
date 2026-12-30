@@ -47,6 +47,43 @@ function finishPanoramaTexture(canvas) {
   return map;
 }
 
+function createIncrementalBaker({ name, placeholder, total, init, paint, finish, onComplete }) {
+  let state = null;
+  let index = 0;
+  let done = false;
+  let baked = null;
+
+  function step({ budgetMs = 8, now = () => performance.now() } = {}) {
+    if (done) return true;
+    const start = now();
+    if (!state) state = init();
+    while (index < total) {
+      paint(state, index);
+      index++;
+      if (index < total && (now() - start) >= budgetMs) return false;
+    }
+    baked = finish(state);
+    state = null;
+    done = true;
+    onComplete?.(baked);
+    placeholder.dispose();
+    return true;
+  }
+
+  function flush() {
+    if (!done) step({ budgetMs: Infinity });
+    return baked;
+  }
+
+  return {
+    name,
+    step,
+    flush,
+    get done() { return done; },
+    get texture() { return baked || placeholder; },
+  };
+}
+
 function paintRidgeLayer(ctx, fill, width, r, layer) {
   const base = 97 + layer * 13;
   const tint = ctx.createLinearGradient(0, base - 41, 0, base + 10);
@@ -83,51 +120,19 @@ export function paintRidges({ deferred = false, onReady = null } = {}) {
   }
 
   const placeholder = createTransparentPlaceholder();
-  let canvas = null;
-  let ctx = null;
-  let stroke = null;
-  let r = null;
-  let layer = 0;
-  let done = false;
-  let baked = null;
-
-  function step({ budgetMs = 8, now = () => performance.now() } = {}) {
-    if (done) return true;
-    const start = now();
-    if (!canvas) {
-      ({ canvas, ctx, stroke } = createPanoramaCanvas(128));
-      r = rng(2371);
-    }
-    while (layer < 3) {
-      paintRidgeLayer(ctx, stroke, canvas.width, r, layer);
-      layer++;
-      if (layer < 3 && (now() - start) >= budgetMs) return false;
-    }
-    baked = finishPanoramaTexture(canvas);
-    canvas = null;
-    ctx = null;
-    stroke = null;
-    r = null;
-    done = true;
-    onReady?.(baked);
-    placeholder.dispose();
-    return true;
-  }
-
-  function flush() {
-    if (!done) step({ budgetMs: Infinity });
-    return baked;
-  }
-
   return {
     texture: placeholder,
-    bake: {
+    bake: createIncrementalBaker({
       name: 'horizon-ridges',
-      step,
-      flush,
-      get done() { return done; },
-      get texture() { return baked || placeholder; },
-    },
+      placeholder,
+      total: 3,
+      init: () => ({ ...createPanoramaCanvas(128), r: rng(2371) }),
+      paint: ({ canvas, ctx, stroke, r }, layer) => {
+        paintRidgeLayer(ctx, stroke, canvas.width, r, layer);
+      },
+      finish: ({ canvas }) => finishPanoramaTexture(canvas),
+      onComplete: onReady,
+    }),
   };
 }
 
@@ -192,52 +197,22 @@ export function buildClouds(r, { deferred = false } = {}) {
   cloud.renderOrder = -1;
   if (!deferred) return cloud;
 
-  let canvas = null;
-  let ctx = null;
-  let stroke = null;
-  let wind = null;
-  let bankIndex = 0;
-  let done = false;
-  let baked = null;
-
-  function step({ budgetMs = 8, now = () => performance.now() } = {}) {
-    if (done) return true;
-    const start = now();
-    if (!canvas) {
-      ({ canvas, ctx, stroke } = createPanoramaCanvas(256));
-      wind = rng(825);
-    }
-    while (bankIndex < banks.length) {
-      paintCloudBank(ctx, stroke, wind, banks[bankIndex]);
-      bankIndex++;
-      if (bankIndex < banks.length && (now() - start) >= budgetMs) return false;
-    }
-    baked = finishPanoramaTexture(canvas);
-    canvas = null;
-    ctx = null;
-    stroke = null;
-    wind = null;
-    done = true;
-    material.map = baked;
-    material.needsUpdate = true;
-    initialMap.dispose();
-    return true;
-  }
-
-  function flush() {
-    if (!done) step({ budgetMs: Infinity });
-    return baked;
-  }
-
   return {
     mesh: cloud,
-    bake: {
+    bake: createIncrementalBaker({
       name: 'horizon-clouds',
-      step,
-      flush,
-      get done() { return done; },
-      get texture() { return baked || initialMap; },
-    },
+      placeholder: initialMap,
+      total: banks.length,
+      init: () => ({ ...createPanoramaCanvas(256), wind: rng(825) }),
+      paint: ({ ctx, stroke, wind }, bankIndex) => {
+        paintCloudBank(ctx, stroke, wind, banks[bankIndex]);
+      },
+      finish: ({ canvas }) => finishPanoramaTexture(canvas),
+      onComplete: (baked) => {
+        material.map = baked;
+        material.needsUpdate = true;
+      },
+    }),
   };
 }
 
@@ -361,44 +336,23 @@ export function buildVarrel({ deferred = false } = {}) {
   if (!deferred) return { mesh, uniforms, radius, ring };
 
   const width = 256, height = 512;
-  let data = null;
-  let row = 0;
-  let done = false;
-  let baked = null;
-
-  function step({ budgetMs = 8, now = () => performance.now() } = {}) {
-    if (done) return true;
-    const start = now();
-    if (!data) data = new Uint8Array(width * height);
-    while (row < height) {
-      paintWindBandRow(data, row, width, height);
-      row++;
-      if (row < height && (now() - start) >= budgetMs) return false;
-    }
-    baked = finishWindTexture(data, width, height);
-    data = null;
-    done = true;
-    uniforms.uWind.value = baked;
-    placeholder.dispose();
-    return true;
-  }
-
-  function flush() {
-    if (!done) step({ budgetMs: Infinity });
-    return baked;
-  }
-
   return {
     mesh,
     uniforms,
     radius,
     ring,
-    bake: {
+    bake: createIncrementalBaker({
       name: 'horizon-varrel-wind',
-      step,
-      flush,
-      get done() { return done; },
-      get texture() { return baked || placeholder; },
-    },
+      placeholder,
+      total: height,
+      init: () => new Uint8Array(width * height),
+      paint: (data, row) => {
+        paintWindBandRow(data, row, width, height);
+      },
+      finish: (data) => finishWindTexture(data, width, height),
+      onComplete: (baked) => {
+        uniforms.uWind.value = baked;
+      },
+    }),
   };
 }
