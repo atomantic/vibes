@@ -2236,8 +2236,15 @@ body.racing #titleScreen { display:none; }
 #targets .active { background:var(--metal); color:#19132d; }
 #targets .active::before { content:'★ '; }
 #medalNote { margin:8px 0; font:600 15px/1.4 system-ui,sans-serif; }
+.report-twist {
+  display:flex; align-items:flex-start; gap:10px; margin:8px 0 4px; padding:9px 11px;
+  background:#141232e6; border-left:3px solid #fffad9; border-radius:4px;
+  font:500 13px/1.45 system-ui,sans-serif; color:#f4ecff; text-wrap:pretty;
+}
+.report-twist[hidden] { display:none; }
+.report-twist .cc-twist { flex-shrink:0; margin-top:2px; }
 /* Course picker: a filterable grid of preview cards. */
-.race-menu.picking { background:linear-gradient(90deg,#100d2ff7,#170e36e6 55%,#170e36b8); }
+.race-menu.picking { background:linear-gradient(90deg,#100d2ff7,#170e36e6 55%,#170e36b8); scroll-padding-top:var(--picker-rule-clearance,0px); }
 .race-menu.picking > * { width:min(1240px,100%); }
 .race-menu.picking .title-kicker { margin-top:0; }
 .race-menu.picking h2 { font-size:clamp(30px,3.6vw,56px); }
@@ -2249,6 +2256,15 @@ body.racing #titleScreen { display:none; }
 #progress b { font:italic 900 22px system-ui,sans-serif; color:#fff9eb; letter-spacing:-.02em; }
 #progress span:first-child b { color:#ffda73; }
 #filters { display:grid; gap:6px; }
+.picker-rule {
+  position:sticky; top:0; z-index:3;
+  display:flex; align-items:flex-start; gap:10px; padding:8px 12px;
+  background:#141232f5; border-left:3px solid #fffad9; border-radius:4px;
+  box-shadow:0 6px 18px #0a071bcc;
+  font:500 13px/1.45 system-ui,sans-serif; color:#f4ecff; text-wrap:pretty;
+}
+.picker-rule[hidden] { display:none; }
+.picker-rule .cc-twist { flex-shrink:0; margin-top:2px; }
 .filter-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .filter-row small { width:84px; font:bold 10px monospace; letter-spacing:.14em; text-transform:uppercase; color:#ffc197; }
 .flight .chip { padding:5px 11px; border:1px solid #eadbff44; border-radius:99px; background:#181437cf; font:600 13px system-ui,sans-serif; }
@@ -2313,7 +2329,13 @@ body.racing #titleScreen { display:none; }
 .twist-gauge b { font:italic 900 20px system-ui,sans-serif; color:var(--tg-accent); }
 .twist-gauge b:empty { display:none; }
 .fuel.fumes #fuel { background:#ffb35c; box-shadow:0 0 9px #ff9c4a; }
-#twistTip { position:absolute; left:50%; top:33%; transform:translateX(-50%); width:min(90vw,520px); text-align:center; font:600 16px/1.4 system-ui,sans-serif; color:#fffad9; }
+#twistTip {
+  position:absolute; left:50%; bottom:calc(6% + 14px + var(--sb)); transform:translateX(-50%);
+  width:max-content; max-width:min(calc(100vw - 580px),480px);
+  padding:6px 12px; background:#141232cc; border-left:3px solid #fffad9;
+  text-align:center; font:600 14px/1.35 system-ui,sans-serif; color:#fffad9; text-wrap:balance;
+}
+#twistTip:empty { display:none; }
 .flight-actions { display:flex; justify-content:space-between; margin:8px 0 auto; }
 .flight .back { font:600 15px system-ui,sans-serif; text-align:left; padding:8px 0; }
 .flight .back:disabled { opacity: 0.48; cursor: not-allowed; pointer-events: none; }
@@ -2339,11 +2361,13 @@ body.racing #titleScreen { display:none; }
 }
 #cue, #bearing { position:absolute; transform:translate(-50%,-50%); left:50%; top:23%; color:#fffad9; text-align:center; white-space:nowrap; font:italic 950 clamp(22px,3vw,46px)/1 system-ui,sans-serif; }
 #bearing { color:#70ffff; transform-origin:center; font-size:26px; }
+@media (max-width:900px) {
+  #twistTip { bottom:calc(6% + 96px + var(--sb)); max-width:min(calc(100vw - 32px),460px); font-size:13px; }
+}
 /* Narrow viewports: twist gauges drop to their own row under timing/gate-count/pause so nothing overlaps (#244). */
 @media (max-width:720px) {
   .telemetry .twist-gauge { top:calc(5% + 76px); }
   #cue, #bearing { top:29%; }
-  #twistTip { top:39%; }
 }
 @media (aspect-ratio < 1) {
   .race-menu { background:#100c31bd; }
@@ -2387,6 +2411,7 @@ body.racing #titleScreen { display:none; }
   #targets b { display:inline; margin-left:4px; font-size:16px; }
   #medalNote { margin:4px 0; font-size:14px; }
   #courses { gap:6px; }
+  .picker-rule { padding:5px 10px; gap:8px; font-size:12px; line-height:1.35; }
   .race-menu.picking .title-kicker, .race-menu.picking #summary { display:none; }
 }
 @media (max-width: 620px) {
