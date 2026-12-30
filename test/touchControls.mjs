@@ -32,6 +32,7 @@ const CLUSTER_IDS = ['missileBtn', 'dashBtn', 'driftBtn', 'fireBtn', 'downBtn', 
 const UTILITY_IDS = ['camBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'lampBtn', 'slamBtn', 'ventBtn', 'scanBtn'];
 
 reg('panel', 'aside', true);
+reg('helpModal', 'div', true);
 reg('reticle', 'div', false);
 reg('joystick', 'div', true);
 reg('touchCluster', 'div', false);
@@ -43,6 +44,16 @@ reg('scene', 'canvas', false);
 reg('loading', 'div', true);
 for (const id of [...CLUSTER_IDS, ...UTILITY_IDS]) reg(id, 'button', true);
 
+const winListeners = new Map();
+const docListeners = new Map();
+const addTo = (map, type, fn) => {
+  if (!map.has(type)) map.set(type, []);
+  map.get(type).push(fn);
+};
+const fireOn = (map, type, ev = {}) => {
+  for (const fn of map.get(type) ?? []) fn(ev);
+};
+
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.matchMedia = (q) => ({ matches: q.includes('pointer: coarse'), addEventListener() {} });
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0' });
@@ -50,7 +61,7 @@ globalThis.window = {
   innerWidth: 390,
   innerHeight: 844,
   matchMedia: globalThis.matchMedia,
-  addEventListener() {},
+  addEventListener(type, fn) { addTo(winListeners, type, fn); },
 };
 const bodyEl = new TrackedElement('body');
 globalThis.document = {
@@ -62,7 +73,7 @@ globalThis.document = {
   createElement(tag) { return new TrackedElement(tag); },
   querySelector() { return null; },
   querySelectorAll() { return []; },
-  addEventListener() {},
+  addEventListener(type, fn) { addTo(docListeners, type, fn); },
 };
 
 const { UI, DEFAULTS, showFaultOverlay } = await import('../src/ui.js');
@@ -78,6 +89,9 @@ const tapCounts = {
   camBtn: 0,
   actionBtn: 0,
 };
+let climbStates = [];
+let descendStates = [];
+let driftStates = [];
 let missileStates = [];
 const noop = () => {};
 const ui = new UI({ ...DEFAULTS }, {
@@ -85,6 +99,9 @@ const ui = new UI({ ...DEFAULTS }, {
   onGo: noop,
   onResetAll: noop,
   onResetPos: noop,
+  onClimb: (down) => { climbStates.push(down); },
+  onDescend: (down) => { descendStates.push(down); },
+  onDrift: (down) => { driftStates.push(down); },
   onLamp: () => { tapCounts.lampBtn++; return tapCounts.lampBtn % 2 === 1; },
   onScanPulse: () => { tapCounts.scanBtn++; },
   onDash: () => { tapCounts.dashBtn++; },
@@ -249,12 +266,86 @@ ui.setTouchContext({ exo: true, airborne: false, canVent: true, visorReady: true
 assert.deepEqual(visibleIds(CLUSTER_IDS).sort(), ['actionBtn', 'dashBtn', 'fireBtn', 'jumpBtn']);
 assert.deepEqual(visibleIds(UTILITY_IDS).sort(), ['scanBtn', 'slamBtn', 'ventBtn', 'visorBtn']);
 
-// 6. Static HTML/CSS contract checks
+// 6. Held touch cleanup across visibilitychange, blur, pagehide, and modal open
+assert.equal((winListeners.get('blur') ?? []).length, 1, 'blur must register a single unified listener');
+ui.releaseHeldTouch(); // idempotent before setFireRelease() or any active hold
+
+let fireHeld = false;
+let fireReleases = 0;
+ui.setFireRelease(() => {
+  if (!fireHeld) return;
+  fireHeld = false;
+  fireReleases++;
+});
+
+const holdAllTouchButtons = () => {
+  climbStates = [];
+  descendStates = [];
+  driftStates = [];
+  missileStates = [];
+  fireReleases = 0;
+  fireHeld = true;
+  byId.get('jumpBtn').dispatch('pointerdown', { pointerId: 11, preventDefault: noop });
+  byId.get('downBtn').dispatch('pointerdown', { pointerId: 12, preventDefault: noop });
+  byId.get('driftBtn').dispatch('pointerdown', { pointerId: 13, preventDefault: noop });
+  byId.get('missileBtn').dispatch('pointerdown', { pointerId: 14, preventDefault: noop });
+  assert.deepEqual([climbStates, descendStates, driftStates, missileStates], [[true], [true], [true], [true]]);
+};
+
+const assertAllReleased = (label) => {
+  assert.deepEqual(climbStates, [true, false], `${label} must release jump/climb`);
+  assert.deepEqual(descendStates, [true, false], `${label} must release down/descend`);
+  assert.deepEqual(driftStates, [true, false], `${label} must release drift`);
+  assert.deepEqual(missileStates, [true, false], `${label} must release missile`);
+  assert.equal(fireHeld, false, `${label} must release fire`);
+  assert.equal(fireReleases, 1, `${label} must invoke fire release once`);
+  for (const id of ['jumpBtn', 'downBtn', 'driftBtn', 'missileBtn']) {
+    assert.equal(byId.get(id).classList.contains('pressed'), false, `${label} must clear .pressed on ${id}`);
+  }
+};
+
+// visibilitychange with document.hidden === false must not release active holds
+holdAllTouchButtons();
+document.hidden = false;
+fireOn(docListeners, 'visibilitychange');
+assert.deepEqual([climbStates, descendStates, driftStates, missileStates, fireHeld], [[true], [true], [true], [true], true]);
+
+// visibilitychange with document.hidden === true releases all five held inputs
+document.hidden = true;
+fireOn(docListeners, 'visibilitychange');
+assertAllReleased('visibilitychange');
+document.hidden = false;
+
+// blur releases all five held inputs
+holdAllTouchButtons();
+fireOn(winListeners, 'blur');
+assertAllReleased('blur');
+
+// pagehide releases all five held inputs
+holdAllTouchButtons();
+fireOn(winListeners, 'pagehide');
+assertAllReleased('pagehide');
+
+// Opening a modal via _setModal() releases all five held inputs
+holdAllTouchButtons();
+const helpModal = byId.get('helpModal');
+ui._setModal(helpModal, true);
+assert.equal(helpModal.hidden, false);
+assertAllReleased('_setModal(open)');
+ui._setModal(helpModal, false);
+assert.equal(helpModal.hidden, true);
+
+// 7. Static HTML/CSS contract checks
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 assert.match(html, /id="touchUtility"[\s\S]*id="camBtn"[\s\S]*id="touchCluster"/);
 assert.match(css, /body:has\(\.fault:not\(\[hidden\]\)\)\s*:is\(\.touch-cluster,\s*\.touch-utility\)/, 'fault CSS must hide touch containers while #fault is open');
 assert.doesNotMatch(css, /\.photo-capture\s*\{\s*bottom:\s*88px/, 'coarse photo-capture bottom: 88px override must be removed');
 assert.match(css, /\.touch-pill\s*\{[^}]*min-height:\s*44px/, 'coarse touch-pill must keep >= 44px touch target height');
+assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.mc-toggle,\s*\.mc-link\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px/, 'coarse .mc-toggle and .mc-link must be >= 44x44px');
+assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.build-btn\s*\{[^}]*min-height:\s*44px/, 'coarse .build-btn must be >= 44px tall');
+assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.hud-dismiss::after\s*\{[^}]*inset:\s*-11px/, 'coarse .hud-dismiss::after must expand hit area to 44x44px');
+assert.doesNotMatch(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{[^}]*\.build-hud\s*\{[^}]*bottom:\s*max\(8px/, 'short landscape .build-hud must not drop to bottom: 8px');
+assert.match(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(70px,\s*calc\(env\(safe-area-inset-bottom\)\s*\+\s*70px\)\)[^}]*max-width:/, 'short landscape .build-hud must lift above bottom controls and constrain max-width');
 
-console.log('touchControls: all thumb cluster, utility strip, camBtn, and Photo Mode checks passed');
+console.log('touchControls: all thumb cluster, utility strip, camBtn, held-release, and mobile HUD checks passed');

@@ -1511,7 +1511,7 @@ kbd[hidden] { display: none; }
 @media (max-width: 900px) and (max-height: 460px) {
   .touch-utility { flex-wrap: wrap; max-width: 48vw; row-gap: 5px; }
   .touch-utility .touch-pill { padding: 5px 8px; font-size: 0.62rem; }
-  .build-hud { bottom: max(8px, env(safe-area-inset-bottom)); padding: 6px 10px; gap: 6px 8px; }
+  .build-hud { bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px)); max-width: min(calc(100vw - 300px - var(--sl) - var(--sr)), 560px); padding: 6px 10px; gap: 6px 8px; }
 }
 .touch-pill.lamp { border-color: var(--amber); color: var(--amber); }
 .touch-pill:active, .touch-pill.pressed, .touch-pill[aria-pressed="true"] {
@@ -2352,7 +2352,9 @@ body.racing #titleScreen { display:none; }
   :root { --topbar-h: 48px; }
   .topbar .pill-btn { min-height: 40px; min-width: 40px; }
   .topbar { gap: 6px; }
-  .mc-toggle, .mc-link { min-height: 36px; min-width: 36px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; }
+  .mc-toggle, .mc-link { min-height: 44px; min-width: 44px; padding-inline: 8px; display: inline-flex; align-items: center; justify-content: center; }
+  .build-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+  .hud-dismiss::after { content: ''; position: absolute; inset: -11px; }
   .utilities { gap: 14px; }
   .utilities :is(button, a) { min-height: 44px; }
   .flight .chip { min-height: 36px; }

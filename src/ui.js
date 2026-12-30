@@ -838,7 +838,6 @@ export class UI {
     this._releaseDown = this._bindHold(this.downBtn, () => handlers.onDescend?.(true), () => handlers.onDescend?.(false));
     this._releaseDrift = this._bindHold(this.driftBtn, () => handlers.onDrift?.(true), () => handlers.onDrift?.(false));
     this._releaseMissile = this._bindHold(this.missileBtn, () => handlers.onMissile?.(true), () => handlers.onMissile?.(false));
-    window.addEventListener('blur', () => this.releaseHeldTouch());
     this._bindTap(this.lampBtn, () => {
       const on = this.handlers.onLamp?.();
       if (typeof on === 'boolean') this.setLampState(on);
@@ -1005,10 +1004,11 @@ export class UI {
       if (k) k.classList.remove('on');
     });
     const resetAll = () => {
-      this.keysBox.querySelectorAll('.on').forEach((k) => k.classList.remove('on'));
+      this.keysBox?.querySelectorAll('.on').forEach((k) => k.classList.remove('on'));
       this.resetTouchButtons();
     };
     window.addEventListener('blur', resetAll);
+    window.addEventListener('pagehide', resetAll);
     document.addEventListener('visibilitychange', () => { if (document.hidden) resetAll(); });
     this.sync();
   }
@@ -1055,6 +1055,7 @@ export class UI {
       returnTo ??= releaseFocus(m, { restore: false }) ?? undefined;
     }
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+    this.releaseHeldTouch();
     el.hidden = false;
     if (!wasOpen) trapFocus(el, { initial, returnTo });
   }
@@ -2556,8 +2557,7 @@ export class UI {
   }
 
   resetTouchButtons() {
-    this._releaseJump();
-    this._releaseDown();
+    this.releaseHeldTouch();
   }
 
   _refreshOutput(key) {
