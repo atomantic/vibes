@@ -1189,6 +1189,27 @@ const WORKFLOW_SHA_PIN_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_./-]+@[0-9a
 const LOCAL_ACTION_USES_RE = /^\.\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/;
 const LOCAL_WORKFLOW_USES_RE = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.(?:yml|yaml)$/;
 const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)$/;
+const WORKFLOW_PERMISSION_SCOPES = new Set([
+  'actions',
+  'artifact-metadata',
+  'attestations',
+  'checks',
+  'contents',
+  'deployments',
+  'discussions',
+  'id-token',
+  'issues',
+  'models',
+  'packages',
+  'pages',
+  'pull-requests',
+  'repository-projects',
+  'security-events',
+  'statuses',
+]);
+const WORKFLOW_PERMISSION_LEVELS = new Set(['read', 'write', 'none']);
+const WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS = new Set(['read', 'none']);
+const UNTRUSTED_WORKFLOW_EXPR_RE = /\b(github\.(?:head_ref|event\.(?:issue|comment|review|review_comment|discussion|commits|head_commit|pages|pull_request\.(?:title|body|head\.(?:ref|label|repo\.default_branch))|workflow_run\.(?:head_branch|head_commit)))(?![A-Za-z0-9_-])(?:\.[A-Za-z0-9_*-]+|\[[^\]]*\])*)/gi;
 
 function isValidLocalActionUses(ref) {
   if (!LOCAL_ACTION_USES_RE.test(ref)) return false;
@@ -1959,6 +1980,105 @@ function extractFreshnessCasePatterns(script) {
   return patterns;
 }
 
+function findUntrustedRunExpressions(script, baseLine) {
+  const findings = [];
+  const exprRe = /\$\{\{([\s\S]*?)\}\}/g;
+  for (const match of script.matchAll(exprRe)) {
+    const body = match[1];
+    const lineOffset = (script.slice(0, match.index).match(/\n/g) || []).length;
+    const exprLine = baseLine + lineOffset;
+    // Strip single-quoted GitHub expression string literals before inspecting context references
+    const strippedBody = body.replace(/'(?:''|[^'])*'/g, "''");
+    const seen = new Set();
+    for (const ctxMatch of strippedBody.matchAll(UNTRUSTED_WORKFLOW_EXPR_RE)) {
+      const expr = ctxMatch[1];
+      const key = expr.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      findings.push({ expr, line: exprLine });
+    }
+  }
+  return findings;
+}
+
+function validateWorkflowPermissions(permEntry, { level, jobId, absFile, onFail }) {
+  const isTopLevel = level === 'workflow';
+  const label = isTopLevel ? 'top-level "permissions:"' : `job "${jobId}" "permissions:"`;
+
+  if (!permEntry) {
+    if (isTopLevel) {
+      onFail(
+        absFile,
+        'workflow is missing required top-level "permissions:" declaration (add e.g. "permissions: { contents: read }" or "permissions: {}")',
+      );
+    }
+    return;
+  }
+
+  const permNode = permEntry.value;
+  if (!permNode || (permNode.kind === 'scalar' && permNode.value === null)) {
+    onFail(
+      absFile,
+      `line ${permEntry.line}: ${label} must not be empty/null (use "permissions: {}", "permissions: read-all", or a mapping of scopes)`,
+    );
+    return;
+  }
+
+  if (permNode.kind === 'scalar') {
+    const val = String(permNode.value).trim();
+    if (val === 'write-all') {
+      onFail(
+        absFile,
+        `line ${permNode.line}: ${label} must not use "write-all" (grant only the minimum required scopes per job)`,
+      );
+    } else if (val !== 'read-all') {
+      onFail(
+        absFile,
+        `line ${permNode.line}: ${label} has invalid scalar value "${val}" (expected "read-all", "{}", or a mapping of permission scopes)`,
+      );
+    }
+    return;
+  }
+
+  if (permNode.kind !== 'map') {
+    onFail(
+      absFile,
+      `line ${permNode.line}: ${label} must be "read-all", "{}", or a mapping of permission scopes`,
+    );
+    return;
+  }
+
+  const expectedLevels = isTopLevel ? '"read" or "none"' : '"read", "write", or "none"';
+  for (const [scope, scopeEntry] of permNode.entries) {
+    if (!WORKFLOW_PERMISSION_SCOPES.has(scope)) {
+      onFail(
+        absFile,
+        `line ${scopeEntry.line}: ${label} contains unknown permission scope "${scope}"`,
+      );
+    }
+    const valNode = scopeEntry.value;
+    if (!valNode || valNode.kind !== 'scalar' || valNode.value === null) {
+      onFail(
+        absFile,
+        `line ${scopeEntry.line}: ${label} scope "${scope}" must have an access level of ${expectedLevels}`,
+      );
+      continue;
+    }
+    const access = String(valNode.value).trim();
+    if (!WORKFLOW_PERMISSION_LEVELS.has(access)) {
+      onFail(
+        absFile,
+        `line ${valNode.line}: ${label} scope "${scope}" has invalid access level "${access}" (expected ${expectedLevels})`,
+      );
+    } else if (isTopLevel && !WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS.has(access)) {
+      onFail(
+        absFile,
+        `line ${valNode.line}: top-level "permissions:" must not grant "${scope}: ${access}" (restrict top-level permissions to "read"/"none" or "{}" and grant "write" only on specific jobs)`,
+      );
+    }
+  }
+}
+
 function neutralizeGithubExpressions(script) {
   return script.replace(/\$\{\{[\s\S]*?\}\}/g, (match) => {
     const newlines = (match.match(/\n/g) || []).length;
@@ -1997,6 +2117,12 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
     onFail(absFile, 'workflow is missing required top-level "on:" trigger configuration');
   }
 
+  validateWorkflowPermissions(getYamlMapEntry(ast, 'permissions'), {
+    level: 'workflow',
+    absFile,
+    onFail,
+  });
+
   const jobsEntry = getYamlMapEntry(ast, 'jobs');
   if (!jobsEntry || !jobsEntry.value || jobsEntry.value.kind !== 'map' || jobsEntry.value.entries.size === 0) {
     onFail(absFile, 'workflow is missing required top-level "jobs:" mapping');
@@ -2010,6 +2136,17 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
   for (const [jobId, jobEntry] of jobsNode.entries) {
     const jobNode = jobEntry.value;
     if (!jobNode || jobNode.kind !== 'map') continue;
+
+    // Validate optional job-level `permissions:`
+    const jobPermEntry = getYamlMapEntry(jobNode, 'permissions');
+    if (jobPermEntry) {
+      validateWorkflowPermissions(jobPermEntry, {
+        level: 'job',
+        jobId,
+        absFile,
+        onFail,
+      });
+    }
 
     // Validate `needs:` references
     const needsNode = getYamlMapValue(jobNode, 'needs');
@@ -2080,9 +2217,17 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
         }
       }
 
-      // Validate multi-line inline `run:` shell blocks
+      // Validate inline `run:` steps (plain, quoted, and block scalars)
       const runNode = getYamlMapValue(stepNode, 'run');
-      if (runNode && runNode.kind === 'scalar' && runNode.style === 'block' && typeof runNode.value === 'string') {
+      if (runNode && runNode.kind === 'scalar' && typeof runNode.value === 'string') {
+        const baseLine = runNode.style === 'block' ? (runNode.contentLine || runNode.line) : runNode.line;
+        for (const finding of findUntrustedRunExpressions(runNode.value, baseLine)) {
+          onFail(
+            absFile,
+            `line ${finding.line}: untrusted GitHub expression "${finding.expr}" in "run:" step "${stepName}" (pass untrusted values through step "env:" and reference the environment variable instead)`,
+          );
+        }
+
         const shellName = getEffectiveShellName(stepNode, jobNode, ast);
         if (shellName !== 'bash' && shellName !== 'sh') continue;
 
