@@ -1,7 +1,7 @@
 // Lightweight settings, loading-overlay, and fault-overlay helpers used by the
 // title-first boot path without pulling in the full expedition HUD (src/ui.js).
 import { MIX_LEVELS } from './soundscape.js';
-import { trapFocus } from './focusTrap.js';
+import { trapFocus, releaseFocus } from './focusTrap.js';
 import { storage } from './storage.js';
 
 export const DEFAULTS = {
@@ -137,6 +137,18 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     if (faultEl) {
       faultEl.hidden = false;
       trapFocus(faultEl, { initial: byId('faultReload') });
+    }
+  } catch {
+    /* never throw from fault path */
+  }
+}
+
+export function clearFaultOverlay() {
+  try {
+    const faultEl = document.getElementById('fault');
+    if (faultEl) {
+      faultEl.hidden = true;
+      releaseFocus(faultEl);
     }
   } catch {
     /* never throw from fault path */

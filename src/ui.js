@@ -30,6 +30,7 @@ import {
   resetSettings,
   bindFaultActions,
   showFaultOverlay,
+  clearFaultOverlay,
   prefersReducedMotion,
 } from './bootUi.js';
 
@@ -3342,6 +3343,8 @@ export class UI {
     if (faultEl) {
       faultEl.hidden = true;
       releaseFocus(faultEl);
+    } else {
+      clearFaultOverlay();
     }
     this.setMode(this._mode || 'walk');
     this.setAction(this._action);

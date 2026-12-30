@@ -5,7 +5,7 @@ import {
   isSkyRouteHash, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES,
 } from './worldData.js';
 import {
-  DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay,
+  DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
   setLoadingProgress, finishLoadingOverlay,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
@@ -38,6 +38,8 @@ let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT
 let unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let expeditionModulesLoaded = false;
+let expeditionBuildState = 'idle'; // 'idle' | 'loading' | 'building' | 'ready' | 'failed'
+let expeditionBuildError = null;
 let expeditionReady = false;
 
 const canvas = document.getElementById('scene');
@@ -267,6 +269,11 @@ function showFault(title, err, message) {
   const detail = formatDiagnostics(err);
   if (ui) ui.fault(title, detail, message);
   else showFaultOverlay(title, detail, message);
+}
+
+function clearFault() {
+  if (ui) ui.clearFault();
+  else clearFaultOverlay();
 }
 
 function scheduleLoop() {
@@ -902,7 +909,7 @@ function talkTo(id) {
 const INTRO = params.get('intro') !== '0';
 
 function openChapter(ch, kicker = `CHAPTER ${ch.num}`) {
-  comms.announce(kicker, ch.title, ch.subtitle);
+  comms?.announce(kicker, ch.title, ch.subtitle);
 }
 
 // The surveyor is standing in the bay, with the opening behind them.
@@ -2702,10 +2709,52 @@ async function loadExpeditionModules() {
 }
 
 const expeditionLoader = createModuleLoader(
-  () => (expeditionReady ? true : null),
+  () => (expeditionBuildState === 'ready' ? true : null),
   async () => {
-    await loadExpeditionModules();
-    await buildExpeditionWorld();
+    if (expeditionBuildState === 'failed') {
+      throw expeditionBuildError || new Error('Expedition build failed');
+    }
+    if (faulted) {
+      throw new Error('Expedition build aborted after fault');
+    }
+    expeditionBuildState = 'loading';
+    try {
+      await loadExpeditionModules();
+    } catch (err) {
+      expeditionBuildState = 'idle';
+      throw err;
+    }
+    if (faulted) {
+      expeditionBuildState = 'idle';
+      throw new Error('Expedition build aborted after fault');
+    }
+    expeditionBuildState = 'building';
+    try {
+      await buildExpeditionWorld();
+    } catch (err) {
+      expeditionBuildState = 'failed';
+      expeditionBuildError = err;
+      if (stage === 'running' && !faulted) {
+        faulted = true;
+        stopLoop();
+        cancelWarmup();
+        controls?.resetInput();
+        ui?.releaseHeldTouch();
+        sound?.fadeWorld();
+        showFault(
+          'Could not start expedition',
+          err,
+          'Vibes hit a problem while preparing the expedition. Reload the page to try again.',
+        );
+      }
+      throw err;
+    }
+    if (!expeditionReady || faulted) {
+      expeditionBuildState = 'failed';
+      expeditionBuildError = new Error('Expedition build did not complete');
+      throw expeditionBuildError;
+    }
+    expeditionBuildState = 'ready';
     return true;
   },
 );
@@ -2830,7 +2879,8 @@ function setRelayRecovered(on) {
 // that tab mines: it replays no fanfare and leaves a matching object alone.
 // Optional chaining covers a reload that lands while the world is still building.
 function syncWorldFromCodex() {
-  missions.syncFromCodex();
+  missions?.syncFromCodex();
+  if (!expeditionReady) return;
   eva?.setDone(codex.hullNodes);
   bell?.setRungs(codex.resonance);
   refreshSuit();
@@ -3006,9 +3056,12 @@ function startOperation() {
         await ensureExpeditionReady();
       } catch (err) {
         console.warn('Could not load expedition for Last Light:', err);
+        if (!faulted && expeditionBuildState !== 'failed' && isCurrentAction(gen) && menu?.titleOpen) {
+          menu?.setLaunchError?.('Could not load expedition — check your connection and try again.');
+        }
         return;
       }
-      if (!isCurrentAction(gen) || storage.writeLocked || positionRestore.blocked) return;
+      if (!expeditionReady || faulted || !isCurrentAction(gen) || storage.writeLocked || positionRestore.blocked) return;
       if (startedFromTitle && !menu?.titleOpen) return;
     }
     const fresh = !titleSummary();
@@ -3144,9 +3197,12 @@ async function runStartExpedition(kind) {
       await ensureExpeditionReady();
     } catch (err) {
       console.warn('Could not load expedition world:', err);
+      if (!faulted && expeditionBuildState !== 'failed' && isCurrentAction(gen) && menu?.titleOpen) {
+        menu?.setLaunchError?.('Could not load expedition — check your connection and try again.');
+      }
       return false;
     }
-    if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
+    if (!expeditionReady || faulted || !isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
     if (startedFromTitle && !menu?.titleOpen) return false;
   }
   const left = kind === 'continue' && intro.running; // quit in the middle of a replay
@@ -3672,17 +3728,17 @@ function renderHelpState() {
 }
 
 function refreshProgress() {
-  if (!missions || !ui || !codex) return;
+  if (!expeditionReady || !missions || !ui || !codex) return;
   // Milestones may be logged here or adopted from another tab. Proximity
   // alone never advances a trail, and replacing the pin ends it.
-  if (codex.pinnedWaypoint?.startsWith('trail:')) {
+  if (codex.pinnedWaypoint?.startsWith('trail:') && outside && controls) {
     codex.pinnedWaypoint = surveyTrail(outside.landmarks, codex.milestones, controls.pos, codex.pinnedWaypoint).pin;
   }
   const st = missions.checkProgress(), was = nextTask;
   const task = st.active.tasks.find(t => !t.done);
   nextTask = task?.id ?? null;
   goalText = task ? task.short + (task.progress ? ` (${task.progress})` : '') : codex.crewMet ? '' : 'Come home and meet the crew';
-  if (nextTask !== was && stage === 'running') taskChanged(was);
+  if (nextTask !== was && stage === 'running' && expeditionReady) taskChanged(was);
   ui.setSongs(codex.songs.size, SONGS.length);
   const lit = trophies?.sync(codex) ?? 0;
   if (lit >= 3) pip?.react('trophiesThree');
@@ -3700,6 +3756,7 @@ function refreshProgress() {
 // Gear applies upgrades and skills to the suit, but it mounts with the exterior.
 // Until then the open Field Pack and the walking pace still follow the codex.
 function refreshSuit() {
+  if (!expeditionReady) return;
   if (gear) { gear.refresh(); return; }
   if (controls) controls.paceMul = computeSkillMods(codex).speedMul;
   kitHud?.refresh();
@@ -3720,7 +3777,7 @@ function cycleTool(dir) {
 }
 
 function syncSkills() {
-  if (!codex || !ui) return;
+  if (!expeditionReady || !codex || !ui) return;
   const sk = computeSkillMods(codex);
   refreshSuit();
   if (visorScanner) {
@@ -3736,7 +3793,8 @@ const CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
 
 // PIP-1 introduces the next task, unless the expedition is only being set up.
 function taskChanged(was) {
-  if (!was || !nextTask || menu.titleOpen || intro.running) { pip.next(nextTask, { quiet: true }); return; }
+  if (!expeditionReady || !pip) return;
+  if (!was || !nextTask || menu?.titleOpen || intro?.running) { pip.next(nextTask, { quiet: true }); return; }
   pip.next(nextTask, { early: CAMPAIGN.indexOf(nextTask) > CAMPAIGN.indexOf(was) + 1 });
 }
 
@@ -5278,7 +5336,6 @@ async function buildExpeditionWorld() {
 
   for (const k of Object.keys(DEFAULTS)) apply(k, settings[k], { persist: false });
   ui.setMode(controls.mode);
-  refreshProgress();
   resize();
 
   // Precompile the active starting realm once against ToonPost's render targets
@@ -5354,12 +5411,15 @@ async function buildExpeditionWorld() {
     restartLoop: () => scheduleLoop(),
   });
 
-  syncWorldFromCodex(); // restore the saved expedition
-  if (codex.dispatches.has('tracking')) loadLastLight().then((loaded) => { if (loaded) refreshProgress(); });
   if (!speedrunActive && storage.getItem(BASE_SAVE_KEY).value) {
     await ensureBaseBuild();
   }
+  if (faulted) return;
   expeditionReady = true;
+  expeditionBuildState = 'ready';
+  syncWorldFromCodex(); // restore the saved expedition
+  refreshProgress();
+  if (codex.dispatches.has('tracking')) loadLastLight().then((loaded) => { if (loaded) refreshProgress(); });
   if (startupFinalized && !faulted && !contextLost && !speedrunActive) startWarmup();
 }
 
@@ -5368,6 +5428,7 @@ async function build() {
   codex = new Codex({ persist: !speedrunActive });
   missions = new MissionManager(codex, {
     onChapterComplete: (ch, state, completed) => {
+      if (!expeditionReady) return;
       const last = completed[completed.length - 1];
       if (ch !== last) return;
       sound?.play('chapterComplete', { gain: 0.85 });
@@ -5378,6 +5439,7 @@ async function build() {
       }
     },
     onFinaleReady: () => {
+      if (!expeditionReady) return;
       ui?.showToast('FINALE UNLOCKED', 'Head to the Shearwater Bridge Astrogation Table to initiate Harmonic Dawn!', 'amber');
     },
   });
@@ -5584,6 +5646,7 @@ async function build() {
       get fading() { return Boolean(fade); },
       get warmup() { return warmupQueue; },
       get expeditionReady() { return expeditionReady; },
+      get expeditionBuildState() { return expeditionBuildState; },
       compiledRealms,
       get lightPool() { return lightPool; },
       get skyRun() { return skyRun; },
@@ -7370,7 +7433,13 @@ canvas?.addEventListener('webglcontextrestored', () => {
   compiledRealms.clear();
   sunShadow?.markDirty();
   if (faulted) return;
-  ui?.clearFault();
+  clearFault();
+  if (menu?.titleOpen && !menu.titleEl?.contains(document.activeElement)) {
+    const target = storage.writeLocked
+      ? (menu.recoveryCopyBtn || menu.recoveryResetBtn)
+      : (menu.continueBtn && !menu.continueBtn.hidden ? menu.continueBtn : menu.newBtn);
+    target?.focus({ preventScroll: true });
+  }
   if (stage === 'running') {
     resize();
     last = performance.now();

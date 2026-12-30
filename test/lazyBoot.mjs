@@ -1770,3 +1770,172 @@ function countTypes(root) {
     else globalThis.Path2D = origPath2D;
   }
 }
+
+// 13. Title-first recovery contracts: explicit expeditionBuildState (safe retry only before
+//     side effects, terminal fault overlay on partial build failure) and early storage/progress
+//     callback guards when stage === 'running' before expeditionReady is true.
+{
+  const piece = (start, end) => {
+    const a = mainSource.indexOf(start);
+    const b = mainSource.indexOf(end, a);
+    assert.ok(a >= 0 && b > a, `Expected production block starting with ${start}`);
+    return mainSource.slice(a, b);
+  };
+  const loaderStart = mainSource.indexOf('function createLazyLoader(');
+  const loaderEnd = mainSource.indexOf('\n}\n', loaderStart);
+  assert.ok(loaderStart >= 0 && loaderEnd > loaderStart, 'Expected createLazyLoader helper in src/main.js');
+  const createLazyLoader = new Function(`${mainSource.slice(loaderStart, loaderEnd + 2)}\nreturn createLazyLoader;`)();
+  const buildRecoveryHarness = (overrides = {}) => {
+    const faults = [];
+    const launchErrors = [];
+    let loadCalls = 0;
+    let buildCalls = 0;
+    let stopLoopCalls = 0;
+    let cancelWarmupCalls = 0;
+    const factory = new Function(
+      'createLazyLoader', 'overrides', 'faults', 'launchErrors',
+      `let expeditionBuildState = 'idle';
+      let expeditionBuildError = null;
+      let expeditionReady = false;
+      let faulted = false;
+      let stage = 'running';
+      let nextTask = null;
+      let goalText = '';
+      let ui = overrides.ui ?? null;
+      let pip = overrides.pip ?? null;
+      let intro = overrides.intro ?? null;
+      let comms = overrides.comms ?? null;
+      let outside = overrides.outside ?? null;
+      let controls = overrides.controls ?? null;
+      let missions = overrides.missions ?? {
+        syncFromCodex() {},
+        checkProgress() { return { active: { tasks: [{ id: 't1', short: 'Test', done: false }] } }; },
+      };
+      let codex = overrides.codex ?? { pinnedWaypoint: null, songs: new Set(), dispatches: new Set(), crewMet: false };
+      let menu = {
+        titleOpen: true,
+        setLaunchError(msg) { launchErrors.push(msg); },
+      };
+      let sound = { fadeWorld() {} };
+      const SONGS = [];
+      const CHAPTERS = [{ tasks: [{ id: 't1' }] }];
+      const CAMPAIGN = ['t1'];
+      const trophies = null, biomes = null, fieldSurvey = null, pack = null, gear = null, kitHud = null;
+      const eva = null, bell = null, crew = null, echoShards = null, circuit = null, space = null;
+      const frontier = null, finale = null, starship = null, visorScanner = null, weather = null;
+      const getLastLightOp = () => null;
+      const getWaypoints = () => [];
+      const renderHelpState = () => {};
+      const setRelayRecovered = () => {};
+      const wakeCrew = () => {};
+      const computeSkillMods = () => { throw new Error('computeSkillMods called before expeditionReady'); };
+      const surveyTrail = () => { throw new Error('surveyTrail called before expeditionReady'); };
+      const stopLoop = () => overrides.onStopLoop?.();
+      const cancelWarmup = () => overrides.onCancelWarmup?.();
+      const showFault = (title, err, message) => faults.push({ title, err, message });
+      const createModuleLoader = (getCached, load, onHit) => createLazyLoader(
+        getCached,
+        () => Promise.resolve().then(load),
+        onHit,
+      );
+      const loadExpeditionModules = () => overrides.loadExpeditionModules();
+      const buildExpeditionWorld = () => overrides.buildExpeditionWorld({
+        setReady: () => { expeditionReady = true; },
+        setUi: (v) => { ui = v; },
+      });
+      ${piece('function openChapter(ch, kicker = `CHAPTER ${ch.num}`)', '// The surveyor is standing in the bay')}
+      ${piece('const expeditionLoader = createModuleLoader(', 'async function ensureAllSubsystems()')}
+      ${piece('function syncWorldFromCodex()', '// Vehicles must be put back where they parked at boot')}
+      ${piece('function refreshProgress()', 'function toolsHolstered()')}
+      ${piece('function syncSkills()', 'const CAMPAIGN =')}
+      ${piece('function taskChanged(was)', 'function triggerHarmonicDawn(')}
+      return {
+        ensureExpeditionReady,
+        refreshProgress,
+        taskChanged,
+        syncWorldFromCodex,
+        openChapter,
+        getState: () => ({ expeditionBuildState, expeditionReady, faulted, nextTask }),
+        setUi: (v) => { ui = v; },
+      };`,
+    );
+    const api = factory(createLazyLoader, {
+      onStopLoop: () => { stopLoopCalls++; },
+      onCancelWarmup: () => { cancelWarmupCalls++; },
+      loadExpeditionModules: async () => { loadCalls++; return overrides.onLoad?.(loadCalls); },
+      buildExpeditionWorld: async (ctx) => { buildCalls++; return overrides.onBuild?.(buildCalls, ctx); },
+      ...overrides,
+    }, faults, launchErrors);
+    return {
+      api,
+      faults,
+      launchErrors,
+      getCounts: () => ({ loadCalls, buildCalls, stopLoopCalls, cancelWarmupCalls }),
+    };
+  };
+
+  // 13a. Pre-side-effect import failure resets state to 'idle' so a subsequent retry succeeds cleanly.
+  {
+    const h = buildRecoveryHarness({
+      onLoad: (attempt) => {
+        if (attempt === 1) throw new Error('Simulated network failure');
+      },
+      onBuild: (_attempt, { setReady }) => {
+        setReady();
+      },
+    });
+    await assert.rejects(() => h.api.ensureExpeditionReady(), /Simulated network failure/);
+    assert.equal(h.api.getState().expeditionBuildState, 'idle', 'Import rejection resets expeditionBuildState to idle');
+    assert.equal(h.api.getState().faulted, false, 'Pre-side-effect import rejection does not permanently fault the page');
+    assert.equal(h.faults.length, 0, 'Pre-side-effect import rejection does not show fatal fault overlay');
+    assert.equal(h.getCounts().buildCalls, 0, 'buildExpeditionWorld is not called when module import fails');
+
+    // Second attempt retries safely and completes once.
+    assert.equal(await h.api.ensureExpeditionReady(), true, 'Retry after import rejection succeeds');
+    assert.equal(h.api.getState().expeditionBuildState, 'ready', 'expeditionBuildState becomes ready after retry');
+    assert.equal(h.getCounts().loadCalls, 2, 'loadExpeditionModules retried once');
+    assert.equal(h.getCounts().buildCalls, 1, 'buildExpeditionWorld ran exactly once');
+  }
+
+  // 13b. Post-side-effect build failure transitions terminally to 'failed', shows fault overlay,
+  //      and refuses subsequent retries so listeners/objects cannot duplicate.
+  {
+    const h = buildRecoveryHarness({
+      onBuild: () => {
+        throw new Error('Simulated partial world build crash');
+      },
+    });
+    await assert.rejects(() => h.api.ensureExpeditionReady(), /Simulated partial world build crash/);
+    assert.equal(h.api.getState().expeditionBuildState, 'failed', 'Partial build throw sets expeditionBuildState to failed');
+    assert.equal(h.api.getState().faulted, true, 'Partial build throw faults the deferred title-first session');
+    assert.equal(h.faults.length, 1, 'Partial build throw shows visible fault overlay for reload recovery');
+    assert.match(h.faults[0].title, /Could not start expedition/);
+    assert.equal(h.getCounts().buildCalls, 1, 'buildExpeditionWorld ran once before failing');
+
+    // Retrying must reject immediately without calling buildExpeditionWorld a second time.
+    await assert.rejects(() => h.api.ensureExpeditionReady(), /Simulated partial world build crash/);
+    assert.equal(h.getCounts().buildCalls, 1, 'Retry after partial build failure never re-runs buildExpeditionWorld');
+  }
+
+  // 13c. Early storage/progress callbacks when stage === 'running' and expeditionReady === false
+  //      (both with ui === null and mid-build with ui !== null and pip === null) never throw.
+  {
+    const h = buildRecoveryHarness({ ui: null, pip: null, intro: null, comms: null });
+    assert.doesNotThrow(() => h.api.syncWorldFromCodex(), 'syncWorldFromCodex is safe before expeditionReady');
+    assert.doesNotThrow(() => h.api.refreshProgress(), 'refreshProgress is safe with ui=null before expeditionReady');
+    assert.doesNotThrow(() => h.api.taskChanged(null), 'taskChanged(null) is safe with pip=null before expeditionReady');
+    assert.doesNotThrow(() => h.api.openChapter({ num: 1, title: 'T', subtitle: 'S' }), 'openChapter is safe with comms=null');
+
+    // Even mid-build after ui exists while pip/intro/outside/controls are still null:
+    h.api.setUi({
+      setSongs() {},
+      renderMission() {},
+      renderCodex() {},
+      renderHub() {},
+    });
+    assert.doesNotThrow(() => h.api.refreshProgress(), 'refreshProgress is safe mid-build when ui exists but expeditionReady is false');
+    assert.doesNotThrow(() => h.api.taskChanged(null), 'taskChanged(null) is safe mid-build when pip is still null');
+  }
+
+  console.log('PASS: title-first recovery state machine, partial-build terminal fault, and early callback guards');
+}
