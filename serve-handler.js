@@ -4,7 +4,12 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { createGzip, gzip } from 'node:zlib';
-import { collectModuleGraphAsync, injectModulePreloads, parseImportMap } from './scripts/inject-modulepreload.mjs';
+import {
+  TITLE_PRELOAD_ENTRIES,
+  collectModuleGraphAsync,
+  injectModulePreloads,
+  parseImportMap,
+} from './scripts/inject-modulepreload.mjs';
 
 const gzipAsync = promisify(gzip);
 
@@ -132,7 +137,12 @@ export function createHandler(root = process.cwd(), options = {}) {
             return entry;
           }
           const importMap = parseImportMap(html);
-          const { hrefs, files } = await collectModuleGraphAsync(REAL_ROOT, 'src/main.js', importMap);
+          const { hrefs, files } = await collectModuleGraphAsync(
+            REAL_ROOT,
+            'src/main.js',
+            importMap,
+            { extraEntries: TITLE_PRELOAD_ENTRIES },
+          );
           const injectedHtml = injectModulePreloads(html, hrefs);
           const bodyBuf = Buffer.from(injectedHtml, 'utf8');
           const gzBuf = await gzipAsync(bodyBuf);

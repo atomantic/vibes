@@ -105,6 +105,26 @@ function collectStaticGraph(entryRel) {
     'src/vehicles.js',
     'src/speeder.js',
     'src/surfaceFlight.js',
+    // Deferred expedition-only world, HUD & gameplay modules (loaded via ensureExpeditionReady)
+    'src/expeditionModules.js',
+    'src/builder.js',
+    'src/materials.js',
+    'src/room.js',
+    'src/hallway.js',
+    'src/annex.js',
+    'src/ship.js',
+    'src/rover.js',
+    'src/outside.js',
+    'src/post.js',
+    'src/controls.js',
+    'src/ui.js',
+    'src/screens.js',
+    'src/interact.js',
+    'src/life.js',
+    'src/toys.js',
+    'src/sunShadow.js',
+    'src/player.js',
+    'src/kitHud.js',
   ];
   const leaked = mustBeDeferred.filter((m) => graph.has(m));
   assert.deepEqual(
@@ -113,10 +133,38 @@ function collectStaticGraph(entryRel) {
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
   assert.ok(
-    graph.size <= 67,
-    `Expected trimmed static local boot graph <= 67 files (<= 68 with vendor/three), got ${graph.size}`,
+    graph.size <= 30,
+    `Expected trimmed title-first static local boot graph <= 30 files, got ${graph.size}`,
   );
+  assert.match(mainSource, /function ensureExpeditionReady\(\)/, 'main.js exposes idempotent ensureExpeditionReady()');
+  assert.match(mainSource, /if \(faulted \|\| contextLost \|\| !expeditionReady\)/, 'startWarmup() does not run before expeditionReady');
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
+}
+
+// 1b. Title-first modulepreload graph includes src/skyRun.js and its 6 static imports
+//     while keeping expedition-only modules excluded.
+{
+  const { collectModuleGraph, TITLE_PRELOAD_ENTRIES } = await import('../scripts/inject-modulepreload.mjs');
+  const html = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+  const mapMatch = html.match(/<script\s+type="importmap"[^>]*>([\s\S]*?)<\/script>/i);
+  const importMap = mapMatch ? JSON.parse(mapMatch[1]).imports || {} : {};
+  const preloadHrefs = collectModuleGraph(ROOT, 'src/main.js', importMap, { extraEntries: TITLE_PRELOAD_ENTRIES });
+  for (const expected of [
+    './src/main.js',
+    './src/skyRun.js',
+    './src/flight.js',
+    './src/raceway.js',
+    './src/sky.js',
+    './src/kite.js',
+    './src/flightScore.js',
+    './src/canvasFilter.js',
+  ]) {
+    assert.ok(preloadHrefs.includes(expected), `Expected title-first modulepreload to include ${expected}`);
+  }
+  for (const excluded of ['./src/expeditionModules.js', './src/outside.js', './src/ui.js', './src/room.js', './src/ship.js']) {
+    assert.ok(!preloadHrefs.includes(excluded), `Expected title-first modulepreload to exclude ${excluded}`);
+  }
+  console.log(`PASS: title-first modulepreload graph includes Sky Run + 6 static deps (${preloadHrefs.length} total preloads)`);
 }
 
 // Helper: count meshes and LineSegments in an Object3D subtree.

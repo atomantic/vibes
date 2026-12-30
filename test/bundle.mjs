@@ -42,6 +42,21 @@ try {
       ),
     'buildSite injects modulepreload hints into _site/index.html'
   );
+  for (const expected of [
+    './src/skyRun.js',
+    './src/flight.js',
+    './src/raceway.js',
+    './src/sky.js',
+    './src/kite.js',
+    './src/flightScore.js',
+    './src/canvasFilter.js',
+  ]) {
+    ok(built.modulePreloads.includes(expected), `buildSite preloads Sky Run module ${expected}`);
+  }
+  ok(
+    !built.modulePreloads.includes('./src/outside.js') && !built.modulePreloads.includes('./src/expeditionModules.js'),
+    'buildSite excludes expedition-only modules from title-first modulepreloads'
+  );
   const verified = await verifySite({ siteDir, expectedSha: testSha });
   ok(verified.checkedAssets >= 5, `verifySite checked referenced assets (${verified.checkedAssets})`);
 
