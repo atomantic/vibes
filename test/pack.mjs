@@ -128,7 +128,13 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   for (const tab of ['cargo', 'armory', 'bench', 'refine', 'tech']) {
     const page = packPage(p, tab);
     assert.doesNotMatch(page, /undefined|NaN/);
-    assert.ok(page.includes(`data-pack-tab="${tab}" aria-pressed="true"`));
+    assert.match(page, /<div class="kit-tabs" role="tablist"/);
+    assert.ok(page.includes(`role="tab" data-pack-tab="${tab}" aria-selected="true" aria-controls="packPage" tabindex="0"`));
+    for (const other of ['cargo', 'armory', 'bench', 'refine', 'tech']) {
+      if (other !== tab) {
+        assert.ok(page.includes(`role="tab" data-pack-tab="${other}" aria-selected="false" aria-controls="packPage" tabindex="-1"`));
+      }
+    }
   }
 }
 // A discovery reward is paid once across tabs, whole or not at all.

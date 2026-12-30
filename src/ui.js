@@ -3,7 +3,8 @@ import { STAR_SYSTEMS, SYNTH_CHANNELS } from './worldData.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';
-import { trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
+import { bindTabs, trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
+import { createOverlayRegistry, MODAL_CLOSE_GLYPHS } from './overlayRegistry.js';
 import { isTouch, keyText, padText } from './touchText.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
@@ -187,26 +188,6 @@ const ZONE_GROUPS = [
     ids: ['stairLower', 'lowerSpine', 'cargoHold', 'hydroponics', 'evaBay', 'eva', 'hangar', 'engineering', 'flightDeck'],
   },
 ];
-
-// Arrow keys, Home and End move focus and activate tabs in either dialog.
-function bindTabs(strip, selector, activate) {
-  if (!strip) return;
-  const tabs = [...strip.querySelectorAll(selector)];
-  for (const tab of tabs) tab.addEventListener('click', () => activate(tab));
-  strip.addEventListener('keydown', (e) => {
-    const index = tabs.indexOf(e.target);
-    if (index < 0) return;
-    let next;
-    if (e.key === 'ArrowRight') next = (index + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = tabs.length - 1;
-    else return;
-    e.preventDefault();
-    activate(tabs[next]);
-    tabs[next].focus();
-  });
-}
 
 function setPressed(button, pressed) {
   button?.classList.toggle('active', pressed);
@@ -410,6 +391,28 @@ export class UI {
     this.helpModal = this.$('helpModal');
     this.mapModal = this.$('mapModal');
     this.packModal = this.$('packModal');
+    this.overlays = createOverlayRegistry([
+      {
+        id: 'synthModal',
+        root: this.synthModal,
+        close: () => this.toggleSynth(false),
+        onKeydown: (e) => {
+          const digit = e.code.startsWith('Digit') ? parseInt(e.code.slice(5), 10) : NaN;
+          if (digit >= 1 && digit <= 5 && !e.repeat) {
+            e.preventDefault();
+            this._synthRef?.pressPad(digit - 1);
+            return true;
+          }
+          return false;
+        },
+      },
+      { id: 'finaleModal', root: this.finaleModal, close: () => this.toggleFinale(false) },
+      { id: 'mapModal', root: this.mapModal, close: () => this.toggleMap(false) },
+      { id: 'packModal', root: this.packModal, close: () => this.togglePack(false) },
+      { id: 'helpModal', root: this.helpModal, close: () => this.toggleHelp(false) },
+      { id: 'panel', root: this.panel, close: () => this.togglePanel(false) },
+      { id: 'codexModal', root: this.codexModal, close: () => this.toggleCodex(false) },
+    ]);
     this.jetGauge = this.$('jetGauge');
     this.exoGauge = this.$('exoGauge');
     this.weatherPill = this.$('weatherPill');
@@ -626,6 +629,7 @@ export class UI {
     bindTabs(document.querySelector('.codex-tabs'), '.codex-tab',
       (btn) => this.setCodexTab(btn.dataset.tab));
 
+    bindClick('finaleClose', () => this.toggleFinale(false));
     bindClick('finaleContinue', () => this.toggleFinale(false));
     bindClick('finaleReplay', () => handlers.onReplayFinale?.());
     bindClick('finaleCodex', () => { this.toggleFinale(false); this.setCodexTab('missions'); this.toggleCodex(true); });
@@ -865,53 +869,8 @@ export class UI {
       if (e.code !== 'Escape' && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
       if (document.body.classList.contains('menu-open') || document.body.classList.contains('arcade-station')) return;
 
-      // Crystal Synth number key playing (1..5)
-      if (this.synthModal && !this.synthModal.hidden) {
-        if (e.code === 'Escape' || (e.code === 'KeyH' && !e.repeat)) {
-          e.preventDefault();
-          this.toggleSynth(false);
-          return;
-        }
-        const digit = e.code.startsWith('Digit') ? parseInt(e.code.slice(5), 10) : NaN;
-        if (digit >= 1 && digit <= 5 && !e.repeat) {
-          e.preventDefault();
-          this._synthRef?.pressPad(digit - 1);
-          return;
-        }
-        return;
-      }
+      if (this.overlays?.handleKeydown(e)) return;
 
-      if (this.finaleModal && !this.finaleModal.hidden) {
-        if (e.code === 'Escape') this.toggleFinale(false);
-        return;
-      }
-
-      if (this.mapModal && !this.mapModal.hidden) {
-        if (e.code === 'Escape' || (e.code === 'KeyN' && !e.repeat)) { e.preventDefault(); this.toggleMap(false); }
-        return;
-      }
-
-      if (this.packModal && !this.packModal.hidden) {
-        if (e.code === 'Escape' || (e.code === 'KeyB' && !e.repeat)) { e.preventDefault(); this.togglePack(false); }
-        return;
-      }
-
-      if (this.helpModal && !this.helpModal.hidden) {
-        if (e.code === 'Escape' || ((e.code === 'Slash' || e.key === '?' || e.code === 'F1') && !e.repeat)) {
-          e.preventDefault();
-          this.toggleHelp(false);
-        }
-        return;
-      }
-
-      if (this.panel && !this.panel.hidden) {
-        if (e.code === 'Escape') {
-          e.preventDefault();
-          this.togglePanel(false);
-          return;
-        }
-        if (!['KeyU','KeyI','KeyY','Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].includes(e.code)) return;
-      }
       if (e.code === 'KeyK' && !e.repeat) {
         e.preventDefault();
         this.toggleCodex();
@@ -926,11 +885,6 @@ export class UI {
         this.toggleCodex(true);
         return;
       }
-      if (e.code === 'Escape' && this.codexModal && !this.codexModal.hidden) {
-        this.toggleCodex(false);
-        return;
-      }
-      if (this.codexModal && !this.codexModal.hidden) return;
 
       if ((e.code === 'Slash' || e.key === '?' || e.code === 'F1') && !e.repeat) {
         e.preventDefault();
@@ -1016,13 +970,7 @@ export class UI {
   hasOpenModal() {
     return Boolean(
       document.body.classList.contains('menu-open')
-      || (this.panel && !this.panel.hidden)
-      || (this.codexModal && !this.codexModal.hidden)
-      || (this.synthModal && !this.synthModal.hidden)
-      || (this.helpModal && !this.helpModal.hidden)
-      || (this.mapModal && !this.mapModal.hidden)
-      || (this.packModal && !this.packModal.hidden)
-      || (this.finaleModal && !this.finaleModal.hidden),
+      || this.overlays?.hasOpen(),
     );
   }
 
@@ -1042,7 +990,10 @@ export class UI {
       return;
     }
     let returnTo;
-    for (const m of [this.codexModal, this.synthModal, this.helpModal, this.mapModal, this.packModal, this.finaleModal, this.panel]) {
+    const roots = this.overlays
+      ? this.overlays.list().map((entry) => entry.root)
+      : [this.codexModal, this.synthModal, this.helpModal, this.mapModal, this.packModal, this.finaleModal, this.panel];
+    for (const m of roots) {
       if (!m || m === el || m.hidden) continue;
       m.hidden = true;
       if (m === this.synthModal) this._stopSynth();
@@ -1056,7 +1007,8 @@ export class UI {
     }
     if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
     el.hidden = false;
-    if (!wasOpen) trapFocus(el, { initial, returnTo });
+    const initialTarget = this.overlays ? this.overlays.resolveInitialFocus(el, initial) : initial;
+    if (!wasOpen) trapFocus(el, { initial: initialTarget, returnTo });
   }
 
   _notifyModal() {
@@ -1164,15 +1116,14 @@ export class UI {
     if (!this.mapModal) return;
     const open = force ?? this.mapModal.hidden;
     if (open && this.photoMode) this.togglePhotoMode(false);
-    this._setModal(this.mapModal, open);
-    if (open) {
-      const canvas = this.$('mapCanvas');
+    const canvas = this.$('mapCanvas');
+    if (open && canvas) {
       const mode = this.padPrompts ? 'gamepad' : isTouch ? 'touch' : 'keyboard';
       canvas.dataset.navigation = getSurveyMapNavigationHint(mode, this.padProfile);
       canvas.setAttribute('aria-label', getSurveyMapAriaLabel(mode, this.padProfile));
-      this.handlers.onMapOpen?.();
-      canvas.focus({ preventScroll: true });
     }
+    this._setModal(this.mapModal, open, { initial: open ? canvas : undefined });
+    if (open) this.handlers.onMapOpen?.();
     this._notifyModal();
   }
 
@@ -1180,8 +1131,20 @@ export class UI {
     if (!this.packModal) return;
     const open = force ?? this.packModal.hidden;
     if (open && this.photoMode) this.togglePhotoMode(false);
-    this._setModal(this.packModal, open);
-    if (open) this.handlers.onPackOpen?.();
+    const pending = open ? this.handlers.onPackOpen?.() : null;
+    const resolveTab = () => this.packModal.querySelector?.('[data-pack-tab][aria-selected="true"]') ?? null;
+    this._setModal(this.packModal, open, { initial: open ? resolveTab() : undefined });
+    if (open && pending && typeof pending.then === 'function') {
+      pending.then(() => {
+        if (!this.packModal.hidden) {
+          const initial = resolveTab();
+          const active = typeof document !== 'undefined' ? document.activeElement : null;
+          if (initial && (!active || active === document.body || active === this.packModal || active.id === 'packClose')) {
+            trapFocus(this.packModal, { initial });
+          }
+        }
+      });
+    }
     this._notifyModal();
   }
 
@@ -2952,8 +2915,10 @@ export class UI {
     const name = profile === 'playstation' ? 'PS5 DUALSENSE' : profile === 'nintendo' ? 'PRO CONTROLLER' : 'XBOX CONTROLLER';
     const pill = this.$('padPillText');
     if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} COMMAND HUB · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
-    const closeGlyph = this.$('hubCloseGlyph');
-    if (closeGlyph) closeGlyph.textContent = g.B;
+    for (const id of MODAL_CLOSE_GLYPHS) {
+      const closeGlyph = this.$(id);
+      if (closeGlyph) closeGlyph.textContent = g.B;
+    }
     const photoCaptureGlyph = this.$('photoCaptureGlyph');
     if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
     const photoExitGlyph = this.$('photoExitGlyph');
@@ -3211,13 +3176,7 @@ export class UI {
   // Tear down every overlay and Photo Mode so a Title/New expedition
   // transition never carries a hidden HUD or stale modal into the next run.
   closeAllOverlays() {
-    if (this.codexModal && !this.codexModal.hidden) this.toggleCodex(false);
-    if (this.synthModal && !this.synthModal.hidden) this.toggleSynth(false);
-    if (this.helpModal && !this.helpModal.hidden) this.toggleHelp(false);
-    if (this.mapModal && !this.mapModal.hidden) this.toggleMap(false);
-    if (this.packModal && !this.packModal.hidden) this.togglePack(false);
-    if (this.finaleModal && !this.finaleModal.hidden) this.toggleFinale(false);
-    if (this.panel && !this.panel.hidden) this.togglePanel(false);
+    this.overlays?.closeAll();
     if (this.photoMode) this.togglePhotoMode(false);
   }
 

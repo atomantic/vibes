@@ -63,7 +63,7 @@ body:not(.pad-active) #app #packModal[data-focus-quiet] #packBody button:focus-v
   transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
 }
 #packBody .kit-tabs button:hover { color: var(--text-strong); background: rgba(255, 255, 255, 0.04); }
-#packBody .kit-tabs [aria-pressed="true"] { color: var(--cyan); border-bottom-color: var(--cyan); background: var(--cyan-tint); }
+#packBody .kit-tabs [aria-selected="true"] { color: var(--cyan); border-bottom-color: var(--cyan); background: var(--cyan-tint); }
 body.pad-active .kit-tabs::before, body.pad-active .kit-tabs::after {
   font: 700 11px/22px var(--font-mono); color: var(--cyan); align-self: center; padding: 0 6px;
   border: 1px solid var(--border-cyan); border-radius: var(--radius-xs);

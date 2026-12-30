@@ -1275,6 +1275,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
   text-align: center; display: grid; gap: 14px;
   box-shadow: 0 0 60px rgba(142, 244, 255, 0.22), 0 24px 60px rgba(0, 0, 0, 0.78);
 }
+.finale-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .finale-badge { font-size: 10px; letter-spacing: 0.26em; color: var(--amber); font-weight: 800; }
 .finale-card h2 { margin: 0; font-size: 26px; font-family: system-ui, -apple-system, sans-serif; color: var(--text); letter-spacing: 0.02em; }
 .finale-sub { margin: 0 auto; max-width: 500px; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; line-height: 1.55; color: var(--muted); }

@@ -2,7 +2,7 @@
 // rendering behind them. While either is open the body carries `menu-open`,
 // which the rest of the UI treats like an open modal.
 
-import { trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
+import { FOCUSABLE, isVisible, trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
 import { getGroupedMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -18,8 +18,6 @@ const STORAGE_NOTES = {
   [STORAGE_STATES.UNAVAILABLE]: 'Browser storage is blocked — progress lasts for this session only.',
   [STORAGE_STATES.QUOTA_EXCEEDED]: 'Browser storage is full — new progress cannot be saved to disk.',
 };
-
-const MENU_ITEMS = 'button, a[href]';
 
 export class Menu {
   constructor(handlers) {
@@ -714,11 +712,11 @@ export class Menu {
     for (const btn of this.fullscreenBtns) (btn.querySelector('span') || btn).textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
   }
 
-  // Gamepad / keyboard focus stepping through the visible buttons and links of the open menu.
+  // Gamepad / keyboard focus stepping through the visible focusable controls of the open menu.
   moveFocus(dir) {
     const root = this.titleOpen ? this.titleEl : this.pauseOpen ? this.pauseEl : null;
     if (!root) return;
-    const items = [...root.querySelectorAll(MENU_ITEMS)].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
+    const items = [...root.querySelectorAll(FOCUSABLE)].filter((el) => !el.disabled && !el.matches?.(':disabled') && isVisible(el));
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement);
     const next = items[(idx + dir + items.length) % items.length];
@@ -730,9 +728,9 @@ export class Menu {
     const root = this.titleOpen ? this.titleEl : this.pauseOpen ? this.pauseEl : null;
     if (!root) return;
     const active = document.activeElement;
-    const el = root.contains(active) && active.matches(MENU_ITEMS) && !active.disabled && active.offsetParent !== null
+    const el = root.contains(active) && active.matches?.(FOCUSABLE) && !active.disabled && !active.matches?.(':disabled') && isVisible(active)
       ? active
-      : [...root.querySelectorAll(MENU_ITEMS)].find((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
+      : [...root.querySelectorAll(FOCUSABLE)].find((b) => !b.disabled && !b.matches?.(':disabled') && isVisible(b));
     el?.click();
   }
 }
