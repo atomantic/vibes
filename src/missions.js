@@ -346,7 +346,7 @@ export const CHAPTERS = [
     num: 5,
     title: 'Choir Calibration',
     subtitle: 'Teach the ship the tune PIP-1 kept alive.',
-    hint: 'Open the Crystal Harmonic Synth (press H or use the Survey Lab tuner) and complete all 4 signal locks.',
+    hint: 'Open the Crystal Harmonic Synth (press H, open Survey Codex → Toys & Records, or use the Survey Lab tuner) and complete all 4 signal locks.',
     tasks: [
       {
         id: 't_synth',
@@ -354,9 +354,9 @@ export const CHAPTERS = [
         label: 'Complete the 4-stage Crystal Synth calibration (H)',
         check: (c) => c.synthCalibrated,
         guide: {
-          where: 'Anywhere via [H] key, Pause menu, or Survey Lab console',
+          where: 'Anywhere via [H] key, Survey Codex (Toys & Records), or Survey Lab console',
           steps: [
-            'Press H, open Crystal Synth from the Pause menu, or use the Survey Lab console.',
+            'Press H, open Crystal Synth from Survey Codex → Toys & Records, or use the Survey Lab console.',
             'Click "Start Signal Calibration (4 Rounds)".',
             'Watch and listen to the illuminated pad sequence, then repeat it with keys 1–5 or by clicking the pads to lock all 4 rounds.',
           ],

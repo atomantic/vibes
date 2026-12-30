@@ -53,11 +53,11 @@ assert.equal(padText('Press N for the survey map', 'playstation'), 'Press Touchp
 assert.equal(padText('until [F] DOCK READY, press F.', 'nintendo'), 'until [X] DOCK READY, press X.');
 assert.equal(padText('press <b>G</b> to catch it', 'xbox'), 'press <b>R3</b> to catch it');
 const synthHelp = CHAPTERS.find((ch) => ch.id === 'ch5').tasks.find((task) => task.id === 't_synth').guide;
-assert.match(synthHelp.where, /Pause menu/);
-assert.match(synthHelp.steps[0], /Pause menu/);
-assert.match(touchText(synthHelp.steps[0]), /Tap PAUSE, then Crystal synth/);
+assert.match(synthHelp.where, /Survey Codex \(Toys & Records\)/);
+assert.match(synthHelp.steps[0], /Survey Codex → Toys & Records/);
+assert.match(touchText(synthHelp.steps[0]), /Open Survey Codex → Toys & Records → Open Crystal Synth/);
 assert.match(padText(synthHelp.steps[0]), /D-pad/);
-assert.doesNotMatch(`${synthHelp.where} ${synthHelp.steps.join(' ')}`, /topbar SYNTH|SYNTH in the top bar/);
+assert.doesNotMatch(`${synthHelp.where} ${synthHelp.steps.join(' ')}`, /Pause menu|topbar SYNTH|SYNTH in the top bar/);
 // Text already worded for a controller is left alone.
 assert.equal(padText('Hold B to slow your fall', 'nintendo'), 'Hold B to slow your fall');
 // HUD tooltips, toolbelt slots, and Codex Missions help strip keyboard-only keys on touch and gamepad.

@@ -129,6 +129,45 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 
+    // Touch-accessible canonical Crystal Synth launcher via Pause -> Survey Codex -> Toys & Records -> #codexOpenSynth
+    // must work both from a fresh save (before Chapter 5) and post-calibration.
+    const launchSynthByTouch = async (label) => {
+      const tapEl = async (selector) => {
+        const pt = await ev(`(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el || el.hidden) return null;
+          el.scrollIntoView?.({ block: 'center', inline: 'center' });
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        })()`);
+        if (!pt) throw new Error(`touch synth (${label}): missing visible ${selector}`);
+        await tap(pt);
+      };
+      await tapEl('#pauseBtn');
+      await tapEl('#pauseCodex');
+      await tapEl('#codexModal .codex-tab[data-tab="toys"]');
+      const cardStatus = await ev(`document.querySelector('#codexOpenSynth')?.closest('.codex-item')?.textContent || ''`);
+      await tapEl('#codexOpenSynth');
+      const opened = await ev(`!document.getElementById('synthModal').hidden && document.getElementById('codexModal').hidden`);
+      await tapEl('#synthClose');
+      const closed = await ev(`document.getElementById('synthModal').hidden`);
+      return { opened, closed, cardStatus };
+    };
+    const freshSynth = await launchSynthByTouch('fresh');
+    check(
+      'Crystal Synth launches via touch from fresh state (Pause -> Codex Toys)',
+      freshSynth.opened && freshSynth.closed && /UNCALIBRATED/.test(freshSynth.cardStatus),
+      JSON.stringify(freshSynth),
+    );
+    await game(`a.codex.synthCalibrated = true; a.codex.unlockMilestone('synth');`);
+    const postCalSynth = await launchSynthByTouch('post-calibration');
+    check(
+      'Crystal Synth launches via touch after calibration (Pause -> Codex Toys)',
+      postCalSynth.opened && postCalSynth.closed && /CALIBRATED/.test(postCalSynth.cardStatus),
+      JSON.stringify(postCalSynth),
+    );
+    await game(`a.codex.synthCalibrated = false; a.codex.milestones.delete('synth');`);
+
     // The blaster locker stands in open ground: room to walk, and a thing to use.
     await ev('window.__lilac.ensureExterior().then(() => true)');
     const locker = `a.gear.caches.find((c) => c.id === 'blaster')`;

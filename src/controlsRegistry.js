@@ -551,7 +551,7 @@ export const CONTROL_ENTRIES = Object.freeze([
       action: 'Tracker · crystal synth',
       keyboard: 'J · H',
       gamepad: () => '↑ indoors · ↓ on foot',
-      touch: '◆ Goal · PAUSE menu',
+      touch: '◆ Goal · Survey Codex → Toys',
     },
     help: {
       keyboard: ['J / H', 'Mission Tracker / Crystal Harmonic Synth'],
@@ -560,7 +560,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     hub: {
       keyboard: { action: 'Mission Tracker / Synth', keys: ['J', '/', 'H'] },
       controller: () => ({ action: 'Mission Tracker / Synth', value: '↑ indoors / ↓ on foot' }),
-      touch: { action: 'Mission Tracker / Synth', value: '◆ Goal / PAUSE menu' },
+      touch: { action: 'Mission Tracker / Synth', value: '◆ Goal / Survey Codex → Toys' },
     },
   },
   {

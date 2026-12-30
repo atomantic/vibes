@@ -697,6 +697,110 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   await key('KeyY');
   check('lifecycle: pressing Y again closes #mapModal', !(await visible('mapModal')) && (await focused()) === 'scene', await focused());
 
+  // Real Chromium controller Galaxy map right-stick scrolling at normal desktop and short (844x390) viewports.
+  try {
+    for (const [width, height, expectOwner] of [
+      [1280, 720, 'pane'],
+      [1024, 768, 'pane'],
+      [844, 390, 'root'],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `Galaxy map scroll viewport ${width}x${height}`);
+      await waitForFrames();
+      await ev(`window.__lilac.ui.openMap('galaxy')`);
+      await waitFor(`!document.getElementById('mapModal').hidden && !document.getElementById('mapPaneGalaxy').hidden`, `Galaxy map open at ${width}x${height}`);
+      await waitForFrames();
+      const scrollRes = await ev(`(() => {
+        const modal = document.getElementById('mapModal');
+        const pane = document.getElementById('mapPaneGalaxy');
+        const gp = window.__lilac.gamepad;
+        modal.scrollTop = 0;
+        pane.scrollTop = 0;
+        for (let i = 0; i < 10; i++) gp._modal(() => false, 0, 0, 1, 1 / 30);
+        return {
+          paneScrollTop: pane.scrollTop,
+          paneOverflow: pane.scrollHeight - pane.clientHeight,
+          rootScrollTop: modal.scrollTop,
+          rootOverflow: modal.scrollHeight - modal.clientHeight,
+        };
+      })()`);
+      const ok = expectOwner === 'pane'
+        ? scrollRes.paneOverflow > 0 && scrollRes.paneScrollTop > 0
+        : scrollRes.rootOverflow > 0 && scrollRes.rootScrollTop > 0;
+      check(
+        `lifecycle: controller right stick scrolls Galaxy map at ${width}×${height}`,
+        ok,
+        JSON.stringify({ expectOwner, ...scrollRes }),
+      );
+      await ev(`window.__lilac.ui.toggleMap(false)`);
+    }
+  } finally {
+    await cdp.send('Emulation.clearDeviceMetricsOverride');
+    await waitForFrames();
+  }
+
+  // Real Chromium behavioral Xbox controller route: Menu -> Command Hub -> Pause & Title Menu -> Pause Maps & Controls.
+  const xboxRoute = await ev(`(() => {
+    const gp = window.__lilac.gamepad;
+    const origGetGamepads = navigator.getGamepads?.bind(navigator);
+    const state = {
+      buttons: Array.from({ length: 18 }, () => ({ pressed: false, value: 0 })),
+      axes: [0, 0, 0, 0],
+    };
+    const fakePad = {
+      index: 0,
+      id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 02ea)',
+      connected: true,
+      mapping: 'standard',
+      get axes() { return state.axes; },
+      get buttons() { return state.buttons; },
+    };
+    const hold = (...ns) => { state.buttons = Array.from({ length: 18 }, (_, i) => ({ pressed: ns.includes(i), value: 0 })); };
+    const step = (dt = 1 / 30) => gp.update(dt);
+    const tapBtn = (n) => { hold(n); step(); hold(); step(); };
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [fakePad], configurable: true });
+    try {
+      tapBtn(9); // Xbox Menu -> Command Hub
+      const hubOpened = !document.getElementById('panel').hidden;
+      document.getElementById('hubPauseMenuBtn').focus();
+      tapBtn(0); // Xbox A -> Pause Menu
+      const pauseOpened = window.__lilac.menu.pauseOpen && document.getElementById('panel').hidden;
+      document.getElementById('pauseMap').focus();
+      tapBtn(0); // Xbox A -> Dual-mode #mapModal
+      const mapOpened = !document.getElementById('mapModal').hidden && !window.__lilac.menu.pauseOpen;
+      tapBtn(1); // Xbox B -> close #mapModal
+      const mapClosed = document.getElementById('mapModal').hidden;
+      // Second pass: Hub -> Pause -> Controls drawer -> B back to Pause -> B resume
+      tapBtn(9);
+      document.getElementById('hubPauseMenuBtn').focus();
+      tapBtn(0);
+      const controlsBtn = document.getElementById('pauseControlsBtn');
+      const controlsVisible = controlsBtn && getComputedStyle(controlsBtn).display !== 'none';
+      if (controlsVisible) {
+        controlsBtn.focus();
+        tapBtn(0);
+      }
+      const controlsOpened = !controlsVisible || document.getElementById('pauseMenu').classList.contains('show-controls');
+      if (controlsVisible) tapBtn(1); // B closes Controls drawer back to Pause
+      const controlsBackedOut = !document.getElementById('pauseMenu').classList.contains('show-controls') && window.__lilac.menu.pauseOpen;
+      tapBtn(1); // B resumes gameplay
+      const resumed = !window.__lilac.menu.pauseOpen;
+      return { profile: gp.profile, hubOpened, pauseOpened, mapOpened, mapClosed, controlsOpened, controlsBackedOut, resumed };
+    } finally {
+      hold();
+      step();
+      if (origGetGamepads) Object.defineProperty(navigator, 'getGamepads', { value: origGetGamepads, configurable: true });
+      else delete navigator.getGamepads;
+      gp._disconnect();
+    }
+  })()`);
+  check(
+    'lifecycle: Xbox controller navigates Hub -> Pause -> Maps & Controls end-to-end',
+    xboxRoute.profile === 'xbox' && xboxRoute.hubOpened && xboxRoute.pauseOpened && xboxRoute.mapOpened
+      && xboxRoute.mapClosed && xboxRoute.controlsOpened && xboxRoute.controlsBackedOut && xboxRoute.resumed,
+    JSON.stringify(xboxRoute),
+  );
+
   // Command Hub tab steppers under horizontal overflow: trusted Enter/Space smooth-scrolling
   // to both limits must keep focus inside #panel, preserve Tab/Shift+Tab wrap, and restore focus on close.
   const spaceActivate = async () => {

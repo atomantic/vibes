@@ -2493,7 +2493,8 @@ export class UI {
           <div class="codex-item found">
             <div class="codex-item-title">CRYSTAL HARMONIC SYNTH</div>
             <div class="codex-item-sub">STATUS: ${codex.synthCalibrated ? '✓ CALIBRATED' : 'UNCALIBRATED'}</div>
-            <p>Press H anywhere (or visit Survey Lab) to jam on Serath’s 5 crystal frequencies and lock the 4-round harmonic signal.</p>
+            <p>Press H anywhere, open it below, or visit Survey Lab to jam on Serath’s 5 crystal frequencies and lock the 4-round harmonic signal.</p>
+            <button id="codexOpenSynth" class="btn accent" style="margin-top:8px" type="button">Open Crystal Synth</button>
           </div>
           <div class="codex-item found">
             <div class="codex-item-title">HULL SENSOR SPACEWALK</div>
@@ -2509,6 +2510,10 @@ export class UI {
       </div>
       <div class="codex-sec"><h3>Expedition Milestones (${sum.milestones}/${sum.totalMilestones})</h3><div class="codex-grid">${mileHtml}</div></div>
     `);
+    this.$('codexOpenSynth')?.addEventListener('click', () => {
+      this.toggleCodex(false);
+      this.toggleSynth(true);
+    });
   }
 
   toggleCodex(force) {

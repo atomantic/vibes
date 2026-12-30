@@ -56,10 +56,10 @@ const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8')
   }
 }
 
-// 5. Survey Codex has no duplicate GO buttons or #codexOpenSynth button.
+// 5. Survey Codex has no duplicate GO buttons and owns the single canonical #codexOpenSynth launcher.
 {
   assert.doesNotMatch(uiSrc, /class="zone-go"/, 'Survey Codex Zones tab no longer renders duplicate GO buttons');
-  assert.doesNotMatch(uiSrc, /id="codexOpenSynth"/, 'Survey Codex Toys tab no longer renders duplicate #codexOpenSynth');
+  assert.match(uiSrc, /id="codexOpenSynth"/, 'Survey Codex Toys tab owns the canonical touch-accessible #codexOpenSynth launcher');
   assert.match(uiSrc, /id="codexOpenTravel"/, 'Survey Codex Zones tab links to Command Hub Fast Travel');
 }
 

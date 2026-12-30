@@ -116,7 +116,15 @@ const MODAL_ITEMS = {
   mapModal: '#mapCanvas, #galaxyCanvas, button',
 };
 export const CLOSE_BTN = '.codex-head .modal-close-btn';
-const SCROLLER = '.codex-body, .help-body, .synth-body, .finale-card, .pack-body, .map-body';
+const MODAL_SCROLLERS = [
+  '.codex-body',
+  '.help-body',
+  '.synth-body',
+  '.finale-card',
+  '.pack-body',
+  '.map-pane:not([hidden]) .map-body',
+  '.map-pane:not([hidden])',
+];
 
 // Apply one circular dead zone around the centre. Rescaling components
 // independently snaps a shallow diagonal onto an axis, especially when aiming.
@@ -134,12 +142,30 @@ function travel(button) {
   return button.value < 0.04 ? 0 : Math.min(1, button.value);
 }
 
-// Pick the first overflowing scroll candidate inside root, falling back to root.
-function findScroller(root, selectors) {
+function canScrollY(el, { allowUntyped = false } = {}) {
+  if (!el) return false;
+  if (typeof el.scrollHeight !== 'number' || typeof el.clientHeight !== 'number') return allowUntyped;
+  if (el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight) return false;
+  if (typeof globalThis.getComputedStyle === 'function' && typeof Element !== 'undefined' && el instanceof Element) {
+    const ov = globalThis.getComputedStyle(el).overflowY;
+    if (ov === 'visible' || ov === 'hidden' || ov === 'clip') return false;
+  }
+  return true;
+}
+
+// Pick the first visible overflowing scroll candidate inside root, falling back to root.
+function findScroller(root, selectors, { allowUntyped = false } = {}) {
   if (!root) return null;
+  const isDomRoot = typeof Element !== 'undefined' && root instanceof Element;
   for (const selector of selectors) {
-    const el = root.querySelector?.(selector);
-    if (el && el.scrollHeight > el.clientHeight) return el;
+    if (isDomRoot && root.querySelectorAll) {
+      for (const el of root.querySelectorAll(selector)) {
+        if (canScrollY(el, { allowUntyped })) return el;
+      }
+    } else {
+      const el = root.querySelector?.(selector);
+      if (canScrollY(el, { allowUntyped })) return el;
+    }
   }
   return root;
 }
@@ -545,8 +571,7 @@ export class GamepadInput {
     if (root.id === 'codexModal' && (pressed(4) || pressed(5))) this._codexTab(pressed(4) ? -1 : 1);
     // read focus after navigating, so × / A in the same frame acts on the new highlight
     const focused = current();
-    const body = root.querySelector(SCROLLER);
-    const scroller = body && body.scrollHeight <= body.clientHeight ? root : body;
+    const scroller = findScroller(root, MODAL_SCROLLERS, { allowUntyped: true });
     const scroll = ry || (items.length ? 0 : ly);
     if (scroller && scroll) scroller.scrollTop += scroll * 900 * dt;
 

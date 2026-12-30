@@ -1103,5 +1103,169 @@ for (const tool of [false, true]) {
     assert.equal(hubShell.scrollTop, prevShellScroll);
     assert.ok(panel.scrollTop > 0, 'Command Hub falls back to panel when neither #hubBody nor .hub-shell overflows');
   }
+
+  // Dual-mode #mapModal Galaxy right-stick scrolling: skips hidden 0x0 .map-body,
+  // scrolls visible overflowing .map-pane-galaxy on desktop, and falls back to #mapModal on short viewports.
+  {
+    const hiddenMapBody = pane(0, 0);
+    const galaxyPane = pane(960, 420);
+    const mapModal = {
+      id: 'mapModal',
+      scrollTop: 0,
+      scrollHeight: 420,
+      clientHeight: 420,
+      contains: () => false,
+      querySelectorAll: () => [],
+      querySelector: (sel) => {
+        if (sel === '.map-pane:not([hidden]) .map-body') return hiddenMapBody;
+        if (sel === '.map-pane:not([hidden])') return galaxyPane;
+        return null;
+      },
+    };
+    dom({ modal: mapModal });
+    const r = rig({ modal: true });
+    r.ui.mapMode = 'galaxy';
+    r.stick(0, 0, 0, 1); r.step(0.5);
+    assert.equal(hiddenMapBody.scrollTop, 0, 'hidden 0x0 .map-body is skipped in Galaxy mode');
+    assert.ok(galaxyPane.scrollTop > 0, 'right stick scrolls visible overflowing .map-pane-galaxy on desktop');
+    assert.equal(mapModal.scrollTop, 0, 'outer #mapModal does not capture scroll while .map-pane-galaxy overflows');
+
+    // Short viewport (844x390): inner .map-pane-galaxy expands (scrollHeight === clientHeight) -> outer #mapModal scrolls.
+    galaxyPane.scrollHeight = 960;
+    galaxyPane.clientHeight = 960;
+    mapModal.scrollHeight = 960;
+    mapModal.clientHeight = 390;
+    const prevGalaxyScroll = galaxyPane.scrollTop;
+    r.step(0.5);
+    assert.equal(galaxyPane.scrollTop, prevGalaxyScroll, 'non-overflowing .map-pane-galaxy is skipped on short viewports');
+    assert.ok(mapModal.scrollTop > 0, 'outer #mapModal scrolls as responsive fallback on short viewports');
+  }
+}
+
+// Behavioral Xbox controller path: Gameplay -> Menu -> Command Hub -> Pause & Title Menu -> Pause Maps & Controls.
+{
+  dom();
+  let hubOpen = false;
+  let hubTab = 'skills';
+  let pauseOpen = false;
+  let controlsOpen = false;
+  let mapOpen = false;
+  let mapMode = 'surface';
+  let activeMenuBtn = 'pauseMap';
+  const pauseControls = { scrollTop: 0, scrollHeight: 800, clientHeight: 280 };
+  const pauseEl = {
+    scrollTop: 0,
+    classList: { contains: (c) => c === 'show-controls' && controlsOpen },
+    querySelector: (sel) => (sel === '#pauseControls' ? pauseControls : null),
+  };
+  const hubPauseBtn = el('hubPauseMenuBtn', {
+    click() {
+      this.clicks++;
+      hubOpen = false;
+      panel.hidden = true;
+      pauseOpen = true;
+    },
+  });
+  const panel = {
+    hidden: true,
+    scrollTop: 0,
+    contains: (e) => e === hubPauseBtn,
+    querySelectorAll: () => [hubPauseBtn],
+    querySelector: () => null,
+  };
+  const mapModal = box('mapModal', []);
+  globalThis.document.querySelector = (sel) => (sel === '.codex-modal:not([hidden])' && mapOpen ? mapModal : null);
+  const state = {
+    buttons: Array.from({ length: 18 }, () => ({ pressed: false, value: 0 })),
+    axes: [0, 0, 0, 0],
+  };
+  const xboxPad = {
+    index: 0,
+    id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 02ea)',
+    connected: true,
+    mapping: 'standard',
+    axes: state.axes,
+    get buttons() { return state.buttons; },
+  };
+  const menu = {
+    get open() { return pauseOpen; },
+    titleOpen: false,
+    get pauseOpen() { return pauseOpen; },
+    pauseEl,
+    moveFocus(dir) { activeMenuBtn = dir > 0 ? 'pauseControlsBtn' : 'pauseMap'; },
+    activate() {
+      if (activeMenuBtn === 'pauseMap') {
+        pauseOpen = false;
+        mapOpen = true;
+        mapMode = 'surface';
+      } else if (activeMenuBtn === 'pauseControlsBtn') {
+        controlsOpen = true;
+      }
+    },
+    closeControls() {
+      if (!controlsOpen) return false;
+      controlsOpen = false;
+      return true;
+    },
+  };
+  const ui = {
+    panel,
+    get mapMode() { return mapMode; },
+    setMapMode(next) { mapMode = next; },
+    hasOpenModal: () => mapOpen,
+    togglePanel(on) { hubOpen = Boolean(on); panel.hidden = !hubOpen; },
+    flash() {},
+  };
+  const input = new GamepadInput({
+    controls: { pad: null, mode: 'walk', _look() {} },
+    menu,
+    ui,
+    onPause(on) { pauseOpen = Boolean(on); },
+    onCommandMenu(tab) { hubTab = tab; hubOpen = true; panel.hidden = false; },
+    onActive() {},
+    arcade: null,
+  });
+  input._key = (type, code) => {
+    if (type === 'keydown' && code === 'Escape' && mapOpen) mapOpen = false;
+  };
+  const hold = (...ns) => { state.buttons = Array.from({ length: 18 }, (_, i) => ({ pressed: ns.includes(i), value: 0 })); };
+  const stick = (...a) => { state.axes = a; xboxPad.axes = a; };
+  const step = (dt = 0.016) => withNavigator(() => [xboxPad], () => input.update(dt));
+
+  // 1. Xbox Menu button (9) opens Command Hub on Settings tab.
+  hold(9); step(); hold(); step();
+  assert.equal(input.profile, 'xbox', 'Xbox pad profile is detected');
+  assert.equal(hubOpen, true, 'Xbox Menu opens Command Hub');
+  assert.equal(hubTab, 'settings');
+
+  // 2. Focus #hubPauseMenuBtn and press A (0) -> opens Pause Menu.
+  hubPauseBtn.focus();
+  hold(0); step(); hold(); step();
+  assert.equal(hubOpen, false, 'activating Pause & Title Menu closes Command Hub');
+  assert.equal(pauseOpen, true, 'activating Pause & Title Menu opens Pause Menu');
+
+  // 3. Activate Pause Maps with A (0) -> opens #mapModal, B (1) closes it.
+  activeMenuBtn = 'pauseMap';
+  hold(0); step(); hold(); step();
+  assert.equal(pauseOpen, false, 'Pause Maps closes Pause Menu');
+  assert.equal(mapOpen, true, 'Pause Maps opens #mapModal');
+  hold(1); step(); hold(); step();
+  assert.equal(mapOpen, false, 'Xbox B closes #mapModal');
+
+  // 4. Hub -> Pause -> Controls: open Controls drawer, right-stick scroll, B backs out to Pause, second B resumes.
+  hold(9); step(); hold(); step();
+  hubPauseBtn.focus();
+  hold(0); step(); hold(); step();
+  assert.equal(pauseOpen, true);
+  hold(13); step(); hold(); step(); // D-pad down moves focus to pauseControlsBtn
+  hold(0); step(); hold(); step(); // A opens Pause Controls
+  assert.equal(controlsOpen, true, 'Pause Controls drawer opens via Xbox A');
+  stick(0, 0, 0, 1); step(0.5); stick(0, 0, 0, 0);
+  assert.ok(pauseControls.scrollTop > 0, 'Xbox right stick scrolls #pauseControls');
+  hold(1); step(); hold(); step();
+  assert.equal(controlsOpen, false, 'first Xbox B closes Controls drawer');
+  assert.equal(pauseOpen, true, 'first Xbox B keeps Pause Menu open');
+  hold(1); step(); hold(); step();
+  assert.equal(pauseOpen, false, 'second Xbox B resumes gameplay');
 }
 console.log('gamepad tests passed');
