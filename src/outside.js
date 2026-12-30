@@ -518,67 +518,23 @@ function mergeStaticMeshes(root, pinned, { registry = null, exclude = null, quad
   }
 }
 
-// Bakes static, opaque, untextured flat MeshToonMaterial meshes across
-// stationary landmarks into vertex-colored geometry partitioned into 4 spatial
-// quadrants (matching the mesaBins pattern) so frustum culling stays effective.
-function mergeFlatToonByQuadrant(group, roots, pinned, excludedMaterials, vertexMat, keepGeometries = null) {
-  if (!vertexMat) return;
-  group.updateMatrixWorld(true);
-  const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
-  const bins = new Map();
-  const m = new THREE.Matrix4();
-  const pos = new THREE.Vector3();
-  const seen = new Set();
-
-  for (const root of roots) {
-    root.traverse((o) => {
-      if (seen.has(o)) return;
-      seen.add(o);
-      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
-      if (o.children.length || !isFixedPart(o, group, pinned)) return;
-      if (!isFlatVertexColorCandidate(o, excludedMaterials)) return;
-      m.multiplyMatrices(toGroup, o.matrixWorld);
-      pos.setFromMatrixPosition(m);
-      const q = (pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0);
-      const layout = attributeLayout(o.geometry);
-      const key = `${q}|${o.layers.mask}|${o.renderOrder}|${o.geometry.index ? 'i' : 'n'}|${layout}`;
-      if (!bins.has(key)) bins.set(key, []);
-      bins.get(key).push(o);
-    });
-  }
-
-  for (const list of bins.values()) {
-    if (list.length < 1) continue;
-    const baked = list.map((o) => {
-      m.multiplyMatrices(toGroup, o.matrixWorld);
-      const g = o.geometry.clone().applyMatrix4(m);
-      const count = g.attributes.position.count;
-      const c = o.material.color;
-      const colors = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) {
-        colors[i * 3] = c.r;
-        colors[i * 3 + 1] = c.g;
-        colors[i * 3 + 2] = c.b;
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      return g;
-    });
-    const merged = mergeGeometries(baked);
-    for (const g of baked) g.dispose();
-    if (!merged) continue;
-    removeParts(group, list, keepGeometries);
-    merged.computeBoundingSphere();
-    const mesh = new THREE.Mesh(merged, vertexMat);
-    mesh.layers.mask = list[0].layers.mask;
-    mesh.renderOrder = list[0].renderOrder;
-    group.add(mesh);
-  }
-}
-
-// Bakes static, opaque, untextured emissive MeshToonMaterial meshes across
-// stationary landmarks into vertex-colored + vertex-emissive (`aEmissive`)
-// geometry partitioned into 4 spatial quadrants so frustum culling stays effective.
-function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, baseVertexMat, keepGeometries = null, sharedEmissiveVertexMat = null) {
+// Bakes static, opaque, untextured MeshToonMaterial meshes across stationary
+// landmarks into vertex-colored (and optionally vertex-emissive `aEmissive`)
+// geometry partitioned into 4 spatial quadrants (matching the mesaBins pattern)
+// so frustum culling stays effective.
+function mergeToonByQuadrant(
+  group,
+  roots,
+  pinned,
+  excludedMaterials,
+  baseVertexMat,
+  {
+    keepGeometries = null,
+    isCandidate,
+    bakeEmissive = false,
+    resolveMaterial = (base) => base,
+  } = {},
+) {
   if (!baseVertexMat) return null;
   group.updateMatrixWorld(true);
   const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
@@ -593,7 +549,7 @@ function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, ba
       seen.add(o);
       if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material)) return;
       if (o.children.length || !isFixedPart(o, group, pinned)) return;
-      if (!isEmissiveVertexColorCandidate(o, excludedMaterials)) return;
+      if (!isCandidate(o, excludedMaterials)) return;
       m.multiplyMatrices(toGroup, o.matrixWorld);
       pos.setFromMatrixPosition(m);
       const q = (pos.x >= 0 ? 1 : 0) + (pos.z >= 0 ? 2 : 0);
@@ -605,7 +561,8 @@ function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, ba
   }
 
   if (!bins.size) return null;
-  const emissiveVertexMat = sharedEmissiveVertexMat ?? createEmissiveVertexMaterial(baseVertexMat);
+  const targetMat = resolveMaterial(baseVertexMat);
+  if (!targetMat) return null;
 
   for (const list of bins.values()) {
     if (list.length < 1) continue;
@@ -614,22 +571,32 @@ function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, ba
       const g = o.geometry.clone().applyMatrix4(m);
       const count = g.attributes.position.count;
       const c = o.material.color;
-      const e = o.material.emissive;
-      const ei = o.material.emissiveIntensity ?? 1;
-      const er = e.r * ei, eg = e.g * ei, eb = e.b * ei;
       const colors = new Float32Array(count * 3);
-      const emissives = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) {
-        const j = i * 3;
-        colors[j] = c.r;
-        colors[j + 1] = c.g;
-        colors[j + 2] = c.b;
-        emissives[j] = er;
-        emissives[j + 1] = eg;
-        emissives[j + 2] = eb;
+      if (bakeEmissive) {
+        const e = o.material.emissive;
+        const ei = o.material.emissiveIntensity ?? 1;
+        const er = e.r * ei, eg = e.g * ei, eb = e.b * ei;
+        const emissives = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          const j = i * 3;
+          colors[j] = c.r;
+          colors[j + 1] = c.g;
+          colors[j + 2] = c.b;
+          emissives[j] = er;
+          emissives[j + 1] = eg;
+          emissives[j + 2] = eb;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        g.setAttribute('aEmissive', new THREE.BufferAttribute(emissives, 3));
+      } else {
+        for (let i = 0; i < count; i++) {
+          const j = i * 3;
+          colors[j] = c.r;
+          colors[j + 1] = c.g;
+          colors[j + 2] = c.b;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      g.setAttribute('aEmissive', new THREE.BufferAttribute(emissives, 3));
       return g;
     });
     const merged = mergeGeometries(baked);
@@ -637,12 +604,12 @@ function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, ba
     if (!merged) continue;
     removeParts(group, list, keepGeometries);
     merged.computeBoundingSphere();
-    const mesh = new THREE.Mesh(merged, emissiveVertexMat);
+    const mesh = new THREE.Mesh(merged, targetMat);
     mesh.layers.mask = list[0].layers.mask;
     mesh.renderOrder = list[0].renderOrder;
     group.add(mesh);
   }
-  return emissiveVertexMat;
+  return targetMat;
 }
 
 // Collapses static ink and static meshes across landmarks into merged draw
@@ -772,9 +739,17 @@ function mergeLandmarks(parts, api, { group = null, mats = null, animatedMateria
     if (mats?.mesaVertex) skipMaterials.add(mats.mesaVertex);
 
     // 1. Bake static opaque untextured flat MeshToonMaterial meshes into 4 quadrant bins.
-    mergeFlatToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries);
+    mergeToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, {
+      keepGeometries,
+      isCandidate: isFlatVertexColorCandidate,
+    });
     // 2. Bake static opaque untextured emissive MeshToonMaterial meshes into 4 quadrant bins.
-    const emissiveVertexMat = mergeEmissiveToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries, vertexEmissiveMat);
+    const emissiveVertexMat = mergeToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, {
+      keepGeometries,
+      isCandidate: isEmissiveVertexColorCandidate,
+      bakeEmissive: true,
+      resolveMaterial: (base) => vertexEmissiveMat ?? createEmissiveVertexMaterial(base),
+    });
     if (emissiveVertexMat) {
       excludedMaterials.add(emissiveVertexMat);
       skipMaterials.add(emissiveVertexMat);
