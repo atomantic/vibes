@@ -242,9 +242,25 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     out.mode = sr.mode;
     out.summary = document.getElementById('summary').textContent;
     out.title = document.getElementById('raceTitle').textContent;
+    out.nextHidden = document.getElementById('nextCourse').hidden;
+    out.nextText = document.getElementById('nextCourse').textContent;
     out.panelShown = !sr.panel.hidden && !document.getElementById('medalReport').hidden;
     out.stored = localStorage.getItem('solistation-kite-v1-0');
     out.time = sr.run.time;
+    // KeyR restarts from finish mode, and KeyR restarts from paused mode.
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    out.restartFromFinish = sr.mode === 'race' && sr.index === 0;
+    key('keydown', 'Escape'); key('keyup', 'Escape');
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    out.restartFromPaused = sr.mode === 'race' && sr.index === 0;
+    // Return to finish, then verify Change course focuses the next course card, and KeyN launches it.
+    sr.show('finish');
+    document.getElementById('routes').click();
+    out.pickerFocusNext = sr.mode === 'select' && document.activeElement === sr.cards[1].card;
+    sr.start(0);
+    sr.show('finish');
+    key('keydown', 'KeyN'); key('keyup', 'KeyN');
+    out.nextFromKeyN = sr.mode === 'race' && sr.index === 1;
     // Replay with the line held right so the pilot leaves the best run's path and the ghost shows.
     sr.start(0);
     out.ghostLoaded = Array.isArray(sr.best[0]?.samples) && sr.best[0].samples.length > 1;
@@ -260,7 +276,12 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
   try { pb = JSON.parse(life.stored); } catch { /* reported below */ }
   check('Sky Run: countdown elapses before the clock runs', life.countdown > 0 && life.countdownSteps > 1, `${life.countdownSteps} steps`);
   check('Sky Run: Escape pauses and Resume continues', life.paused && life.resumeShown && life.frozen && life.resumed);
-  check('Sky Run: flight reaches the finish report', life.mode === 'finish' && life.panelShown && life.title === 'Finish' && /gates cleared/.test(life.summary), `${life.finishSteps} steps, ${life.summary}`);
+  check('Sky Run: flight reaches the finish report',
+    life.mode === 'finish' && life.panelShown && /^(New Personal Best|Gold Earned|Silver Earned|Bronze Earned|Course Complete)$/.test(life.title) && /gates cleared/.test(life.summary),
+    `${life.finishSteps} steps, title=${life.title}, ${life.summary}`);
+  check('Sky Run: finish screen offers next course, KeyR restarts, KeyN advances, and picker focuses next card',
+    !life.nextHidden && life.nextText.includes(`Next course: ${COURSES[1].name}`) && life.restartFromFinish && life.restartFromPaused && life.pickerFocusNext && life.nextFromKeyN,
+    JSON.stringify({ nextHidden: life.nextHidden, nextText: life.nextText, restartFromFinish: life.restartFromFinish, restartFromPaused: life.restartFromPaused, pickerFocusNext: life.pickerFocusNext, nextFromKeyN: life.nextFromKeyN }));
   check('Sky Run: personal best persists to solistation-kite-v1-0',
     pb && Number.isFinite(pb.time) && pb.time > 0 && Array.isArray(pb.samples) && pb.samples.length > 1 && Math.abs(pb.time - life.time) < 1e-9,
     pb ? `${pb.time.toFixed(2)}s, ${pb.samples.length} samples` : 'missing');

@@ -1777,6 +1777,34 @@ body.title-open .fps {
 .launch:hover { background: var(--surface-3); border-color: var(--cyan); transform: translateX(4px); }
 .launch.accent:hover { background: #b4f8ff; border-color: #b4f8ff; }
 .launch.danger { background: rgba(154, 34, 68, 0.9); border-color: var(--danger); color: var(--text-strong); }
+.flight .launch .launch-label {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flight .launch .launch-kbd {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--text-muted, #bac9cc);
+  font: 600 11px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.flight .launch.accent .launch-kbd {
+  background: rgba(0, 31, 36, 0.16);
+  border-color: rgba(0, 31, 36, 0.28);
+  color: var(--ink);
+}
 .utilities { gap: clamp(12px, 3vw, 25px); flex-wrap: wrap; margin-top: 26px; }
 .utilities :is(button, a) { gap: 8px; font: 550 14px var(--font-sans); color: var(--text); transition: color 140ms ease; }
 .utilities a { color: var(--text); text-decoration: none; }
@@ -2150,6 +2178,9 @@ body.racing #titleScreen { display:none; }
 }
 .flight.station-console .race-menu:not(.picking) {
   width: min(560px, 92vw);
+}
+.flight.station-console .race-menu:not(.picking) h2 {
+  font-size: clamp(28px, 3.6vw, 48px);
 }
 .arcade-console-bar {
   display: flex;
