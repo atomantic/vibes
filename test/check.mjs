@@ -1591,6 +1591,65 @@ await withFixture(
       extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error in "Run check"')),
       `expected single-line run: bash error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
     );
+
+    // Stage workflow edits with indexed/bracketed untrusted expressions, whole-event reads, and dynamic parent reads -> fails
+    const stagedExprWorkflow = [
+      'name: Staged Untrusted Expr',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Indexed and parent reads',
+      '        run: |',
+      "          echo \"${{ github['event']['pull_request']['title'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['ref'] }}\"",
+      '          echo "${{ github.event.pull_request }}"',
+      '          echo "${{ toJSON(github.event) }}"',
+      '          echo "${{ github.event.pull_request[matrix.field] }}"',
+      '',
+    ].join('\n');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'triage.yml'), stagedExprWorkflow);
+    assert.equal(g(['reset', 'HEAD', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['checkout', '--', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['add', '.github/workflows/triage.yml']).status, 0);
+    const stagedExprErrs = await checkStagedFiles({ cwd: gitRoot });
+    for (const expectedExpr of [
+      'github.event.pull_request.title',
+      'github.event.pull_request.head.ref',
+      'github.event.pull_request',
+      'github.event',
+      'github.event.pull_request[matrix.field]',
+    ]) {
+      assert.ok(
+        stagedExprErrs.some((e) => e.includes('.github/workflows/triage.yml') && e.includes(`untrusted GitHub expression "${expectedExpr}"`)),
+        `expected staged untrusted expression "${expectedExpr}", got:\n${stagedExprErrs.join('\n')}`,
+      );
+    }
+
+    // Stage workflow with standalone quoted strings and safe indexed contexts -> 0 errors
+    const stagedSafeExprWorkflow = [
+      'name: Staged Safe Expr',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Safe quoted and indexed',
+      '        run: |',
+      "          echo \"${{ 'github.event.pull_request.title' }}\"",
+      "          echo \"${{ github['sha'] }}\"",
+      "          echo \"${{ github['event']['pull_request']['number'] }}\"",
+      '',
+    ].join('\n');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'triage.yml'), stagedSafeExprWorkflow);
+    assert.equal(g(['add', '.github/workflows/triage.yml']).status, 0);
+    const stagedSafeErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.deepEqual(stagedSafeErrs, [], `expected 0 errors for safe staged expressions, got:\n${stagedSafeErrs.join('\n')}`);
   } finally {
     rmSync(gitRoot, { recursive: true, force: true });
   }
@@ -1684,6 +1743,25 @@ await withFixture(
       '          echo "${{ github.event.discussion.title }}"',
       '          echo "${{ github.event.commits[0].message }}"',
       '          echo "${{ github.event.head_commit.message }}"',
+      '      - name: Indexed and parent reads',
+      '        run: |',
+      "          echo \"${{ github['event']['pull_request']['title'] }}\"",
+      "          echo \"${{ github.event.pull_request['title'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['ref'] }}\"",
+      "          echo \"${{ github['head_ref'] }}\"",
+      "          echo \"${{ github['event']['commits'][0]['message'] }}\"",
+      "          echo \"${{ GitHub[ 'Event' ].pull_request[ 'body' ] }}\"",
+      '          echo "${{ github.event.pull_request }}"',
+      '          echo "${{ toJSON(github.event) }}"',
+      '          echo "${{ toJSON(github) }}"',
+      "          echo \"${{ github['event']['pull_request']['head'] }}\"",
+      '          echo "${{ github.event.workflow_run }}"',
+      '          echo "${{ github.event[matrix.field] }}"',
+      '          echo "${{ github.event.pull_request[inputs.prop] }}"',
+      '          echo "${{ github.event.pull_request.* }}"',
+      '          echo "${{ github[matrix.key] }}"',
+      "          echo \"${{ vars[github.event.pull_request['title']] }}\"",
+      "          echo \"${{ format('}} {0}', github.event.pull_request['title']) }}\"",
       '',
     ].join('\n'),
     '.github/workflows/safe-expr-and-env.yml': [
@@ -1711,6 +1789,14 @@ await withFixture(
       '          echo "${{ runner.temp }}"',
       '          echo "${{ steps.build.outputs.url }}"',
       '          echo "${{ github.event.pull_request.number }}"',
+      "          echo \"${{ github['sha'] }}\"",
+      "          echo \"${{ github['event']['pull_request']['number'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['sha'] }}\"",
+      "          echo \"${{ github.event['action'] }}\"",
+      "          echo \"${{ 'github.event.pull_request.title' }}\"",
+      "          echo \"${{ format('github.event.pull_request.title={0}', github.sha) }}\"",
+      "          echo \"${{ format('}} {0}', github['sha']) }}\"",
+      '          echo "${{ matrix.github.event.pull_request.title }}"',
       '',
     ].join('\n'),
   },
@@ -1728,6 +1814,23 @@ await withFixture(
       { line: 21, ctx: 'github.event.discussion.title', step: 'Multi-line untrusted' },
       { line: 22, ctx: 'github.event.commits[0].message', step: 'Multi-line untrusted' },
       { line: 23, ctx: 'github.event.head_commit.message', step: 'Multi-line untrusted' },
+      { line: 26, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 27, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 28, ctx: 'github.event.pull_request.head.ref', step: 'Indexed and parent reads' },
+      { line: 29, ctx: 'github.head_ref', step: 'Indexed and parent reads' },
+      { line: 30, ctx: 'github.event.commits[0].message', step: 'Indexed and parent reads' },
+      { line: 31, ctx: 'GitHub.Event.pull_request.body', step: 'Indexed and parent reads' },
+      { line: 32, ctx: 'github.event.pull_request', step: 'Indexed and parent reads' },
+      { line: 33, ctx: 'github.event', step: 'Indexed and parent reads' },
+      { line: 34, ctx: 'github', step: 'Indexed and parent reads' },
+      { line: 35, ctx: 'github.event.pull_request.head', step: 'Indexed and parent reads' },
+      { line: 36, ctx: 'github.event.workflow_run', step: 'Indexed and parent reads' },
+      { line: 37, ctx: 'github.event[matrix.field]', step: 'Indexed and parent reads' },
+      { line: 38, ctx: 'github.event.pull_request[inputs.prop]', step: 'Indexed and parent reads' },
+      { line: 39, ctx: 'github.event.pull_request.*', step: 'Indexed and parent reads' },
+      { line: 40, ctx: 'github[matrix.key]', step: 'Indexed and parent reads' },
+      { line: 41, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 42, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
     ];
     assert.equal(
       untrustedErrs.length,

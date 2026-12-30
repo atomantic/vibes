@@ -1209,7 +1209,24 @@ const WORKFLOW_PERMISSION_SCOPES = new Set([
 ]);
 const WORKFLOW_PERMISSION_LEVELS = new Set(['read', 'write', 'none']);
 const WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS = new Set(['read', 'none']);
-const UNTRUSTED_WORKFLOW_EXPR_RE = /\b(github\.(?:head_ref|event\.(?:issue|comment|review|review_comment|discussion|commits|head_commit|pages|pull_request\.(?:title|body|head\.(?:ref|label|repo\.default_branch))|workflow_run\.(?:head_branch|head_commit)))(?![A-Za-z0-9_-])(?:\.[A-Za-z0-9_*-]+|\[[^\]]*\])*)/gi;
+const UNTRUSTED_WORKFLOW_CONTEXT_PATHS = [
+  ['github', 'head_ref'],
+  ['github', 'event', 'issue'],
+  ['github', 'event', 'comment'],
+  ['github', 'event', 'review'],
+  ['github', 'event', 'review_comment'],
+  ['github', 'event', 'discussion'],
+  ['github', 'event', 'commits'],
+  ['github', 'event', 'head_commit'],
+  ['github', 'event', 'pages'],
+  ['github', 'event', 'pull_request', 'title'],
+  ['github', 'event', 'pull_request', 'body'],
+  ['github', 'event', 'pull_request', 'head', 'ref'],
+  ['github', 'event', 'pull_request', 'head', 'label'],
+  ['github', 'event', 'pull_request', 'head', 'repo', 'default_branch'],
+  ['github', 'event', 'workflow_run', 'head_branch'],
+  ['github', 'event', 'workflow_run', 'head_commit'],
+];
 
 function isValidLocalActionUses(ref) {
   if (!LOCAL_ACTION_USES_RE.test(ref)) return false;
@@ -1980,18 +1997,243 @@ function extractFreshnessCasePatterns(script) {
   return patterns;
 }
 
+function extractGithubExpressions(script) {
+  const expressions = [];
+  let i = 0;
+  while (i < script.length) {
+    const start = script.indexOf('${{', i);
+    if (start === -1) break;
+    let j = start + 3;
+    let closed = false;
+    while (j < script.length) {
+      if (script[j] === "'") {
+        j++;
+        while (j < script.length) {
+          if (script[j] === "'") {
+            if (script[j + 1] === "'") {
+              j += 2;
+              continue;
+            }
+            j++;
+            break;
+          }
+          j++;
+        }
+        continue;
+      }
+      if (script[j] === '}' && script[j + 1] === '}') {
+        expressions.push({ body: script.slice(start + 3, j), index: start });
+        i = j + 2;
+        closed = true;
+        break;
+      }
+      j++;
+    }
+    if (!closed) break;
+  }
+  return expressions;
+}
+
+function tokenizeGithubExpression(expr) {
+  const tokens = [];
+  let i = 0;
+  const n = expr.length;
+  while (i < n) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      const start = i;
+      i++;
+      let value = '';
+      while (i < n) {
+        if (expr[i] === "'") {
+          if (expr[i + 1] === "'") {
+            value += "'";
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        value += expr[i];
+        i++;
+      }
+      tokens.push({ type: 'string', value, raw: expr.slice(start, i), start, end: i });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[A-Za-z0-9_-]/.test(expr[i])) i++;
+      const value = expr.slice(start, i);
+      tokens.push({ type: 'ident', value, raw: value, start, end: i });
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      if (ch === '0' && (expr[i + 1] === 'x' || expr[i + 1] === 'X')) {
+        i += 2;
+        while (i < n && /[0-9a-fA-F]/.test(expr[i])) i++;
+      } else {
+        while (i < n && /[0-9]/.test(expr[i])) i++;
+        if (expr[i] === '.' && /[0-9]/.test(expr[i + 1] || '')) {
+          i++;
+          while (i < n && /[0-9]/.test(expr[i])) i++;
+        }
+        if ((expr[i] === 'e' || expr[i] === 'E') && /^[+-]?[0-9]/.test(expr.slice(i + 1, i + 3))) {
+          i++;
+          if (expr[i] === '+' || expr[i] === '-') i++;
+          while (i < n && /[0-9]/.test(expr[i])) i++;
+        }
+      }
+      const value = expr.slice(start, i);
+      tokens.push({ type: 'number', value, raw: value, start, end: i });
+      continue;
+    }
+    const two = expr.slice(i, i + 2);
+    if (two === '&&' || two === '||' || two === '==' || two === '!=' || two === '<=' || two === '>=') {
+      tokens.push({ type: 'punct', value: two, raw: two, start: i, end: i + 2 });
+      i += 2;
+      continue;
+    }
+    tokens.push({ type: 'punct', value: ch, raw: ch, start: i, end: i + 1 });
+    i++;
+  }
+  return tokens;
+}
+
+function isUntrustedContextChain(segments) {
+  if (segments.length === 0 || segments[0].kind !== 'prop') return false;
+  for (const target of UNTRUSTED_WORKFLOW_CONTEXT_PATHS) {
+    let matched = true;
+    for (let i = 0; i < target.length; i++) {
+      if (i >= segments.length) {
+        // Reading a parent object (e.g. `github`, `github.event`, `github.event.pull_request`)
+        // exposes untrusted descendants (for instance via `toJSON(github.event)`).
+        return true;
+      }
+      const seg = segments[i];
+      if (seg.kind === 'dynamic' || seg.kind === 'wildcard') {
+        // Dynamic index (`github.event[key]`) or wildcard (`github.event.*`) on a parent
+        // object can evaluate to untrusted descendants.
+        return true;
+      }
+      if (seg.kind !== 'prop' || seg.value.toLowerCase() !== target[i]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+function formatContextChain(segments) {
+  let out = '';
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (i === 0) {
+      out += seg.value;
+    } else if (seg.kind === 'prop') {
+      if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(seg.value)) {
+        out += `.${seg.value}`;
+      } else {
+        out += `['${seg.value.replace(/'/g, "''")}']`;
+      }
+    } else if (seg.kind === 'index') {
+      out += `[${seg.value}]`;
+    } else if (seg.kind === 'wildcard') {
+      out += '.*';
+    } else if (seg.kind === 'dynamic') {
+      out += `[${seg.raw}]`;
+    }
+  }
+  return out;
+}
+
+function collectUntrustedChainsFromTokens(tokens, expr, out) {
+  let i = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    if (tok.type !== 'ident') {
+      i++;
+      continue;
+    }
+    // Function call (e.g. `toJSON(...)`, `format(...)`): skip function name and inspect arguments.
+    if (tokens[i + 1]?.type === 'punct' && tokens[i + 1].value === '(') {
+      i++;
+      continue;
+    }
+
+    const segments = [{ kind: 'prop', value: tok.value }];
+    i++;
+
+    while (i < tokens.length) {
+      const next = tokens[i];
+      if (next.type === 'punct' && next.value === '.') {
+        const after = tokens[i + 1];
+        if (after && after.type === 'ident') {
+          segments.push({ kind: 'prop', value: after.value });
+          i += 2;
+          continue;
+        }
+        if (after && after.type === 'punct' && after.value === '*') {
+          segments.push({ kind: 'wildcard' });
+          i += 2;
+          continue;
+        }
+        break;
+      }
+
+      if (next.type === 'punct' && next.value === '[') {
+        let depth = 1;
+        let j = i + 1;
+        while (j < tokens.length && depth > 0) {
+          if (tokens[j].type === 'punct' && tokens[j].value === '[') depth++;
+          else if (tokens[j].type === 'punct' && tokens[j].value === ']') depth--;
+          if (depth > 0) j++;
+        }
+        const innerTokens = tokens.slice(i + 1, j);
+        const closed = j < tokens.length && tokens[j].type === 'punct' && tokens[j].value === ']';
+        if (closed && innerTokens.length === 1 && innerTokens[0].type === 'string') {
+          segments.push({ kind: 'prop', value: innerTokens[0].value });
+        } else if (closed && innerTokens.length === 1 && innerTokens[0].type === 'number') {
+          segments.push({ kind: 'index', value: innerTokens[0].value });
+        } else {
+          const rawStart = innerTokens.length > 0 ? innerTokens[0].start : next.end;
+          const rawEnd = innerTokens.length > 0 ? innerTokens[innerTokens.length - 1].end : next.end;
+          const rawInner = expr.slice(rawStart, rawEnd).trim();
+          segments.push({ kind: 'dynamic', raw: rawInner || '...' });
+          if (innerTokens.length > 0) {
+            collectUntrustedChainsFromTokens(innerTokens, expr, out);
+          }
+        }
+        i = closed ? j + 1 : j;
+        continue;
+      }
+
+      break;
+    }
+
+    if (isUntrustedContextChain(segments)) {
+      out.push(formatContextChain(segments));
+    }
+  }
+}
+
 function findUntrustedRunExpressions(script, baseLine) {
   const findings = [];
-  const exprRe = /\$\{\{([\s\S]*?)\}\}/g;
-  for (const match of script.matchAll(exprRe)) {
-    const body = match[1];
-    const lineOffset = (script.slice(0, match.index).match(/\n/g) || []).length;
+  for (const { body, index } of extractGithubExpressions(script)) {
+    const lineOffset = (script.slice(0, index).match(/\n/g) || []).length;
     const exprLine = baseLine + lineOffset;
-    // Strip single-quoted GitHub expression string literals before inspecting context references
-    const strippedBody = body.replace(/'(?:''|[^'])*'/g, "''");
+    const tokens = tokenizeGithubExpression(body);
+    const matched = [];
+    collectUntrustedChainsFromTokens(tokens, body, matched);
     const seen = new Set();
-    for (const ctxMatch of strippedBody.matchAll(UNTRUSTED_WORKFLOW_EXPR_RE)) {
-      const expr = ctxMatch[1];
+    for (const expr of matched) {
       const key = expr.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -2080,10 +2322,19 @@ function validateWorkflowPermissions(permEntry, { level, jobId, absFile, onFail 
 }
 
 function neutralizeGithubExpressions(script) {
-  return script.replace(/\$\{\{[\s\S]*?\}\}/g, (match) => {
-    const newlines = (match.match(/\n/g) || []).length;
-    return `__GHA_EXPR__${'\n'.repeat(newlines)}`;
-  });
+  const expressions = extractGithubExpressions(script);
+  if (expressions.length === 0) return script;
+  let out = '';
+  let lastEnd = 0;
+  for (const expr of expressions) {
+    const end = expr.index + 3 + expr.body.length + 2;
+    out += script.slice(lastEnd, expr.index);
+    const newlines = (expr.body.match(/\n/g) || []).length;
+    out += `__GHA_EXPR__${'\n'.repeat(newlines)}`;
+    lastEnd = end;
+  }
+  out += script.slice(lastEnd);
+  return out;
 }
 
 function getEffectiveShellName(stepNode, jobNode, rootNode) {
