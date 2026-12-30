@@ -26,6 +26,24 @@ const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 const toMap = (x, z) => [((x - VIEW.x) / (VIEW.half * 2) + 0.5) * SIZE, ((z - VIEW.z) / (VIEW.half * 2) + 0.5) * SIZE];
 const bearings = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
+function membershipBits(items, hasFn) {
+  if (!items?.length) return '0';
+  let out = '';
+  let word = 0;
+  let bit = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (hasFn(items[i])) word |= (1 << bit);
+    bit++;
+    if (bit === 30) {
+      out += `${word.toString(36)}.`;
+      word = 0;
+      bit = 0;
+    }
+  }
+  if (bit > 0 || !out) out += word.toString(36);
+  return out;
+}
+
 export class WorldMap {
   constructor({ canvas, songsEl, trailEl, readout, outside, ground, onPin }) {
     this.canvas = canvas;
@@ -44,6 +62,7 @@ export class WorldMap {
     this.spots = [];
     this.trailLabels = [];
     this._width = 0;
+    this._sizeStale = false;
     this._lastDrawSig = null;
     this._textWidthCache = new Map();
     // Canvas spots keep their normal landmark IDs while the session pin
@@ -90,7 +109,14 @@ export class WorldMap {
       });
       this._resizeObserver.observe(canvas);
     } else {
-      this._width = canvas.clientWidth || 0;
+      this._syncFallbackWidth();
+      this._onWindowResize = () => {
+        this._sizeStale = true;
+        if (this._syncFallbackWidth() && this._frame) this.draw(this._frame);
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener?.('resize', this._onWindowResize);
+      }
     }
     const hit = (e) => {
       const r = canvas.getBoundingClientRect();
@@ -127,6 +153,19 @@ export class WorldMap {
     return this._width ? SIZE / this._width : 1;
   }
 
+  _syncFallbackWidth() {
+    if (!this.canvas || this._resizeObserver) return false;
+    const w = this.canvas.clientWidth || 0;
+    if (w > 0) {
+      const changed = w !== this._width;
+      this._width = w;
+      this._sizeStale = false;
+      return changed;
+    }
+    this._sizeStale = true;
+    return false;
+  }
+
   _measureText(font, text) {
     let byText = this._textWidthCache.get(font);
     if (!byText) {
@@ -145,10 +184,15 @@ export class WorldMap {
 
   _frameSignature(frame) {
     const { player, yaw, rover, shuttle, codex, herd, flock, warren, leviathan, wardens } = frame;
+    const crystalBits = membershipBits(this.outside.crystals, (c) => codex.crystals.has(c.index));
+    const milestoneBits = membershipBits(this.outside.landmarks, (lm) => codex.milestones.has(lm.milestone));
+    const gearBits = membershipBits(LOCKERS, (l) => codex.gear.has(l.gear));
+    const cacheBits = membershipBits(PODS, (p) => codex.caches.has(p.id));
+    const songBits = membershipBits(SONGS, (s) => codex.songs.has(s.id));
     let sig = `${Math.round(player.x * 4)},${Math.round(player.z * 4)},${Math.round((yaw || 0) * 100)}`
       + `|${rover ? `${Math.round(rover.x * 4)},${Math.round(rover.z * 4)}` : ''}`
       + `|${shuttle ? `${Math.round(shuttle.x * 4)},${Math.round(shuttle.z * 4)},${shuttle.y < 300 ? 1 : 0}` : ''}`
-      + `|${codex.crystals.size},${codex.milestones.size},${codex.gear.size},${codex.caches.size},${codex.songs.size}`
+      + `|${crystalBits},${milestoneBits},${gearBits},${cacheBits},${songBits},${codex.songs.size}`
       + `,${codex.milestones.has('monolith') ? 1 : 0}${codex.milestones.has('observatory') ? 1 : 0}${codex.milestones.has('leviathan') ? 1 : 0}`
       + `|${frame.pinned || ''}|${this.hover || ''}|${this._width}`;
     if (wardens?.sites?.length) {
@@ -264,6 +308,9 @@ export class WorldMap {
     const { player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens } = frame;
     const pinned = frame.pinned?.replace(/^trail:/, 'lm:');
     this._frame = frame;
+    if (!this._resizeObserver && (this._sizeStale || this._width <= 0)) {
+      this._syncFallbackWidth();
+    }
     const sig = this._frameSignature(frame);
     if (this.relief && sig === this._lastDrawSig) return;
     this._lastDrawSig = sig;

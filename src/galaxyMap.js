@@ -78,10 +78,17 @@ export class GalaxyMap {
     this._drag = null;
     this._cssWidth = 0;
     this._cssHeight = 0;
+    this._sizeStale = false;
     this._dirty = true;
     this._idleAcc = 0;
+    this._lastDpr = null;
     this._lastHoveredId = null;
     this._lastCurrentSystemId = this.currentSystemId;
+    this._lastView = this.view;
+    this._lastFilter = this.filter;
+    this._lastSelectedId = this.selectedId;
+    this._lastVisitedMask = null;
+    this._lastVisitedSize = null;
     this._lastShipAltNorm = null;
     this._bgCache = null;
     this._textWidthCache = new Map();
@@ -147,11 +154,43 @@ export class GalaxyMap {
         });
         this._resizeObserver.observe(canvas);
       } else {
-        this._cssWidth = canvas.clientWidth || 0;
-        this._cssHeight = canvas.clientHeight || 0;
+        this._syncFallbackSize();
+        this._onWindowResize = () => {
+          this._sizeStale = true;
+          this._syncFallbackSize();
+        };
+        if (typeof window !== 'undefined') {
+          window.addEventListener?.('resize', this._onWindowResize);
+        }
       }
       this._bindInput(canvas);
     }
+  }
+
+  _syncFallbackSize() {
+    if (!this.canvas || this._resizeObserver) return;
+    const w = this.canvas.clientWidth || 0;
+    const h = this.canvas.clientHeight || 0;
+    if (w > 0 && h > 0) {
+      if (w !== this._cssWidth || h !== this._cssHeight) {
+        this._cssWidth = w;
+        this._cssHeight = h;
+        this._dirty = true;
+      }
+      this._sizeStale = false;
+    } else {
+      this._sizeStale = true;
+    }
+  }
+
+  _visitedMask() {
+    const vs = this.visitedSystems;
+    if (!vs) return 0;
+    let mask = 0;
+    for (let i = 0; i < STAR_SYSTEMS.length; i++) {
+      if (vs.has(STAR_SYSTEMS[i].id)) mask |= (1 << i);
+    }
+    return mask;
   }
 
   _bindInput(canvas) {
@@ -438,6 +477,9 @@ export class GalaxyMap {
   }
 
   render(dt = 0.016, { shipPos = null } = {}) {
+    if (!this._resizeObserver && (this._sizeStale || this._cssWidth <= 0 || this._cssHeight <= 0)) {
+      this._syncFallbackSize();
+    }
     if (this._motionQuery) {
       const next = Boolean(this._motionQuery.matches);
       if (next !== this.reducedMotion) {
@@ -445,8 +487,25 @@ export class GalaxyMap {
         this._dirty = true;
       }
     }
+    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+    const w = this._cssWidth || 720;
+    const h = this._cssHeight || 420;
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (dpr !== this._lastDpr) this._dirty = true;
+    if (this.canvas && (this.canvas.width !== targetW || this.canvas.height !== targetH)) {
+      this._dirty = true;
+    }
     if (this.hoveredId !== this._lastHoveredId) this._dirty = true;
     if (this.currentSystemId !== this._lastCurrentSystemId) this._dirty = true;
+    if (this.view !== this._lastView) this._dirty = true;
+    if (this.filter !== this._lastFilter) this._dirty = true;
+    if (this.selectedId !== this._lastSelectedId) this._dirty = true;
+    const visitedMask = this._visitedMask();
+    const visitedSize = this.visitedSystems ? this.visitedSystems.size : 0;
+    if (visitedMask !== this._lastVisitedMask || visitedSize !== this._lastVisitedSize) {
+      this._dirty = true;
+    }
     if (this.view === 'system') {
       const altNorm = shipPos ? Math.min(0.95, Math.max(0.14, (shipPos.y || 0) / 2450)) : 0.16;
       if (this._lastShipAltNorm === null || Math.abs(altNorm - this._lastShipAltNorm) > 1e-4) {
@@ -487,12 +546,9 @@ export class GalaxyMap {
       this._idleAcc = 0;
     }
 
-    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
-    const w = this._cssWidth || 720;
-    const h = this._cssHeight || 420;
-    if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
-      this.canvas.width = Math.round(w * dpr);
-      this.canvas.height = Math.round(h * dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
@@ -547,8 +603,14 @@ export class GalaxyMap {
     this._renderCanvasOverlay(ctx, w, h);
     ctx.restore();
     this._dirty = false;
+    this._lastDpr = dpr;
     this._lastHoveredId = this.hoveredId;
     this._lastCurrentSystemId = this.currentSystemId;
+    this._lastView = this.view;
+    this._lastFilter = this.filter;
+    this._lastSelectedId = this.selectedId;
+    this._lastVisitedMask = visitedMask;
+    this._lastVisitedSize = visitedSize;
   }
 
   _drawReferenceGrid(ctx, w, h, scale, radii, labels) {

@@ -173,9 +173,29 @@ try {
     expectRedraw('ResizeObserver resize', () => ro.trigger(canvas, 640, 400), { x: 0, y: 1200, z: 0 });
     assert.equal(canvas.width, 640);
     assert.equal(canvas.height, 400);
+
+    // Regression: DPR 1 -> 2 at unchanged CSS size must resize backing store and redraw in reducedMotion
+    expectRedraw('DPR 1 -> 2 in reducedMotion', () => { globalThis.window.devicePixelRatio = 2; }, { x: 0, y: 1200, z: 0 });
+    assert.equal(canvas.width, 1280, 'backing store width scales to 1280 when DPR changes 1 -> 2');
+    assert.equal(canvas.height, 800, 'backing store height scales to 800 when DPR changes 1 -> 2');
+    expectRedraw('DPR 2 -> 1 in reducedMotion', () => { globalThis.window.devicePixelRatio = 1; }, { x: 0, y: 1200, z: 0 });
+    assert.equal(canvas.width, 640);
+    assert.equal(canvas.height, 400);
+
     expectRedraw('setView("galaxy")', () => gm.setView('galaxy'));
     expectRedraw('setFilter("choir")', () => gm.setFilter('choir'));
     expectRedraw('markVisited()', () => gm.markVisited('vespera-prime'));
+
+    // Regression: direct / in-place visitedSystems Set mutation (e.g. codex._clearProgress/_load) must redraw
+    expectRedraw('direct visitedSystems.add()', () => { gm.visitedSystems.add('lyras-loom'); });
+    expectRedraw('in-place visitedSystems replacement at equal Set size', () => {
+      gm.visitedSystems.delete('lyras-loom');
+      gm.visitedSystems.add('halcyon-gate');
+    });
+    assert.ok(
+      gm._lastPlacedLabels.some((l) => l.id === 'halcyon-gate' && l.text.startsWith('✓ ')),
+      'galaxy labels reflect newly visited system after in-place Set replacement',
+    );
 
     // Live reducedMotion toggle marks dirty and resumes ambient rendering
     reset();
@@ -206,29 +226,76 @@ try {
   }
 
   // ---------------------------------------------------------------------------
-  // 2. GalaxyMap fallback when ResizeObserver is unavailable (reads once in ctor)
+  // 2. GalaxyMap fallback when ResizeObserver is unavailable (open & resize handling)
   // ---------------------------------------------------------------------------
   {
     globalThis.ResizeObserver = undefined;
-    globalThis.matchMedia = () => ({ matches: false });
+    globalThis.matchMedia = () => ({ matches: true });
+    const winListeners = {};
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    };
     let widthReads = 0;
     let heightReads = 0;
-    const { ctx } = makeCountingCtx();
+    let curW = 0;
+    let curH = 0;
+    const { ctx, counts, reset } = makeCountingCtx();
     const canvas = {
       width: 0,
       height: 0,
       style: {},
-      get clientWidth() { widthReads++; return 700; },
-      get clientHeight() { heightReads++; return 400; },
+      get clientWidth() { widthReads++; return curW; },
+      get clientHeight() { heightReads++; return curH; },
       addEventListener() {},
       getContext: () => ctx,
     };
+
+    // Constructed while hidden (0x0)
     const gm = new GalaxyMap(canvas);
     assert.equal(widthReads, 1, 'fallback reads clientWidth once during initialization');
     assert.equal(heightReads, 1, 'fallback reads clientHeight once during initialization');
-    for (let i = 0; i < 20; i++) gm.render(0.1);
-    assert.equal(widthReads, 1, 'zero clientWidth reads during repeated render() calls');
-    assert.equal(heightReads, 1, 'zero clientHeight reads during repeated render() calls');
+    gm.render(0.016); // renders at fallback 720x420 while hidden
+
+    // Modal opens (size becomes 820x460): next render rereads size and updates backing store
+    curW = 820;
+    curH = 460;
+    reset();
+    gm.render(0.016);
+    assert.ok(counts.calls > 0, 'GalaxyMap fallback redraws when modal opens from 0x0');
+    assert.equal(canvas.width, 820);
+    assert.equal(canvas.height, 460);
+
+    // Steady-state renders perform zero layout reads and stay idle in reducedMotion
+    const readsAfterOpen = widthReads;
+    reset();
+    for (let i = 0; i < 10; i++) gm.render(0.016);
+    assert.equal(counts.calls, 0, 'GalaxyMap fallback retains idle skip after open');
+    assert.equal(widthReads, readsAfterOpen, 'zero clientWidth reads during steady-state render() calls');
+    assert.equal(heightReads, readsAfterOpen, 'zero clientHeight reads during steady-state render() calls');
+
+    // Window resize while open rereads size and redraws
+    curW = 640;
+    curH = 400;
+    for (const fn of winListeners.resize || []) fn();
+    reset();
+    gm.render(0.016);
+    assert.ok(counts.calls > 0, 'GalaxyMap fallback redraws after window resize while open');
+    assert.equal(canvas.width, 640);
+    assert.equal(canvas.height, 400);
+
+    // Window resize while hidden (0x0), then reopen at 760x440
+    curW = 0;
+    curH = 0;
+    for (const fn of winListeners.resize || []) fn();
+    curW = 760;
+    curH = 440;
+    reset();
+    gm.render(0.016);
+    assert.ok(counts.calls > 0, 'GalaxyMap fallback redraws after resize while hidden + reopen');
+    assert.equal(canvas.width, 760);
+    assert.equal(canvas.height, 440);
+    globalThis.window = { devicePixelRatio: 1 };
   }
 
   // ---------------------------------------------------------------------------
@@ -384,7 +451,131 @@ try {
     expectWorldRedraw('leviathan position', () => { frame.leviathan.pos.x -= 4; });
     expectWorldRedraw('codex progress', () => { frame.codex.crystals.add(1); });
     expectWorldRedraw('warden site state', () => { frame.wardens.sites[0].hostile = true; });
+
+    // Regression: replacing one milestone with another at equal Set size (as in codex._clearProgress/_load)
+    // must redraw and update logged vs unsurveyed signal labels
+    assert.equal(wm.spots.find((s) => s.id === 'lm:beacon')?.name, 'Signal Ridge');
+    assert.equal(wm.spots.find((s) => s.id === 'lm:spire')?.name, 'Unsurveyed signal');
+    expectWorldRedraw('milestone replacement at equal Set size', () => {
+      frame.codex.milestones.clear();
+      frame.codex.milestones.add('spire');
+    });
+    assert.equal(wm.spots.find((s) => s.id === 'lm:beacon')?.name, 'Unsurveyed signal');
+    assert.equal(wm.spots.find((s) => s.id === 'lm:spire')?.name, 'Choir Spire');
+
+    // Regression: replacing one crystal with another at equal Set size must redraw
+    frame.codex.crystals.clear();
+    frame.codex.crystals.add(0);
+    wm.draw(frame);
+    expectWorldRedraw('crystal replacement at equal Set size', () => {
+      frame.codex.crystals.clear();
+      frame.codex.crystals.add(1);
+    });
     assert.equal(widthReads, 0, 'zero clientWidth reads across all WorldMap interactions');
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. WorldMap fallback when ResizeObserver is unavailable (open & resize handling)
+  // ---------------------------------------------------------------------------
+  {
+    globalThis.ResizeObserver = undefined;
+    const winListeners = {};
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    };
+    let widthReads = 0;
+    let curW = 0;
+    const { ctx, counts, reset } = makeCountingCtx();
+    const canvas = {
+      width: 720,
+      height: 720,
+      style: {},
+      dataset: { navigation: '←/→ select' },
+      get clientWidth() { widthReads++; return curW; },
+      addEventListener() {},
+      setAttribute() {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: curW || 540, height: curW || 540 }),
+      getContext: () => ctx,
+    };
+    const makeEl = () => ({
+      textContent: '',
+      innerHTML: '',
+      hidden: false,
+      value: 0,
+      max: 0,
+      addEventListener() {},
+      contains: () => false,
+      querySelector() { return this; },
+    });
+    const outside = {
+      road: [[0, 0], [50, -50]],
+      camp: { x: 100, z: -100 },
+      crystals: [{ x: -20, z: -40, index: 0 }],
+      landmarks: [{ key: 'beacon', milestone: 'beacon', interact: {}, obj: { x: 12, z: -40 } }],
+    };
+    const wm = new WorldMap({
+      canvas,
+      songsEl: makeEl(),
+      trailEl: makeEl(),
+      readout: { id: 'mapReadout', textContent: '' },
+      outside,
+      ground: () => 0,
+      onPin() {},
+    });
+    wm.relief = { width: 360, height: 360 };
+    assert.equal(widthReads, 1, 'WorldMap fallback reads clientWidth once in ctor');
+
+    const frame = {
+      player: { x: 10, z: -20 },
+      yaw: 0.5,
+      rover: { x: 5, z: -25 },
+      shuttle: { x: -10, y: 12, z: -30 },
+      codex: {
+        crystals: new Set(),
+        milestones: new Set(),
+        gear: new Set(),
+        caches: new Set(),
+        songs: new Set(),
+      },
+      names: { beacon: { title: 'Signal Ridge' } },
+      herd: [],
+      flock: [],
+      warren: null,
+      leviathan: null,
+      wardens: null,
+      pinned: null,
+    };
+
+    // Modal opens (width becomes 540): draw() rereads width and draws
+    curW = 540;
+    reset();
+    wm.draw(frame);
+    assert.equal(wm._width, 540);
+    assert.equal(counts.drawImage, 1);
+
+    // Steady-state draws skip work and perform zero clientWidth reads
+    const readsAfterOpen = widthReads;
+    reset();
+    for (let i = 0; i < 10; i++) wm.draw(frame);
+    assert.equal(counts.drawImage, 0, 'WorldMap fallback retains idle skip');
+    assert.equal(widthReads, readsAfterOpen, 'zero clientWidth reads during steady-state draws');
+
+    // Window resize while open updates width and immediately redraws
+    curW = 360;
+    reset();
+    for (const fn of winListeners.resize || []) fn();
+    assert.equal(wm._width, 360);
+    assert.equal(counts.drawImage, 1, 'WorldMap fallback redraws on window resize while open');
+
+    // Window resize while hidden (0), then reopen at 480
+    curW = 0;
+    for (const fn of winListeners.resize || []) fn();
+    curW = 480;
+    reset();
+    wm.draw(frame);
+    assert.equal(wm._width, 480);
+    assert.equal(counts.drawImage, 1, 'WorldMap fallback redraws after resize while hidden + reopen');
   }
 } finally {
   globalThis.window = prevWindow;
