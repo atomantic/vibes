@@ -52,6 +52,35 @@ export function flyFrontier() {
     tap(2);
     check('vault and Albatross advance the same operation', codex.milestones.has('vaultbreaker') && codex.wreckSalvaged, a.interactables.active?.id);
 
+    // 3D Build Mode from the pack: every step on the controller, then scrap the
+    // piece again so the rest of the run starts from an empty base.
+    const { buildMode, baseBuild } = a;
+    a.pack.add('ferrite', 40);
+    tap(12);
+    document.querySelector('#packBody [data-pack-tab="tech"]').click();
+    document.querySelector('#packBody [data-open-build]').click();
+    step(4);
+    const shown = (cls) => [...document.querySelectorAll(`#buildHud .build-btn:not([hidden]) ${cls}`)]
+      .filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.textContent).join(' ');
+    check('the build bar shows DualSense buttons instead of keys', buildMode.active && !byId('buildHud').hidden
+      && shown('.pad-only') === 'L1 R1 △ R2 ○' && shown('.keys-only') === '', `${shown('.pad-only')} | ${shown('.keys-only')}`);
+    const built = baseBuild.items.length, first = buildMode.kind, yaw = buildMode.yaw;
+    tap(5);
+    const second = buildMode.kind;
+    tap(4);
+    tap(3);
+    check('R1 and L1 cycle pieces and Triangle rotates', second !== first && buildMode.kind === first && buildMode.yaw !== yaw, `${first} ${second} ${buildMode.kind}`);
+    tap(7);
+    step(4);
+    check('R2 places the piece and the bar offers to scrap it', baseBuild.items.length === built + 1
+      && shown('#buildScrapGlyph') === '□' && /^SCRAP ./.test(byId('buildScrapLabel').textContent), `${baseBuild.items.length} ${byId('buildScrapBtn').textContent}`);
+    tap(2);
+    check('Square scraps the aimed piece', baseBuild.items.length === built, baseBuild.items.length);
+    tap(1);
+    step(2);
+    check('Circle leaves Build Mode without pausing', !buildMode.active && byId('buildHud').hidden && !controls.frozen
+      && !byId('hint').textContent.includes('Build Mode'), byId('hint').textContent);
+
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', bubbles: true, cancelable: true }));
     check('Y opens the Galaxy map', !ui.panel.hidden && ui.hubTab === 'galaxy');
     tap(2); // First Choir, default Vespera Prime

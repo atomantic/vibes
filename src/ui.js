@@ -9,7 +9,7 @@ import { trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.
 import { isTouch, keyText, padText } from './touchText.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
-import { PAD_GLYPHS, padPromptKey } from './gamepad.js';
+import { BUILD_GLYPHS, PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
 import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
 import { SKILL_BRANCHES, SKILLS, computePilotProgress, skillState, computeSkillMods } from './skills.js';
@@ -3084,6 +3084,10 @@ export class UI {
     if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
     const photoExitGlyph = this.$('photoExitGlyph');
     if (photoExitGlyph) photoExitGlyph.textContent = g.B;
+    for (const [id, button] of Object.entries(BUILD_GLYPHS)) {
+      const glyph = this.$(id);
+      if (glyph) glyph.textContent = g[button];
+    }
     const bL = this.$('hubBumperL');
     const bR = this.$('hubBumperR');
     if (bL) bL.textContent = g.LB;
