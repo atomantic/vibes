@@ -349,7 +349,7 @@
                     <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
                   </div>
                 </div>
-                <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
+                <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" role="application" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
                 <div id="galaxyCanvasHint" class="galaxy-canvas-hint">Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump</div>
               </div>
               <div class="galaxy-side">
@@ -630,7 +630,7 @@
           </div>
           <div class="codex-head-right">
             <span id="codexRankBadge" class="rank-pill">NEW ARRIVAL</span>
-            <button id="codexClose" class="modal-close-btn" type="button" aria-label="Close codex"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+            <button id="codexClose" class="modal-close-btn" type="button" aria-label="Close codex"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="codexCloseGlyph">○</kbd></button>
           </div>
         </div>
         <div id="codexStats" class="codex-stats"></div>
@@ -664,7 +664,7 @@
             <div class="codex-kicker">SERATH ACOUSTIC ARRAY · 5-CRYSTAL RESONATOR</div>
             <h2 id="synthTitle">Crystal Harmonic Synth</h2>
           </div>
-          <button id="synthClose" class="modal-close-btn" type="button" aria-label="Close synth"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="synthClose" class="modal-close-btn" type="button" aria-label="Close synth"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="synthCloseGlyph">○</kbd></button>
         </div>
         <div class="synth-body">
           <canvas id="synthWave" class="synth-wave" width="540" height="92"></canvas>
@@ -686,11 +686,11 @@
             <div class="codex-kicker">SERATH FRONTIER · LIVE SURVEY</div>
             <h2 id="mapTitle">Survey Map</h2>
           </div>
-          <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="mapCloseGlyph">○</kbd></button>
         </div>
         <div class="map-body">
           <div class="map-frame">
-            <canvas id="mapCanvas" tabindex="0" role="img" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
+            <canvas id="mapCanvas" tabindex="0" role="application" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
             <div id="mapReadout" class="map-readout" role="status"></div>
           </div>
           <div class="map-side">
@@ -729,7 +729,7 @@
             <div class="codex-kicker">KESTREL EXPEDITION FIELD GUIDE · CONTEXTUAL HINTS</div>
             <h2 id="helpTitle">Mission Help &amp; Next Goal</h2>
           </div>
-          <button id="helpClose" class="modal-close-btn" type="button" aria-label="Close help"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="helpClose" class="modal-close-btn" type="button" aria-label="Close help"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="helpCloseGlyph">○</kbd></button>
         </div>
         <div id="helpBody" class="help-body"></div>
       </div>
@@ -738,7 +738,10 @@
     <!-- Grand Finale Expedition Completion Modal -->
     <div id="finaleModal" class="codex-modal" role="dialog" aria-modal="true" aria-labelledby="finaleTitle" hidden>
       <div class="finale-card">
-        <div class="finale-badge">OPERATION HARMONIC DAWN · COMPLETE</div>
+        <div class="finale-head">
+          <div class="finale-badge">OPERATION HARMONIC DAWN · COMPLETE</div>
+          <button id="finaleClose" class="modal-close-btn" type="button" aria-label="Close finale summary"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="finaleCloseGlyph">○</kbd></button>
+        </div>
         <h2 id="finaleTitle">Serath’s Aurora Is Awake</h2>
         <p class="finale-sub">The <em>Shearwater</em>’s harmonic drive has phase-locked with Serath’s deep-mantle crystal lattice. A luminous violet-teal aurora now crowns the frontier sky.</p>
         <div id="finaleRankBox" class="finale-rank-box"></div>
@@ -759,7 +762,7 @@
             <div class="codex-kicker">SURVEY SUIT · FIELD KIT</div>
             <h2 id="packTitle">Field Pack</h2>
           </div>
-          <button id="packClose" class="modal-close-btn" type="button" aria-label="Close field pack"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+          <button id="packClose" class="modal-close-btn" type="button" aria-label="Close field pack"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="packCloseGlyph">○</kbd></button>
         </div>
         <div id="packBody" class="pack-body"></div>
       </div>
@@ -998,7 +1001,7 @@
       </div>
       <div class="title-foot"><span id="titleStorageBadge" class="title-storage-badge" data-status="ok">LOCAL SAVE</span><div id="titlePadBadge" class="title-pad-badge">KEYBOARD + MOUSE &nbsp; / &nbsp; PS5 DUALSENSE &nbsp; / &nbsp; XBOX</div></div>
       <div class="title-controls">
-        <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+        <button id="titleClose" class="modal-close-btn" type="button" aria-label="Close controls"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="titleCloseGlyph">○</kbd></button>
         <h2>Expedition controls</h2>
         <div id="titleControls" class="ctl-table scroll-fade" tabindex="0" role="region" aria-label="Expedition controls"></div>
       </div>

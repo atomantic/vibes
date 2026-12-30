@@ -68,7 +68,7 @@ export class WorldMap {
     const select = (id) => onPin(id === this.pinned ? this._frame.pinned : id);
     canvas.width = canvas.height = SIZE;
     canvas.tabIndex = 0;
-    canvas.setAttribute('role', 'button');
+    canvas.setAttribute('role', 'application');
     canvas.setAttribute('aria-label', getSurveyMapAriaLabel(isTouch ? 'touch' : 'keyboard'));
     canvas.setAttribute('aria-describedby', readout.id);
     canvas.addEventListener('focus', () => {
@@ -81,9 +81,9 @@ export class WorldMap {
     });
     canvas.addEventListener('keydown', (e) => {
       if (!this.spots.length) return;
-      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown') {
         e.preventDefault();
-        const dir = e.code === 'ArrowLeft' ? -1 : 1;
+        const dir = (e.code === 'ArrowLeft' || e.code === 'ArrowUp') ? -1 : 1;
         const i = this.spots.findIndex((s) => s.id === this.hover);
         const start = i < 0 ? (dir > 0 ? -1 : 0) : i;
         const spot = this.spots[(start + dir + this.spots.length) % this.spots.length];

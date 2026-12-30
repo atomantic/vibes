@@ -194,6 +194,9 @@ export class GalaxyMap {
 
   _bindInput(canvas) {
     canvas.tabIndex = 0;
+    if (!canvas.getAttribute?.('role')) {
+      canvas.setAttribute?.('role', 'application');
+    }
     if (!canvas.getAttribute?.('aria-label')) {
       canvas.setAttribute?.('aria-label', 'Interactive 3D Universe and Star System Map');
     }
@@ -262,10 +265,10 @@ export class GalaxyMap {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const code = e.code || '';
       const key = e.key || '';
-      if (code === 'ArrowLeft' || key === 'ArrowLeft') {
+      if (code === 'ArrowLeft' || key === 'ArrowLeft' || code === 'ArrowUp' || key === 'ArrowUp') {
         e.preventDefault?.();
         this.cycleSelection(-1);
-      } else if (code === 'ArrowRight' || key === 'ArrowRight') {
+      } else if (code === 'ArrowRight' || key === 'ArrowRight' || code === 'ArrowDown' || key === 'ArrowDown') {
         e.preventDefault?.();
         this.cycleSelection(1);
       } else if (code === 'Enter' || code === 'Space' || key === 'Enter' || key === ' ') {
