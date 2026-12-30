@@ -287,6 +287,16 @@ for (const protocol of ['http:', 'https:']) {
     assert.equal(faultEl.hidden, true, 'clearFault hides #fault');
     assert.equal('focusQuiet' in faultEl.dataset, false, 'clearFault clears dataset.focusQuiet via releaseFocus');
     assert.equal(globalThis.document.activeElement, sceneEl, 'clearFault restores focus off body to #scene');
+
+    // Boot-level clearFaultOverlay() also hides #fault and releases focus trap when UI is null (title-first boot).
+    const { clearFaultOverlay } = await import('../src/bootUi.js');
+    showFaultOverlay('The graphics device was lost', 'detail', 'msg');
+    assert.equal(faultEl.hidden, false, 'showFaultOverlay displays #fault again');
+    assert.equal(globalThis.document.activeElement, faultReload, 'showFaultOverlay focuses #faultReload');
+    clearFaultOverlay();
+    assert.equal(faultEl.hidden, true, 'clearFaultOverlay hides #fault without UI instance');
+    assert.equal('focusQuiet' in faultEl.dataset, false, 'clearFaultOverlay clears dataset.focusQuiet via releaseFocus');
+    assert.equal(globalThis.document.activeElement, sceneEl, 'clearFaultOverlay restores focus off body to #scene');
   } finally {
     globalThis.window = prevWindow;
     globalThis.document = prevDocument;
@@ -318,6 +328,7 @@ for (const call of ['controls?.resetInput()', 'ui?.releaseHeldTouch()', 'sound?.
 
 const restoredBlock = main.slice(restoredIdx, startupIdx);
 assert.ok(restoredBlock.includes('sunShadow?.markDirty()'), 'webglcontextrestored marks sunShadow dirty');
+assert.ok(restoredBlock.includes('clearFault();'), 'webglcontextrestored clears boot fault overlay even when ui is null');
 
 const startupBlock = main.slice(startupIdx);
 assert.ok(startupBlock.includes('hasWebGL2()'), 'handleStartupFault classifies WebGL errors using hasWebGL2()');

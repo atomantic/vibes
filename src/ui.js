@@ -4,7 +4,6 @@ import { SYNTH_CHANNELS } from './toys.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';
-import { MIX_LEVELS } from './soundscape.js';
 import { trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch, keyText, padText } from './touchText.js';
 import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
@@ -23,21 +22,19 @@ import {
   getSurveyMapAriaLabel,
   getSurveyMapNavigationHint,
 } from './controlsRegistry.js';
-import { storage } from './storage.js';
 import { HudNotificationCoordinator, HINT_FADE_WALK_SEC, HINT_FADE_OTHER_SEC } from './notifications.js';
+import {
+  DEFAULTS,
+  loadSettings,
+  saveSettings,
+  resetSettings,
+  bindFaultActions,
+  showFaultOverlay,
+  clearFaultOverlay,
+  prefersReducedMotion,
+} from './bootUi.js';
 
-export const DEFAULTS = {
-  mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
-  thirdPerson: false, suitTheme: 'kestrel',
-  shipClass: 'fighter', shipTheme: 'kestrel',
-  pace: 3.4, exposure: 0, sun: 0.3,
-  outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, grain: 0.02, glow: 0.7, vignette: 0.22,
-  volume: 0.6, ...MIX_LEVELS, music: true, muted: false,
-  fov: 70, resolution: 1, fps: false, devTelemetry: false,
-  sensitivity: 1, invertY: false, headBob: true, guide: true,
-  deadzone: 0.16, vibration: true,
-  shadows: true, meadow: 1,
-};
+export { DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay };
 
 export const VISUAL_PRESET_KEYS = ['outline', 'lineWeight', 'steps', 'halftone', 'glow', 'vignette', 'grain'];
 export const VISUAL_PRESETS = {
@@ -192,9 +189,6 @@ const ZONE_GROUPS = [
   },
 ];
 
-const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const freshSettings = () => ({ ...DEFAULTS, headBob: !prefersReducedMotion() });
-
 // Arrow keys, Home and End move focus and activate tabs in either dialog.
 function bindTabs(strip, selector, activate) {
   if (!strip) return;
@@ -218,125 +212,6 @@ function bindTabs(strip, selector, activate) {
 function setPressed(button, pressed) {
   button?.classList.toggle('active', pressed);
   button?.setAttribute('aria-pressed', String(pressed));
-}
-
-const ENUMS = {
-  mode: ['walk', 'cinematic', 'gaze'],
-  stationMood: ['standard', 'amber', 'night'],
-  weather: ['auto', 'clear', 'squall', 'storm'],
-  suitTheme: SUIT_PRESET_IDS,
-  shipClass: SHIP_CLASS_IDS,
-  shipTheme: SHIP_THEME_IDS,
-};
-const RANGES = {
-  pace: [1, 6], exposure: [-2, 2], sun: [0, 1], outline: [0, 1], lineWeight: [0.5, 3],
-  steps: [2, 5], halftone: [0, 1], grain: [0, 0.12], glow: [0, 1.5], vignette: [0, 0.6],
-  volume: [0, 1], musicLevel: [0, 1], effectsLevel: [0, 1], ambienceLevel: [0, 1],
-  fov: [50, 100], resolution: [0.5, 1], sensitivity: [0.3, 2.5], deadzone: [0.05, 0.35], meadow: [0, 1],
-};
-// Coerce one persisted value to something the renderer can safely consume;
-// anything of the wrong type, off-enum or non-finite falls back to the default.
-function sanitizeSetting(k, v) {
-  const def = DEFAULTS[k];
-  if (typeof v !== typeof def) return def;
-  if (ENUMS[k]) return ENUMS[k].includes(v) ? v : def;
-  if (typeof def === 'number') {
-    if (!Number.isFinite(v)) return def;
-    const [lo, hi] = RANGES[k] || [-Infinity, Infinity];
-    const c = Math.min(hi, Math.max(lo, v));
-    return k === 'steps' ? Math.round(c) : c;
-  }
-  return v;
-}
-
-export function loadSettings() {
-  const res = storage.getJSON(STORAGE_KEY);
-  if (!res.ok) return { ...DEFAULTS };
-  if (res.raw === null || res.raw === '') return freshSettings();
-  const parsed = res.value;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...DEFAULTS };
-  const out = { ...DEFAULTS };
-  for (const k of Object.keys(DEFAULTS)) if (k in parsed) out[k] = sanitizeSetting(k, parsed[k]);
-  return out;
-}
-export function saveSettings(s) {
-  storage.setJSON(STORAGE_KEY, s);
-}
-export function resetSettings() {
-  // Clearing persisted settings is best effort. Reset the live session to fresh
-  // defaults even if storage is readable but refuses removal.
-  storage.removeItem(STORAGE_KEY);
-  return freshSettings();
-}
-
-// Module-scoped so the fallback overlay (shown before UI exists) has working buttons;
-// the flag keeps UI's constructor from binding them a second time.
-let faultActionsBound = false;
-let copyTimer = 0;
-function bindFaultActions() {
-  if (faultActionsBound || (typeof window !== 'undefined' && window.__solistationFaultActionsBound)) {
-    faultActionsBound = true;
-    return;
-  }
-  const byId = (id) => document.getElementById(id);
-  const reload = byId('faultReload');
-  const faultCopy = byId('faultCopy');
-  if (!reload && !faultCopy) return;
-  faultActionsBound = true;
-  if (typeof window !== 'undefined') window.__solistationFaultActionsBound = true;
-  reload?.addEventListener('click', () => location.reload());
-  faultCopy?.addEventListener('click', () => {
-    const pre = byId('faultDetail');
-    const text = pre?.textContent || '';
-    const flashBtn = (label) => {
-      faultCopy.textContent = label;
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => { faultCopy.textContent = 'Copy details'; }, 2000);
-    };
-    const selectFallback = () => {
-      if (!pre) return;
-      const range = document.createRange();
-      range.selectNodeContents(pre);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      flashBtn('Selected');
-    };
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).then(() => flashBtn('Copied'), selectFallback);
-    } else {
-      selectFallback();
-    }
-  });
-}
-
-export function showFaultOverlay(title, detail, message = 'Reload the page to try again.') {
-  try {
-    bindFaultActions();
-    const byId = (id) => document.getElementById(id);
-    const loading = byId('loading');
-    if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
-      const el = byId(id);
-      if (el) el.hidden = true;
-    }
-    if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
-    const titleEl = byId('faultTitle');
-    if (titleEl) titleEl.textContent = title || 'Vibes encountered an error';
-    const msgEl = byId('faultMessage');
-    if (msgEl) msgEl.textContent = message || '';
-    const detailEl = byId('faultDetail');
-    if (detailEl) detailEl.textContent = detail || '';
-    const copyBtn = byId('faultCopy');
-    if (copyBtn) copyBtn.textContent = 'Copy details';
-    const faultEl = byId('fault');
-    if (faultEl) {
-      faultEl.hidden = false;
-      trapFocus(faultEl, { initial: byId('faultReload') });
-    }
-  } catch {
-    /* never throw from fault path */
-  }
 }
 
 function syncTabStripScroll({ root, tabs, tabSelector, prevBtn, nextBtn, track, thumb, fallbackFocus }) {
@@ -3468,6 +3343,8 @@ export class UI {
     if (faultEl) {
       faultEl.hidden = true;
       releaseFocus(faultEl);
+    } else {
+      clearFaultOverlay();
     }
     this.setMode(this._mode || 'walk');
     this.setAction(this._action);

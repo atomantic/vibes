@@ -52,6 +52,7 @@ export class Menu {
     this._hasSave = false;
     this._launchBusy = false;
     this._savedTitleStatus = null;
+    this._launchError = '';
     this._padProfile = 'xbox';
     this._copyTimer = 0;
     this._downloadTimer = 0;
@@ -459,6 +460,17 @@ export class Menu {
     }
   }
 
+  setLaunchError(message) {
+    this._launchError = message ? String(message) : '';
+    if (this.titleStatus) {
+      this.titleStatus.classList?.toggle('launch-error', Boolean(this._launchError));
+      if (!this._launchBusy) {
+        if (this._launchError) this.titleStatus.textContent = this._launchError;
+        else if (this._savedTitleStatus !== null) this.titleStatus.textContent = this._savedTitleStatus;
+      }
+    }
+  }
+
   setLaunchBusy(busy) {
     const next = Boolean(busy);
     if (this._launchBusy === next) return;
@@ -466,9 +478,15 @@ export class Menu {
     this._syncLaunchButtons();
     if (this.titleStatus) {
       if (next) {
-        this._savedTitleStatus = this.titleStatus.textContent;
+        if (!this._launchError) this._savedTitleStatus = this.titleStatus.textContent;
+        this._launchError = '';
+        this.titleStatus.classList?.remove('launch-error');
         this.titleStatus.textContent = 'Loading expedition…';
+      } else if (this._launchError) {
+        this.titleStatus.classList?.add('launch-error');
+        this.titleStatus.textContent = this._launchError;
       } else if (this._savedTitleStatus !== null) {
+        this.titleStatus.classList?.remove('launch-error');
         this.titleStatus.textContent = this._savedTitleStatus;
         this._savedTitleStatus = null;
       }
@@ -638,6 +656,8 @@ export class Menu {
   _renderSave(save) {
     this._hasSave = Boolean(save);
     this._confirmNew = false;
+    this._launchError = '';
+    this.titleStatus?.classList?.remove('launch-error');
     this.newBtn.classList.remove('danger');
     this.replayBtn.hidden = !save;
     document.querySelector('#titleOperation span').textContent = save ? 'Side mission' : 'Combat start';
@@ -663,6 +683,8 @@ export class Menu {
   hideTitle() {
     if (!this.titleOpen) return;
     this._bumpRecoveryGen();
+    this._launchError = '';
+    this.titleStatus?.classList?.remove('launch-error');
     this.titleEl.hidden = true;
     releaseFocus(this.titleEl, { restore: false }); // the caller focuses the world
     this._sync();

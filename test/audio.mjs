@@ -10,9 +10,10 @@ function param(value) {
   return {
     value,
     last: undefined,
+    lastTc: undefined,
     targetCalls: 0,
     valueCalls: 0,
-    setTargetAtTime(v) { this.last = v; this.targetCalls++; },
+    setTargetAtTime(v, _t, tc) { this.last = v; this.lastTc = tc; this.targetCalls++; },
     setValueAtTime(v) { this.last = v; this.valueCalls++; },
     linearRampToValueAtTime(v, t) { this.last = v; this.linear = { value: v, time: t }; },
     exponentialRampToValueAtTime(v) { this.last = v; },
@@ -76,7 +77,13 @@ const {
   ZONE_ACOUSTICS,
   FOOTSTEP_SURFACES,
 } = await import('../src/audio.js');
-const { SKY_SHIMMER_DEFS, LANDMARK_HUM_DEFS, AMBIENT_VOICE_DEFS } = await import('../src/ambientVoices.js');
+const {
+  SKY_SHIMMER_DEFS,
+  LANDMARK_HUM_DEFS,
+  AMBIENT_VOICE_DEFS,
+  isOutdoorAudioZone,
+  buildDuskSkyPayloads,
+} = await import('../src/ambientVoices.js');
 const { CUES } = await import('../src/cues.js');
 const { FRAMES } = await import('../src/armory.js');
 
@@ -1558,6 +1565,236 @@ const everything = (active) => {
     assert.equal(leg.ctx.listener.oriCalls, 1, 'legacy listener skips setOrientation on pure translation');
   } finally {
     globalThis.window = savedWindow;
+  }
+
+  // 8. Lazy ambient voices delta-check bus gain, frequency sweeps, and panner positions,
+  //    and clear cached parameter targets on retirement.
+  {
+    const lv = fresh();
+    const camSteady = makeCam(10, 2, -6, 0);
+    const frostInput = { active: true, fade: 0.8 };
+    const gateInput = { active: true, x: 25, y: 2, z: -10, dist: 8 };
+
+    // Settle static beds first so we isolate lazy voice AudioParam calls
+    for (let i = 0; i < 40; i++) {
+      lv.ctx.currentTime += 1 / 30;
+      lv.update({ zone: 'outdoors', camera: camSteady });
+    }
+
+    // First audible frame builds voices, glides bus gain, jumps sweeps (fresh), and sets panner position
+    const cometInput = { active: true, fade: 0.7 };
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({ zone: 'outdoors', camera: camSteady, frost: frostInput, comet: cometInput, gate: gateInput });
+    const frostVoice = lv._voices.get('frost');
+    const cometVoice = lv._voices.get('comet');
+    const gateVoice = lv._voices.get('gate');
+    assert.ok(frostVoice && cometVoice && gateVoice, 'frost, comet, and gate voices built on first audible frame');
+    assert.equal(frostVoice.bus.gain.targetCalls, 1, 'fresh sky voice schedules initial gain glide');
+    assert.equal(frostVoice.bus.gain.lastTc, frostVoice.def.gainTc, 'fresh sky voice uses def.gainTc');
+    assert.equal(cometVoice.bus.gain.targetCalls, 1, 'fresh comet voice schedules initial gain glide');
+    assert.equal(cometVoice.bus.gain.lastTc, cometVoice.def.gainTc, 'fresh comet voice uses def.gainTc');
+    assert.equal(gateVoice.bus.gain.targetCalls, 1, 'fresh landmark voice schedules initial gain glide');
+    assert.equal(gateVoice.panner.positionX.valueCalls, 1, 'fresh landmark sets panner positionX');
+    assert.equal(gateVoice.panner.positionY.valueCalls, 1, 'fresh landmark sets panner positionY');
+    assert.equal(gateVoice.panner.positionZ.valueCalls, 1, 'fresh landmark sets panner positionZ');
+    assert.ok(frostVoice.paramTargets.size > 0, 'fresh sky voice caches initial sweep targets');
+
+    // Repeated steady frames with identical inputs schedule 0 AudioParam calls on both voices
+    const beforeSteady = countParamCalls(lv.ctx);
+    for (let i = 0; i < 10; i++) {
+      lv.ctx.currentTime += 1 / 60;
+      lv.update({ zone: 'outdoors', camera: camSteady, frost: frostInput, comet: cometInput, gate: gateInput });
+    }
+    const afterSteady = countParamCalls(lv.ctx);
+    assert.equal(afterSteady.targets - beforeSteady.targets, 0, 'steady lazy voices emit 0 setTargetAtTime calls');
+    assert.equal(afterSteady.values - beforeSteady.values, 0, 'steady landmark panner emits 0 setValueAtTime calls');
+
+    // Sub-epsilon deltas (gain <= 1e-4, freq <= 0.05 Hz, pos <= 1e-4) are skipped
+    const beforeSubEps = countParamCalls(lv.ctx);
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({
+      zone: 'outdoors',
+      camera: camSteady,
+      frost: { active: true, fade: 0.8 + 1e-5 },
+      comet: { active: true, fade: 0.7 + 1e-5 },
+      gate: { active: true, x: 25 + 5e-5, y: 2 - 5e-5, z: -10 + 5e-5, dist: 8 },
+    });
+    const afterSubEps = countParamCalls(lv.ctx);
+    assert.equal(afterSubEps.targets - beforeSubEps.targets, 0, 'sub-epsilon voice gain and sweep deltas are skipped');
+    assert.equal(afterSubEps.values - beforeSubEps.values, 0, 'sub-epsilon panner jitter is skipped');
+
+    // Above-epsilon changes in fade/dist and panner coordinates do schedule updates
+    const gainCallsBefore = frostVoice.bus.gain.targetCalls;
+    const freqCallsBefore = frostVoice.filter.frequency.targetCalls;
+    const panCallsBefore = gateVoice.panner.positionX.valueCalls;
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({
+      zone: 'outdoors',
+      camera: camSteady,
+      frost: { active: true, fade: 0.5 },
+      comet: cometInput,
+      gate: { active: true, x: 26, y: 2, z: -10, dist: 12 },
+    });
+    assert.equal(frostVoice.bus.gain.targetCalls - gainCallsBefore, 1, 'above-epsilon gain change schedules setTargetAtTime');
+    assert.equal(frostVoice.filter.frequency.targetCalls - freqCallsBefore, 1, 'above-epsilon frequency sweep schedules setTargetAtTime');
+    assert.equal(gateVoice.panner.positionX.valueCalls - panCallsBefore, 1, 'above-epsilon panner move updates position');
+
+    // Silencing schedules setTargetAtTime(0, now, def.gainTc) once and skips redundant calls with same TC
+    const silenceBefore = frostVoice.bus.gain.targetCalls;
+    const cometSilenceBefore = cometVoice.bus.gain.targetCalls;
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({ zone: 'outdoors', camera: camSteady });
+    assert.equal(frostVoice.bus.gain.targetCalls - silenceBefore, 1, 'silencing frost schedules zero target once');
+    assert.equal(frostVoice.bus.gain.eff, 0, 'silenced frost targets 0');
+    assert.equal(frostVoice.bus.gain.lastTc, 0.22, 'silenced frost uses its 0.22s gainTc');
+    assert.equal(cometVoice.bus.gain.targetCalls - cometSilenceBefore, 1, 'silencing comet schedules zero target once');
+    assert.equal(cometVoice.bus.gain.eff, 0, 'silenced comet targets 0');
+    assert.equal(cometVoice.bus.gain.lastTc, 0.3, 'silenced comet uses its 0.3s gainTc');
+
+    lv.ctx.currentTime += 1 / 60;
+    lv.update({ zone: 'outdoors', camera: camSteady });
+    assert.equal(frostVoice.bus.gain.targetCalls - silenceBefore, 1, 'grace-period silence frames skip redundant same-TC zero target');
+    assert.equal(cometVoice.bus.gain.targetCalls - cometSilenceBefore, 1, 'grace-period comet silence frames skip redundant same-TC zero target');
+
+    // fadeWorld() while already silencing at 0.22s/0.3s must still reschedule with the urgent 0.08s TC
+    lv.ctx.currentTime += 1 / 60;
+    lv.fadeWorld();
+    assert.equal(frostVoice.bus.gain.targetCalls - silenceBefore, 2, 'fadeWorld reschedules silencing frost when TC changes to 0.08');
+    assert.equal(frostVoice.bus.gain.eff, 0, 'fadeWorld keeps frost target at 0');
+    assert.equal(frostVoice.bus.gain.lastTc, 0.08, 'fadeWorld applies urgent 0.08s TC to frost');
+    assert.equal(cometVoice.bus.gain.targetCalls - cometSilenceBefore, 2, 'fadeWorld reschedules silencing comet when TC changes to 0.08');
+    assert.equal(cometVoice.bus.gain.eff, 0, 'fadeWorld keeps comet target at 0');
+    assert.equal(cometVoice.bus.gain.lastTc, 0.08, 'fadeWorld applies urgent 0.08s TC to comet');
+
+    // Repeated fadeWorld() with the same 0.08s TC skips redundant scheduling
+    lv.ctx.currentTime += 1 / 60;
+    lv.fadeWorld();
+    assert.equal(frostVoice.bus.gain.targetCalls - silenceBefore, 2, 'repeated fadeWorld skips redundant 0.08s zero target');
+    assert.equal(cometVoice.bus.gain.targetCalls - cometSilenceBefore, 2, 'repeated fadeWorld skips redundant 0.08s comet zero target');
+
+    // Retirement clears cached parameter targets so retired nodes retain no AudioParam refs
+    lv.ctx.currentTime += 3;
+    lv.update({ zone: 'outdoors', camera: camSteady });
+    assert.ok(!lv._voices.has('frost') && !lv._voices.has('comet') && !lv._voices.has('gate'), 'silent voices retire after grace period');
+    assert.equal(frostVoice.paramTargets.size, 0, 'retireAmbientVoice clears cached paramTargets');
+    assert.equal(frostVoice.gainTarget, undefined, 'retireAmbientVoice clears cached gainTarget');
+    assert.equal(frostVoice.gainTc, undefined, 'retireAmbientVoice clears cached gainTc');
+  }
+
+  // 9. Genuine outdoor -> indoor -> outdoor dusk producer/lifecycle transition via buildDuskSkyPayloads:
+  //    steady outdoor dusk stays < 5 AudioParam events/frame, indoor silences & reuses during grace period,
+  //    retires to 20 static oscillators / 0 sky voices past grace, and rebuilds cleanly on return outdoors.
+  {
+    const dusk = fresh();
+    const camSteady = makeCam(0, 2, 0, 0);
+    const skyHums = [
+      { key: 'lantern', humKey: 'lantern', duskStart: 0.34, duskSpan: 0.24 },
+      { key: 'frostmere', humKey: 'frost', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'saltmere', humKey: 'salt', duskStart: 0.36, duskSpan: 0.26 },
+      { key: 'dunemere', humKey: 'dune', duskStart: 0.38, duskSpan: 0.28 },
+      { key: 'riftmere', humKey: 'rift', duskStart: 0.4, duskSpan: 0.3 },
+      { key: 'tidemere', humKey: 'tide', duskStart: 0.42, duskSpan: 0.3 },
+      { key: 'shardmere', humKey: 'shard', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'moonlet', humKey: 'umbral', duskStart: 0.44, duskSpan: 0.3 },
+      { key: 'ringmere', humKey: 'ringmere', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'vigil', humKey: 'vigil', duskStart: 0.46, duskSpan: 0.34 },
+      { key: 'halo', humKey: 'halo', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'aurora', humKey: 'aurora', duskStart: 0.5, duskSpan: 0.32 },
+      { key: 'stormmere', humKey: 'stormmere', duskStart: 0.42, duskSpan: 0.3 },
+      { key: 'phasemere', humKey: 'phase', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'armillary', humKey: 'armillary', duskStart: 0.42, duskSpan: 0.3 },
+    ];
+    const cosmicSky = {
+      comet: {},
+      cometState: () => ({ active: true, fade: 0.7 }),
+      skyHums,
+    };
+    for (const { key } of skyHums) cosmicSky[key] = {};
+    const landmarks = {
+      gate: { active: true, x: 12, y: 2, z: -8, dist: 8 },
+      horn: { active: true, x: -10, y: 2, z: 6, dist: 10 },
+    };
+    const stepDusk = ({ zone, aboard = false, sun = 0.1, lm = landmarks }) => {
+      const { cometHum, skyHumPayloads } = buildDuskSkyPayloads({ aboard, zone, cosmicSky, sun });
+      dusk.update({ ...skyHumPayloads, comet: cometHum, zone, aboard, sun, camera: camSteady, landmarks: lm });
+      return { cometHum, skyHumPayloads };
+    };
+
+    // Producer zone/aboard gating checks
+    assert.equal(isOutdoorAudioZone('outdoors'), true, 'outdoors is an outdoor audio zone');
+    assert.equal(isOutdoorAudioZone('miningCamp'), true, 'miningCamp is an outdoor audio zone');
+    assert.equal(isOutdoorAudioZone('bay'), false, 'bay is not an outdoor audio zone');
+    assert.equal(isOutdoorAudioZone('airlock'), false, 'airlock is not an outdoor audio zone');
+    const campProduced = buildDuskSkyPayloads({ aboard: false, zone: 'miningCamp', cosmicSky, sun: 0.1 });
+    assert.equal(Object.keys(campProduced.skyHumPayloads).length, 15, 'miningCamp produces all 15 dusk sky shimmers');
+    assert.ok(campProduced.cometHum?.active, 'miningCamp produces comet hum');
+    const aboardProduced = buildDuskSkyPayloads({ aboard: true, zone: 'outdoors', cosmicSky, sun: 0.1 });
+    assert.deepEqual(aboardProduced, { cometHum: null, skyHumPayloads: {} }, 'aboard gates off sky and comet payloads');
+
+    // Phase 1: Outdoor dusk builds all 16 sky voices + 2 static landmarks and stays < 5 AudioParam events/frame
+    for (let i = 0; i < 40; i++) {
+      dusk.ctx.currentTime += 1 / 30;
+      stepDusk({ zone: 'outdoors' });
+    }
+    assert.equal(dusk.ambientStats().voices.length, SKY_SHIMMER_DEFS.length + 2, '16 sky voices + 2 landmarks built outdoors');
+
+    const before = countParamCalls(dusk.ctx);
+    dusk.ctx.currentTime += 1 / 60;
+    stepDusk({ zone: 'outdoors' });
+    const after = countParamCalls(dusk.ctx);
+    const frameEvents = (after.targets - before.targets) + (after.values - before.values);
+    assert.ok(frameEvents < 5, `steady-state outdoor dusk emits < 5 AudioParam events/frame (got ${frameEvents})`);
+
+    // Phase 2: Outdoor -> Indoor transition gates payloads via producer and begins graceful fade-out
+    const frostBeforeIndoor = dusk._voices.get('frost');
+    const cometBeforeIndoor = dusk._voices.get('comet');
+    const frostCallsPreIndoor = frostBeforeIndoor.bus.gain.targetCalls;
+    const cometCallsPreIndoor = cometBeforeIndoor.bus.gain.targetCalls;
+    dusk.ctx.currentTime += 1 / 60;
+    const indoorProduced = stepDusk({ zone: 'bay', lm: {} });
+    assert.deepEqual(indoorProduced, { cometHum: null, skyHumPayloads: {} }, 'indoor producer emits empty sky payloads and null comet');
+    assert.equal(frostBeforeIndoor.bus.gain.targetCalls - frostCallsPreIndoor, 1, 'indoor transition schedules frost silence once');
+    assert.equal(frostBeforeIndoor.bus.gain.eff, 0, 'indoor frost targets 0');
+    assert.equal(frostBeforeIndoor.bus.gain.lastTc, 0.22, 'indoor frost fades with 0.22s TC');
+    assert.equal(cometBeforeIndoor.bus.gain.targetCalls - cometCallsPreIndoor, 1, 'indoor transition schedules comet silence once');
+    assert.equal(cometBeforeIndoor.bus.gain.lastTc, 0.3, 'indoor comet fades with 0.3s TC');
+    assert.ok(frostBeforeIndoor.silentSince !== null && cometBeforeIndoor.silentSince !== null, 'silencing voices enter grace period');
+
+    // Phase 3: Indoor -> Outdoor within grace period reuses the existing voice instances (no rebuild)
+    dusk.ctx.currentTime += 0.2;
+    const reuseProduced = stepDusk({ zone: 'outdoors' });
+    assert.equal(Object.keys(reuseProduced.skyHumPayloads).length, 15, 'returning outdoors restores sky payloads');
+    assert.ok(reuseProduced.cometHum?.active, 'returning outdoors restores comet payload');
+    assert.equal(dusk._voices.get('frost'), frostBeforeIndoor, 'frost voice instance is reused within grace period');
+    assert.equal(dusk._voices.get('comet'), cometBeforeIndoor, 'comet voice instance is reused within grace period');
+    assert.equal(frostBeforeIndoor.silentSince, null, 'reused frost clears silentSince');
+    assert.equal(cometBeforeIndoor.silentSince, null, 'reused comet clears silentSince');
+    assert.ok(frostBeforeIndoor.bus.gain.eff > 0, 'reused frost glides back to audible gain');
+    assert.equal(frostBeforeIndoor.bus.gain.targetCalls - frostCallsPreIndoor, 2, 'reused frost schedules restore glide');
+
+    // Phase 4: Outdoor -> Indoor past grace period retires all sky voices to 20 static oscillators & 0 steady events
+    for (let i = 0; i < 40; i++) {
+      dusk.ctx.currentTime += 0.1;
+      stepDusk({ zone: 'bay', lm: {} });
+    }
+    const indoorStats = dusk.ambientStats();
+    assert.equal(indoorStats.oscillators, 20, 'indoor dusk settles to 20 static oscillators');
+    assert.deepEqual(indoorStats.voices, [], 'indoor dusk retires all sky voices');
+    assert.equal(frostBeforeIndoor.paramTargets.size, 0, 'retired frost clears cached paramTargets');
+    assert.equal(frostBeforeIndoor.gainTarget, undefined, 'retired frost clears cached gainTarget');
+    assert.equal(frostBeforeIndoor.gainTc, undefined, 'retired frost clears cached gainTc');
+    const inBefore = countParamCalls(dusk.ctx);
+    dusk.ctx.currentTime += 1 / 60;
+    stepDusk({ zone: 'bay', lm: {} });
+    const inAfter = countParamCalls(dusk.ctx);
+    assert.equal((inAfter.targets - inBefore.targets) + (inAfter.values - inBefore.values), 0, 'steady indoor dusk emits 0 AudioParam events');
+
+    // Phase 5: Indoor -> Outdoor after retirement cleanly rebuilds fresh sky voices
+    dusk.ctx.currentTime += 1 / 60;
+    stepDusk({ zone: 'outdoors', lm: {} });
+    assert.equal(dusk.ambientStats().voices.length, SKY_SHIMMER_DEFS.length, 'all 16 sky voices rebuild on return outdoors');
+    assert.notEqual(dusk._voices.get('frost'), frostBeforeIndoor, 'post-retirement frost is a freshly built voice');
+    assert.notEqual(dusk._voices.get('comet'), cometBeforeIndoor, 'post-retirement comet is a freshly built voice');
   }
 }
 

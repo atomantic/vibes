@@ -10,6 +10,9 @@ const START_MARKER = '  <!-- modulepreload:start -->';
 const END_MARKER = '  <!-- modulepreload:end -->';
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const UNSAFE_HREF_RE = /[\x00-\x20\x7f"'<>`\\]/;
+// Additional entry modules preloaded alongside src/main.js so the default
+// title-first Sky Run boot fetches skyRun.js and its static graph in one wave.
+export const TITLE_PRELOAD_ENTRIES = ['src/skyRun.js'];
 
 const isInsideRoot = (realRoot, candidate) => candidate === realRoot || candidate.startsWith(realRoot + sep);
 const hasDotSegment = (relPath) => relPath.split(sep).some((seg) => seg.startsWith('.'));
@@ -119,13 +122,23 @@ function orderModuleHrefs(realRoot, bareTargets, visited) {
   return ordered;
 }
 
-export function collectModuleGraph(siteDir, entryRel = 'src/main.js', importMap = {}) {
+export function collectModuleGraph(siteDir, entryRel = 'src/main.js', importMap = {}, options = {}) {
   const realRoot = realpathSync(resolve(siteDir));
-  const entryReal = resolveConfinedSync(realRoot, realRoot, entryRel, 'entry');
+  const entries = Array.isArray(entryRel) ? entryRel : [entryRel];
+  const queue = entries.map((rel) => resolveConfinedSync(realRoot, realRoot, rel, 'entry'));
+  const extraEntries = Array.isArray(options?.extraEntries) ? options.extraEntries : [];
+  for (const extraRel of extraEntries) {
+    validateRelativeSpec(extraRel, 'extra-entry');
+    const candidate = resolve(realRoot, extraRel);
+    if (!isInsideRoot(realRoot, candidate)) {
+      throw new Error(`Module path outside root (extra-entry): ${extraRel}`);
+    }
+    if (!existsSync(candidate)) continue;
+    queue.push(resolveConfinedSync(realRoot, realRoot, extraRel, 'extra-entry'));
+  }
 
   const visited = new Set();
   const bareTargets = new Set();
-  const queue = [entryReal];
 
   while (queue.length > 0) {
     const current = queue.shift();
@@ -149,14 +162,26 @@ export function collectModuleGraph(siteDir, entryRel = 'src/main.js', importMap 
   return orderModuleHrefs(realRoot, bareTargets, visited);
 }
 
-export async function collectModuleGraphAsync(siteDir, entryRel = 'src/main.js', importMap = {}) {
+export async function collectModuleGraphAsync(siteDir, entryRel = 'src/main.js', importMap = {}, options = {}) {
   const realRoot = await realpath(resolve(siteDir));
-  const entry = await resolveConfinedAsync(realRoot, realRoot, entryRel, 'entry');
+  const entries = Array.isArray(entryRel) ? entryRel : [entryRel];
+  const queue = [];
+  for (const rel of entries) {
+    queue.push(await resolveConfinedAsync(realRoot, realRoot, rel, 'entry'));
+  }
+  const extraEntries = Array.isArray(options?.extraEntries) ? options.extraEntries : [];
+  for (const extraRel of extraEntries) {
+    try {
+      queue.push(await resolveConfinedAsync(realRoot, realRoot, extraRel, 'extra-entry'));
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      throw err;
+    }
+  }
 
   const visited = new Set();
   const bareTargets = new Set();
   const fileStats = new Map();
-  const queue = [entry];
 
   while (queue.length > 0) {
     const { real: current, st } = queue.shift();
@@ -215,11 +240,11 @@ export function injectModulePreloads(html, hrefs) {
   throw new Error('Could not find <script type="importmap"> or </head> in index.html');
 }
 
-export function injectIntoSite(siteDir, entryRel = 'src/main.js') {
+export function injectIntoSite(siteDir, entryRel = 'src/main.js', options = { extraEntries: TITLE_PRELOAD_ENTRIES }) {
   const indexPath = resolve(siteDir, 'index.html');
   const html = readFileSync(indexPath, 'utf8');
   const importMap = parseImportMap(html);
-  const hrefs = collectModuleGraph(siteDir, entryRel, importMap);
+  const hrefs = collectModuleGraph(siteDir, entryRel, importMap, options);
   const updated = injectModulePreloads(html, hrefs);
   writeFileSync(indexPath, updated, 'utf8');
   return hrefs;

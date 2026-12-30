@@ -185,7 +185,7 @@ export class GamepadInput {
       this._index = e.gamepad.index;
       this._adoptProfile(e.gamepad);
       const label = this.profile === 'playstation' ? 'DualSense / PlayStation' : this.padName || 'Gamepad';
-      ui.flash(`${label} connected`);
+      this.ui?.flash?.(`${label} connected`);
       this.rumble(0.25, 0.4, 90);
     });
     window.addEventListener('gamepaddisconnected', (e) => {
@@ -237,8 +237,10 @@ export class GamepadInput {
       this._held.clear();
     }
     this._releasePhotoCapture();
-    this.controls.pad = this.controls.padDrive = null;
-    if ('ads' in this.controls) this.controls.ads = false;
+    if (this.controls) {
+      this.controls.pad = this.controls.padDrive = null;
+      if ('ads' in this.controls) this.controls.ads = false;
+    }
   }
 
   _disconnect() {
@@ -325,8 +327,8 @@ export class GamepadInput {
     if (lx || ly || rx || ry || down.some(Boolean)) this._setActive(true);
 
     const menuOpen = this.menu.open;
-    const panelOpen = Boolean(this.ui.panel && !this.ui.panel.hidden);
-    const modalOpen = !menuOpen && !panelOpen && this.ui.hasOpenModal();
+    const panelOpen = Boolean(this.ui?.panel && !this.ui.panel.hidden);
+    const modalOpen = !menuOpen && !panelOpen && Boolean(this.ui?.hasOpenModal?.());
     const navCooldown = Math.max(0, this._navCooldown - dt);
     const dpadStep = pressed(12) ? -1 : pressed(13) ? 1 : 0;
     const stickStep = navCooldown > 0 ? 0 : ly < -0.6 ? -1 : ly > 0.6 ? 1 : 0;
@@ -371,7 +373,7 @@ export class GamepadInput {
     } else if (this.active && panelOpen) {
       this._releaseAll();
       this._panel(pressed, lx, ly, ry, dt);
-    } else if (this.ui.photoMode) {
+    } else if (this.ui?.photoMode) {
       this._photoMode(down, pressed, lx, ly, rx, ry, dt);
     } else {
       this._releasePhotoCapture();
@@ -392,6 +394,10 @@ export class GamepadInput {
       }
 
       const c = this.controls;
+      if (!c) {
+        this._prev = down;
+        return;
+      }
       const toolOut = c.mode === 'walk' && Boolean(this.toolReady?.());
       const exoOut = c.mode === 'walk' && Boolean(this.exoReady?.());
       const adsHeld = (toolOut || exoOut) && Boolean(down[6]);
@@ -565,7 +571,8 @@ export class GamepadInput {
   }
 
   _panel(pressed, lx, ly, ry, dt) {
-    const panel = this.ui.panel;
+    const panel = this.ui?.panel;
+    if (!panel) return;
     if (pressed(1) || pressed(9) || pressed(8)) {
       if (panel.contains(document.activeElement)) document.activeElement.blur();
       this.ui.togglePanel(false);
@@ -599,10 +606,11 @@ export class GamepadInput {
   }
 
   _photoMode(down, pressed, lx, ly, rx, ry, dt) {
-    if (this._held.size || this.controls.padDrive || this.controls.ads) this._releaseAll();
+    const c = this.controls;
+    if (!c || !this.ui) return;
+    if (this._held.size || c.padDrive || c.ads) this._releaseAll();
     if (!down[0]) this._releasePhotoCapture();
 
-    const c = this.controls;
     c.pad = lx || ly ? { x: lx, y: -ly } : null;
     if (rx || ry) {
       const gain = Math.min(1, Math.hypot(rx, ry)) * LOOK_PX_PER_SEC * dt;
