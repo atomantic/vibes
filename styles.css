@@ -2318,8 +2318,11 @@ body.racing #titleScreen { display:none; }
 .fuel { height:8px; width:min(28vw,210px); margin:6px 0; background:#211a3c; transform:skewX(-12deg); }
 #fuel { height:100%; background:#70faff; transform-origin:0 0; box-shadow:0 0 9px #63fffa; }
 #hold, #burn { right:5%; pointer-events:auto; touch-action:none; background:#191132bd; border:1px solid #fffb; border-radius:50%; font:bold 20px var(--font-sans); width:46px; height:46px; }
-#burn { font:bold 13px monospace; width:76px; height:76px; border-color:#80ffff; }
+#burn { display:none; font:bold 13px monospace; width:76px; height:76px; border-color:#80ffff; }
 #burn:active { background:#693c82; }
+@media (pointer: coarse) {
+  #burn { display:block; }
+}
 #cue, #bearing { position:absolute; transform:translate(-50%,-50%); left:50%; top:23%; color:#fffad9; text-align:center; white-space:nowrap; font:italic 950 clamp(22px,3vw,46px)/1 var(--font-sans); }
 #bearing { color:#70ffff; transform-origin:center; font-size:26px; }
 /* Narrow viewports: twist gauges drop to their own row under timing/gate-count/pause so nothing overlaps (#244). */
