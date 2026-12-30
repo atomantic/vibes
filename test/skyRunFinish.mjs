@@ -133,7 +133,13 @@ for (const id of ['nextCourse', 'retry']) {
   label.classList.add('launch-label');
   byId.get(id).append(label);
 }
+const arcadeBar = reg('arcadeConsoleBar', 'div', true);
+const arcadeTitle = reg('arcadeConsoleTitle', 'span', false);
+const arcadeStepAway = reg('arcadeStepAway', 'button', false);
+arcadeBar.append(arcadeTitle, arcadeStepAway);
+
 raceMenu.append(
+  arcadeBar,
   byId.get('resumeRun'),
   byId.get('nextCourse'),
   byId.get('retry'),
@@ -356,6 +362,66 @@ sr.run = new Flight(2);
 sr.show('paused');
 sr.show('select');
 assert.equal(document.activeElement, sr.cards[2].card, 'Change course from paused focuses current course card');
+
+// 8. Integrated #618 + #628 behavior: station-mode focus, shared back() from finish -> select, and #styleDrawer
+let stationExits = 0;
+sr.index = 0;
+sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
+assert.equal(arcadeBar.hidden, false, 'station console bar visible');
+assert.equal(document.activeElement, sr.cards[0].card, 'station select focuses course card instead of #arcadeStepAway');
+
+// Station pause preserves explicit #resumeRun focus (not #arcadeStepAway)
+sr.run = new Flight(0);
+sr.show('paused');
+assert.equal(document.activeElement, byId.get('resumeRun'), 'station pause focuses #resumeRun');
+
+// Station finish with medal focuses #nextCourse; without medal focuses #retry (never #arcadeStepAway)
+sr.record = false;
+sr.run = makeFinishedRun(0, COURSES[0].medals[0].limit - 0.5);
+sr.show('finish');
+assert.equal(document.activeElement, nextBtn, 'station medal finish focuses #nextCourse');
+
+sr.run = makeFinishedRun(0, COURSES[0].medals[2].limit + 20);
+sr.show('finish');
+assert.equal(document.activeElement, retryBtn, 'station no-medal finish focuses #retry');
+
+// Shared back() via Escape and gamepad B steps finish -> select (focusing next card) without exiting cabinet
+fireKey('Escape');
+assert.equal(sr.mode, 'select', 'Escape on finish steps to select via shared back()');
+assert.equal(document.activeElement, sr.cards[1].card, 'Escape on finish focuses next visible course card');
+assert.equal(stationExits, 0, 'Escape on finish does not exit station cabinet');
+
+sr.index = 0;
+sr.run = makeFinishedRun(0, COURSES[0].medals[0].limit - 0.5);
+sr.show('finish');
+sr.gamepad(0, 0, false, (b) => b === 1, 0);
+assert.equal(sr.mode, 'select', 'gamepad B on finish steps to select via shared back()');
+assert.equal(document.activeElement, sr.cards[1].card, 'gamepad B on finish focuses next visible course card');
+assert.equal(stationExits, 0, 'gamepad B on finish does not exit station cabinet');
+
+// Open #styleDrawer on select -> Escape dismisses drawer before leaving select
+const styleToggle = sr._styleFilter.toggle;
+const styleDrawer = sr._styleFilter.drawer;
+styleToggle.click();
+assert.equal(styleDrawer.hidden, false);
+fireKey('Escape');
+assert.equal(sr.mode, 'select', 'Escape with open #styleDrawer stays on select');
+assert.equal(styleDrawer.hidden, true, 'Escape hides #styleDrawer');
+assert.equal(styleToggle.getAttribute('aria-expanded'), 'false');
+assert.equal(document.activeElement, styleToggle, 'Escape focuses style toggle');
+assert.equal(stationExits, 0);
+
+// Re-opening station from finish mode resets prevMode so focus stays on current course card
+sr.index = 0;
+sr.run = makeFinishedRun(0, COURSES[0].medals[0].limit - 0.5);
+sr.show('finish');
+sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
+assert.equal(document.activeElement, sr.cards[0].card, 'openFromStation resets mode before show(select)');
+
+// Escape on select with closed drawer exits station cabinet
+fireKey('Escape');
+assert.equal(sr.mode, 'title');
+assert.equal(stationExits, 1);
 
 sr.stopPreviewObserver();
 console.log('skyRunFinish tests passed');
