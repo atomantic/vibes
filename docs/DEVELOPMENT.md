@@ -171,6 +171,7 @@ src/warmup.js     frame-budgeted warmup queue for shaders and distant sky textur
 src/actionLock.js  keyed lock that ignores a repeated async action until the first one settles
 src/optionalView.js  load-once wrapper and fallback status for optional UI modules
 src/positionRestore.js  locks input and saving until a saved position is restored
+src/stagedMount.js  shared scene snapshotting, GPU disposal, and atomic rollback for staged world mounts
 src/glbLoader.js  loads the committed glTF models in src/assets/
 src/assets/       Blender-built exosuit and ship models used by the game
 scripts/build_exosuit_glb.py  builds src/assets/exosuit.glb in Blender
