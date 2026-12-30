@@ -236,7 +236,7 @@ assert.deepEqual(events.at(-1), ['pack'], 'keyboard click opens Field Pack');
 // Toolbelt wording refresh across gamepad profiles and back to keyboard.
 hud.refreshWording({ padPrompts: true, padProfile: 'playstation' });
 assert.equal(blasterBtn.getAttribute('title'), 'Blaster');
-assert.equal(bagBtn.getAttribute('title'), 'Field pack (D-pad ↑)');
+assert.equal(bagBtn.getAttribute('title'), 'Field pack');
 hud.refreshWording({ padPrompts: false });
 assert.equal(blasterBtn.getAttribute('title'), 'Blaster (2)');
 assert.equal(bagBtn.getAttribute('title'), 'Field pack (B)');
@@ -335,13 +335,13 @@ assert.equal(skipIntroGlyph.textContent, 'B', '#skipIntroGlyph updates for Xbox'
 ui.padPrompts = true;
 ui.padProfile = 'playstation';
 ui.refreshWording();
-assert.equal(byId.get('missionBtn').getAttribute('title'), 'Toggle Mission Tracker (D-pad ↑)');
-assert.equal(byId.get('codexBtn').getAttribute('title'), 'Field Survey Codex (L2 + D-pad ↑)');
-assert.equal(byId.get('mapBtn').getAttribute('title'), 'Survey map (Touchpad)');
-assert.equal(byId.get('packBtn').getAttribute('title'), 'Field Pack (D-pad ↑)');
+assert.equal(byId.get('missionBtn').getAttribute('title'), 'Toggle Mission Tracker');
+assert.equal(byId.get('codexBtn').getAttribute('title'), 'Field Survey Codex');
+assert.equal(byId.get('mapBtn').getAttribute('title'), 'Survey map');
+assert.equal(byId.get('packBtn').getAttribute('title'), 'Field Pack');
 assert.equal(byId.get('hubBtn').getAttribute('title'), 'Command Hub · Skills, Galaxy & Settings (Options / Create)');
 assert.equal(byId.get('pauseBtn').getAttribute('title'), 'Pause');
-assert.equal(byId.get('mcCollapse').getAttribute('title'), 'Hide (D-pad ↑)');
+assert.equal(byId.get('mcCollapse').getAttribute('title'), 'Hide');
 assert.equal(byId.get('mcHelp').getAttribute('title'), 'Step-by-step hint for next goal (PS)');
 
 // Codex Missions help button uses this.words(...)

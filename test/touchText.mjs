@@ -89,7 +89,13 @@ assert.equal(touchText('Pause (Esc)'), 'Pause');
 assert.equal(touchText('Mining Beam (1)'), 'Mining Beam');
 assert.equal(padText('Open Step-by-Step Help (?)', 'playstation'), 'Open Step-by-Step Help (PS)');
 assert.equal(padText('Command Hub · Skills, Galaxy & Settings (U / Y / I)', 'xbox'), 'Command Hub · Skills, Galaxy & Settings (Menu / View)');
-assert.equal(padText('Field Pack (B)', 'nintendo'), 'Field Pack (D-pad ↑)');
+assert.equal(padText('Toggle Mission Tracker (J)', 'xbox'), 'Toggle Mission Tracker');
+assert.equal(padText('Field Survey Codex (K)', 'xbox'), 'Field Survey Codex');
+assert.equal(padText('Survey map (N)', 'playstation'), 'Survey map');
+assert.equal(padText('Field Pack (B)', 'nintendo'), 'Field Pack');
+assert.equal(padText('Field pack (B)', 'playstation'), 'Field pack');
+assert.equal(padText('Hide (J)', 'playstation'), 'Hide');
+assert.equal(padText('Mine crystals for the workbench in your pack (B).', 'nintendo'), 'Mine crystals for the workbench in your pack (D-pad ↑).');
 assert.equal(padText('Pause (Esc)', 'xbox'), 'Pause');
 assert.equal(padText('Blaster (2)', 'playstation'), 'Blaster');
 for (const profile of Object.keys(PAD_GLYPHS)) {
