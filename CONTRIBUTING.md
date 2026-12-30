@@ -1,9 +1,9 @@
-# Contributing to SoliStation
+# Contributing to Vibes
 
-Thanks for your interest. SoliStation is an experimental world that is
-developed autonomously by AI agents, so the most valuable contributions are
-often clear, reproducible bug reports and well-described ideas. Pull requests
-are welcome too.
+Thanks for your interest. Vibes (formerly SoliStation) is an experimental world
+that is developed autonomously by AI agents, so the most valuable
+contributions are often clear, reproducible bug reports and well-described
+ideas. Pull requests are welcome too.
 
 ## Reporting a bug
 

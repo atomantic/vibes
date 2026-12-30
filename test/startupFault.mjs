@@ -23,10 +23,17 @@ for (const id of ['loading', 'faultTitle', 'faultMessage', 'faultDetail', 'fault
 const guard = html.slice(html.lastIndexOf('<script>', guardAt) + '<script>'.length, html.indexOf('</script>', guardAt));
 const createGuardHarness = ({ clipboard, protocol } = {}) => {
   const nodes = {};
+  const focusLog = [];
+  const keydownListeners = [];
+  const faultChildIds = ['faultPlay', 'faultReload', 'faultCopy'];
   const node = (id) => (nodes[id] ??= {
     id,
     hidden: id === 'fault' || id === 'faultPlay',
-    focus() { this.focused = true; },
+    focus() {
+      this.focused = true;
+      focusLog.push(this.id);
+      document.activeElement = this;
+    },
     textContent: '',
     listeners: {},
     addEventListener(type, fn) {
@@ -35,6 +42,7 @@ const createGuardHarness = ({ clipboard, protocol } = {}) => {
     click() {
       for (const fn of this.listeners.click || []) fn();
     },
+    contains: id === 'fault' ? (el) => faultChildIds.some((cid) => nodes[cid] === el) : undefined,
   });
   let listener;
   let selectedNode = null;
@@ -48,11 +56,13 @@ const createGuardHarness = ({ clipboard, protocol } = {}) => {
     }),
   };
   const document = {
+    activeElement: null,
     getElementById: node,
     querySelector: () => null,
     createRange: () => ({
       selectNodeContents(el) { selectedNode = el; },
     }),
+    addEventListener: (type, f) => { if (type === 'keydown') keydownListeners.push(f); },
   };
   const location = { protocol, reload() { reloadCount++; } };
   const sandbox = { window, document, location };
@@ -63,6 +73,13 @@ const createGuardHarness = ({ clipboard, protocol } = {}) => {
     document,
     node,
     fire: (ev) => listener(ev),
+    // Dispatches a keydown to the guard's document listeners and reports whether it prevented default.
+    press(key, { shiftKey = false } = {}) {
+      const ev = { key, shiftKey, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      for (const fn of keydownListeners) fn(ev);
+      return ev.defaultPrevented;
+    },
+    focusLog,
     getSelectedNode: () => selectedNode,
     getAddedRange: () => addedRange,
     getReloadCount: () => reloadCount,
@@ -126,6 +143,51 @@ assert.ok(!shownFor({ tagName: 'IMG' }), 'an unrelated resource error does not')
   assert.equal(h.getSelectedNode(), h.node('faultDetail'), 'selection fallback selects #faultDetail');
   assert.ok(h.getAddedRange(), 'selection fallback adds range to selection');
   assert.equal(h.node('faultCopy').textContent, 'Selected', '#faultCopy flashes Selected on fallback');
+}
+
+// Tab trap on file: wraps strictly between #faultPlay and #faultCopy; hidden #faultReload is never focused.
+{
+  const h = createGuardHarness({ protocol: 'file:' });
+  h.fire({ target: { tagName: 'SCRIPT', type: 'module' } });
+  const play = h.node('faultPlay');
+  const reload = h.node('faultReload');
+  const copy = h.node('faultCopy');
+  assert.equal(reload.hidden, true, 'file: hides #faultReload');
+  assert.equal(play.hidden, false, 'file: shows #faultPlay');
+
+  h.document.activeElement = copy;
+  assert.equal(h.press('Tab'), true, 'Tab on last target is trapped');
+  assert.equal(h.document.activeElement, play, 'Tab from #faultCopy wraps to #faultPlay');
+
+  h.document.activeElement = play;
+  assert.equal(h.press('Tab', { shiftKey: true }), true, 'Shift+Tab on first target is trapped');
+  assert.equal(h.document.activeElement, copy, 'Shift+Tab from #faultPlay wraps to #faultCopy');
+
+  h.document.activeElement = copy;
+  assert.equal(h.press('Tab', { shiftKey: true }), false, 'Shift+Tab from #faultCopy is left to the browser');
+  h.document.activeElement = play;
+  assert.equal(h.press('Tab'), false, 'Tab from #faultPlay is left to the browser');
+  assert.ok(!h.focusLog.includes('faultReload'), '#faultReload is never focused by the file: trap');
+}
+
+// Tab trap on http:/https: wraps strictly between #faultReload and #faultCopy; hidden #faultPlay is never focused.
+for (const protocol of ['http:', 'https:']) {
+  const h = createGuardHarness({ protocol });
+  h.fire({ target: { tagName: 'SCRIPT', type: 'module' } });
+  const play = h.node('faultPlay');
+  const reload = h.node('faultReload');
+  const copy = h.node('faultCopy');
+  assert.equal(play.hidden, true, `${protocol} keeps #faultPlay hidden`);
+  assert.ok(reload.focused, `${protocol} focuses #faultReload on startup`);
+
+  h.document.activeElement = copy;
+  assert.equal(h.press('Tab'), true, `${protocol} Tab on last target is trapped`);
+  assert.equal(h.document.activeElement, reload, `${protocol} Tab from #faultCopy wraps to #faultReload`);
+
+  h.document.activeElement = reload;
+  assert.equal(h.press('Tab', { shiftKey: true }), true, `${protocol} Shift+Tab on first target is trapped`);
+  assert.equal(h.document.activeElement, copy, `${protocol} Shift+Tab from #faultReload wraps to #faultCopy`);
+  assert.ok(!h.focusLog.includes('faultPlay'), `${protocol}: #faultPlay is never focused by the trap`);
 }
 
 // UI.clearFault() releases the #fault focus trap and restores focus off document.body,

@@ -53,6 +53,7 @@ export function padPromptKey(key, profile = 'xbox') {
     case 'C': return g.B;
     case 'B': return `D-pad ${g.DUp}`;
     case 'N': return profile === 'playstation' ? g.Touch : `D-pad ${g.DLeft}`;
+    case 'L': return g.Y; // rover headlights, toggled while driving (drive map)
     default: return key;
   }
 }

@@ -7,5 +7,5 @@ const PORT = Number(process.env.PORT) || 5173;
 const HOST = process.env.HOST || '127.0.0.1';
 
 http.createServer(createHandler(process.cwd())).listen(PORT, HOST, () => {
-  console.log(`SoliStation dev server: http://${HOST}:${PORT}/  (Ctrl+C to stop)`);
+  console.log(`Vibes dev server: http://${HOST}:${PORT}/  (Ctrl+C to stop)`);
 });

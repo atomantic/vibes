@@ -2,6 +2,7 @@
 // with real CDP touch input. Run by test/speedrun.mjs inside its headless Chrome.
 const WIDTH = 844, HEIGHT = 390;
 const DT = 1 / 30;
+const TAP_SETTLE_MS = 400;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
@@ -37,16 +38,22 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
       await touch('touchMove', [...fingers.values()]);
     }
   };
+  let lifted = 0; // when a finger last left the screen
   const lift = async (id) => {
     const point = fingers.get(id);
     fingers.delete(id);
     await touch('touchEnd', fingers.size ? [point] : []);
+    lifted = Date.now();
   };
   // Explicit timestamps keep a tap a tap however slowly the software renderer answers.
+  // Chrome on the CI runner sometimes raises no click for a tap that lands within
+  // milliseconds of the last finger lifting, faster than a hand can, so let that settle.
   const tap = async ({ x, y }) => {
+    await sleep(lifted + TAP_SETTLE_MS - Date.now());
     const timestamp = Date.now() / 1000;
     await touch('touchStart', [{ id: 9, x, y }], { timestamp });
     await touch('touchEnd', [], { timestamp: timestamp + 0.06 });
+    lifted = Date.now();
   };
   // The middle of a button found by id and current label, once it is the thing under a finger there.
   const button = async (id, labels) => {

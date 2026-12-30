@@ -38,7 +38,7 @@ import { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSy
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
-import { Pack, GEAR, TOOLS, UPGRADES } from './inventory.js';
+import { Pack, GEAR, TOOLS, UPGRADES, ITEMS } from './inventory.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { PlayerRig, SUIT_PRESETS } from './player.js';
 import { unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
@@ -656,6 +656,7 @@ function applyShipClass(classId, { notify = false, load = false } = {}) {
   if (flyBtn) flyBtn.textContent = `Fly ${spec.shortName}`;
   const boardBtn = document.getElementById('boardShip');
   if (boardBtn) boardBtn.textContent = `Board ${spec.shortName}`;
+  screenMgr?.markAllDirty(); // bridge and bay displays carry the ship name
   if (notify && ui) {
     sound?.play('craft', { gain: 0.72, pitch: 1.05 });
     ui.showToast('STARSHIP COMMISSIONED', `${spec.name} · ${spec.classLabel}`, 'cyan');
@@ -1665,7 +1666,9 @@ const baseBuildLoader = createModuleLoader(
           sound?.play('buildRotate', { gain: 0.45 });
         } else if (ev === 'blocked') {
           sound?.play('overheat', { gain: 0.4, pitch: 1.3 });
-          ui.flash(data?.affordable === false ? 'Need more resources for this structure' : 'Cannot place here — move slightly clear');
+          ui.flash(data?.affordable === false ? 'Need more resources for this structure'
+            : data?.atCap ? `Base limit reached (${data.maxItems}/${data.maxItems}) — scrap a structure first`
+              : 'Cannot place here — move slightly clear');
         }
         syncBuildHud();
         if (ev === 'toggle') ui.setHint(hintText()); // the hint names this mode's keys
@@ -1692,7 +1695,7 @@ function syncBuildHud() {
   const scrapBtn = document.getElementById('buildScrapBtn');
   const scrapLabel = document.getElementById('buildScrapLabel');
   if (nameEl) nameEl.textContent = `${st.name}${st.snapped ? ' · SNAP' : ''}`;
-  if (metaEl) metaEl.textContent = Object.entries(st.cost).map(([it, n]) => `${n} ${it}`).join(' · ');
+  if (metaEl) metaEl.textContent = Object.entries(st.cost).map(([it, n]) => `${n} ${ITEMS[it]?.name || it}`).join(' · ');
   if (countEl) countEl.textContent = `${st.count}/${st.maxItems}`;
   if (scrapBtn) {
     scrapBtn.hidden = !st.aimedName;
@@ -5236,6 +5239,7 @@ async function build() {
       document.body.classList.toggle('pad-ps', profile === 'playstation');
       menu.setPadProfile(profile, name);
       ui.refreshWording();
+      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
       ui.setHint(hintText());
     },
     onActive: (on) => {
@@ -5243,6 +5247,7 @@ async function build() {
       document.body.classList.toggle('pad-active', on);
       if (on) ui.updatePadProfileUI(gamepad.profile);
       ui.refreshWording();
+      screenMgr?.markAllDirty(); // in-world prompts switch glyphs
       ui.setHint(hintText());
     },
   });
@@ -6973,6 +6978,8 @@ function loop(now) {
     // Live throttled canvas displays (<= 4 uploads/sec total, visibility-gated!)
     screenMgr.update(t, {
       aboard,
+      shipName: ship?.spec?.shortName,
+      padProfile: gamepad?.active ? gamepad.profile : null,
       zone: controls.zone,
       visibleZones: starship?.visibleZones,
       shuttle,

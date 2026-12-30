@@ -257,7 +257,7 @@
                   </label>
                   <div id="suitSwatches" class="suit-swatches"></div>
                   <label class="row check">
-                    <input id="thirdPerson" type="checkbox" /><span>3rd-Person View<span class="keys-only"> (V / R3)</span></span>
+                    <input id="thirdPerson" type="checkbox" /><span>3rd-Person View <span class="keys-only">(V)</span><span class="pad-only">(R3)</span></span>
                   </label>
                 </div>
                 <div class="hub-card">
@@ -374,10 +374,10 @@
                 <p id="outsideViewHint" class="hub-control-hint">Available while walking aboard the Shearwater.</p>
                 <button id="resetPos" class="btn" type="button">Back to Kestrel Bay</button>
                 <div class="hub-sec-kicker" style="margin-top:14px">EXPEDITION TOOLS</div>
-                <button id="openPackPanel" class="btn" type="button">Field Pack &amp; Base Tech (B)</button>
-                <button id="openCodexPanel" class="btn" type="button">Field Survey Codex (K)</button>
-                <button id="openSynthPanel" class="btn" type="button">Crystal Harmonic Synth (H)</button>
-                <button id="openHelpPanel" class="btn accent" type="button">Mission Help &amp; Hints (?)</button>
+                <button id="openPackPanel" class="btn" type="button">Field Pack &amp; Base Tech<span class="keys-only"> (B)</span></button>
+                <button id="openCodexPanel" class="btn" type="button">Field Survey Codex<span class="keys-only"> (K)</span></button>
+                <button id="openSynthPanel" class="btn" type="button">Crystal Harmonic Synth<span class="keys-only"> (H)</span></button>
+                <button id="openHelpPanel" class="btn accent" type="button">Mission Help &amp; Hints<span class="keys-only"> (?)</span></button>
               </div>
 
               <div class="hub-card">
@@ -1072,6 +1072,7 @@
       var copyTimer = 0;
       function bindGuardFaultActions() {
         if (window.__solistationFaultActionsBound) return;
+        var play = document.getElementById('faultPlay');
         var reload = document.getElementById('faultReload');
         var faultCopy = document.getElementById('faultCopy');
         if (!reload && !faultCopy) return;
@@ -1115,7 +1116,8 @@
           document.addEventListener('keydown', function (ev) {
             var fault = document.getElementById('fault');
             if (!fault || fault.hidden || ev.key !== 'Tab') return;
-            var targets = [reload, faultCopy].filter(Boolean);
+            // DOM order of the actions; only the one the startup error shows (play on file:, reload otherwise).
+            var targets = [play, reload, faultCopy].filter(function (el) { return el && !el.hidden; });
             if (!targets.length) return;
             var first = targets[0];
             var last = targets[targets.length - 1];

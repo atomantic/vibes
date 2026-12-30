@@ -18,6 +18,7 @@ import {
   getSurveyMapAriaLabel,
   getSurveyMapNavigationHint,
 } from '../src/controlsRegistry.js';
+import { PAD_GLYPHS } from '../src/gamepad.js';
 
 const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 
@@ -219,6 +220,44 @@ function lookTouchRow(rows) {
     getMenuControlRows('xbox').length,
     'grouped menu rows match total flat menu rows',
   );
+}
+
+// 8. Controller and touch bindings match src/gamepad.js, the Field Pack tabs and the touch buttons
+{
+  const packView = readRepo('src/packView.js');
+  assert.match(packView, /tech: 'Deploy'/, 'Field Pack has a Deploy tab');
+  assert.match(packView, /armory: 'Armory'/, 'Field Pack has an Armory tab');
+  assert.doesNotMatch(readRepo('src/gamepad.js'), /grenade/i, 'no controller button throws a grenade');
+
+  const touchCards = getHubControlCards('touch');
+  const touchVehicles = touchCards.find((c) => c.id === 'vehicles').rows;
+  assert.ok(
+    touchVehicles.some((r) => r.action === 'Pulse Boost / Barrel Roll' && r.value === 'Push left thumb further / ROLL'),
+    'touch VEHICLES & SHUTTLE lists Pulse Boost / Barrel Roll',
+  );
+  assert.ok(!touchVehicles.some((r) => /Starcatch/.test(r.action)), 'touch VEHICLES & SHUTTLE no longer lists on-foot Starcatch');
+  const touchFoot = touchCards.find((c) => c.id === 'foot').rows;
+  assert.equal(touchFoot.filter((r) => r.action === 'Transit / Starcatch').length, 1, 'touch ON FOOT lists Transit / Starcatch once');
+
+  for (const profile of ['playstation', 'xbox', 'nintendo']) {
+    const g = PAD_GLYPHS[profile];
+
+    const buildRow = getMenuControlRows(profile).find(([action]) => action === '3D base build mode');
+    assert.equal(buildRow?.[2], 'Field Pack → Deploy', `${profile} 3D base build mode names the Deploy tab`);
+
+    const fieldPackValue = `↑ outdoors / ${g.LT} indoors`;
+    const hubFieldPack = getHubControlCards('controller', profile).flatMap((c) => c.rows).find((r) => r.action === MENU_LABELS.fieldPack);
+    assert.equal(hubFieldPack?.value, fieldPackValue, `${profile} Command Hub Field Pack controller row`);
+    const helpFieldPack = getHelpControlRows('controller', profile).find(([, what]) => what === MENU_LABELS.fieldPack);
+    assert.equal(helpFieldPack?.[0], fieldPackValue, `${profile} Mission Help Field Pack controller row`);
+    const menuFieldPack = getMenuControlRows(profile).find(([action]) => action === 'Field pack · change tabs');
+    assert.ok(menuFieldPack?.[2].includes(fieldPackValue), `${profile} menu Field Pack row agrees with the hub`);
+
+    const starRow = getMenuControlRows(profile).find(([action]) => action.startsWith('Starcatch'));
+    assert.ok(starRow?.[2].includes(g.R3), `${profile} Starcatch row names its R3 binding`);
+    assert.doesNotMatch(starRow[2], /grenade/i, `${profile} R3 is not described as a grenade`);
+    assert.match(starRow[2], /comet/, `${profile} R3 is qualified as a comet catch`);
+  }
 }
 
 console.log(`controlsRegistry: ${CONTROL_ENTRIES.length} entries verified (uniqueness, GUIDE.md parity, Command Hub naming, touch-safe copy)`);
