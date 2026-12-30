@@ -128,7 +128,9 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   for (const tab of ['cargo', 'armory', 'bench', 'refine', 'tech']) {
     const page = packPage(p, tab);
     assert.doesNotMatch(page, /undefined|NaN/);
-    assert.match(page, /<div class="kit-tabs" role="tablist"/);
+    assert.match(page, /<div class="kit-tabs overlay-tabs" role="tablist"/);
+    assert.ok(page.includes(`class="overlay-tab" id="packTab-${tab}" role="tab"`));
+    assert.ok(page.includes(`id="packPage" class="kit-page" role="tabpanel" aria-labelledby="packTab-${tab}"`));
     assert.ok(page.includes(`role="tab" data-pack-tab="${tab}" aria-selected="true" aria-controls="packPage" tabindex="0"`));
     for (const other of ['cargo', 'armory', 'bench', 'refine', 'tech']) {
       if (other !== tab) {

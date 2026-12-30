@@ -235,14 +235,14 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
 
 export function packPage(pack, tab, selected, state = {}) {
   const nav = Object.entries(TABS).map(([id, label]) =>
-    `<button type="button" id="packTab-${id}" role="tab" data-pack-tab="${id}" aria-selected="${id === tab}" aria-controls="packPage" tabindex="${id === tab ? 0 : -1}">${glyph(id)} ${label}</button>`).join('');
+    `<button type="button" class="overlay-tab" id="packTab-${id}" role="tab" data-pack-tab="${id}" aria-selected="${id === tab}" aria-controls="packPage" tabindex="${id === tab ? 0 : -1}">${glyph(id)} ${label}</button>`).join('');
   const content = tab === 'cargo'
     ? cargo(pack, selected, state.confirmDrop)
     : tab === 'armory'
       ? armory(pack, selected)
       : recipes(pack, tab, state.deploy, state.deploying ?? null);
   const notice = noticeStrip(tab, state);
-  return `<div class="kit-sticky"><div class="kit-tabs" role="tablist" aria-label="Pack sections">${nav}</div>${notice}</div><div id="packPage" class="kit-page" role="tabpanel" aria-labelledby="packTab-${tab}">${content}</div>`;
+  return `<div class="kit-sticky"><div class="kit-tabs overlay-tabs" role="tablist" aria-label="Pack sections">${nav}</div>${notice}</div><div id="packPage" class="kit-page" role="tabpanel" aria-labelledby="packTab-${tab}">${content}</div>`;
 }
 
 export class PackView {

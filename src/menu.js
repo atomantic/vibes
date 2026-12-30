@@ -152,6 +152,7 @@ export class Menu {
     });
     on('pauseControlsBtn', () => this._showPauseControls(true));
     on('pauseControlsBack', () => this._showPauseControls(false));
+    on('pauseClose', () => handlers.onResume());
     on('pauseResume', () => handlers.onResume());
     on('pauseSettings', () => handlers.onSettings());
     on('pauseCodex', () => handlers.onCodex());
