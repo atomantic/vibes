@@ -100,43 +100,32 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     }
     check('the page plays as a touch device', await game('return a.controls.isTouch && !a.ui.hasOpenModal();'));
 
-    await ev(`document.getElementById('hubBtn').click();
-      document.getElementById('hubTabControls').click();`);
-    check('Hub Controls defaults to Touch', await ev(`document.getElementById('hubControlsTab-touch').getAttribute('aria-selected') === 'true'`));
+    await ev(`document.getElementById('pauseBtn').click();`);
+    check('Pause menu exposes four Expedition container buttons on touch', await ev(`(() => {
+      const ids = ['pauseMap', 'pausePack', 'pauseCodex', 'pauseSettings'];
+      return ids.every((id) => Boolean(document.getElementById(id)))
+        && !document.getElementById('pauseSkills')
+        && !document.getElementById('pauseGalaxy');
+    })()`));
     for (const [width, height, mobile] of [
       [360, 640, true], [390, 844, true], [WIDTH, HEIGHT, true],
       [1024, 768, false], [1280, 720, false],
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: 5 });
-      for (const mode of ['touch', 'controller', 'keyboard']) {
-        const layout = await ev(`(() => {
-          const tab = document.getElementById('hubControlsTab-${mode}');
-          tab.click();
-          const hub = document.getElementById('hubBody');
-          const keys = [...hub.querySelectorAll('.ctrl-key')];
-          const clipped = keys.filter((key) => {
-            const rect = key.getBoundingClientRect();
-            const card = key.closest('.hub-card').getBoundingClientRect();
-            return rect.width === 0 || rect.left < Math.max(0, card.left)
-              || rect.right > Math.min(document.documentElement.clientWidth, card.right)
-              || key.scrollWidth > key.clientWidth;
-          }).map((key) => key.textContent);
-          const pills = keys.filter((key) => key.matches('kbd'));
-          return {
-            selected: tab.getAttribute('aria-selected') === 'true',
-            overflow: hub.scrollWidth - hub.clientWidth,
-            count: keys.length,
-            clipped,
-            singleLine: pills.length > 0 && pills.every((key) => getComputedStyle(key).whiteSpace === 'nowrap'),
-          };
-        })()`);
-        check(`Hub ${mode} fits at ${width}×${height}`,
-          layout.selected && layout.overflow <= 0 && layout.count > 0 && !layout.clipped.length
-            && (mode !== 'keyboard' || layout.singleLine), JSON.stringify(layout));
-      }
+      const layout = await ev(`(() => {
+        const ctl = document.getElementById('pauseControls');
+        const btn = document.getElementById('pauseControlsBtn');
+        if (btn && getComputedStyle(btn).display !== 'none') btn.click();
+        const rows = ctl ? ctl.querySelectorAll('tbody tr').length : 0;
+        const overflow = ctl ? ctl.scrollWidth - ctl.clientWidth : 0;
+        const back = document.getElementById('pauseControlsBack');
+        if (back && document.getElementById('pauseMenu').classList.contains('show-controls')) back.click();
+        return { rows, overflow };
+      })()`);
+      check(`Pause Controls fits at ${width}×${height}`, layout.rows > 0 && layout.overflow <= 2, JSON.stringify(layout));
     }
-    await ev("document.getElementById('panelClose').click()");
+    await ev("document.getElementById('pauseResume').click()");
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 

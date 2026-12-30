@@ -1880,6 +1880,9 @@ body.title-open .fps {
 .pause-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .pause-grid .menu-btn { padding: 9px 10px; font-size: 11.5px; min-width: 0; }
 .pause-grid .menu-btn > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pause-grid .menu-btn > .pause-btn-main { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: visible; }
+.pause-btn-main > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pause-btn-main .sp-badge { flex-shrink: 0; padding: 1px 5px; font-size: 8.5px; letter-spacing: 0.04em; line-height: 1.25; }
 .pause-system { display: grid; gap: 7px; }
 .pause-hub-btn {
   padding: 10px 12px; background: rgba(217, 196, 239, 0.08); border-color: rgba(217, 196, 239, 0.28); color: var(--accent);
@@ -1963,6 +1966,10 @@ body.title-open .fps {
   .pause-menu.show-controls .pause-col { display: none; }
   .pause-menu.show-controls .ctl-table { display: block; }
   .pause-menu.show-controls .pause-controls-back { display: block; }
+  .ctl-table { padding: 0 10px 12px; }
+  .ctl-table td { padding: 6px 6px 6px 0; }
+  .ctl-table td:first-child { font-size: 11px; padding-right: 8px; }
+  .ctl-kbd, .ctl-pad-chip, .ctl-touch-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
 @media (max-height: 520px) {
   /* Scroll the whole dialog in short viewports (e.g. 200% zoom). */
@@ -2358,13 +2365,42 @@ body.racing #titleScreen { display:none; }
   .flight .chip { min-height: 36px; }
 }
 
-/* Survey map (N) and jetpack gauge */
+/* Dual-Mode Navigation Maps (N / Y) and jetpack gauge */
 .map-card {
-  width: min(1060px, 100%); max-height: calc(100dvh - 80px); overflow: hidden;
+  width: min(1120px, 100%); max-height: calc(100dvh - 80px); overflow: hidden;
   display: flex; flex-direction: column;
   background: var(--panel); border: 1px solid rgba(201, 168, 255, 0.45);
   border-radius: 12px; box-shadow: 0 20px 54px rgba(0, 0, 0, 0.72);
 }
+.map-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.map-mode-tabs {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px; border-radius: 10px;
+  background: rgba(10, 9, 20, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.map-mode-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 7px 13px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; color: var(--muted);
+  font: 700 11px/1.1 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase;
+  cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.map-mode-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.map-mode-tab.active {
+  background: rgba(142, 244, 255, 0.15); color: var(--cyan);
+  border-color: rgba(142, 244, 255, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(142, 244, 255, 0.25);
+}
+.map-mode-tab kbd {
+  font: 700 9.5px/1 var(--font-mono); padding: 2px 5px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
+  color: inherit;
+}
+.map-pane { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow-y: auto; }
+.map-pane[hidden] { display: none; }
+.map-pane-galaxy { padding: 16px 20px 20px; }
 .map-body { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; padding: 16px 20px 20px; min-height: 0; overflow-y: auto; }
 .map-frame { display: grid; justify-items: center; align-content: start; min-width: 0; gap: 8px; }
 .map-frame canvas { width: min(100%, calc(100dvh - 220px)); aspect-ratio: 1; border-radius: 8px; border: 1px solid var(--line); }
@@ -2491,6 +2527,10 @@ body.racing #titleScreen { display:none; }
 .eg-flow.max { border-color: rgba(255, 217, 102, 0.95); color: #ffe271; }
 @media (max-width: 760px) {
   .map-card { max-height: none; }
+  .map-head { gap: 10px; }
+  .map-mode-tabs { width: 100%; order: 3; }
+  .map-mode-tab { flex: 1; justify-content: center; padding: 8px 10px; }
+  .map-pane-galaxy { padding: 12px; }
   .map-body { grid-template-columns: 1fr; padding: 12px; }
   .map-frame canvas { width: 100%; }
   .map-legend { grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 10px 6px; }

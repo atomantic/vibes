@@ -113,7 +113,7 @@ const SYNTH_PADS = [2, 3, 0, 4, 5];
 // and close button take focus.
 const MODAL_ITEMS = {
   synthModal: '.synth-actions button, #synthClose',
-  mapModal: '#mapCanvas, button',
+  mapModal: '#mapCanvas, #galaxyCanvas, button',
 };
 export const CLOSE_BTN = '.codex-head .modal-close-btn';
 const SCROLLER = '.codex-body, .help-body, .synth-body, .finale-card, .pack-body, .map-body';
@@ -502,14 +502,25 @@ export class GamepadInput {
       return;
     }
     if (!root) return;
-    if (root.id === 'mapModal' && (pressed(4) || pressed(5) || pressed(2))) {
-      const canvas = root.querySelector('#mapCanvas');
-      if (canvas) {
-        const code = pressed(4) ? 'ArrowLeft' : pressed(5) ? 'ArrowRight' : 'Enter';
-        canvas.focus();
-        canvas.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    if (root.id === 'mapModal') {
+      if (this.ui?.mapMode === 'galaxy') {
+        if (pressed(2) || pressed(6) || pressed(7)) {
+          this.ui.handlers.onGalaxyStep?.(pressed(2) ? 0 : pressed(6) ? -1 : 1);
+          return;
+        }
+        if (pressed(4) || pressed(5)) {
+          this.ui.setMapMode?.('surface');
+          return;
+        }
+      } else if (pressed(4) || pressed(5) || pressed(2)) {
+        const canvas = root.querySelector('#mapCanvas');
+        if (canvas) {
+          const code = pressed(4) ? 'ArrowLeft' : pressed(5) ? 'ArrowRight' : 'Enter';
+          canvas.focus();
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { code }));
+        }
+        return;
       }
-      return;
     }
     if (root.id === 'packModal' && (pressed(4) || pressed(5))) {
       const tabs = focusables(root, '.pack-body button[data-pack-tab]');
@@ -582,10 +593,6 @@ export class GamepadInput {
     if (pressed(4) || pressed(5)) {
       this.ui.stepHubTab?.(pressed(4) ? -1 : 1);
       panel.querySelector?.('.hub-tab.active')?.focus?.();
-      return;
-    }
-    if (this.ui.hubTab === 'galaxy' && (pressed(2) || pressed(6) || pressed(7))) {
-      this.ui.handlers.onGalaxyStep(pressed(2) ? 0 : pressed(6) ? -1 : 1);
       return;
     }
     if (ry) {

@@ -42,7 +42,7 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13.5c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5V20" /></svg>
           <span>SURVEY</span><span id="codexBadge">0/0</span>
         </button>
-        <button id="mapBtn" class="pill-btn map-pill" type="button" title="Survey map (N)">
+        <button id="mapBtn" class="pill-btn map-pill" type="button" title="Maps · Surface &amp; Galaxy (N / Y)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4 3.5 6.5V20L9 17.5l6 2.5 5.5-2.5V4L15 6.5 9 4zM9 4v13.5M15 6.5V20" /></svg>
           <span>MAP</span><span id="mapBadge"></span>
         </button>
@@ -50,7 +50,7 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6V5a3 3 0 0 1 6 0v1M5 9a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9zm0 4h14M10 13v2h4v-2" /></svg>
           <span>PACK</span>
         </button>
-        <button id="hubBtn" class="pill-btn hub-pill" type="button" aria-expanded="false" title="Command Hub · Skills, Galaxy &amp; Settings (U / Y / I)">
+        <button id="hubBtn" class="pill-btn hub-pill" type="button" aria-expanded="false" title="Command Hub · Skills, Starship &amp; Settings (U / I)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM7 13l5-6 5 6M9 17l3-4 3 4" /></svg>
           <span>HUB</span><span id="skillsSpBadge" class="sp-badge" hidden>1 Skill Pt</span>
         </button>
@@ -198,10 +198,8 @@
               <span class="hub-bumper pad-only" id="hubBumperL">L1</span>
               <button id="hubTabSkills" class="hub-tab active" role="tab" aria-selected="true" aria-controls="hubBody" tabindex="0" data-hub-tab="skills" type="button">SKILLS &amp; SUIT</button>
               <button id="hubTabStarship" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="starship" type="button">STARSHIP</button>
-              <button id="hubTabGalaxy" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="galaxy" type="button">GALAXY MAP</button>
               <button id="hubTabWorld" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="world" type="button">WORLD &amp; TRAVEL</button>
               <button id="hubTabSettings" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="settings" type="button">SETTINGS</button>
-              <button id="hubTabControls" class="hub-tab" role="tab" aria-selected="false" aria-controls="hubBody" tabindex="-1" data-hub-tab="controls" type="button">CONTROLS</button>
               <span class="hub-bumper pad-only" id="hubBumperR">R1</span>
             </nav>
             <button id="hubTabNext" class="hub-tab-step hub-tab-step-next" type="button" aria-label="Scroll tabs right" hidden>
@@ -328,70 +326,21 @@
             </div>
           </section>
 
-          <!-- TAB 3: INTERACTIVE 3D UNIVERSE & GALAXY MAP -->
-          <section class="hub-pane" data-hub-pane="galaxy" hidden>
-            <div class="galaxy-layout">
-              <div class="galaxy-stage">
-                <div class="galaxy-bar">
-                  <div class="galaxy-view-group">
-                    <button id="galViewSystem" aria-pressed="true" class="gal-chip active" type="button">SERATH SYSTEM</button>
-                    <button id="galViewGalaxy" aria-pressed="false" class="gal-chip" type="button">FIRST CHOIR GALAXY</button>
-                  </div>
-                  <div id="galFilterGroup" class="galaxy-filter-group" hidden>
-                    <button class="gal-chip active" data-gal-filter="all" aria-pressed="true" type="button">ALL STARS</button>
-                    <button class="gal-chip" data-gal-filter="choir" aria-pressed="false" type="button">CHOIR PATH</button>
-                    <button class="gal-chip" data-gal-filter="economy" aria-pressed="false" type="button">RICH ECONOMY</button>
-                    <button class="gal-chip" data-gal-filter="peaceful" aria-pressed="false" type="button">LOW CONFLICT</button>
-                  </div>
-                  <div class="galaxy-cam-group">
-                    <button id="galZoomIn" class="gal-chip" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-                    <button id="galZoomOut" class="gal-chip" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-                    <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
-                  </div>
-                </div>
-                <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
-                <div id="galaxyCanvasHint" class="galaxy-canvas-hint">Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump</div>
-              </div>
-              <div class="galaxy-side">
-                <div id="galaxyInspect" class="hub-card galaxy-inspect"></div>
-                <div class="hub-card">
-                  <div class="hub-sec-kicker">CHARTED DESTINATIONS</div>
-                  <div id="galaxyQuickList" class="galaxy-quick-list"></div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- TAB 3: WORLD, VEHICLES, FAST TRAVEL & TOOLS -->
+          <!-- TAB 3: WORLD, VEHICLES & FAST TRAVEL -->
           <section class="hub-pane" data-hub-pane="world" hidden>
             <div class="hub-grid-3">
               <div class="hub-card">
                 <div class="hub-sec-kicker">VEHICLES &amp; TRANSIT</div>
                 <button id="transitShip" class="btn accent" type="button">Transit to the Shearwater</button>
-                <button id="flyShip" class="btn" type="button">Fly the Ibis-7</button>
                 <button id="driveRover" class="btn" type="button">Drive the Rover</button>
                 <button id="outsideView" class="btn" type="button" aria-describedby="outsideViewHint" title="Available while walking aboard the Shearwater." disabled>Outside View</button>
                 <p id="outsideViewHint" class="hub-control-hint">Available while walking aboard the Shearwater.</p>
                 <button id="resetPos" class="btn" type="button">Back to Kestrel Bay</button>
-                <div class="hub-sec-kicker" style="margin-top:14px">EXPEDITION TOOLS</div>
-                <button id="openPackPanel" class="btn" type="button">Field Pack &amp; Base Tech<span class="keys-only"> (B)</span></button>
-                <button id="openCodexPanel" class="btn" type="button">Field Survey Codex<span class="keys-only"> (K)</span></button>
-                <button id="openSynthPanel" class="btn" type="button">Crystal Harmonic Synth<span class="keys-only"> (H)</span></button>
-                <button id="openHelpPanel" class="btn accent" type="button">Mission Help &amp; Hints<span class="keys-only"> (?)</span></button>
               </div>
 
               <div class="hub-card">
                 <div class="hub-sec-kicker">FAST TRAVEL NETWORK</div>
-                <div class="hub-travel-list">
-                  <button id="enterHall" class="btn" type="button">Outpost Hallway</button>
-                  <button id="enterPod" class="btn" type="button">Observation Pod</button>
-                  <button id="boardShip" class="btn" type="button">Board the Ibis-7</button>
-                  <button id="goCamp" class="btn" type="button">Mining Camp 04</button>
-                  <button id="goBridge" class="btn" type="button">Shearwater · Bridge</button>
-                  <button id="goEngineering" class="btn" type="button">Shearwater · Drive Core</button>
-                  <button id="goHydro" class="btn" type="button">Shearwater · Hydroponics</button>
-                  <button id="goHangar" class="btn" type="button">Shearwater · Flight Deck</button>
-                </div>
+                <div id="hubTravelList" class="hub-travel-list"></div>
               </div>
 
               <div class="hub-card">
@@ -581,15 +530,10 @@
             </details>
           </section>
 
-          <!-- TAB 4: CONTROLS REFERENCE -->
-          <section class="hub-pane" data-hub-pane="controls" hidden>
-            <div id="hubControlsSwitcher" class="hub-controls-switcher" role="tablist" aria-label="Input device"></div>
-            <div id="hubControlsBody" class="hub-controls-grid" role="tabpanel" aria-labelledby="hubControlsTab-keyboard"></div>
-          </section>
         </div>
 
         <footer class="hub-foot">
-          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>6</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to close Command Hub</span>
+          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>4</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to close Command Hub</span>
           <span class="pad-only" id="hubFootPad">L1 / R1 Switch Tabs · × Select / Unlock · ○ / Options / Create Resume</span>
           <button id="hubPauseMenuBtn" class="hub-foot-btn" type="button">PAUSE &amp; TITLE MENU</button>
           <span id="hubScrollHint" class="hub-scroll-hint" aria-hidden="true" hidden>
@@ -678,46 +622,84 @@
       </div>
     </div>
 
-    <!-- Survey map (N) -->
+    <!-- Dual-Mode Navigation Maps (N: Serath Surface · Y: System & Galaxy) -->
     <div id="mapModal" class="codex-modal" role="dialog" aria-modal="true" aria-labelledby="mapTitle" hidden>
       <div class="map-card">
-        <div class="codex-head">
+        <div class="codex-head map-head">
           <div>
-            <div class="codex-kicker">SERATH FRONTIER · LIVE SURVEY</div>
+            <div id="mapKicker" class="codex-kicker">SERATH FRONTIER · LIVE SURVEY</div>
             <h2 id="mapTitle">Survey Map</h2>
+          </div>
+          <div class="map-mode-tabs" role="tablist" aria-label="Map view mode">
+            <button id="mapTabSurface" class="map-mode-tab active" role="tab" aria-selected="true" aria-controls="mapPaneSurface" tabindex="0" data-map-mode="surface" type="button">Serath Surface<kbd class="keys-only">N</kbd></button>
+            <button id="mapTabGalaxy" class="map-mode-tab" role="tab" aria-selected="false" aria-controls="mapPaneGalaxy" tabindex="-1" data-map-mode="galaxy" type="button">System &amp; Galaxy<kbd class="keys-only">Y</kbd></button>
           </div>
           <button id="mapClose" class="modal-close-btn" type="button" aria-label="Close map"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
         </div>
-        <div class="map-body">
-          <div class="map-frame">
-            <canvas id="mapCanvas" tabindex="0" role="img" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
-            <div id="mapReadout" class="map-readout" role="status"></div>
-          </div>
-          <div class="map-side">
-            <section id="mapTrail" class="map-trail" aria-labelledby="trailTitle" hidden>
-              <div class="trail-head">
-                <h3 id="trailTitle">Survey Trail</h3>
-                <span id="trailCount"></span>
+        <section id="mapPaneSurface" class="map-pane" data-map-pane="surface" role="tabpanel" aria-labelledby="mapTabSurface">
+          <div class="map-body">
+            <div class="map-frame">
+              <canvas id="mapCanvas" tabindex="0" role="img" aria-label="Map of the frontier around Kestrel Outpost"></canvas>
+              <div id="mapReadout" class="map-readout" role="status"></div>
+            </div>
+            <div class="map-side">
+              <section id="mapTrail" class="map-trail" aria-labelledby="trailTitle" hidden>
+                <div class="trail-head">
+                  <h3 id="trailTitle">Survey Trail</h3>
+                  <span id="trailCount"></span>
+                </div>
+                <progress aria-label="Landmarks logged"></progress>
+                <p id="trailSignal"></p>
+                <p id="trailHint">Log a site on foot to pin the next signal.</p>
+                <button id="trailToggle" class="btn accent" type="button" aria-describedby="trailSignal trailHint"></button>
+              </section>
+              <div id="mapSongs" class="map-songs"></div>
+              <div id="mapLegend" class="map-legend" aria-label="Map symbol legend">
+                <span class="map-key"><i class="mk-dot mk-unsurveyed" aria-hidden="true"></i>Unsurveyed</span>
+                <span class="map-key"><i class="mk-dot mk-surveyed" aria-hidden="true"></i>Surveyed</span>
+                <span class="map-key"><i class="mk-dot mk-outpost" aria-hidden="true"></i>Outpost</span>
+                <span class="map-key"><i class="mk-dot mk-vehicle" aria-hidden="true"></i>Vehicle</span>
+                <span class="map-key"><i class="mk-sq mk-locker" aria-hidden="true"></i>Gear Locker</span>
+                <span class="map-key"><i class="mk-sq mk-vault" aria-hidden="true"></i>Warden Vault</span>
+                <span class="map-key"><i class="mk-ring mk-geyser" aria-hidden="true"></i>Prism Geyser</span>
+                <span class="map-key"><i class="mk-dot mk-wonder" aria-hidden="true"></i>Wonder</span>
+                <span class="map-key"><i class="mk-dot mk-fauna" aria-hidden="true"></i>Fauna</span>
               </div>
-              <progress aria-label="Landmarks logged"></progress>
-              <p id="trailSignal"></p>
-              <p id="trailHint">Log a site on foot to pin the next signal.</p>
-              <button id="trailToggle" class="btn accent" type="button" aria-describedby="trailSignal trailHint"></button>
-            </section>
-            <div id="mapSongs" class="map-songs"></div>
-            <div id="mapLegend" class="map-legend" aria-label="Map symbol legend">
-              <span class="map-key"><i class="mk-dot mk-unsurveyed" aria-hidden="true"></i>Unsurveyed</span>
-              <span class="map-key"><i class="mk-dot mk-surveyed" aria-hidden="true"></i>Surveyed</span>
-              <span class="map-key"><i class="mk-dot mk-outpost" aria-hidden="true"></i>Outpost</span>
-              <span class="map-key"><i class="mk-dot mk-vehicle" aria-hidden="true"></i>Vehicle</span>
-              <span class="map-key"><i class="mk-sq mk-locker" aria-hidden="true"></i>Gear Locker</span>
-              <span class="map-key"><i class="mk-sq mk-vault" aria-hidden="true"></i>Warden Vault</span>
-              <span class="map-key"><i class="mk-ring mk-geyser" aria-hidden="true"></i>Prism Geyser</span>
-              <span class="map-key"><i class="mk-dot mk-wonder" aria-hidden="true"></i>Wonder</span>
-              <span class="map-key"><i class="mk-dot mk-fauna" aria-hidden="true"></i>Fauna</span>
             </div>
           </div>
-        </div>
+        </section>
+        <section id="mapPaneGalaxy" class="map-pane map-pane-galaxy" data-map-pane="galaxy" role="tabpanel" aria-labelledby="mapTabGalaxy" hidden>
+          <div class="galaxy-layout">
+            <div class="galaxy-stage">
+              <div class="galaxy-bar">
+                <div class="galaxy-view-group">
+                  <button id="galViewSystem" aria-pressed="true" class="gal-chip active" type="button">SERATH SYSTEM</button>
+                  <button id="galViewGalaxy" aria-pressed="false" class="gal-chip" type="button">FIRST CHOIR GALAXY</button>
+                </div>
+                <div id="galFilterGroup" class="galaxy-filter-group" hidden>
+                  <button class="gal-chip active" data-gal-filter="all" aria-pressed="true" type="button">ALL STARS</button>
+                  <button class="gal-chip" data-gal-filter="choir" aria-pressed="false" type="button">CHOIR PATH</button>
+                  <button class="gal-chip" data-gal-filter="economy" aria-pressed="false" type="button">RICH ECONOMY</button>
+                  <button class="gal-chip" data-gal-filter="peaceful" aria-pressed="false" type="button">LOW CONFLICT</button>
+                </div>
+                <div class="galaxy-cam-group">
+                  <button id="galZoomIn" class="gal-chip" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                  <button id="galZoomOut" class="gal-chip" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+                  <button id="galCamReset" class="gal-chip" type="button" title="Reset camera">RESET</button>
+                </div>
+              </div>
+              <canvas id="galaxyCanvas" class="galaxy-canvas" tabindex="0" aria-label="Interactive 3D Universe and Star System Map" aria-describedby="galaxyCanvasHint"></canvas>
+              <div id="galaxyCanvasHint" class="galaxy-canvas-hint">Drag to orbit · ←/→ select · +/- or scroll to zoom · V view · 0 reset · Enter or double-click to jump</div>
+            </div>
+            <div class="galaxy-side">
+              <div id="galaxyInspect" class="hub-card galaxy-inspect"></div>
+              <div class="hub-card">
+                <div class="hub-sec-kicker">CHARTED DESTINATIONS</div>
+                <div id="galaxyQuickList" class="galaxy-quick-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -1011,17 +993,14 @@
 
           <div class="pause-group-label">EXPEDITION</div>
           <div class="pause-grid">
+            <button id="pauseMap" class="btn menu-btn" type="button"><span>Maps</span><kbd class="menu-kbd keys-only">N</kbd></button>
             <button id="pausePack" class="btn menu-btn" type="button"><span>Field Pack</span><kbd class="menu-kbd keys-only">B</kbd></button>
-            <button id="pauseSkills" class="btn menu-btn menu-btn-with-badge" type="button"><span class="pause-btn-main"><span>Skills</span><span id="pauseSkillsSpBadge" class="sp-badge" hidden>1 Skill Pt</span></span><kbd class="menu-kbd keys-only">U</kbd></button>
             <button id="pauseCodex" class="btn menu-btn" type="button"><span>Survey Codex</span><kbd class="menu-kbd keys-only">K</kbd></button>
-            <button id="pauseGalaxy" class="btn menu-btn" type="button"><span>Galaxy Map</span><kbd class="menu-kbd keys-only">Y</kbd></button>
-            <button id="pauseOperation" class="btn menu-btn" type="button"><span>Last Light</span></button>
-            <button id="pauseSynth" class="btn menu-btn" type="button"><span>Crystal Synth</span><kbd class="menu-kbd keys-only">H</kbd></button>
+            <button id="pauseSettings" class="btn menu-btn menu-btn-with-badge pause-hub-btn" type="button"><span class="pause-btn-main"><span>Command Hub</span><span id="pauseHubSpBadge" class="sp-badge" hidden>1 Skill Pt</span></span><kbd class="menu-kbd keys-only">I</kbd></button>
           </div>
 
           <div class="pause-group-label">SYSTEM</div>
           <div class="pause-system">
-            <button id="pauseSettings" class="btn menu-btn pause-hub-btn" type="button">Command Hub<kbd class="menu-kbd keys-only">I</kbd></button>
             <div class="pause-grid">
               <button id="pausePhoto" class="btn menu-btn" type="button"><span>Photo Mode</span><kbd class="menu-kbd keys-only">P</kbd></button>
               <button id="pauseHelp" class="btn menu-btn" type="button"><span>Help</span><kbd class="menu-kbd keys-only">?</kbd></button>

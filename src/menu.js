@@ -146,13 +146,10 @@ export class Menu {
     on('pauseControlsBtn', () => this._showPauseControls(true));
     on('pauseControlsBack', () => this._showPauseControls(false));
     on('pauseResume', () => handlers.onResume());
+    on('pauseMap', () => handlers.onMap?.());
     on('pauseSettings', () => handlers.onSettings());
     on('pauseCodex', () => handlers.onCodex());
-    on('pauseOperation', () => handlers.onReceiver());
     on('pausePack', () => handlers.onPack());
-    on('pauseSkills', () => handlers.onSkills?.());
-    on('pauseGalaxy', () => handlers.onGalaxy?.());
-    on('pauseSynth', () => handlers.onSynth());
     on('pausePhoto', () => handlers.onPhoto());
     on('pauseHelp', () => handlers.onHelp?.());
     on('pauseBay', () => handlers.onBay());

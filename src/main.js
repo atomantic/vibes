@@ -658,10 +658,6 @@ function applyShipClass(classId, { notify = false, load = false } = {}) {
   if (spaceMiner) spaceMiner.setShipSpec(spec);
   if (spaceCombat) spaceCombat.setShipSpec(spec);
   if (pack) pack.setShipCargoBonus(spec.mods.extraSlots);
-  const flyBtn = document.getElementById('flyShip');
-  if (flyBtn) flyBtn.textContent = `Fly ${spec.shortName}`;
-  const boardBtn = document.getElementById('boardShip');
-  if (boardBtn) boardBtn.textContent = `Board ${spec.shortName}`;
   screenMgr?.markAllDirty(); // bridge and bay displays carry the ship name
   if (notify && ui) {
     sound?.play('craft', { gain: 0.72, pitch: 1.05 });
@@ -1023,7 +1019,7 @@ function callLeviathan() {
 
 const _orbitCenterFallback = new THREE.Vector3(ORBIT.x, ORBIT.y + 0.5, ORBIT.z + 2.0);
 function drawMap() {
-  if (!ui.mapModal || ui.mapModal.hidden) return;
+  if (!ui.mapModal || ui.mapModal.hidden || ui.mapMode === 'galaxy') return;
   if (!worldMap) {
     loadWorldMap();
     return;
@@ -4013,6 +4009,7 @@ function engageGalaxyJump(sel) {
     intro.finish(true);
     dawn.stop();
     const remote = sel.view === 'galaxy' && sel.item.id !== 'solis-iv' ? sel.item : null;
+    ui.toggleMap(false);
     ui.togglePanel(false);
     // Ensure player is in the Ibis-7 flight controls (board/undock automatically if needed)
     if (controls.mode !== 'fly') {
@@ -5207,6 +5204,7 @@ async function buildExpeditionWorld() {
     },
     onHelpOpen: () => renderHelpState(),
     onMapOpen: () => drawMap(),
+    getDefaultMapMode: () => ((controls?.pos.y > ABOARD_AT || (controls?.mode === 'fly' && shuttle?.space > 0.35) || deepSpace?.active) ? 'galaxy' : 'surface'),
     onPackOpen: () => kitHud.render(),
     onReceiver: receiverCommand,
     onPinWaypoint: (wpId) => {
@@ -6011,15 +6009,12 @@ async function build() {
       menu.updateTitleSave(titleSummary());
       return res;
     },
-    onReceiver: () => { menu.showPause(false); ui?.openReceiver(); },
+    onMap: () => { menu.showPause(false); ui?.openMap(); },
     onResume: () => setPaused(false),
     onSettings: () => { menu.showPause(false); ui?.openHub('settings'); },
-    onSkills: () => { menu.showPause(false); ui?.openHub('skills'); },
-    onGalaxy: () => { menu.showPause(false); ui?.openHub('galaxy'); },
     onHelp: () => { menu.showPause(false); ui?.toggleHelp(true); },
     onCodex: () => { menu.showPause(false); ui?.setCodexTab('missions'); ui?.toggleCodex(true); },
     onPack: () => { menu.showPause(false); ui?.togglePack(true); },
-    onSynth: () => { menu.showPause(false); ui?.toggleSynth(true); },
     onPhoto: () => { menu.showPause(false); ui?.togglePhotoMode(true); },
     onBay: () => { menu.showPause(false); canvas.focus(); goTo('bay'); },
     onTitle: () => { menu.showPause(false); openTitle(); },
@@ -7525,7 +7520,7 @@ function stepSimulation(dt, fadeDt, t) {
     roll: shuttle.roll,
     pitch: shuttle.pitch,
   } : null);
-  if (galaxyMap && ui.panel && !ui.panel.hidden && ui.hubTab === 'galaxy') {
+  if (galaxyMap && ui.mapModal && !ui.mapModal.hidden && ui.mapMode === 'galaxy') {
     galaxyMap.render(dt, { shipPos: ship.group.position });
   }
 

@@ -12,10 +12,8 @@ import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
 import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
 import { SKILL_BRANCHES, SKILLS, computePilotProgress, skillState, computeSkillMods } from './skills.js';
 import {
-  INPUT_MODES,
   MENU_LABELS,
   getHelpControlRows,
-  getHubControlCards,
   getInitialHint,
   getGalaxyHint,
   getSurveyMapAriaLabel,
@@ -159,19 +157,20 @@ export function resolveActiveMission(missionState, op = null, survey = null) {
 }
 const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
 
-const ZONE_GO_MAP = {
-  bay: 'bay',
-  hallway: 'hall',
-  pod: 'pod',
-  miningCamp: 'camp',
-  cabin: 'ship',
-  cockpit: 'fly',
-  concourse: 'starship',
-  bridge: 'bridge',
-  engineering: 'engineering',
-  hydroponics: 'hydroponics',
-  flightDeck: 'flightDeck',
-};
+// Single canonical fast-travel destination list rendered in Command Hub WORLD & TRAVEL.
+export const FAST_TRAVEL_DESTINATIONS = Object.freeze([
+  { zoneId: 'bay', dest: 'bay', id: 'goBay', label: 'Kestrel Bay' },
+  { zoneId: 'hallway', dest: 'hall', id: 'enterHall', label: 'Outpost Hallway' },
+  { zoneId: 'pod', dest: 'pod', id: 'enterPod', label: 'Observation Pod' },
+  { zoneId: 'miningCamp', dest: 'camp', id: 'goCamp', label: 'Mining Camp 04' },
+  { zoneId: 'cabin', dest: 'ship', id: 'goShuttleCabin', label: 'Shuttle · Cabin' },
+  { zoneId: 'cockpit', dest: 'fly', id: 'goShuttleCockpit', label: 'Shuttle · Cockpit' },
+  { zoneId: 'concourse', dest: 'starship', id: 'goConcourse', label: 'Shearwater · Concourse' },
+  { zoneId: 'bridge', dest: 'bridge', id: 'goBridge', label: 'Shearwater · Bridge' },
+  { zoneId: 'engineering', dest: 'engineering', id: 'goEngineering', label: 'Shearwater · Drive Core' },
+  { zoneId: 'hydroponics', dest: 'hydroponics', id: 'goHydro', label: 'Shearwater · Hydroponics' },
+  { zoneId: 'flightDeck', dest: 'flightDeck', id: 'goHangar', label: 'Shearwater · Flight Deck' },
+]);
 
 const ZONE_GROUPS = [
   {
@@ -529,19 +528,17 @@ export class UI {
       if (this.panel && !this.panel.hidden) this.togglePanel(false);
       handlers.onGo(dest);
     });
-    bindTravel('enterHall', 'hall');
-    bindTravel('enterPod', 'pod');
-    bindTravel('boardShip', 'ship');
+    const travelList = this.$('hubTravelList');
+    if (travelList) {
+      travelList.innerHTML = FAST_TRAVEL_DESTINATIONS.map((d) => (
+        `<button id="${d.id}" class="btn" data-travel-dest="${d.dest}" type="button">${d.label}</button>`
+      )).join('');
+      for (const d of FAST_TRAVEL_DESTINATIONS) bindTravel(d.id, d.dest);
+    }
     bindTravel('driveRover', 'rover');
     bindTravel('transitShip', 'starship');
-    bindTravel('flyShip', 'fly');
     bindTravel('hangarFlyBtn', 'fly');
     bindTravel('hangarBoardBtn', 'ship');
-    bindTravel('goCamp', 'camp');
-    bindTravel('goBridge', 'bridge');
-    bindTravel('goEngineering', 'engineering');
-    bindTravel('goHydro', 'hydroponics');
-    bindTravel('goHangar', 'flightDeck');
     bindClick('resetPos', () => {
       if (this.panel && !this.panel.hidden) this.togglePanel(false);
       handlers.onResetPos?.();
@@ -562,19 +559,20 @@ export class UI {
     bindClick('mcHelp', () => this.toggleHelp(true));
     bindClick('mcReceiver', () => this.openReceiver());
     bindClick('mcOpenCodex', () => { this.setCodexTab('missions'); this.toggleCodex(true); });
-    bindClick('openHelpPanel', () => this.toggleHelp(true));
     bindClick('helpClose', () => this.toggleHelp(false));
     this.helpModal?.addEventListener('click', (e) => {
       if (e.target === this.helpModal) this.toggleHelp(false);
     });
+    this.mapMode = 'surface';
+    this._lastMapMode = null;
     bindClick('mapBtn', () => this.toggleMap());
     bindClick('mapClose', () => this.toggleMap(false));
     this.mapModal?.addEventListener('click', (e) => { if (e.target === this.mapModal) this.toggleMap(false); });
+    const mapTabsEl = this.mapModal?.querySelector('.map-mode-tabs');
+    bindTabs(mapTabsEl, '.map-mode-tab', (btn) => this.setMapMode(btn.dataset.mapMode));
     bindClick('packBtn', () => this.togglePack());
     bindClick('packClose', () => this.togglePack(false));
-    bindClick('openPackPanel', () => this.togglePack(true));
     this.packModal?.addEventListener('click', (e) => { if (e.target === this.packModal) this.togglePack(false); });
-    bindClick('openSynthPanel', () => this.toggleSynth(true));
     bindClick('synthClose', () => this.toggleSynth(false));
     bindClick('synthCalibrateBtn', () => {
       this._clearSynthChord();
@@ -591,7 +589,6 @@ export class UI {
     });
 
     bindClick('codexBtn', () => this.toggleCodex());
-    bindClick('openCodexPanel', () => this.toggleCodex(true));
     bindClick('codexClose', () => this.toggleCodex(false));
     // Page the focused Codex body directly. Native animated keyboard scrolling
     // can stall behind expensive WebGL frames; keep a little reading overlap.
@@ -674,7 +671,7 @@ export class UI {
     this.$('galZoomIn')?.addEventListener('click', () => this.handlers.onGalaxyCam?.('zoomIn'));
     this.$('galZoomOut')?.addEventListener('click', () => this.handlers.onGalaxyCam?.('zoomOut'));
     this.$('galCamReset')?.addEventListener('click', () => this.handlers.onGalaxyCam?.('reset'));
-    this.panel?.querySelectorAll('[data-gal-filter]').forEach((btn) => {
+    this.mapModal?.querySelectorAll('[data-gal-filter]').forEach((btn) => {
       btn.addEventListener('click', () => this.handlers.onGalaxyFilter?.(btn.dataset.galFilter));
     });
     this.hubTab = 'skills';
@@ -720,10 +717,9 @@ export class UI {
     });
 
     this.isTouch = isTouch;
-    this._hubControlsMode = null;
     const initMode = isTouch ? 'touch' : 'keyboard';
     if (this.hint) this.hint.textContent = getInitialHint(initMode);
-    const initGalHint = this.panel?.querySelector('.galaxy-canvas-hint');
+    const initGalHint = this.mapModal?.querySelector('.galaxy-canvas-hint');
     if (initGalHint) initGalHint.textContent = getGalaxyHint(initMode);
     if (isTouch) {
       // Buttons written as "Field Pack (B)" and the like lose their key.
@@ -887,7 +883,18 @@ export class UI {
       }
 
       if (this.mapModal && !this.mapModal.hidden) {
-        if (e.code === 'Escape' || (e.code === 'KeyN' && !e.repeat)) { e.preventDefault(); this.toggleMap(false); }
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.toggleMap(false);
+        } else if (e.code === 'KeyN' && !e.repeat) {
+          e.preventDefault();
+          if (this.mapMode === 'surface') this.toggleMap(false);
+          else this.setMapMode('surface', { focusContent: true });
+        } else if (e.code === 'KeyY' && !e.repeat && !this.photoMode) {
+          e.preventDefault();
+          if (this.mapMode === 'galaxy') this.toggleMap(false);
+          else this.setMapMode('galaxy', { focusContent: true });
+        }
         return;
       }
 
@@ -910,7 +917,7 @@ export class UI {
           this.togglePanel(false);
           return;
         }
-        if (!['KeyU','KeyI','KeyY','Digit1','Digit2','Digit3','Digit4','Digit5','Digit6'].includes(e.code)) return;
+        if (!['KeyU', 'KeyI', 'KeyY', 'KeyN', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) return;
       }
       if (e.code === 'KeyK' && !e.repeat) {
         e.preventDefault();
@@ -943,7 +950,7 @@ export class UI {
         return;
       }
       if (e.code === 'KeyN' && !e.repeat) {
-        this.toggleMap();
+        this.openMap('surface');
         return;
       }
       if (e.code === 'KeyB' && !e.repeat) {
@@ -967,8 +974,7 @@ export class UI {
         return;
       }
       if (e.code === 'KeyY' && !e.repeat && !this.photoMode) {
-        if (!this.panel.hidden && this.hubTab === 'galaxy') this.togglePanel(false);
-        else this.openHub('galaxy');
+        this.openMap('galaxy');
         return;
       }
       if (e.code === 'KeyI' && !e.repeat) {
@@ -980,9 +986,9 @@ export class UI {
         else this.openHub('skills');
         return;
       }
-      if (!this.panel.hidden && !e.repeat && ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].includes(e.code)) {
+      if (!this.panel.hidden && !e.repeat && ['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
         const idx = Number(e.code.slice(-1)) - 1;
-        const tabIds = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
+        const tabIds = ['skills', 'starship', 'world', 'settings'];
         if (tabIds[idx]) this.setHubTab(tabIds[idx]);
         return;
       }
@@ -1035,7 +1041,6 @@ export class UI {
       el.hidden = true;
       if (el === this.synthModal) this._stopSynth();
       if (el === this.panel) {
-        this._hubControlsMode = null;
         this._disarmResetAll?.();
       }
       if (wasOpen) releaseFocus(el);
@@ -1047,7 +1052,6 @@ export class UI {
       m.hidden = true;
       if (m === this.synthModal) this._stopSynth();
       if (m === this.panel) {
-        this._hubControlsMode = null;
         this._disarmResetAll?.();
         this._syncHubExpanded();
         this.handlers.onPanel?.(false);
@@ -1160,18 +1164,59 @@ export class UI {
     this._notifyModal();
   }
 
-  toggleMap(force) {
+  setMapMode(mode = 'surface', { focusContent = false } = {}) {
+    if (mode !== 'surface' && mode !== 'galaxy') return;
+    const focusedPane = document.activeElement?.closest?.('.map-pane');
+    const focusLeavesPane = focusedPane && focusedPane.dataset.mapPane !== mode;
+    const focusedTab = document.activeElement?.closest?.('.map-mode-tab');
+    this.mapMode = mode;
+    this._lastMapMode = mode;
+    const titleEl = this.$('mapTitle');
+    const kickerEl = this.$('mapKicker');
+    if (titleEl) titleEl.textContent = mode === 'galaxy' ? 'System & Galaxy Map' : 'Survey Map';
+    if (kickerEl) kickerEl.textContent = mode === 'galaxy' ? 'FIRST CHOIR SECTOR · 3D ASTROGATION' : 'SERATH FRONTIER · LIVE SURVEY';
+    this.mapModal?.querySelectorAll('.map-mode-tab').forEach((btn) => {
+      const active = btn.dataset.mapMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active && !focusContent && ((focusedTab && this.mapModal.contains(focusedTab)) || focusLeavesPane)) {
+        btn.focus({ preventScroll: true });
+      }
+    });
+    this.mapModal?.querySelectorAll('.map-pane').forEach((pane) => {
+      pane.hidden = pane.dataset.mapPane !== mode;
+    });
+    if (this.mapModal && !this.mapModal.hidden) {
+      if (mode === 'surface') {
+        const canvas = this.$('mapCanvas');
+        if (canvas) {
+          const inputMode = this.padPrompts ? 'gamepad' : isTouch ? 'touch' : 'keyboard';
+          canvas.dataset.navigation = getSurveyMapNavigationHint(inputMode, this.padProfile);
+          canvas.setAttribute('aria-label', getSurveyMapAriaLabel(inputMode, this.padProfile));
+          this.handlers.onMapOpen?.();
+          if (focusContent) canvas.focus({ preventScroll: true });
+        }
+      } else {
+        this.handlers.onGalaxyOpen?.();
+        if (focusContent) this.$('galaxyCanvas')?.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  openMap(mode = null) {
+    const resolved = mode || this.handlers.getDefaultMapMode?.() || this._lastMapMode || 'surface';
+    this.toggleMap(true, { mode: resolved });
+  }
+
+  toggleMap(force, { mode = null } = {}) {
     if (!this.mapModal) return;
     const open = force ?? this.mapModal.hidden;
     if (open && this.photoMode) this.togglePhotoMode(false);
+    const targetMode = open ? (mode || this.handlers.getDefaultMapMode?.() || this._lastMapMode || 'surface') : this.mapMode;
     this._setModal(this.mapModal, open);
     if (open) {
-      const canvas = this.$('mapCanvas');
-      const mode = this.padPrompts ? 'gamepad' : isTouch ? 'touch' : 'keyboard';
-      canvas.dataset.navigation = getSurveyMapNavigationHint(mode, this.padProfile);
-      canvas.setAttribute('aria-label', getSurveyMapAriaLabel(mode, this.padProfile));
-      this.handlers.onMapOpen?.();
-      canvas.focus({ preventScroll: true });
+      this.setMapMode(targetMode, { focusContent: true });
     }
     this._notifyModal();
   }
@@ -1596,7 +1641,7 @@ export class UI {
         else if (cmd === 'codex') { this.setCodexTab('missions'); this.toggleCodex(true); }
         else if (cmd === 'receiver') this.openReceiver();
         else if (cmd === 'radar') this.handlers.onScanPulse?.();
-        else if (cmd === 'galaxy') this.openHub('galaxy');
+        else if (cmd === 'galaxy') this.openMap('galaxy');
       });
     });
   }
@@ -1720,7 +1765,7 @@ export class UI {
     if (active.mode === 'survey') {
       this.mcTasks.innerHTML = '<li><button type="button" class="mc-task-btn"><span class="mc-ico">◆</span><span></span></button></li>';
       this.mcTasks.querySelector('span:last-child').textContent = active.objective;
-      this.mcTasks.querySelector('button').onclick = () => this.openHub('galaxy');
+      this.mcTasks.querySelector('button').onclick = () => this.openMap('galaxy');
       return;
     }
     if (active.mode === 'lastLight') {
@@ -2292,27 +2337,26 @@ export class UI {
           const z = ZONE_TITLES[id];
           if (!z) return '';
           const vis = codex.zones.has(id);
-          const goKey = ZONE_GO_MAP[id];
           return `<div class="zone-chip ${vis ? 'visited' : 'unvisited'}">
             <span>${vis ? '✓ ' : '○ '}${z.title}</span>
-            ${goKey ? `<button class="zone-go" data-go="${goKey}" type="button">GO</button>` : ''}
           </div>`;
         }).join('');
         return `<div class="codex-sec"><h3>${grp.title}</h3><div class="zone-list">${chips}</div></div>`;
       }).join('');
       this.codexBody.innerHTML = `
-        <div class="codex-sec"><h3>Pin Compass Waypoint</h3><div class="wp-row">${wpHtml}</div></div>
+        <div class="codex-sec">
+          <h3>Pin Compass Waypoint</h3>
+          <div class="wp-row">${wpHtml}</div>
+          <button id="codexOpenTravel" class="btn accent" style="margin-top:10px" type="button">Open Command Hub Fast Travel →</button>
+        </div>
         ${groupsHtml}
       `;
       this.codexBody.querySelectorAll('[data-wp]').forEach((btn) => {
         btn.addEventListener('click', () => onPin?.(btn.getAttribute('data-wp')));
       });
-      this.codexBody.querySelectorAll('[data-go]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const dest = btn.getAttribute('data-go');
-          this.toggleCodex(false);
-          this.handlers.onGo?.(dest);
-        });
+      this.$('codexOpenTravel')?.addEventListener('click', () => {
+        this.toggleCodex(false);
+        this.openHub('world');
       });
       return;
     }
@@ -2409,7 +2453,6 @@ export class UI {
             <div class="codex-item-title">CRYSTAL HARMONIC SYNTH</div>
             <div class="codex-item-sub">STATUS: ${codex.synthCalibrated ? '✓ CALIBRATED' : 'UNCALIBRATED'}</div>
             <p>Press H anywhere (or visit Survey Lab) to jam on Serath’s 5 crystal frequencies and lock the 4-round harmonic signal.</p>
-            <button class="btn accent" id="codexOpenSynth" style="margin-top:8px" type="button">Open Crystal Synth</button>
           </div>
           <div class="codex-item found">
             <div class="codex-item-title">HULL SENSOR SPACEWALK</div>
@@ -2425,10 +2468,6 @@ export class UI {
       </div>
       <div class="codex-sec"><h3>Expedition Milestones (${sum.milestones}/${sum.totalMilestones})</h3><div class="codex-grid">${mileHtml}</div></div>
     `);
-    this.$('codexOpenSynth')?.addEventListener('click', () => {
-      this.toggleCodex(false);
-      this.toggleSynth(true);
-    });
   }
 
   toggleCodex(force) {
@@ -2673,7 +2712,7 @@ export class UI {
   }
 
   setHubTab(tab) {
-    const valid = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
+    const valid = ['skills', 'starship', 'world', 'settings'];
     if (!valid.includes(tab)) return;
     if (tab !== 'settings') this._disarmResetAll?.();
     const focusedPane = document.activeElement?.closest('.hub-pane');
@@ -2705,7 +2744,6 @@ export class UI {
       this.renderStarshipHangar();
       this.handlers.onHangarOpen?.();
     }
-    if (tab === 'galaxy') this.handlers.onGalaxyOpen?.();
     if (tab === 'settings') this.handlers.onCheckAudio?.();
     this._syncHubBodyFade();
     if (typeof requestAnimationFrame === 'function') {
@@ -2722,7 +2760,7 @@ export class UI {
   }
 
   stepHubTab(dir) {
-    const tabs = ['skills', 'starship', 'galaxy', 'world', 'settings', 'controls'];
+    const tabs = ['skills', 'starship', 'world', 'settings'];
     const i = tabs.indexOf(this.hubTab);
     this.setHubTab(tabs[(i + dir + tabs.length) % tabs.length]);
   }
@@ -2833,7 +2871,7 @@ export class UI {
   renderGalaxyInspector(gal) {
     if (!gal) return;
     const isSys = gal.view === 'system';
-    const hint = this.panel.querySelector('.galaxy-canvas-hint');
+    const hint = this.mapModal?.querySelector('.galaxy-canvas-hint');
     if (hint) {
       const mode = this.padPrompts ? 'gamepad' : this.isTouch ? 'touch' : 'keyboard';
       hint.textContent = getGalaxyHint(mode, this.padProfile);
@@ -2842,7 +2880,7 @@ export class UI {
     setPressed(this.$('galViewGalaxy'), !isSys);
     const filtGrp = this.$('galFilterGroup');
     if (filtGrp) filtGrp.hidden = isSys;
-    this.panel?.querySelectorAll('[data-gal-filter]').forEach((b) => {
+    this.mapModal?.querySelectorAll('[data-gal-filter]').forEach((b) => {
       setPressed(b, b.dataset.galFilter === gal.filter);
     });
 
@@ -2968,96 +3006,6 @@ export class UI {
     if (bR) bR.textContent = g.RB;
     const footPad = this.$('hubFootPad');
     if (footPad) footPad.textContent = `${g.LB} / ${g.RB} Switch Tabs · ${g.A} Select / Unlock · ${g.B} / ${g.Menu} / ${g.View} Close`;
-    this._renderHubControls(profile);
-  }
-
-  _ensureHubControlsSwitcher(switcher) {
-    if (!switcher || switcher.dataset.hubControlsBound === '1') return;
-    switcher.dataset.hubControlsBound = '1';
-    switcher.innerHTML = '';
-    for (const m of INPUT_MODES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = `hubControlsTab-${m.id}`;
-      btn.setAttribute('role', 'tab');
-      btn.className = 'hub-ctrl-pill';
-      btn.setAttribute('aria-controls', 'hubControlsBody');
-      btn.setAttribute('aria-selected', 'false');
-      btn.tabIndex = -1;
-      btn.dataset.inputMode = m.id;
-      btn.textContent = m.label;
-      switcher.appendChild(btn);
-    }
-    const activate = (mode, { focus = false } = {}) => {
-      if (!mode) return;
-      this._hubControlsMode = mode;
-      this._renderHubControls(this.padProfile || 'xbox');
-      if (focus) switcher.querySelector(`[role="tab"][data-input-mode="${mode}"]`)?.focus();
-    };
-    switcher.addEventListener('click', (e) => {
-      const btn = e.target.closest?.('[role="tab"][data-input-mode]');
-      if (!btn || !switcher.contains(btn)) return;
-      activate(btn.dataset.inputMode);
-    });
-    // WAI-ARIA tablist keyboard model: arrows/Home/End move focus and activate.
-    switcher.addEventListener('keydown', (e) => {
-      const tabs = [...switcher.querySelectorAll('[role="tab"][data-input-mode]')];
-      const idx = tabs.indexOf(e.target);
-      if (idx < 0) return;
-      const n = tabs.length;
-      let next;
-      if (e.key === 'ArrowRight') next = (idx + 1) % n;
-      else if (e.key === 'ArrowLeft') next = (idx - 1 + n) % n;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = n - 1;
-      else return;
-      e.preventDefault();
-      activate(tabs[next].dataset.inputMode, { focus: true });
-    });
-  }
-
-  _renderHubControls(profile = this.padProfile || 'xbox') {
-    const box = this.$('hubControlsBody');
-    if (!box) return;
-    if (!box.hasAttribute('role')) box.setAttribute('role', 'tabpanel');
-    const activeMode = this._hubControlsMode || (this.isTouch ? 'touch' : this.padPrompts ? 'controller' : 'keyboard');
-    const switcher = this.$('hubControlsSwitcher');
-    if (switcher) {
-      this._ensureHubControlsSwitcher(switcher);
-      const focusedInside = switcher.contains(document.activeElement);
-      let activeBtn = null;
-      for (const btn of switcher.querySelectorAll('[role="tab"][data-input-mode]')) {
-        const active = btn.dataset.inputMode === activeMode;
-        btn.classList.toggle('active', active);
-        btn.setAttribute('aria-selected', String(active));
-        btn.tabIndex = active ? 0 : -1;
-        if (active) {
-          activeBtn = btn;
-          box.setAttribute('aria-labelledby', btn.id);
-        }
-      }
-      if (focusedInside && activeBtn && document.activeElement !== activeBtn) {
-        activeBtn.focus();
-      }
-    }
-    const renderBinding = (row) => {
-      if (Array.isArray(row.keys)) {
-        return `<span class="ctrl-keys">${row.keys.map((tok) => (
-          tok === '/' ? '<span class="ctrl-sep">/</span>' : `<kbd class="ctrl-key">${tok}</kbd>`
-        )).join('')}</span>`;
-      }
-      return `<span class="ctrl-key">${row.value}</span>`;
-    };
-    const cards = getHubControlCards(activeMode, profile);
-    const html = cards.map((c) => (
-      `<div class="hub-card"><div class="hub-sec-kicker">${c.title}</div>${c.rows.map((r) => (
-        `<div class="ctrl-row"><span>${r.action}</span>${renderBinding(r)}</div>`
-      )).join('')}</div>`
-    )).join('');
-    if (this._hubControlsHtml !== html) {
-      this._hubControlsHtml = html;
-      box.innerHTML = html;
-    }
   }
 
   renderHub(codex, { pack } = {}) {
@@ -3089,7 +3037,7 @@ export class UI {
     const compactSpText = `${prog.availablePoints} ${prog.availablePoints === 1 ? 'Pt' : 'Pts'}`;
     for (const [badge, text] of [
       [spTop, fullSpText],
-      [this.$('pauseSkillsSpBadge'), fullSpText],
+      [this.$('pauseHubSpBadge'), compactSpText],
       [this.$('pauseSpBadge'), compactSpText],
     ]) {
       if (!badge) continue;
@@ -3180,7 +3128,6 @@ export class UI {
       `).join('');
     }
     this.renderStarshipHangar();
-    this._renderHubControls(this.padProfile);
   }
 
   togglePanel(force) {
@@ -3190,7 +3137,6 @@ export class UI {
     const wasOpen = !this.panel.hidden;
     this._setModal(this.panel, open, { initial: this.panel.querySelector('.hub-tab.active') });
     if (open) {
-      this._renderHubControls(this.padProfile);
       this.handlers.onRefreshHub?.();
       this._scrollActiveHubTab({ instant: !wasOpen });
       this._syncHubBodyFade();

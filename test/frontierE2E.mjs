@@ -82,7 +82,7 @@ export function flyFrontier() {
       && !byId('hint').textContent.includes('Build Mode'), byId('hint').textContent);
 
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', bubbles: true, cancelable: true }));
-    check('Y opens the Galaxy map', !ui.panel.hidden && ui.hubTab === 'galaxy');
+    check('Y opens the Galaxy map', !ui.mapModal.hidden && ui.mapMode === 'galaxy');
     tap(2); // First Choir, default Vespera Prime
     tap(7);
     tap(6);
