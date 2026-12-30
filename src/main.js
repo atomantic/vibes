@@ -5734,6 +5734,7 @@ async function buildExpeditionWorld() {
     if (gamepad.active) {
       ui.padPrompts = true;
       ui.refreshWording();
+      kitHud?.refreshWording({ padPrompts: true, padProfile: gamepad.profile });
     }
   }
 
@@ -6141,6 +6142,7 @@ async function build() {
       document.body.classList.toggle('pad-ps', profile === 'playstation');
       menu.setPadProfile(profile, name);
       ui?.refreshWording();
+      kitHud?.refreshWording({ padPrompts: Boolean(ui?.padPrompts), padProfile: profile });
       screenMgr?.markAllDirty(); // in-world prompts switch glyphs
       if (ui) ui.setHint(hintText());
     },
@@ -6149,6 +6151,7 @@ async function build() {
       document.body.classList.toggle('pad-active', on);
       if (on) ui?.updatePadProfileUI(gamepad.profile);
       ui?.refreshWording();
+      kitHud?.refreshWording({ padPrompts: on, padProfile: gamepad.profile });
       screenMgr?.markAllDirty(); // in-world prompts switch glyphs
       if (ui) ui.setHint(hintText());
     },
