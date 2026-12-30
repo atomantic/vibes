@@ -91,6 +91,21 @@ const BY_MODE = {
   outside: { 14: 'KeyO', 1: 'KeyO' },
   eva: { 0: 'Space', 7: 'Space', 6: 'ShiftLeft', 1: 'ShiftLeft', 5: 'KeyL' },
 };
+// Laid over the walk map while 3D Build Mode is open. × / A stays on jump, to
+// climb onto what was just placed. BUILD_GLYPHS labels the same buttons.
+const BUILD_MAP = {
+  4: 'KeyQ', // L1 / LB — previous piece
+  5: 'KeyE', // R1 / RB — next piece
+  3: 'KeyR', // △ / Y — rotate
+  7: 'KeyF', // R2 / RT — place
+  2: 'KeyX', // □ / X — scrap the aimed piece
+  1: 'Escape', // ○ / B — leave Build Mode
+};
+// #buildHud glyph element id -> PAD_GLYPHS button
+export const BUILD_GLYPHS = {
+  buildPrevGlyph: 'LB', buildNextGlyph: 'RB', buildRotGlyph: 'Y',
+  buildPlaceGlyph: 'RT', buildScrapGlyph: 'X', buildExitGlyph: 'B',
+};
 
 // Synth pads, in □ △ × L1 R1 (X Y A LB RB) order: Digit1..5 play the five crystals.
 const SYNTH_PADS = [2, 3, 0, 4, 5];
@@ -132,7 +147,7 @@ function findScroller(root, selectors) {
 export class GamepadInput {
   constructor({
     controls, menu, ui, onPause, onCommandMenu, onActive, onProfile, arcade,
-    toolReady, exoReady, onPad, nearPilot, aboard, shuttleAirborne, canInteract, canStarcatch,
+    toolReady, exoReady, onPad, nearPilot, aboard, shuttleAirborne, canInteract, canStarcatch, buildActive,
   }) {
     this.controls = controls;
     this.menu = menu;
@@ -150,6 +165,7 @@ export class GamepadInput {
     this.shuttleAirborne = shuttleAirborne; // true while flying Ibis-7 in the air/orbit
     this.canInteract = canInteract; // orbital scan/link takes priority over weapon swap
     this.canStarcatch = canStarcatch;
+    this.buildActive = buildActive; // true while 3D Build Mode is open
     this.active = false; // true while the pad is the most recently used input
     this.connected = false;
     this.profile = 'xbox';
@@ -418,6 +434,7 @@ export class GamepadInput {
           delete map[6]; // L2 holds the visor even empty-handed
         }
         if (this.aboard && !this.aboard()) map[14] = 'KeyN'; // D-pad left opens Survey Map on surface
+        if (this.buildActive?.()) Object.assign(map, BUILD_MAP); // last, so it wins over tools and exo moves
       } else if (c.mode === 'drive') {
         // A brake pull alone must be able to reverse. Both triggers together
         // still engage drift as does the dedicated ○ / B handbrake.

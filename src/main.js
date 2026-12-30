@@ -490,13 +490,13 @@ const TOOL_HINT = {
 };
 function hintText() {
   if (!controls) return '';
+  const g = PAD_GLYPHS[gamepad?.profile || 'xbox'] || PAD_GLYPHS.xbox;
   if (buildMode?.active) {
+    if (gamepad?.active) return `3D Build Mode · ${g.LB}/${g.RB} cycle · ${g.Y} rotate · ${g.RT} place · ${g.X} scrap · ${g.B} exit`;
     if (isTouch) return '3D Build Mode · aim to place holographic piece · tap ROT, PLACE, or SCRAP';
-    if (gamepad?.active) return '3D Build Mode · aim hologram · use HUD buttons to cycle, rotate, or place';
     return '3D Build Mode · Q/E cycle · R rotate · LMB/F place · RMB/X scrap · 5 or Esc exit';
   }
   const m = controls.mode;
-  const g = PAD_GLYPHS[gamepad?.profile || 'xbox'] || PAD_GLYPHS.xbox;
   if (m === 'ride') {
     if (gamepad?.active) return `Left stick steer and surge · right stick look · ${g.A} climb · ${g.LT} dive · D-pad left view · ${g.Y} to leap off`;
     return isTouch ? 'Left thumb steer and surge · right thumb look · UP / DOWN · LEAP to jump off' : 'A/D steer · W/S surge · Space/Shift climb and dive · mouse look · V view · E to leap off';
@@ -1671,6 +1671,7 @@ const baseBuildLoader = createModuleLoader(
               : 'Cannot place here — move slightly clear');
         }
         syncBuildHud();
+        if (ev === 'toggle') ui.setHint(hintText()); // the hint names this mode's keys
       },
     });
     return baseBuild;
@@ -1692,10 +1693,10 @@ function syncBuildHud() {
   const metaEl = document.getElementById('buildPieceMeta');
   const countEl = document.getElementById('buildCount');
   const scrapBtn = document.getElementById('buildScrapBtn');
+  const scrapLabel = document.getElementById('buildScrapLabel');
   if (nameEl) nameEl.textContent = `${st.name}${st.snapped ? ' · SNAP' : ''}`;
   if (metaEl) metaEl.textContent = Object.entries(st.cost).map(([it, n]) => `${n} ${ITEMS[it]?.name || it}`).join(' · ');
   if (countEl) countEl.textContent = `${st.count}/${st.maxItems}`;
-  const scrapLabel = document.getElementById('buildScrapLabel');
   if (scrapBtn) {
     scrapBtn.hidden = !st.aimedName;
     if (st.aimedName && scrapLabel) scrapLabel.textContent = `SCRAP ${st.aimedName.toUpperCase()}`;
@@ -5227,6 +5228,7 @@ async function build() {
     toolReady: () => Boolean(gear?.ready),
     canInteract: () => Boolean(interactables.active),
     canStarcatch: () => Boolean(starcatchTarget()),
+    buildActive: () => Boolean(buildMode?.active),
     exoReady: () => Boolean(controls.exoAllowed),
     onPad: () => Boolean(activePad()),
     nearPilot: () => Boolean(inCockpit() || nearShipOutside(6)),

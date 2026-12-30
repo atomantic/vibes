@@ -605,6 +605,58 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   });
 }
 
+// 3D Build Mode owns the face buttons, bumpers and R2 on foot outdoors, whether
+// or not a tool is drawn. A keeps jumping and the rest of the pad is unchanged.
+for (const tool of [false, true]) {
+  let building = true;
+  const r = rig();
+  r.input.exoReady = () => true;
+  r.input.toolReady = () => tool;
+  r.input.nearPilot = r.input.onPad = r.input.aboard = () => false;
+  r.input.buildActive = () => building;
+  const tap = (i) => {
+    r.log.keys.length = 0;
+    r.hold(i); r.step(); r.step();
+    r.hold(); r.step();
+    return r.log.keys.join(' ');
+  };
+  const label = tool ? 'tool drawn' : 'empty-handed';
+  for (const [i, code, action] of [
+    [4, 'KeyQ', 'L1 / LB picks the previous piece'],
+    [5, 'KeyE', 'R1 / RB picks the next piece'],
+    [3, 'KeyR', '△ / Y rotates'],
+    [7, 'KeyF', 'R2 / RT places once per pull'],
+    [2, 'KeyX', '□ / X scraps the aimed piece'],
+    [1, 'Escape', '○ / B leaves Build Mode'],
+    [0, 'Space', '× / A still jumps'],
+    [12, 'KeyB', 'D-pad up still opens the pack'],
+  ]) assert.equal(tap(i), `keydown:${code} keyup:${code}`, `${action} (${label})`);
+
+  // near the shuttle or on a transit pad the build bindings still win
+  r.input.nearPilot = r.input.onPad = () => true;
+  assert.equal(tap(3), 'keydown:KeyR keyup:KeyR', `△ / Y rotates beside the shuttle (${label})`);
+  assert.equal(tap(5), 'keydown:KeyE keyup:KeyE', `R1 / RB cycles on a transit pad (${label})`);
+  r.input.nearPilot = r.input.onPad = () => false;
+
+  // leaving Build Mode with ○ / B still held must not slide
+  r.log.keys.length = 0;
+  r.hold(1); r.step();
+  building = false; r.step(); r.step();
+  assert.deepEqual(r.log.keys, ['keydown:Escape', 'keyup:Escape'], `the exit press does not become a slide (${label})`);
+  r.hold(); r.step();
+
+  // a trigger held since before Build Mode opened must not place a piece
+  r.log.keys.length = 0;
+  r.hold(7); r.step();
+  building = true; r.step(); r.step();
+  assert.ok(!r.log.keys.includes('keydown:KeyF'), `a trigger already held does not place (${label})`);
+  r.hold(); r.step();
+
+  building = false;
+  assert.equal(tap(1), 'keydown:KeyC keyup:KeyC', `○ / B slides again after Build Mode (${label})`);
+  assert.equal(tap(7), tool ? 'keydown:KeyX keyup:KeyX' : 'keydown:ShiftLeft keyup:ShiftLeft', `R2 / RT is restored after Build Mode (${label})`);
+}
+
 // Airborne Shuttle flight bindings on DualSense (NMS starship feel)
 {
   const sent = [];
@@ -904,7 +956,7 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   assert.deepEqual(r.log.keys, ['keydown:Space', 'keyup:Space'], 'normal gameplay A press/release works after external Photo Mode exit');
 }
 
-// UI.updatePadProfileUI updates Photo Mode capture and exit glyphs across profiles
+// UI.updatePadProfileUI updates Photo Mode and Build Mode glyphs across profiles
 {
   const { registerThreeLoader } = await import('./helpers.mjs');
   registerThreeLoader();
@@ -917,19 +969,35 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
     hubBumperL: { textContent: '' },
     hubBumperR: { textContent: '' },
     hubFootPad: { textContent: '' },
+    buildPrevGlyph: { textContent: '' },
+    buildNextGlyph: { textContent: '' },
+    buildRotGlyph: { textContent: '' },
+    buildPlaceGlyph: { textContent: '' },
+    buildScrapGlyph: { textContent: '' },
+    buildExitGlyph: { textContent: '' },
   };
   const mockUi = {
     $: (id) => nodes[id] || null,
     _renderHubControls() {},
   };
-  for (const [profile, captureGlyph, exitGlyph] of [
-    ['xbox', 'A', 'B'],
-    ['playstation', '×', '○'],
-    ['nintendo', 'B', 'A'],
+  for (const [profile, captureGlyph, exitGlyph, build] of [
+    ['xbox', 'A', 'B', 'LB RB Y RT X B'],
+    ['playstation', '×', '○', 'L1 R1 △ R2 □ ○'],
+    ['nintendo', 'B', 'A', 'L R X ZR Y A'],
   ]) {
     UI.prototype.updatePadProfileUI.call(mockUi, profile);
     assert.equal(nodes.photoCaptureGlyph.textContent, captureGlyph, `${profile} capture glyph`);
     assert.equal(nodes.photoExitGlyph.textContent, exitGlyph, `${profile} exit glyph`);
+    assert.equal(
+      ['Prev', 'Next', 'Rot', 'Place', 'Scrap', 'Exit'].map((n) => nodes[`build${n}Glyph`].textContent).join(' '),
+      build, `${profile} Build Mode glyphs`);
+  }
+  // every glyph has its slot in the page, next to the keyboard key it replaces
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const buildHud = html.slice(html.indexOf('id="buildHud"'), html.indexOf('id="touchCluster"'));
+  for (const n of ['Prev', 'Next', 'Rot', 'Place', 'Scrap', 'Exit']) {
+    assert.match(buildHud, new RegExp(`id="build${n}Btn".*<kbd class="keys-only">.*<kbd class="pad-only" id="build${n}Glyph">`), `build${n}Btn shows a controller glyph`);
   }
 }
 
