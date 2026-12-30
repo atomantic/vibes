@@ -108,10 +108,10 @@ export class Pack {
     let result = null;
     this._edit(() => {
       const { gear, id } = cache;
-      if (this.codex.caches.has(id)) return;
+      if (this.codex.caches.has(id)) return false;
       const fresh = Boolean(gear && !this.has(gear));
       const give = gear && !fresh ? { ...cache.give, ferrite: 30, beryl: 20 } : cache.give;
-      if (!this.canFit(give)) return;
+      if (!this.canFit(give)) return false;
       this.codex.caches.add(id);
       if (fresh) this.codex.gear.add(gear);
       for (const [item, n] of Object.entries(give)) this.codex.pack[item] = this.count(item) + n;
@@ -125,7 +125,7 @@ export class Pack {
   completeSurvey(id, reward) {
     let claimed = false;
     this._edit(() => {
-      if (!this.codex.visitedSystems.has(id) || id === 'solis-iv' || this.codex.fieldSurveys.has(id) || !this.canFit(reward)) return;
+      if (!this.codex.visitedSystems.has(id) || id === 'solis-iv' || this.codex.fieldSurveys.has(id) || !this.canFit(reward)) return false;
       for (const [item, n] of Object.entries(reward)) this.codex.pack[item] = this.count(item) + n;
       this.codex.fieldSurveys.add(id);
       claimed = true;
@@ -159,7 +159,7 @@ export class Pack {
   refine(id) {
     let done = false;
     this._edit(() => {
-      if (this.refineBlocked(id)) return;
+      if (this.refineBlocked(id)) return false;
       const { cost, n } = REFINERY[id];
       for (const [item, need] of Object.entries(cost)) this.codex.pack[item] -= need;
       this.codex.pack[id] = this.count(id) + n;
@@ -177,7 +177,7 @@ export class Pack {
     if (!this.count(id)) return false;
     let used = false;
     this._edit(() => {
-      if (this.count(id) < 1) return;
+      if (this.count(id) < 1) return false;
       this.codex.pack[id]--;
       used = true;
     });
@@ -190,8 +190,9 @@ export class Pack {
     let took = 0;
     this._edit(() => {
       took = Math.min(n, this.room(item));
-      if (took > 0) this.codex.pack[item] = this.count(item) + took;
-    });
+      if (took <= 0) return false;
+      this.codex.pack[item] = this.count(item) + took;
+    }, { defer: true });
     return took;
   }
 
@@ -245,7 +246,7 @@ export class Pack {
   build(id) {
     let done = false;
     this._edit(() => {
-      if (this.blocked(id)) return; // checked after the sync: another tab may have spent it
+      if (this.blocked(id)) return false; // checked after the sync: another tab may have spent it
       for (const [item, n] of Object.entries(UPGRADES[id].cost)) this.codex.pack[item] -= n;
       this.codex.upgrades.add(id);
       done = true;
@@ -257,8 +258,7 @@ export class Pack {
     return Boolean(this.openCache({ id: cache, give: {} }));
   }
 
-  _edit(fn) {
-    this.codex.edit(fn);
-    this.onChange();
+  _edit(fn, opts) {
+    if (this.codex.edit(fn, opts)) this.onChange();
   }
 }

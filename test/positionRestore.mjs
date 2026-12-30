@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createPositionRestoreGate } from '../src/positionRestore.js';
+import { createPositionRestoreGate, createPoseSaveCache, samePose } from '../src/positionRestore.js';
 
 const deferred = () => {
   let resolve, reject;
@@ -102,9 +102,34 @@ const attempts = ['autosave', 'pause', 'pagehide', 'visibilitychange'];
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const save = main.slice(main.indexOf('function savePosition()'), main.indexOf('function readSavedPosition()'));
 assert.match(save, /if \(positionRestore\.blocked \|\|/);
+assert.match(main, /window\.addEventListener\('pagehide', \(\) => codex\?\.flush\?\.\(\)\)/);
 assert.match(main, /window\.addEventListener\('pagehide', savePosition\)/);
+assert.match(main, /if \(document\.hidden\) codex\?\.flush\?\.\(\)/);
 assert.match(main, /if \(document\.hidden\) savePosition\(\)/);
-assert.match(main, /if \(saveAcc > 3\) \{ saveAcc = 0; savePosition\(\); \}/);
+assert.match(main, /if \(!controls\.frozen\) \{\s*saveAcc \+= dt;\s*if \(saveAcc > 3\) \{ saveAcc = 0; savePosition\(\); \}\s*\}/);
+assert.match(save, /if \(savedPoseCache\.matches\(pose\)\) return;/);
+assert.ok(
+  save.indexOf('savedPoseCache.matches(pose)') < save.indexOf('codex?.syncFromStorage()'),
+  'unchanged pose skips codex.syncFromStorage and storage.setJSON',
+);
+assert.match(save, /if \(res\.ok\) savedPoseCache\.remember\(pose\);/);
+
+// Pose dirty-check cache: stationary ticks skip writes, movement writes, clear() invalidates.
+{
+  const cache = createPoseSaveCache();
+  const pose = { x: 1, y: 2, z: 3, yaw: 0.5, pitch: -0.2 };
+  assert.equal(cache.matches(pose), false, 'empty cache never matches');
+  cache.remember(pose);
+  assert.equal(cache.matches({ ...pose }), true, 'identical pose matches');
+  assert.equal(samePose(pose, { ...pose, x: 1.01 }), false, 'position delta invalidates match');
+  assert.equal(samePose(pose, { ...pose, yaw: 0.6 }), false, 'yaw delta invalidates match');
+  assert.equal(samePose(pose, { ...pose, pitch: 0.1 }), false, 'pitch delta invalidates match');
+  // Mutating caller object after remember() must not mutate cached pose.
+  pose.x = 99;
+  assert.equal(cache.last.x, 1, 'cached pose is a detached copy');
+  cache.clear();
+  assert.equal(cache.matches({ x: 1, y: 2, z: 3, yaw: 0.5, pitch: -0.2 }), false, 'clear invalidates cached pose');
+}
 assert.match(main, /if \(faulted \|\| contextLost \|\| positionRestore\.blocked\) return;/);
 assert.match(main, /fault && !fault\.hidden && e\.target\?\.nodeType && fault\.contains\(e\.target\)/, 'fault reload remains operable even if an earlier startup error precedes the restore');
 const restore = main.indexOf('await positionRestore.restore(captured,');

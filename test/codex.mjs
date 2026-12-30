@@ -617,4 +617,120 @@ process.on('exit', () => clearStorage());
   clearStorage();
 }
 
+// --- deferred writes, coalesced flush(), and multi-tab pack delta merging ---
+{
+  useStorage();
+  let gets = 0;
+  let sets = 0;
+  const orig = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => { gets++; return orig.getItem(k); },
+    setItem: (k, v) => { sets++; return orig.setItem(k, v); },
+    removeItem: (k) => orig.removeItem(k),
+  };
+
+  const c = new Codex({ flushDelayMs: 400 });
+  gets = 0;
+  sets = 0;
+  // No-op deferred edit returns false, does not mark dirty or schedule a timer.
+  assert.equal(c.edit(() => false, { defer: true }), false);
+  assert.equal(c._dirty, false);
+  assert.equal(c._flushTimer, null);
+  assert.equal(gets, 0);
+  assert.equal(sets, 0);
+
+  // Coalesce multiple deferred edits into one flush.
+  for (let i = 0; i < 20; i++) {
+    assert.equal(c.edit(() => { c.pack.ferrite = (c.pack.ferrite ?? 0) + 5; }, { defer: true }), true);
+  }
+  assert.equal(c.pack.ferrite, 100, 'in-memory pack updates immediately');
+  assert.equal(gets, 0, 'deferred edits avoid synchronous getItem');
+  assert.equal(sets, 0, 'deferred edits avoid synchronous setItem');
+  assert.equal(c._dirty, true);
+  assert.ok(c._flushTimer !== null, 'single flush timer scheduled');
+
+  assert.equal(c.flush(), true, 'flush persists pending changes');
+  assert.equal(gets, 1, 'flush performs one sync read');
+  assert.equal(sets, 1, 'flush performs one coalesced write');
+  assert.equal(c._dirty, false);
+  assert.equal(c._flushTimer, null);
+  assert.equal(c.flush(), false, 'second flush is a no-op');
+  assert.equal(sets, 1);
+
+  // Concurrent tab writes + queued pack deltas merge without losing either tab's work.
+  const tabB = new Codex();
+  tabB.visitZone('bridge');
+  tabB.edit(() => { tabB.pack.beryl = 12; });
+  c.edit(() => { c.pack.ferrite = (c.pack.ferrite ?? 0) + 15; }, { defer: true });
+  c.edit(() => { c.pack.quartz = (c.pack.quartz ?? 0) + 7; }, { defer: true });
+  assert.equal(c.flush(), true);
+  const merged = JSON.parse(orig.getItem('solistation-codex-v1'));
+  assert.ok(merged.zones.includes('bridge'), 'concurrent tab zone preserved on flush');
+  assert.equal(merged.pack.beryl, 12, 'concurrent tab beryl preserved on flush');
+  assert.equal(merged.pack.ferrite, 115, 'queued ferrite delta applied on top of concurrent state');
+  assert.equal(merged.pack.quartz, 7, 'queued quartz delta applied on top of concurrent state');
+
+  // Non-deferred mutation flushes pending deferred edits first.
+  c.edit(() => { c.pack.ferrite = (c.pack.ferrite ?? 0) + 5; }, { defer: true });
+  assert.equal(c._dirty, true);
+  assert.equal(c.visitZone('outdoors'), true);
+  assert.equal(c._dirty, false);
+  assert.equal(c._flushTimer, null);
+  const afterZone = JSON.parse(orig.getItem('solistation-codex-v1'));
+  assert.equal(afterZone.pack.ferrite, 120);
+  assert.ok(afterZone.zones.includes('outdoors'));
+
+  // External reset while deferred writes are pending must NOT resurrect erased save.
+  c.edit(() => { c.pack.ferrite = (c.pack.ferrite ?? 0) + 10; }, { defer: true });
+  tabB.reset();
+  assert.equal(orig.getItem('solistation-codex-v1'), null);
+  assert.equal(c.flush(), false, 'flush after external erase does not write');
+  assert.equal(orig.getItem('solistation-codex-v1'), null, 'erased expedition is not resurrected');
+
+  // reset() flushes/clears pending deferred timer cleanly.
+  c.edit(() => { c.pack.ferrite = 25; }, { defer: true });
+  assert.ok(c._flushTimer !== null);
+  c.reset();
+  assert.equal(c._dirty, false);
+  assert.equal(c._flushTimer, null);
+  assert.equal(orig.getItem('solistation-codex-v1'), null);
+
+  // Automatic timer flush coalesces writes within the configured window.
+  const timed = new Codex({ flushDelayMs: 25 });
+  sets = 0;
+  timed.edit(() => { timed.pack.ferrite = 5; }, { defer: true });
+  timed.edit(() => { timed.pack.ferrite = 10; }, { defer: true });
+  assert.equal(sets, 0, 'not yet flushed before timer fires');
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(sets, 1, 'timer fires once and coalesces both edits');
+  assert.equal(timed._dirty, false);
+  assert.equal(timed._flushTimer, null);
+  assert.equal(JSON.parse(orig.getItem('solistation-codex-v1')).pack.ferrite, 10);
+
+  // persist: false never schedules a timer or touches storage.
+  const mem = new Codex({ persist: false, flushDelayMs: 20 });
+  gets = 0;
+  sets = 0;
+  assert.equal(mem.edit(() => { mem.pack.ferrite = 9; }, { defer: true }), true);
+  assert.equal(mem.pack.ferrite, 9);
+  assert.equal(mem._flushTimer, null);
+  assert.equal(mem.flush(), false);
+  assert.equal(gets, 0);
+  assert.equal(sets, 0);
+
+  // Throwing storage survives deferred edit + flush without leaving a dangling timer.
+  const boom = () => { throw new Error('quota'); };
+  globalThis.localStorage = { getItem: boom, setItem: boom, removeItem: boom };
+  const resilient = new Codex({ flushDelayMs: 400 });
+  assert.doesNotThrow(() => {
+    resilient.edit(() => { resilient.pack.ferrite = 15; }, { defer: true });
+    resilient.flush();
+  });
+  assert.equal(resilient.pack.ferrite, 15);
+  assert.equal(resilient._flushTimer, null);
+  assert.equal(resilient._dirty, false);
+
+  clearStorage();
+}
+
 console.log('codex OK');
