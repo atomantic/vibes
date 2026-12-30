@@ -344,9 +344,19 @@ async function main() {
       else { report.failed++; report.ok = false; }
     };
 
-    if (SELECTED_SUITES.has('speedrun')) {
+    const SPEEDRUN_SHARDS = [
+      { suite: 'speedrun-world', shard: 'world', postRunChecks: true },
+      { suite: 'speedrun-surface', shard: 'surface', postRunChecks: false },
+      { suite: 'speedrun-campaign', shard: 'campaign', postRunChecks: false },
+    ];
+    let ranSpeedrunShard = false;
+
+    for (const { suite: speedrunSuite, shard: speedrunShard, postRunChecks } of SPEEDRUN_SHARDS) {
+      if (!SELECTED_SUITES.has(speedrunSuite)) continue;
+      ranSpeedrunShard = true;
+
       // Page.navigate reports failures in errorText rather than rejecting.
-      phase = 'load';
+      phase = `load:${speedrunSuite}`;
       const nav = await cdp.send('Page.navigate', { url });
       if (nav.errorText) throw new Error(`Navigation to Vibes failed: ${nav.errorText}`);
 
@@ -369,24 +379,26 @@ async function main() {
         throw new Error(`Vibes failed to initialize within ${Math.round((Date.now() - loadStart) / 1000)}s.${pageErrors.length ? `\n${pageErrors.join('\n')}` : ''}`);
       }
 
-      // Give the existing debug run realistic saved records to protect, without
-      // adding another full expedition run to the test.
-      await guard(cdp.send('Runtime.evaluate', {
-        expression: `localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(SEEDED_STORAGE.codex)});
-          localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(SEEDED_STORAGE.base)}); true`,
-        returnByValue: true,
-      }));
+      if (postRunChecks) {
+        // Give the existing debug run realistic saved records to protect, without
+        // adding another full expedition run to the test.
+        await guard(cdp.send('Runtime.evaluate', {
+          expression: `localStorage.setItem(${JSON.stringify(CODEX_KEY)}, ${JSON.stringify(SEEDED_STORAGE.codex)});
+            localStorage.setItem(${JSON.stringify(BASE_KEY)}, ${JSON.stringify(SEEDED_STORAGE.base)}); true`,
+          returnByValue: true,
+        }));
+      }
 
-      // Run the in-world speedrun
-      phase = 'speedrun';
+      // Run the in-world speedrun shard
+      phase = speedrunSuite;
       const evalPromise = cdp.send('Runtime.evaluate', {
-        expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED} })`,
+        expression: `window.__lilac.runSpeedrun({ fast: ${!WATCH}, overlay: ${HEADED}, shard: ${JSON.stringify(speedrunShard)} })`,
         awaitPromise: true,
         returnByValue: true,
       });
       let timeoutTimer;
       const timeoutPromise = new Promise((_, rej) => {
-        timeoutTimer = setTimeout(() => rej(new Error(`Speedrun timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
+        timeoutTimer = setTimeout(() => rej(new Error(`Speedrun (${speedrunSuite}) timed out after ${TIMEOUT_MS}ms`)), TIMEOUT_MS);
       });
       evalPromise.catch(() => {});
       timeoutPromise.catch(() => {});
@@ -396,13 +408,23 @@ async function main() {
       } finally {
         clearTimeout(timeoutTimer);
       }
-      report = evalRes.result?.value;
-      if (!report) throw new Error(`Speedrun did not return a valid report: ${JSON.stringify(evalRes)}`);
-      requireSuiteChecks('speedrun', report.checks);
-      const actualPassed = report.checks.filter((c) => c.ok).length;
-      if (report.total !== report.checks.length || report.passed !== actualPassed ||
-          report.failed !== report.total - actualPassed || report.ok !== (report.failed === 0)) {
-        throw new Error('Speedrun returned inconsistent check counts');
+      const shardReport = evalRes.result?.value;
+      if (!shardReport) throw new Error(`Speedrun (${speedrunSuite}) did not return a valid report: ${JSON.stringify(evalRes)}`);
+      requireSuiteChecks(speedrunSuite, shardReport.checks);
+      const actualPassed = shardReport.checks.filter((c) => c.ok).length;
+      if (shardReport.total !== shardReport.checks.length || shardReport.passed !== actualPassed ||
+          shardReport.failed !== shardReport.total - actualPassed || shardReport.ok !== (shardReport.failed === 0)) {
+        throw new Error(`Speedrun (${speedrunSuite}) returned inconsistent check counts`);
+      }
+      for (const c of shardReport.checks) recordCheck(c);
+      report.elapsedMs += shardReport.elapsedMs || 0;
+
+      if (!postRunChecks) {
+        await guard(cdp.send('Runtime.evaluate', {
+          expression: 'localStorage.clear(); true',
+          returnByValue: true,
+        }));
+        continue;
       }
 
       const afterRun = await guard(cdp.send('Runtime.evaluate', {
@@ -543,6 +565,10 @@ async function main() {
         const resumedPersistence = data?.codex?.starCatches?.length === 1 && data?.base?.length === 2;
         recordCheck({ name: 'debug reload resumes expedition and deployed tech persistence', ok: resumedPersistence, detail: resumedPersistence ? undefined : JSON.stringify(data) });
       }
+      await guard(cdp.send('Runtime.evaluate', {
+        expression: 'localStorage.clear(); true',
+        returnByValue: true,
+      }));
     }
 
     // Boot -> Title -> save -> reload -> Continue -> Pause -> Reset all (sections 1-4).
@@ -584,7 +610,7 @@ async function main() {
 
     // Print primary suite results when any ran.
     if (report.checks.length > 0) {
-      if (!SELECTED_SUITES.has('speedrun')) {
+      if (!ranSpeedrunShard) {
         report.elapsedMs = Date.now() - runStart;
       }
       const headerLabel = SUITE_SELECTION.isAll ? 'Speedrun' : `E2E (${SUITE_LABEL})`;

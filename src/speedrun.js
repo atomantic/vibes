@@ -5,6 +5,7 @@ import { POD } from './annex.js';
 import { ORBIT, DECK, ZONES, VAULT, LIFT } from './worldData.js';
 import { PAD, LANDMARK_EXCLUSIONS, groundHeight } from './outside.js';
 import { CRYSTAL_HZ } from './codex.js';
+import { FRONTIER_MILESTONES } from './missions.js';
 import { CALIBRATION_ROUNDS } from './toys.js';
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -211,7 +212,14 @@ export function auditScreenClearance(scene, screens, mats, { clearance = 0.5, sk
   return { screenTris, problems };
 }
 
-export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
+export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = 'all' } = {}) {
+  const VALID_SHARDS = new Set(['all', 'world', 'surface', 'campaign']);
+  if (!VALID_SHARDS.has(shard)) {
+    throw new Error(`Unknown speedrun shard "${shard}" (valid: all, world, surface, campaign)`);
+  }
+  const runWorld = shard === 'all' || shard === 'world';
+  const runSurface = shard === 'all' || shard === 'surface';
+  const runCampaign = shard === 'all' || shard === 'campaign';
   const {
     scene, mats, screens,
     controls, camera, starship, room, pod, ship, rover, shuttle, spaceMiner, sound,
@@ -595,7 +603,34 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     });
   }
 
+  const hw = ROOM.W / 2;
+  const hd = ROOM.D / 2;
+  const hallZ = (DOOR.z0 + DOOR.z1) / 2;
+  const airX = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
+
+  // Verify HUD layout has zero bounding-box overlaps on desktop viewport
+  const hudOverlapCheck = () => {
+    const ids = ['missionCard', 'hint', 'compass', 'keys', 'hud'];
+    const rects = [];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (!el || el.hidden) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) rects.push({ id, r });
+    }
+    const clashes = [];
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i].r, b = rects[j].r;
+        const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        if (overlap) clashes.push(`${rects[i].id}↔${rects[j].id}`);
+      }
+    }
+    return clashes;
+  };
+
   try {
+    if (runWorld) {
     // =========================================================================
     // 0. STRUCTURAL INVARIANTS (Catch unbounded cross-realm obstacles immediately)
     // =========================================================================
@@ -1101,6 +1136,8 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
           ? `dais@(${lagoon.dais.x.toFixed(0)}, ${lagoon.dais.y.toFixed(1)}, ${lagoon.dais.z.toFixed(0)}) r=${lagoon.dais.r.toFixed(1)}`
           : 'shore cup missing',
       );
+    }
+
     }
 
     // Every surface landmark is one row: what it must be built from (`wired`),
@@ -1751,6 +1788,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         } },
     ];
 
+    if (runWorld) {
     for (const row of SURFACE_LANDMARKS) {
       if (!row.wired) continue;
       const lm = outside?.[row.landmark];
@@ -1923,25 +1961,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     await waitFadeClear();
 
     // Verify HUD layout has zero bounding-box overlaps on desktop viewport
-    const hudOverlapCheck = () => {
-      const ids = ['missionCard', 'hint', 'compass', 'keys', 'hud'];
-      const rects = [];
-      for (const id of ids) {
-        const el = document.getElementById(id);
-        if (!el || el.hidden) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) rects.push({ id, r });
-      }
-      const clashes = [];
-      for (let i = 0; i < rects.length; i++) {
-        for (let j = i + 1; j < rects.length; j++) {
-          const a = rects[i].r, b = rects[j].r;
-          const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-          if (overlap) clashes.push(`${rects[i].id}↔${rects[j].id}`);
-        }
-      }
-      return clashes;
-    };
     const bayClashes = hudOverlapCheck();
     record('UI: zero HUD overlaps in Bay', bayClashes.length === 0, bayClashes.length ? bayClashes.join(', ') : 'clean layout');
 
@@ -2135,7 +2154,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     } else {
       record('Toy: Bay Grav-Orb present', false, 'bayOrb missing from speedrun context');
     }
+    }
 
+    if (runSurface) {
     // =========================================================================
     // 0.9 THE OPENING: the cryo vault, its breaker, and the lift up to the bay
     // =========================================================================
@@ -2221,10 +2242,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     // =========================================================================
     // 1. KESTREL OUTPOST (SURFACE) — WALKING & INTERACTIONS
     // =========================================================================
-    const hw = ROOM.W / 2;
-    const hd = ROOM.D / 2;
-    const hallZ = (DOOR.z0 + DOOR.z1) / 2;
-    const airX = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
 
     // Observation Bay interactables
     await walkRoute('Walk: Bay start -> Sealed Bulkhead', [[0, hd - 1.1]], { expectZone: 'bay' });
@@ -3106,6 +3123,23 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         await interactWith('wreckSalvage', {
           verify: () => ctx.biomes._wreckLooted || 'KSS Albatross salvage pod did not claim',
         });
+      }
+    }
+    }
+
+    if (runCampaign) {
+    // When Phase 1 runs in a separate shard, seed only the minimal surface
+    // chapter milestones needed to unlock Chapter 6 and the Grand Finale.
+    if (!runSurface) {
+      codex.podHoloCycled = true;
+      codex.discoverSpecies(0);
+      codex.discoverSpecies(1);
+      codex.discoverSpecies(2);
+      codex.unlockMilestone('mining');
+      codex.unlockMilestone('orb');
+      codex.unlockMilestone('well');
+      for (const key of FRONTIER_MILESTONES.slice(0, 5)) {
+        codex.unlockMilestone(key);
       }
     }
 
@@ -4385,7 +4419,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     } else {
       record('Reset: New expedition section present', false, 'resetExpedition missing from speedrun context');
     }
+    }
 
+    if (runSurface) {
     // =========================================================================
     // 5. FAST TRAVEL COVERAGE
     // =========================================================================
@@ -4437,33 +4473,80 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     // coverage assertions run (no fade: bay and camp are both on the surface).
     goTo('bay');
     await waitFadeClear();
+    }
 
     // =========================================================================
     // 6. COVERAGE ASSERTIONS (Every zone & every unique interactable covered!)
     // =========================================================================
-    const allStarshipZoneIds = ZONES.map((z) => z.id);
-    const missedZones = allStarshipZoneIds.filter((id) => !visitedZones.has(id));
-    record(
-      'Coverage: all 21 Shearwater zones physically walked',
-      missedZones.length === 0,
-      missedZones.length ? `missed: ${missedZones.join(', ')}` : `${allStarshipZoneIds.length}/${allStarshipZoneIds.length} zones`,
-    );
+    if (runCampaign) {
+      const allStarshipZoneIds = ZONES.map((z) => z.id);
+      const missedZones = allStarshipZoneIds.filter((id) => !visitedZones.has(id));
+      record(
+        'Coverage: all 21 Shearwater zones physically walked',
+        missedZones.length === 0,
+        missedZones.length ? `missed: ${missedZones.join(', ')}` : `${allStarshipZoneIds.length}/${allStarshipZoneIds.length} zones`,
+      );
+    }
 
+    if (runWorld) {
+      const doorMeshes = [...(room?.doors || []), ...(starship?.doors || [])].map((d) => d.mesh || d.group || d);
+      const clearance = auditScreenClearance(scene, screens, mats, { skip: doorMeshes });
+      record(
+        'Render: no geometry clipping in front of any screen',
+        clearance.screenTris > 0 && clearance.problems.length === 0,
+        clearance.problems.length ? `${clearance.problems.length} blocked: ${clearance.problems.slice(0, 40).join(' · ')}` : `${clearance.screenTris} screen triangles clear`,
+      );
+    }
+
+    const shardInteractables = {
+      world: ['orb-bay'],
+      surface: [
+        'vaultBreaker',
+        ...(vault?.pods?.filter((p) => p.who).map((p) => `berth-${p.who.id}`) || []),
+        'bayHatch', 'bayArcade', 'bayTrophies', 'bayConsole', 'drone-pip', 'podHolo',
+        'drone-tern', 'shuttlePilot', 'shuttleHatch', 'roverBoard', 'miningRig',
+        'drone-vesk', 'orb-camp',
+        ...SURFACE_LANDMARKS.map((row) => row.visit.interact.id),
+        'obsidianMonolith', 'sunkenObservatory', 'wreckSalvage',
+      ],
+      campaign: [
+        'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',
+        'medBioscan', 'assayArch', 'labSynth',
+        'log-cabin1', 'log-cabin2', 'log-cabin3', 'log-cabin4',
+        'commandChair', 'bridgeMood', 'astrogation', 'hydroMist', 'evaHatch',
+        ...(eva?.nodes?.map((node) => `hullNode:${node.id}`) || []),
+        'evaReturn', 'signalBell', 'driveCoreConsole',
+        'derelictRelay', 'vesperaBeacon', 'halcyonCore',
+        ...(crew?.members?.map(({ who }) => `crew-${who.id}`) || []),
+        ...(gear?.caches?.map((c) => `cache-${c.id}`) || []),
+        'song-strider', 'song-skyray', 'song-glimmer',
+        'choirSpire', 'leviathan',
+      ],
+    };
     const uniqueInteractables = interactables.items
       .map((it) => it.id)
       .filter((id) => !id.startsWith('crystal-'));
-    const missedInteractables = uniqueInteractables.filter((id) => !interactedIds.has(id));
-    const doorMeshes = [...(room?.doors || []), ...(starship?.doors || [])].map((d) => d.mesh || d.group || d);
-    const clearance = auditScreenClearance(scene, screens, mats, { skip: doorMeshes });
+    const partitionUnion = new Set([
+      ...shardInteractables.world,
+      ...shardInteractables.surface,
+      ...shardInteractables.campaign,
+    ]);
+    const unownedInteractables = uniqueInteractables.filter((id) => !partitionUnion.has(id));
     record(
-      'Render: no geometry clipping in front of any screen',
-      clearance.screenTris > 0 && clearance.problems.length === 0,
-      clearance.problems.length ? `${clearance.problems.length} blocked: ${clearance.problems.slice(0, 40).join(' · ')}` : `${clearance.screenTris} screen triangles clear`,
+      'Coverage: shard interactable partition covers all unique world interactables',
+      unownedInteractables.length === 0,
+      unownedInteractables.length ? `unowned: ${unownedInteractables.join(', ')}` : `${uniqueInteractables.length}/${uniqueInteractables.length} assigned`,
     );
+    const expectedInteractables = shard === 'all'
+      ? uniqueInteractables
+      : [...new Set(shardInteractables[shard])];
+    const missedInteractables = expectedInteractables.filter((id) => !interactedIds.has(id));
     record(
-      'Coverage: all unique world interactables triggered',
+      shard === 'all'
+        ? 'Coverage: all unique world interactables triggered'
+        : `Coverage: all ${shard} shard interactables triggered`,
       missedInteractables.length === 0,
-      missedInteractables.length ? `missed: ${missedInteractables.join(', ')}` : `${uniqueInteractables.length}/${uniqueInteractables.length} + crystal`,
+      missedInteractables.length ? `missed: ${missedInteractables.join(', ')}` : `${expectedInteractables.length}/${expectedInteractables.length}${shard === 'all' ? ' + crystal' : ''}`,
     );
   } catch (err) {
     record('Unhandled speedrun exception', false, err?.stack || String(err));
