@@ -1,14 +1,13 @@
 // Pure-Node unit tests for persistent transition overlay and async busy UI states.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 
 registerThreeLoader();
 mockLocalStorage();
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = resolve(import.meta.dirname, '..');
 const html = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
 const css = readFileSync(resolve(ROOT, 'styles.css'), 'utf8');
 const mainSrc = readFileSync(resolve(ROOT, 'src/main.js'), 'utf8');
