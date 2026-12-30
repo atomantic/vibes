@@ -278,7 +278,7 @@ export class FrontierEncounters {
     const first = !this._held;
     if (first) {
       const { _epoch: epoch = 0, _expedition: expedition = null } = this.pack.codex;
-      this._held = { epoch, expedition, cargo: {}, retry: 0.25 };
+      this._held = { kind: 'heldLoot', epoch, expedition, cargo: {}, retry: 0.25 };
     }
     const h = this._held;
     h.cargo[item] = (h.cargo[item] ?? 0) + qty - taken;
@@ -306,10 +306,10 @@ export class FrontierEncounters {
     if (h.retry > 0) return;
     h.retry = 0.25;
     for (const [item, qty] of Object.entries(h.cargo)) {
-      // No writes while full. Use the same transaction guard as undoing
-      // a drop so a replaced expedition cannot inherit a deferred award.
+      // No writes while full. This earned credit is independent of drops,
+      // but still fenced against a replaced expedition.
       if (!this.pack.room(item)) continue;
-      const { restored, expired } = this.pack.restoreDrop(item, qty, h);
+      const { restored, expired } = this.pack.restoreHeldLoot(item, qty, h);
       if (expired) { this._held = null; return; }
       if (!restored) continue;
       h.cargo[item] -= restored;

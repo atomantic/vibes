@@ -18,7 +18,7 @@ import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
 import { ActionLock } from './actionLock.js';
-import { createPositionRestoreGate } from './positionRestore.js';
+import { createPositionRestoreGate, createPoseSaveCache } from './positionRestore.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
@@ -198,6 +198,7 @@ const isStaleExpeditionAction = (startGen) =>
 let wasLocked = false;
 let arcadeCam = null; // { pos, look } while seated at an in-station arcade cabinet
 let saveAcc = 0;
+const savedPoseCache = createPoseSaveCache();
 let saveClearedExternally = false; // another tab erased the expedition: see codex.onReload and build()'s storage listener
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
@@ -1412,6 +1413,7 @@ function setPaused(on, { lock = true } = {}) {
   if (skyRun?.inStation && skyRun.mode !== 'title') return;
   if (on && fade) return;
   if (on) {
+    codex?.flush?.();
     savePosition();
     controls?.resetInput();
     ui?.releaseHeldTouch();
@@ -1427,12 +1429,14 @@ function savePosition() {
   if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault?.riding || intro.running) return;
+  const pose = { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z, yaw: controls.yaw, pitch: controls.pitch };
+  if (savedPoseCache.matches(pose)) return;
   // A pagehide can beat another tab's storage events: read the codex now so a
   // new expedition started there (codex.onReload) stops this stale write.
   codex?.syncFromStorage();
   if (saveClearedExternally) return;
-  const { x, y, z } = controls.pos;
-  storage.setJSON(SAVE_KEY, { x, y, z, yaw: controls.yaw, pitch: controls.pitch });
+  const res = storage.setJSON(SAVE_KEY, pose);
+  if (res.ok) savedPoseCache.remember(pose);
 }
 
 function readSavedPosition(res = storage.getJSON(SAVE_KEY)) {
@@ -2851,7 +2855,10 @@ function openTitle({ initial = false } = {}) {
   if (positionRestore.blocked || fade || !menu) return;
   beginPendingAction();
   if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
-  if (!initial) savePosition();
+  if (!initial) {
+    codex?.flush?.();
+    savePosition();
+  }
   expeditionGen++;
   firstEntry = initial;
   ui?.closeAllOverlays();
@@ -2930,6 +2937,7 @@ function resetExpedition() {
   navPingedUntil = 0;
   if (controls) controls.echoTime = 0;
   codex.reset();
+  savedPoseCache.clear();
   kitHud?.clearPackUndo?.();
   if (crew) wakeCrew();
   missions.reset();
@@ -3229,6 +3237,7 @@ async function runStartExpedition(kind) {
   }
   if (kind === 'replay') {
     expeditionGen++;
+    savedPoseCache.clear();
     dawn.stop();
     summaryIn = 0;
     if (controls.mode === 'ride') leviathan?.dismount();
@@ -3240,10 +3249,18 @@ async function runStartExpedition(kind) {
     controls.setMode(settings.mode);
     if (settings.mode === 'walk') {
       const saved = loadPosition();
-      if (saved) controls.teleport(saved.pos, saved.yaw, saved.pitch);
-      else controls.reset();
+      if (saved) {
+        controls.teleport(saved.pos, saved.yaw, saved.pitch);
+        savedPoseCache.remember({ x: controls.pos.x, y: controls.pos.y, z: controls.pos.z, yaw: controls.yaw, pitch: controls.pitch });
+      } else {
+        savedPoseCache.clear();
+        controls.reset();
+      }
+    } else {
+      savedPoseCache.clear();
     }
   } else if (kind !== 'continue') {
+    savedPoseCache.clear();
     if (controls.mode === 'sit') controls.standUp();
     if (controls.mode === 'drive' || controls.mode === 'fly') controls.setMode('walk');
     if (controls.mode === 'outside') controls.setMode('walk');
@@ -5106,9 +5123,9 @@ async function buildExpeditionWorld() {
       });
     },
     drop: (item, n) => {
-      const dropped = pack.drop(item, n);
-      if (dropped > 0) sound.play('mineChip', { gain: 0.4, pitch: 0.6 });
-      return dropped;
+      const result = pack.dropWithUndo(item, n);
+      if (result.dropped > 0) sound.play('mineChip', { gain: 0.4, pitch: 0.6 });
+      return result;
     },
     undoDrop: (item, n, tx) => {
       const res = pack.restoreDrop(item, n, tx);
@@ -5464,6 +5481,7 @@ async function build() {
         return res;
       }
       codex.reload();
+      savedPoseCache.clear();
       menu.setStorageStatus(storage.status);
       menu.updateTitleSave(titleSummary());
       return res;
@@ -5511,6 +5529,7 @@ async function build() {
   codex.onReload = ({ erased }) => {
     if (erased && !speedrunActive) {
       saveClearedExternally = true;
+      savedPoseCache.clear();
       beginPendingAction();
       expeditionGen++;
     }
@@ -5616,6 +5635,7 @@ async function build() {
   // this tab's stale coordinates back on hide or close. Input here clears it.
   window.addEventListener('storage', (e) => {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
+    savedPoseCache.clear();
     if (e.newValue === null) {
       saveClearedExternally = true;
       beginPendingAction();
@@ -5626,7 +5646,9 @@ async function build() {
   const resumeSaving = () => { saveClearedExternally = false; };
   window.addEventListener('keydown', resumeSaving, true);
   window.addEventListener('pointerdown', resumeSaving, true);
+  window.addEventListener('pagehide', () => codex?.flush?.());
   window.addEventListener('pagehide', savePosition);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) codex?.flush?.(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) savePosition(); });
 
   // Safari on iOS only lets sound start as a touch ends, and stops it again
@@ -5735,7 +5757,6 @@ async function build() {
       },
     };
   }
-
   const deferExpeditionBoot = wantsInitialTitle() && params.get('debug') !== '1' && !srMode;
   if (!deferExpeditionBoot) {
     await ensureExpeditionReady();
@@ -5760,7 +5781,10 @@ async function build() {
               && raw.ok && current.ok && raw.raw === current.value;
           },
           validate: loadPosition,
-          teleport: (saved) => controls.teleport(saved.pos, saved.yaw, saved.pitch),
+          teleport: (saved) => {
+            controls.teleport(saved.pos, saved.yaw, saved.pitch);
+            savedPoseCache.remember({ x: controls.pos.x, y: controls.pos.y, z: controls.pos.z, yaw: controls.yaw, pitch: controls.pitch });
+          },
         });
       } catch (err) {
         console.warn('Could not restore saved destination:', err);
@@ -7174,8 +7198,10 @@ function loop(now) {
     simTime += dt;
     const t = simTime;
     const { aboard, sm } = stepSimulation(dt, fadeDt, t);
-    saveAcc += dt;
-    if (saveAcc > 3) { saveAcc = 0; savePosition(); }
+    if (!controls.frozen) {
+      saveAcc += dt;
+      if (saveAcc > 3) { saveAcc = 0; savePosition(); }
+    }
 
     // Live throttled canvas displays (<= 4 uploads/sec total, visibility-gated!)
     screenMgr.update(t, {

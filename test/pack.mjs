@@ -245,12 +245,13 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     const tabA = new Pack(new Codex());
     tabA.codex.reset();
     tabA.add('quartz', 100);
+    tabA.codex.flush();
     const tabB = new Pack(new Codex());
     assert.equal(tabB.drop('quartz', 90), 90, 'tabB drops 90 quartz in storage');
     assert.equal(tabA.count('quartz'), 100, 'tabA still has stale local quartz=100 before sync');
 
     const view = new PackView(dom.body, tabA, {
-      drop: (item, n) => tabA.drop(item, n),
+      drop: (item, n) => tabA.dropWithUndo(item, n),
       undoDrop: (item, n, tx) => tabA.restoreDrop(item, n, tx),
     });
     view._dropAndOfferUndo('quartz', 10);
@@ -278,6 +279,7 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     assert.equal(view.undo?.n, 10);
     const tabC = new Pack(new Codex());
     tabC.add('beryl', 5); // External replacement of stored save by another tab
+    tabC.codex.flush();
     view.activate({ dataset: { undoDrop: '1' } });
     assert.equal(tabA.count('beryl'), 25, 'external replacement invalidates undo and preserves tabC state (20 + 5)');
     assert.match(view.notice?.text ?? '', /Undo expired/, 'external replacement reports expired undo');
@@ -334,6 +336,142 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     tabA.codex.reset();
   } finally {
     dom.restore();
+  }
+}
+
+// Hot Pack.add coalescing, full-pack short-circuiting, and synchronous critical transactions.
+{
+  const origStorage = globalThis.localStorage;
+  let gets = 0;
+  let sets = 0;
+  globalThis.localStorage = {
+    getItem: (k) => { gets++; return origStorage.getItem(k); },
+    setItem: (k, v) => { sets++; return origStorage.setItem(k, v); },
+    removeItem: (k) => origStorage.removeItem(k),
+  };
+  try {
+    // 1. 1,000-call Pack.add burst coalesces to <= 1 getItem and 1 setItem after flush.
+    const burstCodex = new Codex({ flushDelayMs: 400 });
+    burstCodex.reset();
+    const burstPack = new Pack(burstCodex);
+    burstPack.setShipCargoBonus(4);
+    gets = 0;
+    sets = 0;
+    for (let i = 0; i < 1000; i++) {
+      const item = i < 500 ? 'ferrite' : i < 800 ? 'quartz' : 'beryl';
+      assert.equal(burstPack.add(item, 1), 1);
+    }
+    assert.equal(gets, 0, '1,000 Pack.add calls trigger 0 sync reads during burst');
+    assert.equal(sets, 0, '1,000 Pack.add calls trigger 0 sync writes during burst');
+    assert.equal(burstCodex.flush(), true);
+    assert.ok(gets <= 1, `expected <= 1 getItem after flush, got ${gets}`);
+    assert.equal(sets, 1, `expected 1 setItem after flush, got ${sets}`);
+    const reloadedBurst = new Pack(new Codex());
+    assert.equal(reloadedBurst.count('ferrite'), 500);
+    assert.equal(reloadedBurst.count('quartz'), 300);
+    assert.equal(reloadedBurst.count('beryl'), 200);
+    burstCodex.reset();
+
+    // 2. Same-frame two-item harvest/reward coalesces to 1 setItem after flush.
+    const rewardCodex = new Codex({ flushDelayMs: 400 });
+    const rewardPack = new Pack(rewardCodex);
+    gets = 0;
+    sets = 0;
+    assert.equal(rewardPack.add('quartz', 15), 15);
+    assert.equal(rewardPack.add('sungold', 15), 15);
+    assert.equal(sets, 0);
+    assert.equal(rewardCodex.flush(), true);
+    assert.equal(sets, 1, 'same-frame multi-item Pack.add coalesces to 1 write');
+    assert.equal(new Pack(new Codex()).count('quartz'), 15);
+    assert.equal(new Pack(new Codex()).count('sungold'), 15);
+    rewardCodex.reset();
+
+    // 3. Full-pack Pack.add (took === 0) triggers 0 setItem and 0 onChange callbacks.
+    const fullCodex = new Codex({ flushDelayMs: 400 });
+    const fullPack = new Pack(fullCodex);
+    assert.equal(fullPack.add('ferrite', 8 * STACK), 8 * STACK);
+    fullCodex.flush();
+    let changes = 0;
+    fullPack.onChange = () => changes++;
+    gets = 0;
+    sets = 0;
+    assert.equal(fullPack.add('ferrite', 5), 0);
+    assert.equal(fullPack.add('quartz', 5), 0);
+    assert.equal(changes, 0, 'full-pack no-op add skips onChange');
+    assert.equal(gets, 0, 'full-pack no-op add skips storage reads');
+    assert.equal(sets, 0, 'full-pack no-op add skips storage writes');
+    assert.equal(fullCodex._dirty, false, 'full-pack no-op add does not mark codex dirty');
+    assert.equal(fullCodex._flushTimer, null, 'full-pack no-op add schedules no flush timer');
+    fullCodex.reset();
+
+    // 4. Critical Pack transactions flush pending deferred Pack.add writes synchronously.
+    const txCodex = new Codex({ flushDelayMs: 400 });
+    const txPack = new Pack(txCodex);
+    txPack.add('ferrite', 60);
+    txPack.add('quartz', 20);
+    assert.equal(txCodex._dirty, true);
+    assert.equal(txPack.build('frame'), true);
+    assert.equal(txCodex._dirty, false, 'build flushes pending writes synchronously');
+    assert.equal(new Pack(new Codex()).built('frame'), true);
+    txCodex.reset();
+
+    // 5. Concurrent capacity-8 tabs cannot bypass shared Pack.room capacity on sequential flush.
+    const capCodexA = new Codex({ flushDelayMs: 400 });
+    capCodexA.visitZone('bay');
+    const capCodexB = new Codex({ flushDelayMs: 400 });
+    const capPackA = new Pack(capCodexA);
+    const capPackB = new Pack(capCodexB);
+    assert.equal(capPackA.capacity, 8);
+    assert.equal(capPackB.capacity, 8);
+    assert.equal(capPackA.add('ferrite', 8 * STACK), 8 * STACK);
+    assert.equal(capPackB.add('quartz', 8 * STACK), 8 * STACK);
+
+    const conflicts = [];
+    const notifications = [];
+    const reloadEvents = [];
+    capCodexB.onPackConflict = (info) => conflicts.push(info);
+    capCodexB.onNotify = (kicker, body) => notifications.push({ kicker, body });
+    capCodexB.onReload = (info) => reloadEvents.push(info);
+
+    assert.equal(capCodexA.flush(), true, 'first tab persists its 8 slots');
+    assert.equal(capCodexB.flush(), false, 'second tab cannot admit 8 more slots into a full 8-slot pack');
+    assert.equal(capPackB.slots.length, 8, 'reconciled pack never exceeds capacity 8');
+    assert.equal(capPackB.count('ferrite'), 800);
+    assert.equal(capPackB.count('quartz'), 0);
+    const storedAfterFull = new Pack(new Codex());
+    assert.equal(storedAfterFull.slots.length, 8, 'stored pack never overfills to 16 slots');
+    assert.equal(storedAfterFull.count('ferrite'), 800);
+    assert.equal(storedAfterFull.count('quartz'), 0);
+    assert.deepEqual(conflicts, [{ overflow: { quartz: 800 }, applied: {} }], 'conflict reports exact rejected overflow');
+    assert.equal(reloadEvents.length, 1);
+    assert.deepEqual({ ...reloadEvents[0].overflow }, { quartz: 800 });
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].kicker, 'PACK FULL');
+    capCodexA.reset();
+
+    // 6. Partial remaining capacity admits what fits and reports the exact overflow.
+    const partCodexA = new Codex({ flushDelayMs: 400 });
+    partCodexA.visitZone('bay');
+    const partCodexB = new Codex({ flushDelayMs: 400 });
+    const partPackA = new Pack(partCodexA);
+    const partPackB = new Pack(partCodexB);
+    assert.equal(partPackA.add('ferrite', 550), 550); // 6 slots (5 full + 50 loose)
+    assert.equal(partPackB.add('quartz', 500), 500); // 5 slots requested, only 2 free after A flushes
+    const partConflicts = [];
+    partCodexB.onPackConflict = (info) => partConflicts.push(info);
+    assert.equal(partCodexA.flush(), true);
+    assert.equal(partCodexB.flush(), true, 'partial admission persists the 200 quartz that fit');
+    assert.equal(partPackB.slots.length, 8, 'partial merge stays within capacity 8');
+    assert.equal(partPackB.count('ferrite'), 550);
+    assert.equal(partPackB.count('quartz'), 200);
+    assert.deepEqual(partConflicts, [{ overflow: { quartz: 300 }, applied: { quartz: 200 } }]);
+    const storedAfterPartial = new Pack(new Codex());
+    assert.equal(storedAfterPartial.slots.length, 8);
+    assert.equal(storedAfterPartial.count('ferrite'), 550);
+    assert.equal(storedAfterPartial.count('quartz'), 200);
+    partCodexA.reset();
+  } finally {
+    globalThis.localStorage = origStorage;
   }
 }
 

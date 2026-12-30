@@ -1,3 +1,26 @@
+export function samePose(a, b) {
+  return Boolean(a && b)
+    && a.x === b.x
+    && a.y === b.y
+    && a.z === b.z
+    && a.yaw === b.yaw
+    && a.pitch === b.pitch;
+}
+
+export function createPoseSaveCache() {
+  let last = null;
+  return {
+    get last() { return last; },
+    matches(pose) { return samePose(last, pose); },
+    remember(pose) {
+      last = pose
+        ? { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch }
+        : null;
+    },
+    clear() { last = null; },
+  };
+}
+
 // A title-skipped boot may have to mount its saved realm before validating the
 // position. Until that completes, neither game input nor any save path may
 // replace the saved position with the default spawn. A failed boot stays locked

@@ -1,7 +1,7 @@
 // The raid should report cargo that actually landed in the Pack. Test the
 // reserve against the real slot math and save generation, without a browser.
 import assert from 'node:assert/strict';
-import { registerThreeLoader } from './helpers.mjs';
+import { mockLocalStorage, registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 const { Vector3 } = await import('three');
@@ -109,4 +109,58 @@ for (const end of ['timeout', 'leave', 'reset', 'other tab']) {
   assert.deepEqual(earned(), [0, 0], end);
   assert.equal(notices('pickup').length, 0);
 }
+// A recovered encounter award is independent of unrelated Drop/Undo records.
+// Reconcile the real encounter callback against a peer zone update after a
+// read-only storage outage; no credit may vanish or be capped by a drop.
+{
+  mockLocalStorage();
+  const local = globalThis.localStorage;
+  let readFail = false;
+  let writes = 0;
+  globalThis.localStorage = {
+    getItem(key) {
+      if (readFail) throw new Error('storage read failed');
+      return local.getItem(key);
+    },
+    setItem(key, value) {
+      writes++;
+      return local.setItem(key, value);
+    },
+    removeItem: (key) => local.removeItem(key),
+  };
+  const codexA = new Codex({ listen: false });
+  const packA = new Pack(codexA);
+  const encounterA = new FrontierEncounters(null, { pack: packA });
+  assert.equal(packA.add('ferrite', 100), 100);
+  assert.equal(packA.add('quartz', 700), 700);
+  assert.equal(codexA.flush(), true);
+  const codexB = new Codex({ listen: false });
+  assert.equal(encounterA._stow('ferrite', 20), 0);
+  assert.equal(encounterA._held.cargo.ferrite, 20);
+  assert.equal(codexB.visitZone('outdoors'), true);
+  readFail = true;
+  const writesBefore = writes;
+  assert.equal(packA.drop('ferrite', 1), 1);
+  assert.equal(packA.drop('quartz', 100), 100);
+  encounterA._recoverLoot(0.25);
+  assert.equal(encounterA._held, null, 'all 20 earned loot credited once');
+  assert.equal(packA.count('ferrite'), 119);
+  assert.equal(packA.count('quartz'), 600);
+  assert.equal(writes, writesBefore);
+  const conflicts = [];
+  codexA.onMutationConflict = (info) => conflicts.push(info);
+  codexA.onPackConflict = (info) => conflicts.push(info);
+  readFail = false;
+  assert.equal(codexA.flush(), true);
+  assert.equal(packA.count('ferrite'), 119, 'loot not paired with unrelated one-unit drop');
+  assert.equal(packA.count('quartz'), 600);
+  assert.equal(packA.slots.length, 8);
+  assert.deepEqual(conflicts, []);
+  const persisted = JSON.parse(local.getItem('solistation-codex-v1'));
+  assert.equal(persisted.pack.ferrite, 119);
+  assert.equal(persisted.pack.quartz, 600);
+  assert.ok(persisted.zones.includes('outdoors'));
+  mockLocalStorage();
+}
+
 console.log('Raid clear and magnetic loot: exact gains, recovery, expiry and expedition reset passed');

@@ -562,6 +562,7 @@ function countTypes(root) {
     const isCurrentAction = (gen) => gen === pendingActionGen;
     let expeditionGen = 0;
     let saveClearedExternally = false;
+    const savedPoseCache = { clear() {}, remember() {}, matches: () => false };
     const isStaleExpeditionAction = (startGen) =>
       expeditionGen !== startGen || Boolean(menu?.titleOpen || saveClearedExternally || faulted);
     ${piece('function toggleBuildMode(force)', 'const leviathanLoader = createModuleLoader(')}

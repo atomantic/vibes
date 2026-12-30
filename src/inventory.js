@@ -50,13 +50,38 @@ export const JET_BURN_SECONDS = { base: 3.6, tanks: 6.4 };
 export const BLASTER_DAMAGE = { base: 20, coil: 34 };
 
 export const STACK = 100;
-const SLOTS = 8;
+const BASE_SLOTS = 8;
 const FRAME_SLOTS = 6;
 
+function packSlotsUsed(pack) {
+  let used = 0;
+  for (const id of Object.keys(ITEMS)) {
+    const n = pack[id] ?? 0;
+    if (n > 0) used += Math.ceil(n / STACK);
+  }
+  return used;
+}
+
+export function packCapacity(upgrades, shipCargoBonus = 0) {
+  const hasFrame = Boolean(upgrades && typeof upgrades.has === 'function' && upgrades.has('frame'));
+  return BASE_SLOTS + (hasFrame ? FRAME_SLOTS : 0) + Math.max(0, Math.floor(Number(shipCargoBonus) || 0));
+}
+
+export function packRoom(pack, item, capacity) {
+  if (!Object.hasOwn(ITEMS, item)) return 0;
+  const count = pack[item] ?? 0;
+  const loose = count % STACK;
+  const space = Math.max(0, capacity - packSlotsUsed(pack)) * STACK + (loose ? STACK - loose : 0);
+  return Math.max(0, Math.min(space, (ITEMS[item].limit ?? Infinity) - count));
+}
+
 export class Pack {
+  #undoDrops = new WeakMap();
+
   constructor(codex) {
     this.codex = codex;
     this.shipCargoBonus = 0;
+    if (this.codex && this.codex._packCargoBonus === undefined) this.codex._packCargoBonus = 0;
     this.onChange = () => {};
   }
 
@@ -64,13 +89,14 @@ export class Pack {
     const next = Math.max(0, Math.floor(Number(slots) || 0));
     if (next === this.shipCargoBonus) return;
     this.shipCargoBonus = next;
+    if (this.codex) this.codex._packCargoBonus = next;
     this.onChange();
   }
 
   has(gear) { return this.codex.gear.has(gear); }
   built(upgrade) { return this.codex.upgrades.has(upgrade); }
   count(item) { return this.codex.pack[item] ?? 0; }
-  get capacity() { return SLOTS + (this.built('frame') ? FRAME_SLOTS : 0) + this.shipCargoBonus; }
+  get capacity() { return packCapacity(this.codex.upgrades, this.shipCargoBonus); }
   get tools() { return TOOLS.filter((id) => this.has(id)); }
 
   // One entry per occupied slot; a full stack spills into the next slot.
@@ -82,10 +108,7 @@ export class Pack {
 
   // How many more of an item fit.
   room(item) {
-    if (!Object.hasOwn(ITEMS, item)) return 0;
-    const loose = this.count(item) % STACK;
-    const space = Math.max(0, this.capacity - this.slots.length) * STACK + (loose ? STACK - loose : 0);
-    return Math.max(0, Math.min(space, (ITEMS[item].limit ?? Infinity) - this.count(item)));
+    return packRoom(this.codex.pack, item, this.capacity);
   }
 
   // Check the entire batch together. Spending a stack can free a slot for
@@ -108,10 +131,10 @@ export class Pack {
     let result = null;
     this._edit(() => {
       const { gear, id } = cache;
-      if (this.codex.caches.has(id)) return;
+      if (this.codex.caches.has(id)) return false;
       const fresh = Boolean(gear && !this.has(gear));
       const give = gear && !fresh ? { ...cache.give, ferrite: 30, beryl: 20 } : cache.give;
-      if (!this.canFit(give)) return;
+      if (!this.canFit(give)) return false;
       this.codex.caches.add(id);
       if (fresh) this.codex.gear.add(gear);
       for (const [item, n] of Object.entries(give)) this.codex.pack[item] = this.count(item) + n;
@@ -125,7 +148,7 @@ export class Pack {
   completeSurvey(id, reward) {
     let claimed = false;
     this._edit(() => {
-      if (!this.codex.visitedSystems.has(id) || id === 'solis-iv' || this.codex.fieldSurveys.has(id) || !this.canFit(reward)) return;
+      if (!this.codex.visitedSystems.has(id) || id === 'solis-iv' || this.codex.fieldSurveys.has(id) || !this.canFit(reward)) return false;
       for (const [item, n] of Object.entries(reward)) this.codex.pack[item] = this.count(item) + n;
       this.codex.fieldSurveys.add(id);
       claimed = true;
@@ -159,7 +182,7 @@ export class Pack {
   refine(id) {
     let done = false;
     this._edit(() => {
-      if (this.refineBlocked(id)) return;
+      if (this.refineBlocked(id)) return false;
       const { cost, n } = REFINERY[id];
       for (const [item, need] of Object.entries(cost)) this.codex.pack[item] -= need;
       this.codex.pack[id] = this.count(id) + n;
@@ -177,7 +200,7 @@ export class Pack {
     if (!this.count(id)) return false;
     let used = false;
     this._edit(() => {
-      if (this.count(id) < 1) return;
+      if (this.count(id) < 1) return false;
       this.codex.pack[id]--;
       used = true;
     });
@@ -190,39 +213,99 @@ export class Pack {
     let took = 0;
     this._edit(() => {
       took = Math.min(n, this.room(item));
-      if (took > 0) this.codex.pack[item] = this.count(item) + took;
-    });
+      if (took <= 0) return false;
+      this.codex.pack[item] = this.count(item) + took;
+    }, { defer: true });
     return took;
   }
 
+  _isPendingReplay(replay) {
+    return Boolean(this.codex?._pendingOps?.some((op) => op.kind === 'mutation' && op.replay === replay));
+  }
+
   drop(item, n) {
-    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) return 0;
+    return this.dropWithUndo(item, n).dropped;
+  }
+
+  // The token is issued for this exact drop, not inferred from item/epoch.
+  // Pending replay closures retain the record; unused tokens are weakly held.
+  dropWithUndo(item, n) {
+    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) return { dropped: 0, tx: null };
     let dropped = 0;
+    const record = { item, amount: 0, replayed: 0, consumed: false, replay: null };
+    record.replay = () => {
+      const have = this.count(item);
+      const take = Math.min(have, record.amount);
+      record.replayed = take;
+      if (take <= 0) return false;
+      this.codex.pack[item] = have - take;
+      return true;
+    };
     this._edit(() => {
       const have = this.count(item);
       dropped = Math.min(have, n);
       if (dropped <= 0) return false;
+      record.amount = dropped;
       this.codex.pack[item] = have - dropped;
+    }, { replay: record.replay });
+    if (!dropped) return { dropped, tx: null };
+    const tx = Object.freeze({
+      kind: 'dropUndo',
+      epoch: this.codex._epoch ?? 0,
+      expedition: this.codex._expedition ?? null,
     });
-    return dropped;
+    this.#undoDrops.set(tx, record);
+    return { dropped, tx };
   }
 
-  // Restore a recently dropped stack only while the expedition/save has not
-  // been reset or externally replaced since the drop transaction.
-  restoreDrop(item, n, tx = null) {
+  // Undo can only restore the specific dropped stack once. Encounter loot
+  // is a separate earned credit and must never consume a drop's replay record.
+  restoreDrop(item, n, tx) {
+    const record = tx?.kind === 'dropUndo' ? this.#undoDrops.get(tx) : null;
+    if (!record || record.consumed || record.item !== item || n !== record.amount) {
+      return { restored: 0, expired: true };
+    }
+    return this._restoreCargo(item, n, tx, record);
+  }
+
+  restoreHeldLoot(item, n, tx) {
+    if (tx?.kind !== 'heldLoot') return { restored: 0, expired: true };
+    return this._restoreCargo(item, n, tx, null);
+  }
+
+  _restoreCargo(item, n, tx, record) {
     if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) {
       return { restored: 0, expired: false };
     }
     let restored = 0;
     let expired = false;
+    let pendingDrop = false;
     this._edit(() => {
-      if (tx && ((this.codex._epoch ?? 0) !== tx.epoch || (this.codex._expedition ?? null) !== tx.expedition)) {
+      if ((this.codex._epoch ?? 0) !== tx.epoch || (this.codex._expedition ?? null) !== tx.expedition) {
         expired = true;
         return false;
+      }
+      if (record) {
+        record.consumed = true;
+        // A completed drop is already in storage. Only an outstanding drop
+        // needs to constrain the later undo to what actually replays.
+        pendingDrop = this._isPendingReplay(record.replay);
       }
       restored = Math.min(n, this.room(item));
       if (restored <= 0) return false;
       this.codex.pack[item] = this.count(item) + restored;
+    }, {
+      // The validated intent may replay after reload() increments _epoch.
+      // A verified erase, new expedition or corrupt lock discards the journal.
+      replay: () => {
+        if (tx.expedition !== null && (this.codex._expedition ?? null) !== tx.expedition) return false;
+        const want = pendingDrop ? Math.min(restored, record.replayed) : restored;
+        if (want <= 0) return false;
+        const take = Math.min(want, this.room(item));
+        if (take <= 0) return false;
+        this.codex.pack[item] = this.count(item) + take;
+        return take < want ? { overflow: { [item]: want - take } } : true;
+      },
     });
     return { restored, expired };
   }
@@ -245,7 +328,7 @@ export class Pack {
   build(id) {
     let done = false;
     this._edit(() => {
-      if (this.blocked(id)) return; // checked after the sync: another tab may have spent it
+      if (this.blocked(id)) return false; // checked after the sync: another tab may have spent it
       for (const [item, n] of Object.entries(UPGRADES[id].cost)) this.codex.pack[item] -= n;
       this.codex.upgrades.add(id);
       done = true;
@@ -257,8 +340,7 @@ export class Pack {
     return Boolean(this.openCache({ id: cache, give: {} }));
   }
 
-  _edit(fn) {
-    this.codex.edit(fn);
-    this.onChange();
+  _edit(fn, opts) {
+    if (this.codex.edit(fn, opts)) this.onChange();
   }
 }
