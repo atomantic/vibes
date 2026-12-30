@@ -2582,6 +2582,7 @@ body.racing #titleScreen { display:none; }
 .tool-slot b { position: absolute; right: 3px; bottom: 1px; font-size: 9px; font-weight: 600; color: var(--muted); }
 .tool-slot.on { color: var(--ink); background: var(--amber); border-color: var(--amber); }
 .tool-slot.on kbd { color: var(--ink); }
+.tool-slot:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-color: var(--cyan); }
 .tool-heat { position: absolute; left: 50%; bottom: 22px; width: 76px; height: 5px; margin-left: -38px; border-radius: 3px; overflow: hidden; background: rgba(14, 11, 26, 0.65); }
 .tool-heat i { display: block; height: 100%; background: var(--amber); transform-origin: left; }
 .tool-heat.sweet { box-shadow: 0 0 8px rgba(255, 200, 96, 0.65); }
@@ -2693,9 +2694,20 @@ body.racing #titleScreen { display:none; }
 @media (pointer: coarse), (max-width: 1100px) {
   .shield { bottom: auto; top: 104px; margin-top: var(--st); }
 }
+@keyframes hitmark-fade {
+  0%, 32% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes dmg-fade {
+  0%, 62% { opacity: 1; }
+  100% { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .tool-heat.jammed i, .reticle:is(.hit, .crit) .sight-body { animation: none; }
-  .sight-pattern, .hit-marker, .dmg-pop { transform: none !important; }
+  .sight-pattern, .hit-marker, .dmg-pop:not(.world-pop) { transform: none !important; }
+  .dmg-pop { animation: dmg-fade 600ms ease-out forwards; }
+  .dmg-pop.world-pop { transform: translate(-50%, -50%); animation: dmg-fade 700ms ease-out forwards; }
+  .reticle:is(.hit, .crit) .hit-marker { animation: hitmark-fade var(--impact, 195ms) ease-out; }
   .hurt.on { animation-duration: 0.3s; }
 }
 

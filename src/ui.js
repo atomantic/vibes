@@ -158,6 +158,7 @@ export function resolveActiveMission(missionState, op = null, survey = null) {
   };
 }
 const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
+const WORDED_TITLE_IDS = ['missionBtn', 'codexBtn', 'mapBtn', 'packBtn', 'hubBtn', 'pauseBtn', 'mcCollapse', 'mcHelp'];
 
 const ZONE_GO_MAP = {
   bay: 'bay',
@@ -731,6 +732,7 @@ export class UI {
         if (!el.childElementCount) el.textContent = keyText(el.textContent);
       }
     }
+    this._refreshHudTitles();
     this._navBlocks = [];
     this._chapterCard = this.$('chapterCard');
     this._fg = {};
@@ -2259,7 +2261,7 @@ export class UI {
       const trackerStrip = active ? `
         <div class="codex-tracker-strip">
           <span class="codex-tracker-text">ACTIVE TRACKER: ${active.trackerSummary}</span>
-          <button type="button" class="codex-tracker-help" data-codex-help="1">Open Step-by-Step Help (?)</button>
+          <button type="button" class="codex-tracker-help" data-codex-help="1">${this.words('Open Step-by-Step Help (?)')}</button>
         </div>` : '';
       const chHtml = missionState.chapters.map((ch) => {
         if (ch.locked) return `<div class="chapter-card">
@@ -2997,6 +2999,8 @@ export class UI {
     if (pill) pill.textContent = `${name} · ${g.Menu.toUpperCase()} COMMAND HUB · ${g.View.toUpperCase()} SKILLS · ${g.R3} VIEW`;
     const closeGlyph = this.$('hubCloseGlyph');
     if (closeGlyph) closeGlyph.textContent = g.B;
+    const skipIntroGlyph = this.$('skipIntroGlyph');
+    if (skipIntroGlyph) skipIntroGlyph.textContent = g.B;
     const photoCaptureGlyph = this.$('photoCaptureGlyph');
     if (photoCaptureGlyph) photoCaptureGlyph.textContent = g.A;
     const photoExitGlyph = this.$('photoExitGlyph');
@@ -3269,8 +3273,24 @@ export class UI {
     return this.padPrompts ? padText(text, this.padProfile) : keyText(text);
   }
 
+  _refreshHudTitles() {
+    for (const id of WORDED_TITLE_IDS) {
+      const el = this.$(id);
+      if (!el) continue;
+      const base = el.dataset?.titleBase ?? el.getAttribute?.('title') ?? el.title ?? '';
+      if (!base) continue;
+      if (el.dataset && !el.dataset.titleBase) el.dataset.titleBase = base;
+      const next = this.words(base);
+      if ((el.getAttribute?.('title') ?? el.title) !== next) {
+        el.setAttribute?.('title', next);
+        el.title = next;
+      }
+    }
+  }
+
   // The player picked up a controller, put it down or swapped it: reword what is open.
   refreshWording() {
+    this._refreshHudTitles();
     if (this.helpModal && !this.helpModal.hidden) this.handlers.onHelpOpen?.();
     if (this.codexModal && !this.codexModal.hidden && this._lastCodexArgs) {
       const { codex, waypoints, onPin, missionState } = this._lastCodexArgs;
