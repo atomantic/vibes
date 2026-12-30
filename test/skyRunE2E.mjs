@@ -296,6 +296,103 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     keyGuards.spacePrevented && keyGuards.spaceRecorded && keyGuards.faultIgnored,
     JSON.stringify(keyGuards));
 
+  // 7. Station-mode explicit focus, shared back-navigation (#styleDrawer + finish -> select), and #burn pointer CSS.
+  const navAndBurnDesktop = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const key = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+    let stationExits = 0;
+    sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
+    const selectFocusIsCard = document.activeElement?.classList?.contains('course-card');
+
+    // Open #styleDrawer, press Escape -> closes drawer, aria-expanded=false, focuses toggle, stays on select.
+    const toggle = document.querySelector('#filters .style-toggle');
+    const drawer = document.getElementById('styleDrawer');
+    toggle.click();
+    const drawerOpened = !drawer.hidden && toggle.getAttribute('aria-expanded') === 'true';
+    key('Escape');
+    const drawerClosedByEsc = drawer.hidden && toggle.getAttribute('aria-expanded') === 'false'
+      && document.activeElement === toggle && sr.mode === 'select' && stationExits === 0;
+
+    // Open #styleDrawer again, press gamepad B -> same dismiss behavior.
+    toggle.click();
+    sr.gamepad(0, 0, false, (b) => b === 1, 0);
+    const drawerClosedByPadB = drawer.hidden && toggle.getAttribute('aria-expanded') === 'false'
+      && document.activeElement === toggle && sr.mode === 'select' && stationExits === 0;
+
+    // Start course 0 in station mode, check desktop #burn display:none, pause -> #resumeRun focused -> gamepad A resumes.
+    sr.start(0);
+    const burnDisplayDesktop = getComputedStyle(document.getElementById('burn')).display;
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    key('Escape');
+    const pauseFocusId = document.activeElement?.id;
+    sr.gamepad(0, 0, false, (b) => b === 0, 0);
+    const resumedByPadA = sr.mode === 'race' && stationExits === 0;
+
+    // Finish course 0 -> #retry focused -> gamepad A restarts instead of exiting cabinet.
+    let steps = 0;
+    while (sr.mode === 'race' && steps++ < 60 * 300) sr.fly(1 / 60);
+    const finishFocusId = document.activeElement?.id;
+    sr.gamepad(0, 0, false, (b) => b === 0, 0);
+    const restartedByPadA = sr.mode === 'race' && stationExits === 0;
+
+    // Finish again -> Escape goes to select (not title).
+    steps = 0;
+    while (sr.mode === 'race' && steps++ < 60 * 300) sr.fly(1 / 60);
+    key('Escape');
+    const finishEscToSelect = sr.mode === 'select' && stationExits === 0;
+
+    // Escape on select with closed #styleDrawer exits to title and calls onExit.
+    key('Escape');
+    const selectEscToTitle = sr.mode === 'title' && stationExits === 1;
+
+    return {
+      selectFocusIsCard, drawerOpened, drawerClosedByEsc, drawerClosedByPadB,
+      burnDisplayDesktop, pauseFocusId, resumedByPadA, finishFocusId,
+      restartedByPadA, finishEscToSelect, selectEscToTitle,
+    };
+  })()`);
+  check('Sky Run: station pause focuses #resumeRun and finish focuses #retry (not #arcadeStepAway)',
+    navAndBurnDesktop.selectFocusIsCard && navAndBurnDesktop.pauseFocusId === 'resumeRun'
+      && navAndBurnDesktop.resumedByPadA && navAndBurnDesktop.finishFocusId === 'retry'
+      && navAndBurnDesktop.restartedByPadA,
+    JSON.stringify(navAndBurnDesktop));
+  check('Sky Run: Escape and gamepad B dismiss #styleDrawer before leaving select and step finish -> select -> title',
+    navAndBurnDesktop.drawerOpened && navAndBurnDesktop.drawerClosedByEsc
+      && navAndBurnDesktop.drawerClosedByPadB && navAndBurnDesktop.finishEscToSelect
+      && navAndBurnDesktop.selectEscToTitle,
+    JSON.stringify(navAndBurnDesktop));
+  check('Sky Run: desktop fine-pointer viewport hides #burn',
+    navAndBurnDesktop.burnDisplayDesktop === 'none',
+    `display=${navAndBurnDesktop.burnDisplayDesktop}`);
+
+  // Emulate a coarse-pointer touch viewport and verify #burn renders at 76x76px and activates boost on pointer hold.
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const burnCoarse = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    sr.start(0);
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    const burn = document.getElementById('burn');
+    const style = getComputedStyle(burn);
+    const rect = burn.getBoundingClientRect();
+    const flight = document.getElementById('flight');
+    const origCapture = flight.setPointerCapture.bind(flight);
+    flight.setPointerCapture = () => {};
+    burn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 7, bubbles: true }));
+    const burnActive = sr.burn === 7;
+    flight.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 7, bubbles: true }));
+    const burnReleased = sr.burn === null;
+    flight.setPointerCapture = origCapture;
+    sr.show('select');
+    return { display: style.display, width: Math.round(rect.width), height: Math.round(rect.height), burnActive, burnReleased };
+  })()`);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  check('Sky Run: coarse-pointer viewport shows 76x76px #burn and activates boost on pointer hold',
+    burnCoarse.display !== 'none' && burnCoarse.width === 76 && burnCoarse.height === 76
+      && burnCoarse.burnActive && burnCoarse.burnReleased,
+    JSON.stringify(burnCoarse));
+
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };
 }
