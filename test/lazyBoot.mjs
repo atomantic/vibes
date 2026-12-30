@@ -142,6 +142,24 @@ function collectStaticGraph(entryRel) {
     graph.size <= 30,
     `Expected trimmed title-first static local boot graph <= 30 files, got ${graph.size}`,
   );
+  const expeditionGraph = collectStaticGraph('src/expeditionModules.js');
+  for (const rel of [
+    'src/outside.js',
+    'src/field.js',
+    'src/fieldCore.js',
+    'src/horizon.js',
+    'src/life.js',
+    'src/ship.js',
+    'src/shipDetail.js',
+    'src/shipHull.js',
+    'src/rover.js',
+    'src/toys.js',
+  ]) {
+    assert.ok(
+      !expeditionGraph.has(rel),
+      `Expected src/expeditionModules.js static graph to exclude deferred surface module ${rel}`,
+    );
+  }
   assert.match(mainSource, /function ensureExpeditionReady\(\)/, 'main.js exposes idempotent ensureExpeditionReady()');
   assert.match(mainSource, /if \(faulted \|\| contextLost \|\| !expeditionReady\)/, 'startWarmup() does not run before expeditionReady');
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
@@ -1215,12 +1233,12 @@ function countTypes(root) {
   }
 
   // 9l. Title-visible recovery DOM (not mocked HUD ui.flash):
-  //     - index.html places #titleLaunchError inside #titleScreen and styles.css keeps #titleScreen/#fault
-  //       visible under body.title-open (unlike HUD #hint/#status which are hidden).
+  //     - index.html places #titleStatus inside #titleScreen and styles.css keeps #titleScreen/#fault
+  //       visible under body.title-open (unlike HUD #hint/#status which are hidden) and styles .title-status.launch-error.
   //     - Recoverable ensureSurfaceWorld() failure on Begin Expedition and Last Light renders visible
-  //       #titleLaunchError inside #titleScreen via real Menu, unlocks buttons, and clears on retry.
+  //       #titleStatus.launch-error inside #titleScreen via real Menu.setLaunchError, unlocks buttons, and clears on retry.
   //     - Terminal rollback failure renders the actual #fault overlay with Reload guidance & focus via
-  //       real showFaultOverlay(), sets faulted=true, stops loop/warmup, and blocks further launches.
+  //       real bootUi showFaultOverlay(), sets faulted=true, stops loop/warmup, and blocks further launches.
   {
     const htmlSource = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
     const cssSource = readFileSync(resolve(ROOT, 'styles.css'), 'utf8');
@@ -1229,13 +1247,22 @@ function countTypes(root) {
     assert.ok(titleStart > 0 && titleEnd > titleStart, 'Expected #titleScreen section in index.html');
     assert.match(
       htmlSource.slice(titleStart, titleEnd),
-      /id="titleLaunchError"[^>]*role="alert"/,
-      '#titleLaunchError alert element must live inside #titleScreen so body.title-open does not hide it',
+      /id="titleStatus"\s+class="title-status"/,
+      '#titleStatus element must live inside #titleScreen so body.title-open does not hide it',
+    );
+    assert.ok(
+      !htmlSource.includes('id="titleLaunchError"'),
+      'index.html must not keep a duplicate #titleLaunchError element alongside #titleStatus',
     );
     assert.match(
       cssSource,
       /body\.title-open\s+#app\s*>\s*:not\([^)]*#titleScreen[^)]*#fault[^)]*\)/,
       'styles.css must keep #titleScreen and #fault visible while body.title-open is active',
+    );
+    assert.match(
+      cssSource,
+      /\.title-status\.launch-error\b/,
+      'styles.css must style .title-status.launch-error for visible title launch recovery',
     );
 
     const makeClassList = () => {
@@ -1301,7 +1328,6 @@ function countTypes(root) {
       const titleScreen = makeEl('titleScreen', { hidden: true });
       const titleStatus = makeEl('titleStatus', { parent: titleScreen });
       const titleStorageNote = makeEl('titleStorageNote', { hidden: true, parent: titleScreen });
-      const titleLaunchError = makeEl('titleLaunchError', { hidden: true, parent: titleScreen });
       const titleStorageBadge = makeEl('titleStorageBadge', { parent: titleScreen });
       const titleContinue = makeEl('titleContinue', { hidden: true, parent: titleScreen, tagName: 'BUTTON' });
       const titleNew = makeEl('titleNew', { parent: titleScreen, tagName: 'BUTTON' });
@@ -1330,7 +1356,7 @@ function countTypes(root) {
         doc,
         body,
         els: {
-          titleScreen, titleStatus, titleStorageNote, titleLaunchError, titleStorageBadge,
+          titleScreen, titleStatus, titleStorageNote, titleStorageBadge,
           titleContinue, titleNew, titleOperation, titleReplay, pauseMenu, loading,
           fault, faultTitle, faultMessage, faultDetail, faultReload, faultCopy,
         },
@@ -1359,7 +1385,7 @@ function countTypes(root) {
 
     try {
       const { Menu } = await import('../src/menu.js');
-      const { showFaultOverlay } = await import('../src/ui.js');
+      const { showFaultOverlay } = await import('../src/bootUi.js');
 
       const makeRealDomScenario = (overrides = {}) => {
         const realMenu = new Menu({
@@ -1393,7 +1419,7 @@ function countTypes(root) {
         return { h, realMenu };
       };
 
-      // 9l-1: Recoverable Begin Expedition failure renders visible #titleLaunchError inside #titleScreen
+      // 9l-1: Recoverable Begin Expedition failure renders visible #titleStatus.launch-error inside #titleScreen
       // while body.title-open is active, unlocks buttons, and clears on successful retry.
       {
         let attempts = 0;
@@ -1413,12 +1439,13 @@ function countTypes(root) {
         assert.equal(dom.els.titleScreen.hidden, false, 'Title screen must stay visible after recoverable launch failure');
         assert.equal(dom.body.classList.contains('title-open'), true, 'body.title-open remains active while title is open');
         assert.equal(dom.els.titleNew.disabled, false, 'Launch buttons must unlock after failed ensureSurfaceWorld');
-        assert.equal(dom.els.titleLaunchError.hidden, false, 'Title-owned #titleLaunchError must be visible on recoverable failure');
+        assert.equal(dom.els.titleStatus.hidden, false, 'Title-owned #titleStatus must stay visible on recoverable failure');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true, '#titleStatus must carry .launch-error on failure');
         assert.ok(
-          dom.els.titleScreen.contains(dom.els.titleLaunchError),
-          '#titleLaunchError must be rendered inside #titleScreen (not HUD #hint/#status)',
+          dom.els.titleScreen.contains(dom.els.titleStatus),
+          '#titleStatus must be rendered inside #titleScreen (not HUD #hint/#status)',
         );
-        assert.match(dom.els.titleLaunchError.textContent, /Could not load surface world — try again\./);
+        assert.match(dom.els.titleStatus.textContent, /Could not load surface world — try again\./);
         assert.equal(dom.els.fault.hidden, true, 'Recoverable failure must not show fatal #fault overlay');
         assert.ok(
           !scenario.h.events.some(([k]) => k === 'flash'),
@@ -1427,13 +1454,14 @@ function countTypes(root) {
 
         const retry = await scenario.h.api.startExpedition('new');
         assert.equal(retry, true, 'Retry after failed ensureSurfaceWorld must succeed once ActionLock is released');
-        assert.equal(dom.els.titleLaunchError.hidden, true, 'Successful retry must clear #titleLaunchError');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false, 'Successful retry must clear .launch-error on #titleStatus');
+        assert.doesNotMatch(dom.els.titleStatus.textContent, /Could not load surface world/);
         assert.equal(dom.els.titleScreen.hidden, true, 'Retry must hide title screen and enter expedition');
         assert.equal(dom.body.classList.contains('title-open'), false, 'body.title-open clears on expedition entry');
         assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
       }
 
-      // 9l-2: Recoverable Last Light (startOperation) failure renders visible #titleLaunchError and allows retry.
+      // 9l-2: Recoverable Last Light (startOperation) failure renders visible #titleStatus.launch-error and allows retry.
       {
         let attempts = 0;
         let scenario;
@@ -1457,12 +1485,13 @@ function countTypes(root) {
         await scenario.h.api.startOperation();
         assert.equal(dom.els.titleScreen.hidden, false, 'Title screen must stay visible after Last Light surface failure');
         assert.equal(dom.els.titleOperation.disabled, false, 'Last Light button must unlock for retry');
-        assert.equal(dom.els.titleLaunchError.hidden, false, 'Last Light failure must show visible #titleLaunchError');
-        assert.match(dom.els.titleLaunchError.textContent, /Could not load surface world — try again\./);
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true, 'Last Light failure must flag #titleStatus.launch-error');
+        assert.match(dom.els.titleStatus.textContent, /Could not load surface world — try again\./);
         assert.equal(dom.els.fault.hidden, true, 'Recoverable Last Light failure must not show #fault');
 
         await scenario.h.api.startOperation();
-        assert.equal(dom.els.titleLaunchError.hidden, true, 'Last Light retry clears #titleLaunchError');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false, 'Last Light retry clears .launch-error on #titleStatus');
+        assert.doesNotMatch(dom.els.titleStatus.textContent, /Could not load surface world/);
         assert.equal(dom.els.titleScreen.hidden, true, 'Last Light retry enters world');
         assert.equal(attempts, 2, 'Expected 2 Last Light surface load attempts');
       }

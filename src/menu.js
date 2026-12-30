@@ -30,7 +30,6 @@ export class Menu {
     this.titleStatus = $('titleStatus');
     this.storageBadge = $('titleStorageBadge');
     this.storageNote = $('titleStorageNote');
-    this.launchError = $('titleLaunchError');
     this.recoveryBanner = $('titleRecoveryBanner');
     this.recoveryCopyBtn = $('titleRecoveryCopy');
     this.recoveryDownloadBtn = $('titleRecoveryDownload');
@@ -389,7 +388,6 @@ export class Menu {
     this._bumpRecoveryGen();
     this._launchBusy = false;
     this._savedTitleStatus = null;
-    this.setLaunchError('');
     this._renderSave(save);
     this.setStorageStatus(storage.status);
     this.titleEl.classList.remove('show-controls');
@@ -462,17 +460,12 @@ export class Menu {
     }
   }
 
-  setLaunchError(message = '') {
-    const text = message ? String(message) : '';
-    this._launchError = text;
-    if (this.launchError) {
-      this.launchError.textContent = text;
-      this.launchError.hidden = !text;
-    }
+  setLaunchError(message) {
+    this._launchError = message ? String(message) : '';
     if (this.titleStatus) {
-      this.titleStatus.classList?.toggle('launch-error', Boolean(text));
+      this.titleStatus.classList?.toggle('launch-error', Boolean(this._launchError));
       if (!this._launchBusy) {
-        if (text) this.titleStatus.textContent = text;
+        if (this._launchError) this.titleStatus.textContent = this._launchError;
         else if (this._savedTitleStatus !== null) this.titleStatus.textContent = this._savedTitleStatus;
       }
     }
@@ -483,19 +476,13 @@ export class Menu {
     if (this._launchBusy === next) return;
     this._launchBusy = next;
     this._syncLaunchButtons();
-    if (next) {
-      if (this.titleStatus && !this._launchError) this._savedTitleStatus = this.titleStatus.textContent;
-      this._launchError = '';
-      if (this.launchError) {
-        this.launchError.textContent = '';
-        this.launchError.hidden = true;
-      }
-      if (this.titleStatus) {
+    if (this.titleStatus) {
+      if (next) {
+        if (!this._launchError) this._savedTitleStatus = this.titleStatus.textContent;
+        this._launchError = '';
         this.titleStatus.classList?.remove('launch-error');
         this.titleStatus.textContent = 'Loading expedition…';
-      }
-    } else if (this.titleStatus) {
-      if (this._launchError) {
+      } else if (this._launchError) {
         this.titleStatus.classList?.add('launch-error');
         this.titleStatus.textContent = this._launchError;
       } else if (this._savedTitleStatus !== null) {
@@ -670,10 +657,6 @@ export class Menu {
     this._hasSave = Boolean(save);
     this._confirmNew = false;
     this._launchError = '';
-    if (this.launchError) {
-      this.launchError.textContent = '';
-      this.launchError.hidden = true;
-    }
     this.titleStatus?.classList?.remove('launch-error');
     this.newBtn.classList.remove('danger');
     this.replayBtn.hidden = !save;
@@ -700,7 +683,8 @@ export class Menu {
   hideTitle() {
     if (!this.titleOpen) return;
     this._bumpRecoveryGen();
-    this.setLaunchError('');
+    this._launchError = '';
+    this.titleStatus?.classList?.remove('launch-error');
     this.titleEl.hidden = true;
     releaseFocus(this.titleEl, { restore: false }); // the caller focuses the world
     this._sync();
