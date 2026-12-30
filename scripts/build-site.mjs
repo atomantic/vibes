@@ -81,10 +81,10 @@ function isGeneratedSiteDir(dirPath) {
   }
 }
 
-export function validateOutDir(rootDir, outDir) {
+export function validateOutDir(rootDir, outDir, { tmpDir = tmpdir() } = {}) {
   const realRoot = realpathSync(resolve(rootDir));
   const resolvedOut = resolve(outDir);
-  const realTmp = realpathSync(tmpdir());
+  const realTmp = resolveCanonicalPath(tmpDir);
 
   let existingStat = null;
   try {
@@ -152,13 +152,14 @@ export function buildSite({
   rootDir = REPO_ROOT,
   outDir = join(rootDir, '_site'),
   sha,
+  tmpDir,
 } = {}) {
   const resolvedRoot = resolve(rootDir);
   const resolvedOut = resolve(outDir);
   const shortSha = resolveShortSha(sha, resolvedRoot);
   const cacheName = `vibes-${shortSha}`;
 
-  validateOutDir(resolvedRoot, resolvedOut);
+  validateOutDir(resolvedRoot, resolvedOut, { tmpDir });
 
   // Validate all required source entries and sw.js stamping before deleting anything.
   for (const entry of SITE_ENTRIES) {
