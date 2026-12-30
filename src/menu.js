@@ -55,8 +55,10 @@ export class Menu {
     this._launchError = '';
     this._padProfile = 'xbox';
     this._copyTimer = 0;
+    this._copyAttempt = 0;
     this._downloadTimer = 0;
     this._recoveryGen = 0;
+    this._recoveryStatusOwner = null;
     this._lastQuarantineGen = storage.quarantineGen;
     this._renderControlsTable();
     this.setStorageStatus(storage.status);
@@ -118,6 +120,7 @@ export class Menu {
         return;
       }
       this._resetRecoveryConfirmation();
+      this._resetCopyFeedback();
       this._bumpRecoveryGen();
       this._setPasteRecoveryOpen(false);
       this._setRecoveryStatus('');
@@ -409,7 +412,8 @@ export class Menu {
   setStorageStatus(status = storage.status) {
     const state = Object.hasOwn(STORAGE_BADGES, status) ? status : STORAGE_STATES.OK;
     const locked = state === STORAGE_STATES.CORRUPT || storage.writeLocked;
-    if (state !== STORAGE_STATES.CORRUPT || storage.quarantineGen !== this._lastQuarantineGen) {
+    const quarantineChanged = storage.quarantineGen !== this._lastQuarantineGen;
+    if (state !== STORAGE_STATES.CORRUPT || quarantineChanged) {
       this._bumpRecoveryGen();
       this._lastQuarantineGen = storage.quarantineGen;
     }
@@ -434,7 +438,12 @@ export class Menu {
       this.recoveryBanner.hidden = !show;
       if (!show) {
         this._resetRecoveryConfirmation();
+        this._resetCopyFeedback();
         this._setPasteRecoveryOpen(false);
+        this._setRecoveryStatus('');
+      } else if (quarantineChanged) {
+        this._resetRecoveryConfirmation();
+        this._resetCopyFeedback();
         this._setRecoveryStatus('');
       }
       if (this.titleOpen) {
@@ -497,25 +506,48 @@ export class Menu {
     return this.handlers.getCorruptBackup?.() ?? storage.corruptBackup ?? '';
   }
 
+  _resetCopyFeedback() {
+    clearTimeout(this._copyTimer);
+    this._copyTimer = 0;
+    if (this.recoveryCopyBtn) this.recoveryCopyBtn.textContent = 'Copy backup';
+  }
+
   _copyCorruptBackup() {
     const btn = this.recoveryCopyBtn;
     if (!btn) return;
     const raw = this._getCorruptBackup();
+    const attempt = ++this._copyAttempt;
+    const gen = this._recoveryGen;
+    const expectedGen = storage.quarantineGen;
+    const expectedRaw = storage.corruptBackup;
+    const wasLocked = storage.writeLocked;
+    const isStale = () => (
+      attempt !== this._copyAttempt
+      || gen !== this._recoveryGen
+      || storage.quarantineGen !== expectedGen
+      || storage.corruptBackup !== expectedRaw
+      || (wasLocked && !storage.writeLocked)
+      || !this.titleOpen
+      || Boolean(this.recoveryBanner?.hidden)
+    );
     const flash = (label) => {
       btn.textContent = label;
       clearTimeout(this._copyTimer);
       this._copyTimer = setTimeout(() => { btn.textContent = 'Copy backup'; }, 2000);
     };
+    const onSuccess = () => {
+      if (isStale()) return;
+      if (this._recoveryStatusOwner === 'copy') this._setRecoveryStatus('');
+      flash('Copied backup');
+    };
     const onFail = () => {
+      if (isStale()) return;
       flash('Copy failed');
-      this._setRecoveryStatus('Could not copy to clipboard — use "Download backup" instead.');
+      this._setRecoveryStatus('Could not copy to clipboard — use "Download backup" instead.', 'copy');
     };
     if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
       try {
-        Promise.resolve(navigator.clipboard.writeText(raw)).then(() => {
-          this._setRecoveryStatus('');
-          flash('Copied backup');
-        }, onFail);
+        Promise.resolve(navigator.clipboard.writeText(raw)).then(onSuccess, onFail);
       } catch {
         onFail();
       }
@@ -547,8 +579,9 @@ export class Menu {
     }
   }
 
-  _setRecoveryStatus(message = '') {
+  _setRecoveryStatus(message = '', owner = null) {
     if (!this.recoveryStatus) return;
+    this._recoveryStatusOwner = message ? owner : null;
     this.recoveryStatus.textContent = message;
     this.recoveryStatus.hidden = !message;
   }
@@ -606,7 +639,7 @@ export class Menu {
       },
       () => {
         if (isStale()) return { ok: false, stale: true, error: 'stale-import', message: null };
-        this._setRecoveryStatus('Could not read the selected backup file.');
+        this._setRecoveryStatus('Could not read the selected backup file.', 'import');
         return { ok: false, error: 'read-failed' };
       },
     );
@@ -619,7 +652,7 @@ export class Menu {
       : storage.restoreCorrupt(rawText, opts);
     if (!res?.ok) {
       if (storage.writeLocked && this.recoveryBanner && !this.recoveryBanner.hidden) {
-        this._setRecoveryStatus(res?.message || 'Save data could not be restored.');
+        this._setRecoveryStatus(res?.message || 'Save data could not be restored.', 'restore');
       }
       return res;
     }

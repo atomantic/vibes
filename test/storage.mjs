@@ -860,6 +860,144 @@ function makeDomError(name, message = name) {
     assert.equal(storage.writeLocked, false, 'onRestoreCorruptSave re-syncs and unlocks after stale-quarantine');
     assert.equal(els.titleRecoveryBanner.hidden, true, 'recovery banner hidden after re-syncing to newer valid save');
     assert.ok(codex.zones.has('dome'), 'codex re-synced to silent intervening valid save');
+
+    // (e) Delayed Copy backup success/rejection fenced across paste errors, concurrent copies, reset, and new quarantine
+    const flushMicrotasks = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const corruptCopyA = '{"zones":["copy-a"';
+    mem.setItem('solistation-codex-v1', corruptCopyA);
+    codex.reload();
+    menu.setStorageStatus(storage.status);
+    assert.equal(storage.writeLocked, true);
+
+    // Delayed Copy success after paste validation error must not hide the validation message
+    let deferredCopy = makeDeferred();
+    setMockNavigator({ clipboard: { writeText: () => deferredCopy.promise } });
+    els.titleRecoveryCopy.click();
+    els.titleRecoveryPasteToggle.click();
+    els.titleRecoveryPasteInput.value = '[1, 2, 3]';
+    els.titleRecoveryRestore.click();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'paste validation error displayed');
+    assert.match(els.titleRecoveryStatus.textContent, /JSON object/i, 'paste validation error mentions JSON object');
+    const validationMsg = els.titleRecoveryStatus.textContent;
+    deferredCopy.resolve();
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'delayed Copy success does not hide newer paste validation message');
+    assert.equal(els.titleRecoveryStatus.textContent, validationMsg, 'delayed Copy success preserves paste validation text');
+
+    // Delayed Copy rejection after paste validation error must not overwrite the validation message
+    deferredCopy = makeDeferred();
+    setMockNavigator({ clipboard: { writeText: () => deferredCopy.promise } });
+    els.titleRecoveryCopy.textContent = 'Copy backup';
+    els.titleRecoveryCopy.click();
+    els.titleRecoveryPasteInput.value = JSON.stringify({ videoQuality: 'high' });
+    els.titleRecoveryRestore.click();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'unrelated JSON error displayed');
+    assert.match(els.titleRecoveryStatus.textContent, /expedition save/i);
+    const unrelatedMsg = els.titleRecoveryStatus.textContent;
+    deferredCopy.reject(new Error('Late permission denied'));
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'delayed Copy rejection does not hide paste error');
+    assert.equal(els.titleRecoveryStatus.textContent, unrelatedMsg, 'delayed Copy rejection does not overwrite paste error');
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copy backup', 'delayed Copy rejection does not flash Copy failed');
+
+    // Immediate Copy success while an unrelated paste validation error is visible preserves the paste error
+    setMockNavigator({ clipboard: { writeText: () => Promise.resolve() } });
+    els.titleRecoveryCopy.click();
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copied backup', 'fresh Copy success still flashes Copied backup');
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'fresh Copy success does not clear unrelated paste error');
+    assert.equal(els.titleRecoveryStatus.textContent, unrelatedMsg, 'fresh Copy success preserves unrelated paste error text');
+    clearTimeout(menu._copyTimer);
+
+    // Concurrent Copy attempts race: late older rejection cannot overwrite newer success, and late older success cannot clear newer failure
+    const copyRace1 = makeDeferred();
+    const copyRace2 = makeDeferred();
+    let raceCall = 0;
+    setMockNavigator({
+      clipboard: {
+        writeText: () => (++raceCall === 1 ? copyRace1.promise : copyRace2.promise),
+      },
+    });
+    els.titleRecoveryCopy.textContent = 'Copy backup';
+    els.titleRecoveryCopy.click();
+    els.titleRecoveryCopy.click();
+    copyRace2.resolve();
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copied backup', 'newer concurrent Copy success updates button');
+    copyRace1.reject(new Error('Stale copy 1 failed'));
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copied backup', 'late older Copy rejection does not overwrite newer success');
+    assert.equal(els.titleRecoveryStatus.textContent, unrelatedMsg, 'late older Copy rejection does not overwrite status');
+
+    const copyRace3 = makeDeferred();
+    const copyRace4 = makeDeferred();
+    raceCall = 0;
+    setMockNavigator({
+      clipboard: {
+        writeText: () => (++raceCall === 1 ? copyRace3.promise : copyRace4.promise),
+      },
+    });
+    els.titleRecoveryCopy.click();
+    els.titleRecoveryCopy.click();
+    copyRace4.reject(new Error('Newer copy failed'));
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copy failed', 'newer concurrent Copy rejection flashes Copy failed');
+    assert.match(els.titleRecoveryStatus.textContent, /Download backup/, 'newer concurrent Copy rejection preserves Download backup guidance');
+    copyRace3.resolve();
+    await flushMicrotasks();
+    assert.equal(els.titleRecoveryCopy.textContent, 'Copy failed', 'late older Copy success does not overwrite newer Copy failed');
+    assert.equal(els.titleRecoveryStatus.hidden, false, 'late older Copy success does not clear newer Download backup guidance');
+    assert.match(els.titleRecoveryStatus.textContent, /Download backup/, 'Download backup guidance preserved after stale Copy resolves');
+    clearTimeout(menu._copyTimer);
+
+    // Delayed Copy success and rejection across Reset are ignored
+    for (const outcome of ['resolve', 'reject']) {
+      mem.setItem('solistation-codex-v1', `{"zones":["reset-${outcome}"`);
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      const pendingCopy = makeDeferred();
+      setMockNavigator({ clipboard: { writeText: () => pendingCopy.promise } });
+      els.titleRecoveryCopy.click();
+      els.titleRecoveryReset.click();
+      els.titleRecoveryReset.click();
+      assert.equal(storage.writeLocked, false, `reset unlocked storage (${outcome})`);
+      assert.equal(els.titleRecoveryBanner.hidden, true, `reset hid recovery banner (${outcome})`);
+      if (outcome === 'resolve') pendingCopy.resolve();
+      else pendingCopy.reject(new Error('Late reset copy failure'));
+      await flushMicrotasks();
+      assert.equal(els.titleRecoveryStatus.hidden, true, `late Copy ${outcome} after reset keeps status hidden`);
+      assert.equal(els.titleRecoveryStatus.textContent, '', `late Copy ${outcome} after reset keeps status empty`);
+      assert.equal(els.titleRecoveryCopy.textContent, 'Copy backup', `late Copy ${outcome} after reset does not flash button`);
+    }
+
+    // Delayed Copy success and rejection across a new quarantine are ignored
+    for (const outcome of ['resolve', 'reject']) {
+      mem.setItem('solistation-codex-v1', `{"zones":["old-q-${outcome}"`);
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      const pendingCopy = makeDeferred();
+      setMockNavigator({ clipboard: { writeText: () => pendingCopy.promise } });
+      els.titleRecoveryCopy.click();
+
+      mem.setItem('solistation-codex-v1', `{"zones":["new-q-${outcome}"`);
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      assert.equal(storage.writeLocked, true, `new quarantine active (${outcome})`);
+      assert.equal(els.titleRecoveryStatus.hidden, true, `new quarantine starts with clean status (${outcome})`);
+      assert.equal(els.titleRecoveryCopy.textContent, 'Copy backup', `new quarantine resets copy label (${outcome})`);
+
+      if (outcome === 'resolve') pendingCopy.resolve();
+      else pendingCopy.reject(new Error('Late old-quarantine copy failure'));
+      await flushMicrotasks();
+      assert.equal(els.titleRecoveryStatus.hidden, true, `late Copy ${outcome} from old quarantine does not touch new quarantine status`);
+      assert.equal(els.titleRecoveryStatus.textContent, '', `late Copy ${outcome} from old quarantine leaves new status empty`);
+      assert.equal(els.titleRecoveryCopy.textContent, 'Copy backup', `late Copy ${outcome} from old quarantine does not flash button`);
+    }
+
     unsub();
   } finally {
     if (menu) clearTimeout(menu._copyTimer);
