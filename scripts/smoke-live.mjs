@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Post-deploy HTTP smoke test for the live GitHub Pages deployment.
-// Verifies HTTP 200 responses, expected Content-Type headers, and the
-// commit-stamped service-worker cache name with bounded retries and timeouts.
+// Verifies HTTP 200 responses, expected Content-Type headers, non-empty bodies,
+// root HTML bootstrap markers, and the commit-stamped service-worker cache name
+// with bounded retries and timeouts.
 import { isMainEntry, parseFlagArgs } from './cli.mjs';
 
 function sleep(ms) {
@@ -25,10 +26,18 @@ function resolveExpectedCache(rawSha) {
 
 async function runSingleCheck(baseUrl, expectedCache, requestTimeoutMs) {
   const checks = [
-    { path: '', label: 'root page', typePattern: /text\/html/i },
+    {
+      path: '',
+      label: 'root page',
+      typePattern: /text\/html/i,
+      requiredSnippets: ['./src/main.js', './vendor/three/three.module.min.js'],
+    },
     { path: 'manifest.webmanifest', label: 'manifest.webmanifest', typePattern: /(?:manifest|json)/i },
     { path: 'styles.css', label: 'styles.css', typePattern: /text\/css/i },
     { path: 'sw.js', label: 'sw.js', typePattern: /javascript/i, expectCache: expectedCache },
+    { path: 'src/main.js', label: 'src/main.js', typePattern: /javascript/i },
+    { path: 'vendor/three/three.module.min.js', label: 'vendor/three/three.module.min.js', typePattern: /javascript/i },
+    { path: 'icon.svg', label: 'icon.svg', typePattern: /image\/svg\+xml/i },
   ];
 
   const failures = [];
@@ -57,8 +66,28 @@ async function runSingleCheck(baseUrl, expectedCache, requestTimeoutMs) {
       continue;
     }
 
+    let body;
+    try {
+      body = await res.text();
+    } catch (err) {
+      failures.push(`${check.label} (${url}): body read error: ${err.message}`);
+      continue;
+    }
+
+    if (!body.trim()) {
+      failures.push(`${check.label} (${url}): empty response body`);
+      continue;
+    }
+
+    if (check.requiredSnippets) {
+      for (const snippet of check.requiredSnippets) {
+        if (!body.includes(snippet)) {
+          failures.push(`${check.label} (${url}): missing expected content "${snippet}"`);
+        }
+      }
+    }
+
     if (check.expectCache) {
-      const body = await res.text();
       const expectedLine = `const CACHE = '${check.expectCache}';`;
       if (!body.includes(expectedLine)) {
         const found = body.match(/const CACHE = '([^']+)';/)?.[1] || '<missing>';
