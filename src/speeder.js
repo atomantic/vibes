@@ -4,12 +4,12 @@
 import * as THREE from 'three';
 import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
+import {
+  HANDS_ON, key, turn, ChaseCam, DustPool, advanceGroundVehicle, computeExitSpot,
+  buildHeadlights, buildBoostPlumes, buildBrakeLamps, buildDustMesh,
+} from './groundVehicle.js';
 
-const UP = new THREE.Vector3(0, 1, 0);
-const HANDS_ON = 0.35;
 const DUST_COUNT = 56;
-const CHASE_AIM_HOLD = 1.25;
-
 const DUST_NORMAL = new THREE.Color(0xdcc2ec);
 const DUST_DRIFT = new THREE.Color(0xff9ce0);
 const DUST_BOOST = new THREE.Color(0x7ef6ff);
@@ -17,38 +17,13 @@ const DUST_SLING = new THREE.Color(0xffd966);
 const PLUME_CYAN = new THREE.Color(0x7ef6ff);
 const PLUME_GOLD = new THREE.Color(0xffd25e);
 
-function turn(a, b) {
-  const d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
-  return d < -Math.PI ? d + Math.PI * 2 : d;
-}
-
-class SpeederChaseCam {
-  constructor() {
-    this.pos = new THREE.Vector3();
-    this.reset();
-  }
-
-  reset() {
-    this.first = true;
-    this.orbit = 0;
-    this.lift = 0;
-    this.aimHold = 0;
-  }
-
-  update(camera, target, forward, dist, height, dt, lookDX, lookDY, hold = false) {
-    const aiming = lookDX !== 0 || lookDY !== 0 || hold;
-    const returnDt = aiming ? 0 : Math.max(0, dt - this.aimHold);
-    this.aimHold = aiming ? CHASE_AIM_HOLD : Math.max(0, this.aimHold - dt);
-    this.orbit = damp(this.orbit - lookDX * 0.004, 0, 1.8, returnDt);
-    this.lift = clamp(damp(this.lift - lookDY * 0.003, 0, 1.8, returnDt), -0.5, 1.1);
-    const f = forward.clone().setY(0).normalize().applyAxisAngle(UP, this.orbit);
-    const desired = target.clone().addScaledVector(f, -dist).addScaledVector(UP, height + this.lift * dist * 0.42);
-    if (this.first) { this.pos.copy(desired); this.first = false; }
-    else this.pos.lerp(desired, 1 - Math.exp(-8.5 * dt));
-    camera.position.copy(this.pos);
-    camera.lookAt(target.x + f.x * 2.5, target.y + 0.95, target.z + f.z * 2.5);
-  }
-}
+const SPEEDER_DUST = {
+  count: DUST_COUNT, initMaxLife: 0.55, life: [0.42, 0.24],
+  burstY: 0.35, burstAngle: 0.35, burstSpd: [3.2, 2.8], burstVy: [1.6, 1.4], burstSize: [0.9, 0.4],
+  minSpeed: 8, rates: [46, 38, 18], sideOff: 0.72, backOff: 1.6, posJitter: 0.2, yOff: 0.24,
+  backVel: [3.5, 0.14], sideVel: [2.4, 0.6], velJitter: 0, vy: [0.9, 1.0],
+  sizes: [0.95, 0.85, 0.62, 0.3], drag: 3.2, rise: 0.45, scale: [0.4, 1.2, 0.72],
+};
 
 export function buildSpeeder(scene, mats, at, { lightPool = null } = {}) {
   const b = new Builder();
@@ -153,69 +128,23 @@ export function buildSpeeder(scene, mats, at, { lightPool = null } = {}) {
   group.add(speedArc);
 
   // Toggleable volumetric headlight beam + pooled PointLight (intensity 0 when off)
-  const headlights = new THREE.Group();
-  const beamGeo = new THREE.ConeGeometry(2.8, 18, 12, 1, true);
-  beamGeo.rotateZ(Math.PI / 2);
-  beamGeo.translate(9.0, 0, 0);
-  const beam = new THREE.Mesh(beamGeo, mats.beam);
-  beam.position.set(1.78, 0.92, 0);
-  beam.rotation.z = -0.08;
-  beam.layers.set(1);
-  headlights.add(beam);
-  let headLight;
-  if (lightPool) {
-    headLight = lightPool.register({
-      position: [6.2, 1.2, 0],
-      color: 0xfff2d8,
-      intensity: 0,
-      distance: 32,
-      decay: 1.7,
-      priority: 8,
-      parent: group,
-      snap: true,
-    });
-  } else {
-    headLight = new THREE.PointLight(0xfff2d8, 0, 32, 1.7);
-    headLight.position.set(6.2, 1.2, 0);
-    group.add(headLight);
-  }
-  headlights.visible = false;
-  group.add(headlights);
+  const { headlights, headLight } = buildHeadlights(group, mats.beam, {
+    beamRadius: 2.8, beamLength: 18, positions: [[1.78, 0.92, 0]], rotZ: -0.08,
+    lightPos: [6.2, 1.2, 0], lightColor: 0xfff2d8, lightDistance: 32, lightDecay: 1.7, lightPool,
+  });
 
   // Twin rear plasma thruster plumes (layer 1)
-  const boostPlumes = new THREE.Group();
-  const outerPlumeGeo = new THREE.ConeGeometry(0.18, 2.8, 10, 1, true);
-  outerPlumeGeo.rotateZ(-Math.PI / 2);
-  outerPlumeGeo.translate(-1.4, 0, 0);
-  const innerPlumeGeo = new THREE.ConeGeometry(0.09, 1.85, 8, 1, true);
-  innerPlumeGeo.rotateZ(-Math.PI / 2);
-  innerPlumeGeo.translate(-0.92, 0, 0);
-  const boostOuterMat = new THREE.MeshBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide });
-  const boostInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff4cc, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide });
-  for (const sz of [-1, 1]) {
-    const outer = new THREE.Mesh(outerPlumeGeo, boostOuterMat);
-    const inner = new THREE.Mesh(innerPlumeGeo, boostInnerMat);
-    outer.position.set(-2.06, 0.86, sz * 0.28);
-    inner.position.set(-2.06, 0.86, sz * 0.28);
-    outer.layers.set(1);
-    inner.layers.set(1);
-    boostPlumes.add(outer, inner);
-  }
-  boostPlumes.visible = false;
-  group.add(boostPlumes);
+  const { boostPlumes, boostOuterMat } = buildBoostPlumes(group, {
+    outer: { radius: 0.18, length: 2.8, translateX: -1.4, color: 0x7ef6ff, opacity: 0.78 },
+    inner: { radius: 0.09, length: 1.85, translateX: -0.92, color: 0xfff4cc, opacity: 0.92 },
+    positions: [[-2.06, 0.86, -0.28], [-2.06, 0.86, 0.28]],
+  });
 
   // Brake / drift rear glow strips
-  const brakeLamps = new THREE.Group();
-  const brakeMat = new THREE.MeshBasicMaterial({ color: 0xff465c, transparent: true, opacity: 0.95 });
-  const brakeGeo = new THREE.BoxGeometry(0.09, 0.14, 0.26);
-  for (const sz of [-1, 1]) {
-    const lamp = new THREE.Mesh(brakeGeo, brakeMat);
-    lamp.position.set(-1.82, 1.04, sz * 0.24);
-    lamp.layers.set(1);
-    brakeLamps.add(lamp);
-  }
-  brakeLamps.visible = false;
-  group.add(brakeLamps);
+  const brakeLamps = buildBrakeLamps(group, {
+    color: 0xff465c, size: [0.09, 0.14, 0.26],
+    positions: [[-1.82, 1.04, -0.24], [-1.82, 1.04, 0.24]],
+  });
 
   // Vertical cyan holographic digistruct beam for Field Summon animation
   const summonBeam = new THREE.Mesh(
@@ -228,14 +157,7 @@ export function buildSpeeder(scene, mats, at, { lightPool = null } = {}) {
   group.add(summonBeam);
 
   // World-space sand wakes & plasma contrail motes (0 draw cost when parked)
-  const dustMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62, depthWrite: false });
-  const dustMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.26, 0), dustMat, DUST_COUNT);
-  dustMesh.layers.set(1);
-  dustMesh.frustumCulled = false;
-  dustMesh.count = 0;
-  for (let i = 0; i < DUST_COUNT; i++) dustMesh.setColorAt(i, DUST_NORMAL);
-  if (dustMesh.instanceColor) dustMesh.instanceColor.needsUpdate = true;
-  scene.add(dustMesh);
+  const dustMesh = buildDustMesh(scene, { radius: 0.26, count: DUST_COUNT, baseColor: DUST_NORMAL });
 
   group.position.copy(at);
   const muzzleOffsets = [new THREE.Vector3(2.8, 0.72, -0.44), new THREE.Vector3(2.8, 0.72, 0.44)];
@@ -254,8 +176,6 @@ export function buildSpeeder(scene, mats, at, { lightPool = null } = {}) {
     obstacle,
   };
 }
-
-const key = (keys, ...codes) => codes.some((c) => keys.has(c));
 
 export class SpeederBike {
   constructor(parts, world, { onEvent = null } = {}) {
@@ -311,20 +231,13 @@ export class SpeederBike {
     this._camDist = 6.8;
     this._spaceWas = false;
     this._fxClock = 0;
-    this._dustAcc = 0;
-    this._dustIdx = 0;
-    this._dust = Array.from({ length: DUST_COUNT }, () => ({
-      life: 0,
-      maxLife: 0.55,
-      size: 1,
-      pos: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-    }));
-    this._m = new THREE.Matrix4();
-    this._c = new THREE.Color();
+    this._dustPool = new DustPool(this.dustMesh, SPEEDER_DUST);
     this._origin = new THREE.Vector3();
     this._dir = new THREE.Vector3();
-    this.cam = new SpeederChaseCam();
+    this.cam = new ChaseCam({
+      aimHold: 1.25, damping: 1.8, liftMin: -0.5, liftMax: 1.1,
+      liftScale: 0.42, lerpRate: 8.5, lookAhead: 2.5, lookY: 0.95,
+    });
     this.euler = new THREE.Euler();
     this.place();
   }
@@ -366,7 +279,7 @@ export class SpeederBike {
     if (this.summonBeam) this.summonBeam.visible = true;
     this.cam.reset();
     this.place();
-    this._spawnBurst(10, 0x7ef6ff);
+    this._dustPool.burst(10, 0x7ef6ff, this);
     this.onEvent?.('summon', { x, z, heading });
   }
 
@@ -409,9 +322,7 @@ export class SpeederBike {
     this.cannonCool = 0;
     this.cannonHeat = 0;
     this._camDist = 6.8;
-    this._dustAcc = 0;
-    for (const d of this._dust) d.life = 0;
-    if (this.dustMesh) this.dustMesh.count = 0;
+    this._dustPool.reset();
     this.cam.reset();
     this.park();
   }
@@ -423,82 +334,6 @@ export class SpeederBike {
     this.euler.set(this.roll + this.turnRoll, this.heading + this.driftAngle, this.pitch + this.accelPitch, 'YZX');
     this.group.quaternion.setFromEuler(this.euler);
     this.group.updateMatrixWorld(true);
-  }
-
-  _spawnDust(x, y, z, vx, vy, vz, size, color) {
-    if (!this.dustMesh) return;
-    const slot = this._dustIdx++ % DUST_COUNT;
-    const d = this._dust[slot];
-    d.life = d.maxLife = 0.42 + Math.random() * 0.24;
-    d.size = size;
-    d.pos.set(x, y, z);
-    d.vel.set(vx, vy, vz);
-    this.dustMesh.setColorAt(slot, color);
-    if (this.dustMesh.instanceColor) this.dustMesh.instanceColor.needsUpdate = true;
-  }
-
-  _spawnBurst(count, colorHex) {
-    if (!this.dustMesh) return;
-    this._c.setHex(colorHex);
-    const y = (this.world.floorAt(this.x, this.z, this.group.position.y) ?? 0) + 0.35;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + Math.random() * 0.35;
-      const spd = 3.2 + Math.random() * 2.8;
-      this._spawnDust(
-        this.x + Math.cos(a) * 1.1,
-        y,
-        this.z + Math.sin(a) * 1.1,
-        Math.cos(a) * spd,
-        1.6 + Math.random() * 1.4,
-        Math.sin(a) * spd,
-        0.9 + Math.random() * 0.4,
-        this._c,
-      );
-    }
-  }
-
-  _updateDust(dt, f, hotBoost) {
-    if (!this.dustMesh) return;
-    if (!this.airborne && Math.abs(this.speed) > 8) {
-      const rate = this.drifting ? 46 : hotBoost ? 38 : 18;
-      this._dustAcc += dt * rate;
-      const rx = -f.z, rz = f.x;
-      const color = this.surgeTimer > 0
-        ? DUST_SLING
-        : this.drifting ? DUST_DRIFT : hotBoost ? DUST_BOOST : DUST_NORMAL;
-      while (this._dustAcc >= 1) {
-        this._dustAcc -= 1;
-        const side = (this._dustIdx % 2 === 0 ? 1 : -1) * 0.72;
-        const px = this.x - f.x * 1.6 + rx * side + (Math.random() - 0.5) * 0.2;
-        const pz = this.z - f.z * 1.6 + rz * side + (Math.random() - 0.5) * 0.2;
-        const py = (this.world.floorAt(px, pz, this.group.position.y) ?? 0) + 0.24;
-        this._spawnDust(
-          px, py, pz,
-          -f.x * (3.5 + Math.abs(this.speed) * 0.14) + rx * side * (this.drifting ? 2.4 : 0.6),
-          0.9 + Math.random() * 1.0,
-          -f.z * (3.5 + Math.abs(this.speed) * 0.14) + rz * side * (this.drifting ? 2.4 : 0.6),
-          (this.drifting ? 0.95 : hotBoost ? 0.85 : 0.62) + Math.random() * 0.3,
-          color,
-        );
-      }
-    }
-    let any = false;
-    for (let i = 0; i < DUST_COUNT; i++) {
-      const d = this._dust[i];
-      if (d.life > 0) {
-        any = true;
-        d.life = Math.max(0, d.life - dt);
-        d.vel.multiplyScalar(Math.exp(-3.2 * dt));
-        d.vel.y += 0.45 * dt;
-        d.pos.addScaledVector(d.vel, dt);
-      }
-      const u = d.life > 0 ? 1 - d.life / d.maxLife : 1;
-      const sc = d.life > 0 ? d.size * (0.4 + u * 1.2) * Math.min(1, (d.life / d.maxLife) * 2.5) : 0;
-      this._m.makeScale(sc, sc * 0.72, sc).setPosition(d.pos);
-      this.dustMesh.setMatrixAt(i, this._m);
-    }
-    this.dustMesh.count = any ? DUST_COUNT : 0;
-    if (any) this.dustMesh.instanceMatrix.needsUpdate = true;
   }
 
   _tickSummon(dt) {
@@ -553,7 +388,7 @@ export class SpeederBike {
       this.squash = 0.14;
       this.drifting = false;
       this.driftCharge = 0;
-      this._spawnBurst(7, 0x7ef6ff);
+      this._dustPool.burst(7, 0x7ef6ff, this);
       this.onEvent?.('jump', { speed: this.speed });
     }
 
@@ -571,7 +406,7 @@ export class SpeederBike {
       if (wasDrifting && !this.airborne && this.driftCharge >= 0.4) {
         const power = clamp(this.driftCharge, 0.4, 1);
         this.surge(0.35 * power, 9 * power, 0.9 * power);
-        this._spawnBurst(8, 0xffd966);
+        this._dustPool.burst(8, 0xffd966, this);
         this.onEvent?.('driftBoost', { power });
       }
       this.drifting = false;
@@ -619,7 +454,7 @@ export class SpeederBike {
     const steerRate = this.airborne ? 0.85 : this.drifting ? 2.8 : 2.0;
     this.heading += steer * steerRate * Math.tanh(this.speed / 6) * dt;
 
-    if (!this._advance(dt, steer)) this.speed *= -0.25;
+    if (!advanceGroundVehicle(this, dt, steer, { margin: 1.3, turnRate: 2.6, dragMul: 2.2 })) this.speed *= -0.25;
     const f = this.forward;
 
     // --- Vertical repulsor hop kinematics (low-G glide)
@@ -633,7 +468,7 @@ export class SpeederBike {
         this.airborne = false;
         this.jumpCool = 0.28;
         this.squash = -clamp(impact * 0.036, 0.1, 0.34);
-        this._spawnBurst(8, 0x7ef6ff);
+        this._dustPool.burst(8, 0x7ef6ff, this);
         this.onEvent?.('land', { impact });
       }
     }
@@ -678,7 +513,10 @@ export class SpeederBike {
     if (this.brakeLamps) {
       this.brakeLamps.visible = this.braking || this.drifting || (throttle < 0 && this.speed > 0.5);
     }
-    this._updateDust(dt, f, hotBoost);
+    const dustColor = this.surgeTimer > 0
+      ? DUST_SLING
+      : this.drifting ? DUST_DRIFT : hotBoost ? DUST_BOOST : DUST_NORMAL;
+    this._dustPool.update(dt, { vehicle: this, forward: f, hotBoost, color: dustColor });
     this.group.updateMatrixWorld(true);
 
     // Twin forward pulse cannons
@@ -701,31 +539,7 @@ export class SpeederBike {
     this.cam.update(camera, this.group.position, f, this._camDist, 2.35, dt, lookDX, lookDY, Boolean(input.fire));
   }
 
-  _advance(dt, steer) {
-    const run = this.speed * dt;
-    if (!run) return true;
-    const side = Math.sign(steer) || this.dodge || 1;
-    for (const off of [0, 0.3, 0.6, 0.95, 1.3]) {
-      for (const s of off ? [side, -side] : [1]) {
-        const a = this.heading + s * off, d = run * Math.cos(off);
-        const x = this.x + Math.cos(a) * d, z = this.z - Math.sin(a) * d;
-        if (!this.world.free(x, z, 1.3, this.group)) continue;
-        this.x = x;
-        this.z = z;
-        this.dodge = off ? s : 0;
-        if (off) {
-          this.heading += s * Math.min(off, 2.6 * dt);
-          this.speed = damp(this.speed, 0, 2.2 * Math.sin(off), dt);
-        }
-        return true;
-      }
-    }
-    this.dodge = 0;
-    return false;
-  }
-
   exitSpot() {
-    const f = this.forward;
-    return new THREE.Vector3(this.x - f.z * 2.2, 0, this.z + f.x * 2.2);
+    return computeExitSpot(this.x, this.z, this.forward, 2.2);
   }
 }

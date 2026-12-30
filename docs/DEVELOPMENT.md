@@ -209,6 +209,7 @@ src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens 
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets
 src/buildMode.js  live 3D holographic base building mode with edge/grid snapping and dismantling
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
+src/groundVehicle.js  shared ground-vehicle chase camera, dust pool, obstacle glancing, and FX builders
 src/rover.js      six-wheel surface rover with spinning wheels & headlights
 src/speeder.js    Zephyr-9 hover speeder bike with banking, carve-drift, twin pulse cannons & digistruct summon
 src/vehicles.js   rover driving, shuttle flight, orbital docking autopilot
