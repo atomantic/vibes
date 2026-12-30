@@ -292,7 +292,7 @@ export class KitHud {
         el.style.left = `${Math.round(sx)}px`;
         el.style.top = `${Math.round(sy)}px`;
         el.textContent = arc ? `⚡${amount}` : crit ? `${amount}!` : element === 'solar' ? `🔥${amount}` : element === 'cryo' ? `❄${amount}` : element === 'void' ? `✦${amount}` : String(amount);
-        document.body.append(el);
+        (document.getElementById('app') || document.body).append(el);
         setTimeout(() => el.remove(), 700);
         return;
       }
