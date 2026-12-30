@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { isTouch } from './touchText.js';
+import { padPromptKey } from './gamepad.js';
 
 // Live procedural canvas displays, doorway wayfinding nameplates, and "you are here"
 // deck directory maps. Strictly budgets canvas texture uploads (<= 4 / sec) and only
@@ -54,6 +55,9 @@ function drawFrame(ctx, w, h, title, tag = '') {
     ctx.fillText(tag, w - 26, 38);
   }
 }
+
+// Bridge and bay displays show the commissioned hull, not a fixed one.
+const shipLabel = (st) => (st.shipName || 'IBIS-7').toUpperCase();
 
 export class ScreenManager {
   constructor({ maxRedrawsPerSec = 4 } = {}) {
@@ -300,7 +304,7 @@ export function createWorldScreens(mgr, zones = []) {
       const status = docked ? 'DOCKED · HANGAR' : landed ? 'PAD · KESTREL' : alt > 300 ? 'ORBITAL FLIGHT' : 'AIRBORNE';
       const statusCol = docked ? PAL.cyan : landed ? PAL.teal : PAL.amber;
 
-      drawFrame(ctx, w, h, 'IBIS-7 TELEMETRY', docked ? 'DECK 02' : 'SURFACE');
+      drawFrame(ctx, w, h, `${shipLabel(st)} TELEMETRY`, docked ? 'DECK 02' : 'SURFACE');
 
       ctx.fillStyle = PAL.bg2;
       ctx.fillRect(28, 78, w - 56, 62);
@@ -583,7 +587,8 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.stroke();
       ctx.fillStyle = PAL.amber;
       ctx.font = `700 24px ${FONT}`;
-      ctx.fillText(isTouch ? 'TAP TRANSIT' : 'PRESS [T]', w / 2, 236);
+      const pad = st.padProfile;
+      ctx.fillText(pad ? `PRESS ${padPromptKey('T', pad)}` : isTouch ? 'TAP TRANSIT' : 'PRESS [T]', w / 2, 236);
 
       ctx.fillStyle = PAL.muted;
       ctx.font = `600 20px ${FONT}`;
@@ -671,7 +676,7 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.globalAlpha = 1;
       ctx.fillStyle = PAL.amber;
       ctx.font = `700 20px ${FONT}`;
-      ctx.fillText(isTouch ? 'TAP READ FOR CREW LOG' : 'PRESS [E] TO READ CREW LOG', 34, 342);
+      ctx.fillText('INSPECT TERMINAL FOR CREW LOG', 34, 342);
     },
   }));
 
@@ -727,7 +732,9 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.font = `600 20px ${FONT}`;
       ctx.fillText(`RANGE: ${rDist} m · SPD: ${rSpd} m/s`, 48, 150);
       ctx.fillStyle = PAL.teal;
-      ctx.fillText(rv?.headlights ? 'LIGHTS: ON · RADAR READY' : isTouch ? 'LIGHTS: OFF' : 'LIGHTS: OFF · [L] TOGGLE', 48, 178);
+      const pad = st.padProfile;
+      const lightsKey = pad ? ` · ${padPromptKey('L', pad)} TOGGLE` : isTouch ? '' : ' · [L] TOGGLE';
+      ctx.fillText(rv?.headlights ? 'LIGHTS: ON · RADAR READY' : `LIGHTS: OFF${lightsKey}`, 48, 178);
 
       // Shuttle card
       ctx.fillStyle = PAL.bg2;
@@ -736,13 +743,14 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.fillRect(28, 214, 8, 134);
       ctx.fillStyle = PAL.cyan;
       ctx.font = `700 24px ${FONT}`;
-      ctx.fillText('SHUTTLE · IBIS-7', 48, 246);
+      ctx.fillText(`SHUTTLE · ${shipLabel(st)}`, 48, 246);
       ctx.fillStyle = PAL.text;
       ctx.font = `700 24px ${FONT}`;
       ctx.fillText(shStatus, 48, 286);
       ctx.fillStyle = PAL.pink;
       ctx.font = `600 20px ${FONT}`;
-      ctx.fillText(`BELT GATES: ${st.gatesPassed ?? 0}/6${isTouch ? '' : ' · [F] PILOT'}`, 48, 322);
+      const pilotKey = pad ? ` · ${padPromptKey('F', pad)} PILOT` : isTouch ? '' : ' · [F] PILOT';
+      ctx.fillText(`BELT GATES: ${st.gatesPassed ?? 0}/6${pilotKey}`, 48, 322);
     },
   });
 
@@ -855,7 +863,8 @@ export function createWorldScreens(mgr, zones = []) {
       ctx.fillRect(66, h - 54, w - 132, 38);
       ctx.fillStyle = blink ? PAL.amber : PAL.cyan;
       ctx.font = `800 20px ${FONT}`;
-      ctx.fillText(isTouch ? 'TAP CABINET TO PLAY' : 'PRESS [E] TO PLAY ARCADE', w / 2, h - 35);
+      const pad = st.padProfile;
+      ctx.fillText(pad ? `PRESS ${padPromptKey('E', pad)} TO PLAY ARCADE` : isTouch ? 'TAP CABINET TO PLAY' : 'PRESS [E] TO PLAY ARCADE', w / 2, h - 35);
     },
   });
 
