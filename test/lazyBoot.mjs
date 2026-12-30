@@ -105,6 +105,17 @@ function collectStaticGraph(entryRel) {
     'src/vehicles.js',
     'src/speeder.js',
     'src/surfaceFlight.js',
+    // Deferred surface world, vehicle, and toy modules (loaded via ensureSurfaceWorld / ensureOrbital)
+    'src/outside.js',
+    'src/field.js',
+    'src/fieldCore.js',
+    'src/horizon.js',
+    'src/life.js',
+    'src/ship.js',
+    'src/shipDetail.js',
+    'src/shipHull.js',
+    'src/rover.js',
+    'src/toys.js',
   ];
   const leaked = mustBeDeferred.filter((m) => graph.has(m));
   assert.deepEqual(
@@ -113,8 +124,8 @@ function collectStaticGraph(entryRel) {
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
   assert.ok(
-    graph.size <= 67,
-    `Expected trimmed static local boot graph <= 67 files (<= 68 with vendor/three), got ${graph.size}`,
+    graph.size <= 57,
+    `Expected trimmed static local boot graph <= 57 files (<= 58 with vendor/three), got ${graph.size}`,
   );
   console.log(`PASS: static import graph excludes all ${mustBeDeferred.length} deferred modules (${graph.size} static local files)`);
 }
@@ -503,7 +514,7 @@ function countTypes(root) {
       orbs, life, fauna, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
       loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
-      loadOrbital, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
+      loadOrbital, ensureSurfaceWorld, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
       actionLock, TRANSITION_LABELS,
     } = env;
@@ -537,6 +548,8 @@ function countTypes(root) {
         if ('exteriorLoaded' in patch) exteriorLoaded = patch.exteriorLoaded;
         if ('fade' in patch) fade = patch.fade;
         if ('firstEntry' in patch) firstEntry = patch.firstEntry;
+        if ('outside' in patch) outside = patch.outside;
+        if ('ensureSurfaceWorld' in patch) ensureSurfaceWorld = patch.ensureSurfaceWorld;
         if ('ensureExterior' in patch) ensureExterior = patch.ensureExterior;
         if ('ensureRealmForPosition' in patch) ensureRealmForPosition = patch.ensureRealmForPosition;
         if ('savedPositionNeedsRealm' in patch) savedPositionNeedsRealm = patch.savedPositionNeedsRealm;
@@ -684,6 +697,7 @@ function countTypes(root) {
       startFade: (cb) => { events.push(['startFade']); cb(); },
       triggerExteriorAssets: () => {},
       loadOrbital: () => {},
+      ensureSurfaceWorld: async () => {},
       ensureExterior: () => extGate.promise,
       ensureOrbital: async () => {},
       groundHeight: () => 0,
@@ -929,7 +943,33 @@ function countTypes(root) {
     assert.ok(h3.events.some(([k]) => k === 'arriveInBay'), 'Live Cryo rejection calls arriveInBay');
   }
 
-  console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch callbacks guarded by action generation and post-await state');
+  // 9j. Failed ensureSurfaceWorld() flashes retry message, releases ActionLock/launchBusy, and allows retry.
+  {
+    let attempts = 0;
+    let h;
+    h = makeHarness({
+      outside: null,
+      ensureSurfaceWorld: async () => {
+        attempts++;
+        if (attempts === 1) throw new Error('Simulated surface module import failure');
+        h.api.setEnv({ outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] } });
+      },
+    });
+    const first = await h.api.startExpedition('new');
+    assert.equal(first, false, 'Failed ensureSurfaceWorld must abort expedition launch');
+    assert.equal(h.menu.launchBusy, false, 'Launch busy must clear after failed ensureSurfaceWorld');
+    assert.equal(h.menu.titleOpen, true, 'Title must stay open after failed ensureSurfaceWorld');
+    assert.ok(
+      h.events.some(([k, m]) => k === 'flash' && /Could not load surface world/.test(m)),
+      'Failed ensureSurfaceWorld must flash retry message',
+    );
+    const retry = await h.api.startExpedition('new');
+    assert.equal(retry, true, 'Retry after failed ensureSurfaceWorld must succeed once ActionLock is released');
+    assert.equal(h.menu.titleOpen, false, 'Retry must hide title and enter expedition');
+    assert.equal(attempts, 2, 'Expected exactly 2 ensureSurfaceWorld attempts');
+  }
+
+  console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch/surface-world callbacks guarded by action generation and post-await state');
 }
 
 // 10. Atomic exterior readiness gate: post-publish sync throw rolls back readiness, disposes newly

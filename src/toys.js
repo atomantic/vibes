@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp } from './util.js';
-import { ORBIT } from './worldData.js';
+import { ORBIT, SYNTH_CHANNELS } from './worldData.js';
 import { ROOM } from './room.js';
 import { circuitMedal } from './circuitMedal.js';
 
@@ -583,13 +583,7 @@ export class HarmonicFinale {
 // =============================================================================
 // 4. PLAYABLE CRYSTAL HARMONIC SYNTHESIZER & SIGNAL CALIBRATION GAME (4 ROUNDS)
 // =============================================================================
-export const SYNTH_CHANNELS = [
-  { idx: 0, key: '1', hz: 349.23, label: '349 Hz', name: 'Rose Selenite', color: '#ff9bc8' },
-  { idx: 1, key: '2', hz: 412.0, label: '412 Hz', name: 'Lilac Quartz', color: '#d4a6ff' },
-  { idx: 2, key: '3', hz: 528.0, label: '528 Hz', name: 'Cyan Beryl', color: '#7fe3c8' },
-  { idx: 3, key: '4', hz: 659.25, label: '659 Hz', name: 'Fulgurite', color: '#8ef4ff' },
-  { idx: 4, key: '5', hz: 784.0, label: '784 Hz', name: 'Choir Spire', color: '#f5d27a' },
-];
+export { SYNTH_CHANNELS };
 
 // Named rounds: each is a pad-index sequence the player must repeat back. The
 // final Overdrive round is deliberately scrambled (no sequential runs) so it

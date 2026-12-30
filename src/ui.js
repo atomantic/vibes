@@ -1,6 +1,5 @@
 import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
-import { STAR_SYSTEMS } from './worldData.js';
-import { SYNTH_CHANNELS } from './toys.js';
+import { STAR_SYSTEMS, SYNTH_CHANNELS } from './worldData.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';

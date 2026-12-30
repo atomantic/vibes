@@ -1495,6 +1495,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   check('lifecycle: a jump-pad deployed on a mesa summit sits on it and launches',
     summit.deployed && Math.abs(summit.y - summit.top) < 0.01 && summit.rise > 5, JSON.stringify(summit));
   await boot();
+  await ev('window.__lilac.ensureSurfaceWorld?.().then(() => true)');
   const reloadedPad = await ev(`(() => {
     const pad = window.__lilac.baseBuild.items.find((o) => o.kind === 'jumppad');
     return pad && { y: pad.pos.y, top: window.__lilac.outside.mesaTop(pad.pos.x, pad.pos.z) };
