@@ -1010,9 +1010,10 @@ function tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markEx
     return true;
   }
 
-  const scopeSlices = declKind === 'var'
-    ? [code.slice(scope.start, declStart), code.slice(matchEnd, scope.end)]
-    : [code.slice(matchEnd, scope.end)];
+  const scopeSlices = [
+    code.slice(scope.start, declStart),
+    code.slice(matchEnd, scope.end),
+  ];
   const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(ident)}(?![\\w$])`, 'g');
   const props = [];
   let allResolved = true;

@@ -2053,4 +2053,65 @@ await withFixture(
   },
 );
 
+// Pre-declaration lexical closure capture for `const` dynamic import bindings must record
+// referenced exports captured before initialization and still flag dead exports.
+await withFixture(
+  {
+    'src/fixture.js': 'export const inside = 1;\nexport const outside = 2;\nexport const unused = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runConstCapture() {',
+      '  const get = () => m.inside;',
+      "  const m = await import('../src/fixture.js');",
+      '  return get() + m.outside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 unreferenced export error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('src/fixture.js') && errs[0].includes('unreferenced export "unused"'), errs[0]);
+  },
+);
+
+// Pre-declaration lexical closure capture for `let` dynamic import bindings must record
+// referenced exports captured before initialization and still flag dead exports.
+await withFixture(
+  {
+    'src/fixture.js': 'export const inside = 1;\nexport const outside = 2;\nexport const unused = 3;\n',
+    'test/consumer.mjs': [
+      'export async function runLetCapture() {',
+      '  const get = () => m.inside;',
+      "  let m = await import('../src/fixture.js');",
+      '  return get() + m.outside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 unreferenced export error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('src/fixture.js') && errs[0].includes('unreferenced export "unused"'), errs[0]);
+  },
+);
+
+// Escaping pre-declaration lexical closure capture (`() => m`) must fall back conservatively to wildcard.
+await withFixture(
+  {
+    'src/fixture.js': 'export const inside = 1;\nexport const outside = 2;\n',
+    'test/consumer.mjs': [
+      'export async function runEscapedCapture() {',
+      '  const get = () => m;',
+      "  const m = await import('../src/fixture.js');",
+      '  return get().inside;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for escaping pre-declaration capture, got:\n${errs.join('\n')}`);
+  },
+);
+
 console.log('check.mjs static checker tests ok');
