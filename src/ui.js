@@ -1993,7 +1993,8 @@ export class UI {
 
   // A ring under the finger that just used something.
   tapRing(x, y) {
-    const ring = this._ring ??= document.body.appendChild(Object.assign(document.createElement('i'), { className: 'tap-ring' }));
+    const host = this.$('app') || document.body;
+    const ring = this._ring ??= host.appendChild(Object.assign(document.createElement('i'), { className: 'tap-ring' }));
     ring.style.left = `${x}px`;
     ring.style.top = `${y}px`;
     ring.classList.remove('on');
@@ -2480,6 +2481,7 @@ export class UI {
       if (this.photoFilterBtn) this.photoFilterBtn.textContent = 'FILTER: STANDARD';
       this.handlers.onPhotoStudio?.('reset', 0);
     }
+    this.handlers.onPhotoMode?.(this.photoMode);
   }
 
   showPhotoStatus(message, opts) {

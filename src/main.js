@@ -272,11 +272,13 @@ function showFault(title, err, message) {
   const detail = formatDiagnostics(err);
   if (ui) ui.fault(title, detail, message);
   else showFaultOverlay(title, detail, message);
+  syncBuildHud();
 }
 
 function clearFault() {
   if (ui) ui.clearFault();
   else clearFaultOverlay();
+  syncBuildHud();
 }
 
 function scheduleLoop() {
@@ -1334,6 +1336,7 @@ function startFade(teleport, readyPromise = null, { onError = null, label = '', 
   controls.frozen = true;
   controls?.resetInput();
   ui?.releaseHeldTouch();
+  syncBuildHud();
 }
 
 const STARCATCH_ACTION = { label: 'STARCATCH', run: () => catchMeteor() };
@@ -1713,10 +1716,19 @@ async function ensureBaseBuild() {
   }
   return baseBuildLoader();
 }
+function isWorldHudSuppressed() {
+  return Boolean(
+    faulted
+    || fade
+    || menu?.open
+    || ui?.hasOpenModal?.()
+    || ui?.photoMode,
+  );
+}
 function syncBuildHud() {
   const hud = document.getElementById('buildHud');
   if (!hud) return;
-  if (!buildMode?.active) {
+  if (!buildMode?.active || isWorldHudSuppressed()) {
     hud.hidden = true;
     return;
   }
@@ -5218,6 +5230,7 @@ async function buildExpeditionWorld() {
         controls.frozen = open;
         if (open) controls.resetInput();
       }
+      syncBuildHud();
     },
     onPanel: (open) => {
       if (open && document.pointerLockElement === canvas) document.exitPointerLock?.();
@@ -5225,7 +5238,9 @@ async function buildExpeditionWorld() {
         controls.frozen = open || ui.hasOpenModal();
         if (open) controls.resetInput();
       }
+      syncBuildHud();
     },
+    onPhotoMode: () => syncBuildHud(),
     onRefreshHub: () => syncSkills(),
     onOpenPause: () => { if (!fade) setPaused(true); },
     onCheckAudio: () => ensureAudioAvailable(sound, onAudioUnavailable),
@@ -6114,7 +6129,7 @@ async function build() {
     onPhoto: () => { menu.showPause(false); ui?.togglePhotoMode(true); },
     onBay: () => { menu.showPause(false); canvas.focus(); goTo('bay'); },
     onTitle: () => { menu.showPause(false); openTitle(); },
-    onChange: () => ui?._notifyModal(),
+    onChange: () => { ui?._notifyModal(); syncBuildHud(); },
   });
   storage.subscribe(({ status }) => {
     menu?.setStorageStatus(status);
@@ -7266,7 +7281,7 @@ function updateSurface(dt, t) {
     });
     const ehud = document.getElementById('encounterHud');
     if (ehud) {
-      const est = !controls.frozen && !ui.photoMode && !fade && (controls.mode === 'walk' || controls.mode === 'drive') ? encounters.getHudState(camera) : null;
+      const est = !controls.frozen && !isWorldHudSuppressed() && (controls.mode === 'walk' || controls.mode === 'drive') ? encounters.getHudState(camera) : null;
       ehud.hidden = !est || !outEnc;
       if (est && outEnc) {
         if (ehud.textContent !== est.label) ehud.textContent = est.label;
@@ -7411,6 +7426,7 @@ function stepSimulation(dt, fadeDt, t) {
         fade = null;
         ui?.hideTransition?.();
         controls.frozen = ui.hasOpenModal();
+        syncBuildHud();
       }
     }
   }

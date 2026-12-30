@@ -51,6 +51,20 @@
   --focus-ring: 2px solid var(--cyan);
   --focus-offset: 2px;
 
+  /* Z-index layers (base HUD < world HUD < interactive HUD < photo < menus < modals < transitions < faults) */
+  --z-hud-base: 4;
+  --z-hud-world: 5;
+  --z-hud-interactive: 8;
+  --z-photo: 9;
+  --z-menu-title: 10;
+  --z-loading: 11;
+  --z-flight: 12;
+  --z-menu-pause: 13;
+  --z-modal: 15;
+  --z-modal-hub: 16;
+  --z-transition: 18;
+  --z-fault: 20;
+
   /* Legacy aliases mapped to unified palette */
   --bg: var(--surface-0);
   --panel: var(--surface-1);
@@ -120,12 +134,16 @@ body.photo-mode .boss-bar,
 body.photo-mode .weather-pill,
 body.photo-mode .hud-dismiss,
 body.photo-mode .coach,
-body.photo-mode .fps {
+body.photo-mode .fps,
+body.photo-mode .build-hud,
+body.photo-mode .encounter-hud,
+body.photo-mode .dmg-pop.world-pop,
+body.photo-mode .tap-ring {
   opacity: 0 !important;
   pointer-events: none !important;
 }
 /* The buttons in these hidden groups also leave the Tab order (opacity alone does not). */
-body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, .touch-cluster, .touch-utility, .toolbelt, .toast, .caption, .zone-banner, .boss-bar, .weather-pill, .style-feed, .title-card) {
+body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, .touch-cluster, .touch-utility, .toolbelt, .toast, .caption, .zone-banner, .boss-bar, .weather-pill, .style-feed, .title-card, .build-hud, .encounter-hud, .dmg-pop.world-pop, .tap-ring) {
   visibility: hidden;
 }
 
@@ -306,7 +324,7 @@ body:has(.title-card.show) .nav-markers { opacity: 0; }
 
 /* Under the finger, when a tap has used something */
 .tap-ring {
-  position: fixed; z-index: 30; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%;
+  position: fixed; z-index: var(--z-hud-interactive); width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%;
   border: 2px solid var(--cyan); opacity: 0; pointer-events: none;
 }
 .tap-ring.on { animation: tap-ring 0.42s ease-out; }
@@ -426,7 +444,7 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
 
 /* Full-Screen AAA Command Hub, Character Skills Tree & Settings */
 .panel.cmd-hub {
-  position: fixed; inset: 0; width: 100%; height: 100%; z-index: 16;
+  position: fixed; inset: 0; width: 100%; height: 100%; z-index: var(--z-modal-hub);
   background: radial-gradient(circle at 20% 10%, rgba(74, 48, 122, 0.24), var(--modal-backdrop) 55%);
   backdrop-filter: blur(16px);
   display: flex; align-items: stretch; justify-content: center;
@@ -1023,7 +1041,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
   position: fixed; inset: 0; display: grid; place-items: safe center;
   padding: max(20px, var(--st)) max(20px, var(--sr)) max(20px, var(--sb)) max(20px, var(--sl));
   overflow-y: auto; overscroll-behavior: contain;
-  background: var(--modal-backdrop); backdrop-filter: blur(12px); z-index: 15;
+  background: var(--modal-backdrop); backdrop-filter: blur(12px); z-index: var(--z-modal);
 }
 .codex-modal[hidden] { display: none; }
 .codex-card {
@@ -1313,7 +1331,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 .joystick .knob { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; border-radius: 50%; background: rgba(217,196,239,0.8); transform: translate(-50%, -50%); }
 
 .loading {
-  position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: var(--bg); z-index: 10;
+  position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: var(--bg); z-index: var(--z-loading);
   transition: opacity 600ms ease; letter-spacing: 0.2em; font-size: 13px;
 }
 .loading.done { opacity: 0; pointer-events: none; }
@@ -1324,7 +1342,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-radius: 
 
 .transition-overlay {
   position: absolute; inset: 0; display: grid; place-items: center; padding: 24px;
-  background: rgba(11, 10, 14, 0.72); z-index: 18; pointer-events: none;
+  background: rgba(11, 10, 14, 0.72); z-index: var(--z-transition); pointer-events: none;
 }
 .transition-overlay[hidden] { display: none; }
 .transition-card {
@@ -1415,13 +1433,13 @@ kbd[hidden] { display: none; }
 .touch-pill.build { border-color: rgba(155, 212, 232, 0.88); color: #c4ecff; }
 .touch-pill.frag { border-color: rgba(255, 178, 89, 0.88); color: #ffd48a; }
 .touch-pill.frame { border-color: rgba(212, 155, 255, 0.88); color: #e2beff; }
-.dmg-pop.world-pop { position: fixed; z-index: 25; pointer-events: none; transform: translate(-50%, -50%); animation: dmgWorldFloat 0.7s ease-out forwards; text-shadow: 0 2px 0 #161024, 0 0 8px rgba(0, 0, 0, 0.65); font-weight: 800; font-size: 1.05rem; }
+.dmg-pop.world-pop { position: fixed; z-index: var(--z-hud-world); pointer-events: none; transform: translate(-50%, -50%); animation: dmgWorldFloat 0.7s ease-out forwards; text-shadow: 0 2px 0 #161024, 0 0 8px rgba(0, 0, 0, 0.65); font-weight: 800; font-size: 1.05rem; }
 .dmg-pop.el-solar { color: #ffaa4d; }
 .dmg-pop.el-cryo { color: #8ef4ff; }
 .dmg-pop.el-void { color: #d49bff; }
 .dmg-pop.el-arc { color: #7ef6ff; }
 @keyframes dmgWorldFloat { from { opacity: 1; transform: translate(-50%, -50%) scale(1.22); } to { opacity: 0; transform: translate(-50%, -145%) scale(0.88); } }
-.build-hud { position: fixed; left: 50%; bottom: max(74px, calc(env(safe-area-inset-bottom) + 64px)); transform: translateX(-50%); z-index: 32; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 14px; border-radius: 14px; background: rgba(22, 16, 36, 0.88); border: 1px solid rgba(126, 246, 255, 0.55); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); max-width: min(94vw, 680px); }
+.build-hud { position: fixed; left: 50%; bottom: max(74px, calc(env(safe-area-inset-bottom) + 64px)); transform: translateX(-50%); z-index: var(--z-hud-interactive); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 14px; border-radius: 14px; background: rgba(22, 16, 36, 0.88); border: 1px solid rgba(126, 246, 255, 0.55); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); max-width: min(94vw, 680px); }
 .build-hud[hidden], .encounter-hud[hidden] { display: none; }
 .build-meta { display: flex; align-items: center; gap: 10px; font-size: 0.78rem; color: #ece6fa; letter-spacing: 0.04em; text-transform: uppercase; }
 .build-meta strong { color: #8ef4ff; font-size: 0.84rem; }
@@ -1431,7 +1449,7 @@ kbd[hidden] { display: none; }
 .build-btn kbd { padding: 1px 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.36); border: 1px solid rgba(255, 255, 255, 0.22); color: var(--cyan); font: 600 9.5px/1.2 var(--font-mono); }
 .build-btn.primary { border-color: #7ef6ff; background: rgba(40, 148, 166, 0.82); color: #fff; }
 .build-btn.danger { border-color: #ff6b7a; background: rgba(152, 42, 58, 0.82); color: #fff; }
-.encounter-hud { position: fixed; top: calc(var(--st) + 86px); left: 50%; transform: translateX(-50%); z-index: 22; padding: 6px 14px; border-radius: 999px; background: rgba(42, 16, 30, 0.84); border: 1px solid rgba(255, 107, 122, 0.82); color: #ffe0e4; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
+.encounter-hud { position: fixed; top: calc(var(--st) + 86px); left: 50%; transform: translateX(-50%); z-index: var(--z-hud-world); padding: 6px 14px; border-radius: 999px; background: rgba(42, 16, 30, 0.84); border: 1px solid rgba(255, 107, 122, 0.82); color: #ffe0e4; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
 /* In a raid the warning replaces the arrival banner. Leave the compass
    available unless its slot is needed on small screens or during a boss. */
 #app:has(.encounter-hud:not([hidden])) .zone-banner { visibility: hidden; }
@@ -1570,22 +1588,27 @@ kbd[hidden] { display: none; }
 .touch-cluster .down:not([hidden]) ~ .action { grid-column: 1; grid-row: 1; }
 
 .panel:not([hidden]) ~ .touch-cluster,
-.panel:not([hidden]) ~ .touch-utility {
+.panel:not([hidden]) ~ .touch-utility,
+.panel:not([hidden]) ~ .build-hud,
+.panel:not([hidden]) ~ .encounter-hud,
+.codex-modal:not([hidden]) ~ .build-hud,
+.codex-modal:not([hidden]) ~ .encounter-hud {
   opacity: 0 !important;
   pointer-events: none !important;
   visibility: hidden;
 }
-body:has(.fault:not([hidden])) :is(.touch-cluster, .touch-utility) {
+body:has(.fault:not([hidden])) :is(.touch-cluster, .touch-utility),
+body:has(.fault:not([hidden])) :is(.build-hud, .encounter-hud, .dmg-pop.world-pop, .tap-ring) {
   display: none;
 }
 
-.bottom-left-hud { position: absolute; left: 16px; bottom: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; z-index: 4; }
-.hud { position: relative; font-size: 11px; letter-spacing: 0.16em; color: var(--cyan); background: rgba(11,10,14,0.78); padding: 6px 11px; border: 1px solid rgba(142,244,255,0.32); border-radius: 6px; z-index: 4; pointer-events: none; font-variant-numeric: tabular-nums; backdrop-filter: blur(6px); }
+.bottom-left-hud { position: absolute; left: 16px; bottom: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; z-index: var(--z-hud-base); }
+.hud { position: relative; font-size: 11px; letter-spacing: 0.16em; color: var(--cyan); background: rgba(11,10,14,0.78); padding: 6px 11px; border: 1px solid rgba(142,244,255,0.32); border-radius: 6px; z-index: var(--z-hud-base); pointer-events: none; font-variant-numeric: tabular-nums; backdrop-filter: blur(6px); }
 .hud[hidden] { display: none; }
 
 .fault {
   position: absolute; inset: 0; display: grid; place-items: center; padding: 20px;
-  background: rgba(11, 10, 14, 0.94); z-index: 20; user-select: text; -webkit-user-select: text;
+  background: rgba(11, 10, 14, 0.94); z-index: var(--z-fault); user-select: text; -webkit-user-select: text;
 }
 .fault[hidden] { display: none; }
 .fault-card {
@@ -1614,6 +1637,10 @@ body.title-open .touch-btn,
 body.title-open .touch-pill,
 body.title-open .touch-cluster,
 body.title-open .touch-utility,
+body.title-open .build-hud,
+body.title-open .encounter-hud,
+body.title-open .dmg-pop.world-pop,
+body.title-open .tap-ring,
 body.title-open .joystick,
 body.title-open .zone-banner,
 body.title-open .toast,
@@ -1622,7 +1649,7 @@ body.title-open .fps {
   pointer-events: none !important;
 }
 .title-screen {
-  position: absolute; inset: 0; z-index: 9; display: flex; align-items: center;
+  position: absolute; inset: 0; z-index: var(--z-menu-title); display: flex; align-items: center;
   background: linear-gradient(90deg, rgba(11, 9, 20, 0.92), rgba(19, 17, 34, 0.68) 32%, transparent 65%),
     linear-gradient(0deg, rgba(11, 9, 20, 0.72), transparent 26%);
   animation: menu-in 500ms ease both; overflow: auto;
@@ -1887,7 +1914,7 @@ body.title-open .fps {
 }
 .menu-btn:hover .menu-kbd { border-color: rgba(142, 244, 255, 0.4); color: var(--cyan); }
 .pause-menu {
-  position: absolute; inset: 0; z-index: 13; display: grid; place-items: center; padding: 20px;
+  position: absolute; inset: 0; z-index: var(--z-menu-pause); display: grid; place-items: center; padding: 20px;
   background: radial-gradient(circle at 18% 12%, rgba(92, 56, 152, 0.24), var(--modal-backdrop) 58%);
   backdrop-filter: blur(12px);
   animation: menu-in 180ms ease both; overflow-y: auto;
@@ -2063,7 +2090,7 @@ body.photo-mode #app::after, body.title-open #app::after { opacity: 0; }
 
 /* Photo Capture strip — visible only in Photo Mode */
 .photo-capture {
-  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 9;
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: var(--z-photo);
   display: flex; align-items: center; gap: 10px;
   background: rgba(11, 10, 14, 0.82); backdrop-filter: blur(10px);
   border: 1px solid rgba(142, 244, 255, 0.38); border-radius: 999px;
@@ -2136,7 +2163,7 @@ body.photo-mode .photo-capture { opacity: 1; pointer-events: auto; visibility: v
 body.title-open #app > :not(#titleScreen, #flight, #scene, #fault, #loading, #transitionOverlay) { visibility:hidden; }
 body.arcade-station #app > :not(#flight, #scene, #fault, #loading, #toast) { opacity:0; pointer-events:none; transition:opacity 180ms ease; }
 body.racing #titleScreen { display:none; }
-.flight { position:absolute; inset:0; z-index:12; color:#fff9eb; touch-action:none; user-select:none; }
+.flight { position:absolute; inset:0; z-index:var(--z-flight); color:#fff9eb; touch-action:none; user-select:none; }
 .flight [hidden] { display:none; }
 .flight .course-card[hidden], .flight #courses > li[hidden] { display:none; }
 
@@ -2237,8 +2264,15 @@ body.racing #titleScreen { display:none; }
 #targets .active { background:var(--metal); color:#19132d; }
 #targets .active::before { content:'★ '; }
 #medalNote { margin:8px 0; font:600 15px/1.4 system-ui,sans-serif; }
+.report-twist {
+  display:flex; align-items:flex-start; gap:10px; margin:8px 0 4px; padding:9px 11px;
+  background:#141232e6; border-left:3px solid #fffad9; border-radius:4px;
+  font:500 13px/1.45 system-ui,sans-serif; color:#f4ecff; text-wrap:pretty;
+}
+.report-twist[hidden] { display:none; }
+.report-twist .cc-twist { flex-shrink:0; margin-top:2px; }
 /* Course picker: a filterable grid of preview cards. */
-.race-menu.picking { background:linear-gradient(90deg,#100d2ff7,#170e36e6 55%,#170e36b8); }
+.race-menu.picking { background:linear-gradient(90deg,#100d2ff7,#170e36e6 55%,#170e36b8); scroll-padding-top:var(--picker-rule-clearance,0px); }
 .race-menu.picking > * { width:min(1240px,100%); }
 .race-menu.picking .title-kicker { margin-top:0; }
 .race-menu.picking h2 { font-size:clamp(30px,3.6vw,56px); }
@@ -2250,6 +2284,15 @@ body.racing #titleScreen { display:none; }
 #progress b { font:italic 900 22px system-ui,sans-serif; color:#fff9eb; letter-spacing:-.02em; }
 #progress span:first-child b { color:#ffda73; }
 #filters { display:grid; gap:6px; }
+.picker-rule {
+  position:sticky; top:0; z-index:3;
+  display:flex; align-items:flex-start; gap:10px; padding:8px 12px;
+  background:#141232f5; border-left:3px solid #fffad9; border-radius:4px;
+  box-shadow:0 6px 18px #0a071bcc;
+  font:500 13px/1.45 system-ui,sans-serif; color:#f4ecff; text-wrap:pretty;
+}
+.picker-rule[hidden] { display:none; }
+.picker-rule .cc-twist { flex-shrink:0; margin-top:2px; }
 .filter-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .filter-row small { width:84px; font:bold 10px monospace; letter-spacing:.14em; text-transform:uppercase; color:#ffc197; }
 .flight .chip { padding:5px 11px; border:1px solid #eadbff44; border-radius:99px; background:#181437cf; font:600 13px system-ui,sans-serif; }
@@ -2314,7 +2357,13 @@ body.racing #titleScreen { display:none; }
 .twist-gauge b { font:italic 900 20px system-ui,sans-serif; color:var(--tg-accent); }
 .twist-gauge b:empty { display:none; }
 .fuel.fumes #fuel { background:#ffb35c; box-shadow:0 0 9px #ff9c4a; }
-#twistTip { position:absolute; left:50%; top:33%; transform:translateX(-50%); width:min(90vw,520px); text-align:center; font:600 16px/1.4 system-ui,sans-serif; color:#fffad9; }
+#twistTip {
+  position:absolute; left:50%; bottom:calc(6% + 14px + var(--sb)); transform:translateX(-50%);
+  width:max-content; max-width:min(calc(100vw - 580px),480px);
+  padding:6px 12px; background:#141232cc; border-left:3px solid #fffad9;
+  text-align:center; font:600 14px/1.35 system-ui,sans-serif; color:#fffad9; text-wrap:balance;
+}
+#twistTip:empty { display:none; }
 .flight-actions { display:flex; justify-content:space-between; margin:8px 0 auto; }
 .flight .back { font:600 15px system-ui,sans-serif; text-align:left; padding:8px 0; }
 .flight .back:disabled { opacity: 0.48; cursor: not-allowed; pointer-events: none; }
@@ -2340,11 +2389,13 @@ body.racing #titleScreen { display:none; }
 }
 #cue, #bearing { position:absolute; transform:translate(-50%,-50%); left:50%; top:23%; color:#fffad9; text-align:center; white-space:nowrap; font:italic 950 clamp(22px,3vw,46px)/1 system-ui,sans-serif; }
 #bearing { color:#70ffff; transform-origin:center; font-size:26px; }
+@media (max-width:900px) {
+  #twistTip { bottom:calc(6% + 96px + var(--sb)); max-width:min(calc(100vw - 32px),460px); font-size:13px; }
+}
 /* Narrow viewports: twist gauges drop to their own row under timing/gate-count/pause so nothing overlaps (#244). */
 @media (max-width:720px) {
   .telemetry .twist-gauge { top:calc(5% + 76px); }
   #cue, #bearing { top:29%; }
-  #twistTip { top:39%; }
 }
 @media (aspect-ratio < 1) {
   .race-menu { background:#100c31bd; }
@@ -2388,6 +2439,7 @@ body.racing #titleScreen { display:none; }
   #targets b { display:inline; margin-left:4px; font-size:16px; }
   #medalNote { margin:4px 0; font-size:14px; }
   #courses { gap:6px; }
+  .picker-rule { padding:5px 10px; gap:8px; font-size:12px; line-height:1.35; }
   .race-menu.picking .title-kicker, .race-menu.picking #summary { display:none; }
 }
 @media (max-width: 620px) {

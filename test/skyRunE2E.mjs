@@ -411,6 +411,162 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
       && burnCoarse.burnActive && burnCoarse.burnReleased,
     JSON.stringify(burnCoarse));
 
+  // 8. Twist tip lower HUD pill timing, Pause rule display, and picker rule strip.
+  const twistRules = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const tipEl = document.getElementById('twistTip');
+    const reportEl = document.getElementById('reportTwist');
+    const pickerRuleEl = document.getElementById('pickerRule');
+    const slipIdx = sr.cards.findIndex((c) => c.twist === 'slipstream');
+    const classicIdx = sr.cards.findIndex((c) => c.twist === 'classic');
+
+    // Picker: focusing a non-classic card shows its full blurb in #pickerRule.
+    sr.show('select');
+    sr.cards[slipIdx].card.focus();
+    const cardRuleText = pickerRuleEl.textContent;
+    const cardRuleVisible = !pickerRuleEl.hidden;
+
+    // Picker: choosing a Style filter updates #pickerRule even without card focus.
+    const galeChip = document.querySelector('#filters [aria-label="Style"] .chip[data-value="gale"]');
+    galeChip.click();
+    const filterRuleText = pickerRuleEl.textContent;
+    document.getElementById('clearFilters').click();
+
+    // Classic course leaves #twistTip empty and hides #reportTwist on Pause.
+    sr.start(classicIdx);
+    const classicTip = tipEl.textContent;
+    sr.pause();
+    const classicReportHidden = reportEl.hidden;
+
+    // Non-classic course shows twist.tip during countdown, clears after 0.5s, and shows full blurb on Pause.
+    sr.start(slipIdx);
+    const launchTip = tipEl.textContent;
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    for (let i = 0; i < 18; i++) sr.fly(1 / 60); // ~0.3s elapsed
+    const tipAt03 = tipEl.textContent;
+    for (let i = 0; i < 20; i++) sr.fly(1 / 60); // >0.5s elapsed
+    const tipAfter05 = tipEl.textContent;
+    sr.pause();
+    const pauseReportVisible = !reportEl.hidden;
+    const pauseReportText = reportEl.textContent;
+    sr.show('select');
+    return {
+      cardRuleVisible, cardRuleText, filterRuleText,
+      classicTip, classicReportHidden,
+      launchTip, tipAt03, tipAfter05,
+      pauseReportVisible, pauseReportText,
+    };
+  })()`);
+  check('Sky Run: picker rule strip displays full blurb on card focus and Style filter',
+    twistRules.cardRuleVisible
+      && twistRules.cardRuleText.includes(TWISTS.slipstream.name)
+      && twistRules.cardRuleText.includes(TWISTS.slipstream.blurb)
+      && twistRules.filterRuleText.includes(TWISTS.gale.blurb),
+    JSON.stringify({ card: twistRules.cardRuleText.slice(0, 60), filter: twistRules.filterRuleText.slice(0, 60) }));
+  check('Sky Run: #twistTip shows concise tip at launch, clears after 0.5s, and stays empty on Classic',
+    twistRules.classicTip === ''
+      && twistRules.launchTip === TWISTS.slipstream.tip
+      && twistRules.tipAt03 === TWISTS.slipstream.tip
+      && twistRules.tipAfter05 === '',
+    JSON.stringify({ classicTip: twistRules.classicTip, launchTip: twistRules.launchTip, tipAfter05: twistRules.tipAfter05 }));
+  check('Sky Run: Pause report displays active twist badge and full blurb for non-classic courses',
+    twistRules.classicReportHidden
+      && twistRules.pauseReportVisible
+      && twistRules.pauseReportText.includes(TWISTS.slipstream.name)
+      && twistRules.pauseReportText.includes(TWISTS.slipstream.blurb),
+    twistRules.pauseReportText.slice(0, 80));
+
+  // 9. Reverse keyboard/gamepad navigation keeps every focused course card clear of sticky #pickerRule.
+  const reverseNavReports = [];
+  for (const vp of [
+    { name: '390x844', width: 390, height: 844 },
+    { name: '844x390', width: 844, height: 390 },
+    { name: '568x320', width: 568, height: 320 },
+  ]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: vp.width, height: vp.height, deviceScaleFactor: 2, mobile: true,
+    });
+    const res = await ev(`(() => {
+      const sr = window.__lilac.skyRun;
+      const panel = sr.panel;
+      const ruleEl = document.getElementById('pickerRule');
+      sr.show('select');
+      if (!document.getElementById('clearFilters').hidden) document.getElementById('clearFilters').click();
+      const total = sr.cards.length;
+      const measure = (label) => {
+        const el = document.activeElement;
+        const c = el.getBoundingClientRect();
+        const r = ruleEl.getBoundingClientRect();
+        const p = panel.getBoundingClientRect();
+        const overlapY = ruleEl.hidden ? 0 : Math.max(0, Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top));
+        const occludedPct = c.height > 0 ? (overlapY / c.height) * 100 : 0;
+        const clippedTop = c.top < p.top - 1;
+        return { label, occludedPct, clippedTop, cardTop: Math.round(c.top), ruleBottom: Math.round(r.bottom) };
+      };
+      // Walk all 65 cards in reverse via focusStep(-1).
+      sr.cards[total - 1].card.focus();
+      let stepVisited = 1;
+      let worst = measure(sr.cards[total - 1].course.name);
+      let occludedCount = worst.occludedPct > 0 ? 1 : 0;
+      let clippedCount = worst.clippedTop ? 1 : 0;
+      for (let idx = total - 2; idx >= 0; idx--) {
+        sr.focusStep(-1);
+        const m = measure(sr.cards[idx].course.name);
+        if (document.activeElement === sr.cards[idx].card) stepVisited++;
+        if (m.occludedPct > 0) occludedCount++;
+        if (m.clippedTop) clippedCount++;
+        if (m.occludedPct > worst.occludedPct) worst = m;
+      }
+      // Walk up every column from the bottom using ArrowUp keydown events.
+      const upSeen = new Set();
+      for (const startIdx of [total - 1, total - 2, total - 3]) {
+        sr.cards[startIdx].card.focus();
+        upSeen.add(sr.cards[startIdx].card);
+        for (let i = 0; i < total; i++) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowUp', bubbles: true }));
+          const active = document.activeElement;
+          if (!active?.classList?.contains('course-card')) break;
+          upSeen.add(active);
+          const m = measure('up:' + active.textContent.slice(0, 24));
+          if (m.occludedPct > 0) occludedCount++;
+          if (m.clippedTop) clippedCount++;
+          if (m.occludedPct > worst.occludedPct) worst = m;
+        }
+      }
+      return { total, stepVisited, upVisited: upSeen.size, occludedCount, clippedCount, worst };
+    })()`);
+    // Also verify native browser Shift+Tab reverse focus at each viewport.
+    await ev(`(() => {
+      const sr = window.__lilac.skyRun;
+      sr.cards[sr.cards.length - 1].card.focus();
+    })()`);
+    let shiftTabVisited = 0;
+    let shiftTabOccluded = 0;
+    for (let i = 0; i < 16; i++) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      const st = await ev(`(() => {
+        const el = document.activeElement;
+        const ruleEl = document.getElementById('pickerRule');
+        if (!el?.classList?.contains('course-card')) return { isCard: false, ov: 0 };
+        if (ruleEl.hidden) return { isCard: true, ov: 0 };
+        const c = el.getBoundingClientRect();
+        const r = ruleEl.getBoundingClientRect();
+        return { isCard: true, ov: Math.max(0, Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top)) };
+      })()`);
+      if (st.isCard) shiftTabVisited++;
+      if (st.ov > 0) shiftTabOccluded++;
+    }
+    reverseNavReports.push({ vp: vp.name, ...res, shiftTabVisited, shiftTabOccluded });
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  for (const r of reverseNavReports) {
+    check(`Sky Run: reverse keyboard navigation at ${r.vp} keeps all focused cards clear of sticky #pickerRule`,
+      r.stepVisited === r.total && r.upVisited === r.total && r.shiftTabVisited === 16
+        && r.occludedCount === 0 && r.clippedCount === 0 && r.shiftTabOccluded === 0,
+      JSON.stringify(r));
+  }
+
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };
 }

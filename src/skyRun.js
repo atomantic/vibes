@@ -449,11 +449,37 @@ export class SkyRun {
     this._observedCards = new Set();
     this._previewBatchHandle = null;
     this._cardByEl = new Map();
+    this._ruleTwist = null;
+    this._pickerRuleKey = null;
+    this._pointerFocusing = false;
+    this._pickerRuleObserver = null;
+    const coursesEl = $('courses');
+    if (typeof coursesEl?.addEventListener === 'function') {
+      coursesEl.addEventListener('pointerdown', () => { this._pointerFocusing = true; }, true);
+      const clearPointerFocus = () => { this._pointerFocusing = false; };
+      window.addEventListener('pointerup', clearPointerFocus, true);
+      window.addEventListener('pointercancel', clearPointerFocus, true);
+    }
+    const pickerRuleEl = $('pickerRule');
+    if (pickerRuleEl && typeof ResizeObserver === 'function') {
+      this._pickerRuleObserver = new ResizeObserver(() => this.syncPickerRuleClearance());
+      this._pickerRuleObserver.observe(pickerRuleEl);
+    }
     this.cards = COURSES.map((course, i) => {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'course-card';
+      const twistKey = course.twist ?? 'classic';
       card.onclick = () => this.start(i);
+      card.onfocus = () => {
+        this._ruleTwist = twistKey;
+        this.updatePickerRule(twistKey);
+        this.syncPickerRuleClearance(card);
+      };
+      card.onpointerenter = () => {
+        this._ruleTwist = twistKey;
+        this.updatePickerRule(twistKey);
+      };
       const canvas = document.createElement('canvas');
       canvas.width = 320;
       canvas.height = 150;
@@ -512,10 +538,14 @@ export class SkyRun {
         chip.onclick = () => {
           if (chip.disabled) return;
           this.filters[f.key] = value;
+          if (f.key === 'twist') this._ruleTwist = (value === 'all' || value === SPECIALTY_TWIST) ? null : value;
           if (this._filterRows.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(FILTER_KEY);
           else storage.setJSON(FILTER_KEY, this.filters);
           this.applyFilters();
         };
+        if (f.key === 'twist' && value !== 'all' && value !== SPECIALTY_TWIST) {
+          chip.onfocus = () => this.updatePickerRule(value);
+        }
         row.append(chip);
         return { chip, countEl, value };
       });
@@ -532,12 +562,63 @@ export class SkyRun {
     }
     $('clearFilters').onclick = () => {
       this._filterRows.forEach(f => { this.filters[f.key] = 'all'; });
+      this._ruleTwist = null;
       storage.removeItem(FILTER_KEY);
       this.applyFilters();
       this.cards[0].card.focus();
     };
   }
 
+  updatePickerRule(twistKey) {
+    const el = $('pickerRule');
+    if (!el) return;
+    const twist = twistKey ? TWISTS[twistKey] : null;
+    if (!twist) {
+      if (this._pickerRuleKey !== null) {
+        this._pickerRuleKey = null;
+        el.hidden = true;
+        el.replaceChildren();
+        this.syncPickerRuleClearance();
+      }
+      return;
+    }
+    if (this._pickerRuleKey === twistKey) return;
+    this._pickerRuleKey = twistKey;
+    const badge = document.createElement('i');
+    badge.className = 'cc-twist';
+    badge.dataset.twist = twistKey;
+    if (twist.group) badge.dataset.twistGroup = twist.group;
+    badge.textContent = twist.name;
+    const text = document.createElement('span');
+    text.textContent = twist.blurb;
+    el.replaceChildren(badge, text);
+    el.hidden = false;
+    this.syncPickerRuleClearance();
+  }
+
+  // Keep .race-menu's scroll-padding-top synced to the sticky #pickerRule height
+  // and scroll focused cards clear if the rule strip overlaps or grows on focus.
+  syncPickerRuleClearance(focusTarget = null) {
+    const panel = this.panel;
+    const el = $('pickerRule');
+    if (!panel?.style || typeof panel.style.setProperty !== 'function') return;
+    if (!el || el.hidden || this.mode !== 'select') {
+      panel.style.removeProperty('--picker-rule-clearance');
+      return;
+    }
+    if (typeof el.getBoundingClientRect !== 'function') return;
+    const ruleRect = el.getBoundingClientRect();
+    const clearance = ruleRect.height > 0 ? Math.ceil(ruleRect.height + 12) : 0;
+    if (clearance > 0) panel.style.setProperty('--picker-rule-clearance', `${clearance}px`);
+    else panel.style.removeProperty('--picker-rule-clearance');
+    if (!focusTarget || this._pointerFocusing || typeof focusTarget.getBoundingClientRect !== 'function') return;
+    const cardRect = focusTarget.getBoundingClientRect();
+    if (cardRect.height <= 0 || ruleRect.height <= 0) return;
+    const minTop = ruleRect.bottom + 8;
+    if (cardRect.top < minTop) {
+      panel.scrollTop = Math.max(0, panel.scrollTop - Math.ceil(minTop - cardRect.top));
+    }
+  }
   clearSavedProgress() {
     clearSkyRunData();
     this.best.fill(null);
@@ -586,6 +667,7 @@ export class SkyRun {
     for (const k in twistCounts) twistCounts[k] = 0;
 
     let shown = 0;
+    let firstVisibleTwist = null;
     for (const c of this.cards) {
       const tierOk = tierNum < 0 || c.tier === tierNum;
       const progressOk = progressFilter === 'all'
@@ -597,7 +679,10 @@ export class SkyRun {
 
       const visible = tierOk && progressOk && twistOk;
       c.item.hidden = c.card.hidden = !visible;
-      if (visible) shown++;
+      if (visible) {
+        shown++;
+        if (firstVisibleTwist === null) firstVisibleTwist = c.twist;
+      }
 
       if (progressOk && twistOk) {
         tierCounts.all++;
@@ -637,6 +722,12 @@ export class SkyRun {
     $('noMatch').hidden = shown > 0;
     const status = shown ? `Showing ${shown} of ${this.cards.length} courses` : 'No courses match these filters';
     if ($('filterStatus').textContent !== status) $('filterStatus').textContent = status;
+    const ruleTwist = (twistFilter !== 'all' && twistFilter !== SPECIALTY_TWIST)
+      ? twistFilter
+      : (this._ruleTwist && (twistFilter === 'all' || SINGLE_TWIST_SET.has(this._ruleTwist))
+        ? this._ruleTwist
+        : firstVisibleTwist);
+    this.updatePickerRule(ruleTwist);
     if (this.mode === 'select') this.syncPreviewObservation();
   }
 
@@ -957,6 +1048,24 @@ export class SkyRun {
       return cell;
     }));
     const note = $('medalNote');
+    const reportTwist = $('reportTwist');
+    if (reportTwist) {
+      if (r.twist === 'classic') {
+        reportTwist.hidden = true;
+        reportTwist.replaceChildren();
+      } else {
+        const twist = twistOf(r.course);
+        const badge = document.createElement('i');
+        badge.className = 'cc-twist';
+        badge.dataset.twist = r.twist;
+        if (twist.group) badge.dataset.twistGroup = twist.group;
+        badge.textContent = twist.name;
+        const rule = document.createElement('span');
+        rule.textContent = twist.blurb;
+        reportTwist.replaceChildren(badge, rule);
+        reportTwist.hidden = false;
+      }
+    }
     if (!r.finished) {
       note.textContent = time == null ? 'Cross the first gate to see your pace.'
         : 'Projected finish ' + formatTime(time) + (medal ? ' · ' + medal.name + ' pace' : ' · Outside medals');
@@ -1007,7 +1116,7 @@ export class SkyRun {
     this.remainder = 0;
     this.show('race');
     $('route').textContent = (this.run.course.name + (this.run.twist === 'classic' ? '' : ' · ' + twist.name)).toUpperCase();
-    $('twistTip').textContent = this.run.twist === 'classic' ? '' : twist.blurb;
+    $('twistTip').textContent = this.run.twist === 'classic' ? '' : (twist.tip ?? twist.blurb);
     this.twistUI = TWIST_UI[this.run.twist] ?? {};
     const { el, icon, label, value } = this.gauge, gauge = this.twistUI.gauge;
     if (gauge) {
@@ -1125,7 +1234,7 @@ export class SkyRun {
       else this.onRumble?.(0.15, 0.35, 65);
     }
     if (this.feedback <= 0) $('cue').textContent = '';
-    if (r.elapsed > 2.5) $('twistTip').textContent = '';
+    if (r.elapsed > .5) $('twistTip').textContent = '';
     this.updatePace();
     if (r.finished) {
       // Compare against what is stored now, so a slower finish never
