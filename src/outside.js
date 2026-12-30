@@ -346,7 +346,7 @@ function mergeFlatToonByQuadrant(group, roots, pinned, excludedMaterials, vertex
 // Bakes static, opaque, untextured emissive MeshToonMaterial meshes across
 // stationary landmarks into vertex-colored + vertex-emissive (`aEmissive`)
 // geometry partitioned into 4 spatial quadrants so frustum culling stays effective.
-function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, baseVertexMat, keepGeometries = null) {
+function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, baseVertexMat, keepGeometries = null, sharedEmissiveVertexMat = null) {
   if (!baseVertexMat) return null;
   group.updateMatrixWorld(true);
   const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
@@ -373,7 +373,7 @@ function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, ba
   }
 
   if (!bins.size) return null;
-  const emissiveVertexMat = createEmissiveVertexMaterial(baseVertexMat);
+  const emissiveVertexMat = sharedEmissiveVertexMat ?? createEmissiveVertexMaterial(baseVertexMat);
 
   for (const list of bins.values()) {
     if (list.length < 1) continue;
@@ -416,7 +416,7 @@ function mergeEmissiveToonByQuadrant(group, roots, pinned, excludedMaterials, ba
 // Collapses static ink and static meshes across landmarks into merged draw
 // calls. `parts` holds [root, movingParts] pairs; anything the API hands out
 // or animates is kept unmerged.
-function mergeLandmarks(parts, api, { group = null, mats = null, animatedMaterials = null, movingRoots = null, pendingInk = null } = {}) {
+function mergeLandmarks(parts, api, { group = null, mats = null, animatedMaterials = null, movingRoots = null, pendingInk = null, vertexEmissiveMat = null } = {}) {
   const referenced = referencedObjects(api);
   const excludedMaterials = new Set(referencedMaterials(api));
   if (animatedMaterials) {
@@ -542,7 +542,7 @@ function mergeLandmarks(parts, api, { group = null, mats = null, animatedMateria
     // 1. Bake static opaque untextured flat MeshToonMaterial meshes into 4 quadrant bins.
     mergeFlatToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries);
     // 2. Bake static opaque untextured emissive MeshToonMaterial meshes into 4 quadrant bins.
-    const emissiveVertexMat = mergeEmissiveToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries);
+    const emissiveVertexMat = mergeEmissiveToonByQuadrant(group, [group], pinned, excludedMaterials, mats?.mesaVertex, keepGeometries, vertexEmissiveMat);
     if (emissiveVertexMat) {
       excludedMaterials.add(emissiveVertexMat);
       skipMaterials.add(emissiveVertexMat);
@@ -703,14 +703,21 @@ function addRimVeil(parent, { light, color, opacity, radius, tube, segments, y }
 
 // Shared layer-1 additive billboard shader material for landmark halos,
 // one-shot mote bursts, and Starwell stars. Supports per-instance position,
-// 2D scale, RGB color, opacity, and 2D screen-space rotation in one draw call.
+// 2D scale, RGB color, opacity, and 2D screen-space rotation in one draw call,
+// while preserving SpriteMaterial's default scene fog, tone mapping, and color
+// space output.
 function createBillboardMaterial(map = moteTexture()) {
+  const uniforms = THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
+  uniforms.uMap = { value: map };
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uMap: { value: map } },
+    uniforms,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    fog: true,
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_vertex>
       attribute vec3 aOffset;
       attribute vec2 aScale;
       attribute vec3 aColor;
@@ -735,8 +742,11 @@ function createBillboardMaterial(map = moteTexture()) {
         );
         mvPosition.xy += rotated * scale;
         gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_fragment>
       uniform sampler2D uMap;
       varying vec2 vUv;
       varying vec3 vColor;
@@ -745,6 +755,9 @@ function createBillboardMaterial(map = moteTexture()) {
         if (vOpacity <= 0.0001) discard;
         vec4 tex = texture2D(uMap, vUv);
         gl_FragColor = vec4(vColor * tex.rgb, tex.a * vOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
       }`,
   });
   mat.customProgramCacheKey = () => 'outside-billboard-batch';
@@ -782,6 +795,7 @@ function createBillboardBatch(capacity, material, boundingSphere) {
   geo.setAttribute('aRotation', rotationAttr);
   geo.instanceCount = capacity;
   geo.boundingSphere = boundingSphere.clone();
+  geo.boundingBox = boundingSphere.getBoundingBox(new THREE.Box3());
   const mesh = new THREE.Mesh(geo, material);
   mesh.layers.set(1);
   mesh.userData.keepLayer = true;
@@ -887,6 +901,7 @@ function createHaloBatch(group, material, capacity = 16) {
       const cz = (minZ + maxZ) * 0.5;
       const radius = Math.hypot(maxX - cx, maxY - cy, maxZ - cz) + maxSize * 2 + 4;
       batch.geo.boundingSphere.set(new THREE.Vector3(cx, cy, cz), radius);
+      batch.geo.boundingBox = batch.geo.boundingSphere.getBoundingBox(new THREE.Box3());
     },
   };
 }
@@ -1537,6 +1552,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const addMoteBurst = (parent, opts) => createMoteBurst(parent, { ...opts, material: billboardMat });
   const instEmissiveMat = createInstancedEmissiveMaterial(mats.base, { color: 0xffffff });
   const instEmissiveDoubleMat = createInstancedEmissiveMaterial(mats.base, { color: 0xffffff, side: THREE.DoubleSide });
+  const vertexEmissiveMat = createEmissiveVertexMaterial(mats.mesaVertex);
   const _instColor = new THREE.Color();
 
   // circular curved planetary terrain cap (eliminates square flat-plane horizon in space!)
@@ -3467,6 +3483,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const tongueEmissiveAttr = attachInstanceEmissive(tongueGeo, 3);
   const tongueInst = new THREE.InstancedMesh(tongueGeo, instEmissiveMat, 3);
   tongueInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.1, 0), 2.2);
+  tongueInst.boundingBox = tongueInst.boundingSphere.getBoundingBox(new THREE.Box3());
   hearthGroup.add(tongueInst);
   const tongues = [];
   for (let i = 0; i < 3; i++) {
@@ -3649,6 +3666,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const petalEmissiveAttr = attachInstanceEmissive(petalGeo, 7);
   const petalInst = new THREE.InstancedMesh(petalGeo, instEmissiveMat, 7);
   petalInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.55, 0), 1.5);
+  petalInst.boundingBox = petalInst.boundingSphere.getBoundingBox(new THREE.Box3());
   bloom.add(petalInst);
   const petals = [];
   const petalHinges = [];
@@ -3842,6 +3860,11 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const tailEmissiveAttr = attachInstanceEmissive(tailLinkGeo, 5);
   const tailLinkInst = new THREE.InstancedMesh(tailLinkGeo, instEmissiveDoubleMat, 5);
   tailLinkInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -2.8), 3.6);
+  tailLinkInst.boundingBox = tailLinkInst.boundingSphere.getBoundingBox(new THREE.Box3());
+  // Each tail link box has bounding radius 0.288..0.319 < minOutlineRadius (0.35),
+  // so keep the batch on layer 1 (excluded from the normal/depth outline pass).
+  tailLinkInst.layers.set(1);
+  tailLinkInst.userData.keepLayer = true;
   canopyGroup.add(tailLinkInst);
   for (let i = 0; i < 5; i++) {
     const linkGroup = new THREE.Group();
@@ -4045,6 +4068,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const prismEmissiveAttr = attachInstanceEmissive(prismGeo, 7);
   const prismInst = new THREE.InstancedMesh(prismGeo, instEmissiveMat, 7);
   prismInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.72, 0), 2.4);
+  prismInst.boundingBox = prismInst.boundingSphere.getBoundingBox(new THREE.Box3());
   starwellGroup.add(prismInst);
   for (let i = 0; i < 7; i++) {
     const az = (i / 7) * Math.PI * 2 + 0.24;
@@ -4110,13 +4134,15 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     starwellHaloMat.opacity = 0.10 + starwellGlow * 0.22 + 0.045 * Math.sin(starwellTime * 7.3);
     const haloScale = 2.0 + starwellGlow * 0.55;
     starwellHalo.scale.set(haloScale, haloScale, 1);
-    for (let i = 0; i < starwellStars.length; i++) {
-      const star = starwellStars[i];
-      const op = (0.62 + 0.38 * Math.sin(starwellTime * 5.8 + star.phase)) * (0.70 + starwellGlow * 0.30);
-      star.mat.opacity = op;
-      starwellStarsBatch.setOpacity(i, op);
+    if (starwellStarsGroup.visible) {
+      for (let i = 0; i < starwellStars.length; i++) {
+        const star = starwellStars[i];
+        const op = (0.62 + 0.38 * Math.sin(starwellTime * 5.8 + star.phase)) * (0.70 + starwellGlow * 0.30);
+        star.mat.opacity = op;
+        starwellStarsBatch.setOpacity(i, op);
+      }
+      starwellStarsBatch.opacityAttr.needsUpdate = true;
     }
-    starwellStarsBatch.opacityAttr.needsUpdate = true;
     for (let i = 0; i < starwellPrisms.length; i++) {
       const prism = starwellPrisms[i];
       const phase = starwellTime * 4.4 + prism.phase;
@@ -4369,6 +4395,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const blobEmissiveAttr = attachInstanceEmissive(blobGeo, canopySpots.length);
   const blobInst = new THREE.InstancedMesh(blobGeo, instEmissiveMat, canopySpots.length);
   blobInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.4, 0), 5.0);
+  blobInst.boundingBox = blobInst.boundingSphere.getBoundingBox(new THREE.Box3());
   treeCanopy.add(blobInst);
   const canopyBlobs = [];
   for (let i = 0; i < canopySpots.length; i++) {
@@ -4515,6 +4542,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const capEmissiveAttr = attachInstanceEmissive(capGeo, 8);
   const capInst = new THREE.InstancedMesh(capGeo, instEmissiveMat, 8);
   capInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.1, 0), 3.0);
+  capInst.boundingBox = capInst.boundingSphere.getBoundingBox(new THREE.Box3());
   glowGroup.add(capInst);
   for (let i = 0; i < 8; i++) {
     const az = (i / 8) * Math.PI * 2 + 0.26;
@@ -5017,11 +5045,18 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   ];
   const armRods = new THREE.InstancedMesh(armRodGeo, armRodMat, planetSpecs.length);
   const orrerySphere = new THREE.Sphere(new THREE.Vector3(0, 2.66, 0), 2.1);
+  const orreryBox = orrerySphere.getBoundingBox(new THREE.Box3());
   armRods.boundingSphere = orrerySphere.clone();
+  armRods.boundingBox = orreryBox.clone();
   const planetGeo = new THREE.SphereGeometry(1, 14, 10);
   const planetEmissiveAttr = attachInstanceEmissive(planetGeo, planetSpecs.length);
   const orreryPlanets = new THREE.InstancedMesh(planetGeo, instEmissiveMat, planetSpecs.length);
   orreryPlanets.boundingSphere = orrerySphere.clone();
+  orreryPlanets.boundingBox = orreryBox.clone();
+  // Tiny planets (r = 0.13..0.19 < minOutlineRadius 0.35) stay on layer 1 so
+  // they render in sceneRT without picking up normal/depth outlines.
+  orreryPlanets.layers.set(1);
+  orreryPlanets.userData.keepLayer = true;
   orreryGroup.add(armRods, orreryPlanets);
   const arms = [];
   for (let i = 0; i < planetSpecs.length; i++) {
@@ -5466,28 +5501,64 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   // light down the skeleton rib by rib.
   const ribXs = [-2.10, -1.40, -0.70, 0.00, 0.70, 1.40, 2.10];
   const ribRs = [0.85, 1.12, 1.36, 1.52, 1.36, 1.12, 0.85];
-  const ribGeo = new THREE.TorusGeometry(1, 0.08, 6, 22);
-  ribGeo.rotateY(Math.PI / 2);
-  const ribEmissiveAttr = attachInstanceEmissive(ribGeo, 7);
-  const ribInst = new THREE.InstancedMesh(ribGeo, instEmissiveMat, 7);
-  ribInst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 3.8);
-  ribGroup.add(ribInst);
+  const ribGeos = [];
+  const ribRanges = [];
+  let ribVertOffset = 0;
+  const ribColor = new THREE.Color(0xd9c9a8);
   const ribs = [];
   for (let i = 0; i < 7; i++) {
-    const ribMat = createInstanceEmissiveProxy(ribEmissiveAttr, i, { isMaterial: true });
-    ribMat.setEmissive(0xf0ddb8, 0.20);
-    ribInst.setColorAt(i, _instColor.setHex(0xd9c9a8));
+    const exactGeo = new THREE.TorusGeometry(ribRs[i], 0.095, 6, 22);
+    exactGeo.rotateY(Math.PI / 2);
     const rib = new THREE.Object3D();
     rib.position.set(ribXs[i], 0, 0);
-    rib.scale.set(1, ribRs[i], ribRs[i]);
     rib.updateMatrix();
-    ribInst.setMatrixAt(i, rib.matrix);
-    queueInk(rib, ribGeo, 24, ribInkMat);
+    queueInk(rib, exactGeo, 24, ribInkMat);
     ribGroup.add(rib);
-    ribs.push({ mesh: rib, mat: ribMat });
+
+    const bakedGeo = exactGeo.clone();
+    bakedGeo.translate(ribXs[i], 0, 0);
+    const vCount = bakedGeo.attributes.position.count;
+    const colors = new Float32Array(vCount * 3);
+    for (let v = 0; v < vCount; v++) {
+      colors[v * 3] = ribColor.r;
+      colors[v * 3 + 1] = ribColor.g;
+      colors[v * 3 + 2] = ribColor.b;
+    }
+    bakedGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    ribGeos.push(bakedGeo);
+    ribRanges.push([ribVertOffset, ribVertOffset + vCount]);
+    ribVertOffset += vCount;
+    ribs.push({ mesh: rib, mat: null });
   }
-  ribInst.instanceMatrix.needsUpdate = true;
-  ribInst.instanceColor.needsUpdate = true;
+  const ribMergedGeo = mergeGeometries(ribGeos);
+  for (const g of ribGeos) g.dispose();
+  const ribEmissiveArr = new Float32Array(ribVertOffset * 3);
+  const ribEmissiveAttr = new THREE.BufferAttribute(ribEmissiveArr, 3);
+  ribEmissiveAttr.setUsage(THREE.DynamicDrawUsage);
+  ribMergedGeo.setAttribute('aEmissive', ribEmissiveAttr);
+  ribMergedGeo.computeBoundingSphere();
+  ribMergedGeo.computeBoundingBox();
+  const ribMesh = new THREE.Mesh(ribMergedGeo, vertexEmissiveMat);
+  ribGroup.add(ribMesh);
+  for (let i = 0; i < 7; i++) {
+    const [start, end] = ribRanges[i];
+    const emissive = new THREE.Color();
+    const ribMat = {
+      isMaterial: true,
+      emissive,
+      setEmissive(hex, scalar = 1) {
+        emissive.setHex(hex).multiplyScalar(scalar);
+        for (let v = start; v < end; v++) {
+          const j = v * 3;
+          ribEmissiveArr[j] = emissive.r;
+          ribEmissiveArr[j + 1] = emissive.g;
+          ribEmissiveArr[j + 2] = emissive.b;
+        }
+      },
+    };
+    ribMat.setEmissive(0xf0ddb8, 0.20);
+    ribs[i].mat = ribMat;
+  }
   ribEmissiveAttr.needsUpdate = true;
   // A soft warm halo over the spine, the fossil's own still light.
   const ribHaloTex = moteTexture();
@@ -5499,7 +5570,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     light: mats.light, color: 0xe8d5b0, opacity: 0.12, radius: 3.05, tube: 0.07, segments: 48, y: 0.05,
   });
   setLandmarkLayers(ribGroup);
-  landmarkParts.push([ribGroup, []]);
+  landmarkParts.push([ribGroup, [ribMesh]]);
   group.add(ribGroup);
   const ribPulse = addRingPulse(group, RIBCAGE.x, ribY, RIBCAGE.z, { color: 0xf0ddb8, inner: 2.2, outer: 2.8, segs: 56, lift: 0.24, dur: 2.4, grow: 5.0, opacity: 0.30 });
   // Keep the dais and the ribs clear of the player's approach — a place to
@@ -6290,6 +6361,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     billboardMat,
     instEmissiveMat,
     instEmissiveDoubleMat,
+    vertexEmissiveMat,
     armRodMat,
     chimeGlassMat,
     chimeBeadMat,
@@ -6308,6 +6380,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
     animatedMaterials,
     movingRoots: new Set([vaneHead, mesasGroup]),
     pendingInk,
+    vertexEmissiveMat,
   });
   const { field, mesaTop } = await fieldBaker.finish();
   // Drift from cool flats into broad fans of ochre. Keep the fine print
