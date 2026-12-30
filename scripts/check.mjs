@@ -1577,12 +1577,15 @@ export function checkPythonFiles(pyFilesOrOpts, maybeOpts) {
   }
 }
 
-// 8. Shell hook and script syntax check via `sh -n`, plus POSIX executable mode check for .githooks/*.
+// 8. Shell hook and script syntax check via `sh -n` (or `bash -n` for bash shebangs), plus POSIX executable mode check for .githooks/*.
+const BASH_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-S\s+)?bash\b|\/\S*\/bash\b)/;
+
 export function checkShellFiles({
   root = ROOT,
   report,
   ci = Boolean(process.env.CI),
   shellBin = 'sh',
+  bashBin = 'bash',
   platform = process.platform,
 } = {}) {
   const localErrors = [];
@@ -1590,6 +1593,7 @@ export function checkShellFiles({
   const shellFiles = discoverShellFiles(root);
   if (shellFiles.length === 0) return { count: 0, errors: localErrors };
 
+  const missingBins = new Set();
   for (const shellFile of shellFiles) {
     if (!isContainedRegularFile(shellFile, root)) continue;
     const relPath = relative(root, shellFile).replace(/\\/g, '/');
@@ -1599,21 +1603,27 @@ export function checkShellFiles({
         onFail(shellFile, 'git hook must be executable (expected POSIX execute permission)');
       }
     }
-    const res = spawnSync(shellBin, ['-n', '--', shellFile], {
+    const src = readFileSync(shellFile, 'utf8');
+    const bin = BASH_SHEBANG_RE.test(src) ? bashBin : shellBin;
+    if (missingBins.has(bin)) continue;
+
+    const res = spawnSync(bin, ['-n', '--', shellFile], {
       encoding: 'utf8',
     });
 
     if (res.error) {
       if (res.error.code === 'ENOENT' && !ci) {
-        console.warn(`WARN: ${shellBin} not found; skipping shell syntax check outside CI`);
-        return { count: 0, errors: localErrors };
+        missingBins.add(bin);
+        console.warn(`WARN: ${bin} not found; skipping shell syntax check outside CI`);
+        continue;
       }
-      onFail(shellFile, `${shellBin} failed to run: ${res.error.message}`);
-      return { count: shellFiles.length, errors: localErrors };
+      missingBins.add(bin);
+      onFail(shellFile, `${bin} failed to run: ${res.error.message}`);
+      continue;
     }
 
     if (res.status !== 0) {
-      const detail = (res.stderr || res.stdout || `${shellBin} -n failed`).trim();
+      const detail = (res.stderr || res.stdout || `${bin} -n failed`).trim();
       onFail(shellFile, `Shell syntax error:\n${detail}`);
     }
   }
@@ -1907,19 +1917,19 @@ function parseYamlFlowValue(rawText, startLine, errors) {
     skipWs();
     if (src[pos] === ']') {
       pos++;
-      return { kind: 'seq', line: seqLine, items };
+      return { kind: 'seq', style: 'flow', line: seqLine, items };
     }
     while (pos < src.length) {
       skipWs();
       if (pos >= src.length) break;
       if (src[pos] === ']') {
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (src[pos] === '}') {
         errors.push(`line ${line}: unbalanced flow bracket (unexpected "}")`);
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       const item = parseNode(',]}');
       if (item) items.push(item);
@@ -1930,20 +1940,20 @@ function parseYamlFlowValue(rawText, startLine, errors) {
       }
       if (src[pos] === ']') {
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (src[pos] === '}') {
         errors.push(`line ${line}: unbalanced flow bracket (expected "]", got "}")`);
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (pos < src.length) {
         errors.push(`line ${line}: expected "," or "]" in flow sequence, got "${src[pos]}"`);
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
     }
     errors.push(`line ${seqLine}: unbalanced flow bracket (unclosed "[")`);
-    return { kind: 'seq', line: seqLine, items };
+    return { kind: 'seq', style: 'flow', line: seqLine, items };
   };
 
   const parseMap = () => {
@@ -2793,7 +2803,21 @@ function getEffectiveShellName(stepNode, jobNode, rootNode) {
   return rawShell.trim().split(/\s+/)[0].toLowerCase();
 }
 
-function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, shBin, shellState }) {
+const SHARED_FRESHNESS_SCRIPT = 'scripts/check-deploy-freshness.sh';
+const SHARED_FRESHNESS_RUN_RE = /^(?:bash\s+)?(?:\.\/)?scripts\/check-deploy-freshness\.sh$/;
+
+function isSupportedFreshnessPathIgnorePattern(pattern) {
+  if (typeof pattern !== 'string' || pattern.length === 0) return false;
+  const literalPart = pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern;
+  if (!literalPart || literalPart.startsWith('/') || literalPart.endsWith('/') || literalPart.includes('//')) {
+    return false;
+  }
+  if (literalPart.startsWith('!')) return false;
+  if (/[*?[\]+\\]/.test(literalPart)) return false;
+  return true;
+}
+
+function validateWorkflowAst(ast, absFile, relPath, { root = ROOT, onFail, env, ci, bashBin, shBin, shellState }) {
   if (!ast || ast.kind !== 'map') {
     onFail(absFile, 'workflow file must have a top-level YAML mapping');
     return;
@@ -2969,6 +2993,8 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
       return;
     }
 
+    let sharedScriptCheckResult = null;
+    let validatedSharedPatterns = false;
     for (const { jobId, stepNode } of freshnessSteps) {
       const freshnessRun = getYamlMapValue(stepNode, 'run');
       if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
@@ -2976,6 +3002,74 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
           absFile,
           `line ${stepNode.line}: job "${jobId}" "Check commit freshness" step is missing an inline "run:" script`,
         );
+        continue;
+      }
+
+      if (SHARED_FRESHNESS_RUN_RE.test(freshnessRun.value.trim())) {
+        if (!validatedSharedPatterns) {
+          validatedSharedPatterns = true;
+          if (pathsIgnoreEntry.value.style === 'flow') {
+            onFail(
+              absFile,
+              `line ${pathsIgnoreEntry.value.line}: "on.push.paths-ignore" must be a YAML block sequence for "${SHARED_FRESHNESS_SCRIPT}"`,
+            );
+          } else if (pathsIgnoreEntry.value.items.length === 0) {
+            onFail(
+              absFile,
+              `line ${pathsIgnoreEntry.value.line}: "on.push.paths-ignore" must not be empty for "${SHARED_FRESHNESS_SCRIPT}"`,
+            );
+          } else {
+            for (const item of pathsIgnoreEntry.value.items) {
+              if (!item || item.kind !== 'scalar' || item.style === 'block' || typeof item.value !== 'string' || !item.value.trim()) {
+                onFail(
+                  absFile,
+                  `line ${item?.line ?? pathsIgnoreEntry.value.line}: unsupported YAML entry in "on.push.paths-ignore" for "${SHARED_FRESHNESS_SCRIPT}"`,
+                );
+                continue;
+              }
+              const pat = normalizeWorkflowPathIgnorePattern(item.value);
+              if (!isSupportedFreshnessPathIgnorePattern(pat)) {
+                onFail(
+                  absFile,
+                  `line ${item.line}: unsupported "on.push.paths-ignore" pattern "${pat}" for "${SHARED_FRESHNESS_SCRIPT}" (only exact literal paths and trailing "/**" directory globs are supported)`,
+                );
+              }
+            }
+          }
+        }
+
+        const scriptAbs = resolve(root, SHARED_FRESHNESS_SCRIPT);
+        if (!isContainedRegularFile(scriptAbs, root)) {
+          onFail(
+            absFile,
+            `line ${freshnessRun.line}: job "${jobId}" "Check commit freshness" references missing script "${SHARED_FRESHNESS_SCRIPT}"`,
+          );
+          continue;
+        }
+        if (shellState.missingBins.has(bashBin)) continue;
+        if (!sharedScriptCheckResult) {
+          sharedScriptCheckResult = spawnSync(bashBin, ['-n', '--', scriptAbs], {
+            encoding: 'utf8',
+            env,
+          });
+        }
+        if (sharedScriptCheckResult.error) {
+          if (sharedScriptCheckResult.error.code === 'ENOENT' && !ci) {
+            shellState.missingBins.add(bashBin);
+            console.warn(`WARN: ${bashBin} not found; skipping workflow freshness script check outside CI`);
+            continue;
+          }
+          shellState.missingBins.add(bashBin);
+          onFail(absFile, `line ${freshnessRun.line}: ${bashBin} failed to run: ${sharedScriptCheckResult.error.message}`);
+          continue;
+        }
+        if (sharedScriptCheckResult.status !== 0) {
+          const detail = (sharedScriptCheckResult.stderr || sharedScriptCheckResult.stdout || `${bashBin} -n failed`).trim();
+          onFail(
+            absFile,
+            `line ${freshnessRun.line}: job "${jobId}" bash syntax error in "${SHARED_FRESHNESS_SCRIPT}":\n${detail}`,
+          );
+        }
         continue;
       }
 
@@ -3037,6 +3131,7 @@ export function checkYamlFile(
   const relPath = relative(root, absFile).replace(/\\/g, '/');
   if (relPath.startsWith('.github/workflows/') && parseErrors.length === 0) {
     validateWorkflowAst(ast, absFile, relPath, {
+      root,
       onFail,
       env,
       ci,
@@ -3579,6 +3674,20 @@ export async function checkStagedFiles({
       }
     }
 
+    // Preserve index scripts/check-deploy-freshness.sh when .github/workflows/ci.yml is staged alone.
+    if (stagedPathSet.has('.github/workflows/ci.yml') && !stagedPathSet.has(SHARED_FRESHNESS_SCRIPT)) {
+      const freshnessEntries = indexMap.get(SHARED_FRESHNESS_SCRIPT);
+      if (freshnessEntries && freshnessEntries.length === 1 && freshnessEntries[0].stage === '0'
+        && REGULAR_FILE_MODES.has(freshnessEntries[0].mode)) {
+        const blob = readBlob(freshnessEntries[0].oid);
+        if (blob.ok) {
+          const dest = join(stagedDir, SHARED_FRESHNESS_SCRIPT);
+          mkdirSync(dirname(dest), { recursive: true });
+          writeFileSync(dest, blob.data);
+        }
+      }
+    }
+
     for (const relPath of deletedPaths) {
       if (REQUIRED_CORE_FILES.has(relPath)) {
         localErrors.push(`${relPath}: cannot delete required core file`);
@@ -3677,7 +3786,8 @@ export async function checkStagedFiles({
       if (isShellScript) {
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
-        const shRes = spawnSync(shBin, ['-n', '--', target], {
+        const bin = BASH_SHEBANG_RE.test(blob.data.toString('utf8')) ? bashBin : shBin;
+        const shRes = spawnSync(bin, ['-n', '--', target], {
           encoding: 'utf8',
           env,
         });

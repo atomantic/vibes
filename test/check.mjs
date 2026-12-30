@@ -286,6 +286,18 @@ await withFixture(
   },
 );
 
+// 10b. checkShellFiles uses bash -n for *.sh scripts with a bash shebang.
+await withFixture(
+  {
+    'scripts/bash-helper.sh': '#!/usr/bin/env bash\nset -euo pipefail\narr=(a b)\n[[ "${arr[0]}" =~ ^[a-z]+$ ]] && echo ok\n',
+  },
+  ({ root }) => {
+    const res = checkShellFiles({ root, ci: true });
+    assert.equal(res.count, 1);
+    assert.deepEqual(res.errors, [], `expected bash script to pass via bash -n, got:\n${res.errors.join('\n')}`);
+  },
+);
+
 await withFixture(
   {
     '.githooks/pre-commit': '#!/usr/bin/env sh\nif [ -n "x" ]; then\n  echo missing fi\n',
@@ -1429,30 +1441,158 @@ await withFixture(
     },
   );
 
-  // Real repository .github/workflows/ci.yml first-only mutation regression (docs/* -> docs2/*).
-  const realCiSrc = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const firstOnlyMutatedRealCi = realCiSrc.replace('|docs/*|', '|docs2/*|');
-  assert.notEqual(firstOnlyMutatedRealCi, realCiSrc, 'expected real ci.yml to contain |docs/*|');
-  assert.ok(firstOnlyMutatedRealCi.includes('|docs/*|'), 'expected second freshness gate in real ci.yml to still contain |docs/*|');
+  // Shared freshness script invocation: passes when script exists and is valid bash,
+  // fails with per-job diagnostics when script is missing or has a bash syntax error.
+  const SHARED_SCRIPT_CI_WORKFLOW = [
+    'name: CI',
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '    paths-ignore:',
+    "      - 'README.md'",
+    "      - 'docs/**'",
+    'jobs:',
+    '  check-deploy-freshness:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    `      - uses: ${PINNED_CHECKOUT}`,
+    '        with:',
+    '          persist-credentials: false',
+    '          fetch-depth: 1',
+    '          sparse-checkout: |',
+    '            scripts/check-deploy-freshness.sh',
+    '            .github/workflows/ci.yml',
+    '          sparse-checkout-cone-mode: false',
+    '      - name: Check commit freshness',
+    '        shell: bash',
+    '        run: bash scripts/check-deploy-freshness.sh',
+    '  deploy:',
+    '    needs: [check-deploy-freshness]',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    `      - uses: ${PINNED_CHECKOUT}`,
+    '        with:',
+    '          persist-credentials: false',
+    '          fetch-depth: 1',
+    '          sparse-checkout: |',
+    '            scripts/check-deploy-freshness.sh',
+    '            .github/workflows/ci.yml',
+    '          sparse-checkout-cone-mode: false',
+    '      - name: Check commit freshness',
+    '        shell: bash',
+    '        run: bash scripts/check-deploy-freshness.sh',
+    '',
+  ].join('\n');
+
   await withFixture(
     {
-      '.github/workflows/ci.yml': firstOnlyMutatedRealCi,
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW,
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
     },
     ({ root }) => {
       const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
-      assert.equal(errs.length, 2, `expected 2 errors for first-gate-only mutation on real ci.yml, got:\n${errs.join('\n')}`);
+      assert.deepEqual(errs, [], `expected 0 errors for valid shared-script workflow, got:\n${errs.join('\n')}`);
+    },
+  );
+
+  // Missing shared script -> fails on both check-deploy-freshness and deploy.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW,
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 2, `expected 2 missing-script errors, got:\n${errs.join('\n')}`);
       assert.ok(
-        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing on.push.paths-ignore entries: docs/**')),
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('missing script "scripts/check-deploy-freshness.sh"')),
         errs.join('\n'),
       );
       assert.ok(
-        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('extra entries not in on.push.paths-ignore: docs2/**')),
+        errs.some((e) => e.includes('job "deploy"') && e.includes('missing script "scripts/check-deploy-freshness.sh"')),
+        errs.join('\n'),
+      );
+    },
+  );
+
+  // Syntax error in shared script -> fails via bash -n.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW,
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nif [ -n "x" ]; then\n  echo missing fi\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.ok(
+        errs.some((e) => e.includes('job "check-deploy-freshness"') && e.includes('bash syntax error in "scripts/check-deploy-freshness.sh"')),
         errs.join('\n'),
       );
       assert.ok(
-        errs.every((e) => !e.includes('job "deploy"')),
-        `did not expect errors for intact deploy gate in real ci.yml:\n${errs.join('\n')}`,
+        errs.some((e) => e.includes('job "deploy"') && e.includes('bash syntax error in "scripts/check-deploy-freshness.sh"')),
+        errs.join('\n'),
       );
+    },
+  );
+
+  // Unsupported single-star glob, negation, or flow-sequence paths-ignore with shared script -> fails static check.
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW.replace("      - 'docs/**'", "      - 'docs/*.md'"),
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 1, `expected 1 error for unsupported docs/*.md pattern, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs[0].includes('unsupported "on.push.paths-ignore" pattern "docs/*.md"'),
+        errs.join('\n'),
+      );
+    },
+  );
+
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW.replace("      - 'docs/**'", "      - '!docs/keep.md'"),
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 1, `expected 1 error for unsupported negation pattern, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs[0].includes('unsupported "on.push.paths-ignore" pattern "!docs/keep.md"'),
+        errs.join('\n'),
+      );
+    },
+  );
+
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': SHARED_SCRIPT_CI_WORKFLOW.replace(
+        "    paths-ignore:\n      - 'README.md'\n      - 'docs/**'",
+        "    paths-ignore: ['docs/*.md']",
+      ),
+      'scripts/check-deploy-freshness.sh': '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.equal(errs.length, 1, `expected 1 error for flow-sequence paths-ignore, got:\n${errs.join('\n')}`);
+      assert.ok(
+        errs[0].includes('"on.push.paths-ignore" must be a YAML block sequence'),
+        errs.join('\n'),
+      );
+    },
+  );
+
+  // Real repository .github/workflows/ci.yml + scripts/check-deploy-freshness.sh passes with 0 errors.
+  const realCiSrc = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const realFreshnessSrc = readFileSync(new URL('../scripts/check-deploy-freshness.sh', import.meta.url), 'utf8');
+  await withFixture(
+    {
+      '.github/workflows/ci.yml': realCiSrc,
+      'scripts/check-deploy-freshness.sh': realFreshnessSrc,
+    },
+    ({ root }) => {
+      const errs = checkYamlFile(join(root, '.github/workflows/ci.yml'), { root, ci: true });
+      assert.deepEqual(errs, [], `expected real ci.yml + shared script to pass, got:\n${errs.join('\n')}`);
     },
   );
 
