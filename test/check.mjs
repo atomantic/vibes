@@ -1451,6 +1451,8 @@ await withFixture(
     '    paths-ignore:',
     "      - 'README.md'",
     "      - 'docs/**'",
+    'permissions:',
+    '  contents: read',
     'jobs:',
     '  check-deploy-freshness:',
     '    runs-on: ubuntu-latest',
