@@ -130,10 +130,43 @@ const makeCamera = (pos, target, fov = 70) => {
   updater.markHidden();
   updater.update(dt, { t: 6, sun: 0.5, windSwell: 0, player, camera: cam, outdoors: false });
   assert.equal(offScreen.calls.length, beforeHide + 1, 'markHidden() forces immediate update when visible again');
+
+  // Exact zoomed-camera held-beam regression: camera at (0, 35, 0) looking at
+  // (0, 40, -35), FOV 10, beacon base at (0, 0, -35). The base and a small
+  // y+4/r=14 sphere are below the frustum, but the held beam tip (up to 47.5m)
+  // is visibly inside the frustum and must animate at full rate (61/61).
+  const beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.95, 46, 10, 1, true));
+  beamMesh.position.set(0, 24.5, -35);
+  beamMesh.userData.maxSway = 0.12;
+  const ringMesh = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.2, 44));
+  ringMesh.rotation.x = -Math.PI / 2;
+  ringMesh.position.set(0, 0.14, -35);
+  ringMesh.userData.maxScale = 6.5;
+  const beaconCalls = [];
+  const beaconSpy = {
+    key: 'beacon',
+    update: [],
+    obj: {
+      x: 0, y: 0, z: -35,
+      beam: beamMesh,
+      ring: ringMesh,
+      update: (stepDt) => beaconCalls.push(stepDt),
+    },
+  };
+  const zoomedCam = makeCamera({ x: 0, y: 35, z: 0 }, { x: 0, y: 40, z: -35 }, 10);
+  const beaconUpdater = createLandmarkUpdater([beaconSpy]);
+  for (let f = 1; f <= 61; f++) {
+    beaconUpdater.update(dt, {
+      t: f * dt, sun: 0.5, windSwell: 0,
+      player: zoomedCam.position, camera: zoomedCam, outdoors: true,
+    });
+  }
+  assert.equal(beaconCalls.length, 61, `zoomed camera on held beacon beam tip runs at full rate (got ${beaconCalls.length}/61)`);
 }
 
 // 2. Full buildOutside integration: GPU buffer uploads, Meridian Lens answers,
-//    Piezo Cavity resonance, and Starwell hidden-stars opacity guard.
+//    held-signal zoomed-camera bounds, expanded ring bounds, Piezo Cavity
+//    resonance, and Starwell hidden-stars opacity guard.
 {
   const toon = new Toon();
   const mats = createMaterials(toon);
@@ -195,6 +228,66 @@ const makeCamera = (pos, target, fov = 70) => {
   outside.landmarkUpdater.update(dt, { t: 2.0, sun: 0.5, windSwell: 0, player: origin, camera: idleCam, outdoors: true });
   for (const key of lensDef.interact.answers) {
     assert.equal(wakeCounts[key], 1, `Meridian Lens answer wakes ${key} immediately on next frame`);
+  }
+
+  // Zoomed-camera regression on real buildOutside held signals (beacon, spire,
+  // lens, hollow): aiming a narrow FOV=10 camera at the upper held beam while
+  // the base sits outside the frustum must sustain full-rate updates (61/61)
+  // even after any transient wake timer is cleared.
+  const heldSpecs = [
+    { key: 'beacon', camY: 35, lookY: 40 },
+    { key: 'spire', camY: 35, lookY: 40 },
+    { key: 'lens', camY: 28, lookY: 33 },
+    { key: 'hollow', camY: 28, lookY: 33 },
+  ];
+  for (const { key, camY, lookY } of heldSpecs) {
+    const obj = outside[key];
+    obj.hold(true);
+    outside.landmarkUpdater.reset();
+    let count = 0;
+    const origUpdate = obj.update;
+    obj.update = (...args) => {
+      count++;
+      return origUpdate(...args);
+    };
+    const cam = makeCamera(
+      { x: obj.x, y: obj.y + camY, z: obj.z + 35 },
+      { x: obj.x, y: obj.y + lookY, z: obj.z },
+      10,
+    );
+    for (let f = 1; f <= 61; f++) {
+      outside.landmarkUpdater.update(dt, {
+        t: f * dt, sun: 0.5, windSwell: 0, player: cam.position, camera: cam, outdoors: true,
+      });
+    }
+    obj.update = origUpdate;
+    assert.equal(count, 61, `real outside.${key} held beam tip in zoomed FOV=10 frustum runs at full rate (got ${count}/61)`);
+  }
+
+  // Expanded ring bounds regression: aiming a narrow FOV=10 camera at the outer
+  // edge of the beacon/spire pulse rings (with the base outside the frustum)
+  // must keep the landmark visible and updating at full rate.
+  for (const { key, offsetX } of [{ key: 'beacon', offsetX: 19 }, { key: 'spire', offsetX: 28 }]) {
+    const obj = outside[key];
+    outside.landmarkUpdater.reset();
+    let count = 0;
+    const origUpdate = obj.update;
+    obj.update = (...args) => {
+      count++;
+      return origUpdate(...args);
+    };
+    const cam = makeCamera(
+      { x: obj.x + offsetX, y: obj.y + 8, z: obj.z + 35 },
+      { x: obj.x + offsetX, y: obj.y + 0.14, z: obj.z },
+      10,
+    );
+    for (let f = 1; f <= 61; f++) {
+      outside.landmarkUpdater.update(dt, {
+        t: f * dt, sun: 0.5, windSwell: 0, player: cam.position, camera: cam, outdoors: true,
+      });
+    }
+    obj.update = origUpdate;
+    assert.equal(count, 61, `real outside.${key} expanded ring edge in zoomed FOV=10 frustum runs at full rate (got ${count}/61)`);
   }
 
   // Cavity sun-driven resonance stays accurate for ambient hum queries even while throttled.

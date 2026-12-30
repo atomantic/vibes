@@ -28,7 +28,94 @@ const LANDMARK_WAKE_DUR = 3.5;
 
 const _lmFrustum = new THREE.Frustum();
 const _lmProjScreen = new THREE.Matrix4();
-const _lmSphere = new THREE.Sphere();
+const _lmBox = new THREE.Box3();
+const _lmTmpBox = new THREE.Box3();
+const _lmVec = new THREE.Vector3();
+
+function expandLandmarkRingBounds(outBox, ring) {
+  if (!ring?.isObject3D) return;
+  ring.updateWorldMatrix(true, false);
+  ring.getWorldPosition(_lmVec);
+  let outer = ring.geometry?.parameters?.outerRadius;
+  if (!(outer > 0)) {
+    if (!ring.geometry?.boundingSphere) ring.geometry?.computeBoundingSphere?.();
+    outer = ring.geometry?.boundingSphere?.radius ?? 3;
+  }
+  const maxScale = ring.userData?.maxScale ?? 6;
+  const r = outer * maxScale + 1;
+  outBox.min.x = Math.min(outBox.min.x, _lmVec.x - r);
+  outBox.max.x = Math.max(outBox.max.x, _lmVec.x + r);
+  outBox.min.y = Math.min(outBox.min.y, _lmVec.y - 1);
+  outBox.max.y = Math.max(outBox.max.y, _lmVec.y + 1);
+  outBox.min.z = Math.min(outBox.min.z, _lmVec.z - r);
+  outBox.max.z = Math.max(outBox.max.z, _lmVec.z + r);
+}
+
+function computeLandmarkBounds(obj, outBox) {
+  const cx = obj.x;
+  const cy = obj.y ?? 0;
+  const cz = obj.z;
+  const baseR = Math.max((obj.radius ?? 6) + 4, 14);
+  outBox.min.set(cx - baseR, cy - 2, cz - baseR);
+  outBox.max.set(cx + baseR, cy + 14, cz + baseR);
+
+  const expandObject = (target, padXZ = 0, padY = 0) => {
+    if (!target?.isObject3D) return;
+    target.updateWorldMatrix(true, true);
+    _lmTmpBox.setFromObject(target);
+    if (_lmTmpBox.isEmpty()) return;
+    if (padXZ > 0) {
+      _lmTmpBox.min.x -= padXZ;
+      _lmTmpBox.max.x += padXZ;
+      _lmTmpBox.min.z -= padXZ;
+      _lmTmpBox.max.z += padXZ;
+    }
+    if (padY > 0) {
+      _lmTmpBox.min.y -= padY;
+      _lmTmpBox.max.y += padY;
+    }
+    outBox.union(_lmTmpBox);
+  };
+
+  expandObject(obj.group, 1, 1);
+  expandObject(obj.daisGroup, 1, 1);
+  expandObject(obj.collar, 1, 1);
+  if (obj.beam?.isObject3D) {
+    const swayPad = Math.max(1, (obj.beam.userData?.maxSway ?? 0.2) * 2);
+    expandObject(obj.beam, swayPad, 1);
+  }
+  expandLandmarkRingBounds(outBox, obj.ring);
+  if (Array.isArray(obj.pulseRings)) {
+    for (let i = 0; i < obj.pulseRings.length; i++) expandLandmarkRingBounds(outBox, obj.pulseRings[i]);
+  }
+  if (Array.isArray(obj.motes)) {
+    for (let i = 0; i < obj.motes.length; i++) {
+      const u = obj.motes[i]?.userData;
+      if (!u?.vel || !(u.dur > 0)) continue;
+      const rx = Math.abs(u.vel.x) * u.dur + 1;
+      const rz = Math.abs(u.vel.z) * u.dur + 1;
+      const ry = Math.max(0, u.vel.y * u.dur) + 1;
+      outBox.min.x = Math.min(outBox.min.x, cx - rx);
+      outBox.max.x = Math.max(outBox.max.x, cx + rx);
+      outBox.max.y = Math.max(outBox.max.y, cy + ry);
+      outBox.min.z = Math.min(outBox.min.z, cz - rz);
+      outBox.max.z = Math.max(outBox.max.z, cz + rz);
+    }
+  }
+  if (obj.bounds) {
+    const b = obj.bounds;
+    if (b.min && b.max) {
+      outBox.union(b);
+    } else if (Number.isFinite(b.minX) && Number.isFinite(b.maxX)) {
+      outBox.min.x = Math.min(outBox.min.x, b.minX);
+      outBox.min.y = Math.min(outBox.min.y, b.minY);
+      outBox.min.z = Math.min(outBox.min.z, b.minZ);
+      outBox.max.x = Math.max(outBox.max.x, b.maxX);
+      outBox.max.y = Math.max(outBox.max.y, b.maxY);
+      outBox.max.z = Math.max(outBox.max.z, b.maxZ);
+    }
+  }
+}
 
 // Gate and throttle exterior landmark updaters by distance, camera frustum,
 // and indoor/outdoor state (matching src/fauna.js step cadence) with zero
@@ -38,8 +125,19 @@ export function createLandmarkUpdater(landmarks) {
   const accum = new Float64Array(n);
   const inView = new Uint8Array(n);
   const wake = new Float64Array(n);
+  const bounds = new Float64Array(n * 6);
   const keyToIdx = new Map();
-  for (let i = 0; i < n; i++) keyToIdx.set(landmarks[i].key, i);
+  for (let i = 0; i < n; i++) {
+    keyToIdx.set(landmarks[i].key, i);
+    computeLandmarkBounds(landmarks[i].obj, _lmBox);
+    const b = i * 6;
+    bounds[b] = _lmBox.min.x;
+    bounds[b + 1] = _lmBox.min.y;
+    bounds[b + 2] = _lmBox.min.z;
+    bounds[b + 3] = _lmBox.max.x;
+    bounds[b + 4] = _lmBox.max.y;
+    bounds[b + 5] = _lmBox.max.z;
+  }
   const frame = { t: 0, shimmer: 0, sun: 0, windSwell: 0, player: null };
   let posed = false;
 
@@ -95,18 +193,32 @@ export function createLandmarkUpdater(landmarks) {
         }
       }
 
+      const b = i * 6;
+      const minX = bounds[b];
+      const minY = bounds[b + 1];
+      const minZ = bounds[b + 2];
+      const maxX = bounds[b + 3];
+      const maxY = bounds[b + 4];
+      const maxZ = bounds[b + 5];
+
       let visible = true;
       if (hasCam) {
-        _lmSphere.center.set(obj.x, (obj.y ?? 0) + 4, obj.z);
-        _lmSphere.radius = Math.max((obj.radius ?? 6) + 4, 14);
-        visible = _lmFrustum.intersectsSphere(_lmSphere);
+        _lmBox.min.set(minX, minY, minZ);
+        _lmBox.max.set(maxX, maxY, maxZ);
+        visible = _lmFrustum.intersectsBox(_lmBox);
       }
 
       let near = !eye;
       if (eye) {
-        const dx = obj.x - eye.x;
-        const dy = (obj.y ?? 0) - (eye.y ?? 0);
-        const dz = obj.z - eye.z;
+        const ex = eye.x;
+        const ey = eye.y ?? 0;
+        const ez = eye.z;
+        const cx = ex < minX ? minX : (ex > maxX ? maxX : ex);
+        const cy = ey < minY ? minY : (ey > maxY ? maxY : ey);
+        const cz = ez < minZ ? minZ : (ez > maxZ ? maxZ : ez);
+        const dx = cx - ex;
+        const dy = cy - ey;
+        const dz = cz - ez;
         near = dx * dx + dy * dy + dz * dz <= nearDistSq;
       }
 
@@ -719,6 +831,7 @@ function addRingPulse(group, x, y, z, { color, inner, outer, segs, lift, dur, gr
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(x, y + lift, z);
   ring.visible = false;
+  ring.userData.maxScale = 1 + grow;
   if (renderOrder !== undefined) ring.renderOrder = renderOrder;
   ring.layers.set(1);
   group.add(ring);
@@ -849,6 +962,7 @@ function addHeldBeam(group, x, y, z, { color, top, bottom, height, radial, lift,
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, radial, 1, true), beamMat);
   beam.position.set(x, y + lift, z);
   beam.visible = false;
+  beam.userData.maxSway = sway;
   beam.layers.set(1);
   group.add(beam);
   let hold = 0;
@@ -906,6 +1020,7 @@ function addChoirPulse(group, x, y, z) {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y + 0.14 + i * 0.035, z);
     m.visible = false;
+    m.userData.maxScale = 1 + 4.6;
     m.layers.set(1);
     group.add(m);
     rings.push({ mesh: m, mat });
@@ -1823,6 +1938,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   // crater rather than a ripple that clips through the ledges.
   cavityRing.position.set(cavity.x, cavityY + 2.55, cavity.z);
   cavityRing.visible = false;
+  cavityRing.userData.maxScale = 1 + 3.6;
   cavityRing.layers.set(1);
   group.add(cavityRing);
   // Only the crystal tips reach this height. The twilight beam is light.
@@ -5919,6 +6035,13 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
       lm.obj.pulse = (...args) => {
         world.landmarkUpdater.wake(lm.key);
         return rawPulse(...args);
+      };
+    }
+    const rawHold = lm.obj.hold;
+    if (typeof rawHold === 'function') {
+      lm.obj.hold = (on, ...args) => {
+        if (on) world.landmarkUpdater.wake(lm.key);
+        return rawHold(on, ...args);
       };
     }
   }
