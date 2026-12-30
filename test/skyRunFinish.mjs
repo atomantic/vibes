@@ -363,7 +363,7 @@ sr.show('paused');
 sr.show('select');
 assert.equal(document.activeElement, sr.cards[2].card, 'Change course from paused focuses current course card');
 
-// 8. Integrated #618 + #628 behavior: station-mode focus, shared back() from finish -> select, and #styleDrawer
+// 8. Integrated #618 + #622 + #628: station focus, shared back() and inline Style chips
 let stationExits = 0;
 sr.index = 0;
 sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
@@ -399,17 +399,16 @@ assert.equal(sr.mode, 'select', 'gamepad B on finish steps to select via shared 
 assert.equal(document.activeElement, sr.cards[1].card, 'gamepad B on finish focuses next visible course card');
 assert.equal(stationExits, 0, 'gamepad B on finish does not exit station cabinet');
 
-// Open #styleDrawer on select -> Escape dismisses drawer before leaving select
-const styleToggle = sr._styleFilter.toggle;
-const styleDrawer = sr._styleFilter.drawer;
-styleToggle.click();
-assert.equal(styleDrawer.hidden, false);
-fireKey('Escape');
-assert.equal(sr.mode, 'select', 'Escape with open #styleDrawer stays on select');
-assert.equal(styleDrawer.hidden, true, 'Escape hides #styleDrawer');
-assert.equal(styleToggle.getAttribute('aria-expanded'), 'false');
-assert.equal(document.activeElement, styleToggle, 'Escape focuses style toggle');
-assert.equal(stationExits, 0);
+// #622 replaces the drawer with inline Style chips. There is no drawer to
+// dismiss; gamepad B on select now exits the cabinet exactly once.
+assert.equal(sr._styleFilter.drawer, undefined, 'Style picker has no drawer');
+assert.equal(sr._styleFilter.toggle, undefined, 'Style picker has no drawer toggle');
+assert.ok(sr._styleFilter.chips.some(({ value }) => value === 'specialty'), 'inline Style includes Specialty');
+sr.gamepad(0, 0, false, (b) => b === 1, 0);
+assert.equal(sr.mode, 'title', 'gamepad B on select exits the cabinet');
+assert.equal(stationExits, 1, 'gamepad B exits station exactly once');
+sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
+assert.equal(sr.mode, 'select', 'station can be reopened after gamepad exit');
 
 // Re-opening station from finish mode resets prevMode so focus stays on current course card
 sr.index = 0;
@@ -418,10 +417,10 @@ sr.show('finish');
 sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
 assert.equal(document.activeElement, sr.cards[0].card, 'openFromStation resets mode before show(select)');
 
-// Escape on select with closed drawer exits station cabinet
+// Escape on select with inline Style chips exits station cabinet
 fireKey('Escape');
 assert.equal(sr.mode, 'title');
-assert.equal(stationExits, 1);
+assert.equal(stationExits, 2, 'Escape exits reopened station exactly once');
 
 sr.stopPreviewObserver();
 console.log('skyRunFinish tests passed');

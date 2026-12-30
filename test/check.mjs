@@ -991,6 +991,8 @@ const VALID_CI_WORKFLOW = [
   "      - '.github/ISSUE_TEMPLATE/**'",
   '  pull_request:',
   '    types: [opened, synchronize]',
+  'permissions:',
+  '  contents: read',
   'jobs:',
   '  unit:',
   '    runs-on: ubuntu-latest',
@@ -1127,6 +1129,8 @@ await withFixture(
     '.github/workflows/bad-needs.yml': [
       'name: Bad Needs',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  build:',
       '    needs: [ghost-job]',
@@ -1138,6 +1142,8 @@ await withFixture(
     '.github/workflows/unpinned.yml': [
       'name: Unpinned',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  remote-reusable:',
       '    uses: org/repo/.github/workflows/reusable.yml@main',
@@ -1153,6 +1159,8 @@ await withFixture(
     '.github/workflows/local-uses-valid.yml': [
       'name: Local Uses Valid',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  call-local-yml:',
       '    uses: ./.github/workflows/reusable.yml',
@@ -1171,6 +1179,8 @@ await withFixture(
     '.github/workflows/local-uses-invalid.yml': [
       'name: Local Uses Invalid',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  bad-local-wf-dir:',
       '    uses: ./.github/actions/test',
@@ -1234,6 +1244,8 @@ await withFixture(
     '.github/workflows/bad-bash.yml': [
       'name: Bad Bash',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  test:',
       '    runs-on: ubuntu-latest',
@@ -1248,6 +1260,8 @@ await withFixture(
     '.github/workflows/unpinned-and-bash.yml': [
       'name: Unpinned And Bash',
       'on: [push]',
+      'permissions:',
+      '  contents: read',
       'jobs:',
       '  test:',
       '    runs-on: ubuntu-latest',
@@ -1349,6 +1363,8 @@ await withFixture(
     "      - 'README.md'",
     "      - 'docs/**'",
     "      - '.github/ISSUE_TEMPLATE/**'",
+    'permissions:',
+    '  contents: read',
     'jobs:',
     '  check-deploy-freshness:',
     '    runs-on: ubuntu-latest',
@@ -1450,6 +1466,8 @@ await withFixture(
         '    branches: [main]',
         '    paths-ignore:',
         "      - 'README.md'",
+        'permissions:',
+        '  contents: read',
         'jobs:',
         '  check-deploy-freshness:',
         '    runs-on: ubuntu-latest',
@@ -1553,10 +1571,410 @@ await withFixture(
       badErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error')),
       `expected inline bash error in staged ci.yml, got:\n${badErrs.join('\n')}`,
     );
+
+    // Stage workflow edits with single-line run: syntax error, untrusted expression, and write-all permissions -> fails
+    const extendedBrokenWorkflow = VALID_CI_WORKFLOW
+      .replace('permissions:\n  contents: read', 'permissions: write-all')
+      .replace('run: npm run check', 'run: if [ -n "${{ github.event.pull_request.title }}" ]; then');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'ci.yml'), extendedBrokenWorkflow);
+    assert.equal(g(['add', '.github/workflows/ci.yml']).status, 0);
+    const extBadErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.ok(
+      extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('must not use "write-all"')),
+      `expected write-all permissions error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
+    );
+    assert.ok(
+      extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('untrusted GitHub expression "github.event.pull_request.title"')),
+      `expected untrusted expression error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
+    );
+    assert.ok(
+      extBadErrs.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('inline bash syntax error in "Run check"')),
+      `expected single-line run: bash error in staged ci.yml, got:\n${extBadErrs.join('\n')}`,
+    );
+
+    // Stage workflow edits with indexed/bracketed untrusted expressions, whole-event reads, and dynamic parent reads -> fails
+    const stagedExprWorkflow = [
+      'name: Staged Untrusted Expr',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Indexed and parent reads',
+      '        run: |',
+      "          echo \"${{ github['event']['pull_request']['title'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['ref'] }}\"",
+      '          echo "${{ github.event.pull_request }}"',
+      '          echo "${{ toJSON(github.event) }}"',
+      '          echo "${{ github.event.pull_request[matrix.field] }}"',
+      '',
+    ].join('\n');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'triage.yml'), stagedExprWorkflow);
+    assert.equal(g(['reset', 'HEAD', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['checkout', '--', '.github/workflows/ci.yml']).status, 0);
+    assert.equal(g(['add', '.github/workflows/triage.yml']).status, 0);
+    const stagedExprErrs = await checkStagedFiles({ cwd: gitRoot });
+    for (const expectedExpr of [
+      'github.event.pull_request.title',
+      'github.event.pull_request.head.ref',
+      'github.event.pull_request',
+      'github.event',
+      'github.event.pull_request[matrix.field]',
+    ]) {
+      assert.ok(
+        stagedExprErrs.some((e) => e.includes('.github/workflows/triage.yml') && e.includes(`untrusted GitHub expression "${expectedExpr}"`)),
+        `expected staged untrusted expression "${expectedExpr}", got:\n${stagedExprErrs.join('\n')}`,
+      );
+    }
+
+    // Stage workflow with standalone quoted strings and safe indexed contexts -> 0 errors
+    const stagedSafeExprWorkflow = [
+      'name: Staged Safe Expr',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Safe quoted and indexed',
+      '        run: |',
+      "          echo \"${{ 'github.event.pull_request.title' }}\"",
+      "          echo \"${{ github['sha'] }}\"",
+      "          echo \"${{ github['event']['pull_request']['number'] }}\"",
+      '',
+    ].join('\n');
+    writeFileSync(join(gitRoot, '.github', 'workflows', 'triage.yml'), stagedSafeExprWorkflow);
+    assert.equal(g(['add', '.github/workflows/triage.yml']).status, 0);
+    const stagedSafeErrs = await checkStagedFiles({ cwd: gitRoot });
+    assert.deepEqual(stagedSafeErrs, [], `expected 0 errors for safe staged expressions, got:\n${stagedSafeErrs.join('\n')}`);
   } finally {
     rmSync(gitRoot, { recursive: true, force: true });
   }
 }
+
+// 23h. Single-line and multi-line run: shell syntax checks (plain, single-quoted, double-quoted, block, sh).
+await withFixture(
+  {
+    '.github/workflows/single-line-broken.yml': [
+      'name: Single Line Broken',
+      'on: [push]',
+      'permissions: {}',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Plain broken',
+      '        run: if [ -n "x" ]; then',
+      '      - name: Single quoted broken',
+      "        run: 'for x in 1 2; do'",
+      '      - name: Double quoted broken',
+      '        run: "while true; do"',
+      '      - name: Sh broken',
+      '        shell: sh',
+      '        run: case "$x" in',
+      '      - name: Block broken',
+      '        run: |',
+      '          if true; then',
+      '            echo "no fi"',
+      '',
+    ].join('\n'),
+    '.github/workflows/single-line-valid.yml': [
+      'name: Single Line Valid',
+      'on: [push]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Plain valid with safe expression',
+      '        run: npm run test:e2e -- --suite ${{ matrix.suite }}',
+      '      - name: Single quoted valid',
+      "        run: 'echo ok'",
+      '      - name: Double quoted valid',
+      '        run: "test -n \\"$HOME\\""',
+      '      - name: Sh valid',
+      '        shell: sh',
+      '        run: echo "sh ok"',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const brokenErrs = checkYamlFile(join(root, '.github/workflows/single-line-broken.yml'), { root, ci: true });
+    assert.equal(brokenErrs.length, 5, `expected 5 shell syntax errors, got:\n${brokenErrs.join('\n')}`);
+    assert.ok(brokenErrs.some((e) => e.includes('line 9:') && e.includes('inline bash syntax error in "Plain broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 11:') && e.includes('inline bash syntax error in "Single quoted broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 13:') && e.includes('inline bash syntax error in "Double quoted broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 16:') && e.includes('inline sh syntax error in "Sh broken"')), brokenErrs.join('\n'));
+    assert.ok(brokenErrs.some((e) => e.includes('line 18:') && e.includes('inline bash syntax error in "Block broken"')), brokenErrs.join('\n'));
+
+    const validErrs = checkYamlFile(join(root, '.github/workflows/single-line-valid.yml'), { root, ci: true });
+    assert.deepEqual(validErrs, [], `expected 0 errors for valid single-line run: steps, got:\n${validErrs.join('\n')}`);
+  },
+);
+
+// 23i. Untrusted GitHub event expressions in run: scripts vs safe contexts and env: indirection.
+await withFixture(
+  {
+    '.github/workflows/untrusted-expr.yml': [
+      'name: Untrusted Expr',
+      'on: [pull_request, issue_comment]',
+      'permissions: read-all',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Direct PR title',
+      '        run: echo "${{ github.event.pull_request.title }}"',
+      '      - name: Direct head ref',
+      '        run: echo "${{ github.head_ref }}"',
+      '      - name: Multi-line untrusted',
+      '        run: |',
+      '          echo "safe line"',
+      '          echo "${{ github.event.issue.body }}"',
+      '          echo "${{ github.event.pull_request.body }}"',
+      '          echo "${{ github.event.pull_request.head.ref }}"',
+      '          echo "${{ github.event.pull_request.head.label }}"',
+      '          echo "${{ github.event.comment.body }}"',
+      '          echo "${{ github.event.review.body }}"',
+      '          echo "${{ github.event.discussion.title }}"',
+      '          echo "${{ github.event.commits[0].message }}"',
+      '          echo "${{ github.event.head_commit.message }}"',
+      '      - name: Indexed and parent reads',
+      '        run: |',
+      "          echo \"${{ github['event']['pull_request']['title'] }}\"",
+      "          echo \"${{ github.event.pull_request['title'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['ref'] }}\"",
+      "          echo \"${{ github['head_ref'] }}\"",
+      "          echo \"${{ github['event']['commits'][0]['message'] }}\"",
+      "          echo \"${{ GitHub[ 'Event' ].pull_request[ 'body' ] }}\"",
+      '          echo "${{ github.event.pull_request }}"',
+      '          echo "${{ toJSON(github.event) }}"',
+      '          echo "${{ toJSON(github) }}"',
+      "          echo \"${{ github['event']['pull_request']['head'] }}\"",
+      '          echo "${{ github.event.workflow_run }}"',
+      '          echo "${{ github.event[matrix.field] }}"',
+      '          echo "${{ github.event.pull_request[inputs.prop] }}"',
+      '          echo "${{ github.event.pull_request.* }}"',
+      '          echo "${{ github[matrix.key] }}"',
+      "          echo \"${{ vars[github.event.pull_request['title']] }}\"",
+      "          echo \"${{ format('}} {0}', github.event.pull_request['title']) }}\"",
+      '',
+    ].join('\n'),
+    '.github/workflows/safe-expr-and-env.yml': [
+      'name: Safe Expr And Env',
+      'on: [pull_request]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  triage:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Safe env indirection',
+      '        env:',
+      '          PR_TITLE: ${{ github.event.pull_request.title }}',
+      '          HEAD_REF: ${{ github.head_ref }}',
+      '          ISSUE_BODY: ${{ github.event.issue.body }}',
+      '        run: |',
+      '          printf "%s %s %s\\n" "$PR_TITLE" "$HEAD_REF" "$ISSUE_BODY"',
+      '      - name: Safe contexts in run',
+      '        run: |',
+      '          echo "${{ matrix.shard }}"',
+      '          echo "${{ github.sha }}"',
+      '          echo "${{ github.run_id }}"',
+      '          echo "${{ github.run_attempt }}"',
+      '          echo "${{ runner.temp }}"',
+      '          echo "${{ steps.build.outputs.url }}"',
+      '          echo "${{ github.event.pull_request.number }}"',
+      "          echo \"${{ github['sha'] }}\"",
+      "          echo \"${{ github['event']['pull_request']['number'] }}\"",
+      "          echo \"${{ github.event.pull_request.head['sha'] }}\"",
+      "          echo \"${{ github.event['action'] }}\"",
+      "          echo \"${{ 'github.event.pull_request.title' }}\"",
+      "          echo \"${{ format('github.event.pull_request.title={0}', github.sha) }}\"",
+      "          echo \"${{ format('}} {0}', github['sha']) }}\"",
+      '          echo "${{ matrix.github.event.pull_request.title }}"',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const untrustedErrs = checkYamlFile(join(root, '.github/workflows/untrusted-expr.yml'), { root, ci: true });
+    const expectedContexts = [
+      { line: 9, ctx: 'github.event.pull_request.title', step: 'Direct PR title' },
+      { line: 11, ctx: 'github.head_ref', step: 'Direct head ref' },
+      { line: 15, ctx: 'github.event.issue.body', step: 'Multi-line untrusted' },
+      { line: 16, ctx: 'github.event.pull_request.body', step: 'Multi-line untrusted' },
+      { line: 17, ctx: 'github.event.pull_request.head.ref', step: 'Multi-line untrusted' },
+      { line: 18, ctx: 'github.event.pull_request.head.label', step: 'Multi-line untrusted' },
+      { line: 19, ctx: 'github.event.comment.body', step: 'Multi-line untrusted' },
+      { line: 20, ctx: 'github.event.review.body', step: 'Multi-line untrusted' },
+      { line: 21, ctx: 'github.event.discussion.title', step: 'Multi-line untrusted' },
+      { line: 22, ctx: 'github.event.commits[0].message', step: 'Multi-line untrusted' },
+      { line: 23, ctx: 'github.event.head_commit.message', step: 'Multi-line untrusted' },
+      { line: 26, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 27, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 28, ctx: 'github.event.pull_request.head.ref', step: 'Indexed and parent reads' },
+      { line: 29, ctx: 'github.head_ref', step: 'Indexed and parent reads' },
+      { line: 30, ctx: 'github.event.commits[0].message', step: 'Indexed and parent reads' },
+      { line: 31, ctx: 'GitHub.Event.pull_request.body', step: 'Indexed and parent reads' },
+      { line: 32, ctx: 'github.event.pull_request', step: 'Indexed and parent reads' },
+      { line: 33, ctx: 'github.event', step: 'Indexed and parent reads' },
+      { line: 34, ctx: 'github', step: 'Indexed and parent reads' },
+      { line: 35, ctx: 'github.event.pull_request.head', step: 'Indexed and parent reads' },
+      { line: 36, ctx: 'github.event.workflow_run', step: 'Indexed and parent reads' },
+      { line: 37, ctx: 'github.event[matrix.field]', step: 'Indexed and parent reads' },
+      { line: 38, ctx: 'github.event.pull_request[inputs.prop]', step: 'Indexed and parent reads' },
+      { line: 39, ctx: 'github.event.pull_request.*', step: 'Indexed and parent reads' },
+      { line: 40, ctx: 'github[matrix.key]', step: 'Indexed and parent reads' },
+      { line: 41, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+      { line: 42, ctx: 'github.event.pull_request.title', step: 'Indexed and parent reads' },
+    ];
+    assert.equal(
+      untrustedErrs.length,
+      expectedContexts.length,
+      `expected ${expectedContexts.length} untrusted expression errors, got:\n${untrustedErrs.join('\n')}`,
+    );
+    for (const exp of expectedContexts) {
+      assert.ok(
+        untrustedErrs.some(
+          (e) => e.includes(`line ${exp.line}:`)
+            && e.includes(`untrusted GitHub expression "${exp.ctx}"`)
+            && e.includes(`"${exp.step}"`)
+            && e.includes('step "env:"'),
+        ),
+        `missing expected error for ${exp.ctx} on line ${exp.line}, got:\n${untrustedErrs.join('\n')}`,
+      );
+    }
+
+    const safeErrs = checkYamlFile(join(root, '.github/workflows/safe-expr-and-env.yml'), { root, ci: true });
+    assert.deepEqual(safeErrs, [], `expected 0 errors for safe env: indirection and safe contexts, got:\n${safeErrs.join('\n')}`);
+  },
+);
+
+// 23j. Workflow and job permissions validation.
+await withFixture(
+  {
+    '.github/workflows/missing-perms.yml': [
+      'name: Missing Perms',
+      'on: [push]',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/top-write-all.yml': [
+      'name: Top Write All',
+      'on: [push]',
+      'permissions: write-all',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/top-write-scope.yml': [
+      'name: Top Write Scope',
+      'on: [push]',
+      'permissions:',
+      '  contents: write',
+      '  unknown-scope: read',
+      '  issues: admin',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/job-bad-perms.yml': [
+      'name: Job Bad Perms',
+      'on: [push]',
+      'permissions: {}',
+      'jobs:',
+      '  bad-write-all:',
+      '    runs-on: ubuntu-latest',
+      '    permissions: write-all',
+      '    steps:',
+      '      - run: echo ok',
+      '  bad-scope-and-level:',
+      '    runs-on: ubuntu-latest',
+      '    permissions:',
+      '      bogus-scope: write',
+      '      pages: full',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+    '.github/workflows/valid-perms-scoped-job.yml': [
+      'name: Valid Scoped Perms',
+      'on: [push]',
+      'permissions:',
+      '  contents: read',
+      '  packages: none',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - run: echo build',
+      '  deploy:',
+      '    needs: [build]',
+      '    runs-on: ubuntu-latest',
+      '    permissions:',
+      '      contents: read',
+      '      pages: write',
+      '      id-token: write',
+      '      attestations: write',
+      '    steps:',
+      '      - run: echo deploy',
+      '',
+    ].join('\n'),
+    '.github/workflows/valid-perms-empty.yml': [
+      'name: Valid Empty Perms',
+      'on: [push]',
+      'permissions: {}',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    permissions: read-all',
+      '    steps:',
+      '      - run: echo ok',
+      '',
+    ].join('\n'),
+  },
+  ({ root }) => {
+    const missingErrs = checkYamlFile(join(root, '.github/workflows/missing-perms.yml'), { root, ci: true });
+    assert.equal(missingErrs.length, 1, missingErrs.join('\n'));
+    assert.ok(missingErrs[0].includes('missing required top-level "permissions:"'), missingErrs[0]);
+
+    const topWriteAllErrs = checkYamlFile(join(root, '.github/workflows/top-write-all.yml'), { root, ci: true });
+    assert.equal(topWriteAllErrs.length, 1, topWriteAllErrs.join('\n'));
+    assert.ok(topWriteAllErrs[0].includes('line 3:') && topWriteAllErrs[0].includes('must not use "write-all"'), topWriteAllErrs[0]);
+
+    const topWriteScopeErrs = checkYamlFile(join(root, '.github/workflows/top-write-scope.yml'), { root, ci: true });
+    assert.equal(topWriteScopeErrs.length, 3, `expected 3 top-level permissions errors, got:\n${topWriteScopeErrs.join('\n')}`);
+    assert.ok(topWriteScopeErrs.some((e) => e.includes('line 4:') && e.includes('must not grant "contents: write"')), topWriteScopeErrs.join('\n'));
+    assert.ok(topWriteScopeErrs.some((e) => e.includes('line 5:') && e.includes('unknown permission scope "unknown-scope"')), topWriteScopeErrs.join('\n'));
+    assert.ok(topWriteScopeErrs.some((e) => e.includes('line 6:') && e.includes('invalid access level "admin"')), topWriteScopeErrs.join('\n'));
+
+    const jobBadErrs = checkYamlFile(join(root, '.github/workflows/job-bad-perms.yml'), { root, ci: true });
+    assert.equal(jobBadErrs.length, 3, `expected 3 job permissions errors, got:\n${jobBadErrs.join('\n')}`);
+    assert.ok(jobBadErrs.some((e) => e.includes('line 7:') && e.includes('job "bad-write-all"') && e.includes('must not use "write-all"')), jobBadErrs.join('\n'));
+    assert.ok(jobBadErrs.some((e) => e.includes('line 13:') && e.includes('unknown permission scope "bogus-scope"')), jobBadErrs.join('\n'));
+    assert.ok(jobBadErrs.some((e) => e.includes('line 14:') && e.includes('invalid access level "full"')), jobBadErrs.join('\n'));
+
+    const validScopedErrs = checkYamlFile(join(root, '.github/workflows/valid-perms-scoped-job.yml'), { root, ci: true });
+    assert.deepEqual(validScopedErrs, [], `expected 0 errors for valid scoped job permissions, got:\n${validScopedErrs.join('\n')}`);
+
+    const validEmptyErrs = checkYamlFile(join(root, '.github/workflows/valid-perms-empty.yml'), { root, ci: true });
+    assert.deepEqual(validEmptyErrs, [], `expected 0 errors for valid empty/read-all permissions, got:\n${validEmptyErrs.join('\n')}`);
+  },
+);
 
 // 24. checkStagedFiles enforces .editorconfig (from git index), *.sh syntax, and .githooks/* executable mode.
 {

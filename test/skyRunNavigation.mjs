@@ -3,8 +3,7 @@
 //   in both standalone and station arcade (openFromStation) modes, avoiding #arcadeStepAway
 // - Fallback to focusStep(1) when the explicit target button is hidden
 // - Shared back() helper routed from both Escape and gamepad B (race -> paused -> race,
-//   finish -> select, select with open #styleDrawer -> close drawer + focus toggle,
-//   select with closed #styleDrawer -> title)
+//   finish -> select, select -> title)
 // - Static CSS contract: #burn hidden by default and displayed under @media (pointer: coarse)
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -190,11 +189,7 @@ globalThis.document = {
   hidden: false,
   activeElement: bodyEl,
   body: bodyEl,
-  getElementById: (id) => {
-    if (byId.has(id)) return byId.get(id);
-    if (id === 'styleDrawer') return sr?._styleFilter?.drawer ?? null;
-    return null;
-  },
+  getElementById: (id) => (byId.has(id) ? byId.get(id) : null),
   createElement: (tag) => new NavElement(tag),
   addEventListener() {},
 };
@@ -306,37 +301,14 @@ pressGamepad(1); // Gamepad B
 assert.equal(sr.mode, 'select', 'gamepad B on station finish transitions to select');
 assert.equal(stationExits, 0, 'gamepad B on station finish does not exit cabinet');
 
-// 5. #styleDrawer dismiss via Escape and gamepad B on select
-const styleToggle = sr._styleFilter.toggle;
-const styleDrawer = sr._styleFilter.drawer;
-assert.equal(styleDrawer.hidden, true);
-styleToggle.click();
-assert.equal(styleDrawer.hidden, false);
-assert.equal(styleToggle.getAttribute('aria-expanded'), 'true');
-assert.ok(styleToggle.textContent.endsWith('▴'), 'open style toggle shows up chevron');
-
+// 5. Inline Style chips (no #styleDrawer): Escape and gamepad B on select exit directly to title
+assert.equal(sr._styleFilter.drawer, undefined, 'style filter has no collapsible drawer');
+assert.equal(sr._styleFilter.toggle, undefined, 'style filter has no drawer toggle');
 fireEscape();
-assert.equal(sr.mode, 'select', 'Escape with open #styleDrawer stays on select');
-assert.equal(styleDrawer.hidden, true, 'Escape hides #styleDrawer');
-assert.equal(styleToggle.getAttribute('aria-expanded'), 'false', 'Escape sets aria-expanded="false"');
-assert.ok(styleToggle.textContent.endsWith('▾'), 'Escape refreshes toggle label chevron');
-assert.equal(document.activeElement, styleToggle, 'Escape focuses style toggle button');
-
-styleToggle.click();
-assert.equal(styleDrawer.hidden, false);
-pressGamepad(1); // Gamepad B
-assert.equal(sr.mode, 'select', 'gamepad B with open #styleDrawer stays on select');
-assert.equal(styleDrawer.hidden, true, 'gamepad B hides #styleDrawer');
-assert.equal(styleToggle.getAttribute('aria-expanded'), 'false', 'gamepad B sets aria-expanded="false"');
-assert.ok(styleToggle.textContent.endsWith('▾'), 'gamepad B refreshes toggle label chevron');
-assert.equal(document.activeElement, styleToggle, 'gamepad B focuses style toggle button');
-
-// Closing from select when #styleDrawer is already closed exits to title
-fireEscape();
-assert.equal(sr.mode, 'title', 'Escape on select with closed #styleDrawer exits to title');
+assert.equal(sr.mode, 'title', 'Escape on select exits to title');
 assert.equal(stationExits, 1, 'exiting station select invokes onStationExit');
 
-// Verify gamepad B on standalone select with closed drawer also exits to title, and paused Start resumes
+// Verify gamepad B on standalone select also exits to title, and paused Start resumes
 sr.show('select');
 pressGamepad(1);
 assert.equal(sr.mode, 'title', 'gamepad B on standalone select exits to title');
