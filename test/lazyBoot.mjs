@@ -19,8 +19,12 @@ const { ActionLock } = await import('../src/actionLock.js');
 
 // The title controls are bound from the static boot graph so they remain live
 // while SkyRun is downloading or after a rejected lazy import.
+const skyRunSource = readFileSync(resolve(ROOT, 'src/skyRun.js'), 'utf8');
 assert.match(mainSource, /document\.getElementById\('titleSound'\)\.onclick = toggleSound/);
-assert.match(mainSource, /document\.getElementById\('titleRun'\)\.onclick = \(\) => \{[\s\S]*?ensureSkyRun\(\)\.then\(openPicker, \(err\) => \{[\s\S]*?Could not load Sky Run — try again\./);
+assert.doesNotMatch(mainSource, /document\.getElementById\('titleRun'\)\.onclick\s*=/, 'main.js must not bind a raw #titleRun.onclick handler outside Menu');
+assert.doesNotMatch(skyRunSource, /\$\('titleRun'\)\.onclick\s*=/, 'skyRun.js must not overwrite #titleRun.onclick during bind()');
+assert.match(mainSource, /new Menu\(\{[\s\S]*?onSkyRun:\s*startSkyRun/);
+assert.match(mainSource, /function startSkyRun\(\)[\s\S]*?runTitleLaunch\([\s\S]*?ensureSkyRun\(\)[\s\S]*?reportLaunchFailure\(err,\s*\{[\s\S]*?Could not load Sky Run — try again\.[\s\S]*?label:\s*'Loading Sky Run…'/);
 assert.match(mainSource, /function syncTitleSoundButton\(\)[\s\S]*?button\.disabled = unavailable;[\s\S]*?button\.removeAttribute\('aria-pressed'\)/);
 assert.match(mainSource, /syncTitleSoundButton\(\);\s*skyRun\?\.syncSound\(\);/);
 
@@ -568,7 +572,7 @@ function countTypes(root) {
       gear, rover, speeder, shuttle, encounters, exteriorLoaded, exteriorTerminalError, surfaceWorldLoaded, surfaceWorldTerminalError,
       inShip, nearRover, inOpen, titleSummary, withLastLight, receiverCommand, pip, codex,
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
-      switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, ensureSkyRun,
+      switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, skyRun, ensureSkyRun,
       comms, interactables, crew, wakeCrew, missions, finale, circuit, echoShards, bell, setRelayRecovered,
       synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner,
       baseBuild, buildMode, ensureBaseBuild, syncBuildHud,
@@ -605,6 +609,7 @@ function countTypes(root) {
       resetExpedition,
       startOperation,
       startExpedition,
+      startSkyRun,
       goTo,
       triggerExternalErase: () => { saveClearedExternally = true; beginPendingAction(); expeditionGen++; },
       setEnv(patch) {
@@ -628,6 +633,9 @@ function countTypes(root) {
         if ('buildMode' in patch) buildMode = patch.buildMode;
         if ('ensureBaseBuild' in patch) ensureBaseBuild = patch.ensureBaseBuild;
         if ('inOpen' in patch) inOpen = patch.inOpen;
+        if ('skyRun' in patch) skyRun = patch.skyRun;
+        if ('ensureSkyRun' in patch) ensureSkyRun = patch.ensureSkyRun;
+        if ('ui' in patch) ui = patch.ui;
       },
       getState: () => ({ firstEntry, pendingActionGen, faulted }),
     };`,
@@ -655,10 +663,11 @@ function countTypes(root) {
       titleOpen: true,
       open: false,
       launchBusy: false,
+      launchBusyLabel: null,
       launchError: '',
       showTitle() { this.titleOpen = true; this.launchError = ''; events.push(['showTitle']); },
       hideTitle() { this.titleOpen = false; this.launchError = ''; events.push(['hideTitle']); },
-      setLaunchBusy(busy) { this.launchBusy = busy; if (busy) this.launchError = ''; events.push(['setLaunchBusy', busy]); },
+      setLaunchBusy(busy, label) { this.launchBusy = busy; this.launchBusyLabel = busy ? label : null; if (busy) this.launchError = ''; events.push(['setLaunchBusy', busy]); },
       setLaunchError(msg = '') { this.launchError = msg; events.push(['setLaunchError', msg]); },
     };
     const env = {
@@ -721,6 +730,7 @@ function countTypes(root) {
       saveSettings: () => {},
       savePosition: () => {},
       syncTitleSoundButton: () => {},
+      skyRun: null,
       ensureSkyRun: async () => undefined,
       comms: { reset: () => {} },
       interactables: { clearSignals: () => events.push(['signals.clear']) },
@@ -815,7 +825,7 @@ function countTypes(root) {
   // Source guards for external save erase and title Sky Run selection.
   assert.match(mainSource, /codex\.onReload = \(\{ erased \}\) => \{[\s\S]*?saveClearedExternally = true;\s*beginPendingAction\(\);/);
   assert.match(mainSource, /window\.addEventListener\('storage', \(e\) => \{[\s\S]*?saveClearedExternally = true;\s*beginPendingAction\(\);/);
-  assert.match(mainSource, /document\.getElementById\('titleRun'\)\.onclick = \(\) => \{\s*const gen = beginPendingAction\(\);[\s\S]*?if \(isCurrentAction\(gen\) && menu\?\.titleOpen\) sr\.show\('select'\);/);
+  assert.match(mainSource, /function startSkyRun\(\) \{[\s\S]*?return runTitleLaunch\(async \(\) => \{[\s\S]*?const gen = beginPendingAction\(\);[\s\S]*?if \(!sr \|\| faulted \|\| !isCurrentAction\(gen\) \|\| !menu\?\.titleOpen\) return false;\s*sr\.show\('select'\);/);
 
   // 9a. Cold Combat start deduplicates concurrent launch via ActionLock and aborts if superseded by resetExpedition().
   {
@@ -1304,8 +1314,13 @@ function countTypes(root) {
           addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
           removeEventListener() {},
           setAttribute(k, v) { this.attributes[k] = String(v); },
+          getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; },
           removeAttribute(k) { delete this.attributes[k]; },
           hasAttribute(k) { return k in this.attributes; },
+          click() {
+            if (this.disabled) return;
+            for (const fn of this.listeners.click || []) fn();
+          },
           matches: () => false,
           closest: () => null,
           checkVisibility() { return !this.hidden; },
@@ -1335,6 +1350,7 @@ function countTypes(root) {
       const titleOperation = makeEl('titleOperation', { parent: titleScreen, tagName: 'BUTTON' });
       const opSpan = makeEl('', { parent: titleOperation, tagName: 'SPAN' });
       const titleReplay = makeEl('titleReplay', { hidden: true, parent: titleScreen, tagName: 'BUTTON' });
+      const titleRun = makeEl('titleRun', { parent: titleScreen, tagName: 'BUTTON' });
       const pauseMenu = makeEl('pauseMenu', { hidden: true });
       const loading = makeEl('loading', { hidden: true });
       const fault = makeEl('fault', { hidden: true });
@@ -1358,7 +1374,7 @@ function countTypes(root) {
         body,
         els: {
           titleScreen, titleStatus, titleStorageNote, titleStorageBadge,
-          titleContinue, titleNew, titleOperation, titleReplay, pauseMenu, loading,
+          titleContinue, titleNew, titleOperation, titleReplay, titleRun, pauseMenu, loading,
           fault, faultTitle, faultMessage, faultDetail, faultReload, faultCopy,
         },
       };
@@ -1389,9 +1405,16 @@ function countTypes(root) {
       const { showFaultOverlay } = await import('../src/bootUi.js');
 
       const makeRealDomScenario = (overrides = {}) => {
+        for (const el of [dom.els.titleContinue, dom.els.titleNew, dom.els.titleOperation, dom.els.titleReplay, dom.els.titleRun]) {
+          el.listeners = Object.create(null);
+          el.disabled = false;
+          el.attributes = Object.create(null);
+        }
+        let h;
         const realMenu = new Menu({
-          onStart() {},
-          onOperation() {},
+          onStart(kind) { return h?.api.startExpedition(kind); },
+          onOperation() { return h?.api.startOperation(); },
+          onSkyRun() { return h?.api.startSkyRun(); },
           onResume() {},
           onSettings() {},
           onCodex() {},
@@ -1407,7 +1430,6 @@ function countTypes(root) {
         dom.els.faultTitle.textContent = '';
         dom.els.faultMessage.textContent = '';
         dom.els.faultDetail.textContent = '';
-        let h;
         h = makeHarness({
           menu: realMenu,
           outside: null,
@@ -1612,6 +1634,130 @@ function countTypes(root) {
         assert.equal(dom.els.fault.hidden, false, 'Terminal Last Light failure must display actual #fault overlay');
         assert.match(dom.els.faultMessage.textContent, /Reload Vibes to try again/i);
         assert.equal(dom.doc.activeElement, dom.els.faultReload, 'Terminal Last Light fault must focus #faultReload');
+      }
+
+      // 9l-5: #titleRun busy gating, custom Sky Run loading text, writeLocked independence, and concurrent launch rejection.
+      {
+        const surfGate = deferred();
+        const scenario = makeRealDomScenario({
+          ensureSurfaceWorld: () => surfGate.promise,
+        });
+        const expLaunch = scenario.h.api.startExpedition('new');
+        const genDuringExp = scenario.h.api.getState().pendingActionGen;
+        for (const btn of [dom.els.titleContinue, dom.els.titleNew, dom.els.titleOperation, dom.els.titleReplay, dom.els.titleRun]) {
+          assert.equal(btn.disabled, true, `${btn.id} must disable while expedition launch is pending`);
+          assert.equal(btn.getAttribute('aria-busy'), 'true', `${btn.id} must expose aria-busy="true" while expedition launch is pending`);
+        }
+        assert.equal(dom.els.titleStatus.textContent, 'Loading expedition…');
+        dom.els.titleRun.click();
+        assert.equal(scenario.h.api.startSkyRun(), null, 'Concurrent startSkyRun() while startExpedition is pending must return null');
+        assert.equal(scenario.h.api.getState().pendingActionGen, genDuringExp, 'Rejected #titleRun launch must not increment pendingActionGen');
+        scenario.h.api.setEnv({ outside: { camp: { x: 40, y: 0, z: -30 }, landmarks: [] }, surfaceWorldLoaded: true });
+        surfGate.resolve();
+        await expLaunch;
+        assert.equal(dom.els.titleRun.disabled, false, '#titleRun unlocks once expedition launch settles');
+        assert.equal(dom.els.titleRun.getAttribute('aria-busy'), null, '#titleRun clears aria-busy once expedition launch settles');
+
+        // Also check concurrent #titleRun during startOperation().
+        const opGate = deferred();
+        const opScenario = makeRealDomScenario({
+          ensureSurfaceWorld: () => opGate.promise,
+        });
+        const opLaunch = opScenario.h.api.startOperation();
+        const genDuringOp = opScenario.h.api.getState().pendingActionGen;
+        assert.equal(dom.els.titleRun.disabled, true, '#titleRun must disable while startOperation is pending');
+        assert.equal(dom.els.titleRun.getAttribute('aria-busy'), 'true');
+        assert.equal(opScenario.h.api.startSkyRun(), null, 'Concurrent startSkyRun() while startOperation is pending must return null');
+        assert.equal(opScenario.h.api.getState().pendingActionGen, genDuringOp, 'Rejected Sky Run during startOperation must not increment pendingActionGen');
+        opGate.reject(new Error('abort op'));
+        await opLaunch;
+
+        // Pending Sky Run launch disables all title launch buttons and sets Sky Run loading label.
+        const skyGate = deferred();
+        const shown = [];
+        const skyScenario = makeRealDomScenario({
+          ensureSkyRun: () => skyGate.promise,
+        });
+        const skyLaunch = skyScenario.h.api.startSkyRun();
+        const genDuringSky = skyScenario.h.api.getState().pendingActionGen;
+        for (const btn of [dom.els.titleContinue, dom.els.titleNew, dom.els.titleOperation, dom.els.titleReplay, dom.els.titleRun]) {
+          assert.equal(btn.disabled, true, `${btn.id} must disable while Sky Run launch is pending`);
+          assert.equal(btn.getAttribute('aria-busy'), 'true', `${btn.id} must expose aria-busy="true" while Sky Run launch is pending`);
+        }
+        assert.equal(dom.els.titleStatus.textContent, 'Loading Sky Run…');
+        assert.equal(skyScenario.h.api.startExpedition('new'), null, 'Concurrent startExpedition during Sky Run load must return null');
+        assert.equal(skyScenario.h.api.startOperation(), null, 'Concurrent startOperation during Sky Run load must return null');
+        assert.equal(skyScenario.h.api.getState().pendingActionGen, genDuringSky, 'Rejected expedition launches during Sky Run load must not increment pendingActionGen');
+        skyGate.resolve({ show: (mode) => shown.push(mode) });
+        assert.equal(await skyLaunch, true);
+        assert.deepEqual(shown, ['select']);
+        for (const btn of [dom.els.titleContinue, dom.els.titleNew, dom.els.titleOperation, dom.els.titleReplay, dom.els.titleRun]) {
+          assert.equal(btn.disabled, false, `${btn.id} must unlock after Sky Run launch settles`);
+          assert.equal(btn.getAttribute('aria-busy'), null);
+        }
+
+        // Corrupt save (writeLocked only) disables expedition buttons but leaves #titleRun available.
+        skyScenario.realMenu._syncLaunchButtons(true);
+        assert.equal(dom.els.titleNew.disabled, true);
+        assert.equal(dom.els.titleNew.getAttribute('aria-disabled'), 'true');
+        assert.equal(dom.els.titleRun.disabled, false, '#titleRun must remain enabled when only storage.writeLocked is active');
+        assert.equal(dom.els.titleRun.getAttribute('aria-disabled'), null);
+      }
+
+      // 9l-6: Rejected ensureSkyRun() on initial title-first boot (ui === undefined) renders .launch-error
+      // in #titleStatus inside #titleScreen, unlocks all launch buttons, and allows retry.
+      {
+        let attempts = 0;
+        const shown = [];
+        const scenario = makeRealDomScenario({
+          ui: undefined,
+          ensureSkyRun: async () => {
+            attempts++;
+            if (attempts === 1) throw new Error('Simulated Sky Run chunk network error');
+            return { show: (mode) => shown.push(mode) };
+          },
+        });
+        const first = await scenario.h.api.startSkyRun();
+        assert.equal(first, false, 'Rejected ensureSkyRun must return false');
+        assert.equal(dom.els.titleScreen.hidden, false, 'Title screen remains visible after Sky Run load failure');
+        assert.equal(dom.body.classList.contains('title-open'), true, 'body.title-open remains active');
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), true, '#titleStatus must carry .launch-error on Sky Run failure');
+        assert.equal(dom.els.titleStatus.textContent, 'Could not load Sky Run — try again.');
+        assert.ok(dom.els.titleScreen.contains(dom.els.titleStatus), '#titleStatus must remain inside #titleScreen');
+        for (const btn of [dom.els.titleContinue, dom.els.titleNew, dom.els.titleOperation, dom.els.titleReplay, dom.els.titleRun]) {
+          assert.equal(btn.disabled, false, `${btn.id} must unlock after Sky Run load failure`);
+          assert.equal(btn.getAttribute('aria-busy'), null);
+        }
+
+        const retry = await scenario.h.api.startSkyRun();
+        assert.equal(retry, true, 'Retry after failed ensureSkyRun must succeed');
+        assert.deepEqual(shown, ['select']);
+        assert.equal(dom.els.titleStatus.classList.contains('launch-error'), false, 'Successful retry clears .launch-error');
+        assert.equal(attempts, 2);
+      }
+
+      // 9l-7: Post-init handler retention: once skyRun is initialized and player returns to title,
+      // clicking #titleRun still routes through Menu and ActionLock.
+      {
+        const shown = [];
+        const loadedSkyRun = { show: (mode) => shown.push(mode) };
+        const scenario = makeRealDomScenario({
+          skyRun: loadedSkyRun,
+        });
+        assert.equal(dom.els.titleRun.onclick, undefined, '#titleRun must not carry a raw onclick handler');
+        dom.els.titleRun.click();
+        await Promise.resolve();
+        assert.deepEqual(shown, ['select'], 'Clicking #titleRun after SkyRun init routes through Menu -> startSkyRun');
+
+        // While another launch holds the lock, clicking #titleRun via Menu is blocked.
+        const gate = deferred();
+        const lockTask = scenario.h.env.actionLock.run('expedition:launch', () => gate.promise, {
+          onStateChange: (busy) => scenario.realMenu.setLaunchBusy(busy),
+        });
+        dom.els.titleRun.click();
+        assert.deepEqual(shown, ['select'], 'Clicking #titleRun while launch lock is held must be blocked by Menu');
+        gate.resolve();
+        await lockTask;
       }
     } finally {
       globalThis.document = prevDocument;

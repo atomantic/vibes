@@ -3617,6 +3617,12 @@ function reportLaunchFailure(err, { terminal = false, title, message, retryMessa
   }
 }
 
+function runTitleLaunch(fn, { label = 'Loading expedition…' } = {}) {
+  return actionLock.run('expedition:launch', fn, {
+    onStateChange: (busy) => menu?.setLaunchBusy?.(busy, label),
+  });
+}
+
 function hasSavedBase() {
   return !speedrunActive && Boolean(storage.getItem(BASE_SAVE_KEY).value);
 }
@@ -3645,7 +3651,7 @@ async function hydrateSavedBaseForLaunch(gen, startedFromTitle) {
 // combat start leaves a returning player's save and location intact.
 function startOperation() {
   if (faulted || storage.writeLocked || positionRestore.blocked) return;
-  return actionLock.run('expedition:launch', async () => {
+  return runTitleLaunch(async () => {
     if (faulted || storage.writeLocked || positionRestore.blocked) return;
     const gen = beginPendingAction();
     const startedFromTitle = Boolean(menu?.titleOpen);
@@ -3726,7 +3732,7 @@ function startOperation() {
     }
     const started = await runStartExpedition('continue');
     if (started) return finishOp(pendingActionGen);
-  }, { onStateChange: (busy) => menu?.setLaunchBusy?.(busy) });
+  });
 }
 
 function hearSignal(id) {
@@ -3947,9 +3953,32 @@ function scheduleExpeditionUiPrefetch(gen) {
 
 function startExpedition(kind) {
   if (faulted || positionRestore.blocked || storage.writeLocked) return;
-  return actionLock.run('expedition:launch', () => runStartExpedition(kind), {
-    onStateChange: (busy) => menu?.setLaunchBusy?.(busy),
-  });
+  return runTitleLaunch(() => runStartExpedition(kind));
+}
+
+function startSkyRun() {
+  if (faulted) return;
+  return runTitleLaunch(async () => {
+    if (faulted || !menu?.titleOpen) return false;
+    const gen = beginPendingAction();
+    let sr = skyRun;
+    if (!sr) {
+      try {
+        sr = await ensureSkyRun();
+      } catch (err) {
+        console.warn('Sky Run load failed:', err);
+        if (!faulted && isCurrentAction(gen) && menu?.titleOpen) {
+          reportLaunchFailure(err, {
+            retryMessage: 'Could not load Sky Run — try again.',
+          });
+        }
+        return false;
+      }
+    }
+    if (!sr || faulted || !isCurrentAction(gen) || !menu?.titleOpen) return false;
+    sr.show('select');
+    return true;
+  }, { label: 'Loading Sky Run…' });
 }
 
 // Direct jumps that sound like the transit beam (the Pod/Concourse pads and
@@ -5989,6 +6018,7 @@ async function build() {
   menu = new Menu({
     onStart: startExpedition,
     onOperation: startOperation,
+    onSkyRun: startSkyRun,
     onClearCorruptSave: () => {
       storage.clearCorrupt();
       resetExpedition();
@@ -6102,15 +6132,6 @@ async function build() {
     flash: (msg) => ui?.flash(msg),
   });
   document.getElementById('titleSound').onclick = toggleSound;
-  document.getElementById('titleRun').onclick = () => {
-    const gen = beginPendingAction();
-    const openPicker = (sr) => { if (isCurrentAction(gen) && menu?.titleOpen) sr.show('select'); };
-    if (skyRun) openPicker(skyRun);
-    else ensureSkyRun().then(openPicker, (err) => {
-      console.warn('Sky Run load failed:', err);
-      if (isCurrentAction(gen) && menu?.titleOpen) ui?.flash('Could not load Sky Run — try again.');
-    });
-  };
 
   gamepad = new GamepadInput({
     controls: null,
