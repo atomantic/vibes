@@ -5,6 +5,7 @@ import { POD } from './annex.js';
 import { ORBIT, DECK, ZONES, VAULT, LIFT } from './worldData.js';
 import { PAD, LANDMARK_EXCLUSIONS, groundHeight } from './outside.js';
 import { CRYSTAL_HZ } from './codex.js';
+import { FRONTIER_MILESTONES } from './missions.js';
 import { CALIBRATION_ROUNDS } from './toys.js';
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -211,7 +212,14 @@ export function auditScreenClearance(scene, screens, mats, { clearance = 0.5, sk
   return { screenTris, problems };
 }
 
-export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
+export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = 'all' } = {}) {
+  const VALID_SHARDS = new Set(['all', 'world', 'surface', 'campaign']);
+  if (!VALID_SHARDS.has(shard)) {
+    throw new Error(`Unknown speedrun shard "${shard}" (valid: all, world, surface, campaign)`);
+  }
+  const runWorld = shard === 'all' || shard === 'world';
+  const runSurface = shard === 'all' || shard === 'surface';
+  const runCampaign = shard === 'all' || shard === 'campaign';
   const {
     scene, mats, screens,
     controls, camera, starship, room, pod, ship, rover, shuttle, spaceMiner, sound,
@@ -595,7 +603,34 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     });
   }
 
+  const hw = ROOM.W / 2;
+  const hd = ROOM.D / 2;
+  const hallZ = (DOOR.z0 + DOOR.z1) / 2;
+  const airX = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
+
+  // Verify HUD layout has zero bounding-box overlaps on desktop viewport
+  const hudOverlapCheck = () => {
+    const ids = ['missionCard', 'hint', 'compass', 'keys', 'hud'];
+    const rects = [];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (!el || el.hidden) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) rects.push({ id, r });
+    }
+    const clashes = [];
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i].r, b = rects[j].r;
+        const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        if (overlap) clashes.push(`${rects[i].id}↔${rects[j].id}`);
+      }
+    }
+    return clashes;
+  };
+
   try {
+    if (runWorld) {
     // =========================================================================
     // 0. STRUCTURAL INVARIANTS (Catch unbounded cross-realm obstacles immediately)
     // =========================================================================
@@ -1101,6 +1136,8 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
           ? `dais@(${lagoon.dais.x.toFixed(0)}, ${lagoon.dais.y.toFixed(1)}, ${lagoon.dais.z.toFixed(0)}) r=${lagoon.dais.r.toFixed(1)}`
           : 'shore cup missing',
       );
+    }
+
     }
 
     // Every surface landmark is one row: what it must be built from (`wired`),
@@ -1751,6 +1788,87 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         } },
     ];
 
+    const pristineState = () => ({
+      zones: codex.zones.size === 0,
+      milestones: codex.milestones.size === 0,
+      podHoloCycled: !codex.podHoloCycled,
+      roverBestSec: codex.roverBestSec === null,
+      circuitMedals: codex.circuitMedals.size === 0,
+      orbBest: codex.orbBest === 0,
+      orbBestStreak: codex.orbBestStreak === 0,
+      synthCalibrated: !codex.synthCalibrated,
+      hullNodes: codex.hullNodes.size === 0,
+      songs: codex.songs.size === 0,
+      roosts: codex.roosts.size === 0 && !codex.logs.has('canopy'),
+      fieldKit: codex.gear.size === 0 && codex.upgrades.size === 0 && codex.caches.size === 0 && Object.keys(codex.pack).length === 0,
+      gear: !gear?.tool && gear?.caches.every((c) => !c.isOpen) && controls.jetBurn === 3.6,
+      deposits: deposits?.pristine,
+      wardens: wardens?.pristine,
+      leviathan: leviathan?.state === 'far' && getSun() === settings.sun,
+      finale: !finale?.active,
+      finaleActive: !sound?.finaleActive,
+      harmonicDawn: !starship?.harmonicDawn,
+      coffeeMug: !life?.coffeeBrewed && !life?.coffeeMug.visible,
+      mining: !life?.miningActive && !life?.miningRig.laser.visible,
+      podHolo: life?.podHolo?.name === 'SERATH MESA TOPOGRAPHY',
+      circuit: !circuit?.active && circuit?.nextIndex === 0 && circuit?.elapsed === 0 && circuit?.bestSec === null,
+      synth: synth?.mode === 'free' && synth?.round === 0 && synth?.inputSeq.length === 0,
+      orbs: orbs?.orbs.every((o) => o.group.position.distanceTo(o.home) <= 0.01 && o.scoreCooldown === 0 && !o.burstMesh.visible),
+      echoShards: codex.echoShards.size === 0 && (echoShards?.collectedCount === 0) && echoShards.shards.every((s) => s.group.visible),
+      starcatch: codex.starCatches.size === 0 && (life?.cosmicSky?.etchCount() ?? 0) === 0,
+      signalBell: codex.resonance.size === 0 && (bell?.pristine ?? false),
+      ...Object.fromEntries(SURFACE_LANDMARKS.map((row) => [row.landmark, landmarkAtRest(outside?.[row.landmark], row)])),
+      // The Serath Wind Drift must be fully faded and hidden on a fresh
+      // expedition — no mote drifting over the world before the player steps out.
+      windDrift: life ? (!life.dustFront?.visible && (life.dustFrontOpacity ?? 0) === 0) : true,
+      // Vehicles must be parked in their boot spots with no leftover state.
+      roverParked: rover && Math.hypot(rover.x - rover.home.x, rover.z - rover.home.z) < 0.01 && rover.speed === 0 && rover.throttle === 0 && !rover.headlights && !(rover.headlightGroup && rover.headlightGroup.visible) && rover.pitch === 0 && rover.roll === 0,
+      shuttleParked: shuttle && shuttle.landed && !shuttle.docked && !shuttle.autopilot && shuttle.thrust === 0 && shuttle.boostTimer === 0 && shuttle.gearOpen === 1 && !shuttle.cockpit && !shuttle.spotlight && !(shuttle.spotlightGroup && shuttle.spotlightGroup.visible) && shuttle.group.position.distanceTo(shuttle.homePos) < 0.01,
+      rampDeployed: ship && Math.abs(ship.deployed - 1) < 0.001,
+      // The finale must not leave the ship glowing or overdriven.
+      coreBaseline: starship && starship.coreMode === 'CRUISE',
+      moodBaseline: starship && starship.shipMood === 'STANDARD',
+      // The photo ledger must be fresh — the speedrun just captured photos.
+      photoReset: typeof getPhotoCount === 'function' ? getPhotoCount() === 0 : false,
+      photoChip: ui?.photoCount?.textContent === '0 PHOTOS',
+    });
+
+    const SURFACE_RESET_DIRTY_KEYS = [
+      'zones', 'milestones', 'podHoloCycled', 'roverBestSec', 'circuitMedals',
+      'orbBest', 'orbBestStreak', 'mining', 'podHolo', 'circuit',
+      'beacon', 'spire', 'lens', 'hollow', 'windDrift', 'roverParked',
+    ];
+    const CAMPAIGN_RESET_DIRTY_KEYS = [
+      'zones', 'milestones', 'orbBest', 'orbBestStreak', 'synthCalibrated',
+      'hullNodes', 'songs', 'roosts', 'fieldKit', 'gear', 'deposits', 'wardens',
+      'leviathan', 'finale', 'finaleActive', 'harmonicDawn', 'coffeeMug',
+      'orbs', 'echoShards', 'starcatch', 'signalBell', 'spire',
+      'windDrift', 'shuttleParked', 'coreBaseline', 'moodBaseline',
+      'photoReset', 'photoChip',
+    ];
+
+    const assertExpeditionReset = (label, requiredDirtyKeys) => {
+      if (typeof resetExpedition !== 'function') {
+        record('Reset: New expedition section present', false, 'resetExpedition missing from speedrun context');
+        return;
+      }
+      const before = pristineState();
+      const missingDirty = requiredDirtyKeys.filter((key) => before[key] !== false);
+      resetExpedition();
+      const after = pristineState();
+      const failed = Object.entries(after).filter(([, ok]) => !ok).map(([key]) => key);
+      const detail = [
+        missingDirty.length ? `pre-reset already pristine: ${missingDirty.join(', ')}` : '',
+        failed.length ? `post-reset: ${failed.join(', ')}` : '',
+      ].filter(Boolean).join(' · ');
+      record(
+        label,
+        missingDirty.length === 0 && failed.length === 0,
+        detail || `dirty(${requiredDirtyKeys.length}) -> pristine`,
+      );
+    };
+
+    if (runWorld) {
     for (const row of SURFACE_LANDMARKS) {
       if (!row.wired) continue;
       const lm = outside?.[row.landmark];
@@ -1923,25 +2041,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     await waitFadeClear();
 
     // Verify HUD layout has zero bounding-box overlaps on desktop viewport
-    const hudOverlapCheck = () => {
-      const ids = ['missionCard', 'hint', 'compass', 'keys', 'hud'];
-      const rects = [];
-      for (const id of ids) {
-        const el = document.getElementById(id);
-        if (!el || el.hidden) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) rects.push({ id, r });
-      }
-      const clashes = [];
-      for (let i = 0; i < rects.length; i++) {
-        for (let j = i + 1; j < rects.length; j++) {
-          const a = rects[i].r, b = rects[j].r;
-          const overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-          if (overlap) clashes.push(`${rects[i].id}↔${rects[j].id}`);
-        }
-      }
-      return clashes;
-    };
     const bayClashes = hudOverlapCheck();
     record('UI: zero HUD overlaps in Bay', bayClashes.length === 0, bayClashes.length ? bayClashes.join(', ') : 'clean layout');
 
@@ -2135,7 +2234,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     } else {
       record('Toy: Bay Grav-Orb present', false, 'bayOrb missing from speedrun context');
     }
+    }
 
+    if (runSurface) {
     // =========================================================================
     // 0.9 THE OPENING: the cryo vault, its breaker, and the lift up to the bay
     // =========================================================================
@@ -2221,10 +2322,6 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     // =========================================================================
     // 1. KESTREL OUTPOST (SURFACE) — WALKING & INTERACTIONS
     // =========================================================================
-    const hw = ROOM.W / 2;
-    const hd = ROOM.D / 2;
-    const hallZ = (DOOR.z0 + DOOR.z1) / 2;
-    const airX = (AIRLOCK.x0 + AIRLOCK.x1) / 2;
 
     // Observation Bay interactables
     await walkRoute('Walk: Bay start -> Sealed Bulkhead', [[0, hd - 1.1]], { expectZone: 'bay' });
@@ -2288,7 +2385,11 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     // Pod Holo Table
     await walkRoute('Walk: Pod -> Holo Table', [[POD.cx + 2.2, POD.cz]], { expectZone: 'pod' });
     const holoBefore = life.podHolo.name;
-    await interactWith('podHolo', { expectCue: 'holo', verify: () => life.podHolo.name !== holoBefore || 'holo mode did not change' });
+    await interactWith('podHolo', {
+      expectCue: 'holo',
+      verify: () => (life.podHolo.name !== holoBefore && codex.podHoloCycled)
+        || (life.podHolo.name === holoBefore ? 'holo mode did not change' : 'podHoloCycled flag not recorded'),
+    });
 
     // Pod Transit Pad (step right onto pad center & verify walking off works too)
     await walkRoute('Walk: Pod -> Orbital Transit Pad', [[pod.pad.x, pod.pad.z]], { expectZone: 'pod', tol: 0.25 });
@@ -2888,7 +2989,11 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
       campOrb.group.position.copy(campOrb.hoop).add(new THREE.Vector3(0.4, 0, 0.4));
       campOrb.vel.set(-4.5, 0.6, -4.5);
       for (let i = 0; i < 8; i++) simStep(0.03);
-      record('Toy: Camp Grav-Orb scores through holo-hoop', codex.orbScore > campScoreBefore && campOrb.streak >= 1, `score=${campScoreBefore}->${codex.orbScore} streak=${campOrb.streak}`);
+      record(
+        'Toy: Camp Grav-Orb scores through holo-hoop',
+        codex.orbScore > campScoreBefore && campOrb.streak >= 1 && codex.milestones.has('orb'),
+        `score=${campScoreBefore}->${codex.orbScore} streak=${campOrb.streak} milestone=${codex.milestones.has('orb')}`,
+      );
       // The camp hoop must clear the camp equipment and sit above the terrain
       record(
         'Toy: Camp Grav-Orb hoop sits clear of the rig and above the ground',
@@ -3106,6 +3211,49 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
         await interactWith('wreckSalvage', {
           verify: () => ctx.biomes._wreckLooted || 'KSS Albatross salvage pod did not claim',
         });
+      }
+    }
+
+    // Prove every progression flag/milestone seeded by the isolated campaign shard
+    // is genuinely earned by natural Phase 1 surface interactions.
+    const naturalFrontierCount = FRONTIER_MILESTONES.filter((key) => codex.milestones.has(key)).length;
+    const missingNaturalProgress = [
+      !codex.podHoloCycled && 'podHoloCycled',
+      codex.crystalTypes.size < 3 && `crystalTypes=${codex.crystalTypes.size}`,
+      !codex.milestones.has('mining') && 'mining',
+      !codex.milestones.has('orb') && 'orb',
+      !codex.milestones.has('well') && 'well',
+      naturalFrontierCount < 5 && `frontier=${naturalFrontierCount}`,
+    ].filter(Boolean);
+    record(
+      'Progression: natural surface interactions earn all campaign-seeded milestones',
+      missingNaturalProgress.length === 0,
+      missingNaturalProgress.length
+        ? `missing: ${missingNaturalProgress.join(', ')}`
+        : `podHoloCycled · species=${codex.crystalTypes.size} · mining/orb/well · frontier=${naturalFrontierCount}/${FRONTIER_MILESTONES.length}`,
+    );
+
+    // When surface runs in its own shard, prove every surface-exercised dirty state
+    // (Pod hologram, mining rig, Rover Circuit/best/medals, Rover pose, persistent
+    // landmarks, wind drift) is genuinely dirty and torn down by resetExpedition().
+    if (!runCampaign) {
+      assertExpeditionReset('Reset: New expedition tears down surface state', SURFACE_RESET_DIRTY_KEYS);
+    }
+    }
+
+    if (runCampaign) {
+    // When Phase 1 runs in a separate shard, seed only the minimal surface
+    // chapter milestones needed to unlock Chapter 6 and the Grand Finale.
+    if (!runSurface) {
+      codex.podHoloCycled = true;
+      codex.discoverSpecies(0);
+      codex.discoverSpecies(1);
+      codex.discoverSpecies(2);
+      codex.unlockMilestone('mining');
+      codex.unlockMilestone('orb');
+      codex.unlockMilestone('well');
+      for (const key of FRONTIER_MILESTONES.slice(0, 5)) {
+        codex.unlockMilestone(key);
       }
     }
 
@@ -4325,67 +4473,15 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     }
 
     // New expedition must fully tear down toy/life state — the exact path the
-    // menu's "New expedition" and the panel's "Reset All" use. The mid-run state
-    // is deliberately dirty (everything was exercised above), so a pristine
-    // post-reset state proves the path actually did all of this:
-    if (typeof resetExpedition === 'function') {
-      const pristineState = () => ({
-        zones: codex.zones.size === 0,
-        milestones: codex.milestones.size === 0,
-        roverBestSec: codex.roverBestSec === null,
-        circuitMedals: codex.circuitMedals.size === 0,
-        orbBest: codex.orbBest === 0,
-        orbBestStreak: codex.orbBestStreak === 0,
-        synthCalibrated: !codex.synthCalibrated,
-        hullNodes: codex.hullNodes.size === 0,
-        songs: codex.songs.size === 0,
-        roosts: codex.roosts.size === 0 && !codex.logs.has('canopy'),
-        fieldKit: codex.gear.size === 0 && codex.upgrades.size === 0 && codex.caches.size === 0 && Object.keys(codex.pack).length === 0,
-        gear: !gear?.tool && gear?.caches.every((c) => !c.isOpen) && controls.jetBurn === 3.6,
-        deposits: deposits?.pristine,
-        wardens: wardens?.pristine,
-        leviathan: leviathan?.state === 'far' && getSun() === settings.sun,
-        finale: !finale?.active,
-        finaleActive: !sound?.finaleActive,
-        harmonicDawn: !starship?.harmonicDawn,
-        coffeeMug: !life?.coffeeMug.visible,
-        mining: !life?.miningActive && !life?.miningRig.laser.visible,
-        podHolo: life?.podHolo?.name === 'SERATH MESA TOPOGRAPHY',
-        circuit: !circuit?.active && circuit?.nextIndex === 0 && circuit?.elapsed === 0 && circuit?.bestSec === null,
-        synth: synth?.mode === 'free' && synth?.round === 0 && synth?.inputSeq.length === 0,
-        orbs: orbs?.orbs.every((o) => o.group.position.distanceTo(o.home) <= 0.01 && o.scoreCooldown === 0 && !o.burstMesh.visible),
-        echoShards: codex.echoShards.size === 0 && (echoShards?.collectedCount === 0) && echoShards.shards.every((s) => s.group.visible),
-        starcatch: codex.starCatches.size === 0 && (life?.cosmicSky?.etchCount() ?? 0) === 0,
-        signalBell: codex.resonance.size === 0 && (bell?.pristine ?? false),
-        ...Object.fromEntries(SURFACE_LANDMARKS.map((row) => [row.landmark, landmarkAtRest(outside?.[row.landmark], row)])),
-        // The Serath Wind Drift must be fully faded and hidden on a fresh
-        // expedition — no mote drifting over the world before the player steps out.
-        windDrift: life ? (!life.dustFront?.visible && (life.dustFrontOpacity ?? 0) === 0) : true,
-        // Vehicles must be parked in their boot spots with no leftover state.
-        roverParked: rover && Math.hypot(rover.x - rover.home.x, rover.z - rover.home.z) < 0.01 && rover.speed === 0 && rover.throttle === 0 && !rover.headlights && !(rover.headlightGroup && rover.headlightGroup.visible) && rover.pitch === 0 && rover.roll === 0,
-        shuttleParked: shuttle && shuttle.landed && !shuttle.docked && !shuttle.autopilot && shuttle.thrust === 0 && shuttle.boostTimer === 0 && shuttle.gearOpen === 1 && !shuttle.cockpit && !shuttle.spotlight && !(shuttle.spotlightGroup && shuttle.spotlightGroup.visible) && shuttle.group.position.distanceTo(shuttle.homePos) < 0.01,
-        rampDeployed: ship && Math.abs(ship.deployed - 1) < 0.001,
-        // The finale must not leave the ship glowing or overdriven.
-        coreBaseline: starship && starship.coreMode === 'CRUISE',
-        moodBaseline: starship && starship.shipMood === 'STANDARD',
-        // The photo ledger must be fresh — the speedrun just captured photos.
-        photoReset: typeof getPhotoCount === 'function' ? getPhotoCount() === 0 : false,
-        photoChip: ui?.photoCount?.textContent === '0 PHOTOS',
-      });
-      const before = pristineState();
-      const hadDirtyState = Object.values(before).some((ok) => !ok);
-      resetExpedition();
-      const after = pristineState();
-      const failed = Object.entries(after).filter(([, ok]) => !ok).map(([key]) => key);
-      record(
-        'Reset: New expedition tears down pristine state',
-        failed.length === 0 && hadDirtyState,
-        failed.length ? `post-reset: ${failed.join(', ')}` : hadDirtyState ? 'torn down: codex/finale/toys/life' : 'already pristine (nothing to reset!)',
-      );
-    } else {
-      record('Reset: New expedition section present', false, 'resetExpedition missing from speedrun context');
+    // menu's "New expedition" and the panel's "Reset All" use. Prove every
+    // exercised dirty precondition before reset and full pristine state after.
+    assertExpeditionReset(
+      'Reset: New expedition tears down pristine state',
+      runSurface ? [...new Set([...SURFACE_RESET_DIRTY_KEYS, ...CAMPAIGN_RESET_DIRTY_KEYS])] : CAMPAIGN_RESET_DIRTY_KEYS,
+    );
     }
 
+    if (runSurface) {
     // =========================================================================
     // 5. FAST TRAVEL COVERAGE
     // =========================================================================
@@ -4437,33 +4533,80 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false } = {}) {
     // coverage assertions run (no fade: bay and camp are both on the surface).
     goTo('bay');
     await waitFadeClear();
+    }
 
     // =========================================================================
     // 6. COVERAGE ASSERTIONS (Every zone & every unique interactable covered!)
     // =========================================================================
-    const allStarshipZoneIds = ZONES.map((z) => z.id);
-    const missedZones = allStarshipZoneIds.filter((id) => !visitedZones.has(id));
-    record(
-      'Coverage: all 21 Shearwater zones physically walked',
-      missedZones.length === 0,
-      missedZones.length ? `missed: ${missedZones.join(', ')}` : `${allStarshipZoneIds.length}/${allStarshipZoneIds.length} zones`,
-    );
+    if (runCampaign) {
+      const allStarshipZoneIds = ZONES.map((z) => z.id);
+      const missedZones = allStarshipZoneIds.filter((id) => !visitedZones.has(id));
+      record(
+        'Coverage: all 21 Shearwater zones physically walked',
+        missedZones.length === 0,
+        missedZones.length ? `missed: ${missedZones.join(', ')}` : `${allStarshipZoneIds.length}/${allStarshipZoneIds.length} zones`,
+      );
+    }
 
+    if (runWorld) {
+      const doorMeshes = [...(room?.doors || []), ...(starship?.doors || [])].map((d) => d.mesh || d.group || d);
+      const clearance = auditScreenClearance(scene, screens, mats, { skip: doorMeshes });
+      record(
+        'Render: no geometry clipping in front of any screen',
+        clearance.screenTris > 0 && clearance.problems.length === 0,
+        clearance.problems.length ? `${clearance.problems.length} blocked: ${clearance.problems.slice(0, 40).join(' · ')}` : `${clearance.screenTris} screen triangles clear`,
+      );
+    }
+
+    const shardInteractables = {
+      world: ['orb-bay'],
+      surface: [
+        'vaultBreaker',
+        ...(vault?.pods?.filter((p) => p.who).map((p) => `berth-${p.who.id}`) || []),
+        'bayHatch', 'bayArcade', 'bayTrophies', 'bayConsole', 'drone-pip', 'podHolo',
+        'drone-tern', 'shuttlePilot', 'shuttleHatch', 'roverBoard', 'miningRig',
+        'drone-vesk', 'orb-camp',
+        ...SURFACE_LANDMARKS.map((row) => row.visit.interact.id),
+        'obsidianMonolith', 'sunkenObservatory', 'wreckSalvage',
+      ],
+      campaign: [
+        'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',
+        'medBioscan', 'assayArch', 'labSynth',
+        'log-cabin1', 'log-cabin2', 'log-cabin3', 'log-cabin4',
+        'commandChair', 'bridgeMood', 'astrogation', 'hydroMist', 'evaHatch',
+        ...(eva?.nodes?.map((node) => `hullNode:${node.id}`) || []),
+        'evaReturn', 'signalBell', 'driveCoreConsole',
+        'derelictRelay', 'vesperaBeacon', 'halcyonCore',
+        ...(crew?.members?.map(({ who }) => `crew-${who.id}`) || []),
+        ...(gear?.caches?.map((c) => `cache-${c.id}`) || []),
+        'song-strider', 'song-skyray', 'song-glimmer',
+        'choirSpire', 'leviathan',
+      ],
+    };
     const uniqueInteractables = interactables.items
       .map((it) => it.id)
       .filter((id) => !id.startsWith('crystal-'));
-    const missedInteractables = uniqueInteractables.filter((id) => !interactedIds.has(id));
-    const doorMeshes = [...(room?.doors || []), ...(starship?.doors || [])].map((d) => d.mesh || d.group || d);
-    const clearance = auditScreenClearance(scene, screens, mats, { skip: doorMeshes });
+    const partitionUnion = new Set([
+      ...shardInteractables.world,
+      ...shardInteractables.surface,
+      ...shardInteractables.campaign,
+    ]);
+    const unownedInteractables = uniqueInteractables.filter((id) => !partitionUnion.has(id));
     record(
-      'Render: no geometry clipping in front of any screen',
-      clearance.screenTris > 0 && clearance.problems.length === 0,
-      clearance.problems.length ? `${clearance.problems.length} blocked: ${clearance.problems.slice(0, 40).join(' · ')}` : `${clearance.screenTris} screen triangles clear`,
+      'Coverage: shard interactable partition covers all unique world interactables',
+      unownedInteractables.length === 0,
+      unownedInteractables.length ? `unowned: ${unownedInteractables.join(', ')}` : `${uniqueInteractables.length}/${uniqueInteractables.length} assigned`,
     );
+    const expectedInteractables = shard === 'all'
+      ? uniqueInteractables
+      : [...new Set(shardInteractables[shard])];
+    const missedInteractables = expectedInteractables.filter((id) => !interactedIds.has(id));
     record(
-      'Coverage: all unique world interactables triggered',
+      shard === 'all'
+        ? 'Coverage: all unique world interactables triggered'
+        : `Coverage: all ${shard} shard interactables triggered`,
       missedInteractables.length === 0,
-      missedInteractables.length ? `missed: ${missedInteractables.join(', ')}` : `${uniqueInteractables.length}/${uniqueInteractables.length} + crystal`,
+      missedInteractables.length ? `missed: ${missedInteractables.join(', ')}` : `${expectedInteractables.length}/${expectedInteractables.length}${shard === 'all' ? ' + crystal' : ''}`,
     );
   } catch (err) {
     record('Unhandled speedrun exception', false, err?.stack || String(err));
