@@ -692,7 +692,409 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function recordDynamicImport(code, matchStart, matchEnd, target, markExport, markWildcard) {
+const MATCHING_CLOSE = { '(': ')', '[': ']', '{': '}' };
+const MATCHING_OPEN = { ')': '(', ']': '[', '}': '{' };
+
+function isEscapedAt(code, idx) {
+  let backslashes = 0;
+  for (let k = idx - 1; k >= 0 && code[k] === '\\'; k--) backslashes++;
+  return (backslashes & 1) === 1;
+}
+
+function findMatchingBracket(code, startIdx, dir, isMasked) {
+  const startCh = code[startIdx];
+  const stack = [startCh];
+  const n = code.length;
+  for (let i = startIdx + dir; i >= 0 && i < n; i += dir) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      if (dir === 1) {
+        i++;
+        while (i < n && code[i] !== quote) {
+          if (code[i] === '\\' && i + 1 < n) i += 2;
+          else i++;
+        }
+      } else {
+        i--;
+        while (i >= 0 && (code[i] !== quote || isEscapedAt(code, i))) i--;
+      }
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return -1;
+    if (dir === 1) {
+      if (ch === '(' || ch === '[' || ch === '{') {
+        stack.push(ch);
+      } else if (ch === ')' || ch === ']' || ch === '}') {
+        if (MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return -1;
+        stack.pop();
+        if (stack.length === 0) return i;
+      }
+    } else {
+      if (ch === ')' || ch === ']' || ch === '}') {
+        stack.push(ch);
+      } else if (ch === '(' || ch === '[' || ch === '{') {
+        if (MATCHING_OPEN[stack[stack.length - 1]] !== ch) return -1;
+        stack.pop();
+        if (stack.length === 0) return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function splitTopLevelElements(code, startIdx, endIdx, isMasked) {
+  const elements = [];
+  const stack = [];
+  let elemStart = startIdx;
+  for (let i = startIdx; i < endIdx; i++) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      i++;
+      while (i < endIdx && code[i] !== quote) {
+        if (code[i] === '\\' && i + 1 < endIdx) i += 2;
+        else i++;
+      }
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return null;
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push(ch);
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      if (stack.length === 0 || MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return null;
+      stack.pop();
+    } else if (ch === ',' && stack.length === 0) {
+      elements.push({ text: code.slice(elemStart, i), start: elemStart, end: i });
+      elemStart = i + 1;
+    }
+  }
+  if (stack.length !== 0) return null;
+  const tail = code.slice(elemStart, endIdx);
+  if (tail.trim() !== '' || elements.length === 0) {
+    elements.push({ text: tail, start: elemStart, end: endIdx });
+  }
+  return elements;
+}
+
+function recordDestructuredSlot(slotText, target, markExport, markWildcard) {
+  const trimmed = slotText.trim();
+  const objMatch = trimmed.match(/^\{([^{}]*)\}$/);
+  if (!objMatch) {
+    markWildcard(target);
+    return;
+  }
+  const { names, hasDynamic } = parseDestructuredProps(objMatch[1]);
+  if (hasDynamic || names.length === 0) markWildcard(target);
+  else for (const name of names) markExport(target, name);
+}
+
+function tryRecordPromiseAllImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked) {
+  // Quick check: import(...) must be a direct element of an array literal (bounded by `[` or `,` and `,` or `]`).
+  let left = matchStart - 1;
+  while (left >= 0 && /\s/.test(code[left])) left--;
+  if (left < 0 || (code[left] !== '[' && code[left] !== ',')) return false;
+
+  let right = matchEnd;
+  while (right < code.length && /\s/.test(code[right])) right++;
+  if (right >= code.length || (code[right] !== ',' && code[right] !== ']')) return false;
+
+  // Scan backwards to find the enclosing `[` at depth 0.
+  const stack = [];
+  let arrayOpenIdx = -1;
+  for (let i = matchStart - 1; i >= 0; i--) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      i--;
+      while (i >= 0 && (code[i] !== quote || isEscapedAt(code, i))) i--;
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return false;
+    if (ch === ')' || ch === ']' || ch === '}') {
+      stack.push(ch);
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      if (stack.length === 0) {
+        if (ch === '[') arrayOpenIdx = i;
+        break;
+      }
+      if (MATCHING_OPEN[stack[stack.length - 1]] !== ch) return false;
+      stack.pop();
+    } else if (ch === ';' && stack.length === 0) {
+      return false;
+    }
+  }
+  if (arrayOpenIdx === -1) return false;
+
+  const beforeArray = code.slice(0, arrayOpenIdx);
+  const promiseAllMatch = beforeArray.match(/(?<![.\w$])Promise\s*\.\s*all\s*\(\s*$/);
+  if (!promiseAllMatch) return false;
+  const promiseAllStart = beforeArray.length - promiseAllMatch[0].length;
+
+  const arrayCloseIdx = findMatchingBracket(code, arrayOpenIdx, 1, isMasked);
+  if (arrayCloseIdx === -1) {
+    markWildcard(target);
+    return true;
+  }
+
+  let callCloseIdx = arrayCloseIdx + 1;
+  while (callCloseIdx < code.length && /\s/.test(code[callCloseIdx])) callCloseIdx++;
+  if (code[callCloseIdx] === ',') {
+    callCloseIdx++;
+    while (callCloseIdx < code.length && /\s/.test(code[callCloseIdx])) callCloseIdx++;
+  }
+  if (code[callCloseIdx] !== ')') {
+    markWildcard(target);
+    return true;
+  }
+
+  const arrayElems = splitTopLevelElements(code, arrayOpenIdx + 1, arrayCloseIdx, isMasked);
+  if (!arrayElems) {
+    markWildcard(target);
+    return true;
+  }
+
+  let elemIdx = -1;
+  for (let i = 0; i < arrayElems.length; i++) {
+    const el = arrayElems[i];
+    if (matchStart >= el.start && matchEnd <= el.end) {
+      if (code.slice(el.start, matchStart).trim() !== '' || code.slice(matchEnd, el.end).trim() !== '') {
+        markWildcard(target);
+        return true;
+      }
+      elemIdx = i;
+      break;
+    }
+    if (el.text.trim().startsWith('...')) {
+      markWildcard(target);
+      return true;
+    }
+  }
+  if (elemIdx === -1) {
+    markWildcard(target);
+    return true;
+  }
+
+  let destrOpenIdx = -1;
+  let destrCloseIdx = -1;
+  const afterCall = code.slice(callCloseIdx + 1);
+  const hasCallChainedAccess = /^\s*(?:\??\.|\[)/.test(afterCall);
+
+  const thenArrayMatch = afterCall.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*\[|function\s*\(\s*\[)/);
+  if (thenArrayMatch) {
+    destrOpenIdx = callCloseIdx + 1 + thenArrayMatch[0].length - 1;
+    destrCloseIdx = findMatchingBracket(code, destrOpenIdx, 1, isMasked);
+    if (destrCloseIdx === -1) {
+      markWildcard(target);
+      return true;
+    }
+    const afterDestr = code.slice(destrCloseIdx + 1);
+    if (!/^\s*\)\s*(?:=>|\{)/.test(afterDestr)) {
+      markWildcard(target);
+      return true;
+    }
+  } else if (!hasCallChainedAccess) {
+    const beforeCall = code.slice(0, promiseAllStart);
+    const awaitAssignMatch = beforeCall.match(/=\s*await\s+$/);
+    if (awaitAssignMatch) {
+      const eqIdx = promiseAllStart - awaitAssignMatch[0].length;
+      let prevIdx = eqIdx - 1;
+      while (prevIdx >= 0 && /\s/.test(code[prevIdx])) prevIdx--;
+      if (prevIdx >= 0 && code[prevIdx] === ']') {
+        destrCloseIdx = prevIdx;
+        destrOpenIdx = findMatchingBracket(code, destrCloseIdx, -1, isMasked);
+      }
+    }
+  }
+
+  if (destrOpenIdx === -1 || destrCloseIdx === -1) {
+    markWildcard(target);
+    return true;
+  }
+
+  const destrElems = splitTopLevelElements(code, destrOpenIdx + 1, destrCloseIdx, isMasked);
+  if (!destrElems || elemIdx >= destrElems.length) {
+    markWildcard(target);
+    return true;
+  }
+  for (let i = 0; i <= elemIdx; i++) {
+    if (destrElems[i].text.trim().startsWith('...')) {
+      markWildcard(target);
+      return true;
+    }
+  }
+
+  recordDestructuredSlot(destrElems[elemIdx].text, target, markExport, markWildcard);
+  return true;
+}
+
+function classifyBlockHeader(code, openBraceIdx, isMasked) {
+  let prevIdx = openBraceIdx - 1;
+  while (prevIdx >= 0 && /\s/.test(code[prevIdx])) prevIdx--;
+  if (prevIdx < 0) return 'block';
+
+  // Arrow function block body: `=> {`
+  if (code[prevIdx] === '>' && prevIdx > 0 && code[prevIdx - 1] === '=') {
+    return 'function';
+  }
+
+  // Parenthesized header: `(...) {`
+  if (code[prevIdx] === ')') {
+    const openParenIdx = findMatchingBracket(code, prevIdx, -1, isMasked);
+    if (openParenIdx === -1) return 'ambiguous';
+    const beforeParen = code.slice(Math.max(0, openParenIdx - 64), openParenIdx);
+    if (/(?:^|[^.\w$])(?:if|while|with|switch|catch|for(?:\s+await)?)\s*$/.test(beforeParen)) {
+      return 'block';
+    }
+    if (/(?:^|[^.\w$])function(?:\s*\*)?(?:\s+[A-Za-z_$][\w$]*)?\s*$/.test(beforeParen)) {
+      return 'function';
+    }
+    if (
+      /(?:^|[^.\w$])(?:async|get|set)\s+(?:\*\s*)?(?:[A-Za-z_$][\w$]*|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+      || /(?:^|[;{}\n,])\s*\*\s*(?:[A-Za-z_$][\w$]*|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+    ) {
+      return 'function';
+    }
+    const hasNewline = /[\r\n]/.test(code.slice(prevIdx + 1, openBraceIdx));
+    if (
+      !hasNewline
+      && /(?:^|[;{}\n,])\s*(?:(?:async|get|set)\s+)?(?:\*\s*)?(?:[A-Za-z_$][\w$]*|\]|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+    ) {
+      return 'function';
+    }
+    return 'ambiguous';
+  }
+
+  const beforeBrace = code.slice(Math.max(0, openBraceIdx - 32), openBraceIdx);
+  if (/(?:^|[^.\w$])static\s*$/.test(beforeBrace)) return 'function';
+  if (
+    /(?:^|[^.\w$])(?:try|else|do|finally|catch)\s*$/.test(beforeBrace)
+    || /(?:^|[;{}\n:])\s*$/.test(beforeBrace)
+  ) {
+    return 'block';
+  }
+  return 'ambiguous';
+}
+
+function findEnclosingScopeBounds(code, fromIdx, declKind, isMasked) {
+  const n = code.length;
+  const stack = [];
+  for (let i = fromIdx; i < n; i++) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      i++;
+      while (i < n && code[i] !== quote) {
+        if (code[i] === '\\' && i + 1 < n) i += 2;
+        else i++;
+      }
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return null;
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push(ch);
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      if (stack.length === 0) {
+        if (ch !== '}') return null;
+        const openBraceIdx = findMatchingBracket(code, i, -1, isMasked);
+        if (openBraceIdx === -1) return null;
+        if (declKind !== 'var') return { start: openBraceIdx + 1, end: i };
+        const headerKind = classifyBlockHeader(code, openBraceIdx, isMasked);
+        if (headerKind === 'function') return { start: openBraceIdx + 1, end: i };
+        if (headerKind === 'ambiguous') return null;
+        continue;
+      }
+      if (MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return null;
+      stack.pop();
+    }
+  }
+  return { start: 0, end: n };
+}
+
+function tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked) {
+  const before = code.slice(Math.max(0, matchStart - 200), matchStart);
+  const varMatch = before.match(/((?:^|[;{}\n])\s*)(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+$/);
+  if (!varMatch) return false;
+
+  const after = code.slice(matchEnd);
+  if (!/^\s*(?:[;\n}]|$)/.test(after)) {
+    markWildcard(target);
+    return true;
+  }
+
+  const declKind = varMatch[2];
+  const ident = varMatch[3];
+  const declStart = matchStart - varMatch[0].length + varMatch[1].length;
+  const scope = findEnclosingScopeBounds(code, matchEnd, declKind, isMasked);
+  if (!scope) {
+    markWildcard(target);
+    return true;
+  }
+
+  const scopeSlices = [
+    code.slice(scope.start, declStart),
+    code.slice(matchEnd, scope.end),
+  ];
+  const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(ident)}(?![\\w$])`, 'g');
+  const props = [];
+  let allResolved = true;
+  let matchCount = 0;
+
+  for (const scopeBody of scopeSlices) {
+    for (const pm of scopeBody.matchAll(refRe)) {
+      const beforeRef = scopeBody.slice(0, pm.index);
+      if (/(?<!\.\.)\.\s*$/.test(beforeRef)) continue;
+
+      matchCount++;
+      const afterRef = scopeBody.slice(pm.index + ident.length);
+
+      // 1. Dot or optional-chaining property access: `ident.prop` or `ident?.prop`
+      const dotMatch = afterRef.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
+      if (dotMatch) {
+        props.push(dotMatch[1]);
+        continue;
+      }
+
+      // 2. Object destructuring declaration: `const|let|var { ... } = ident`
+      const declDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+\{([^{}]*)\}\s*=\s*$/);
+      if (declDestrMatch && /^\s*(?:[;\n}]|$)/.test(afterRef)) {
+        const { names, hasDynamic } = parseDestructuredProps(declDestrMatch[1]);
+        if (hasDynamic || names.length === 0) {
+          allResolved = false;
+          break;
+        }
+        props.push(...names);
+        continue;
+      }
+
+      // 3. Parenthesized object destructuring assignment: `({ ... } = ident)`
+      const assignDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*\(\s*\{([^{}]*)\}\s*=\s*$/);
+      if (assignDestrMatch && /^\s*\)\s*(?:[;\n}]|$)/.test(afterRef)) {
+        const { names, hasDynamic } = parseDestructuredProps(assignDestrMatch[1]);
+        if (hasDynamic || names.length === 0) {
+          allResolved = false;
+          break;
+        }
+        props.push(...names);
+        continue;
+      }
+
+      // Any other use (reassignment, argument, return, spread, bracket access, shadowing) escapes conservatively.
+      allResolved = false;
+      break;
+    }
+    if (!allResolved) break;
+  }
+
+  if (matchCount > 0 && allResolved) {
+    for (const p of props) markExport(target, p);
+  } else {
+    markWildcard(target);
+  }
+  return true;
+}
+
+function recordDynamicImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked = false) {
   const before = code.slice(Math.max(0, matchStart - 1000), matchStart);
   const after = code.slice(matchEnd);
   const hasChainedAccess = /^\s*(?:\??\.|\[)/.test(after);
@@ -706,7 +1108,13 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
     }
   }
 
-  const thenDestr = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)\s*=>/);
+  let thenAfter = after;
+  if (!hasChainedAccess && /\.then\s*\(\s*(?:async\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*$/.test(before)) {
+    const passThrough = after.match(/^\s*\)\s*(?=\.then\s*\()/);
+    if (passThrough) thenAfter = after.slice(passThrough[0].length);
+  }
+
+  const thenDestr = thenAfter.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)\s*=>/);
   if (thenDestr) {
     const { names, hasDynamic } = parseDestructuredProps(thenDestr[1]);
     if (hasDynamic || names.length === 0) markWildcard(target);
@@ -714,21 +1122,21 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
     return;
   }
 
-  const thenParam = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>/);
+  const thenParam = thenAfter.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>/);
   if (thenParam) {
     const param = thenParam[1] || thenParam[2];
-    const openIdx = after.indexOf('(');
+    const openIdx = thenAfter.indexOf('(');
     let depth = 0;
     let braceDepth = 0;
     let bracketDepth = 0;
     let endIdx = -1;
-    for (let i = openIdx; i < after.length; i++) {
-      const ch = after[i];
+    for (let i = openIdx; i < thenAfter.length; i++) {
+      const ch = thenAfter[i];
       if (ch === "'" || ch === '"') {
         const quote = ch;
         i++;
-        while (i < after.length && after[i] !== quote) {
-          if (after[i] === '\\' && i + 1 < after.length) i += 2;
+        while (i < thenAfter.length && thenAfter[i] !== quote) {
+          if (thenAfter[i] === '\\' && i + 1 < thenAfter.length) i += 2;
           else i++;
         }
         continue;
@@ -760,7 +1168,7 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
       markWildcard(target);
       return;
     }
-    const body = after.slice(thenParam[0].length, endIdx);
+    const body = thenAfter.slice(thenParam[0].length, endIdx);
     // Match every identifier reference to `param` (including `...param`), excluding property accesses like `obj.param`.
     const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(param)}(?![\\w$])`, 'g');
     const props = [];
@@ -783,6 +1191,11 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
       markWildcard(target);
     }
     return;
+  }
+
+  if (!hasChainedAccess) {
+    if (tryRecordPromiseAllImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked)) return;
+    if (tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked)) return;
   }
 
   markWildcard(target);
@@ -930,6 +1343,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
         target,
         (t, name) => markExport(t, name, file),
         (t) => markWildcard(t, file),
+        true,
       );
     }
 
@@ -949,6 +1363,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
           target,
           (t, name) => markExport(t, name, file),
           (t) => markWildcard(t, file),
+          false,
         );
       }
     }

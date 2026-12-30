@@ -583,7 +583,6 @@ export class HarmonicFinale {
 // =============================================================================
 // 4. PLAYABLE CRYSTAL HARMONIC SYNTHESIZER & SIGNAL CALIBRATION GAME (4 ROUNDS)
 // =============================================================================
-export { SYNTH_CHANNELS };
 
 // Named rounds: each is a pad-index sequence the player must repeat back. The
 // final Overdrive round is deliberately scrambled (no sequential runs) so it
