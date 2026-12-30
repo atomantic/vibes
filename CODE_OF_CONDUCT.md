@@ -11,7 +11,7 @@ others' private information are not acceptable.
 ## Reporting
 
 If you experience or witness unacceptable behavior, report it privately to the
-maintainer through a [private security advisory](https://github.com/atomantic/solistation/security/advisories/new)
+maintainer through a [private security advisory](https://github.com/atomantic/vibes/security/advisories/new)
 or by contacting the repository owner through GitHub. All reports are reviewed
 and kept confidential. Maintainers may remove, edit or reject comments, commits,
 issues and other contributions that do not follow this code, and may ban
