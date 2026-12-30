@@ -165,12 +165,30 @@ const isVisibleInTree = (obj) => {
   assertChimeInkParity('reset');
 }
 
-// 3. Vertex-emissive toon quadrant batches preserve shader + bloom glow mask.
+// 3. Flat and vertex-emissive toon quadrant batches preserve attributes, shader, and bloom glow mask.
 {
+  const flatBatches = [];
   const emissiveBatches = [];
   outside.group.traverse((o) => {
-    if (o.isMesh && !o.isInstancedMesh && o.geometry?.attributes?.aEmissive) emissiveBatches.push(o);
+    if (!o.isMesh || o.isInstancedMesh) return;
+    if (o.geometry?.attributes?.aEmissive) {
+      emissiveBatches.push(o);
+    } else if (
+      o.parent === outside.group
+      && o !== outside.ground
+      && o.material?.isMeshToonMaterial
+      && o.material.vertexColors
+      && o.geometry?.attributes?.color
+    ) {
+      flatBatches.push(o);
+    }
   });
+  assert.ok(flatBatches.length >= 4, 'outside.group contains flat vertex-colored toon quadrant batches');
+  for (const batch of flatBatches) {
+    assert.equal(batch.geometry.attributes.color?.itemSize, 3, 'baked flat batch has vec3 vertex color');
+    assert.equal(batch.geometry.attributes.aEmissive, undefined, 'baked flat batch omits aEmissive');
+    assert.ok(batch.geometry.boundingSphere && batch.geometry.boundingSphere.radius > 0, 'baked flat batch has a bounding sphere');
+  }
   assert.ok(emissiveBatches.length >= 1, 'outside.group contains vertex-emissive toon quadrant batches');
   for (const batch of emissiveBatches) {
     assert.equal(batch.geometry.attributes.color?.itemSize, 3, 'baked emissive batch has vec3 vertex color');

@@ -11,8 +11,6 @@ import { LOCKERS, PODS, VAULTS } from './gearSites.js';
 import { isTouch } from './touchText.js';
 import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
 
-export { placeLabels };
-
 const VIEW = { x: -24, z: -112, half: 234 }; // Fossil Ribcage in the west through the eastern salvage pods
 const SIZE = 720;
 const RELIEF = 360;

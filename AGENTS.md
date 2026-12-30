@@ -12,9 +12,11 @@ conventions before changing code.
   (outside skipped directories), syntax-checks staged `.js`, `.mjs`, `.cjs`,
   `.json`, `.webmanifest`, `.css`, `.py`, `.yml`, and `.yaml` files via shared
   validators in `scripts/check.mjs` (including `.github/workflows/` structure,
-  commit SHA pinning, inline `bash -n`, and `ci.yml` `paths-ignore` parity),
-  checks staged `*.sh` and `.githooks/*` scripts via `sh -n`, and enforces
-  executable mode (`100755`) on `.githooks/*` on POSIX platforms.
+  workflow/job `permissions:` validation, commit SHA pinning, single-line and
+  multi-line inline `run:` `bash -n`/`sh -n` syntax checks, untrusted GitHub
+  expression injection checks in `run:` steps, and `ci.yml` `paths-ignore`
+  parity), checks staged `*.sh` and `.githooks/*` scripts via `sh -n`, and
+  enforces executable mode (`100755`) on `.githooks/*` on POSIX platforms.
   `.githooks/pre-push` enforces CI
   parity (`.github/workflows/ci.yml`) by running `npm run check`,
   `npm run verify:site`, and `npm test -- --suite all` before pushes to `main` (and
@@ -24,9 +26,10 @@ conventions before changing code.
   syntax, ES module imports/exports, JSON/HTML assets, CSS, Python scripts and
   tests across the repo, `.githooks/` and `*.sh` shell scripts via `sh -n` plus
   POSIX executable mode checks on `.githooks/*`, `.github/` YAML syntax and
-  workflow validation (including SHA pinning, inline `bash -n`, and `ci.yml`
-  `paths-ignore` parity), `.editorconfig` formatting rules, and `sw.js` deploy
-  marker),
+  workflow validation (including workflow/job `permissions:`, SHA pinning,
+  single-line and multi-line inline `run:` `bash -n`/`sh -n`, untrusted GitHub
+  expression checks, and `ci.yml` `paths-ignore` parity), `.editorconfig`
+  formatting rules, and `sw.js` deploy marker),
   `npm run verify:site`, and `npm test -- --suite all`; all three must pass (all three are
   enforced automatically by `.githooks/pre-push` on pushes to `main` when hooks
   are installed). CI runs `unit` (`npm run check`, `npm run verify:site`, and

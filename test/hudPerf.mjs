@@ -178,7 +178,8 @@ globalThis.document = {
   addEventListener() {},
 };
 
-const { UI, DEFAULTS } = await import('../src/ui.js');
+const { UI } = await import('../src/ui.js');
+const { DEFAULTS } = await import('../src/bootUi.js');
 const noop = () => {};
 const ui = new UI({ ...DEFAULTS }, { onChange: noop, onGo: noop, onResetAll: noop, onResetPos: noop });
 

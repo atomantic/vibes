@@ -108,29 +108,64 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     const sr = window.__lilac.skyRun;
     const shown = () => sr.cards.filter((c) => !c.card.hidden).length;
     const chip = (label, value) => [...document.querySelectorAll('#filters .chip[data-value]')]
-      .find((b) => b.parentElement.closest('.filter-row, .style-drawer') && (b.parentElement.getAttribute('aria-label') === label || (label === 'Style' && b.parentElement.id === 'styleDrawer')) && b.dataset.value === value);
+      .find((b) => b.parentElement.classList.contains('filter-row') && b.parentElement.getAttribute('aria-label') === label && b.dataset.value === value);
+    const hasDrawer = Boolean(document.getElementById('styleDrawer'));
+    const styleChips = [...document.querySelectorAll('#filters .filter-row[aria-label="Style"] .chip[data-value]')].map((b) => b.dataset.value);
+    const medalChip = chip('Progress', 'medal');
+    const goldChip = chip('Progress', 'gold');
+    const zeroDisabled = medalChip.disabled && medalChip.getAttribute('aria-disabled') === 'true'
+      && goldChip.disabled && goldChip.getAttribute('aria-disabled') === 'true';
+    medalChip.click();
+    const afterZeroClick = shown();
+    const noMatchAfterZeroClick = !document.getElementById('noMatch').hidden;
+
     chip('Difficulty', '0').click();
     const tier = shown(), tierExpect = sr.cards.filter((c) => c.tier === 0).length;
     const status = () => document.getElementById('filterStatus').textContent;
     const tierStatus = status(), chipText = chip('Difficulty', '0').textContent;
-    chip('Progress', 'medal').click();
+
+    // Defensive #noMatch fallback when an active filter has zero matches (e.g. progress cleared).
+    sr.filters.progress = 'medal';
+    sr.applyFilters();
     const none = shown(), noMatch = !document.getElementById('noMatch').hidden, noneStatus = status();
+
     const semantics = [...document.querySelectorAll('#courses > li')].length === sr.cards.length
       && sr.cards.every((c) => c.item.parentElement.id === 'courses' && c.card.parentElement === c.item && !c.card.hasAttribute('role'));
     document.getElementById('clearFilters').click();
     const cleared = shown(), storedAfterClear = localStorage.getItem('solistation-kite-filters');
+
+    chip('Style', 'specialty').click();
+    const specialty = shown(), specialtyStatus = status();
+    const specialtyBadges = [...document.querySelectorAll('#courses .course-card:not([hidden]) .cc-twist')];
+    const badgeColors = new Set(specialtyBadges.map((el) => getComputedStyle(el).backgroundColor));
+    document.getElementById('clearFilters').click();
+
     chip('Style', 'gale').click();
     const style = shown(), styleExpect = sr.cards.filter((c) => c.twist === 'gale').length;
     const stored = JSON.parse(localStorage.getItem('solistation-kite-filters') || 'null');
     document.getElementById('clearFilters').click();
-    return { tierStatus, chipText, noneStatus, semantics, tier, tierExpect, none, noMatch, cleared, storedAfterClear, style, styleExpect, stored, total: sr.cards.length };
+    return {
+      hasDrawer, styleChips, zeroDisabled, afterZeroClick, noMatchAfterZeroClick,
+      tierStatus, chipText, noneStatus, semantics, tier, tierExpect, none, noMatch,
+      cleared, storedAfterClear, specialty, specialtyStatus, badgeColorCount: badgeColors.size,
+      style, styleExpect, stored, total: sr.cards.length,
+    };
   })()`);
+  check('Sky Run: Style row renders 7 inline chips with no drawer',
+    !filters.hasDrawer && JSON.stringify(filters.styleChips) === JSON.stringify(['all', 'classic', 'gale', 'drift', 'blackout', 'fumes', 'specialty']),
+    `drawer=${filters.hasDrawer}, chips=${filters.styleChips.join(',')}`);
+  check('Sky Run: zero-count chips are disabled and cannot click into empty state',
+    filters.zeroDisabled && filters.afterZeroClick === filters.total && !filters.noMatchAfterZeroClick,
+    `disabled=${filters.zeroDisabled}, shown=${filters.afterZeroClick}/${filters.total}`);
   check('Sky Run: difficulty chip filters cards', filters.tier === filters.tierExpect && filters.tier > 0 && filters.tier < filters.total, `${filters.tier}/${filters.total}`);
   check('Sky Run: filter status announces the count', filters.tierStatus === `Showing ${filters.tier} of ${filters.total} courses` && filters.noneStatus === 'No courses match these filters', `${filters.tierStatus} / ${filters.noneStatus}`);
   check('Sky Run: chip label and count are separated', /\S \d+$/.test(filters.chipText), filters.chipText);
   check('Sky Run: course cards are buttons inside list items', filters.semantics);
-  check('Sky Run: empty result shows the no-match notice', filters.none === 0 && filters.noMatch);
+  check('Sky Run: empty result shows the defensive no-match notice', filters.none === 0 && filters.noMatch);
   check('Sky Run: Clear filters restores every card and storage', filters.cleared === filters.total && filters.storedAfterClear === null);
+  check('Sky Run: Specialty chip filters all 28 single-course twists with distinct group badge colors',
+    filters.specialty === 28 && filters.specialtyStatus === `Showing 28 of ${filters.total} courses` && filters.badgeColorCount === 4,
+    `specialty=${filters.specialty}, status=${filters.specialtyStatus}, badgeColors=${filters.badgeColorCount}`);
   check('Sky Run: style filter persists solistation-kite-filters', filters.style === filters.styleExpect && filters.stored?.twist === 'gale', `${filters.style} gale courses`);
 
   // 3. Hash routing: direct launch and fallbacks, on the same page like a player pasting links.
@@ -207,9 +242,25 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     out.mode = sr.mode;
     out.summary = document.getElementById('summary').textContent;
     out.title = document.getElementById('raceTitle').textContent;
+    out.nextHidden = document.getElementById('nextCourse').hidden;
+    out.nextText = document.getElementById('nextCourse').textContent;
     out.panelShown = !sr.panel.hidden && !document.getElementById('medalReport').hidden;
     out.stored = localStorage.getItem('solistation-kite-v1-0');
     out.time = sr.run.time;
+    // KeyR restarts from finish mode, and KeyR restarts from paused mode.
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    out.restartFromFinish = sr.mode === 'race' && sr.index === 0;
+    key('keydown', 'Escape'); key('keyup', 'Escape');
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    out.restartFromPaused = sr.mode === 'race' && sr.index === 0;
+    // Return to finish, then verify Change course focuses the next course card, and KeyN launches it.
+    sr.show('finish');
+    document.getElementById('routes').click();
+    out.pickerFocusNext = sr.mode === 'select' && document.activeElement === sr.cards[1].card;
+    sr.start(0);
+    sr.show('finish');
+    key('keydown', 'KeyN'); key('keyup', 'KeyN');
+    out.nextFromKeyN = sr.mode === 'race' && sr.index === 1;
     // Replay with the line held right so the pilot leaves the best run's path and the ghost shows.
     sr.start(0);
     out.ghostLoaded = Array.isArray(sr.best[0]?.samples) && sr.best[0].samples.length > 1;
@@ -225,7 +276,12 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
   try { pb = JSON.parse(life.stored); } catch { /* reported below */ }
   check('Sky Run: countdown elapses before the clock runs', life.countdown > 0 && life.countdownSteps > 1, `${life.countdownSteps} steps`);
   check('Sky Run: Escape pauses and Resume continues', life.paused && life.resumeShown && life.frozen && life.resumed);
-  check('Sky Run: flight reaches the finish report', life.mode === 'finish' && life.panelShown && life.title === 'Finish' && /gates cleared/.test(life.summary), `${life.finishSteps} steps, ${life.summary}`);
+  check('Sky Run: flight reaches the finish report',
+    life.mode === 'finish' && life.panelShown && /^(New Personal Best|Gold Earned|Silver Earned|Bronze Earned|Course Complete)$/.test(life.title) && /gates cleared/.test(life.summary),
+    `${life.finishSteps} steps, title=${life.title}, ${life.summary}`);
+  check('Sky Run: finish screen offers next course, KeyR restarts, KeyN advances, and picker focuses next card',
+    !life.nextHidden && life.nextText.includes(`Next course: ${COURSES[1].name}`) && life.restartFromFinish && life.restartFromPaused && life.pickerFocusNext && life.nextFromKeyN,
+    JSON.stringify({ nextHidden: life.nextHidden, nextText: life.nextText, restartFromFinish: life.restartFromFinish, restartFromPaused: life.restartFromPaused, pickerFocusNext: life.pickerFocusNext, nextFromKeyN: life.nextFromKeyN }));
   check('Sky Run: personal best persists to solistation-kite-v1-0',
     pb && Number.isFinite(pb.time) && pb.time > 0 && Array.isArray(pb.samples) && pb.samples.length > 1 && Math.abs(pb.time - life.time) < 1e-9,
     pb ? `${pb.time.toFixed(2)}s, ${pb.samples.length} samples` : 'missing');
@@ -274,6 +330,86 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
   check('Sky Run: race still captures active control keys and ignores keys while #fault is shown',
     keyGuards.spacePrevented && keyGuards.spaceRecorded && keyGuards.faultIgnored,
     JSON.stringify(keyGuards));
+
+  // 7. Station-mode explicit focus, shared back-navigation (finish -> select -> title), and #burn pointer CSS.
+  const navAndBurnDesktop = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const key = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+    let stationExits = 0;
+    sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
+    const selectFocusIsCard = document.activeElement?.classList?.contains('course-card');
+
+    // Start course 0 in station mode, check desktop #burn display:none, pause -> #resumeRun focused -> gamepad A resumes.
+    sr.start(0);
+    const burnDisplayDesktop = getComputedStyle(document.getElementById('burn')).display;
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    key('Escape');
+    const pauseFocusId = document.activeElement?.id;
+    sr.gamepad(0, 0, false, (b) => b === 0, 0);
+    const resumedByPadA = sr.mode === 'race' && stationExits === 0;
+
+    // Finish course 0 -> #retry focused -> gamepad A restarts instead of exiting cabinet.
+    let steps = 0;
+    while (sr.mode === 'race' && steps++ < 60 * 300) sr.fly(1 / 60);
+    const finishFocusId = document.activeElement?.id;
+    sr.gamepad(0, 0, false, (b) => b === 0, 0);
+    const restartedByPadA = sr.mode === 'race' && stationExits === 0;
+
+    // Finish again -> Escape goes to select (not title).
+    steps = 0;
+    while (sr.mode === 'race' && steps++ < 60 * 300) sr.fly(1 / 60);
+    key('Escape');
+    const finishEscToSelect = sr.mode === 'select' && stationExits === 0;
+
+    // Escape on select exits to title and calls onExit.
+    key('Escape');
+    const selectEscToTitle = sr.mode === 'title' && stationExits === 1;
+
+    return {
+      selectFocusIsCard,
+      burnDisplayDesktop, pauseFocusId, resumedByPadA, finishFocusId,
+      restartedByPadA, finishEscToSelect, selectEscToTitle,
+    };
+  })()`);
+  check('Sky Run: station pause focuses #resumeRun and finish focuses #retry (not #arcadeStepAway)',
+    navAndBurnDesktop.selectFocusIsCard && navAndBurnDesktop.pauseFocusId === 'resumeRun'
+      && navAndBurnDesktop.resumedByPadA && navAndBurnDesktop.finishFocusId === 'retry'
+      && navAndBurnDesktop.restartedByPadA,
+    JSON.stringify(navAndBurnDesktop));
+  check('Sky Run: Escape steps finish -> select -> title cleanly',
+    navAndBurnDesktop.finishEscToSelect && navAndBurnDesktop.selectEscToTitle,
+    JSON.stringify(navAndBurnDesktop));
+  check('Sky Run: desktop fine-pointer viewport hides #burn',
+    navAndBurnDesktop.burnDisplayDesktop === 'none',
+    `display=${navAndBurnDesktop.burnDisplayDesktop}`);
+
+  // Emulate a coarse-pointer touch viewport and verify #burn renders at 76x76px and activates boost on pointer hold.
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const burnCoarse = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    sr.start(0);
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    const burn = document.getElementById('burn');
+    const style = getComputedStyle(burn);
+    const rect = burn.getBoundingClientRect();
+    const flight = document.getElementById('flight');
+    const origCapture = flight.setPointerCapture.bind(flight);
+    flight.setPointerCapture = () => {};
+    burn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 7, bubbles: true }));
+    const burnActive = sr.burn === 7;
+    flight.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 7, bubbles: true }));
+    const burnReleased = sr.burn === null;
+    flight.setPointerCapture = origCapture;
+    sr.show('select');
+    return { display: style.display, width: Math.round(rect.width), height: Math.round(rect.height), burnActive, burnReleased };
+  })()`);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  check('Sky Run: coarse-pointer viewport shows 76x76px #burn and activates boost on pointer hold',
+    burnCoarse.display !== 'none' && burnCoarse.width === 76 && burnCoarse.height === 76
+      && burnCoarse.burnActive && burnCoarse.burnReleased,
+    JSON.stringify(burnCoarse));
 
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };

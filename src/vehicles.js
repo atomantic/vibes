@@ -1,50 +1,12 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from './util.js';
 import { SurfaceFlight } from './surfaceFlight.js';
+import {
+  UP, HANDS_ON, key, turn, ChaseCam, DustPool, advanceGroundVehicle, computeExitSpot,
+} from './groundVehicle.js';
 
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const key = (keys, ...codes) => codes.some((c) => keys.has(c));
-const UP = new THREE.Vector3(0, 1, 0);
-
-// The short way round from angle a to b.
-function turn(a, b) {
-  const d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
-  return d < -Math.PI ? d + Math.PI * 2 : d;
-}
 const lerpAngle = (a, b, t) => a + turn(a, b) * t;
-
-const HANDS_ON = 0.35; // how far a stick goes over before it counts as steering
-
-const CHASE_AIM_HOLD = 1.5;
-
-// Third-person chase camera with a mouse orbit that eases back after aiming.
-class ChaseCam {
-  constructor() {
-    this.pos = new THREE.Vector3();
-    this.reset();
-  }
-
-  reset() {
-    this.first = true;
-    this.orbit = 0;
-    this.lift = 0;
-    this.aimHold = 0;
-  }
-
-  update(camera, target, forward, dist, height, dt, lookDX, lookDY, hold = false) {
-    const aiming = lookDX !== 0 || lookDY !== 0 || hold;
-    const returnDt = aiming ? 0 : Math.max(0, dt - this.aimHold);
-    this.aimHold = aiming ? CHASE_AIM_HOLD : Math.max(0, this.aimHold - dt);
-    this.orbit = damp(this.orbit - lookDX * 0.004, 0, 1.2, returnDt);
-    this.lift = clamp(damp(this.lift - lookDY * 0.003, 0, 1.2, returnDt), -0.6, 1.2);
-    const f = forward.clone().setY(0).normalize().applyAxisAngle(UP, this.orbit);
-    const desired = target.clone().addScaledVector(f, -dist).addScaledVector(UP, height + this.lift * dist * 0.5);
-    if (this.first) { this.pos.copy(desired); this.first = false; }
-    else this.pos.lerp(desired, 1 - Math.exp(-5 * dt));
-    camera.position.copy(this.pos);
-    camera.lookAt(target.x, target.y + 1.4, target.z);
-  }
-}
 
 const DUST_COUNT = 40;
 const DUST_NORMAL = new THREE.Color(0xcab2e0);
@@ -53,6 +15,14 @@ const DUST_BOOST = new THREE.Color(0x8ef4ff);
 const DUST_DRIFT_HOT = new THREE.Color(0xffd97a);
 const PLUME_CYAN = new THREE.Color(0x7ef6ff);
 const PLUME_GOLD = new THREE.Color(0xffcf6e);
+
+const ROVER_DUST = {
+  count: DUST_COUNT, initMaxLife: 0.65, life: [0.5, 0.28],
+  burstY: 0.2, burstAngle: 0.4, burstSpd: [2.6, 2.2], burstVy: [1.4, 1.2], burstSize: [0.95, 0.45],
+  minSpeed: 7, rates: [34, 24, 11], sideOff: 1.05, backOff: 1.55, posJitter: 0.25, yOff: 0.16,
+  backVel: [2.5, 0.15], sideVel: [1.8, 0.4], velJitter: 0.8, vy: [1.2, 1.1],
+  sizes: [1.05, 0.9, 0.72, 0.35], drag: 2.8, rise: 0.6, scale: [0.45, 1.35, 0.8],
+};
 
 export class Rover {
   constructor(group, wheels, world, {
@@ -116,18 +86,11 @@ export class Rover {
     this._camDist = 8.5;
     this._spaceWas = false;
     this._fxClock = 0;
-    this._dustAcc = 0;
-    this._dustIdx = 0;
-    this._dust = Array.from({ length: DUST_COUNT }, () => ({
-      life: 0,
-      maxLife: 0.65,
-      size: 1,
-      pos: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-    }));
-    this._m = new THREE.Matrix4();
-    this._c = new THREE.Color();
-    this.cam = new ChaseCam();
+    this._dustPool = new DustPool(this.dustMesh, ROVER_DUST);
+    this.cam = new ChaseCam({
+      aimHold: 1.5, damping: 1.2, liftMin: -0.6, liftMax: 1.2,
+      liftScale: 0.5, lerpRate: 5, lookAhead: 0, lookY: 1.4,
+    });
     this.euler = new THREE.Euler();
     this.place();
   }
@@ -196,9 +159,7 @@ export class Rover {
     this.boostRegenDelay = 0;
     this.jumpCool = 0;
     this._camDist = 8.5;
-    this._dustAcc = 0;
-    for (const d of this._dust) d.life = 0;
-    if (this.dustMesh) this.dustMesh.count = 0;
+    this._dustPool.reset();
     this.cam.reset();
     this.park();
   }
@@ -209,81 +170,6 @@ export class Rover {
     this.euler.set(this.roll + this.turnRoll, this.heading + this.driftAngle, this.pitch + this.accelPitch, 'YZX');
     this.group.quaternion.setFromEuler(this.euler);
     this.group.updateMatrixWorld(true);
-  }
-
-  _spawnDust(x, y, z, vx, vy, vz, size, color) {
-    if (!this.dustMesh) return;
-    const d = this._dust[this._dustIdx++ % DUST_COUNT];
-    d.life = d.maxLife = 0.5 + Math.random() * 0.28;
-    d.size = size;
-    d.pos.set(x, y, z);
-    d.vel.set(vx, vy, vz);
-    this.dustMesh.setColorAt((this._dustIdx - 1) % DUST_COUNT, color);
-    if (this.dustMesh.instanceColor) this.dustMesh.instanceColor.needsUpdate = true;
-  }
-
-  _spawnDustBurst(count, colorHex) {
-    if (!this.dustMesh) return;
-    this._c.setHex(colorHex);
-    const y = (this.world.floorAt(this.x, this.z, this.group.position.y) ?? 0) + 0.2;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + Math.random() * 0.4;
-      const spd = 2.6 + Math.random() * 2.2;
-      this._spawnDust(
-        this.x + Math.cos(a) * 1.1,
-        y,
-        this.z + Math.sin(a) * 1.1,
-        Math.cos(a) * spd,
-        1.4 + Math.random() * 1.2,
-        Math.sin(a) * spd,
-        0.95 + Math.random() * 0.45,
-        this._c,
-      );
-    }
-  }
-
-  _updateDust(dt, f, hotBoost) {
-    if (!this.dustMesh) return;
-    if (!this.airborne && Math.abs(this.speed) > 7) {
-      const rate = this.drifting ? 34 : hotBoost ? 24 : 11;
-      this._dustAcc += dt * rate;
-      const rx = -f.z, rz = f.x;
-      const color = this.drifting
-        ? (this.driftCharge >= 0.45 ? DUST_DRIFT_HOT : DUST_DRIFT)
-        : hotBoost ? DUST_BOOST : DUST_NORMAL;
-      while (this._dustAcc >= 1) {
-        this._dustAcc -= 1;
-        const side = (this._dustIdx % 2 === 0 ? 1 : -1) * 1.05;
-        const px = this.x - f.x * 1.55 + rx * side + (Math.random() - 0.5) * 0.25;
-        const pz = this.z - f.z * 1.55 + rz * side + (Math.random() - 0.5) * 0.25;
-        const py = (this.world.floorAt(px, pz, this.group.position.y) ?? 0) + 0.16;
-        this._spawnDust(
-          px, py, pz,
-          -f.x * (2.5 + Math.abs(this.speed) * 0.15) + rx * side * (this.drifting ? 1.8 : 0.4) + (Math.random() - 0.5) * 0.8,
-          1.2 + Math.random() * 1.1,
-          -f.z * (2.5 + Math.abs(this.speed) * 0.15) + rz * side * (this.drifting ? 1.8 : 0.4) + (Math.random() - 0.5) * 0.8,
-          (this.drifting ? 1.05 : hotBoost ? 0.9 : 0.72) + Math.random() * 0.35,
-          color,
-        );
-      }
-    }
-    let any = false;
-    for (let i = 0; i < DUST_COUNT; i++) {
-      const d = this._dust[i];
-      if (d.life > 0) {
-        any = true;
-        d.life = Math.max(0, d.life - dt);
-        d.vel.multiplyScalar(Math.exp(-2.8 * dt));
-        d.vel.y += 0.6 * dt;
-        d.pos.addScaledVector(d.vel, dt);
-      }
-      const u = d.life > 0 ? 1 - d.life / d.maxLife : 1;
-      const sc = d.life > 0 ? d.size * (0.45 + u * 1.35) * Math.min(1, (d.life / d.maxLife) * 2.5) : 0;
-      this._m.makeScale(sc, sc * 0.8, sc).setPosition(d.pos);
-      this.dustMesh.setMatrixAt(i, this._m);
-    }
-    this.dustMesh.count = any ? DUST_COUNT : 0;
-    if (any) this.dustMesh.instanceMatrix.needsUpdate = true;
   }
 
   update(dt, input, camera) {
@@ -320,7 +206,7 @@ export class Rover {
       this.squash = 0.12;
       this.drifting = false;
       this.driftCharge = 0;
-      this._spawnDustBurst(6, 0x8ef4ff);
+      this._dustPool.burst(6, 0x8ef4ff, this);
       this.onEvent?.('jump', { speed: this.speed });
     }
 
@@ -339,7 +225,7 @@ export class Rover {
         const power = clamp(this.driftCharge, 0.45, 1);
         this.surge(0.28 * power, 5.5 * power, 0.72 * power);
         this.onEvent?.('driftBoost', { power });
-        this._spawnDustBurst(5, 0xffd97a);
+        this._dustPool.burst(5, 0xffd97a, this);
       }
       this.drifting = false;
       this.driftCharge = 0;
@@ -387,7 +273,7 @@ export class Rover {
     const steerRate = this.airborne ? 0.65 : this.drifting ? 2.35 : 1.5;
     this.heading += steer * steerRate * Math.tanh(this.speed / 5) * dt;
 
-    if (!this._advance(dt, steer)) this.speed *= -0.3;
+    if (!advanceGroundVehicle(this, dt, steer, { margin: 1.5, turnRate: 2.4, dragMul: 3 })) this.speed *= -0.3;
     const f = this.forward;
 
     // --- Vertical jump-jet kinematics (0.72G Serath)
@@ -401,7 +287,7 @@ export class Rover {
         this.airborne = false;
         this.jumpCool = 0.3;
         this.squash = -clamp(impact * 0.032, 0.08, 0.28);
-        this._spawnDustBurst(7, 0xd8c2ea);
+        this._dustPool.burst(7, 0xd8c2ea, this);
         this.onEvent?.('land', { impact });
       }
     }
@@ -456,7 +342,10 @@ export class Rover {
     if (this.brakeLamps) {
       this.brakeLamps.visible = this.braking || this.drifting || (throttle < 0 && this.speed > 0.5);
     }
-    this._updateDust(dt, f, hotBoost);
+    const dustColor = this.drifting
+      ? (this.driftCharge >= 0.45 ? DUST_DRIFT_HOT : DUST_DRIFT)
+      : hotBoost ? DUST_BOOST : DUST_NORMAL;
+    this._dustPool.update(dt, { vehicle: this, forward: f, hotBoost, color: dustColor });
     this.group.updateMatrixWorld(true);
 
     // Dynamic chase camera distance & speed FOV kick
@@ -466,35 +355,8 @@ export class Rover {
     this.cam.update(camera, this.group.position, f, this._camDist, 3.2, dt, lookDX, lookDY, Boolean(input.fire));
   }
 
-  // Roll forward, or along whatever is in the way: a glancing hit on a boulder
-  // turns the nose past it instead of stopping the rover dead. Returns false
-  // when nothing within 75 degrees of the bow is open.
-  _advance(dt, steer) {
-    const run = this.speed * dt;
-    if (!run) return true;
-    const side = Math.sign(steer) || this.dodge || 1;
-    for (const off of [0, 0.3, 0.6, 0.95, 1.3]) {
-      for (const s of off ? [side, -side] : [1]) {
-        const a = this.heading + s * off, d = run * Math.cos(off);
-        const x = this.x + Math.cos(a) * d, z = this.z - Math.sin(a) * d;
-        if (!this.world.free(x, z, 1.5, this.group)) continue;
-        this.x = x;
-        this.z = z;
-        this.dodge = off ? s : 0; // keep going round the same way
-        if (off) {
-          this.heading += s * Math.min(off, 2.4 * dt);
-          this.speed = damp(this.speed, 0, 3 * Math.sin(off), dt);
-        }
-        return true;
-      }
-    }
-    this.dodge = 0;
-    return false;
-  }
-
   exitSpot() {
-    const f = this.forward;
-    return new THREE.Vector3(this.x - f.z * 2.8, 0, this.z + f.x * 2.8); // starboard side
+    return computeExitSpot(this.x, this.z, this.forward, 2.8); // starboard side
   }
 }
 
@@ -510,35 +372,9 @@ export class Shuttle {
     this.spotlightGroup = spotlightGroup;
     this.onDockEvent = onDockEvent;
     this.onEvent = onEvent;
-    this.spotlight = false;
     this.vel = new THREE.Vector3();
-    this.yaw = 0; this.pitch = 0; this.roll = 0;
-    this.landed = true;
-    this.docked = false;
     this.facing = null; // { pos, halt }: what the nose turns to while nobody steers
     this.goal = null; // the same, for where the pilot is bound: set on touch and gamepads, see _pace
-    this.gearOpen = 1;
-    this.autopilot = null; // { kind: 'dock'|'undock', curve, t, dur, startYaw, endYaw, startPitch, startRoll }
-    this.cockpit = false;
-    this.thrust = 0;
-    this.boostTimer = 0;
-    this.boostFuel = 1;
-    this.boosting = false;
-    this.boostLock = false;
-    this.boostRegenDelay = 0;
-    this.rollTimer = 0;
-    this.rollDir = 0;
-    this.rollCool = 0;
-    this._rollWas = false;
-    this.fovKick = 0;
-    this._camDist = 23;
-    this._yawVel = 0;
-    this._pitchVel = 0;
-    this._bankOffset = 0;
-    this._camRoll = 0;
-    this._cockpitYawLag = 0;
-    this._cockpitPitchLag = 0;
-    this.warp = null; // { startPos, endPos, startYaw, endYaw, t, dur, label, onArrive }
     this.cam = {
       pos: new THREE.Vector3(),
       look: new THREE.Vector3(),
@@ -555,12 +391,29 @@ export class Shuttle {
     this._qRoll = new THREE.Quaternion();
     this._qLag = new THREE.Quaternion();
     this._surface = new SurfaceFlight();
-    this.space = 0;
     this.shipSpec = null;
     this._shipMods = null;
+    this._resetFlightState();
     // Remember the boot position/orientation (the landing pad) so a fresh
     // expedition can put the shuttle back instead of leaving it mid-air.
     this.homePos = this.group.position.clone();
+  }
+
+  _resetFlightState() {
+    this.spotlight = false;
+    this.yaw = 0; this.pitch = 0; this.roll = 0;
+    this.vel.set(0, 0, 0);
+    this.landed = true; this.docked = false; this.gearOpen = 1;
+    this.autopilot = null; // { kind: 'dock'|'undock', curve, t, dur, startYaw, endYaw, startPitch, startRoll }
+    this.cockpit = false; this.thrust = 0;
+    this.boostTimer = 0; this.boostFuel = 1; this.boosting = false;
+    this.boostLock = false; this.boostRegenDelay = 0;
+    this.rollTimer = 0; this.rollDir = 0; this.rollCool = 0; this._rollWas = false;
+    this.fovKick = 0; this._camDist = 23;
+    this._yawVel = 0; this._pitchVel = 0; this._bankOffset = 0; this._camRoll = 0;
+    this._cockpitYawLag = 0; this._cockpitPitchLag = 0;
+    this.warp = null; // { startPos, endPos, startYaw, endYaw, t, dur, label, onArrive }
+    this.space = 0;
   }
 
   // Put the shuttle back on the pad, parked and idle: no drift, no thrust,
@@ -568,36 +421,7 @@ export class Shuttle {
   // expedition reset — leaving any of these behind leaves a stale vehicle
   // (frozen mid-air, docked on the wrong deck, or with a stale plume).
   reset() {
-    this.landed = true;
-    this.docked = false;
-    this.autopilot = null;
-    this.thrust = 0;
-    this.boostTimer = 0;
-    this.boostFuel = 1;
-    this.boosting = false;
-    this.boostLock = false;
-    this.boostRegenDelay = 0;
-    this.rollTimer = 0;
-    this.rollDir = 0;
-    this.rollCool = 0;
-    this._rollWas = false;
-    this.fovKick = 0;
-    this._camDist = 23;
-    this._yawVel = 0;
-    this._pitchVel = 0;
-    this._bankOffset = 0;
-    this._camRoll = 0;
-    this._cockpitYawLag = 0;
-    this._cockpitPitchLag = 0;
-    this.warp = null;
-    this.space = 0;
-    this.yaw = 0;
-    this.pitch = 0;
-    this.roll = 0;
-    this.vel.set(0, 0, 0);
-    this.gearOpen = 1;
-    this.cockpit = false;
-    this.spotlight = false;
+    this._resetFlightState();
     if (this.spotlightGroup) this.spotlightGroup.visible = false;
     this.cam.reset();
     this.group.position.copy(this.homePos);

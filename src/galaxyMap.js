@@ -7,7 +7,6 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { GALAXY_FILTERS, SYSTEM_BODIES, STAR_SYSTEMS, SYSTEM_BY_ID, BODY_BY_ID } from './worldData.js';
-export { GALAXY_FILTERS, SYSTEM_BODIES, STAR_SYSTEMS, SYSTEM_BY_ID, BODY_BY_ID };
 
 function distLy(a, b) {
   return Math.round(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) * 115);

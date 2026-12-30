@@ -242,7 +242,8 @@ assert.equal(sitter.facing, null, 'a look round cancels it');
 
 // The survey canvas offers the same destinations to keyboard and pointer.
 {
-  const { WorldMap, placeLabels } = await import('../src/worldMap.js');
+  const { WorldMap } = await import('../src/worldMap.js');
+  const { placeLabels } = await import('../src/labelSolver.js');
   const listeners = {}, pins = [];
   const canvas = {
     addEventListener(type, fn) { listeners[type] = fn; },

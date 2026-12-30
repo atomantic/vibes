@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    # Keep in sync with the ignored path patterns in check-deploy-freshness and deploy.
+    # Read dynamically by scripts/check-deploy-freshness.sh in check-deploy-freshness and deploy.
     paths-ignore:
       - 'README.md'
       - 'AGENTS.md'
@@ -107,7 +107,7 @@ jobs:
           SPEEDRUN_TIMEOUT_MS: ${{ matrix.speedrun_timeout_ms }}
           SPEEDRUN_DIAGNOSTICS_DIR: ${{ runner.temp }}/speedrun-diagnostics
       - name: Upload failure diagnostics
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speedrun-failure-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -136,78 +136,20 @@ jobs:
     outputs:
       should_deploy: ${{ steps.freshness.outputs.should_deploy }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/check-deploy-freshness.sh
+            .github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
       - name: Check commit freshness
         id: freshness
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          skip_deploy() {
-            local msg="$1"
-            echo "$msg"
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            fi
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Failed to resolve refs/heads/main SHA (got: '${head_sha}')"
-            exit 1
-          fi
-          if [ "$head_sha" = "$GITHUB_SHA" ]; then
-            echo "Commit ${GITHUB_SHA} matches refs/heads/main; proceeding with deploy."
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # main advanced past GITHUB_SHA. Fetch commit/tree metadata (no blobs)
-          # and compare the exact final trees with a two-dot diff (matching
-          # GitHub Actions' on.push path-filtering semantics:
-          # https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/triggering-a-workflow#using-filters)
-          # without Compare API file/commit truncation limits. If the net diff
-          # is empty or only touches paths-ignore files (e.g., a combined push
-          # where B changes code and C reverts B plus edits README.md), GitHub
-          # does not trigger a workflow for head_sha, so this run must still
-          # deploy.
-          server_url="${GITHUB_SERVER_URL:-https://github.com}"
-          repo_url="${server_url}/${GITHUB_REPOSITORY}.git"
-          basic_auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          printf '::add-mask::%s\n' "$basic_auth"
-          tmp_git="$(mktemp -d)"
-          trap 'rm -rf "$tmp_git"' EXIT
-          git init --bare -q "$tmp_git"
-          git -C "$tmp_git" remote add origin "$repo_url"
-          GIT_TERMINAL_PROMPT=0 \
-          GIT_CONFIG_COUNT=1 \
-          GIT_CONFIG_KEY_0="http.${server_url}/.extraheader" \
-          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}" \
-            git -C "$tmp_git" fetch --quiet --no-tags --filter=blob:none origin "$head_sha"
-          if ! git -C "$tmp_git" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null \
-            || ! git -C "$tmp_git" merge-base --is-ancestor "$GITHUB_SHA" "$head_sha"; then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha})."
-          fi
-          paths_file="${tmp_git}/changed_paths.nul"
-          git -C "$tmp_git" diff --name-only --no-renames -z "$GITHUB_SHA" "$head_sha" > "$paths_file"
-          deploy_relevant_file=""
-          while IFS= read -r -d '' changed_path; do
-            [ -z "$changed_path" ] && continue
-            # Keep in sync with on.push.paths-ignore at the top of this workflow.
-            case "$changed_path" in
-              README.md|AGENTS.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|.quality.json|.github/PULL_REQUEST_TEMPLATE.md|docs/*|media/*|.github/ISSUE_TEMPLATE/*)
-                ;;
-              *)
-                deploy_relevant_file="$changed_path"
-                break
-                ;;
-            esac
-          done < "$paths_file"
-          if [ -n "$deploy_relevant_file" ]; then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind deploy-relevant changes on refs/heads/main (${head_sha}; e.g. ${deploy_relevant_file})."
-          fi
-          echo "Commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}), but no deploy-relevant files changed; proceeding with deploy."
-          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+        run: bash scripts/check-deploy-freshness.sh
 
   deploy:
     needs: [unit, e2e-shards, e2e, check-deploy-freshness]
@@ -227,82 +169,25 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/check-deploy-freshness.sh
+            .github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
       - name: Check commit freshness
         id: freshness
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          skip_deploy() {
-            local msg="$1"
-            echo "$msg"
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            fi
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          head_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Failed to resolve refs/heads/main SHA (got: '${head_sha}')"
-            exit 1
-          fi
-          if [ "$head_sha" = "$GITHUB_SHA" ]; then
-            echo "Commit ${GITHUB_SHA} matches refs/heads/main; proceeding with deploy."
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # main advanced past GITHUB_SHA. Fetch commit/tree metadata (no blobs)
-          # and compare the exact final trees with a two-dot diff (matching
-          # GitHub Actions' on.push path-filtering semantics:
-          # https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/triggering-a-workflow#using-filters)
-          # without Compare API file/commit truncation limits. If the net diff
-          # is empty or only touches paths-ignore files (e.g., a combined push
-          # where B changes code and C reverts B plus edits README.md), GitHub
-          # does not trigger a workflow for head_sha, so this run must still
-          # deploy.
-          server_url="${GITHUB_SERVER_URL:-https://github.com}"
-          repo_url="${server_url}/${GITHUB_REPOSITORY}.git"
-          basic_auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          printf '::add-mask::%s\n' "$basic_auth"
-          tmp_git="$(mktemp -d)"
-          trap 'rm -rf "$tmp_git"' EXIT
-          git init --bare -q "$tmp_git"
-          git -C "$tmp_git" remote add origin "$repo_url"
-          GIT_TERMINAL_PROMPT=0 \
-          GIT_CONFIG_COUNT=1 \
-          GIT_CONFIG_KEY_0="http.${server_url}/.extraheader" \
-          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}" \
-            git -C "$tmp_git" fetch --quiet --no-tags --filter=blob:none origin "$head_sha"
-          if ! git -C "$tmp_git" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null \
-            || ! git -C "$tmp_git" merge-base --is-ancestor "$GITHUB_SHA" "$head_sha"; then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is not an ancestor of refs/heads/main (${head_sha})."
-          fi
-          paths_file="${tmp_git}/changed_paths.nul"
-          git -C "$tmp_git" diff --name-only --no-renames -z "$GITHUB_SHA" "$head_sha" > "$paths_file"
-          deploy_relevant_file=""
-          while IFS= read -r -d '' changed_path; do
-            [ -z "$changed_path" ] && continue
-            # Keep in sync with on.push.paths-ignore at the top of this workflow.
-            case "$changed_path" in
-              README.md|AGENTS.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|.quality.json|.github/PULL_REQUEST_TEMPLATE.md|docs/*|media/*|.github/ISSUE_TEMPLATE/*)
-                ;;
-              *)
-                deploy_relevant_file="$changed_path"
-                break
-                ;;
-            esac
-          done < "$paths_file"
-          if [ -n "$deploy_relevant_file" ]; then
-            skip_deploy "Skipping deploy: commit ${GITHUB_SHA} is behind deploy-relevant changes on refs/heads/main (${head_sha}; e.g. ${deploy_relevant_file})."
-          fi
-          echo "Commit ${GITHUB_SHA} is behind refs/heads/main (${head_sha}), but no deploy-relevant files changed; proceeding with deploy."
-          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+        run: bash scripts/check-deploy-freshness.sh
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: ''
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

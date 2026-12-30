@@ -25,12 +25,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SKIP_DIRS = new Set(['vendor', 'node_modules', '.git', '_site', '__pycache__']);
 export const REQUIRED_JSON_FILES = ['package.json', 'manifest.webmanifest', '.quality.json'];
+const REQUIRED_CORE_FILES = new Set([
+  ...REQUIRED_JSON_FILES,
+  'index.html',
+  'sw.js',
+  '.editorconfig',
+  'scripts/check.mjs',
+  '.githooks/pre-commit',
+  '.githooks/pre-push',
+]);
 const BINARY_EXTENSIONS = new Set([
   '.glb', '.mp4', '.webm', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.ico',
   '.avif', '.bmp', '.mp3', '.ogg', '.wav', '.woff', '.woff2', '.ttf', '.otf',
@@ -368,42 +377,34 @@ export async function checkJsSyntax(files, { root = ROOT, report, stdio = 'inher
   return { failed, errors: localErrors };
 }
 
-// 2. Parse import map & validate HTML local asset references.
-export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
-  const localErrors = [];
-  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
-  const htmlPath = join(root, 'index.html');
-  if (!isRegularFile(htmlPath)) {
-    onFail(htmlPath, 'index.html does not exist or is not a regular file');
-    return { importMap: {}, errors: localErrors };
-  }
-  const html = readFileSync(htmlPath, 'utf8');
+function validateIndexHtmlContent(
+  html,
+  { checkLocalPath, onFail, missingTargetSuffix = 'does not exist on disk' },
+) {
   const importMap = {};
 
   const mapMatch = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
   if (!mapMatch) {
-    onFail(htmlPath, 'missing <script type="importmap">');
+    onFail('missing <script type="importmap">');
   } else {
     try {
       const parsed = JSON.parse(mapMatch[1]);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        onFail(htmlPath, 'importmap JSON must be an object');
+        onFail('importmap JSON must be an object');
       } else if (!parsed.imports || typeof parsed.imports !== 'object' || Array.isArray(parsed.imports)) {
-        onFail(htmlPath, 'importmap JSON is missing a valid "imports" object');
+        onFail('importmap JSON is missing a valid "imports" object');
       } else {
         for (const [spec, target] of Object.entries(parsed.imports)) {
           importMap[spec] = target;
           if (typeof target === 'string' && !/^(https?:|\/\/|data:)/i.test(target)) {
-            const clean = target.split(/[?#]/)[0];
-            const resolved = resolve(root, clean);
-            if (!existsSync(resolved)) {
-              onFail(htmlPath, `importmap target "${spec}" -> "${target}" does not exist on disk`);
+            if (!checkLocalPath(target)) {
+              onFail(`importmap target "${spec}" -> "${target}" ${missingTargetSuffix}`);
             }
           }
         }
       }
     } catch (err) {
-      onFail(htmlPath, `invalid importmap JSON: ${err.message}`);
+      onFail(`invalid importmap JSON: ${err.message}`);
     }
   }
 
@@ -417,13 +418,33 @@ export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
     for (const m of strippedHtml.matchAll(re)) {
       const ref = m[1].trim();
       if (!ref || /^(https?:|\/\/|data:|#|mailto:|javascript:)/i.test(ref)) continue;
-      const clean = ref.split(/[?#]/)[0];
-      const resolved = resolve(root, clean);
-      if (!existsSync(resolved)) {
-        onFail(htmlPath, `referenced local asset "${ref}" does not exist on disk`);
+      if (!checkLocalPath(ref)) {
+        onFail(`referenced local asset "${ref}" ${missingTargetSuffix}`);
       }
     }
   }
+
+  return importMap;
+}
+
+// 2. Parse import map & validate HTML local asset references.
+export function checkIndexHtmlAndImportMap({ root = ROOT, report } = {}) {
+  const localErrors = [];
+  const onFail = report || ((file, msg) => localErrors.push(`${relative(root, file)}: ${msg}`));
+  const htmlPath = join(root, 'index.html');
+  if (!isRegularFile(htmlPath)) {
+    onFail(htmlPath, 'index.html does not exist or is not a regular file');
+    return { importMap: {}, errors: localErrors };
+  }
+  const html = readFileSync(htmlPath, 'utf8');
+  const importMap = validateIndexHtmlContent(html, {
+    checkLocalPath: (ref) => {
+      const clean = ref.split(/[?#]/)[0];
+      const resolved = resolve(root, clean);
+      return existsSync(resolved);
+    },
+    onFail: (msg) => onFail(htmlPath, msg),
+  });
 
   return { importMap, errors: localErrors };
 }
@@ -671,7 +692,409 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function recordDynamicImport(code, matchStart, matchEnd, target, markExport, markWildcard) {
+const MATCHING_CLOSE = { '(': ')', '[': ']', '{': '}' };
+const MATCHING_OPEN = { ')': '(', ']': '[', '}': '{' };
+
+function isEscapedAt(code, idx) {
+  let backslashes = 0;
+  for (let k = idx - 1; k >= 0 && code[k] === '\\'; k--) backslashes++;
+  return (backslashes & 1) === 1;
+}
+
+function findMatchingBracket(code, startIdx, dir, isMasked) {
+  const startCh = code[startIdx];
+  const stack = [startCh];
+  const n = code.length;
+  for (let i = startIdx + dir; i >= 0 && i < n; i += dir) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      if (dir === 1) {
+        i++;
+        while (i < n && code[i] !== quote) {
+          if (code[i] === '\\' && i + 1 < n) i += 2;
+          else i++;
+        }
+      } else {
+        i--;
+        while (i >= 0 && (code[i] !== quote || isEscapedAt(code, i))) i--;
+      }
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return -1;
+    if (dir === 1) {
+      if (ch === '(' || ch === '[' || ch === '{') {
+        stack.push(ch);
+      } else if (ch === ')' || ch === ']' || ch === '}') {
+        if (MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return -1;
+        stack.pop();
+        if (stack.length === 0) return i;
+      }
+    } else {
+      if (ch === ')' || ch === ']' || ch === '}') {
+        stack.push(ch);
+      } else if (ch === '(' || ch === '[' || ch === '{') {
+        if (MATCHING_OPEN[stack[stack.length - 1]] !== ch) return -1;
+        stack.pop();
+        if (stack.length === 0) return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function splitTopLevelElements(code, startIdx, endIdx, isMasked) {
+  const elements = [];
+  const stack = [];
+  let elemStart = startIdx;
+  for (let i = startIdx; i < endIdx; i++) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      i++;
+      while (i < endIdx && code[i] !== quote) {
+        if (code[i] === '\\' && i + 1 < endIdx) i += 2;
+        else i++;
+      }
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return null;
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push(ch);
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      if (stack.length === 0 || MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return null;
+      stack.pop();
+    } else if (ch === ',' && stack.length === 0) {
+      elements.push({ text: code.slice(elemStart, i), start: elemStart, end: i });
+      elemStart = i + 1;
+    }
+  }
+  if (stack.length !== 0) return null;
+  const tail = code.slice(elemStart, endIdx);
+  if (tail.trim() !== '' || elements.length === 0) {
+    elements.push({ text: tail, start: elemStart, end: endIdx });
+  }
+  return elements;
+}
+
+function recordDestructuredSlot(slotText, target, markExport, markWildcard) {
+  const trimmed = slotText.trim();
+  const objMatch = trimmed.match(/^\{([^{}]*)\}$/);
+  if (!objMatch) {
+    markWildcard(target);
+    return;
+  }
+  const { names, hasDynamic } = parseDestructuredProps(objMatch[1]);
+  if (hasDynamic || names.length === 0) markWildcard(target);
+  else for (const name of names) markExport(target, name);
+}
+
+function tryRecordPromiseAllImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked) {
+  // Quick check: import(...) must be a direct element of an array literal (bounded by `[` or `,` and `,` or `]`).
+  let left = matchStart - 1;
+  while (left >= 0 && /\s/.test(code[left])) left--;
+  if (left < 0 || (code[left] !== '[' && code[left] !== ',')) return false;
+
+  let right = matchEnd;
+  while (right < code.length && /\s/.test(code[right])) right++;
+  if (right >= code.length || (code[right] !== ',' && code[right] !== ']')) return false;
+
+  // Scan backwards to find the enclosing `[` at depth 0.
+  const stack = [];
+  let arrayOpenIdx = -1;
+  for (let i = matchStart - 1; i >= 0; i--) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      i--;
+      while (i >= 0 && (code[i] !== quote || isEscapedAt(code, i))) i--;
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return false;
+    if (ch === ')' || ch === ']' || ch === '}') {
+      stack.push(ch);
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      if (stack.length === 0) {
+        if (ch === '[') arrayOpenIdx = i;
+        break;
+      }
+      if (MATCHING_OPEN[stack[stack.length - 1]] !== ch) return false;
+      stack.pop();
+    } else if (ch === ';' && stack.length === 0) {
+      return false;
+    }
+  }
+  if (arrayOpenIdx === -1) return false;
+
+  const beforeArray = code.slice(0, arrayOpenIdx);
+  const promiseAllMatch = beforeArray.match(/(?<![.\w$])Promise\s*\.\s*all\s*\(\s*$/);
+  if (!promiseAllMatch) return false;
+  const promiseAllStart = beforeArray.length - promiseAllMatch[0].length;
+
+  const arrayCloseIdx = findMatchingBracket(code, arrayOpenIdx, 1, isMasked);
+  if (arrayCloseIdx === -1) {
+    markWildcard(target);
+    return true;
+  }
+
+  let callCloseIdx = arrayCloseIdx + 1;
+  while (callCloseIdx < code.length && /\s/.test(code[callCloseIdx])) callCloseIdx++;
+  if (code[callCloseIdx] === ',') {
+    callCloseIdx++;
+    while (callCloseIdx < code.length && /\s/.test(code[callCloseIdx])) callCloseIdx++;
+  }
+  if (code[callCloseIdx] !== ')') {
+    markWildcard(target);
+    return true;
+  }
+
+  const arrayElems = splitTopLevelElements(code, arrayOpenIdx + 1, arrayCloseIdx, isMasked);
+  if (!arrayElems) {
+    markWildcard(target);
+    return true;
+  }
+
+  let elemIdx = -1;
+  for (let i = 0; i < arrayElems.length; i++) {
+    const el = arrayElems[i];
+    if (matchStart >= el.start && matchEnd <= el.end) {
+      if (code.slice(el.start, matchStart).trim() !== '' || code.slice(matchEnd, el.end).trim() !== '') {
+        markWildcard(target);
+        return true;
+      }
+      elemIdx = i;
+      break;
+    }
+    if (el.text.trim().startsWith('...')) {
+      markWildcard(target);
+      return true;
+    }
+  }
+  if (elemIdx === -1) {
+    markWildcard(target);
+    return true;
+  }
+
+  let destrOpenIdx = -1;
+  let destrCloseIdx = -1;
+  const afterCall = code.slice(callCloseIdx + 1);
+  const hasCallChainedAccess = /^\s*(?:\??\.|\[)/.test(afterCall);
+
+  const thenArrayMatch = afterCall.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*\[|function\s*\(\s*\[)/);
+  if (thenArrayMatch) {
+    destrOpenIdx = callCloseIdx + 1 + thenArrayMatch[0].length - 1;
+    destrCloseIdx = findMatchingBracket(code, destrOpenIdx, 1, isMasked);
+    if (destrCloseIdx === -1) {
+      markWildcard(target);
+      return true;
+    }
+    const afterDestr = code.slice(destrCloseIdx + 1);
+    if (!/^\s*\)\s*(?:=>|\{)/.test(afterDestr)) {
+      markWildcard(target);
+      return true;
+    }
+  } else if (!hasCallChainedAccess) {
+    const beforeCall = code.slice(0, promiseAllStart);
+    const awaitAssignMatch = beforeCall.match(/=\s*await\s+$/);
+    if (awaitAssignMatch) {
+      const eqIdx = promiseAllStart - awaitAssignMatch[0].length;
+      let prevIdx = eqIdx - 1;
+      while (prevIdx >= 0 && /\s/.test(code[prevIdx])) prevIdx--;
+      if (prevIdx >= 0 && code[prevIdx] === ']') {
+        destrCloseIdx = prevIdx;
+        destrOpenIdx = findMatchingBracket(code, destrCloseIdx, -1, isMasked);
+      }
+    }
+  }
+
+  if (destrOpenIdx === -1 || destrCloseIdx === -1) {
+    markWildcard(target);
+    return true;
+  }
+
+  const destrElems = splitTopLevelElements(code, destrOpenIdx + 1, destrCloseIdx, isMasked);
+  if (!destrElems || elemIdx >= destrElems.length) {
+    markWildcard(target);
+    return true;
+  }
+  for (let i = 0; i <= elemIdx; i++) {
+    if (destrElems[i].text.trim().startsWith('...')) {
+      markWildcard(target);
+      return true;
+    }
+  }
+
+  recordDestructuredSlot(destrElems[elemIdx].text, target, markExport, markWildcard);
+  return true;
+}
+
+function classifyBlockHeader(code, openBraceIdx, isMasked) {
+  let prevIdx = openBraceIdx - 1;
+  while (prevIdx >= 0 && /\s/.test(code[prevIdx])) prevIdx--;
+  if (prevIdx < 0) return 'block';
+
+  // Arrow function block body: `=> {`
+  if (code[prevIdx] === '>' && prevIdx > 0 && code[prevIdx - 1] === '=') {
+    return 'function';
+  }
+
+  // Parenthesized header: `(...) {`
+  if (code[prevIdx] === ')') {
+    const openParenIdx = findMatchingBracket(code, prevIdx, -1, isMasked);
+    if (openParenIdx === -1) return 'ambiguous';
+    const beforeParen = code.slice(Math.max(0, openParenIdx - 64), openParenIdx);
+    if (/(?:^|[^.\w$])(?:if|while|with|switch|catch|for(?:\s+await)?)\s*$/.test(beforeParen)) {
+      return 'block';
+    }
+    if (/(?:^|[^.\w$])function(?:\s*\*)?(?:\s+[A-Za-z_$][\w$]*)?\s*$/.test(beforeParen)) {
+      return 'function';
+    }
+    if (
+      /(?:^|[^.\w$])(?:async|get|set)\s+(?:\*\s*)?(?:[A-Za-z_$][\w$]*|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+      || /(?:^|[;{}\n,])\s*\*\s*(?:[A-Za-z_$][\w$]*|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+    ) {
+      return 'function';
+    }
+    const hasNewline = /[\r\n]/.test(code.slice(prevIdx + 1, openBraceIdx));
+    if (
+      !hasNewline
+      && /(?:^|[;{}\n,])\s*(?:(?:async|get|set)\s+)?(?:\*\s*)?(?:[A-Za-z_$][\w$]*|\]|['"][^'"]*['"]|\d+)\s*$/.test(beforeParen)
+    ) {
+      return 'function';
+    }
+    return 'ambiguous';
+  }
+
+  const beforeBrace = code.slice(Math.max(0, openBraceIdx - 32), openBraceIdx);
+  if (/(?:^|[^.\w$])static\s*$/.test(beforeBrace)) return 'function';
+  if (
+    /(?:^|[^.\w$])(?:try|else|do|finally|catch)\s*$/.test(beforeBrace)
+    || /(?:^|[;{}\n:])\s*$/.test(beforeBrace)
+  ) {
+    return 'block';
+  }
+  return 'ambiguous';
+}
+
+function findEnclosingScopeBounds(code, fromIdx, declKind, isMasked) {
+  const n = code.length;
+  const stack = [];
+  for (let i = fromIdx; i < n; i++) {
+    const ch = code[i];
+    if (!isMasked && (ch === "'" || ch === '"')) {
+      const quote = ch;
+      i++;
+      while (i < n && code[i] !== quote) {
+        if (code[i] === '\\' && i + 1 < n) i += 2;
+        else i++;
+      }
+      continue;
+    }
+    if (!isMasked && (ch === '`' || ch === '/')) return null;
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push(ch);
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      if (stack.length === 0) {
+        if (ch !== '}') return null;
+        const openBraceIdx = findMatchingBracket(code, i, -1, isMasked);
+        if (openBraceIdx === -1) return null;
+        if (declKind !== 'var') return { start: openBraceIdx + 1, end: i };
+        const headerKind = classifyBlockHeader(code, openBraceIdx, isMasked);
+        if (headerKind === 'function') return { start: openBraceIdx + 1, end: i };
+        if (headerKind === 'ambiguous') return null;
+        continue;
+      }
+      if (MATCHING_CLOSE[stack[stack.length - 1]] !== ch) return null;
+      stack.pop();
+    }
+  }
+  return { start: 0, end: n };
+}
+
+function tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked) {
+  const before = code.slice(Math.max(0, matchStart - 200), matchStart);
+  const varMatch = before.match(/((?:^|[;{}\n])\s*)(const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+$/);
+  if (!varMatch) return false;
+
+  const after = code.slice(matchEnd);
+  if (!/^\s*(?:[;\n}]|$)/.test(after)) {
+    markWildcard(target);
+    return true;
+  }
+
+  const declKind = varMatch[2];
+  const ident = varMatch[3];
+  const declStart = matchStart - varMatch[0].length + varMatch[1].length;
+  const scope = findEnclosingScopeBounds(code, matchEnd, declKind, isMasked);
+  if (!scope) {
+    markWildcard(target);
+    return true;
+  }
+
+  const scopeSlices = [
+    code.slice(scope.start, declStart),
+    code.slice(matchEnd, scope.end),
+  ];
+  const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(ident)}(?![\\w$])`, 'g');
+  const props = [];
+  let allResolved = true;
+  let matchCount = 0;
+
+  for (const scopeBody of scopeSlices) {
+    for (const pm of scopeBody.matchAll(refRe)) {
+      const beforeRef = scopeBody.slice(0, pm.index);
+      if (/(?<!\.\.)\.\s*$/.test(beforeRef)) continue;
+
+      matchCount++;
+      const afterRef = scopeBody.slice(pm.index + ident.length);
+
+      // 1. Dot or optional-chaining property access: `ident.prop` or `ident?.prop`
+      const dotMatch = afterRef.match(/^\s*\??\.\s*([A-Za-z_$][\w$]*)/);
+      if (dotMatch) {
+        props.push(dotMatch[1]);
+        continue;
+      }
+
+      // 2. Object destructuring declaration: `const|let|var { ... } = ident`
+      const declDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*(?:export\s+)?(?:const|let|var)\s+\{([^{}]*)\}\s*=\s*$/);
+      if (declDestrMatch && /^\s*(?:[;\n}]|$)/.test(afterRef)) {
+        const { names, hasDynamic } = parseDestructuredProps(declDestrMatch[1]);
+        if (hasDynamic || names.length === 0) {
+          allResolved = false;
+          break;
+        }
+        props.push(...names);
+        continue;
+      }
+
+      // 3. Parenthesized object destructuring assignment: `({ ... } = ident)`
+      const assignDestrMatch = beforeRef.match(/(?:^|[;{}\n])\s*\(\s*\{([^{}]*)\}\s*=\s*$/);
+      if (assignDestrMatch && /^\s*\)\s*(?:[;\n}]|$)/.test(afterRef)) {
+        const { names, hasDynamic } = parseDestructuredProps(assignDestrMatch[1]);
+        if (hasDynamic || names.length === 0) {
+          allResolved = false;
+          break;
+        }
+        props.push(...names);
+        continue;
+      }
+
+      // Any other use (reassignment, argument, return, spread, bracket access, shadowing) escapes conservatively.
+      allResolved = false;
+      break;
+    }
+    if (!allResolved) break;
+  }
+
+  if (matchCount > 0 && allResolved) {
+    for (const p of props) markExport(target, p);
+  } else {
+    markWildcard(target);
+  }
+  return true;
+}
+
+function recordDynamicImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked = false) {
   const before = code.slice(Math.max(0, matchStart - 1000), matchStart);
   const after = code.slice(matchEnd);
   const hasChainedAccess = /^\s*(?:\??\.|\[)/.test(after);
@@ -685,7 +1108,13 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
     }
   }
 
-  const thenDestr = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)\s*=>/);
+  let thenAfter = after;
+  if (!hasChainedAccess && /\.then\s*\(\s*(?:async\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>\s*$/.test(before)) {
+    const passThrough = after.match(/^\s*\)\s*(?=\.then\s*\()/);
+    if (passThrough) thenAfter = after.slice(passThrough[0].length);
+  }
+
+  const thenDestr = thenAfter.match(/^\s*\.then\s*\(\s*(?:async\s*)?\(\s*\{([^{}]*)\}\s*\)\s*=>/);
   if (thenDestr) {
     const { names, hasDynamic } = parseDestructuredProps(thenDestr[1]);
     if (hasDynamic || names.length === 0) markWildcard(target);
@@ -693,21 +1122,21 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
     return;
   }
 
-  const thenParam = after.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>/);
+  const thenParam = thenAfter.match(/^\s*\.then\s*\(\s*(?:async\s*)?(?:\(\s*([A-Za-z_$][\w$]*)\s*\)|([A-Za-z_$][\w$]*))\s*=>/);
   if (thenParam) {
     const param = thenParam[1] || thenParam[2];
-    const openIdx = after.indexOf('(');
+    const openIdx = thenAfter.indexOf('(');
     let depth = 0;
     let braceDepth = 0;
     let bracketDepth = 0;
     let endIdx = -1;
-    for (let i = openIdx; i < after.length; i++) {
-      const ch = after[i];
+    for (let i = openIdx; i < thenAfter.length; i++) {
+      const ch = thenAfter[i];
       if (ch === "'" || ch === '"') {
         const quote = ch;
         i++;
-        while (i < after.length && after[i] !== quote) {
-          if (after[i] === '\\' && i + 1 < after.length) i += 2;
+        while (i < thenAfter.length && thenAfter[i] !== quote) {
+          if (thenAfter[i] === '\\' && i + 1 < thenAfter.length) i += 2;
           else i++;
         }
         continue;
@@ -739,7 +1168,7 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
       markWildcard(target);
       return;
     }
-    const body = after.slice(thenParam[0].length, endIdx);
+    const body = thenAfter.slice(thenParam[0].length, endIdx);
     // Match every identifier reference to `param` (including `...param`), excluding property accesses like `obj.param`.
     const refRe = new RegExp(`(?<!(?<!\\.\\.)\\.|[\\w$])${escapeRegExp(param)}(?![\\w$])`, 'g');
     const props = [];
@@ -762,6 +1191,11 @@ function recordDynamicImport(code, matchStart, matchEnd, target, markExport, mar
       markWildcard(target);
     }
     return;
+  }
+
+  if (!hasChainedAccess) {
+    if (tryRecordPromiseAllImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked)) return;
+    if (tryRecordVariableBoundImport(code, matchStart, matchEnd, target, markExport, markWildcard, isMasked)) return;
   }
 
   markWildcard(target);
@@ -909,6 +1343,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
         target,
         (t, name) => markExport(t, name, file),
         (t) => markWildcard(t, file),
+        true,
       );
     }
 
@@ -928,6 +1363,7 @@ export function checkEsModules(files, importMap = {}, { root = ROOT, report } = 
           target,
           (t, name) => markExport(t, name, file),
           (t) => markWildcard(t, file),
+          false,
         );
       }
     }
@@ -1141,12 +1577,15 @@ export function checkPythonFiles(pyFilesOrOpts, maybeOpts) {
   }
 }
 
-// 8. Shell hook and script syntax check via `sh -n`, plus POSIX executable mode check for .githooks/*.
+// 8. Shell hook and script syntax check via `sh -n` (or `bash -n` for bash shebangs), plus POSIX executable mode check for .githooks/*.
+const BASH_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-S\s+)?bash\b|\/\S*\/bash\b)/;
+
 export function checkShellFiles({
   root = ROOT,
   report,
   ci = Boolean(process.env.CI),
   shellBin = 'sh',
+  bashBin = 'bash',
   platform = process.platform,
 } = {}) {
   const localErrors = [];
@@ -1154,6 +1593,7 @@ export function checkShellFiles({
   const shellFiles = discoverShellFiles(root);
   if (shellFiles.length === 0) return { count: 0, errors: localErrors };
 
+  const missingBins = new Set();
   for (const shellFile of shellFiles) {
     if (!isContainedRegularFile(shellFile, root)) continue;
     const relPath = relative(root, shellFile).replace(/\\/g, '/');
@@ -1163,21 +1603,27 @@ export function checkShellFiles({
         onFail(shellFile, 'git hook must be executable (expected POSIX execute permission)');
       }
     }
-    const res = spawnSync(shellBin, ['-n', '--', shellFile], {
+    const src = readFileSync(shellFile, 'utf8');
+    const bin = BASH_SHEBANG_RE.test(src) ? bashBin : shellBin;
+    if (missingBins.has(bin)) continue;
+
+    const res = spawnSync(bin, ['-n', '--', shellFile], {
       encoding: 'utf8',
     });
 
     if (res.error) {
       if (res.error.code === 'ENOENT' && !ci) {
-        console.warn(`WARN: ${shellBin} not found; skipping shell syntax check outside CI`);
-        return { count: 0, errors: localErrors };
+        missingBins.add(bin);
+        console.warn(`WARN: ${bin} not found; skipping shell syntax check outside CI`);
+        continue;
       }
-      onFail(shellFile, `${shellBin} failed to run: ${res.error.message}`);
-      return { count: shellFiles.length, errors: localErrors };
+      missingBins.add(bin);
+      onFail(shellFile, `${bin} failed to run: ${res.error.message}`);
+      continue;
     }
 
     if (res.status !== 0) {
-      const detail = (res.stderr || res.stdout || `${shellBin} -n failed`).trim();
+      const detail = (res.stderr || res.stdout || `${bin} -n failed`).trim();
       onFail(shellFile, `Shell syntax error:\n${detail}`);
     }
   }
@@ -1189,6 +1635,44 @@ const WORKFLOW_SHA_PIN_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_./-]+@[0-9a
 const LOCAL_ACTION_USES_RE = /^\.\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/;
 const LOCAL_WORKFLOW_USES_RE = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.(?:yml|yaml)$/;
 const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)$/;
+const WORKFLOW_PERMISSION_SCOPES = new Set([
+  'actions',
+  'artifact-metadata',
+  'attestations',
+  'checks',
+  'contents',
+  'deployments',
+  'discussions',
+  'id-token',
+  'issues',
+  'models',
+  'packages',
+  'pages',
+  'pull-requests',
+  'repository-projects',
+  'security-events',
+  'statuses',
+]);
+const WORKFLOW_PERMISSION_LEVELS = new Set(['read', 'write', 'none']);
+const WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS = new Set(['read', 'none']);
+const UNTRUSTED_WORKFLOW_CONTEXT_PATHS = [
+  ['github', 'head_ref'],
+  ['github', 'event', 'issue'],
+  ['github', 'event', 'comment'],
+  ['github', 'event', 'review'],
+  ['github', 'event', 'review_comment'],
+  ['github', 'event', 'discussion'],
+  ['github', 'event', 'commits'],
+  ['github', 'event', 'head_commit'],
+  ['github', 'event', 'pages'],
+  ['github', 'event', 'pull_request', 'title'],
+  ['github', 'event', 'pull_request', 'body'],
+  ['github', 'event', 'pull_request', 'head', 'ref'],
+  ['github', 'event', 'pull_request', 'head', 'label'],
+  ['github', 'event', 'pull_request', 'head', 'repo', 'default_branch'],
+  ['github', 'event', 'workflow_run', 'head_branch'],
+  ['github', 'event', 'workflow_run', 'head_commit'],
+];
 
 function isValidLocalActionUses(ref) {
   if (!LOCAL_ACTION_USES_RE.test(ref)) return false;
@@ -1433,19 +1917,19 @@ function parseYamlFlowValue(rawText, startLine, errors) {
     skipWs();
     if (src[pos] === ']') {
       pos++;
-      return { kind: 'seq', line: seqLine, items };
+      return { kind: 'seq', style: 'flow', line: seqLine, items };
     }
     while (pos < src.length) {
       skipWs();
       if (pos >= src.length) break;
       if (src[pos] === ']') {
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (src[pos] === '}') {
         errors.push(`line ${line}: unbalanced flow bracket (unexpected "}")`);
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       const item = parseNode(',]}');
       if (item) items.push(item);
@@ -1456,20 +1940,20 @@ function parseYamlFlowValue(rawText, startLine, errors) {
       }
       if (src[pos] === ']') {
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (src[pos] === '}') {
         errors.push(`line ${line}: unbalanced flow bracket (expected "]", got "}")`);
         pos++;
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
       if (pos < src.length) {
         errors.push(`line ${line}: expected "," or "]" in flow sequence, got "${src[pos]}"`);
-        return { kind: 'seq', line: seqLine, items };
+        return { kind: 'seq', style: 'flow', line: seqLine, items };
       }
     }
     errors.push(`line ${seqLine}: unbalanced flow bracket (unclosed "[")`);
-    return { kind: 'seq', line: seqLine, items };
+    return { kind: 'seq', style: 'flow', line: seqLine, items };
   };
 
   const parseMap = () => {
@@ -1959,11 +2443,344 @@ function extractFreshnessCasePatterns(script) {
   return patterns;
 }
 
+function extractGithubExpressions(script) {
+  const expressions = [];
+  let i = 0;
+  while (i < script.length) {
+    const start = script.indexOf('${{', i);
+    if (start === -1) break;
+    let j = start + 3;
+    let closed = false;
+    while (j < script.length) {
+      if (script[j] === "'") {
+        j++;
+        while (j < script.length) {
+          if (script[j] === "'") {
+            if (script[j + 1] === "'") {
+              j += 2;
+              continue;
+            }
+            j++;
+            break;
+          }
+          j++;
+        }
+        continue;
+      }
+      if (script[j] === '}' && script[j + 1] === '}') {
+        expressions.push({ body: script.slice(start + 3, j), index: start });
+        i = j + 2;
+        closed = true;
+        break;
+      }
+      j++;
+    }
+    if (!closed) break;
+  }
+  return expressions;
+}
+
+function tokenizeGithubExpression(expr) {
+  const tokens = [];
+  let i = 0;
+  const n = expr.length;
+  while (i < n) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      const start = i;
+      i++;
+      let value = '';
+      while (i < n) {
+        if (expr[i] === "'") {
+          if (expr[i + 1] === "'") {
+            value += "'";
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        value += expr[i];
+        i++;
+      }
+      tokens.push({ type: 'string', value, raw: expr.slice(start, i), start, end: i });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[A-Za-z0-9_-]/.test(expr[i])) i++;
+      const value = expr.slice(start, i);
+      tokens.push({ type: 'ident', value, raw: value, start, end: i });
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      const start = i;
+      if (ch === '0' && (expr[i + 1] === 'x' || expr[i + 1] === 'X')) {
+        i += 2;
+        while (i < n && /[0-9a-fA-F]/.test(expr[i])) i++;
+      } else {
+        while (i < n && /[0-9]/.test(expr[i])) i++;
+        if (expr[i] === '.' && /[0-9]/.test(expr[i + 1] || '')) {
+          i++;
+          while (i < n && /[0-9]/.test(expr[i])) i++;
+        }
+        if ((expr[i] === 'e' || expr[i] === 'E') && /^[+-]?[0-9]/.test(expr.slice(i + 1, i + 3))) {
+          i++;
+          if (expr[i] === '+' || expr[i] === '-') i++;
+          while (i < n && /[0-9]/.test(expr[i])) i++;
+        }
+      }
+      const value = expr.slice(start, i);
+      tokens.push({ type: 'number', value, raw: value, start, end: i });
+      continue;
+    }
+    const two = expr.slice(i, i + 2);
+    if (two === '&&' || two === '||' || two === '==' || two === '!=' || two === '<=' || two === '>=') {
+      tokens.push({ type: 'punct', value: two, raw: two, start: i, end: i + 2 });
+      i += 2;
+      continue;
+    }
+    tokens.push({ type: 'punct', value: ch, raw: ch, start: i, end: i + 1 });
+    i++;
+  }
+  return tokens;
+}
+
+function isUntrustedContextChain(segments) {
+  if (segments.length === 0 || segments[0].kind !== 'prop') return false;
+  for (const target of UNTRUSTED_WORKFLOW_CONTEXT_PATHS) {
+    let matched = true;
+    for (let i = 0; i < target.length; i++) {
+      if (i >= segments.length) {
+        // Reading a parent object (e.g. `github`, `github.event`, `github.event.pull_request`)
+        // exposes untrusted descendants (for instance via `toJSON(github.event)`).
+        return true;
+      }
+      const seg = segments[i];
+      if (seg.kind === 'dynamic' || seg.kind === 'wildcard') {
+        // Dynamic index (`github.event[key]`) or wildcard (`github.event.*`) on a parent
+        // object can evaluate to untrusted descendants.
+        return true;
+      }
+      if (seg.kind !== 'prop' || seg.value.toLowerCase() !== target[i]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+function formatContextChain(segments) {
+  let out = '';
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (i === 0) {
+      out += seg.value;
+    } else if (seg.kind === 'prop') {
+      if (/^[A-Za-z_][A-Za-z0-9_-]*$/.test(seg.value)) {
+        out += `.${seg.value}`;
+      } else {
+        out += `['${seg.value.replace(/'/g, "''")}']`;
+      }
+    } else if (seg.kind === 'index') {
+      out += `[${seg.value}]`;
+    } else if (seg.kind === 'wildcard') {
+      out += '.*';
+    } else if (seg.kind === 'dynamic') {
+      out += `[${seg.raw}]`;
+    }
+  }
+  return out;
+}
+
+function collectUntrustedChainsFromTokens(tokens, expr, out) {
+  let i = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    if (tok.type !== 'ident') {
+      i++;
+      continue;
+    }
+    // Function call (e.g. `toJSON(...)`, `format(...)`): skip function name and inspect arguments.
+    if (tokens[i + 1]?.type === 'punct' && tokens[i + 1].value === '(') {
+      i++;
+      continue;
+    }
+
+    const segments = [{ kind: 'prop', value: tok.value }];
+    i++;
+
+    while (i < tokens.length) {
+      const next = tokens[i];
+      if (next.type === 'punct' && next.value === '.') {
+        const after = tokens[i + 1];
+        if (after && after.type === 'ident') {
+          segments.push({ kind: 'prop', value: after.value });
+          i += 2;
+          continue;
+        }
+        if (after && after.type === 'punct' && after.value === '*') {
+          segments.push({ kind: 'wildcard' });
+          i += 2;
+          continue;
+        }
+        break;
+      }
+
+      if (next.type === 'punct' && next.value === '[') {
+        let depth = 1;
+        let j = i + 1;
+        while (j < tokens.length && depth > 0) {
+          if (tokens[j].type === 'punct' && tokens[j].value === '[') depth++;
+          else if (tokens[j].type === 'punct' && tokens[j].value === ']') depth--;
+          if (depth > 0) j++;
+        }
+        const innerTokens = tokens.slice(i + 1, j);
+        const closed = j < tokens.length && tokens[j].type === 'punct' && tokens[j].value === ']';
+        if (closed && innerTokens.length === 1 && innerTokens[0].type === 'string') {
+          segments.push({ kind: 'prop', value: innerTokens[0].value });
+        } else if (closed && innerTokens.length === 1 && innerTokens[0].type === 'number') {
+          segments.push({ kind: 'index', value: innerTokens[0].value });
+        } else {
+          const rawStart = innerTokens.length > 0 ? innerTokens[0].start : next.end;
+          const rawEnd = innerTokens.length > 0 ? innerTokens[innerTokens.length - 1].end : next.end;
+          const rawInner = expr.slice(rawStart, rawEnd).trim();
+          segments.push({ kind: 'dynamic', raw: rawInner || '...' });
+          if (innerTokens.length > 0) {
+            collectUntrustedChainsFromTokens(innerTokens, expr, out);
+          }
+        }
+        i = closed ? j + 1 : j;
+        continue;
+      }
+
+      break;
+    }
+
+    if (isUntrustedContextChain(segments)) {
+      out.push(formatContextChain(segments));
+    }
+  }
+}
+
+function findUntrustedRunExpressions(script, baseLine) {
+  const findings = [];
+  for (const { body, index } of extractGithubExpressions(script)) {
+    const lineOffset = (script.slice(0, index).match(/\n/g) || []).length;
+    const exprLine = baseLine + lineOffset;
+    const tokens = tokenizeGithubExpression(body);
+    const matched = [];
+    collectUntrustedChainsFromTokens(tokens, body, matched);
+    const seen = new Set();
+    for (const expr of matched) {
+      const key = expr.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      findings.push({ expr, line: exprLine });
+    }
+  }
+  return findings;
+}
+
+function validateWorkflowPermissions(permEntry, { level, jobId, absFile, onFail }) {
+  const isTopLevel = level === 'workflow';
+  const label = isTopLevel ? 'top-level "permissions:"' : `job "${jobId}" "permissions:"`;
+
+  if (!permEntry) {
+    if (isTopLevel) {
+      onFail(
+        absFile,
+        'workflow is missing required top-level "permissions:" declaration (add e.g. "permissions: { contents: read }" or "permissions: {}")',
+      );
+    }
+    return;
+  }
+
+  const permNode = permEntry.value;
+  if (!permNode || (permNode.kind === 'scalar' && permNode.value === null)) {
+    onFail(
+      absFile,
+      `line ${permEntry.line}: ${label} must not be empty/null (use "permissions: {}", "permissions: read-all", or a mapping of scopes)`,
+    );
+    return;
+  }
+
+  if (permNode.kind === 'scalar') {
+    const val = String(permNode.value).trim();
+    if (val === 'write-all') {
+      onFail(
+        absFile,
+        `line ${permNode.line}: ${label} must not use "write-all" (grant only the minimum required scopes per job)`,
+      );
+    } else if (val !== 'read-all') {
+      onFail(
+        absFile,
+        `line ${permNode.line}: ${label} has invalid scalar value "${val}" (expected "read-all", "{}", or a mapping of permission scopes)`,
+      );
+    }
+    return;
+  }
+
+  if (permNode.kind !== 'map') {
+    onFail(
+      absFile,
+      `line ${permNode.line}: ${label} must be "read-all", "{}", or a mapping of permission scopes`,
+    );
+    return;
+  }
+
+  const expectedLevels = isTopLevel ? '"read" or "none"' : '"read", "write", or "none"';
+  for (const [scope, scopeEntry] of permNode.entries) {
+    if (!WORKFLOW_PERMISSION_SCOPES.has(scope)) {
+      onFail(
+        absFile,
+        `line ${scopeEntry.line}: ${label} contains unknown permission scope "${scope}"`,
+      );
+    }
+    const valNode = scopeEntry.value;
+    if (!valNode || valNode.kind !== 'scalar' || valNode.value === null) {
+      onFail(
+        absFile,
+        `line ${scopeEntry.line}: ${label} scope "${scope}" must have an access level of ${expectedLevels}`,
+      );
+      continue;
+    }
+    const access = String(valNode.value).trim();
+    if (!WORKFLOW_PERMISSION_LEVELS.has(access)) {
+      onFail(
+        absFile,
+        `line ${valNode.line}: ${label} scope "${scope}" has invalid access level "${access}" (expected ${expectedLevels})`,
+      );
+    } else if (isTopLevel && !WORKFLOW_TOP_LEVEL_PERMISSION_LEVELS.has(access)) {
+      onFail(
+        absFile,
+        `line ${valNode.line}: top-level "permissions:" must not grant "${scope}: ${access}" (restrict top-level permissions to "read"/"none" or "{}" and grant "write" only on specific jobs)`,
+      );
+    }
+  }
+}
+
 function neutralizeGithubExpressions(script) {
-  return script.replace(/\$\{\{[\s\S]*?\}\}/g, (match) => {
-    const newlines = (match.match(/\n/g) || []).length;
-    return `__GHA_EXPR__${'\n'.repeat(newlines)}`;
-  });
+  const expressions = extractGithubExpressions(script);
+  if (expressions.length === 0) return script;
+  let out = '';
+  let lastEnd = 0;
+  for (const expr of expressions) {
+    const end = expr.index + 3 + expr.body.length + 2;
+    out += script.slice(lastEnd, expr.index);
+    const newlines = (expr.body.match(/\n/g) || []).length;
+    out += `__GHA_EXPR__${'\n'.repeat(newlines)}`;
+    lastEnd = end;
+  }
+  out += script.slice(lastEnd);
+  return out;
 }
 
 function getEffectiveShellName(stepNode, jobNode, rootNode) {
@@ -1986,7 +2803,21 @@ function getEffectiveShellName(stepNode, jobNode, rootNode) {
   return rawShell.trim().split(/\s+/)[0].toLowerCase();
 }
 
-function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, shBin, shellState }) {
+const SHARED_FRESHNESS_SCRIPT = 'scripts/check-deploy-freshness.sh';
+const SHARED_FRESHNESS_RUN_RE = /^(?:bash\s+)?(?:\.\/)?scripts\/check-deploy-freshness\.sh$/;
+
+function isSupportedFreshnessPathIgnorePattern(pattern) {
+  if (typeof pattern !== 'string' || pattern.length === 0) return false;
+  const literalPart = pattern.endsWith('/**') ? pattern.slice(0, -3) : pattern;
+  if (!literalPart || literalPart.startsWith('/') || literalPart.endsWith('/') || literalPart.includes('//')) {
+    return false;
+  }
+  if (literalPart.startsWith('!')) return false;
+  if (/[*?[\]+\\]/.test(literalPart)) return false;
+  return true;
+}
+
+function validateWorkflowAst(ast, absFile, relPath, { root = ROOT, onFail, env, ci, bashBin, shBin, shellState }) {
   if (!ast || ast.kind !== 'map') {
     onFail(absFile, 'workflow file must have a top-level YAML mapping');
     return;
@@ -1996,6 +2827,12 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
   if (!onEntry || !onEntry.value || (onEntry.value.kind === 'scalar' && onEntry.value.value === null)) {
     onFail(absFile, 'workflow is missing required top-level "on:" trigger configuration');
   }
+
+  validateWorkflowPermissions(getYamlMapEntry(ast, 'permissions'), {
+    level: 'workflow',
+    absFile,
+    onFail,
+  });
 
   const jobsEntry = getYamlMapEntry(ast, 'jobs');
   if (!jobsEntry || !jobsEntry.value || jobsEntry.value.kind !== 'map' || jobsEntry.value.entries.size === 0) {
@@ -2010,6 +2847,17 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
   for (const [jobId, jobEntry] of jobsNode.entries) {
     const jobNode = jobEntry.value;
     if (!jobNode || jobNode.kind !== 'map') continue;
+
+    // Validate optional job-level `permissions:`
+    const jobPermEntry = getYamlMapEntry(jobNode, 'permissions');
+    if (jobPermEntry) {
+      validateWorkflowPermissions(jobPermEntry, {
+        level: 'job',
+        jobId,
+        absFile,
+        onFail,
+      });
+    }
 
     // Validate `needs:` references
     const needsNode = getYamlMapValue(jobNode, 'needs');
@@ -2080,9 +2928,17 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
         }
       }
 
-      // Validate multi-line inline `run:` shell blocks
+      // Validate inline `run:` steps (plain, quoted, and block scalars)
       const runNode = getYamlMapValue(stepNode, 'run');
-      if (runNode && runNode.kind === 'scalar' && runNode.style === 'block' && typeof runNode.value === 'string') {
+      if (runNode && runNode.kind === 'scalar' && typeof runNode.value === 'string') {
+        const baseLine = runNode.style === 'block' ? (runNode.contentLine || runNode.line) : runNode.line;
+        for (const finding of findUntrustedRunExpressions(runNode.value, baseLine)) {
+          onFail(
+            absFile,
+            `line ${finding.line}: untrusted GitHub expression "${finding.expr}" in "run:" step "${stepName}" (pass untrusted values through step "env:" and reference the environment variable instead)`,
+          );
+        }
+
         const shellName = getEffectiveShellName(stepNode, jobNode, ast);
         if (shellName !== 'bash' && shellName !== 'sh') continue;
 
@@ -2137,6 +2993,8 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
       return;
     }
 
+    let sharedScriptCheckResult = null;
+    let validatedSharedPatterns = false;
     for (const { jobId, stepNode } of freshnessSteps) {
       const freshnessRun = getYamlMapValue(stepNode, 'run');
       if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
@@ -2144,6 +3002,74 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
           absFile,
           `line ${stepNode.line}: job "${jobId}" "Check commit freshness" step is missing an inline "run:" script`,
         );
+        continue;
+      }
+
+      if (SHARED_FRESHNESS_RUN_RE.test(freshnessRun.value.trim())) {
+        if (!validatedSharedPatterns) {
+          validatedSharedPatterns = true;
+          if (pathsIgnoreEntry.value.style === 'flow') {
+            onFail(
+              absFile,
+              `line ${pathsIgnoreEntry.value.line}: "on.push.paths-ignore" must be a YAML block sequence for "${SHARED_FRESHNESS_SCRIPT}"`,
+            );
+          } else if (pathsIgnoreEntry.value.items.length === 0) {
+            onFail(
+              absFile,
+              `line ${pathsIgnoreEntry.value.line}: "on.push.paths-ignore" must not be empty for "${SHARED_FRESHNESS_SCRIPT}"`,
+            );
+          } else {
+            for (const item of pathsIgnoreEntry.value.items) {
+              if (!item || item.kind !== 'scalar' || item.style === 'block' || typeof item.value !== 'string' || !item.value.trim()) {
+                onFail(
+                  absFile,
+                  `line ${item?.line ?? pathsIgnoreEntry.value.line}: unsupported YAML entry in "on.push.paths-ignore" for "${SHARED_FRESHNESS_SCRIPT}"`,
+                );
+                continue;
+              }
+              const pat = normalizeWorkflowPathIgnorePattern(item.value);
+              if (!isSupportedFreshnessPathIgnorePattern(pat)) {
+                onFail(
+                  absFile,
+                  `line ${item.line}: unsupported "on.push.paths-ignore" pattern "${pat}" for "${SHARED_FRESHNESS_SCRIPT}" (only exact literal paths and trailing "/**" directory globs are supported)`,
+                );
+              }
+            }
+          }
+        }
+
+        const scriptAbs = resolve(root, SHARED_FRESHNESS_SCRIPT);
+        if (!isContainedRegularFile(scriptAbs, root)) {
+          onFail(
+            absFile,
+            `line ${freshnessRun.line}: job "${jobId}" "Check commit freshness" references missing script "${SHARED_FRESHNESS_SCRIPT}"`,
+          );
+          continue;
+        }
+        if (shellState.missingBins.has(bashBin)) continue;
+        if (!sharedScriptCheckResult) {
+          sharedScriptCheckResult = spawnSync(bashBin, ['-n', '--', scriptAbs], {
+            encoding: 'utf8',
+            env,
+          });
+        }
+        if (sharedScriptCheckResult.error) {
+          if (sharedScriptCheckResult.error.code === 'ENOENT' && !ci) {
+            shellState.missingBins.add(bashBin);
+            console.warn(`WARN: ${bashBin} not found; skipping workflow freshness script check outside CI`);
+            continue;
+          }
+          shellState.missingBins.add(bashBin);
+          onFail(absFile, `line ${freshnessRun.line}: ${bashBin} failed to run: ${sharedScriptCheckResult.error.message}`);
+          continue;
+        }
+        if (sharedScriptCheckResult.status !== 0) {
+          const detail = (sharedScriptCheckResult.stderr || sharedScriptCheckResult.stdout || `${bashBin} -n failed`).trim();
+          onFail(
+            absFile,
+            `line ${freshnessRun.line}: job "${jobId}" bash syntax error in "${SHARED_FRESHNESS_SCRIPT}":\n${detail}`,
+          );
+        }
         continue;
       }
 
@@ -2205,6 +3131,7 @@ export function checkYamlFile(
   const relPath = relative(root, absFile).replace(/\\/g, '/');
   if (relPath.startsWith('.github/workflows/') && parseErrors.length === 0) {
     validateWorkflowAst(ast, absFile, relPath, {
+      root,
       onFail,
       env,
       ci,
@@ -2577,6 +3504,23 @@ function splitNulBuffer(buf) {
   return out;
 }
 
+function normalizeIndexAssetPath(rawRef) {
+  const clean = rawRef.split(/[?#]/)[0];
+  if (!clean || clean.startsWith('/')) return null;
+  const normalized = posix.normalize(clean.replace(/\\/g, '/'));
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null;
+  }
+  return normalized;
+}
+
+function isRegularIndexFile(indexMap, indexPath) {
+  if (!indexPath) return false;
+  const entries = indexMap.get(indexPath);
+  if (!entries || entries.length !== 1 || entries[0].stage !== '0') return false;
+  return REGULAR_FILE_MODES.has(entries[0].mode);
+}
+
 function resolveInside(baseDir, relPath) {
   const target = resolve(baseDir, relPath);
   const relPathFromBase = relative(baseDir, target);
@@ -2612,7 +3556,7 @@ export async function checkStagedFiles({
 
   const diffRes = spawnSync(
     'git',
-    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMRTU'],
+    ['diff', '--cached', '--name-status', '-z', '--no-renames'],
     {
       cwd: repoRoot,
       env,
@@ -2628,13 +3572,38 @@ export async function checkStagedFiles({
 
   const stagedPaths = [];
   const stagedPathSet = new Set();
-  for (const p of splitNulBuffer(diffRes.stdout)) {
-    if (!stagedPathSet.has(p)) {
+  const deletedPaths = [];
+  const deletedPathSet = new Set();
+  const diffTokens = splitNulBuffer(diffRes.stdout);
+  for (let i = 0; i < diffTokens.length; ) {
+    const status = diffTokens[i++];
+    if (!status) continue;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const oldPath = diffTokens[i++];
+      const newPath = diffTokens[i++];
+      if (status.startsWith('R') && oldPath && !deletedPathSet.has(oldPath)) {
+        deletedPathSet.add(oldPath);
+        deletedPaths.push(oldPath);
+      }
+      if (newPath && !stagedPathSet.has(newPath)) {
+        stagedPathSet.add(newPath);
+        stagedPaths.push(newPath);
+      }
+      continue;
+    }
+    const p = diffTokens[i++];
+    if (!p) continue;
+    if (status === 'D') {
+      if (!deletedPathSet.has(p)) {
+        deletedPathSet.add(p);
+        deletedPaths.push(p);
+      }
+    } else if (!stagedPathSet.has(p)) {
       stagedPathSet.add(p);
       stagedPaths.push(p);
     }
   }
-  if (stagedPaths.length === 0) return localErrors;
+  if (stagedPaths.length === 0 && deletedPaths.length === 0) return localErrors;
 
   const lsRes = spawnSync('git', ['ls-files', '-s', '-z'], {
     cwd: repoRoot,
@@ -2705,6 +3674,26 @@ export async function checkStagedFiles({
       }
     }
 
+    // Preserve index scripts/check-deploy-freshness.sh when .github/workflows/ci.yml is staged alone.
+    if (stagedPathSet.has('.github/workflows/ci.yml') && !stagedPathSet.has(SHARED_FRESHNESS_SCRIPT)) {
+      const freshnessEntries = indexMap.get(SHARED_FRESHNESS_SCRIPT);
+      if (freshnessEntries && freshnessEntries.length === 1 && freshnessEntries[0].stage === '0'
+        && REGULAR_FILE_MODES.has(freshnessEntries[0].mode)) {
+        const blob = readBlob(freshnessEntries[0].oid);
+        if (blob.ok) {
+          const dest = join(stagedDir, SHARED_FRESHNESS_SCRIPT);
+          mkdirSync(dirname(dest), { recursive: true });
+          writeFileSync(dest, blob.data);
+        }
+      }
+    }
+
+    for (const relPath of deletedPaths) {
+      if (REQUIRED_CORE_FILES.has(relPath)) {
+        localErrors.push(`${relPath}: cannot delete required core file`);
+      }
+    }
+
     // Load .editorconfig from the git index so staged .editorconfig updates apply immediately.
     // Fail closed if .editorconfig is missing, unmerged, non-regular, or unreadable.
     const ecEntries = indexMap.get('.editorconfig');
@@ -2730,6 +3719,7 @@ export async function checkStagedFiles({
     const editorConfigSections = parseEditorConfig(ecBlob.data.toString('utf8'));
 
     const targetsToValidate = [];
+    let stagedIndexHtml = null;
 
     for (const relPath of stagedPaths) {
       const entries = indexMap.get(relPath);
@@ -2763,8 +3753,10 @@ export async function checkStagedFiles({
       const needsEditorConfig = !skippedDir && !isBinaryExt;
       const isShellScript = isHook || (!skippedDir && relPath.toLowerCase().endsWith('.sh'));
       const needsCodeSyntax = !isShellScript && isCodeSyntaxFile(relPath);
+      const isSwMarkerTarget = relPath === 'sw.js';
+      const isIndexHtmlTarget = relPath === 'index.html';
 
-      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax) {
+      if (!needsEditorConfig && !isShellScript && !needsCodeSyntax && !isSwMarkerTarget && !isIndexHtmlTarget) {
         continue;
       }
 
@@ -2780,10 +3772,22 @@ export async function checkStagedFiles({
         });
       }
 
+      if (isSwMarkerTarget) {
+        const swSrc = blob.data.toString('utf8');
+        if (!swSrc.includes(SW_CACHE_MARKER)) {
+          localErrors.push(`sw.js: missing required deploy cache marker: ${SW_CACHE_MARKER}`);
+        }
+      }
+
+      if (isIndexHtmlTarget) {
+        stagedIndexHtml = blob.data.toString('utf8');
+      }
+
       if (isShellScript) {
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
-        const shRes = spawnSync(shBin, ['-n', '--', target], {
+        const bin = BASH_SHEBANG_RE.test(blob.data.toString('utf8')) ? bashBin : shBin;
+        const shRes = spawnSync(bin, ['-n', '--', target], {
           encoding: 'utf8',
           env,
         });
@@ -2797,6 +3801,36 @@ export async function checkStagedFiles({
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
         targetsToValidate.push(target);
+      }
+    }
+
+    if (stagedPathSet.has('index.html') || deletedPaths.length > 0) {
+      let htmlToValidate = stagedIndexHtml;
+      if (htmlToValidate === null && !stagedPathSet.has('index.html')) {
+        const htmlEntries = indexMap.get('index.html');
+        if (htmlEntries && htmlEntries.length > 0) {
+          if (htmlEntries.length !== 1 || htmlEntries[0].stage !== '0') {
+            localErrors.push('index.html: unmerged index entry (resolve conflicts before committing)');
+          } else if (!REGULAR_FILE_MODES.has(htmlEntries[0].mode)) {
+            localErrors.push(
+              `index.html: unsupported index mode ${htmlEntries[0].mode} (expected regular file 100644 or 100755)`,
+            );
+          } else {
+            const htmlBlob = readBlob(htmlEntries[0].oid);
+            if (!htmlBlob.ok) {
+              localErrors.push(`index.html: failed to read index blob ${htmlEntries[0].oid}: ${htmlBlob.error}`);
+            } else {
+              htmlToValidate = htmlBlob.data.toString('utf8');
+            }
+          }
+        }
+      }
+      if (htmlToValidate !== null) {
+        validateIndexHtmlContent(htmlToValidate, {
+          checkLocalPath: (ref) => isRegularIndexFile(indexMap, normalizeIndexAssetPath(ref)),
+          onFail: (msg) => localErrors.push(`index.html: ${msg}`),
+          missingTargetSuffix: 'does not exist as a regular file in git index',
+        });
       }
     }
 
