@@ -810,6 +810,7 @@ process.on('exit', () => clearStorage());
       removeItem: () => { throw new Error('storage remove failed'); },
     };
     const unreadable = tabA.reload();
+    assert.equal(unreadable.ok, false, 'failed read inside reload reports ok: false');
     assert.equal(unreadable.erased, false, 'read error is not an erase');
     assert.equal(tabA.pack.ferrite, 5, 'pending ferrite survives unreadable storage reload');
     assert.equal(tabA._dirty, true);
@@ -871,6 +872,99 @@ process.on('exit', () => clearStorage());
     const finalStored = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
     assert.equal(finalStored.pack.ferrite, 28, '19 + 9 = 28 without duplication');
     assert.equal(finalStored.pack.beryl, 6, 'concurrent beryl preserved');
+  } finally {
+    clearStorage();
+  }
+}
+
+// --- read-only storage failure (getItem throws while setItem works) & 2nd-read reload failure ---
+{
+  useStorage();
+  const baseStorage = globalThis.localStorage;
+  let readMode = 'ok'; // 'ok' | 'fail-all' | 'fail-second'
+  let readCalls = 0;
+  let setCalls = 0;
+  globalThis.localStorage = {
+    getItem: (k) => {
+      readCalls++;
+      if (readMode === 'fail-all' || (readMode === 'fail-second' && readCalls === 2)) {
+        throw new Error('storage read failed');
+      }
+      return baseStorage.getItem(k);
+    },
+    setItem: (k, v) => {
+      setCalls++;
+      return baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+  };
+  try {
+    const tabA = new Codex({ flushDelayMs: 400 });
+    const packA = new Pack(tabA);
+    tabA.visitZone('bay');
+    const tabB = new Codex({ flushDelayMs: 400 });
+
+    // Case 1: B persists 'outdoors', A has pending +5 ferrite, getItem throws while setItem works.
+    tabB.visitZone('outdoors');
+    assert.equal(packA.add('ferrite', 5), 5);
+    assert.equal(tabA._dirty, true);
+
+    readMode = 'fail-all';
+    setCalls = 0;
+    const failedSync = tabA.syncFromStorage();
+    assert.equal(failedSync.ok, false, 'failed storage read is distinguished from unchanged content');
+    assert.equal(failedSync.reloaded, false);
+    assert.equal(tabA.flush(), false, 'flush aborts without writing stale state when getItem fails');
+    assert.equal(setCalls, 0, 'setItem is not called with stale snapshot');
+    assert.equal(tabA._dirty, true, 'dirty flag preserved for retry');
+    assert.equal(tabA._flushTimer, null, 'no dangling flush timer left');
+    assert.deepEqual({ ...tabA._pendingPackDeltas }, { ferrite: 5 }, 'retryable pack deltas preserved');
+    assert.ok(
+      JSON.parse(baseStorage.getItem('solistation-codex-v1')).zones.includes('outdoors'),
+      'tab B outdoors zone is not erased',
+    );
+
+    // Recovery: getItem works again; flush reconciles and retains both B's zone and A's +5 ferrite.
+    readMode = 'ok';
+    assert.equal(tabA.flush(), true, 'recovery flush succeeds once reads work');
+    assert.equal(tabA._dirty, false);
+    assert.equal(tabA._pendingPackDeltas, null);
+    const afterCase1 = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(afterCase1.zones.includes('outdoors'), 'recovery retains tab B outdoors zone');
+    assert.equal(afterCase1.pack.ferrite, 5, 'recovery retains tab A +5 ferrite');
+
+    // Case 2: 1st getItem in syncFromStorage succeeds, 2nd getItem inside reload() throws, setItem works.
+    tabB.visitZone('bridge');
+    assert.equal(packA.add('quartz', 7), 7);
+    assert.equal(tabA._dirty, true);
+
+    readMode = 'fail-second';
+    readCalls = 0;
+    setCalls = 0;
+    const secondReadSync = tabA.syncFromStorage();
+    assert.equal(secondReadSync.ok, false, 'failed second read inside reload reports ok: false');
+    assert.equal(secondReadSync.reloaded, false, 'failed second read does not claim reloaded: true');
+    assert.equal(tabA._dirty, true);
+    assert.deepEqual({ ...tabA._pendingPackDeltas }, { quartz: 7 });
+
+    readCalls = 0;
+    assert.equal(tabA.flush(), false, 'flush aborts when second read inside reload fails');
+    assert.equal(setCalls, 0, 'setItem is not called after failed second read');
+    assert.equal(tabA._dirty, true, 'dirty flag preserved after failed second read');
+    assert.deepEqual({ ...tabA._pendingPackDeltas }, { quartz: 7 }, 'retryable deltas preserved after failed second read');
+    assert.ok(
+      JSON.parse(baseStorage.getItem('solistation-codex-v1')).zones.includes('bridge'),
+      'tab B bridge zone is not erased',
+    );
+
+    // Recovery: reads work again; flush retains both B's zones and A's additions.
+    readMode = 'ok';
+    assert.equal(tabA.flush(), true, 'recovery flush succeeds after second-read failure');
+    assert.equal(tabA._dirty, false);
+    const afterCase2 = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(afterCase2.zones.includes('outdoors') && afterCase2.zones.includes('bridge'), 'both tab B zones retained');
+    assert.equal(afterCase2.pack.ferrite, 5, 'prior ferrite retained');
+    assert.equal(afterCase2.pack.quartz, 7, 'tab A +7 quartz retained without duplication');
   } finally {
     clearStorage();
   }

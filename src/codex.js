@@ -356,10 +356,10 @@ export class Codex {
   // preserved and reconciled against shared Pack.room capacity on same-expedition
   // reloads, and dropped only on verified erase / new expedition / corrupt lock.
   reload({ scheduleFlush = true } = {}) {
-    if (!this.persist) return { erased: false, overflow: null };
+    if (!this.persist) return { ok: true, erased: false, overflow: null };
     const peek = storage.getJSON(CODEX_KEY, { quarantine: true, backupKey: CODEX_BACKUP_KEY });
     if (!peek.ok && !peek.corrupt) {
-      return { erased: false, overflow: null };
+      return { ok: false, erased: false, overflow: null };
     }
     const hadDirty = this._dirty;
     const pendingDeltas = this._pendingPackDeltas;
@@ -408,7 +408,7 @@ export class Codex {
       this.onPackConflict({ overflow: { ...overflow }, applied: this._pendingPackDeltas ? { ...this._pendingPackDeltas } : {} });
     }
     this.onChange();
-    return { erased, overflow };
+    return { ok: true, erased, overflow };
   }
 
   // Storage events arrive asynchronously (and not at all for a no-op write),
@@ -416,14 +416,15 @@ export class Codex {
   // wrote: if another tab changed it meanwhile, adopt that first so the next
   // _save() builds on it instead of overwriting it with a stale snapshot.
   syncFromStorage({ scheduleFlush = true } = {}) {
-    if (!this.persist) return { reloaded: false, erased: false, overflow: null };
+    if (!this.persist) return { ok: true, reloaded: false, erased: false, overflow: null };
     const res = storage.getItem(CODEX_KEY, { suppressStatus: true });
-    if (!res.ok) return { reloaded: false, erased: false, overflow: null };
+    if (!res.ok) return { ok: false, reloaded: false, erased: false, overflow: null };
     if (res.value !== this._stored) {
-      const { erased, overflow } = this.reload({ scheduleFlush });
-      return { reloaded: true, erased, overflow };
+      const { ok, erased, overflow } = this.reload({ scheduleFlush });
+      if (!ok) return { ok: false, reloaded: false, erased: false, overflow: null };
+      return { ok: true, reloaded: true, erased, overflow };
     }
-    return { reloaded: false, erased: false, overflow: null };
+    return { ok: true, reloaded: false, erased: false, overflow: null };
   }
 
   _scheduleFlush() {
@@ -513,8 +514,8 @@ export class Codex {
   flush() {
     this._cancelFlushTimer();
     if (!this._dirty || !this.persist) return false;
-    const { erased } = this.syncFromStorage({ scheduleFlush: false });
-    if (erased || !this._dirty) return false;
+    const { ok, erased } = this.syncFromStorage({ scheduleFlush: false });
+    if (!ok || erased || !this._dirty) return false;
     return this._save();
   }
 
