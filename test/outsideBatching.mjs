@@ -188,25 +188,214 @@ const isVisibleInTree = (obj) => {
   }
 }
 
-// 4. Regression budgets for outside.group drawables.
+// 4. Instanced emissive toon batches preserve shader, bloom mask, layer 0, and bounding spheres.
+{
+  const instEmissive = [];
+  outside.group.traverse((o) => {
+    if (o.isInstancedMesh && o.geometry?.attributes?.aInstanceEmissive) instEmissive.push(o);
+  });
+  assert.ok(instEmissive.length >= 7, `expected >= 7 instanced emissive batches, got ${instEmissive.length}`);
+  const checkedMats = new Set();
+  for (const im of instEmissive) {
+    assert.equal(im.layers.mask, 1, 'instanced emissive mesh stays on layer 0');
+    assert.ok(im.boundingSphere && im.boundingSphere.radius > 0, 'instanced emissive mesh has an explicit bounding sphere');
+    const attr = im.geometry.attributes.aInstanceEmissive;
+    assert.equal(attr.itemSize, 3, 'aInstanceEmissive is vec3');
+    assert.equal(attr.count, im.count, 'aInstanceEmissive count matches instance count');
+    if (checkedMats.has(im.material)) continue;
+    checkedMats.add(im.material);
+    assert.ok(
+      im.material.customProgramCacheKey().endsWith('-instanced-emissive'),
+      'instanced emissive material uses unique program cache key',
+    );
+    const mockShader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.toon.vertexShader,
+      fragmentShader: THREE.ShaderLib.toon.fragmentShader,
+    };
+    im.material.onBeforeCompile(mockShader);
+    assert.ok(mockShader.vertexShader.includes('attribute vec3 aInstanceEmissive;'), 'vertex shader declares aInstanceEmissive');
+    assert.ok(mockShader.fragmentShader.includes('totalEmissiveRadiance += vInstanceEmissive;'), 'fragment shader adds vInstanceEmissive to totalEmissiveRadiance');
+    assert.ok(mockShader.fragmentShader.includes('gl_FragColor.a = clamp(dot(totalEmissiveRadiance, vec3(0.5)), 0.0, 1.0);'), 'fragment shader preserves bloom glow mask');
+  }
+}
+
+// 5. Per-instance emissive phase/sweep updates and resets across batched landmarks.
+{
+  const findInstEmissive = (root) => {
+    let found = null;
+    root.traverse((o) => {
+      if (!found && o.isInstancedMesh && o.geometry?.attributes?.aInstanceEmissive) found = o;
+    });
+    return found;
+  };
+  const readEmissiveRs = (attr) => Array.from({ length: attr.count }, (_, i) => attr.getX(i));
+  const hasDistinctValues = (arr) => Math.max(...arr) - Math.min(...arr) > 1e-4;
+
+  // glowcap: 8 caps with independent emissive phases
+  {
+    const { glowcap } = outside;
+    const im = findInstEmissive(glowcap.group);
+    assert.ok(im && im.count === 8, 'glowcap batches 8 caps into one InstancedMesh');
+    const attr = im.geometry.attributes.aInstanceEmissive;
+    const restRs = readEmissiveRs(attr);
+    glowcap.update(0.25, 0.85);
+    const activeRs = readEmissiveRs(attr);
+    assert.ok(hasDistinctValues(activeRs), 'glowcap caps keep independent per-part emissive phases');
+    glowcap.reset();
+    const afterResetRs = readEmissiveRs(attr);
+    assert.ok(afterResetRs.every((v, i) => Math.abs(v - restRs[i]) < 1e-5), 'glowcap reset restores cap emissives');
+  }
+
+  // starwell: 7 prisms with independent phases + 26 batched stars
+  {
+    const { starwell } = outside;
+    const im = findInstEmissive(starwell.group);
+    assert.ok(im && im.count === 7, 'starwell batches 7 prisms into one InstancedMesh');
+    const attr = im.geometry.attributes.aInstanceEmissive;
+    const restRs = readEmissiveRs(attr);
+    starwell.update(0.25, 0.9);
+    assert.ok(hasDistinctValues(readEmissiveRs(attr)), 'starwell prisms keep independent per-part emissive phases');
+    starwell.reset();
+    assert.ok(readEmissiveRs(attr).every((v, i) => Math.abs(v - restRs[i]) < 1e-5), 'starwell reset restores prism emissives');
+  }
+
+  // sunstalk: 7 petals with independent phases and hinge animation
+  {
+    const { sunstalk } = outside;
+    const im = findInstEmissive(sunstalk.bloom);
+    assert.ok(im && im.count === 7, 'sunstalk batches 7 petals into one InstancedMesh');
+    const attr = im.geometry.attributes.aInstanceEmissive;
+    const restRs = readEmissiveRs(attr);
+    const matBefore = new THREE.Matrix4();
+    const matAfter = new THREE.Matrix4();
+    im.getMatrixAt(0, matBefore);
+    sunstalk.update(0.25, 0.9);
+    im.getMatrixAt(0, matAfter);
+    assert.ok(hasDistinctValues(readEmissiveRs(attr)), 'sunstalk petals keep independent per-part emissive phases');
+    assert.ok(!matBefore.equals(matAfter), 'sunstalk update animates petal instance matrices');
+    sunstalk.reset();
+    assert.ok(readEmissiveRs(attr).every((v, i) => Math.abs(v - restRs[i]) < 1e-5), 'sunstalk reset restores petal emissives');
+  }
+
+  // sagetree: 7 canopy blobs with independent phases
+  {
+    const { sagetree } = outside;
+    const im = findInstEmissive(sagetree.canopy);
+    assert.ok(im && im.count === 7, 'sagetree batches 7 canopy blobs into one InstancedMesh');
+    const attr = im.geometry.attributes.aInstanceEmissive;
+    const restRs = readEmissiveRs(attr);
+    sagetree.update(0.25, 0.9);
+    assert.ok(hasDistinctValues(readEmissiveRs(attr)), 'sagetree canopy blobs keep independent per-part emissive phases');
+    sagetree.reset();
+    assert.ok(readEmissiveRs(attr).every((v, i) => Math.abs(v - restRs[i]) < 1e-5), 'sagetree reset restores blob emissives');
+  }
+
+  // ribcage: 7 ribs with progressive sweep
+  {
+    const { ribcage } = outside;
+    const im = findInstEmissive(ribcage.group);
+    assert.ok(im && im.count === 7, 'ribcage batches 7 ribs into one InstancedMesh');
+    const attr = im.geometry.attributes.aInstanceEmissive;
+    ribcage.pulse();
+    ribcage.update(0.05, 0.4);
+    assert.ok(ribcage.ribs[0].mat.emissive.r > 0.5, 'ribcage sweep lights first rib');
+    assert.ok(ribcage.ribs[6].mat.emissive.r < 0.4, 'ribcage sweep keeps last rib dim early in sweep');
+    assert.ok(Math.abs(attr.getX(0) - ribcage.ribs[0].mat.emissive.r) < 1e-5, 'ribcage aInstanceEmissive matches rib proxy emissive');
+    ribcage.reset();
+    assert.ok(ribcage.ribs.every((r) => r.mat.emissive.r <= 0.2), 'ribcage reset restores all ribs to dim rest');
+  }
+}
+
+// 6. Batched layer-1 additive billboards and mote burst lifecycle parity.
+{
+  const billboards = [];
+  const billboardMats = new Set();
+  outside.group.traverse((o) => {
+    if (o.userData?.isBillboardBatch) {
+      billboards.push(o);
+      billboardMats.add(o.material);
+    }
+  });
+  assert.ok(billboards.length >= 9, `expected >= 9 billboard batches (halos, bursts, stars), got ${billboards.length}`);
+  assert.equal(billboardMats.size, 1, 'all billboard batches share one additive ShaderMaterial');
+  for (const b of billboards) {
+    assert.equal(b.layers.mask, 2, 'batched billboard stays on layer 1');
+    assert.equal(b.material.blending, THREE.AdditiveBlending, 'batched billboard uses AdditiveBlending');
+    assert.equal(b.material.depthWrite, false, 'batched billboard disables depthWrite');
+    assert.equal(b.material.transparent, true, 'batched billboard is transparent');
+  }
+
+  const { hearth } = outside;
+  const burstBatch = hearth.group.children.find((o) => o.userData?.isBillboardBatch);
+  assert.ok(burstBatch, 'hearth carries a batched billboard burst drawable');
+  assert.equal(burstBatch.visible, false, 'mote burst batch starts hidden at rest');
+
+  hearth.pulse();
+  assert.equal(burstBatch.visible, true, 'mote burst batch becomes visible on pulse');
+  const startY = burstBatch.geometry.attributes.aOffset.getY(0);
+  const startScale = burstBatch.geometry.attributes.aScale.getX(0);
+  const startRot = burstBatch.geometry.attributes.aRotation.getX(0);
+
+  hearth.update(0.18, 0.5);
+  const midY = burstBatch.geometry.attributes.aOffset.getY(0);
+  const midScale = burstBatch.geometry.attributes.aScale.getX(0);
+  const midRot = burstBatch.geometry.attributes.aRotation.getX(0);
+  assert.ok(midY > startY, 'batched mote burst rises along trajectory');
+  assert.ok(midScale > startScale, 'batched mote burst grows over lifetime');
+  assert.notEqual(midRot, startRot, 'batched mote burst applies 2D spin rotation');
+
+  for (let i = 0; i < 60; i++) hearth.update(0.1, 0.5 + i * 0.1);
+  assert.equal(burstBatch.visible, false, 'mote burst batch hides after settling');
+  assert.ok(hearth.motes.every((m) => !m.visible), 'all mote proxies hide after settling');
+
+  hearth.pulse();
+  assert.equal(burstBatch.visible, true, 'mote burst batch re-activates on second pulse');
+  hearth.reset();
+  assert.equal(burstBatch.visible, false, 'mote burst batch hides immediately on reset');
+  assert.ok(
+    Array.from(burstBatch.geometry.attributes.aOpacity.array).every((v) => v === 0),
+    'mote burst reset zeroes all billboard opacities',
+  );
+}
+
+// 7. Regression budgets for outside.group drawables, instancing, sprites, and materials.
 {
   let visibleDrawables = 0;
   let lineSegments = 0;
   let instancedMeshes = 0;
+  let sprites = 0;
+  let landmarkVisibleMeshes = 0;
+  const uniqueMaterials = new Set();
   outside.group.traverse((o) => {
+    if (o.material) {
+      if (Array.isArray(o.material)) o.material.forEach((m) => uniqueMaterials.add(m));
+      else uniqueMaterials.add(o.material);
+    }
     if (o.isInstancedMesh) {
       instancedMeshes++;
       if (isVisibleInTree(o)) visibleDrawables++;
     } else if (o.isLineSegments) {
       lineSegments++;
       if (isVisibleInTree(o)) visibleDrawables++;
-    } else if (o.isMesh || o.isSprite || o.isPoints) {
+    } else if (o.isSprite) {
+      sprites++;
+      if (isVisibleInTree(o)) visibleDrawables++;
+    } else if (o.isMesh || o.isPoints) {
       if (isVisibleInTree(o)) visibleDrawables++;
     }
   });
-  assert.ok(instancedMeshes >= 5, `expected >= 5 InstancedMesh batches, got ${instancedMeshes}`);
+  for (const l of outside.landmarks) {
+    l.obj.group?.traverse?.((o) => {
+      if (o.isMesh && !o.isInstancedMesh && isVisibleInTree(o)) landmarkVisibleMeshes++;
+    });
+  }
+  assert.equal(sprites, 0, `expected 0 THREE.Sprite objects (down from 121), got ${sprites}`);
+  assert.ok(instancedMeshes >= 13, `expected >= 13 InstancedMesh batches (up from 5), got ${instancedMeshes}`);
+  assert.ok(landmarkVisibleMeshes < 130, `expected < 130 visible landmark meshes (down from 153), got ${landmarkVisibleMeshes}`);
   assert.ok(lineSegments <= 26, `expected <= 26 LineSegments (down from 51), got ${lineSegments}`);
-  assert.ok(visibleDrawables <= 225, `expected <= 225 visible drawables (down from 290), got ${visibleDrawables}`);
+  assert.ok(visibleDrawables <= 165, `expected <= 165 visible drawables (down from 225 ceiling), got ${visibleDrawables}`);
+  assert.ok(uniqueMaterials.size < 140, `expected < 140 unique materials (down from 303), got ${uniqueMaterials.size}`);
 }
 
 console.log('outsideBatching OK');
