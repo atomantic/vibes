@@ -845,7 +845,7 @@ server.listen(0, '127.0.0.1', () => {
 `, 'utf8');
   chmodSync(fakeChromePath, 0o755);
 
-  const runFakeRunner = ({ args = ['--suite', 'speedrun'], env = {}, hardKillMs = 4000, onSpawn = null }) =>
+  const runFakeRunner = ({ args = ['--suite', 'speedrun-world'], env = {}, hardKillMs = 6000, onSpawn = null }) =>
     new Promise((resolveRun, rejectRun) => {
       const start = Date.now();
       const child = spawn(process.execPath, [speedrunScript, ...args], {
@@ -896,35 +896,35 @@ server.listen(0, '127.0.0.1', () => {
       SPEEDRUN_DIAGNOSTICS_DIR: stalledBodyDiagDir,
       E2E_SHARD: 'touch',
     },
-    hardKillMs: 2500,
+    hardKillMs: 5000,
   });
 
   // 20. Stalled optional screenshot setupExpr must trip run deadline during phase "screenshots"
   const stalledSetupDiagDir = join(workDir, 'sub-stalled-ss-setup-diag');
   const stalledSetupShotsDir = join(workDir, 'sub-stalled-ss-setup-out');
   const stalledSetupRun = runFakeRunner({
-    args: ['--suite', 'speedrun', '--screenshots', stalledSetupShotsDir],
+    args: ['--suite', 'speedrun-world', '--screenshots', stalledSetupShotsDir],
     env: {
       FAKE_CHROME_MODE: 'stalled-screenshot-setup',
-      SPEEDRUN_TIMEOUT_MS: '700',
+      SPEEDRUN_TIMEOUT_MS: '2000',
       SPEEDRUN_DIAGNOSTICS_DIR: stalledSetupDiagDir,
-      E2E_SHARD: 'speedrun',
+      E2E_SHARD: 'speedrun-world',
     },
-    hardKillMs: 3000,
+    hardKillMs: 6000,
   });
 
   // 21. Stalled optional screenshot capture (after setup + 260ms sleep) must trip run deadline during phase "screenshots"
   const stalledCaptureDiagDir = join(workDir, 'sub-stalled-ss-cap-diag');
   const stalledCaptureShotsDir = join(workDir, 'sub-stalled-ss-cap-out');
   const stalledCaptureRun = runFakeRunner({
-    args: ['--suite', 'speedrun', '--screenshots', stalledCaptureShotsDir],
+    args: ['--suite', 'speedrun-world', '--screenshots', stalledCaptureShotsDir],
     env: {
       FAKE_CHROME_MODE: 'stalled-screenshot-capture',
-      SPEEDRUN_TIMEOUT_MS: '900',
+      SPEEDRUN_TIMEOUT_MS: '2500',
       SPEEDRUN_DIAGNOSTICS_DIR: stalledCaptureDiagDir,
-      E2E_SHARD: 'speedrun',
+      E2E_SHARD: 'speedrun-world',
     },
-    hardKillMs: 3500,
+    hardKillMs: 7000,
   });
 
   // 22. SIGTERM during in-flight speedrun must reject/stop dispatch, capture onset phase, and fence main() from exiting 0
@@ -932,16 +932,16 @@ server.listen(0, '127.0.0.1', () => {
   const signalRaceReadyFile = join(workDir, 'signal-race-ready');
   const signalRaceLogFile = join(workDir, 'signal-race-cdp.log');
   const signalRaceRun = runFakeRunner({
-    args: ['--suite', 'speedrun'],
+    args: ['--suite', 'speedrun-world'],
     env: {
       FAKE_CHROME_MODE: 'signal-race-success',
       FAKE_CHROME_READY_FILE: signalRaceReadyFile,
       FAKE_CHROME_LOG_FILE: signalRaceLogFile,
       SPEEDRUN_TIMEOUT_MS: '10000',
       SPEEDRUN_DIAGNOSTICS_DIR: signalRaceDiagDir,
-      E2E_SHARD: 'speedrun',
+      E2E_SHARD: 'speedrun-world',
     },
-    hardKillMs: 4000,
+    hardKillMs: 6000,
     onSpawn: (child) => {
       const poll = setInterval(() => {
         if (existsSync(signalRaceReadyFile)) {
