@@ -2197,7 +2197,7 @@ body.racing #titleScreen { display:none; }
 .report-twist[hidden] { display:none; }
 .report-twist .cc-twist { flex-shrink:0; margin-top:2px; }
 /* Course picker: a filterable grid of preview cards. */
-.race-menu.picking { background:linear-gradient(90deg,#100d2ff7,#170e36e6 55%,#170e36b8); }
+.race-menu.picking { background:linear-gradient(90deg,#100d2ff7,#170e36e6 55%,#170e36b8); scroll-padding-top:var(--picker-rule-clearance,0px); }
 .race-menu.picking > * { width:min(1240px,100%); }
 .race-menu.picking .title-kicker { margin-top:0; }
 .race-menu.picking h2 { font-size:clamp(30px,3.6vw,56px); }
@@ -2359,6 +2359,7 @@ body.racing #titleScreen { display:none; }
   #targets b { display:inline; margin-left:4px; font-size:16px; }
   #medalNote { margin:4px 0; font-size:14px; }
   #courses { gap:6px; }
+  .picker-rule { padding:5px 10px; gap:8px; font-size:12px; line-height:1.35; }
   .race-menu.picking .title-kicker, .race-menu.picking #summary { display:none; }
 }
 @media (max-width: 620px) {

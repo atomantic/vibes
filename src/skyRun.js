@@ -411,6 +411,20 @@ export class SkyRun {
     this._cardByEl = new Map();
     this._ruleTwist = null;
     this._pickerRuleKey = null;
+    this._pointerFocusing = false;
+    this._pickerRuleObserver = null;
+    const coursesEl = $('courses');
+    if (typeof coursesEl?.addEventListener === 'function') {
+      coursesEl.addEventListener('pointerdown', () => { this._pointerFocusing = true; }, true);
+      const clearPointerFocus = () => { this._pointerFocusing = false; };
+      window.addEventListener('pointerup', clearPointerFocus, true);
+      window.addEventListener('pointercancel', clearPointerFocus, true);
+    }
+    const pickerRuleEl = $('pickerRule');
+    if (pickerRuleEl && typeof ResizeObserver === 'function') {
+      this._pickerRuleObserver = new ResizeObserver(() => this.syncPickerRuleClearance());
+      this._pickerRuleObserver.observe(pickerRuleEl);
+    }
     this.cards = COURSES.map((course, i) => {
       const card = document.createElement('button');
       card.type = 'button';
@@ -420,6 +434,7 @@ export class SkyRun {
       card.onfocus = () => {
         this._ruleTwist = twistKey;
         this.updatePickerRule(twistKey);
+        this.syncPickerRuleClearance(card);
       };
       card.onpointerenter = () => {
         this._ruleTwist = twistKey;
@@ -540,6 +555,7 @@ export class SkyRun {
         this._pickerRuleKey = null;
         el.hidden = true;
         el.replaceChildren();
+        this.syncPickerRuleClearance();
       }
       return;
     }
@@ -553,6 +569,31 @@ export class SkyRun {
     text.textContent = twist.blurb;
     el.replaceChildren(badge, text);
     el.hidden = false;
+    this.syncPickerRuleClearance();
+  }
+
+  // Keep .race-menu's scroll-padding-top synced to the sticky #pickerRule height
+  // and scroll focused cards clear if the rule strip overlaps or grows on focus.
+  syncPickerRuleClearance(focusTarget = null) {
+    const panel = this.panel;
+    const el = $('pickerRule');
+    if (!panel?.style || typeof panel.style.setProperty !== 'function') return;
+    if (!el || el.hidden || this.mode !== 'select') {
+      panel.style.removeProperty('--picker-rule-clearance');
+      return;
+    }
+    if (typeof el.getBoundingClientRect !== 'function') return;
+    const ruleRect = el.getBoundingClientRect();
+    const clearance = ruleRect.height > 0 ? Math.ceil(ruleRect.height + 12) : 0;
+    if (clearance > 0) panel.style.setProperty('--picker-rule-clearance', `${clearance}px`);
+    else panel.style.removeProperty('--picker-rule-clearance');
+    if (!focusTarget || this._pointerFocusing || typeof focusTarget.getBoundingClientRect !== 'function') return;
+    const cardRect = focusTarget.getBoundingClientRect();
+    if (cardRect.height <= 0 || ruleRect.height <= 0) return;
+    const minTop = ruleRect.bottom + 8;
+    if (cardRect.top < minTop) {
+      panel.scrollTop = Math.max(0, panel.scrollTop - Math.ceil(minTop - cardRect.top));
+    }
   }
 
   updateStyleToggle(tf = this._styleFilter) {

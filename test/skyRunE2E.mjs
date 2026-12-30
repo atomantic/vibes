@@ -437,6 +437,97 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
       && twistRules.pauseReportText.includes(TWISTS.slipstream.blurb),
     twistRules.pauseReportText.slice(0, 80));
 
+  // 9. Reverse keyboard/gamepad navigation keeps every focused course card clear of sticky #pickerRule.
+  const reverseNavReports = [];
+  for (const vp of [
+    { name: '390x844', width: 390, height: 844 },
+    { name: '844x390', width: 844, height: 390 },
+    { name: '568x320', width: 568, height: 320 },
+  ]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: vp.width, height: vp.height, deviceScaleFactor: 2, mobile: true,
+    });
+    const res = await ev(`(() => {
+      const sr = window.__lilac.skyRun;
+      const panel = sr.panel;
+      const ruleEl = document.getElementById('pickerRule');
+      sr.show('select');
+      if (!document.getElementById('clearFilters').hidden) document.getElementById('clearFilters').click();
+      const total = sr.cards.length;
+      const measure = (label) => {
+        const el = document.activeElement;
+        const c = el.getBoundingClientRect();
+        const r = ruleEl.getBoundingClientRect();
+        const p = panel.getBoundingClientRect();
+        const overlapY = ruleEl.hidden ? 0 : Math.max(0, Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top));
+        const occludedPct = c.height > 0 ? (overlapY / c.height) * 100 : 0;
+        const clippedTop = c.top < p.top - 1;
+        return { label, occludedPct, clippedTop, cardTop: Math.round(c.top), ruleBottom: Math.round(r.bottom) };
+      };
+      // Walk all 65 cards in reverse via focusStep(-1).
+      sr.cards[total - 1].card.focus();
+      let stepVisited = 1;
+      let worst = measure(sr.cards[total - 1].course.name);
+      let occludedCount = worst.occludedPct > 0 ? 1 : 0;
+      let clippedCount = worst.clippedTop ? 1 : 0;
+      for (let idx = total - 2; idx >= 0; idx--) {
+        sr.focusStep(-1);
+        const m = measure(sr.cards[idx].course.name);
+        if (document.activeElement === sr.cards[idx].card) stepVisited++;
+        if (m.occludedPct > 0) occludedCount++;
+        if (m.clippedTop) clippedCount++;
+        if (m.occludedPct > worst.occludedPct) worst = m;
+      }
+      // Walk up every column from the bottom using ArrowUp keydown events.
+      const upSeen = new Set();
+      for (const startIdx of [total - 1, total - 2, total - 3]) {
+        sr.cards[startIdx].card.focus();
+        upSeen.add(sr.cards[startIdx].card);
+        for (let i = 0; i < total; i++) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowUp', bubbles: true }));
+          const active = document.activeElement;
+          if (!active?.classList?.contains('course-card')) break;
+          upSeen.add(active);
+          const m = measure('up:' + active.textContent.slice(0, 24));
+          if (m.occludedPct > 0) occludedCount++;
+          if (m.clippedTop) clippedCount++;
+          if (m.occludedPct > worst.occludedPct) worst = m;
+        }
+      }
+      return { total, stepVisited, upVisited: upSeen.size, occludedCount, clippedCount, worst };
+    })()`);
+    // Also verify native browser Shift+Tab reverse focus at each viewport.
+    await ev(`(() => {
+      const sr = window.__lilac.skyRun;
+      sr.cards[sr.cards.length - 1].card.focus();
+    })()`);
+    let shiftTabVisited = 0;
+    let shiftTabOccluded = 0;
+    for (let i = 0; i < 16; i++) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      const st = await ev(`(() => {
+        const el = document.activeElement;
+        const ruleEl = document.getElementById('pickerRule');
+        if (!el?.classList?.contains('course-card')) return { isCard: false, ov: 0 };
+        if (ruleEl.hidden) return { isCard: true, ov: 0 };
+        const c = el.getBoundingClientRect();
+        const r = ruleEl.getBoundingClientRect();
+        return { isCard: true, ov: Math.max(0, Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top)) };
+      })()`);
+      if (st.isCard) shiftTabVisited++;
+      if (st.ov > 0) shiftTabOccluded++;
+    }
+    reverseNavReports.push({ vp: vp.name, ...res, shiftTabVisited, shiftTabOccluded });
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  for (const r of reverseNavReports) {
+    check(`Sky Run: reverse keyboard navigation at ${r.vp} keeps all focused cards clear of sticky #pickerRule`,
+      r.stepVisited === r.total && r.upVisited === r.total && r.shiftTabVisited === 16
+        && r.occludedCount === 0 && r.clippedCount === 0 && r.shiftTabOccluded === 0,
+      JSON.stringify(r));
+  }
+
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };
 }
