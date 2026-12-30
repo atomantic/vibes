@@ -642,21 +642,6 @@ export function getGroupedMenuControlRows(profile = 'xbox') {
   });
 }
 
-export function getMenuControlRows(profile = 'xbox') {
-  const g = padGlyphs(profile);
-  const rows = [];
-  for (const entry of CONTROL_ENTRIES) {
-    if (!entry.menu) continue;
-    rows.push([
-      entry.menu.action,
-      entry.menu.keyboard,
-      entry.menu.gamepad(g, profile),
-      entry.menu.touch,
-    ]);
-  }
-  return rows;
-}
-
 export function getHelpControlRows(inputMode = 'keyboard', profile = 'xbox') {
   // A controller lists the same bindings as the Hub's controller cards.
   if (inputMode === 'controller') {

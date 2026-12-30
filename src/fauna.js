@@ -15,8 +15,6 @@ import { rng, clamp, damp, lerp, noise2 } from './util.js';
 import { WildlifeHull } from './wildlifeHull.js';
 import { SONGS } from './worldData.js';
 
-export { SONGS };
-
 const UP = new THREE.Vector3(0, 1, 0);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const STRIDER_CALL_COL = new THREE.Color(0xd0fff4);

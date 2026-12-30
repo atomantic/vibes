@@ -43,7 +43,8 @@ globalThis.document = {
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => '0px' });
 globalThis.matchMedia = matchMediaStub;
 
-const { UI, DEFAULTS } = await import('../src/ui.js');
+const { UI } = await import('../src/ui.js');
+const { DEFAULTS } = await import('../src/bootUi.js');
 
 const settings = { ...DEFAULTS };
 const changes = [];
@@ -224,7 +225,6 @@ console.warn = () => {};
 try {
   // 6. Ordinary default title startup with unsupported Web Audio (no AudioContext)
   delete globalThis.window.AudioContext;
-  delete globalThis.window.webkitAudioContext;
   ui.setAudioAvailable(true);
   const unsupportedSound = new Sound();
   const f1 = bindTitleRaceFixture(unsupportedSound);

@@ -9,7 +9,6 @@ import {
   MENU_LABELS,
   INPUT_MODES,
   CONTROL_ENTRIES,
-  getMenuControlRows,
   getGroupedMenuControlRows,
   getHelpControlRows,
   getHubControlCards,
@@ -63,7 +62,8 @@ const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'u
 
 // 3. Menu & Mission Help compact rows and reconciled bindings
 {
-  const menuRows = getMenuControlRows('xbox');
+  const flatMenuRows = (profile) => getGroupedMenuControlRows(profile).flatMap((g) => g.rows);
+  const menuRows = flatMenuRows('xbox');
   assert.ok(menuRows.length >= 20 && menuRows.length <= 28, `menu table stays compact (${menuRows.length})`);
   const menuActions = new Set(menuRows.map(([a]) => a.toLowerCase()));
   assert.equal(menuActions.size, menuRows.length, 'menu control rows have unique actions');
@@ -72,7 +72,7 @@ const readRepo = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'u
   const helpPauseRow = menuRows.find(([action]) => action === 'Mission help · pause');
   assert.ok(helpPauseRow, 'menu controls include Mission help and pause');
   for (const [profile, glyph] of [['xbox', 'Guide'], ['playstation', 'PS'], ['nintendo', 'Home']]) {
-    const row = getMenuControlRows(profile).find(([action]) => action === 'Mission help · pause');
+    const row = flatMenuRows(profile).find(([action]) => action === 'Mission help · pause');
     assert.ok(row?.[2].includes(glyph), `${profile} Mission help row includes its Guide glyph`);
     assert.ok(row?.[2].includes('Command Hub → Pause & Title Menu'), `${profile} Mission help row names the Pause menu path`);
   }
@@ -219,8 +219,8 @@ function lookTouchRow(rows) {
   for (const g of grouped) assert.ok(g.rows.length > 0, `group ${g.id} is non-empty`);
   assert.equal(
     grouped.reduce((n, g) => n + g.rows.length, 0),
-    getMenuControlRows('xbox').length,
-    'grouped menu rows match total flat menu rows',
+    CONTROL_ENTRIES.filter((e) => e.menu).length,
+    'grouped menu rows match total menu entries',
   );
 }
 
@@ -243,8 +243,9 @@ function lookTouchRow(rows) {
 
   for (const profile of ['playstation', 'xbox', 'nintendo']) {
     const g = PAD_GLYPHS[profile];
+    const menuRows = getGroupedMenuControlRows(profile).flatMap((grp) => grp.rows);
 
-    const buildRow = getMenuControlRows(profile).find(([action]) => action === '3D base build mode');
+    const buildRow = menuRows.find(([action]) => action === '3D base build mode');
     assert.equal(buildRow?.[2], 'Field Pack → Deploy', `${profile} 3D base build mode names the Deploy tab`);
 
     const fieldPackValue = `↑ outdoors / ${g.LT} indoors`;
@@ -252,10 +253,10 @@ function lookTouchRow(rows) {
     assert.equal(hubFieldPack?.value, fieldPackValue, `${profile} Command Hub Field Pack controller row`);
     const helpFieldPack = getHelpControlRows('controller', profile).find(([, what]) => what === MENU_LABELS.fieldPack);
     assert.equal(helpFieldPack?.[0], fieldPackValue, `${profile} Mission Help Field Pack controller row`);
-    const menuFieldPack = getMenuControlRows(profile).find(([action]) => action === 'Field pack · change tabs');
+    const menuFieldPack = menuRows.find(([action]) => action === 'Field pack · change tabs');
     assert.ok(menuFieldPack?.[2].includes(fieldPackValue), `${profile} menu Field Pack row agrees with the hub`);
 
-    const starRow = getMenuControlRows(profile).find(([action]) => action.startsWith('Starcatch'));
+    const starRow = menuRows.find(([action]) => action.startsWith('Starcatch'));
     assert.ok(starRow?.[2].includes(g.R3), `${profile} Starcatch row names its R3 binding`);
     assert.doesNotMatch(starRow[2], /grenade/i, `${profile} R3 is not described as a grenade`);
     assert.match(starRow[2], /comet/, `${profile} R3 is qualified as a comet catch`);

@@ -1,6 +1,6 @@
 // The field kit on screen: toolbelt, shield, pickup ticker, what the reticle
 // is on, and the pack window (B) with its slots and workbench.
-import { isTouch } from './touchText.js';
+import { isTouch, keyText, padText } from './touchText.js';
 import { GEAR, ITEMS, TOOLS } from './inventory.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { itemArt, frameArt } from './packArt.js';
@@ -20,6 +20,8 @@ const SIGHTS = {
   vortex: 'M0 -13a13 13 0 1 0 0.01 0M-6 0h12M0 -6v12',
 };
 const CHARGE_ARC = 'M-9 -9A12.73 12.73 0 1 0 9 -9';
+const BOSS_TITLES = ['SOVEREIGN OVERLORD', 'OVERLORD · TRIAD', 'OVERLORD · FORKED SALVO', 'OVERLORD · SOLAR NOVA'];
+const BOSS_LABELS = ['Sovereign Overlord', 'Overlord Triad phase', 'Overlord Forked Salvo phase', 'Overlord Solar Nova phase'];
 
 export class KitHud {
   // on: { select(id), pack(), build(id), drop(item, n), deploy(id), trackLocker(id), fabricated(), vent() }
@@ -31,6 +33,7 @@ export class KitHud {
     this.shieldEl = $('shield');
     this.gains = $('gains');
     this.bossEl = $('bossBar');
+    this.combatStatusEl = $('combatStatusLive');
     this.dmgPops = $('dmgPops');
     this.volley = new Map();
     this.reticle = $('reticle');
@@ -72,15 +75,45 @@ export class KitHud {
       e.preventDefault();
       on.vent?.();
     });
-    this.belt.innerHTML = TOOLS.map((id) => `<button type="button" class="tool-slot" data-tool="${id}" tabindex="-1" title="${GEAR[id].name} (${GEAR[id].tool})"><kbd>${GEAR[id].tool}</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg></button>`).join('')
-      + `<button type="button" class="tool-slot bag" data-tool="bag" tabindex="-1" title="Field pack (B)"><kbd>B</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.bag}</svg><b id="bagFill"></b></button>`;
+    this.belt.innerHTML = TOOLS.map((id) => `<button type="button" class="tool-slot" data-tool="${id}" aria-pressed="false" aria-label="${GEAR[id].name}" title="${GEAR[id].name} (${GEAR[id].tool})"><kbd class="keys-only" aria-hidden="true">${GEAR[id].tool}</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id]}</svg></button>`).join('')
+      + `<button type="button" class="tool-slot bag" data-tool="bag" aria-pressed="false" aria-label="Field pack" title="Field pack (B)"><kbd class="keys-only" aria-hidden="true">B</kbd><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.bag}</svg><b id="bagFill"></b></button>`;
+    const activateTool = (tool) => {
+      if (tool === 'bag') on.pack();
+      else on.select(tool);
+    };
+    // Prevent primary pointer press from stealing focus from the canvas while
+    // letting native click handle mouse, touch, keyboard, and AT activation once.
     this.belt.addEventListener('pointerdown', (e) => {
-      const b = e.target.closest('[data-tool]');
-      if (!b) return;
+      if (e.button != null && e.button !== 0) return;
+      const b = e.target.closest?.('[data-tool]');
+      if (!b || b.hidden) return;
       e.preventDefault();
-      if (b.dataset.tool === 'bag') on.pack(); else on.select(b.dataset.tool);
     });
+    this.belt.addEventListener('click', (e) => {
+      const b = e.target.closest?.('[data-tool]');
+      if (!b || b.hidden) return;
+      activateTool(b.dataset.tool);
+    });
+    this.refreshWording();
     this.state = {};
+  }
+
+  refreshWording({ padPrompts = false, padProfile = 'xbox' } = {}) {
+    if (!this.belt) return;
+    const reword = (text) => (padPrompts ? padText(text, padProfile) : keyText(text));
+    for (const b of this.belt.querySelectorAll('.tool-slot')) {
+      const id = b.dataset.tool;
+      const base = id === 'bag' ? 'Field pack (B)' : GEAR[id] ? `${GEAR[id].name} (${GEAR[id].tool})` : '';
+      if (!base) continue;
+      const next = reword(base);
+      b.setAttribute?.('title', next);
+      b.title = next;
+    }
+  }
+
+  _announceCombat(text) {
+    if (!this.combatStatusEl || !text) return;
+    this.combatStatusEl.textContent = text;
   }
 
   // Inventory changed.
@@ -101,7 +134,11 @@ export class KitHud {
     if (this.volley.size) this.volley.clear();
     set('belt', this.anything && s.allowed, (v) => { this.belt.hidden = !v; });
     set('tool', s.ready ? s.tool : null, (v) => {
-      for (const b of this.belt.children) b.classList.toggle('on', b.dataset.tool === v);
+      for (const b of this.belt.children) {
+        const active = b.dataset.tool === v;
+        b.classList.toggle('on', active);
+        b.setAttribute('aria-pressed', String(active));
+      }
       document.body.classList.toggle('tool-drawn', Boolean(v));
     });
     const frame = s.ready && s.tool === 'blaster' ? s.frame : null;
@@ -129,7 +166,21 @@ export class KitHud {
     const shield = s.shield < 0.995 ? Math.max(0, Math.round(s.shield * 100)) : null;
     set('shield', shield, (v) => {
       this.shieldEl.hidden = v === null;
-      if (v !== null) { this.shieldEl.firstElementChild.style.transform = `scaleX(${v / 100})`; this.shieldEl.classList.toggle('low', v < 35); }
+      if (v !== null) {
+        const low = v < 35;
+        this.shieldEl.firstElementChild.style.transform = `scaleX(${v / 100})`;
+        this.shieldEl.classList.toggle('low', low);
+        this.shieldEl.setAttribute('aria-valuenow', String(v));
+        this.shieldEl.setAttribute('aria-valuetext', `${v}%${low ? ', low' : ''}`);
+        this.shieldEl.setAttribute('aria-label', low ? 'Suit shield low' : 'Suit shield');
+      } else {
+        this.shieldEl.setAttribute('aria-valuenow', '100');
+        this.shieldEl.setAttribute('aria-valuetext', '100%');
+        this.shieldEl.setAttribute('aria-label', 'Suit shield');
+      }
+    });
+    set('lowShield', shield !== null && shield < 35, (low) => {
+      if (low) this._announceCombat(`Suit shield low (${shield}%)`);
     });
     const a = s.aim;
     const vs = s.visorScan;
@@ -202,11 +253,27 @@ export class KitHud {
       if (!this.bossEl) return;
       this.bossEl.hidden = !boss;
       if (!boss) return;
-      const pct = Math.max(0, Math.min(1, boss.hp / boss.maxHp));
+      const hp = Math.max(0, Math.ceil(boss.hp));
+      const maxHp = Math.max(1, Math.ceil(boss.maxHp || 1));
+      const pct = Math.max(0, Math.min(1, boss.hp / maxHp));
+      const phase = boss.phase || 0;
+      const title = BOSS_TITLES[phase] || BOSS_TITLES[0];
+      const label = BOSS_LABELS[phase] || BOSS_LABELS[0];
       this.bossEl.querySelector('.boss-fill').style.transform = `scaleX(${pct})`;
-      this.bossEl.querySelector('.boss-hp').textContent = `${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`;
-      this.bossEl.querySelector('.boss-head span').textContent = ['SOVEREIGN OVERLORD', 'OVERLORD · TRIAD', 'OVERLORD · FORKED SALVO', 'OVERLORD · SOLAR NOVA'][boss.phase || 0];
+      this.bossEl.querySelector('.boss-hp').textContent = `${hp} / ${boss.maxHp}`;
+      this.bossEl.querySelector('.boss-head span').textContent = title;
       this.bossEl.classList.toggle('hostile', Boolean(boss.site?.hostile));
+      this.bossEl.setAttribute('aria-valuemin', '0');
+      this.bossEl.setAttribute('aria-valuemax', String(maxHp));
+      this.bossEl.setAttribute('aria-valuenow', String(hp));
+      this.bossEl.setAttribute('aria-valuetext', `${hp} of ${boss.maxHp}`);
+      this.bossEl.setAttribute('aria-label', `${label} health`);
+    });
+    set('bossPhase', boss ? `${boss.phase || 0}` : '', (phaseKey) => {
+      if (!phaseKey) return;
+      const phase = Number(phaseKey) || 0;
+      const label = BOSS_LABELS[phase] || BOSS_LABELS[0];
+      this._announceCombat(phase === 0 ? `Boss encounter: ${label}` : `Boss phase change: ${label}`);
     });
   }
 
@@ -225,7 +292,7 @@ export class KitHud {
         el.style.left = `${Math.round(sx)}px`;
         el.style.top = `${Math.round(sy)}px`;
         el.textContent = arc ? `⚡${amount}` : crit ? `${amount}!` : element === 'solar' ? `🔥${amount}` : element === 'cryo' ? `❄${amount}` : element === 'void' ? `✦${amount}` : String(amount);
-        document.body.append(el);
+        (document.getElementById('app') || document.body).append(el);
         setTimeout(() => el.remove(), 700);
         return;
       }

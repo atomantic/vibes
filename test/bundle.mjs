@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { buildSite, REPO_ROOT } from '../scripts/build-site.mjs';
 import { verifySite } from '../scripts/verify-site.mjs';
 import { smokeLive } from '../scripts/smoke-live.mjs';
@@ -102,14 +102,36 @@ try {
     'verifySite fails on root-absolute URL in manifest.webmanifest'
   );
 
-  // 6. Live smoke test: immediate success, retry after transient stale CDN response, and bounded failure.
+  // 6. Live smoke test: immediate success, retry after transient stale CDN response, and failure modes.
   let mode = 'ok';
   let swHits = 0;
+  const validRootHtml =
+    '<!doctype html><title>Vibes</title>' +
+    '<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>' +
+    '<script type="module" src="./src/main.js"></script>';
   const server = http.createServer((req, res) => {
     const url = req.url || '/';
+    if (mode === 'slow-assets') {
+      const timer = setTimeout(() => {
+        if (!res.writableEnded) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(validRootHtml);
+        }
+      }, 150);
+      req.on('close', () => clearTimeout(timer));
+      return;
+    }
     if (url === '/vibes/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end('<!doctype html><title>Vibes</title>');
+      if (mode === 'missing-html-main') {
+        return res.end(
+          '<!doctype html><title>Vibes</title><script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js"}}</script>'
+        );
+      }
+      if (mode === 'missing-html-three') {
+        return res.end('<!doctype html><title>Vibes</title><script type="module" src="./src/main.js"></script>');
+      }
+      return res.end(validRootHtml);
     }
     if (url === '/vibes/manifest.webmanifest') {
       res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
@@ -131,6 +153,34 @@ try {
       }
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
       return res.end(`const CACHE = 'vibes-${shortSha}';`);
+    }
+    if (url === '/vibes/src/main.js') {
+      if (mode === 'missing-main-js') {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      if (mode === 'wrong-main-js-type') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><title>Fallback</title>');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      return res.end('export const ok = true;\n');
+    }
+    if (url === '/vibes/vendor/three/three.module.min.js') {
+      if (mode === 'empty-three-js') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+        return res.end('   ');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      return res.end('export {};\n');
+    }
+    if (url === '/vibes/icon.svg') {
+      if (mode === 'missing-icon') {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     }
     res.writeHead(404);
     res.end('Not found');
@@ -183,6 +233,75 @@ try {
       /expected cache "vibes-a1b2c3d4e5f6"/,
       'smokeLive fails after bounded retries when live sw.js stays stale'
     );
+
+    const failureCases = [
+      {
+        caseMode: 'missing-main-js',
+        pattern: /src\/main\.js.*expected HTTP 200, got 404/,
+        label: 'smokeLive fails when src/main.js is missing',
+      },
+      {
+        caseMode: 'empty-three-js',
+        pattern: /vendor\/three\/three\.module\.min\.js.*empty response body/,
+        label: 'smokeLive fails when vendor/three/three.module.min.js is empty',
+      },
+      {
+        caseMode: 'wrong-main-js-type',
+        pattern: /src\/main\.js.*unexpected Content-Type "text\/html/,
+        label: 'smokeLive fails when src/main.js has wrong Content-Type',
+      },
+      {
+        caseMode: 'missing-icon',
+        pattern: /icon\.svg.*expected HTTP 200, got 404/,
+        label: 'smokeLive fails when icon.svg is missing',
+      },
+      {
+        caseMode: 'missing-html-main',
+        pattern: /root page.*missing expected content "\.\/src\/main\.js"/,
+        label: 'smokeLive fails when root HTML omits ./src/main.js',
+      },
+      {
+        caseMode: 'missing-html-three',
+        pattern: /root page.*missing expected content "\.\/vendor\/three\/three\.module\.min\.js"/,
+        label: 'smokeLive fails when root HTML omits ./vendor/three/three.module.min.js',
+      },
+    ];
+    for (const { caseMode, pattern, label } of failureCases) {
+      mode = caseMode;
+      await expectReject(
+        () => smokeLive({
+          url: baseUrl,
+          sha: testSha,
+          maxAttempts: 1,
+          initialDelayMs: 10,
+          maxDelayMs: 20,
+          requestTimeoutMs: 1000,
+          totalTimeoutMs: 5000,
+          log: silent,
+        }),
+        pattern,
+        label
+      );
+    }
+
+    mode = 'slow-assets';
+    const slowStart = Date.now();
+    await expectReject(
+      () => smokeLive({
+        url: baseUrl,
+        sha: testSha,
+        maxAttempts: 2,
+        initialDelayMs: 10,
+        maxDelayMs: 20,
+        requestTimeoutMs: 500,
+        totalTimeoutMs: 220,
+        log: silent,
+      }),
+      /total timeout exceeded/,
+      'smokeLive enforces totalTimeoutMs across sequential per-asset checks'
+    );
+    const slowElapsed = Date.now() - slowStart;
+    ok(slowElapsed < 750, `smokeLive stops promptly at totalTimeoutMs (${slowElapsed}ms)`);
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -191,11 +310,13 @@ try {
   const fixtureWorkspace = join(tmp, 'safety-workspace');
   const fixtureRoot = join(fixtureWorkspace, 'repo');
   const fixtureSibling = join(fixtureWorkspace, 'sibling-project');
+  const allowedTmp = join(fixtureWorkspace, 'allowed-tmp');
   mkdirSync(join(fixtureRoot, 'src'), { recursive: true });
   mkdirSync(join(fixtureRoot, 'vendor', 'three'), { recursive: true });
   mkdirSync(join(fixtureRoot, 'docs'), { recursive: true });
   mkdirSync(join(fixtureRoot, '.git'), { recursive: true });
   mkdirSync(fixtureSibling, { recursive: true });
+  mkdirSync(allowedTmp, { recursive: true });
 
   writeFileSync(join(fixtureRoot, 'index.html'), '<!doctype html><head><title>Fixture</title></head>', 'utf8');
   writeFileSync(join(fixtureRoot, 'styles.css'), 'body{}', 'utf8');
@@ -225,11 +346,20 @@ try {
   );
   ok(existsSync(join(fixtureSibling, 'important.txt')), 'sibling project survives rejected ancestor build');
 
-  // 7b. Reject output root outside rootDir and os.tmpdir() (e.g., sibling of REPO_ROOT).
+  // 7b. Reject output root outside rootDir and tmpDir, and allow output inside tmpDir.
+  const outsideSibling = join(fixtureWorkspace, 'outside-sibling');
   await expectReject(
-    () => buildSite({ rootDir: REPO_ROOT, outDir: resolve(REPO_ROOT, '..', 'solistation-outside-sibling'), sha: testSha }),
+    () => buildSite({ rootDir: fixtureRoot, outDir: outsideSibling, sha: testSha, tmpDir: allowedTmp }),
     /must be strictly inside/,
     'buildSite rejects outDir outside allowed roots'
+  );
+  ok(!existsSync(outsideSibling), 'rejected outside sibling directory is not created');
+
+  const allowedTmpOut = join(allowedTmp, 'site-out');
+  const tmpBuild = buildSite({ rootDir: fixtureRoot, outDir: allowedTmpOut, sha: testSha, tmpDir: allowedTmp });
+  ok(
+    tmpBuild.cacheName === `vibes-${shortSha}` && existsSync(join(allowedTmpOut, 'index.html')),
+    'buildSite accepts outDir strictly inside custom tmpDir'
   );
 
   // 7c. Reject source entry overlaps (--out src, --out src/nested) and .git overlap.

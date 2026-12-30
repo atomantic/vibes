@@ -5,7 +5,8 @@ import { registerThreeLoader } from './helpers.mjs';
 registerThreeLoader();
 
 const THREE = await import('three');
-const { FrontierWonders, GEYSER_SITES, FRONTIER_EXCLUSIONS } = await import('../src/geysers.js');
+const { FrontierWonders } = await import('../src/geysers.js');
+const { GEYSER_SITES, FRONTIER_EXCLUSIONS } = await import('../src/worldData.js');
 const { buildSpace } = await import('../src/space.js');
 const { TrophyPedestal, TROPHY_SPECS } = await import('../src/trophies.js');
 const { SerathBiomes } = await import('../src/biomes.js');

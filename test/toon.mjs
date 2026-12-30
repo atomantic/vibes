@@ -5,9 +5,6 @@ import { registerThreeLoader } from './helpers.mjs';
 
 registerThreeLoader();
 const { Toon } = await import('../src/builder.js');
-const { PHOTO_FILTERS } = await import('../src/post.js');
-
-assert.deepEqual(PHOTO_FILTERS, ['Standard', 'Noir Ink', 'Violet Dream', 'Amber Dusk', 'Moebius Ink'], 'Photo Mode filter presets are exported');
 
 const toon = new Toon();
 toon.setSteps(3);

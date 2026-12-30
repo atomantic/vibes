@@ -1,6 +1,6 @@
 // Pure-Node regression tests for Sky Run picker optimizations:
 // - Single-pass filter counting in applyFilters() (<= 65 card evaluations, 0 Array.filter calls, 0 querySelector('em') calls)
-// - Decoupled style-drawer toggle (0 card evaluations, updates aria-expanded and chevron only)
+// - Inline Style chips with Specialty bucket, disabled zero-count chips, legacy twist migration, and twist group badges
 // - Lazy IntersectionObserver preview rendering (paints visible cards only, unobserves after paint, stops outside select, observes filter-revealed cards)
 // - Incremental batch fallback when IntersectionObserver is unavailable
 // - Safari fallback extracts shared sky base ImageData only once across painted cards
@@ -205,6 +205,13 @@ const sr = new SkyRun({}, sound, () => {});
 assert.equal(sr.cards.length, COURSES.length);
 
 // Reference naive multi-pass implementation to verify exact behavioral parity.
+const refTwistCounts = Object.create(null);
+for (const c of COURSES) {
+  const k = c.twist ?? 'classic';
+  refTwistCounts[k] = (refTwistCounts[k] ?? 0) + 1;
+}
+const REF_MULTI_TWISTS = Object.entries(TWISTS).filter(([k]) => (refTwistCounts[k] ?? 0) > 1);
+const REF_SINGLE_TWISTS = new Set(Object.keys(TWISTS).filter((k) => (refTwistCounts[k] ?? 0) === 1));
 const REF_FILTERS = [
   { key: 'tier', options: [['all', 'All'], ...DIFFICULTY.map((n, i) => [String(i), n])], test: (v, c) => c.tier === Number(v) },
   {
@@ -212,7 +219,11 @@ const REF_FILTERS = [
     options: [['all', 'All'], ['unflown', 'Unflown'], ['medal', 'Medal earned'], ['nogold', 'No gold yet'], ['gold', 'Gold']],
     test: (v, c) => (v === 'unflown' ? !c.best : v === 'medal' ? !!c.medal : v === 'gold' ? c.medal === 'Gold' : c.medal !== 'Gold'),
   },
-  { key: 'twist', options: [['all', 'All'], ...Object.entries(TWISTS).map(([k, t]) => [k, t.name])], test: (v, c) => c.twist === v },
+  {
+    key: 'twist',
+    options: [['all', 'All'], ...REF_MULTI_TWISTS.map(([k, t]) => [k, t.name]), ['specialty', 'Specialty']],
+    test: (v, c) => (v === 'specialty' ? REF_SINGLE_TWISTS.has(c.twist) : c.twist === v),
+  },
 ];
 
 function computeReference(cards, filters) {
@@ -226,13 +237,8 @@ function computeReference(cards, filters) {
       counts[f.key][value] = cards.filter((c) => passes(c, f) && (value === 'all' || f.test(value, c))).length;
     }
   }
-  const tf = REF_FILTERS[2];
-  const active = filters.twist !== 'all';
-  const name = active ? TWISTS[filters.twist]?.name ?? filters.twist : 'All';
-  const count = cards.filter((c) => passes(c, tf)).length;
-  const togglePrefix = `Style: ${name} (${active ? shown : count})`;
   const status = shown ? `Showing ${shown} of ${cards.length} courses` : 'No courses match these filters';
-  return { hidden, shown, counts, togglePrefix, status };
+  return { hidden, shown, counts, status };
 }
 
 // Seed mixed progress states (Gold, Silver/Bronze, Flown without medal, Unflown).
@@ -253,6 +259,8 @@ const combos = [
   { tier: 'all', progress: 'nogold', twist: 'classic' },
   { tier: '1', progress: 'medal', twist: 'gale' },
   { tier: '3', progress: 'unflown', twist: 'blackout' },
+  { tier: 'all', progress: 'all', twist: 'specialty' },
+  { tier: '2', progress: 'unflown', twist: 'specialty' },
 ];
 
 for (const combo of combos) {
@@ -289,11 +297,15 @@ for (const combo of combos) {
   assert.deepEqual(sr.cards.map((c) => c.item.hidden), ref.hidden, `item hidden parity for ${JSON.stringify(combo)}`);
   for (const row of sr._filterRows) {
     for (const { chip, countEl, value } of row.chips) {
-      assert.equal(String(countEl.textContent), String(ref.counts[row.key][value]), `${row.key}:${value} count for ${JSON.stringify(combo)}`);
-      assert.equal(chip.getAttribute('aria-pressed'), String(combo[row.key] === value));
+      const expectedCount = ref.counts[row.key][value];
+      const isSelected = combo[row.key] === value;
+      const expectDisabled = !isSelected && expectedCount === 0;
+      assert.equal(String(countEl.textContent), String(expectedCount), `${row.key}:${value} count for ${JSON.stringify(combo)}`);
+      assert.equal(chip.getAttribute('aria-pressed'), String(isSelected));
+      assert.equal(Boolean(chip.disabled), expectDisabled, `${row.key}:${value} disabled for ${JSON.stringify(combo)}`);
+      assert.equal(chip.getAttribute('aria-disabled'), expectDisabled ? 'true' : null, `${row.key}:${value} aria-disabled for ${JSON.stringify(combo)}`);
     }
   }
-  assert.ok(sr._styleFilter.toggle.textContent.startsWith(ref.togglePrefix), `toggle prefix: ${sr._styleFilter.toggle.textContent}`);
   assert.equal(byId.get('noMatch').hidden, ref.shown > 0);
   assert.equal(byId.get('filterStatus').textContent, ref.status);
 }
@@ -303,25 +315,56 @@ sr.filters = { tier: 'all', progress: 'all', twist: 'all' };
 sr.applyFilters();
 
 // ---------------------------------------------------------------------------
-// 2. Style-drawer toggle: 0 applyFilters() calls, 0 card evaluations
+// 2. Inline Style chips, Specialty bucket, disabled zero-count chips & legacy migration
 // ---------------------------------------------------------------------------
-let applyCalls = 0;
-const origApply = sr.applyFilters.bind(sr);
-sr.applyFilters = () => { applyCalls++; return origApply(); };
-const toggleBtn = sr._styleFilter.toggle;
-assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
-assert.ok(toggleBtn.textContent.endsWith('▾'));
+assert.deepEqual(
+  sr._styleFilter.chips.map((c) => c.value),
+  ['all', 'classic', 'gale', 'drift', 'blackout', 'fumes', 'specialty'],
+  'Style row renders 7 inline chips (All, 5 multi-course styles, Specialty)',
+);
+assert.equal(sr._styleFilter.toggle, undefined, 'no collapsible style drawer toggle');
+assert.equal(byId.get('filters').children.length, 3, 'filters container has 3 inline filter rows and no styleDrawer');
 
-toggleBtn.click();
-assert.equal(applyCalls, 0, 'opening style drawer must not call applyFilters');
-assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
-assert.ok(toggleBtn.textContent.endsWith('▴'));
+// Zero-count chip cannot be clicked into empty state on fresh save
+sr.best.fill(null);
+sr.refreshPicker();
+const medalChip = sr._filterRows.find((r) => r.key === 'progress').chips.find((c) => c.value === 'medal').chip;
+const goldChip = sr._filterRows.find((r) => r.key === 'progress').chips.find((c) => c.value === 'gold').chip;
+assert.equal(medalChip.disabled, true);
+assert.equal(medalChip.getAttribute('aria-disabled'), 'true');
+assert.equal(goldChip.disabled, true);
+assert.equal(goldChip.getAttribute('aria-disabled'), 'true');
+medalChip.click();
+assert.equal(sr.filters.progress, 'all', 'clicking disabled zero-count chip does not change filter');
+assert.equal(byId.get('noMatch').hidden, true, 'clicking disabled zero-count chip does not trigger #noMatch');
 
-toggleBtn.click();
-assert.equal(applyCalls, 0, 'closing style drawer must not call applyFilters');
-assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
-assert.ok(toggleBtn.textContent.endsWith('▾'));
-sr.applyFilters = origApply;
+// Selecting Specialty shows all 28 single-course twists
+const specialtyChip = sr._styleFilter.chips.find((c) => c.value === 'specialty').chip;
+specialtyChip.click();
+assert.equal(sr.cards.filter((c) => !c.card.hidden).length, REF_SINGLE_TWISTS.size);
+assert.equal(byId.get('filterStatus').textContent, `Showing ${REF_SINGLE_TWISTS.size} of ${COURSES.length} courses`);
+
+// Legacy saved single-course twist key maps to 'specialty'; unknown resets to 'all'
+localStorage.setItem('solistation-kite-filters', JSON.stringify({ tier: 'all', progress: 'all', twist: 'slipstream' }));
+byId.get('courses').children = [];
+byId.get('filters').children = [];
+const srMigrated = new SkyRun({}, sound, () => {});
+assert.equal(srMigrated.filters.twist, 'specialty', 'legacy single-course twist maps to specialty');
+localStorage.setItem('solistation-kite-filters', JSON.stringify({ tier: 'all', progress: 'all', twist: 'unknown-twist' }));
+byId.get('courses').children = [];
+byId.get('filters').children = [];
+const srUnknown = new SkyRun({}, sound, () => {});
+assert.equal(srUnknown.filters.twist, 'all', 'unknown twist resets to all');
+localStorage.removeItem('solistation-kite-filters');
+
+// Every single-course twist card carries a valid data-twist-group token
+const VALID_GROUPS = new Set(['wind', 'gate', 'pace', 'line']);
+for (const c of sr.cards) {
+  const twistEl = c.card.children[2].children[1].children[0];
+  if (REF_SINGLE_TWISTS.has(c.twist)) {
+    assert.ok(VALID_GROUPS.has(twistEl.dataset.twistGroup), `${c.twist} has valid data-twist-group (${twistEl.dataset.twistGroup})`);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 3. Lazy IntersectionObserver preview rendering & Safari base ImageData reuse

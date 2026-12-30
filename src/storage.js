@@ -84,10 +84,6 @@ export class StorageService {
     return this._writeLocked;
   }
 
-  get corruptKey() {
-    return this._corruptKey;
-  }
-
   get corruptBackup() {
     return this._corruptBackup;
   }

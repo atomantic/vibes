@@ -257,7 +257,8 @@ for (const protocol of ['http:', 'https:']) {
       getElementById: (id) => byIdMap[id] || null,
     };
 
-    const { UI, showFaultOverlay } = await import('../src/ui.js');
+    const { UI } = await import('../src/ui.js');
+    const { showFaultOverlay } = await import('../src/bootUi.js');
     showFaultOverlay('The graphics device was lost', 'detail', 'msg');
     assert.equal(faultEl.hidden, false, 'showFaultOverlay displays #fault');
     assert.equal(globalThis.document.activeElement, faultReload, 'showFaultOverlay traps focus on #faultReload');

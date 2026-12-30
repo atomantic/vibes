@@ -20,6 +20,22 @@ const pristineCodex = (raw) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function waitForCondition(condition, label, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await condition().catch(() => false)) return true;
+    await sleep(100);
+  }
+  throw new Error(`lifecycle: timed out waiting for ${label}`);
+}
+
+// The restoring text may appear before CDP delivers Fetch.requestPaused.
+// Both the actual held request and the new document's loading state are required.
+export function waitForTitle0Barrier(getHeldRequest, isRestoring, ms) {
+  return waitForCondition(async () => Boolean(getHeldRequest()) && isRestoring(),
+    'title=0 intercepted starship fetch and delayed saved realm', ms);
+}
+
 // Run in the page. Rewrites the stored codex as another tab would and sends the
 // matching storage event, so the world must follow it on and off again.
 function syncAcrossTabs(key) {
@@ -107,14 +123,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result?.value;
   };
-  const waitFor = async (expression, label, ms = 20000) => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) {
-      if (await ev(expression).catch(() => false)) return true;
-      await sleep(100);
-    }
-    throw new Error(`lifecycle: timed out waiting for ${label}`);
-  };
+  const waitFor = (expression, label, ms = 20000) => waitForCondition(() => ev(expression), label, ms);
   const waitForFrames = (count = 2) => ev(`new Promise((resolve) => {
     let left = ${count};
     const step = () => (--left <= 0 ? resolve(true) : requestAnimationFrame(step));
@@ -337,8 +346,21 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       return renderer.info.render.frame;
     })()`);
     await waitFor(`window.__lilac.renderer.info.render.frame > ${frame}`, 'a rendered frame after 60 simulation seconds on ' + route);
-    await ev('localStorage.clear(), sessionStorage.clear(), true');
+    // Leaving an active expedition can flush its Codex and autosave its pose
+    // on pagehide. Enter Title first, then clear the disposable profile's data.
+    await waitFor('!window.__lilac.fading', 'the expedition to settle after ' + route, loadMs);
+    await ev('window.__lilac.openTitle()');
+    await waitFor('window.__lilac.menu.titleOpen', 'Title before clearing ' + route, loadMs);
+    const previousOrigin = await ev('performance.timeOrigin');
+    await ev(`localStorage.clear(); sessionStorage.clear();
+      window.dispatchEvent(new Event('pagehide')); true`);
     await boot();
+    await waitFor(`performance.timeOrigin !== ${previousOrigin} && Boolean(window.__lilac?.menu?.titleOpen)`,
+      'fresh Title document after ' + route, loadMs);
+    const clean = !(await visible('titleContinue')) && (await text('titleNew')) === 'Begin expedition'
+      && (await store(SAVE_KEY)) === null && (await store(CODEX_KEY)) === null;
+    check(`lifecycle: ${route} leaves a fresh Title with no recreated save`, clean);
+    if (!clean) throw new Error(`lifecycle: ${route} recreated a save before the next Begin expedition`);
   }
 
   // 2. Begin, change settings, save position, reload
@@ -1180,7 +1202,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   };
   await finishReset();
   const after = await ev(`({ settings: JSON.stringify(window.__lilac.settings) })`);
-  const defaults = await ev(`import('/src/ui.js').then((m) => JSON.stringify(m.DEFAULTS))`);
+  const defaults = await ev(`import('/src/bootUi.js').then((m) => JSON.stringify(m.DEFAULTS))`);
   const live = JSON.parse(after.settings);
   const want = JSON.parse(defaults);
   check('lifecycle: Reset all restores DEFAULTS', Object.keys(want).every((k) => live[k] === want[k]), after.settings);
@@ -1601,13 +1623,14 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     else cdp.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
   });
   const openTitle0 = async () => {
+    const previousOrigin = await ev('performance.timeOrigin');
     heldRequest = null;
     title0Intercept = true;
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*src/starship.js*', requestStage: 'Request' }] });
     const nav = await cdp.send('Page.navigate', { url: titleSkipped.href });
     if (nav.errorText) throw new Error(`title=0 navigation failed: ${nav.errorText}`);
-    await waitFor(`document.getElementById('loadingText')?.textContent.includes('Restoring saved location')`, 'title=0 delayed saved realm', loadMs);
-    if (!heldRequest) throw new Error('title=0 starship fetch was not intercepted');
+    await waitForTitle0Barrier(() => heldRequest,
+      () => ev(`performance.timeOrigin !== ${previousOrigin} && document.getElementById('loadingText')?.textContent.includes('Restoring saved location')`), loadMs);
   };
   const trySaveDuringBoot = async () => ev(`(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));

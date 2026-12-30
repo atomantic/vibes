@@ -108,29 +108,64 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     const sr = window.__lilac.skyRun;
     const shown = () => sr.cards.filter((c) => !c.card.hidden).length;
     const chip = (label, value) => [...document.querySelectorAll('#filters .chip[data-value]')]
-      .find((b) => b.parentElement.closest('.filter-row, .style-drawer') && (b.parentElement.getAttribute('aria-label') === label || (label === 'Style' && b.parentElement.id === 'styleDrawer')) && b.dataset.value === value);
+      .find((b) => b.parentElement.classList.contains('filter-row') && b.parentElement.getAttribute('aria-label') === label && b.dataset.value === value);
+    const hasDrawer = Boolean(document.getElementById('styleDrawer'));
+    const styleChips = [...document.querySelectorAll('#filters .filter-row[aria-label="Style"] .chip[data-value]')].map((b) => b.dataset.value);
+    const medalChip = chip('Progress', 'medal');
+    const goldChip = chip('Progress', 'gold');
+    const zeroDisabled = medalChip.disabled && medalChip.getAttribute('aria-disabled') === 'true'
+      && goldChip.disabled && goldChip.getAttribute('aria-disabled') === 'true';
+    medalChip.click();
+    const afterZeroClick = shown();
+    const noMatchAfterZeroClick = !document.getElementById('noMatch').hidden;
+
     chip('Difficulty', '0').click();
     const tier = shown(), tierExpect = sr.cards.filter((c) => c.tier === 0).length;
     const status = () => document.getElementById('filterStatus').textContent;
     const tierStatus = status(), chipText = chip('Difficulty', '0').textContent;
-    chip('Progress', 'medal').click();
+
+    // Defensive #noMatch fallback when an active filter has zero matches (e.g. progress cleared).
+    sr.filters.progress = 'medal';
+    sr.applyFilters();
     const none = shown(), noMatch = !document.getElementById('noMatch').hidden, noneStatus = status();
+
     const semantics = [...document.querySelectorAll('#courses > li')].length === sr.cards.length
       && sr.cards.every((c) => c.item.parentElement.id === 'courses' && c.card.parentElement === c.item && !c.card.hasAttribute('role'));
     document.getElementById('clearFilters').click();
     const cleared = shown(), storedAfterClear = localStorage.getItem('solistation-kite-filters');
+
+    chip('Style', 'specialty').click();
+    const specialty = shown(), specialtyStatus = status();
+    const specialtyBadges = [...document.querySelectorAll('#courses .course-card:not([hidden]) .cc-twist')];
+    const badgeColors = new Set(specialtyBadges.map((el) => getComputedStyle(el).backgroundColor));
+    document.getElementById('clearFilters').click();
+
     chip('Style', 'gale').click();
     const style = shown(), styleExpect = sr.cards.filter((c) => c.twist === 'gale').length;
     const stored = JSON.parse(localStorage.getItem('solistation-kite-filters') || 'null');
     document.getElementById('clearFilters').click();
-    return { tierStatus, chipText, noneStatus, semantics, tier, tierExpect, none, noMatch, cleared, storedAfterClear, style, styleExpect, stored, total: sr.cards.length };
+    return {
+      hasDrawer, styleChips, zeroDisabled, afterZeroClick, noMatchAfterZeroClick,
+      tierStatus, chipText, noneStatus, semantics, tier, tierExpect, none, noMatch,
+      cleared, storedAfterClear, specialty, specialtyStatus, badgeColorCount: badgeColors.size,
+      style, styleExpect, stored, total: sr.cards.length,
+    };
   })()`);
+  check('Sky Run: Style row renders 7 inline chips with no drawer',
+    !filters.hasDrawer && JSON.stringify(filters.styleChips) === JSON.stringify(['all', 'classic', 'gale', 'drift', 'blackout', 'fumes', 'specialty']),
+    `drawer=${filters.hasDrawer}, chips=${filters.styleChips.join(',')}`);
+  check('Sky Run: zero-count chips are disabled and cannot click into empty state',
+    filters.zeroDisabled && filters.afterZeroClick === filters.total && !filters.noMatchAfterZeroClick,
+    `disabled=${filters.zeroDisabled}, shown=${filters.afterZeroClick}/${filters.total}`);
   check('Sky Run: difficulty chip filters cards', filters.tier === filters.tierExpect && filters.tier > 0 && filters.tier < filters.total, `${filters.tier}/${filters.total}`);
   check('Sky Run: filter status announces the count', filters.tierStatus === `Showing ${filters.tier} of ${filters.total} courses` && filters.noneStatus === 'No courses match these filters', `${filters.tierStatus} / ${filters.noneStatus}`);
   check('Sky Run: chip label and count are separated', /\S \d+$/.test(filters.chipText), filters.chipText);
   check('Sky Run: course cards are buttons inside list items', filters.semantics);
-  check('Sky Run: empty result shows the no-match notice', filters.none === 0 && filters.noMatch);
+  check('Sky Run: empty result shows the defensive no-match notice', filters.none === 0 && filters.noMatch);
   check('Sky Run: Clear filters restores every card and storage', filters.cleared === filters.total && filters.storedAfterClear === null);
+  check('Sky Run: Specialty chip filters all 28 single-course twists with distinct group badge colors',
+    filters.specialty === 28 && filters.specialtyStatus === `Showing 28 of ${filters.total} courses` && filters.badgeColorCount === 4,
+    `specialty=${filters.specialty}, status=${filters.specialtyStatus}, badgeColors=${filters.badgeColorCount}`);
   check('Sky Run: style filter persists solistation-kite-filters', filters.style === filters.styleExpect && filters.stored?.twist === 'gale', `${filters.style} gale courses`);
 
   // 3. Hash routing: direct launch and fallbacks, on the same page like a player pasting links.
@@ -207,9 +242,25 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
     out.mode = sr.mode;
     out.summary = document.getElementById('summary').textContent;
     out.title = document.getElementById('raceTitle').textContent;
+    out.nextHidden = document.getElementById('nextCourse').hidden;
+    out.nextText = document.getElementById('nextCourse').textContent;
     out.panelShown = !sr.panel.hidden && !document.getElementById('medalReport').hidden;
     out.stored = localStorage.getItem('solistation-kite-v1-0');
     out.time = sr.run.time;
+    // KeyR restarts from finish mode, and KeyR restarts from paused mode.
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    out.restartFromFinish = sr.mode === 'race' && sr.index === 0;
+    key('keydown', 'Escape'); key('keyup', 'Escape');
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    out.restartFromPaused = sr.mode === 'race' && sr.index === 0;
+    // Return to finish, then verify Change course focuses the next course card, and KeyN launches it.
+    sr.show('finish');
+    document.getElementById('routes').click();
+    out.pickerFocusNext = sr.mode === 'select' && document.activeElement === sr.cards[1].card;
+    sr.start(0);
+    sr.show('finish');
+    key('keydown', 'KeyN'); key('keyup', 'KeyN');
+    out.nextFromKeyN = sr.mode === 'race' && sr.index === 1;
     // Replay with the line held right so the pilot leaves the best run's path and the ghost shows.
     sr.start(0);
     out.ghostLoaded = Array.isArray(sr.best[0]?.samples) && sr.best[0].samples.length > 1;
@@ -225,7 +276,12 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
   try { pb = JSON.parse(life.stored); } catch { /* reported below */ }
   check('Sky Run: countdown elapses before the clock runs', life.countdown > 0 && life.countdownSteps > 1, `${life.countdownSteps} steps`);
   check('Sky Run: Escape pauses and Resume continues', life.paused && life.resumeShown && life.frozen && life.resumed);
-  check('Sky Run: flight reaches the finish report', life.mode === 'finish' && life.panelShown && life.title === 'Finish' && /gates cleared/.test(life.summary), `${life.finishSteps} steps, ${life.summary}`);
+  check('Sky Run: flight reaches the finish report',
+    life.mode === 'finish' && life.panelShown && /^(New Personal Best|Gold Earned|Silver Earned|Bronze Earned|Course Complete)$/.test(life.title) && /gates cleared/.test(life.summary),
+    `${life.finishSteps} steps, title=${life.title}, ${life.summary}`);
+  check('Sky Run: finish screen offers next course, KeyR restarts, KeyN advances, and picker focuses next card',
+    !life.nextHidden && life.nextText.includes(`Next course: ${COURSES[1].name}`) && life.restartFromFinish && life.restartFromPaused && life.pickerFocusNext && life.nextFromKeyN,
+    JSON.stringify({ nextHidden: life.nextHidden, nextText: life.nextText, restartFromFinish: life.restartFromFinish, restartFromPaused: life.restartFromPaused, pickerFocusNext: life.pickerFocusNext, nextFromKeyN: life.nextFromKeyN }));
   check('Sky Run: personal best persists to solistation-kite-v1-0',
     pb && Number.isFinite(pb.time) && pb.time > 0 && Array.isArray(pb.samples) && pb.samples.length > 1 && Math.abs(pb.time - life.time) < 1e-9,
     pb ? `${pb.time.toFixed(2)}s, ${pb.samples.length} samples` : 'missing');
@@ -274,6 +330,242 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
   check('Sky Run: race still captures active control keys and ignores keys while #fault is shown',
     keyGuards.spacePrevented && keyGuards.spaceRecorded && keyGuards.faultIgnored,
     JSON.stringify(keyGuards));
+
+  // 7. Station-mode explicit focus, shared back-navigation (finish -> select -> title), and #burn pointer CSS.
+  const navAndBurnDesktop = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const key = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+    let stationExits = 0;
+    sr.openFromStation({ locationName: 'Kestrel Bay', onExit: () => { stationExits++; } });
+    const selectFocusIsCard = document.activeElement?.classList?.contains('course-card');
+
+    // Start course 0 in station mode, check desktop #burn display:none, pause -> #resumeRun focused -> gamepad A resumes.
+    sr.start(0);
+    const burnDisplayDesktop = getComputedStyle(document.getElementById('burn')).display;
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    key('Escape');
+    const pauseFocusId = document.activeElement?.id;
+    sr.gamepad(0, 0, false, (b) => b === 0, 0);
+    const resumedByPadA = sr.mode === 'race' && stationExits === 0;
+
+    // Finish course 0 -> #retry focused -> gamepad A restarts instead of exiting cabinet.
+    let steps = 0;
+    while (sr.mode === 'race' && steps++ < 60 * 300) sr.fly(1 / 60);
+    const finishFocusId = document.activeElement?.id;
+    sr.gamepad(0, 0, false, (b) => b === 0, 0);
+    const restartedByPadA = sr.mode === 'race' && stationExits === 0;
+
+    // Finish again -> Escape goes to select (not title).
+    steps = 0;
+    while (sr.mode === 'race' && steps++ < 60 * 300) sr.fly(1 / 60);
+    key('Escape');
+    const finishEscToSelect = sr.mode === 'select' && stationExits === 0;
+
+    // Escape on select exits to title and calls onExit.
+    key('Escape');
+    const selectEscToTitle = sr.mode === 'title' && stationExits === 1;
+
+    return {
+      selectFocusIsCard,
+      burnDisplayDesktop, pauseFocusId, resumedByPadA, finishFocusId,
+      restartedByPadA, finishEscToSelect, selectEscToTitle,
+    };
+  })()`);
+  check('Sky Run: station pause focuses #resumeRun and finish focuses #retry (not #arcadeStepAway)',
+    navAndBurnDesktop.selectFocusIsCard && navAndBurnDesktop.pauseFocusId === 'resumeRun'
+      && navAndBurnDesktop.resumedByPadA && navAndBurnDesktop.finishFocusId === 'retry'
+      && navAndBurnDesktop.restartedByPadA,
+    JSON.stringify(navAndBurnDesktop));
+  check('Sky Run: Escape steps finish -> select -> title cleanly',
+    navAndBurnDesktop.finishEscToSelect && navAndBurnDesktop.selectEscToTitle,
+    JSON.stringify(navAndBurnDesktop));
+  check('Sky Run: desktop fine-pointer viewport hides #burn',
+    navAndBurnDesktop.burnDisplayDesktop === 'none',
+    `display=${navAndBurnDesktop.burnDisplayDesktop}`);
+
+  // Emulate a coarse-pointer touch viewport and verify #burn renders at 76x76px and activates boost on pointer hold.
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const burnCoarse = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    sr.start(0);
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    const burn = document.getElementById('burn');
+    const style = getComputedStyle(burn);
+    const rect = burn.getBoundingClientRect();
+    const flight = document.getElementById('flight');
+    const origCapture = flight.setPointerCapture.bind(flight);
+    flight.setPointerCapture = () => {};
+    burn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 7, bubbles: true }));
+    const burnActive = sr.burn === 7;
+    flight.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 7, bubbles: true }));
+    const burnReleased = sr.burn === null;
+    flight.setPointerCapture = origCapture;
+    sr.show('select');
+    return { display: style.display, width: Math.round(rect.width), height: Math.round(rect.height), burnActive, burnReleased };
+  })()`);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  check('Sky Run: coarse-pointer viewport shows 76x76px #burn and activates boost on pointer hold',
+    burnCoarse.display !== 'none' && burnCoarse.width === 76 && burnCoarse.height === 76
+      && burnCoarse.burnActive && burnCoarse.burnReleased,
+    JSON.stringify(burnCoarse));
+
+  // 8. Twist tip lower HUD pill timing, Pause rule display, and picker rule strip.
+  const twistRules = await ev(`(() => {
+    const sr = window.__lilac.skyRun;
+    const tipEl = document.getElementById('twistTip');
+    const reportEl = document.getElementById('reportTwist');
+    const pickerRuleEl = document.getElementById('pickerRule');
+    const slipIdx = sr.cards.findIndex((c) => c.twist === 'slipstream');
+    const classicIdx = sr.cards.findIndex((c) => c.twist === 'classic');
+
+    // Picker: focusing a non-classic card shows its full blurb in #pickerRule.
+    sr.show('select');
+    sr.cards[slipIdx].card.focus();
+    const cardRuleText = pickerRuleEl.textContent;
+    const cardRuleVisible = !pickerRuleEl.hidden;
+
+    // Picker: choosing a Style filter updates #pickerRule even without card focus.
+    const galeChip = document.querySelector('#filters [aria-label="Style"] .chip[data-value="gale"]');
+    galeChip.click();
+    const filterRuleText = pickerRuleEl.textContent;
+    document.getElementById('clearFilters').click();
+
+    // Classic course leaves #twistTip empty and hides #reportTwist on Pause.
+    sr.start(classicIdx);
+    const classicTip = tipEl.textContent;
+    sr.pause();
+    const classicReportHidden = reportEl.hidden;
+
+    // Non-classic course shows twist.tip during countdown, clears after 0.5s, and shows full blurb on Pause.
+    sr.start(slipIdx);
+    const launchTip = tipEl.textContent;
+    while (sr.countdown > 0) sr.fly(1 / 60);
+    for (let i = 0; i < 18; i++) sr.fly(1 / 60); // ~0.3s elapsed
+    const tipAt03 = tipEl.textContent;
+    for (let i = 0; i < 20; i++) sr.fly(1 / 60); // >0.5s elapsed
+    const tipAfter05 = tipEl.textContent;
+    sr.pause();
+    const pauseReportVisible = !reportEl.hidden;
+    const pauseReportText = reportEl.textContent;
+    sr.show('select');
+    return {
+      cardRuleVisible, cardRuleText, filterRuleText,
+      classicTip, classicReportHidden,
+      launchTip, tipAt03, tipAfter05,
+      pauseReportVisible, pauseReportText,
+    };
+  })()`);
+  check('Sky Run: picker rule strip displays full blurb on card focus and Style filter',
+    twistRules.cardRuleVisible
+      && twistRules.cardRuleText.includes(TWISTS.slipstream.name)
+      && twistRules.cardRuleText.includes(TWISTS.slipstream.blurb)
+      && twistRules.filterRuleText.includes(TWISTS.gale.blurb),
+    JSON.stringify({ card: twistRules.cardRuleText.slice(0, 60), filter: twistRules.filterRuleText.slice(0, 60) }));
+  check('Sky Run: #twistTip shows concise tip at launch, clears after 0.5s, and stays empty on Classic',
+    twistRules.classicTip === ''
+      && twistRules.launchTip === TWISTS.slipstream.tip
+      && twistRules.tipAt03 === TWISTS.slipstream.tip
+      && twistRules.tipAfter05 === '',
+    JSON.stringify({ classicTip: twistRules.classicTip, launchTip: twistRules.launchTip, tipAfter05: twistRules.tipAfter05 }));
+  check('Sky Run: Pause report displays active twist badge and full blurb for non-classic courses',
+    twistRules.classicReportHidden
+      && twistRules.pauseReportVisible
+      && twistRules.pauseReportText.includes(TWISTS.slipstream.name)
+      && twistRules.pauseReportText.includes(TWISTS.slipstream.blurb),
+    twistRules.pauseReportText.slice(0, 80));
+
+  // 9. Reverse keyboard/gamepad navigation keeps every focused course card clear of sticky #pickerRule.
+  const reverseNavReports = [];
+  for (const vp of [
+    { name: '390x844', width: 390, height: 844 },
+    { name: '844x390', width: 844, height: 390 },
+    { name: '568x320', width: 568, height: 320 },
+  ]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: vp.width, height: vp.height, deviceScaleFactor: 2, mobile: true,
+    });
+    const res = await ev(`(() => {
+      const sr = window.__lilac.skyRun;
+      const panel = sr.panel;
+      const ruleEl = document.getElementById('pickerRule');
+      sr.show('select');
+      if (!document.getElementById('clearFilters').hidden) document.getElementById('clearFilters').click();
+      const total = sr.cards.length;
+      const measure = (label) => {
+        const el = document.activeElement;
+        const c = el.getBoundingClientRect();
+        const r = ruleEl.getBoundingClientRect();
+        const p = panel.getBoundingClientRect();
+        const overlapY = ruleEl.hidden ? 0 : Math.max(0, Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top));
+        const occludedPct = c.height > 0 ? (overlapY / c.height) * 100 : 0;
+        const clippedTop = c.top < p.top - 1;
+        return { label, occludedPct, clippedTop, cardTop: Math.round(c.top), ruleBottom: Math.round(r.bottom) };
+      };
+      // Walk all 65 cards in reverse via focusStep(-1).
+      sr.cards[total - 1].card.focus();
+      let stepVisited = 1;
+      let worst = measure(sr.cards[total - 1].course.name);
+      let occludedCount = worst.occludedPct > 0 ? 1 : 0;
+      let clippedCount = worst.clippedTop ? 1 : 0;
+      for (let idx = total - 2; idx >= 0; idx--) {
+        sr.focusStep(-1);
+        const m = measure(sr.cards[idx].course.name);
+        if (document.activeElement === sr.cards[idx].card) stepVisited++;
+        if (m.occludedPct > 0) occludedCount++;
+        if (m.clippedTop) clippedCount++;
+        if (m.occludedPct > worst.occludedPct) worst = m;
+      }
+      // Walk up every column from the bottom using ArrowUp keydown events.
+      const upSeen = new Set();
+      for (const startIdx of [total - 1, total - 2, total - 3]) {
+        sr.cards[startIdx].card.focus();
+        upSeen.add(sr.cards[startIdx].card);
+        for (let i = 0; i < total; i++) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowUp', bubbles: true }));
+          const active = document.activeElement;
+          if (!active?.classList?.contains('course-card')) break;
+          upSeen.add(active);
+          const m = measure('up:' + active.textContent.slice(0, 24));
+          if (m.occludedPct > 0) occludedCount++;
+          if (m.clippedTop) clippedCount++;
+          if (m.occludedPct > worst.occludedPct) worst = m;
+        }
+      }
+      return { total, stepVisited, upVisited: upSeen.size, occludedCount, clippedCount, worst };
+    })()`);
+    // Also verify native browser Shift+Tab reverse focus at each viewport.
+    await ev(`(() => {
+      const sr = window.__lilac.skyRun;
+      sr.cards[sr.cards.length - 1].card.focus();
+    })()`);
+    let shiftTabVisited = 0;
+    let shiftTabOccluded = 0;
+    for (let i = 0; i < 16; i++) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+      const st = await ev(`(() => {
+        const el = document.activeElement;
+        const ruleEl = document.getElementById('pickerRule');
+        if (!el?.classList?.contains('course-card')) return { isCard: false, ov: 0 };
+        if (ruleEl.hidden) return { isCard: true, ov: 0 };
+        const c = el.getBoundingClientRect();
+        const r = ruleEl.getBoundingClientRect();
+        return { isCard: true, ov: Math.max(0, Math.min(c.bottom, r.bottom) - Math.max(c.top, r.top)) };
+      })()`);
+      if (st.isCard) shiftTabVisited++;
+      if (st.ov > 0) shiftTabOccluded++;
+    }
+    reverseNavReports.push({ vp: vp.name, ...res, shiftTabVisited, shiftTabOccluded });
+  }
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  for (const r of reverseNavReports) {
+    check(`Sky Run: reverse keyboard navigation at ${r.vp} keeps all focused cards clear of sticky #pickerRule`,
+      r.stepVisited === r.total && r.upVisited === r.total && r.shiftTabVisited === 16
+        && r.occludedCount === 0 && r.clippedCount === 0 && r.shiftTabOccluded === 0,
+      JSON.stringify(r));
+  }
 
   check('Sky Run: no page errors while exercising the arcade', pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join(' | '));
   return { checks, elapsedMs: Date.now() - t0 };

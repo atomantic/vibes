@@ -14,7 +14,8 @@ const { Wardens } = await import('../src/wardens.js');
 const { ExoFx } = await import('../src/exoFx.js');
 const { Gear } = await import('../src/gear.js');
 const { SerathBiomes } = await import('../src/biomes.js');
-const { FrontierWonders, GEYSER_SITES } = await import('../src/geysers.js');
+const { FrontierWonders } = await import('../src/geysers.js');
+const { GEYSER_SITES } = await import('../src/worldData.js');
 const { clamp, cameraZoomScale, inEffectRange } = await import('../src/util.js');
 
 const DT = 1 / 60;
