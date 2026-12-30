@@ -1788,6 +1788,86 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         } },
     ];
 
+    const pristineState = () => ({
+      zones: codex.zones.size === 0,
+      milestones: codex.milestones.size === 0,
+      podHoloCycled: !codex.podHoloCycled,
+      roverBestSec: codex.roverBestSec === null,
+      circuitMedals: codex.circuitMedals.size === 0,
+      orbBest: codex.orbBest === 0,
+      orbBestStreak: codex.orbBestStreak === 0,
+      synthCalibrated: !codex.synthCalibrated,
+      hullNodes: codex.hullNodes.size === 0,
+      songs: codex.songs.size === 0,
+      roosts: codex.roosts.size === 0 && !codex.logs.has('canopy'),
+      fieldKit: codex.gear.size === 0 && codex.upgrades.size === 0 && codex.caches.size === 0 && Object.keys(codex.pack).length === 0,
+      gear: !gear?.tool && gear?.caches.every((c) => !c.isOpen) && controls.jetBurn === 3.6,
+      deposits: deposits?.pristine,
+      wardens: wardens?.pristine,
+      leviathan: leviathan?.state === 'far' && getSun() === settings.sun,
+      finale: !finale?.active,
+      finaleActive: !sound?.finaleActive,
+      harmonicDawn: !starship?.harmonicDawn,
+      coffeeMug: !life?.coffeeBrewed && !life?.coffeeMug.visible,
+      mining: !life?.miningActive && !life?.miningRig.laser.visible,
+      podHolo: life?.podHolo?.name === 'SERATH MESA TOPOGRAPHY',
+      circuit: !circuit?.active && circuit?.nextIndex === 0 && circuit?.elapsed === 0 && circuit?.bestSec === null,
+      synth: synth?.mode === 'free' && synth?.round === 0 && synth?.inputSeq.length === 0,
+      orbs: orbs?.orbs.every((o) => o.group.position.distanceTo(o.home) <= 0.01 && o.scoreCooldown === 0 && !o.burstMesh.visible),
+      echoShards: codex.echoShards.size === 0 && (echoShards?.collectedCount === 0) && echoShards.shards.every((s) => s.group.visible),
+      starcatch: codex.starCatches.size === 0 && (life?.cosmicSky?.etchCount() ?? 0) === 0,
+      signalBell: codex.resonance.size === 0 && (bell?.pristine ?? false),
+      ...Object.fromEntries(SURFACE_LANDMARKS.map((row) => [row.landmark, landmarkAtRest(outside?.[row.landmark], row)])),
+      // The Serath Wind Drift must be fully faded and hidden on a fresh
+      // expedition — no mote drifting over the world before the player steps out.
+      windDrift: life ? (!life.dustFront?.visible && (life.dustFrontOpacity ?? 0) === 0) : true,
+      // Vehicles must be parked in their boot spots with no leftover state.
+      roverParked: rover && Math.hypot(rover.x - rover.home.x, rover.z - rover.home.z) < 0.01 && rover.speed === 0 && rover.throttle === 0 && !rover.headlights && !(rover.headlightGroup && rover.headlightGroup.visible) && rover.pitch === 0 && rover.roll === 0,
+      shuttleParked: shuttle && shuttle.landed && !shuttle.docked && !shuttle.autopilot && shuttle.thrust === 0 && shuttle.boostTimer === 0 && shuttle.gearOpen === 1 && !shuttle.cockpit && !shuttle.spotlight && !(shuttle.spotlightGroup && shuttle.spotlightGroup.visible) && shuttle.group.position.distanceTo(shuttle.homePos) < 0.01,
+      rampDeployed: ship && Math.abs(ship.deployed - 1) < 0.001,
+      // The finale must not leave the ship glowing or overdriven.
+      coreBaseline: starship && starship.coreMode === 'CRUISE',
+      moodBaseline: starship && starship.shipMood === 'STANDARD',
+      // The photo ledger must be fresh — the speedrun just captured photos.
+      photoReset: typeof getPhotoCount === 'function' ? getPhotoCount() === 0 : false,
+      photoChip: ui?.photoCount?.textContent === '0 PHOTOS',
+    });
+
+    const SURFACE_RESET_DIRTY_KEYS = [
+      'zones', 'milestones', 'podHoloCycled', 'roverBestSec', 'circuitMedals',
+      'orbBest', 'orbBestStreak', 'mining', 'podHolo', 'circuit',
+      'beacon', 'spire', 'lens', 'hollow', 'windDrift', 'roverParked',
+    ];
+    const CAMPAIGN_RESET_DIRTY_KEYS = [
+      'zones', 'milestones', 'orbBest', 'orbBestStreak', 'synthCalibrated',
+      'hullNodes', 'songs', 'roosts', 'fieldKit', 'gear', 'deposits', 'wardens',
+      'leviathan', 'finale', 'finaleActive', 'harmonicDawn', 'coffeeMug',
+      'orbs', 'echoShards', 'starcatch', 'signalBell', 'spire',
+      'windDrift', 'shuttleParked', 'coreBaseline', 'moodBaseline',
+      'photoReset', 'photoChip',
+    ];
+
+    const assertExpeditionReset = (label, requiredDirtyKeys) => {
+      if (typeof resetExpedition !== 'function') {
+        record('Reset: New expedition section present', false, 'resetExpedition missing from speedrun context');
+        return;
+      }
+      const before = pristineState();
+      const missingDirty = requiredDirtyKeys.filter((key) => before[key] !== false);
+      resetExpedition();
+      const after = pristineState();
+      const failed = Object.entries(after).filter(([, ok]) => !ok).map(([key]) => key);
+      const detail = [
+        missingDirty.length ? `pre-reset already pristine: ${missingDirty.join(', ')}` : '',
+        failed.length ? `post-reset: ${failed.join(', ')}` : '',
+      ].filter(Boolean).join(' · ');
+      record(
+        label,
+        missingDirty.length === 0 && failed.length === 0,
+        detail || `dirty(${requiredDirtyKeys.length}) -> pristine`,
+      );
+    };
+
     if (runWorld) {
     for (const row of SURFACE_LANDMARKS) {
       if (!row.wired) continue;
@@ -2305,7 +2385,11 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
     // Pod Holo Table
     await walkRoute('Walk: Pod -> Holo Table', [[POD.cx + 2.2, POD.cz]], { expectZone: 'pod' });
     const holoBefore = life.podHolo.name;
-    await interactWith('podHolo', { expectCue: 'holo', verify: () => life.podHolo.name !== holoBefore || 'holo mode did not change' });
+    await interactWith('podHolo', {
+      expectCue: 'holo',
+      verify: () => (life.podHolo.name !== holoBefore && codex.podHoloCycled)
+        || (life.podHolo.name === holoBefore ? 'holo mode did not change' : 'podHoloCycled flag not recorded'),
+    });
 
     // Pod Transit Pad (step right onto pad center & verify walking off works too)
     await walkRoute('Walk: Pod -> Orbital Transit Pad', [[pod.pad.x, pod.pad.z]], { expectZone: 'pod', tol: 0.25 });
@@ -2905,7 +2989,11 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
       campOrb.group.position.copy(campOrb.hoop).add(new THREE.Vector3(0.4, 0, 0.4));
       campOrb.vel.set(-4.5, 0.6, -4.5);
       for (let i = 0; i < 8; i++) simStep(0.03);
-      record('Toy: Camp Grav-Orb scores through holo-hoop', codex.orbScore > campScoreBefore && campOrb.streak >= 1, `score=${campScoreBefore}->${codex.orbScore} streak=${campOrb.streak}`);
+      record(
+        'Toy: Camp Grav-Orb scores through holo-hoop',
+        codex.orbScore > campScoreBefore && campOrb.streak >= 1 && codex.milestones.has('orb'),
+        `score=${campScoreBefore}->${codex.orbScore} streak=${campOrb.streak} milestone=${codex.milestones.has('orb')}`,
+      );
       // The camp hoop must clear the camp equipment and sit above the terrain
       record(
         'Toy: Camp Grav-Orb hoop sits clear of the rig and above the ground',
@@ -3124,6 +3212,32 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           verify: () => ctx.biomes._wreckLooted || 'KSS Albatross salvage pod did not claim',
         });
       }
+    }
+
+    // Prove every progression flag/milestone seeded by the isolated campaign shard
+    // is genuinely earned by natural Phase 1 surface interactions.
+    const naturalFrontierCount = FRONTIER_MILESTONES.filter((key) => codex.milestones.has(key)).length;
+    const missingNaturalProgress = [
+      !codex.podHoloCycled && 'podHoloCycled',
+      codex.crystalTypes.size < 3 && `crystalTypes=${codex.crystalTypes.size}`,
+      !codex.milestones.has('mining') && 'mining',
+      !codex.milestones.has('orb') && 'orb',
+      !codex.milestones.has('well') && 'well',
+      naturalFrontierCount < 5 && `frontier=${naturalFrontierCount}`,
+    ].filter(Boolean);
+    record(
+      'Progression: natural surface interactions earn all campaign-seeded milestones',
+      missingNaturalProgress.length === 0,
+      missingNaturalProgress.length
+        ? `missing: ${missingNaturalProgress.join(', ')}`
+        : `podHoloCycled · species=${codex.crystalTypes.size} · mining/orb/well · frontier=${naturalFrontierCount}/${FRONTIER_MILESTONES.length}`,
+    );
+
+    // When surface runs in its own shard, prove every surface-exercised dirty state
+    // (Pod hologram, mining rig, Rover Circuit/best/medals, Rover pose, persistent
+    // landmarks, wind drift) is genuinely dirty and torn down by resetExpedition().
+    if (!runCampaign) {
+      assertExpeditionReset('Reset: New expedition tears down surface state', SURFACE_RESET_DIRTY_KEYS);
     }
     }
 
@@ -4359,66 +4473,12 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
     }
 
     // New expedition must fully tear down toy/life state — the exact path the
-    // menu's "New expedition" and the panel's "Reset All" use. The mid-run state
-    // is deliberately dirty (everything was exercised above), so a pristine
-    // post-reset state proves the path actually did all of this:
-    if (typeof resetExpedition === 'function') {
-      const pristineState = () => ({
-        zones: codex.zones.size === 0,
-        milestones: codex.milestones.size === 0,
-        roverBestSec: codex.roverBestSec === null,
-        circuitMedals: codex.circuitMedals.size === 0,
-        orbBest: codex.orbBest === 0,
-        orbBestStreak: codex.orbBestStreak === 0,
-        synthCalibrated: !codex.synthCalibrated,
-        hullNodes: codex.hullNodes.size === 0,
-        songs: codex.songs.size === 0,
-        roosts: codex.roosts.size === 0 && !codex.logs.has('canopy'),
-        fieldKit: codex.gear.size === 0 && codex.upgrades.size === 0 && codex.caches.size === 0 && Object.keys(codex.pack).length === 0,
-        gear: !gear?.tool && gear?.caches.every((c) => !c.isOpen) && controls.jetBurn === 3.6,
-        deposits: deposits?.pristine,
-        wardens: wardens?.pristine,
-        leviathan: leviathan?.state === 'far' && getSun() === settings.sun,
-        finale: !finale?.active,
-        finaleActive: !sound?.finaleActive,
-        harmonicDawn: !starship?.harmonicDawn,
-        coffeeMug: !life?.coffeeMug.visible,
-        mining: !life?.miningActive && !life?.miningRig.laser.visible,
-        podHolo: life?.podHolo?.name === 'SERATH MESA TOPOGRAPHY',
-        circuit: !circuit?.active && circuit?.nextIndex === 0 && circuit?.elapsed === 0 && circuit?.bestSec === null,
-        synth: synth?.mode === 'free' && synth?.round === 0 && synth?.inputSeq.length === 0,
-        orbs: orbs?.orbs.every((o) => o.group.position.distanceTo(o.home) <= 0.01 && o.scoreCooldown === 0 && !o.burstMesh.visible),
-        echoShards: codex.echoShards.size === 0 && (echoShards?.collectedCount === 0) && echoShards.shards.every((s) => s.group.visible),
-        starcatch: codex.starCatches.size === 0 && (life?.cosmicSky?.etchCount() ?? 0) === 0,
-        signalBell: codex.resonance.size === 0 && (bell?.pristine ?? false),
-        ...Object.fromEntries(SURFACE_LANDMARKS.map((row) => [row.landmark, landmarkAtRest(outside?.[row.landmark], row)])),
-        // The Serath Wind Drift must be fully faded and hidden on a fresh
-        // expedition — no mote drifting over the world before the player steps out.
-        windDrift: life ? (!life.dustFront?.visible && (life.dustFrontOpacity ?? 0) === 0) : true,
-        // Vehicles must be parked in their boot spots with no leftover state.
-        roverParked: rover && Math.hypot(rover.x - rover.home.x, rover.z - rover.home.z) < 0.01 && rover.speed === 0 && rover.throttle === 0 && !rover.headlights && !(rover.headlightGroup && rover.headlightGroup.visible) && rover.pitch === 0 && rover.roll === 0,
-        shuttleParked: shuttle && shuttle.landed && !shuttle.docked && !shuttle.autopilot && shuttle.thrust === 0 && shuttle.boostTimer === 0 && shuttle.gearOpen === 1 && !shuttle.cockpit && !shuttle.spotlight && !(shuttle.spotlightGroup && shuttle.spotlightGroup.visible) && shuttle.group.position.distanceTo(shuttle.homePos) < 0.01,
-        rampDeployed: ship && Math.abs(ship.deployed - 1) < 0.001,
-        // The finale must not leave the ship glowing or overdriven.
-        coreBaseline: starship && starship.coreMode === 'CRUISE',
-        moodBaseline: starship && starship.shipMood === 'STANDARD',
-        // The photo ledger must be fresh — the speedrun just captured photos.
-        photoReset: typeof getPhotoCount === 'function' ? getPhotoCount() === 0 : false,
-        photoChip: ui?.photoCount?.textContent === '0 PHOTOS',
-      });
-      const before = pristineState();
-      const hadDirtyState = Object.values(before).some((ok) => !ok);
-      resetExpedition();
-      const after = pristineState();
-      const failed = Object.entries(after).filter(([, ok]) => !ok).map(([key]) => key);
-      record(
-        'Reset: New expedition tears down pristine state',
-        failed.length === 0 && hadDirtyState,
-        failed.length ? `post-reset: ${failed.join(', ')}` : hadDirtyState ? 'torn down: codex/finale/toys/life' : 'already pristine (nothing to reset!)',
-      );
-    } else {
-      record('Reset: New expedition section present', false, 'resetExpedition missing from speedrun context');
-    }
+    // menu's "New expedition" and the panel's "Reset All" use. Prove every
+    // exercised dirty precondition before reset and full pristine state after.
+    assertExpeditionReset(
+      'Reset: New expedition tears down pristine state',
+      runSurface ? [...new Set([...SURFACE_RESET_DIRTY_KEYS, ...CAMPAIGN_RESET_DIRTY_KEYS])] : CAMPAIGN_RESET_DIRTY_KEYS,
+    );
     }
 
     if (runSurface) {
