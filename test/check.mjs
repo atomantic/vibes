@@ -1794,4 +1794,177 @@ await withFixture(
   }
 }
 
+// Batched `await Promise.all([ ... ])` dynamic import resolution and dead-export reporting.
+await withFixture(
+  {
+    'src/alpha.js': 'export const a = 1;\nexport const deadA = 2;\n',
+    'src/beta.js': 'export const b = 3;\nexport const bRenamed = 4;\nexport const deadB = 5;\n',
+    'test/consumer.mjs': [
+      'export async function load() {',
+      '  const [',
+      '    { a },',
+      '    { b, bRenamed: renamed },',
+      '  ] = await Promise.all([',
+      "    import('../src/alpha.js'),",
+      "    import('../src/beta.js'),",
+      '  ]);',
+      '  return a + b + renamed;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 2, `expected 2 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/alpha.js') && e.includes('unreferenced export "deadA"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/beta.js') && e.includes('unreferenced export "deadB"')), errs.join('\n'));
+  },
+);
+
+// Batched `Promise.all([ ... ]).then(([ ... ]) => ...)` dynamic import resolution and dead-export reporting.
+await withFixture(
+  {
+    'src/one.js': 'export const first = 1;\nexport const unusedOne = 2;\n',
+    'src/two.js': 'export const second = 3;\nexport const unusedTwo = 4;\n',
+    'test/consumer.mjs': [
+      'export function load() {',
+      '  return Promise.all([',
+      "    import('../src/one.js'),",
+      "    import('../src/two.js'),",
+      '  ]).then(async ([{ first }, { second: s }]) => first + s);',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 2, `expected 2 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/one.js') && e.includes('unreferenced export "unusedOne"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/two.js') && e.includes('unreferenced export "unusedTwo"')), errs.join('\n'));
+  },
+);
+
+// `Promise.all` elements with missing, non-object, empty, rest, computed, or spread-shifted slots
+// must fall back conservatively to wildcard (0 errors).
+await withFixture(
+  {
+    'src/missingSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/nonObjSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/emptySlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/restSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/computedSlot.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/spreadArgs.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/arrayRest.js': 'export const a = 1;\nexport const b = 2;\n',
+    'test/consumer.mjs': [
+      'export async function load(extra) {',
+      '  const [ns, {}, { a, ...rest }, { ["a"]: c }] = await Promise.all([',
+      "    import('../src/nonObjSlot.js'),",
+      "    import('../src/emptySlot.js'),",
+      "    import('../src/restSlot.js'),",
+      "    import('../src/computedSlot.js'),",
+      "    import('../src/missingSlot.js'),",
+      '  ]);',
+      '  const [{ a: sa }] = await Promise.all([...extra, import("../src/spreadArgs.js")]);',
+      '  const [...all] = await Promise.all([import("../src/arrayRest.js")]);',
+      '  return [ns, a, rest, c, sa, all];',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for conservative Promise.all fallbacks, got:\n${errs.join('\n')}`);
+  },
+);
+
+// Variable-bound dynamic imports (`const|let|var mod = await import(...)`) with dot access,
+// optional chaining, and destructuring assignments report dead exports accurately.
+await withFixture(
+  {
+    'src/dotMod.js': 'export const used = 1;\nexport const optUsed = 2;\nexport const deadDot = 3;\n',
+    'src/destrDecl.js': 'export const alpha = 1;\nexport const deadDecl = 2;\n',
+    'src/destrAssign.js': 'export const beta = 1;\nexport const gamma = 2;\nexport const deadAssign = 3;\n',
+    'src/varHoisted.js': 'export const hoisted = 1;\nexport const deadVar = 2;\n',
+    'test/consumer.mjs': [
+      'let beta, gamma;',
+      'export async function run(cond) {',
+      "  const m = await import('../src/dotMod.js');",
+      '  const x = m.used + (m?.optUsed ?? 0);',
+      "  let d = await import('../src/destrDecl.js');",
+      '  const { alpha } = d;',
+      "  const a = await import('../src/destrAssign.js');",
+      '  ({ beta, gamma } = a);',
+      '  if (cond) {',
+      "    var v = await import('../src/varHoisted.js');",
+      '  }',
+      '  return x + alpha + beta + gamma + v.hoisted;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 4, `expected 4 unreferenced export errors, got:\n${errs.join('\n')}`);
+    assert.ok(errs.some((e) => e.includes('src/dotMod.js') && e.includes('unreferenced export "deadDot"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/destrDecl.js') && e.includes('unreferenced export "deadDecl"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/destrAssign.js') && e.includes('unreferenced export "deadAssign"')), errs.join('\n'));
+    assert.ok(errs.some((e) => e.includes('src/varHoisted.js') && e.includes('unreferenced export "deadVar"')), errs.join('\n'));
+  },
+);
+
+// Variable-bound dynamic imports whose namespace escapes (reassigned, passed as argument,
+// returned, spread, bracket-accessed, shadowed, or exported) fall back to wildcard (0 errors).
+await withFixture(
+  {
+    'src/passed.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/returned.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/spreadVar.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/bracketVar.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/reassigned.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/shadowed.js': 'export const a = 1;\nexport const b = 2;\n',
+    'src/exportedVar.js': 'export const a = 1;\nexport const b = 2;\n',
+    'test/consumer.mjs': [
+      'function inspect(ns) { return Object.values(ns); }',
+      "export const exportedNs = await import('../src/exportedVar.js');",
+      'export async function run(other) {',
+      "  const passed = await import('../src/passed.js');",
+      '  inspect(passed);',
+      "  const spreadMod = await import('../src/spreadVar.js');",
+      '  const copy = { ...spreadMod };',
+      "  const bracketMod = await import('../src/bracketVar.js');",
+      "  const val = bracketMod['a'];",
+      "  let reassigned = await import('../src/reassigned.js');",
+      '  reassigned = other;',
+      "  const shadowed = await import('../src/shadowed.js');",
+      '  const inner = (shadowed) => shadowed.a;',
+      "  const ret = await import('../src/returned.js');",
+      '  return { copy, val, reassigned, inner: inner(shadowed), ret };',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.deepEqual(errs, [], `expected 0 errors for escaped variable namespaces, got:\n${errs.join('\n')}`);
+  },
+);
+
+// Pass-through `.then(() => import(...)).then((m) => m.used())` chains resolve named exports.
+await withFixture(
+  {
+    'src/chained.js': 'export function used() { return 1; }\nexport function unused() { return 2; }\n',
+    'test/consumer.mjs': [
+      'export function run(ready) {',
+      "  return ready().then(() => import('../src/chained.js')).then((m) => m.used());",
+      '}',
+      '',
+    ].join('\n'),
+  },
+  ({ root, paths }) => {
+    const errs = checkEsModules(paths, {}, { root });
+    assert.equal(errs.length, 1, `expected 1 unreferenced export error, got:\n${errs.join('\n')}`);
+    assert.ok(errs[0].includes('src/chained.js') && errs[0].includes('unreferenced export "unused"'), errs[0]);
+  },
+);
+
 console.log('check.mjs static checker tests ok');
