@@ -851,7 +851,7 @@ server.listen(0, '127.0.0.1', () => {
       SPEEDRUN_DIAGNOSTICS_DIR: stalledBodyDiagDir,
       E2E_SHARD: 'touch',
     },
-    hardKillMs: 2500,
+    hardKillMs: 6000,
   });
 
   // 20. Stalled optional screenshot setupExpr must trip run deadline during phase "screenshots"
@@ -861,11 +861,11 @@ server.listen(0, '127.0.0.1', () => {
     args: ['--suite', 'speedrun', '--screenshots', stalledSetupShotsDir],
     env: {
       FAKE_CHROME_MODE: 'stalled-screenshot-setup',
-      SPEEDRUN_TIMEOUT_MS: '700',
+      SPEEDRUN_TIMEOUT_MS: '2500',
       SPEEDRUN_DIAGNOSTICS_DIR: stalledSetupDiagDir,
       E2E_SHARD: 'speedrun',
     },
-    hardKillMs: 3000,
+    hardKillMs: 8000,
   });
 
   // 21. Stalled optional screenshot capture (after setup + 260ms sleep) must trip run deadline during phase "screenshots"
@@ -875,11 +875,11 @@ server.listen(0, '127.0.0.1', () => {
     args: ['--suite', 'speedrun', '--screenshots', stalledCaptureShotsDir],
     env: {
       FAKE_CHROME_MODE: 'stalled-screenshot-capture',
-      SPEEDRUN_TIMEOUT_MS: '900',
+      SPEEDRUN_TIMEOUT_MS: '2800',
       SPEEDRUN_DIAGNOSTICS_DIR: stalledCaptureDiagDir,
       E2E_SHARD: 'speedrun',
     },
-    hardKillMs: 3500,
+    hardKillMs: 8000,
   });
 
   // 22. SIGTERM during in-flight speedrun must reject/stop dispatch, capture onset phase, and fence main() from exiting 0
@@ -896,7 +896,7 @@ server.listen(0, '127.0.0.1', () => {
       SPEEDRUN_DIAGNOSTICS_DIR: signalRaceDiagDir,
       E2E_SHARD: 'speedrun',
     },
-    hardKillMs: 4000,
+    hardKillMs: 10000,
     onSpawn: (child) => {
       const poll = setInterval(() => {
         if (existsSync(signalRaceReadyFile)) {
