@@ -363,6 +363,9 @@ function setNodePos(node, x, y, z, t) {
     node.positionX.setValueAtTime(x, t);
     node.positionY.setValueAtTime(y, t);
     node.positionZ.setValueAtTime(z, t);
+  } else if (typeof node.setPosition === 'function') {
+    // Firefox AudioListener still lacks positionX/Y/Z AudioParams (bug 1283029)
+    node.setPosition(x, y, z);
   }
 }
 
@@ -374,6 +377,9 @@ function setListenerOrientation(listener, fx, fy, fz, ux, uy, uz, t) {
     listener.upX.setValueAtTime(ux, t);
     listener.upY.setValueAtTime(uy, t);
     listener.upZ.setValueAtTime(uz, t);
+  } else if (typeof listener.setOrientation === 'function') {
+    // Firefox AudioListener still lacks forwardX/Y/Z and upX/Y/Z AudioParams (bug 1283029)
+    listener.setOrientation(fx, fy, fz, ux, uy, uz);
   }
 }
 

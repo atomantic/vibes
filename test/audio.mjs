@@ -1075,6 +1075,20 @@ const everything = (active) => {
     matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, -5, 1] },
   };
 
+  // Firefox-like standard AudioContext: PannerNode has AudioParams, but
+  // AudioListener only exposes legacy setPosition/setOrientation (bug 1283029).
+  class FirefoxListenerMockCtx extends MockCtx {
+    constructor() {
+      super();
+      const listener = this._node('listener');
+      listener.posCalls = [];
+      listener.oriCalls = [];
+      listener.setPosition = (x, y, z) => listener.posCalls.push([x, y, z]);
+      listener.setOrientation = (fx, fy, fz, ux, uy, uz) => listener.oriCalls.push([fx, fy, fz, ux, uy, uz]);
+      this.listener = listener;
+    }
+  }
+
   class PartialMockCtx extends MockCtx {
     constructor() {
       super();
@@ -1114,7 +1128,32 @@ const everything = (active) => {
       'standard panner updates positionX/Y/Z AudioParams',
     );
 
-    // 2. Partial Web Audio implementation lacking AudioParam spatial setters
+    // 2. Standard unprefixed AudioContext with Firefox-like listener (setPosition/setOrientation)
+    //    and modern PannerNode AudioParams (Mozilla bug 1283029)
+    globalThis.window = { AudioContext: FirefoxListenerMockCtx };
+    const ff = new Sound();
+    ff.unlock();
+    assert.equal(ff.disabled, false, 'Sound initializes with Firefox-like AudioListener');
+    assert.equal(ff.unlocked, true, 'Sound unlocks with Firefox-like AudioListener');
+    assert.ok(ff.ctx instanceof FirefoxListenerMockCtx, 'uses standard unprefixed AudioContext constructor');
+    ff.update({ zone: 'bay', camera: testCam });
+    assert.deepEqual(ff.ctx.listener.posCalls.at(-1), [10, 2, -5], 'listener falls back to setPosition');
+    assert.deepEqual(
+      ff.ctx.listener.oriCalls.at(-1).map((v) => v + 0),
+      [0, 0, -1, 0, 1, 0],
+      'listener falls back to setOrientation',
+    );
+    ff.play('scan', { at: { x: 4, y: 5, z: -6 } });
+    const ffPanner = ff.ctx.nodes.find((n) => n.kind === 'panner');
+    assert.ok(ffPanner, 'spatial cue creates a panner under Firefox-like AudioContext');
+    assert.deepEqual(
+      [ffPanner.positionX.eff, ffPanner.positionY.eff, ffPanner.positionZ.eff],
+      [4, 5, -6],
+      'panner still uses positionX/Y/Z AudioParams when listener uses legacy setters',
+    );
+    assert.equal(warnings.length, 0, 'no warnings emitted for Firefox-like AudioListener');
+
+    // 3. Partial Web Audio implementation lacking both AudioParams and legacy setters
     globalThis.window = { AudioContext: PartialMockCtx };
     const partial = new Sound();
     partial.unlock();
@@ -1123,7 +1162,7 @@ const everything = (active) => {
     partial.play('scan', { at: { x: 1, y: 2, z: 3 } });
     assert.equal(warnings.length, 0, 'partial listener/panner without spatial setters does not throw');
 
-    // 3. Missing AudioContext disables cleanly
+    // 4. Missing AudioContext disables cleanly
     globalThis.window = {};
     const missing = new Sound();
     const missingReasons = [];
@@ -1141,7 +1180,7 @@ const everything = (active) => {
     assert.equal(warnings.length, 1, 'subsequent calls stay silent after disabling');
     assert.equal(missingReasons.length, 1, 'unavailable handler is not re-fired');
 
-    // 4. AudioContext constructor throwing disables cleanly and never retries
+    // 5. AudioContext constructor throwing disables cleanly and never retries
     let attempts = 0;
     globalThis.window = {
       AudioContext: class BrokenCtx {
@@ -1496,7 +1535,39 @@ const everything = (active) => {
   assert.ok(Math.abs(s._nodes.windBus.gain.eff - preFadeWind) < 1e-6, 'next update after fadeWorld restores windBus gain');
   assert.ok(Math.abs(s._nodes.musicBus.gain.eff - preFadeMusic) < 1e-6, 'next update after fadeWorld restores musicBus gain');
 
-  // 7. Lazy ambient voices delta-check bus gain, frequency sweeps, and panner positions,
+  // 7. Firefox-like AudioListener setPosition/setOrientation fallbacks also dirty-check position & orientation
+  const savedWindow = globalThis.window;
+  try {
+    class LegacyListenerDirtyCtx extends MockCtx {
+      constructor() {
+        super();
+        const listener = this._node('listener');
+        listener.posCalls = 0;
+        listener.oriCalls = 0;
+        listener.setPosition = () => { listener.posCalls++; };
+        listener.setOrientation = () => { listener.oriCalls++; };
+        this.listener = listener;
+      }
+    }
+    globalThis.window = { AudioContext: LegacyListenerDirtyCtx };
+    const ff = new Sound();
+    ff.unlock();
+    ff.update({ zone: 'outdoors', camera: cam0 });
+    assert.equal(ff.ctx.listener.posCalls, 1, 'fallback listener sets position on first frame');
+    assert.equal(ff.ctx.listener.oriCalls, 1, 'fallback listener sets orientation on first frame');
+    ff.ctx.currentTime += 1 / 60;
+    ff.update({ zone: 'outdoors', camera: cam0 });
+    assert.equal(ff.ctx.listener.posCalls, 1, 'fallback listener skips redundant setPosition');
+    assert.equal(ff.ctx.listener.oriCalls, 1, 'fallback listener skips redundant setOrientation');
+    ff.ctx.currentTime += 1 / 60;
+    ff.update({ zone: 'outdoors', camera: camMoved });
+    assert.equal(ff.ctx.listener.posCalls, 2, 'fallback listener calls setPosition on translation');
+    assert.equal(ff.ctx.listener.oriCalls, 1, 'fallback listener skips setOrientation on pure translation');
+  } finally {
+    globalThis.window = savedWindow;
+  }
+
+  // 8. Lazy ambient voices delta-check bus gain, frequency sweeps, and panner positions,
   //    and clear cached parameter targets on retirement.
   {
     const lv = fresh();
