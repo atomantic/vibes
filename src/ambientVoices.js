@@ -448,6 +448,7 @@ export function createAmbientVoice(ctx, def, { out, reverb = null, noise = null 
     fresh: true, // until its first audible update has set its params
     silentSince: null,
     gainTarget: undefined,
+    gainTc: undefined,
     paramTargets: new Map(),
   };
 }
@@ -461,6 +462,33 @@ export function retireAmbientVoice(voice) {
   for (const node of voice.nodes) node.disconnect();
   voice.paramTargets?.clear();
   voice.gainTarget = undefined;
+  voice.gainTc = undefined;
+}
+
+export const isOutdoorAudioZone = (zone) => zone === 'outdoors' || zone === 'miningCamp';
+
+// Builds the per-frame dusk sky shimmer and comet hum payloads for Sound.update().
+// Both are derived from sun height and heard only outdoors while not aboard.
+export function buildDuskSkyPayloads({ aboard = false, zone = 'bay', cosmicSky = null, sun = 1 }) {
+  const skyHumPayloads = {};
+  let cometHum = null;
+  if (aboard || !isOutdoorAudioZone(zone) || !cosmicSky) {
+    return { cometHum, skyHumPayloads };
+  }
+  if (cosmicSky.comet && sun < 0.62) {
+    const cs = cosmicSky.cometState?.();
+    if (cs?.active && cs.fade > 0.05) {
+      cometHum = { active: true, fade: cs.fade };
+    }
+  }
+  if (Array.isArray(cosmicSky.skyHums)) {
+    for (const { key, humKey, duskStart, duskSpan } of cosmicSky.skyHums) {
+      if (cosmicSky[key] && sun < duskStart) {
+        skyHumPayloads[humKey] = { active: true, fade: clamp((duskStart - sun) / duskSpan, 0, 1) };
+      }
+    }
+  }
+  return { cometHum, skyHumPayloads };
 }
 
 const VOICE_PARAM_EPS = 0.05;

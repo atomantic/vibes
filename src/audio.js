@@ -914,8 +914,9 @@ export class Sound {
         this._voices.set(def.id, v);
       }
       v.silentSince = null;
-      if (v.gainTarget === undefined || Math.abs(target - v.gainTarget) > PARAM_TARGET_EPS) {
+      if (v.gainTarget === undefined || v.gainTc !== def.gainTc || Math.abs(target - v.gainTarget) > PARAM_TARGET_EPS) {
         v.gainTarget = target;
+        v.gainTc = def.gainTc;
         v.bus.gain.setTargetAtTime(target, now, def.gainTc); // always glide: a jump would click
       }
       return v;
@@ -925,8 +926,9 @@ export class Sound {
   }
 
   _silenceVoice(v, now, tc) {
-    if (v.gainTarget !== 0) {
+    if (v.gainTarget !== 0 || v.gainTc !== tc) {
       v.gainTarget = 0;
+      v.gainTc = tc;
       v.bus.gain.setTargetAtTime(0, now, tc);
     }
     if (v.silentSince === null) v.silentSince = now;
