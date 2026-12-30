@@ -379,6 +379,96 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     await tick(10);
     await tap(await button('jumpBtn', ['EXIT']));
     check('EXIT leaves the rover', await until(`a.controls.mode === 'walk'`, 15), JSON.stringify(await player()));
+
+    // --- Active Build HUD + Scrap coarse-pointer viewport hitbox checks (short landscape & portrait)
+    await game(`
+      const hud = document.getElementById('buildHud');
+      const scrapBtn = document.getElementById('buildScrapBtn');
+      const scrapLabel = document.getElementById('buildScrapLabel');
+      window.__buildHudPrev = {
+        hudHidden: hud.hidden,
+        scrapHidden: scrapBtn.hidden,
+        scrapText: scrapLabel.textContent,
+      };
+      hud.hidden = false;
+      scrapBtn.hidden = false;
+      scrapLabel.textContent = 'SCRAP HEX-PLATE DECK';
+    `);
+    try {
+      for (const [width, height] of [
+        [844, 390], [667, 375], [568, 320],
+        [390, 430], [360, 640], [390, 844],
+      ]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+        await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await frame();
+        const layout = await game(`
+          const rectOf = (el) => {
+            if (!el || el.hidden) return null;
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return null;
+            return { left: +r.left.toFixed(1), top: +r.top.toFixed(1), right: +r.right.toFixed(1), bottom: +r.bottom.toFixed(1), width: +r.width.toFixed(1), height: +r.height.toFixed(1) };
+          };
+          const overlaps = (x, y) => Boolean(x && y && x.left < y.right && x.right > y.left && x.top < y.bottom && x.bottom > y.top);
+          const cx = innerWidth / 2, cy = innerHeight / 2;
+          const centerHit = document.elementFromPoint(cx, cy);
+          const buildHud = rectOf(document.getElementById('buildHud'));
+          const touchCluster = rectOf(document.getElementById('touchCluster'));
+          const touchUtility = rectOf(document.getElementById('touchUtility'));
+          const toolbelt = rectOf(document.getElementById('toolbelt'));
+          const reticle = rectOf(document.getElementById('reticle'));
+          const checkButtons = (selector) => [...document.querySelectorAll(selector)].map((b) => {
+            const r = b.getBoundingClientRect();
+            const bx = r.left + r.width / 2, by = r.top + r.height / 2;
+            const hit = document.elementFromPoint(bx, by);
+            return {
+              id: b.id,
+              w: +r.width.toFixed(1),
+              h: +r.height.toFixed(1),
+              inViewport: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5,
+              hittable: Boolean(hit && b.contains(hit)),
+            };
+          });
+          const buildBtns = checkButtons('#buildHud .build-btn:not([hidden])');
+          const clusterBtns = checkButtons('#touchCluster .touch-btn:not([hidden])');
+          return {
+            coarse: matchMedia('(pointer: coarse)').matches,
+            centerUnobstructed: centerHit === a.renderer.domElement,
+            centerHit: centerHit?.id || centerHit?.className || centerHit?.tagName || null,
+            buildHud,
+            touchCluster,
+            touchUtility,
+            toolbelt,
+            reticle,
+            overlaps: {
+              buildHud_vs_reticle: overlaps(buildHud, reticle),
+              buildHud_vs_touchCluster: overlaps(buildHud, touchCluster),
+              buildHud_vs_touchUtility: overlaps(buildHud, touchUtility),
+              buildHud_vs_toolbelt: overlaps(buildHud, toolbelt),
+              toolbelt_vs_touchCluster: overlaps(toolbelt, touchCluster),
+            },
+            buildBtns,
+            clusterBtns,
+            targetsOk: buildBtns.length === 6 && clusterBtns.length > 0
+              && [...buildBtns, ...clusterBtns].every((b) => b.w >= 44 && b.h >= 44 && b.inViewport && b.hittable),
+          };
+        `);
+        const noOverlap = !Object.values(layout.overlaps).some(Boolean);
+        check(`Build HUD + touch hitboxes clear reticle and controls at ${width}×${height}`,
+          layout.coarse && layout.centerUnobstructed && noOverlap && layout.targetsOk,
+          JSON.stringify(layout));
+      }
+    } finally {
+      await game(`
+        const prev = window.__buildHudPrev;
+        if (prev) {
+          document.getElementById('buildHud').hidden = prev.hudHidden;
+          document.getElementById('buildScrapBtn').hidden = prev.scrapHidden;
+          document.getElementById('buildScrapLabel').textContent = prev.scrapText;
+          delete window.__buildHudPrev;
+        }
+      `).catch(() => {});
+    }
   } catch (err) {
     check('completed', false, err?.message || String(err));
   } finally {

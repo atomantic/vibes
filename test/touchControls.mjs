@@ -345,7 +345,8 @@ assert.match(css, /\.touch-pill\s*\{[^}]*min-height:\s*44px/, 'coarse touch-pill
 assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.mc-toggle,\s*\.mc-link\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px/, 'coarse .mc-toggle and .mc-link must be >= 44x44px');
 assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.build-btn\s*\{[^}]*min-height:\s*44px/, 'coarse .build-btn must be >= 44px tall');
 assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*\{[^@]*\.hud-dismiss::after\s*\{[^}]*inset:\s*-11px/, 'coarse .hud-dismiss::after must expand hit area to 44x44px');
-assert.doesNotMatch(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{[^}]*\.build-hud\s*\{[^}]*bottom:\s*max\(8px/, 'short landscape .build-hud must not drop to bottom: 8px');
-assert.match(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(70px,\s*calc\(env\(safe-area-inset-bottom\)\s*\+\s*70px\)\)[^}]*max-width:/, 'short landscape .build-hud must lift above bottom controls and constrain max-width');
+assert.doesNotMatch(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*\{/, 'short-height .build-hud rule must be scoped to orientation: landscape so portrait is not crushed');
+assert.match(css, /@media\s*\(max-width:\s*900px\)\s*and\s*\(max-height:\s*460px\)\s*and\s*\(orientation:\s*landscape\)\s*\{[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(66px,\s*calc\(env\(safe-area-inset-bottom\)\s*\+\s*66px\)\)[^}]*max-width:\s*min\(calc\(100vw\s*-\s*154px/, 'short landscape .build-hud must lift above bottom controls and clear .touch-cluster without wrapping into the reticle');
+assert.match(css, /@media\s*\(pointer:\s*coarse\)\s*and\s*\(orientation:\s*portrait\)\s*and\s*\(max-height:\s*520px\)\s*\{[\s\S]*?\.touch-cluster\s*\{[^}]*48px[\s\S]*?\.build-hud\s*\{[^}]*bottom:\s*max\(120px/, 'short portrait coarse layout must reflow .touch-cluster and .build-hud with >= 44px targets');
 
 console.log('touchControls: all thumb cluster, utility strip, camBtn, held-release, and mobile HUD checks passed');
