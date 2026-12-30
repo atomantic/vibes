@@ -19,8 +19,8 @@ export const MODAL_CLOSE_GLYPHS = [
 ];
 
 const HUB_PASSTHROUGH_KEYS = new Set([
-  'KeyU', 'KeyI', 'KeyY',
-  'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6',
+  'KeyU', 'KeyI', 'KeyY', 'KeyN',
+  'Digit1', 'Digit2', 'Digit3', 'Digit4',
 ]);
 
 // Declarative specifications in keyboard priority order.
@@ -43,10 +43,10 @@ export const OVERLAY_SPECS = {
   },
   mapModal: {
     id: 'mapModal',
-    selector: '#mapCanvas, button',
+    selector: '#mapCanvas, #galaxyCanvas, button',
     closeBtn: CLOSE_BTN,
-    initialFocus: (root) => root?.querySelector?.('#mapCanvas') ?? null,
-    isCloseKey: (e) => e.code === 'KeyN' && !e.repeat,
+    initialFocus: (root) => root?.querySelector?.('.map-pane:not([hidden]) canvas') ?? null,
+    isCloseKey: () => false,
     allowShortcut: () => false,
   },
   packModal: {

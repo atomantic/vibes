@@ -439,7 +439,9 @@ process.on('exit', () => clearStorage());
   assert.match(html, /id="codexBody"[^>]*role="tabpanel"[^>]*aria-labelledby="codexTabMissions"/, 'panel labelled by default tab');
   assert.match(ui, /setAttribute\('aria-selected'/, 'setCodexTab keeps aria-selected in sync');
   assert.match(ui, /setAttribute\('aria-labelledby', btn\.id\)/, 'setCodexTab keeps panel labelledby in sync');
-  assert.match(ui, /'ArrowRight'[\s\S]*'ArrowLeft'[\s\S]*'Home'[\s\S]*'End'/, 'arrow/Home/End keyboard handler');
+  assert.match(ui, /bindTabs\(document\.querySelector\('\.codex-tabs'\), '\.codex-tab'/, 'Codex uses shared tab binding');
+  const focusTrap = readFileSync(new URL('../src/focusTrap.js', import.meta.url), 'utf8');
+  assert.match(focusTrap, /'ArrowRight'[\s\S]*'ArrowLeft'[\s\S]*'Home'[\s\S]*'End'/, 'shared arrow/Home/End keyboard handler');
 }
 
 // --- reload(): adopt another tab's stored codex -----------------------------

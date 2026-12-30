@@ -653,7 +653,8 @@ function handleRuntimeEvaluate(expr) {
         value: JSON.stringify({
           arrived: true,
           home: true,
-          tab: 'galaxy',
+          mapOpen: true,
+          mapMode: 'galaxy',
           flashes: [
             'Return to Serath first · press Y for the Galaxy map',
             'Return to Serath first · press Y for the Galaxy map',

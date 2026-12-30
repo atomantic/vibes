@@ -89,43 +89,34 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
   return e;
 }
 
-// 3. #galaxyCanvas and #mapCanvas appear in gamepad traversal lists and CLOSE_BTN orders close buttons last.
+// 3. The map's active pane exposes both canvas types, keeps close last, and
+//    supports actual controller navigation/Enter without the removed Hub tab.
 {
   const panelClose = makeEl('panelClose', { cls: ['modal-close-btn', 'hub-close-btn'] });
-  const tabGalaxy = makeEl('hubTabGalaxy', { cls: ['hub-tab', 'active'] });
-  const galaxyCanvas = makeEl('galaxyCanvas', { tag: 'CANVAS', attrs: { tabindex: '0', role: 'application' } });
-  const zoomBtn = makeEl('galZoomIn');
+  const hubTab = makeEl('hubTabWorld', { cls: ['hub-tab', 'active'] });
   const panel = {
-    id: 'panel',
-    hidden: false,
+    id: 'panel', hidden: true,
     querySelectorAll: (sel) => {
       assert.equal(sel, TRAP_FOCUSABLE, 'panel traversal uses canonical FOCUSABLE');
-      return [panelClose, tabGalaxy, galaxyCanvas, zoomBtn];
+      return [panelClose, hubTab];
     },
   };
-  const panelItems = getOverlayFocusables(panel, 'panel');
-  assert.deepEqual(
-    panelItems.map((el) => el.id),
-    ['hubTabGalaxy', 'galaxyCanvas', 'galZoomIn', 'panelClose'],
-    'panel traversal includes #galaxyCanvas and places #panelClose last',
-  );
+  assert.deepEqual(getOverlayFocusables(panel, 'panel').map((el) => el.id), ['hubTabWorld', 'panelClose']);
 
   const mapClose = makeEl('mapClose', { cls: ['modal-close-btn'] });
   const mapCanvas = makeEl('mapCanvas', { tag: 'CANVAS', attrs: { tabindex: '0', role: 'application' } });
+  const galaxyCanvas = makeEl('galaxyCanvas', { tag: 'CANVAS', attrs: { tabindex: '0', role: 'application' } });
+  const tabGalaxy = makeEl('mapTabGalaxy', { cls: ['map-mode-tab', 'active'] });
   const trailBtn = makeEl('trailToggle');
+  const zoomBtn = makeEl('galZoomIn');
   const mapModal = {
-    id: 'mapModal',
-    hidden: false,
-    querySelectorAll: () => [mapClose, mapCanvas, trailBtn],
+    id: 'mapModal', hidden: false,
+    querySelectorAll: () => [mapClose, mapCanvas, galaxyCanvas, trailBtn, zoomBtn, tabGalaxy],
+    querySelector: () => null,
   };
-  const mapItems = getOverlayFocusables(mapModal, 'mapModal');
-  assert.deepEqual(
-    mapItems.map((el) => el.id),
-    ['mapCanvas', 'trailToggle', 'mapClose'],
-    'mapModal traversal includes #mapCanvas and places #mapClose last',
-  );
+  assert.deepEqual(getOverlayFocusables(mapModal, 'mapModal').map((el) => el.id),
+    ['mapCanvas', 'galaxyCanvas', 'trailToggle', 'galZoomIn', 'mapTabGalaxy', 'mapClose']);
 
-  // Verify GamepadInput._panel() can focus #galaxyCanvas and activate it with A (button 0).
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -137,27 +128,23 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     globalThis.window = { addEventListener() {} };
     globalThis.document = {
       activeElement: tabGalaxy,
-      querySelector: () => null,
+      querySelector: (sel) => sel === '.codex-modal:not([hidden])' ? mapModal : null,
       body: { classList: { contains: () => false } },
     };
-    panel.contains = (el) => [panelClose, tabGalaxy, galaxyCanvas, zoomBtn].includes(el);
+    mapModal.querySelectorAll = () => [mapClose, tabGalaxy, galaxyCanvas, zoomBtn];
     const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
     const pad = { index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons };
     Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => [pad] }, configurable: true });
     const gp = new GamepadInput({
       controls: { pad: null, mode: 'walk', _look() {} },
       menu: { open: false },
-      ui: { panel, hubTab: 'galaxy', hasOpenModal: () => true, togglePanel() {}, flash() {}, handlers: { onGalaxyStep() {} } },
-      onPause() {},
-      onActive() {},
-      arcade: null,
+      ui: { panel, mapMode: 'galaxy', hasOpenModal: () => true, handlers: { onGalaxyStep() {} } },
+      onPause() {}, onActive() {}, arcade: null,
     });
     gp.update(0.016);
-    // D-pad down moves from hubTabGalaxy to #galaxyCanvas
     buttons[13].pressed = true; gp.update(0.016);
     buttons[13].pressed = false; gp.update(0.016);
-    assert.equal(globalThis.document.activeElement, galaxyCanvas, 'Gamepad D-pad reaches #galaxyCanvas in Command Hub');
-    // A (button 0) dispatches Enter keydown on #galaxyCanvas
+    assert.equal(globalThis.document.activeElement, galaxyCanvas, 'Gamepad D-pad reaches #galaxyCanvas in map modal');
     buttons[0].pressed = true; gp.update(0.016);
     buttons[0].pressed = false; gp.update(0.016);
     assert.equal(galaxyCanvas.events.at(-1)?.code, 'Enter', 'Gamepad A activates #galaxyCanvas with Enter');
@@ -171,7 +158,7 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
 }
 
 // 4. Overlay registry Escape handling calls e.preventDefault() for every overlay,
-//    and guards Command Hub hotkeys (1-6, U, I, Y) while #galaxyCanvas holds focus.
+//    and guards Command Hub hotkeys (1-4, U, I, N, Y) while #galaxyCanvas holds focus.
 {
   const prevDoc = globalThis.document;
   try {
@@ -201,11 +188,11 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     }
     assert.deepEqual(closed, OVERLAY_ORDER, 'every registered overlay closed via Escape');
 
-    // Command Hub hotkeys (1-6, U, I, Y): allowed when focus is elsewhere, blocked when #galaxyCanvas is focused.
+    // Command Hub hotkeys (1-4, U, I, N, Y): allowed when focus is elsewhere, blocked when #galaxyCanvas is focused.
     roots.panel.hidden = false;
-    const hubHotkeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'KeyU', 'KeyI', 'KeyY'];
+    const hubHotkeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyU', 'KeyI', 'KeyN', 'KeyY'];
     const galaxyTarget = { id: 'galaxyCanvas' };
-    const tabTarget = { id: 'hubTabGalaxy' };
+    const tabTarget = { id: 'hubTabWorld' };
     for (const code of hubHotkeys) {
       globalThis.document.activeElement = tabTarget;
       assert.equal(
@@ -219,6 +206,10 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
         true,
         `${code} is skipped while #galaxyCanvas holds focus`,
       );
+    }
+    for (const code of ['Digit5', 'Digit6']) {
+      globalThis.document.activeElement = tabTarget;
+      assert.equal(registry.handleKeydown({ code, target: tabTarget }), true, 'removed hub tab shortcuts stay guarded');
     }
     roots.panel.hidden = true;
   } finally {
@@ -270,7 +261,8 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     focus() { manualFocusCalls++; },
   };
   const mapUi = {
-    mapModal: { hidden: true },
+    mapModal: { hidden: true, querySelectorAll: () => [] },
+    setMapMode: UI.prototype.setMapMode,
     photoMode: false,
     padPrompts: false,
     padProfile: 'xbox',
@@ -279,7 +271,10 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     _notifyModal() {},
     handlers: { onMapOpen() {} },
   };
-  UI.prototype.toggleMap.call(mapUi, true);
+  const prevDoc = globalThis.document;
+  globalThis.document = { activeElement: null };
+  try { UI.prototype.toggleMap.call(mapUi, true); }
+  finally { globalThis.document = prevDoc; }
   assert.equal(setModalCalls.length, 1);
   assert.equal(setModalCalls[0].opts.initial, mapCanvas, 'toggleMap passes #mapCanvas via _setModal({ initial })');
   assert.equal(manualFocusCalls, 0, 'toggleMap does not call canvas.focus() manually after _setModal');

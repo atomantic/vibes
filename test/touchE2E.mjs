@@ -100,45 +100,81 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
     }
     check('the page plays as a touch device', await game('return a.controls.isTouch && !a.ui.hasOpenModal();'));
 
-    await ev(`document.getElementById('hubBtn').click();
-      document.getElementById('hubTabControls').click();`);
-    check('Hub Controls defaults to Touch', await ev(`document.getElementById('hubControlsTab-touch').getAttribute('aria-selected') === 'true'`));
+    await ev(`document.getElementById('pauseBtn').click();`);
+    check('Pause menu exposes five canonical Expedition launchers on touch', await ev(`(() => {
+      const ids = ['pauseMap', 'pausePack', 'pauseCodex', 'pauseSettings', 'pauseSynth'];
+      return ids.every((id) => Boolean(document.getElementById(id)))
+        && !document.getElementById('pauseSkills')
+        && !document.getElementById('pauseGalaxy');
+    })()`));
     for (const [width, height, mobile] of [
       [360, 640, true], [390, 844, true], [WIDTH, HEIGHT, true],
       [1024, 768, false], [1280, 720, false],
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: 5 });
-      for (const mode of ['touch', 'controller', 'keyboard']) {
-        const layout = await ev(`(() => {
-          const tab = document.getElementById('hubControlsTab-${mode}');
-          tab.click();
-          const hub = document.getElementById('hubBody');
-          const keys = [...hub.querySelectorAll('.ctrl-key')];
-          const clipped = keys.filter((key) => {
-            const rect = key.getBoundingClientRect();
-            const card = key.closest('.hub-card').getBoundingClientRect();
-            return rect.width === 0 || rect.left < Math.max(0, card.left)
-              || rect.right > Math.min(document.documentElement.clientWidth, card.right)
-              || key.scrollWidth > key.clientWidth;
-          }).map((key) => key.textContent);
-          const pills = keys.filter((key) => key.matches('kbd'));
-          return {
-            selected: tab.getAttribute('aria-selected') === 'true',
-            overflow: hub.scrollWidth - hub.clientWidth,
-            count: keys.length,
-            clipped,
-            singleLine: pills.length > 0 && pills.every((key) => getComputedStyle(key).whiteSpace === 'nowrap'),
-          };
-        })()`);
-        check(`Hub ${mode} fits at ${width}×${height}`,
-          layout.selected && layout.overflow <= 0 && layout.count > 0 && !layout.clipped.length
-            && (mode !== 'keyboard' || layout.singleLine), JSON.stringify(layout));
-      }
+      const layout = await ev(`(() => {
+        const ctl = document.getElementById('pauseControls');
+        const btn = document.getElementById('pauseControlsBtn');
+        if (btn && getComputedStyle(btn).display !== 'none') btn.click();
+        const rows = ctl ? ctl.querySelectorAll('tbody tr').length : 0;
+        const overflow = ctl ? ctl.scrollWidth - ctl.clientWidth : 0;
+        const back = document.getElementById('pauseControlsBack');
+        if (back && document.getElementById('pauseMenu').classList.contains('show-controls')) back.click();
+        return { rows, overflow };
+      })()`);
+      check(`Pause Controls fits at ${width}×${height}`, layout.rows > 0 && layout.overflow <= 2, JSON.stringify(layout));
     }
-    await ev("document.getElementById('panelClose').click()");
+    await ev("document.getElementById('pauseResume').click()");
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+
+    // A touch player in the starting Bay must be able to reach free play before
+    // the contextual calibration mission or the physical Survey Lab is available.
+    const synthAccess = await game(`
+      document.getElementById('pauseBtn').click();
+      document.getElementById('pauseSynth').click();
+      const opened = !a.ui.synthModal.hidden && !a.menu.pauseOpen;
+      const freePlay = Boolean(document.getElementById('synthCalibrateBtn')) && a.controls.zone !== 'surveyLab';
+      document.getElementById('synthClose').click();
+      // Universal access must not depend on the current mission or calibration.
+      const original = a.codex.synthCalibrated;
+      a.codex.synthCalibrated = true;
+      document.getElementById('pauseBtn').click();
+      document.getElementById('pauseSynth').click();
+      const reopened = !a.ui.synthModal.hidden;
+      document.getElementById('synthClose').click();
+      a.codex.synthCalibrated = original;
+      return {opened, freePlay, reopened};`);
+    check('Pause opens the Crystal Synth anywhere on touch, before and after calibration',
+      synthAccess.opened && synthAccess.freePlay && synthAccess.reopened, JSON.stringify(synthAccess));
+
+    // The Xbox-accessible Hub footer remains the route to Pause and Maps.
+    const hubRoute = await game(`
+      a.ui.openHub('settings');
+      document.getElementById('hubPauseMenuBtn').click();
+      const pause = a.menu.pauseOpen;
+      document.getElementById('pauseMap').click();
+      const map = !a.ui.mapModal.hidden && a.ui.mapMode === 'surface';
+      a.ui.setMapMode('galaxy', {focusContent:true});
+      return {pause,map};`);
+    check('Hub footer leads to Pause and the canonical Maps modal', hubRoute.pause && hubRoute.map, JSON.stringify(hubRoute));
+    await ev('window.__lilac.ensureGalaxyMap().then(() => true)');
+    for (const [width,height] of [[844,390],[1024,600],[1280,720]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:false});
+      const scroll = await game(`
+        a.ui.handlers.onGalaxyOpen();
+        const root=a.ui.mapModal, pane=document.getElementById('mapPaneGalaxy');
+        root.scrollTop=0; pane.scrollTop=0;
+        const paneOwns=pane.scrollHeight>pane.clientHeight, rootOwns=root.scrollHeight>root.clientHeight;
+        for(let i=0;i<10;i++) a.gamepad._modal(()=>false,0,0,1,1/30);
+        return {paneOwns,rootOwns,paneTop:pane.scrollTop,rootTop:root.scrollTop};`);
+      check(`right stick scrolls the visible Galaxy scroll owner at ${width}×${height}`,
+        (scroll.paneOwns && scroll.paneTop>0) || (scroll.rootOwns && scroll.rootTop>0), JSON.stringify(scroll));
+    }
+    await game('a.ui.toggleMap(false);');
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width:WIDTH,height:HEIGHT,deviceScaleFactor:1,mobile:true});
+    await cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:5});
 
     // The blaster locker stands in open ground: room to walk, and a thing to use.
     await ev('window.__lilac.ensureExterior().then(() => true)');

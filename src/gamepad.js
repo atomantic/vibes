@@ -498,14 +498,25 @@ export class GamepadInput {
       return;
     }
     if (!root) return;
-    if (root.id === 'mapModal' && (pressed(4) || pressed(5) || pressed(2))) {
-      const canvas = root.querySelector('#mapCanvas');
-      if (canvas) {
-        const code = pressed(4) ? 'ArrowLeft' : pressed(5) ? 'ArrowRight' : 'Enter';
-        canvas.focus();
-        canvas.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    if (root.id === 'mapModal') {
+      if (this.ui?.mapMode === 'galaxy') {
+        if (pressed(2) || pressed(6) || pressed(7)) {
+          this.ui.handlers.onGalaxyStep?.(pressed(2) ? 0 : pressed(6) ? -1 : 1);
+          return;
+        }
+        if (pressed(4) || pressed(5)) {
+          this.ui.setMapMode?.('surface', { focusContent: true });
+          return;
+        }
+      } else if (pressed(4) || pressed(5) || pressed(2)) {
+        const canvas = root.querySelector('#mapCanvas');
+        if (canvas) {
+          const code = pressed(4) ? 'ArrowLeft' : pressed(5) ? 'ArrowRight' : 'Enter';
+          canvas.focus();
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { code }));
+        }
+        return;
       }
-      return;
     }
     if (root.id === 'packModal' && (pressed(4) || pressed(5))) {
       const tabs = focusables(root, '.pack-body button[data-pack-tab]');
@@ -539,7 +550,11 @@ export class GamepadInput {
     // read focus after navigating, so × / A in the same frame acts on the new highlight
     const focused = current();
     const body = root.querySelector(SCROLLER);
-    const scroller = body && body.scrollHeight <= body.clientHeight ? root : body;
+    // Galaxy moved from the Hub into a dual-mode modal. Its visible pane owns
+    // overflow in a bounded card; short viewports instead scroll the backdrop.
+    const scroller = root.id === 'mapModal'
+      ? findScroller(root, ['.map-pane:not([hidden]) .map-body', '.map-pane:not([hidden])'])
+      : body && body.scrollHeight <= body.clientHeight ? root : body;
     const scroll = ry || (items.length ? 0 : ly);
     if (scroller && scroll) scroller.scrollTop += scroll * 900 * dt;
 
@@ -557,7 +572,7 @@ export class GamepadInput {
       return;
     }
     if (pressed(0)) {
-      if (focused?.id === 'mapCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
+      if (focused?.id === 'mapCanvas' || focused?.id === 'galaxyCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
       else if (focused) activateControl(focused);
       else stepFocus(items, 1);
     }
@@ -586,10 +601,6 @@ export class GamepadInput {
     if (pressed(4) || pressed(5)) {
       this.ui.stepHubTab?.(pressed(4) ? -1 : 1);
       panel.querySelector?.('.hub-tab.active')?.focus?.();
-      return;
-    }
-    if (this.ui.hubTab === 'galaxy' && (pressed(2) || pressed(6) || pressed(7))) {
-      this.ui.handlers.onGalaxyStep(pressed(2) ? 0 : pressed(6) ? -1 : 1);
       return;
     }
     if (ry) {

@@ -537,7 +537,8 @@ async function main() {
           const body = help();
           out.helpFirst = body.firstElementChild.textContent.replace(/\\s+/g, ' ').trim();
           body.querySelector('[data-help-cmd="galaxy"]').click();
-          out.tab = l.ui.hubTab;
+          out.mapOpen = !l.ui.mapModal.hidden;
+          out.mapMode = l.ui.mapMode;
           document.getElementById('galViewSystem').click();
           l.galaxyMap.select('serath-orbit');
           document.getElementById('galWarpBtn').click();
@@ -550,7 +551,7 @@ async function main() {
         returnByValue: true,
       }));
       const away = typeof stranded.result?.value === 'string' ? JSON.parse(stranded.result.value) : null;
-      const strandedOk = Boolean(away?.arrived && away.home && away.tab === 'galaxy') &&
+      const strandedOk = Boolean(away?.arrived && away.home && away.mapOpen && away.mapMode === 'galaxy') &&
         away.flashes.every((t) => t === 'Return to Serath first · press Y for the Galaxy map') &&
         /Vespera Prime.*crystal asteroid.*choose Solis-IV \(Serath\) and jump/.test(away.helpFirst) &&
         away.serathFlash === 'Land or dock the shuttle first';

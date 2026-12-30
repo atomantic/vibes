@@ -150,7 +150,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   const text = (id) => ev(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const store = (key) => ev(`localStorage.getItem(${JSON.stringify(key)})`);
   // Trusted key presses through CDP, so the browser's own Tab handling and focus-visible apply.
-  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], PageUp: [33, 'PageUp'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], Slash: [191, '/'] };
+  const VK = { Tab: [9, 'Tab'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowUp: [38, 'ArrowUp'], ArrowRight: [39, 'ArrowRight'], ArrowDown: [40, 'ArrowDown'], Home: [36, 'Home'], End: [35, 'End'], PageDown: [34, 'PageDown'], PageUp: [33, 'PageUp'], KeyI: [73, 'i'], KeyK: [75, 'k'], KeyH: [72, 'h'], KeyN: [78, 'n'], KeyY: [89, 'y'], Digit1: [49, '1'], Digit2: [50, '2'], Digit3: [51, '3'], Digit4: [52, '4'], Slash: [191, '/'] };
   const key = async (code, { shift = false } = {}) => {
     const [vk, name] = VK[code];
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 };
@@ -619,101 +619,83 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     check(`lifecycle: closing ${modal} returns focus to the world`, !(await visible(modal)) && (await focused()) === 'scene', await focused());
   }
 
-  // Command Hub Controls Input Device switcher: stable tab nodes, roving tabIndex,
-  // Arrow/Home/End keyboard navigation, tabpanel linkage, and focus retention across rerenders.
+  // Command Hub 4-tab layout (1-4 keys), 11 canonical travel destinations, and dual-mode #mapModal.
   await ev(`document.getElementById('scene').focus()`);
   await key('KeyI');
   await waitFor(`!document.getElementById('panel').hidden`, 'Command Hub via I');
-  await click('hubTabControls');
-  const switcherInit = await ev(`(() => {
-    const sw = document.getElementById('hubControlsSwitcher');
-    const body = document.getElementById('hubControlsBody');
-    const tabs = [...sw.querySelectorAll('[role="tab"][data-input-mode]')];
+  const hubState = await ev(`(() => {
+    const tabs = [...document.querySelectorAll('#panel .hub-tab')].map((t) => t.dataset.hubTab);
+    const travels = [...document.querySelectorAll('#hubTravelList [data-travel-dest]')].map((b) => b.dataset.travelDest);
     return {
-      tablist: sw.getAttribute('role') === 'tablist',
-      tabpanel: body.getAttribute('role') === 'tabpanel',
-      labelledBy: body.getAttribute('aria-labelledby'),
-      controls: tabs.every((t) => t.getAttribute('aria-controls') === 'hubControlsBody'),
-      tabIndices: tabs.map((t) => t.tabIndex),
-      selected: tabs.map((t) => t.getAttribute('aria-selected')),
+      tabs,
+      travelsCount: travels.length,
+      noGalaxyTab: !document.getElementById('hubTabGalaxy'),
+      noControlsTab: !document.getElementById('hubTabControls'),
+      noDupTools: !document.getElementById('openPackPanel') && !document.getElementById('flyShip') && !document.getElementById('boardShip'),
     };
   })()`);
   check(
-    'lifecycle: Command Hub Controls switcher uses WAI-ARIA tablist, tabpanel, and roving tabIndex',
-    switcherInit.tablist
-      && switcherInit.tabpanel
-      && switcherInit.labelledBy === 'hubControlsTab-keyboard'
-      && switcherInit.controls
-      && JSON.stringify(switcherInit.tabIndices) === '[0,-1,-1]'
-      && JSON.stringify(switcherInit.selected) === '["true","false","false"]',
-    JSON.stringify(switcherInit),
+    'lifecycle: Command Hub exposes 4 focused tabs and 11 canonical fast-travel destinations',
+    JSON.stringify(hubState.tabs) === '["skills","starship","world","settings"]'
+      && hubState.travelsCount === 11
+      && hubState.noGalaxyTab
+      && hubState.noControlsTab
+      && hubState.noDupTools,
+    JSON.stringify(hubState),
   );
-  await ev(`(() => {
-    window.__touchTab = document.getElementById('hubControlsTab-touch');
-    window.__touchTab.focus();
-  })()`);
-  await click('hubControlsTab-touch');
-  const afterTouch = await ev(`(() => {
-    const sw = document.getElementById('hubControlsSwitcher');
-    const body = document.getElementById('hubControlsBody');
-    const tabs = [...sw.querySelectorAll('[role="tab"][data-input-mode]')];
-    return {
-      connected: window.__touchTab.isConnected,
-      sameActive: document.activeElement === window.__touchTab,
-      selected: window.__touchTab.getAttribute('aria-selected'),
-      labelledBy: body.getAttribute('aria-labelledby'),
-      tabIndices: tabs.map((t) => t.tabIndex),
-    };
-  })()`);
-  await key('Tab');
-  const afterTab = await focused();
+  await key('Digit1');
+  const tab1 = await ev(`window.__lilac.ui.hubTab`);
+  await key('Digit3');
+  const tab3 = await ev(`window.__lilac.ui.hubTab`);
+  await key('Digit4');
+  const tab4 = await ev(`window.__lilac.ui.hubTab`);
   check(
-    'lifecycle: activating Touch input mode keeps focus on stable tab node and preserves Tab order',
-    afterTouch.connected
-      && afterTouch.sameActive
-      && afterTouch.selected === 'true'
-      && afterTouch.labelledBy === 'hubControlsTab-touch'
-      && JSON.stringify(afterTouch.tabIndices) === '[-1,-1,0]'
-      && afterTab === 'hubPauseMenuBtn',
-    JSON.stringify({ ...afterTouch, afterTab }),
-  );
-  await ev(`document.getElementById('hubControlsTab-touch').focus()`);
-  await key('ArrowLeft');
-  const afterLeft = await ev(`({ active: document.activeElement?.id, selected: document.activeElement?.getAttribute('aria-selected'), labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
-  await key('Home');
-  const afterHome = await ev(`({ active: document.activeElement?.id, labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
-  await key('End');
-  const afterEnd = await ev(`({ active: document.activeElement?.id, labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
-  await key('ArrowRight');
-  const afterRightWrap = await ev(`({ active: document.activeElement?.id, labelledBy: document.getElementById('hubControlsBody').getAttribute('aria-labelledby') })`);
-  check(
-    'lifecycle: Input Device switcher supports ArrowLeft, Home, End, and wrapping ArrowRight',
-    afterLeft.active === 'hubControlsTab-controller' && afterLeft.selected === 'true' && afterLeft.labelledBy === 'hubControlsTab-controller'
-      && afterHome.active === 'hubControlsTab-keyboard' && afterHome.labelledBy === 'hubControlsTab-keyboard'
-      && afterEnd.active === 'hubControlsTab-touch' && afterEnd.labelledBy === 'hubControlsTab-touch'
-      && afterRightWrap.active === 'hubControlsTab-keyboard' && afterRightWrap.labelledBy === 'hubControlsTab-keyboard',
-    JSON.stringify({ afterLeft, afterHome, afterEnd, afterRightWrap }),
-  );
-  await key('ArrowRight');
-  const afterRerender = await ev(`(() => {
-    const btn = document.getElementById('hubControlsTab-controller');
-    const { ui, codex } = window.__lilac;
-    ui.updatePadProfileUI('playstation');
-    codex.onChange();
-    return {
-      connected: btn.isConnected,
-      sameActive: document.activeElement === btn,
-      selected: btn.getAttribute('aria-selected'),
-      tabIndex: btn.tabIndex,
-    };
-  })()`);
-  check(
-    'lifecycle: Input Device switcher retains focus across profile and progress rerenders',
-    afterRerender.connected && afterRerender.sameActive && afterRerender.selected === 'true' && afterRerender.tabIndex === 0,
-    JSON.stringify(afterRerender),
+    'lifecycle: Command Hub number keys 1-4 select its 4 tabs cleanly',
+    tab1 === 'skills' && tab3 === 'world' && tab4 === 'settings',
+    JSON.stringify({ tab1, tab3, tab4 }),
   );
   await key('Escape');
   check('lifecycle: closing Command Hub returns focus to the world', !(await visible('panel')) && (await focused()) === 'scene', await focused());
+
+  // Dual-mode #mapModal: N opens Surface, Y opens Galaxy, header tablist switches cleanly with Arrow/Home/End.
+  await key('KeyN');
+  await waitFor(`!document.getElementById('mapModal').hidden`, 'Map modal via N');
+  const mapSurfaceInit = await ev(`({
+    mode: window.__lilac.ui.mapMode,
+    surfaceHidden: document.getElementById('mapPaneSurface').hidden,
+    galaxyHidden: document.getElementById('mapPaneGalaxy').hidden,
+    surfaceSelected: document.getElementById('mapTabSurface').getAttribute('aria-selected'),
+    galaxySelected: document.getElementById('mapTabGalaxy').getAttribute('aria-selected'),
+  })`);
+  check(
+    'lifecycle: N opens #mapModal in Serath Surface mode',
+    mapSurfaceInit.mode === 'surface' && !mapSurfaceInit.surfaceHidden && mapSurfaceInit.galaxyHidden
+      && mapSurfaceInit.surfaceSelected === 'true' && mapSurfaceInit.galaxySelected === 'false',
+    JSON.stringify(mapSurfaceInit),
+  );
+  await ev(`document.getElementById('mapTabSurface').focus()`);
+  await key('ArrowRight');
+  const mapAfterRight = await ev(`({
+    mode: window.__lilac.ui.mapMode,
+    active: document.activeElement?.id,
+    surfaceHidden: document.getElementById('mapPaneSurface').hidden,
+    galaxyHidden: document.getElementById('mapPaneGalaxy').hidden,
+    galaxySelected: document.getElementById('mapTabGalaxy').getAttribute('aria-selected'),
+  })`);
+  check(
+    'lifecycle: #mapModal tablist switches to System & Galaxy with ArrowRight',
+    mapAfterRight.mode === 'galaxy' && mapAfterRight.active === 'mapTabGalaxy'
+      && mapAfterRight.surfaceHidden && !mapAfterRight.galaxyHidden && mapAfterRight.galaxySelected === 'true',
+    JSON.stringify(mapAfterRight),
+  );
+  await key('Escape');
+  check('lifecycle: closing #mapModal returns focus to the world', !(await visible('mapModal')) && (await focused()) === 'scene', await focused());
+  await key('KeyY');
+  await waitFor(`!document.getElementById('mapModal').hidden`, 'Map modal via Y');
+  const mapViaY = await ev(`({ mode: window.__lilac.ui.mapMode, galaxyHidden: document.getElementById('mapPaneGalaxy').hidden })`);
+  check('lifecycle: Y opens #mapModal directly in System & Galaxy mode', mapViaY.mode === 'galaxy' && !mapViaY.galaxyHidden, JSON.stringify(mapViaY));
+  await key('KeyY');
+  check('lifecycle: pressing Y again closes #mapModal', !(await visible('mapModal')) && (await focused()) === 'scene', await focused());
 
   // Command Hub tab steppers under horizontal overflow: trusted Enter/Space smooth-scrolling
   // to both limits must keep focus inside #panel, preserve Tab/Shift+Tab wrap, and restore focus on close.
@@ -747,8 +729,8 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       [390, 844, 'skills', ['hubTabNext']],
       [420, 800, 'skills', ['hubTabNext']],
       [1024, 768, 'skills', ['hubTabNext']],
-      [420, 800, 'controls', ['hubTabPrev']],
-      [360, 640, 'starship', ['hubTabPrev', 'hubTabNext']],
+      [420, 800, 'settings', ['hubTabPrev']],
+      [360, 640, 'world', ['hubTabPrev', 'hubTabNext']],
     ]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, `Hub viewport to resize to ${width}×${height}`);

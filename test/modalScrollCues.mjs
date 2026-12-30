@@ -60,7 +60,7 @@ assert.match(html, /id="codexTabNext"[^>]*aria-label="Scroll tabs right"/, 'miss
 assert.match(html, /id="codexTabsTrack"[^>]*class="hub-tabs-track codex-tabs-track"/, 'missing codex tabs scroll track');
 assert.match(html, /id="codexTabsThumb"[^>]*class="hub-tabs-thumb"/, 'missing codex tabs scroll thumb');
 assert.match(html, /id="pauseBtn"[\s\S]*?id="pauseSpBadge"[^>]*class="sp-badge pause-sp-badge"/, 'missing mobile pause SP badge');
-assert.match(html, /id="pauseSkills"[\s\S]*?id="pauseSkillsSpBadge"[^>]*class="sp-badge"/, 'missing pause Skills SP badge');
+assert.match(html, /id="pauseSettings"[\s\S]*?id="pauseHubSpBadge"[^>]*class="sp-badge"/, 'missing pause Command Hub SP badge');
 assert.match(html, /id="hubBody"[^>]*class="hub-body scroll-fade"/, 'missing scroll-fade on #hubBody');
 assert.match(html, /id="codexBody"[^>]*class="codex-body scroll-fade"/, 'missing scroll-fade on #codexBody');
 assert.match(
