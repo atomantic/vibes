@@ -1141,12 +1141,15 @@ export function checkPythonFiles(pyFilesOrOpts, maybeOpts) {
   }
 }
 
-// 8. Shell hook and script syntax check via `sh -n`, plus POSIX executable mode check for .githooks/*.
+// 8. Shell hook and script syntax check via `sh -n` (or `bash -n` for bash shebangs), plus POSIX executable mode check for .githooks/*.
+const BASH_SHEBANG_RE = /^#!\s*(?:\/usr\/bin\/env\s+(?:-S\s+)?bash\b|\/\S*\/bash\b)/;
+
 export function checkShellFiles({
   root = ROOT,
   report,
   ci = Boolean(process.env.CI),
   shellBin = 'sh',
+  bashBin = 'bash',
   platform = process.platform,
 } = {}) {
   const localErrors = [];
@@ -1154,6 +1157,7 @@ export function checkShellFiles({
   const shellFiles = discoverShellFiles(root);
   if (shellFiles.length === 0) return { count: 0, errors: localErrors };
 
+  const missingBins = new Set();
   for (const shellFile of shellFiles) {
     if (!isContainedRegularFile(shellFile, root)) continue;
     const relPath = relative(root, shellFile).replace(/\\/g, '/');
@@ -1163,21 +1167,27 @@ export function checkShellFiles({
         onFail(shellFile, 'git hook must be executable (expected POSIX execute permission)');
       }
     }
-    const res = spawnSync(shellBin, ['-n', '--', shellFile], {
+    const src = readFileSync(shellFile, 'utf8');
+    const bin = BASH_SHEBANG_RE.test(src) ? bashBin : shellBin;
+    if (missingBins.has(bin)) continue;
+
+    const res = spawnSync(bin, ['-n', '--', shellFile], {
       encoding: 'utf8',
     });
 
     if (res.error) {
       if (res.error.code === 'ENOENT' && !ci) {
-        console.warn(`WARN: ${shellBin} not found; skipping shell syntax check outside CI`);
-        return { count: 0, errors: localErrors };
+        missingBins.add(bin);
+        console.warn(`WARN: ${bin} not found; skipping shell syntax check outside CI`);
+        continue;
       }
-      onFail(shellFile, `${shellBin} failed to run: ${res.error.message}`);
-      return { count: shellFiles.length, errors: localErrors };
+      missingBins.add(bin);
+      onFail(shellFile, `${bin} failed to run: ${res.error.message}`);
+      continue;
     }
 
     if (res.status !== 0) {
-      const detail = (res.stderr || res.stdout || `${shellBin} -n failed`).trim();
+      const detail = (res.stderr || res.stdout || `${bin} -n failed`).trim();
       onFail(shellFile, `Shell syntax error:\n${detail}`);
     }
   }
@@ -1986,7 +1996,10 @@ function getEffectiveShellName(stepNode, jobNode, rootNode) {
   return rawShell.trim().split(/\s+/)[0].toLowerCase();
 }
 
-function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, shBin, shellState }) {
+const SHARED_FRESHNESS_SCRIPT = 'scripts/check-deploy-freshness.sh';
+const SHARED_FRESHNESS_RUN_RE = /^(?:bash\s+)?(?:\.\/)?scripts\/check-deploy-freshness\.sh$/;
+
+function validateWorkflowAst(ast, absFile, relPath, { root = ROOT, onFail, env, ci, bashBin, shBin, shellState }) {
   if (!ast || ast.kind !== 'map') {
     onFail(absFile, 'workflow file must have a top-level YAML mapping');
     return;
@@ -2137,6 +2150,7 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
       return;
     }
 
+    let sharedScriptCheckResult = null;
     for (const { jobId, stepNode } of freshnessSteps) {
       const freshnessRun = getYamlMapValue(stepNode, 'run');
       if (!freshnessRun || freshnessRun.kind !== 'scalar' || typeof freshnessRun.value !== 'string') {
@@ -2144,6 +2158,42 @@ function validateWorkflowAst(ast, absFile, relPath, { onFail, env, ci, bashBin, 
           absFile,
           `line ${stepNode.line}: job "${jobId}" "Check commit freshness" step is missing an inline "run:" script`,
         );
+        continue;
+      }
+
+      if (SHARED_FRESHNESS_RUN_RE.test(freshnessRun.value.trim())) {
+        const scriptAbs = resolve(root, SHARED_FRESHNESS_SCRIPT);
+        if (!isContainedRegularFile(scriptAbs, root)) {
+          onFail(
+            absFile,
+            `line ${freshnessRun.line}: job "${jobId}" "Check commit freshness" references missing script "${SHARED_FRESHNESS_SCRIPT}"`,
+          );
+          continue;
+        }
+        if (shellState.missingBins.has(bashBin)) continue;
+        if (!sharedScriptCheckResult) {
+          sharedScriptCheckResult = spawnSync(bashBin, ['-n', '--', scriptAbs], {
+            encoding: 'utf8',
+            env,
+          });
+        }
+        if (sharedScriptCheckResult.error) {
+          if (sharedScriptCheckResult.error.code === 'ENOENT' && !ci) {
+            shellState.missingBins.add(bashBin);
+            console.warn(`WARN: ${bashBin} not found; skipping workflow freshness script check outside CI`);
+            continue;
+          }
+          shellState.missingBins.add(bashBin);
+          onFail(absFile, `line ${freshnessRun.line}: ${bashBin} failed to run: ${sharedScriptCheckResult.error.message}`);
+          continue;
+        }
+        if (sharedScriptCheckResult.status !== 0) {
+          const detail = (sharedScriptCheckResult.stderr || sharedScriptCheckResult.stdout || `${bashBin} -n failed`).trim();
+          onFail(
+            absFile,
+            `line ${freshnessRun.line}: job "${jobId}" bash syntax error in "${SHARED_FRESHNESS_SCRIPT}":\n${detail}`,
+          );
+        }
         continue;
       }
 
@@ -2205,6 +2255,7 @@ export function checkYamlFile(
   const relPath = relative(root, absFile).replace(/\\/g, '/');
   if (relPath.startsWith('.github/workflows/') && parseErrors.length === 0) {
     validateWorkflowAst(ast, absFile, relPath, {
+      root,
       onFail,
       env,
       ci,
@@ -2705,6 +2756,20 @@ export async function checkStagedFiles({
       }
     }
 
+    // Preserve index scripts/check-deploy-freshness.sh when .github/workflows/ci.yml is staged alone.
+    if (stagedPathSet.has('.github/workflows/ci.yml') && !stagedPathSet.has(SHARED_FRESHNESS_SCRIPT)) {
+      const freshnessEntries = indexMap.get(SHARED_FRESHNESS_SCRIPT);
+      if (freshnessEntries && freshnessEntries.length === 1 && freshnessEntries[0].stage === '0'
+        && REGULAR_FILE_MODES.has(freshnessEntries[0].mode)) {
+        const blob = readBlob(freshnessEntries[0].oid);
+        if (blob.ok) {
+          const dest = join(stagedDir, SHARED_FRESHNESS_SCRIPT);
+          mkdirSync(dirname(dest), { recursive: true });
+          writeFileSync(dest, blob.data);
+        }
+      }
+    }
+
     // Load .editorconfig from the git index so staged .editorconfig updates apply immediately.
     // Fail closed if .editorconfig is missing, unmerged, non-regular, or unreadable.
     const ecEntries = indexMap.get('.editorconfig');
@@ -2783,7 +2848,8 @@ export async function checkStagedFiles({
       if (isShellScript) {
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, blob.data);
-        const shRes = spawnSync(shBin, ['-n', '--', target], {
+        const bin = BASH_SHEBANG_RE.test(blob.data.toString('utf8')) ? bashBin : shBin;
+        const shRes = spawnSync(bin, ['-n', '--', target], {
           encoding: 'utf8',
           env,
         });
