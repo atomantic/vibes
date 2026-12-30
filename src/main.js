@@ -3144,7 +3144,6 @@ async function runStartExpedition(kind) {
     }
     controls.reset();
   }
-  await Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
   if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
   menu.hideTitle();
   lastZoneId = null;
@@ -3167,7 +3166,18 @@ async function runStartExpedition(kind) {
   canvas.focus();
   relock();
   ui.setHint(hintText());
+  scheduleExpeditionUiPrefetch(gen);
   return true;
+}
+
+function scheduleExpeditionUiPrefetch(gen) {
+  if (speedrunActive) return;
+  const run = () => {
+    if (speedrunActive || !isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked || menu?.titleOpen) return;
+    void Promise.allSettled([loadBaseBuild(), kitHud?.preload?.(), loadWorldMap()]);
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
+  else setTimeout(run, 0);
 }
 
 function startExpedition(kind) {

@@ -547,7 +547,7 @@ function countTypes(root) {
     };`,
   );
 
-  const makeHarness = (overrides = {}) => {
+  const makeHarness = (overrides = {}, { intro: introEnabled = false } = {}) => {
     const events = [];
     const extGate = deferred();
     const state = {
@@ -702,7 +702,7 @@ function countTypes(root) {
       { lower: -4 },
       new Set(['starship', 'podPad']),
       new Set(['bay', 'hall', 'pod', 'camp']),
-      false,
+      introEnabled,
       'solistation-pos',
       'solistation-base',
       { pointerLockElement: null },
@@ -927,6 +927,97 @@ function countTypes(root) {
     const started3 = await exp3;
     assert.equal(started3, true, 'Live Cryo rejection falls back to observation bay');
     assert.ok(h3.events.some(([k]) => k === 'arriveInBay'), 'Live Cryo rejection calls arriveInBay');
+  }
+
+  // 9j. Optional UI loaders (loadBaseBuild, kitHud.preload, loadWorldMap) must never block
+  //     menu.hideTitle(), ensureVault(), resumeExpedition(), or expedition:launch lock release;
+  //     background prefetch runs after launch settles and is skipped when speedrunActive is true.
+  {
+    const makeUnresolvedUiLoaders = () => {
+      const gates = {
+        baseBuild: deferred(),
+        packView: deferred(),
+        worldMap: deferred(),
+      };
+      const calls = { baseBuild: 0, packView: 0, worldMap: 0 };
+      return {
+        gates,
+        calls,
+        overrides: {
+          loadBaseBuild: () => { calls.baseBuild++; return gates.baseBuild.promise; },
+          kitHud: { preload: () => { calls.packView++; return gates.packView.promise; } },
+          loadWorldMap: () => { calls.worldMap++; return gates.worldMap.promise; },
+        },
+      };
+    };
+
+    // New run with INTRO enabled: hideTitle and ensureVault run while optional UI loaders are unresolved.
+    const uiNew = makeUnresolvedUiLoaders();
+    const vaultNew = deferred();
+    let ensureVaultNewCalls = 0;
+    const hNew = makeHarness({
+      ...uiNew.overrides,
+      ensureVault: () => { ensureVaultNewCalls++; return vaultNew.promise; },
+    }, { intro: true });
+    const expNew = hNew.api.startExpedition('new');
+    assert.equal(hNew.menu.titleOpen, false, 'startExpedition(new) dismisses title without waiting for optional UI loaders');
+    assert.equal(ensureVaultNewCalls, 1, 'startExpedition(new) starts ensureVault immediately after hideTitle');
+    assert.deepEqual(uiNew.calls, { baseBuild: 0, packView: 0, worldMap: 0 }, 'Optional UI prefetch does not start before launch settles');
+    vaultNew.resolve();
+    assert.equal(await expNew, true, 'startExpedition(new) resolves while optional UI loaders remain unresolved');
+    assert.ok(hNew.events.some(([k]) => k === 'intro.start'), 'startExpedition(new) starts intro after ensureVault');
+    assert.equal(hNew.menu.launchBusy, false, 'expedition:launch lock is released without waiting for optional UI loaders');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(uiNew.calls, { baseBuild: 1, packView: 1, worldMap: 1 }, 'Optional UI loaders are prefetched in background after new run settles');
+
+    // Replay run: hideTitle and ensureVault run while optional UI loaders are unresolved.
+    const uiReplay = makeUnresolvedUiLoaders();
+    const vaultReplay = deferred();
+    let ensureVaultReplayCalls = 0;
+    const hReplay = makeHarness({
+      ...uiReplay.overrides,
+      ensureVault: () => { ensureVaultReplayCalls++; return vaultReplay.promise; },
+    });
+    const expReplay = hReplay.api.startExpedition('replay');
+    assert.equal(hReplay.menu.titleOpen, false, 'startExpedition(replay) dismisses title without waiting for optional UI loaders');
+    assert.equal(ensureVaultReplayCalls, 1, 'startExpedition(replay) starts ensureVault immediately after hideTitle');
+    vaultReplay.resolve();
+    assert.equal(await expReplay, true, 'startExpedition(replay) resolves while optional UI loaders remain unresolved');
+    assert.ok(hReplay.events.some(([k]) => k === 'intro.start'), 'startExpedition(replay) starts intro after ensureVault');
+    assert.equal(hReplay.menu.launchBusy, false, 'expedition:launch lock is released after replay settles');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(uiReplay.calls, { baseBuild: 1, packView: 1, worldMap: 1 }, 'Optional UI loaders are prefetched in background after replay settles');
+
+    // Continue run (exterior save): awaits only ensureRealmForPosition, then hides title and resumes immediately.
+    const uiCont = makeUnresolvedUiLoaders();
+    const realmGate = deferred();
+    const hCont = makeHarness({
+      ...uiCont.overrides,
+      readSavedPosition: () => ({ x: 40, y: 0, z: -30, yaw: 0, pitch: 0 }),
+      savedPositionNeedsRealm: () => 'exterior',
+      ensureRealmForPosition: () => realmGate.promise,
+      loadPosition: () => ({ pos: new THREE.Vector3(40, 0, -30), yaw: 0, pitch: 0 }),
+    });
+    const expCont = hCont.api.startExpedition('continue');
+    await Promise.resolve();
+    assert.equal(hCont.menu.titleOpen, true, 'startExpedition(continue) waits for ensureRealmForPosition before hideTitle');
+    realmGate.resolve();
+    assert.equal(await expCont, true, 'startExpedition(continue) resolves immediately after ensureRealmForPosition while optional UI loaders remain unresolved');
+    assert.equal(hCont.menu.titleOpen, false, 'startExpedition(continue) hides title after ensureRealmForPosition');
+    assert.ok(hCont.events.some(([k]) => k === 'resumeExpedition'), 'startExpedition(continue) calls resumeExpedition');
+    assert.equal(hCont.menu.launchBusy, false, 'expedition:launch lock is released after continue settles');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(uiCont.calls, { baseBuild: 1, packView: 1, worldMap: 1 }, 'Optional UI loaders are prefetched in background after continue settles');
+
+    // Speedrun mode skips background optional UI prefetch entirely.
+    const uiSpeedrun = makeUnresolvedUiLoaders();
+    const hSpeedrun = makeHarness({
+      ...uiSpeedrun.overrides,
+      speedrunActive: true,
+    });
+    assert.equal(await hSpeedrun.api.startExpedition('new'), true, 'startExpedition(new) completes in speedrun mode');
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(uiSpeedrun.calls, { baseBuild: 0, packView: 0, worldMap: 0 }, 'Background optional UI prefetch is skipped when speedrunActive is true');
   }
 
   console.log('PASS: deferred competing Combat/travel/vehicle/title/reset/erase/Cryo-catch callbacks guarded by action generation and post-await state');
