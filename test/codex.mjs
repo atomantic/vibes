@@ -422,7 +422,7 @@ process.on('exit', () => clearStorage());
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const ui = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8');
-  const tablist = html.match(/<div class="codex-tabs"[^>]*>([\s\S]*?)<\/div>/);
+  const tablist = html.match(/<div class="codex-tabs(?:\s+[^"]*)?"[^>]*>([\s\S]*?)<\/div>/);
   assert.ok(tablist, 'codex tablist markup present');
   assert.match(tablist[0], /role="tablist"[^>]*aria-label="Codex sections"/, 'tablist labelled');
   const tabs = [...tablist[1].matchAll(/<button [^>]*role="tab"[^>]*>/g)].map((m) => m[0]);

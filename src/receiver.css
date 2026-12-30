@@ -1,5 +1,4 @@
 /* Kestrel flight recorder, mounted inside the existing Codex. */
-#codexModal:has(#codexTabSignal.active) .codex-stats { display: none; }
 .codex-body:has(.receiver) { grid-template-columns: minmax(0, 1fr); }
 .receiver { color: var(--text); font: 14px/1.45 var(--font-sans); display: grid; gap: 12px; }
 .receiver header, .receiver section {
