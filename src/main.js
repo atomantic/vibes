@@ -5123,9 +5123,9 @@ async function buildExpeditionWorld() {
       });
     },
     drop: (item, n) => {
-      const dropped = pack.drop(item, n);
-      if (dropped > 0) sound.play('mineChip', { gain: 0.4, pitch: 0.6 });
-      return dropped;
+      const result = pack.dropWithUndo(item, n);
+      if (result.dropped > 0) sound.play('mineChip', { gain: 0.4, pitch: 0.6 });
+      return result;
     },
     undoDrop: (item, n, tx) => {
       const res = pack.restoreDrop(item, n, tx);

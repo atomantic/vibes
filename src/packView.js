@@ -297,12 +297,6 @@ export class PackView {
     this.undo = null;
   }
 
-  _undoToken() {
-    const codex = this.pack?.codex;
-    if (!codex) return null;
-    return { epoch: codex._epoch ?? 0, expedition: codex._expedition ?? null };
-  }
-
   _isUndoValid(undo = this.undo) {
     if (!undo) return false;
     const codex = this.pack?.codex;
@@ -340,12 +334,12 @@ export class PackView {
   _dropAndOfferUndo(item, n, focusSelector) {
     this.confirmDrop = null;
     this.notice = null;
-    const rawDropped = this.on.drop ? this.on.drop(item, n) : this.pack.drop(item, n);
-    const dropped = Number.isInteger(rawDropped) && rawDropped > 0 ? rawDropped : 0;
+    const result = this.on.drop ? this.on.drop(item, n) : this.pack.dropWithUndo(item, n);
+    const dropped = Number.isInteger(result?.dropped) && result.dropped > 0 ? result.dropped : 0;
     if (this.selected !== null && !this.pack.slots[this.selected]) this.selected = null;
-    if (dropped > 0) {
+    if (dropped > 0 && result.tx) {
       this.clearUndo();
-      this.undo = { item, n: dropped, tx: this._undoToken() };
+      this.undo = { item, n: dropped, tx: result.tx };
       this._undoTimer = setTimeout(() => {
         this.clearUndo();
         if (!this.body.closest('.codex-modal')?.hidden) this.draw();

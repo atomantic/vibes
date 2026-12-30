@@ -1312,8 +1312,8 @@ process.on('exit', () => clearStorage());
 
     readFail = true;
     setCalls = 0;
-    assert.equal(packA.drop('ferrite', 100), 100, 'drop applies locally during read failure');
-    const tx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const { dropped: txDropped, tx: tx } = packA.dropWithUndo('ferrite', 100);
+    assert.equal(txDropped, 100, 'drop applies locally during read failure');
     const undoRes = packA.restoreDrop('ferrite', 100, tx);
     assert.deepEqual(undoRes, { restored: 100, expired: false }, 'validated undo reports restored=100, expired=false');
     assert.equal(setCalls, 0, 'no writes performed while read is failing');
@@ -1345,8 +1345,8 @@ process.on('exit', () => clearStorage());
     // 2. Verified erase while read fails still rejects pending drop + undo and never resurrects save.
     tabB.reset();
     readFail = true;
-    assert.equal(packA.drop('ferrite', 100), 100);
-    const eraseTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const { dropped: eraseTxDropped, tx: eraseTx } = packA.dropWithUndo('ferrite', 100);
+    assert.equal(eraseTxDropped, 100);
     assert.deepEqual(packA.restoreDrop('ferrite', 100, eraseTx), { restored: 100, expired: false });
     readFail = false;
     assert.equal(tabA.flush(), false, 'verified erase drops pending undo and skips write');
@@ -1360,8 +1360,8 @@ process.on('exit', () => clearStorage());
     tabB.reset();
     assert.equal(tabB.visitZone('pod'), true);
     readFail = true;
-    assert.equal(packA.drop('ferrite', 100), 100);
-    const newExpTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const { dropped: newExpTxDropped, tx: newExpTx } = packA.dropWithUndo('ferrite', 100);
+    assert.equal(newExpTxDropped, 100);
     assert.deepEqual(packA.restoreDrop('ferrite', 100, newExpTx), { restored: 100, expired: false });
     readFail = false;
     assert.equal(tabA.flush(), false, 'new expedition drops pending undo and skips write');
@@ -1379,8 +1379,8 @@ process.on('exit', () => clearStorage());
     assert.equal(tabB.flush(), true); // Peer fills slot 8: ferrite 100, quartz 600, sungold 100.
 
     readFail = true;
-    assert.equal(packA.drop('ferrite', 100), 100);
-    const capTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const { dropped: capTxDropped, tx: capTx } = packA.dropWithUndo('ferrite', 100);
+    assert.equal(capTxDropped, 100);
     assert.equal(packA.add('beryl', 100), 100);
     assert.deepEqual(packA.restoreDrop('ferrite', 100, capTx), { restored: 100, expired: false });
 
@@ -1403,8 +1403,8 @@ process.on('exit', () => clearStorage());
     assert.equal(packB.drop('ferrite', 100), 100); // Peer drops all ferrite.
 
     readFail = true;
-    assert.equal(packA.drop('ferrite', 100), 100);
-    const dupTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const { dropped: dupTxDropped, tx: dupTx } = packA.dropWithUndo('ferrite', 100);
+    assert.equal(dupTxDropped, 100);
     assert.deepEqual(packA.restoreDrop('ferrite', 100, dupTx), { restored: 100, expired: false });
 
     mutationConflicts.length = 0;
@@ -1421,8 +1421,8 @@ process.on('exit', () => clearStorage());
     tabB.reload();
     assert.equal(packA.add('ferrite', 100), 100);
     assert.equal(tabA.flush(), true);
-    assert.equal(packA.drop('ferrite', 100), 100);
-    const quotaTx = { epoch: tabA._epoch, expedition: tabA._expedition };
+    const { dropped: quotaTxDropped, tx: quotaTx } = packA.dropWithUndo('ferrite', 100);
+    assert.equal(quotaTxDropped, 100);
     writeFail = true;
     assert.deepEqual(packA.restoreDrop('ferrite', 100, quotaTx), { restored: 100, expired: false });
     assert.equal(tabA._dirty, true, 'failed write journals validated undo');
@@ -1434,6 +1434,31 @@ process.on('exit', () => clearStorage());
     assert.equal(packA.count('ferrite'), 100);
     assert.equal(tabA.zones.has('hallway'), true);
     assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 100);
+
+    // 7. Each Undo names exactly one drop even when same-item drops share
+    // the epoch and later replay admits different quantities. Peer spends 100
+    // of 101 ferrite; the first local drop replays 1, the second fails.
+    tabA.reset();
+    tabB.reload();
+    assert.equal(packA.add('ferrite', 101), 101);
+    assert.equal(tabA.flush(), true);
+    assert.equal(packB.drop('ferrite', 100), 100);
+    readFail = true;
+    const first = packA.dropWithUndo('ferrite', 1);
+    const second = packA.dropWithUndo('ferrite', 100);
+    assert.equal(first.dropped, 1);
+    assert.equal(second.dropped, 100);
+    assert.notEqual(first.tx, second.tx);
+    assert.deepEqual(packA.restoreDrop('ferrite', 1, second.tx), { restored: 0, expired: true });
+    assert.deepEqual(packA.restoreDrop('ferrite', 1, first.tx), { restored: 1, expired: false });
+    assert.deepEqual(packA.restoreDrop('ferrite', 1, first.tx), { restored: 0, expired: true });
+    assert.deepEqual(packA.restoreHeldLoot('ferrite', 1, second.tx), { restored: 0, expired: true });
+    mutationConflicts.length = 0;
+    readFail = false;
+    assert.equal(tabA.flush(), true);
+    assert.equal(packA.count('ferrite'), 1);
+    assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 1);
+    assert.deepEqual(mutationConflicts, [{ count: 1 }], 'only second drop fails, first Undo still succeeds');
   } finally {
     clearStorage();
   }

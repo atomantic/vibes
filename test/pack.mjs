@@ -251,7 +251,7 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     assert.equal(tabA.count('quartz'), 100, 'tabA still has stale local quartz=100 before sync');
 
     const view = new PackView(dom.body, tabA, {
-      drop: (item, n) => tabA.drop(item, n),
+      drop: (item, n) => tabA.dropWithUndo(item, n),
       undoDrop: (item, n, tx) => tabA.restoreDrop(item, n, tx),
     });
     view._dropAndOfferUndo('quartz', 10);

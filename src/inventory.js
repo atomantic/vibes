@@ -76,6 +76,8 @@ export function packRoom(pack, item, capacity) {
 }
 
 export class Pack {
+  #undoDrops = new WeakMap();
+
   constructor(codex) {
     this.codex = codex;
     this.shipCargoBonus = 0;
@@ -222,13 +224,19 @@ export class Pack {
   }
 
   drop(item, n) {
-    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) return 0;
+    return this.dropWithUndo(item, n).dropped;
+  }
+
+  // The token is issued for this exact drop, not inferred from item/epoch.
+  // Pending replay closures retain the record; unused tokens are weakly held.
+  dropWithUndo(item, n) {
+    if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) return { dropped: 0, tx: null };
     let dropped = 0;
-    let dropRec = null;
-    const replay = () => {
+    const record = { item, amount: 0, replayed: 0, consumed: false, replay: null };
+    record.replay = () => {
       const have = this.count(item);
-      const take = Math.min(have, dropped);
-      if (dropRec) dropRec.replayed = take;
+      const take = Math.min(have, record.amount);
+      record.replayed = take;
       if (take <= 0) return false;
       this.codex.pack[item] = have - take;
       return true;
@@ -237,64 +245,61 @@ export class Pack {
       const have = this.count(item);
       dropped = Math.min(have, n);
       if (dropped <= 0) return false;
+      record.amount = dropped;
       this.codex.pack[item] = have - dropped;
-    }, { replay });
-    if (dropped > 0 && this._isPendingReplay(replay)) {
-      if (this._pendingDrops) this._pendingDrops = this._pendingDrops.filter((rec) => this._isPendingReplay(rec.replay));
-      dropRec = {
-        item,
-        epoch: this.codex._epoch ?? 0,
-        expedition: this.codex._expedition ?? null,
-        amount: dropped,
-        replayed: 0,
-        replay,
-        consumed: false,
-      };
-      (this._pendingDrops ??= []).push(dropRec);
-    }
-    return dropped;
+    }, { replay: record.replay });
+    if (!dropped) return { dropped, tx: null };
+    const tx = Object.freeze({
+      kind: 'dropUndo',
+      epoch: this.codex._epoch ?? 0,
+      expedition: this.codex._expedition ?? null,
+    });
+    this.#undoDrops.set(tx, record);
+    return { dropped, tx };
   }
 
-  // Restore a recently dropped stack only while the expedition/save has not
-  // been reset or externally replaced since the drop transaction.
-  restoreDrop(item, n, tx = null) {
+  // Undo can only restore the specific dropped stack once. Encounter loot
+  // is a separate earned credit and must never consume a drop's replay record.
+  restoreDrop(item, n, tx) {
+    const record = tx?.kind === 'dropUndo' ? this.#undoDrops.get(tx) : null;
+    if (!record || record.consumed || record.item !== item || n !== record.amount) {
+      return { restored: 0, expired: true };
+    }
+    return this._restoreCargo(item, n, tx, record);
+  }
+
+  restoreHeldLoot(item, n, tx) {
+    if (tx?.kind !== 'heldLoot') return { restored: 0, expired: true };
+    return this._restoreCargo(item, n, tx, null);
+  }
+
+  _restoreCargo(item, n, tx, record) {
     if (!Object.hasOwn(ITEMS, item) || !Number.isSafeInteger(n) || n < 1) {
       return { restored: 0, expired: false };
     }
     let restored = 0;
     let expired = false;
-    let pairedDrop = null;
+    let pendingDrop = false;
     this._edit(() => {
-      if (tx && ((this.codex._epoch ?? 0) !== tx.epoch || (this.codex._expedition ?? null) !== tx.expedition)) {
+      if ((this.codex._epoch ?? 0) !== tx.epoch || (this.codex._expedition ?? null) !== tx.expedition) {
         expired = true;
         return false;
+      }
+      if (record) {
+        record.consumed = true;
+        // A completed drop is already in storage. Only an outstanding drop
+        // needs to constrain the later undo to what actually replays.
+        pendingDrop = this._isPendingReplay(record.replay);
       }
       restored = Math.min(n, this.room(item));
       if (restored <= 0) return false;
       this.codex.pack[item] = this.count(item) + restored;
-      if (this._pendingDrops?.length) {
-        this._pendingDrops = this._pendingDrops.filter((rec) => this._isPendingReplay(rec.replay));
-        const epoch = tx ? tx.epoch : (this.codex._epoch ?? 0);
-        const expedition = tx ? tx.expedition : (this.codex._expedition ?? null);
-        for (let i = this._pendingDrops.length - 1; i >= 0; i -= 1) {
-          const rec = this._pendingDrops[i];
-          if (!rec.consumed && rec.item === item && rec.epoch === epoch && rec.expedition === expedition) {
-            rec.consumed = true;
-            pairedDrop = rec;
-            break;
-          }
-        }
-      }
     }, {
-      // Once the undo token has been validated for the initial edit, replaying
-      // the journaled intent across a same-expedition reload must not fail just
-      // because reload() incremented _epoch. Verified erase, new expedition,
-      // and corrupt-save reloads already drop _pendingOps before replay.
+      // The validated intent may replay after reload() increments _epoch.
+      // A verified erase, new expedition or corrupt lock discards the journal.
       replay: () => {
-        if (tx && tx.expedition !== null && (this.codex._expedition ?? null) !== tx.expedition) {
-          return false;
-        }
-        const want = pairedDrop ? Math.min(restored, pairedDrop.replayed) : restored;
+        if (tx.expedition !== null && (this.codex._expedition ?? null) !== tx.expedition) return false;
+        const want = pendingDrop ? Math.min(restored, record.replayed) : restored;
         if (want <= 0) return false;
         const take = Math.min(want, this.room(item));
         if (take <= 0) return false;
