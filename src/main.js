@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
-  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan,
+  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan, sanitizeDiagnosticText,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
-import { storage, STORAGE_STATES } from './storage.js';
+import { storage, STORAGE_STATES, CODEX_BACKUP_KEY, clearSkyRunStorage } from './storage.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { isTouch, keyText } from './touchText.js';
@@ -271,9 +271,9 @@ function formatDiagnostics(err) {
   if (err) {
     const isObj = typeof err === 'object';
     const name = isObj && err.name ? String(err.name) : 'Error';
-    const message = isObj && err.message ? String(err.message) : String(err);
+    const message = sanitizeDiagnosticText(isObj && err.message ? String(err.message) : String(err));
     const header = `${name}: ${message}`;
-    const stack = isObj && err.stack ? String(err.stack) : '';
+    const stack = sanitizeDiagnosticText(isObj && err.stack ? String(err.stack) : '');
     lines.push('');
     if (stack && stack.startsWith(header)) lines.push(stack);
     else {
@@ -5324,8 +5324,9 @@ async function buildExpeditionWorld() {
       persisted.sun = DEFAULTS.sun;
       persisted.resolution = DEFAULTS.resolution;
       if (skyRun) skyRun.clearSavedProgress();
-      else import('./skyRun.js').then((m) => m.clearSkyRunData()).catch(() => {});
+      else clearSkyRunStorage();
       if (storage.writeLocked) storage.clearCorrupt();
+      else storage.removeItem(CODEX_BACKUP_KEY);
       resetExpedition();
       userSet.clear();
       ui.sync();

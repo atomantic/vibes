@@ -34,7 +34,8 @@ const UTILITY_IDS = ['camBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'lampBtn'
 reg('panel', 'aside', true);
 reg('helpModal', 'div', true);
 reg('reticle', 'div', false);
-reg('joystick', 'div', true);
+const joystickEl = reg('joystick', 'div', true);
+joystickEl.appendChild(new TrackedElement('div'));
 const touchClusterEl = reg('touchCluster', 'div', false);
 const touchUtilityEl = reg('touchUtility', 'div', false);
 const faultEl = reg('fault', 'div', true);
@@ -133,6 +134,13 @@ const ui = new UI({ ...DEFAULTS }, {
 });
 
 const visibleIds = (ids) => ids.filter((id) => !byId.get(id).hidden);
+
+// The virtual stick labels the action beyond its outer ring for each movement mode.
+for (const [mode, farLabel] of [['walk', 'RUN'], ['drive', 'BOOST'], ['fly', 'BOOST'], ['eva', '']]) {
+  ui.setMode(mode);
+  ui.joystickEvent('move', 100, 120, 8, -4, false);
+  assert.equal(joystickEl.dataset.far, farLabel, `${mode} joystick outer-ring label`);
+}
 
 // 1. Airborne fly mode: 4 cluster buttons (UP, DOWN, FIRE/BEAM, MISSILE) and 4 utility pills (CAM, SWAP, ROLL, PING)
 ui.setMode('fly');

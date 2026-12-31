@@ -123,12 +123,13 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: 'Summon Zephyr-9 speeder',
       keyboard: '6 (outdoors)',
-      gamepad: (g) => `${g.X} beside bike`,
+      gamepad: (g) => `Hold ${g.LT} + ↓ (outdoors)`,
       touch: 'BIKE',
     },
     help: null,
     hub: {
       keyboard: { action: 'Summon Speeder', keys: ['6'] },
+      controller: (g) => ({ action: 'Summon Speeder', value: `Hold ${g.LT} + ↓ (outdoors)` }),
       touch: { action: 'Summon Speeder', value: 'BIKE' },
     },
   },

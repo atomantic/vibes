@@ -77,6 +77,20 @@ export function resetSettings() {
 // the flag keeps UI's constructor from binding them a second time.
 let faultActionsBound = false;
 let copyTimer = 0;
+export function sanitizeDiagnosticText(value) {
+  return String(value).replace(/(?:file:\/\/|https?:\/\/)[^\s"'<>]+/gi, (raw) => {
+    const clean = raw.split(/[?#]/, 1)[0];
+    if (/^file:\/\//i.test(clean)) {
+      const path = clean.replace(/^file:\/\/[^/\\]*/i, '').replace(/\\/g, '/');
+      const segments = path.split('/').filter(Boolean);
+      const anchor = Math.max(segments.lastIndexOf('src'), segments.lastIndexOf('vendor'));
+      const tail = anchor >= 0 ? segments.slice(anchor).join('/') : (segments.at(-1) || '');
+      return `file://<local>${tail ? `/${tail}` : ''}`;
+    }
+    return clean.replace(/^(https?:\/\/)[^/\\]*@/i, '$1');
+  });
+}
+
 export function bindFaultActions() {
   if (faultActionsBound || (typeof window !== 'undefined' && window.__solistationFaultActionsBound)) {
     faultActionsBound = true;

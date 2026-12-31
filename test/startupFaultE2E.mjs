@@ -441,9 +441,25 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
     const coldReady3 = await waitColdTitle('vault-sky-handoff');
     if (coldReady3) {
       holdPattern = /\/src\/vault\.js(\?|$)/;
-      await ev(`document.getElementById('titleNew')?.click()`);
+      await ev(`(() => {
+        // Begin prefetches the vault before the expedition is ready. Observe the
+        // New Expedition reset so the hash changes at the actual vault await.
+        const removeItem = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function (key) {
+          const result = removeItem.call(this, key);
+          if (this === localStorage && key === 'solistation-save-v1') {
+            window.__vaultLaunchReset = true;
+            Storage.prototype.removeItem = removeItem;
+          }
+          return result;
+        };
+        document.getElementById('titleNew')?.click();
+      })()`);
       const waitHold3 = Date.now();
-      while (Date.now() - waitHold3 < 30000 && heldRequests.length === 0) {
+      let resetReached = false;
+      while (Date.now() - waitHold3 < 30000) {
+        resetReached = await ev('window.__vaultLaunchReset === true');
+        if (resetReached && heldRequests.length > 0) break;
         await new Promise((r) => setTimeout(r, 50));
       }
       const heldHit3 = heldRequests.length > 0;
@@ -471,10 +487,10 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
       })()`);
       check(
         'Delayed-vault route arbitration: #/sky waits while cryo vault is loading on Begin',
-        heldHit3 && whileVaultHeld.titleRunDisabled && whileVaultHeld.flightHidden
+        heldHit3 && resetReached && whileVaultHeld.titleRunDisabled && whileVaultHeld.flightHidden
           && !whileVaultHeld.racing && !whileVaultHeld.cinema && whileVaultHeld.wakeHidden
           && !whileVaultHeld.titleHidden && whileVaultHeld.hash === '#/sky',
-        `held=${heldHit3}, state=${JSON.stringify(whileVaultHeld)}`,
+        `held=${heldHit3}, reset=${resetReached}, state=${JSON.stringify(whileVaultHeld)}`,
       );
 
       holdPattern = null;

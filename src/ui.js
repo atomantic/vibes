@@ -3230,7 +3230,7 @@ export class UI {
   joystickEvent(kind, x, y, dx, dy, run = false) {
     if (kind === 'hide') { this.joystick.hidden = true; return; }
     this.joystick.classList.toggle('run', run);
-    this.joystick.dataset.far = { walk: 'RUN', drive: 'BOOST' }[this._mode] ?? ''; // what going past the ring does
+    this.joystick.dataset.far = { walk: 'RUN', drive: 'BOOST', fly: 'BOOST' }[this._mode] ?? ''; // what going past the ring does
     this.joystick.hidden = false;
     this.joystick.style.left = `${x}px`;
     this.joystick.style.top = `${y}px`;

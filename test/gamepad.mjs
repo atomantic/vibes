@@ -626,6 +626,26 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   });
 }
 
+// Hold aim before D-pad down to summon the speeder only outdoors and outside Build Mode.
+for (const [label, outdoors, aimFirst, buttons, building, code] of [
+  ['outdoors with aim held', true, true, [6, 13], false, 'Digit6'],
+  ['plain D-pad down outdoors', true, false, [13], false, 'KeyH'],
+  ['aim and down pressed together', true, false, [6, 13], false, 'KeyH'],
+  ['indoors with aim held', false, true, [6, 13], false, 'KeyH'],
+  ['Build Mode with aim held', true, true, [6, 13], true, 'KeyH'],
+]) {
+  const r = rig();
+  r.input.exoReady = () => outdoors;
+  r.input.toolReady = () => !outdoors; // Even a tool that supports ADS indoors cannot summon.
+  r.input.buildActive = () => building;
+  if (aimFirst) {
+    r.hold(6); r.step();
+  }
+  r.hold(...buttons); r.step(); r.step();
+  r.hold(); r.step();
+  assert.deepEqual(r.log.keys, [`keydown:${code}`, `keyup:${code}`], label);
+}
+
 // 3D Build Mode owns the face buttons, bumpers and R2 on foot outdoors, whether
 // or not a tool is drawn. A keeps jumping and the rest of the pad is unchanged.
 for (const tool of [false, true]) {

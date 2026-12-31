@@ -9,7 +9,7 @@ import { Raceway } from './raceway.js';
 import { nearestInDirection } from './focusNav.js';
 import { clamp, lerp, rng } from './util.js';
 import { trapFocus, releaseFocus } from './focusTrap.js';
-import { storage } from './storage.js';
+import { storage, SKY_FILTER_KEY, SKY_BEST_KEY_PREFIX, clearSkyRunStorage } from './storage.js';
 
 const $ = id => document.getElementById(id);
 const setLaunchLabel = (btn, text) => {
@@ -18,18 +18,11 @@ const setLaunchLabel = (btn, text) => {
   if (label) label.textContent = text;
   else btn.textContent = text;
 };
-const FILTER_KEY = 'solistation-kite-filters';
-const BEST_KEY = 'solistation-kite-v1-';
-
-export function clearSkyRunData() {
-  storage.removeItem(FILTER_KEY);
-  storage.removeByPrefix(BEST_KEY);
-}
 
 // Read the stored best for a course now, not when the page loaded: another
 // tab may have written a newer record since.
 const readBest = i => {
-  const res = storage.getItem(BEST_KEY + i);
+  const res = storage.getItem(SKY_BEST_KEY_PREFIX + i);
   return res.ok ? parseBest(res.value) : null;
 };
 
@@ -63,7 +56,7 @@ const FILTERS = [
 // Saved filter choices, mapping legacy single-course twists to Specialty and
 // resetting anything unknown to 'all'.
 function loadFilters({ readSaved = true } = {}) {
-  const res = readSaved ? storage.getJSON(FILTER_KEY) : null;
+  const res = readSaved ? storage.getJSON(SKY_FILTER_KEY) : null;
   const filters = res?.ok && res.value && typeof res.value === 'object' ? { ...res.value } : {};
   if (SINGLE_TWIST_SET.has(filters.twist)) filters.twist = SPECIALTY_TWIST;
   for (const f of FILTERS) {
@@ -308,11 +301,11 @@ export class SkyRun {
       if (e.key === null) {
         this.best = COURSES.map((_, i) => readBest(i));
         this.filters = loadFilters();
-      } else if (e.key?.startsWith(BEST_KEY)) {
-        const i = Number(e.key.slice(BEST_KEY.length));
+      } else if (e.key?.startsWith(SKY_BEST_KEY_PREFIX)) {
+        const i = Number(e.key.slice(SKY_BEST_KEY_PREFIX.length));
         if (!Number.isInteger(i) || i < 0 || i >= COURSES.length) return;
         this.best[i] = readBest(i);
-      } else if (e.key === FILTER_KEY) {
+      } else if (e.key === SKY_FILTER_KEY) {
         this.filters = loadFilters();
       } else return;
       if (this.mode === 'select') this.refreshPicker();
@@ -586,8 +579,8 @@ export class SkyRun {
           if (chip.disabled) return;
           this.filters[f.key] = value;
           if (f.key === 'twist') this._ruleTwist = (value === 'all' || value === SPECIALTY_TWIST) ? null : value;
-          if (this._filterRows.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(FILTER_KEY);
-          else storage.setJSON(FILTER_KEY, this.filters);
+          if (this._filterRows.every(({ key }) => this.filters[key] === 'all')) storage.removeItem(SKY_FILTER_KEY);
+          else storage.setJSON(SKY_FILTER_KEY, this.filters);
           this.applyFilters();
         };
         if (f.key === 'twist' && value !== 'all' && value !== SPECIALTY_TWIST) {
@@ -610,7 +603,7 @@ export class SkyRun {
     $('clearFilters').onclick = () => {
       this._filterRows.forEach(f => { this.filters[f.key] = 'all'; });
       this._ruleTwist = null;
-      storage.removeItem(FILTER_KEY);
+      storage.removeItem(SKY_FILTER_KEY);
       this.applyFilters();
       this.cards[0].card.focus();
     };
@@ -667,7 +660,7 @@ export class SkyRun {
     }
   }
   clearSavedProgress() {
-    clearSkyRunData();
+    clearSkyRunStorage();
     this.best.fill(null);
     this.filters = loadFilters({ readSaved: false });
     // Refresh on next open if previews have not yet been built.
@@ -1321,7 +1314,7 @@ export class SkyRun {
       if (this.record) {
         const data = { time: r.time, samples: r.samples };
         this.best[this.index] = data;
-        storage.setJSON(BEST_KEY + this.index, data);
+        storage.setJSON(SKY_BEST_KEY_PREFIX + this.index, data);
       }
       this.show('finish');
       this.sound.play('chapterComplete');
