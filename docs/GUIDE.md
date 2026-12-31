@@ -349,8 +349,9 @@ the Suit Command Hub’s **Controls** tab for your controller’s labels.
 | Create / View | Skills | Skills | Skills | Skills |
 | Options / Menu | Settings | Settings | Settings | Settings |
 
-For the Codex outdoors hold **L2 / LT**, then press **D-pad ↑**. In the
-pack use **L1 / R1** to change tabs. You can also open the Galaxy Map through
+Outdoors on Serath, hold **L2 / LT / ZL**, then press **D-pad ↓** to summon
+the Zephyr-9 speeder or **D-pad ↑** to open the Codex. In the pack use
+**L1 / R1** to change tabs. You can also open the Galaxy Map through
 the command hub. **□ / X** switches
 between the local system and the cluster. Step through destinations with
 **L2 / R2**, then press **× / A** to jump.
