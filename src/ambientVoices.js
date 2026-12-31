@@ -465,14 +465,95 @@ export function retireAmbientVoice(voice) {
   voice.gainTc = undefined;
 }
 
+// Maximum concurrent dusk sky-body shimmers (excluding the separate Ember Comet slot).
+export const MAX_DUSK_SKY_VOICES = 3;
+// Score bonus for previously active sky bodies to prevent frame-to-frame voice thrash.
+export const DUSK_SKY_HYSTERESIS = 0.08;
+const DUSK_SKY_LOOK_WEIGHT = 0.65;
+
+const SKY_SHIMMER_LEVEL = new Map(SKY_SHIMMER_DEFS.map((d) => [d.id, d.level]));
+const SKY_SHIMMER_MAX_LEVEL = SKY_SHIMMER_DEFS.reduce((m, d) => Math.max(m, d.level), 0.035);
+
+// Reusable scratch buffers for zero-allocation top-K ranking in buildDuskSkyPayloads.
+const _topHumKey = new Array(MAX_DUSK_SKY_VOICES);
+const _topFade = new Array(MAX_DUSK_SKY_VOICES);
+const _topScore = new Array(MAX_DUSK_SKY_VOICES);
+const _bodyDir = { x: 0, y: 0, z: 0 };
+const _activeSkyKeys = new WeakMap();
+
+// Reads a sky body's sky-relative direction vector into `out` without allocating.
+// Handles plain `{ position }` mocks, direct `skyRig` children (`group.position`),
+// `aurora` (mesh offset inside an origin group), and nested orbiters like `moonlet`.
+function readSkyBodyDir(body, out) {
+  if (!body || typeof body !== 'object') return false;
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  const groupPos = body.group?.position;
+  const meshPos = body.mesh?.position;
+  if (groupPos && Number.isFinite(groupPos.x) && Number.isFinite(groupPos.y) && Number.isFinite(groupPos.z)) {
+    x = groupPos.x;
+    y = groupPos.y;
+    z = groupPos.z;
+    if (x * x + y * y + z * z <= 1e-6 && meshPos && Number.isFinite(meshPos.x) && Number.isFinite(meshPos.y) && Number.isFinite(meshPos.z)) {
+      x = meshPos.x;
+      y = meshPos.y;
+      z = meshPos.z;
+    }
+    // Accumulate intermediate parents (e.g. moonlet -> giantGroup), stopping before
+    // skyRig (whose parent is scene, with scene.parent === null).
+    for (let p = body.group.parent; p && p.parent && p.parent.parent; p = p.parent) {
+      const pp = p.position;
+      if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.y) && Number.isFinite(pp.z)) {
+        x += pp.x;
+        y += pp.y;
+        z += pp.z;
+      }
+    }
+  } else {
+    const pos = body.position ?? meshPos ?? body;
+    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return false;
+    x = pos.x;
+    y = pos.y;
+    z = pos.z;
+  }
+  const lenSq = x * x + y * y + z * z;
+  if (lenSq <= 1e-6) return false;
+  const invLen = 1 / Math.sqrt(lenSq);
+  out.x = x * invLen;
+  out.y = y * invLen;
+  out.z = z * invLen;
+  return true;
+}
+
 export const isOutdoorAudioZone = (zone) => zone === 'outdoors' || zone === 'miningCamp';
 
 // Builds the per-frame dusk sky shimmer and comet hum payloads for Sound.update().
 // Both are derived from sun height and heard only outdoors while not aboard.
-export function buildDuskSkyPayloads({ aboard = false, zone = 'bay', cosmicSky = null, sun = 1 }) {
+// At most `maxVoices` skyHums bodies are selected per frame (ranked by dusk fade,
+// SKY_SHIMMER_DEFS level, optional camera look alignment, and hysteresis); cometHum
+// occupies its own separate slot so the episodic Ember Comet always stays audible.
+export function buildDuskSkyPayloads({
+  aboard = false,
+  zone = 'bay',
+  cosmicSky = null,
+  sun = 1,
+  cameraDir = null,
+  maxVoices = MAX_DUSK_SKY_VOICES,
+  activeKeys = null,
+} = {}) {
   const skyHumPayloads = {};
   let cometHum = null;
+  let activeSet = activeKeys instanceof Set ? activeKeys : null;
+  if (!activeSet && cosmicSky && typeof cosmicSky === 'object') {
+    activeSet = _activeSkyKeys.get(cosmicSky);
+    if (!activeSet) {
+      activeSet = new Set();
+      _activeSkyKeys.set(cosmicSky, activeSet);
+    }
+  }
   if (aboard || !isOutdoorAudioZone(zone) || !cosmicSky) {
+    activeSet?.clear();
     return { cometHum, skyHumPayloads };
   }
   if (cosmicSky.comet && sun < 0.62) {
@@ -481,12 +562,63 @@ export function buildDuskSkyPayloads({ aboard = false, zone = 'bay', cosmicSky =
       cometHum = { active: true, fade: cs.fade };
     }
   }
-  if (Array.isArray(cosmicSky.skyHums)) {
-    for (const { key, humKey, duskStart, duskSpan } of cosmicSky.skyHums) {
-      if (cosmicSky[key] && sun < duskStart) {
-        skyHumPayloads[humKey] = { active: true, fade: clamp((duskStart - sun) / duskSpan, 0, 1) };
-      }
+  const cap = Number.isFinite(maxVoices) ? Math.max(0, Math.floor(maxVoices)) : MAX_DUSK_SKY_VOICES;
+  if (cap === 0 || !Array.isArray(cosmicSky.skyHums) || cosmicSky.skyHums.length === 0) {
+    activeSet?.clear();
+    return { cometHum, skyHumPayloads };
+  }
+
+  let hasCam = false;
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  if (cameraDir && Number.isFinite(cameraDir.x) && Number.isFinite(cameraDir.y) && Number.isFinite(cameraDir.z)) {
+    const lenSq = cameraDir.x * cameraDir.x + cameraDir.y * cameraDir.y + cameraDir.z * cameraDir.z;
+    if (lenSq > 1e-12) {
+      const invLen = 1 / Math.sqrt(lenSq);
+      cx = cameraDir.x * invLen;
+      cy = cameraDir.y * invLen;
+      cz = cameraDir.z * invLen;
+      hasCam = true;
     }
+  }
+
+  let count = 0;
+  for (let i = 0; i < cosmicSky.skyHums.length; i++) {
+    const { key, humKey, duskStart, duskSpan } = cosmicSky.skyHums[i];
+    const body = cosmicSky[key];
+    if (!body || !(sun < duskStart)) continue;
+    const fade = duskSpan > 0 ? clamp((duskStart - sun) / duskSpan, 0, 1) : 1;
+    if (fade <= 0) continue;
+
+    const level = SKY_SHIMMER_LEVEL.get(humKey) ?? 0.024;
+    let score = fade * (level / SKY_SHIMMER_MAX_LEVEL);
+    if (hasCam && readSkyBodyDir(body, _bodyDir)) {
+      const dot = _bodyDir.x * cx + _bodyDir.y * cy + _bodyDir.z * cz;
+      if (dot > 0) score += DUSK_SKY_LOOK_WEIGHT * fade * dot * dot;
+    }
+    if (activeSet?.has(humKey)) score += DUSK_SKY_HYSTERESIS;
+
+    if (count < cap || score > _topScore[cap - 1]) {
+      let pos = count < cap ? count : cap - 1;
+      while (pos > 0 && score > _topScore[pos - 1]) {
+        _topHumKey[pos] = _topHumKey[pos - 1];
+        _topFade[pos] = _topFade[pos - 1];
+        _topScore[pos] = _topScore[pos - 1];
+        pos--;
+      }
+      _topHumKey[pos] = humKey;
+      _topFade[pos] = fade;
+      _topScore[pos] = score;
+      if (count < cap) count++;
+    }
+  }
+
+  activeSet?.clear();
+  for (let i = 0; i < count; i++) {
+    const humKey = _topHumKey[i];
+    skyHumPayloads[humKey] = { active: true, fade: _topFade[i] };
+    activeSet?.add(humKey);
   }
   return { cometHum, skyHumPayloads };
 }

@@ -7473,6 +7473,7 @@ function loop(now) {
       zone: controls.zone,
       cosmicSky: life?.cosmicSky,
       sun: sunNow(),
+      cameraDir: camera.getWorldDirection(_camFwd),
     });
     sound.update({
       ...skyHumPayloads,
