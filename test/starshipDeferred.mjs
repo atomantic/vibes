@@ -170,7 +170,7 @@ function countRenderables(root) {
       createElement(tag) {
         if (tag === 'canvas') {
           attemptCanvasCount++;
-          if (failOnCanvasIndex > 0 && attemptCanvasCount === failOnCanvasIndex) {
+          if (failOnCanvasIndex > 0 && attemptCanvasCount >= failOnCanvasIndex) {
             throw new Error('simulated mid-zone texture allocation failure');
           }
           return { width: 0, height: 0, getContext: () => mockCtx };
@@ -344,6 +344,8 @@ function countRenderables(root) {
     let manualDirty = 0;
     let manualBoardCalls = 0;
     let manualUndockEvents = 0;
+    let manualDockCompleteAttempts = 0;
+    let manualWarnings = 0;
     let dockStateDuringComplete = null;
     const origManualSetDockOpen = manualShip.setDockOpen;
     manualShip.setDockOpen = (open) => {
@@ -389,7 +391,7 @@ function countRenderables(root) {
       deepSpace: { active: false },
       wayHomeText: () => '',
       boardShip: () => { manualBoardCalls++; },
-      console: { warn: () => {} },
+      console: { warn: () => { manualWarnings++; } },
     };
     const manualApi = manualHarness(manualEnv);
     manualEnv.hintText = manualApi.hintText;
@@ -398,6 +400,7 @@ function countRenderables(root) {
       docking: manualShip.docking,
       onDockEvent: (ev) => {
         if (ev === 'dockComplete') {
+          manualDockCompleteAttempts++;
           if (!manualApi.ensureStarshipInterior()) return false;
           dockStateDuringComplete = { landed: manualShuttle.landed, docked: manualShuttle.docked };
           manualShip.setDockOpen(false);
@@ -421,22 +424,61 @@ function countRenderables(root) {
 
     // Touchdown attempt 1 (fault active): dockComplete fails, landed & docked roll back to false.
     manualShuttle.update(0.05, idleInput, testCam);
+    assert.equal(manualDockCompleteAttempts, 1, 'initial failed manual touchdown invokes dockComplete once');
+    assert.equal(manualWarnings, 1, 'initial failed manual touchdown logs one warning');
+    assert.equal(manualFlashed.length, 1, 'initial failed manual touchdown flashes one error message');
     assert.equal(manualShip.interiorReady, false, 'failed manual touchdown leaves interiorReady false');
-    assert.equal(manualShuttle.landed, false, 'failed manual touchdown rolls back landed to false so next update retries');
+    assert.equal(manualShuttle.landed, false, 'failed manual touchdown rolls back landed to false');
     assert.equal(manualShuttle.docked, false, 'failed manual touchdown leaves docked false');
     assert.equal(manualDockOpen.length, 0, 'failed manual touchdown does not close mag-field');
     assert.equal(manualMilestones.length, 0, 'failed manual touchdown does not unlock dock milestone');
     assert.equal(manualToasts.length, 0, 'failed manual touchdown does not show docked toast');
     assert.equal(manualHints.length, 0, 'failed manual touchdown does not emit docked hint');
 
+    // Sustained fault across multiple idle frames at the cradle must NOT retry at frame rate.
+    for (let i = 0; i < 10; i++) {
+      manualShuttle.update(0.05, idleInput, testCam);
+    }
+    assert.equal(manualDockCompleteAttempts, 1, 'idle frames during cooldown do not retry failing dockComplete');
+    assert.equal(manualWarnings, 1, 'idle frames during cooldown do not flood warnings');
+    assert.equal(manualFlashed.length, 1, 'idle frames during cooldown do not flood UI flashes');
+    assert.equal(manualShuttle.landed, false, 'shuttle stays unlanded during dock retry cooldown');
+    assert.equal(manualShuttle.docked, false, 'shuttle stays undocked during dock retry cooldown');
+
     // Disembarking while failed touchdown is rolled back is blocked (cannot bypass dock completion).
     manualApi.leaveVehicle();
     assert.equal(manualControls.mode, 'fly', 'leaveVehicle() refuses disembark after failed manual touchdown');
     assert.equal(manualBoardCalls, 0, 'leaveVehicle() does not call boardShip() after failed manual touchdown');
+    const flashesAfterDisembarkBlock = manualFlashed.length;
 
-    // Clear fault: next Shuttle.update() automatically retries manual touchdown & completes docking.
-    failOnCanvasIndex = 0;
+    // Flight escape stays responsive during cooldown: climbing lifts the shuttle off the cradle.
+    manualShuttle.update(0.1, { ...idleInput, keys: new Set(['Space']) }, testCam);
+    assert.ok(
+      manualGroup.position.y > manualShip.docking.cradlePos.y,
+      `pilot can still fly away from cradle during dock retry cooldown (y=${manualGroup.position.y})`,
+    );
+
+    // Return to cradle while cooldown is still active: still suppressed until cooldown expires.
+    manualGroup.position.copy(manualShip.docking.cradlePos);
+    manualShuttle.vel.set(0, -1, 0);
     manualShuttle.update(0.05, idleInput, testCam);
+    assert.equal(manualDockCompleteAttempts, 1, 'touching cradle again before cooldown expires still suppresses retry');
+
+    // Once cooldown expires under sustained fault, retry happens once and re-arms cooldown.
+    attemptCanvasCount = 0;
+    manualShuttle.update(1.0, idleInput, testCam);
+    assert.equal(manualDockCompleteAttempts, 2, 'dockComplete retries once after monotonic cooldown expires');
+    assert.equal(manualWarnings, 2, 'second failed attempt logs one additional warning');
+    assert.equal(manualFlashed.length, flashesAfterDisembarkBlock + 1, 'second failed attempt flashes once');
+    for (let i = 0; i < 5; i++) {
+      manualShuttle.update(0.05, idleInput, testCam);
+    }
+    assert.equal(manualDockCompleteAttempts, 2, 'cooldown re-arms after second failed attempt');
+
+    // Clear fault and let cooldown elapse: Shuttle.update() retries manual touchdown & completes docking.
+    failOnCanvasIndex = 0;
+    manualShuttle.update(1.3, idleInput, testCam);
+    assert.equal(manualDockCompleteAttempts, 3, 'dockComplete retries after cooldown once fault clears');
     assert.equal(manualShip.interiorReady, true, 'retried manual touchdown builds starship interior');
     assert.equal(manualShuttle.landed, true, 'retried manual touchdown sets landed true');
     assert.equal(manualShuttle.docked, true, 'retried manual touchdown sets docked true');
