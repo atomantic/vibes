@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { wallFrame, screen, pipeH } from './greebles.js';
 import { Builder } from './builder.js';
+import { SlidingDoor } from './slidingDoor.js';
 import { LIFT, SHAFT_R, ROOM, DOOR } from './worldData.js';
 import { arcadeCabinet } from './props.js';
 import { placard, banquette, cuttings } from './kestrel.js';
@@ -427,7 +428,7 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
     const mesh = pressureDoor(aw - 0.05, AIRLOCK.h, mats.door, 'seal', 0);
     mesh.position.set(ax, AIRLOCK.h / 2, z);
     scene.add(mesh);
-    return { mesh, baseY: AIRLOCK.h / 2, center: new THREE.Vector3(ax, 0, z), slide: 2.6, exterior: true };
+    return new SlidingDoor(mesh, new THREE.Vector3(ax, 0, z), 2.6, { exterior: true });
   };
   const doors = [makeDoor(AIRLOCK.zIn), makeDoor(AIRLOCK.zOut)];
   const rampY = (x, z) => -drop * Math.min(1, Math.max(0, (AIRLOCK.zOut - z) / rampLen));
@@ -472,6 +473,7 @@ export function buildRoom(scene, { builder: b, shellBuilder = b, mats, rng: r, l
     }
   }
 
-  doors.unshift({ mesh: door, baseY: DOOR.h / 2, center: new THREE.Vector3(DOOR.x, 0, dz), slide: 2.6, exterior: false });
+  doors.unshift(new SlidingDoor(door, new THREE.Vector3(DOOR.x, 0, dz), 2.6));
+  for (const dr of doors) obstacles.push(dr.obstacle);
   return { doors, obstacles, outdoor, bayLights, arcadePos };
 }

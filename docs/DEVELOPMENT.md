@@ -192,6 +192,7 @@ src/life.js       autonomous drones (PIP-1, TERN-2, VESK-4, GULL-3), 4-mode holo
 src/greebles.js   wall dressing generator: plates, screens, pipes, vents, pads
 src/props.js      reusable furniture, grow racks, crate racks, EVA suits, scrubbers, in-station Sky Run arcade cabinets
 src/room.js       observation bay, mood lighting, hallway door, airlock & ramp
+src/slidingDoor.js  station and Shearwater automatic door movement and collision
 src/hallway.js    west corridor and archway into the observation pod
 src/annex.js      round observation pod: wraparound windows, holo table, pad
 src/vault.js      the cryo vault under the bay, its pods, breaker and light, and the lift

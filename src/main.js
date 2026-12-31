@@ -1419,6 +1419,7 @@ function tap(x, y) {
 // What interactables need to know to tell what is within reach (compensating for 3rd-person pullback!).
 const reach = () => ({
   mode: controls.mode,
+  zone: controls.zone,
   offworld: deepSpace?.active || Boolean(shuttle?.warp),
   aboard: camera.position.y > ABOARD_AT,
   visibleZones: starship?.visibleZones,
@@ -1540,7 +1541,7 @@ function loadPosition(d = readSavedPosition()) {
     const floor = controls.floorAt(d.x, d.z, { near });
     if (floor === null || Math.abs(floor - near) > 0.6) return null;
     if (floor <= ABOARD_AT && Math.hypot(d.x, d.z) > SAVE_MAX_RADIUS) return null;
-    if (!controls.canStandAt(d.x, floor, d.z)) return null; // a moved vehicle or new landmark now sits here
+    if (!controls.canStandAt(d.x, floor, d.z, false, { restoring: true })) return null;
     const zone = controls.regionAt(d.x, d.z, floor)?.zone;
     if (!zone || zone === 'cabin' || zone === 'cockpit') return null;
     return { pos: new THREE.Vector3(d.x, floor, d.z), yaw: d.yaw, pitch: clamp(d.pitch, -1.45, 1.45) };
@@ -7432,14 +7433,9 @@ function stepSimulation(dt, fadeDt, t) {
 
   // Automatic sliding doors (station & Shearwater Deck 01 + Deck 02!)
   const activeDoors = aboard ? (starship?.doors ?? []) : room.doors;
+  const guide = !aboard && pip?.leading ? life?.drones?.[0]?.worldPos : null;
   for (const dr of activeDoors) {
-    const sameStorey = Math.abs(controls.pos.y - dr.center.y) < 2.2;
-    const d = sameStorey ? Math.hypot(controls.pos.x - dr.center.x, controls.pos.z - dr.center.z) : Infinity;
-    const guide = life?.drones?.[0]?.worldPos; // PIP-1 goes ahead to show the way
-    const wantOpen = d < 3.2 || (!aboard && pip.leading && guide && Math.hypot(guide.x - dr.center.x, guide.z - dr.center.z) < 2.2);
-    if (dr.open !== undefined && dr.open !== wantOpen) sound.play('door', { at: dr.worldPos || dr.mesh.position, gain: 0.7 });
-    dr.open = wantOpen;
-    dr.mesh.position.y = damp(dr.mesh.position.y, dr.baseY + (wantOpen ? dr.slide : 0), 6, dt);
+    if (dr.update(dt, controls.pos, controls.zone, guide)) sound.play('door', { at: dr.worldPos, gain: 0.7 });
   }
 
   // Update shuttle boarding ramp, landing gear, dual-core ion plumes & slipstream streaks!

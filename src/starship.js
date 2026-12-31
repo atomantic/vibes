@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Builder } from './builder.js';
+import { SlidingDoor } from './slidingDoor.js';
 import { wallFrame, decorateWall, vent, conduit, screen, pipeH, pipeV, transitPad } from './greebles.js';
 import { chair, bench, table, bunk, locker, console as propConsole, rack, crate, pottedPlant, growRack, crateRack, suitLocker, scrubber, arcadeCabinet } from './props.js';
 import { makeNameplateMaterial, makeDeckSignMaterial } from './screens.js';
@@ -8,6 +9,8 @@ import { rng, clamp, damp } from './util.js';
 import { ORBIT, DECK, ZONES } from './worldData.js';
 
 const DOOR_H = 2.6;
+const HANGAR_EXIT = ZONES.find(z => z.id === 'hangar').doors.find(d => d.to === 'flightDeck');
+const APRON_START = 5.1; // clear of the outer skin, EVA hatch and trim
 const POOL_SIZE = 6;
 const POOL_TRANSITION_SEC = 0.4;
 
@@ -41,34 +44,38 @@ function addViewportStrip(b, mats, x0, x1, y0, y1, zFace, zSide, panes = 4) {
 function addWallWithOpenings(b, mats, matrix, len, h, thick, openings, wallMat = mats.wall, { trim = true } = {}) {
   const uMin = -len / 2;
   const uMax = len / 2;
-  const sorted = [...openings].sort((a, c) => a.u0 - c.u0);
   const zMid = -thick / 2;
-  let cursor = uMin;
-
-  for (const op of sorted) {
-    const a = Math.max(uMin, op.u0);
-    const c = Math.min(uMax, op.u1);
-    if (a > cursor + 0.01) {
-      const segW = a - cursor;
-      const segU = (cursor + a) / 2;
-      b.box(segW, h, thick, wallMat, segU, h / 2, zMid, { matrix });
-      if (trim) {
-        b.box(segW, 0.28, 0.06, mats.dark, segU, 0.14, 0.03, { matrix });
-        b.box(segW, 0.2, 0.08, mats.shipHullDark, segU, h - 0.1, 0.04, { matrix });
-      }
+  // A window can sit above a narrower doorway (Engineering). Split at
+  // every jamb, then fill only the gaps between openings in each column.
+  const holes = openings.map(op => ({
+    ...op, u0: Math.max(uMin, op.u0), u1: Math.min(uMax, op.u1),
+    v0: Math.max(0, op.v0), v1: Math.min(h, op.v1),
+  })).filter(op => op.u1 > op.u0 && op.v1 > op.v0).sort((a, b) => a.v0 - b.v0);
+  const cuts = [...new Set([uMin, uMax, ...holes.flatMap(op => [op.u0, op.u1])])].sort((a, b) => a - b);
+  for (let i = 1; i < cuts.length; i++) {
+    const left = cuts[i - 1], right = cuts[i];
+    const w = right - left, u = (left + right) / 2;
+    const fill = (bottom, top) => {
+      if (top - bottom < 1e-6) return;
+      b.box(w, top - bottom, thick, wallMat, u, (bottom + top) / 2, zMid, { matrix });
+      if (trim && bottom === 0) b.box(w, 0.28, 0.06, mats.dark, u, 0.14, 0.03, { matrix });
+      if (trim && top === h) b.box(w, 0.2, 0.08, mats.shipHullDark, u, h - 0.1, 0.04, { matrix });
+    };
+    let bottom = 0;
+    for (const op of holes) {
+      if (op.u1 <= left || op.u0 >= right) continue;
+      fill(bottom, op.v0);
+      bottom = Math.max(bottom, op.v1);
     }
+    fill(bottom, h);
+  }
+
+  // Each opening still has one uninterrupted frame and pane assembly.
+  for (const op of holes) {
+    const a = op.u0, c = op.u1;
     const ow = c - a;
     const ou = (a + c) / 2;
     if (ow > 0.01) {
-      if (op.v0 > 0.01) {
-        b.box(ow, op.v0, thick, wallMat, ou, op.v0 / 2, zMid, { matrix });
-        if (trim) b.box(ow, 0.28, 0.06, mats.dark, ou, 0.14, 0.03, { matrix });
-      }
-      if (op.v1 < h - 0.01) {
-        const hh = h - op.v1;
-        b.box(ow, hh, thick, wallMat, ou, op.v1 + hh / 2, zMid, { matrix });
-        if (trim) b.box(ow, 0.2, 0.08, mats.shipHullDark, ou, h - 0.1, 0.04, { matrix });
-      }
       if (op.kind === 'door') {
         b.box(ow + 0.26, 0.2, 0.16, mats.frame, ou, op.v1 + 0.1, 0.04, { matrix });
         b.box(0.14, op.v1, 0.16, mats.frame, a - 0.06, op.v1 / 2, 0.04, { matrix });
@@ -88,17 +95,6 @@ function addWallWithOpenings(b, mats, matrix, len, h, thick, openings, wallMat =
         }
         b.plane(ow - 0.04, oh - 0.04, mats.glass, ou, ov, 0.01, { matrix });
       }
-    }
-    cursor = Math.max(cursor, c);
-  }
-
-  if (uMax > cursor + 0.01) {
-    const segW = uMax - cursor;
-    const segU = (cursor + uMax) / 2;
-    b.box(segW, h, thick, wallMat, segU, h / 2, zMid, { matrix });
-    if (trim) {
-      b.box(segW, 0.28, 0.06, mats.dark, segU, 0.14, 0.03, { matrix });
-      b.box(segW, 0.2, 0.08, mats.shipHullDark, segU, h - 0.1, 0.04, { matrix });
     }
   }
 }
@@ -233,18 +229,9 @@ function makeShipDoor(mats, doorParent, ax, ay, az, d, floorY, zones) {
   edges.layers.set(1);
   mesh.add(edges);
 
-  const baseY = floorY + h / 2;
-  mesh.position.set(cx, baseY, cz);
+  mesh.position.set(cx, floorY + h / 2, cz);
   doorParent.add(mesh);
-
-  return {
-    mesh,
-    baseY,
-    center: new THREE.Vector3(ax + cx, ay + floorY, az + cz),
-    worldPos: new THREE.Vector3(ax + cx, ay + baseY, az + cz),
-    slide: h - 0.14,
-    zones,
-  };
+  return new SlidingDoor(mesh, new THREE.Vector3(ax + cx, ay + floorY, az + cz), h - 0.14, { zones });
 }
 
 function collectSharedMaterials(mats, screens) {
@@ -387,7 +374,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   ], mats.shipHullDark);
   // Starboard lower flank (+Z = +4.38) with Hangar airlock opening to Flight Deck & stairwell sponson
   addExteriorFlank(b, mats, -16.0, 10.2, DECK.lower - 0.2, -0.1, 4.38, 1, [
-    { x0: -2.2, x1: 0.2, y0: DECK.lower, y1: DECK.lower + DOOR_H, kind: 'door' }, // Hangar -> Flight Deck
+    { ...HANGAR_EXIT, y0: DECK.lower, y1: DECK.lower + DOOR_H, kind: 'door' },
   ], mats.shipHullDark);
   // Stairwell exterior sponson (x = 10.2..17.0, z = +4.38..+5.42, y = -4.7..-0.1)
   b.box(6.8, 4.6, 0.22, mats.shipHullDark, 13.6, -2.4, 5.42);
@@ -398,10 +385,15 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   b.box(36.0, 0.32, 9.0, mats.shipHullDark, 2.0, DECK.lower - 0.28, 0);
   b.box(6.8, 0.32, 1.4, mats.shipHullDark, 13.6, DECK.lower - 0.28, 4.8);
 
-  for (const sz of [-1, 1]) {
-    b.box(34.0, 0.34, 0.22, mats.shipHull, 2.0, -0.35, sz * 4.46);
-    b.box(32.0, 0.3, 0.2, mats.shipHull, 2.0, -4.35, sz * 4.44);
-    b.box(34.0, 0.18, 0.08, mats.shipTeal, 2.0, -0.1, sz * 4.56, { ink: false });
+  // Break the starboard rails at the stairwell and the low rail at the
+  // airlock. Both landings and the exit cross the original hull plane.
+  for (const [x0, x1, side] of [[-15, 19, -1], [-15, 10.2, 1], [17, 19, 1]]) {
+    const x = (x0 + x1) / 2;
+    b.box(x1 - x0, 0.34, 0.22, mats.shipHull, x, -0.35, side * 4.46);
+    b.box(x1 - x0, 0.18, 0.08, mats.shipTeal, x, -0.1, side * 4.56, { ink: false });
+  }
+  for (const [x0, x1, side] of [[-14, 18, -1], [-14, HANGAR_EXIT.x0, 1], [HANGAR_EXIT.x1, 10.2, 1], [17, 18, 1]]) {
+    b.box(x1 - x0, 0.3, 0.2, mats.shipHull, (x0 + x1) / 2, DECK.lower + 0.15, side * 4.44);
   }
 
   // Aft & lower exterior viewport strips (decorative where solid walls sit behind)
@@ -610,12 +602,15 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   padRing.translate(cradleX, fdY + 0.04, cradleZ);
   fdb.add(padRing, mats.crystalCyan, { ink: false });
   // Landing corner brackets & hazard stripes
+  const beaconObstacles = [];
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       fdb.box(2.8, 0.06, 0.45, mats.stripes, cradleX + sx * 7.5, fdY + 0.03, cradleZ + sz * 5.2, { ink: false });
       fdb.box(0.45, 0.06, 2.8, mats.stripes, cradleX + sx * 8.6, fdY + 0.03, cradleZ + sz * 4.0, { ink: false });
-      fdb.cyl(0.14, 0.18, 1.3, 8, mats.frame, cradleX + sx * 10.6, fdY + 0.65, cradleZ + sz * 6.0);
-      fdb.box(0.32, 0.32, 0.32, mats.crystalCyan, cradleX + sx * 10.6, fdY + 1.42, cradleZ + sz * 6.0, { ink: false });
+      const x = cradleX + sx * 10.6, z = cradleZ + sz * 6.0;
+      fdb.cyl(0.14, 0.18, 1.3, 8, mats.frame, x, fdY + 0.65, z);
+      fdb.box(0.32, 0.32, 0.32, mats.crystalCyan, x, fdY + 1.42, z, { ink: false });
+      beaconObstacles.push({ x: ax + x, z: az + z, r: 0.18, y0: ay + fdY, y1: ay + fdY + 1.58 });
     }
   }
   // Walkway light guides from Hangar Airlock (-1.0, 4.0) out to Shuttle ramp (-1.0, 7.2)
@@ -676,9 +671,9 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   zoneGroups.set('flightDeck', flightDeckExterior);
   allowed.push(
     // Walkable Flight Deck apron (accessible from Hangar airlock door at x=-2.2..0.2, z=3.8)
-    { x0: ax - 13.8, x1: ax + 10.4, z0: az + 4.0, z1: az + 20.6, y: ay + DECK.lower, indoor: true, zone: 'flightDeck', surface: 'pad' },
+    { x0: ax - 13.8, x1: ax + 10.4, z0: az + APRON_START, z1: az + 20.6, y: ay + DECK.lower, indoor: true, zone: 'flightDeck', surface: 'pad' },
     // Vehicle landing cradle for the Ibis-7 shuttle!
-    { x: ax + cradleX, z: az + cradleZ, r: 11.5, y: ay + DECK.lower, indoor: true, vehicleFloor: true, zone: 'flightDeck', surface: 'pad' },
+    { x: ax + cradleX, z: az + cradleZ, r: 11.5, y: ay + DECK.lower, indoor: true, vehicleFloor: true, vehicleOnly: true, zone: 'flightDeck', surface: 'pad' },
   );
 
   let interiorReady = false;
@@ -820,10 +815,10 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
     const walls = buildCompartmentShell(zb, mats, z, {
       windows: { north: [{ u0: 7.8 - cx, u1: 13.0 - cx, v0: 0.85, v1: 2.95, kind: 'window', panes: 4 }] },
     });
+    // Use the window seat as the far bench so the aisle clears the entrance.
     obstacles.push(bench(zb, mats, 10.4, 0, -4.78, { length: 4.8, depth: 0.5, seatMat: mats.cushion, origin }));
-    obstacles.push(table(zb, mats, 10.6, 0, -3.15, { w: 2.4, d: 0.96, h: 0.76, topMat: mats.woodLam, origin }));
-    obstacles.push(bench(zb, mats, 10.6, 0, -2.35, { length: 2.1, depth: 0.42, seatMat: mats.cushion, origin }));
-    obstacles.push(bench(zb, mats, 10.6, 0, -3.95, { length: 2.1, depth: 0.42, seatMat: mats.cushion, origin }));
+    obstacles.push(table(zb, mats, 10.6, 0, -3.9, { w: 2.4, d: 0.96, h: 0.76, topMat: mats.woodLam, origin }));
+    obstacles.push(bench(zb, mats, 10.6, 0, -3.05, { length: 2.1, depth: 0.42, seatMat: mats.cushion, origin }));
 
     const gx = 7.46;
     zb.box(0.68, 0.88, 2.7, mats.shipHullDark, gx, 0.44, -3.1);
@@ -1340,6 +1335,11 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   interior.add(doorParent);
   const seenDoors = new Set();
 
+  obstacles.push(...beaconObstacles);
+  // The stairwell fairing projects into the forward corner of the apron.
+  obstacles.push({ x0: ax + 10.09, x1: ax + 10.6, z0: az + 4.4, z1: az + 5.53,
+    y0: ay + DECK.lower, y1: ay - 0.1 });
+
   // First add all room floors so rooms take priority over narrow doorway threshold bridges
   for (const z of ZONES) {
     if (!z.customFloor) {
@@ -1384,7 +1384,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
           x0: ax + Math.min(d.x0, d.x1) + trim,
           x1: ax + Math.max(d.x0, d.x1) - trim,
           z0: az + dz - pad,
-          z1: az + dz + pad,
+          // Only the actual airlock connects the hangar to the outer apron.
+          z1: az + (d === HANGAR_EXIT ? APRON_START + 0.1 : dz + pad),
           y: ay + z.floorY,
           indoor: true,
           zone: z.id,
@@ -1392,7 +1393,9 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
         });
       }
 
-      doors.push(makeShipDoor(mats, doorParent, ax, ay, az, d, z.floorY, [z.id, d.to]));
+      const door = makeShipDoor(mats, doorParent, ax, ay, az, d, z.floorY, [z.id, d.to]);
+      doors.push(door);
+      obstacles.push(door.obstacle);
     }
   }
       return {

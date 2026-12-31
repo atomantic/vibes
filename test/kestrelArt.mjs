@@ -8,6 +8,7 @@ const THREE = await import('three');
 const { rng } = await import('../src/util.js');
 const { Builder } = await import('../src/builder.js');
 const { buildRoom } = await import('../src/room.js');
+const { Controls } = await import('../src/controls.js');
 const { buildHallway, HALL } = await import('../src/hallway.js');
 const { buildPod, POD } = await import('../src/annex.js');
 const { auditScreenClearance } = await import('../src/speedrun.js');
@@ -70,13 +71,27 @@ for (const x of [-14, -16, -18, -20]) {
 assert.equal(prints.size, 1, 'all four field plates share an atlas');
 assert.equal(tiles.size, 4, 'the plates show four different animals');
 assert.ok([...prints][0]?.map?.isCanvasTexture);
-for (const { mesh, center, slide, exterior } of room.doors) {
+const walker = Object.assign(Object.create(Controls.prototype), { obstacles: room.obstacles });
+assert.equal(room.doors.length, 3);
+for (const door of room.doors) {
+  const { mesh, center, exterior } = door;
   const dx = exterior ? 0 : 1, dz = exterior ? 1 : 0;
-  const face = () => first(center.x + dx, 1.65, center.z + dz, -dx, -dz, 1.3);
-  assert.ok(prints.has(face()), 'door carries the same enamel markings');
-  mesh.position.y += slide;
+  const face = (side) => first(center.x + side * dx, 1.65, center.z + side * dz, -side * dx, -side * dz, 1.5);
+  const passable = () => walker.canStandAt(center.x, center.y, center.z);
+  assert.ok(prints.has(face(1)), 'door carries the same enamel markings');
+  assert.equal(passable(), false);
+  const far = new THREE.Vector3(20, 0, 20);
+  door.update(0.1, far, null, center); // PIP-1 approaches ahead of the pilot
+  assert.ok(door.open && !passable(), 'the seal is still too low to walk under');
+  door.update(1, far, null, center);
   mesh.updateMatrixWorld();
-  assert.equal(face(), undefined, 'printed faces retract with the door');
+  assert.ok(passable());
+  for (const side of [-1, 1]) assert.equal(face(side), undefined, 'printed faces retract with the door');
+  door.update(1, far);
+  assert.equal(passable(), false);
+  door.update(0, center);
+  assert.ok(passable(), 'a pilot restored in the doorway clears the seal immediately');
+  mesh.updateMatrixWorld();
 }
 for (const height of [0.3, 1.65, 1.94]) {
   for (const z of [POD.cz - 0.52, POD.cz, POD.cz + 0.52]) {

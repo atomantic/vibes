@@ -701,6 +701,7 @@ export class Controls {
     let blocker = null;
     for (const s of this.confined ?? this.allowed) {
       if (vehicle && (s.frame || (s.indoor && !s.vehicleFloor))) continue;
+      if (!vehicle && s.vehicleOnly) continue;
       if (!Controls.inRegion(s, x, z)) continue;
       let lx = x, lz = z;
       if (s.frame && typeof s.y === 'function') {
@@ -735,6 +736,7 @@ export class Controls {
     let bestH = -Infinity;
     for (const s of this.confined ?? this.allowed) {
       if (vehicle && (s.frame || s.indoor)) continue;
+      if (!vehicle && s.vehicleOnly) continue;
       if (!Controls.inRegion(s, x, z)) continue;
       if (!checkHeight) return s;
       let lx = x, lz = z;
@@ -923,12 +925,13 @@ export class Controls {
   }
 
   // True when a walker standing on the floor at (x, y, z) clears every on-foot obstacle.
-  canStandAt(x, y, z, ignoreLow = false) {
+  canStandAt(x, y, z, ignoreLow = false, options = null) {
     const index = this._getObstacleIndex();
     if (!index) return true;
     return !index.forEachNear(x, z, BODY_RADIUS, y, y + BODY_HEIGHT, (o) => {
       if (o.vehicleOnly) return false;
       if (ignoreLow && o.low) return false;
+      if (options?.restoring && o.slidingDoor) return false; // opens around the restored pilot
       if (!Controls._intersects(o, x, y, z, BODY_RADIUS, BODY_HEIGHT)) return false;
       // On foot the rock itself is solid (see floorAt), not the circle round it.
       if (o.mesa && this.mesaTop && this.mesaTop(x, z) !== undefined) return false;

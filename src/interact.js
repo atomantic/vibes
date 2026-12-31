@@ -155,12 +155,15 @@ export class Interactables {
     return out.copy(item.pos);
   }
 
-  _usable(item, { mode, aboard, visibleZones, offworld }) {
+  _usable(item, { mode, aboard, zone, visibleZones, offworld }) {
     if (offworld) return false;
     if (item.enabled && !item.enabled()) return false;
     if (item.modes ? !item.modes.includes(mode) : mode !== 'walk') return false;
     if (item.realm === 'surface' && aboard) return false;
     if (item.realm === 'aboard' && !aboard) return false;
+    // Neighbours render through open doors, but their consoles must not
+    // steal the prompt or accept taps through the compartment wall.
+    if (item.realm === 'aboard' && item.zone && zone && item.zone !== zone) return false;
     return !(item.zone && aboard && visibleZones && !visibleZones.has(item.zone));
   }
 

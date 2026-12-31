@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 const ROOT = resolve(import.meta.dirname, '..');
 const THREE = await import('three');
 const { buildStarship } = await import('../src/starship.js');
+const { checkDoorways } = await import('./doorways.helper.mjs');
 const { PointLightPool } = await import('../src/lightPool.js');
 const { EvaSystem } = await import('../src/eva.js');
 const { Shuttle } = await import('../src/vehicles.js');
@@ -127,7 +128,7 @@ function countRenderables(root) {
     assert.equal(starship.zoneGroups.size, ZONES.length, 'all 21 zones are registered in zoneGroups after ensureInterior()');
     assert.ok(countRenderables(starship.interior) > 50, 'interior renderables are mounted under starship.interior');
     assert.ok(canvasTextures > 0, 'interior plaques/signs create CanvasTextures on ensureInterior()');
-    assert.ok(starship.doors.length > 10, 'interior sliding doors are built');
+    checkDoorways(starship, mats);
     assert.ok(first.allowed.length > 20, 'ensureInterior() returns newly added interior allowed regions');
     assert.ok(first.obstacles.length > 20, 'ensureInterior() returns newly added interior obstacles');
     assert.equal(starship.allowed.length, 2 + first.allowed.length, 'starship.allowed includes Flight Deck + interior regions');
