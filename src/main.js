@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
-  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan,
+  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan, sanitizeDiagnosticText,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { storage, STORAGE_STATES, CODEX_BACKUP_KEY, clearSkyRunStorage } from './storage.js';
@@ -271,9 +271,9 @@ function formatDiagnostics(err) {
   if (err) {
     const isObj = typeof err === 'object';
     const name = isObj && err.name ? String(err.name) : 'Error';
-    const message = isObj && err.message ? String(err.message) : String(err);
+    const message = sanitizeDiagnosticText(isObj && err.message ? String(err.message) : String(err));
     const header = `${name}: ${message}`;
-    const stack = isObj && err.stack ? String(err.stack) : '';
+    const stack = sanitizeDiagnosticText(isObj && err.stack ? String(err.stack) : '');
     lines.push('');
     if (stack && stack.startsWith(header)) lines.push(stack);
     else {
