@@ -325,6 +325,142 @@ function countRenderables(root) {
     assert.equal(warmupScheduled, 1, 'successful interior build schedules lazy warmup');
     assert.equal(setRealmCalls, 1, 'successful interior build updates realm visibility');
 
+    // 4b. Manual Flight Deck cradle touchdown failure -> recovery regression through
+    //     the actual Shuttle.update() path: failed dockComplete keeps landed=false &
+    //     docked=false so the next update retries dockComplete, blocks premature
+    //     disembark, runs full dock completion (mag-field, milestone, toast, immediate
+    //     hint seeing docked/landed state) on recovery, and preserves undocking on liftoff.
+    failOnCanvasIndex = 5;
+    attemptCanvasCount = 0;
+    const manualScene = new THREE.Scene();
+    const manualPool = new PointLightPool(manualScene);
+    const manualShip = buildStarship(manualScene, { mats: makeStubMats(), rng: rng(4040), lightPool: manualPool, deferInterior: true }, ORBIT);
+    const manualControls = { allowed: [...manualShip.allowed], obstacles: [], mode: 'fly', setMode(m) { this.mode = m; } };
+    const manualFlashed = [];
+    const manualHints = [];
+    const manualDockOpen = [];
+    const manualMilestones = [];
+    const manualToasts = [];
+    let manualDirty = 0;
+    let manualBoardCalls = 0;
+    let manualUndockEvents = 0;
+    let dockStateDuringComplete = null;
+    const origManualSetDockOpen = manualShip.setDockOpen;
+    manualShip.setDockOpen = (open) => {
+      manualDockOpen.push(open);
+      origManualSetDockOpen(open);
+    };
+
+    const hintTextSrc = extractFn('hintText');
+    const manualHarness = new Function(
+      'env',
+      `with (env) {\n${ensureInteriorSrc}\n${leaveVehicleSrc}\n${hintTextSrc}\nreturn { ensureStarshipInterior, leaveVehicle, hintText };\n}`,
+    );
+    const manualGroup = new THREE.Group();
+    // Position directly at the Flight Deck cradle floor so Shuttle.update() enters manual touchdown.
+    manualGroup.position.copy(manualShip.docking.cradlePos);
+    const manualFloorY = manualShip.docking.cradlePos.y - 1.3;
+    let manualShuttle = null;
+    const manualEnv = {
+      starship: manualShip,
+      controls: manualControls,
+      startupFinalized: true,
+      speedrunActive: false,
+      scheduleLazyWarmup: () => {},
+      setRealm: () => {},
+      camera: { position: new THREE.Vector3(ORBIT.x, ORBIT.y, ORBIT.z) },
+      ui: {
+        flash: (msg) => manualFlashed.push(msg),
+        setHint: (text) => manualHints.push(text),
+        setRoverGauge: () => {},
+      },
+      PAD_GLYPHS: { xbox: { LB: 'LB', RB: 'RB', Y: 'Y', RT: 'RT', X: 'X', B: 'B', A: 'A', LT: 'LT', L3: 'L3', R3: 'R3', View: 'View', Menu: 'Menu' } },
+      gamepad: { active: false, profile: 'xbox' },
+      buildMode: { active: false },
+      isTouch: false,
+      activePad: () => null,
+      gear: null,
+      pack: null,
+      inOpen: () => false,
+      vault: null,
+      get shuttle() { return manualShuttle; },
+      ship: { group: manualGroup },
+      ABOARD_AT: 1500,
+      deepSpace: { active: false },
+      wayHomeText: () => '',
+      boardShip: () => { manualBoardCalls++; },
+      console: { warn: () => {} },
+    };
+    const manualApi = manualHarness(manualEnv);
+    manualEnv.hintText = manualApi.hintText;
+
+    manualShuttle = new Shuttle(manualGroup, { floorAt: () => manualFloorY, free: () => true }, {
+      docking: manualShip.docking,
+      onDockEvent: (ev) => {
+        if (ev === 'dockComplete') {
+          if (!manualApi.ensureStarshipInterior()) return false;
+          dockStateDuringComplete = { landed: manualShuttle.landed, docked: manualShuttle.docked };
+          manualShip.setDockOpen(false);
+          manualMilestones.push('dock');
+          manualDirty++;
+          manualToasts.push('DOCKED · SHEARWATER FLIGHT DECK');
+        } else if (ev === 'undockStart') {
+          manualUndockEvents++;
+          manualShip.setDockOpen(true);
+        }
+        manualEnv.ui.setHint(manualApi.hintText());
+      },
+    });
+    // Start airborne, settling gently onto the Flight Deck cradle.
+    manualShuttle.landed = false;
+    manualShuttle.docked = false;
+    manualShuttle.pitch = 0;
+    manualShuttle.vel.set(2, -1, 0);
+    const idleInput = { keys: new Set(), lookDX: 0, lookDY: 0, jump: false };
+    const testCam = new THREE.PerspectiveCamera();
+
+    // Touchdown attempt 1 (fault active): dockComplete fails, landed & docked roll back to false.
+    manualShuttle.update(0.05, idleInput, testCam);
+    assert.equal(manualShip.interiorReady, false, 'failed manual touchdown leaves interiorReady false');
+    assert.equal(manualShuttle.landed, false, 'failed manual touchdown rolls back landed to false so next update retries');
+    assert.equal(manualShuttle.docked, false, 'failed manual touchdown leaves docked false');
+    assert.equal(manualDockOpen.length, 0, 'failed manual touchdown does not close mag-field');
+    assert.equal(manualMilestones.length, 0, 'failed manual touchdown does not unlock dock milestone');
+    assert.equal(manualToasts.length, 0, 'failed manual touchdown does not show docked toast');
+    assert.equal(manualHints.length, 0, 'failed manual touchdown does not emit docked hint');
+
+    // Disembarking while failed touchdown is rolled back is blocked (cannot bypass dock completion).
+    manualApi.leaveVehicle();
+    assert.equal(manualControls.mode, 'fly', 'leaveVehicle() refuses disembark after failed manual touchdown');
+    assert.equal(manualBoardCalls, 0, 'leaveVehicle() does not call boardShip() after failed manual touchdown');
+
+    // Clear fault: next Shuttle.update() automatically retries manual touchdown & completes docking.
+    failOnCanvasIndex = 0;
+    manualShuttle.update(0.05, idleInput, testCam);
+    assert.equal(manualShip.interiorReady, true, 'retried manual touchdown builds starship interior');
+    assert.equal(manualShuttle.landed, true, 'retried manual touchdown sets landed true');
+    assert.equal(manualShuttle.docked, true, 'retried manual touchdown sets docked true');
+    assert.deepEqual(dockStateDuringComplete, { landed: true, docked: true }, 'dockComplete sees settled landed & docked state during immediate hint update');
+    assert.deepEqual(manualDockOpen, [false], 'retried manual touchdown closes mag-field barrier');
+    assert.deepEqual(manualMilestones, ['dock'], 'retried manual touchdown unlocks dock milestone');
+    assert.equal(manualDirty, 1, 'retried manual touchdown marks screens dirty');
+    assert.equal(manualToasts.length, 1, 'retried manual touchdown shows docked toast');
+    assert.equal(manualHints.at(-1), '', 'immediate docking hint uses settled landed/docked state (empty hint, not flying/corridor hint)');
+    assert.equal(manualControls.allowed.length, allowedCount, 'retried manual touchdown registers exact allowed count without duplicates');
+    assert.equal(manualControls.obstacles.length, obstacleCount, 'retried manual touchdown registers exact obstacle count without duplicates');
+
+    // Disembark now succeeds cleanly after docking completed.
+    manualApi.leaveVehicle();
+    assert.equal(manualControls.mode, 'walk', 'leaveVehicle() disembarks cleanly after recovered manual touchdown');
+    assert.equal(manualBoardCalls, 1, 'leaveVehicle() calls boardShip() once after recovered manual touchdown');
+
+    // Re-entering flight and lifting off invokes startUndock() instead of bypassing undocking.
+    manualControls.mode = 'fly';
+    manualShuttle.update(0.05, { ...idleInput, jump: true }, testCam);
+    assert.equal(manualShuttle.autopilot?.kind, 'undock', 'liftoff after recovered manual touchdown triggers undocking autopilot');
+    assert.equal(manualUndockEvents, 1, 'liftoff fires undockStart event');
+    assert.deepEqual(manualDockOpen, [false, true], 'liftoff re-opens mag-field barrier for undock');
+
     // 5. setRealm() in fly mode cannot mark 'aboard' compiled while starship.interior
     //    remains hidden (before the real aboard-compile warmup or visible compile).
     const compiledRealms = new Set(['surface']);

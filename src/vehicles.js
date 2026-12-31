@@ -640,7 +640,10 @@ export class Shuttle {
           this.landed = true;
           this.docked = true;
           this.thrust = 0;
-          this.onDockEvent?.('dockComplete');
+          if (this.onDockEvent?.('dockComplete') === false) {
+            this.landed = false;
+            this.docked = false;
+          }
         } else {
           this.vel.set(0, 2, 12);
           this.onDockEvent?.('undockComplete');
@@ -790,14 +793,18 @@ export class Shuttle {
         const hs = Math.hypot(this.vel.x, this.vel.z);
         if (this.vel.y < 0) this.vel.y = 0;
         if (hs < 16 && Math.abs(this.pitch) < 0.55) {
+          const atCradle = Boolean(this.docking && p.distanceTo(this.docking.cradlePos) < 14);
           this.landed = true;
-          this.boosting = false;
-          this.rollTimer = 0;
-          this.vel.set(0, 0, 0);
-          if (this.docking && p.distanceTo(this.docking.cradlePos) < 14) {
-            if (this.onDockEvent?.('dockComplete') !== false) {
-              this.docked = true;
-            }
+          this.docked = atCradle;
+          if (atCradle && this.onDockEvent?.('dockComplete') === false) {
+            this.landed = false;
+            this.docked = false;
+            this.vel.x *= Math.exp(-4.5 * dt);
+            this.vel.z *= Math.exp(-4.5 * dt);
+          } else {
+            this.boosting = false;
+            this.rollTimer = 0;
+            this.vel.set(0, 0, 0);
           }
         } else {
           this.vel.x *= Math.exp(-4.5 * dt);
