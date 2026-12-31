@@ -72,12 +72,7 @@ export const OVERLAY_SPECS = {
     closeBtn: CLOSE_BTN,
     initialFocus: (root) => root?.querySelector?.('.hub-tab.active') ?? null,
     isCloseKey: () => false,
-    allowShortcut: (e) => {
-      const target = e.target;
-      const active = typeof document !== 'undefined' ? document.activeElement : null;
-      if (target?.id === 'galaxyCanvas' || active?.id === 'galaxyCanvas') return false;
-      return HUB_PASSTHROUGH_KEYS.has(e.code);
-    },
+    allowShortcut: (e) => HUB_PASSTHROUGH_KEYS.has(e.code),
   },
   codexModal: {
     id: 'codexModal',

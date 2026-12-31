@@ -7,7 +7,7 @@ import {
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { storage, STORAGE_STATES, CODEX_BACKUP_KEY, clearSkyRunStorage } from './storage.js';
 import { Menu } from './menu.js';
-import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
+import { GamepadInput, PAD_GLYPHS, padFlightGalaxyLabel, padPromptKey, padSeatLabel } from './gamepad.js';
 import { isTouch, keyText } from './touchText.js';
 import { keepOffline } from './offline.js';
 import { ActionLock } from './actionLock.js';
@@ -529,7 +529,7 @@ function hintText() {
       if (shuttle.autopilot) return shuttle.autopilot.kind === 'dock' ? 'Docking autopilot engaged · approaching Shearwater Flight Deck…' : 'Undocking autopilot engaged · clearing Flight Deck…';
       if (shuttle.landed) return '';
       if (shuttle.inDockCorridor()) return `Shearwater Flight Deck corridor · press ${g.Y} to engage docking autopilot`;
-      return `Left stick fly · ${g.A}/↓ climb/dive · ${g.LT} brake · ${g.B} boost · ${g.RB} roll · ${g.RT} fire · ← missile · ${g.X} link/swap · ${gamepad.profile === 'playstation' ? `${g.Touch} galaxy` : `${g.View} hub`}`;
+      return `Left stick fly · ${g.A}/↓ climb/dive · ${g.LT} brake · ${g.B} boost · ${g.RB} roll · ${g.RT} fire · ← missile · ${g.X} link/swap · ${padFlightGalaxyLabel(gamepad.profile)} galaxy`;
     }
     if (m === 'eva') return `Left stick thrust · right stick look · ${g.A}/${g.RT} up · ${g.LT} down · ${g.RB} lamp · ${g.X} align · ${g.LB} ping · ${g.Y} airlock`;
     if (m === 'outside') return `Outside view · right stick to orbit · ${g.B} to go back inside`;
@@ -829,7 +829,9 @@ function enterRover() {
 }
 // Other star systems have nowhere to land or dock: the only way back is the map.
 function wayHomeText() {
-  const open = gamepad?.active ? 'open Galaxy in the Hub' : isTouch ? 'tap PAUSE, then Galaxy' : 'press Y for the Galaxy map';
+  const open = gamepad?.active
+    ? `use ${padFlightGalaxyLabel(gamepad.profile)} for the Galaxy map`
+    : isTouch ? 'tap MAP, then System & Galaxy' : 'press Y for the Galaxy map';
   return `Return to Serath first · ${open}`;
 }
 function leaveVehicle() {
@@ -7923,7 +7925,7 @@ function loop(now) {
         const echoTag = echoRemaining > 0 ? ` · ECHO ${5 - echoRemaining}/5` : '';
         if (deepSpace?.active) {
           const left = Math.max(0, Math.round(FIELD_RADIUS - shuttle.group.position.distanceTo(FIELD_START)));
-          const back = isTouch ? 'Galaxy' : gamepad?.active ? 'Touchpad' : 'Y';
+          const back = gamepad?.active ? padFlightGalaxyLabel(gamepad.profile) : isTouch ? 'MAP → System & Galaxy' : 'Y';
           ui.setHud(left < 110 ? `Auto-return in ${left} m` : deepSpace.warning || `${back} · Choose next jump`);
         } else ui.setHud(spaceCombat?.flagship.engaged ? 'BELLWETHER · ' + spaceCombat.flagship.status : (tag + echoTag).replace(/^ · /, ''));
       } else if (controls.mode === 'drive') {

@@ -42,6 +42,11 @@ export const PAD_GLYPHS = {
   },
 };
 
+export function padFlightGalaxyLabel(profile = 'xbox') {
+  const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
+  return profile === 'playstation' ? g.Touch : `${g.LT}+${g.DUp}`;
+}
+
 export function padPromptKey(key, profile = 'xbox') {
   const g = PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
   switch (key || 'E') {
@@ -464,7 +469,8 @@ export class GamepadInput {
         map[2] = this.canInteract?.() ? 'KeyE' : 'KeyC';
         map[6] = 'KeyX';
         map[17] = 'KeyY';
-        map[12] = 'KeyB';
+        // Hold the brake first to open the Galaxy Map on pads without a touchpad.
+        map[12] = this.profile !== 'playstation' && down[6] && this._prev[6] ? 'KeyY' : 'KeyB';
       }
 
       // Never turn an already-held button into a new action when changing
@@ -626,8 +632,7 @@ export class GamepadInput {
     if ((dx || dy) && !this.ui.stepPilot?.(current(), dx, dy)) moveFocus(items, dx, dy);
     const focused = current();
     if (pressed(0)) {
-      if (focused?.id === 'galaxyCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
-      else if (focused) activateControl(focused);
+      if (focused) activateControl(focused);
       else stepFocus(items, 1);
     }
   }

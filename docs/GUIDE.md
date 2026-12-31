@@ -324,7 +324,7 @@ Press a button on a browser-recognized standard gamepad. The prompts change
 when you switch between controller and keyboard. The table pairs DualSense
 labels with Xbox labels. In menus, **× / A** confirms and **○ / B** backs out.
 Nintendo controllers swap **A / B** and **X / Y** relative to Xbox labels. Open
-the Suit Command Hub’s **Controls** tab for your controller’s labels.
+**Controls** from the title or pause menu for your controller’s labels.
 
 | Control | On foot | Rover | Shuttle in flight | Spacewalk |
 | --- | --- | --- | --- | --- |
@@ -353,10 +353,14 @@ Outdoors on Serath, hold **L2 / LT / ZL**, then press **D-pad ↓** to summon
 the Zephyr-9 speeder or **D-pad ↑** to open the Codex. On foot outdoors,
 hold **L2 / LT / ZL**, then press **L1 / LB / L** to catch a targeted comet
 or throw a Resonance Grenade. Press the shoulder button on its own for
-Radar. In the pack use **L1 / R1** to change tabs. You can also open the Galaxy Map through
-the command hub. **□ / X** switches
-between the local system and the cluster. Step through destinations with
-**L2 / R2**, then press **× / A** to jump.
+Radar. In the pack use **L1 / R1** to change tabs.
+
+In flight, click the DualSense touchpad or hold **LT / ZL**, then press
+**D-pad ↑** on Xbox or Nintendo to open the Galaxy Map. You can also choose
+**Pause & Title Menu** from the Command Hub, then **Maps → System & Galaxy**,
+or tap **MAP → System & Galaxy** on touch. **□ / X** switches between the local
+system and the cluster. Step through destinations with **L2 / R2**, then
+press **× / A** to jump.
 
 To build outdoors on Serath, open the pack, pick **Deploy**, then **Open 3D
 Build Mode**. While it is open **L1 / R1** (**LB / RB**, **L / R**) step through
@@ -1159,9 +1163,10 @@ or roll through their pulse. Make room in the pack if the reward will not
 fit. The chart keeps each discovery and its observation across reloads,
 and each expedition can claim the cargo once per relic.
 
-**To get home**, open the Galaxy map (**Y** on a keyboard, **PAUSE → Galaxy**
-on touch, or **Galaxy** in the Hub on a gamepad), choose **Serath System** and
-jump. There is nowhere to land or dock out here, so bay and Hub travel wait
+**To get home**, open the Galaxy Map with **Y** on a keyboard,
+**MAP → System & Galaxy** on touch, or the in-flight controller shortcut
+listed in [Gamepad](#gamepad). Choose **Serath System** and jump.
+There is nowhere to land or dock out here, so bay and Hub travel wait
 until you are back, and the in-game **Help** shows the survey step and this
 route. You can also choose another star to travel on. Passing 455 m from the
 entry point automatically sends the ship back to Serath.
@@ -1321,13 +1326,13 @@ under **Deployed tech**. Neither gives back the materials.
 
 Press **I** to open the Command Hub directly on **Settings**. The Hub button
 opens **Skills & Suit** when skill points are available; otherwise it reopens
-the last-used tab. **U** opens Skills & Suit and **Y** opens the Galaxy Map.
-Press **1** to **4** (or L1 and R1 on a gamepad) to switch tabs, and **Esc**
-or **I** to close it.
+the last-used tab. **U** opens Skills & Suit. Press **1** to **4** (or L1 and
+R1 on a gamepad) to switch tabs, and **Esc** or **I** to close the Hub.
+**Y** opens the separate Galaxy Map.
 
 ### Skills & Suit
 
-Use **U**, the controller View button, or **Pause → Skills & stats**.
+Use **U**, the controller View button, or **Pause → Pilot skills & stats**.
 Select a skill to see its exact effect, then choose **Unlock**. With a
 keyboard or controller, move between nodes with the arrows or D-pad. Enter
 or the primary face button learns a focused skill. Activate an owned skill
@@ -1361,9 +1366,9 @@ third-person view beside the tree.
 
 - **Starship**: the fleet hangar for the Ibis-7, Kestrel-9 and Albatross-IV,
   with liveries, chassis perks, **Launch & Pilot** and **Board Cabin**.
-- **World & Travel**: vehicles (transit to the *Shearwater*, fly the Ibis-7,
-  drive the rover, outside view, back to Kestrel Bay), fast travel to each
-  area, and environment settings including view mode, station mood,
+- **World & Travel**: transit to the *Shearwater*, drive the rover, toggle
+  Outside View or return to Kestrel Bay. The **Fast Travel Network** includes
+  **Shuttle · Cockpit**. Environment settings cover view mode, station mood,
   Serath weather, the living sky cycle and sun height.
 - **Settings**: *Gameplay & Controls* holds look sensitivity, stick deadzone,
   invert vertical look, controller vibration, head bob and **Marker on the next

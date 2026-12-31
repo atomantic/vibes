@@ -72,12 +72,12 @@ const make = () => new GamepadInput({
 }
 
 // ---- harness for update()-driven scenarios ----
-function rig({ mode = 'walk', menu = { open: false }, modal = false, arcade = null } = {}) {
+function rig({ id, mode = 'walk', menu = { open: false }, modal = false, arcade = null } = {}) {
   const listeners = {};
   globalThis.window = { addEventListener: (t, f) => { listeners[t] = f; } };
   const log = { keys: [], looks: [], active: [], arcade: [], menu: [], pause: [], flash: [] };
   const state = { buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
-  const pad = { index: 0, connected: true, mapping: 'standard', axes: state.axes, get buttons() { return state.buttons; } };
+  const pad = { id, index: 0, connected: true, mapping: 'standard', axes: state.axes, get buttons() { return state.buttons; } };
   const controls = { pad: null, mode, _look: (...a) => log.looks.push(a) };
   const ui = { hasOpenModal: () => ui.modal, modal, flash: (m) => log.flash.push(m) };
   const m = menu && {
@@ -756,6 +756,21 @@ for (const tool of [false, true]) {
   assert.ok(sent.includes('keydown:KeyR'), 'Circle triggers Shuttle Pulse Boost in flight');
   assert.ok(sent.includes('keydown:KeyZ'), 'R1 executes Shuttle Barrel Roll in flight');
   assert.ok(sent.includes('keydown:KeyL'), 'L3 toggles Shuttle spotlight in flight');
+  run([17]);
+  assert.equal(sent.at(-1), 'keydown:KeyY', 'DualSense touchpad opens Galaxy Map in flight');
+}
+
+for (const id of ['Xbox Wireless Controller', 'Nintendo Switch Pro Controller']) {
+  const r = rig({ id, mode: 'fly' });
+  r.input.shuttleAirborne = () => true;
+  r.hold(12); r.step();
+  assert.equal(r.log.keys.at(-1), 'keydown:KeyB', `${id} D-pad up opens the pack by itself`);
+  r.hold(6); r.step();
+  assert.equal(r.log.keys.at(-1), 'keydown:KeyX', `${id} left trigger engages the brake`);
+  r.hold(6, 12); r.step();
+  assert.equal(r.log.keys.at(-1), 'keydown:KeyY', `${id} holding the brake first opens Galaxy Map`);
+  r.hold(6); r.step();
+  assert.equal(r.log.keys.at(-1), 'keyup:KeyY', `${id} releasing D-pad up releases the map shortcut`);
 }
 
 // Preserve shallow diagonals and precise aim while moving. Release aim and

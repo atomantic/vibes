@@ -164,6 +164,12 @@ function lookTouchRow(rows) {
     .filter((r) => r.action === MENU_LABELS.galaxyMap || r.action === MENU_LABELS.surveyMap)
     .map((r) => r.value);
   assert.deepEqual(values, ['Touchpad in flight', 'Touchpad on surface']);
+
+  for (const [profile, shortcut] of [['xbox', 'LT+↑ in flight'], ['nintendo', 'ZL+↑ in flight']]) {
+    const row = getGroupedMenuControlRows(profile).flatMap((g) => g.rows)
+      .find(([action]) => action === MENU_LABELS.galaxyMap);
+    assert.equal(row?.[2], shortcut);
+  }
 }
 
 // 6. Absence of keyboard/mouse copy in touch hints and touch controls
