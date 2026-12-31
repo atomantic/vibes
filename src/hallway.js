@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { wallFrame, pipeH } from './greebles.js';
-import { ROOM, DOOR } from './room.js';
+import { DOOR, HALL } from './worldData.js';
 import { placard } from './kestrel.js';
 
-export const HALL = { x0: -25.6, x1: -ROOM.W / 2, z0: DOOR.z0, z1: DOOR.z1, h: 3.0 };
+export { HALL };
 
 export function buildHallway(scene, { builder: b, shellBuilder = b, mats, rng: r, lights = scene, lightPool = null }) {
   const { x0, x1, z0, z1, h } = HALL;

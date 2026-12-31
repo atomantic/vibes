@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
   ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-  isSkyRouteHash, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
+  isSkyRouteHash, predictLaunchPlan, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
 } from './worldData.js';
 import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
@@ -132,6 +132,19 @@ const createModuleLoader = (getCached, load, onHit) => createLazyLoader(
   onHit,
   (err) => { void swRecovery?.recoverOnFailure(err); },
 );
+// Pure dynamic-import fetcher: single-flight, idempotent, and retry-safe without
+// triggering swRecovery on speculative prefetches (the authoritative ensure*
+// loader reports failures and invokes swRecovery when a stage is actually needed).
+const createModuleFetcher = (load) => {
+  let cached = null;
+  return createLazyLoader(
+    () => cached,
+    () => Promise.resolve().then(load).then((value) => {
+      cached = value;
+      return value;
+    }),
+  );
+};
 // Background and optional UI callers may keep playing without these features.
 // Cache the failed attempt for the document, instead of retrying rejected
 // imports every frame. Required restore/transit/build paths keep using the
@@ -164,9 +177,10 @@ const getLastLightOp = () => {
     tracking: false,
   };
 };
+const preloadLastLightModules = createModuleFetcher(() => import('./lastLight.js'));
 const lastLightLoader = createModuleLoader(
   () => lastLightMod,
-  () => import('./lastLight.js').then((m) => {
+  () => preloadLastLightModules().then((m) => {
     lastLightMod = m;
     return m;
   }),
@@ -1538,9 +1552,10 @@ function ensureSkyRun() {
   return skyRunLoader();
 }
 
+const preloadVaultModules = createModuleFetcher(() => import('./vault.js'));
 const vaultLoader = createModuleLoader(
   () => vault,
-  () => import('./vault.js').then(({ Vault }) => {
+  () => preloadVaultModules().then(({ Vault }) => {
     vault = new Vault(scene, {
       mats, toon, lamps: room.bayLights,
       on: { cue: (name, opts) => sound?.play(name, opts) },
@@ -1643,15 +1658,16 @@ function ensureGalaxyMap() {
   return galaxyMapLoader();
 }
 
+const preloadBaseBuildModules = createModuleFetcher(() => Promise.all([
+  import('./baseBuild.js'),
+  import('./buildMode.js'),
+]));
 let baseBuildTerminalError = null;
 const baseBuildLoader = createModuleLoader(
   () => (baseBuild && buildMode ? baseBuild : null),
   async () => {
     if (baseBuildTerminalError) throw baseBuildTerminalError;
-    const [{ BaseBuilder }, { BuildMode }] = await Promise.all([
-      import('./baseBuild.js'),
-      import('./buildMode.js'),
-    ]);
+    const [{ BaseBuilder }, { BuildMode }] = await preloadBaseBuildModules();
     if (!surfaceWorldLoaded || typeof surfaceAtFn !== 'function' || faulted) {
       throw new Error('Surface terrain is not ready for saved base structures');
     }
@@ -1828,18 +1844,19 @@ function ensureSkySong() {
 }
 
 const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell });
+const preloadOrbitalModules = createModuleFetcher(() => Promise.all([
+  import('./space.js'),
+  import('./starship.js'),
+  import('./spaceCombat.js'),
+  import('./spaceMining.js'),
+  import('./eva.js'),
+  import('./deepSpace.js'),
+  import('./fieldSurvey.js'),
+  import('./toys.js'),
+]));
 const orbitalLoader = createModuleLoader(
   () => (starship ? orbitalBundle() : null),
-  () => Promise.all([
-    import('./space.js'),
-    import('./starship.js'),
-    import('./spaceCombat.js'),
-    import('./spaceMining.js'),
-    import('./eva.js'),
-    import('./deepSpace.js'),
-    import('./fieldSurvey.js'),
-    import('./toys.js'),
-  ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
+  () => preloadOrbitalModules().then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
     starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
@@ -2104,26 +2121,27 @@ const exteriorBundle = () => ({
   meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle,
 });
 
+const preloadExteriorModules = createModuleFetcher(() => Promise.all([
+  import('./flora.js'),
+  import('./deposits.js'),
+  import('./wardens.js'),
+  import('./fauna.js'),
+  import('./worldEvents.js'),
+  import('./gear.js'),
+  import('./geysers.js'),
+  import('./biomes.js'),
+  import('./visorScan.js'),
+  import('./weather.js'),
+  import('./exoFx.js'),
+  import('./vehicles.js'),
+  import('./speeder.js'),
+  import('./encounters.js'),
+]));
 const exteriorLoader = createModuleLoader(
   () => (exteriorLoaded ? exteriorBundle() : null),
   () => {
     if (exteriorTerminalError) return Promise.reject(exteriorTerminalError);
-    return Promise.all([
-    import('./flora.js'),
-    import('./deposits.js'),
-    import('./wardens.js'),
-    import('./fauna.js'),
-    import('./worldEvents.js'),
-    import('./gear.js'),
-    import('./geysers.js'),
-    import('./biomes.js'),
-    import('./visorScan.js'),
-    import('./weather.js'),
-    import('./exoFx.js'),
-    import('./vehicles.js'),
-    import('./speeder.js'),
-    import('./encounters.js'),
-  ]).then(([
+    return preloadExteriorModules().then(([
     { Meadow },
     { Deposits },
     { Wardens },
@@ -2538,6 +2556,14 @@ function ensureExterior() {
 const surfaceWorldBundle = () => ({
   ship, roverParts, outside, propsGroup, life, orbs, circuit, echoShards, finale, synth, sunShadow,
 });
+const preloadSurfaceWorldModules = createModuleFetcher(() => Promise.all([
+  import('./outside.js'),
+  import('./field.js'),
+  import('./life.js'),
+  import('./ship.js'),
+  import('./rover.js'),
+  import('./toys.js'),
+]));
 const surfaceWorldLoader = createModuleLoader(
   () => (surfaceWorldLoaded ? surfaceWorldBundle() : null),
   async () => {
@@ -2549,14 +2575,7 @@ const surfaceWorldLoader = createModuleLoader(
       { buildShip },
       { buildRover },
       { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem },
-    ] = await Promise.all([
-      import('./outside.js'),
-      import('./field.js'),
-      import('./life.js'),
-      import('./ship.js'),
-      import('./rover.js'),
-      import('./toys.js'),
-    ]);
+    ] = await preloadSurfaceWorldModules();
     if (faulted) return null;
     const prevGroundHeight = groundHeight;
     const prevSignalTint = signalTint;
@@ -2818,9 +2837,10 @@ function ensureSurfaceWorld() {
   return surfaceWorldLoader();
 }
 
+const preloadExpeditionModules = createModuleFetcher(() => import('./expeditionModules.js'));
 async function loadExpeditionModules() {
   if (expeditionModulesLoaded) return;
-  const mod = await import('./expeditionModules.js');
+  const mod = await preloadExpeditionModules();
   ({
     Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR,
     Intro, Dawn, Comms, Companion, Crew,
@@ -3231,6 +3251,52 @@ async function hydrateSavedBaseForLaunch(gen, startedFromTitle) {
   return current();
 }
 
+const fireModulePrefetch = (fetch) => {
+  if (typeof fetch !== 'function') return;
+  try {
+    void Promise.resolve(fetch()).catch(() => {});
+  } catch {}
+};
+
+function prefetchLaunchModules(action) {
+  const plan = predictLaunchPlan({
+    action,
+    introEnabled: INTRO,
+    hasTitleSummary: action === 'operation' ? Boolean(titleSummary()) : false,
+    savedBase: hasSavedBase(),
+    savedPosition: (action === 'continue' || action === 'operation') ? readSavedPosition() : null,
+    settingsMode: settings.mode,
+    speedrun: speedrunActive,
+    firstEntry,
+    introRunning: Boolean(intro?.running),
+    fadeActive: Boolean(fade),
+    controls,
+    aboardAt: ABOARD_AT,
+  });
+  if (plan.expedition && (typeof expeditionReady === 'undefined' || !expeditionReady) && (typeof expeditionModulesLoaded === 'undefined' || !expeditionModulesLoaded)) {
+    fireModulePrefetch(typeof preloadExpeditionModules === 'function' ? preloadExpeditionModules : null);
+  }
+  if (plan.surfaceWorld && !surfaceWorldLoaded && !surfaceWorldTerminalError) {
+    fireModulePrefetch(typeof preloadSurfaceWorldModules === 'function' ? preloadSurfaceWorldModules : null);
+  }
+  if (plan.baseBuild && !(baseBuild && buildMode) && (typeof baseBuildTerminalError === 'undefined' || !baseBuildTerminalError)) {
+    fireModulePrefetch(typeof preloadBaseBuildModules === 'function' ? preloadBaseBuildModules : null);
+  }
+  if (plan.exterior && !exteriorLoaded && !exteriorTerminalError) {
+    fireModulePrefetch(typeof preloadExteriorModules === 'function' ? preloadExteriorModules : null);
+  }
+  if (plan.orbital && !starship) {
+    fireModulePrefetch(typeof preloadOrbitalModules === 'function' ? preloadOrbitalModules : null);
+  }
+  if (plan.vault && (typeof vault === 'undefined' || !vault)) {
+    fireModulePrefetch(typeof preloadVaultModules === 'function' ? preloadVaultModules : null);
+  }
+  if (plan.lastLight && (typeof lastLightMod === 'undefined' || !lastLightMod)) {
+    fireModulePrefetch(typeof preloadLastLightModules === 'function' ? preloadLastLightModules : null);
+  }
+  return plan;
+}
+
 // `kind`: continue, new, or replay for the opening over again with all progress kept.
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
@@ -3240,6 +3306,7 @@ function startOperation() {
     if (faulted || storage.writeLocked || positionRestore.blocked) return;
     const gen = beginPendingAction();
     const startedFromTitle = Boolean(menu?.titleOpen);
+    prefetchLaunchModules('operation');
     if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
       try {
         await ensureExpeditionReady();
@@ -3406,6 +3473,7 @@ async function runStartExpedition(kind) {
   if (faulted || positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
+  prefetchLaunchModules(kind);
   if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
     try {
       await ensureExpeditionReady();
