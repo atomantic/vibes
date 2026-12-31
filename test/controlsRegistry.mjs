@@ -248,6 +248,14 @@ function lookTouchRow(rows) {
     const buildRow = menuRows.find(([action]) => action === '3D base build mode');
     assert.equal(buildRow?.[2], 'Field Pack → Deploy', `${profile} 3D base build mode names the Deploy tab`);
 
+    const speederValue = `Hold ${g.LT} + ↓ (outdoors)`;
+    const menuSpeeder = menuRows.find(([action]) => action === 'Summon Zephyr-9 speeder');
+    assert.equal(menuSpeeder?.[2], speederValue, `${profile} menu Speeder row`);
+    const hubSpeeder = getHubControlCards('controller', profile).find((c) => c.id === 'vehicles').rows.find((r) => r.action === 'Summon Speeder');
+    assert.equal(hubSpeeder?.value, speederValue, `${profile} Command Hub Speeder row`);
+    const helpSpeeder = getHelpControlRows('controller', profile).find(([, action]) => action === 'Summon Speeder');
+    assert.equal(helpSpeeder?.[0], speederValue, `${profile} Mission Help Speeder row`);
+
     const fieldPackValue = `↑ outdoors / ${g.LT} indoors`;
     const hubFieldPack = getHubControlCards('controller', profile).flatMap((c) => c.rows).find((r) => r.action === MENU_LABELS.fieldPack);
     assert.equal(hubFieldPack?.value, fieldPackValue, `${profile} Command Hub Field Pack controller row`);

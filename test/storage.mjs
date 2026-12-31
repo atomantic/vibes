@@ -7,7 +7,7 @@ import { registerThreeLoader } from './helpers.mjs';
 registerThreeLoader();
 
 const THREE = await import('three');
-const { StorageService, STORAGE_STATES, CODEX_BACKUP_KEY, PROBE_KEY, storage } = await import('../src/storage.js');
+const { StorageService, STORAGE_STATES, CODEX_BACKUP_KEY, PROBE_KEY, storage, SKY_FILTER_KEY, SKY_BEST_KEY_PREFIX, clearSkyRunStorage } = await import('../src/storage.js');
 const { Codex } = await import('../src/codex.js');
 const { BaseBuilder } = await import('../src/baseBuild.js');
 const { loadSettings, saveSettings } = await import('../src/bootUi.js');
@@ -268,6 +268,26 @@ function makeDomError(name, message = name) {
   const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.match(source, /const BASE_SAVE_KEY = 'solistation-base-v1';/);
   assert.match(source, /if \(baseBuild\) baseBuild\.clearAll\(\);\s*else if \(!speedrunActive\) storage\.removeItem\(BASE_SAVE_KEY\);/);
+}
+
+// --- Erase all saved data clears unloaded Sky Run records and orphaned backup
+{
+  const mem = makeMemoryStore();
+  const svc = new StorageService({ getStore: () => mem });
+  mem.setItem(SKY_FILTER_KEY, '{"style":"bloom"}');
+  mem.setItem(SKY_BEST_KEY_PREFIX + '0', '{"time":1}');
+  mem.setItem('unrelated', 'keep');
+  mem.setItem(SKY_BEST_KEY_PREFIX + 'future-course', '{"time":2}');
+
+  clearSkyRunStorage(svc);
+  assert.deepEqual([...mem.data], [['unrelated', 'keep']], 'all Sky Run keys are removed before the call returns');
+
+  const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const resetAll = source.match(/^    onResetAll: \(\) => \{([\s\S]*?)^    \},/m);
+  assert.ok(resetAll, 'full reset handler is present');
+  assert.match(resetAll[1], /if \(skyRun\) skyRun\.clearSavedProgress\(\);\s*else clearSkyRunStorage\(\);/);
+  assert.doesNotMatch(resetAll[1], /import\s*\(/, 'reset does not load Sky Run');
+  assert.match(resetAll[1], /if \(storage\.writeLocked\) storage\.clearCorrupt\(\);\s*else storage\.removeItem\(CODEX_BACKUP_KEY\);/);
 }
 
 // --- 9. Static markup contract for dynamic badge & recovery banner -----------

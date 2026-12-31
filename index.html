@@ -1245,11 +1245,26 @@
         if (message) message.textContent = 'A game file did not arrive. Check your connection, then reload.';
         var detail = document.getElementById('faultDetail');
         if (detail) {
+          function sanitizeUrl(raw) {
+            raw = String(raw || '');
+            var clean = raw.split(/[?#]/, 1)[0];
+            if (/^file:\/\//i.test(clean)) {
+              var path = clean.replace(/^file:\/\/[^/\\]*/i, '').replace(/\\/g, '/');
+              var segments = path.split('/').filter(Boolean);
+              var anchor = Math.max(segments.lastIndexOf('src'), segments.lastIndexOf('vendor'));
+              var tail = anchor >= 0 ? segments.slice(anchor).join('/') : (segments[segments.length - 1] || '');
+              return 'file://<local>' + (tail ? '/' + tail : '');
+            }
+            return clean.replace(/^(https?:\/\/)[^/\\]*@/i, '$1');
+          }
+          function sanitizeText(text) {
+            return String(text || '').replace(/(?:file:\/\/|https?:\/\/)[^\s"'<>]+/gi, sanitizeUrl);
+          }
           var parts = ['stage: startup'];
-          if (t && t.tagName === 'SCRIPT' && t.src) parts.push('script: ' + t.src);
-          if (e.filename) parts.push('file: ' + e.filename + (e.lineno ? ':' + e.lineno + (e.colno ? ':' + e.colno : '') : ''));
-          if (e.message) parts.push('error: ' + e.message);
-          else if (e.error && e.error.message) parts.push('error: ' + e.error.message);
+          if (t && t.tagName === 'SCRIPT' && t.src) parts.push('script: ' + sanitizeUrl(t.src));
+          if (e.filename) parts.push('file: ' + sanitizeUrl(e.filename) + (e.lineno ? ':' + e.lineno + (e.colno ? ':' + e.colno : '') : ''));
+          if (e.message) parts.push('error: ' + sanitizeText(e.message));
+          else if (e.error && e.error.message) parts.push('error: ' + sanitizeText(e.error.message));
           else if (t && t.tagName === 'SCRIPT') parts.push('error: Failed to load module script');
           else parts.push('error: Failed to initialize startup modules');
           if (typeof navigator !== 'undefined' && navigator.userAgent) parts.push('userAgent: ' + navigator.userAgent);
