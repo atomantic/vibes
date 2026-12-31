@@ -292,8 +292,13 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }).catch(() => {});
     const waitColdTitle = async (tag) => {
       await cdp.send('Page.navigate', { url: 'about:blank' });
-      await new Promise((r) => setTimeout(r, 50));
-      await cdp.send('Storage.clearDataForOrigin', { origin: baseUrl, storageTypes: 'local_storage' }).catch(() => {});
+      // Wait for the old document's pagehide handlers before clearing its save.
+      const blankStart = Date.now();
+      while (!(await ev('location.href === "about:blank"').catch(() => false))) {
+        if (Date.now() - blankStart >= 15000) return false;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await cdp.send('Storage.clearDataForOrigin', { origin: baseUrl, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${baseUrl}/?nosw=1&autoquality=0&nomsaa=1&renderscale=0.5&routeTest=${tag}` });
       const tStart = Date.now();
       while (Date.now() - tStart < 60000) {
@@ -301,7 +306,10 @@ export async function runStartupFaultE2E({ cdp, baseUrl, pageErrors }) {
           if (!location.search.includes(${JSON.stringify(`routeTest=${tag}`)})) return false;
           const title = document.getElementById('titleScreen');
           const loading = document.getElementById('loading');
-          return Boolean(title && !title.hidden && (!loading || loading.classList.contains('done')));
+          const begin = document.getElementById('titleNew');
+          const resume = document.getElementById('titleContinue');
+          return Boolean(title && !title.hidden && begin && !begin.disabled && resume?.hidden
+            && (!loading || loading.classList.contains('done')));
         })()`).catch(() => false);
         if (ready) return true;
         await new Promise((r) => setTimeout(r, 150));

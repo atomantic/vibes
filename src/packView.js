@@ -254,7 +254,7 @@ function armory(pack, selected) {
     const owned = found.includes(f), equipped = owned && f === fitted;
     const badge = !owned ? `${glyph('lock')}<span class="sr-only">Locked</span>`
       : equipped ? `<em>${glyph('check')} Fitted</em>` : '';
-    return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f === frame}" style="--swatch:${f.color}">
+    return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f === frame}" tabindex="${f === frame ? 0 : -1}" style="--swatch:${f.color}">
       ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}<kbd class="keys-only">${i + 1}</kbd></button>`;
   }).join('');
   return `<div class="kit-armory">
@@ -348,8 +348,13 @@ export class PackView {
     const frame = FRAMES.find((f) => f.id === button.dataset.frameId);
     if (!frame) return;
     this.selected = frame.id;
-    this.body.querySelector('[data-frame-id][aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    const previous = this.body.querySelector('[data-frame-id][aria-pressed="true"]');
+    if (previous) {
+      previous.setAttribute('aria-pressed', 'false');
+      previous.tabIndex = -1;
+    }
     button.setAttribute('aria-pressed', 'true');
+    button.tabIndex = 0;
     this.body.querySelector('.kit-inspector').innerHTML = inspection(this.pack, frame);
   }
 

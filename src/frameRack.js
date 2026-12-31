@@ -14,6 +14,14 @@ export class FrameRack {
     panel.className = 'frame-rack';
     panel.setAttribute('role', 'group');
     panel.setAttribute('aria-label', 'Blaster frames');
+    // Keep pointer selection from moving keyboard focus off the world canvas.
+    // The native click event still handles pointer, keyboard, and AT activation.
+    panel.addEventListener('pointerdown', (e) => {
+      if (e.button != null && e.button !== 0) return;
+      const button = e.target.closest?.('button');
+      if (!button || button.hidden) return;
+      e.preventDefault();
+    });
     panel.innerHTML = `<div class="rack-slots">${FRAMES.map((frame, i) => `
       <button type="button" style="--swatch:${frame.color}" aria-label="Equip ${frame.name}, ${frame.type}">
         <span>${i + 1}</span>${frameArt(frame.id)}<strong>${frame.name}</strong>
@@ -57,6 +65,10 @@ export class FrameRack {
 
   hide() {
     this.panel.hidden = true;
+    if (typeof document !== 'undefined' && this.panel.contains(document.activeElement)) {
+      document.activeElement.blur();
+      document.getElementById('scene')?.focus({ preventScroll: true });
+    }
   }
 
   update(dt, dismiss) {

@@ -39,7 +39,10 @@ export class Comms {
     if (now) this.clear();
     else if (topic) {
       this.queue = this.queue.filter((l) => l.topic !== topic);
-      if (this.line?.topic === topic) this.line = null; // breaks off in the middle of it
+      if (this.line?.topic === topic) {
+        this.line = null; // breaks off in the middle of it
+        this.box.classList.remove('show');
+      }
     }
     const entry = { text, who, kind, wait, now: now || front, topic, still, pitch, at };
     if (front && !now) {
@@ -87,6 +90,8 @@ export class Comms {
   // Clear, and take the chapter card down with it.
   reset() {
     this.clear();
+    this.box.hidden = true;
+    this.pause = -0.5;
     this.cardT = -CARD_FADE;
     this.card.classList.remove('show');
     this.card.hidden = true;

@@ -198,6 +198,37 @@ const {
   assert.equal(h2.els.toastKicker.textContent, 'BEACON REROUTED');
 }
 
+// 3a. Reset releases the caption lane immediately, including while the game clock is frozen.
+{
+  const { els, comms, coordinator, tick } = makeHarness();
+  comms.say('Old expedition line.', { who: 'PIP', front: true });
+  tick(0.05);
+  assert.equal(els.caption.hidden, false, 'active caption is mounted');
+  assert.equal(comms.captionActive, true);
+
+  comms.reset();
+  assert.equal(els.caption.hidden, true, 'reset hides the caption immediately');
+  assert.equal(comms.captionActive, false, 'reset releases caption priority immediately');
+  assert.equal(coordinator.showToast('NEW EXPEDITION', 'Welcome aboard', 'cyan'), true);
+  assert.equal(els.toast.hidden, false, 'toast displays without waiting for a comms update');
+}
+
+// 3b. A delayed same-topic replacement removes the interrupted caption while waiting.
+{
+  const { els, comms, tick } = makeHarness();
+  comms.say('The old line is still typing.', { who: 'PIP', topic: 'locker' });
+  tick(0.1);
+  assert.equal(els.caption.classList.contains('show'), true, 'original caption is showing');
+
+  comms.say('Replacement line.', { who: 'PIP', topic: 'locker', wait: 1.0 });
+  assert.equal(els.caption.classList.contains('show'), false, 'interrupted caption clears during replacement wait');
+  tick(0.5);
+  assert.equal(els.caption.classList.contains('show'), false, 'old caption stays cleared before wait elapses');
+  tick(0.6);
+  assert.equal(comms.line?.text, 'Replacement line.', 'replacement starts after its wait');
+  assert.equal(els.caption.classList.contains('show'), true, 'replacement caption displays cleanly');
+}
+
 // 4. #chapterCard suppresses #zoneBanner (both incoming and active)
 {
   const { els, comms, coordinator, tick } = makeHarness();
