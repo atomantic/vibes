@@ -15,6 +15,7 @@ const DUST_BOOST = new THREE.Color(0x8ef4ff);
 const DUST_DRIFT_HOT = new THREE.Color(0xffd97a);
 const PLUME_CYAN = new THREE.Color(0x7ef6ff);
 const PLUME_GOLD = new THREE.Color(0xffcf6e);
+const DOCK_RETRY_COOLDOWN = 1.5;
 
 const ROVER_DUST = {
   count: DUST_COUNT, initMaxLife: 0.65, life: [0.5, 0.28],
@@ -409,6 +410,7 @@ export class Shuttle {
     this.boostTimer = 0; this.boostFuel = 1; this.boosting = false;
     this.boostLock = false; this.boostRegenDelay = 0;
     this.rollTimer = 0; this.rollDir = 0; this.rollCool = 0; this._rollWas = false;
+    this._dockRetryCool = 0;
     this.fovKick = 0; this._camDist = 23;
     this._yawVel = 0; this._pitchVel = 0; this._bankOffset = 0; this._camRoll = 0;
     this._cockpitYawLag = 0; this._cockpitPitchLag = 0;
@@ -476,6 +478,7 @@ export class Shuttle {
     this.landed = false;
     this.docked = false;
     this.autopilot = null;
+    this._dockRetryCool = 0;
     const startPos = this.group.position.clone();
     const endPos = targetPos.clone();
     const to = endPos.clone().sub(startPos);
@@ -520,6 +523,7 @@ export class Shuttle {
 
   startDock() {
     if (!this.docking || this.autopilot || this.docked) return false;
+    const prevVel = this.vel.clone();
     const pts = [this.group.position.clone(), ...this.docking.approachPoints.map((v) => v.clone())];
     this.autopilot = {
       kind: 'dock',
@@ -532,7 +536,12 @@ export class Shuttle {
       startRoll: this.roll,
     };
     this.vel.set(0, 0, 0);
-    this.onDockEvent?.('dockStart');
+    if (this.onDockEvent?.('dockStart') === false) {
+      this.autopilot = null;
+      this.vel.copy(prevVel);
+      return false;
+    }
+    this._dockRetryCool = 0;
     return true;
   }
 
@@ -541,6 +550,7 @@ export class Shuttle {
     const pts = this.docking.undockPoints.map((v) => v.clone());
     this.landed = false;
     this.docked = false;
+    this._dockRetryCool = 0;
     this.autopilot = {
       kind: 'undock',
       curve: new THREE.CatmullRomCurve3(pts, false, 'centripetal'),
@@ -572,6 +582,7 @@ export class Shuttle {
     if (dt > 0) {
       if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
       if (this.rollCool > 0) this.rollCool = Math.max(0, this.rollCool - dt);
+      if (this._dockRetryCool > 0) this._dockRetryCool = Math.max(0, this._dockRetryCool - dt);
     }
 
     if (this.warp) {
@@ -635,7 +646,13 @@ export class Shuttle {
           this.landed = true;
           this.docked = true;
           this.thrust = 0;
-          this.onDockEvent?.('dockComplete');
+          if (this.onDockEvent?.('dockComplete') === false) {
+            this.landed = false;
+            this.docked = false;
+            this._dockRetryCool = DOCK_RETRY_COOLDOWN;
+          } else {
+            this._dockRetryCool = 0;
+          }
         } else {
           this.vel.set(0, 2, 12);
           this.onDockEvent?.('undockComplete');
@@ -785,13 +802,25 @@ export class Shuttle {
         const hs = Math.hypot(this.vel.x, this.vel.z);
         if (this.vel.y < 0) this.vel.y = 0;
         if (hs < 16 && Math.abs(this.pitch) < 0.55) {
-          this.landed = true;
-          this.boosting = false;
-          this.rollTimer = 0;
-          this.vel.set(0, 0, 0);
-          if (this.docking && p.distanceTo(this.docking.cradlePos) < 14) {
-            this.docked = true;
-            this.onDockEvent?.('dockComplete');
+          const atCradle = Boolean(this.docking && p.distanceTo(this.docking.cradlePos) < 14);
+          if (atCradle && this._dockRetryCool > 0) {
+            this.vel.x *= Math.exp(-4.5 * dt);
+            this.vel.z *= Math.exp(-4.5 * dt);
+          } else {
+            this.landed = true;
+            this.docked = atCradle;
+            if (atCradle && this.onDockEvent?.('dockComplete') === false) {
+              this.landed = false;
+              this.docked = false;
+              this._dockRetryCool = DOCK_RETRY_COOLDOWN;
+              this.vel.x *= Math.exp(-4.5 * dt);
+              this.vel.z *= Math.exp(-4.5 * dt);
+            } else {
+              this._dockRetryCool = 0;
+              this.boosting = false;
+              this.rollTimer = 0;
+              this.vel.set(0, 0, 0);
+            }
           }
         } else {
           this.vel.x *= Math.exp(-4.5 * dt);
