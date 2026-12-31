@@ -549,16 +549,28 @@ export class BaseBuilder {
     this._syncPoolBounds(pool);
   }
 
+  _copyPoolSlot(pool, fromSlot, toSlot) {
+    for (const batch of pool.staticBatches) {
+      batch.mesh.getMatrixAt(fromSlot, this._worldMat);
+      batch.mesh.setMatrixAt(toSlot, this._worldMat);
+    }
+    for (const batch of pool.animBatches) {
+      batch.mesh.getMatrixAt(fromSlot, this._worldMat);
+      batch.mesh.setMatrixAt(toSlot, this._worldMat);
+    }
+  }
+
   _removeFromPool(item) {
     const pool = this._pools.get(item.kind);
     if (!pool) return;
     const slot = item._slot;
     if (slot == null || slot < 0 || slot >= pool.items.length || pool.items[slot] !== item) return;
+    const lastSlot = pool.items.length - 1;
     const last = pool.items.pop();
     if (last !== item) {
       pool.items[slot] = last;
       last._slot = slot;
-      this._writeItemSlot(pool, last, slot);
+      this._copyPoolSlot(pool, lastSlot, slot);
     }
     item._slot = -1;
     this._syncPoolBounds(pool);

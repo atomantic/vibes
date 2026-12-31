@@ -264,6 +264,58 @@ assert.equal(ALL_KINDS.length, 12, '12 structure kinds defined');
   turretPool.animBatches[0].mesh.getMatrixAt(t2._slot, tmpA);
   assert.ok(tmpA.equals(t2HeadBefore), 't2 head transform unchanged after compaction');
 
+  // Paused compaction preserves dynamic animated pose for jumppad, spinning (reactor), and pulsing (pad) structures
+  base.clearAll();
+  const j0 = base.deploy('jumppad', new THREE.Vector3(0, 0, 0));
+  const j1 = base.deploy('jumppad', new THREE.Vector3(12, 0, 0));
+  const r0 = base.deploy('reactor', new THREE.Vector3(0, 0, 12));
+  const r1 = base.deploy('reactor', new THREE.Vector3(12, 0, 12));
+  const p0 = base.deploy('pad', new THREE.Vector3(0, 0, 24));
+  const p1 = base.deploy('pad', new THREE.Vector3(12, 0, 24));
+
+  base.update(0.016, 0.7, { visible: true });
+
+  const jumpPool = base._pools.get('jumppad');
+  const reactorPool = base._pools.get('reactor');
+  const padPool = base._pools.get('pad');
+
+  const j1AnimBefore = new THREE.Matrix4();
+  const r1AnimBefore = new THREE.Matrix4();
+  const p1AnimBefore = new THREE.Matrix4();
+  jumpPool.animBatches[0].mesh.getMatrixAt(j1._slot, j1AnimBefore);
+  reactorPool.animBatches[0].mesh.getMatrixAt(r1._slot, r1AnimBefore);
+  padPool.animBatches[0].mesh.getMatrixAt(p1._slot, p1AnimBefore);
+  assert.ok(Math.abs(j1AnimBefore.elements[13] - 1.551) < 1e-4, `jumppad ring Y animated to ~1.551, got ${j1AnimBefore.elements[13]}`);
+
+  // Remove first item of each kind while paused (no subsequent dt > 0 tick)
+  assert.equal(base.remove(j0.id), j0);
+  assert.equal(base.remove(r0.id), r0);
+  assert.equal(base.remove(p0.id), p0);
+  assert.equal(j1._slot, 0);
+  assert.equal(r1._slot, 0);
+  assert.equal(p1._slot, 0);
+
+  // Paused update(0, 0.7) must keep compacted animated poses intact
+  base.update(0, 0.7, { visible: true });
+  jumpPool.animBatches[0].mesh.getMatrixAt(j1._slot, tmpA);
+  assert.ok(tmpA.equals(j1AnimBefore), 'jumppad surviving ring preserves animated Y=1.551 after paused compaction');
+  reactorPool.animBatches[0].mesh.getMatrixAt(r1._slot, tmpA);
+  assert.ok(tmpA.equals(r1AnimBefore), 'reactor surviving crystal preserves spun pose after paused compaction');
+  padPool.animBatches[0].mesh.getMatrixAt(p1._slot, tmpA);
+  assert.ok(tmpA.equals(p1AnimBefore), 'pad surviving ring preserves pulsed scale pose after paused compaction');
+
+  // Cross-tab syncFromStorage removal while paused also preserves surviving animated pose
+  const j2 = base.deploy('jumppad', new THREE.Vector3(24, 0, 0));
+  base.update(0.016, 0.7, { visible: true });
+  const j2AnimBefore = new THREE.Matrix4();
+  jumpPool.animBatches[0].mesh.getMatrixAt(j2._slot, j2AnimBefore);
+  store.set('solistation-base-v1', JSON.stringify([{ kind: 'jumppad', x: 24, z: 0, y: 0 }]));
+  window.dispatchStorage('solistation-base-v1');
+  base.update(0, 0.7, { visible: true });
+  assert.equal(j2._slot, 0);
+  jumpPool.animBatches[0].mesh.getMatrixAt(j2._slot, tmpA);
+  assert.ok(tmpA.equals(j2AnimBefore), 'cross-tab syncFromStorage compaction preserves surviving animated pose');
+
   // 6. Backward-compatible buildTechMesh(kind, mats) reuses shared template geometries
   const legacyGroup = buildTechMesh('turret', externalMats);
   assert.ok(legacyGroup.userData.turretYaw, 'buildTechMesh(turret) preserves userData.turretYaw');
