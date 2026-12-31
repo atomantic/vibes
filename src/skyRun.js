@@ -79,14 +79,29 @@ const tau = Math.PI * 2;
 // and the icon sunk or turned by how hard the twist is biting.
 const signed = (n, text = n) => (n >= 0 ? '+' : '') + text;
 const percent = ratio => Math.round((ratio - 1) * 100);
-const sink = (icon, px) => { icon.style.transform = 'translateY(' + px + 'px)'; };
-const turn = (icon, rad) => { icon.style.transform = 'rotate(' + rad + 'rad)'; };
+const setGaugeText = (value, text, cache) => {
+  const s = String(text);
+  if (cache) {
+    if (cache.gaugeValue === s) return;
+    cache.gaugeValue = s;
+  }
+  value.textContent = s;
+};
+const setGaugeTransform = (icon, transform, cache) => {
+  if (cache) {
+    if (cache.gaugeTransform === transform) return;
+    cache.gaugeTransform = transform;
+  }
+  icon.style.transform = transform;
+};
+const sink = (icon, px, cache) => setGaugeTransform(icon, 'translateY(' + px + 'px)', cache);
+const turn = (icon, rad, cache) => setGaugeTransform(icon, 'rotate(' + rad + 'rad)', cache);
 // A ratio (by default the pace the twist leaves versus cruise) as a
 // percentage, the icon optionally sinking further the more the twist bites.
-const rideGauge = (shift = true, ratio = r => r.ride) => (r, icon, value) => {
+const rideGauge = (shift = true, ratio = r => r.ride) => (r, icon, value, cache) => {
   const p = percent(ratio(r));
-  value.textContent = signed(p) + '%';
-  if (shift) sink(icon, Math.abs(p) * .07);
+  setGaugeText(value, signed(p) + '%', cache);
+  if (shift) sink(icon, Math.abs(p) * .07, cache);
 };
 const SMOOTH = 'transform .1s linear';
 const DEFAULT_CUES = { miss: { text: 'MISS', sound: 'alert' }, perfect: { text: 'PERFECT', sound: 'gate' }, clear: { text: 'CLEAR', sound: 'chime' } };
@@ -100,15 +115,15 @@ const cue = (text, sound = text.toLowerCase()) => ({ text, sound });
 // flies with no gauge and the default cues.
 const TWIST_UI = {
   gale: { gauge: { icon: '➤', label: 'WIND', accent: '#bfe6ff',
-    update: (r, icon, value) => {
+    update: (r, icon, value, cache) => {
       const { x, y } = r.wind;
-      turn(icon, Math.atan2(-y, x));
-      value.textContent = Math.round(Math.hypot(x, y));
+      turn(icon, Math.atan2(-y, x), cache);
+      setGaugeText(value, Math.round(Math.hypot(x, y)), cache);
     } } },
   // The REVERSED tag shows only while the controls are flipped.
   reversal: { gauge: { icon: '⇄', label: 'REVERSED', accent: '#ff4fd8', labelColor: '#ff8ae4', visible: r => r.inverted } },
   downdraft: { startCue: 'sink', gauge: { icon: '↓', label: 'SINKING', accent: '#aef2e0', labelColor: '#c4f0e4',
-    update: (r, icon, value) => { value.textContent = Math.round(Math.abs(r.wind.y)); } } },
+    update: (r, icon, value, cache) => { setGaugeText(value, Math.round(Math.abs(r.wind.y)), cache); } } },
   echo: { startCue: 'echo' },
   glide: { startCue: 'glide' },
   static: { startCue: 'static' },
@@ -119,23 +134,23 @@ const TWIST_UI = {
   heat: { startCue: 'heat', gauge: { icon: '✦', label: 'HEAT', accent: '#ffb35c', labelColor: '#ffd9a8', update: rideGauge(false) } },
   crescendo: { startCue: 'crescendo', gauge: { icon: '↗', label: 'CRESCENDO', accent: '#ffc46e', labelColor: '#ffe0b0', update: rideGauge(false) } },
   swell: { startCue: 'swell', gauge: { icon: '≋', label: 'SWELL', accent: '#6fe3d0', labelColor: '#d4f2e8',
-    update: (r, icon, value) => {
+    update: (r, icon, value, cache) => {
       const gate = r.gates[r.next];
       const lift = gate ? gate.y - gate.by : 0;
-      value.textContent = signed(lift, lift.toFixed(1)) + ' m';
+      setGaugeText(value, signed(lift, lift.toFixed(1)) + ' m', cache);
     } } },
   gyre: { startCue: 'gyre', gauge: { icon: '↻', label: 'GYRE', accent: '#8fd0ff', labelColor: '#d6ecfa', transition: 'transform .08s linear',
-    update: (r, icon, value) => {
+    update: (r, icon, value, cache) => {
       const ang = r.elapsed * GYRE.rate;
-      value.textContent = Math.round((ang * 180 / Math.PI) % 360) + '°';
-      turn(icon, ang);
+      setGaugeText(value, Math.round((ang * 180 / Math.PI) % 360) + '°', cache);
+      turn(icon, ang, cache);
     } } },
   stall: { startCue: 'stall', gauge: { icon: '▼', label: 'STALL', accent: '#ffb35c', labelColor: '#ffd8a8', transition: SMOOTH, update: rideGauge() } },
   snag: { startCue: 'snag', cues: { miss: cue('SNAG') }, gauge: { icon: '↯', label: 'SNAG', accent: '#ff7a9c', labelColor: '#ffc2d4', transition: SMOOTH,
-    update: (r, icon, value) => {
+    update: (r, icon, value, cache) => {
       const shove = Math.hypot(r.shoveX, r.shoveY);
-      value.textContent = shove.toFixed(1) + ' m/s';
-      sink(icon, shove * .07);
+      setGaugeText(value, shove.toFixed(1) + ' m/s', cache);
+      sink(icon, shove * .07, cache);
     } } },
   knot: { startCue: 'knot', cues: { miss: cue('KNOT') }, gauge: { icon: '➰', label: 'KNOT', accent: '#f2b26a', labelColor: '#ffe0b0', transition: SMOOTH, update: rideGauge() } },
   // Spark: a perfect pass ignites the flare — the ignition replaces the
@@ -153,40 +168,40 @@ const TWIST_UI = {
     gauge: { icon: '⚙', label: 'LATCH', bg: '#160f0acc', accent: '#ffb34d', labelColor: '#ffe2bd', transition: SMOOTH, update: rideGauge() } },
   beat: { startCue: 'beat', gauge: { icon: '➤', label: 'BEAT', bg: '#0e1428cc', accent: '#7ef0ff', labelColor: '#d8e4f0', transition: SMOOTH,
     // The gust — the current lateral push, its size and side.
-    update: (r, icon, value) => {
+    update: (r, icon, value, cache) => {
       const push = r.wind.x;
-      value.textContent = Math.abs(push).toFixed(1) + ' m/s';
-      turn(icon, push >= 0 ? 0 : Math.PI);
+      setGaugeText(value, Math.abs(push).toFixed(1) + ' m/s', cache);
+      turn(icon, push >= 0 ? 0 : Math.PI, cache);
     } } },
   // Spring: the harness snaps on a perfect pass — a RING cue, the ring is
   // the flare. The gauge is the strain on the elastic harness.
   spring: { startCue: 'spring', cues: { perfect: cue('RING', 'spring') },
     gauge: { icon: '〰', label: 'SPRING', bg: '#14100c99', accent: '#ffc978', labelColor: '#ead9c0', transition: SMOOTH,
-      update: (r, icon, value) => {
-        value.textContent = Math.hypot(r.vx, r.vy).toFixed(1) + ' m/s';
-        turn(icon, Math.atan2(r.vy, r.vx));
+      update: (r, icon, value, cache) => {
+        setGaugeText(value, Math.hypot(r.vx, r.vy).toFixed(1) + ' m/s', cache);
+        turn(icon, Math.atan2(r.vy, r.vx), cache);
       } } },
   // Siphon: the gauge is the total charge the line has stolen this flight.
   siphon: { startCue: 'siphon', cues: { miss: cue('SIPHON') },
     gauge: { icon: '▽', label: 'SIPHON', bg: '#08141099', accent: '#45e8c4', labelColor: '#c4e4e2', transition: SMOOTH,
-      update: (r, icon, value) => {
-        value.textContent = '−' + r.siphoned.toFixed(2);
-        sink(icon, Math.min(26, r.siphoned * 34));
+      update: (r, icon, value, cache) => {
+        setGaugeText(value, '−' + r.siphoned.toFixed(2), cache);
+        sink(icon, Math.min(26, r.siphoned * 34), cache);
       } } },
   // Bloom: the gauge is the current ring versus the charted line.
   bloom: { startCue: 'bloom', cues: { miss: cue('BLOOM'), perfect: cue('BLOOM') },
     gauge: { icon: '✿', label: 'BLOOM', bg: '#241a0c99', accent: '#e8c84a', labelColor: '#f2e2b0', transition: SMOOTH,
-      update: (r, icon, value) => {
-        value.textContent = signed(percent(bloomRadius(r.course, r.bloom) / r.course.radius)) + '%';
-        icon.style.transform = 'scale(' + (1 + Math.min(r.bloom, BLOOM.cap) * .09) + ')';
+      update: (r, icon, value, cache) => {
+        setGaugeText(value, signed(percent(bloomRadius(r.course, r.bloom) / r.course.radius)) + '%', cache);
+        setGaugeTransform(icon, 'scale(' + (1 + Math.min(r.bloom, BLOOM.cap) * .09) + ')', cache);
       } } },
   // Ledger: the bank lands on the clock with the perfect itself; the gauge
   // is the seconds banked this flight.
   ledger: { startCue: 'ledger', cues: { miss: cue('LEDGER'), perfect: cue('LEDGER') },
     gauge: { icon: '◔', label: 'LEDGER', bg: '#08141899', accent: '#aaf2dc', labelColor: '#d8eae0', transition: SMOOTH,
-      update: (r, icon, value) => {
-        value.textContent = '+' + r.rebated.toFixed(2) + 's';
-        sink(icon, Math.min(26, r.rebated * 8));
+      update: (r, icon, value, cache) => {
+        setGaugeText(value, '+' + r.rebated.toFixed(2) + 's', cache);
+        sink(icon, Math.min(26, r.rebated * 8), cache);
       } } },
   slipstream: { startCue: 'slipstream', cues: { perfect: cue('WAKE', 'slipstream') },
     gauge: { icon: '»', label: 'SLIPSTREAM', bg: '#081426cc', accent: '#7ef6ff', labelColor: '#ddf4ff', transition: SMOOTH,
@@ -202,6 +217,8 @@ export class SkyRun {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(46, 1, .2, 900);
     this.camera.layers.enable(1);
+    this._camFov = this.camera.fov;
+    this._camAspect = this.camera.aspect;
     this.sky = this.scene.background = paintSky();
     this.scene.add(new THREE.HemisphereLight(0xffeeee, 0x9982ff, 1.64));
     const sun = new THREE.DirectionalLight(0xffedc8, 2.45);
@@ -270,6 +287,18 @@ export class SkyRun {
     this.keys = new Set();
     this.panel = $('flight').querySelector('.race-menu');
     this.hud = $('flight').querySelector('.telemetry');
+    this.hudEls = {
+      cue: $('cue'),
+      twistTip: $('twistTip'),
+      medalPace: $('medalPace'),
+      bearing: $('bearing'),
+      clock: $('clock'),
+      gates: $('gates'),
+      nextGate: $('nextGate'),
+      velocity: $('velocity'),
+      fuel: $('fuel'),
+    };
+    this._hudCache = Object.create(null);
     const gauge = $('twistGauge');
     this.gauge = { el: gauge, icon: gauge.querySelector('i'), label: gauge.querySelector('small'), value: gauge.querySelector('b') };
     this.best = COURSES.map((_, i) => readBest(i));
@@ -1115,8 +1144,9 @@ export class SkyRun {
     this.feedback = 0;
     this.remainder = 0;
     this.show('race');
+    this._hudCache = Object.create(null);
     $('route').textContent = (this.run.course.name + (this.run.twist === 'classic' ? '' : ' · ' + twist.name)).toUpperCase();
-    $('twistTip').textContent = this.run.twist === 'classic' ? '' : (twist.tip ?? twist.blurb);
+    this._setHudText('twistTip', this.run.twist === 'classic' ? '' : (twist.tip ?? twist.blurb));
     this.twistUI = TWIST_UI[this.run.twist] ?? {};
     const { el, icon, label, value } = this.gauge, gauge = this.twistUI.gauge;
     if (gauge) {
@@ -1130,23 +1160,50 @@ export class SkyRun {
     }
     icon.style.transform = '';
     value.textContent = '';
+    this._hudCache.gaugeTransform = '';
+    this._hudCache.gaugeValue = '';
     // A gauge with a visibility test (reversal) stays hidden until it passes,
     // so it never flickers on through the countdown.
-    el.hidden = !gauge || (gauge.visible ? !gauge.visible(this.run) : false);
-    $('fuel').parentElement.classList.toggle('fumes', this.run.twist === 'fumes');
+    const gaugeHidden = !gauge || (gauge.visible ? !gauge.visible(this.run) : false);
+    el.hidden = gaugeHidden;
+    this._hudCache.gaugeHidden = gaugeHidden;
+    this.hudEls.fuel.parentElement.classList.toggle('fumes', this.run.twist === 'fumes');
     this.updatePace();
     this.sound.play('chime');
     if (this.twistUI.startCue) this.sound.play(this.twistUI.startCue);
   }
 
+  _setHudText(key, text) {
+    const s = String(text);
+    if (this._hudCache[key] === s) return;
+    this._hudCache[key] = s;
+    this.hudEls[key].textContent = s;
+  }
+
+  syncCameraProjection() {
+    const { camera } = this;
+    if (camera.fov === this._camFov && camera.aspect === this._camAspect) return;
+    this._camFov = camera.fov;
+    this._camAspect = camera.aspect;
+    camera.updateProjectionMatrix();
+  }
+
   updatePace() {
     const r = this.run;
     const medal = flightMedal(r.course, r.projectedTime);
-    const pace = $('medalPace');
     const label = !r.next ? 'Gold ≤ ' + r.course.medals[0].limit + 's' : medal ? medal.name + ' pace' : 'Off pace';
-    if (pace.textContent === label) return;
-    pace.textContent = label;
-    pace.dataset.medal = medal?.name ?? '';
+    const medalName = medal?.name ?? '';
+    const cache = this._hudCache;
+    if (cache.medalPace === label && cache.medalPaceMedal === medalName) return;
+    const pace = this.hudEls.medalPace;
+    if (cache.medalPace !== label) {
+      pace.textContent = label;
+      cache.medalPace = label;
+    }
+    if (cache.medalPaceMedal !== medalName) {
+      pace.dataset.medal = medalName;
+      cache.medalPaceMedal = medalName;
+    }
   }
 
   advance(dt) {
@@ -1157,7 +1214,7 @@ export class SkyRun {
       this.countdown -= dt;
       if (this.countdown <= 0) this.sound.playEffect('rush', .5);
       else if (previous !== Math.ceil(this.countdown / .8)) this.sound.playEffect('click', .52);
-      $('cue').textContent = this.countdown > 0 ? Math.ceil(this.countdown / .8) : 'GO';
+      this._setHudText('cue', this.countdown > 0 ? Math.ceil(this.countdown / .8) : 'GO');
       this.feedback = .52;
       return;
     }
@@ -1186,7 +1243,7 @@ export class SkyRun {
       this.remainder -= 1 / 120;
       const result = r.step(1 / 120, x, y, boost);
       if (r.twist === 'reversal' && lastInverted !== r.inverted) {
-        $('cue').textContent = r.inverted ? 'INVERTED' : 'RECOVERED';
+        this._setHudText('cue', r.inverted ? 'INVERTED' : 'RECOVERED');
         this.feedback = .52;
         this.sound.play('flip');
         lastInverted = r.inverted;
@@ -1194,7 +1251,7 @@ export class SkyRun {
       if (stall) {
         const stalled = stallAt(r.elapsed) < 1;
         if (stalled !== lastStall) {
-          $('cue').textContent = stalled ? 'STALL' : 'RELEASE';
+          this._setHudText('cue', stalled ? 'STALL' : 'RELEASE');
           this.feedback = .52;
           this.sound.play('stall');
           lastStall = stalled;
@@ -1205,7 +1262,7 @@ export class SkyRun {
         if (knotted !== lastKnot) {
           lastKnot = knotted;
           if (result !== 'miss') {
-            $('cue').textContent = knotted ? 'KNOT' : 'SLIP';
+            this._setHudText('cue', knotted ? 'KNOT' : 'SLIP');
             this.feedback = .52;
             this.sound.play('knot');
           }
@@ -1214,7 +1271,7 @@ export class SkyRun {
       if (beat) {
         const push = Math.sign(r.wind.x);
         if (push !== 0 && push !== lastBeat) {
-          $('cue').textContent = 'GUST';
+          this._setHudText('cue', 'GUST');
           this.feedback = .52;
           this.sound.play('beat');
           lastBeat = push;
@@ -1222,8 +1279,9 @@ export class SkyRun {
       }
       if (!result) continue;
       const gateCue = this.twistUI.cues?.[result] ?? DEFAULT_CUES[result];
-      $('cue').textContent = gateCue.text + (result === 'miss' ? '  +3s' : '');
-      if (r.chain > 1) $('cue').textContent += '  ×' + r.chain;
+      let cueText = gateCue.text + (result === 'miss' ? '  +3s' : '');
+      if (r.chain > 1) cueText += '  ×' + r.chain;
+      this._setHudText('cue', cueText);
       this.feedback = .7;
       // Keep each twist's confirmation audible over the rush through a gate.
       const take = result === 'miss' ? 'miss' : result === 'perfect' ? 'ring' : 'rush';
@@ -1233,8 +1291,8 @@ export class SkyRun {
       else if (result === 'perfect') this.onRumble?.(0.25, 0.65, 95);
       else this.onRumble?.(0.15, 0.35, 65);
     }
-    if (this.feedback <= 0) $('cue').textContent = '';
-    if (r.elapsed > .5) $('twistTip').textContent = '';
+    if (this.feedback <= 0) this._setHudText('cue', '');
+    if (r.elapsed > .5) this._setHudText('twistTip', '');
     this.updatePace();
     if (r.finished) {
       // Compare against what is stored now, so a slower finish never
@@ -1272,35 +1330,62 @@ export class SkyRun {
     const frame = r.elapsed * SAMPLE_RATE, i = Math.floor(frame);
     ghost.visible = false;
     if (samples?.[i + 1] && !r.finished) {
-      const [x, y, d] = samples[i].map((a, j) => lerp(a, samples[i + 1][j], frame - i));
-      ghost.position.set(x, y, r.d - d);
+      const a = samples[i], b = samples[i + 1], t = frame - i;
+      ghost.position.set(lerp(a[0], b[0], t), lerp(a[1], b[1], t), r.d - lerp(a[2], b[2], t));
       ghost.visible = ghost.position.distanceTo(craft.position) > 3;
     }
     const zoom = Math.min(1, camera.aspect / 1.25);
     camera.position.set(r.x * .9, r.y * .9 + 4.9 / zoom, 16 / zoom);
     camera.rotation.set(-.074, 0, this.reduced.matches ? 0 : -r.vx * .002);
     camera.fov = 59 + (this.reduced.matches ? 0 : 12 * (r.speed / r.course.speed - 1));
-    camera.updateProjectionMatrix();
+    this.syncCameraProjection();
     camera.updateMatrixWorld();
+    const cache = this._hudCache;
     const gate = r.gates[r.next];
     if (gate) {
       const v = this.target.set(gate.x, gate.y, r.d - gate.d).project(camera);
-      const arrow = $('bearing');
-      arrow.hidden = Math.abs(v.x) < .88 && Math.abs(v.y) < .8;
-      if (!arrow.hidden) {
-        arrow.style.left = clamp(50 + v.x * 50, 7, 93) + '%';
-        arrow.style.top = clamp(50 - v.y * 50, 14, 86) + '%';
-        arrow.style.transform = 'translate(-50%, -50%) rotate(' + Math.atan2(-v.y, v.x * camera.aspect) + 'rad)';
+      const arrow = this.hudEls.bearing;
+      const hidden = Math.abs(v.x) < .88 && Math.abs(v.y) < .8;
+      if (cache.bearingHidden !== hidden) {
+        arrow.hidden = hidden;
+        cache.bearingHidden = hidden;
+      }
+      if (!hidden) {
+        const left = clamp(50 + v.x * 50, 7, 93) + '%';
+        const top = clamp(50 - v.y * 50, 14, 86) + '%';
+        const transform = 'translate(-50%, -50%) rotate(' + Math.atan2(-v.y, v.x * camera.aspect) + 'rad)';
+        if (cache.bearingLeft !== left) {
+          arrow.style.left = left;
+          cache.bearingLeft = left;
+        }
+        if (cache.bearingTop !== top) {
+          arrow.style.top = top;
+          cache.bearingTop = top;
+        }
+        if (cache.bearingTransform !== transform) {
+          arrow.style.transform = transform;
+          cache.bearingTransform = transform;
+        }
       }
     }
-    $('clock').textContent = formatTime(r.time);
-    $('gates').textContent = r.hits + ' / ' + r.gates.length;
-    $('nextGate').textContent = r.finished ? '' : 'NEXT ' + (r.next + 1);
-    $('velocity').textContent = Math.round(r.speed);
-    $('fuel').style.transform = 'scaleX(' + r.charge + ')';
+    this._setHudText('clock', formatTime(r.time));
+    this._setHudText('gates', r.hits + ' / ' + r.gates.length);
+    this._setHudText('nextGate', r.finished ? '' : 'NEXT ' + (r.next + 1));
+    this._setHudText('velocity', Math.round(r.speed));
+    const fuelTransform = 'scaleX(' + r.charge + ')';
+    if (cache.fuelTransform !== fuelTransform) {
+      this.hudEls.fuel.style.transform = fuelTransform;
+      cache.fuelTransform = fuelTransform;
+    }
     const gauge = this.twistUI.gauge;
-    if (gauge?.visible) this.gauge.el.hidden = !gauge.visible(r);
-    gauge?.update?.(r, this.gauge.icon, this.gauge.value);
+    if (gauge?.visible) {
+      const hidden = !gauge.visible(r);
+      if (cache.gaugeHidden !== hidden) {
+        this.gauge.el.hidden = hidden;
+        cache.gaugeHidden = hidden;
+      }
+    }
+    gauge?.update?.(r, this.gauge.icon, this.gauge.value, cache);
   }
 
   render(dt) {
@@ -1337,7 +1422,7 @@ export class SkyRun {
     craft.position.set(portrait ? 0 : height * aspect * .195, height * (portrait ? .16 : -.046) + .24 * Math.sin(t * 1.3), 0);
     craft.rotation.set(-.24 + .05 * Math.sin(t), 2.24 + .10 * Math.cos(.47 * t), .5 + .12 * Math.sin(t * .72), 'YXZ');
     this.jets.scale.z = 1.35 + .045 * Math.sin(t * 21);
-    camera.updateProjectionMatrix();
+    this.syncCameraProjection();
   }
 }
 

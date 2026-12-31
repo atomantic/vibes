@@ -2197,7 +2197,11 @@ export class Flight {
     this.y = clamp(this.y + (this.vy + this.wind.y + this.shoveY) * dt, -14, 14);
     this.d += this.speed * dt;
     if (this.elapsed * SAMPLE_RATE >= this.samples.length) {
-      this.samples.push([this.x, this.y, this.d].map(v => Math.round(v * 100) / 100));
+      this.samples.push([
+        Math.round(this.x * 100) / 100,
+        Math.round(this.y * 100) / 100,
+        Math.round(this.d * 100) / 100,
+      ]);
     }
     if (!crossing) return;
     this.next++;
