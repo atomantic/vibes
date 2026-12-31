@@ -11,13 +11,13 @@ registerThreeLoader();
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 assert.equal(
-  sanitizeDiagnosticText('at file:///Users/alice/projects/vibes/src/main.js?token=secret#boot'),
+  sanitizeDiagnosticText('at file:///Users/src/private/vibes/src/main.js?token=secret#boot'),
   'at file://<local>/src/main.js',
   'runtime diagnostic text redacts local paths and URL suffixes',
 );
 assert.equal(
-  sanitizeDiagnosticText('https://example.test/src/main.js?token=secret#boot'),
-  'https://example.test/src/main.js',
+  sanitizeDiagnosticText('https://name:password@[::1]/src/main.js?token=secret(private)#boot'),
+  'https://[::1]/src/main.js',
   'runtime diagnostic text strips query and fragment while preserving the clean URL',
 );
 
@@ -110,14 +110,14 @@ assert.ok(!shownFor({ tagName: 'IMG' }), 'an unrelated resource error does not')
   const h = createGuardHarness({ protocol: 'file:' });
   h.fire({
     target: { tagName: 'SCRIPT', type: 'module', src: 'file:///Users/alice/private/vibes/src/main.js?secret=yes#entry' },
-    filename: 'file:///Users/alice/private/vibes/src/bootUi.js?token=private#load',
+    filename: 'file:///Users/src/private/vibes/src/bootUi.js?token=private#load',
     message: 'Failed at file:///Users/alice/private/vibes/vendor/three/three.module.js?secret=yes#module',
   });
   const details = h.node('faultDetail').textContent;
   assert.match(details, /file:\/\/<local>\/src\/main\.js/, 'startup script file URL retains its source tail');
   assert.match(details, /file:\/\/<local>\/src\/bootUi\.js/, 'startup filename is redacted');
   assert.match(details, /file:\/\/<local>\/vendor\/three\/three\.module\.js/, 'file URLs embedded in startup messages are redacted');
-  assert.doesNotMatch(details, /Users|alice|secret|token=|#entry|#load|#module/, 'startup details omit local path and URL suffixes');
+  assert.doesNotMatch(details, /Users|alice|private|secret|token=|#entry|#load|#module/, 'startup details omit local path and URL suffixes');
   assert.match(h.node('faultMessage').textContent, /npm run dev/);
   assert.equal(h.node('faultReload').hidden, true);
   assert.equal(h.node('faultPlay').hidden, false);
@@ -129,12 +129,12 @@ assert.ok(!shownFor({ tagName: 'IMG' }), 'an unrelated resource error does not')
   h.fire({
     target: { tagName: 'SCRIPT', type: 'module', src: 'https://example.test/src/main.js?token=secret#startup' },
     filename: 'https://example.test/src/bootUi.js?private=1#guard',
-    message: 'Failed at https://example.test/src/main.js?embedded=secret#trace',
+    message: 'Failed at https://name:password@example.test/src/main.js?embedded=secret(hidden)#trace',
   });
   const details = h.node('faultDetail').textContent;
   assert.match(details, /https:\/\/example\.test\/src\/main\.js/, 'startup keeps clean HTTP(S) URL paths');
   assert.match(details, /https:\/\/example\.test\/src\/bootUi\.js/, 'startup filename keeps origin and pathname');
-  assert.doesNotMatch(details, /token=|private=|embedded=|#startup|#guard|#trace/, 'startup details strip query and fragment values');
+  assert.doesNotMatch(details, /token=|private=|embedded=|#startup|#guard|#trace|password|hidden/, 'startup details strip credentials, query and fragment values');
 }
 
 // Module download error populates #faultDetail with script URL and wires #faultCopy (clipboard path).

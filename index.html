@@ -1249,16 +1249,16 @@
             raw = String(raw || '');
             var clean = raw.split(/[?#]/, 1)[0];
             if (/^file:\/\//i.test(clean)) {
-              var path = clean.replace(/^file:\/\/+?/i, '').replace(/\\/g, '/');
+              var path = clean.replace(/^file:\/\/[^/\\]*/i, '').replace(/\\/g, '/');
               var segments = path.split('/').filter(Boolean);
-              var anchor = segments.findIndex(function (part) { return part === 'src' || part === 'vendor'; });
+              var anchor = Math.max(segments.lastIndexOf('src'), segments.lastIndexOf('vendor'));
               var tail = anchor >= 0 ? segments.slice(anchor).join('/') : (segments[segments.length - 1] || '');
               return 'file://<local>' + (tail ? '/' + tail : '');
             }
-            return clean;
+            return clean.replace(/^(https?:\/\/)[^/\\]*@/i, '$1');
           }
           function sanitizeText(text) {
-            return String(text || '').replace(/(?:file:\/\/|https?:\/\/)[^\s"'<>()[\]{}]+/gi, sanitizeUrl);
+            return String(text || '').replace(/(?:file:\/\/|https?:\/\/)[^\s"'<>]+/gi, sanitizeUrl);
           }
           var parts = ['stage: startup'];
           if (t && t.tagName === 'SCRIPT' && t.src) parts.push('script: ' + sanitizeUrl(t.src));

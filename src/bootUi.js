@@ -78,17 +78,16 @@ export function resetSettings() {
 let faultActionsBound = false;
 let copyTimer = 0;
 export function sanitizeDiagnosticText(value) {
-  return String(value).replace(/(?:file:\/\/|https?:\/\/)[^\s"'<>()[\]{}]+/gi, (raw) => {
-    const suffixAt = raw.search(/[?#]/);
-    const withoutSuffix = suffixAt < 0 ? raw : raw.slice(0, suffixAt);
-    if (/^file:\/\//i.test(withoutSuffix)) {
-      const path = withoutSuffix.replace(/^file:\/\/+?/i, '').replace(/\\/g, '/');
+  return String(value).replace(/(?:file:\/\/|https?:\/\/)[^\s"'<>]+/gi, (raw) => {
+    const clean = raw.split(/[?#]/, 1)[0];
+    if (/^file:\/\//i.test(clean)) {
+      const path = clean.replace(/^file:\/\/[^/\\]*/i, '').replace(/\\/g, '/');
       const segments = path.split('/').filter(Boolean);
-      const anchor = segments.findIndex((part) => part === 'src' || part === 'vendor');
+      const anchor = Math.max(segments.lastIndexOf('src'), segments.lastIndexOf('vendor'));
       const tail = anchor >= 0 ? segments.slice(anchor).join('/') : (segments.at(-1) || '');
       return `file://<local>${tail ? `/${tail}` : ''}`;
     }
-    return withoutSuffix;
+    return clean.replace(/^(https?:\/\/)[^/\\]*@/i, '$1');
   });
 }
 
