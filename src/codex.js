@@ -1003,10 +1003,11 @@ export class Codex {
   // its flight recorder together, including when another tab just landed.
   recordRoost(n) {
     if (!Number.isInteger(n) || n < 0 || n >= 3) return false;
+    const syncOk = this._syncBeforeMutation();
     if (this.roosts.has(n)) return false;
     this.roosts.add(n);
     if (this.roosts.size === 3) this.logs.add('canopy');
-    this._deferMutation(() => {
+    this._commitMutation(syncOk, () => {
       if (this.roosts.has(n)) return false;
       this.roosts.add(n);
       if (this.roosts.size === 3) this.logs.add('canopy');
@@ -1085,13 +1086,14 @@ export class Codex {
   }
 
   scanCrystal(index, typeIndex) {
+    const syncOk = this._syncBeforeMutation();
     const type = CRYSTAL_TYPES[typeIndex % CRYSTAL_TYPES.length];
     const isNewCluster = !this.crystals.has(index);
     const isNewType = !this.crystalTypes.has(type.id);
     this.crystals.add(index);
     this.crystalTypes.add(type.id);
     this.lastCrystal = type;
-    this._deferMutation(() => {
+    this._commitMutation(syncOk, () => {
       this.crystals.add(index);
       this.crystalTypes.add(type.id);
       this.lastCrystal = type;

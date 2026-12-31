@@ -1,5 +1,6 @@
 // Field Pack economy, multi-tab editing and presentation contracts.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 import { Codex } from '../src/codex.js';
 import { Pack, STACK, ITEMS, REFINERY } from '../src/inventory.js';
@@ -141,24 +142,76 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
 }
 // A discovery reward is paid once across tabs, whole or not at all.
 {
-  const a = new Pack(new Codex()), b = new Pack(new Codex());
+  const a = new Pack(new Codex({ flushDelayMs: 400 })), b = new Pack(new Codex({ flushDelayMs: 400 }));
   const done = (c) => c.milestones.has('monolith');
   const give = { sungold: 15, quartz: 15 };
+  const record = (c) => { c.logs.add('monolith'); c.milestones.add('monolith'); };
   a.add('ferrite', 7 * STACK);
-  assert.equal(a.payOnce(done, give), 'full');
+  assert.equal(a.payOnce(done, give, record), 'full');
   assert.equal(a.count('sungold') + a.count('quartz'), 0, 'a full pack takes no part of the reward');
   assert.ok(!a.codex.milestones.has('monolith'));
+  assert.ok(!a.codex.logs.has('monolith'));
   a.drop('ferrite', STACK);
-  assert.equal(a.payOnce(done, give), 'paid');
-  a.codex.unlockMilestone('monolith');
-  a.codex.flush();
-  assert.equal(b.payOnce(done, give), 'known', 'the other tab reads the saved record');
+  assert.equal(a.payOnce(done, give, record), 'paid');
+  // Without any flush() or storage event, the milestone/log and reward are already persisted atomically.
+  const storedAfterA = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+  assert.ok(storedAfterA.milestones.includes('monolith'), 'monolith milestone persisted atomically with payOnce');
+  assert.ok(storedAfterA.logs.includes('monolith'), 'monolith log persisted atomically with payOnce');
+  assert.equal(storedAfterA.pack.sungold, 15);
+  assert.equal(storedAfterA.pack.quartz, 15);
+  assert.equal(b.payOnce(done, give, record), 'known', 'the other tab reads the saved record immediately without waiting for flush');
   assert.equal(b.count('sungold'), 15);
   assert.equal(b.count('quartz'), 15);
+  // Flushing both tabs (e.g. timer or pagehide) never duplicates the reward.
+  a.codex.flush();
+  b.codex.flush();
+  const storedAfterFlush = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+  assert.equal(storedAfterFlush.pack.sungold, 15, 'sungold stays 15 after both tabs flush');
+  assert.equal(storedAfterFlush.pack.quartz, 15, 'quartz stays 15 after both tabs flush');
+  // Immediate reload (pagehide without flush) still sees the claimed record and reward.
+  const reloaded = new Pack(new Codex({ flushDelayMs: 400 }));
+  assert.equal(reloaded.payOnce(done, give, record), 'known', 'reloaded tab cannot re-claim');
+  assert.equal(reloaded.count('sungold'), 15);
+  assert.equal(reloaded.count('quartz'), 15);
   a.codex.reset();
-  assert.equal(b.payOnce(done, give), 'paid', 'a new expedition can claim again without a reload');
+  assert.equal(b.payOnce(done, give, record), 'paid', 'a new expedition can claim again without a reload');
   assert.equal(b.count('sungold'), 15);
   b.codex.reset();
+}
+
+// Same two-tab atomic payOnce contract for Vespera, Halcyon, Observatory, and Wreck Salvage,
+// plus source-level verification that main.js claimDiscovery wires all 5 sites through record.
+{
+  const discoveries = [
+    { name: 'vespera', done: (c) => c.milestones.has('vespera'), give: { sungold: 25, beryl: 20 }, record: (c) => { c.logs.add('vespera'); c.milestones.add('vespera'); } },
+    { name: 'halcyon', done: (c) => c.milestones.has('halcyon'), give: { beryl: 25, sungold: 15 }, record: (c) => { c.logs.add('halcyon'); c.milestones.add('halcyon'); } },
+    { name: 'observatory', done: (c) => c.milestones.has('observatory'), give: { quartz: 15, sungold: 5 }, record: (c) => { c.logs.add('observatory'); c.milestones.add('observatory'); } },
+    { name: 'wreck', done: (c) => c.wreckSalvaged, give: { ferrite: 25, core: 2 }, record: (c) => { c.wreckSalvaged = true; } },
+  ];
+  for (const d of discoveries) {
+    store.clear();
+    const tabA = new Pack(new Codex({ flushDelayMs: 400 }));
+    const tabB = new Pack(new Codex({ flushDelayMs: 400 }));
+    assert.equal(tabA.payOnce(d.done, d.give, d.record), 'paid', `${d.name}: tab A claims once`);
+    assert.equal(tabB.payOnce(d.done, d.give, d.record), 'known', `${d.name}: tab B sees saved claim before any flush`);
+    tabA.codex.flush();
+    tabB.codex.flush();
+    const after = new Pack(new Codex({ flushDelayMs: 400 }));
+    for (const [item, qty] of Object.entries(d.give)) {
+      assert.equal(after.count(item), qty, `${d.name}: ${item} stays ${qty} across tabs and pagehide`);
+    }
+    assert.equal(after.payOnce(d.done, d.give, d.record), 'known', `${d.name}: reloaded tab cannot re-claim`);
+  }
+  store.clear();
+
+  const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const claimFn = mainSrc.slice(mainSrc.indexOf('function claimDiscovery('), mainSrc.indexOf('function registerExteriorInteractables('));
+  assert.match(claimFn, /pack\.payOnce\(done, give, record\)/, 'claimDiscovery forwards atomic record callback to pack.payOnce');
+  assert.match(mainSrc, /claimDiscovery\(\s*\(c\) => c\.milestones\.has\('vespera'\),\s*\{ sungold: 25, beryl: 20 \},\s*\{ log: 'vespera', milestone: 'vespera' \},?\s*\)/);
+  assert.match(mainSrc, /claimDiscovery\(\s*\(c\) => c\.milestones\.has\('halcyon'\),\s*\{ beryl: 25, sungold: 15 \},\s*\{ log: 'halcyon', milestone: 'halcyon' \},?\s*\)/);
+  assert.match(mainSrc, /claimDiscovery\(\s*\(c\) => c\.milestones\.has\('monolith'\),\s*\{ sungold: 15, quartz: 15 \},\s*\{ log: 'monolith', milestone: 'monolith' \},?\s*\)/);
+  assert.match(mainSrc, /claimDiscovery\(\s*\(c\) => c\.milestones\.has\('observatory'\),\s*\{ quartz: 15, sungold: 5 \},\s*\{ log: 'observatory', milestone: 'observatory' \},?\s*\)/);
+  assert.match(mainSrc, /claimDiscovery\(\(c\) => c\.wreckSalvaged, \{ ferrite: 25, core: 2 \}, \{ flag: 'wreckSalvaged' \}\)/);
 }
 
 // Inline drop safeguards, Undo banner, in-modal deploy status, and deployed roster.

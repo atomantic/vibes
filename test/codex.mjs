@@ -195,8 +195,7 @@ process.on('exit', () => clearStorage());
   c.markFlag('finaleCompleted');
   c.markFlag('podHoloCycled');
   c.markFlag('hydroMisted');
-  assert.equal(_shimData.size, 0, 'progression mutations stay deferred until flush');
-  assert.equal(c.flush(), true, 'flush persists all queued progression mutations');
+  assert.equal(c.flush(), true, 'flush persists all queued passive progression mutations');
   const snap = {
     zones: [...c.zones],
     crystals: [...c.crystals],
@@ -554,16 +553,11 @@ process.on('exit', () => clearStorage());
   const stored = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.ok(stored.milestones.includes('drone') && stored.logs.includes('cabin1'), 'tab B milestone survives tab A write');
 
-  // Tab B erases; tab A's pending mutation drops on flush instead of resurrecting.
+  // Tab B erases; tab A's next synchronous mutation starts from the erased store.
   b.reset();
   a.scanCrystal(0, 0);
-  assert.equal(a.flush(), false, 'flush after external erase drops stale pending mutation');
   assert.deepEqual(erasedFlags, [false, true], 'reload reports the erase');
   assert.equal(a.milestones.has('drone'), false, 'erased progress is not resurrected');
-  assert.equal(localStorage.getItem('solistation-codex-v1'), null, 'erased expedition is not resurrected');
-  // A fresh mutation after adopting the erase writes cleanly with no stale logs.
-  a.scanCrystal(0, 0);
-  assert.equal(a.flush(), true);
   const after = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.deepEqual(after.logs, [], 'the write after an erase carries no stale logs');
   assert.deepEqual(after.crystals, [0]);
@@ -630,14 +624,10 @@ process.on('exit', () => clearStorage());
   assert.equal(a.recordRoost(1.1), false);
   assert.equal(a.recordRoost(3), false);
   assert.equal(a.recordRoost(2), true);
-  a.flush();
-  b.syncFromStorage();
   assert.equal(b.recordRoost(2), false);
   assert.equal(b.recordRoost(0), true);
-  b.flush();
   assert.ok(!b.logs.has('canopy'));
   assert.equal(a.recordRoost(1), true);
-  a.flush();
   const restored = new Codex();
   assert.deepEqual([...restored.roosts], [2, 0, 1]);
   assert.ok(restored.logs.has('canopy'));
@@ -1529,7 +1519,7 @@ process.on('exit', () => clearStorage());
     removeItem: (k) => baseStorage.removeItem(k),
   };
   try {
-    // 1. All 19 progression methods avoid synchronous storage I/O and coalesce into 1 getItem + 1 setItem on flush.
+    // 1. All 17 passive progression methods avoid synchronous storage I/O and coalesce into 1 getItem + 1 setItem on flush.
     const c = new Codex({ flushDelayMs: 400 });
     const notifications = [];
     let changes = 0;
@@ -1547,19 +1537,17 @@ process.on('exit', () => clearStorage());
     c.recordRoverLap(12.4);
     c.recordStarCatch();
     c.recordEchoShard('echo-1');
-    assert.equal(c.recordRoost(0), true);
     c.recordSong('strider', 3);
     c.recordBellRing(0);
     assert.equal(c.visitZone('outdoors'), true);
     c.discoverSpecies(4);
-    c.scanCrystal(1, 0);
     c.unlockLog('cabin1');
     assert.equal(c.unlockMilestone('ridge'), true);
     assert.equal(c.calibrateHullNode('n1', 'Node 1', 5), true);
     assert.equal(c.passGate(0), true);
 
-    assert.equal(gets, 0, 'all 19 progression methods perform 0 sync getItem calls');
-    assert.equal(sets, 0, 'all 19 progression methods perform 0 sync setItem calls');
+    assert.equal(gets, 0, 'all 17 passive progression methods perform 0 sync getItem calls');
+    assert.equal(sets, 0, 'all 17 passive progression methods perform 0 sync setItem calls');
     assert.ok(changes > 0, 'onChange fires immediately before flush');
     assert.ok(notifications.length > 0, 'onNotify fires immediately before flush');
     assert.equal(c._dirty, true);
@@ -1568,6 +1556,21 @@ process.on('exit', () => clearStorage());
     assert.equal(c.flush(), true);
     assert.equal(gets, 1, 'coalesced flush performs 1 getItem');
     assert.equal(sets, 1, 'coalesced flush performs 1 setItem');
+
+    // 1b. Reward-driving progression methods (scanCrystal, recordRoost) pre-read and commit synchronously across tabs.
+    c.reset();
+    const peer = new Codex({ flushDelayMs: 400 });
+    const scanA = c.scanCrystal(3, 1);
+    assert.equal(scanA.isNewCluster, true, 'first tab sees new crystal cluster');
+    assert.equal(scanA.isNewType, true, 'first tab sees new crystal species');
+    assert.equal(c._dirty, false, 'scanCrystal commits synchronously without leaving dirty state');
+    const scanB = peer.scanCrystal(3, 1);
+    assert.equal(scanB.isNewCluster, false, 'peer tab sees persisted scan before storage event and does not re-award boost/echo');
+    assert.equal(scanB.isNewType, false, 'peer tab sees persisted crystal species before storage event');
+
+    assert.equal(c.recordRoost(1), true, 'first tab sees new roost landing');
+    assert.equal(c._dirty, false, 'recordRoost commits synchronously without leaving dirty state');
+    assert.equal(peer.recordRoost(1), false, 'peer tab sees persisted roost before storage event and does not re-award jet refill');
 
     // 2. recordOrbGoal() coalesces orb stats + 'orb' milestone into 0 sync calls, then 1 getItem + 1 setItem.
     c.reset();
