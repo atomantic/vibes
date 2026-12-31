@@ -964,6 +964,87 @@ export const BIOME_SITES = {
 // --- Surface launch pad geometry (re-exported by src/outside.js) ---
 export const PAD = { x: -4, z: -33, top: -2.25, r: 9 };
 
+// --- Station interior geometry constants (re-exported by src/room.js, src/hallway.js, src/annex.js) ---
+export const ROOM = { W: 18, D: 16, H: 5.2, T: 0.4 };
+export const DOOR = { z0: 1.0, z1: 3.4, h: 2.8, x: -9 };
+export const HALL = { x0: -25.6, x1: -ROOM.W / 2, z0: DOOR.z0, z1: DOOR.z1, h: 3.0 };
+export const POD = { R: 6.5, H: 5.0, N: 12, cx: HALL.x0 - 6.5 - 0.2, cz: (HALL.z0 + HALL.z1) / 2 };
+
+// Pure pre-boot coordinate bounds predicate matching controls.allowed for the
+// observation bay, hallway, and pod before buildExpeditionWorld() creates controls.
+export function isStationInteriorPosition(d) {
+  if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y) || !Number.isFinite(d.z)) return false;
+  if (d.y < -0.7) return false;
+  const hw = ROOM.W / 2;
+  const hd = ROOM.D / 2;
+  if (d.y < ROOM.H && d.x >= -hw + 0.45 && d.x <= hw - 0.45 && d.z >= -hd + 0.45 && d.z <= hd - 0.45) {
+    return true;
+  }
+  if (d.y < HALL.h && d.x >= HALL.x0 - 0.8 && d.x <= -hw + 0.9 && d.z >= HALL.z0 + 0.4 && d.z <= HALL.z1 - 0.4) {
+    return true;
+  }
+  const podR = POD.R - 0.55;
+  if (d.y < POD.H && (d.x - POD.cx) ** 2 + (d.z - POD.cz) ** 2 <= podR * podR) {
+    return true;
+  }
+  return false;
+}
+
+export function predictSavedPositionRealm(d, { aboardAt = 2000, vault = VAULT, controls = null } = {}) {
+  if (!d) return null;
+  if (d.y > aboardAt) return 'orbital';
+  if (d.y < -4.6 && Math.hypot(d.x - vault.x, d.z - vault.z) < vault.r) return 'vault';
+  if (typeof controls?.regionAt === 'function') {
+    const reg = controls.regionAt(d.x, d.z, d.y);
+    if (reg && (reg.zone === 'bay' || reg.zone === 'hallway' || reg.zone === 'pod')) return null;
+    return 'exterior';
+  }
+  return isStationInteriorPosition(d) ? null : 'exterior';
+}
+
+export function predictLaunchPlan({
+  action,
+  introEnabled = true,
+  hasTitleSummary = false,
+  savedBase = false,
+  savedPosition = null,
+  settingsMode = 'walk',
+  speedrun = false,
+  firstEntry = true,
+  introRunning = false,
+  fadeActive = false,
+  controls = null,
+  aboardAt = 2000,
+  vault = VAULT,
+} = {}) {
+  const plan = {
+    expedition: true,
+    surfaceWorld: true,
+    baseBuild: Boolean(savedBase),
+    exterior: false,
+    orbital: false,
+    vault: false,
+    lastLight: action === 'operation',
+  };
+  if (action === 'operation' && !hasTitleSummary) {
+    plan.exterior = true;
+    return plan;
+  }
+  const kind = action === 'operation' ? 'continue' : action;
+  if (kind === 'continue') {
+    const restore = Boolean(firstEntry || introRunning);
+    if (restore && settingsMode === 'walk') {
+      const realm = predictSavedPositionRealm(savedPosition, { aboardAt, vault, controls });
+      if (realm === 'orbital') plan.orbital = true;
+      else if (realm === 'vault') plan.vault = true;
+      else if (realm === 'exterior') plan.exterior = true;
+    }
+  } else if (!speedrun && !fadeActive && (introEnabled || kind === 'replay')) {
+    plan.vault = true;
+  }
+  return plan;
+}
+
 // --- Playable crystal harmonic synthesizer channels (re-exported by src/toys.js) ---
 export const SYNTH_CHANNELS = [
   { idx: 0, key: '1', hz: 349.23, label: '349 Hz', name: 'Rose Selenite', color: '#ff9bc8' },
