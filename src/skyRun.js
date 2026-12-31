@@ -19,10 +19,6 @@ const setLaunchLabel = (btn, text) => {
   else btn.textContent = text;
 };
 
-export function clearSkyRunData() {
-  clearSkyRunStorage();
-}
-
 // Read the stored best for a course now, not when the page loaded: another
 // tab may have written a newer record since.
 const readBest = i => {
@@ -664,7 +660,7 @@ export class SkyRun {
     }
   }
   clearSavedProgress() {
-    clearSkyRunData();
+    clearSkyRunStorage();
     this.best.fill(null);
     this.filters = loadFilters({ readSaved: false });
     // Refresh on next open if previews have not yet been built.
