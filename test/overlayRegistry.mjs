@@ -1,6 +1,6 @@
 // Pure-Node unit tests for the unified overlay navigation registry,
 // canonical FOCUSABLE selector, Field Pack tablist + keepFocus,
-// Command Hub gamepad traversal (#galaxyCanvas & #panelClose tail ordering),
+// map modal gamepad traversal and overlay close-button ordering,
 // Escape preventDefault across all overlays, modal close glyphs, and
 // canvas role / ArrowUp / ArrowDown parity.
 import assert from 'node:assert/strict';
@@ -158,7 +158,7 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
 }
 
 // 4. Overlay registry Escape handling calls e.preventDefault() for every overlay,
-//    and guards Command Hub hotkeys (1-4, U, I, N, Y) while #galaxyCanvas holds focus.
+//    and routes the Command Hub hotkeys (1-4, U, I, N, Y).
 {
   const prevDoc = globalThis.document;
   try {
@@ -188,23 +188,16 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     }
     assert.deepEqual(closed, OVERLAY_ORDER, 'every registered overlay closed via Escape');
 
-    // Command Hub hotkeys (1-4, U, I, N, Y): allowed when focus is elsewhere, blocked when #galaxyCanvas is focused.
+    // Command Hub hotkeys work while a Hub tab holds focus.
     roots.panel.hidden = false;
     const hubHotkeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyU', 'KeyI', 'KeyN', 'KeyY'];
-    const galaxyTarget = { id: 'galaxyCanvas' };
     const tabTarget = { id: 'hubTabWorld' };
     for (const code of hubHotkeys) {
       globalThis.document.activeElement = tabTarget;
       assert.equal(
         registry.handleKeydown({ code, key: code, repeat: false, target: tabTarget, preventDefault() {} }),
         false,
-        `${code} passes through Command Hub when #galaxyCanvas is not focused`,
-      );
-      globalThis.document.activeElement = galaxyTarget;
-      assert.equal(
-        registry.handleKeydown({ code, key: code, repeat: false, target: galaxyTarget, preventDefault() {} }),
-        true,
-        `${code} is skipped while #galaxyCanvas holds focus`,
+        `${code} passes through Command Hub`,
       );
     }
     for (const code of ['Digit5', 'Digit6']) {

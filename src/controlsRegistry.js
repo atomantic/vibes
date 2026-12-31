@@ -1,6 +1,6 @@
 // Single source of truth for SoliStation controls, canonical menu labels,
 // and input-aware hint strings. Pure and DOM-free so Node tests import it directly.
-import { PAD_GLYPHS } from './gamepad.js';
+import { PAD_GLYPHS, padFlightGalaxyLabel } from './gamepad.js';
 
 export const MENU_LABELS = Object.freeze({
   commandHub: 'Command Hub',
@@ -22,6 +22,8 @@ export const INPUT_MODES = Object.freeze([
   { id: 'controller', label: 'CONTROLLER' },
   { id: 'touch', label: 'TOUCH' },
 ]);
+
+const flightGalaxyControl = (_glyphs, profile) => `${padFlightGalaxyLabel(profile)} in flight`;
 
 const padGlyphs = (profile = 'xbox') => PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
 const starcatchChord = (g) => `Hold ${g.LT} + ${g.LB} (outdoors)`;
@@ -481,7 +483,7 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: MENU_LABELS.galaxyMap,
       keyboard: 'Y',
-      gamepad: (g, profile) => (profile === 'playstation' ? `${g.Touch} in flight` : 'Command Hub → Pause → Maps'),
+      gamepad: flightGalaxyControl,
       touch: 'MAP → System & Galaxy',
     },
     help: {
@@ -492,7 +494,7 @@ export const CONTROL_ENTRIES = Object.freeze([
       keyboard: { action: MENU_LABELS.galaxyMap, keys: ['Y'] },
       controller: (g, profile) => ({
         action: MENU_LABELS.galaxyMap,
-        value: profile === 'playstation' ? `${g.Touch} in flight` : 'Command Hub → Pause → Maps',
+        value: flightGalaxyControl(g, profile),
       }),
       touch: { action: MENU_LABELS.galaxyMap, value: 'MAP → System & Galaxy' },
     },
