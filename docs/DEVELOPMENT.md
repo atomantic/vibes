@@ -239,6 +239,7 @@ src/receiver.js   flight recorder, five transmissions and phase dials, styled by
 src/inventory.js  pack transactions, field reserves, refinery recipes and upgrades
 src/packView.js   equipment, cargo, crafting and deployment with packArt.js and pack.css
 src/packArt.js    Field Pack item and equipment illustrations
+src/frameRack.js  illustrated field selector for recovered blaster frames with swap.css
 src/armory.js     weapon stats and unlocks, with models in frameModels.js and lockerModels.js
 src/frameModels.js  eight blaster frames, mining beam, hook, animated actions and gauges
 src/lockerModels.js  locker equipment and gear display models

@@ -13,7 +13,23 @@ const { Pack } = await import('../src/inventory.js');
 const { Gear } = await import('../src/gear.js');
 const { Wardens } = await import('../src/wardens.js');
 const { Deposits } = await import('../src/deposits.js');
-const { equipFrame, frameUnlocked, FRAMES } = await import('../src/armory.js');
+const { equipFrame, frameRecovered, frameUnlocked, recoverFrame, FRAMES } = await import('../src/armory.js');
+
+// A rover kill before recovering the grip still nets both compatible frames.
+{
+  const save = new Codex({ persist: false });
+  assert.equal(frameRecovered(save, 'rook'), false);
+  recoverFrame(save, false);
+  assert.equal(frameRecovered(save, 'ibis'), true);
+  assert.equal(frameRecovered(save, 'kestrel'), true);
+  assert.equal(frameUnlocked(save, 'kestrel'), false);
+  assert.equal(frameRecovered(save, 'helion'), false);
+  recoverFrame(save, true);
+  assert.equal(frameRecovered(save, 'helion'), true);
+  new Pack(save).grant('blaster');
+  assert.equal(frameUnlocked(save, 'kestrel'), true);
+  assert.equal(frameUnlocked(save, 'shrike'), true);
+}
 
 const mats = {};
 for (const k of ['shipHullDark', 'rust', 'suitWhite', 'screenBody', 'dark', 'shipTeal', 'hullDark', 'crystalCyan', 'hull', 'wall2', 'frame', 'sungold', 'rock']) {
@@ -89,6 +105,59 @@ assert.ok(a.primed > 0 && b.primed > 0, 'vortex primes target and pulled enemy')
 const startId = gear.frame.id;
 const swapped = gear.cycleFrame(1);
 assert.ok(swapped && swapped.id !== startId, 'cycleFrame switches to next unlocked frame');
+
+// The field picker owns numbers and wheel only while a bracket is held.
+// Previewing several frames should write exactly one final choice.
+controls.keys = new Set();
+const step = (paused = false) => gear.update(1 / 60, 1, { allowed: true, visible: true, paused });
+const release = () => { controls.keys.clear(); gear.releaseFrame(); };
+assert.equal(gear.scrollFrames(-1), false);
+assert.equal(gear.pickFrameKey('Digit2'), false);
+let fits = 0;
+const original = pack.onChange;
+pack.onChange = (reason) => { if (reason === 'frame') fits++; original(reason); };
+controls.keys.add('BracketLeft');
+assert.equal(gear.cycleFrame(-1).id, 'vortex', 'reverse cycle wraps');
+assert.equal(gear.scrollFrames(1), true);
+assert.equal(gear.pickFrameKey('Digit4'), true);
+assert.equal(gear.pickFrameKey('Digit2', true), true, 'key repeats are consumed');
+assert.equal(gear.frame.id, swapped.id, 'preview does not equip');
+assert.equal(fits, 0);
+release();
+assert.equal(gear.frame.id, 'kestrel');
+assert.equal(fits, 1);
+assert.equal(gear.pickFrameKey('Digit2'), false, 'tool keys return immediately on release');
+assert.equal(gear.scrollFrames(-1), false, 'wheel once again cycles tools');
+controls.keys.add('BracketRight');
+gear.cycleFrame(1);
+step(true);
+release();
+step();
+assert.equal(gear.frame.id, 'kestrel', 'pausing cancels the pending fit');
+assert.equal(fits, 1);
+
+// A locked slot cancels the swap. An old trigger pull cannot spend a shot.
+codex.dispatches.delete('last-light');
+controls.keys.add('BracketRight');
+gear.cycleFrame(1);
+assert.equal(gear.pickFrameKey('Digit8'), true);
+release();
+assert.equal(gear.frame.id, 'kestrel', 'locked slot never silently fits a different gun');
+assert.equal(fits, 1);
+reset();
+controls.trigger = true;
+assert.equal(gear.cycleFrame(1, 'touch').id, 'helion');
+for (let i = 0; i < 25; i++) step();
+assert.equal(gear.heat, 0, 'fire held through swap never leaks through');
+controls.trigger = false;
+step();
+controls.trigger = true;
+step();
+assert.equal(gear.heat, gear.frame.heat, 'fresh trigger pull fires the selected frame');
+controls.trigger = false;
+assert.equal(gear.cycleFrame(-1, 'pad').id, 'kestrel');
+assert.equal(gear.heat, FRAMES.find((f) => f.id === 'helion').heat, 'swapping does not clear heat');
+assert.equal(gear.bolts.find((b) => b.life > 0).shot.frame.id, 'helion', 'in-flight shots retain their frame');
 
 // 5. Resonance Grenade launches, bounces/flies, detonates with element AoE, and triggers cooldown
 reset();

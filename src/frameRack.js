@@ -1,0 +1,67 @@
+// Quick-draw overlay. Keep catalog numbers stable as other frames unlock.
+// Mount the illustrations once, then move only the selected tab and readout.
+import { FRAMES, equippedFrame, frameStats, frameUnlocked } from './armory.js';
+import { frameArt } from './packArt.js';
+
+const TRAITS = {
+  rook: 'Low heat', finch: 'Close spread', ibis: 'Piercing', kestrel: 'Slow + shatter',
+  helion: 'Splash + burn', shrike: 'Eye hits cool', afterglow: 'Two-hit burst', vortex: 'Pull + prime',
+};
+
+export class FrameRack {
+  constructor(onPick) {
+    const panel = document.createElement('div');
+    panel.className = 'frame-rack';
+    panel.setAttribute('role', 'group');
+    panel.setAttribute('aria-label', 'Blaster frames');
+    panel.innerHTML = `<div class="rack-slots">${FRAMES.map((frame, i) => `
+      <button type="button" style="--swatch:${frame.color}" aria-label="Equip ${frame.name}, ${frame.type}">
+        <span>${i + 1}</span>${frameArt(frame.id)}<strong>${frame.name}</strong>
+      </button>`).join('')}</div>
+      <div class="rack-readout" role="status" aria-atomic="true"></div>`;
+    this.buttons = [...panel.querySelectorAll('button')];
+    this.buttons.forEach((button, i) => {
+      button.addEventListener('click', () => {
+        if (!panel.hidden && onPick(FRAMES[i], this.input)) this.time = 0.65;
+      });
+    });
+    this.panel = panel;
+    this.readout = panel.lastElementChild;
+    document.getElementById('app').appendChild(panel);
+  }
+
+  show(codex, selected, input, preview) {
+    const { panel } = this;
+    this.input = input;
+    this.time = input === 'touch' ? 3 : 1.75;
+    const fitted = equippedFrame(codex);
+    let count = 0;
+    this.buttons.forEach((button, i) => {
+      const frame = FRAMES[i];
+      button.hidden = !frameUnlocked(codex, frame.id);
+      if (!button.hidden) count++;
+      button.setAttribute('aria-pressed', String(frame === fitted));
+      button.classList.toggle('rack-choice', frame === selected);
+    });
+    panel.style.setProperty('--slots', count);
+    panel.style.setProperty('--rack-color', selected.color);
+    const { damage, rpm } = frameStats(codex, selected.id);
+    const hint = preview ? '1–8 / wheel · release to fit' : input === 'touch' ? 'Tap to fit'
+      : input === 'pad' ? 'Aim + ← / →' : 'Hold ] + 1–8';
+    this.readout.innerHTML = frameUnlocked(codex, selected.id)
+      ? `<b>${selected.name}</b><em>${selected.element}</em><span>${TRAITS[selected.id] ?? selected.type}</span>
+        <small>${damage * selected.pellets} DMG · ${rpm} RPM</small><i>${hint}</i>`
+      : `<b>${selected.name} locked</b>${selected.source}`;
+    panel.hidden = false;
+  }
+
+  hide() {
+    this.panel.hidden = true;
+  }
+
+  update(dt, dismiss) {
+    if (this.panel.hidden) return;
+    this.time -= dt;
+    if (dismiss || this.time <= 0) this.hide();
+  }
+}

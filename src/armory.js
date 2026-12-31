@@ -21,12 +21,12 @@ export const FRAMES = [
   },
   {
     id: 'kestrel', name: 'Kestrel', type: 'Cryo burst SMG', tier: 'Rare', element: 'cryo', color: '#7ce8ff',
-    source: 'Defeat a Warden or raid squad.', perk: 'Rapid 3-round cryo burst chills foes 45% slower and boosts crit & slam shatter +50%.',
+    source: 'Defeat a Warden.', perk: 'Three cryo rounds slow foes by 45%. Shatter with an eye hit or slam for +50% damage.',
     gap: 0.24, pellets: 3, power: 0.55, heat: 0.085, speed: 155, kick: 0.72, pitch: 1.42,
   },
   {
     id: 'helion', name: 'Helion', type: 'Solar plasma mortar', tier: 'Rare', element: 'solar', color: '#ff8a3d',
-    source: 'Defeat the Sovereign Overlord or shatter a Storm Geode.', perk: 'Volatile solar shell explodes in a 6.5 m blast, igniting every foe in range.',
+    source: 'Defeat the Sovereign Overlord.', perk: 'Volatile solar shell explodes in a 6.5 m blast, igniting every foe in range.',
     gap: 0.62, pellets: 1, power: 2.1, heat: 0.19, speed: 78, kick: 1.75, pitch: 0.58, splash: 6.5,
   },
   {
@@ -58,20 +58,17 @@ export function readArmory(data) {
 
 // Older saves keep their trophies. A frame may also drop before its owner
 // recovers the blaster grip, including a kill with the rover.
-function recovered(codex, id) {
-  if (id === 'rook' || id === 'finch') return true;
+export function frameRecovered(codex, id) {
+  if (id === 'rook' || id === 'finch') return codex.gear.has('blaster');
   if (id === 'afterglow' || id === 'vortex') return Boolean(codex.dispatches?.has('last-light'));
-  if (id === 'kestrel') {
-    return Boolean(codex.armory?.finds.includes('kestrel') || codex.armory?.finds.includes('ibis') || codex.milestones.has('vaultbreaker'));
-  }
-  if (id === 'helion') {
-    return Boolean(codex.armory?.finds.includes('helion') || codex.milestones.has('overlord'));
-  }
-  return Object.hasOwn(DROPS, id) && (codex.armory?.finds.includes(id) || codex.milestones.has(DROPS[id]));
+  // Each Warden drop carries two compatible frames. Keep either find from
+  // earlier builds, even before the player's first vault-clear milestone.
+  return Object.hasOwn(DROPS, id) && (codex.milestones.has(DROPS[id])
+    || Boolean(codex.armory?.finds.some((found) => DROPS[found] === DROPS[id])));
 }
 
 export function frameUnlocked(codex, id) {
-  return codex.gear.has('blaster') && recovered(codex, id);
+  return codex.gear.has('blaster') && frameRecovered(codex, id);
 }
 
 export function equippedFrame(codex) {
@@ -83,7 +80,7 @@ export function equipFrame(pack, id) {
   const { codex } = pack;
   let changed = false;
   codex.edit(() => {
-    if (!frameUnlocked(codex, id) || equippedFrame(codex).id === id) return;
+    if (!frameUnlocked(codex, id) || equippedFrame(codex).id === id) return false;
     codex.armory.equipped = id;
     changed = true;
   });
@@ -93,10 +90,10 @@ export function equipFrame(pack, id) {
 
 export function recoverFrame(codex, boss) {
   const id = boss ? 'shrike' : 'ibis';
-  if (recovered(codex, id)) return null;
+  if (frameRecovered(codex, id)) return null;
   let drop = null;
   codex.edit(() => {
-    if (recovered(codex, id)) return;
+    if (frameRecovered(codex, id)) return false;
     codex.armory.finds.push(id);
     drop = findFrame(id);
   });

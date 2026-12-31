@@ -437,6 +437,10 @@ export class GamepadInput {
         }
         if (this.aboard && !this.aboard()) map[14] = 'KeyN'; // D-pad left opens Survey Map on surface
         if (this.buildActive?.()) Object.assign(map, BUILD_MAP); // last, so it wins over tools and exo moves
+        else if (adsHeld && toolOut && c.blasterOut) {
+          map[14] = 'BracketLeft'; // aim + D-pad left / right cycles fitted frames
+          map[15] = 'BracketRight';
+        }
       } else if (c.mode === 'drive') {
         // A brake pull alone must be able to reverse. Both triggers together
         // still engage drift as does the dedicated ○ / B handbrake.

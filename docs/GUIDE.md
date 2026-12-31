@@ -40,6 +40,7 @@ For a short overview see the [README](../README.md).
 | Right mouse | Aim or scan with visor | | Launch missiles | |
 | 4 or Alt (hold) | Aim or scan with visor outdoors | | Launch missiles (Alt) | |
 | Z / C | Dash / slide or slam | | Barrel roll / swap cannon and mining beam | |
+| [ / ] | Cycle blaster frames. Hold either and press 1–8 or scroll the wheel. On a controller hold aim and tap D-pad left or right. Tap FRAME on touch, then choose a frame. | | | |
 | R | Vent while hot, otherwise cycle tools | | Pulse boost | |
 | Y | Galaxy map | Galaxy map | Galaxy map | Galaxy map |
 | B | [Field Pack](#field-kit) and workbench | Field Pack | Field Pack | Field Pack |
@@ -1255,13 +1256,27 @@ ship with less storage preserves existing cargo. To make room, select a stack
 in Cargo and drop it, or drop 10 from a bigger one. **Undo** stays up for eight
 seconds.
 
+**Armory.** Select a frame to compare it with the one fitted. Burst damage
+per second assumes a cold weapon, every projectile hits, and no bonus effects.
+Heat limits sustained fire. Check the shots-to-jam count before an assault.
+The blaster grip comes from its locker, even if you found another frame first.
+
+Tap **[** or **]** to cycle. Hold either bracket to preview a frame with the
+wheel or its fixed number below, then release the bracket to fit it. With the
+blaster ready on a controller, hold aim and tap left or right on the D-pad.
+On a touchscreen tap **FRAME**, then tap the weapon on the strip. Release
+the trigger and press again after a swap to resume firing.
+
 | Frame | Source | How to use it |
 | --- | --- | --- |
-| Rook | Blaster locker | Automatic fire with low heat per shot |
-| Finch | Blaster locker | Close the distance to land all seven pellets |
-| Ibis | Defeat a Warden | Line up a second target behind the first |
-| Shrike | Defeat the Sovereign Overlord | Aim at eyes to cool its twin barrels |
-| Afterglow | Complete Last Light | Prime a target, then detonate it with a second hit |
+| 1 · Rook | Blaster locker | Automatic fire with low heat per shot |
+| 2 · Finch | Blaster locker | Close the distance to land all seven pellets |
+| 3 · Ibis | Defeat a Warden | Line up a second target behind the first |
+| 4 · Kestrel | Defeat a Warden | Slow enemies with cryo rounds and shatter with an eye hit or slam |
+| 5 · Helion | Defeat the Sovereign Overlord | Ignite a cluster of enemies with an explosive shell |
+| 6 · Shrike | Defeat the Sovereign Overlord | Aim at eyes to cool its twin barrels |
+| 7 · Afterglow | Complete Last Light | Prime a target, then detonate it with a second hit |
+| 8 · Vortex | Complete Last Light | Pull enemies together and prime them for shatter |
 
 **Refinery.** Trade 20 units of ordinary ore for 10 of the next kind, or
 spend one Core and 10 Quartz for 10 Sungold. Carry up to two of each reserve.

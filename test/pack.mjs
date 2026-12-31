@@ -5,7 +5,7 @@ import { registerThreeLoader, mockLocalStorage } from './helpers.mjs';
 import { Codex } from '../src/codex.js';
 import { Pack, STACK, ITEMS, REFINERY } from '../src/inventory.js';
 import { LOCKERS, PODS } from '../src/gearSites.js';
-import { FRAMES } from '../src/armory.js';
+import { FRAMES, equipFrame, recoverFrame } from '../src/armory.js';
 import { frameArt, itemArt } from '../src/packArt.js';
 
 registerThreeLoader();
@@ -140,6 +140,54 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     }
   }
 }
+// Inspecting a locked frame explains its source without comparing to the
+// default carbine as if it were already equipped. A rover can earn a frame
+// before its owner has opened the grip locker.
+{
+  const p = fresh();
+  const art = new Set();
+  for (const frame of FRAMES) {
+    art.add(frameArt(frame.id));
+    const screen = packPage(p, 'armory', frame.id);
+    assert.ok(screen.includes(frame.source));
+    assert.ok(screen.includes(frame.perk));
+    assert.equal(screen.match(/data-frame-id="/g).length, FRAMES.length);
+    assert.equal(screen.match(/aria-pressed="true"/g).length, 1);
+    assert.doesNotMatch(screen, /data-equip=|<strong>vs |NaN|undefined/);
+  }
+  assert.equal(art.size, FRAMES.length, 'each frame has a distinct silhouette');
+  recoverFrame(p.codex, false);
+  const recovered = packPage(p, 'armory', 'ibis');
+  assert.match(recovered, /Frame recovered/);
+  assert.match(recovered, /data-locate="blaster"/);
+  assert.doesNotMatch(recovered, /data-equip=|Defeat a Warden/);
+}
+
+// One trigger pull is the unit of comparison. Check Finch's seven pellets,
+// burst rate, speed and heat against Rook with and without live upgrades.
+{
+  const p = fresh();
+  p.grant('blaster');
+  const inspect = (id) => packPage(p, 'armory', id);
+  const rows = (html) => Array.from(html.matchAll(/<b>(\d+)<\/b><em class="(gain|loss)">([+-]\d+)<\/em>/g),
+    ([, value, tone, change]) => [+value, tone, +change]);
+  const finch = inspect('finch');
+  assert.match(finch, /vs Rook/);
+  assert.match(finch, /8 × 7/);
+  assert.deepEqual(rows(finch), [
+    [56, 'gain', 36], [117, 'gain', 6], [125, 'loss', -208], [105, 'loss', -15], [7, 'loss', -12],
+  ]);
+  p.codex.upgrades.add('coil');
+  p.codex.skills.add('van_bolts');
+  assert.deepEqual(rows(inspect('finch')).slice(0, 2), [[126, 'gain', 82], [263, 'gain', 19]]);
+  assert.equal(p.codex.armory.equipped, 'rook', 'previews never fit a frame');
+  assert.ok(equipFrame(p, 'finch'));
+  assert.match(inspect(), /data-frame-id="finch" aria-pressed="true"/);
+  assert.deepEqual(rows(inspect()), []);
+  assert.match(inspect('rook'), /vs Finch/);
+  assert.match(packPage(p, 'cargo'), /126 dmg · 125 RPM/);
+}
+
 // A discovery reward is paid once across tabs, whole or not at all.
 {
   const a = new Pack(new Codex({ flushDelayMs: 400 })), b = new Pack(new Codex({ flushDelayMs: 400 }));

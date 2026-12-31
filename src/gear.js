@@ -9,6 +9,7 @@ import { clamp, damp } from './util.js';
 import { GEAR, ITEMS, JET_BURN_SECONDS } from './inventory.js';
 import { FRAMES, baseDamage, equipFrame, equippedFrame, frameUnlocked, recoverFrame } from './armory.js';
 import { buildFrameModel, buildFieldTool } from './frameModels.js';
+import { FrameRack } from './frameRack.js';
 import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods } from './skills.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
@@ -49,6 +50,8 @@ export class Gear {
   constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
     Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
+    this._pendingFrame = null;
+    this._releaseTrigger = false;
     this.allowed = this.paused = false;
     this.heat = 0;
     this.jammed = false;
@@ -230,9 +233,11 @@ export class Gear {
     const drop = recoverFrame(this.pack.codex, w.boss);
     if (drop) {
       this._burst(w.pos, this._c.set(drop.color), 14, true);
+      const partner = FRAMES.find((f) => f.id === (w.boss ? 'helion' : 'kestrel'));
+      this.hud.frameGain?.(partner);
       this.hud.frameGain?.(drop);
       this.sound.play('toolReady', { gain: 0.8, pitch: 1.35 });
-      this.flash(`${drop.name} recovered. ${this.pack.has('blaster') ? 'Equip it in your pack.' : 'Find the blaster locker to use it.'}`);
+      this.flash(`${drop.name} and ${partner.name} recovered. ${this.pack.has('blaster') ? 'Equip them in your pack.' : 'Find the blaster locker to use them.'}`);
     }
     if (this.skillMods?.siphonShield) this.shield = Math.min(this.shieldMax, this.shield + this.skillMods.siphonShield);
     if (w.boss) {
@@ -276,6 +281,8 @@ export class Gear {
     this.boltDamage = baseDamage(pack.codex, sk);
     const frame = equippedFrame(pack.codex);
     if (frame !== this.frame) {
+      this._cancelFrame();
+      this._releaseTrigger = Boolean(this.frame && controls.trigger);
       this.frame = frame;
       if (this.models) {
         if (this.models.blaster) this.hand.remove(this.models.blaster);
@@ -290,7 +297,10 @@ export class Gear {
     const max = (pack.built('weave') ? 175 : 100) + sk.shieldBonus;
     if (max !== this.shieldMax) { this.shield += Math.max(0, max - this.shieldMax); this.shieldMax = max; this.shield = Math.min(max, this.shield); }
     for (const c of this.caches) c.isOpen = pack.codex.caches.has(c.id);
-    if (this.tool && !pack.has(this.tool)) this.tool = null;
+    if (this.tool && !pack.has(this.tool)) {
+      this.tool = null;
+      this._cancelFrame();
+    }
     this.hud.refresh();
   }
 
@@ -314,6 +324,7 @@ export class Gear {
       return;
     }
     this._letGo();
+    this._cancelFrame();
     this.tool = this.tool === id ? null : id;
     this._draw = 0;
     this.hud.refresh();
@@ -330,20 +341,74 @@ export class Gear {
     else if (this.tool) this.select(this.tool);
   }
 
-  // Cycles through all unlocked blaster frames mid-combat.
-  cycleFrame(dir = 1) {
-    if (!this.pack.has('blaster')) return null;
+  // Keyboard previews are transient. Only releasing the bracket writes to the
+  // Codex, plays the draw sound and builds a model. Touch and pad taps fit now.
+  cycleFrame(dir = 1, input = 'keys') {
+    if (!this.pack.has('blaster') || this.paused || this.controls.frozen) return null;
     const unlocked = FRAMES.filter((f) => frameUnlocked(this.pack.codex, f.id));
     if (unlocked.length < 2) return null;
-    const cur = equippedFrame(this.pack.codex);
-    const idx = Math.max(0, unlocked.findIndex((f) => f.id === cur.id));
+    const cur = unlocked.includes(this._pendingFrame) ? this._pendingFrame : equippedFrame(this.pack.codex);
+    const idx = unlocked.indexOf(cur);
     const next = unlocked[(idx + dir + unlocked.length) % unlocked.length];
-    if (equipFrame(this.pack, next.id)) {
-      this._draw = 0.3;
-      this.on?.style?.(next.name.toUpperCase(), `${(next.element || 'solar').toUpperCase()} · ${next.type.toUpperCase()}`, next.element === 'cryo' ? 'cyan' : next.element === 'void' ? 'cyan' : 'amber');
+    if (input === 'keys' && this._frameKeyHeld()) {
+      this._pendingFrame = next;
+      this._showRack(next, input);
       return next;
     }
-    return null;
+    return this._fitFrame(next, input);
+  }
+
+  _frameKeyHeld() {
+    return this.controls.keys?.has('BracketLeft') || this.controls.keys?.has('BracketRight');
+  }
+
+  scrollFrames(dir) {
+    if (!this._pendingFrame || !this._frameKeyHeld()) return false;
+    this.cycleFrame(dir);
+    return true;
+  }
+
+  pickFrameKey(code, repeat) {
+    if (!this._pendingFrame || !this._frameKeyHeld() || !/^Digit[1-8]$/.test(code)) return false;
+    this.controls.keys.delete(code); // Digit4 must not engage the visor
+    if (repeat) return true;
+    this._pendingFrame = FRAMES[Number(code[5]) - 1];
+    this._showRack(this._pendingFrame, 'keys');
+    return true;
+  }
+
+  releaseFrame() {
+    if (!this._pendingFrame || this._frameKeyHeld()) return;
+    this._fitFrame(this._pendingFrame, 'keys');
+  }
+
+  _cancelFrame() {
+    this._pendingFrame = null;
+    this._rack?.hide();
+  }
+
+  _fitFrame(frame, input) {
+    this._pendingFrame = null;
+    if (this.paused || this.controls.frozen || (this.controls.mode && this.controls.mode !== 'walk')) {
+      this._cancelFrame();
+      return null;
+    }
+    if (!frameUnlocked(this.pack.codex, frame.id)) {
+      if (this.pack.has('blaster')) this._showRack(frame, input);
+      else this._cancelFrame();
+      return null;
+    }
+    if (equipFrame(this.pack, frame.id)) this._draw = 0.3;
+    if (this.frame !== frame || !this.pack.has('blaster')) return null; // a newer expedition won the save race
+    if (this.tool !== 'blaster') this.select('blaster');
+    this._showRack(frame, input);
+    return frame;
+  }
+
+  _showRack(frame, input) {
+    if (!globalThis.document?.getElementById?.('app')) return;
+    this._rack ??= new FrameRack((choice, source) => this._fitFrame(choice, source));
+    this._rack.show(this.pack.codex, frame, input, Boolean(this._pendingFrame));
   }
 
   // Launches a bouncing Resonance Grenade infused with the equipped frame's element.
@@ -529,7 +594,12 @@ export class Gear {
     this._flashTime = Math.max(0, this._flashTime - dt);
     this._placeHand(t, allowed && Boolean(this.tool));
 
-    const pull = this.ready && controls.trigger, pressed = pull && !this._was;
+    // Never carry a held burst (or lance) through a weapon change.
+    if (this._pendingFrame && (paused || controls.frozen || !this._frameKeyHeld())) this._cancelFrame();
+    if (!controls.trigger) this._releaseTrigger = false;
+    else if (this._pendingFrame) this._releaseTrigger = true;
+    const pull = this.ready && controls.trigger && !this._releaseTrigger, pressed = pull && !this._was;
+    if (this._rack && !this._pendingFrame) this._rack.update(dt, pull || !this.ready);
     this._was = pull;
     const adsOn = this.ready && controls.adsActive;
     if (adsOn && !this._wasAds) this.sound.play('visorZoom', { gain: 0.45 });
@@ -1499,6 +1569,8 @@ export class Gear {
 
   reset() {
     this._letGo();
+    this._cancelFrame();
+    this._releaseTrigger = false;
     this.tool = null;
     this.heat = 0;
     this.jammed = false;

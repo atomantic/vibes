@@ -1,0 +1,114 @@
+/* The field rack shares the Armory's enamel drawings. It never owns the mouse
+   lock or blocks a shot, movement or a touch outside its individual keys. */
+.frame-rack {
+  position: absolute; z-index: var(--z-hud-interactive);
+  top: max(calc(var(--st) + 96px), 20%); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(92vw, 860px); pointer-events: none;
+  user-select: none; color: #fff5db;
+  filter: drop-shadow(0 5px 4px #140d2770);
+}
+.frame-rack[hidden], .rack-slots button[hidden],
+:is(.cinema, .title-open, .photo-mode) .frame-rack { display: none; }
+.rack-slots {
+  display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); gap: 3px;
+  width: calc(var(--slots) * 107px + 8px); max-width: 100%; margin: 0 auto;
+  position: relative; z-index: 1; padding: 4px;
+  background: #141125; border-radius: 8px 8px 4px 4px;
+}
+.rack-slots button {
+  appearance: none; position: relative; padding: 10px 0 4px; border-radius: 4px;
+  color: #fffbf0; background: linear-gradient(138deg, #45405b 2%, #282438 60%);
+  font: 700 11px/1.2 var(--font-mono); text-transform: uppercase;
+  border: 1px solid #736d89; cursor: pointer; pointer-events: auto; touch-action: manipulation;
+}
+.rack-slots button.rack-choice {
+  color: #191528; background: repeating-linear-gradient(-54deg, #1716270d 0 2px, transparent 2px 7px), var(--swatch);
+  border-color: #fff9e6; box-shadow: 0 -4px 0 var(--swatch), inset 0 2px 0 #fff9e6;
+}
+.rack-slots span {
+  position: absolute; top: 0; left: 0; padding: 1px 6px 1px 4px; border-radius: 2px 0 5px;
+  background: #171627; color: var(--swatch);
+}
+.rack-slots .kit-frame { width: 96%; height: auto; margin: 0 auto 3px; }
+.rack-slots .rack-choice .kit-frame { filter: drop-shadow(0 2px 0 #22142f57); }
+.rack-slots button[aria-pressed="true"]:not(.rack-choice)::after {
+  content: ""; position: absolute; height: 3px; inset: auto 16% 0; background: var(--swatch);
+}
+.rack-readout {
+  display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 28px;
+  width: max-content; max-width: 100%; margin: -1px auto 0; padding: 6px 18px;
+  font: 600 11px/1.2 var(--font-mono); background: #151224f7;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 12px 100%);
+}
+.rack-readout b { color: var(--rack-color); letter-spacing: .05em; text-transform: uppercase; }
+.rack-readout em {
+  padding: 1px 5px; background: var(--rack-color); border-radius: 2px;
+  color: #121022; text-transform: uppercase; font: 800 10px/1.2 var(--font-mono);
+}
+.rack-readout small { padding-left: 9px; border-left: 1px solid #8e829e; font: inherit; }
+.rack-readout i { color: var(--teal); font-style: normal; }
+@media (hover: hover) {
+  .rack-slots button:hover { border-color: var(--swatch); box-shadow: inset 0 0 0 1px var(--swatch); }
+}
+@media (max-width: 1380px) {
+  .frame-rack { top: max(184px, 20%); }
+}
+@media (max-width: 890px), (max-height: 630px) {
+  .frame-rack { top: calc(50% + 34px); max-width: min(calc(100vw - 184px), 690px); }
+  .rack-slots { width: calc(var(--slots) * 82px + 8px); }
+  .rack-slots button { font-size: 10px; }
+  .rack-readout { font-size: 10px; padding-block: 4px; min-height: 22px; }
+}
+@media (max-width: 770px) {
+  .rack-readout span { display: none; }
+  .rack-slots button { padding: 10px 0 1px; }
+  .rack-slots strong { display: none; }
+}
+@media (max-width: 570px) and (orientation: portrait) {
+  .frame-rack { max-width: calc(100vw - 26px); }
+  .rack-slots { grid-template-columns: repeat(min(var(--slots), 4), minmax(0, 1fr)); }
+  .rack-slots button { min-height: 44px; }
+  .rack-readout i { display: none; }
+}
+@media (orientation: portrait) and (max-height: 660px) {
+  .frame-rack { top: auto; bottom: calc(var(--sb) + 141px); }
+  #app:has(.frame-rack:not([hidden])) :is(#toolbelt, .hint) { visibility: hidden; }
+  #app:has(#shield:not([hidden])):has(.frame-rack:not([hidden])) #gains {
+    bottom: calc(var(--sb) + 72px); max-width: calc(100vw - 164px);
+    display: flex; flex-wrap: wrap;
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
+  #app:has(.frame-rack:not([hidden])) .hint { visibility: hidden; }
+  #app:has(#shield:not([hidden])):has(.frame-rack:not([hidden])) #gains {
+    bottom: calc(50% - 12px);
+  }
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .frame-rack { top: calc(50% + 22px); left: calc(50% - 48px); max-width: min(calc(100vw - 192px), 604px); }
+  .rack-slots { padding: 3px; gap: 2px; }
+  .rack-slots button { min-height: 44px; padding: 7px 0 1px; }
+  .rack-slots strong { display: none; }
+  .rack-slots .kit-frame { margin-bottom: 0; }
+  .rack-readout { gap: 6px; }
+}
+@media (max-width: 590px) and (orientation: landscape) {
+  .rack-readout small { display: none; }
+  #app:has(#shield:not([hidden])):has(.frame-rack:not([hidden])) #gains {
+    bottom: calc(50% - 17px); max-width: 46vw;
+    flex-wrap: nowrap; white-space: nowrap; letter-spacing: 0;
+  }
+  #app:has(.frame-rack:not([hidden])) #gains > div {
+    min-width: 0; padding-inline: 3px; overflow: hidden; text-overflow: ellipsis;
+  }
+  #app:has(.frame-rack:not([hidden])) #gains [data-item] {
+    display: block; font-size: 9px; line-height: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .frame-rack:not([hidden]) { animation: rack-draw 130ms ease-out; }
+  .rack-slots button { transition: border-color 90ms ease-out, box-shadow 90ms ease-out; }
+}
+@keyframes rack-draw {
+  from { opacity: 0; transform: translate(-50%, 5px); }
+}

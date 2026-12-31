@@ -29,6 +29,15 @@ export function flyFrontier() {
     tap(2);
     step(6);
     check('DualSense Square recovers the first signal', gamepad.profile === 'playstation' && gamepad.active && codex.gear.has('blaster') && a.gear.tool === 'blaster');
+    button(6, true);
+    tap(15);
+    const rack = document.querySelector('.frame-rack:not([hidden])');
+    check('L2 + right equips Finch and opens the two-frame field rack',
+      codex.armory.equipped === 'finch' && rack?.querySelectorAll('button:not([hidden])').length === 2
+      && rack.querySelector('[aria-pressed="true"]')?.textContent.includes('Finch') && !ui.hasOpenModal());
+    tap(14);
+    button(6, false);
+    check('L2 + left refits Rook without opening the map', a.gear.frame.id === 'rook' && !ui.hasOpenModal());
     tap(12);
     const packTabState = () => {
       const active = document.activeElement;

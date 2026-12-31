@@ -584,6 +584,18 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
   run();
   assert.equal(controls.ads, false, 'releasing L2 exits ADS zoom');
 
+  controls.blasterOut = true;
+  sent.length = 0;
+  run([6]); run([6, 14]); run([6, 14]); run([14]); run();
+  run([6, 15]); run();
+  assert.deepEqual(sent, ['keydown:BracketLeft', 'keyup:BracketLeft', 'keydown:BracketRight', 'keyup:BracketRight'],
+    'aim + D-pad swaps once and releasing aim first does not open a map');
+  controls.blasterOut = false;
+  sent.length = 0;
+  run([6, 14]); run(); run([6, 15]); run();
+  assert.deepEqual(sent, ['keydown:KeyN', 'keyup:KeyN', 'keydown:KeyP', 'keyup:KeyP'],
+    'normal Survey and Photo shortcuts survive with other tools');
+
   // Options (9) opens Settings Hub, Create/Share (8) opens Skills Hub
   run([9]); run();
   run([8]); run();

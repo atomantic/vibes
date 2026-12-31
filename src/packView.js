@@ -1,10 +1,11 @@
 // Field Pack panels. All displayed names, artwork and costs come from local
 // catalogs. Only ids and quantities cross the Codex boundary.
-import { FRAMES, frameUnlocked, equippedFrame, equipFrame, frameStats } from './armory.js';
+import { FRAMES, frameRecovered, frameUnlocked, equippedFrame, equipFrame, frameStats } from './armory.js';
 import { TECH_RECIPES } from './worldData.js';
 import { bindTabs, keepFocus } from './focusTrap.js';
+import { nearestInDirection } from './focusNav.js';
 import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
-import { frameArt, itemArt } from './packArt.js';
+import { frameArt, itemArt, plateScenery } from './packArt.js';
 
 const TABS = { cargo: 'Cargo', armory: 'Armory', bench: 'Workbench', refine: 'Refinery', tech: 'Deploy' };
 const UNDO_MS = 8000;
@@ -38,6 +39,11 @@ const GLYPHS = {
   jetpack: 'M3 16V6l3-3 3 3v10Zm12 0V6l3-3 3 3v10ZM9 8h6m-6 5h6M6 19v2m12-2v2',
   shield: 'm12 2 8 4v6q-1 6-8 10-7-4-8-10V6Zm-4 9 3 3 5-5',
   lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
+  check: 'M3 12l6 6L21 6',
+  solar: 'M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M8 12a4 4 0 1 1 8 0 4 4 0 1 1-8 0Z',
+  arc: 'M13 2 5 14h6l-1 8 9-12h-7Z',
+  cryo: 'M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3',
+  void: 'M16 12a4 4 0 1 1-4-4 6 6 0 1 1-6 6 8 8 0 1 1 8 8',
   pin: 'M12 21S4 13 4 9a8 8 0 0 1 16 0c0 4-8 12-8 12ZM9 9a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
 };
 
@@ -45,9 +51,9 @@ function glyph(name) {
   return `<svg aria-hidden="true" class="kit-glyph" viewBox="0 0 24 24"><path d="${GLYPHS[name === 'blaster' ? 'armory' : name]}"/></svg>`;
 }
 
-function locate(pack, id) {
+function locate(pack, id, action = 'Track') {
   const pinned = pack.codex.pinnedWaypoint === `gear:${id}`;
-  return `<button type="button" data-locate="${id}" class="kit-action" aria-label="${pinned ? 'Tracking' : 'Track'} ${GEAR[id].name} locker">${glyph('pin')} ${pinned ? 'Tracked' : 'Track'}</button>`;
+  return `<button type="button" data-locate="${id}" class="kit-action" aria-label="${pinned ? 'Tracking' : 'Track'} ${GEAR[id].name} locker">${glyph('pin')} ${pinned ? 'Tracked' : action}</button>`;
 }
 
 function costList(pack, cost) {
@@ -132,12 +138,14 @@ function cargo(pack, focus, confirmDrop = null) {
       ${itemArt(s.id)}<span>${item.name}</span><b>${s.n}<small> / ${max}</small></b>
       <i style="width:${s.n / max * 100}%"></i></button></li>`;
   }).join('');
-  const gear = Object.entries(GEAR).map(([id, g]) => {
-    const owned = pack.has(id), armed = owned && id === 'blaster';
-    return `<article class="kit-loadout" style="--swatch:${!owned ? '#a7a4bf' : armed ? frame.color : '#8ef4ef'}">
-      <div class="kit-symbol">${armed ? frameArt(frame.id) : glyph(id)}</div>
-      <div><h4>${armed ? frame.name : g.name}</h4><p>${armed ? frame.type : owned ? g.desc : LOCKER_HINTS[id]}</p></div>
-      ${!owned ? locate(pack, id) : armed ? '<button type="button" class="kit-action" data-open="armory">Change</button>' : '<small>Fitted</small>'}
+  const armed = pack.has('blaster');
+  const equipped = frameStats(pack.codex, frame.id);
+  const gear = Object.entries(GEAR).filter(([id]) => id !== 'blaster').map(([id, g]) => {
+    const owned = pack.has(id);
+    return `<article class="kit-loadout" style="--swatch:${owned ? '#75f1db' : '#b8b2c6'}">
+      <div class="kit-symbol">${glyph(id)}</div>
+      <div><h4>${g.name}</h4><p>${owned ? g.desc : LOCKER_HINTS[id]}</p></div>
+      ${owned ? `<small>${glyph('check')} Fitted</small>` : locate(pack, id)}
     </article>`;
   }).join('');
   const over = slots.length > pack.capacity;
@@ -161,46 +169,101 @@ function cargo(pack, focus, confirmDrop = null) {
       `<p class="kit-hint">${slots.length ? 'Select a stack to inspect or drop it.' : 'Open salvage pods or mine crystal clusters to fill your pack.'}</p>`}
       ${!pack.built('frame') ? recipe(pack, 'build', 'frame') : ''}
     </section>
-    <section><h3>Equipment <small>${pack.codex.gear.size} / ${Object.keys(GEAR).length} fitted</small></h3>
+    <section><h3>Loadout <small>${pack.codex.gear.size} / ${Object.keys(GEAR).length} fitted</small></h3>
+      <article class="kit-loadout kit-primary" style="--swatch:${armed ? frame.color : '#b8b2c6'}">
+        ${frameArt(frame.id)}
+        <div><small>${armed ? frame.type : 'Weapon locker'}</small><h4>${armed ? frame.name : GEAR.blaster.name}</h4>
+          <p>${armed ? `${equipped.damage * frame.pellets} dmg · ${equipped.rpm} RPM` : LOCKER_HINTS.blaster}</p></div>
+        ${armed ? '<button type="button" class="kit-action" data-open="armory">Change</button>' : locate(pack, 'blaster')}
+      </article>
       ${gear}
       <button type="button" class="kit-link" data-open="refine">${itemArt('cell')} <span><b>Refinery</b>Make Life Cells and Hull Patches</span><strong>→</strong></button>
     </section></div>`;
 }
 
-function armory(pack, selected) {
-  const { codex } = pack, fitted = equippedFrame(codex), hasGun = pack.has('blaster');
-  const frame = FRAMES.find((f) => f.id === selected) ?? fitted;
-  const owned = frameUnlocked(codex, frame.id), active = hasGun && fitted.id === frame.id;
-  const stats = frameStats(codex, frame.id), compare = frameStats(codex, fitted.id);
-  const compareStat = (label, n, old, caption = '') => {
-    const diff = n - old;
-    return `<div><small>${label}</small><b>${n}${caption}</b>${!hasGun || active || !diff ? '' :
-      `<em class="${diff < 0 ? 'kit-short' : ''}">${diff > 0 ? '+' : ''}${diff}</em>`}</div>`;
+// Compare a cold, grounded volley before situational effects (criticals,
+// splash, status and Overclock). Apply the per-pellet rounding used by Gear
+// before summing, and use the native gap instead of the rounded rate.
+function output(codex, frame) {
+  const { damage, rpm, shots } = frameStats(codex, frame.id);
+  const volley = damage * frame.pellets;
+  return { damage, volley, dps: Math.round(volley / frame.gap), rpm, speed: frame.speed, shots };
+}
+
+function statBars(pack, frame, compare) {
+  const specs = FRAMES.map((f) => output(pack.codex, f));
+  const now = specs[FRAMES.indexOf(frame)];
+  const base = compare && specs[FRAMES.indexOf(compare)];
+  const stat = (key, label, hint) => {
+    const n = now[key], diff = base && n - base[key];
+    const max = Math.max(...specs.map((spec) => spec[key]));
+    const marker = base ? `<i style="left:${base[key] / max * 100}%"></i>` : '';
+    const delta = base ? `<em class="${diff < 0 ? 'loss' : diff > 0 ? 'gain' : ''}">${diff > 0 ? '+' : ''}${diff || '—'}</em>` : '';
+    return `<div class="kit-stat" title="${hint}">
+      <small aria-label="${hint}">${label}</small>
+      <div><b>${n}</b>${delta}</div>
+      <span aria-hidden="true"><i style="width:${n / max * 100}%"></i>${marker}</span>
+    </div>`;
   };
-  const choices = FRAMES.map((f) => {
-    const unlocked = frameUnlocked(codex, f.id);
-    return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f.id === frame.id}" style="--swatch:${f.color}">
-      ${frameArt(f.id)}<span><b>${f.name}</b><small>${f.type}</small></span>
-      ${unlocked ? (f.id === fitted.id ? '<em>Fitted</em>' : '') : `${glyph('lock')}<span class="sr-only">Locked</span>`}</button>`;
-  }).join('');
-  const rounds = frame.pellets > 1 ? ` <small>(${stats.damage} × ${frame.pellets})</small>` : '';
-  return `<div class="kit-armory">
-    <div class="kit-choices" role="group" aria-label="Inspect blaster frames">${choices}</div>
-    <article class="kit-hero" style="--swatch:${frame.color}" aria-live="polite">
-      <small>${frame.tier} · ${frame.type}</small>
-      <h3>${frame.name}</h3>
-      <div class="kit-blueprint">${frameArt(frame.id)}</div>
+  return `<div class="kit-compare">
+      <strong>${compare ? `vs ${compare.name}` : 'Primary fire'}</strong>
+      <span>${frame.pellets > 1 ? `${now.damage} × ${frame.pellets} · ` : ''}All hits · From cold</span>
+    </div>
+    <div class="kit-stats">
+      ${stat('volley', 'Damage', 'Direct damage per volley')}
+      ${stat('dps', '<span>Burst </span>DPS', 'Direct damage per second at full rate, before overheating')}
+      ${stat('rpm', 'RPM', 'Volleys per minute')}
+      ${stat('speed', 'Bolt m/s', 'Projectile speed in metres per second')}
+      ${stat('shots', 'Shots<span> to jam</span>', 'Volleys until overheat from cold')}
+    </div>`;
+}
+
+function inspection(pack, frame) {
+  const { codex } = pack, fitted = equippedFrame(codex), hasGun = pack.has('blaster');
+  const owned = frameUnlocked(codex, frame.id), active = hasGun && fitted.id === frame.id;
+  let hint = frame.source;
+  if (!hasGun && frameRecovered(codex, frame.id)) hint = 'Frame recovered. Find the blaster grip.';
+  if (active) {
+    hint = `Field swap · <span class="keys-only">Hold [ or ] and press 1–8</span><span class="pad-only">Aim + ← / →</span><span class="kit-touch">Tap FRAME, then a weapon</span>`;
+  } else if (owned) {
+    hint = `Swap ${fitted.name} → ${frame.name}`;
+  }
+  return `<article class="kit-hero" style="--swatch:${frame.color}">
+      <div class="kit-blueprint">
+        ${plateScenery()}
+        <div class="kit-identity">
+          <small>${frame.tier} · ${frame.type}</small>
+          <h3>${frame.name}</h3>
+        </div>
+        <span class="kit-element">${glyph(frame.element)}${frame.element}</span>
+        ${frameArt(frame.id)}
+      </div>
       <p>${frame.perk}</p>
-      <div class="kit-stats">
-        ${compareStat('Damage', stats.damage * frame.pellets, compare.damage * fitted.pellets, rounds)}
-        ${compareStat('RPM', stats.rpm, compare.rpm)}
-        ${compareStat('Overheat', stats.shots, compare.shots, ' <small>shots</small>')}
+      ${statBars(pack, frame, hasGun && !active && fitted)}
+      <div class="kit-equip"><p>${hint}</p>
+        ${!hasGun ? locate(pack, 'blaster', 'Track grip') : `<button type="button" class="kit-action" data-equip="${frame.id}" ${!owned || active ? 'disabled' : ''}>${active ? 'Equipped' : owned ? 'Equip' : 'Locked'}</button>`}
       </div>
-      <div class="kit-equip"><p>${!hasGun ? 'Recover the blaster grip from its locker.' : !owned ? frame.source
-        : active ? 'Fitted to your blaster.' : `Compared with ${fitted.name}`}</p>
-        ${!hasGun ? locate(pack, 'blaster') : `<button type="button" class="kit-action" data-equip="${frame.id}" ${!owned || active ? 'disabled' : ''}>${active ? 'Equipped' : owned ? 'Equip' : 'Locked'}</button>`}
-      </div>
-    </article></div>`;
+    </article>`;
+}
+
+function armory(pack, selected) {
+  const { codex } = pack, fitted = equippedFrame(codex);
+  const frame = FRAMES.find((f) => f.id === selected) ?? fitted;
+  const found = FRAMES.filter((f) => frameUnlocked(codex, f.id));
+  const choices = FRAMES.map((f, i) => {
+    const owned = found.includes(f), equipped = owned && f === fitted;
+    const badge = !owned ? `${glyph('lock')}<span class="sr-only">Locked</span>`
+      : equipped ? `<em>${glyph('check')} Fitted</em>` : '';
+    return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f === frame}" style="--swatch:${f.color}">
+      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}<kbd class="keys-only">${i + 1}</kbd></button>`;
+  }).join('');
+  return `<div class="kit-armory">
+    <section class="kit-rack">
+      <h3>Frames <small>${found.length} / ${FRAMES.length} unlocked</small></h3>
+      <div class="kit-choices" role="group" aria-label="Inspect blaster frames">${choices}</div>
+    </section>
+    <div class="kit-inspector" aria-live="polite">${inspection(pack, frame)}</div>
+  </div>`;
 }
 
 function recipes(pack, tab, deployCtx = null, deploying = null) {
@@ -266,6 +329,28 @@ export class PackView {
       const button = event.target.closest('button');
       if (button && !button.disabled && !button.dataset?.packTab) this.activate(button);
     });
+    // Inspect on D-pad or keyboard focus without tearing down the rack.
+    body.addEventListener('focusin', ({ target }) => {
+      if (target.dataset.frameId) this.preview(target);
+    });
+    body.addEventListener('keydown', (event) => {
+      const { target, key } = event;
+      if (!target.dataset.frameId || event.altKey || event.metaKey || event.ctrlKey) return;
+      const dir = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[key];
+      if (!dir) return;
+      event.preventDefault();
+      nearestInDirection(body.querySelectorAll('[data-frame-id]'), target, dir)?.focus();
+    });
+  }
+
+  preview(button) {
+    if (button.getAttribute('aria-pressed') === 'true') return;
+    const frame = FRAMES.find((f) => f.id === button.dataset.frameId);
+    if (!frame) return;
+    this.selected = frame.id;
+    this.body.querySelector('[data-frame-id][aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', 'true');
+    this.body.querySelector('.kit-inspector').innerHTML = inspection(this.pack, frame);
   }
 
   open() {
@@ -407,14 +492,21 @@ export class PackView {
       if (selectedTab && document.activeElement !== selectedTab) {
         selectedTab.focus({ preventScroll: true });
       }
-    } else if (d.slot !== undefined || d.frameId) {
-      this.selected = d.frameId || Number(d.slot);
+    } else if (d.frameId) {
+      this.preview(button);
+      const detail = body.querySelector('.kit-hero');
+      // A second confirm equips the inspected frame. If the plate is taller
+      // than the viewport the actual action must still scroll into reach.
+      const action = detail.querySelector('button');
+      if (!action.disabled) action.focus({ preventScroll: true });
+      if (action.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) {
+        action.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (d.slot !== undefined) {
+      this.selected = Number(d.slot);
       this.confirmDrop = null;
-      this.draw(button);
-      const detail = body.querySelector(d.frameId ? '.kit-hero' : '.kit-inspect');
-      // A second confirm equips the inspected frame. Geometric navigation
-      // alone can land back on a tab when a card sits far from Equip.
-      if (d.frameId) detail?.querySelector('[data-equip]:enabled')?.focus({ preventScroll: true });
+      this.draw();
+      const detail = body.querySelector('.kit-inspect');
       if (detail && detail.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) detail.scrollIntoView({ block: 'nearest' });
     } else if (d.locate) on.trackLocker(d.locate);
     else if (d.build) on.build(d.build);
@@ -479,8 +571,12 @@ export class PackView {
       else if (restored > 0) this.notice = { tone: 'warn', text: `Restored ${restored} of ${undo.n} ${name} — pack is full.` };
       else this.notice = { tone: 'warn', text: `Pack is full — could not restore ${name}.` };
       this.draw();
-    } else if (d.equip) equipFrame(pack, d.equip);
-    else if (d.refine && pack.refine(d.refine)) on.fabricated();
+    } else if (d.equip) {
+      // A concurrent save can change the locker or fitted frame inside edit.
+      // On success the inventory callback already repaints the screen.
+      if (!equipFrame(pack, d.equip)) this.draw();
+      body.querySelector('[data-frame-id][aria-pressed="true"]')?.focus();
+    } else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 
   draw() {

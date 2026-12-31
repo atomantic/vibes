@@ -506,7 +506,7 @@ function applySky() {
 // What each held tool does: gamepad(g), keyboard and mouse, touch.
 const TOOL_HINT = {
   multitool: [(g) => `Hold ${g.RT} to mine · ${g.LT} zoom`, 'Hold LMB or X to mine · RMB or 4 aim · R vent', 'Hold MINE on a crystal or boulder · drag to aim'],
-  blaster: [(g) => `Hold ${g.RT} to fire · ${g.LT} precision aim`, 'LMB or X fire · Hold RMB or 4, then fire for lance · R vent', 'Hold FIRE · drag to aim'],
+  blaster: [(g) => `${g.RT} fire · ${g.LT} aim · ${g.LT} + ←/→ swap`, 'LMB or X fire · RMB + fire for lance · R vent · [ ] swap · hold + 1–8', 'Hold FIRE · drag to aim · FRAME to swap'],
   grapple: [(g) => `Hold ${g.RT} to hook & reel, release to fling`, 'Hold left mouse or X to reel in · let go to fling', 'Hold HOOK to reel in · let go to fling'],
 };
 function hintText() {
@@ -5245,7 +5245,7 @@ async function buildExpeditionWorld() {
     onSummonBike: summonSpeeder,
     onToggleBuild: () => toggleBuildMode(),
     onGrenade: () => gear?.throwGrenade?.(),
-    onCycleFrame: () => gear?.cycleFrame?.(1),
+    onCycleFrame: () => gear?.cycleFrame?.(1, 'touch'),
     onVisor: () => { if (controls && !controls.frozen && visorAllowed()) controls.adsTouch = !controls.adsTouch; },
     onDrift: (on) => { if (controls) controls.touchDrift = Boolean(on) && !controls.frozen; },
     onMissile: (on) => { if (controls) controls.touchMissile = Boolean(on) && !controls.frozen; },
@@ -5702,7 +5702,7 @@ async function buildExpeditionWorld() {
       }
     }
   };
-  controls.onWheel = cycleTool;
+  controls.onWheel = (dir) => { if (!gear?.scrollFrames?.(dir)) cycleTool(dir); };
   bindFireButton();
 
   document.getElementById('buildPrevBtn')?.addEventListener('click', () => buildMode?.cycle(-1));
@@ -5770,6 +5770,9 @@ async function buildExpeditionWorld() {
     setPaused(true);
   });
 
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'BracketRight' || e.code === 'BracketLeft') gear?.releaseFrame();
+  });
   window.addEventListener('keydown', (e) => {
     if (faulted || contextLost) return;
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || fade) return;
@@ -5791,6 +5794,10 @@ async function buildExpeditionWorld() {
       if (interactables.active) { interactables.triggerActive(); return; }
       toggleVehicle('rover');
     }
+    if (!buildMode?.active && controls.mode === 'walk' && gear?.pickFrameKey?.(e.code, e.repeat)) {
+      e.preventDefault();
+      return;
+    }
     if (/^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') selectTool(TOOLS[e.code[5] - 1]);
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
       if (!gear?.thermalVent()) cycleTool();
@@ -5801,8 +5808,8 @@ async function buildExpeditionWorld() {
       else catchMeteor();
     }
     if (e.code === 'Digit5' && !e.repeat) toggleBuildMode();
-    if (e.code === 'BracketRight' && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(1);
-    if (e.code === 'BracketLeft' && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(-1);
+    if (e.code === 'BracketRight' && !buildMode?.active && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(1, gamepad?.active ? 'pad' : 'keys');
+    if (e.code === 'BracketLeft' && !buildMode?.active && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(-1, gamepad?.active ? 'pad' : 'keys');
     if (e.code === 'Digit6' && !e.repeat) summonSpeeder();
     if (e.code === 'KeyF' && !e.repeat) {
       if (controls.mode === 'eva') endEva();

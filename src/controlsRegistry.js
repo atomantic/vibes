@@ -154,6 +154,22 @@ export const CONTROL_ENTRIES = Object.freeze([
     },
   },
   {
+    id: 'frame-swap',
+    category: 'foot',
+    action: 'Swap Blaster Frame',
+    guideKeys: ['[', ']'],
+    menu: null, // compact menu shares the grenade row
+    help: {
+      keyboard: ['[ ]', 'Cycle frames · hold either + 1–8 or wheel to choose'],
+      touch: ['FRAME', 'Cycle blaster frames, then tap one to equip'],
+    },
+    hub: {
+      keyboard: { action: 'Swap Blaster Frame', keys: ['[', ']', 'hold + 1–8'] },
+      controller: (g) => ({ action: 'Swap Blaster Frame', value: `${g.LT} + ← / →` }),
+      touch: { action: 'Swap Blaster Frame', value: 'FRAME · tap a frame' },
+    },
+  },
+  {
     id: 'tool-vent',
     category: 'foot',
     action: 'Vent Hot Tool / Cycle',
@@ -233,10 +249,9 @@ export const CONTROL_ENTRIES = Object.freeze([
     action: 'Starcatch / Grenade',
     guideKeys: ['G'],
     menu: {
-      action: 'Starcatch · elemental grenade',
-      keyboard: 'G · [ ] frame swap',
-      // A pad never throws a grenade: R3 only catches a comet, frames change in Field Pack → Armory.
-      gamepad: (g) => `${g.R3} at a comet head · frames in Field Pack → Armory`,
+      action: 'Starcatch · grenade · frame swap',
+      keyboard: 'G · [ ] or hold + 1–8',
+      gamepad: (g) => `${g.R3} at a comet head · ${g.LT} + ←/→ frames`,
       touch: 'STARCATCH · FRAG · FRAME',
     },
     help: null,
