@@ -1434,6 +1434,7 @@ export function buildCosmicSky(skyRig, r, sunDir = new THREE.Vector3(0, 0, -1)) 
     },
     // Tear down every etch (fresh expedition).
     clearEtches,
+    skyRig,
     // The Indigo Giant is a long-lived sky landmark: slow drift, gentle band shimmer.
     giant: { group: giantGroup, mesh: giantMesh, ring: giantRing, radius: giantRadius },
     // The Lantern Dwarf is a long-lived sky landmark: slow drift, slow shimmer.
