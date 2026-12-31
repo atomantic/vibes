@@ -604,7 +604,6 @@ function apply(key, value, { persist = true } = {}) {
       ui?.renderStarshipHangar?.();
       break;
     case 'dayCycle': case 'guide': break;
-    case 'pace': controls.pace = DEFAULTS.pace; break;
     case 'exposure': post.uniforms.uExposure.value = value; break;
     case 'sun': {
       persisted.sun = value;
