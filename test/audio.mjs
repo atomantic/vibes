@@ -699,10 +699,53 @@ const everything = (active) => {
   assert.equal(bootSound._irBuffers.size, 0, 'registerZones() allocates no zone IR AudioBuffers');
   assert.equal(bootSound._footsteps, null, 'registerZones() allocates no footstep AudioBuffers');
 
+  const prevRICGlobal = globalThis.requestIdleCallback;
+  const prevCancelRICGlobal = globalThis.cancelIdleCallback;
+  const installMockRIC = () => {
+    const queue = [];
+    const cancelled = [];
+    let nextId = 1;
+    globalThis.requestIdleCallback = (cb, opts) => {
+      const id = nextId++;
+      queue.push({ id, cb, opts });
+      return id;
+    };
+    globalThis.cancelIdleCallback = (id) => {
+      cancelled.push(id);
+      const idx = queue.findIndex((item) => item.id === id);
+      if (idx !== -1) queue.splice(idx, 1);
+    };
+    return {
+      queue,
+      cancelled,
+      stepOne(deadline) {
+        const item = queue.shift();
+        if (!item) return false;
+        item.cb(deadline);
+        return true;
+      },
+      drainUntil(pred, maxSlices = 500) {
+        let count = 0;
+        while (queue.length && !pred() && count < maxSlices) {
+          queue.shift().cb({ didTimeout: false, timeRemaining: () => 50 });
+          count++;
+        }
+        return count;
+      },
+    };
+  };
+  const restoreRIC = () => {
+    if (prevRICGlobal === undefined) delete globalThis.requestIdleCallback;
+    else globalThis.requestIdleCallback = prevRICGlobal;
+    if (prevCancelRICGlobal === undefined) delete globalThis.cancelIdleCallback;
+    else globalThis.cancelIdleCallback = prevCancelRICGlobal;
+  };
+
   try {
     // Unlock at both 44.1 kHz and 48 kHz: exactly 2 ConvolverNodes wired to master, 0 upfront IRs/footsteps.
     for (const rate of [44100, 48000]) {
       const PrevCtx = globalThis.window.AudioContext;
+      const ric = installMockRIC();
       let createBufferCalls = 0;
       class RateCtx extends MockCtx {
         constructor() {
@@ -732,15 +775,24 @@ const everything = (active) => {
         assert.deepEqual(Object.keys(s._footsteps), [], `no footsteps synthesized on unlock at ${rate} Hz`);
         assert.equal(createBufferCalls, 2, 'only white and pink noise buffers are allocated on unlock');
 
-        // Enter 'bay': lazily builds stereo IR at ctx.sampleRate and fades in over 0.3 s.
+        // Enter 'bay': does not block the frame; promotes 'bay' to the front of chunked warmup.
         s.update({ zone: 'bay', camera });
-        assert.equal(s._irBuffers.size, 1, 'entering bay synthesizes only bay IR');
+        assert.equal(s._irBuffers.size, 0, 'entering unwarmed bay allocates no IR synchronously');
+        assert.equal(createBufferCalls, 2, 'no buffer allocated during Sound.update() on cold zone');
+        assert.equal(s._warmupQueue[0]?.type, 'zoneIR', 'missing zone IR promoted to front of warmup queue');
+        assert.equal(s._warmupQueue[0]?.zone, 'bay', 'bay is prioritized at front of warmup queue');
+        assert.ok(s._reverbPool.every((slot) => slot.zone === null && slot.mix === 0), 'audio stays dry while bay IR builds');
+
+        // Step chunked warmup until bay IR completes: attaches to slot A and fades in over REVERB_FADE_SEC.
+        const baySlices = ric.drainUntil(() => s._irBuffers.has('bay'));
+        assert.ok(baySlices >= 1, 'bay IR completes across bounded idle slices');
+        assert.equal(s._irBuffers.size, 1, 'prioritized bay IR completes before other zones');
         const bayBuf = s._irBuffers.get('bay');
         assert.equal(bayBuf.numberOfChannels, 2, 'zone IR buffer is stereo');
         assert.equal(bayBuf.sampleRate, rate, `zone IR built at ${rate} Hz`);
         const slotA = s._reverbPool.find((slot) => slot.zone === 'bay');
         const slotB = s._reverbPool.find((slot) => slot !== slotA);
-        assert.ok(slotA && slotA.conv.buffer === bayBuf, 'slot A holds bay IR buffer');
+        assert.ok(slotA && slotA.conv.buffer === bayBuf, 'slot A holds bay IR buffer once warmup completes');
         assert.equal(slotB.zone, null, 'slot B stays idle until a second room is entered');
 
         for (let i = 0; i < 6; i++) {
@@ -750,13 +802,17 @@ const everything = (active) => {
         assert.equal(slotA.mix, 1, 'bay slot reaches full mix after 0.3 s');
         assert.ok(Math.abs(slotA.send.gain.eff - 0.36) < 1e-6, 'bay slot reaches REVERB_WET_GAIN (0.36)');
 
-        // Walk into 'cryo': assigns cryo IR to slot B and crossfades smoothly.
+        // Walk into 'cryo': promotes cryo without blocking, then assigns cryo IR to slot B and crossfades.
         const beforeCryo = createBufferCalls;
         s.ctx.currentTime += 0.05;
         s.update({ zone: 'cryo', camera });
-        assert.equal(createBufferCalls, beforeCryo + 1, 'entering cryo synthesizes 1 new IR buffer');
-        assert.equal(slotB.zone, 'cryo', 'slot B takes cryo');
+        assert.equal(createBufferCalls, beforeCryo, 'entering unwarmed cryo allocates no IR synchronously');
+        assert.equal(s._warmupQueue[0]?.zone, 'cryo', 'cryo promoted to front of warmup queue');
+        ric.drainUntil(() => s._irBuffers.has('cryo'));
+        assert.equal(slotB.zone, 'cryo', 'slot B takes cryo once chunked IR finishes');
         assert.equal(slotB.conv.buffer, s._irBuffers.get('cryo'), 'slot B holds cryo IR buffer');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'cryo', camera });
         assert.ok(slotA.mix < 1 && slotA.mix > 0, 'slot A fades down during doorway crossfade');
         assert.ok(slotB.mix > 0 && slotB.mix < 1, 'slot B fades up during doorway crossfade');
 
@@ -772,13 +828,16 @@ const everything = (active) => {
         assert.ok(slotA.mix > bayMixMid, 'bay ramps back up cleanly');
         assert.ok(slotB.mix < cryoMixMid, 'cryo fades back down cleanly');
 
-        // Let bay finish, enter hallway (evicting cryo from slot B), then return to cryo:
-        // cryo's cached AudioBuffer is reused without calling createBuffer again.
+        // Let bay finish, enter hallway (prioritize + complete, evicting cryo from slot B),
+        // then return to cryo: cryo's cached AudioBuffer is reused without calling createBuffer again.
         for (let i = 0; i < 6; i++) {
           s.ctx.currentTime += 0.06;
           s.update({ zone: 'bay', camera });
         }
         assert.equal(slotB.mix, 0, 'slot B faded to 0');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'hallway', camera });
+        ric.drainUntil(() => s._irBuffers.has('hallway'));
         s.ctx.currentTime += 0.05;
         s.update({ zone: 'hallway', camera });
         assert.equal(slotB.zone, 'hallway', 'slot B takes hallway');
@@ -791,6 +850,16 @@ const everything = (active) => {
         s.update({ zone: 'cryo', camera });
         assert.equal(createBufferCalls, beforeCryoAgain, 're-entering cryo reuses cached AudioBuffer');
         assert.equal(slotA.zone, 'cryo', 'inactive slot A loads cached cryo buffer');
+
+        // Leaving an unwarmed zone before its IR finishes caches the IR without attaching it to a slot.
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'pod', camera });
+        assert.equal(s._warmupQueue[0]?.zone, 'pod', 'pod promoted to front');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'outdoors', camera });
+        ric.drainUntil(() => s._irBuffers.has('pod'));
+        assert.ok(s._irBuffers.has('pod'), 'pod IR still finishes and caches in background');
+        assert.ok(s._reverbPool.every((slot) => slot.zone !== 'pod'), 'pod is not attached after leaving for outdoors');
 
         // Walking outdoors fades both slots to 0.
         for (let i = 0; i < 7; i++) {
@@ -813,77 +882,203 @@ const everything = (active) => {
         }
       } finally {
         globalThis.window.AudioContext = PrevCtx;
+        restoreRIC();
       }
     }
 
-    // Lazy per-surface footstep synthesis and fallback to 'deck'.
+    // Bit-for-bit identity: chunked zone IR synthesis produces identical stereo PCM to generateZoneIR().
     {
-      let bufAllocCount = 0;
-      const s = fresh();
-      const origCreateBuffer = s.ctx.createBuffer.bind(s.ctx);
-      s.ctx.createBuffer = (...args) => { bufAllocCount++; return origCreateBuffer(...args); };
-
-      assert.deepEqual(Object.keys(s._footsteps), [], 'footstep bank starts empty');
-      s.playFootstep('deck', 'step');
-      assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'only deck synthesized on first deck step');
-      assert.equal(bufAllocCount, 14, '14 buffers (7 step + 7 land) synthesized for deck');
-      assert.equal(s._footsteps.deck.step.length, 7);
-      assert.equal(s._footsteps.deck.land.length, 7);
-
-      // Repeat deck land and unknown surface fallback reuse cached 'deck' with zero allocations.
-      const beforeRepeat = bufAllocCount;
-      s.playFootstep('deck', 'land');
-      s.playFootstep('no-such-surface', 'step');
-      s.playFootstep('no-such-surface', 'land');
-      assert.equal(bufAllocCount, beforeRepeat, 'cached deck and unknown surface fallback allocate no buffers');
-      assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'unknown surface does not pollute cache');
-
-      // All 5 surfaces in FOOTSTEP_SURFACES synthesize lazily and play step + land.
-      for (const surface of FOOTSTEP_SURFACES) {
-        const beforeNodes = s.ctx.nodes.length;
-        s.playFootstep(surface, 'step');
-        s.playFootstep(surface, 'land');
-        assert.ok(s._footsteps[surface], `${surface} bank is cached`);
-        assert.equal(s._footsteps[surface].step.length, 7, `${surface} has 7 step variants`);
-        assert.equal(s._footsteps[surface].land.length, 7, `${surface} has 7 land variants`);
-        const played = s.ctx.nodes.slice(beforeNodes).filter((n) => n.kind === 'buf' && n.started);
-        assert.equal(played.length, 2, `${surface} plays both step and land`);
-        assert.ok(s._footsteps[surface].step.includes(played[0].buffer), `${surface} step uses matching buffer`);
-        assert.ok(s._footsteps[surface].land.includes(played[1].buffer), `${surface} land uses matching buffer`);
-      }
-    }
-
-    // Idle warm-up via requestIdleCallback warms remaining surfaces one per slice.
-    {
-      const prevRIC = globalThis.requestIdleCallback;
-      const queue = [];
-      globalThis.requestIdleCallback = (cb) => { queue.push(cb); return queue.length; };
+      const ric = installMockRIC();
       try {
         const s = fresh();
-        assert.equal(queue.length, 1, 'unlock schedules idle footstep warm-up when available');
-        assert.deepEqual(Object.keys(s._footsteps), [], 'no surfaces warmed synchronously');
-        queue.shift()();
-        assert.equal(Object.keys(s._footsteps).length, 1, 'one idle slice warms one surface');
-        while (queue.length) queue.shift()();
-        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 'all surfaces warmed across idle slices');
-
-        // Re-unlocking a Sound instance after its context is cleared re-arms idle warm-up
-        // and ignores any pending idle callback from the previous context.
-        s.ctx = null;
-        s.unlock();
-        assert.equal(queue.length, 1, 're-unlock re-arms idle footstep warm-up');
-        assert.deepEqual(Object.keys(s._footsteps), [], 're-unlock resets footstep cache');
-        const pendingOld = queue.shift();
-        s.ctx = null;
-        s.unlock();
-        assert.equal(queue.length, 1, 'second re-unlock schedules a fresh warm-up callback');
-        pendingOld();
-        assert.deepEqual(Object.keys(s._footsteps), [], 'stale idle callback from prior context is ignored');
-        while (queue.length) queue.shift()();
-        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 're-unlocked session warms all surfaces');
+        const zonesToCheck = ['bay', 'cryo', 'hallway', 'pod', 'airlock', 'cabin', 'cockpit', 'concourse'];
+        ric.drainUntil(() => zonesToCheck.every((z) => s._irBuffers.has(z)), 2000);
+        for (const [idx, zone] of zonesToCheck.entries()) {
+          const cached = s._irBuffers.get(zone);
+          assert.ok(cached, `chunked warmup built IR for ${zone}`);
+          const direct = generateZoneIR(ZONE_ACOUSTICS[zone], s.ctx.sampleRate, 1000 + (idx + 1) * 37);
+          assert.deepEqual(cached.getChannelData(0), direct.left, `${zone} left IR matches generateZoneIR bit-for-bit`);
+          assert.deepEqual(cached.getChannelData(1), direct.right, `${zone} right IR matches generateZoneIR bit-for-bit`);
+        }
       } finally {
-        if (prevRIC === undefined) delete globalThis.requestIdleCallback;
-        else globalThis.requestIdleCallback = prevRIC;
+        restoreRIC();
+      }
+    }
+
+    // Single-variant lazy footstep synthesis and fallback to 'deck'.
+    {
+      const ric = installMockRIC();
+      try {
+        let bufAllocCount = 0;
+        const s = fresh();
+        const origCreateBuffer = s.ctx.createBuffer.bind(s.ctx);
+        s.ctx.createBuffer = (...args) => { bufAllocCount++; return origCreateBuffer(...args); };
+
+        assert.deepEqual(Object.keys(s._footsteps), [], 'footstep bank starts empty');
+        s.playFootstep('deck', 'step');
+        assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'only deck synthesized on first deck step');
+        assert.equal(bufAllocCount, 1, 'exactly 1 footstep buffer synthesized synchronously on cold miss');
+        assert.equal(s._footsteps.deck.step.length, 1, '1 step variant cached on first deck step');
+        assert.equal(s._footsteps.deck.land.length, 0, 'land variants remain unallocated until needed or warmed');
+
+        // Repeat deck step and unknown surface fallback reuse cached 'deck' step with zero allocations.
+        const beforeRepeatStep = bufAllocCount;
+        s.playFootstep('deck', 'step');
+        s.playFootstep('no-such-surface', 'step');
+        assert.equal(bufAllocCount, beforeRepeatStep, 'cached deck step and unknown surface fallback allocate no buffers');
+        assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'unknown surface does not pollute cache');
+
+        // First deck land allocates exactly 1 land buffer; unknown surface land reuses it.
+        s.playFootstep('deck', 'land');
+        assert.equal(bufAllocCount, beforeRepeatStep + 1, 'first deck land allocates exactly 1 buffer');
+        assert.equal(s._footsteps.deck.land.length, 1);
+        s.playFootstep('no-such-surface', 'land');
+        assert.equal(bufAllocCount, beforeRepeatStep + 1, 'unknown surface land reuses cached deck land');
+
+        // All 5 surfaces in FOOTSTEP_SURFACES synthesize lazily (1 per surface+kind) and play immediately.
+        for (const surface of FOOTSTEP_SURFACES) {
+          const beforeNodes = s.ctx.nodes.length;
+          s.playFootstep(surface, 'step');
+          s.playFootstep(surface, 'land');
+          assert.ok(s._footsteps[surface], `${surface} bank is cached`);
+          assert.equal(s._footsteps[surface].step.length, 1, `${surface} has 1 step variant before warmup`);
+          assert.equal(s._footsteps[surface].land.length, 1, `${surface} has 1 land variant before warmup`);
+          const played = s.ctx.nodes.slice(beforeNodes).filter((n) => n.kind === 'buf' && n.started);
+          assert.equal(played.length, 2, `${surface} plays both step and land`);
+          assert.ok(s._footsteps[surface].step.includes(played[0].buffer), `${surface} step uses matching buffer`);
+          assert.ok(s._footsteps[surface].land.includes(played[1].buffer), `${surface} land uses matching buffer`);
+        }
+        assert.equal(bufAllocCount, FOOTSTEP_SURFACES.length * 2, 'only 1 step + 1 land allocated per surface before warmup');
+
+        // Draining the warmup queue fills all 7 step and 7 land variants for every surface
+        // and all stereo IR buffers in ZONE_ACOUSTICS.
+        ric.drainUntil(() => ric.queue.length === 0, 2000);
+        for (const surface of FOOTSTEP_SURFACES) {
+          assert.equal(s._footsteps[surface].step.length, 7, `${surface} warmed to 7 step variants`);
+          assert.equal(s._footsteps[surface].land.length, 7, `${surface} warmed to 7 land variants`);
+        }
+        for (const zone of Object.keys(ZONE_ACOUSTICS)) {
+          assert.ok(s._irBuffers.has(zone), `warmup filled stereo IR for ${zone}`);
+        }
+      } finally {
+        restoreRIC();
+      }
+    }
+
+    // Deadline-budgeted idle warmup via requestIdleCallback + re-unlock safety.
+    {
+      const ric = installMockRIC();
+      try {
+        const s = fresh();
+        assert.equal(ric.queue.length, 1, 'unlock schedules idle PCM warm-up when available');
+        assert.deepEqual(Object.keys(s._footsteps), [], 'no surfaces warmed synchronously');
+        assert.equal(s._irBuffers.size, 0, 'no zone IRs warmed synchronously');
+
+        // Exhausted deadline (timeRemaining() === 0, didTimeout === false) yields without doing work.
+        ric.stepOne({ didTimeout: false, timeRemaining: () => 0 });
+        assert.deepEqual(Object.keys(s._footsteps), [], 'exhausted deadline performs no synthesis');
+        assert.equal(ric.queue.length, 1, 'exhausted deadline reschedules warmup');
+
+        // Tight deadline (starts at 3 ms then drops to 0 after 1 unit) warms exactly 1 footstep variant.
+        let calls = 0;
+        ric.stepOne({ didTimeout: false, timeRemaining: () => (calls++ === 0 ? 3 : 0) });
+        const warmedVariants = Object.values(s._footsteps).reduce(
+          (acc, bank) => acc + bank.step.length + bank.land.length,
+          0,
+        );
+        assert.equal(warmedVariants, 1, 'tight deadline warms exactly 1 footstep variant per slice');
+        assert.equal(ric.queue.length, 1, 'more warmup slices scheduled after yielding');
+
+        // Registering a new zone after unlock enqueues its IR for warmup.
+        const dynamicZone = { id: '_dynamicWarmupZone', acoustics: { dims: [8, 4, 6], absorption: 0.2 } };
+        try {
+          s.registerZones([dynamicZone]);
+          assert.equal(s._irBuffers.has(dynamicZone.id), false, 'dynamic registerZones does not synthesize synchronously');
+          ric.drainUntil(() => ric.queue.length === 0, 2000);
+          for (const surface of FOOTSTEP_SURFACES) {
+            assert.equal(s._footsteps[surface].step.length, 7, `${surface} warmed all 7 step variants`);
+            assert.equal(s._footsteps[surface].land.length, 7, `${surface} warmed all 7 land variants`);
+          }
+          assert.ok(s._irBuffers.has(dynamicZone.id), 'dynamically registered zone IR warmed in idle queue');
+        } finally {
+          delete ZONE_ACOUSTICS[dynamicZone.id];
+        }
+
+        // Re-unlocking a Sound instance after its context is cleared cancels pending callbacks,
+        // re-arms idle warm-up, resets caches, and ignores stale callbacks from the previous context.
+        s.ctx = null;
+        s.unlock();
+        assert.equal(ric.queue.length, 1, 're-unlock re-arms idle warm-up');
+        assert.deepEqual(Object.keys(s._footsteps), [], 're-unlock resets footstep cache');
+        assert.equal(s._irBuffers.size, 0, 're-unlock resets zone IR cache');
+        const oldEntry = ric.queue[0];
+        s.ctx = null;
+        s.unlock();
+        assert.ok(ric.cancelled.includes(oldEntry.id), 'second re-unlock cancels prior idle callback handle');
+        assert.equal(ric.queue.length, 1, 'second re-unlock schedules a fresh warm-up callback');
+        oldEntry.cb({ didTimeout: false, timeRemaining: () => 50 });
+        assert.deepEqual(Object.keys(s._footsteps), [], 'stale idle callback from prior context is ignored');
+        assert.equal(s._irBuffers.size, 0, 'stale idle callback does not populate IR cache');
+        ric.drainUntil(() => ric.queue.length === 0, 2000);
+        for (const surface of FOOTSTEP_SURFACES) {
+          assert.equal(s._footsteps[surface].step.length, 7, `re-unlocked session warms ${surface} step`);
+          assert.equal(s._footsteps[surface].land.length, 7, `re-unlocked session warms ${surface} land`);
+        }
+        assert.ok(Object.keys(ZONE_ACOUSTICS).every((z) => s._irBuffers.has(z)), 're-unlocked session warms all zone IRs');
+      } finally {
+        restoreRIC();
+      }
+    }
+
+    // setTimeout fallback when requestIdleCallback is unavailable (e.g. Safari).
+    {
+      const prevTimeout = globalThis.setTimeout;
+      const prevClearTimeout = globalThis.clearTimeout;
+      const timers = [];
+      const cleared = [];
+      let nextTimerId = 1;
+      delete globalThis.requestIdleCallback;
+      globalThis.setTimeout = (cb, ms) => {
+        const id = nextTimerId++;
+        timers.push({ id, cb, ms });
+        return id;
+      };
+      globalThis.clearTimeout = (id) => {
+        cleared.push(id);
+        const idx = timers.findIndex((t) => t.id === id);
+        if (idx !== -1) timers.splice(idx, 1);
+      };
+      try {
+        const s = fresh();
+        assert.equal(timers.length, 1, 'fallback schedules warmup via setTimeout when requestIdleCallback is missing');
+        assert.deepEqual(Object.keys(s._footsteps), [], 'no footsteps warmed synchronously in fallback mode');
+        assert.equal(s._irBuffers.size, 0, 'no zone IRs warmed synchronously in fallback mode');
+
+        // Re-unlock cancels pending setTimeout and ignores stale callback.
+        const staleTimer = timers[0];
+        s.ctx = null;
+        s.unlock();
+        assert.ok(cleared.includes(staleTimer.id), 're-unlock calls clearTimeout on pending fallback timer');
+        assert.equal(timers.length, 1, 're-unlock schedules fresh fallback timer');
+        staleTimer.cb();
+        assert.deepEqual(Object.keys(s._footsteps), [], 'stale setTimeout callback is ignored');
+
+        // Draining fallback timers warms all footsteps and zone IRs.
+        let guard = 0;
+        while (timers.length && guard++ < 2000) {
+          timers.shift().cb();
+        }
+        for (const surface of FOOTSTEP_SURFACES) {
+          assert.equal(s._footsteps[surface].step.length, 7, `fallback warms all 7 ${surface} step variants`);
+          assert.equal(s._footsteps[surface].land.length, 7, `fallback warms all 7 ${surface} land variants`);
+        }
+        for (const zone of Object.keys(ZONE_ACOUSTICS)) {
+          assert.ok(s._irBuffers.has(zone), `fallback warms stereo IR for ${zone}`);
+        }
+      } finally {
+        globalThis.setTimeout = prevTimeout;
+        globalThis.clearTimeout = prevClearTimeout;
+        restoreRIC();
       }
     }
   } finally {
