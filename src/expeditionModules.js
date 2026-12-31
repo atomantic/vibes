@@ -25,7 +25,7 @@ export { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from '.
 export { Pack, GEAR, TOOLS, UPGRADES, ITEMS } from './inventory.js';
 export { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 export { PlayerRig, SUIT_PRESETS } from './player.js';
-export { unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
+export { unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID } from './skills.js';
 export { FRAMES } from './armory.js';
 export { KitHud } from './kitHud.js';
 export { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';

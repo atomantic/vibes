@@ -28,7 +28,7 @@ let performPhotoCapture, ScreenManager, createWorldScreens, Interactables;
 let landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD;
 let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
 let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
-let unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
+let unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD;
@@ -2408,7 +2408,7 @@ const exteriorLoader = createModuleLoader(
             impact: (point, obstacle, dir) => gear.impact(point, dir, 'enemy', obstacle, 'hull', 0.85),
             shot: (at) => sound.play('wardenShot', { at, ref: 14, gain: 0.7 }),
             hit: (n) => {
-              gear.hurt(n);
+              if (!gear.takeWardenHit(n)) return;
               shake = Math.min(0.18, shake + 0.11);
               damagePulse = Math.min(1, damagePulse + 0.72);
             },
@@ -2594,6 +2594,7 @@ const exteriorLoader = createModuleLoader(
           },
           onFull: () => ui.flash('No room in your pack. Drop something first.'),
           onComplete: ({ spec, deposited, count, total }) => {
+            gear?.scanSurge();
             sound.play('scan', { gain: 0.92, pitch: 1.15 });
             gamepad?.rumble(0.4, 0.7, 170);
             for (const [it, q] of Object.entries(deposited)) kitHud?.gain?.(it, q);
@@ -2995,6 +2996,7 @@ function initCodexAndMissions() {
       beginPendingAction();
       expeditionGen++;
     }
+    ui?.pilotGains?.reset();
     if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
     kitHud?.clearPackUndo?.();
     syncWorldFromCodex();
@@ -3048,7 +3050,7 @@ async function loadExpeditionModules() {
     landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD,
     SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible,
     Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
-    unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
+    unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
@@ -3290,6 +3292,7 @@ function resetExpedition() {
   interactables?.clearSignals();
   navPingedUntil = 0;
   if (controls) controls.echoTime = 0;
+  ui?.pilotGains?.reset();
   if (codex) codex.reset();
   else if (!speedrunActive) storage.removeItem('solistation-codex-v1');
   savedPoseCache.clear();
@@ -4357,6 +4360,14 @@ function refreshProgress() {
   if (lit >= 3) pip?.react('trophiesThree');
   const op = getLastLightOp();
   if (biomes) biomes.groundLink = codex.dispatches.has('ground-link');
+  const progress = computePilotProgress(codex);
+  const playing = stage === 'running' && !menu?.titleOpen && !intro?.running && !speedrunActive;
+  const last = ui.pilotGains.last;
+  if (playing && last && progress.level > last.level) {
+    sound?.play('milestone', { gain: 0.52, pitch: 1.25 });
+    gamepad?.rumble(0.25, 0.4, 140);
+  }
+  ui.pilotGains.sync(progress, playing);
   ui.renderMission(st, op, fieldSurvey?.card);
   ui.renderCodex(codex, controls ? getWaypoints() : [], (wpId) => {
     codex.pinnedWaypoint = codex.pinnedWaypoint === wpId ? null : wpId;
@@ -5150,15 +5161,19 @@ async function buildExpeditionWorld() {
       ui.clearSkillFeedback();
       sound?.play('craft', { gain: 0.85 });
       gamepad?.rumble(0.35, 0.55, 110);
-      syncSkills();
-      if (sk) ui.showToast('EXO-SUIT EVOLVED', `${sk.name} active · ${sk.short}`, 'cyan');
+      if (sk) ui.announceSkillChange(`${sk.name} active · ${sk.short}`);
+    },
+    onRefundSkill: (id) => {
+      if (!refundSkill(codex, id)) return;
+      ui.clearSkillFeedback();
+      sound?.playEffect('click', 0.35);
+      ui.announceSkillChange(`${SKILL_BY_ID[id].name} refunded · 1 point returned`);
     },
     onRespecSkills: () => {
       if (!respecSkills(codex)) return;
       ui.clearSkillFeedback();
       sound?.playEffect('click', 0.35);
-      syncSkills();
-      ui.flash('All skill points refunded');
+      ui.announceSkillChange('All skill points refunded');
     },
     onHangarOpen: () => preloadHangarShips(),
     onGalaxyOpen: () => {
@@ -5481,6 +5496,7 @@ async function buildExpeditionWorld() {
     openBuildMode: () => { ui.togglePack(false); toggleBuildMode(true); },
     build: (id) => {
       if (!pack.build(id)) return;
+      refreshProgress();
       sound.play('craft', { gain: 0.9 });
       if (Object.keys(UPGRADES).every((u) => pack.built(u))) codex.unlockMilestone('tinkerer');
     },
@@ -5643,6 +5659,7 @@ async function buildExpeditionWorld() {
   playerRig = new PlayerRig(scene, { toon, preset: settings.suitTheme });
   controls.onExo = (ev, data) => {
     if (ev === 'dash') {
+      if (gear?.recoverDashFuel(data.airborne) && !data.echo) ui.showStyle('RAMJET', 'FUEL RECOVERED', 'cyan');
       exoFx?.triggerDash(data.pos, data.dirX, data.dirZ);
       if (data.echo) {
         exoFx?.triggerSlam(data.pos, 0.7);
@@ -7362,6 +7379,7 @@ function stepSimulation(dt, fadeDt, t) {
   if (!deferFeed) {
     comms.update(live);
     ui.updateNotifications(live);
+    if (!intro.running && !fade && !ui.photoMode) ui.pilotGains.tick(live);
   }
   if (summaryIn > 0 && (summaryIn -= live) <= 0) ui.showFinale(missions.evaluate(), codex);
   if (!intro.running) pip.update(controls.pos, controls.zone);

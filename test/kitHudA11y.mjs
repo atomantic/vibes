@@ -291,6 +291,55 @@ assert.equal(bossBar.getAttribute('aria-label'), 'Overlord Triad phase health');
 assert.equal(combatAnnouncements, 4, 'boss phase change announces once');
 assert.match(combatStatusText, /Boss phase change: Overlord Triad phase/);
 
+// A plated suit reads actual shield units, including its last point. Waiting
+// on the same tenth or a paused menu must not produce another announcement.
+{
+  const vitals = { max: 210, regen: 31.2, delay: 3.5 };
+  const suit = { allowed: true, shield: 1, vitals, sinceHit: 99, cellSpent: false };
+  const draw = (changes) => hud.update({ ...suit, ...changes });
+  pack.count = () => 2;
+  hud.refresh();
+  draw();
+  assert.equal(shield.hidden, false);
+  assert.equal(shield.getAttribute('aria-valuemax'), '210');
+  assert.equal(shield.getAttribute('aria-valuenow'), '210');
+  assert.equal(shield.getAttribute('aria-valuetext'), '210 of 210, ready, 2 automatic Life Cells');
+
+  const before = combatAnnouncements;
+  const critical = { shield: 0.001, sinceHit: 0.5 };
+  draw(critical);
+  assert.equal(shield.getAttribute('aria-valuenow'), '1');
+  assert.match(combatStatusText, /low \(1%\)/, 'never announce zero when still alive');
+  assert.equal(shield.classList.contains('critical'), true);
+  assert.equal(hud.gauge.track.classList.contains('hit'), true);
+  assert.equal(hud.gauge.timer.textContent, '3.0s');
+  let writes = 0;
+  const setAttribute = shield.setAttribute;
+  shield.setAttribute = function (...args) { writes++; setAttribute.apply(this, args); };
+  for (let i = 0; i < 5; i++) draw({ ...critical, sinceHit: 0.5 + i / 60 });
+  shield.setAttribute = setAttribute;
+  assert.equal(writes, 0, 'no accessibility tree churn between countdown ticks');
+  draw({ ...critical, paused: true });
+  assert.equal(shield.hidden, true);
+  draw(critical);
+  assert.equal(combatAnnouncements, before + 1);
+  pack.count = () => 1;
+  hud.refresh();
+  hud.cellFired(137, 210);
+  draw({ shield: 137 / 210, sinceHit: 0, cellSpent: true });
+  assert.match(combatStatusText, /Life Cell spent.*137 of 210.*1 remaining/);
+  assert.equal(hud.gauge.cells.textContent, 'SPENT');
+  draw({ shield: 0.999, sinceHit: 3.5 });
+  assert.equal(shield.getAttribute('aria-valuenow'), '209');
+  assert.equal(hud.gauge.timer.textContent, '+31.2/s');
+  assert.equal(hud.gauge.cells.textContent, '1 CELL');
+  draw({ shield: 0.5, reducedMotion: true });
+  assert.equal(hud.gauge.track.classList.contains('hit'), false);
+  draw({ allowed: false });
+  assert.equal(shield.hidden, true, 'flight and interior views clear the suit readout');
+  assert.equal(combatAnnouncements, before + 2);
+}
+
 // Hit-marker animationend still clears .hit and .crit classes.
 hud.hitMark(true);
 assert.equal(reticle.classList.contains('crit'), true);

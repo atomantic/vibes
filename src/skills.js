@@ -1,7 +1,5 @@
-// Character Development & 3-Branch Exo-Suit Skill Tree (Borderlands 4 / NMS style).
-// Computes Pilot XP, Level, Rank, and Skill Points directly from Codex expedition
-// mastery, persists unlocked skills in `codex.skills`, supports instant Respec,
-// and exposes live gameplay modifiers for combat, traversal, mining & visor tech.
+// Progress is derived from discoveries. Keep skill IDs stable across builds.
+import { JET_BURN_SECONDS } from './inventory.js';
 
 export const SKILL_BRANCHES = [
   {
@@ -9,21 +7,21 @@ export const SKILL_BRANCHES = [
     name: 'VANGUARD',
     subtitle: 'Combat & Suit Shields',
     color: '#ff7a6a',
-    icon: '⚔',
+    focus: 'Survive a firefight',
   },
   {
     id: 'surveyor',
     name: 'SURVEYOR',
     subtitle: 'Mobility & Thrusters',
     color: '#7ef6ff',
-    icon: '⚡',
+    focus: 'Cross the mesas',
   },
   {
     id: 'resonator',
     name: 'RESONATOR',
     subtitle: 'Visor, Mining & Choir Tech',
     color: '#e5a4ff',
-    icon: '✦',
+    focus: 'Work the field',
   },
 ];
 
@@ -48,7 +46,19 @@ export const SKILLS = [
     desc: 'Warden takedowns siphon +18 harmonic charge directly into your Suit Shield.',
   },
   {
-    id: 'van_lance', branch: 'vanguard', tier: 4, requires: 'van_siphon',
+    id: 'van_relay', branch: 'vanguard', tier: 2, requires: 'van_plating',
+    name: 'Fast Relay',
+    short: 'Recharge 1.5s sooner',
+    desc: 'Shield regeneration starts 3.5 seconds after the last hit. Break line of sight to recover.',
+  },
+  {
+    id: 'van_guard', branch: 'vanguard', tier: 3, requires: 'van_relay',
+    name: 'Mirror Guard',
+    short: 'Parry vault fire',
+    desc: 'Dash at impact to deflect a vault Warden hit. Gain 2 seconds of Overclock for +40% damage.',
+  },
+  {
+    id: 'van_lance', branch: 'vanguard', tier: 4, requires: 'van_siphon', alternate: 'van_guard',
     name: 'Apex Lance',
     short: '+45% Lance & Slam',
     desc: 'Supercharges aimed Plasma Lance shots and aerial Ground-Slam shockwaves by +45% damage.',
@@ -74,7 +84,19 @@ export const SKILLS = [
     desc: 'Cuts Exo-Dash capacitor cooldown by 30% for rapid airborne chaining across canyon mesas.',
   },
   {
-    id: 'sur_grapple', branch: 'surveyor', tier: 4, requires: 'sur_phase',
+    id: 'sur_launch', branch: 'surveyor', tier: 2, requires: 'sur_servos',
+    name: 'Spring Heel',
+    short: '+20% Slide launch',
+    desc: 'Jump during a power slide to launch with 20% more forward speed. Carry that speed into a canyon crossing.',
+  },
+  {
+    id: 'sur_ramjet', branch: 'surveyor', tier: 3, requires: 'sur_launch',
+    name: 'Ramjet',
+    short: '+12% Fuel on air dash',
+    desc: 'Dash in midair to recover 12% of a full jetpack tank. Chain dashes between burns to stay aloft.',
+  },
+  {
+    id: 'sur_grapple', branch: 'surveyor', tier: 4, requires: 'sur_phase', alternate: 'sur_ramjet',
     name: 'Kinetic Grapple',
     short: '+35% Grapple Fling',
     desc: 'Adds +15m Grappling Hook reach and +35% release fling momentum for soaring mesa vaults.',
@@ -100,7 +122,19 @@ export const SKILLS = [
     desc: 'Extracts +35% bonus resources from crystal lodes, Visor discoveries, and Auto-Harvester rigs.',
   },
   {
-    id: 'res_choir', branch: 'resonator', tier: 4, requires: 'res_yield',
+    id: 'res_vent', branch: 'resonator', tier: 2, requires: 'res_visor',
+    name: 'Early Vent',
+    short: 'Vent at 28% heat',
+    desc: 'Trigger a thermal vent at 28% heat instead of 42%, on either the blaster or mining beam. Overclock lasts 3.5 seconds.',
+  },
+  {
+    id: 'res_pulse', branch: 'resonator', tier: 3, requires: 'res_vent',
+    name: 'Biofeedback',
+    short: 'Scan to Overclock',
+    desc: 'Cool idle tools 30% faster. Each new biometric scan dumps heat and grants 3.5 seconds of Overclock.',
+  },
+  {
+    id: 'res_choir', branch: 'resonator', tier: 4, requires: 'res_yield', alternate: 'res_pulse',
     name: 'Choir Attunement',
     short: '2× Storm Overcharge',
     desc: 'Doubles Crystal Storm suit supercharge bonuses and expands Solar Shield Pylon domes by +50%.',
@@ -108,6 +142,10 @@ export const SKILLS = [
 ];
 
 export const SKILL_BY_ID = Object.fromEntries(SKILLS.map((s) => [s.id, s]));
+
+export function suitVitals(weave, sk) {
+  return { max: (weave ? 175 : 100) + sk.shieldBonus, regen: 24 * sk.shieldRegenMul, delay: sk.regenDelay ?? 5 };
+}
 
 const RANKS = [
   { minLevel: 1, title: 'Cadet Surveyor' },
@@ -117,10 +155,10 @@ const RANKS = [
   { minLevel: 11, title: 'Apex Pathfinder' },
 ];
 
+const MAX_LEVEL = 15;
+
 export function computePilotProgress(codex) {
-  if (!codex) {
-    return { xp: 0, level: 1, rank: RANKS[0].title, xpInLevel: 0, xpForNext: 180, totalPoints: 1, spentPoints: 0, availablePoints: 1 };
-  }
+  codex ??= {};
   const xp = (codex.crystals?.size || 0) * 20
     + (codex.scannedBio?.size || 0) * 70
     + (codex.caches?.size || 0) * 45
@@ -137,57 +175,104 @@ export function computePilotProgress(codex) {
   let level = 1;
   let rem = xp;
   let need = 180;
-  while (rem >= need && level < 15) {
+  while (rem >= need && level < MAX_LEVEL) {
     rem -= need;
     level++;
     need = 180 + (level - 1) * 70;
   }
   const totalPoints = Math.min(SKILLS.length, level); // Level 1 grants 1 starter SP!
-  const spentPoints = codex.skills?.size || 0;
+  let spentPoints = 0;
+  for (const id of codex.skills ?? []) if (Object.hasOwn(SKILL_BY_ID, id)) spentPoints++;
   const availablePoints = Math.max(0, totalPoints - spentPoints);
   let rank = RANKS[0].title;
   for (const r of RANKS) if (level >= r.minLevel) rank = r.title;
-  return { xp, level, rank, xpInLevel: rem, xpForNext: need, totalPoints, spentPoints, availablePoints };
+  const capped = level === MAX_LEVEL;
+  return {
+    xp, level, rank, maxLevel: MAX_LEVEL, xpInLevel: capped ? 0 : rem,
+    xpForNext: capped ? 0 : need, totalPoints, spentPoints, availablePoints,
+  };
+}
+
+// Either path reaches the same capstone. A leaf can come off a complete
+// diamond as long as the other route still powers the capstone.
+function powered(skills, skill, omit) {
+  const active = (id) => id && id !== omit && skills?.has(id);
+  return !skill.requires || active(skill.requires) || active(skill.alternate);
 }
 
 export function skillState(codex, skillId) {
-  const s = SKILL_BY_ID[skillId];
-  if (!s) return 'unknown';
+  if (!Object.hasOwn(SKILL_BY_ID, skillId)) return 'unknown';
   if (codex?.skills?.has(skillId)) return 'unlocked';
-  if (s.requires && !codex?.skills?.has(s.requires)) return 'locked';
-  const prog = computePilotProgress(codex);
-  return prog.availablePoints > 0 ? 'available' : 'need-sp';
+  if (!powered(codex?.skills, SKILL_BY_ID[skillId])) return 'locked';
+  return computePilotProgress(codex).availablePoints > 0 ? 'available' : 'need-sp';
+}
+
+export function skillDependent(codex, id) {
+  return SKILLS.find((s) => codex.skills.has(s.id)
+    && (s.requires === id || s.alternate === id) && !powered(codex.skills, s, id));
 }
 
 export function skillUnlockBlockReason(codex, skillId) {
-  const s = SKILL_BY_ID[skillId];
-  if (!s) return '';
   const state = skillState(codex, skillId);
   if (state === 'locked') {
-    const req = s.requires ? SKILL_BY_ID[s.requires] : null;
-    return req
-      ? `Unlock ${req.name} first to unlock ${s.name}.`
-      : `Unlock the previous tier first to unlock ${s.name}.`;
+    const { requires, alternate } = SKILL_BY_ID[skillId];
+    return `Unlock ${SKILL_BY_ID[requires].name}${alternate ? ' or ' + SKILL_BY_ID[alternate].name : ''} first.`;
   }
   if (state === 'need-sp') {
-    return `Need 1 skill point to unlock ${s.name}. Earn XP from visor scans, surveys, or milestones.`;
+    const p = computePilotProgress(codex);
+    return p.level === p.maxLevel ? 'At max level. Refund 1 skill point to switch paths.'
+      : `Need 1 skill point. Earn ${p.xpForNext - p.xpInLevel} XP or refund a skill.`;
   }
   return '';
 }
 
+// One transaction per decision. A stale tab must recheck the budget and
+// prerequisites on the latest save, including a retry after storage failure.
+function changeSkills(codex, apply) {
+  if (!codex) return false;
+  const expedition = codex._expedition;
+  if (!codex.edit(() => {
+    if (expedition != null && codex._expedition !== expedition) return false;
+    return apply();
+  })) return false;
+  codex.onChange();
+  return true;
+}
+
 export function unlockSkill(codex, skillId) {
-  if (!codex || skillState(codex, skillId) !== 'available') return false;
-  return codex.unlockSkill(skillId);
+  return changeSkills(codex, () => {
+    if (skillState(codex, skillId) !== 'available') return false;
+    codex.skills.add(skillId);
+  });
+}
+
+export function refundSkill(codex, id) {
+  return changeSkills(codex, () => {
+    if (skillState(codex, id) !== 'unlocked' || skillDependent(codex, id)) return false;
+    codex.skills.delete(id);
+  });
 }
 
 export function respecSkills(codex) {
-  if (!codex || !codex.skills?.size) return false;
-  return codex.respecSkills();
+  const known = () => SKILLS.filter(s => codex?.skills?.has(s.id));
+  const requested = known();
+  return changeSkills(codex, () => {
+    // Do not clear an unseen remote build or IDs from a newer release.
+    if (!requested.length || known().length !== requested.length || requested.some(s => !codex.skills.has(s.id))) return false;
+    for (const { id } of requested) codex.skills.delete(id);
+  });
 }
 
 export function computeSkillMods(codex) {
   const has = (id) => Boolean(codex?.skills?.has(id));
   return {
+    regenDelay: has('van_relay') ? 3.5 : 5,
+    mirrorGuard: has('van_guard'),
+    launchMul: has('sur_launch') ? 1.2 : 1,
+    dashFuel: has('sur_ramjet') ? 0.12 : 0,
+    ventHeat: has('res_vent') ? 0.28 : 0.42,
+    coolingMul: has('res_pulse') ? 1.3 : 1,
+    scanSurge: has('res_pulse'),
     shieldBonus: has('van_plating') ? 35 : 0,
     shieldRegenMul: has('van_plating') ? 1.3 : 1,
     blasterDmgMul: has('van_bolts') ? 1.3 : 1,
@@ -205,5 +290,19 @@ export function computeSkillMods(codex) {
     yieldMul: has('res_yield') ? 1.35 : 1,
     stormMul: has('res_choir') ? 2.0 : 1,
     pylonRangeMul: has('res_choir') ? 1.5 : 1,
+  };
+}
+
+// Base performance without temporary weather, heat or movement bonuses.
+// Preview and play both use the equipped hardware and the same rounding.
+export function suitSystems(pack, sk) {
+  const phase = pack.built('phase');
+  const tanks = pack.built('tanks');
+  return {
+    jetBurn: (tanks ? JET_BURN_SECONDS.tanks : JET_BURN_SECONDS.base) * sk.jetMul,
+    dashMax: phase ? 3 : 2,
+    dashRecharge: (phase ? 0.95 : tanks ? 1.15 : 1.65) * sk.dashCdMul,
+    beamRate: 9 * (pack.built('lens') ? 1.8 : 1) * sk.miningSpeedMul * (pack.codex.dispatches?.has('ground-link') ? 1.2 : 1),
+    hookRange: (pack.built('cable') ? 80 : 45) + sk.grappleRangeBonus,
   };
 }

@@ -1,0 +1,208 @@
+/* Suit dial. The pack, dash and weather feed share the safe-area inset of
+   .bottom-left-hud, so the shield has a fixed home even during a raid. */
+#app #shield {
+  --signal: #75f1db;
+  --screen: #171627;
+  --rim: #706877;
+  position: relative;
+  inset: auto;
+  margin: 0;
+  padding: 6px 10px 7px 7px;
+  width: 282px;
+  height: 64px;
+  display: grid;
+  grid-template-columns: 50px auto 1fr 46px;
+  grid-template-rows: 34px 12px;
+  grid-template-areas: "dial digits state reserve" "dial meter meter reserve";
+  gap: 4px 9px;
+  align-items: center;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 10px);
+  border: 0;
+  border-radius: 0;
+  color: var(--signal);
+  background: linear-gradient(104deg, var(--signal) 0 19%, var(--rim) 19% 80%, var(--screen) 80%);
+  font: 800 11px/1 var(--font-mono);
+  letter-spacing: .05em;
+  font-variant-numeric: tabular-nums;
+}
+#app #shield[hidden], .title-open #app #shield, #shield::after { display: none; }
+#shield::before {
+  content: "";
+  position: absolute;
+  inset: 1px 1px 2px 3px;
+  clip-path: inherit;
+  z-index: -1;
+  background:
+    linear-gradient(104deg, #ffffff09 21%, transparent 21%),
+    repeating-linear-gradient(130deg, #ffffff0c 0 1px, transparent 1px 4px) right / 20% 100% no-repeat,
+    linear-gradient(105deg, #262339, var(--screen) 50%);
+}
+#app #shield.low { --signal: #ff9173; --rim: #c94d42; }
+#app #shield.critical { --signal: #ff6b59; --screen: #361528; --rim: #ff735b; }
+.suit-dial { grid-area: dial; }
+.suit-dial svg, .suit-reserve svg { display: block; width: 100%; }
+.suit-wind { stroke-dashoffset: var(--wait); }
+.waiting .suit-wind, .waiting .suit-recovery { color: #ffd281; }
+.suit-digits {
+  grid-area: digits;
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  color: #fffaeb;
+  font: 900 31px/1 var(--font-sans);
+  letter-spacing: -.055em;
+}
+.suit-max { font: 700 14px/1 var(--font-mono); color: #cec9db; letter-spacing: -.04em; }
+.suit-readout { grid-area: state; text-align: right; }
+.suit-state { letter-spacing: .1em; }
+.suit-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  color: #fff6df;
+  padding-top: 4px;
+  letter-spacing: 0;
+}
+.suit-recovery svg { display: none; width: 1.15em; }
+.waiting .suit-recovery svg { display: block; }
+.suit-track {
+  grid-area: meter;
+  height: 100%;
+  position: relative;
+  margin: 0 2px;
+  background: #544d65;
+  transform: skewX(-15deg);
+  mask-image: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
+}
+.suit-trail, .suit-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transform: scaleX(var(--charge));
+  background: repeating-linear-gradient(120deg, #fff8db 0 3px, #ffcf9299 3px 5px);
+}
+.suit-fill {
+  background: var(--signal);
+  box-shadow: inset 0 2px #ffffff66, inset 0 -3px #20152545;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .suit-track.hit .suit-trail { transition: transform 450ms 220ms cubic-bezier(.2,.5,.2,1); }
+}
+.suit-reserve {
+  grid-area: reserve;
+  padding-left: 7px;
+  border-left: 1px solid #777086;
+  color: #ffd281;
+  text-align: center;
+  font-size: 10px;
+}
+.suit-cells { margin-top: 5px; white-space: nowrap; letter-spacing: -.06em; }
+#shield[data-cells="0"] .suit-reserve { color: #b2a9c5; }
+#shield[data-cells="0"] .suit-cell path + path,
+#shield[data-cells="1"] .suit-cell:last-child path + path { fill: none; }
+#shield.spent .suit-cells { color: #fff4dc; background: #a63324; }
+
+/* Reserve a lane for caption cards to the right of the gauge and hints. */
+@media (pointer: fine) and (min-width: 761px) {
+  .bottom-left-hud:has(#shield:not([hidden])) .hint { max-width: calc(max(26vw, 50vw - 300px) - 28px); }
+}
+@media (pointer: fine) and (min-width: 761px) and (max-width: 1023px) {
+  #app:has(#shield:not([hidden])) .feed { margin-inline: auto; max-width: 45vw; }
+  #app:has(#shield:not([hidden])) .feed > :not(.zone-banner) { max-width: 100%; }
+}
+@media (pointer: coarse), (max-width: 1180px) {
+  #app #shield {
+    width: 230px;
+    height: 52px;
+    padding: 4px 8px 6px 6px;
+    grid-template-columns: 41px auto 1fr 38px;
+    grid-template-rows: 28px 10px;
+    gap: 3px 6px;
+    font-size: 10px;
+  }
+  .suit-digits { font-size: 24px; }
+  .suit-max { font-size: 12px; }
+  .suit-state { letter-spacing: .04em; }
+  .suit-reserve { font-size: 9px; padding-left: 5px; }
+  .suit-cells { margin-top: 3px; letter-spacing: -.09em; }
+}
+@media (pointer: coarse), (max-width: 760px) {
+  #app:has(.encounter-hud:not([hidden])) .bottom-left-hud:has(#shield:not([hidden])) { bottom: 16px; }
+  #app:has(#shield:not([hidden])):has(.encounter-hud[hidden]) #gains { bottom: calc(154px + var(--sb)); }
+}
+/* Fit the gap to the left of FIRE/DASH or the landscape toolbelt. */
+@media (max-width: 875px), (pointer: coarse) and (max-height: 520px) {
+  #app #shield {
+    width: 196px;
+    height: 48px;
+    padding: 4px 7px 5px 6px;
+    grid-template-columns: 34px auto 1fr 33px;
+    grid-template-rows: 25px 9px;
+    gap: 3px 4px;
+    font-size: 10px;
+  }
+  .suit-digits { font-size: 21px; gap: 1px; }
+  .suit-max { font-size: 11px; }
+  .suit-state { letter-spacing: 0; }
+  .suit-reserve { border: 0; padding-left: 0; }
+  .suit-recovery { padding-top: 2px; }
+}
+@media (max-width: 385px), (max-height: 520px) and (max-width: 620px) {
+  #app #shield {
+    width: 158px;
+    grid-template-columns: auto 1fr 33px;
+    grid-template-areas: "digits state reserve" "meter meter reserve";
+  }
+  .suit-dial { display: none; }
+}
+@media (pointer: coarse) and (orientation: portrait) and (max-height: 660px) {
+  #app:has(#shield:not([hidden])) #toolbelt { right: 14px; bottom: 148px; }
+  .bottom-left-hud:has(#shield:not([hidden])) .hint {
+    max-width: calc(100vw - 164px - var(--sl) - var(--sr));
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+  #app:has(#shield:not([hidden])) #gains {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: calc(100vw - 232px);
+  }
+  #app:has(#shield:not([hidden])) #gains div { max-width: 100%; }
+  #app:has(#shield:not([hidden])) .touch-utility {
+    left: var(--sl);
+    right: var(--sr);
+    gap: 2px;
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  #app:has(#shield:not([hidden])) .touch-pill { flex: none; min-width: 44px; padding-inline: 2px; touch-action: pan-x; }
+}
+@media (pointer: coarse) and (max-height: 660px) and (max-width: 700px) {
+  /* Only the frame name and haul fit beside a full four-slot belt. */
+  #app:has(#shield:not([hidden])) #gains .kit-found span { font-size: 0; letter-spacing: 0; }
+  #app:has(#shield:not([hidden])) #gains .kit-found b { font-size: 10px; }
+  #app:has(#shield:not([hidden])) #gains svg { display: none; }
+  #app:has(#shield:not([hidden])) .caption { padding: 6px 30px 8px 10px; }
+  #app:has(#shield:not([hidden])) .caption p { font-size: 13px; line-height: 1.3; }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
+  #app:has(#shield:not([hidden])):has(.encounter-hud[hidden]) #gains { bottom: calc(134px + var(--sb)); }
+  #app:has(#shield:not([hidden])):has(.encounter-hud:not([hidden])) #gains {
+    left: calc(12px + var(--sl));
+    bottom: calc(108px + var(--sb));
+    max-width: 38vw;
+  }
+  #app:has(#shield:not([hidden])):has(.encounter-hud:not([hidden])) #styleFeed {
+    top: calc(var(--topbar-h) + var(--st) + 8px);
+    bottom: auto;
+    right: calc(12px + var(--sr));
+    max-width: 44vw;
+  }
+  #app:has(#shield:not([hidden])) #styleFeed .style-pop { padding: 3px 6px; letter-spacing: .04em; }
+}
+@media (pointer: coarse) and (orientation: landscape) and (min-height: 521px) {
+  #app:has(#shield:not([hidden])) #styleFeed { bottom: 36%; left: 0; right: 0; align-items: center; }
+}

@@ -1198,6 +1198,12 @@ Tools work on foot outdoors. The segmented dial on the back shows cooling
 reserve, or remaining cable on the hook. Watch the centre chevrons for lance
 recharge. A red X signals overheating. Teal signals Overclock.
 
+**Shield.** The lower left gauge shows charge, capacity and reserve cells.
+The trailing line shows how much damage you just took. Break contact for five
+seconds to recharge at 24 per second. Fast Relay cuts the wait to 3.5 seconds.
+A Life Cell fires automatically on shield break. Changing your skill build
+preserves the fraction of shield left.
+
 **Frontier raids.** Once you have the blaster, watch for drop pods beyond
 Kestrel. Jackals and Stalkers leap at the red circle. A Goliath fires down
 the line. All three commit to the marked spot, so a sidestep or solid cover
@@ -1313,29 +1319,48 @@ under **Deployed tech**. Neither gives back the materials.
 Press **I** to open the Command Hub directly on **Settings**. The Hub button
 opens **Skills & Suit** when skill points are available; otherwise it reopens
 the last-used tab. **U** opens Skills & Suit and **Y** opens the Galaxy Map.
-Press **1** to **6** (or L1 and R1 on a gamepad) to switch tabs, and **Esc**
+Press **1** to **4** (or L1 and R1 on a gamepad) to switch tabs, and **Esc**
 or **I** to close it.
 
-- **Skills & Suit**: the Exo-Suit Evolution Tree. Pilot XP comes from your
-  discoveries: 20 per crystal, 70 per scanned creature, 45 per cache, 90 per
-  milestone, 40 per log, 15 per zone, 80 per gear piece, 65 per upgrade, 35 per
-  gate, 50 per hull node, 75 per song and 120 for the salvaged wreck. Level 2
-  takes 180 XP and each level after that costs 70 more, up to level 15. Each
-  level grants one skill point, and there are twelve skills in three branches:
-  **Vanguard** (shields and combat), **Surveyor** (movement and thrusters) and
-  **Resonator** (visor, mining and yield). A skill unlocks only after the one
-  before it in its branch. **RESPEC SKILLS** refunds every point at once. The
-  same tab holds the suit theme, **3rd-Person View** and the suit telemetry.
+### Skills & Suit
+
+Use **U**, the controller View button, or **Pause → Skills & stats**.
+Select a skill to see its exact effect, then choose **Unlock**. With a
+keyboard or controller, move between nodes with the arrows or D-pad. Enter
+or the primary face button learns a focused skill. Activate an owned skill
+to reach its refund button.
+
+You start with one point. Level 2 takes 180 XP and each later level costs
+70 more, up to level 15. New discoveries pay 20 per crystal, 70 per biometric
+scan, 45 per cache, 90 per milestone, 40 per log, 15 per zone, 80 per gear
+piece, 65 per upgrade, 35 per gate, 50 per hull node, 75 per song and 120 for
+the salvaged wreck.
+
+Spend up to 15 points across 18 skills. Either path through a specialization
+opens its capstone. You can mix paths and refund a skill for free while every
+skill above it still has a route to the root. **Refund all** returns every
+point. The profile displays your leading specialization or a hybrid for a tie.
+
+- **Vanguard** offers damage and takedown healing or a faster recharge and
+  Mirror Guard. Time a dash at a vault Warden's impact to absorb the hit and
+  trigger Overclock.
+- **Surveyor** gives you longer jet burns and faster dash refills or stronger
+  slide jumps and Ramjet. Each airborne dash returns 12% of a tank.
+- **Resonator** improves mining speed and yield or lets you vent at 28% heat.
+  Biofeedback cools idle tools 30% faster. A new biometric discovery also
+  clears heat and triggers 3.5 seconds of Overclock.
+
+**Full stats** compares your hardware with the total after skills. Temporary
+weather and combat bonuses apply in the field. Choose a suit color or toggle
+third-person view beside the tree.
+
+### Starship, travel and settings
+
 - **Starship**: the fleet hangar for the Ibis-7, Kestrel-9 and Albatross-IV,
   with liveries, chassis perks, **Launch & Pilot** and **Board Cabin**.
-- **Galaxy Map**: the Serath system and the First Choir galaxy, with filters
-  for the choir path, economy and low conflict. Click a star to lock a route,
-  and double-click to engage warp. On a keyboard, **← / →** selects, **Enter**
-  jumps, **+ / -** zooms, **V** changes the view and **0** resets it.
 - **World & Travel**: vehicles (transit to the *Shearwater*, fly the Ibis-7,
-  drive the rover, outside view, back to Kestrel Bay), expedition tools (Field
-  Pack, Field Survey Codex, Crystal Harmonic Synth and Mission Help), fast
-  travel to each area, and the environment settings: view mode, station mood,
+  drive the rover, outside view, back to Kestrel Bay), fast travel to each
+  area, and environment settings including view mode, station mood,
   Serath weather, the living sky cycle and sun height.
 - **Settings**: *Gameplay & Controls* holds look sensitivity, stick deadzone,
   invert vertical look, controller vibration, head bob and **Marker on the next
@@ -1347,8 +1372,10 @@ or **I** to close it.
   scale, sun shadows, meadow density, the frame-rate readout, **Reset settings to
   defaults** (which keeps progress) and **Erase all saved data** (which clears
   progress, settings and Sky Run records).
-- **Controls**: a control reference for keyboard, gamepad and touch, with
-  the layout for each device.
+
+For the **Galaxy Map** press **Y**. Click a star to lock a route and double-click
+to warp. On a keyboard, **← / →** selects, **Enter** jumps, **+ / -** zooms,
+**V** changes the view and **0** resets it.
 
 Pause with **Esc** to reach the pause menu, which also lists every control and
 the quit to title option. On a gamepad, press **Menu** to open the Command Hub,

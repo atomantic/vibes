@@ -6,17 +6,16 @@ import { WeaponFx } from './weaponFx.js';
 import { traceCover } from './cover.js';
 import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
-import { GEAR, ITEMS, JET_BURN_SECONDS } from './inventory.js';
+import { GEAR, ITEMS } from './inventory.js';
 import { FRAMES, baseDamage, equipFrame, equippedFrame, frameUnlocked, recoverFrame } from './armory.js';
 import { buildFrameModel, buildFieldTool } from './frameModels.js';
 import { FrameRack } from './frameRack.js';
 import { lockerLids, dressCase } from './lockerModels.js';
-import { computeSkillMods } from './skills.js';
+import { computeSkillMods, suitVitals, suitSystems } from './skills.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
 
 const BEAM_RANGE = 15;
-const BEAM_RATE = 9; // units a second
 export const BEAM_SWEET = 0.55; // heat threshold where the mining beam runs hot
 const CHUNK = 5; // units that break off at once
 const SHATTER_RADIUS = 14.5;
@@ -57,6 +56,7 @@ export class Gear {
     this.jammed = false;
     this.shield = this.shieldMax = 100;
     this.sinceHit = 99;
+    this.cellSpent = 0;
     this._owed = 0; this._cool = 0; this._hum = 0; this._was = false; this._kick = 0; this._draw = 0; this._aimT = 0; this._fullT = 0; this._arcT = 0; this._lanceCool = 0; this._wasAds = false; this._overclockT = 0;
     this.aim = null; // { deposit | warden | raider | barrel | reach }
     this.hook = { state: 'idle', at: new THREE.Vector3(), to: new THREE.Vector3(), dir: new THREE.Vector3(), out: 0, miss: false, warden: null };
@@ -263,21 +263,24 @@ export class Gear {
   refresh() {
     const { pack, controls } = this;
     const sk = computeSkillMods(pack.codex);
+    const oldBonus = this.skillMods?.shieldBonus ?? 0;
     this.skillMods = sk;
     controls.paceMul = sk.speedMul;
     // main.js scales these two by the weather every frame, so it reads them from here.
-    this.jetBurn = (pack.built('tanks') ? JET_BURN_SECONDS.tanks : JET_BURN_SECONDS.base) * sk.jetMul;
+    const systems = suitSystems(pack, sk);
+    this.jetBurn = systems.jetBurn;
+    controls.launchMul = sk.launchMul;
     controls.jetBurn = this.jetBurn;
     controls.jetPower = (pack.built('nozzles') ? 1.3 : 1) * (sk.jetMul > 1 ? 1.12 : 1);
     const phase = pack.built('phase');
     const prevMax = controls.dashMax ?? 2;
-    controls.dashMax = phase ? 3 : 2;
+    controls.dashMax = systems.dashMax;
     if (controls.dashMax > prevMax) controls.dashCharges = Math.min(controls.dashMax, (controls.dashCharges ?? 2) + (controls.dashMax - prevMax));
     else if (controls.dashCharges > controls.dashMax) controls.dashCharges = controls.dashMax;
-    this.dashRecharge = (phase ? 0.95 : pack.built('tanks') ? 1.15 : 1.65) * sk.dashCdMul;
+    this.dashRecharge = systems.dashRecharge;
     controls.dashRecharge = this.dashRecharge;
     controls.exoPower = (pack.built('nozzles') ? 1.22 : 1) * (phase ? 1.08 : 1) * sk.speedMul;
-    this.beamRate = BEAM_RATE * (pack.built('lens') ? 1.8 : 1) * sk.miningSpeedMul * (pack.codex.dispatches?.has('ground-link') ? 1.2 : 1);
+    this.beamRate = systems.beamRate;
     this.boltDamage = baseDamage(pack.codex, sk);
     const frame = equippedFrame(pack.codex);
     if (frame !== this.frame) {
@@ -293,9 +296,17 @@ export class Gear {
       }
     }
     this.lanceUpgraded = pack.built('lance');
-    this.hookRange = (pack.built('cable') ? 80 : 45) + sk.grappleRangeBonus;
-    const max = (pack.built('weave') ? 175 : 100) + sk.shieldBonus;
-    if (max !== this.shieldMax) { this.shield += Math.max(0, max - this.shieldMax); this.shieldMax = max; this.shield = Math.min(max, this.shield); }
+    this.hookRange = systems.hookRange;
+    this.vitals = suitVitals(pack.built('weave'), sk);
+    const { max } = this.vitals;
+    if (max !== this.shieldMax) {
+      // Free skill refunds must round-trip without healing. Keep fractional
+      // charge across a respec, but still fill the new tanks on crafting Weave.
+      this.shield = sk.shieldBonus !== oldBonus
+        ? this.shield / this.shieldMax * max
+        : Math.min(max, this.shield + Math.max(0, max - this.shieldMax));
+      this.shieldMax = max;
+    }
     for (const c of this.caches) c.isOpen = pack.codex.caches.has(c.id);
     if (this.tool && !pack.has(this.tool)) {
       this.tool = null;
@@ -532,11 +543,19 @@ export class Gear {
     if (gs.timer <= 0 || prox) this._detonateGrenade();
   }
 
+  scanSurge() {
+    if (!this.skillMods?.scanSurge) return;
+    this.heat = 0;
+    this.jammed = false;
+    this._overclockT = 3.5;
+    this.on?.style?.('BIOFEEDBACK', 'OVERCLOCK · 3.5 s', 'cyan');
+  }
+
   // Active Thermal Vent (R while hot or jammed): dumps heat immediately and
   // triggers a 3.5s Overclock Surge (+40% damage & mining rate).
   thermalVent() {
     if (!this.ready || (this.tool !== 'blaster' && this.tool !== 'multitool')) return false;
-    if (this.heat < 0.42 && !this.jammed) return false;
+    if (this.heat < (this.skillMods?.ventHeat ?? 0.42) && !this.jammed) return false;
     const wasJammed = this.jammed;
     this.heat = 0;
     this.jammed = false;
@@ -619,7 +638,7 @@ export class Gear {
       else if (pressed) this._throwHook();
     }
     this._stepHook(dt, pull);
-    if (!working) this.heat = Math.max(0, this.heat - dt / 2.4 * (1 + (controls.parkourFlow || 0) * 0.12));
+    if (!working) this.heat = Math.max(0, this.heat - dt / 2.4 * (this.skillMods?.coolingMul ?? 1) * (1 + (controls.parkourFlow || 0) * 0.12));
     if (this.jammed && this.heat < 0.3) this.jammed = false;
     if (this._arcT > 0) {
       this._arcT = Math.max(0, this._arcT - dt);
@@ -644,7 +663,8 @@ export class Gear {
     this._findAim(dt);
 
     this.sinceHit += dt;
-    if (this.sinceHit > 5) this.shield = Math.min(this.shieldMax, this.shield + dt * 24 * this.skillMods.shieldRegenMul);
+    if (this.sinceHit > this.vitals.delay) this.shield = Math.min(this.shieldMax, this.shield + dt * this.vitals.regen);
+    if (this.cellSpent > 0) this.cellSpent = Math.max(0, this.cellSpent - dt);
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
     const lanceCharge = clamp(1 - this._lanceCool / (this.lanceUpgraded ? 0.62 : 0.9), 0, 1);
     const surge = this._overclockT > 0;
@@ -661,7 +681,7 @@ export class Gear {
       const reserve = speed ? 1 - this._tip.distanceTo(h.at) / this.hookRange : 1;
       this.models.grapple.userData.drive(dt, speed, reserve, false, false, h.state === 'reel', this.reducedMotion);
     }
-    const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= 0.42 || this.jammed);
+    const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= (this.skillMods?.ventHeat ?? 0.42) || this.jammed);
     this.canVent = canVent;
     const visorActive = controls.adsActive && allowed;
     this.hud.update({
@@ -673,7 +693,9 @@ export class Gear {
       recoil: clamp(this._flashTime / 0.13, 0, 1),
       lanceCharge,
       visorScan: this.visorScan || null,
-      shield: this.shield / this.shieldMax, aim: this.aim, allowed, busy: controls.tether !== null,
+      shield: this.shield / this.shieldMax, vitals: this.vitals, sinceHit: this.sinceHit,
+      cellSpent: this.cellSpent > 0, reducedMotion: this.reducedMotion,
+      aim: this.aim, allowed, paused, busy: controls.tether !== null,
       boss: allowed ? this.wardens?.activeBoss ?? null : null,
     });
   }
@@ -1493,6 +1515,18 @@ export class Gear {
   }
 
   // --- suit shield
+  takeWardenHit(damage) {
+    if (this.skillMods.mirrorGuard) return this.takeRaidHit(damage);
+    this.hurt(damage);
+    return true;
+  }
+
+  recoverDashFuel(airborne) {
+    if (!airborne || !this.controls.jetAllowed || !this.skillMods.dashFuel || this.controls.jetFuel >= 1) return false;
+    this.controls.jetFuel = Math.min(1, this.controls.jetFuel + this.skillMods.dashFuel);
+    return true;
+  }
+
   takeRaidHit(damage) {
     if (!this.controls.tryPerfectDash()) {
       this.hurt(damage);
@@ -1514,11 +1548,14 @@ export class Gear {
     if (this.shield > 0) return;
     if (this.pack.saveShield?.()) {
       this.shield = Math.ceil(this.shieldMax * 0.65);
+      this.cellSpent = 2;
+      this.hud.cellFired?.(this.shield, this.shieldMax);
       this.sound.play('craft', { gain: 0.9, pitch: 1.25 });
       this.on?.style?.('LIFE CELL', 'SHIELD RESTORED · 65%', 'cyan');
       return;
     }
     this.shield = this.shieldMax;
+    this.cellSpent = 0;
     this._letGo();
     this.wardens.calm();
     this.on.recall();
@@ -1586,6 +1623,8 @@ export class Gear {
     if (this.arc) this.arc.visible = false;
     this.fx.reset();
     this.shield = this.shieldMax;
+    this.sinceHit = 99;
+    this.cellSpent = 0;
     this.deposits.reset();
     this.wardens.reset();
     for (const b of [...this.bolts, ...this.bits]) b.life = 0;

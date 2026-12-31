@@ -12,7 +12,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./src/pack.css" />
+  <link rel="stylesheet" href="./src/vitals.css" />
   <link rel="stylesheet" href="./src/swap.css" />
+  <link rel="stylesheet" href="./src/pilot.css" />
   <link rel="stylesheet" href="./src/receiver.css" />
   <script type="importmap">
   {
@@ -180,11 +182,20 @@
     </div>
 
 
+    <div id="pilotGain" role="status" aria-live="polite" hidden>
+      <div class="gain-wings" aria-hidden="true"><i></i><span id="gainLevel"></span><i></i></div>
+      <div class="gain-copy">
+        <strong id="gainName"></strong>
+        <span id="gainDetail"></span>
+        <div class="pilot-xp"><i id="gainFill"></i></div>
+      </div>
+    </div>
+
     <aside id="panel" class="panel cmd-hub overlay-backdrop" role="dialog" aria-modal="true" aria-label="Command Hub" hidden>
       <div class="hub-shell overlay-card">
         <header class="hub-head overlay-head">
           <div class="hub-brand">
-            <div class="hub-kicker">SOLIS OS // EXO-SUIT COMMAND</div>
+            <div class="hub-kicker">KESTREL &nbsp; / &nbsp; COMMAND HUB</div>
             <div class="hub-pilot-row">
               <strong id="hubRankTitle">Cadet Surveyor</strong>
               <span id="hubLevelPill" class="hub-pill">LVL 1</span>
@@ -222,28 +233,53 @@
         <div id="hubBody" class="hub-body scroll-fade" role="tabpanel" aria-labelledby="hubTabSkills" tabindex="0">
           <!-- TAB 1: CHARACTER DEVELOPMENT, SKILL TREE & EXO-SUIT LOADOUT -->
           <section class="hub-pane" data-hub-pane="skills">
-            <div class="hub-skills-layout">
-              <div class="hub-skills-main">
-                <div class="hub-xp-card">
-                  <div class="hub-xp-top">
-                    <div>
-                      <div class="hub-sec-kicker">EXO-SUIT EVOLUTION TREE</div>
-                      <p class="hub-xp-sub">Earn XP from biometric Visor scans, crystal surveys, salvage pods &amp; milestones.</p>
-                    </div>
-                    <div class="hub-xp-actions">
-                      <span id="hubXpText" class="hub-xp-num">0 / 180 XP</span>
-                      <button id="respecSkillsBtn" class="btn hub-respec-btn" type="button">RESPEC SKILLS</button>
-                    </div>
-                  </div>
-                  <div class="hub-xp-bar"><i id="hubXpFill" style="width:0%"></i></div>
+            <div class="pilot-layout">
+              <div class="pilot-board">
+                <div class="pilot-budget">
+                  <b id="pilotBudget"></b><span id="pilotSpent"></span>
+                  <span class="pilot-earn">Earn XP from scans, crystals, gear &amp; milestones.</span>
+                  <button id="pilotStatsSwitch" type="button" aria-expanded="false" aria-controls="pilotStats">Full stats</button>
+                  <button id="respecSkillsBtn" type="button">Refund all</button>
                 </div>
-                <div id="skillFeedback" class="skill-feedback" role="status" aria-live="polite" hidden></div>
+                <div id="pilotStats" hidden></div>
+                <div id="pilotBranches" role="group" aria-label="Specialization">
+                  <button type="button" data-branch="vanguard">Vanguard</button>
+                  <button type="button" data-branch="surveyor">Surveyor</button>
+                  <button type="button" data-branch="resonator">Resonator</button>
+                </div>
                 <div id="skillTreeGrid" class="skill-tree-grid"></div>
+                <div id="skillInspector" class="pilot-inspector">
+                  <div id="skillInsignia"></div>
+                  <div class="pilot-description">
+                    <small id="skillPath"></small>
+                    <h2 id="skillName"></h2>
+                    <p id="skillEffect"></p>
+                  </div>
+                  <div class="pilot-changes">
+                    <small id="skillDeltaLabel"></small>
+                    <dl id="skillDelta"></dl>
+                  </div>
+                  <div class="pilot-decision">
+                    <button id="skillAction" type="button"></button>
+                    <span id="skillReason"></span>
+                  </div>
+                  <div id="skillFeedback" role="status" aria-live="polite" hidden></div>
+                </div>
               </div>
-
-              <div class="hub-suit-side">
-                <div class="hub-card">
-                  <div class="hub-sec-kicker">EXO-SUIT RIG &amp; CAMERA</div>
+              <aside class="pilot-dossier" aria-label="Pilot and equipment">
+                <div class="pilot-art">
+                  <div class="pilot-stamp"><span>LEVEL</span><b id="pilotLevel"></b></div>
+                </div>
+                <div class="pilot-record">
+                  <h2 id="pilotRank"></h2>
+                  <div class="pilot-progress"><strong id="hubXpText"></strong><span id="pilotNext"></span></div>
+                  <div class="pilot-xp"><i id="hubXpFill"></i></div>
+                </div>
+                <div class="pilot-numbers">
+                  <h3>Suit stats <small>Base loadout</small></h3>
+                  <dl id="suitStatsGrid"></dl>
+                </div>
+                <div class="pilot-rig">
                   <label class="row">
                     <span>Exo-Suit Theme</span>
                     <select id="suitTheme">
@@ -259,11 +295,7 @@
                     <input id="thirdPerson" type="checkbox" /><span>3rd-Person View <span class="keys-only">(V)</span><span class="pad-only">(R3)</span></span>
                   </label>
                 </div>
-                <div class="hub-card">
-                  <div class="hub-sec-kicker">ACTIVE SUIT TELEMETRY</div>
-                  <div id="suitStatsGrid" class="suit-stats-grid"></div>
-                </div>
-              </div>
+              </aside>
             </div>
           </section>
 
@@ -534,7 +566,7 @@
         </div>
 
         <footer class="hub-foot">
-          <span class="keys-only">Click tabs or press <kbd>1</kbd>–<kbd>4</kbd> · <kbd>Esc</kbd> or <kbd>I</kbd> to close Command Hub</span>
+          <span class="keys-only"><kbd>1</kbd>–<kbd>4</kbd> Tabs &nbsp; <kbd>↑↓←→</kbd> Browse &nbsp; <kbd>Enter</kbd> Select &nbsp; <kbd>Esc</kbd> Close</span>
           <span class="pad-only" id="hubFootPad">L1 / R1 Switch Tabs · × Select / Unlock · ○ / Options / Create Resume</span>
           <button id="hubPauseMenuBtn" class="hub-foot-btn" type="button">PAUSE &amp; TITLE MENU</button>
           <span id="hubScrollHint" class="hub-scroll-hint" aria-hidden="true" hidden>
@@ -765,7 +797,6 @@
       <div class="boss-head"><span>WARDEN OVERLORD · SOVEREIGN VAULT</span><b class="boss-hp">260 / 260</b></div>
       <div class="boss-track" aria-hidden="true"><i class="boss-fill"></i></div>
     </div>
-    <div id="shield" class="shield" role="progressbar" aria-label="Suit shield" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden><i aria-hidden="true"></i><span aria-hidden="true">SHIELD</span></div>
     <div id="combatStatusLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="gains" class="gains" aria-hidden="true"></div>
     <div id="toolbelt" class="toolbelt" role="toolbar" aria-label="Field kit" hidden></div>
@@ -805,6 +836,7 @@
       <div id="hud" class="hud" hidden></div>
       <div id="status" class="sr-only" role="status" aria-live="polite"></div>
       <div id="hint" class="hint">Click to explore · WASD + mouse · E interact · Q radar · ? help · K codex</div>
+      <div id="shield" class="shield" role="progressbar" aria-label="Suit shield" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden><i aria-hidden="true"></i><span aria-hidden="true">SHIELD</span></div>
     </div>
 
     <div id="joystick" class="joystick" hidden><div class="knob"></div></div>

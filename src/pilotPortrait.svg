@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340">
+  <title>Kestrel pilot at dusk on Serath</title>
+  <style>
+    /* Fragment selectors repaint the enamel while preserving the visor reflection. */
+    #vanguard:target ~ g { --enamel: #524461; --rim: #382e49; --band: #ff5c6d; --shadow: #9b334c; }
+    #solar:target ~ g { --enamel: #f9edcf; --rim: #ae96a3; --band: #ffbb47; --shadow: #b86b41; }
+    #aurora:target ~ g { --enamel: #483963; --rim: #2f2544; --band: #f68cde; --shadow: #974a9b; }
+    #nomad:target ~ g { --enamel: #e6c3a5; --rim: #b88e80; --band: #db633d; --shadow: #933f3b; }
+    .enamel { fill: var(--enamel,#fff4dd); }
+    .rim { fill: var(--rim,#a09ab1); }
+    .band { fill: var(--band,#40daca); }
+    .shade { fill: var(--shadow,#257f8d); }
+  </style>
+  <g id="vanguard"/><g id="solar"/><g id="aurora"/><g id="nomad"/>
+  <defs>
+    <pattern id="tone" width="7" height="7" patternUnits="userSpaceOnUse">
+      <path fill="#171627" d="M0 1.5V0h1.5Q1.5 1.5 0 1.5M5.5 0H7v1.5Q5.5 1.5 5.5 0M0 5.5V7h1.5Q1.5 5.5 0 5.5M5.5 7H7V5.5Q5.5 5.5 5.5 7"/>
+      <circle cx="3.5" cy="3.5" r="1.5" fill="#171627"/>
+    </pattern>
+    <linearGradient id="sky" x1=".45" y1="0" x2=".56" y2=".8">
+      <stop stop-color="#171633"/>
+      <stop offset=".38" stop-color="#12597c"/>
+      <stop offset=".61" stop-color="#19dfdc"/>
+      <stop offset=".78" stop-color="#a5fff7"/>
+      <stop offset=".91" stop-color="#ffda8c"/>
+      <stop offset="1" stop-color="#ff7146"/>
+    </linearGradient>
+    <clipPath id="glass">
+      <path d="M143 110Q215 62 294 64C311 84 316 117 305 143Q278 149 241 172L190 182Q152 171 143 110"/>
+    </clipPath>
+  </defs>
+  <g fill="#171627" stroke="#171627" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Radio whip and the loose ends of the neck seal. -->
+    <path d="M62 125 26 17" stroke="#fff4dd" stroke-width="7"/>
+    <path d="M62 125 26 17M52 115 31 51" stroke-width="3"/>
+    <path d="m51 99-6-20m5-3 3 8" fill="none" stroke="#58d8cb" stroke-width="3"/>
+    <path d="m61 133-13-35 8-3 15 36z" fill="#45eee0"/>
+    <path d="m25 31-5-14 7-3 5 14z" fill="#ff6536" stroke-width="2.5"/>
+    <path fill="#e24538" d="M115 210C55 207 62 151 0 130L-4 158Q20 162 31 182L8 172C26 186 31 219 116 230Z"/>
+    <path fill="#ff973f" stroke="none" d="M0 135Q22 140 48 177L20 153 33 170Q13 154 0 154Z"/>
+    <path stroke-width="2" d="M7 146Q43 170 58 198L39 180"/>
+    <path fill="#ff8035" d="M102 213C56 175 35 205-8 188V242Q19 238 49 220L21 243Q75 220 102 232Z"/>
+    <path fill="#ffcb64" stroke="none" d="M0 193Q16 201 50 199L26 206 38 207 0 209Z"/>
+    <path fill="#933344" stroke="none" d="M0 226C22 230 58 194 96 216L39 224 50 215Q15 235 0 238Z"/>
+
+    <!-- Field jacket and the far pauldron. -->
+    <path fill="#3c3652" d="M16 345 30 276 103 233 221 219 289 256 322 291 344 346Z"/>
+    <path class="enamel" d="m243 247 37 1 52 32 13 36v30h-26l-17-41-54-33Z"/>
+    <path fill="#8888a4" stroke="none" d="m263 255 30 12 38 33 7 23-34-31-20-5Z"/>
+    <path class="band" d="m298 305 12-8 33 32v17h-27Z"/>
+    <path d="M216 236 261 246 307 313 276 305 277 335 163 342 143 258Z"/>
+    <path fill="#188c96" d="M151 284Q209 311 284 306L304 343H144Z"/>
+    <path fill="#58edd7" stroke="none" d="M181 311 260 319 284 316 292 332 257 326 201 327Z"/>
+    <path fill="url(#tone)" stroke="none" d="m175 311 81 12 28-2 9 19H156Z"/>
+    <path fill="#777794" d="M165 290 208 305 228 346H174Z"/>
+    <path class="enamel" stroke-width="2" d="m233 322 19-7 11 14-2 15h-24Z"/>
+    <path fill="#ff9346" stroke-width="2" d="m241 326 10-4 6 8-2 9h-12Z"/>
+
+    <!-- Windward folds, ink pools and a warm rim of reflected sand. -->
+    <path fill="#ab343f" d="M85 171Q159 173 240 201L274 232 277 251 299 271 293 277 307 307Q256 318 217 294L182 305 66 272 54 239 67 219 64 203Z"/>
+    <path fill="#f65930" d="M57 227 78 207 99 203Q169 212 207 246L237 249 265 236 276 255 289 267 236 279 216 272 211 285 111 262Z"/>
+    <path fill="#ff9840" stroke="none" d="m63 227 24-17 51 11 51 24-71-20-22 5 24 16-46-19zm151 40 39-6 18-10-8-9-20 12-26 1-38-8Z"/>
+    <path stroke-width="2" d="m82 186 16 22 54 15 61 29 29-1 22-13-9-21zm52 62q19 14 64 21l-48-15zm70 35 28 9 40-5-13 9 35 5-14 2 9 5-21 1-36-6Z"/>
+    <path fill="#ff7435" stroke="none" d="m225 285 42-6 19-8 8 13-16-1-25 6Z"/>
+
+    <!-- The shell. -->
+    <path d="M71 180 54 163 51 116 60 86C80 26 120 6 185 5Q264 5 302 65L313 92 313 151 286 200 265 230 227 240 146 209 97 201Z" stroke-width="7"/>
+    <path class="rim" d="m61 154-14-3-8-45 9-16 26-9 14 60Z"/>
+    <path class="band" d="m44 108 12-3 4 33-12-1Z"/>
+    <path class="enamel" d="M54 99C68 40 112 5 179 5Q259 3 301 61C236 62 183 83 128 118Z"/>
+    <path class="rim" stroke="none" d="M58 96Q78 26 147 13 105 36 101 60L123 47Q111 64 113 77L155 73 180 57 217 55 169 85 127 115Z"/>
+    <path fill="url(#tone)" stroke="none" d="M60 91Q82 35 117 30L97 56 106 58 98 87 120 100Z"/>
+    <path fill="#fffef5" stroke="none" d="M133 32Q174 8 223 16L201 17 235 24 157 24Z"/>
+    <path class="band" stroke-width="2.2" d="M110 24Q142 6 173 6 123 34 127 100L83 98Q86 48 135 15Z"/>
+    <path class="shade" stroke="none" d="M86 93 102 56 100 68 117 52 109 85 122 80 124 95Z"/>
+    <path fill="#affff0" stroke="none" d="M124 50Q135 21 165 8L148 11Z"/>
+    <path d="M122 20Q65 62 75 98M184 7Q131 38 133 98M150 56 161 45 199 42 205 38 240 35 254 41M214 15 226 22 238 23" fill="none" stroke-width="1.8"/>
+    <path d="m135 25-6 4m2 1-6 4m2 1-6 5m2 0-6 6m1 1-5 5M185 14l-9 4M97 47 87 57m8-1-8 8m6 1-7 7" stroke-width="1.1"/>
+    <path d="m182 52 17-3-5 7-15 3Zm20-3 10-2-4 6-11 2Z" stroke="none"/>
+    <circle cx="146" cy="62" r="2" stroke="none"/>
+    <path fill="#ff7338" stroke-width="2" d="M260 26Q282 39 293 54L273 53 254 34Z"/>
+    <path class="rim" stroke-width="4" d="M100 101Q181 48 294 49L311 64 298 76Q212 73 136 127Z"/>
+    <path class="enamel" stroke-width="2" d="M105 96Q189 41 293 48L303 57C236 56 172 82 121 115Z"/>
+    <path d="m155 77 18-10M192 66l21-7M251 56l22-2" fill="none" stroke-width="2"/>
+
+    <!-- Varrel, its rings and the mesas, caught in the smoked faceplate. -->
+    <g clip-path="url(#glass)" stroke="none">
+      <path fill="url(#sky)" d="M130 56H320V190H130Z"/>
+      <circle fill="#ffe8b4" cx="259" cy="109" r="25"/>
+      <path fill="#ffc156" d="M236 119Q263 119 284 100A25 25 0 0 1 236 119"/>
+      <path fill="#318797" d="M214 136Q294 90 311 74 280 106 214 136"/>
+      <path fill="#fffbcc" d="M193 145Q279 104 310 76C308 82 260 121 193 145"/>
+      <circle fill="#fff8d8" cx="225" cy="108" r="5"/>
+      <path fill="#ef7353" d="m161 169 22-28 13-1 6-8 16 2 11 12 18-3 7-16 3-4 6 2 4 12 14-9 14-2 4-13 15-5 8 82H170Z"/>
+      <path fill="#623450" d="m176 146 31-3 4-18 12-2 5 22 13 10 33-19 10-2 4-15 10-4 2 10 15 3-7 56-130 9Z"/>
+      <path d="m145 141 40-9 11-17 1 18 14 22 4 2 8-3 9 5 26-6 23-15 22-6 22-15-8 67-144 7Z"/>
+      <path fill="url(#tone)" opacity=".4" d="M140 85 217 76 198 111 200 165 169 176Z"/>
+      <path fill="#0e253e" d="M140 116Q205 77 274 67L224 90 190 118 178 137 187 164 172 168Z"/>
+      <path fill="#36cddb" d="M148 114 186 94 169 119 175 144 198 175 171 165Z"/>
+      <path fill="#ecfff0" d="M149 113 177 100 165 116 168 127 155 121ZM263 68 294 63 301 75 302 91 291 72ZM305 99 317 113 304 140 298 138 307 118Z"/>
+      <path fill="#a5fff7" d="m175 127 2-13 16-16-7 20Zm12-4 5-12 7-4-4 11ZM205 92l10-6-3 8-10 6Z"/>
+      <path fill="#ff9c5e" d="M210 144 211 125 219 124 220 128 215 129 216 135 214 135 214 146ZM286 133 288 119 294 117 294 123 290 125 290 130ZM172 158 200 166 195 167 223 174 205 176ZM243 167 255 159 251 159 270 149 251 156 236 160Z"/>
+      <path fill="#efffff" d="m207 105 3 1 1 5 1-5 4-1-4-1-1-4-1 4Zm15-15 2-1-1 3Zm6-4 2-1-2 4Zm47-9 2-1-1 3Z"/>
+      <path d="M169 154Q207 193 303 140" stroke="#6efff2" stroke-width="3" fill="none"/>
+    </g>
+    <path fill="none" stroke="#ffe7c5" stroke-width="1.7" d="M151 100Q224 58 292 62L302 76"/>
+    <path fill="#fff" stroke="none" d="m274 70 16-2-2-12 6 11 14-1-13 4 5 15-9-14Z"/>
+
+    <!-- Lower shell, breather filters and chin grille. -->
+    <path fill="#9993ab" d="m117 118 25-11 13 38 29 28 27 7 8 32-31 6-53-15-36-31Z"/>
+    <path class="enamel" stroke-width="2" d="m122 119 18-7 14 39 32 27 22 6-37 15-41-31Z"/>
+    <path fill="url(#tone)" stroke="none" d="m121 137 52 58 23 18-61-16Z"/>
+    <path class="enamel" d="m272 162 37-19-9 35-10 8-22-6Z"/>
+    <path d="M286 160 306 151 300 166 293 176Z" fill="#827d99" stroke="none"/>
+    <path d="m293 161 6-4m-5 8 3-2" fill="none" stroke-width="2"/>
+    <path d="m137 168 17 15-4 5-16-13Zm10 17-9-8m17 9 5 6" fill="none" stroke-width="2.2"/>
+    <path fill="#51455f" d="m201 179 32-5 15-15 26-4 16 19-9 35-19 16-38 4-41-19Z"/>
+    <path fill="#221f35" stroke-width="2" d="m232 178 18-17 22-3 10 12-5 25-40 11Z"/>
+    <path fill="none" stroke="#a5a2b2" stroke-width="4" d="m242 180 32-7m-29 14 27-6m-24 13 22-5"/>
+    <path fill="#ff8938" d="m188 182 21-4 14 11 1 16-15 10-19-3-9-13Z"/>
+    <ellipse cx="207" cy="195" rx="10" ry="13" transform="rotate(-20 207 195)" fill="#55435b" stroke-width="3"/>
+    <path d="m202 192 8 6m-9-10 11 7m-9 2 5 5" fill="none" stroke-width="2"/>
+    <path class="band" d="m202 218 20-6 14 3 33-8 12-10 6 3-13 24-35 13-16-2Z"/>
+    <path fill="#bffbea" stroke="none" d="m230 219 11 1 32-11-5 8-28 9Z"/>
+    <path class="shade" stroke="none" d="m213 218 15 2 10 14-15-2Z"/>
+
+    <!-- Comms pod with a machined ring and recessed safety stud. -->
+    <g transform="translate(101 137) rotate(-19) scale(.92 1)">
+      <circle r="53" stroke-width="6"/>
+      <path d="m-49-24 22-21 34-8 33 14 13 25-3 31-24 27-33 5-30-11-15-25Z" class="enamel"/>
+      <path fill="#87859e" stroke="none" d="m-46-20 11-8 5 29 27 25 46-7-17 21-34 5-26-9-13-23Z"/>
+      <circle r="36" fill="#413953"/>
+      <circle r="27" class="band"/>
+      <path d="M-25-13A28 28 0 0 1 16-23" fill="none" stroke="#cdffe5" stroke-width="5"/>
+      <circle r="16"/>
+      <circle r="8" fill="#ff7d31" stroke="none"/>
+      <path d="M-45-9V9M43-8V8M-9-43H8M-8 42H8" fill="none" stroke-width="3.5"/>
+      <path d="M-32-32l4 4M32 32l-4-4m4-4 3 3M30-27l3-3m-63 57-3 3" fill="none" stroke-width="2"/>
+    </g>
+
+    <!-- Near shoulder. -->
+    <path d="M-4 344 0 301 44 258 85 240 144 251 192 305 192 344Z"/>
+    <path class="enamel" d="M-6 333 8 298Q32 263 71 249L101 242 147 256 174 293 178 324 134 344H-6Z"/>
+    <path class="rim" stroke="none" d="m16 337 27-47 45-22-12 24 33 13 48-9-14-19 14 11 13 30-14 20Z"/>
+    <path fill="url(#tone)" stroke="none" d="m40 337 56-42 57 0 12 19-36 24Z"/>
+    <path d="M2 327Q50 252 107 257L145 268M112 255l15 4m6 2 6 2m-45 15 23 12 11-12 19 5m-37 35 42-12 3 6-46 19Z" fill="none" stroke-width="2.5"/>
+    <path class="band" d="M-5 333Q35 286 98 285L121 314 94 343H-6Z"/>
+    <path class="shade" stroke="none" d="M0 340Q45 305 93 301L116 314 92 340Z"/>
+    <path class="enamel" stroke="none" d="m51 322 20-7 6 6-8 9Zm23-8 6-8 8 4-5 9Zm14 5 3-9 16-1Z"/>
+    <path d="m144 343 38-20-6-21 27 19 6 23Z" fill="#413953"/>
+    <path d="m169 341 16-10 6 9" fill="none" stroke="#ff8f43" stroke-width="6"/>
+  </g>
+</svg>

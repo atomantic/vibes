@@ -27,7 +27,7 @@ npm run check         # JS syntax/imports/exports, JSON/HTML, CSS, Python, shell
 npm run verify:site   # build _site/, verify referenced assets & stamped sw.js (no Chrome)
 npm test              # unit tests (Node + Python) + full playthrough in headless Chrome
 npm run test:unit     # Node + Python unit tests only (no Chrome)
-npm run test:e2e      # all six headless Chrome suites, no unit tests
+npm run test:e2e      # all eight headless Chrome suites, no unit tests
 npm run test:headed   # the playthrough in a visible window
 ```
 
@@ -208,6 +208,7 @@ src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
 src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
 src/shipHull.js   baked rigid shuttle airframe surface columns for walking under and landing on wings
 src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
+src/pilot.js      branching skill inspector, pilot statistics and level-up feedback with pilot.css
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets

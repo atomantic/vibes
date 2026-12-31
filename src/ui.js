@@ -6,12 +6,13 @@ import { getContextualNote } from './missions.js';
 import { bindTabs, trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
 import { createOverlayRegistry, MODAL_CLOSE_GLYPHS } from './overlayRegistry.js';
 import { isTouch, keyText, padText } from './touchText.js';
-import { BLASTER_DAMAGE, JET_BURN_SECONDS, UPGRADES } from './inventory.js';
+import { UPGRADES } from './inventory.js';
 import { CACHES } from './gearSites.js';
 import { BUILD_GLYPHS, PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
 import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
-import { SKILL_BRANCHES, SKILLS, computePilotProgress, skillState, computeSkillMods } from './skills.js';
+import { computePilotProgress } from './skills.js';
+import { renderPilot, PilotGains } from './pilot.js';
 import {
   MENU_LABELS,
   getHelpControlRows,
@@ -505,6 +506,7 @@ export class UI {
         this.settings[key] = v;
         this._refreshOutput(key);
         if (VISUAL_PRESET_KEYS.includes(key)) this._syncVisualPreset();
+        if (key === 'suitTheme') this._syncSuit();
         handlers.onChange(key, v);
       });
     }
@@ -556,6 +558,7 @@ export class UI {
     this.outsideHint = this.$('outsideViewHint');
     this._outsideState = null;
     this.skillFeedback = this.$('skillFeedback');
+    this.pilotGains = new PilotGains(this);
     this._skillRejectTimer = null;
     this.outsideBtn?.addEventListener('click', (e) => {
       if (e.detail > 0) this.outsideBtn.blur();
@@ -720,6 +723,16 @@ export class UI {
       if (codexTabsEl) this._scrollFadeRO.observe(codexTabsEl);
       if (this.codexBody) this._scrollFadeRO.observe(this.codexBody);
     }
+    this.$('skillTreeGrid')?.parentElement?.addEventListener('keydown', e => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+    });
+    const pilotDown = (e) => {
+      if (e.key === 'ArrowDown' && this.stepPilot?.(e.currentTarget, 0, 1)) e.preventDefault();
+    };
+    this.$('hubTabSkills')?.addEventListener('keydown', pilotDown);
+    this.$('skillAction')?.addEventListener('keydown', e => {
+      if (e.key === 'ArrowUp' && this.stepPilot?.(e.currentTarget, 0, -1)) e.preventDefault();
+    });
     this.$('respecSkillsBtn')?.addEventListener('click', () => this.handlers.onRespecSkills?.());
     this.$('hubPauseMenuBtn')?.addEventListener('click', () => {
       this.togglePanel(false);
@@ -2562,6 +2575,12 @@ export class UI {
     }
   }
 
+  announceSkillChange(text) {
+    this.showSkillFeedback(text);
+    clearTimeout(this._skillMessageTimer);
+    this._skillMessageTimer = setTimeout(() => this.clearSkillFeedback(), 2300);
+  }
+
   showSkillFeedback(message, { skillId = '' } = {}) {
     if (this.skillFeedback) {
       const text = message ? String(message) : '';
@@ -2577,6 +2596,8 @@ export class UI {
     const nodes = Array.from(grid.querySelectorAll('.skill-node'));
     for (const el of nodes) el.classList.remove('is-rejected');
     if (!skillId) return;
+    clearTimeout(this._skillMessageTimer);
+    this._skillMessageTimer = setTimeout(() => this.clearSkillFeedback(), 2300);
     const target = nodes.find((el) => el.dataset?.skillId === skillId);
     if (!target) return;
     void target.offsetWidth;
@@ -2588,6 +2609,7 @@ export class UI {
   }
 
   clearSkillFeedback() {
+    clearTimeout(this._skillMessageTimer);
     if (this._skillRejectTimer) {
       clearTimeout(this._skillRejectTimer);
       this._skillRejectTimer = null;
@@ -2635,7 +2657,19 @@ export class UI {
     }
   }
 
+  _syncSuit() {
+    const cur = this.settings.suitTheme || 'kestrel';
+    const app = this.$('app');
+    if (app) app.dataset.suit = cur;
+    for (const swatch of this.$('suitSwatches')?.children ?? []) {
+      const selected = swatch.dataset.suitPreset === cur;
+      swatch.classList.toggle('active', selected);
+      swatch.setAttribute('aria-pressed', String(selected));
+    }
+  }
+
   sync() {
+    this._syncSuit();
     for (const [key, el] of Object.entries(this.inputs)) {
       if (el.type === 'checkbox') el.checked = !!this.settings[key];
       else el.value = String(this.settings[key]);
@@ -3011,6 +3045,7 @@ export class UI {
       const glyph = this.$(id);
       if (glyph) glyph.textContent = g[button];
     }
+    this.pilotKey = g.View;
     const bL = this.$('hubBumperL');
     const bR = this.$('hubBumperR');
     if (bL) bL.textContent = g.LB;
@@ -3026,20 +3061,17 @@ export class UI {
   _renderHub(codex, { pack }) {
     if (!codex) return;
     const prog = computePilotProgress(codex);
-    const mods = computeSkillMods(codex);
     const rankEl = this.$('hubRankTitle');
     const lvlEl = this.$('hubLevelPill');
     const spEl = this.$('hubSpPill');
     const spTop = this.$('skillsSpBadge');
-    const xpTxt = this.$('hubXpText');
-    const xpFill = this.$('hubXpFill');
     const respecBtn = this.$('respecSkillsBtn');
 
     if (rankEl) rankEl.textContent = prog.rank;
     if (lvlEl) lvlEl.textContent = `LVL ${prog.level}`;
     const ptUnit = prog.availablePoints === 1 ? 'Skill Pt' : 'Skill Pts';
     if (spEl) {
-      spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} ${ptUnit} Ready` : `${prog.spentPoints}/${SKILLS.length} SKILLS`;
+      spEl.textContent = prog.availablePoints > 0 ? `${prog.availablePoints} ${ptUnit} Ready` : `${prog.spentPoints}/${prog.totalPoints} SPENT`;
       spEl.classList.toggle('sp', prog.availablePoints > 0);
     }
     this._availableSkillPoints = prog.availablePoints;
@@ -3055,39 +3087,11 @@ export class UI {
       badge.hidden = hideSp;
       badge.textContent = text;
     }
-    if (xpTxt) xpTxt.textContent = `${prog.xpInLevel} / ${prog.xpForNext} XP (${prog.xp} TOTAL)`;
-    if (xpFill) xpFill.style.width = `${Math.min(100, Math.round((prog.xpInLevel / Math.max(1, prog.xpForNext)) * 100))}%`;
+    // Keep the always-visible point badges live without rebuilding an entire
+    // hidden skill tree and hangar on every discovery.
+    if (this.panel?.hidden) return;
     if (respecBtn) respecBtn.disabled = prog.spentPoints === 0;
-
-    // Render 3-Branch Interactive Skill Tree
-    const grid = this.$('skillTreeGrid');
-    if (grid) {
-      grid.innerHTML = SKILL_BRANCHES.map((br) => {
-        const nodes = SKILLS.filter((s) => s.branch === br.id).map((s) => {
-          const st = skillState(codex, s.id);
-          const badge = st === 'unlocked' ? 'ACTIVE' : st === 'available' ? 'UNLOCK · 1 PT' : st === 'need-sp' ? 'NEED 1 PT' : `REQUIRES TIER ${s.tier - 1}`;
-          const badgeAria = st === 'unlocked'
-            ? 'Skill unlocked'
-            : st === 'available'
-              ? 'Unlock for 1 skill point'
-              : st === 'need-sp'
-                ? 'Requires 1 skill point'
-                : `Requires Tier ${s.tier - 1} skill in ${br.name}`;
-          return `<button type="button" class="skill-node ${st}" data-skill-id="${s.id}" ${st === 'locked' || st === 'need-sp' ? 'aria-disabled="true"' : ''}>
-            <div class="sn-top"><span class="sn-name">${s.name}</span><span class="sn-badge" aria-label="${badgeAria}">${badge}</span></div>
-            <div class="sn-short">${s.short}</div>
-            <div class="sn-desc">${s.desc}</div>
-          </button>`;
-        }).join('');
-        return `<div class="skill-branch" style="--branch-color:${br.color}">
-          <div class="sb-head"><div><div class="sb-title">${br.icon} ${br.name}</div><div class="sb-sub">${br.subtitle}</div></div></div>
-          <div class="skill-nodes">${nodes}</div>
-        </div>`;
-      }).join('');
-      grid.querySelectorAll('.skill-node').forEach((btn) => {
-        btn.addEventListener('click', () => this.handlers.onUnlockSkill?.(btn.dataset.skillId));
-      });
-    }
+    renderPilot(this, pack, prog);
 
     // Render Suit Theme Swatch Cards
     const sw = this.$('suitSwatches');
@@ -3113,31 +3117,6 @@ export class UI {
       });
     }
 
-    // Render Live Suit Telemetry Stats
-    const stBox = this.$('suitStatsGrid');
-    if (stBox) {
-      const maxShield = (pack?.built('weave') ? 175 : 100) + mods.shieldBonus;
-      const pacePct = Math.round(mods.speedMul * 100);
-      const jetPct = Math.round((pack?.built('tanks') ? JET_BURN_SECONDS.tanks / JET_BURN_SECONDS.base : 1) * 100 * mods.jetMul);
-      const blastPct = Math.round((pack?.built('coil') ? BLASTER_DAMAGE.coil / BLASTER_DAMAGE.base : 1) * 100 * mods.blasterDmgMul);
-      const visorPct = Math.round(mods.visorSpeedMul * 100);
-      const yieldPct = Math.round(mods.yieldMul * 100);
-      const rows = [
-        ['MAX SUIT SHIELD', `${maxShield} HP`, Math.min(100, (maxShield / 210) * 100)],
-        ['EXO-SERVOS PACE', `${pacePct}%`, Math.min(100, pacePct / 1.3)],
-        ['JETPACK ENDURANCE', `${jetPct}%`, Math.min(100, jetPct / 2.0)],
-        ['BLASTER OUTPUT', `${blastPct}%`, Math.min(100, blastPct / 2.0)],
-        ['ANALYSIS VISOR', `${visorPct}%`, Math.min(100, visorPct / 1.5)],
-        ['RESOURCE YIELD', `${yieldPct}%`, Math.min(100, yieldPct / 1.5)],
-      ];
-      stBox.innerHTML = rows.map(([l, v, pct]) => `
-        <div class="suit-stat-row">
-          <span class="suit-stat-lbl">${l}</span>
-          <span class="suit-stat-val">${v}</span>
-          <span class="suit-stat-bar"><i style="width:${Math.round(pct)}%"></i></span>
-        </div>
-      `).join('');
-    }
     this.renderStarshipHangar();
   }
 
@@ -3148,6 +3127,10 @@ export class UI {
     const wasOpen = !this.panel.hidden;
     this._setModal(this.panel, open, { initial: this.panel.querySelector('.hub-tab.active') });
     if (open) {
+      if (!wasOpen) {
+        this._pilotPinned = false;
+        this._pilotStatsOpen = false;
+      }
       this.handlers.onRefreshHub?.();
       this._scrollActiveHubTab({ instant: !wasOpen });
       this._syncHubBodyFade();

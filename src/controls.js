@@ -1472,7 +1472,7 @@ export class Controls {
           // Slide-Jump: convert slide speed into a boosted low-G forward leap
           this.sliding = false;
           this.touchSlideActive = false;
-          const launchSpd = Math.min(18.5 * exoPower, Math.max(Math.hypot(this.vel.x, this.vel.z) + 3.2, 12.5 * exoPower));
+          const launchSpd = (this.launchMul ?? 1) * Math.min(18.5 * exoPower, Math.max(Math.hypot(this.vel.x, this.vel.z) + 3.2, 12.5 * exoPower));
           this.vel.x = this.slideDirX * launchSpd;
           this.vel.z = this.slideDirZ * launchSpd;
           this.vy = 6.2;

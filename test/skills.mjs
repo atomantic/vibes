@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { registerThreeLoader } from './helpers.mjs';
 import { Codex } from '../src/codex.js';
-import { BLASTER_DAMAGE, JET_BURN_SECONDS } from '../src/inventory.js';
+import { pilotStats, PilotGains } from '../src/pilot.js';
+import { Pack, BLASTER_DAMAGE, JET_BURN_SECONDS } from '../src/inventory.js';
 import {
   SKILLS, SKILL_BRANCHES, computePilotProgress, skillState, skillUnlockBlockReason,
-  unlockSkill, respecSkills, computeSkillMods,
+  unlockSkill, refundSkill, respecSkills, computeSkillMods,
 } from '../src/skills.js';
 
 registerThreeLoader();
@@ -15,7 +16,24 @@ const { UI } = await import('../src/ui.js');
 const codex = new Codex({ persist: false });
 
 assert.equal(SKILL_BRANCHES.length, 3, '3 distinct evolution branches');
-assert.equal(SKILLS.length, 12, '12 total unlockable skills (4 tiers per branch)');
+assert.equal(SKILLS.length, 18, 'six skills in each of three branches');
+assert.equal(new Set(SKILLS.map(s => s.id)).size, SKILLS.length);
+for (const branch of SKILL_BRANCHES) {
+  const skills = SKILLS.filter(s => s.branch === branch.id);
+  assert.deepEqual([1, 2, 3, 4].map(t => skills.filter(s => s.tier === t).length), [1, 2, 2, 1]);
+  for (const skill of skills) {
+    for (const id of [skill.requires, skill.alternate].filter(Boolean)) {
+      assert.ok(skills.some(s => s.id === id && s.tier === skill.tier - 1));
+    }
+    const before = pilotStats(new Pack(codex));
+    const preview = pilotStats(new Pack(codex), new Set([skill.id]));
+    assert.notDeepEqual(preview, before, skill.name + ' has a measurable preview');
+    assert.equal(codex.skills.size, 0, 'inspection never equips');
+  }
+}
+assert.equal(skillState(codex, 'constructor'), 'unknown');
+assert.equal(unlockSkill(codex, '__proto__'), false);
+assert.equal(refundSkill(codex, 'van_plating'), false);
 
 // Fresh pilot starts at Level 1 with 1 starter Skill Point
 let prog = computePilotProgress(codex);
@@ -62,6 +80,33 @@ assert.equal(respecSkills(codex), true, 'respec refunds spent points');
 assert.equal(codex.skills.size, 0);
 assert.equal(computeSkillMods(codex).shieldBonus, 0);
 assert.equal(computePilotProgress(codex).availablePoints, computePilotProgress(codex).totalPoints);
+
+// The pilot meter waits for the player to return from a menu and groups
+// simultaneous discovery awards. Resuming a saved expedition stays quiet.
+{
+  const nodes = {};
+  const ui = { $: (id) => nodes[id] ??= { style: {}, classList: { toggle() {} } } };
+  const gains = new PilotGains(ui);
+  gains.reset();
+  const p = computePilotProgress(new Codex({ persist: false }));
+  gains.sync(p, true);
+  gains.tick(1);
+  assert.equal(nodes.pilotGain.hidden, true);
+  gains.sync({ ...p, xp: 70, xpInLevel: 70 }, true);
+  gains.tick(0);
+  assert.equal(nodes.pilotGain.hidden, true);
+  gains.sync({ ...p, xp: 470, level: 3, xpInLevel: 40, xpForNext: 320 }, true);
+  gains.tick(1);
+  assert.equal(nodes.pilotGain.hidden, false);
+  assert.match(nodes.gainDetail.textContent, /2 skill points/);
+  assert.equal(nodes.gainFill.style.width, '12.5%');
+  gains.tick(6);
+  assert.equal(nodes.pilotGain.hidden, true);
+  gains.reset();
+  gains.sync(prog, false);
+  gains.tick(1);
+  assert.equal(nodes.pilotGain.hidden, true);
+}
 
 // Descriptions must match what the simulation does (issue #359).
 const siphon = SKILLS.find((s) => s.id === 'van_siphon');

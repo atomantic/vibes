@@ -9,7 +9,7 @@ const MATERIAL_TEXTURE_KEYS = [
 
 const EXTERIOR_CONTROL_KEYS = [
   'paceMul', 'jetBurn', 'jetPower', 'dashMax', 'dashCharges',
-  'dashRecharge', 'exoPower', 'blasterOut',
+  'dashRecharge', 'launchMul', 'exoPower', 'blasterOut',
 ];
 
 function createStagedMountRollback({

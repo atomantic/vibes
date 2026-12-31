@@ -23,6 +23,50 @@ const CHARGE_ARC = 'M-9 -9A12.73 12.73 0 1 0 9 -9';
 const BOSS_TITLES = ['SOVEREIGN OVERLORD', 'OVERLORD · TRIAD', 'OVERLORD · FORKED SALVO', 'OVERLORD · SOLAR NOVA'];
 const BOSS_LABELS = ['Sovereign Overlord', 'Overlord Triad phase', 'Overlord Forked Salvo phase', 'Overlord Solar Nova phase'];
 
+// The shield is the suit's only life pool. The broken ring winds back to
+// twelve o'clock as the suit's recharge delay elapses. Each ampoule is one
+// automatic rescue. Keep these parts mounted for the entire expedition.
+function buildGauge(el) {
+  el.replaceChildren();
+  const part = (name, parent = el) => {
+    const node = document.createElement('div');
+    node.className = 'suit-' + name;
+    parent.appendChild(node);
+    return node;
+  };
+  const dial = part('dial');
+  dial.innerHTML = `<svg viewBox="0 0 54 54" fill="none" stroke="currentColor" aria-hidden="true">
+    <path d="m27 1 22.5 13v26L27 53 4.5 40V14Z" fill="currentColor" fill-opacity=".08" stroke-opacity=".45"/>
+    <path d="m7.5 19 3-5 5-3m31 24-3 5-5 3" stroke-width="1.6"/>
+    <circle cx="27" cy="27" r="18.5" stroke-width="2.5" stroke="#565369"/>
+    <circle class="suit-wind" cx="27" cy="27" r="18.5" stroke-width="2.5" pathLength="1" stroke-dasharray="1" transform="rotate(-90 27 27)"/>
+    <path d="M16 19 27 15l11 4-1 9c-.6 5-5 8.8-10 12-5-3.2-9.4-7-10-12Z" fill="currentColor" stroke="none"/>
+    <path d="m19 21 8 3 8-3-5 6-3 9-3-9Z" fill="#171627" stroke="none"/>
+    <path d="M27 3v4m0 40v4M3 27h4m40 0h4" stroke-width="2"/>
+  </svg>`;
+  const digits = part('digits');
+  const value = part('value', digits), max = part('max', digits);
+  const readout = part('readout');
+  const state = part('state', readout), recovery = part('recovery', readout);
+  recovery.innerHTML = `<svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true">
+    <path d="M14 8a6 6 0 1 1-2-4.5M12 0v4H8M5 8h6M8 5v6"/>
+  </svg>`;
+  const timer = part('timer', recovery);
+  const track = part('track');
+  part('trail', track);
+  part('fill', track);
+  const reserve = part('reserve');
+  reserve.innerHTML = `<svg viewBox="0 0 38 24" aria-hidden="true">
+    ${[1, 2].map((n) => `<g transform="translate(${18 * (n - 1)} 0)" class="suit-cell">
+      <path d="M6 2h10m-9 3h8l2 2-4 14H2l4-14Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path d="M8 6h7l1 1-4 13H3L7 7Z" fill="currentColor"/>
+      <path d="m11 7-5 7h3l-1 5 5-7h-3Z" fill="#171627"/>
+    </g>`).join('')}
+  </svg>`;
+  const cells = part('cells', reserve);
+  return { value, max, state, timer, dial, track, cells };
+}
+
 export class KitHud {
   // on: { select(id), pack(), build(id), drop(item, n), deploy(id), trackLocker(id), fabricated(), vent() }
   constructor(pack, on) {
@@ -31,6 +75,7 @@ export class KitHud {
     this.belt = $('toolbelt');
     this.heat = $('toolHeat');
     this.shieldEl = $('shield');
+    this.gauge = buildGauge(this.shieldEl);
     this.gains = $('gains');
     this.bossEl = $('bossBar');
     this.combatStatusEl = $('combatStatusLive');
@@ -116,16 +161,81 @@ export class KitHud {
     this.combatStatusEl.textContent = text;
   }
 
+  cellFired(now, max) {
+    this._announceCombat(`Life Cell spent. Suit shield restored to ${now} of ${max}. ${this.pack.count('cell')} remaining.`);
+  }
+
   // Inventory changed.
   refresh() {
     const { pack } = this;
     for (const b of this.belt.querySelectorAll('.tool-slot')) if (b.dataset.tool !== 'bag') b.hidden = !pack.has(b.dataset.tool);
     $('bagFill').textContent = `${pack.slots.length}/${pack.capacity}`;
     this.anything = pack.codex.gear.size > 0 || pack.slots.length > 0;
-    const cells = pack.count('cell');
-    if (cells) this.shieldEl.dataset.cells = cells;
-    else delete this.shieldEl.dataset.cells;
+    this.cells = pack.count('cell');
     if (!$('packModal').hidden) this.view?.draw();
+  }
+
+  _updateShield(s) {
+    const el = this.shieldEl, g = this.gauge, was = this.state;
+    const active = s.allowed && !s.paused;
+    if (was.suitActive !== active) {
+      was.suitActive = active;
+      el.hidden = !active;
+    }
+    if (!active) return;
+
+    const { max = 100, regen = 0, delay = 0 } = s.vitals ?? {};
+    const fraction = Math.min(1, Math.max(0, s.shield));
+    const full = fraction === 1;
+    // No zero while alive, no rounded-up "ready" during the final tick.
+    const now = full ? max : Math.min(max - 1, Math.max(fraction > 0 ? 1 : 0, Math.round(fraction * max)));
+    const low = fraction < 0.35;
+    const level = fraction < 0.15 ? 'CRITICAL' : low ? 'LOW' : 'SHIELD';
+    const tenths = full ? 0 : Math.max(0, Math.ceil((delay - (s.sinceHit ?? delay)) * 10));
+    const cells = this.cells ?? 0, spent = Boolean(s.cellSpent);
+    const changed = now !== was.shield || max !== was.shieldMax;
+    const rescue = cells !== was.cells || spent !== was.spent;
+    const recovery = tenths !== was.tenths || regen !== was.regen || delay !== was.delay || full !== was.full;
+    if (!changed && !rescue && !recovery && level === was.level) return;
+
+    if (changed) {
+      const hit = now < was.shield && max === was.shieldMax && !s.reducedMotion;
+      g.track.classList.toggle('hit', hit);
+      g.track.style.setProperty('--charge', now / max);
+      g.value.textContent = now;
+      if (max !== was.shieldMax) {
+        g.max.textContent = '/' + max;
+        el.setAttribute('aria-valuemax', String(max));
+      }
+      el.setAttribute('aria-valuenow', String(now));
+    }
+    if (level !== was.level) {
+      g.state.textContent = level;
+      el.classList.toggle('low', low);
+      el.classList.toggle('critical', level === 'CRITICAL');
+      el.setAttribute('aria-label', low ? 'Suit shield low' : 'Suit shield');
+    }
+    const rate = Math.round(regen * 10) / 10;
+    if (recovery) {
+      g.timer.textContent = full ? 'READY' : tenths ? `${(tenths / 10).toFixed(1)}s` : `+${rate}/s`;
+      g.dial.style.setProperty('--wait', tenths ? tenths / (delay * 10) : 0);
+      el.classList.toggle('waiting', tenths > 0);
+    }
+    if (rescue) {
+      el.dataset.cells = String(cells);
+      el.classList.toggle('spent', spent);
+      g.cells.textContent = spent ? 'SPENT' : cells === 1 ? '1 CELL' : `${cells} CELLS`;
+    }
+    const status = full ? 'ready' : tenths ? `recharge in ${(tenths / 10).toFixed(1)} seconds` : `recharging ${rate} per second`;
+    const reserve = cells ? `${cells} automatic Life Cell${cells === 1 ? '' : 's'}` : 'no Life Cells';
+    el.setAttribute('aria-valuetext', `${now} of ${max}${low ? ', ' + level.toLowerCase() : ''}, ${status}, ${reserve}`);
+    if (low && !was.lowShield) {
+      const percent = now ? Math.max(1, Math.round(fraction * 100)) : 0;
+      this._announceCombat(`Suit shield low (${percent}%). ${reserve}.`);
+    }
+    was.shield = now; was.shieldMax = max; was.lowShield = low; was.level = level;
+    was.tenths = tenths; was.delay = delay; was.regen = regen; was.full = full;
+    was.cells = cells; was.spent = spent;
   }
 
   // Every frame; touches the DOM only for what changed.
@@ -163,25 +273,7 @@ export class KitHud {
     set('sweet', Boolean(s.sweet), (v) => this.heat.classList.toggle('sweet', v));
     set('canVent', Boolean(s.canVent), (v) => this.heat.classList.toggle('can-vent', v));
     set('overclock', Boolean(oc), (v) => this.heat.classList.toggle('overclock', v));
-    const shield = s.shield < 0.995 ? Math.max(0, Math.round(s.shield * 100)) : null;
-    set('shield', shield, (v) => {
-      this.shieldEl.hidden = v === null;
-      if (v !== null) {
-        const low = v < 35;
-        this.shieldEl.firstElementChild.style.transform = `scaleX(${v / 100})`;
-        this.shieldEl.classList.toggle('low', low);
-        this.shieldEl.setAttribute('aria-valuenow', String(v));
-        this.shieldEl.setAttribute('aria-valuetext', `${v}%${low ? ', low' : ''}`);
-        this.shieldEl.setAttribute('aria-label', low ? 'Suit shield low' : 'Suit shield');
-      } else {
-        this.shieldEl.setAttribute('aria-valuenow', '100');
-        this.shieldEl.setAttribute('aria-valuetext', '100%');
-        this.shieldEl.setAttribute('aria-label', 'Suit shield');
-      }
-    });
-    set('lowShield', shield !== null && shield < 35, (low) => {
-      if (low) this._announceCombat(`Suit shield low (${shield}%)`);
-    });
+    this._updateShield(s);
     const a = s.aim;
     const vs = s.visorScan;
     let text = '', color = '', bar = null, ventPrompt = false;

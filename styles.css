@@ -698,87 +698,7 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
   .hub-save-actions { grid-template-columns: 1fr; }
 }
 
-/* Skills & Suit Layout */
-.hub-skills-layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 18px; align-items: start; }
-.hub-skills-main { display: grid; gap: 16px; }
-.hub-suit-side { display: grid; gap: 14px; }
-.hub-xp-card {
-  background: linear-gradient(135deg, rgba(30, 24, 52, 0.85), rgba(16, 18, 30, 0.9));
-  border: 1px solid rgba(142, 244, 255, 0.25); border-radius: 10px; padding: 14px 16px;
-}
-.hub-xp-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.hub-xp-sub { margin: 4px 0 0; font-family: var(--font-sans); letter-spacing: 0; font-size: 12px; color: var(--muted); }
-.hub-xp-actions { display: flex; align-items: center; gap: 10px; }
-.hub-xp-num { font: 700 12px/1.2 var(--font-mono); color: var(--amber); letter-spacing: 0.1em; }
-.hub-respec-btn { width: auto !important; margin: 0 !important; padding: 6px 11px !important; font-size: 10px !important; }
-.hub-xp-bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-top: 10px; }
-.hub-xp-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--teal), var(--cyan), var(--pink)); transition: width 260ms ease; }
-.skill-feedback {
-  padding: 9px 12px; border-radius: 8px;
-  background: rgba(245, 210, 122, 0.12);
-  border: 1px solid rgba(245, 210, 122, 0.42);
-  color: var(--amber);
-  font-family: var(--font-sans);
-  font-size: 12px; line-height: 1.4; letter-spacing: 0;
-}
-.skill-feedback[hidden] { display: none; }
-
-.skill-tree-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.skill-branch {
-  background: rgba(16, 15, 26, 0.86); border: 1px solid rgba(255, 255, 255, 0.08);
-  border-top: 3px solid var(--branch-color, var(--cyan)); border-radius: 10px; padding: 12px;
-  display: flex; flex-direction: column; gap: 10px;
-}
-.sb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sb-title { font: 800 12px/1.2 var(--font-mono); letter-spacing: 0.16em; color: var(--branch-color, var(--cyan)); }
-.sb-sub { font-size: 10px; color: var(--muted); letter-spacing: 0.03em; font-family: var(--font-sans); }
-.skill-nodes { display: flex; flex-direction: column; gap: 10px; position: relative; }
-.skill-node {
-  position: relative; width: 100%; text-align: left; cursor: pointer;
-  background: rgba(26, 24, 40, 0.9); color: var(--text);
-  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 9px; padding: 10px 11px;
-  font: inherit; transition: border-color 140ms, background 140ms, transform 120ms, box-shadow 140ms;
-}
-.skill-node:not(:first-child)::before {
-  content: ""; position: absolute; left: 18px; top: -11px; width: 2px; height: 11px;
-  background: rgba(255, 255, 255, 0.18);
-}
-.skill-node.unlocked:not(:first-child)::before { background: var(--branch-color, var(--cyan)); box-shadow: 0 0 8px var(--branch-color, var(--cyan)); }
-.skill-node.available {
-  border-color: var(--branch-color, var(--cyan));
-  box-shadow: 0 0 14px rgba(142, 244, 255, 0.14);
-}
-.skill-node.available:hover { background: rgba(38, 34, 62, 0.96); transform: translateY(-1px); }
-.skill-node.unlocked {
-  background: linear-gradient(135deg, rgba(32, 46, 54, 0.92), rgba(22, 22, 36, 0.94));
-  border-color: var(--branch-color, var(--cyan));
-}
-.skill-node.locked, .skill-node.need-sp { border-style: dashed; cursor: default; }
-.skill-node.is-rejected {
-  border-color: var(--amber);
-  background: rgba(54, 38, 28, 0.94);
-  box-shadow: 0 0 0 1px rgba(245, 210, 122, 0.45), 0 0 14px rgba(245, 210, 122, 0.22);
-  animation: skillRejectNudge 260ms ease;
-}
-@keyframes skillRejectNudge {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-3px); }
-  75% { transform: translateX(3px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .skill-node.is-rejected { animation: none; }
-}
-.sn-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.sn-name { font-size: 12px; font-weight: 700; font-family: var(--font-sans); letter-spacing: 0.01em; color: var(--text); }
-.sn-badge {
-  font-size: 9px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 6px; border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08); color: var(--muted); white-space: nowrap;
-}
-.skill-node.unlocked .sn-badge { background: rgba(127, 227, 200, 0.18); color: var(--cyan); }
-.skill-node.available .sn-badge { background: rgba(245, 210, 122, 0.2); color: var(--amber); }
-.sn-short { font-size: 10px; font-weight: 700; color: var(--branch-color, var(--cyan)); margin-top: 3px; letter-spacing: 0.06em; }
-.sn-desc { font-size: 11px; font-family: var(--font-sans); letter-spacing: 0; color: var(--muted); line-height: 1.4; margin-top: 4px; }
-
+/* Suit and ship livery */
 .suit-swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 10px; }
 .suit-swatch {
   height: 32px; border-radius: 7px; border: 2px solid rgba(255, 255, 255, 0.16); cursor: pointer;
@@ -786,12 +706,6 @@ body.cinema .title-card { top: 11%; } /* clear of the ship */
 }
 .suit-swatch.active { border-color: var(--cyan); box-shadow: 0 0 12px rgba(142, 244, 255, 0.45); }
 .suit-swatch i { flex: 1; display: block; height: 100%; }
-.suit-stats-grid { display: grid; gap: 8px; }
-.suit-stat-row { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: center; }
-.suit-stat-lbl { font-size: 10px; color: var(--muted); letter-spacing: 0.1em; }
-.suit-stat-val { font-size: 11px; font-weight: 700; color: var(--cyan); }
-.suit-stat-bar { grid-column: 1 / -1; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
-.suit-stat-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--teal), var(--cyan)); }
 
 /* Controls Reference Grid inside Command Hub */
 .hub-controls-switcher {
@@ -1003,7 +917,7 @@ body.photo-mode .cockpit-hud { opacity: 0 !important; }
   .hub-tabs-wrap { grid-column: 1 / -1; grid-row: 2; width: 100%; }
   .hub-close-btn { padding: 7px 11px; gap: 6px; }
   .hub-close-btn .keys-only { display: none; }
-  .hub-skills-layout, .hub-grid-3, .hub-grid-2, .skill-tree-grid, .galaxy-layout { grid-template-columns: 1fr; }
+  .hub-grid-3, .hub-grid-2, .galaxy-layout { grid-template-columns: 1fr; }
   .hub-controls-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 520px) {
@@ -1517,10 +1431,6 @@ kbd[hidden] { display: none; }
   body:not(.cinema) .title-card::before, body:not(.cinema) .title-card p { display: none; }
   #app:has(.encounter-hud:not([hidden])) .nav-marker .nm-label { display: none; }
   #app:has(.encounter-hud:not([hidden])) .hint { display: none; }
-  #app:has(.encounter-hud:not([hidden])) .bottom-left-hud { bottom: 45px; }
-  #app:has(.encounter-hud:not([hidden])) .shield {
-    top: auto; bottom: 16px; left: 16px; margin-left: var(--sl); width: min(36vw, 164px);
-  }
   #app .gains {
     top: auto; bottom: calc(var(--sb) + 110px); max-width: 46vw; font-size: 10px;
   }
@@ -2816,11 +2726,6 @@ body.racing #titleScreen { display:none; }
   32% { opacity: 1; transform: scale(1.1); }
   100% { opacity: 0; transform: scale(1.32); }
 }
-.shield { position: absolute; left: 50%; bottom: 30px; width: 210px; margin: 0 0 var(--sb) -105px; padding: 3px; border-radius: 6px; z-index: 4; pointer-events: none; background: rgba(14, 11, 26, 0.72); border: 1px solid rgba(142, 244, 255, 0.45); }
-.shield i { display: block; height: 9px; border-radius: 3px; background: var(--cyan); transform-origin: left; transition: transform 120ms linear; }
-.shield span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 8px; font-weight: 800; letter-spacing: 0.3em; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
-.shield.low { border-color: #ff7a6a; }
-.shield.low i { background: #ff5a4a; }
 .hurt { position: absolute; inset: 0; z-index: 3; opacity: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 60, 60, 0.6)); }
 .hurt.on { animation: hurt 0.55s ease-out; }
 @keyframes hurt { from { opacity: 1; } }
@@ -2873,7 +2778,6 @@ body.racing #titleScreen { display:none; }
   .toolbelt { right: 148px; bottom: 18px; }
 }
 @media (pointer: coarse), (max-width: 1100px) {
-  .shield { bottom: auto; top: 104px; margin-top: var(--st); }
 }
 @keyframes hitmark-fade {
   0%, 32% { opacity: 1; }
@@ -3047,7 +2951,6 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .goal-bar b:empty { display: none; }
 
   .compass { top: calc(var(--topbar-h) + 54px); height: 26px; }
-  .shield { top: calc(var(--topbar-h) + 86px); }
   .feed { bottom: auto; top: calc(var(--topbar-h) + var(--st) + 56px); gap: 8px; }
   .compass:not([hidden]) ~ .feed { top: calc(var(--topbar-h) + var(--st) + 90px); }
   body.cinema #feed { top: calc(64px + var(--st)); }
@@ -3087,7 +2990,6 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
     max-width: calc(100vw - 28px - max(var(--sl), var(--sr)) * 2);
   }
   .nav-marker { font-size: 12px; letter-spacing: 0.04em; }
-  .shield { top: calc(var(--topbar-h) + 136px); }
   .touch-pill { min-height: 44px; min-width: 56px; padding: 0 14px; font-size: 11.5px; letter-spacing: 0.08em; }
   .touch-cluster { grid-template-columns: repeat(2, 72px); grid-auto-rows: 72px; gap: 12px; }
   .touch-btn { width: 72px; height: 72px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
@@ -3154,7 +3056,6 @@ body.photo-mode .flight-lock, body.title-open .flight-lock { opacity: 0; pointer
   .goal-bar:not([hidden]) { max-width: min(54vw, 380px); }
   .compass { top: calc(var(--topbar-h) + 10px); left: calc(min(54vw, 380px) + 20px + var(--sl)); width: min(260px, calc(100vw - min(54vw, 380px) - 34px - var(--sl) - var(--sr))); transform: none; }
   body:has(.caption.show) .compass { opacity: 0; }
-  .shield { top: calc(var(--topbar-h) + 42px); }
   .feed, .compass:not([hidden]) ~ .feed { top: calc(var(--topbar-h) + var(--st) + 8px); left: calc(min(54vw, 380px) + 20px + var(--sl)); right: calc(14px + var(--sr)); align-items: flex-start; }
   body.cinema #feed { top: calc(10px + var(--st)); left: calc(84px + var(--sl)); right: calc(84px + var(--sr)); align-items: center; }
   .caption { max-width: 520px; padding: 7px 34px 9px 13px; }

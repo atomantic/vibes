@@ -728,7 +728,7 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
       [360, 640, 'skills', ['hubTabNext']],
       [390, 844, 'skills', ['hubTabNext']],
       [420, 800, 'skills', ['hubTabNext']],
-      [1024, 768, 'skills', ['hubTabNext']],
+      [1024, 768, 'skills', []], // The compact header fits all four tabs on tablets.
       [420, 800, 'settings', ['hubTabPrev']],
       [360, 640, 'world', ['hubTabPrev', 'hubTabNext']],
     ]) {
@@ -750,10 +750,11 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
           const box = button.getBoundingClientRect();
           return { id: button.id, visible: [wrap, shell, viewport].every((bounds) => inside(box, bounds)) && !overlaps(box, close) };
         });
-        return { steppers, activeVisible: inside(rect('.hub-tab.active'), rect('.hub-tabs')) };
+        const tabs = document.querySelector('.hub-tabs');
+        return { steppers, activeVisible: inside(rect('.hub-tab.active'), rect('.hub-tabs')), fits: tabs.scrollWidth <= tabs.clientWidth + 1 };
       })()`);
       check(`lifecycle: Hub steppers and active ${tab} tab fit at ${width}×${height}`,
-        layout.activeVisible && layout.steppers.every(({ visible }) => visible)
+        layout.activeVisible && (expectedSteppers.length > 0 || layout.fits) && layout.steppers.every(({ visible }) => visible)
           && layout.steppers.map(({ id }) => id).join() === expectedSteppers.join(),
         JSON.stringify(layout));
       await ev(`window.__lilac.ui.togglePanel(false)`);
@@ -887,6 +888,23 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
   await activate();
   const unlocked = await ev(`(() => { const a = document.activeElement; return { id: a?.dataset.skillId, rebuilt: !window.__pressed.isConnected, on: window.__lilac.codex.skills.has(a?.dataset.skillId) }; })()`);
   check('lifecycle: a skill unlock keeps focus on its node', skill && unlocked.id === skill && unlocked.rebuilt && unlocked.on, JSON.stringify({ skill, ...unlocked }));
+  await activate();
+  check('lifecycle: activating an owned skill selects its individual refund safely',
+    (await focused()) === 'skillAction' && await ev(`window.__lilac.codex.skills.has('${skill}')`), await focused());
+  await activate();
+  const returned = await ev(`(() => {
+    const node = document.querySelector('#skillTreeGrid .skill-node.inspected');
+    return { id: node?.dataset.skillId, ready: node?.classList.contains('available'), spent: window.__lilac.codex.skills.has('${skill}') };
+  })()`);
+  check('lifecycle: a single-point refund restores the selected skill and its preview',
+    returned.id === skill && returned.ready && !returned.spent, JSON.stringify(returned));
+  await ev(`document.querySelector('#skillTreeGrid .skill-node.inspected').focus()`);
+  await activate();
+  await ev(`document.getElementById('pilotStatsSwitch').click()`);
+  const breakdown = await ev(`document.querySelectorAll('#pilotStats .boosted').length`);
+  check('lifecycle: Full stats compares learned bonuses with the fitted gear',
+    breakdown > 0 && (await visible('pilotStats')) && !(await visible('skillTreeGrid')), breakdown);
+  await ev(`document.getElementById('pilotStatsSwitch').click()`);
   await ev(`document.getElementById('respecSkillsBtn').focus()`);
   await activate();
   const respec = await ev(`(() => { const a = document.activeElement; return { disabled: document.getElementById('respecSkillsBtn').disabled, inside: document.getElementById('panel').contains(a) && !a.matches(':disabled'), el: a?.id || a?.tagName }; })()`);

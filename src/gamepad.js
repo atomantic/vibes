@@ -616,7 +616,7 @@ export class GamepadInput {
     const items = getOverlayFocusables(panel, 'panel');
     const current = () => (items.includes(document.activeElement) ? document.activeElement : null);
     if (dx && current() && adjustControl(current(), dx)) return;
-    if (dx || dy) moveFocus(items, dx, dy);
+    if ((dx || dy) && !this.ui.stepPilot?.(current(), dx, dy)) moveFocus(items, dx, dy);
     const focused = current();
     if (pressed(0)) {
       if (focused?.id === 'galaxyCanvas') focused.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }));
