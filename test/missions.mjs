@@ -234,6 +234,7 @@ for (const [milestone, label] of [['orb', /Grav-Orb/], ['circuit', /Circuit/], [
   assert.match(check(m).label, label);
   completeChapterTwo(c);
   c.unlockMilestone('vaultbreaker');
+  c.flush();
   const loaded = new MissionManager(new Codex());
   assert.equal(loaded.evaluate().active.num, 3);
   assert.match(check(loaded).label, label);
@@ -318,6 +319,7 @@ for (const [milestone, label] of [['orb', /Grav-Orb/], ['circuit', /Circuit/], [
   assert.equal(early.finaleReady, false);
   assert.deepEqual(announcements, [], 'no out-of-order chapter or finale notices');
 
+  c.flush();
   const reloaded = new MissionManager(new Codex()).evaluate();
   assert.equal(reloaded.completedCount, 2, 'saved discoveries still obey chapter order');
   assert.equal(reloaded.chapters[5].locked, true);
@@ -342,6 +344,7 @@ for (const [milestone, label] of [['orb', /Grav-Orb/], ['circuit', /Circuit/], [
   // Another tab completed chapters 1-6 and stored them; this tab reloads.
   const other = new Codex();
   for (const fn of [completeChapterOne, completeChapterTwo, completeChapterThree, completeChapterFour, completeChapterFive, completeChapterSix]) fn(other);
+  other.flush();
   c.reload();
   assert.equal(m.evaluate().chapters.filter((ch) => ch.done).length, 6, 'reloaded codex carries six chapters');
   assert.equal(chapterFires, 0, 'chapters completed in another tab do not toast here');

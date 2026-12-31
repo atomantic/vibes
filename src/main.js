@@ -1450,7 +1450,45 @@ function setPaused(on, { lock = true } = {}) {
 }
 
 // --- where you left off
+let pendingPoseSaveId = null;
+let pendingPoseSaveKind = null;
+
+function cancelScheduledPositionSave() {
+  if (pendingPoseSaveId === null) return;
+  if (pendingPoseSaveKind === 'idle' && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(pendingPoseSaveId);
+  } else {
+    clearTimeout(pendingPoseSaveId);
+  }
+  pendingPoseSaveId = null;
+  pendingPoseSaveKind = null;
+}
+
+function schedulePositionSave() {
+  if (pendingPoseSaveId !== null) return;
+  if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
+  if (vault?.riding || intro.running) return;
+  const pose = { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z, yaw: controls.yaw, pitch: controls.pitch };
+  if (savedPoseCache.matches(pose)) return;
+  const run = () => {
+    pendingPoseSaveId = null;
+    pendingPoseSaveKind = null;
+    savePosition();
+  };
+  if (typeof requestIdleCallback === 'function') {
+    pendingPoseSaveKind = 'idle';
+    pendingPoseSaveId = requestIdleCallback(run, { timeout: 1000 });
+  } else {
+    pendingPoseSaveKind = 'timeout';
+    const timer = setTimeout(run, 0);
+    timer?.unref?.();
+    pendingPoseSaveId = timer;
+  }
+}
+
 function savePosition() {
+  cancelScheduledPositionSave();
   if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault?.riding || intro.running) return;
@@ -2021,11 +2059,14 @@ const orbitalLoader = createModuleLoader(
           radius: 65, maxDist: 185, minDot: 0.4, realm: 'surface', modes: ['fly'],
           label: 'SYNC VESPERA SHARD MONOLITH', action: 'SYNC',
           onInteract: () => {
-            const claim = claimDiscovery((c) => c.milestones.has('vespera'), { sungold: 25, beryl: 20 });
+            const claim = claimDiscovery(
+              (c) => c.milestones.has('vespera'),
+              { sungold: 25, beryl: 20 },
+              { log: 'vespera', milestone: 'vespera' },
+            );
             if (claim === 'full') return;
             const fresh = claim === 'paid';
-            codex.unlockLog('vespera');
-            codex.unlockMilestone('vespera');
+            if (!fresh) codex.unlockLog('vespera');
             space.vespera.setSynced(true);
             sound.play('vesperaSync', { gain: 1.0 });
             gamepad?.rumble(0.45, 0.75, 220);
@@ -2043,11 +2084,14 @@ const orbitalLoader = createModuleLoader(
           radius: 58, maxDist: 185, minDot: 0.4, realm: 'surface', modes: ['fly'],
           label: 'SCAN CRYO-COMET HALCYON CORE', action: 'SCAN',
           onInteract: () => {
-            const claim = claimDiscovery((c) => c.milestones.has('halcyon'), { beryl: 25, sungold: 15 });
+            const claim = claimDiscovery(
+              (c) => c.milestones.has('halcyon'),
+              { beryl: 25, sungold: 15 },
+              { log: 'halcyon', milestone: 'halcyon' },
+            );
             if (claim === 'full') return;
             const fresh = claim === 'paid';
-            codex.unlockLog('halcyon');
-            codex.unlockMilestone('halcyon');
+            if (!fresh) codex.unlockLog('halcyon');
             space.halcyon.setSynced(true);
             sound.play('halcyonScan', { gain: 1.0 });
             gamepad?.rumble(0.45, 0.72, 210);
@@ -4213,12 +4257,41 @@ function watchDawn() {
   if (dawn.news) pip.finale();
 }
 
-// Pays a one-time discovery reward. On 'full' the discovery stays unclaimed, so
-// the player can make room and come back.
-function claimDiscovery(done, give) {
-  const result = pack.payOnce(done, give);
+// Pays a one-time discovery reward and atomically persists its milestone/log/flag
+// record in the same Pack.payOnce edit so another tab cannot double-claim before
+// a deferred flush. On 'full' the discovery stays unclaimed so the player can
+// make room and come back.
+function claimDiscovery(done, give, { log = null, milestone = null, flag = null } = {}) {
+  let logAdded = false;
+  let milestoneAdded = false;
+  let flagAdded = false;
+  const record = (log || milestone || flag)
+    ? (c) => {
+      if (log && CREW_LOGS[log] && !c.logs.has(log)) {
+        c.logs.add(log);
+        logAdded = true;
+      }
+      if (milestone && MILESTONES[milestone] && !c.milestones.has(milestone)) {
+        c.milestones.add(milestone);
+        milestoneAdded = true;
+      }
+      if (flag && !c[flag]) {
+        c[flag] = true;
+        flagAdded = true;
+      }
+    }
+    : undefined;
+  const result = pack.payOnce(done, give, record);
   if (result === 'full') ui.flash('No room in your pack. Drop something first.');
-  if (result === 'paid') for (const [item, n] of Object.entries(give)) kitHud?.gain?.(item, n);
+  if (result === 'paid') {
+    for (const [item, n] of Object.entries(give)) kitHud?.gain?.(item, n);
+    if (logAdded) {
+      const entry = CREW_LOGS[log];
+      codex.onNotify('LOG RECOVERED', `${entry.title} — ${entry.author}`);
+    }
+    if (milestoneAdded) codex.onNotify('SURVEY MILESTONE', MILESTONES[milestone].title);
+    if (logAdded || milestoneAdded || flagAdded) codex.onChange();
+  }
   return result;
 }
 
@@ -4273,11 +4346,14 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
       radius: 4.5, maxDist: 12, realm: 'surface',
       label: 'AWAKEN OBSIDIAN MONOLITH', action: 'AWAKEN',
       onInteract: () => {
-        const claim = claimDiscovery((c) => c.milestones.has('monolith'), { sungold: 15, quartz: 15 });
+        const claim = claimDiscovery(
+          (c) => c.milestones.has('monolith'),
+          { sungold: 15, quartz: 15 },
+          { log: 'monolith', milestone: 'monolith' },
+        );
         if (claim === 'full') return;
         const fresh = claim === 'paid';
-        codex.unlockLog('monolith');
-        codex.unlockMilestone('monolith');
+        if (!fresh) codex.unlockLog('monolith');
         frontier.awaken();
         sound.play('monolithWake', { gain: 1.0 });
         gamepad?.rumble(0.6, 0.8, 240);
@@ -4304,11 +4380,14 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
       radius: 3.4, maxDist: 10.5, realm: 'surface',
       label: 'SYNC SUNKEN OBSERVATORY ASTROLABE', action: 'CHART',
       onInteract: () => {
-        const claim = claimDiscovery((c) => c.milestones.has('observatory'), { quartz: 15, sungold: 5 });
+        const claim = claimDiscovery(
+          (c) => c.milestones.has('observatory'),
+          { quartz: 15, sungold: 5 },
+          { log: 'observatory', milestone: 'observatory' },
+        );
         if (claim === 'full') return;
         const fresh = claim === 'paid';
-        codex.unlockLog('observatory');
-        codex.unlockMilestone('observatory');
+        if (!fresh) codex.unlockLog('observatory');
         frontier.awakenObservatory();
         sound.play('observatorySync', { gain: 0.95 });
         gamepad?.rumble(0.35, 0.65, 180);
@@ -4334,10 +4413,9 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
       enabled: () => !codex.wreckSalvaged,
       label: 'SALVAGE KSS ALBATROSS CARGO POD', action: 'SALVAGE',
       onInteract: () => {
-        if (claimDiscovery((c) => c.wreckSalvaged, { ferrite: 25, core: 2 }) !== 'paid') return;
-        const logged = codex.markFlag('wreckSalvaged');
+        if (claimDiscovery((c) => c.wreckSalvaged, { ferrite: 25, core: 2 }, { flag: 'wreckSalvaged' }) !== 'paid') return;
         biomes.claimWreckSalvage();
-        if (logged) hearSignal('wreck');
+        hearSignal('wreck');
         sound.play('asteroidCrack', { gain: 0.9 });
         gamepad?.rumble(0.6, 0.75, 200);
         ui.showToast('KSS ALBATROSS CARGO RECOVERED', 'Sol-122 emergency supply cache (+25 Ferrite, +2 Cores) transferred to your Field Pack!', 'amber');
@@ -5790,6 +5868,7 @@ async function build() {
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
     if (erased && !speedrunActive) {
+      cancelScheduledPositionSave();
       saveClearedExternally = true;
       savedPoseCache.clear();
       beginPendingAction();
@@ -5890,6 +5969,7 @@ async function build() {
   // this tab's stale coordinates back on hide or close. Input here clears it.
   window.addEventListener('storage', (e) => {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
+    cancelScheduledPositionSave();
     savedPoseCache.clear();
     if (e.newValue === null) {
       saveClearedExternally = true;
@@ -7458,7 +7538,7 @@ function loop(now) {
     const { aboard, sm } = stepSimulation(dt, fadeDt, t);
     if (!controls.frozen) {
       saveAcc += dt;
-      if (saveAcc > 3) { saveAcc = 0; savePosition(); }
+      if (saveAcc > 3) { saveAcc = 0; schedulePositionSave(); }
     }
 
     // Live throttled canvas displays (<= 4 uploads/sec total, visibility-gated!)

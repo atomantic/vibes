@@ -142,6 +142,7 @@ function makeDomError(name, message = name) {
   const unsub = storage.onWriteWarning((w) => warnings.push(w));
   codex.visitZone('hallway');
   codex.unlockMilestone('first-step');
+  codex.flush();
   assert.equal(mem.getItem('solistation-codex-v1'), rawCorrupt, 'Codex._save() blocked while write-locked');
   assert.equal(warnings.length, 0, 'write-protection lock does not emit quota warning toast');
   assert.ok(codex.zones.has('hallway'), 'in-memory progress still works while write-locked');
@@ -159,7 +160,9 @@ function makeDomError(name, message = name) {
   assert.equal(mem.getItem(CODEX_BACKUP_KEY), null, 'backup key removed');
 
   // Normal saves resume after explicit reset
+  codex.reset();
   codex.visitZone('bay');
+  codex.flush();
   const saved = JSON.parse(mem.getItem('solistation-codex-v1'));
   assert.deepEqual(saved.zones, ['bay'], 'normal saves resume after explicit reset');
   unsub();

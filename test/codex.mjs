@@ -195,6 +195,7 @@ process.on('exit', () => clearStorage());
   c.markFlag('finaleCompleted');
   c.markFlag('podHoloCycled');
   c.markFlag('hydroMisted');
+  assert.equal(c.flush(), true, 'flush persists all queued passive progression mutations');
   const snap = {
     zones: [...c.zones],
     crystals: [...c.crystals],
@@ -277,6 +278,7 @@ process.on('exit', () => clearStorage());
   useStorage();
   const saved = new Codex();
   saved.visitZone('bay');
+  saved.flush();
   const stored = localStorage.getItem('solistation-codex-v1');
   assert.ok(stored, 'baseline save written');
   const mem = new Codex({ persist: false });
@@ -308,6 +310,7 @@ process.on('exit', () => clearStorage());
 
   c.pack.ferrite = 0;
   c.visitZone('bay');
+  c.flush();
   let saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.deepEqual(saved.futureSurvey, { completed: true }, 'unknown top-level field survives save');
   assert.deepEqual(saved.zones, ['stale-zone', 'bay'], 'known fields are written from current state');
@@ -316,6 +319,7 @@ process.on('exit', () => clearStorage());
 
   c.reset();
   c.visitZone('pod');
+  c.flush();
   saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.equal(Object.hasOwn(saved, 'futureSurvey'), false, 'reset drops unknown top-level fields');
   assert.deepEqual(saved.pack, {}, 'reset drops unknown pack items');
@@ -323,6 +327,7 @@ process.on('exit', () => clearStorage());
   localStorage.setItem('solistation-codex-v1', JSON.stringify({ pack: [3, 7] }));
   const malformed = new Codex();
   malformed.visitZone('bay');
+  malformed.flush();
   saved = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.deepEqual(saved.pack, {}, 'malformed pack arrays do not become numeric unknown item ids');
   clearStorage();
@@ -454,6 +459,7 @@ process.on('exit', () => clearStorage());
   a.calibrateHullNode('n1', 'Node 1', 5);
   a.pinnedWaypoint = 'camp';
   a.recordOrbGoal(1, false);
+  a.flush();
   const sessionScore = a.orbScore;
 
   // Tab B writes newer progress to the shared store.
@@ -461,6 +467,7 @@ process.on('exit', () => clearStorage());
   b.visitZone('hallway');
   b.unlockMilestone('drone');
   b.recordRoverLap(12.4);
+  b.flush();
 
   let reloads = 0;
   let changes = 0;
@@ -480,6 +487,7 @@ process.on('exit', () => clearStorage());
 
   // A write from tab A now carries tab B's progress instead of overwriting it.
   assert.equal(a.visitZone('bridge'), true);
+  a.flush();
   const stored = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.ok(stored.zones.includes('hallway') && stored.zones.includes('bridge'), 'next write keeps tab B progress');
   assert.ok(stored.milestones.includes('drone') && stored.logs.includes('cabin1'), 'and both tabs\' records');
@@ -531,18 +539,21 @@ process.on('exit', () => clearStorage());
   const a = new Codex();
   const b = new Codex();
   a.visitZone('bay');
+  a.flush();
   b.reload(); // b adopts a's write (as its storage event would)
   b.unlockMilestone('drone'); // newer progress from tab B; tab A has no event yet
+  b.flush();
   const erasedFlags = [];
   a.onReload = ({ erased }) => erasedFlags.push(erased);
   assert.equal(a.visitZone('bay'), false, 'a known zone never reads storage');
   assert.equal(erasedFlags.length, 0);
   a.unlockLog('cabin1');
-  assert.deepEqual(erasedFlags, [false], 'a stale mutation reloads first');
+  a.flush();
+  assert.deepEqual(erasedFlags, [false], 'flushing a stale mutation reloads first');
   const stored = JSON.parse(localStorage.getItem('solistation-codex-v1'));
   assert.ok(stored.milestones.includes('drone') && stored.logs.includes('cabin1'), 'tab B milestone survives tab A write');
 
-  // Tab B erases; tab A's next mutation starts from the erased store.
+  // Tab B erases; tab A's next synchronous mutation starts from the erased store.
   b.reset();
   a.scanCrystal(0, 0);
   assert.deepEqual(erasedFlags, [false, true], 'reload reports the erase');
@@ -566,11 +577,13 @@ process.on('exit', () => clearStorage());
   useStorage();
   const a = new Codex();
   a.visitZone('bay');
+  a.flush();
   const b = new Codex();
   const firstId = JSON.parse(localStorage.getItem('solistation-codex-v1')).expedition;
   assert.equal(typeof firstId, 'string', 'saves carry an expedition id');
   b.reset();
   b.visitZone('bay'); // tab B's new expedition writes before tab A hears of the reset
+  b.flush();
   const secondId = JSON.parse(localStorage.getItem('solistation-codex-v1')).expedition;
   assert.notEqual(secondId, firstId, 'a reset starts a new expedition id');
   const flags = [];
@@ -578,20 +591,24 @@ process.on('exit', () => clearStorage());
   a.syncFromStorage();
   assert.deepEqual(flags, [true], 'a different expedition id reports an erase');
   b.unlockLog('cabin1');
+  b.flush();
   a.syncFromStorage();
   assert.deepEqual(flags, [true, false], 'progress within the same expedition is not an erase');
   a.syncFromStorage();
   assert.equal(flags.length, 2, 'an unchanged store does not reload');
 
-  // A one-shot flag erased elsewhere can be earned again at once.
+  // A one-shot flag erased elsewhere can be earned again after syncing the erase.
   a.markFlag('medScanned');
+  a.flush();
   b.reload();
   b.reset();
-  assert.equal(a.markFlag('medScanned'), true, 'markFlag checks storage before its guard');
+  a.syncFromStorage();
+  assert.equal(a.markFlag('medScanned'), true, 'markFlag can be re-earned after adopting external erase');
 
   // markHeard: persists one-shot suit-radio transmissions across reloads and resets cleanly.
   assert.equal(a.markHeard('vespera'), true, 'markHeard returns true first time');
   assert.equal(a.markHeard('vespera'), false, 'markHeard deduplicates repeats');
+  a.flush();
   const reloaded = new Codex();
   assert.equal(reloaded.heard.has('vespera'), true, 'heard radio ids survive reload');
   assert.equal(reloaded.markHeard('vespera'), false, 'reloaded codex remembers heard ids');
@@ -672,14 +689,19 @@ process.on('exit', () => clearStorage());
   assert.equal(merged.pack.ferrite, 115, 'queued ferrite delta applied on top of concurrent state');
   assert.equal(merged.pack.quartz, 7, 'queued quartz delta applied on top of concurrent state');
 
-  // Non-deferred mutation flushes pending deferred edits first.
+  // Deferred progression mutation coalesces with pending deferred edits until flush;
+  // non-deferred edit() flushes pending deferred edits first.
   c.edit(() => { c.pack.ferrite = (c.pack.ferrite ?? 0) + 5; }, { defer: true });
   assert.equal(c._dirty, true);
   assert.equal(c.visitZone('outdoors'), true);
+  assert.equal(c._dirty, true, 'progression mutation stays batched with deferred pack edit');
+  assert.ok(c._flushTimer !== null, 'shares pending flush timer');
+  assert.equal(c.edit(() => { c.pack.beryl = (c.pack.beryl ?? 0) + 1; }), true);
   assert.equal(c._dirty, false);
   assert.equal(c._flushTimer, null);
   const afterZone = JSON.parse(orig.getItem('solistation-codex-v1'));
   assert.equal(afterZone.pack.ferrite, 120);
+  assert.equal(afterZone.pack.beryl, 13);
   assert.ok(afterZone.zones.includes('outdoors'));
 
   // External reset while deferred writes are pending must NOT resurrect erased save.
@@ -748,6 +770,7 @@ process.on('exit', () => clearStorage());
     const tabA = new Codex({ flushDelayMs: 400 });
     const packA = new Pack(tabA);
     tabA.visitZone('bay');
+    tabA.flush();
     const tabB = new Codex({ flushDelayMs: 400 });
 
     // 1. Real same-expedition storage event preserves pending +5 mined ferrite.
@@ -769,6 +792,7 @@ process.on('exit', () => clearStorage());
     // 2. Direct syncFromStorage() on same-expedition write also preserves pending +5 ferrite.
     assert.equal(packA.add('ferrite', 5), 5);
     tabB.visitZone('hallway');
+    tabB.flush();
     const syncRes = tabA.syncFromStorage();
     assert.equal(syncRes.reloaded, true);
     assert.equal(syncRes.erased, false);
@@ -790,10 +814,12 @@ process.on('exit', () => clearStorage());
 
     // 4. Verified new expedition drops pending deltas from old expedition.
     tabA.visitZone('bay');
+    tabA.flush();
     tabB.reload();
     assert.equal(packA.add('ferrite', 5), 5);
     tabB.reset();
     tabB.visitZone('pod');
+    tabB.flush();
     const newExpSync = tabA.syncFromStorage();
     assert.equal(newExpSync.erased, true);
     assert.equal(tabA.pack.ferrite ?? 0, 0, 'new expedition drops stale pending ferrite');
@@ -904,10 +930,12 @@ process.on('exit', () => clearStorage());
     const tabA = new Codex({ flushDelayMs: 400 });
     const packA = new Pack(tabA);
     tabA.visitZone('bay');
+    tabA.flush();
     const tabB = new Codex({ flushDelayMs: 400 });
 
     // Case 1: B persists 'outdoors', A has pending +5 ferrite, getItem throws while setItem works.
     tabB.visitZone('outdoors');
+    tabB.flush();
     assert.equal(packA.add('ferrite', 5), 5);
     assert.equal(tabA._dirty, true);
 
@@ -937,6 +965,7 @@ process.on('exit', () => clearStorage());
 
     // Case 2: 1st getItem in syncFromStorage succeeds, 2nd getItem inside reload() throws, setItem works.
     tabB.visitZone('bridge');
+    tabB.flush();
     assert.equal(packA.add('quartz', 7), 7);
     assert.equal(tabA._dirty, true);
 
@@ -1000,15 +1029,18 @@ process.on('exit', () => clearStorage());
     const tabA = new Codex({ flushDelayMs: 400 });
     const packA = new Pack(tabA);
     tabA.visitZone('bridge');
+    tabA.flush();
     const tabB = new Codex({ flushDelayMs: 400 });
 
     assert.equal(packA.add('ferrite', 5), 5);
     assert.equal(tabA._dirty, true);
     tabB.visitZone('outdoors');
+    tabB.flush();
 
     readMode = 'fail-all';
     setCalls = 0;
     assert.equal(tabA.markHeard('crew-test'), true, 'markHeard still applies in memory');
+    assert.equal(tabA.flush(), false, 'flush aborts without writing stale snapshot when getItem fails');
     assert.equal(setCalls, 0, 'markHeard does not write stale snapshot when getItem fails');
     assert.equal(tabA._dirty, true, 'dirty remains true after failed-sync mutation');
     assert.equal(tabA._flushTimer, null, 'no dangling flush timer left');
@@ -1046,9 +1078,11 @@ process.on('exit', () => clearStorage());
 
     // Case 2: Clean tab (_dirty === false) calling markHeard while getItem throws and setItem works.
     tabB.visitZone('pod');
+    tabB.flush();
     readMode = 'fail-all';
     setCalls = 0;
     assert.equal(tabA.markHeard('crew-clean'), true);
+    assert.equal(tabA.flush(), false);
     assert.equal(setCalls, 0, 'clean mutation does not write stale snapshot on read failure');
     assert.equal(tabA._dirty, true, 'failed-sync mutation marks codex dirty for recovery');
     assert.ok(
@@ -1063,12 +1097,14 @@ process.on('exit', () => clearStorage());
 
     // Case 3: Second-read failure inside reload() during gameplay mutation with pending deferred delta.
     tabB.visitZone('miningCamp');
+    tabB.flush();
     assert.equal(packA.add('quartz', 4), 4);
     readMode = 'fail-second';
     readCalls = 0;
     setCalls = 0;
     const logRes = tabA.unlockLog('cabin1');
     assert.equal(logRes.isNew, true);
+    assert.equal(tabA.flush(), false);
     assert.equal(setCalls, 0, 'unlockLog does not write after failed second read');
     assert.equal(tabA._dirty, true);
     assert.ok(
@@ -1132,6 +1168,7 @@ process.on('exit', () => clearStorage());
 
     const tabB = new Codex({ flushDelayMs: 400 });
     tabB.visitZone('outdoors'); // zone-only peer change: no peer inventory conflict
+    tabB.flush();
 
     // Adjacent deferred additions before the drop coalesce into one pack op.
     assert.equal(packA.add('quartz', 40), 40);
@@ -1259,6 +1296,7 @@ process.on('exit', () => clearStorage());
 
     // 4. Non-critical idempotent replay returning false (peer already visited zone) is NOT a failed critical replay.
     tabB.visitZone('hallway');
+    tabB.flush();
     readFail = true;
     assert.equal(tabA.visitZone('hallway'), true);
     reloadEvents.length = 0;
@@ -1311,6 +1349,7 @@ process.on('exit', () => clearStorage());
     // 1. Baseline ferrite=100, peer only changes zone, read fails:
     // drop(100) + undo restoreDrop(100, tx) must preserve ferrite=100 and peer zone on recovery.
     assert.equal(tabB.visitZone('outdoors'), true);
+    tabB.flush();
 
     readFail = true;
     setCalls = 0;
@@ -1361,6 +1400,7 @@ process.on('exit', () => clearStorage());
     tabB.reload();
     tabB.reset();
     assert.equal(tabB.visitZone('pod'), true);
+    tabB.flush();
     readFail = true;
     const { dropped: newExpTxDropped, tx: newExpTx } = packA.dropWithUndo('ferrite', 100);
     assert.equal(newExpTxDropped, 100);
@@ -1430,6 +1470,7 @@ process.on('exit', () => clearStorage());
     assert.equal(tabA._dirty, true, 'failed write journals validated undo');
     writeFail = false;
     assert.equal(tabB.visitZone('hallway'), true);
+    tabB.flush();
     mutationConflicts.length = 0;
     assert.equal(tabA.flush(), true, 'retry flush after quota recovery replays validated undo');
     assert.equal(mutationConflicts.length, 0);
@@ -1461,6 +1502,150 @@ process.on('exit', () => clearStorage());
     assert.equal(packA.count('ferrite'), 1);
     assert.equal(JSON.parse(baseStorage.getItem('solistation-codex-v1')).pack.ferrite, 1);
     assert.deepEqual(mutationConflicts, [{ count: 1 }], 'only second drop fails, first Undo still succeeds');
+  } finally {
+    clearStorage();
+  }
+}
+
+// --- batched progression methods: 0 sync I/O during frame, 1 read + 1 write on flush ---
+{
+  useStorage();
+  const baseStorage = globalThis.localStorage;
+  let gets = 0;
+  let sets = 0;
+  globalThis.localStorage = {
+    getItem: (k) => { gets += 1; return baseStorage.getItem(k); },
+    setItem: (k, v) => { sets += 1; return baseStorage.setItem(k, v); },
+    removeItem: (k) => baseStorage.removeItem(k),
+  };
+  try {
+    // 1. All 17 passive progression methods avoid synchronous storage I/O and coalesce into 1 getItem + 1 setItem on flush.
+    const c = new Codex({ flushDelayMs: 400 });
+    const notifications = [];
+    let changes = 0;
+    c.onNotify = (kicker, body) => notifications.push({ kicker, body });
+    c.onChange = () => { changes += 1; };
+    gets = 0;
+    sets = 0;
+
+    assert.equal(c.markHeard('heard-1'), true);
+    assert.equal(c.recordBioScan('bio-1'), true);
+    assert.equal(c.unlockSkill('skill-1'), true);
+    assert.equal(c.respecSkills(), true);
+    assert.equal(c.markFlag('medScanned'), true);
+    c.recordOrbGoal(2, true);
+    c.recordRoverLap(12.4);
+    c.recordStarCatch();
+    c.recordEchoShard('echo-1');
+    c.recordSong('strider', 3);
+    c.recordBellRing(0);
+    assert.equal(c.visitZone('outdoors'), true);
+    c.discoverSpecies(4);
+    c.unlockLog('cabin1');
+    assert.equal(c.unlockMilestone('ridge'), true);
+    assert.equal(c.calibrateHullNode('n1', 'Node 1', 5), true);
+    assert.equal(c.passGate(0), true);
+
+    assert.equal(gets, 0, 'all 17 passive progression methods perform 0 sync getItem calls');
+    assert.equal(sets, 0, 'all 17 passive progression methods perform 0 sync setItem calls');
+    assert.ok(changes > 0, 'onChange fires immediately before flush');
+    assert.ok(notifications.length > 0, 'onNotify fires immediately before flush');
+    assert.equal(c._dirty, true);
+    assert.ok(c._flushTimer !== null, 'single flush timer scheduled');
+
+    assert.equal(c.flush(), true);
+    assert.equal(gets, 1, 'coalesced flush performs 1 getItem');
+    assert.equal(sets, 1, 'coalesced flush performs 1 setItem');
+
+    // 1b. Reward-driving progression methods (scanCrystal, recordRoost) pre-read and commit synchronously across tabs.
+    c.reset();
+    const peer = new Codex({ flushDelayMs: 400 });
+    const scanA = c.scanCrystal(3, 1);
+    assert.equal(scanA.isNewCluster, true, 'first tab sees new crystal cluster');
+    assert.equal(scanA.isNewType, true, 'first tab sees new crystal species');
+    assert.equal(c._dirty, false, 'scanCrystal commits synchronously without leaving dirty state');
+    const scanB = peer.scanCrystal(3, 1);
+    assert.equal(scanB.isNewCluster, false, 'peer tab sees persisted scan before storage event and does not re-award boost/echo');
+    assert.equal(scanB.isNewType, false, 'peer tab sees persisted crystal species before storage event');
+
+    assert.equal(c.recordRoost(1), true, 'first tab sees new roost landing');
+    assert.equal(c._dirty, false, 'recordRoost commits synchronously without leaving dirty state');
+    assert.equal(peer.recordRoost(1), false, 'peer tab sees persisted roost before storage event and does not re-award jet refill');
+
+    // 2. recordOrbGoal() coalesces orb stats + 'orb' milestone into 0 sync calls, then 1 getItem + 1 setItem.
+    c.reset();
+    gets = 0;
+    sets = 0;
+    c.recordOrbGoal(1, false);
+    assert.equal(gets, 0);
+    assert.equal(sets, 0);
+    assert.equal(c.milestones.has('orb'), true);
+    assert.equal(c.flush(), true);
+    assert.equal(gets, 1);
+    assert.equal(sets, 1);
+
+    // 3. recordRoverLap() after a deferred mining edit coalesces pack delta + lap + 'circuit' milestone.
+    c.reset();
+    gets = 0;
+    sets = 0;
+    c.edit(() => { c.pack.ferrite = (c.pack.ferrite ?? 0) + 5; }, { defer: true });
+    const sharedTimer = c._flushTimer;
+    c.recordRoverLap(12.4);
+    assert.equal(c._flushTimer, sharedTimer, 'deferred edit and recordRoverLap share one flush timer');
+    assert.equal(gets, 0);
+    assert.equal(sets, 0);
+    assert.equal(c.flush(), true);
+    assert.equal(gets, 1);
+    assert.equal(sets, 1);
+    const afterRover = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.equal(afterRover.pack.ferrite, 5);
+    assert.equal(afterRover.roverBestSec, 12.4);
+    assert.ok(afterRover.milestones.includes('circuit'));
+
+    // 4. 4-event progression burst (visitZone, unlockLog, unlockMilestone, markHeard).
+    c.reset();
+    gets = 0;
+    sets = 0;
+    c.visitZone('outdoors');
+    const burstTimer = c._flushTimer;
+    c.unlockLog('cabin1');
+    c.unlockMilestone('ridge');
+    c.markHeard('vespera');
+    assert.equal(c._flushTimer, burstTimer, '4-event burst shares one flush timer');
+    assert.equal(gets, 0);
+    assert.equal(sets, 0);
+    assert.equal(c.flush(), true);
+    assert.equal(gets, 1);
+    assert.equal(sets, 1);
+    const afterBurst = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(afterBurst.zones.includes('outdoors'));
+    assert.ok(afterBurst.logs.includes('cabin1'));
+    assert.ok(afterBurst.milestones.includes('ridge'));
+    assert.ok(afterBurst.heard.includes('vespera'));
+
+    // 5. Concurrent tab writes merge cleanly with queued progression mutations + pack deltas on flush.
+    const tabB = new Codex({ flushDelayMs: 400 });
+    tabB.visitZone('bridge');
+    tabB.unlockMilestone('drone');
+    tabB.flush();
+
+    c.edit(() => { c.pack.quartz = (c.pack.quartz ?? 0) + 8; }, { defer: true });
+    c.unlockLog('cabin2');
+    c.unlockMilestone('monolith');
+    assert.equal(c.flush(), true);
+    const merged = JSON.parse(baseStorage.getItem('solistation-codex-v1'));
+    assert.ok(merged.zones.includes('bridge') && merged.milestones.includes('drone'), 'peer tab progress preserved');
+    assert.ok(merged.logs.includes('cabin2') && merged.milestones.includes('monolith'), 'queued progression mutations merged');
+    assert.equal(merged.pack.quartz, 8, 'queued pack delta merged');
+
+    // 6. External reset drops queued progression mutations and never resurrects an erased expedition.
+    c.visitZone('miningCamp');
+    c.unlockMilestone('mining');
+    tabB.reset();
+    assert.equal(c.flush(), false, 'flush after external reset does not write');
+    assert.equal(baseStorage.getItem('solistation-codex-v1'), null, 'erased expedition is never resurrected');
+    assert.equal(c.zones.has('miningCamp'), false);
+    assert.equal(c.milestones.has('mining'), false);
   } finally {
     clearStorage();
   }
