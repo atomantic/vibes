@@ -24,6 +24,7 @@ export const INPUT_MODES = Object.freeze([
 ]);
 
 const padGlyphs = (profile = 'xbox') => PAD_GLYPHS[profile] || PAD_GLYPHS.xbox;
+const starcatchChord = (g) => `Hold ${g.LT} + ${g.LB} (outdoors)`;
 
 // Canonical registry of every active control in SoliStation.
 // Each entry has a unique id, category ('foot' | 'vehicles' | 'menus'),
@@ -252,11 +253,12 @@ export const CONTROL_ENTRIES = Object.freeze([
     menu: {
       action: 'Starcatch · grenade · frame swap',
       keyboard: 'G · [ ] or hold + 1–8',
-      gamepad: (g) => `${g.R3} at a comet head · ${g.LT} + ←/→ frames`,
+      gamepad: (g) => `${g.R3} at a comet head · ${starcatchChord(g)} for Starcatch / grenade · ${g.LT} + ←/→ frames`,
       touch: 'STARCATCH · FRAG · FRAME',
     },
     help: null,
     hub: {
+      controller: (g) => ({ action: 'Starcatch / Grenade', value: starcatchChord(g) }),
       touch: { action: 'Transit / Starcatch', value: 'TRANSIT · STARCATCH' },
     },
   },

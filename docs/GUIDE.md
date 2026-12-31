@@ -350,15 +350,17 @@ the Suit Command Hub’s **Controls** tab for your controller’s labels.
 | Options / Menu | Settings | Settings | Settings | Settings |
 
 Outdoors on Serath, hold **L2 / LT / ZL**, then press **D-pad ↓** to summon
-the Zephyr-9 speeder or **D-pad ↑** to open the Codex. In the pack use
-**L1 / R1** to change tabs. You can also open the Galaxy Map through
+the Zephyr-9 speeder or **D-pad ↑** to open the Codex. On foot outdoors,
+hold **L2 / LT / ZL**, then press **L1 / LB / L** to catch a targeted comet
+or throw a Resonance Grenade. Press the shoulder button on its own for
+Radar. In the pack use **L1 / R1** to change tabs. You can also open the Galaxy Map through
 the command hub. **□ / X** switches
 between the local system and the cluster. Step through destinations with
 **L2 / R2**, then press **× / A** to jump.
 
 To build outdoors on Serath, open the pack, pick **Deploy**, then **Open 3D
-Build Mode**. While it is open **L1 / R1** (**LB / RB**) step through the
-pieces, **△ / Y** rotates, **R2 / RT** places, **□ / X** scraps the structure
+Build Mode**. While it is open **L1 / R1** (**LB / RB**, **L / R**) step through
+the pieces, **△ / Y** rotates, **R2 / RT** places, **□ / X** scraps the structure
 you are looking at, and **○ / B** leaves. **× / A** still jumps. The build bar
 shows the buttons for your controller.
 
