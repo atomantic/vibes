@@ -8,7 +8,7 @@ export const DEFAULTS = {
   mode: 'walk', stationMood: 'standard', weather: 'auto', dayCycle: false,
   thirdPerson: false, suitTheme: 'kestrel',
   shipClass: 'fighter', shipTheme: 'kestrel',
-  pace: 3.4, exposure: 0, sun: 0.3,
+  exposure: 0, sun: 0.3,
   outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, grain: 0.02, glow: 0.7, vignette: 0.22,
   volume: 0.6, ...MIX_LEVELS, music: true, muted: false,
   fov: 70, resolution: 1, fps: false, devTelemetry: false,
@@ -30,7 +30,7 @@ const ENUMS = {
   shipTheme: ['kestrel', 'crimson', 'solar', 'cobalt', 'emerald'],
 };
 const RANGES = {
-  pace: [1, 6], exposure: [-2, 2], sun: [0, 1], outline: [0, 1], lineWeight: [0.5, 3],
+  exposure: [-2, 2], sun: [0, 1], outline: [0, 1], lineWeight: [0.5, 3],
   steps: [2, 5], halftone: [0, 1], grain: [0, 0.12], glow: [0, 1.5], vignette: [0, 0.6],
   volume: [0, 1], musicLevel: [0, 1], effectsLevel: [0, 1], ambienceLevel: [0, 1],
   fov: [50, 100], resolution: [0.5, 1], sensitivity: [0.3, 2.5], deadzone: [0.05, 0.35], meadow: [0, 1],

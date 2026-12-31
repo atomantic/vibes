@@ -60,7 +60,7 @@ export function detectVisualPreset(s) {
 }
 const percent = (v) => Math.round(v * 100) + '%';
 const FORMAT = {
-  pace: (v) => v.toFixed(1), exposure: (v) => v.toFixed(2), sun: (v) => v.toFixed(2),
+  exposure: (v) => v.toFixed(2), sun: (v) => v.toFixed(2),
   outline: (v) => v.toFixed(2), lineWeight: (v) => v.toFixed(1), steps: (v) => String(v),
   halftone: (v) => v.toFixed(2), grain: (v) => v.toFixed(3), volume: percent,
   musicLevel: percent, effectsLevel: percent, ambienceLevel: percent,
