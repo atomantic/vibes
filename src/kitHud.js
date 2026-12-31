@@ -267,7 +267,7 @@ export class KitHud {
     set('charge', lance ? Math.round((s.lanceCharge ?? 1) * 32) : 0, (v) => this.charge.style.strokeDashoffset = 1 - v / 32);
     set('recoil', frame && !s.visor ? Math.round((s.recoil ?? 0) * 8) : 0, (v) => this.pattern.style.setProperty('--spread', 1 + v * 0.04));
     const heat = s.ready && s.tool !== 'grapple' && s.heat > 0.01 ? Math.round(s.heat * 50) / 50 : 0;
-    const oc = s.overclock > 0.01 ? Math.round(s.overclock * 50) / 50 : 0;
+    const oc = s.allowed && !s.paused && s.overclock > 0.01 ? Math.round(s.overclock * 50) / 50 : 0;
     set('heat', heat || oc, (v) => { this.heat.hidden = !v; this.heat.firstElementChild.style.transform = `scaleX(${v})`; });
     set('jam', s.jammed, (v) => this.heat.classList.toggle('jammed', v));
     set('sweet', Boolean(s.sweet), (v) => this.heat.classList.toggle('sweet', v));
@@ -312,7 +312,7 @@ export class KitHud {
       text = isTouch ? 'VENT READY' : 'THERMAL VENT READY · OVERCLOCK';
       ventPrompt = true;
       color = '#7ef6ff';
-    } else if (s.overclock > 0.02 && !a?.deposit) {
+    } else if (s.allowed && !s.paused && s.overclock > 0.02 && !a?.deposit) {
       text = `OVERCLOCK +40% · ${(s.overclock * 3.5).toFixed(1)}s`;
       color = '#7ef6ff';
     } else if (a?.deposit) {

@@ -248,6 +248,25 @@ assert.equal(blasterBtn.classList.contains('on'), true);
 assert.equal(blasterBtn.getAttribute('aria-pressed'), 'true');
 assert.equal(belt.children.find((b) => b.dataset.tool === 'multitool').getAttribute('aria-pressed'), 'false');
 
+// Overclock HUD stays visible during active outdoor play, including when the
+// tool is holstered, and disappears indoors or while a modal pauses the game.
+const overclockHud = (allowed, paused = false) => hud.update({
+  allowed, paused, ready: false, tool: 'multitool', shield: 1, heat: 0, overclock: 3,
+});
+overclockHud(true);
+assert.equal(heat.hidden, false, 'active outdoor overclock keeps the heat bar visible with tools holstered');
+assert.equal(byId.get('gearAim').hidden, false, 'active outdoor overclock shows the aim readout');
+assert.match(hud.aimText.textContent, /OVERCLOCK \+40%/);
+overclockHud(false);
+assert.equal(heat.hidden, true, 'indoor or vehicle state hides the overclock heat bar');
+assert.equal(byId.get('gearAim').hidden, true, 'indoor or vehicle state hides the overclock readout');
+overclockHud(true, true);
+assert.equal(heat.hidden, true, 'paused state hides the overclock heat bar');
+assert.equal(byId.get('gearAim').hidden, true, 'paused state hides the overclock readout');
+overclockHud(true);
+assert.equal(heat.hidden, false, 'unpausing restores the overclock heat bar');
+assert.equal(byId.get('gearAim').hidden, false, 'unpausing restores the overclock readout');
+
 // Shield progressbar updates and announces low-shield entry once without per-frame spam.
 hud.update({ allowed: true, ready: true, tool: 'blaster', shield: 0.6, heat: 0, overclock: 0 });
 assert.equal(shield.hidden, false);
