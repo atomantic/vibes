@@ -330,6 +330,7 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
     },
   });
   assert.match(indoorDeploy, /Step outside onto Serath’s surface to deploy field tech\./, 'indoor deploy shows in-modal status banner');
+  assert.match(indoorDeploy, /data-open-build="1" disabled>Open 3D Build Mode/, '3D Build Mode is disabled indoors');
   assert.match(indoorDeploy, /data-deploy="beacon"[^>]*disabled>Surface only<\/button>/, 'indoor deploy disables button with Surface only');
   assert.match(indoorDeploy, /0 \/ 12 deployed/, 'deploy tab shows live deployed count');
 
@@ -344,6 +345,7 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
       playerPos: { x: 0, z: 0 },
     },
   });
+  assert.match(vehicleDeploy, /data-open-build="1" disabled>Open 3D Build Mode/, '3D Build Mode is disabled in a vehicle');
   assert.match(vehicleDeploy, /data-deploy="beacon"[^>]*disabled>Exit vehicle<\/button>/, 'vehicle deploy disables button with Exit vehicle');
   assert.match(vehicleDeploy, /1 \/ 12 deployed/, 'live count reflects deployed devices');
   assert.match(vehicleDeploy, /50 m away/, 'deployed roster shows distance from player');
@@ -356,6 +358,7 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   });
   assert.match(capPrompt, /12 \/ 12 deployed/, 'cap counter shows 12 / 12');
   assert.match(capPrompt, /Replace oldest <b>Waypoint Beacon<\/b> \(12 m away\) with <b>Solar Shield Pylon<\/b>\?/);
+  assert.match(capPrompt, /data-open-build="1">Open 3D Build Mode/, '3D Build Mode is enabled on foot even at the deployment cap');
   assert.match(capPrompt, /data-deploy-replace="pylon"/);
   assert.match(capPrompt, /data-deploy-cancel="1"/);
   assert.match(capPrompt, /class="kit-oldest">Oldest<\/span>/, 'oldest device is tagged at cap');

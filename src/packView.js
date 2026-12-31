@@ -293,7 +293,10 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
       </article>`;
     }).join('')}</div>` : '<p class="kit-hint">No field tech deployed on Serath yet.</p>'}
   </section>` : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${tab === 'tech' ? '<p><button type="button" class="kit-action" data-open-build="1">Open 3D Build Mode</button></p>' : ''}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
+  const openBuild = tab === 'tech'
+    ? `<p><button type="button" class="kit-action" data-open-build="1"${deployCtx?.reason ? ' disabled' : ''}>Open 3D Build Mode</button></p>`
+    : '';
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
