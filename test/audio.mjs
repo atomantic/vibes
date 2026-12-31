@@ -2496,18 +2496,21 @@ const fresh = () => {
   assert.match(flaky.tablesError, /Simulated network error/, 'tablesError records failure reason');
   assert.deepEqual(errorEvents, ['Simulated network error'], 'tables error handler notified on failure');
 
-  // Early cue / ambient calls stay safe no-ops rather than throwing.
+  // Early cue / ambient calls stay safe no-ops and never trigger frame-rate retries.
   const nodesBeforeFailPlay = flaky.ctx.nodes.length;
   flaky.play('door', { gain: 0.7 });
   flaky.update({ zone: 'outdoors', camera, ...everything(true) });
   assert.equal(flaky.ctx.nodes.length, nodesBeforeFailPlay, 'play() drops cue safely while tables are absent');
   assert.deepEqual(flaky.ambientStats().voices, [], 'update() spawns no lazy voices while tables are absent');
+  assert.equal(attempts, 1, 'play() and update() do not retry failed table imports at frame rate');
 
-  // Next gesture / ensureAudioAvailable retries even though AudioContext is already running.
+  // Next gesture / ensureAudioAvailable retries even though AudioContext is already running,
+  // and concurrent unlock() calls while that retry is in flight are deduplicated.
   const ok = ensureAudioAvailable(flaky);
   assert.equal(ok, true, 'ensureAudioAvailable returns true when AudioContext is running');
+  flaky.unlock();
   await flaky.ensureTablesLoaded();
-  assert.equal(attempts, 2, 'ensureAudioAvailable retried audio table import with running AudioContext');
+  assert.equal(attempts, 2, 'ensureAudioAvailable + concurrent unlock() deduplicated to a single retry');
   assert.equal(flaky.tablesLoaded, true, 'tablesLoaded becomes true after retry succeeds');
   assert.equal(flaky.tablesError, null, 'tablesError clears after recovery');
   assert.deepEqual(errorEvents, ['Simulated network error', null], 'tables error handler notified of recovery');

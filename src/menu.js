@@ -83,6 +83,7 @@ export class Menu {
       ? handlers.loadControlsRegistry
       : loadControlsRegistry;
     this._controlsMod = null;
+    this._controlsLoadPromise = null;
     this.setStorageStatus(storage.status);
 
     const on = (id, fn) => $(id)?.addEventListener('click', fn);
@@ -260,8 +261,9 @@ export class Menu {
       this._renderControlsTable();
       return Promise.resolve(cached);
     }
+    if (this._controlsLoadPromise) return this._controlsLoadPromise;
     if (!this._controlsRendered) this._renderControlsStatus('loading');
-    return Promise.resolve().then(() => this._loadControlsRegistry()).then((mod) => {
+    const p = Promise.resolve().then(() => this._loadControlsRegistry()).then((mod) => {
       if (!mod || typeof mod.getGroupedMenuControlRows !== 'function') {
         throw new Error('Controls registry unavailable');
       }
@@ -272,7 +274,11 @@ export class Menu {
       console.warn('Could not load controls registry:', err);
       if (!this._controlsRendered) this._renderControlsStatus('error');
       throw err;
+    }).finally(() => {
+      if (this._controlsLoadPromise === p) this._controlsLoadPromise = null;
     });
+    this._controlsLoadPromise = p;
+    return p;
   }
 
   _renderControlsTable() {

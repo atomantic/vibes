@@ -253,6 +253,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
   async function ensureAudioRunning() {
     sound?.unlock?.();
     for (let i = 0; i < 150 && sound?.ctx?.state !== 'running'; i++) await nextFrame();
+    if (sound && !sound.disabled && !sound.tablesLoaded && typeof sound.ensureTablesLoaded === 'function') {
+      try { await sound.ensureTablesLoaded(); } catch { /* handled by checks */ }
+    }
   }
 
   // Drive one lazy ambient voice through the real sound.update path: engage it
