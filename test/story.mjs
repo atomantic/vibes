@@ -66,7 +66,7 @@ run(1.5);
 assert.equal(comms.line.text, 'New news.', 'a newer line on a topic replaces one that is waiting');
 comms.say('Newer still.', { topic: 'task', wait: 0.5 });
 run(0.3);
-assert.ok(!comms.line && box.on.has('show'), 'and cuts short one that is being said');
+assert.ok(!comms.line && !box.on.has('show'), 'and clears the caption when cutting short one that is being said');
 run(0.4);
 assert.equal(comms.line.text, 'Newer still.');
 comms.say('Listen!', { now: true });
