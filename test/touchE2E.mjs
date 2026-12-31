@@ -452,6 +452,7 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
           const touchCluster = rectOf(document.getElementById('touchCluster'));
           const touchUtility = rectOf(document.getElementById('touchUtility'));
           const toolbelt = rectOf(document.getElementById('toolbelt'));
+          const shield = rectOf(document.getElementById('shield'));
           const reticle = rectOf(document.getElementById('reticle'));
           const checkButtons = (selector) => [...document.querySelectorAll(selector)].map((b) => {
             const r = b.getBoundingClientRect();
@@ -475,12 +476,15 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
             touchCluster,
             touchUtility,
             toolbelt,
+            shield,
             reticle,
             overlaps: {
               buildHud_vs_reticle: overlaps(buildHud, reticle),
               buildHud_vs_touchCluster: overlaps(buildHud, touchCluster),
               buildHud_vs_touchUtility: overlaps(buildHud, touchUtility),
               buildHud_vs_toolbelt: overlaps(buildHud, toolbelt),
+              buildHud_vs_shield: overlaps(buildHud, shield),
+              toolbelt_vs_shield: overlaps(toolbelt, shield),
               toolbelt_vs_touchCluster: overlaps(toolbelt, touchCluster),
             },
             buildBtns,
@@ -493,6 +497,22 @@ export async function runTouch(cdp, baseUrl, { loadMs = 120000 } = {}) {
         check(`Build HUD + touch hitboxes clear reticle and controls at ${width}×${height}`,
           layout.coarse && layout.centerUnobstructed && noOverlap && layout.targetsOk,
           JSON.stringify(layout));
+        if (width <= height && height <= 660) {
+          const restored = await game(`
+            const hud = document.getElementById('buildHud');
+            const belt = document.getElementById('toolbelt');
+            const shield = document.getElementById('shield');
+            const top = shield.getBoundingClientRect().top;
+            hud.hidden = true;
+            try {
+              return belt.offsetWidth > 0 && shield.offsetWidth > 0 && shield.getBoundingClientRect().top === top;
+            } finally {
+              hud.hidden = false;
+            }
+          `);
+          check(`Leaving Build restores the belt without shifting the shield at ${width}×${height}`,
+            !layout.toolbelt && restored);
+        }
       }
     } finally {
       await game(`

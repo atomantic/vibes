@@ -158,6 +158,9 @@
 }
 @media (pointer: coarse) and (orientation: portrait) and (max-height: 660px) {
   #app:has(#shield:not([hidden])) #toolbelt { right: 14px; bottom: 148px; }
+  /* Construction uses the same strip above the thumb controls. EXIT
+     restores the belt, including the equipped frame, without reflowing HP. */
+  #app:has(#buildHud:not([hidden])) #toolbelt { display: none; }
   .bottom-left-hud:has(#shield:not([hidden])) .hint {
     max-width: calc(100vw - 164px - var(--sl) - var(--sr));
     padding: 4px 7px;
