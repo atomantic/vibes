@@ -177,6 +177,7 @@ assert.equal(replies.size, 6);
   let c = new Codex(), radio = partner(c);
   radio.lookIn('tenzin');
   radio.found('blaster');
+  c.flush();
   comms.clear();
   c = new Codex();
   radio = partner(c);

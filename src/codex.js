@@ -605,6 +605,14 @@ export class Codex {
     (this._pendingOps ??= []).push({ kind: 'mutation', replay, critical });
   }
 
+  _deferMutation(replay, opts) {
+    if (!this.persist) return false;
+    this._dirty = true;
+    this._queuePendingMutation(replay, opts);
+    this._scheduleFlush();
+    return true;
+  }
+
   _syncBeforeMutation() {
     if (!this.persist) return true;
     if (this._dirty) {
@@ -822,10 +830,9 @@ export class Codex {
   }
 
   markHeard(id) {
-    const syncOk = this._syncBeforeMutation();
     if (this.heard.has(id)) return false;
     this.heard.add(id);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.heard.has(id)) return false;
       this.heard.add(id);
       return true;
@@ -834,10 +841,9 @@ export class Codex {
   }
 
   recordBioScan(id) {
-    const syncOk = this._syncBeforeMutation();
     if (this.scannedBio.has(id)) return false;
     this.scannedBio.add(id);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.scannedBio.has(id)) return false;
       this.scannedBio.add(id);
       return true;
@@ -847,10 +853,9 @@ export class Codex {
   }
 
   unlockSkill(id) {
-    const syncOk = this._syncBeforeMutation();
     if (this.skills.has(id)) return false;
     this.skills.add(id);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.skills.has(id)) return false;
       this.skills.add(id);
       return true;
@@ -860,10 +865,9 @@ export class Codex {
   }
 
   respecSkills() {
-    const syncOk = this._syncBeforeMutation();
     if (!this.skills.size) return false;
     this.skills.clear();
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (!this.skills.size) return false;
       this.skills.clear();
       return true;
@@ -888,10 +892,9 @@ export class Codex {
   }
 
   markFlag(key) {
-    const syncOk = this._syncBeforeMutation();
     if (this[key]) return false;
     this[key] = true;
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this[key]) return false;
       this[key] = true;
       return true;
@@ -921,7 +924,6 @@ export class Codex {
   }
 
   recordOrbGoal(streak = 1, golden = false) {
-    const syncOk = this._syncBeforeMutation();
     // A golden bonus goal scores three points (a triple-point shot through a
     // golden window) instead of the usual single point.
     const prevBest = this.orbBest;
@@ -930,7 +932,7 @@ export class Codex {
     if (streak > this.orbBestStreak) this.orbBestStreak = streak;
     if (golden) this.goldenGoals += 1;
     const scoreAtGoal = this.orbScore;
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (scoreAtGoal > this.orbBest) this.orbBest = scoreAtGoal;
       if (streak > this.orbBestStreak) this.orbBestStreak = streak;
       if (golden) this.goldenGoals += 1;
@@ -942,7 +944,6 @@ export class Codex {
   }
 
   recordRoverLap(sec) {
-    const syncOk = this._syncBeforeMutation();
     // Judge on the rounded, displayed time so stored best and medal agree.
     sec = Math.round(sec * 100) / 100;
     const medal = circuitMedal(sec);
@@ -952,7 +953,7 @@ export class Codex {
     // earns it, so the medal ceremony fires once per tier, not per lap.
     const isNewMedal = Boolean(medal) && !this.circuitMedals.has(medal.id);
     if (isNewMedal) this.circuitMedals.add(medal.id);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       let changed = false;
       if (this.roverBestSec === null || sec < this.roverBestSec) {
         this.roverBestSec = sec;
@@ -970,10 +971,9 @@ export class Codex {
   }
 
   recordStarCatch() {
-    const syncOk = this._syncBeforeMutation();
     const id = `star-${this.starCatches.size + 1}`;
     this.starCatches.add(id);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       this.starCatches.add(`star-${this.starCatches.size + 1}`);
       if (this.starCatches.size >= 3) this.milestones.add('skywatch');
       return true;
@@ -985,10 +985,9 @@ export class Codex {
   }
 
   recordEchoShard(shardId) {
-    const syncOk = this._syncBeforeMutation();
     if (this.echoShards.has(shardId)) return { count: this.echoShards.size, isNew: false };
     this.echoShards.add(shardId);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.echoShards.has(shardId)) return false;
       this.echoShards.add(shardId);
       if (this.echoShards.size === 5) this.milestones.add('echo');
@@ -1020,11 +1019,10 @@ export class Codex {
 
   // One animal's part of the Leviathan's song; `total` parts complete it.
   recordSong(id, total) {
-    const syncOk = this._syncBeforeMutation();
     const isNew = !this.songs.has(id);
     if (isNew) {
       this.songs.add(id);
-      this._commitMutation(syncOk, () => {
+      this._deferMutation(() => {
         if (this.songs.has(id)) return false;
         this.songs.add(id);
         if (this.songs.size >= total) this.milestones.add('songbook');
@@ -1037,13 +1035,12 @@ export class Codex {
   }
 
   recordBellRing(speciesIdx) {
-    const syncOk = this._syncBeforeMutation();
     // Every strike counts toward the tally (the codex tracks the five species
     // and the strike count, not the order).
     this.bellStrikes += 1;
     const isNew = !this.resonance.has(speciesIdx);
     this.resonance.add(speciesIdx);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       this.bellStrikes += 1;
       this.resonance.add(speciesIdx);
       if (this.resonance.size >= 5) this.milestones.add('carillon');
@@ -1057,10 +1054,8 @@ export class Codex {
 
   visitZone(zoneId) {
     if (!zoneId || this.zones.has(zoneId)) return false; // checked every frame: no storage read
-    const syncOk = this._syncBeforeMutation();
-    if (this.zones.has(zoneId)) return false;
     this.zones.add(zoneId);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.zones.has(zoneId)) return false;
       this.zones.add(zoneId);
       return true;
@@ -1074,13 +1069,12 @@ export class Codex {
   // reveals still counts as a discovery (it is rare and otherwise scary to
   // find), so the survey log and the chapter-2 task both advance.
   discoverSpecies(typeIndex) {
-    const syncOk = this._syncBeforeMutation();
     const type = CRYSTAL_TYPES[typeIndex % CRYSTAL_TYPES.length];
     const isNewType = !this.crystalTypes.has(type.id);
     if (!isNewType) return { type, isNewType: false };
     this.crystalTypes.add(type.id);
     this.lastCrystal = type;
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.crystalTypes.has(type.id)) return false;
       this.crystalTypes.add(type.id);
       this.lastCrystal = type;
@@ -1117,11 +1111,10 @@ export class Codex {
   unlockLog(id) {
     const entry = CREW_LOGS[id];
     if (!entry) return null;
-    const syncOk = this._syncBeforeMutation();
     const isNew = !this.logs.has(id);
     if (isNew) {
       this.logs.add(id);
-      this._commitMutation(syncOk, () => {
+      this._deferMutation(() => {
         if (this.logs.has(id)) return false;
         this.logs.add(id);
         return true;
@@ -1135,10 +1128,8 @@ export class Codex {
   unlockMilestone(key) {
     const m = MILESTONES[key];
     if (!m || this.milestones.has(key)) return false; // checked every frame: no storage read
-    const syncOk = this._syncBeforeMutation();
-    if (this.milestones.has(key)) return false;
     this.milestones.add(key);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.milestones.has(key)) return false;
       this.milestones.add(key);
       return true;
@@ -1149,10 +1140,9 @@ export class Codex {
   }
 
   calibrateHullNode(id, name, total) {
-    const syncOk = this._syncBeforeMutation();
     if (this.hullNodes.has(id)) return false;
     this.hullNodes.add(id);
-    this._commitMutation(syncOk, () => {
+    this._deferMutation(() => {
       if (this.hullNodes.has(id)) return false;
       this.hullNodes.add(id);
       if (this.hullNodes.size >= total) this.milestones.add('hullSurvey');
@@ -1165,15 +1155,14 @@ export class Codex {
   }
 
   passGate(idx) {
-    const syncOk = this._syncBeforeMutation();
     const isNew = !this.gates.has(idx);
-    this.gates.add(idx);
-    this._commitMutation(syncOk, () => {
-      if (this.gates.has(idx)) return false;
-      this.gates.add(idx);
-      return true;
-    });
     if (isNew) {
+      this.gates.add(idx);
+      this._deferMutation(() => {
+        if (this.gates.has(idx)) return false;
+        this.gates.add(idx);
+        return true;
+      });
       this.onNotify('TELEMETRY GATE LOGGED', `Belt Gate ${idx + 1} · ${this.gates.size}/6 passed`);
       this.onChange();
     }

@@ -1,5 +1,9 @@
 // Lightweight shared world constants extracted so core boot modules avoid
 // statically importing heavy 3D, orbital, and modal runtime modules.
+import {
+  LIFT, VAULT, ROOM, DOOR, HALL, POD,
+  isStationInteriorPosition, predictSavedPositionRealm, predictLaunchPlan,
+} from './bootUi.js';
 
 // --- Shearwater orbital coordinates & zone table (re-exported by src/starship.js) ---
 export const ORBIT = { x: 0, y: 3000, z: 0 };
@@ -369,9 +373,11 @@ export const ZONES = [
   },
 ];
 
-// --- Cryo vault & lift coordinates (re-exported by src/vault.js) ---
-export const LIFT = { x: 0, z: 5, r: 1.5 };
-export const VAULT = { x: LIFT.x, z: LIFT.z, r: 6.4, y: -8.2, h: 4.2 };
+// --- Cryo vault & lift coordinates (defined in src/bootUi.js, re-exported here and by src/vault.js) ---
+export {
+  LIFT, VAULT, ROOM, DOOR, HALL, POD,
+  isStationInteriorPosition, predictSavedPositionRealm, predictLaunchPlan,
+};
 export const SHAFT_R = 1.62;
 
 // --- Galaxy systems & Serath local bodies (re-exported by src/galaxyMap.js) ---

@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { HALL } from './hallway.js';
+import { HALL, POD } from './worldData.js';
 import { wallFrame, screen, transitPad } from './greebles.js';
 import { banquette, cuttings, placard } from './kestrel.js';
 import { Builder, noGlow } from './builder.js';
 
 // A round observation pod at the end of the hallway: wraparound windows on the
 // far side, solid instrument walls near the entrance, a holo table in the middle.
-const R = 6.5, H = 5.0, N = 12, T = 0.4;
-export const POD = { R, H, N, cx: HALL.x0 - R - 0.2, cz: (HALL.z0 + HALL.z1) / 2 };
+const { R, H, N } = POD;
+const T = 0.4;
+export { POD };
 
 // Project the same mesa heights the walker stands on, with exaggerated
 // relief. The table turns the whole survey together, including the camp road.

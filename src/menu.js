@@ -79,6 +79,10 @@ export class Menu {
     this._recoveryStatusRev = 0;
     this._lastQuarantineGen = storage.quarantineGen;
     this._controlsRendered = false;
+    this._loadControlsRegistry = typeof handlers?.loadControlsRegistry === 'function'
+      ? handlers.loadControlsRegistry
+      : loadControlsRegistry;
+    this._controlsMod = null;
     this.setStorageStatus(storage.status);
 
     const on = (id, fn) => $(id)?.addEventListener('click', fn);
@@ -194,9 +198,18 @@ export class Menu {
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
     });
+    const onControlsClick = (e) => {
+      const target = e.target?.closest?.('[data-controls-retry], [data-controls-reload]') || e.target;
+      if (target?.dataset?.controlsRetry) {
+        void this._ensureControlsTable().catch(() => {});
+      } else if (target?.dataset?.controlsReload) {
+        if (typeof location !== 'undefined') location.reload();
+      }
+    };
     this._titleControlsEl = $('titleControls');
     // Native animated keyboard scrolling may stall behind expensive WebGL
     // frames. Page the focused Controls region synchronously instead.
+    this._titleControlsEl?.addEventListener('click', onControlsClick);
     this._titleControlsEl?.addEventListener('keydown', (e) => this._handleTitleControlsKeydown(e));
     this._syncTitleControlsFade = () => syncScrollFade(this._titleControlsEl);
     this._titleControlsEl?.addEventListener('scroll', this._syncTitleControlsFade, { passive: true });
@@ -206,6 +219,7 @@ export class Menu {
       this._titleControlsRO.observe(this._titleControlsEl);
     }
     this._pauseControlsEl = $('pauseControls');
+    this._pauseControlsEl?.addEventListener('click', onControlsClick);
     this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
@@ -224,21 +238,48 @@ export class Menu {
     }
   }
 
-  _ensureControlsTable() {
-    if (controlsRegistryMod) {
-      this._renderControlsTable();
-      return Promise.resolve(controlsRegistryMod);
+  _getControlsRegistryMod() {
+    return this._loadControlsRegistry === loadControlsRegistry ? controlsRegistryMod : this._controlsMod;
+  }
+
+  _renderControlsStatus(kind) {
+    const html = kind === 'error'
+      ? '<div class="ctl-error" role="status"><p class="ctl-error-msg">Could not load controls reference. Check your connection and try again, or reload the page.</p><div class="ctl-error-actions"><button type="button" class="ctl-retry-btn" data-controls-retry="true">Retry</button><button type="button" class="ctl-reload-btn" data-controls-reload="true">Reload page</button></div></div>'
+      : '<p class="ctl-status" role="status">Loading controls…</p>';
+    for (const id of ['titleControls', 'pauseControls']) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
     }
-    return loadControlsRegistry().then((mod) => {
+    this._syncTitleControlsFade?.();
+    this._syncPauseControlsFade?.();
+  }
+
+  _ensureControlsTable() {
+    const cached = this._getControlsRegistryMod();
+    if (cached) {
+      this._renderControlsTable();
+      return Promise.resolve(cached);
+    }
+    if (!this._controlsRendered) this._renderControlsStatus('loading');
+    return Promise.resolve().then(() => this._loadControlsRegistry()).then((mod) => {
+      if (!mod || typeof mod.getGroupedMenuControlRows !== 'function') {
+        throw new Error('Controls registry unavailable');
+      }
+      if (this._loadControlsRegistry !== loadControlsRegistry) this._controlsMod = mod;
       this._renderControlsTable();
       return mod;
+    }).catch((err) => {
+      console.warn('Could not load controls registry:', err);
+      if (!this._controlsRendered) this._renderControlsStatus('error');
+      throw err;
     });
   }
 
   _renderControlsTable() {
-    if (!controlsRegistryMod) return;
+    const mod = this._getControlsRegistryMod();
+    if (!mod) return;
     const padCol = this._padProfile === 'playstation' ? 'PS5 DualSense' : this._padProfile === 'nintendo' ? 'Nintendo Pad' : 'Gamepad';
-    const groups = controlsRegistryMod.getGroupedMenuControlRows(this._padProfile);
+    const groups = mod.getGroupedMenuControlRows(this._padProfile);
     const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const formatKbdSeg = (seg) => {
       const m = seg.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
@@ -817,6 +858,7 @@ export class Menu {
     document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', 'false');
     this._sync();
     if (on) {
+      void this._ensureControlsTable?.().catch(() => {});
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
       trapFocus(this.pauseEl, { initial: document.getElementById('pauseResume') });
       this._syncPauseControlsFade?.();

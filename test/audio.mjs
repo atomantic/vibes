@@ -75,6 +75,7 @@ class MockCtx {
 globalThis.window = { AudioContext: MockCtx };
 const {
   Sound,
+  ensureAudioAvailable,
   sabineRT60,
   generateZoneIR,
   generateFootstepSample,
@@ -2469,6 +2470,55 @@ const fresh = () => {
     assert.equal(panSound.ambientStats().oscillators, 20, 'airlock dusk settles to 20 static oscillators');
     assert.deepEqual(panSound.ambientStats().voices, [], 'airlock dusk retires all sky voices');
   }
+}
+
+// --- Deferred audio table import failure retries on next gesture / ensureAudioAvailable ---
+{
+  const ambientMod = await import('../src/ambientVoices.js');
+  let attempts = 0;
+  const errorEvents = [];
+  const flaky = new Sound({
+    loadTables: () => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new Error('Simulated network error'));
+      return Promise.resolve({ CUES, ambientVoices: ambientMod });
+    },
+  });
+  flaky.setTablesErrorHandler((reason) => errorEvents.push(reason));
+
+  // First gesture: AudioContext starts running, but table import fails.
+  flaky.unlock();
+  assert.equal(flaky.ctx.state, 'running', 'AudioContext is running after first unlock');
+  assert.equal(flaky.tablesLoaded, false, 'tablesLoaded is false before tables resolve');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(attempts, 1, 'first unlock attempted table import once');
+  assert.equal(flaky.tablesLoaded, false, 'tablesLoaded remains false after import rejection');
+  assert.match(flaky.tablesError, /Simulated network error/, 'tablesError records failure reason');
+  assert.deepEqual(errorEvents, ['Simulated network error'], 'tables error handler notified on failure');
+
+  // Early cue / ambient calls stay safe no-ops rather than throwing.
+  const nodesBeforeFailPlay = flaky.ctx.nodes.length;
+  flaky.play('door', { gain: 0.7 });
+  flaky.update({ zone: 'outdoors', camera, ...everything(true) });
+  assert.equal(flaky.ctx.nodes.length, nodesBeforeFailPlay, 'play() drops cue safely while tables are absent');
+  assert.deepEqual(flaky.ambientStats().voices, [], 'update() spawns no lazy voices while tables are absent');
+
+  // Next gesture / ensureAudioAvailable retries even though AudioContext is already running.
+  const ok = ensureAudioAvailable(flaky);
+  assert.equal(ok, true, 'ensureAudioAvailable returns true when AudioContext is running');
+  await flaky.ensureTablesLoaded();
+  assert.equal(attempts, 2, 'ensureAudioAvailable retried audio table import with running AudioContext');
+  assert.equal(flaky.tablesLoaded, true, 'tablesLoaded becomes true after retry succeeds');
+  assert.equal(flaky.tablesError, null, 'tablesError clears after recovery');
+  assert.deepEqual(errorEvents, ['Simulated network error', null], 'tables error handler notified of recovery');
+
+  // Cues and ambient voices now synthesize normally.
+  const nodesBeforeCue = flaky.ctx.nodes.length;
+  flaky.play('door', { gain: 0.7 });
+  assert.ok(flaky.ctx.nodes.length > nodesBeforeCue, 'play() synthesizes cues after table recovery');
+  flaky.ctx.currentTime += 0.2;
+  flaky.update({ zone: 'outdoors', camera, ...everything(true) });
+  assert.ok(flaky.ambientStats().voices.length > 0, 'update() activates ambient voices after table recovery');
 }
 
 console.log('audio: all ambient voice and cue tests passed');

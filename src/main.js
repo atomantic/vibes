@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
-  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash,
+  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { storage, STORAGE_STATES } from './storage.js';
@@ -132,6 +132,19 @@ const createModuleLoader = (getCached, load, onHit) => createLazyLoader(
   onHit,
   (err) => { void swRecovery?.recoverOnFailure(err); },
 );
+// Pure dynamic-import fetcher: single-flight, idempotent, and retry-safe without
+// triggering swRecovery on speculative prefetches (the authoritative ensure*
+// loader reports failures and invokes swRecovery when a stage is actually needed).
+const createModuleFetcher = (load) => {
+  let cached = null;
+  return createLazyLoader(
+    () => cached,
+    () => Promise.resolve().then(load).then((value) => {
+      cached = value;
+      return value;
+    }),
+  );
+};
 // Background and optional UI callers may keep playing without these features.
 // Cache the failed attempt for the document, instead of retrying rejected
 // imports every frame. Required restore/transit/build paths keep using the
@@ -164,9 +177,10 @@ const getLastLightOp = () => {
     tracking: false,
   };
 };
+const preloadLastLightModules = createModuleFetcher(() => import('./lastLight.js'));
 const lastLightLoader = createModuleLoader(
   () => lastLightMod,
-  () => import('./lastLight.js').then((m) => {
+  () => preloadLastLightModules().then((m) => {
     lastLightMod = m;
     return m;
   }),
@@ -1436,7 +1450,45 @@ function setPaused(on, { lock = true } = {}) {
 }
 
 // --- where you left off
+let pendingPoseSaveId = null;
+let pendingPoseSaveKind = null;
+
+function cancelScheduledPositionSave() {
+  if (pendingPoseSaveId === null) return;
+  if (pendingPoseSaveKind === 'idle' && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(pendingPoseSaveId);
+  } else {
+    clearTimeout(pendingPoseSaveId);
+  }
+  pendingPoseSaveId = null;
+  pendingPoseSaveKind = null;
+}
+
+function schedulePositionSave() {
+  if (pendingPoseSaveId !== null) return;
+  if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
+  if (vault?.riding || intro.running) return;
+  const pose = { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z, yaw: controls.yaw, pitch: controls.pitch };
+  if (savedPoseCache.matches(pose)) return;
+  const run = () => {
+    pendingPoseSaveId = null;
+    pendingPoseSaveKind = null;
+    savePosition();
+  };
+  if (typeof requestIdleCallback === 'function') {
+    pendingPoseSaveKind = 'idle';
+    pendingPoseSaveId = requestIdleCallback(run, { timeout: 1000 });
+  } else {
+    pendingPoseSaveKind = 'timeout';
+    const timer = setTimeout(run, 0);
+    timer?.unref?.();
+    pendingPoseSaveId = timer;
+  }
+}
+
 function savePosition() {
+  cancelScheduledPositionSave();
   if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault?.riding || intro.running) return;
@@ -1511,16 +1563,35 @@ function onAudioUnavailable(reason) {
   skyRun?.syncSound();
 }
 
+function onAudioTablesError(reason) {
+  syncTitleSoundButton();
+  skyRun?.syncSound();
+  if (reason) {
+    ui?.showToast('AUDIO CUES UNAVAILABLE', 'Sound effects could not load — interact again to retry or reload the page.', 'amber');
+  } else {
+    ui?.flash('Audio cues restored');
+  }
+}
+
 function syncTitleSoundButton() {
   const button = document.getElementById('titleSound');
   if (!button) return;
   const unavailable = Boolean(sound?.disabled);
   const reason = sound?.unavailableReason || '';
+  const tablesError = !unavailable && Boolean(sound?.tablesError);
   button.disabled = unavailable;
+  if (button.dataset) {
+    if (tablesError) button.dataset.tablesError = 'true';
+    else delete button.dataset.tablesError;
+  }
   if (unavailable) {
     button.removeAttribute('aria-pressed');
     button.setAttribute('aria-label', 'Audio unavailable');
     button.title = reason ? `Audio unavailable (${reason})` : 'Audio unavailable';
+  } else if (tablesError) {
+    button.setAttribute('aria-pressed', String(!sound?.muted));
+    button.setAttribute('aria-label', 'Sound (cues failed to load — click or reload to retry)');
+    button.title = 'Audio cues could not load — click again to retry or reload the page';
   } else {
     button.setAttribute('aria-pressed', String(!sound?.muted));
     button.setAttribute('aria-label', 'Sound');
@@ -1547,9 +1618,10 @@ function ensureSkyRun() {
   return skyRunLoader();
 }
 
+const preloadVaultModules = createModuleFetcher(() => import('./vault.js'));
 const vaultLoader = createModuleLoader(
   () => vault,
-  () => import('./vault.js').then(({ Vault }) => {
+  () => preloadVaultModules().then(({ Vault }) => {
     vault = new Vault(scene, {
       mats, toon, lamps: room.bayLights,
       on: { cue: (name, opts) => sound?.play(name, opts) },
@@ -1652,15 +1724,16 @@ function ensureGalaxyMap() {
   return galaxyMapLoader();
 }
 
+const preloadBaseBuildModules = createModuleFetcher(() => Promise.all([
+  import('./baseBuild.js'),
+  import('./buildMode.js'),
+]));
 let baseBuildTerminalError = null;
 const baseBuildLoader = createModuleLoader(
   () => (baseBuild && buildMode ? baseBuild : null),
   async () => {
     if (baseBuildTerminalError) throw baseBuildTerminalError;
-    const [{ BaseBuilder }, { BuildMode }] = await Promise.all([
-      import('./baseBuild.js'),
-      import('./buildMode.js'),
-    ]);
+    const [{ BaseBuilder }, { BuildMode }] = await preloadBaseBuildModules();
     if (!surfaceWorldLoaded || typeof surfaceAtFn !== 'function' || faulted) {
       throw new Error('Surface terrain is not ready for saved base structures');
     }
@@ -1837,18 +1910,19 @@ function ensureSkySong() {
 }
 
 const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell });
+const preloadOrbitalModules = createModuleFetcher(() => Promise.all([
+  import('./space.js'),
+  import('./starship.js'),
+  import('./spaceCombat.js'),
+  import('./spaceMining.js'),
+  import('./eva.js'),
+  import('./deepSpace.js'),
+  import('./fieldSurvey.js'),
+  import('./toys.js'),
+]));
 const orbitalLoader = createModuleLoader(
   () => (starship ? orbitalBundle() : null),
-  () => Promise.all([
-    import('./space.js'),
-    import('./starship.js'),
-    import('./spaceCombat.js'),
-    import('./spaceMining.js'),
-    import('./eva.js'),
-    import('./deepSpace.js'),
-    import('./fieldSurvey.js'),
-    import('./toys.js'),
-  ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
+  () => preloadOrbitalModules().then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
     starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
@@ -2013,11 +2087,14 @@ const orbitalLoader = createModuleLoader(
           radius: 65, maxDist: 185, minDot: 0.4, realm: 'surface', modes: ['fly'],
           label: 'SYNC VESPERA SHARD MONOLITH', action: 'SYNC',
           onInteract: () => {
-            const claim = claimDiscovery((c) => c.milestones.has('vespera'), { sungold: 25, beryl: 20 });
+            const claim = claimDiscovery(
+              (c) => c.milestones.has('vespera'),
+              { sungold: 25, beryl: 20 },
+              { log: 'vespera', milestone: 'vespera' },
+            );
             if (claim === 'full') return;
             const fresh = claim === 'paid';
-            codex.unlockLog('vespera');
-            codex.unlockMilestone('vespera');
+            if (!fresh) codex.unlockLog('vespera');
             space.vespera.setSynced(true);
             sound.play('vesperaSync', { gain: 1.0 });
             gamepad?.rumble(0.45, 0.75, 220);
@@ -2035,11 +2112,14 @@ const orbitalLoader = createModuleLoader(
           radius: 58, maxDist: 185, minDot: 0.4, realm: 'surface', modes: ['fly'],
           label: 'SCAN CRYO-COMET HALCYON CORE', action: 'SCAN',
           onInteract: () => {
-            const claim = claimDiscovery((c) => c.milestones.has('halcyon'), { beryl: 25, sungold: 15 });
+            const claim = claimDiscovery(
+              (c) => c.milestones.has('halcyon'),
+              { beryl: 25, sungold: 15 },
+              { log: 'halcyon', milestone: 'halcyon' },
+            );
             if (claim === 'full') return;
             const fresh = claim === 'paid';
-            codex.unlockLog('halcyon');
-            codex.unlockMilestone('halcyon');
+            if (!fresh) codex.unlockLog('halcyon');
             space.halcyon.setSynced(true);
             sound.play('halcyonScan', { gain: 1.0 });
             gamepad?.rumble(0.45, 0.72, 210);
@@ -2113,27 +2193,28 @@ const exteriorBundle = () => ({
   meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle,
 });
 
+const preloadExteriorModules = createModuleFetcher(() => Promise.all([
+  import('./flora.js'),
+  import('./deposits.js'),
+  import('./wardens.js'),
+  import('./fauna.js'),
+  import('./worldEvents.js'),
+  import('./gear.js'),
+  import('./geysers.js'),
+  import('./biomes.js'),
+  import('./visorScan.js'),
+  import('./weather.js'),
+  import('./exoFx.js'),
+  import('./vehicles.js'),
+  import('./speeder.js'),
+  import('./encounters.js'),
+  import('./stagedMount.js'),
+]));
 const exteriorLoader = createModuleLoader(
   () => (exteriorLoaded ? exteriorBundle() : null),
   () => {
     if (exteriorTerminalError) return Promise.reject(exteriorTerminalError);
-    return Promise.all([
-    import('./flora.js'),
-    import('./deposits.js'),
-    import('./wardens.js'),
-    import('./fauna.js'),
-    import('./worldEvents.js'),
-    import('./gear.js'),
-    import('./geysers.js'),
-    import('./biomes.js'),
-    import('./visorScan.js'),
-    import('./weather.js'),
-    import('./exoFx.js'),
-    import('./vehicles.js'),
-    import('./speeder.js'),
-    import('./encounters.js'),
-    import('./stagedMount.js'),
-  ]).then(([
+    return preloadExteriorModules().then(([
     { Meadow },
     { Deposits },
     { Wardens },
@@ -2549,6 +2630,15 @@ function ensureExterior() {
 const surfaceWorldBundle = () => ({
   ship, roverParts, outside, propsGroup, life, orbs, circuit, echoShards, finale, synth, sunShadow,
 });
+const preloadSurfaceWorldModules = createModuleFetcher(() => Promise.all([
+  import('./outside.js'),
+  import('./field.js'),
+  import('./life.js'),
+  import('./ship.js'),
+  import('./rover.js'),
+  import('./toys.js'),
+  import('./stagedMount.js'),
+]));
 const surfaceWorldLoader = createModuleLoader(
   () => (surfaceWorldLoaded ? surfaceWorldBundle() : null),
   async () => {
@@ -2561,15 +2651,7 @@ const surfaceWorldLoader = createModuleLoader(
       { buildRover },
       { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem },
       { runStagedSurfaceWorldMount },
-    ] = await Promise.all([
-      import('./outside.js'),
-      import('./field.js'),
-      import('./life.js'),
-      import('./ship.js'),
-      import('./rover.js'),
-      import('./toys.js'),
-      import('./stagedMount.js'),
-    ]);
+    ] = await preloadSurfaceWorldModules();
     if (faulted) return null;
     const prevGroundHeight = groundHeight;
     const prevSignalTint = signalTint;
@@ -2880,6 +2962,7 @@ function initCodexAndMissions() {
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
     if (erased && !speedrunActive) {
+      cancelScheduledPositionSave();
       saveClearedExternally = true;
       savedPoseCache.clear();
       beginPendingAction();
@@ -2924,9 +3007,10 @@ function ensureCodexHydrated() {
   return codexLoader();
 }
 
+const preloadExpeditionModules = createModuleFetcher(() => import('./expeditionModules.js'));
 async function loadExpeditionModules() {
   if (expeditionModulesLoaded) return;
-  const mod = await import('./expeditionModules.js');
+  const mod = await preloadExpeditionModules();
   ({
     Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR,
     Intro, Dawn, Comms, Companion, Crew,
@@ -3348,6 +3432,52 @@ async function hydrateSavedBaseForLaunch(gen, startedFromTitle) {
   return current();
 }
 
+const fireModulePrefetch = (fetch) => {
+  if (typeof fetch !== 'function') return;
+  try {
+    void Promise.resolve(fetch()).catch(() => {});
+  } catch {}
+};
+
+function prefetchLaunchModules(action) {
+  const plan = predictLaunchPlan({
+    action,
+    introEnabled: INTRO,
+    hasTitleSummary: action === 'operation' ? Boolean(titleSummary()) : false,
+    savedBase: hasSavedBase(),
+    savedPosition: (action === 'continue' || action === 'operation') ? readSavedPosition() : null,
+    settingsMode: settings.mode,
+    speedrun: speedrunActive,
+    firstEntry,
+    introRunning: Boolean(intro?.running),
+    fadeActive: Boolean(fade),
+    controls,
+    aboardAt: ABOARD_AT,
+  });
+  if (plan.expedition && (typeof expeditionReady === 'undefined' || !expeditionReady) && (typeof expeditionModulesLoaded === 'undefined' || !expeditionModulesLoaded)) {
+    fireModulePrefetch(typeof preloadExpeditionModules === 'function' ? preloadExpeditionModules : null);
+  }
+  if (plan.surfaceWorld && !surfaceWorldLoaded && !surfaceWorldTerminalError) {
+    fireModulePrefetch(typeof preloadSurfaceWorldModules === 'function' ? preloadSurfaceWorldModules : null);
+  }
+  if (plan.baseBuild && !(baseBuild && buildMode) && (typeof baseBuildTerminalError === 'undefined' || !baseBuildTerminalError)) {
+    fireModulePrefetch(typeof preloadBaseBuildModules === 'function' ? preloadBaseBuildModules : null);
+  }
+  if (plan.exterior && !exteriorLoaded && !exteriorTerminalError) {
+    fireModulePrefetch(typeof preloadExteriorModules === 'function' ? preloadExteriorModules : null);
+  }
+  if (plan.orbital && !starship) {
+    fireModulePrefetch(typeof preloadOrbitalModules === 'function' ? preloadOrbitalModules : null);
+  }
+  if (plan.vault && (typeof vault === 'undefined' || !vault)) {
+    fireModulePrefetch(typeof preloadVaultModules === 'function' ? preloadVaultModules : null);
+  }
+  if (plan.lastLight && (typeof lastLightMod === 'undefined' || !lastLightMod)) {
+    fireModulePrefetch(typeof preloadLastLightModules === 'function' ? preloadLastLightModules : null);
+  }
+  return plan;
+}
+
 // `kind`: continue, new, or replay for the opening over again with all progress kept.
 // Last Light can be played in the same expedition from the first frame. The
 // combat start leaves a returning player's save and location intact.
@@ -3357,6 +3487,7 @@ function startOperation() {
     if (faulted || storage.writeLocked || positionRestore.blocked) return;
     const gen = beginPendingAction();
     const startedFromTitle = Boolean(menu?.titleOpen);
+    prefetchLaunchModules('operation');
     if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
       try {
         await ensureExpeditionReady();
@@ -3523,6 +3654,7 @@ async function runStartExpedition(kind, { confirmedErase = false } = {}) {
   if (faulted || positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
+  prefetchLaunchModules(kind);
   if (typeof ensureExpeditionReady === 'function' && !expeditionReady) {
     try {
       await ensureExpeditionReady();
@@ -4271,12 +4403,41 @@ function watchDawn() {
   if (dawn.news) pip.finale();
 }
 
-// Pays a one-time discovery reward. On 'full' the discovery stays unclaimed, so
-// the player can make room and come back.
-function claimDiscovery(done, give) {
-  const result = pack.payOnce(done, give);
+// Pays a one-time discovery reward and atomically persists its milestone/log/flag
+// record in the same Pack.payOnce edit so another tab cannot double-claim before
+// a deferred flush. On 'full' the discovery stays unclaimed so the player can
+// make room and come back.
+function claimDiscovery(done, give, { log = null, milestone = null, flag = null } = {}) {
+  let logAdded = false;
+  let milestoneAdded = false;
+  let flagAdded = false;
+  const record = (log || milestone || flag)
+    ? (c) => {
+      if (log && CREW_LOGS[log] && !c.logs.has(log)) {
+        c.logs.add(log);
+        logAdded = true;
+      }
+      if (milestone && MILESTONES[milestone] && !c.milestones.has(milestone)) {
+        c.milestones.add(milestone);
+        milestoneAdded = true;
+      }
+      if (flag && !c[flag]) {
+        c[flag] = true;
+        flagAdded = true;
+      }
+    }
+    : undefined;
+  const result = pack.payOnce(done, give, record);
   if (result === 'full') ui.flash('No room in your pack. Drop something first.');
-  if (result === 'paid') for (const [item, n] of Object.entries(give)) kitHud?.gain?.(item, n);
+  if (result === 'paid') {
+    for (const [item, n] of Object.entries(give)) kitHud?.gain?.(item, n);
+    if (logAdded) {
+      const entry = CREW_LOGS[log];
+      codex.onNotify('LOG RECOVERED', `${entry.title} — ${entry.author}`);
+    }
+    if (milestoneAdded) codex.onNotify('SURVEY MILESTONE', MILESTONES[milestone].title);
+    if (logAdded || milestoneAdded || flagAdded) codex.onChange();
+  }
   return result;
 }
 
@@ -4331,11 +4492,14 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
       radius: 4.5, maxDist: 12, realm: 'surface',
       label: 'AWAKEN OBSIDIAN MONOLITH', action: 'AWAKEN',
       onInteract: () => {
-        const claim = claimDiscovery((c) => c.milestones.has('monolith'), { sungold: 15, quartz: 15 });
+        const claim = claimDiscovery(
+          (c) => c.milestones.has('monolith'),
+          { sungold: 15, quartz: 15 },
+          { log: 'monolith', milestone: 'monolith' },
+        );
         if (claim === 'full') return;
         const fresh = claim === 'paid';
-        codex.unlockLog('monolith');
-        codex.unlockMilestone('monolith');
+        if (!fresh) codex.unlockLog('monolith');
         frontier.awaken();
         sound.play('monolithWake', { gain: 1.0 });
         gamepad?.rumble(0.6, 0.8, 240);
@@ -4362,11 +4526,14 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
       radius: 3.4, maxDist: 10.5, realm: 'surface',
       label: 'SYNC SUNKEN OBSERVATORY ASTROLABE', action: 'CHART',
       onInteract: () => {
-        const claim = claimDiscovery((c) => c.milestones.has('observatory'), { quartz: 15, sungold: 5 });
+        const claim = claimDiscovery(
+          (c) => c.milestones.has('observatory'),
+          { quartz: 15, sungold: 5 },
+          { log: 'observatory', milestone: 'observatory' },
+        );
         if (claim === 'full') return;
         const fresh = claim === 'paid';
-        codex.unlockLog('observatory');
-        codex.unlockMilestone('observatory');
+        if (!fresh) codex.unlockLog('observatory');
         frontier.awakenObservatory();
         sound.play('observatorySync', { gain: 0.95 });
         gamepad?.rumble(0.35, 0.65, 180);
@@ -4392,10 +4559,9 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
       enabled: () => !codex.wreckSalvaged,
       label: 'SALVAGE KSS ALBATROSS CARGO POD', action: 'SALVAGE',
       onInteract: () => {
-        if (claimDiscovery((c) => c.wreckSalvaged, { ferrite: 25, core: 2 }) !== 'paid') return;
-        const logged = codex.markFlag('wreckSalvaged');
+        if (claimDiscovery((c) => c.wreckSalvaged, { ferrite: 25, core: 2 }, { flag: 'wreckSalvaged' }) !== 'paid') return;
         biomes.claimWreckSalvage();
-        if (logged) hearSignal('wreck');
+        hearSignal('wreck');
         sound.play('asteroidCrack', { gain: 0.9 });
         gamepad?.rumble(0.6, 0.75, 200);
         ui.showToast('KSS ALBATROSS CARGO RECOVERED', 'Sol-122 emergency supply cache (+25 Ferrite, +2 Cores) transferred to your Field Pack!', 'amber');
@@ -5128,6 +5294,7 @@ async function buildExpeditionWorld() {
     },
   });
   if (sound?.disabled) ui.setAudioAvailable(false, sound.unavailableReason);
+  else if (sound?.tablesError) ui.showToast('AUDIO CUES UNAVAILABLE', 'Sound effects could not load — interact again to retry or reload the page.', 'amber');
 
   scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xd3c2ec, 180, 820);
@@ -5848,6 +6015,7 @@ async function build() {
 
   sound = new Sound();
   sound.setUnavailableHandler(onAudioUnavailable);
+  sound.setTablesErrorHandler(onAudioTablesError);
   if (!window.AudioContext) sound.unlock();
   sound.setVolume(settings.volume);
   sound.setMusic(settings.music);
@@ -5923,6 +6091,7 @@ async function build() {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== CODEX_KEY && e.key !== null)) return;
     const syncGen = ++storageSyncGen;
     if (e.key === SAVE_KEY || e.key === null) {
+      cancelScheduledPositionSave();
       savedPoseCache.clear();
       if (e.newValue === null) {
         saveClearedExternally = true;
@@ -5967,8 +6136,9 @@ async function build() {
 
   // Safari on iOS only lets sound start as a touch ends, and stops it again
   // after a call or a locked screen, so every gesture may (re)start it.
+  // Also retry deferred cue/ambient table loading if a prior import failed.
   const unlockSound = () => {
-    if (!sound.disabled && sound.ctx?.state !== 'running') sound.unlock();
+    if (!sound.disabled && (sound.ctx?.state !== 'running' || !sound.tablesLoaded)) sound.unlock();
   };
   for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, unlockSound, { passive: true });
 
@@ -7518,7 +7688,7 @@ function loop(now) {
     const { aboard, sm } = stepSimulation(dt, fadeDt, t);
     if (!controls.frozen) {
       saveAcc += dt;
-      if (saveAcc > 3) { saveAcc = 0; savePosition(); }
+      if (saveAcc > 3) { saveAcc = 0; schedulePositionSave(); }
     }
 
     // Live throttled canvas displays (<= 4 uploads/sec total, visibility-gated!)

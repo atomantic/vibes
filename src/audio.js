@@ -467,7 +467,7 @@ function setListenerOrientation(listener, fx, fy, fz, ux, uy, uz, t) {
 }
 
 export class Sound {
-  constructor() {
+  constructor({ loadTables } = {}) {
     this.ctx = null;
     this.master = null;
     this.volume = 0.6;
@@ -480,6 +480,14 @@ export class Sound {
     this.disabled = false;
     this.unavailableReason = null;
     this._onUnavailable = null;
+    this.tablesError = null;
+    this._onTablesError = null;
+    this._tablesFailureNotified = false;
+    this._customLoadTables = typeof loadTables === 'function' ? loadTables : null;
+    this._instanceCues = null;
+    this._instanceAmbientVoices = null;
+    this._instanceTablesPromise = null;
+    this._activeTablesAttempt = null;
     this._warned = false;
     this._lastTime = 0;
     this._lastLanded = null;
@@ -544,6 +552,44 @@ export class Sound {
   setUnavailableHandler(fn) {
     this._onUnavailable = typeof fn === 'function' ? fn : null;
     if (this.disabled && this._onUnavailable) this._onUnavailable(this.unavailableReason);
+  }
+
+  setTablesErrorHandler(fn) {
+    this._onTablesError = typeof fn === 'function' ? fn : null;
+    if (this.tablesError && this._onTablesError) this._onTablesError(this.tablesError);
+  }
+
+  _getCues() {
+    return this._customLoadTables ? this._instanceCues : _cues;
+  }
+
+  _getAmbientVoices() {
+    return this._customLoadTables ? this._instanceAmbientVoices : _ambientVoices;
+  }
+
+  get tablesLoaded() {
+    return Boolean(this._getCues() && this._getAmbientVoices());
+  }
+
+  _loadTablesRaw() {
+    if (!this._customLoadTables) return loadAudioTables();
+    if (this._instanceCues && this._instanceAmbientVoices) {
+      return Promise.resolve({ CUES: this._instanceCues, ambientVoices: this._instanceAmbientVoices });
+    }
+    if (!this._instanceTablesPromise) {
+      this._instanceTablesPromise = Promise.resolve().then(() => this._customLoadTables()).then((res) => {
+        const cues = res?.CUES || res?.[0]?.CUES || null;
+        const ambientVoices = res?.ambientVoices || res?.[1] || null;
+        if (!cues || !ambientVoices) throw new Error('Audio tables unavailable');
+        this._instanceCues = cues;
+        this._instanceAmbientVoices = ambientVoices;
+        return { CUES: cues, ambientVoices };
+      }).catch((err) => {
+        this._instanceTablesPromise = null;
+        throw err;
+      });
+    }
+    return this._instanceTablesPromise;
   }
 
   _fail(err) {
@@ -1146,12 +1192,13 @@ export class Sound {
   // holds until the next call), or null while silent. A silent voice is
   // retired (every node stopped and disconnected) once past its grace period.
   _driveVoice(def, target, now) {
-    if (!_ambientVoices) return null;
+    const ambientVoices = this._getAmbientVoices();
+    if (!ambientVoices) return null;
     let v = this._voices.get(def.id);
     if (target > def.threshold) {
       if (v) v.fresh = false;
       else {
-        v = _ambientVoices.createAmbientVoice(this.ctx, def, { out: this.mix.ambience, reverb: this._ambientSend, noise: this._noise });
+        v = ambientVoices.createAmbientVoice(this.ctx, def, { out: this.mix.ambience, reverb: this._ambientSend, noise: this._noise });
         this._voices.set(def.id, v);
       }
       v.silentSince = null;
@@ -1167,14 +1214,15 @@ export class Sound {
   }
 
   _silenceVoice(v, now, tc) {
+    const ambientVoices = this._getAmbientVoices();
     if (v.gainTarget !== 0 || v.gainTc !== tc) {
       v.gainTarget = 0;
       v.gainTc = tc;
       v.bus.gain.setTargetAtTime(0, now, tc);
     }
     if (v.silentSince === null) v.silentSince = now;
-    else if (_ambientVoices && now - v.silentSince >= Math.max(_ambientVoices.VOICE_GRACE_SEC, v.def.gainTc * 6)) {
-      _ambientVoices.retireAmbientVoice(v);
+    else if (ambientVoices && now - v.silentSince >= Math.max(ambientVoices.VOICE_GRACE_SEC, v.def.gainTc * 6)) {
+      ambientVoices.retireAmbientVoice(v);
       this._voices.delete(v.def.id);
     }
   }
@@ -1182,7 +1230,8 @@ export class Sound {
   // Bounds concurrent retiring (fading-out) non-comet dusk sky voices during rapid
   // camera pans by evicting the oldest-silenced (furthest-faded) voices first.
   _pruneRetiringSkyVoices(limit) {
-    if (!_ambientVoices) return;
+    const ambientVoices = this._getAmbientVoices();
+    if (!ambientVoices) return;
     let retiring = 0;
     for (const v of this._voices.values()) {
       if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) retiring++;
@@ -1195,7 +1244,7 @@ export class Sound {
         }
       }
       if (!oldest) break;
-      _ambientVoices.retireAmbientVoice(oldest);
+      ambientVoices.retireAmbientVoice(oldest);
       this._voices.delete(oldest.def.id);
       retiring--;
     }
@@ -1259,7 +1308,27 @@ export class Sound {
   }
 
   ensureTablesLoaded() {
-    return loadAudioTables();
+    const p = this._loadTablesRaw();
+    if (this._activeTablesAttempt !== p) {
+      this._activeTablesAttempt = p;
+      p.then(() => {
+        if (this._activeTablesAttempt === p) this._activeTablesAttempt = null;
+        const hadError = Boolean(this.tablesError || this._tablesFailureNotified);
+        this.tablesError = null;
+        this._tablesFailureNotified = false;
+        if (hadError) this._onTablesError?.(null);
+      }, (err) => {
+        if (this._activeTablesAttempt === p) this._activeTablesAttempt = null;
+        if (this.tablesLoaded) return;
+        this.tablesError = err?.message || 'Audio cues could not load';
+        if (!this._tablesFailureNotified) {
+          this._tablesFailureNotified = true;
+          console.warn('Audio cue/ambient tables failed to load:', err);
+          this._onTablesError?.(this.tablesError, err);
+        }
+      });
+    }
+    return p;
   }
 
   unlock() {
@@ -1269,7 +1338,9 @@ export class Sound {
     if (!this._init()) return;
     this.unlocked = true;
     this._syncContextState();
-    void loadAudioTables().catch(() => null);
+    if (!this.tablesLoaded) {
+      void this.ensureTablesLoaded().catch(() => {});
+    }
   }
 
   setVolume(v) {
@@ -1512,11 +1583,12 @@ export class Sound {
     }
 
     // --- Lazy ambient voices (loaded dynamically on unlock via src/ambientVoices.js)
-    if (_ambientVoices) {
+    const ambientVoices = this._getAmbientVoices();
+    if (ambientVoices) {
       const {
         AMBIENT_VOICE_DEFS, CORE_VOICE, CRYSTAL_VOICE, MAX_RETIRING_DUSK_SKY_VOICES, ORBIT_VOICE,
         setVoiceParam, tuneAmbientVoice,
-      } = _ambientVoices;
+      } = ambientVoices;
 
       // --- Engineering Harmonic Drive Core resonant drone (aboard only)
       {
@@ -1648,8 +1720,9 @@ export class Sound {
   play(name, { at, ref = 2.2, gain = 1, pitch = 1, freq = null, delay = 0, frame } = {}) {
     // `ref` is the distance in metres a positioned cue carries before it fades.
     if (this.disabled || !this.ctx || !this.unlocked || this.muted || this.ctx.state !== 'running') return;
-    if (!_cues) return;
-    const cue = Object.hasOwn(_cues, name) ? _cues[name] : null;
+    const cues = this._getCues();
+    if (!cues) return;
+    const cue = Object.hasOwn(cues, name) ? cues[name] : null;
     if (!cue) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
@@ -1782,7 +1855,7 @@ export class Sound {
 
 export function ensureAudioAvailable(sound, onUnavailable = null) {
   if (!sound) return true;
-  if (!sound.ctx && !sound.disabled) sound.unlock();
+  if (!sound.disabled && (!sound.ctx || !sound.tablesLoaded)) sound.unlock();
   if (sound.disabled) {
     onUnavailable?.(sound.unavailableReason);
     return false;

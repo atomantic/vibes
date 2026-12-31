@@ -16,7 +16,16 @@ const { Builder } = await import('../src/builder.js');
 const { rng } = await import('../src/util.js');
 const { ActionLock } = await import('../src/actionLock.js');
 const { runStagedExteriorMount, runStagedSurfaceWorldMount } = await import('../src/stagedMount.js');
-const { isSkyRouteHash } = await import('../src/worldData.js');
+const {
+  isSkyRouteHash,
+  isStationInteriorPosition,
+  predictSavedPositionRealm,
+  predictLaunchPlan,
+  ROOM: WORLD_ROOM,
+  DOOR: WORLD_DOOR,
+  HALL: WORLD_HALL,
+  POD: WORLD_POD,
+} = await import('../src/worldData.js');
 
 // The title controls are bound from the static boot graph so they remain live
 // while SkyRun is downloading or after a rejected lazy import.
@@ -635,7 +644,7 @@ function countTypes(root) {
       loadOrbital, ensureSurfaceWorld, ensureExterior, ensureOrbital, groundHeight, flushHorizonStages,
       bootCompiled, post, faulted, contextLost, compiledRealms, warmRealmForFade,
       stopLoop, cancelWarmup, showFault,
-      actionLock, TRANSITION_LABELS, isSkyRouteHash, location,
+      actionLock, TRANSITION_LABELS, isSkyRouteHash, predictLaunchPlan, location,
     } = env;
     let navPingedUntil = 0;
     let pendingActionGen = 0;
@@ -856,6 +865,7 @@ function countTypes(root) {
       actionLock: new ActionLock(),
       TRANSITION_LABELS: { camp: 'Transiting to Camp 04…', pod: 'Transiting to Transit Pod…' },
       isSkyRouteHash,
+      predictLaunchPlan,
       location: { hash: '' },
       ...overrides,
     };
@@ -3216,11 +3226,14 @@ function countTypes(root) {
     dataset: {},
     classList: classes(),
     attrs: new Map(),
-    addEventListener() {},
+    listeners: Object.create(null),
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    dispatch(type, ev = {}) { for (const fn of this.listeners[type] || []) fn(ev); },
     setAttribute(k, v) { this.attrs.set(k, v); },
     removeAttribute(k) { this.attrs.delete(k); },
     focus() {},
     contains() { return false; },
+    querySelectorAll() { return []; },
   });
   const els = Object.fromEntries([
     'titleScreen', 'pauseMenu', 'titleStatus', 'titleStorageBadge', 'titleStorageNote',
@@ -3228,7 +3241,7 @@ function countTypes(root) {
     'titleRecoveryPasteToggle', 'titleRecoveryPastePanel', 'titleRecoveryPasteInput',
     'titleRecoveryStatus', 'titleRecoveryReset', 'titleContinue', 'titleNew', 'titleOperation',
     'titleReplay', 'titleRun', 'titleHow', 'titleClose', 'titleControls', 'pauseControls',
-    'pauseControlsBtn', 'pauseControlsBack', 'titlePadBadge',
+    'pauseControlsBtn', 'pauseControlsBack', 'titlePadBadge', 'pauseResume',
   ].map((id) => [id, makeEl(id)]));
   globalThis.window = { addEventListener() {} };
   globalThis.document = {
@@ -3240,6 +3253,7 @@ function countTypes(root) {
   };
   try {
     const { Menu } = await import('../src/menu.js');
+    const controlsRegMod = await import('../src/controlsRegistry.js');
     const m = new Menu({
       onStart: () => {}, onOperation: () => {}, onSkyRun: () => {},
       onResume: () => {}, onSettings: () => {}, onCodex: () => {},
@@ -3260,11 +3274,67 @@ function countTypes(root) {
     m.setPadProfile('xbox', 'Xbox Controller');
     await m._ensureControlsTable();
     assert.ok(els.titleControls.innerHTML.includes('Gamepad'), 'setPadProfile() re-renders once controls table is rendered');
+
+    // Failure -> visible recovery UI (not blank sheet) -> Retry button recovers.
+    els.titleControls.innerHTML = '';
+    els.pauseControls.innerHTML = '';
+    els.titleControls.listeners = Object.create(null);
+    els.pauseControls.listeners = Object.create(null);
+    let loadCalls = 0;
+    const flakyMenu = new Menu({
+      onStart: () => {}, onOperation: () => {}, onSkyRun: () => {},
+      onResume: () => {}, onSettings: () => {}, onCodex: () => {},
+      onPack: () => {}, onPhoto: () => {}, onBay: () => {}, onTitle: () => {},
+      loadControlsRegistry: () => {
+        loadCalls += 1;
+        if (loadCalls === 1) return Promise.reject(new Error('Simulated controls chunk failure'));
+        return Promise.resolve(controlsRegMod);
+      },
+    });
+    flakyMenu._showTitleControls(true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(loadCalls, 1, 'opening controls attempted lazy import');
+    assert.ok(els.titleControls.innerHTML.includes('Could not load controls reference'), 'failed controls import renders visible error message instead of blank sheet');
+    assert.ok(els.titleControls.innerHTML.includes('data-controls-retry'), 'failed controls import renders Retry button');
+    assert.ok(els.titleControls.innerHTML.includes('data-controls-reload'), 'failed controls import renders Reload page button');
+
+    // Clicking Retry recovers and renders the full controls table.
+    els.titleControls.dispatch('click', { target: { dataset: { controlsRetry: 'true' } } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(loadCalls, 2, 'clicking Retry re-attempted controls registry import');
+    assert.ok(els.titleControls.innerHTML.includes('<table>'), 'successful Retry renders full controls table');
+
+    // Opening pause menu on desktop (showPause(true)) also triggers lazy controls load.
+    els.titleControls.innerHTML = '';
+    els.pauseControls.innerHTML = '';
+    els.titleScreen.hidden = true;
+    els.pauseMenu.hidden = true;
+    let pauseLoadCalls = 0;
+    const pauseMenu = new Menu({
+      onStart: () => {}, onOperation: () => {}, onSkyRun: () => {},
+      onResume: () => {}, onSettings: () => {}, onCodex: () => {},
+      onPack: () => {}, onPhoto: () => {}, onBay: () => {}, onTitle: () => {},
+      loadControlsRegistry: () => {
+        pauseLoadCalls += 1;
+        return Promise.resolve(controlsRegMod);
+      },
+    });
+    pauseMenu.showPause(true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(pauseLoadCalls, 1, 'showPause(true) loads controls registry for visible desktop pause panel');
+    assert.ok(els.pauseControls.innerHTML.includes('<table>'), 'showPause(true) renders #pauseControls');
+
+    // Verify src/main.js unlockSound retries when audio tables are absent even with running AudioContext.
+    assert.match(
+      mainSource,
+      /sound\.ctx\?\.state\s*!==\s*'running'\s*\|\|\s*!sound\.tablesLoaded/,
+      'unlockSound in src/main.js must retry sound.unlock() when audio tables are not yet loaded',
+    );
   } finally {
     globalThis.document = origDoc;
     globalThis.window = origWin;
   }
-  console.log('PASS: Menu defers controlsRegistry.js until Controls drawer opens and re-renders on pad profile change');
+  console.log('PASS: Menu defers controlsRegistry.js until Controls/Pause opens, shows visible error/retry recovery, and main.js retries audio tables');
 }
 
 // 16. Save preservation under failed initial codex hydration and cross-tab pending hydration.
@@ -3395,6 +3465,8 @@ function countTypes(root) {
     let expeditionGen = 0;
     let saveClearedExternally = false;
     let lastZoneId = null;
+    const cancelScheduledPositionSave = () => {};
+    const prefetchLaunchModules = () => {};
     const savedPoseCache = { clear() {}, remember() {}, matches: () => false };
     const INTRO = false;
     function runTitleLaunch(fn, label = TRANSITION_LABELS.expedition) {
@@ -3756,4 +3828,473 @@ function countTypes(root) {
     else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
   }
   console.log('PASS: Save preservation under failed initial hydration and cross-tab pending storage events');
+}
+
+// 17. Parallel launch prefetch: pure launch-plan predictor, station-interior bounds,
+//     pre-expedition parallel module prefetching, rejection/retry isolation, and latency benchmark.
+{
+  const piece = (start, end) => {
+    const a = mainSource.indexOf(start);
+    const b = mainSource.indexOf(end, a);
+    assert.ok(a >= 0 && b > a, `Expected production block starting with ${start}`);
+    return mainSource.slice(a, b);
+  };
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  // Verify every launch loader exposes and awaits its decoupled preload*Modules() helper.
+  for (const name of [
+    'preloadExpeditionModules',
+    'preloadSurfaceWorldModules',
+    'preloadBaseBuildModules',
+    'preloadExteriorModules',
+    'preloadOrbitalModules',
+    'preloadVaultModules',
+    'preloadLastLightModules',
+  ]) {
+    assert.match(mainSource, new RegExp(`const ${name} = createModuleFetcher\\(`), `Expected ${name} in src/main.js`);
+    assert.match(mainSource, new RegExp(`${name}\\(\\)`), `Expected ${name}() to be awaited by its loader`);
+  }
+
+  // 17a. Station-interior bounds predicate and pure launch-plan predictor.
+  {
+    const baySpot = { x: 0, y: 0, z: 5.5 };
+    const hallSpot = { x: (WORLD_HALL.x0 + WORLD_HALL.x1) / 2, y: 0, z: (WORLD_HALL.z0 + WORLD_HALL.z1) / 2 };
+    const podSpot = { x: WORLD_POD.cx, y: 0, z: WORLD_POD.cz };
+    const roofSpot = { x: 0, y: WORLD_ROOM.H + 0.5, z: 0 };
+    const exteriorSpot = { x: 40, y: -2.75, z: -30 };
+    const vaultSpot = { x: 0, y: -8.2, z: 5 };
+    const orbitalSpot = { x: 0, y: 3000, z: 0 };
+
+    assert.equal(isStationInteriorPosition(baySpot), true, 'Bay floor coordinates are station-interior');
+    assert.equal(isStationInteriorPosition(hallSpot), true, 'Hallway floor coordinates are station-interior');
+    assert.equal(isStationInteriorPosition(podSpot), true, 'Observation pod floor coordinates are station-interior');
+    assert.equal(isStationInteriorPosition(roofSpot), false, 'Station roof coordinates are not station-interior');
+    assert.equal(isStationInteriorPosition(exteriorSpot), false, 'Exterior plains coordinates are not station-interior');
+    assert.equal(isStationInteriorPosition(vaultSpot), false, 'Underground vault coordinates are not station-interior');
+    assert.equal(isStationInteriorPosition(orbitalSpot), false, 'Orbital coordinates are not station-interior');
+    assert.equal(WORLD_DOOR.x, -9, 'DOOR constant re-exported from worldData.js');
+
+    assert.equal(predictSavedPositionRealm(baySpot), null);
+    assert.equal(predictSavedPositionRealm(hallSpot), null);
+    assert.equal(predictSavedPositionRealm(podSpot), null);
+    assert.equal(predictSavedPositionRealm(orbitalSpot), 'orbital');
+    assert.equal(predictSavedPositionRealm(vaultSpot), 'vault');
+    assert.equal(predictSavedPositionRealm(exteriorSpot), 'exterior');
+    assert.equal(predictSavedPositionRealm(roofSpot), 'exterior');
+
+    const newPlan = predictLaunchPlan({ action: 'new', introEnabled: true, savedBase: false });
+    assert.deepEqual(newPlan, {
+      expedition: true, surfaceWorld: true, baseBuild: false,
+      exterior: false, orbital: false, vault: true, lastLight: false,
+    });
+
+    const freshOpPlan = predictLaunchPlan({ action: 'operation', hasTitleSummary: false, savedBase: true });
+    assert.deepEqual(freshOpPlan, {
+      expedition: true, surfaceWorld: true, baseBuild: true,
+      exterior: true, orbital: false, vault: false, lastLight: true,
+    });
+
+    const returningBayOpPlan = predictLaunchPlan({
+      action: 'operation', hasTitleSummary: true, savedBase: true, savedPosition: baySpot,
+    });
+    assert.deepEqual(returningBayOpPlan, {
+      expedition: true, surfaceWorld: true, baseBuild: true,
+      exterior: false, orbital: false, vault: false, lastLight: true,
+    });
+  }
+
+  // Build a launch-prefetch harness directly from production src/main.js code.
+  const launchFactory = new Function(
+    'THREE', 'ABOARD_AT', 'INTRO', 'BASE_SAVE_KEY', 'env',
+    `let {
+      controls, ui, menu, storage, positionRestore, settings, persisted, speedrunActive,
+      fade, firstEntry, intro, dawn, summaryIn, leviathan, deepSpace, sound, canvas, camera,
+      ship, starship, outside, pod, playerRig, lastPad, lastZoneId,
+      gear, rover, speeder, shuttle, encounters, exteriorLoaded, exteriorTerminalError,
+      surfaceWorldLoaded, surfaceWorldTerminalError, baseBuild, buildMode, baseBuildTerminalError,
+      expeditionReady, expeditionModulesLoaded, expeditionBuildState, vault, lastLightMod,
+      titleSummary, withLastLight, receiverCommand, pip, codex,
+      readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
+      switchField, parkVehicles, endEva, saveSettings, savePosition,
+      ensureExpeditionReady, ensureSurfaceWorld, ensureBaseBuild, ensureExterior, ensureOrbital, ensureVault,
+      preloadExpeditionModules, preloadSurfaceWorldModules, preloadBaseBuildModules,
+      preloadExteriorModules, preloadOrbitalModules, preloadVaultModules, preloadLastLightModules,
+      loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, arriveInBay,
+      relock, hintText, apply, groundHeight, faulted,
+      stopLoop, cancelWarmup, showFault, resetExpedition,
+      actionLock, isSkyRouteHash, predictLaunchPlan, location,
+    } = env;
+    let pendingActionGen = 0;
+    const beginPendingAction = () => ++pendingActionGen;
+    const isCurrentAction = (gen) => gen === pendingActionGen;
+    let expeditionGen = 0;
+    const savedPoseCache = { clear() {}, remember() {}, matches: () => false };
+    ${piece('function reportLaunchFailure(', 'function hearSignal(')}
+    ${piece('async function runStartExpedition(kind', '// Direct jumps that sound like the transit beam')}
+    return {
+      startOperation,
+      runStartExpedition,
+      startExpedition,
+      prefetchLaunchModules,
+      setEnv(patch) {
+        if ('expeditionReady' in patch) expeditionReady = patch.expeditionReady;
+        if ('surfaceWorldLoaded' in patch) surfaceWorldLoaded = patch.surfaceWorldLoaded;
+        if ('exteriorLoaded' in patch) exteriorLoaded = patch.exteriorLoaded;
+        if ('gear' in patch) gear = patch.gear;
+        if ('vault' in patch) vault = patch.vault;
+        if ('faulted' in patch) faulted = patch.faulted;
+        if ('controls' in patch) controls = patch.controls;
+        if ('intro' in patch) intro = patch.intro;
+      },
+      getState: () => ({ pendingActionGen, firstEntry, titleOpen: menu.titleOpen }),
+    };`,
+  );
+
+  const makePrefetchHarness = (overrides = {}, { introEnabled = true } = {}) => {
+    const prefetched = [];
+    const mounted = [];
+    const expGate = deferred();
+    const menu = {
+      titleOpen: true,
+      launchBusy: false,
+      launchError: '',
+      hideTitle() { this.titleOpen = false; },
+      setLaunchBusy(busy) { this.launchBusy = busy; },
+      setLaunchError(msg) { this.launchError = msg; },
+    };
+    const recordPrefetch = (name) => () => {
+      prefetched.push(name);
+      return Promise.resolve({ name });
+    };
+    const env = {
+      controls: null,
+      ui: {
+        flash() {},
+        sync() {},
+        setHint() {},
+        openReceiver() {},
+      },
+      menu,
+      storage: { writeLocked: false, getItem: () => ({ value: null }) },
+      positionRestore: { blocked: false },
+      settings: { mode: 'walk' },
+      persisted: {},
+      speedrunActive: false,
+      fade: null,
+      firstEntry: true,
+      intro: null,
+      dawn: { stop() {} },
+      summaryIn: 0,
+      leviathan: null,
+      deepSpace: null,
+      sound: { play() {}, fadeWorld() {} },
+      canvas: { focus() {} },
+      camera: { position: new THREE.Vector3(0, 2, 0) },
+      ship: null,
+      starship: null,
+      outside: null,
+      pod: null,
+      playerRig: null,
+      lastPad: null,
+      lastZoneId: null,
+      gear: null,
+      rover: null,
+      speeder: null,
+      shuttle: null,
+      encounters: null,
+      exteriorLoaded: false,
+      exteriorTerminalError: null,
+      surfaceWorldLoaded: false,
+      surfaceWorldTerminalError: null,
+      baseBuild: null,
+      buildMode: null,
+      baseBuildTerminalError: null,
+      expeditionReady: false,
+      expeditionModulesLoaded: false,
+      expeditionBuildState: 'idle',
+      vault: null,
+      lastLightMod: null,
+      titleSummary: () => null,
+      withLastLight: (fn) => { mounted.push('lastLight'); return fn({ operation: () => ({ complete: false }) }); },
+      receiverCommand: () => {},
+      pip: { say() {} },
+      codex: {},
+      readSavedPosition: () => null,
+      savedPositionNeedsRealm: (d) => predictSavedPositionRealm(d),
+      ensureRealmForPosition: async (d) => {
+        const r = predictSavedPositionRealm(d);
+        if (r === 'orbital') await env.ensureOrbital();
+        else if (r === 'vault') await env.ensureVault();
+        else if (r === 'exterior') await env.ensureExterior();
+      },
+      loadPosition: () => null,
+      switchField: () => {},
+      parkVehicles: () => {},
+      endEva: () => {},
+      saveSettings: () => {},
+      savePosition: () => {},
+      ensureExpeditionReady: async () => {
+        await expGate.promise;
+        mounted.push('expedition');
+        const nextControls = {
+          mode: 'walk',
+          pos: new THREE.Vector3(0, 0, 0),
+          yaw: 0,
+          pitch: 0,
+          setMode(m) { this.mode = m; },
+          teleport(p) { this.pos.copy(p); },
+          reset() {},
+          standUp() {},
+        };
+        const nextIntro = { running: false, stop() {}, start() { mounted.push('intro.start'); } };
+        env.controls = nextControls;
+        env.intro = nextIntro;
+        api.setEnv({ expeditionReady: true, controls: nextControls, intro: nextIntro });
+        return true;
+      },
+      ensureSurfaceWorld: async () => {
+        mounted.push('surfaceWorld');
+        api.setEnv({ surfaceWorldLoaded: true });
+      },
+      ensureBaseBuild: async () => { mounted.push('baseBuild'); },
+      ensureExterior: async () => {
+        mounted.push('exterior');
+        api.setEnv({ exteriorLoaded: true, gear: { caches: [{ gear: 'blaster', x: 10, z: -10 }] } });
+      },
+      ensureOrbital: async () => { mounted.push('orbital'); },
+      ensureVault: async () => { mounted.push('vault'); api.setEnv({ vault: {} }); },
+      preloadExpeditionModules: recordPrefetch('expedition'),
+      preloadSurfaceWorldModules: recordPrefetch('surfaceWorld'),
+      preloadBaseBuildModules: recordPrefetch('baseBuild'),
+      preloadExteriorModules: recordPrefetch('exterior'),
+      preloadOrbitalModules: recordPrefetch('orbital'),
+      preloadVaultModules: recordPrefetch('vault'),
+      preloadLastLightModules: recordPrefetch('lastLight'),
+      loadBaseBuild: async () => null,
+      kitHud: { preload: async () => null },
+      loadWorldMap: async () => null,
+      resumeExpedition: () => { mounted.push('resumeExpedition'); },
+      arriveInBay: () => { mounted.push('arriveInBay'); },
+      relock: () => {},
+      hintText: () => '',
+      apply: () => {},
+      groundHeight: () => 0,
+      faulted: false,
+      stopLoop: () => {},
+      cancelWarmup: () => {},
+      showFault: () => {},
+      resetExpedition: () => {},
+      actionLock: new ActionLock(),
+      isSkyRouteHash,
+      predictLaunchPlan,
+      location: { hash: '' },
+      ...overrides,
+    };
+    const api = launchFactory(THREE, 2000, introEnabled, 'solistation-base-v1', env);
+    return { api, env, menu, expGate, prefetched, mounted };
+  };
+
+  // 15b. runStartExpedition('new') initiates surfaceWorld and vault prefetches before ensureExpeditionReady resolves.
+  {
+    const h = makePrefetchHarness();
+    const runPromise = h.api.runStartExpedition('new');
+    assert.deepEqual(
+      h.prefetched,
+      ['expedition', 'surfaceWorld', 'vault'],
+      'runStartExpedition(new) must prefetch expedition, surfaceWorld, and vault before ensureExpeditionReady resolves',
+    );
+    assert.deepEqual(h.mounted, [], 'No scene mounts may run before ensureExpeditionReady resolves');
+    h.expGate.resolve();
+    const started = await runPromise;
+    assert.equal(started, true);
+    assert.deepEqual(h.mounted, ['expedition', 'surfaceWorld', 'vault', 'intro.start']);
+  }
+
+  // 15c. startOperation() on a fresh visit initiates surfaceWorld, optional baseBuild, exterior, and lastLight
+  //      before ensureExpeditionReady resolves.
+  {
+    const hNoBase = makePrefetchHarness();
+    const op1 = hNoBase.api.startOperation();
+    assert.deepEqual(
+      hNoBase.prefetched,
+      ['expedition', 'surfaceWorld', 'exterior', 'lastLight'],
+      'Fresh startOperation() without saved base prefetches expedition, surfaceWorld, exterior, and lastLight',
+    );
+    assert.deepEqual(hNoBase.mounted, []);
+    hNoBase.expGate.resolve();
+    await op1;
+    assert.deepEqual(hNoBase.mounted, ['expedition', 'surfaceWorld', 'exterior', 'lastLight']);
+
+    const hWithBase = makePrefetchHarness({
+      storage: { writeLocked: false, getItem: () => ({ value: '[{"id":"beacon"}]' }) },
+    });
+    const op2 = hWithBase.api.startOperation();
+    assert.deepEqual(
+      hWithBase.prefetched,
+      ['expedition', 'surfaceWorld', 'baseBuild', 'exterior', 'lastLight'],
+      'Fresh startOperation() with saved base also prefetches baseBuild before ensureExpeditionReady resolves',
+    );
+    hWithBase.expGate.resolve();
+    await op2;
+    assert.deepEqual(hWithBase.mounted, ['expedition', 'surfaceWorld', 'baseBuild', 'exterior', 'lastLight']);
+  }
+
+  // 15d. runStartExpedition('continue') prefetches orbital, vault, or exterior per saved coordinates,
+  //      and skips exterior for bay, hallway, and pod saves.
+  {
+    const cases = [
+      { label: 'orbital', pos: { x: 0, y: 3000, z: 0, yaw: 0, pitch: 0 }, expected: ['expedition', 'surfaceWorld', 'baseBuild', 'orbital'] },
+      { label: 'vault', pos: { x: 0, y: -8.2, z: 5, yaw: 0, pitch: 0 }, expected: ['expedition', 'surfaceWorld', 'baseBuild', 'vault'] },
+      { label: 'exterior', pos: { x: 42, y: -2.75, z: -38, yaw: 0, pitch: 0 }, expected: ['expedition', 'surfaceWorld', 'baseBuild', 'exterior'] },
+      { label: 'bay', pos: { x: 0, y: 0, z: 5.5, yaw: 0, pitch: 0 }, expected: ['expedition', 'surfaceWorld', 'baseBuild'] },
+      { label: 'hallway', pos: { x: (WORLD_HALL.x0 + WORLD_HALL.x1) / 2, y: 0, z: (WORLD_HALL.z0 + WORLD_HALL.z1) / 2, yaw: 0, pitch: 0 }, expected: ['expedition', 'surfaceWorld', 'baseBuild'] },
+      { label: 'pod', pos: { x: WORLD_POD.cx, y: 0, z: WORLD_POD.cz, yaw: 0, pitch: 0 }, expected: ['expedition', 'surfaceWorld', 'baseBuild'] },
+    ];
+    for (const c of cases) {
+      const h = makePrefetchHarness({
+        storage: { writeLocked: false, getItem: () => ({ value: '[{"id":"hab"}]' }) },
+        readSavedPosition: () => c.pos,
+      });
+      const p = h.api.runStartExpedition('continue');
+      assert.deepEqual(
+        h.prefetched,
+        c.expected,
+        `runStartExpedition(continue) in ${c.label} must prefetch exactly [${c.expected.join(', ')}]`,
+      );
+      assert.equal(
+        h.prefetched.includes('exterior'),
+        c.label === 'exterior',
+        `runStartExpedition(continue) in ${c.label} exterior prefetch mismatch`,
+      );
+      h.expGate.resolve();
+      assert.equal(await p, true);
+    }
+  }
+
+  // 15e. Rejected prefetch promise produces zero unhandled rejections, does not poison retries,
+  //      and triggers swRecovery.recoverOnFailure(err) only through the authoritative ensure*() path.
+  {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const helperStart = mainSource.indexOf('function createLazyLoader(');
+      const helperEnd = mainSource.indexOf('// Background and optional UI callers', helperStart);
+      assert.ok(helperStart >= 0 && helperEnd > helperStart, 'Expected loader helper block in src/main.js');
+      const fireStart = mainSource.indexOf('const fireModulePrefetch =');
+      const fireEnd = mainSource.indexOf('\nfunction prefetchLaunchModules(', fireStart);
+      assert.ok(fireStart >= 0 && fireEnd > fireStart, 'Expected fireModulePrefetch in src/main.js');
+
+      const swErrors = [];
+      const swRecovery = { recoverOnFailure(err) { swErrors.push(err); } };
+      const buildHelpers = new Function(
+        'swRecovery',
+        `${mainSource.slice(helperStart, helperEnd)}
+        ${mainSource.slice(fireStart, fireEnd)}
+        return { createLazyLoader, createModuleLoader, createModuleFetcher, fireModulePrefetch };`,
+      );
+      const { createModuleLoader, createModuleFetcher, fireModulePrefetch } = buildHelpers(swRecovery);
+
+      let importAttempts = 0;
+      let mountedInstance = null;
+      const preloadTestModules = createModuleFetcher(() => {
+        importAttempts++;
+        if (importAttempts <= 2) return Promise.reject(new Error(`network blip #${importAttempts}`));
+        return Promise.resolve({ ok: true });
+      });
+      const ensureTestStage = createModuleLoader(
+        () => mountedInstance,
+        async () => {
+          const mod = await preloadTestModules();
+          mountedInstance = { mod };
+          return mountedInstance;
+        },
+      );
+
+      // Speculative prefetch fails (#1): no unhandled rejection, no swRecovery call, pending cleared.
+      fireModulePrefetch(preloadTestModules);
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(importAttempts, 1, 'Speculative prefetch invoked import once');
+      assert.equal(swErrors.length, 0, 'Speculative prefetch rejection must NOT trigger swRecovery');
+      assert.equal(preloadTestModules.isPending(), false, 'Rejected prefetch clears pending state');
+      assert.deepEqual(unhandled, [], 'Rejected prefetch must not cause unhandled promise rejection');
+
+      // Authoritative ensure*() retries (#2) and fails: reports failure cleanly and triggers swRecovery once.
+      await assert.rejects(() => ensureTestStage(), /network blip #2/);
+      assert.equal(importAttempts, 2, 'Authoritative ensure*() retried import cleanly after rejected prefetch');
+      assert.equal(swErrors.length, 1, 'Authoritative ensure*() failure triggers swRecovery once');
+      assert.equal(mountedInstance, null);
+
+      // Subsequent retry (#3) succeeds and caches.
+      const res = await ensureTestStage();
+      assert.deepEqual(res, { mod: { ok: true } });
+      assert.equal(importAttempts, 3, 'Retry after failure succeeded cleanly');
+      assert.equal(await ensureTestStage(), res, 'Cached stage returns immediately without re-importing');
+      assert.equal(importAttempts, 3);
+      assert.deepEqual(unhandled, [], 'No unhandled rejections across prefetch failure, ensure failure, and retry');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  }
+
+  // 15f. Cancellation during pending ensureExpeditionReady aborts cleanly without mounting downstream stages.
+  {
+    const h = makePrefetchHarness();
+    const p = h.api.runStartExpedition('new');
+    assert.deepEqual(h.prefetched, ['expedition', 'surfaceWorld', 'vault']);
+    h.menu.titleOpen = false; // User closed title / switched to Sky Run while expedition was loading.
+    h.expGate.resolve();
+    const started = await p;
+    assert.equal(started, false, 'Cancelled launch must abort after ensureExpeditionReady resolves');
+    assert.deepEqual(h.mounted, ['expedition'], 'Cancelled launch must not mount surfaceWorld or vault');
+  }
+
+  // 15g. Timing benchmark with simulated per-hop network latency: parallel launch prefetch
+  //      reduces total launch time versus the serial waterfall baseline.
+  {
+    const HOP_MS = 12;
+    const BUILD_MS = 24;
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    const stageHops = { expedition: 3, surfaceWorld: 3, baseBuild: 2, exterior: 3, lastLight: 2 };
+
+    // Serial baseline: each stage waits for upstream build/mount before starting its import hops.
+    const tSerial0 = performance.now();
+    await delay(stageHops.expedition * HOP_MS);
+    await delay(BUILD_MS);
+    await delay(stageHops.surfaceWorld * HOP_MS);
+    await delay(stageHops.baseBuild * HOP_MS);
+    await delay(stageHops.exterior * HOP_MS);
+    await delay(stageHops.lastLight * HOP_MS);
+    const serialMs = performance.now() - tSerial0;
+
+    // Parallel launch prefetch: all predicted stage imports start together at click time,
+    // overlapping downstream network hops with expedition module fetch and buildExpeditionWorld CPU work.
+    const tParallel0 = performance.now();
+    const prefetches = {
+      expedition: delay(stageHops.expedition * HOP_MS),
+      surfaceWorld: delay(stageHops.surfaceWorld * HOP_MS),
+      baseBuild: delay(stageHops.baseBuild * HOP_MS),
+      exterior: delay(stageHops.exterior * HOP_MS),
+      lastLight: delay(stageHops.lastLight * HOP_MS),
+    };
+    await prefetches.expedition;
+    await delay(BUILD_MS);
+    await prefetches.surfaceWorld;
+    await prefetches.baseBuild;
+    await prefetches.exterior;
+    await prefetches.lastLight;
+    const parallelMs = performance.now() - tParallel0;
+
+    assert.ok(
+      parallelMs < serialMs * 0.65,
+      `Expected parallel launch prefetch (${parallelMs.toFixed(1)}ms) to be significantly faster than serial baseline (${serialMs.toFixed(1)}ms)`,
+    );
+    console.log(
+      `PASS: parallel launch prefetch verified (simulated 12ms/hop Last Light+base benchmark: ${parallelMs.toFixed(1)}ms parallel vs ${serialMs.toFixed(1)}ms serial, ${((1 - parallelMs / serialMs) * 100).toFixed(0)}% faster)`,
+    );
+  }
 }

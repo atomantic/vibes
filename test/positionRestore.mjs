@@ -101,12 +101,24 @@ const attempts = ['autosave', 'pause', 'pagehide', 'visibilitychange'];
 // input event runs (periodic autosave, synthetic pagehide, visibility handler).
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const save = main.slice(main.indexOf('function savePosition()'), main.indexOf('function readSavedPosition()'));
+const schedule = main.slice(main.indexOf('function schedulePositionSave()'), main.indexOf('function savePosition()'));
+assert.match(save, /cancelScheduledPositionSave\(\);/);
 assert.match(save, /if \(positionRestore\.blocked \|\|/);
+assert.match(schedule, /if \(pendingPoseSaveId !== null\) return;/);
+assert.match(schedule, /if \(positionRestore\.blocked \|\|/);
+assert.match(schedule, /if \(savedPoseCache\.matches\(pose\)\) return;/);
+assert.match(schedule, /typeof requestIdleCallback === 'function'/);
+assert.match(schedule, /setTimeout\(run, 0\)/);
+assert.doesNotMatch(schedule, /syncFromStorage|storage\.setJSON/, 'off-rAF scheduler must not run synchronous storage I/O inside loop()');
 assert.match(main, /window\.addEventListener\('pagehide', \(\) => codex\?\.flush\?\.\(\)\)/);
 assert.match(main, /window\.addEventListener\('pagehide', savePosition\)/);
 assert.match(main, /if \(document\.hidden\) codex\?\.flush\?\.\(\)/);
 assert.match(main, /if \(document\.hidden\) savePosition\(\)/);
-assert.match(main, /if \(!controls\.frozen\) \{\s*saveAcc \+= dt;\s*if \(saveAcc > 3\) \{ saveAcc = 0; savePosition\(\); \}\s*\}/);
+assert.match(main, /if \(on\) \{\s*codex\?\.flush\?\.\(\);\s*savePosition\(\);/);
+assert.match(main, /if \(!initial\) \{\s*codex\?\.flush\?\.\(\);\s*savePosition\(\);/);
+assert.match(main, /window\.addEventListener\('storage', \(e\) => \{\s*if \(speedrunActive \|\| \(e\.key !== SAVE_KEY && e\.key !== CODEX_KEY && e\.key !== null\)\) return;\s*const syncGen = \+\+storageSyncGen;\s*if \(e\.key === SAVE_KEY \|\| e\.key === null\) \{\s*cancelScheduledPositionSave\(\);/);
+assert.match(main, /codex\.onReload = \(\{ erased \}\) => \{\s*if \(erased && !speedrunActive\) \{\s*cancelScheduledPositionSave\(\);/);
+assert.match(main, /if \(!controls\.frozen\) \{\s*saveAcc \+= dt;\s*if \(saveAcc > 3\) \{ saveAcc = 0; schedulePositionSave\(\); \}\s*\}/);
 assert.match(save, /if \(savedPoseCache\.matches\(pose\)\) return;/);
 assert.ok(
   save.indexOf('savedPoseCache.matches(pose)') < save.indexOf('codex?.syncFromStorage()'),
