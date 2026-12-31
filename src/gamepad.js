@@ -439,7 +439,10 @@ export class GamepadInput {
         if (this.aboard && !this.aboard()) map[14] = 'KeyN'; // D-pad left opens Survey Map on surface
         if (this.buildActive?.()) Object.assign(map, BUILD_MAP); // last, so it wins over tools and exo moves
         else if (adsHeld) {
-          if (exoOut && this._prev[6]) map[13] = 'Digit6'; // Hold aim first to summon the Zephyr-9.
+          if (exoOut && this._prev[6]) {
+            map[4] = 'KeyG'; // Hold aim first for Starcatch or a Resonance Grenade.
+            map[13] = 'Digit6'; // Hold aim first to summon the Zephyr-9.
+          }
           if (toolOut && c.blasterOut) {
             map[14] = 'BracketLeft'; // aim + D-pad left / right cycles fitted frames
             map[15] = 'BracketRight';

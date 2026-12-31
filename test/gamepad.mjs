@@ -646,6 +646,40 @@ for (const [label, outdoors, aimFirst, buttons, building, code] of [
   assert.deepEqual(r.log.keys, [`keydown:${code}`, `keyup:${code}`], label);
 }
 
+// The left shoulder starts Starcatch / Grenade only after aim is held outdoors.
+for (const [label, mode, outdoors, tool, building, aimFirst, buttons, code] of [
+  ['empty-handed outdoors', 'walk', true, false, false, true, [6, 4], 'KeyG'],
+  ['tool drawn outdoors', 'walk', true, true, false, true, [6, 4], 'KeyG'],
+  ['plain shoulder outdoors', 'walk', true, false, false, false, [4], 'KeyQ'],
+  ['trigger and shoulder pressed together', 'walk', true, false, false, false, [6, 4], 'KeyQ'],
+  ['tool drawn indoors', 'walk', false, true, false, true, [6, 4], 'KeyQ'],
+  ['Build Mode with aim held', 'walk', true, true, true, true, [6, 4], 'KeyQ'],
+  ['driving with trigger held', 'drive', true, false, false, true, [6, 4], 'KeyQ'],
+]) {
+  const r = rig({ mode });
+  r.input.exoReady = () => outdoors;
+  r.input.toolReady = () => tool;
+  r.input.buildActive = () => building;
+  if (aimFirst) {
+    r.hold(6); r.step();
+  }
+  r.hold(...buttons); r.step(); r.step();
+  r.hold(); r.step();
+  assert.deepEqual(r.log.keys, [`keydown:${code}`, `keyup:${code}`], label);
+}
+
+{
+  const r = rig();
+  r.input.exoReady = () => true;
+  r.hold(4); r.step();
+  r.hold(6, 4); r.step(); r.step();
+  r.hold(6); r.step();
+  assert.deepEqual(r.log.keys, ['keydown:KeyQ', 'keyup:KeyQ'], 'aim cannot change an already-held shoulder into a new action');
+  r.hold(6, 4); r.step();
+  r.hold(6); r.step();
+  assert.deepEqual(r.log.keys.slice(2), ['keydown:KeyG', 'keyup:KeyG'], 'a new shoulder press uses the held aim');
+}
+
 // 3D Build Mode owns the face buttons, bumpers and R2 on foot outdoors, whether
 // or not a tool is drawn. A keeps jumping and the rest of the pad is unchanged.
 for (const tool of [false, true]) {

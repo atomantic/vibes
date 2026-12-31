@@ -229,7 +229,6 @@ function lookTouchRow(rows) {
   const packView = readRepo('src/packView.js');
   assert.match(packView, /tech: 'Deploy'/, 'Field Pack has a Deploy tab');
   assert.match(packView, /armory: 'Armory'/, 'Field Pack has an Armory tab');
-  assert.doesNotMatch(readRepo('src/gamepad.js'), /grenade/i, 'no controller button throws a grenade');
 
   const touchCards = getHubControlCards('touch');
   const touchVehicles = touchCards.find((c) => c.id === 'vehicles').rows;
@@ -265,9 +264,15 @@ function lookTouchRow(rows) {
     assert.ok(menuFieldPack?.[2].includes(fieldPackValue), `${profile} menu Field Pack row agrees with the hub`);
 
     const starRow = menuRows.find(([action]) => action.startsWith('Starcatch'));
-    assert.ok(starRow?.[2].includes(g.R3), `${profile} Starcatch row names its R3 binding`);
-    assert.doesNotMatch(starRow[2], /grenade/i, `${profile} R3 is not described as a grenade`);
-    assert.match(starRow[2], /comet/, `${profile} R3 is qualified as a comet catch`);
+    const [cometBinding, chordBinding, frameBinding] = starRow[2].split(' · ');
+    const starcatchValue = `Hold ${g.LT} + ${g.LB} (outdoors)`;
+    assert.equal(cometBinding, `${g.R3} at a comet head`, `${profile} R3 is qualified as a comet catch`);
+    assert.equal(chordBinding, `${starcatchValue} for Starcatch / grenade`, `${profile} menu Starcatch / Grenade chord`);
+    assert.equal(frameBinding, `${g.LT} + ←/→ frames`, `${profile} menu retains frame swapping`);
+    const hubStarcatch = getHubControlCards('controller', profile).find((c) => c.id === 'foot').rows.find((r) => r.action === 'Starcatch / Grenade');
+    assert.equal(hubStarcatch?.value, starcatchValue, `${profile} Command Hub Starcatch / Grenade chord`);
+    const helpStarcatch = getHelpControlRows('controller', profile).find(([, action]) => action === 'Starcatch / Grenade');
+    assert.equal(helpStarcatch?.[0], starcatchValue, `${profile} Mission Help Starcatch / Grenade chord`);
   }
 }
 
