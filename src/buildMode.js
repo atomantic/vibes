@@ -2,7 +2,7 @@
 // Projects a snapping holographic ghost onto Serath terrain & existing decks
 // with zero modal obstruction. Supports keyboard, mouse, gamepad & touch.
 import * as THREE from 'three';
-import { buildTechMesh, TECH_RECIPES } from './baseBuild.js';
+import { getTechTemplate, registerTechTemplateOwner, releaseTechTemplateOwner, TECH_RECIPES } from './baseBuild.js';
 
 export const BUILD_ORDER = [
   'foundation', 'wall', 'ramp', 'roof', 'hab',
@@ -47,6 +47,8 @@ export class BuildMode {
     this.group = new THREE.Group();
     this.group.visible = false;
     this._ghosts = new Map();
+    this._disposed = false;
+    registerTechTemplateOwner(this);
     scene?.add(this.group);
 
     this._fwd = new THREE.Vector3();
@@ -60,19 +62,39 @@ export class BuildMode {
 
   _getGhost(kind) {
     if (this._ghosts.has(kind)) return this._ghosts.get(kind);
-    const mesh = buildTechMesh(kind);
-    mesh.traverse((o) => {
-      if (o.isMesh) {
-        o.material = o.geometry?.type?.includes('Box') || o.geometry?.type?.includes('Cylinder')
-          ? this.ghostMat
-          : this.ghostWireMat;
-        o.layers.set(1);
-        o.frustumCulled = false;
-      }
-    });
-    this._ghosts.set(kind, mesh);
-    this.group.add(mesh);
-    return mesh;
+    const tpl = getTechTemplate(kind);
+    const group = new THREE.Group();
+    for (const part of tpl.staticParts) {
+      const m = new THREE.Mesh(part.geometry, part.ghostWire ? this.ghostWireMat : this.ghostMat);
+      m.layers.set(1);
+      m.frustumCulled = false;
+      group.add(m);
+    }
+    for (const part of tpl.animParts) {
+      const m = new THREE.Mesh(part.geometry, part.ghostWire ? this.ghostWireMat : this.ghostMat);
+      m.position.set(part.pos[0], part.pos[1], part.pos[2]);
+      m.rotation.set(part.rot[0], part.rot[1], part.rot[2]);
+      m.scale.set(part.scale[0], part.scale[1], part.scale[2]);
+      m.layers.set(1);
+      m.frustumCulled = false;
+      group.add(m);
+    }
+    this._ghosts.set(kind, group);
+    this.group.add(group);
+    return group;
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this.active = false;
+    this.aimedItem = null;
+    for (const ghost of this._ghosts.values()) this.group.remove(ghost);
+    this._ghosts.clear();
+    this.ghostMat.dispose();
+    this.ghostWireMat.dispose();
+    this.group.parent?.remove(this.group);
+    releaseTechTemplateOwner(this);
   }
 
   toggle(force) {

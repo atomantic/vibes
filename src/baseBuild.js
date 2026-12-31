@@ -4,6 +4,7 @@
 //   Defense: turret (autonomous tracking pulse cannon)
 // Pure Three.js + optional localStorage persistence with zero runtime deps.
 import * as THREE from 'three';
+import { mergeGeometries } from './builder.js';
 import { storage } from './storage.js';
 import { TECH_RECIPES } from './worldData.js';
 
@@ -15,116 +16,177 @@ const POWER_RANGE = 28;
 const TURRET_RANGE = 40;
 const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab']);
 
-export function buildTechMesh(kind, mats) {
-  const g = new THREE.Group();
-  const dark = mats?.hullDark || new THREE.MeshBasicMaterial({ color: 0x262038 });
-  const hull = mats?.hull || new THREE.MeshBasicMaterial({ color: 0xded6ec });
-  const rust = mats?.rust || new THREE.MeshBasicMaterial({ color: 0xc25d52 });
-  const canopy = mats?.canopy || new THREE.MeshBasicMaterial({ color: 0x56c8dc, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
-  const col = TECH_RECIPES[kind]?.color || 0x8ef4ff;
-  const glowMat = new THREE.MeshBasicMaterial({ color: col, fog: false });
-  const auraMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+const _tplMat = new THREE.Matrix4();
+const _tplSubMat = new THREE.Matrix4();
+const _tplPos = new THREE.Vector3();
+const _tplScale = new THREE.Vector3(1, 1, 1);
+const _tplQuat = new THREE.Quaternion();
+const _tplEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
-  if (kind === 'beacon') {
+const _templateCache = new Map();
+const _pooledMaterials = new Map();
+const _templateOwners = new Set();
+
+export function registerTechTemplateOwner(owner) {
+  if (owner) _templateOwners.add(owner);
+}
+
+export function releaseTechTemplateOwner(owner) {
+  if (owner) _templateOwners.delete(owner);
+  if (_templateOwners.size === 0) _disposeTemplateCache();
+}
+
+function _disposeTemplateCache() {
+  for (const tpl of _templateCache.values()) {
+    for (const part of tpl.staticParts) part.geometry.dispose();
+    for (const part of tpl.animParts) part.geometry.dispose();
+  }
+  _templateCache.clear();
+  for (const mat of _pooledMaterials.values()) mat.dispose();
+  _pooledMaterials.clear();
+}
+
+function _composePartMatrix(pos, rot, scale, out = _tplMat) {
+  _tplPos.set(pos[0], pos[1], pos[2]);
+  _tplEuler.set(rot[0], rot[1], rot[2], 'XYZ');
+  _tplQuat.setFromEuler(_tplEuler);
+  _tplScale.set(scale[0], scale[1], scale[2]);
+  return out.compose(_tplPos, _tplQuat, _tplScale);
+}
+
+function _mergeNormalizedGeometries(geometries) {
+  if (geometries.length === 1) {
+    geometries[0].computeBoundingSphere();
+    return geometries[0];
+  }
+  const anyNonIndexed = geometries.some((g) => g.index === null);
+  const normalized = geometries.map((g) => {
+    if (anyNonIndexed && g.index !== null) {
+      const ni = g.toNonIndexed();
+      g.dispose();
+      return ni;
+    }
+    return g;
+  });
+
+  // Intersect attribute names across all geometries in the bucket.
+  let common = Object.keys(normalized[0].attributes);
+  for (let i = 1; i < normalized.length; i++) {
+    const attrs = normalized[i].attributes;
+    common = common.filter((name) => Boolean(attrs[name]));
+  }
+  for (const g of normalized) {
+    for (const name of Object.keys(g.attributes)) {
+      if (!common.includes(name)) g.deleteAttribute(name);
+    }
+  }
+
+  const merged = mergeGeometries(normalized);
+  for (const g of normalized) g.dispose();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function _collectStatic(buckets, layer, matKey, ghostWire, geometry, pos = null, rot = null, scale = null, parentMat = null) {
+  if (pos || rot || scale || parentMat) {
+    const m = _composePartMatrix(pos || [0, 0, 0], rot || [0, 0, 0], scale || [1, 1, 1], _tplSubMat);
+    if (parentMat) {
+      _tplMat.multiplyMatrices(parentMat, m);
+      geometry.applyMatrix4(_tplMat);
+    } else {
+      geometry.applyMatrix4(m);
+    }
+  }
+  const key = `${layer}:${matKey}`;
+  let bucket = buckets.get(key);
+  if (!bucket) {
+    bucket = { layer, matKey, ghostWire, geometries: [] };
+    buckets.set(key, bucket);
+  }
+  bucket.geometries.push(geometry);
+}
+
+function _buildTechTemplate(kind) {
+  const staticBuckets = new Map();
+  const animParts = [];
+  const k = TECH_RECIPES[kind] ? kind : 'jumppad';
+
+  if (k === 'beacon') {
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 0.16), dark);
-      leg.position.set(Math.cos(a) * 0.42, 0.56, Math.sin(a) * 0.42);
-      leg.rotation.set(Math.sin(a) * 0.34, -a, -Math.cos(a) * 0.34);
-      g.add(leg);
+      _collectStatic(
+        staticBuckets, 0, 'dark', false,
+        new THREE.BoxGeometry(0.14, 1.35, 0.16),
+        [Math.cos(a) * 0.42, 0.56, Math.sin(a) * 0.42],
+        [Math.sin(a) * 0.34, -a, -Math.cos(a) * 0.34],
+      );
     }
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.36, 8), hull);
-    hub.position.y = 1.15;
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 1.45, 8), dark);
-    mast.position.y = 1.9;
-    const dish = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.22, 10, 1, true), hull);
-    dish.position.set(0, 2.2, 0);
-    dish.rotation.z = 0.52;
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), glowMat);
-    orb.position.y = 2.75;
-    orb.layers.set(1);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.55, 65, 8, 1, true), auraMat);
-    beam.position.y = 33;
-    beam.layers.set(1);
-    g.add(hub, mast, dish, orb, beam);
-    g.userData.spin = dish;
-  } else if (kind === 'pylon') {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.98, 0.38, 8), dark);
-    base.position.y = 0.19;
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 2.1, 8), hull);
-    core.position.y = 1.3;
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(0.09, 0.14, 1.45, 8), [0, 1.9, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(0.28, 0.34, 0.36, 8), [0, 1.15, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.OctahedronGeometry(0.32, 0), [0, 2.75, 0]);
+    _collectStatic(staticBuckets, 1, 'aura', false, new THREE.CylinderGeometry(0.14, 0.55, 65, 8, 1, true), [0, 33, 0]);
+    const dishGeo = new THREE.ConeGeometry(0.45, 0.22, 10, 1, true);
+    dishGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 0, matKey: 'hull', ghostWire: true, geometry: dishGeo,
+      pos: [0, 2.2, 0], rot: [0, 0, 0.52], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'pylon') {
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(0.62, 0.98, 0.38, 8), [0, 0.19, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(0.24, 0.34, 2.1, 8), [0, 1.3, 0]);
+    const wingMat = new THREE.Matrix4();
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.45, 0.72), dark);
-      wing.position.set(Math.cos(a) * 0.65, 1.35, Math.sin(a) * 0.65);
-      wing.rotation.set(0, -a + Math.PI / 2, -0.32);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.2, 0.56), glowMat);
-      panel.position.set(0.06, 0, 0);
-      panel.layers.set(1);
-      wing.add(panel);
-      g.add(wing);
+      _composePartMatrix(
+        [Math.cos(a) * 0.65, 1.35, Math.sin(a) * 0.65],
+        [0, -a + Math.PI / 2, -0.32],
+        [1, 1, 1],
+        wingMat,
+      );
+      _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(0.12, 1.45, 0.72), null, null, null, wingMat);
+      _collectStatic(staticBuckets, 1, 'glow', false, new THREE.BoxGeometry(0.04, 1.2, 0.56), [0.06, 0, 0], null, null, wingMat);
     }
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.075, 6, 20), glowMat);
-    ring.position.y = 2.45;
-    ring.layers.set(1);
-    const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(2.6, 1), new THREE.MeshBasicMaterial({
-      color: col, wireframe: true, transparent: true, opacity: 0.22, depthWrite: false,
-    }));
-    dome.position.y = 1.25;
-    dome.layers.set(1);
-    g.add(base, core, ring, dome);
-    g.userData.spin = ring;
-  } else if (kind === 'miner') {
+    _collectStatic(staticBuckets, 1, 'pylonDome', true, new THREE.IcosahedronGeometry(2.6, 1), [0, 1.25, 0]);
+    const ringGeo = new THREE.TorusGeometry(0.75, 0.075, 6, 20);
+    ringGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: ringGeo,
+      pos: [0, 2.45, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'miner') {
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.25, 0.22), dark);
-      leg.position.set(Math.cos(a) * 0.85, 0.96, Math.sin(a) * 0.85);
-      leg.rotation.set(Math.sin(a) * 0.36, -a, -Math.cos(a) * 0.36);
-      g.add(leg);
+      _collectStatic(
+        staticBuckets, 0, 'dark', false,
+        new THREE.BoxGeometry(0.18, 2.25, 0.22),
+        [Math.cos(a) * 0.85, 0.96, Math.sin(a) * 0.85],
+        [Math.sin(a) * 0.36, -a, -Math.cos(a) * 0.36],
+      );
     }
-    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.56, 0.72, 8), hull);
-    head.position.y = 2.05;
-    const hopper = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), glowMat);
-    hopper.position.y = 2.68;
-    hopper.layers.set(1);
-    const drill = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.65, 6), glowMat);
-    drill.rotation.x = Math.PI;
-    drill.position.y = 0.92;
-    drill.layers.set(1);
-    const groundRing = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.07, 6, 20), glowMat);
-    groundRing.rotation.x = Math.PI / 2;
-    groundRing.position.y = 0.14;
-    groundRing.layers.set(1);
-    g.add(head, hopper, drill, groundRing);
-    g.userData.spin = drill;
-  } else if (kind === 'foundation') {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.36, 4.0), hull);
-    deck.position.y = 1.42;
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(4.08, 0.08, 4.08), glowMat);
-    trim.position.y = 1.56;
-    trim.layers.set(1);
-    const legGeo = new THREE.BoxGeometry(0.36, 2.8, 0.36);
-    for (const sx of [-1.7, 1.7]) for (const sz of [-1.7, 1.7]) {
-      const leg = new THREE.Mesh(legGeo, dark);
-      leg.position.set(sx, 0.0, sz);
-      g.add(leg);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(0.68, 0.56, 0.72, 8), [0, 2.05, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.OctahedronGeometry(0.42, 0), [0, 2.68, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.TorusGeometry(0.72, 0.07, 6, 20), [0, 0.14, 0], [Math.PI / 2, 0, 0]);
+    const drillGeo = new THREE.ConeGeometry(0.36, 1.65, 6);
+    drillGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: drillGeo,
+      pos: [0, 0.92, 0], rot: [Math.PI, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'foundation') {
+    for (const sx of [-1.7, 1.7]) {
+      for (const sz of [-1.7, 1.7]) {
+        _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(0.36, 2.8, 0.36), [sx, 0.0, sz]);
+      }
     }
-    g.add(deck, trim);
-  } else if (kind === 'wall') {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(4.0, 3.2, 0.32), dark);
-    frame.position.y = 1.6;
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(3.84, 1.05, 0.38), hull);
-    lower.position.y = 0.56;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(4.08, 0.28, 0.42), rust);
-    cap.position.y = 3.12;
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.45, 0.08), canopy);
-    pane.position.y = 1.92;
-    pane.layers.set(1);
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.07, 0.4), glowMat);
-    strip.position.y = 1.12;
-    strip.layers.set(1);
-    g.add(frame, lower, cap, pane, strip);
-  } else if (kind === 'ramp') {
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(4.0, 0.36, 4.0), [0, 1.42, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', false, new THREE.BoxGeometry(4.08, 0.08, 4.08), [0, 1.56, 0]);
+  } else if (k === 'wall') {
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(4.0, 3.2, 0.32), [0, 1.6, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(3.84, 1.05, 0.38), [0, 0.56, 0]);
+    _collectStatic(staticBuckets, 0, 'rust', false, new THREE.BoxGeometry(4.08, 0.28, 0.42), [0, 3.12, 0]);
+    _collectStatic(staticBuckets, 1, 'canopy', false, new THREE.BoxGeometry(3.2, 1.45, 0.08), [0, 1.92, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', false, new THREE.BoxGeometry(3.6, 0.07, 0.4), [0, 1.12, 0]);
+  } else if (k === 'ramp') {
     const shape = new THREE.Shape();
     shape.moveTo(-2, 0);
     shape.lineTo(2, 0);
@@ -133,125 +195,200 @@ export function buildTechMesh(kind, mats) {
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 4.0, bevelEnabled: false });
     geo.rotateY(Math.PI / 2);
     geo.translate(-2.0, 0, 2.0);
-    const wedge = new THREE.Mesh(geo, hull);
-    g.add(wedge);
+    _collectStatic(staticBuckets, 0, 'hull', true, geo);
     for (let i = 0; i < 4; i++) {
       const u = (i + 0.5) / 4;
-      const tread = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.06, 0.14), glowMat);
-      tread.position.set(0, u * 1.6 + 0.04, 2.0 - u * 4.0);
-      tread.layers.set(1);
-      g.add(tread);
+      _collectStatic(staticBuckets, 1, 'glow', false, new THREE.BoxGeometry(3.5, 0.06, 0.14), [0, u * 1.6 + 0.04, 2.0 - u * 4.0]);
     }
-  } else if (kind === 'roof') {
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.24, 4.2), dark);
-    slab.position.y = 3.12;
-    const louverGeo = new THREE.BoxGeometry(3.6, 0.08, 0.42);
+  } else if (k === 'roof') {
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(4.2, 0.24, 4.2), [0, 3.12, 0]);
     for (const z of [-1.2, -0.4, 0.4, 1.2]) {
-      const lv = new THREE.Mesh(louverGeo, hull);
-      lv.position.set(0, 3.28, z);
-      lv.rotation.x = 0.22;
-      g.add(lv);
+      _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(3.6, 0.08, 0.42), [0, 3.28, z], [0.22, 0, 0]);
     }
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.06, 3.4), glowMat);
-    glass.position.y = 3.02;
-    glass.layers.set(1);
-    g.add(slab, glass);
-  } else if (kind === 'hab') {
-    const floor = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.2, 0.34, 12), dark);
-    floor.position.y = 0.17;
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(4.7, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshBasicMaterial({ color: 0xe6e0f5, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    dome.position.y = 0.25;
-    dome.layers.set(1);
-    const wire = new THREE.Mesh(
-      new THREE.SphereGeometry(4.75, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: 0.35, depthWrite: false }),
-    );
-    wire.position.y = 0.25;
-    wire.layers.set(1);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(4.5, 0.08, 6, 28), glowMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.36;
-    ring.layers.set(1);
-    const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), new THREE.MeshBasicMaterial({ color: 0xffd28a, fog: false }));
-    lantern.position.y = 3.85;
-    lantern.layers.set(1);
-    g.add(floor, dome, wire, ring, lantern);
-    g.userData.spin = lantern;
-  } else if (kind === 'turret') {
+    _collectStatic(staticBuckets, 1, 'glow', false, new THREE.BoxGeometry(3.4, 0.06, 3.4), [0, 3.02, 0]);
+  } else if (k === 'hab') {
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(4.8, 5.2, 0.34, 12), [0, 0.17, 0]);
+    _collectStatic(staticBuckets, 1, 'habDome', true, new THREE.SphereGeometry(4.7, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), [0, 0.25, 0]);
+    _collectStatic(staticBuckets, 1, 'habWire', true, new THREE.SphereGeometry(4.75, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.52), [0, 0.25, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.TorusGeometry(4.5, 0.08, 6, 28), [0, 0.36, 0], [Math.PI / 2, 0, 0]);
+    const lanternGeo = new THREE.OctahedronGeometry(0.45, 0);
+    lanternGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'habLantern', ghostWire: true, geometry: lanternGeo,
+      pos: [0, 3.85, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'turret') {
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.35, 0.22), dark);
-      leg.position.set(Math.cos(a) * 0.58, 0.58, Math.sin(a) * 0.58);
-      leg.rotation.set(Math.sin(a) * 0.34, -a, -Math.cos(a) * 0.34);
-      g.add(leg);
+      _collectStatic(
+        staticBuckets, 0, 'dark', false,
+        new THREE.BoxGeometry(0.2, 1.35, 0.22),
+        [Math.cos(a) * 0.58, 0.58, Math.sin(a) * 0.58],
+        [Math.sin(a) * 0.34, -a, -Math.cos(a) * 0.34],
+      );
     }
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.56, 0.34, 8), hull);
-    base.position.y = 1.24;
-    const yawHead = new THREE.Group();
-    yawHead.position.y = 1.56;
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.42, 0.88), rust);
-    const optic = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), glowMat);
-    optic.position.set(0, 0.12, 0.46);
-    optic.layers.set(1);
-    const pitchGun = new THREE.Group();
-    const brlGeo = new THREE.CylinderGeometry(0.06, 0.08, 1.05, 8);
-    brlGeo.rotateX(Math.PI / 2);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(0.44, 0.56, 0.34, 8), [0, 1.24, 0]);
+    const housingGeo = new THREE.BoxGeometry(0.68, 0.42, 0.88);
+    housingGeo.computeBoundingSphere();
+    const barrels = [];
     for (const sx of [-0.22, 0.22]) {
-      const brl = new THREE.Mesh(brlGeo, dark);
-      brl.position.set(sx, 0, 0.65);
-      pitchGun.add(brl);
+      const brl = new THREE.CylinderGeometry(0.06, 0.08, 1.05, 8);
+      brl.rotateX(Math.PI / 2);
+      brl.translate(sx, 0, 0.65);
+      barrels.push(brl);
     }
-    yawHead.add(housing, optic, pitchGun);
-    g.add(base, yawHead);
-    g.userData.turretYaw = yawHead;
-    g.userData.turretPitch = pitchGun;
-  } else if (kind === 'reactor') {
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.15, 0.48, 6), dark);
-    plinth.position.y = 0.24;
+    const barrelsGeo = _mergeNormalizedGeometries(barrels);
+    const opticGeo = new THREE.SphereGeometry(0.14, 8, 6);
+    opticGeo.translate(0, 0.12, 0.46);
+    opticGeo.computeBoundingSphere();
+    animParts.push(
+      { layer: 0, matKey: 'rust', ghostWire: false, geometry: housingGeo, pos: [0, 1.56, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'turretYaw' },
+      { layer: 0, matKey: 'dark', ghostWire: false, geometry: barrelsGeo, pos: [0, 1.56, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'turretYaw' },
+      { layer: 1, matKey: 'glow', ghostWire: true, geometry: opticGeo, pos: [0, 1.56, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'turretYaw' },
+    );
+  } else if (k === 'reactor') {
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(0.85, 1.15, 0.48, 6), [0, 0.24, 0]);
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 0.65), hull);
-      fin.position.set(Math.cos(a) * 0.72, 2.0, Math.sin(a) * 0.72);
-      fin.rotation.set(0, -a + Math.PI / 2, 0.14);
-      g.add(fin);
+      _collectStatic(
+        staticBuckets, 0, 'hull', false,
+        new THREE.BoxGeometry(0.22, 3.6, 0.65),
+        [Math.cos(a) * 0.72, 2.0, Math.sin(a) * 0.72],
+        [0, -a + Math.PI / 2, 0.14],
+      );
     }
-    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.72, 0), glowMat);
-    crystal.position.y = 2.65;
-    crystal.scale.set(0.85, 1.45, 0.85);
-    crystal.layers.set(1);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.06, 6, 24), glowMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 2.65;
-    ring.layers.set(1);
-    g.add(plinth, crystal, ring);
-    g.userData.spin = crystal;
-  } else if (kind === 'pad') {
-    const deck = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.9, 0.34, 8), dark);
-    deck.position.y = 0.17;
-    const inner = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.2, 0.08, 8), hull);
-    inner.position.y = 0.36;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.085, 6, 24), glowMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.44;
-    ring.layers.set(1);
-    g.add(deck, inner, ring);
-    g.userData.spin = ring;
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.TorusGeometry(1.15, 0.06, 6, 24), [0, 2.65, 0], [Math.PI / 2, 0, 0]);
+    const crystalGeo = new THREE.OctahedronGeometry(0.72, 0);
+    crystalGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: crystalGeo,
+      pos: [0, 2.65, 0], rot: [0, 0, 0], scale: [0.85, 1.45, 0.85], anim: 'spin',
+    });
+  } else if (k === 'pad') {
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(2.6, 2.9, 0.34, 8), [0, 0.17, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(2.1, 2.2, 0.08, 8), [0, 0.36, 0]);
+    const ringGeo = new THREE.TorusGeometry(2.35, 0.085, 6, 24);
+    ringGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: ringGeo,
+      pos: [0, 0.44, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
   } else {
     // Portable Jump-Pad
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.9, 0.26, 12), dark);
-    pad.position.y = 0.13;
-    const inner = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, 0.08, 12), glowMat);
-    inner.position.y = 0.28;
-    inner.layers.set(1);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.08, 6, 22), auraMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.7;
-    ring.layers.set(1);
-    g.add(pad, inner, ring);
-    g.userData.spin = ring;
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(1.65, 1.9, 0.26, 12), [0, 0.13, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', false, new THREE.CylinderGeometry(1.25, 1.35, 0.08, 12), [0, 0.28, 0]);
+    const ringGeo = new THREE.TorusGeometry(1.45, 0.08, 6, 22);
+    ringGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'aura', ghostWire: true, geometry: ringGeo,
+      pos: [0, 0.7, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  }
+
+  const staticParts = [];
+  for (const bucket of staticBuckets.values()) {
+    staticParts.push({
+      layer: bucket.layer,
+      matKey: bucket.matKey,
+      ghostWire: bucket.ghostWire,
+      geometry: _mergeNormalizedGeometries(bucket.geometries),
+    });
+  }
+
+  return { kind: k, staticParts, animParts };
+}
+
+export function getTechTemplate(kind) {
+  const k = TECH_RECIPES[kind] ? kind : 'jumppad';
+  let tpl = _templateCache.get(k);
+  if (!tpl) {
+    tpl = _buildTechTemplate(k);
+    _templateCache.set(k, tpl);
+  }
+  return tpl;
+}
+
+function _getPooledMaterial(cacheKey, factory) {
+  let mat = _pooledMaterials.get(cacheKey);
+  if (!mat) {
+    mat = factory();
+    _pooledMaterials.set(cacheKey, mat);
+  }
+  return mat;
+}
+
+function _resolveMaterial(kind, matKey, mats) {
+  if (matKey === 'dark') {
+    return mats?.hullDark || _getPooledMaterial('fallback:dark', () => new THREE.MeshBasicMaterial({ color: 0x262038 }));
+  }
+  if (matKey === 'hull') {
+    return mats?.hull || _getPooledMaterial('fallback:hull', () => new THREE.MeshBasicMaterial({ color: 0xded6ec }));
+  }
+  if (matKey === 'rust') {
+    return mats?.rust || _getPooledMaterial('fallback:rust', () => new THREE.MeshBasicMaterial({ color: 0xc25d52 }));
+  }
+  if (matKey === 'canopy') {
+    return mats?.canopy || _getPooledMaterial('fallback:canopy', () => new THREE.MeshBasicMaterial({
+      color: 0x56c8dc, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+    }));
+  }
+  const col = TECH_RECIPES[kind]?.color || 0x8ef4ff;
+  if (matKey === 'glow') {
+    return _getPooledMaterial(`glow:${col}`, () => new THREE.MeshBasicMaterial({ color: col, fog: false }));
+  }
+  if (matKey === 'aura') {
+    return _getPooledMaterial(`aura:${col}`, () => new THREE.MeshBasicMaterial({
+      color: col, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide,
+    }));
+  }
+  if (matKey === 'pylonDome') {
+    return _getPooledMaterial('pylonDome', () => new THREE.MeshBasicMaterial({
+      color: TECH_RECIPES.pylon.color, wireframe: true, transparent: true, opacity: 0.22, depthWrite: false,
+    }));
+  }
+  if (matKey === 'habDome') {
+    return _getPooledMaterial('habDome', () => new THREE.MeshBasicMaterial({
+      color: 0xe6e0f5, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide,
+    }));
+  }
+  if (matKey === 'habWire') {
+    return _getPooledMaterial('habWire', () => new THREE.MeshBasicMaterial({
+      color: TECH_RECIPES.hab.color, wireframe: true, transparent: true, opacity: 0.35, depthWrite: false,
+    }));
+  }
+  if (matKey === 'habLantern') {
+    return _getPooledMaterial('habLantern', () => new THREE.MeshBasicMaterial({ color: 0xffd28a, fog: false }));
+  }
+  return _getPooledMaterial(`glow:${col}`, () => new THREE.MeshBasicMaterial({ color: col, fog: false }));
+}
+
+export function buildTechMesh(kind, mats) {
+  const g = new THREE.Group();
+  const tpl = getTechTemplate(kind);
+  for (const part of tpl.staticParts) {
+    const mesh = new THREE.Mesh(part.geometry, _resolveMaterial(tpl.kind, part.matKey, mats));
+    if (part.layer === 1) mesh.layers.set(1);
+    g.add(mesh);
+  }
+  if (tpl.kind === 'turret') {
+    const yawHead = new THREE.Group();
+    yawHead.position.y = 1.56;
+    for (const part of tpl.animParts) {
+      const mesh = new THREE.Mesh(part.geometry, _resolveMaterial(tpl.kind, part.matKey, mats));
+      if (part.layer === 1) mesh.layers.set(1);
+      yawHead.add(mesh);
+    }
+    g.add(yawHead);
+    g.userData.turretYaw = yawHead;
+  } else if (tpl.animParts.length === 1) {
+    const part = tpl.animParts[0];
+    const mesh = new THREE.Mesh(part.geometry, _resolveMaterial(tpl.kind, part.matKey, mats));
+    mesh.position.set(part.pos[0], part.pos[1], part.pos[2]);
+    mesh.rotation.set(part.rot[0], part.rot[1], part.rot[2]);
+    mesh.scale.set(part.scale[0], part.scale[1], part.scale[2]);
+    if (part.layer === 1) mesh.layers.set(1);
+    g.add(mesh);
+    g.userData.spin = mesh;
   }
   return g;
 }
@@ -300,6 +437,16 @@ export class BaseBuilder {
     this.group = new THREE.Group();
     scene?.add(this.group);
 
+    registerTechTemplateOwner(this);
+    this._disposed = false;
+    this._pools = new Map();
+    this._animMat = new THREE.Matrix4();
+    this._worldMat = new THREE.Matrix4();
+    this._scratchPos = new THREE.Vector3();
+    this._scratchScale = new THREE.Vector3(1, 1, 1);
+    this._scratchQuat = new THREE.Quaternion();
+    this._scratchEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+
     // Single pooled LineSegments for Crystal Power Conduit links (layer 1, un-inked)
     const maxLinks = MAX_ITEMS * 2;
     const linkGeo = new THREE.BufferGeometry();
@@ -319,15 +466,118 @@ export class BaseBuilder {
     this._powerDirty = true;
     this._muzzle = new THREE.Vector3();
     this._target = new THREE.Vector3();
+    this._onStorage = null;
     this.syncFromStorage();
     if (this.persist && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('storage', (event) => {
+      this._onStorage = (event) => {
         if (event.key === STORAGE_KEY || event.key === null) this.syncFromStorage();
-      });
+      };
+      window.addEventListener('storage', this._onStorage);
     }
   }
 
   get maxItems() { return MAX_ITEMS; }
+
+  _getPool(kind) {
+    let pool = this._pools.get(kind);
+    if (pool) return pool;
+    const template = getTechTemplate(kind);
+    const makeBatch = (part) => {
+      const im = new THREE.InstancedMesh(part.geometry, _resolveMaterial(template.kind, part.matKey, this.mats), MAX_ITEMS);
+      im.count = 0;
+      im.visible = false;
+      if (part.layer === 1) im.layers.set(1);
+      this.group.add(im);
+      return { mesh: im, part };
+    };
+    pool = {
+      kind: template.kind,
+      template,
+      items: [],
+      staticBatches: template.staticParts.map(makeBatch),
+      animBatches: template.animParts.map(makeBatch),
+    };
+    this._pools.set(kind, pool);
+    return pool;
+  }
+
+  _syncPoolBounds(pool) {
+    const count = pool.items.length;
+    const visible = count > 0;
+    for (const batch of pool.staticBatches) {
+      batch.mesh.count = count;
+      batch.mesh.visible = visible;
+      batch.mesh.instanceMatrix.needsUpdate = true;
+      if (visible) batch.mesh.computeBoundingSphere();
+    }
+    for (const batch of pool.animBatches) {
+      batch.mesh.count = count;
+      batch.mesh.visible = visible;
+      batch.mesh.instanceMatrix.needsUpdate = true;
+      if (visible) {
+        batch.mesh.computeBoundingSphere();
+        if (batch.mesh.boundingSphere) batch.mesh.boundingSphere.radius += 1.5;
+      }
+    }
+  }
+
+  _writeItemSlot(pool, item, slot) {
+    item.mesh.updateMatrix();
+    const baseMat = item.mesh.matrix;
+    for (const batch of pool.staticBatches) {
+      batch.mesh.setMatrixAt(slot, baseMat);
+    }
+    for (const batch of pool.animBatches) {
+      const { pos, rot, scale, anim } = batch.part;
+      this._scratchPos.set(pos[0], pos[1], pos[2]);
+      const ry = anim === 'turretYaw' ? (item._turretYaw || 0) : rot[1];
+      this._scratchEuler.set(rot[0], ry, rot[2], 'XYZ');
+      this._scratchQuat.setFromEuler(this._scratchEuler);
+      this._scratchScale.set(scale[0], scale[1], scale[2]);
+      this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
+      this._worldMat.multiplyMatrices(baseMat, this._animMat);
+      batch.mesh.setMatrixAt(slot, this._worldMat);
+    }
+  }
+
+  _addToPool(item) {
+    const pool = this._getPool(item.kind);
+    const slot = pool.items.length;
+    pool.items.push(item);
+    item._slot = slot;
+    this._writeItemSlot(pool, item, slot);
+    this._syncPoolBounds(pool);
+  }
+
+  _removeFromPool(item) {
+    const pool = this._pools.get(item.kind);
+    if (!pool) return;
+    const slot = item._slot;
+    if (slot == null || slot < 0 || slot >= pool.items.length || pool.items[slot] !== item) return;
+    const last = pool.items.pop();
+    if (last !== item) {
+      pool.items[slot] = last;
+      last._slot = slot;
+      this._writeItemSlot(pool, last, slot);
+    }
+    item._slot = -1;
+    this._syncPoolBounds(pool);
+  }
+
+  _clearPools() {
+    for (const pool of this._pools.values()) {
+      for (const item of pool.items) item._slot = -1;
+      pool.items.length = 0;
+      for (const batch of pool.staticBatches) {
+        batch.mesh.count = 0;
+        batch.mesh.visible = false;
+      }
+      for (const batch of pool.animBatches) {
+        batch.mesh.count = 0;
+        batch.mesh.visible = false;
+      }
+    }
+  }
 
   setObstacles(obstacles, onObstaclesChange = null) {
     if (this.obstacles === obstacles) return;
@@ -385,10 +635,12 @@ export class BaseBuilder {
     if (this.items.length >= MAX_ITEMS) {
       const old = this.items.shift();
       this._detachObstacle(old);
+      this._removeFromPool(old);
       this.group.remove(old.mesh);
     }
     const rec = this._buildItem(kind, pos.x, pos.z, y, yaw);
     this.group.add(rec.mesh);
+    this._addToPool(rec);
     this._attachObstacle(rec);
     this.items.push(rec);
     this._powerDirty = true;
@@ -403,6 +655,7 @@ export class BaseBuilder {
     if (idx === -1) return null;
     const [removed] = this.items.splice(idx, 1);
     this._detachObstacle(removed);
+    this._removeFromPool(removed);
     this.group.remove(removed.mesh);
     this._powerDirty = true;
     this._save();
@@ -428,7 +681,7 @@ export class BaseBuilder {
   _buildItem(kind, x, z, y = null, yaw = 0) {
     const groundY = Number.isFinite(y) ? y : this.ground(x, z);
     const pos = new THREE.Vector3(x, groundY, z);
-    const mesh = buildTechMesh(kind, this.mats);
+    const mesh = new THREE.Object3D();
     mesh.position.copy(pos);
     mesh.rotation.y = yaw || 0;
     mesh.updateMatrixWorld(true);
@@ -444,6 +697,8 @@ export class BaseBuilder {
       timer: 0,
       fireCool: 0,
       fullCool: 0,
+      _slot: -1,
+      _turretYaw: 0,
     };
   }
 
@@ -510,10 +765,12 @@ export class BaseBuilder {
     }
     for (const { item } of remaining) {
       this._detachObstacle(item);
+      this._removeFromPool(item);
       this.group.remove(item.mesh);
     }
     for (const item of next) {
       if (item.mesh.parent !== this.group) this.group.add(item.mesh);
+      if (item._slot < 0) this._addToPool(item);
       this._attachObstacle(item);
     }
     this.items.splice(0, this.items.length, ...next);
@@ -526,6 +783,7 @@ export class BaseBuilder {
       this._detachObstacle(o);
       this.group.remove(o.mesh);
     }
+    this._clearPools();
     this.items.length = 0;
     this._powerDirty = true;
     this.powerLines.geometry.setDrawRange(0, 0);
@@ -533,6 +791,41 @@ export class BaseBuilder {
       const res = storage.removeItem(STORAGE_KEY);
       if (res.ok) this._stored = null;
     }
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    if (this._onStorage && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('storage', this._onStorage);
+      this._onStorage = null;
+    }
+    for (const o of this.items) {
+      this._detachObstacle(o);
+      this.group.remove(o.mesh);
+      o._slot = -1;
+    }
+    this.items.length = 0;
+    for (const pool of this._pools.values()) {
+      pool.items.length = 0;
+      for (const batch of pool.staticBatches) {
+        this.group.remove(batch.mesh);
+        batch.mesh.dispose();
+      }
+      for (const batch of pool.animBatches) {
+        this.group.remove(batch.mesh);
+        batch.mesh.dispose();
+      }
+    }
+    this._pools.clear();
+    if (this.powerLines) {
+      this.group.remove(this.powerLines);
+      this.powerLines.geometry.dispose();
+      this.powerLines.material.dispose();
+      this.powerLines = null;
+    }
+    this.group.parent?.remove(this.group);
+    releaseTechTemplateOwner(this);
   }
 
   update(dt, t, { visible = true, controls = null, gear = null, rover = null, speeder = null, pack = null, wardens = null, encounters = null, onLaunch = null, onHarvest = null, onPackFull = null, onTurretFire = null } = {}) {
@@ -546,12 +839,25 @@ export class BaseBuilder {
 
     for (const o of this.items) {
       const pMul = o.powered ? 1.5 : 1;
-      const spin = o.mesh.userData.spin;
-      if (spin) {
-        if (o.kind === 'jumppad') spin.position.y = 0.55 + ((t * 1.1) % 1) * 1.3;
-        else if (o.kind === 'reactor') spin.rotation.y = t * 1.8;
-        else if (o.kind === 'pad') spin.scale.setScalar(0.95 + Math.sin(t * 2.5) * 0.05);
-        else spin.rotation.y = t * (o.kind === 'miner' ? 4.5 * pMul : 1.4);
+      const pool = this._pools.get(o.kind);
+      if (pool && pool.animBatches.length > 0 && o._slot >= 0) {
+        const firstPart = pool.animBatches[0].part;
+        if (firstPart.anim === 'spin') {
+          const { pos, rot, scale } = firstPart;
+          this._scratchPos.set(pos[0], pos[1], pos[2]);
+          this._scratchEuler.set(rot[0], rot[1], rot[2], 'XYZ');
+          this._scratchScale.set(scale[0], scale[1], scale[2]);
+          if (o.kind === 'jumppad') this._scratchPos.y = 0.55 + ((t * 1.1) % 1) * 1.3;
+          else if (o.kind === 'reactor') this._scratchEuler.y = t * 1.8;
+          else if (o.kind === 'pad') this._scratchScale.setScalar(0.95 + Math.sin(t * 2.5) * 0.05);
+          else this._scratchEuler.y = t * (o.kind === 'miner' ? 4.5 * pMul : 1.4);
+          this._scratchQuat.setFromEuler(this._scratchEuler);
+          this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
+          this._worldMat.multiplyMatrices(o.mesh.matrix, this._animMat);
+          const im = pool.animBatches[0].mesh;
+          im.setMatrixAt(o._slot, this._worldMat);
+          im.instanceMatrix.needsUpdate = true;
+        }
       }
 
       if (o.kind === 'turret') {
@@ -573,10 +879,19 @@ export class BaseBuilder {
           }
         }
         if (best) {
-          const yawHead = o.mesh.userData.turretYaw;
-          if (yawHead) {
-            const worldYaw = Math.atan2(best.pos.x - o.pos.x, best.pos.z - o.pos.z);
-            yawHead.rotation.y = worldYaw - (o.yaw || 0);
+          const worldYaw = Math.atan2(best.pos.x - o.pos.x, best.pos.z - o.pos.z);
+          o._turretYaw = worldYaw - (o.yaw || 0);
+          if (pool && pool.animBatches.length > 0 && o._slot >= 0) {
+            this._scratchPos.set(0, 1.56, 0);
+            this._scratchEuler.set(0, o._turretYaw, 0, 'XYZ');
+            this._scratchQuat.setFromEuler(this._scratchEuler);
+            this._scratchScale.set(1, 1, 1);
+            this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
+            this._worldMat.multiplyMatrices(o.mesh.matrix, this._animMat);
+            for (const batch of pool.animBatches) {
+              batch.mesh.setMatrixAt(o._slot, this._worldMat);
+              batch.mesh.instanceMatrix.needsUpdate = true;
+            }
           }
           if (o.fireCool <= 0) {
             o.fireCool = o.powered ? 0.36 : 0.55;
