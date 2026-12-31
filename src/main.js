@@ -421,7 +421,7 @@ function setRealm(camY) {
 
   if (bootCompiled && post) {
     const realmKey = aboard ? 'aboard' : camY >= 540 ? 'orbit' : 'surface';
-    if (!compiledRealms.has(realmKey) && (realmKey !== 'aboard' || starship?.interiorReady)) {
+    if (!compiledRealms.has(realmKey) && (realmKey !== 'aboard' || (starship?.interiorReady && starship.interior?.visible))) {
       compiledRealms.add(realmKey);
       const skip = new Set();
       if (starship?.interior && !starship.interior.visible) skip.add(starship.interior);
@@ -841,7 +841,7 @@ function leaveVehicle() {
   } else if (controls.mode === 'fly') {
     if (shuttle.autopilot) return;
     if (!shuttle.landed) { ui.flash(deepSpace?.active ? wayHomeText() : 'Land first: slow down and settle onto the pad or dock at the Shearwater'); return; }
-    if (ship.group.position.y > ABOARD_AT) ensureStarshipInterior();
+    if (ship.group.position.y > ABOARD_AT && !ensureStarshipInterior()) return;
     controls.setMode('walk');
     boardShip();
   }
@@ -1472,7 +1472,7 @@ async function ensureRealmForPosition(d) {
   const realm = savedPositionNeedsRealm(d);
   if (realm === 'orbital') {
     await ensureOrbital();
-    ensureStarshipInterior();
+    ensureStarshipInterior({ throwOnError: true, flashOnError: false });
   } else if (realm === 'vault') await ensureVault();
   else if (realm === 'exterior') await ensureExterior();
 }
@@ -2103,10 +2103,19 @@ function ensureOrbital() {
   return orbitalLoader();
 }
 
-function ensureStarshipInterior() {
-  if (!starship || starship.interiorReady) return false;
-  const res = starship.ensureInterior();
-  if (!res?.built) return false;
+function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = {}) {
+  if (!starship) return false;
+  if (starship.interiorReady) return true;
+  let res;
+  try {
+    res = starship.ensureInterior();
+  } catch (err) {
+    console.warn('Starship interior build failed:', err);
+    if (flashOnError) ui?.flash?.('Could not prepare Shearwater interior — try again.');
+    if (throwOnError) throw err;
+    return false;
+  }
+  if (!res?.built) return Boolean(starship.interiorReady);
   if (controls) {
     if (res.allowed?.length) controls.allowed.unshift(...res.allowed);
     if (res.obstacles?.length) controls.obstacles.push(...res.obstacles);
@@ -2261,12 +2270,12 @@ const exteriorLoader = createModuleLoader(
           },
           onDockEvent: (ev) => {
             if (ev === 'dockStart') {
-              ensureStarshipInterior();
+              if (!ensureStarshipInterior()) return false;
               starship.setDockOpen(true);
               sound.play('dock', { gain: 0.9 });
               ui.flash('Docking autopilot engaged · lowering mag-field barrier…');
             } else if (ev === 'dockComplete') {
-              ensureStarshipInterior();
+              if (!ensureStarshipInterior()) return false;
               starship.setDockOpen(false);
               sound.play('landing', { gain: 1.0 });
               codex.unlockMilestone('dock');
@@ -2917,7 +2926,7 @@ async function ensureAllSubsystems() {
     ensureSkyRun(),
     ensureVault(),
     ensureTrophies(),
-    ensureOrbital().then(() => ensureStarshipInterior()),
+    ensureOrbital().then(() => ensureStarshipInterior({ throwOnError: true, flashOnError: false })),
     ensureWorldMap(),
     ensureGalaxyMap(),
     ensureLeviathan(),
@@ -3168,13 +3177,13 @@ function beginEva() {
       });
     };
     if (eva) {
-      ensureStarshipInterior();
+      if (!ensureStarshipInterior()) return;
       start();
       return;
     }
     ui.flash('Loading EVA airlock…');
     return ensureOrbital().then(() => {
-      ensureStarshipInterior();
+      ensureStarshipInterior({ throwOnError: true, flashOnError: false });
       start();
     });
   });
@@ -3818,6 +3827,7 @@ function goTo(dest) {
       return;
     }
     leaveVehicle();
+    if (controls.mode === 'fly') return;
   }
   if (controls.mode === 'fly' && !shuttle.landed && dest !== 'fly') { ui.flash(deepSpace?.active ? wayHomeText() : 'Land the shuttle first'); return; }
   if (controls.mode === 'drive') { activeGroundVehicle().park(); ui.setRoverGauge(null); }
@@ -3829,8 +3839,8 @@ function goTo(dest) {
   const targetExterior = !targetAboard && exteriorDests.has(dest);
   const readyTasks = [];
   if (targetAboard) {
-    if (!starship) readyTasks.push(ensureOrbital().then(() => { ensureStarshipInterior(); }));
-    else if (!starship.interiorReady) readyTasks.push(Promise.resolve().then(() => { ensureStarshipInterior(); }));
+    if (!starship) readyTasks.push(ensureOrbital().then(() => { ensureStarshipInterior({ throwOnError: true, flashOnError: false }); }));
+    else if (!starship.interiorReady) readyTasks.push(Promise.resolve().then(() => { ensureStarshipInterior({ throwOnError: true, flashOnError: false }); }));
   }
   if (targetExterior && !exteriorLoaded) readyTasks.push(ensureExterior());
   const ready = readyTasks.length ? Promise.all(readyTasks) : null;
@@ -3904,7 +3914,7 @@ function goTo(dest) {
         if ((controls.pos.y > ABOARD_AT) !== aboard) return;
         if (controls.mode === 'fly' && shuttle && !shuttle.landed && dest !== 'fly') return;
         if (targetExterior && !exteriorLoaded) return;
-        if (targetAboard && !starship) return;
+        if (targetAboard && !starship?.interiorReady) return;
         teleport();
       });
     };
@@ -5576,7 +5586,12 @@ async function buildExpeditionWorld() {
   if (outside) outside.skyRig.position.copy(camera.position);
   setRealm(camera.position.y);
   lightPool.update(0, camera.position, { immediate: true });
-  if (outside) compiledRealms.add(camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface');
+  if (outside) {
+    const bootRealm = camera.position.y > ABOARD_AT ? 'aboard' : camera.position.y >= 540 ? 'orbit' : 'surface';
+    if (bootRealm !== 'aboard' || (starship?.interiorReady && starship.interior?.visible)) {
+      compiledRealms.add(bootRealm);
+    }
+  }
   post.compile();
   bootCompiled = true;
   renderer.setRenderTarget(null);

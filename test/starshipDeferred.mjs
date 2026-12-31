@@ -12,6 +12,7 @@ const THREE = await import('three');
 const { buildStarship } = await import('../src/starship.js');
 const { PointLightPool } = await import('../src/lightPool.js');
 const { EvaSystem } = await import('../src/eva.js');
+const { Shuttle } = await import('../src/vehicles.js');
 const { rng } = await import('../src/util.js');
 const { ORBIT, ZONES } = await import('../src/worldData.js');
 
@@ -160,12 +161,247 @@ function countRenderables(root) {
     assert.ok(eagerShip.obstacles.length > 20, 'default buildStarship() builds obstacles');
     const dup = eagerShip.ensureInterior();
     assert.equal(dup.built, false, 'ensureInterior() is a no-op when already built eagerly');
+
+    // 3. Mid-build failure rolls back atomically (no partial mutation / no duplicate
+    //    geometry, zone groups, doors, or collisions on retry).
+    let failOnCanvasIndex = 5;
+    let attemptCanvasCount = 0;
+    globalThis.document = {
+      createElement(tag) {
+        if (tag === 'canvas') {
+          attemptCanvasCount++;
+          if (failOnCanvasIndex > 0 && attemptCanvasCount === failOnCanvasIndex) {
+            throw new Error('simulated mid-zone texture allocation failure');
+          }
+          return { width: 0, height: 0, getContext: () => mockCtx };
+        }
+        return origCreateElement ? origCreateElement.call(prevDoc, tag) : {};
+      },
+    };
+
+    const retryScene = new THREE.Scene();
+    const retryPool = new PointLightPool(retryScene);
+    const retryMats = makeStubMats();
+    let sharedMatDisposed = 0;
+    retryMats.floor.dispose = () => { sharedMatDisposed++; };
+    const retryShip = buildStarship(retryScene, { mats: retryMats, rng: rng(4040), lightPool: retryPool, deferInterior: true }, ORBIT);
+    const retryMarker = new THREE.Group();
+    retryShip.interior.add(retryMarker);
+
+    assert.throws(
+      () => retryShip.ensureInterior(),
+      /simulated mid-zone texture allocation failure/,
+      'mid-zone allocation error propagates from ensureInterior()',
+    );
+    assert.equal(retryShip.interiorReady, false, 'failed ensureInterior() leaves interiorReady false');
+    assert.deepEqual(retryShip.interior.children, [retryMarker], 'failed ensureInterior() does not attach partial zones to live interior');
+    assert.equal(retryShip.zoneGroups.size, 1, 'failed ensureInterior() does not mutate live zoneGroups');
+    assert.ok(retryShip.zoneGroups.has('flightDeck'), 'flightDeck zoneGroup remains intact after failure');
+    assert.equal(retryShip.doors.length, 0, 'failed ensureInterior() does not append partial doors');
+    assert.equal(retryShip.obstacles.length, 0, 'failed ensureInterior() does not append partial obstacles');
+    assert.equal(retryShip.allowed.length, 2, 'failed ensureInterior() does not append partial allowed regions');
+    assert.equal(sharedMatDisposed, 0, 'rollback does not dispose shared mats');
+    retryShip.update(0.05, new THREE.Vector3(ORBIT.x, ORBIT.y, ORBIT.z), 'concourse', 1.0);
+
+    // Clear the fault and retry: full interior commits atomically with exact parity (0 duplicates).
+    failOnCanvasIndex = 0;
+    const recovered = retryShip.ensureInterior();
+    assert.equal(recovered.built, true, 'retry ensureInterior() succeeds after fault clears');
+    assert.equal(retryShip.interiorReady, true, 'retry sets interiorReady true');
+    assert.equal(retryMarker.parent, retryShip.interior, 'pre-attached marker survives rollback and retry');
+    assert.equal(retryShip.zoneGroups.size, ZONES.length, 'retry registers all 21 zones without duplicates');
+    assert.equal(retryShip.doors.length, doorCount, 'retry creates exact door count without duplicates');
+    assert.equal(retryShip.allowed.length, allowedCount, 'retry creates exact allowed count without duplicates');
+    assert.equal(retryShip.obstacles.length, obstacleCount, 'retry creates exact obstacle count without duplicates');
+    assert.equal(countRenderables(retryShip.interior), renderableCount, 'retry creates exact renderable count without duplicates');
+
+    // 4. Docking & leaveVehicle() keep state unchanged on mid-build failure and
+    //    recover cleanly on retry without propagating synchronous errors.
+    failOnCanvasIndex = 5;
+    attemptCanvasCount = 0;
+    const dockScene = new THREE.Scene();
+    const dockPool = new PointLightPool(dockScene);
+    const dockShip = buildStarship(dockScene, { mats: makeStubMats(), rng: rng(4040), lightPool: dockPool, deferInterior: true }, ORBIT);
+    const fakeControls = { allowed: [...dockShip.allowed], obstacles: [], mode: 'fly', setMode(m) { this.mode = m; } };
+    const flashed = [];
+    let dockOpened = 0;
+    let boardCalls = 0;
+    let warmupScheduled = 0;
+    let setRealmCalls = 0;
+
+    // Extract ensureStarshipInterior and leaveVehicle from src/main.js to test real wiring.
+    const mainSrc = readFileSync(resolve(ROOT, 'src/main.js'), 'utf8');
+    const extractFn = (name) => {
+      const start = mainSrc.indexOf(`function ${name}(`);
+      assert.ok(start >= 0, `expected function ${name} in src/main.js`);
+      let pDepth = 0;
+      let i = mainSrc.indexOf('(', start);
+      for (; i < mainSrc.length; i++) {
+        if (mainSrc[i] === '(') pDepth++;
+        else if (mainSrc[i] === ')') {
+          pDepth--;
+          if (pDepth === 0) break;
+        }
+      }
+      let depth = 0;
+      i = mainSrc.indexOf('{', i);
+      for (; i < mainSrc.length; i++) {
+        if (mainSrc[i] === '{') depth++;
+        else if (mainSrc[i] === '}') {
+          depth--;
+          if (depth === 0) return mainSrc.slice(start, i + 1);
+        }
+      }
+      throw new Error(`unterminated function ${name}`);
+    };
+    const ensureInteriorSrc = extractFn('ensureStarshipInterior');
+    const leaveVehicleSrc = extractFn('leaveVehicle');
+    const setRealmSrc = extractFn('setRealm');
+
+    const harness = new Function(
+      'env',
+      `with (env) {\n${ensureInteriorSrc}\n${leaveVehicleSrc}\nreturn { ensureStarshipInterior, leaveVehicle };\n}`,
+    );
+    const shuttleGroup = new THREE.Group();
+    shuttleGroup.position.copy(dockShip.docking.corridorCenter);
+    let shuttleObj = null;
+    const env = {
+      starship: dockShip,
+      controls: fakeControls,
+      startupFinalized: true,
+      speedrunActive: false,
+      scheduleLazyWarmup: () => { warmupScheduled++; },
+      setRealm: () => { setRealmCalls++; },
+      camera: { position: new THREE.Vector3(ORBIT.x, ORBIT.y, ORBIT.z) },
+      ui: { flash: (msg) => flashed.push(msg), setHint: () => {}, setRoverGauge: () => {} },
+      hintText: () => '',
+      get shuttle() { return shuttleObj; },
+      ship: { group: shuttleGroup },
+      ABOARD_AT: 1500,
+      deepSpace: { active: false },
+      wayHomeText: () => '',
+      boardShip: () => { boardCalls++; },
+      console: { warn: () => {} },
+    };
+    const { ensureStarshipInterior, leaveVehicle } = harness(env);
+
+    shuttleObj = new Shuttle(shuttleGroup, { floorAt: () => ORBIT.y - 4.5, free: () => true }, {
+      docking: dockShip.docking,
+      onDockEvent: (ev) => {
+        if (ev === 'dockStart') {
+          if (!ensureStarshipInterior()) return false;
+          dockOpened++;
+        }
+      },
+    });
+    shuttleObj.vel.set(1, 2, 3);
+
+    // Docking fails safely without throwing or mutating autopilot/vel/docked/controls
+    assert.equal(shuttleObj.startDock(), false, 'startDock() returns false when ensureStarshipInterior fails');
+    assert.equal(shuttleObj.autopilot, null, 'autopilot remains null when dockStart fails');
+    assert.equal(shuttleObj.docked, false, 'docked remains false when dockStart fails');
+    assert.deepEqual(shuttleObj.vel.toArray(), [1, 2, 3], 'shuttle velocity is restored on dockStart failure');
+    assert.equal(dockOpened, 0, 'dock field is not opened on dockStart failure');
+    assert.equal(fakeControls.allowed.length, 2, 'controls.allowed untouched on failure');
+    assert.equal(fakeControls.obstacles.length, 0, 'controls.obstacles untouched on failure');
+    assert.ok(flashed.some((m) => /try again/i.test(m)), 'failure flashes recovery message');
+
+    // Disembarking aboard while landed also keeps fly mode & boarding state unchanged on failure
+    attemptCanvasCount = 0;
+    shuttleObj.landed = true;
+    leaveVehicle();
+    assert.equal(fakeControls.mode, 'fly', 'leaveVehicle() keeps controls in fly mode when interior build fails');
+    assert.equal(boardCalls, 0, 'leaveVehicle() does not call boardShip() when interior build fails');
+    assert.equal(dockShip.interiorReady, false, 'interiorReady remains false after failed leaveVehicle()');
+
+    // Clear fault: retry via leaveVehicle() builds interior once and disembarks cleanly
+    failOnCanvasIndex = 0;
+    leaveVehicle();
+    assert.equal(dockShip.interiorReady, true, 'retry leaveVehicle() builds interior cleanly');
+    assert.equal(fakeControls.mode, 'walk', 'retry leaveVehicle() switches to walk mode');
+    assert.equal(boardCalls, 1, 'retry leaveVehicle() calls boardShip() once');
+    assert.equal(fakeControls.allowed.length, allowedCount, 'retry registers exact allowed count in controls without duplicates');
+    assert.equal(fakeControls.obstacles.length, obstacleCount, 'retry registers exact obstacle count in controls without duplicates');
+    assert.equal(warmupScheduled, 1, 'successful interior build schedules lazy warmup');
+    assert.equal(setRealmCalls, 1, 'successful interior build updates realm visibility');
+
+    // 5. setRealm() in fly mode cannot mark 'aboard' compiled while starship.interior
+    //    remains hidden (before the real aboard-compile warmup or visible compile).
+    const compiledRealms = new Set(['surface']);
+    let compileCalls = 0;
+    let lastCompileSkip = null;
+    const realmStarship = {
+      group: { visible: false },
+      interior: { visible: false },
+      interiorReady: true,
+    };
+    const realmControls = { mode: 'fly' };
+    const realmEnv = {
+      ABOARD_AT: 1500,
+      SPACE_AT: 300,
+      SURFACE_OUTLINE_FAR: 150,
+      STATION_LIGHT_RANGE: 40,
+      stationLights: { visible: false },
+      camera: { position: new THREE.Vector3(ORBIT.x, ORBIT.y, ORBIT.z) },
+      deepSpace: { active: false },
+      skyRun: { active: false },
+      vault: null,
+      roomGroup: { visible: false },
+      hallGroup: { visible: false },
+      propsGroup: { visible: false },
+      room: { doors: [] },
+      trophies: null,
+      crew: { group: { visible: false }, up: false },
+      pod: { holo: { visible: false } },
+      outside: null,
+      roverParts: null,
+      speederParts: null,
+      exoFx: null,
+      frontier: null,
+      weather: null,
+      worldEvents: null,
+      biomes: null,
+      baseBuild: null,
+      buildMode: null,
+      encounters: null,
+      space: null,
+      spaceMiner: null,
+      spaceCombat: null,
+      ship: null,
+      orbitBackdrop: null,
+      starship: realmStarship,
+      controls: realmControls,
+      bootCompiled: true,
+      post: {
+        compile(opts) {
+          compileCalls++;
+          lastCompileSkip = opts?.skip ?? null;
+        },
+      },
+      compiledRealms,
+    };
+    const setRealmFn = new Function('env', `with (env) {\n${setRealmSrc}\nreturn setRealm;\n}`)(realmEnv);
+
+    // While flying at ORBIT altitude after docking interior build, interior stays hidden
+    // and 'aboard' MUST NOT be marked compiled.
+    setRealmFn(ORBIT.y);
+    assert.equal(realmStarship.interior.visible, false, 'interior remains hidden in fly mode');
+    assert.equal(compiledRealms.has('aboard'), false, 'setRealm() must not mark aboard compiled while interior is hidden in fly mode');
+    assert.equal(compileCalls, 0, 'setRealm() must not run a skipped aboard compile in fly mode');
+
+    // Once player disembarks to walk mode aboard, interior becomes visible and compiles for real.
+    realmControls.mode = 'walk';
+    setRealmFn(ORBIT.y);
+    assert.equal(realmStarship.interior.visible, true, 'interior becomes visible in walk mode aboard');
+    assert.equal(compiledRealms.has('aboard'), true, 'setRealm() marks aboard compiled once interior is visible');
+    assert.equal(compileCalls, 1, 'setRealm() runs real aboard compile when interior is visible');
+    assert.equal(lastCompileSkip?.has(realmStarship.interior), false, 'real aboard compile does not skip starship.interior');
   } finally {
     globalThis.document = prevDoc;
   }
 }
 
-// 3. Source regression checks: all Builders in src/starship.js use asyncInk: true,
+// 6. Source regression checks: all Builders in src/starship.js use asyncInk: true,
 //    orbitalLoader passes deferInterior: true, aboard-compile & fade.warmRealm are
 //    gated on starship.interiorReady, and all 7 aboard entry paths call ensureStarshipInterior().
 {
@@ -203,19 +439,19 @@ function countRenderables(root) {
   );
   assert.match(
     mainSrc,
-    /if\s*\(ship\.group\.position\.y > ABOARD_AT\)\s*ensureStarshipInterior\(\)/,
-    'leaveVehicle() disembarking aboard must call ensureStarshipInterior()',
+    /if\s*\(ship\.group\.position\.y > ABOARD_AT && !ensureStarshipInterior\(\)\)\s*return;/,
+    'leaveVehicle() disembarking aboard must gate on ensureStarshipInterior()',
   );
   assert.match(
     mainSrc,
-    /if\s*\(realm === 'orbital'\)\s*\{[\s\S]{0,80}await ensureOrbital\(\);[\s\S]{0,40}ensureStarshipInterior\(\);/,
+    /if\s*\(realm === 'orbital'\)\s*\{[\s\S]{0,80}await ensureOrbital\(\);[\s\S]{0,60}ensureStarshipInterior\(/,
     'ensureRealmForPosition() must call ensureStarshipInterior() for orbital restores',
   );
   assert.match(
     mainSrc,
-    /ensureOrbital\(\)\.then\(\(\)\s*=>\s*ensureStarshipInterior\(\)\)/,
+    /ensureOrbital\(\)\.then\(\(\)\s*=>\s*ensureStarshipInterior\(/,
     'ensureAllSubsystems() must chain ensureStarshipInterior() onto ensureOrbital()',
   );
 }
 
-console.log('PASS: deferred starship interior, asyncInk builders, idempotency, and aboard gating verified');
+console.log('PASS: deferred starship interior, atomic rollback/retry, dock/leave failure isolation, and aboard warmup gating verified');

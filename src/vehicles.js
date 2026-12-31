@@ -520,6 +520,7 @@ export class Shuttle {
 
   startDock() {
     if (!this.docking || this.autopilot || this.docked) return false;
+    const prevVel = this.vel.clone();
     const pts = [this.group.position.clone(), ...this.docking.approachPoints.map((v) => v.clone())];
     this.autopilot = {
       kind: 'dock',
@@ -532,7 +533,11 @@ export class Shuttle {
       startRoll: this.roll,
     };
     this.vel.set(0, 0, 0);
-    this.onDockEvent?.('dockStart');
+    if (this.onDockEvent?.('dockStart') === false) {
+      this.autopilot = null;
+      this.vel.copy(prevVel);
+      return false;
+    }
     return true;
   }
 
@@ -790,8 +795,9 @@ export class Shuttle {
           this.rollTimer = 0;
           this.vel.set(0, 0, 0);
           if (this.docking && p.distanceTo(this.docking.cradlePos) < 14) {
-            this.docked = true;
-            this.onDockEvent?.('dockComplete');
+            if (this.onDockEvent?.('dockComplete') !== false) {
+              this.docked = true;
+            }
           }
         } else {
           this.vel.x *= Math.exp(-4.5 * dt);

@@ -803,7 +803,7 @@ function countTypes(root) {
       ensureSurfaceWorld: async () => {},
       ensureExterior: () => extGate.promise,
       ensureOrbital: async () => {},
-      ensureStarshipInterior: () => false,
+      ensureStarshipInterior: () => true,
       groundHeight: () => 0,
       flushHorizonStages: () => {},
       actionLock: new ActionLock(),
