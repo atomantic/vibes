@@ -1,0 +1,294 @@
+/* Kestrel expedition menus. The painted sky stays visible on the launch screen.
+   Pause keeps the survey map, pack and suit within one reach of Resume. */
+.title-screen, .pause-menu {
+  --cyan: #75f1db;
+  --amber: #ffcc78;
+  --menu-paper: #fff3d8;
+  --menu-ink: #171627;
+  --menu-line: #51485f;
+  --menu-muted: #c7bed1;
+  --focus-ring: 2px solid var(--menu-paper);
+}
+.title-screen .title-inner { max-width: 620px; }
+#titleName {
+  color: var(--menu-paper);
+  filter: drop-shadow(0 3px 0 #322039) drop-shadow(-2px 3px 0 #f97454) drop-shadow(0 5px 14px #171627);
+}
+.title-screen .title-status:not(.launch-error) { color: #fff6e9; text-shadow: 0 2px 4px #171627; }
+.title-screen .title-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 412px); }
+.title-screen .launch {
+  grid-column: 1 / -1;
+  border-radius: 3px; border-color: var(--menu-line);
+  background: #1d192ff5;
+  box-shadow: 0 3px 0 #100c19;
+  text-align: left;
+}
+.title-screen .launch.accent, .pause-menu #pauseResume {
+  color: var(--menu-ink);
+  border: 1px solid var(--cyan);
+  background: linear-gradient(114deg, transparent 79%, #49cbb44d 79% 81%, transparent 81% 82%, #49cbb44d 82%), var(--cyan);
+  font: italic 900 18px/1.1 var(--font-sans); letter-spacing: .005em;
+  text-transform: uppercase;
+}
+.title-screen .launch.accent:hover, .pause-menu #pauseResume:hover { background-color: #b3fff1; }
+.title-screen .launch.danger { background: #a02943; border-color: #ff947a; }
+.title-screen .launch.secondary {
+  grid-column: auto;
+  height: clamp(56px, 7.5vh, 70px); padding: 0 12px;
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-content: center;
+  color: var(--menu-paper); font: 750 16px/1 var(--font-sans);
+  border-color: var(--menu-line); border-left: 3px solid var(--cyan);
+  background: linear-gradient(114deg, #1d192ff5 77%, #2b2641f5 77%);
+}
+.title-screen .launch.secondary[hidden] { display: none; }
+.title-screen .launch.secondary::after { content: none; }
+.title-screen .launch.secondary svg { width: 35px; grid-row: span 2; color: var(--cyan); }
+.title-screen .launch.secondary span { font-size: 10px; letter-spacing: .09em; }
+.title-screen #titleOperation { padding-left: 12px; border-left-color: var(--amber); }
+#titleOperation :is(svg, span) { color: var(--amber); }
+.title-screen .launch.secondary:is(:hover,:focus-visible), .title-screen #titleOperation:is(:hover,:focus-visible) {
+  background: #342b47; border-color: var(--menu-paper);
+}
+.title-screen .utilities { margin-top: 14px; gap: 0 clamp(12px, 2vw, 22px); }
+.title-screen .utilities :is(button, a) { min-height: 40px; }
+.title-screen .utilities #titleSound { min-width: 40px; justify-content: center; margin-block: 0; }
+.title-screen .utilities :is(button, a):hover { color: var(--cyan); }
+@media (aspect-ratio < 1) {
+  .title-screen .title-inner { margin-inline: auto; }
+  .title-screen .title-actions { width: 100%; }
+  .title-screen:not(.show-controls) { padding-bottom: max(16px, var(--sb)); }
+}
+@media (max-height: 620px) {
+  .title-screen .title-inner { width: min(100%, 392px); }
+  .title-screen .title-kicker { display: none; }
+  .title-screen .launch { height: 40px; }
+  .title-screen .launch.accent { font-size: 15px; }
+  .title-screen .launch.secondary { height: 49px; }
+  .title-screen .utilities { margin-top: 5px; }
+}
+@media (max-width: 850px) {
+  .title-screen .launch.secondary { gap: 4px 7px; padding-inline: 8px; font-size: 14px; }
+  .title-screen #titleOperation { padding-left: 8px; }
+  .title-screen .launch.secondary svg { width: 26px; }
+  .title-screen .launch.secondary span { font-size: 9px; letter-spacing: .03em; }
+}
+@media (max-width: 460px) {
+  .title-screen .utilities { justify-content: space-between; gap: 0; }
+  .title-screen .utilities :is(button, a) { font-size: 12px; gap: 5px; }
+  .title-screen .utilities :is(#titleSound, #titleFullscreen, #titleGithub) {
+    margin: 0; width: 40px; justify-content: center;
+  }
+  #titleFullscreen span, #titleGithub span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+@media (max-width: 360px) {
+  .title-screen .title-actions { gap: 7px; }
+  .title-screen .launch.secondary { gap: 4px; padding-right: 4px; }
+  .title-screen .launch.secondary svg { width: 21px; }
+  .title-screen .utilities :is(#titleHow, #titleReplay) svg { display: none; }
+}
+@media (max-height: 425px) and (orientation: landscape) {
+  .title-screen .title-inner { width: min(60vw, 392px); }
+  .title-screen .title-status { margin-bottom: 6px; }
+  .title-screen .utilities { width: min(86vw, 450px); }
+  .title-screen .utilities :is(button, a) { font-size: 12px; }
+  .title-screen #titleName svg { max-width: 190px; }
+}
+
+/* Inked horizon and the pilot's live field record. */
+.pause-menu {
+  --pause-gap: 9px;
+  --pause-hit: 44px;
+  background: #100f1dbc;
+  backdrop-filter: blur(5px);
+}
+.pause-card {
+  width: min(1100px, 100%);
+  max-height: min(682px, calc(100dvh - 40px - var(--st) - var(--sb)));
+  background: var(--menu-ink);
+  border: 2px solid #0b0a14; border-radius: 5px;
+  box-shadow: 0 0 0 1px #af869080, 0 6px 0 #0b0a14, 0 24px 70px #0b0a14c9;
+}
+.pause-head {
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: 96px; background: #201a31;
+  border-bottom: 3px solid #0b0a14;
+}
+.pause-sky {
+  position: absolute; z-index: -2; right: 0; height: 103%; width: auto;
+  mask-image: linear-gradient(90deg, transparent, #000 38%);
+}
+.pause-head .codex-kicker { color: var(--amber); font: 700 11px/1.4 var(--font-mono); letter-spacing: .15em; }
+.pause-head h2 {
+  color: var(--menu-paper); margin: 0;
+  font: italic 950 40px/.98 var(--font-sans);
+  letter-spacing: -.035em; text-transform: uppercase;
+}
+#pauseClose { color: var(--menu-paper); background: #171627f0; border-color: #dcbbc2a8; border-radius: 3px; }
+#pauseClose:hover { background: #332c49; }
+.pause-body {
+  padding: 14px 18px 16px;
+  grid-template-columns: minmax(406px, 43%) minmax(0, 1fr); gap: 18px;
+}
+.pause-col { padding: 5px; gap: var(--pause-gap); }
+.pause-col > * { flex-shrink: 0; }
+.pause-menu .menu-btn {
+  min-height: var(--pause-hit);
+  gap: 9px; padding: 8px 12px;
+  border-radius: 3px; border: 1px solid #51485f;
+  background: #27233a; color: var(--menu-paper);
+  font-size: 13.5px; font-weight: 700; letter-spacing: 0;
+}
+.pause-menu .menu-btn:is(:hover,:focus-visible) { border-color: var(--cyan); background-color: #38334e; }
+.pause-menu .menu-btn:focus-visible { outline: var(--focus-ring); }
+.pause-menu .menu-kbd {
+  margin-left: auto; font-size: 11px; color: #e0d7e4; border-radius: 3px;
+}
+.pause-menu #pauseResume {
+  justify-content: flex-start; min-height: 49px;
+  box-shadow: 0 3px 0 #0b0a14;
+}
+#pauseResume svg { width: 20px; }
+#pauseResume .menu-kbd { color: var(--menu-ink); border-color: #17162766; background: #ffffff29; }
+#pausePilot {
+  border-color: #b78156; padding: 10px 12px 10px 0;
+  background-image: linear-gradient(107deg, #ae643948 19%, transparent 19%);
+}
+.pause-portrait {
+  flex: 0 0 70px;
+  align-self: stretch; margin-block: -10px;
+  background: var(--portrait, url('./pilotPortrait.svg')) no-repeat bottom left / contain;
+}
+.pilot-copy { display: grid; gap: 6px; min-width: 0; flex: 1; }
+.pilot-name, .pilot-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.pilot-name { font-size: 17px; line-height: 1.2; }
+#pauseHubSpBadge {
+  color: var(--menu-ink); background: var(--amber); border-radius: 2px;
+  font: 800 11px/1.25 var(--font-mono); letter-spacing: .02em; text-transform: uppercase;
+}
+.pilot-stats { color: var(--menu-muted); font: 600 11px/1.25 var(--font-mono); justify-content: space-between; }
+#pauseXp { color: var(--amber); }
+.pilot-track { height: 4px; background: #0d0d1a; }
+#pauseProgress { height: 100%; display: block; background: var(--amber); }
+.pause-group-label { display: flex; align-items: center; gap: 12px; color: var(--menu-muted); font-size: 10px; }
+.pause-group-label::after { content: ''; background: var(--menu-line); height: 1px; flex: 1; }
+.pause-grid, .pause-system { gap: var(--pause-gap); }
+.pause-grid .menu-btn { justify-content: flex-start; }
+.pause-grid .menu-btn > span { white-space: normal; overflow: visible; line-height: 1.2; }
+.pause-grid .menu-btn svg {
+  width: 22px; flex-shrink: 0; stroke: var(--cyan); stroke-width: 1.85; fill: none; stroke-linejoin: round;
+}
+.pause-grid small { display: block; margin-top: 3px; color: var(--menu-muted); font: 500 12px/1.2 var(--font-sans); }
+#pauseSynth { grid-column: 1 / -1; }
+.pause-system .menu-btn { background: #1c192c; font-size: 13px; }
+.pause-system #pauseTitle { margin: 0; color: #ffad90; }
+.pause-system #pauseTitle:hover { border-color: #ff9272; background: #4a283c; }
+.pause-menu .ctl-table, .title-screen .title-controls { border-radius: 4px; border-color: var(--menu-line); }
+.pause-menu .ctl-table { background: #110f1f; margin-block: 5px; }
+.pause-menu.show-controls .pause-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+.pause-menu.show-controls .pause-col { display: none; }
+.pause-menu.show-controls :is(.ctl-table, .pause-controls-back) { display: block; }
+
+@media (max-height: 735px) {
+  .pause-menu { --pause-hit: 40px; --pause-gap: 7px; }
+  .pause-head { min-height: 70px; padding-block: 9px; }
+  .pause-head h2 { font-size: 31px; }
+  .pause-body { padding: 8px 12px 10px; }
+  .pause-menu #pauseResume { min-height: 43px; }
+  .pause-menu .menu-btn { padding-block: 6px; }
+  #pausePilot { padding-block: 8px; }
+  .pause-portrait { margin-block: -8px; flex-basis: 59px; }
+}
+@media (max-width: 982px) and (min-width: 801px) {
+  .pause-body { grid-template-columns: 348px minmax(0,1fr); gap: 10px; padding-inline: 10px; }
+  .pause-menu .menu-btn { padding-inline: 9px; font-size: 13px; }
+  .pause-grid .menu-btn svg { display: none; }
+  .pause-menu .ctl-table { padding-inline: 10px; }
+  .pilot-stats { font-size: 10px; }
+}
+/* Give narrow screens a dedicated controls page instead of a split view. */
+@media (max-width: 800px), (max-height: 520px) {
+  .pause-menu { padding: max(10px, var(--st)) max(10px, var(--sr)) max(10px, var(--sb)) max(10px, var(--sl)); }
+  .pause-card { width: min(564px, 100%); }
+  .pause-head { padding-inline: 16px; min-height: 78px; }
+  .pause-head h2 { font-size: 31px; }
+  .pause-head .codex-kicker { font-size: 9px; letter-spacing: .1em; }
+  .pause-sky { mask-image: linear-gradient(90deg, transparent 19%, #000 53%); }
+  .pause-body { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; }
+  .pause-menu .ctl-table { display: none; margin: 0; }
+  .pause-menu .pause-controls-btn { display: flex; grid-column: auto; }
+  .pause-system { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pause-system .pause-grid { display: contents; }
+  .pause-system .menu-btn { justify-content: flex-start; }
+  .pause-system #pauseTitle { justify-content: center; }
+}
+/* Keep the Codex exit in view even for the longest survey ranks. */
+@media (max-width: 620px) {
+  #codexModal .codex-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; }
+  #codexModal .codex-kicker { display: none; }
+  #codexTitle { margin: 0; font-size: 16px; }
+  #codexModal .codex-head-right { display: contents; }
+  #codexRankBadge { justify-self: start; padding: 3px 6px; font-size: 9px; letter-spacing: .04em; }
+  #codexClose { grid-column: 2; grid-row: 1 / 3; }
+}
+@media (max-width: 460px) {
+  .pause-menu { --pause-gap: 7px; }
+  .pause-head { min-height: 65px; padding-inline: 12px; }
+  .pause-head .codex-kicker { font-size: 8px; }
+  .pause-sky { right: -9%; }
+  .pause-head::before {
+    content: ''; position: absolute; inset: 0; z-index: -1;
+    background: linear-gradient(90deg, #201a31 117px, transparent 180px);
+  }
+  .pause-body { padding: 6px; }
+  .pause-menu .menu-btn { gap: 6px; padding-inline: 9px; font-size: 13px; }
+  .pause-grid .menu-btn svg { display: none; }
+  .pause-grid small { font-size: 11px; }
+  .pilot-stats { font-size: 10px; }
+  .pause-portrait { flex-basis: 50px; }
+  #pausePilot { padding-right: 8px; }
+  .pilot-name { font-size: 15px; }
+}
+@media (max-width: 365px), (max-height: 620px) {
+  .pause-menu { --pause-gap: 6px; --pause-hit: 39px; }
+  .pause-head { padding-block: 6px; min-height: 56px; }
+  .pause-menu .menu-btn { font-size: 12px; }
+  .pause-menu .menu-kbd { font-size: 10px; padding: 2px 4px; }
+  .pause-group-label { margin-top: 2px; }
+  .pilot-copy { gap: 4px; }
+  .pilot-name { font-size: 14px; column-gap: 6px; }
+  #pauseHubSpBadge { font-size: 10px; padding-inline: 4px; }
+  .pilot-stats { font-size: 10px; }
+}
+@media (min-width: 801px) and (min-height: 521px) and (max-height: 620px) {
+  .pause-head h2 { font-size: 25px; }
+}
+@media (max-height: 520px) {
+  .pause-menu { padding-block: max(6px, var(--st)) max(6px, var(--sb)); }
+  .pause-card { width: min(760px, 100%); max-height: none; }
+  .pause-head { min-height: 42px; padding-block: 4px; }
+  .pause-head .codex-kicker { display: none; }
+  .pause-head h2 { font-size: 23px; }
+  .pause-body { padding: 3px; }
+  .pause-menu.show-controls .pause-body { grid-template-rows: auto auto; padding: 8px; }
+  .pause-col { max-height: none; overflow: visible; }
+  .pause-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 520px) and (min-width: 540px) {
+  .pause-sky { right: 9%; mask-image: linear-gradient(90deg, transparent, #000 38% 85%, transparent); }
+  .pause-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pause-grid, .pause-system { display: contents; }
+  .pause-group-label, .pause-grid .menu-btn svg { display: none; }
+  .pause-menu .menu-btn { padding: 6px 8px; }
+  .pause-menu #pauseResume { min-height: 0; font-size: 15px; }
+  #pausePilot { grid-column: span 2; padding: 5px 8px 5px 0; }
+  .pause-portrait { flex-basis: 49px; margin-block: -5px; }
+  .pause-grid small { font-size: 11px; margin-top: 1px; }
+  #pauseSynth { grid-column: auto; }
+  #pauseTitle { grid-column: 2 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .title-screen .launch, .pause-menu .menu-btn { transition: none; }
+  .title-screen .launch:hover { transform: none; }
+}

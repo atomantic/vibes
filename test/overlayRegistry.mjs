@@ -230,6 +230,7 @@ function makeEl(id, { tag = 'BUTTON', cls = [], attrs = {}, ...rest } = {}) {
     ['finaleClose', 'finaleCloseGlyph'],
     ['packClose', 'packCloseGlyph'],
     ['titleClose', 'titleCloseGlyph'],
+    ['pauseClose', 'pauseCloseGlyph'],
   ]) {
     assert.match(
       html,

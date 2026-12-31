@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./src/pack.css" />
   <link rel="stylesheet" href="./src/vitals.css" />
   <link rel="stylesheet" href="./src/swap.css" />
+  <link rel="stylesheet" href="./src/menuPolish.css" />
   <link rel="stylesheet" href="./src/pilot.css" />
   <link rel="stylesheet" href="./src/receiver.css" />
   <script type="importmap">
@@ -961,7 +962,7 @@
             </g>
           </svg>
         </h1>
-        <p id="titleStatus" class="title-status"></p>
+        <p id="titleStatus" class="title-status" role="status"></p>
         <p id="titleStorageNote" class="title-storage-note" role="status" hidden></p>
         <div id="titleRecoveryBanner" class="title-recovery" role="alert" hidden>
           <div class="title-recovery-head">SAVE DATA UNREADABLE</div>
@@ -987,8 +988,20 @@
         <div class="title-actions">
           <button id="titleContinue" class="launch accent" type="button" hidden>Continue expedition</button>
           <button id="titleNew" class="launch" type="button">Begin expedition</button>
-          <button id="titleOperation" class="launch secondary" type="button" title="Track a lost freighter from the blaster locker to an orbital flagship. Uses your expedition save.">Last Light <span>Combat start</span></button>
-          <button id="titleRun" class="launch secondary" type="button" title="Jump straight into Sky Run — also playable at the arcade cabinets inside Kestrel Bay and Shearwater Wardroom">Sky Run <span>Time trial</span></button>
+          <button id="titleOperation" class="launch secondary" type="button" title="Track a lost freighter from the blaster locker to an orbital flagship. Uses your expedition save.">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <path d="M9 5H4v9M31 5h5v9M4 26v9h9m23-9v9h-9M5 20h6m18 0h6M20 5v6m0 18v6" fill="none" stroke="currentColor" stroke-width="2"/>
+              <path d="m20 10 4 7 5 3-5 3-4 7-4-7-5-3 5-3zM13 7l-7 8 7-3zm14 26 7-8-7 3z" fill="currentColor"/>
+            </svg>
+            <b>Last Light</b><span>Combat start</span>
+          </button>
+          <button id="titleRun" class="launch secondary" type="button" title="Race the canyon gates. Also playable at the arcade cabinets in Kestrel Bay and Shearwater Wardroom.">
+            <svg viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
+              <path d="m37 3-7 17 2 10-10-5-10 6 3-11L6 14l12-1zm-6 6-9 6-1 5 5-3z" fill-rule="evenodd"/>
+              <path d="M12 23 1 35l10-6zm5 8L8 39l13-9zM1 29l10-9-4-1z"/>
+            </svg>
+            <b>Sky Run</b><span>Time trial</span>
+          </button>
         </div>
         <div class="utilities">
           <button id="titleHow" type="button" aria-expanded="false">
@@ -1010,9 +1023,9 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
             <span>Full screen</span>
           </button>
-          <a id="titleGithub" href="https://github.com/atomantic/vibes" target="_blank" rel="noopener noreferrer">
+          <a id="titleGithub" href="https://github.com/atomantic/vibes" target="_blank" rel="noopener noreferrer" title="Vibes on GitHub">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 0 0-.9-2.6c3.1-.3 6.4-1.5 6.4-7A5.4 5.4 0 0 0 20 4.8 5.1 5.1 0 0 0 19.9 1S18.7.7 16 2.5a13.4 13.4 0 0 0-7 0C6.3.7 5.1 1 5.1 1A5.1 5.1 0 0 0 5 4.8a5.4 5.4 0 0 0-1.5 3.8c0 5.4 3.3 6.6 6.4 7A3.4 3.4 0 0 0 9 18.1V22"/></svg>
-            GitHub
+            <span>GitHub</span>
           </a>
         </div>
       </div>
@@ -1027,25 +1040,82 @@
     <div id="pauseMenu" class="pause-menu overlay-backdrop overlay-backdrop--pause" role="dialog" aria-modal="true" aria-labelledby="pauseTitleText" hidden>
       <div class="pause-card overlay-card">
         <div class="pause-head overlay-head">
+          <svg class="pause-sky" viewBox="0 0 720 112" aria-hidden="true">
+            <defs>
+              <linearGradient id="pauseDusk" x2="0" y2="1">
+                <stop stop-color="#573760"/><stop offset=".62" stop-color="#f88368"/><stop offset="1" stop-color="#ffd587"/>
+              </linearGradient>
+              <clipPath id="pauseMoon"><circle cx="416" cy="42" r="72"/></clipPath>
+            </defs>
+            <path fill="url(#pauseDusk)" d="M0 0h720v112H0z"/>
+            <path fill="#ffefbc" d="m94 21 95-19-55 14zM543 35 688 5l-99 23zM132 28l86-19-66 16z"/>
+            <circle cx="307" cy="30" r="11" fill="#ffcf96" stroke="#342344" stroke-width="2"/>
+            <path d="M307 19a11 11 0 0 0-1 22q-10-11 1-22Z" fill="#91516b"/>
+            <circle cx="416" cy="42" r="72" fill="#ffe6a8" stroke="#382444" stroke-width="3"/>
+            <g clip-path="url(#pauseMoon)">
+              <path fill="#ffb26e" d="M333 68Q429 76 497-8v121H333Z"/>
+              <path fill="#ff7a56" d="M337 78q88 13 158-67v110H337Z"/>
+              <path fill="none" stroke="#cb695b" d="M344 24q68 11 146-57M346 31q73 6 140-51M349 61Q419 68 490 1"/>
+            </g>
+            <g fill="none" transform="rotate(-15 416 42)">
+              <path stroke="#422040" stroke-width="10" d="M345 33q-129 4-79 14t214 3q158-6 7-17"/>
+              <path stroke="#ffdb99" stroke-width="6" d="M345 33q-129 4-79 14t214 3q158-6 7-17"/>
+              <path stroke="#fcdbac" d="M337 28q-160 5-93 21t276 6q110-10-24-29"/>
+            </g>
+            <path fill="#c45b5c" d="m88 100 96-19 8-16 11 2 6 18 23 2 7-10 14-1 6-10 14-1 3 13 82 11 58-9 4-13 19-1 6 8 25 3 54-6 5-18 22-3 6 12 21 2 9 12 120 5v34H88Z"/>
+            <path fill="#743754" stroke="#382141" stroke-width="2" d="m156 101 99-11 9-7 45-7 2-7 5-2 2-23 20 1 4 5 2 23 13 5 9 13 45 3 36-6 4-9 18 1 9-8 30-2 5-12 2-28 5-1 1-11 18 1 6 12 2 30 57 9 96 38v14H156Z"/>
+            <path fill="#ff905f" d="m320 47 17-1-10 4-3 23-11 3 6-7zm211-26-8 1-1 9-5 2-4 34 12-12zM467 82l15-10 18 1z"/>
+            <path fill="#231c36" d="m20 86 183-19 6 7 4 2 11 9 53 6 11 11 60 4 79-3 13-4 19-1 8-6 48-6 7-3 31-1 8-20 25-2 5-6 21-4 7-8 4-23 42-4 8-17h58v120H20z"/>
+            <path fill="#ed7057" d="m551 82 12-18 21-1-16 5-2 12zm57-31 13-8 4-22 17-2-11 7-3 19z"/>
+            <path fill="#21172d" d="m344 68 24 5 13-7h8l-3 8 6 1-1 4-11 1-5 5-7-1 1-5-18-5zm49 8 39 4-39-1z"/>
+            <path fill="#fff1c1" d="m347 69 22 5 10 1-5 1zm46 7 48 3-48-1z"/>
+          </svg>
           <div>
-            <div class="codex-kicker"><i class="pause-dot" aria-hidden="true"></i>EXPEDITION PAUSED</div>
-            <h2 id="pauseTitleText">Vibes</h2>
+            <div class="codex-kicker">KESTREL &nbsp; / &nbsp; SECTOR 07</div>
+            <h2 id="pauseTitleText">Paused</h2>
           </div>
           <div class="overlay-head-actions">
-            <button id="pauseClose" class="modal-close-btn" type="button" aria-label="Close pause menu"><span>CLOSE</span><kbd class="keys-only">ESC</kbd></button>
+            <button id="pauseClose" class="modal-close-btn" type="button" aria-label="Close pause menu"><span>CLOSE</span><kbd class="keys-only">ESC</kbd><kbd class="pad-only" id="pauseCloseGlyph">○</kbd></button>
           </div>
         </div>
         <div class="pause-body">
           <div class="pause-col">
-            <button id="pauseResume" class="btn accent menu-btn pause-resume-btn" type="button"><span>Resume</span><kbd class="menu-kbd keys-only">ESC</kbd></button>
+            <button id="pauseResume" class="btn accent menu-btn pause-resume-btn" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="m4 3 12 9L4 21zm11 1 8 8-8 8v-4l4-4-4-4z"/></svg>
+              <span>Resume</span><kbd class="menu-kbd keys-only">ESC</kbd>
+            </button>
+            <button id="pausePilot" class="btn menu-btn" type="button">
+              <span class="pause-portrait" aria-hidden="true"></span>
+              <span class="pilot-copy">
+                <span class="pilot-name">Pilot skills &amp; stats <span id="pauseHubSpBadge" class="sp-badge" hidden>1 Pt</span></span>
+                <span class="pilot-stats"><span id="pauseRank">Pilot</span><span id="pauseXp"></span></span>
+                <span class="pilot-track" aria-hidden="true"><i id="pauseProgress"></i></span>
+              </span>
+              <kbd class="menu-kbd keys-only">U</kbd>
+            </button>
 
             <div class="pause-group-label">EXPEDITION</div>
             <div class="pause-grid">
-              <button id="pauseMap" class="btn menu-btn" type="button"><span>Maps</span><kbd class="menu-kbd keys-only">N</kbd></button>
-              <button id="pausePack" class="btn menu-btn" type="button"><span>Field Pack</span><kbd class="menu-kbd keys-only">B</kbd></button>
-              <button id="pauseCodex" class="btn menu-btn" type="button"><span>Survey Codex</span><kbd class="menu-kbd keys-only">K</kbd></button>
-              <button id="pauseSettings" class="btn menu-btn menu-btn-with-badge pause-hub-btn" type="button"><span class="pause-btn-main"><span>Command Hub</span><span id="pauseHubSpBadge" class="sp-badge" hidden>1 Skill Pt</span></span><kbd class="menu-kbd keys-only">I</kbd></button>
-              <button id="pauseSynth" class="btn menu-btn" type="button"><span>Crystal Synth</span><kbd class="menu-kbd keys-only">H</kbd></button>
+              <button id="pauseMap" class="btn menu-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>
+                <span>Maps<small>Surface &amp; galaxy</small></span><kbd class="menu-kbd keys-only">N</kbd>
+              </button>
+              <button id="pausePack" class="btn menu-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6V3h8v3M3 6h18v15H3zM3 10l9 3 9-3m-9 3v4"/></svg>
+                <span>Field Pack<small>Armory &amp; gear</small></span><kbd class="menu-kbd keys-only">B</kbd>
+              </button>
+              <button id="pauseCodex" class="btn menu-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h15v18H5zM9 3v18M2 7h4m-4 9h4m7-9h4m-4 4h3"/></svg>
+                <span>Survey Codex<small>Missions &amp; log</small></span><kbd class="menu-kbd keys-only">K</kbd>
+              </button>
+              <button id="pauseSettings" class="btn menu-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+                <span>Command Hub<small>Settings &amp; travel</small></span><kbd class="menu-kbd keys-only">I</kbd>
+              </button>
+              <button id="pauseSynth" class="btn menu-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg>
+                <span>Crystal Synth</span><kbd class="menu-kbd keys-only">H</kbd>
+              </button>
             </div>
 
             <div class="pause-group-label">SYSTEM</div>

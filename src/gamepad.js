@@ -336,8 +336,8 @@ export class GamepadInput {
     if (menuOpen || modalOpen) this._releaseAll();
 
     if (menuOpen) {
-      if (step) this._navCooldown = .22;
       if (this.arcade?.(lx, -ly, Boolean(down[0] || down[7]), pressed, step)) {
+        if (step) this._navCooldown = .22;
         this._prev = down;
         return;
       }
@@ -356,7 +356,8 @@ export class GamepadInput {
             : this.menu.pauseEl;
         if (page) page.scrollTop += ry * 900 * dt;
       }
-      if (step) this.menu.moveFocus(step);
+      const [dx, dy] = this._navDir(pressed, lx, ly);
+      if (dy || dx) this.menu.moveFocus(dy || dx);
       if (pressed(0)) this.menu.activate();
       // ○ / B backs out of a Controls drawer before it leaves the menu itself
       if (pressed(1) && this.menu.closeControls?.()) {

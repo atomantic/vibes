@@ -6030,6 +6030,8 @@ async function build() {
     onMap: () => { menu.showPause(false); ui?.openMap(); },
     onSynth: () => { menu.showPause(false); ui?.toggleSynth(true); },
     onResume: () => setPaused(false),
+    onPilot: () => { menu.showPause(false); ui?.openHub('skills'); },
+    pauseStatus: () => computePilotProgress?.(codex),
     onSettings: () => { menu.showPause(false); ui?.openHub('settings'); },
     onHelp: () => { menu.showPause(false); ui?.toggleHelp(true); },
     onCodex: () => { menu.showPause(false); ui?.setCodexTab('missions'); ui?.toggleCodex(true); },

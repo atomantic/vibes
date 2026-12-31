@@ -38,6 +38,13 @@ const STORAGE_NOTES = {
 
 const DEFAULT_LAUNCH_LABEL = 'Loading expedition…';
 
+// The world's shortcuts sleep while a menu is open. Route the printed
+// keys through the same buttons as touch, including their focus handoff.
+const PAUSE_SHORTCUTS = {
+  KeyU: 'pausePilot', KeyN: 'pauseMap', KeyB: 'pausePack', KeyK: 'pauseCodex',
+  KeyI: 'pauseSettings', KeyH: 'pauseSynth', KeyP: 'pausePhoto', Slash: 'pauseHelp', F1: 'pauseHelp',
+};
+
 export class Menu {
   constructor(handlers) {
     this.handlers = handlers;
@@ -104,6 +111,7 @@ export class Menu {
         this._confirmNew = true;
         this.newBtn.textContent = 'Erase progress and start over?';
         this.newBtn.classList.add('danger');
+        this.newBtn.focus({ preventScroll: true });
         return;
       }
       const confirmedErase = Boolean(this._confirmNew);
@@ -157,13 +165,14 @@ export class Menu {
       if (this.titleOpen) this.newBtn?.focus({ preventScroll: true });
     });
     this.titleEl.addEventListener('keydown', e => {
-      if (e.code === 'Escape') {
-        if (this.recoveryPastePanel && !this.recoveryPastePanel.hidden) {
-          e.preventDefault();
-          this._setPasteRecoveryOpen(false, { focusToggle: true });
-          return;
-        }
-        if (this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+      // Holding Enter must never serve as a second press to erase progress.
+      if (e.repeat && e.key === 'Enter' && (e.target === this.newBtn || e.target === this.recoveryResetBtn)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'Escape' && this.closeControls()) {
+        e.preventDefault();
+        return;
       }
       if (e.code.startsWith('Arrow') && !this.titleEl.classList.contains('show-controls')) {
         const target = e.target;
@@ -179,6 +188,7 @@ export class Menu {
     on('pauseControlsBack', () => this._showPauseControls(false));
     on('pauseClose', () => handlers.onResume());
     on('pauseResume', () => handlers.onResume());
+    on('pausePilot', () => handlers.onPilot?.());
     on('pauseMap', () => handlers.onMap?.());
     on('pauseSynth', () => handlers.onSynth?.());
     on('pauseSettings', () => handlers.onSettings());
@@ -193,10 +203,19 @@ export class Menu {
     document.addEventListener('fullscreenchange', () => this._syncFullscreen());
     this.pauseEl?.addEventListener('click', (e) => { if (e.target === this.pauseEl) handlers.onResume(); });
     this.pauseEl?.addEventListener('keydown', (e) => {
-      if (e.code.startsWith('Arrow') && !e.altKey && !e.ctrlKey && !e.metaKey &&
-          !this.pauseEl.classList.contains('show-controls') && e.target !== this._pauseControlsEl) {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || this.pauseEl.classList.contains('show-controls')) return;
+      if (e.code.startsWith('Arrow') && e.target !== this._pauseControlsEl) {
         e.preventDefault();
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
+        return;
+      }
+      const shortcut = PAUSE_SHORTCUTS[e.code] || (e.key === '?' && 'pauseHelp');
+      if (shortcut && !e.repeat) {
+        e.preventDefault();
+        // Opening the destination clears menu-open before this event
+        // reaches window. Don't let the world shortcut toggle it shut.
+        e.stopPropagation();
+        $(shortcut)?.click();
       }
     });
     const onControlsClick = (e) => {
@@ -451,16 +470,19 @@ export class Menu {
       this._syncPauseControlsFade?.();
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
     } else {
-      opener?.focus();
+      // Rotating a phone or resizing can move the table back into the
+      // two-column layout, where the dedicated Controls button is hidden.
+      (isVisible(opener) ? opener : document.getElementById('pauseResume'))?.focus();
     }
   }
 
-  // Gamepad B: close whichever Controls drawer or paste panel is showing,
-  // returning focus to the button that opened it. False when none was open.
+  // Esc or gamepad Back dismisses the active subview or erase prompt first.
   closeControls() {
     if (this.titleOpen && this.recoveryPastePanel && !this.recoveryPastePanel.hidden) {
       this._setPasteRecoveryOpen(false, { focusToggle: true });
     } else if (this.titleOpen && this.titleEl.classList.contains('show-controls')) this._showTitleControls(false);
+    else if (this.titleOpen && this._confirmNew) this.continueBtn.focus();
+    else if (this.titleOpen && this._confirmRecoveryReset) this._resetRecoveryConfirmation();
     else if (this.pauseOpen && this.pauseEl.classList.contains('show-controls')) this._showPauseControls(false);
     else return false;
     return true;
@@ -832,7 +854,7 @@ export class Menu {
       this.newBtn.textContent = 'New expedition';
       this.newBtn.classList.remove('accent');
       this.titleStatus.textContent = save.complete
-        ? `Expedition complete · ${save.rank} · ${save.score}/${save.maxScore} surveyed`
+        ? `Expedition complete · Survey rank ${save.rank} · ${save.score}/${save.maxScore} surveyed`
         : `Chapter ${save.chapter} · ${save.chapterTitle} · ${save.score}/${save.maxScore} surveyed`;
     } else {
       this.continueBtn.hidden = true;
@@ -864,6 +886,10 @@ export class Menu {
     document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', 'false');
     this._sync();
     if (on) {
+      this.pauseEl.scrollTop = 0;
+      const column = this.pauseEl.querySelector?.('.pause-col');
+      if (column) column.scrollTop = 0;
+      this._renderPilot();
       void this._ensureControlsTable?.().catch(() => {});
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
       trapFocus(this.pauseEl, { initial: document.getElementById('pauseResume') });
@@ -871,6 +897,17 @@ export class Menu {
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._syncPauseControlsFade?.());
     }
     else releaseFocus(this.pauseEl);
+  }
+
+  _renderPilot() {
+    const status = this.handlers.pauseStatus?.();
+    if (!status) return;
+    const { level, rank, xpInLevel, xpForNext, maxLevel } = status;
+    const capped = level >= maxLevel;
+    document.getElementById('pauseRank').textContent = `LV ${level} · ${rank}`;
+    document.getElementById('pauseXp').textContent = capped ? 'MAX LEVEL' : `${xpInLevel} / ${xpForNext} XP`;
+    document.getElementById('pauseProgress').style.width = capped
+      ? '100%' : `${Math.min(100, xpInLevel / Math.max(1, xpForNext) * 100)}%`;
   }
 
   toggleFullscreen() {

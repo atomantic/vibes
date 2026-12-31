@@ -167,6 +167,15 @@ function rig({ mode = 'walk', menu = { open: false }, modal = false, arcade = nu
   r.hold(13); r.step();
   assert.ok(r.log.menu.includes('move:1'));
 }
+for (const page of ['pauseOpen', 'titleOpen']) {
+  const r = rig({ menu: { open: true, [page]: true } });
+  r.hold(14); r.step(); r.step();
+  r.hold(15); r.step();
+  r.hold(); r.stick(-1, 0); r.step();
+  assert.deepEqual(r.log.menu, ['move:-1', 'move:1'], page + ' D-pad moves sideways once per press');
+  r.step(0.23);
+  assert.equal(r.log.menu.at(-1), 'move:-1', page + ' stick moves sideways on the shared repeat timer');
+}
 // Right stick routes to the visible #titleControls table when Title Controls is open
 {
   const table = {

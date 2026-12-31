@@ -16,6 +16,7 @@ export const MODAL_CLOSE_GLYPHS = [
   'finaleCloseGlyph',
   'packCloseGlyph',
   'titleCloseGlyph',
+  'pauseCloseGlyph',
 ];
 
 const HUB_PASSTHROUGH_KEYS = new Set([
