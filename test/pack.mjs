@@ -151,6 +151,7 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   a.drop('ferrite', STACK);
   assert.equal(a.payOnce(done, give), 'paid');
   a.codex.unlockMilestone('monolith');
+  a.codex.flush();
   assert.equal(b.payOnce(done, give), 'known', 'the other tab reads the saved record');
   assert.equal(b.count('sungold'), 15);
   assert.equal(b.count('quartz'), 15);

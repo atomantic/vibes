@@ -138,6 +138,7 @@ for (const end of ['timeout', 'leave', 'reset', 'other tab']) {
   assert.equal(encounterA._stow('ferrite', 20), 0);
   assert.equal(encounterA._held.cargo.ferrite, 20);
   assert.equal(codexB.visitZone('outdoors'), true);
+  codexB.flush();
   readFail = true;
   const writesBefore = writes;
   assert.equal(packA.drop('ferrite', 1), 1);

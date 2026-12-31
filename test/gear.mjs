@@ -59,13 +59,14 @@ for (const u of Object.values(UPGRADES)) {
 // --- Saves from before the field kit: whoever had been outside keeps the jetpack.
 // --- Saves with old seven-upgrade Tinkerer re-earn it once newer upgrades are built.
 {
-  const save = (zones) => { store.clear(); const c = new Codex(); for (const z of zones) c.visitZone(z); const k = [...store.keys()][0], d = JSON.parse(store.get(k)); delete d.gear; store.set(k, JSON.stringify(d)); return new Codex(); };
+  const save = (zones) => { store.clear(); const c = new Codex(); for (const z of zones) c.visitZone(z); c.flush(); const k = [...store.keys()][0], d = JSON.parse(store.get(k)); delete d.gear; store.set(k, JSON.stringify(d)); return new Codex(); };
   assert.ok(save(['bay', 'outdoors']).gear.has('jetpack'));
   assert.ok(!save(['bay']).gear.has('jetpack'));
   store.clear();
 
   const legacy = new Codex();
   legacy.unlockMilestone('tinkerer');
+  legacy.flush();
   const k = [...store.keys()][0], d = JSON.parse(store.get(k));
   d.upgrades = Object.keys(UPGRADES).filter((id) => id !== 'capacitor');
   store.set(k, JSON.stringify(d));

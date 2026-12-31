@@ -1436,7 +1436,45 @@ function setPaused(on, { lock = true } = {}) {
 }
 
 // --- where you left off
+let pendingPoseSaveId = null;
+let pendingPoseSaveKind = null;
+
+function cancelScheduledPositionSave() {
+  if (pendingPoseSaveId === null) return;
+  if (pendingPoseSaveKind === 'idle' && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(pendingPoseSaveId);
+  } else {
+    clearTimeout(pendingPoseSaveId);
+  }
+  pendingPoseSaveId = null;
+  pendingPoseSaveKind = null;
+}
+
+function schedulePositionSave() {
+  if (pendingPoseSaveId !== null) return;
+  if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
+  if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
+  if (vault?.riding || intro.running) return;
+  const pose = { x: controls.pos.x, y: controls.pos.y, z: controls.pos.z, yaw: controls.yaw, pitch: controls.pitch };
+  if (savedPoseCache.matches(pose)) return;
+  const run = () => {
+    pendingPoseSaveId = null;
+    pendingPoseSaveKind = null;
+    savePosition();
+  };
+  if (typeof requestIdleCallback === 'function') {
+    pendingPoseSaveKind = 'idle';
+    pendingPoseSaveId = requestIdleCallback(run, { timeout: 1000 });
+  } else {
+    pendingPoseSaveKind = 'timeout';
+    const timer = setTimeout(run, 0);
+    timer?.unref?.();
+    pendingPoseSaveId = timer;
+  }
+}
+
 function savePosition() {
+  cancelScheduledPositionSave();
   if (positionRestore.blocked || speedrunActive || debugNoSave || saveClearedExternally || storage.writeLocked || !controls || fade || menu?.titleOpen || controls.mode !== 'walk' || !controls.grounded) return;
   if (controls.regionAt(controls.pos.x, controls.pos.z, controls.pos.y)?.frame) return; // the shuttle can move between saves
   if (vault?.riding || intro.running) return;
@@ -5722,6 +5760,7 @@ async function build() {
   // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
   codex.onReload = ({ erased }) => {
     if (erased && !speedrunActive) {
+      cancelScheduledPositionSave();
       saveClearedExternally = true;
       savedPoseCache.clear();
       beginPendingAction();
@@ -5822,6 +5861,7 @@ async function build() {
   // this tab's stale coordinates back on hide or close. Input here clears it.
   window.addEventListener('storage', (e) => {
     if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
+    cancelScheduledPositionSave();
     savedPoseCache.clear();
     if (e.newValue === null) {
       saveClearedExternally = true;
@@ -7390,7 +7430,7 @@ function loop(now) {
     const { aboard, sm } = stepSimulation(dt, fadeDt, t);
     if (!controls.frozen) {
       saveAcc += dt;
-      if (saveAcc > 3) { saveAcc = 0; savePosition(); }
+      if (saveAcc > 3) { saveAcc = 0; schedulePositionSave(); }
     }
 
     // Live throttled canvas displays (<= 4 uploads/sec total, visibility-gated!)
