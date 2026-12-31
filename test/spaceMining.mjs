@@ -279,3 +279,169 @@ assert.deepEqual(missileEvents, ['missile'], 'surviving missile hit has no aster
 assert.ok(missileMiner.ringMesh.count > 0, 'missile impact creates a ring');
 assert.equal(missileMiner.shardMesh.count, 0, 'surviving missile hit creates no shards');
 console.log('spaceMining: missile impact on a surviving asteroid passed');
+
+// 6. Zero-delta guard, dirty-only batch uploads, and distance/frustum-tiered camera updates
+{
+  const makeCam = (pos, target, fov = 70) => {
+    const cam = new THREE.PerspectiveCamera(fov, 16 / 9, 0.1, 4000);
+    cam.position.set(pos[0], pos[1], pos[2]);
+    cam.lookAt(target[0], target[1], target[2]);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    return cam;
+  };
+  const snapshotVersions = (sp) => ({
+    rocks: sp.rockBatches.map((b) => b.instanceMatrix.version),
+    spires: sp.spireMesh.instanceMatrix.version,
+  });
+  const totalVersionDelta = (before, after) => {
+    let sum = after.spires - before.spires;
+    for (let i = 0; i < before.rocks.length; i++) sum += after.rocks[i] - before.rocks[i];
+    return sum;
+  };
+
+  const tScene = new THREE.Scene();
+  const tSpace = buildSpace(tScene, { mats, rng: rng(9001), floor: 480, ceiling: 1000 });
+  const tMiner = new SpaceMiner(tScene, { space: tSpace });
+
+  // 6a. Zero-delta fast path right after init produces 0 uploads
+  const vInit = snapshotVersions(tSpace);
+  const rotBeforeZero = tSpace.asteroids[0].rotation.y;
+  const relayRotBeforeZero = tSpace.relay.rotation.y;
+  tSpace.updateAsteroids(0);
+  assert.equal(totalVersionDelta(vInit, snapshotVersions(tSpace)), 0, 'updateAsteroids(0) after init performs 0 instanceMatrix uploads');
+  assert.equal(tSpace.asteroids[0].rotation.y, rotBeforeZero, 'updateAsteroids(0) does not rotate asteroids');
+  assert.equal(tSpace.relay.rotation.y, relayRotBeforeZero, 'updateAsteroids(0) does not rotate relay');
+
+  // Also 0 uploads after an active frame
+  tSpace.updateAsteroids(1 / 60);
+  const vAfterActive = snapshotVersions(tSpace);
+  tSpace.updateAsteroids(0);
+  assert.equal(totalVersionDelta(vAfterActive, snapshotVersions(tSpace)), 0, 'updateAsteroids(0) after active frame performs 0 instanceMatrix uploads');
+
+  // 6b. Direct proxy mutation + dt=0 uploads ONLY the affected batch (and spires only if crystalline)
+  // Asteroid 1 is a non-crystal medium asteroid (batch 1); asteroid 0 is a crystal medium asteroid (batch 0).
+  const plainAst = tSpace.asteroids[1];
+  assert.equal(plainAst.userData.ore, null, 'asteroid[1] is a plain non-crystal rock');
+  plainAst.scale.setScalar(1.07);
+  const vBeforePlain = snapshotVersions(tSpace);
+  tSpace.updateAsteroids(0);
+  const vAfterPlain = snapshotVersions(tSpace);
+  assert.equal(vAfterPlain.rocks[1] - vBeforePlain.rocks[1], 1, 'direct plain proxy scale mutation uploads only batch 1');
+  for (let i = 0; i < vBeforePlain.rocks.length; i++) {
+    if (i !== 1) assert.equal(vAfterPlain.rocks[i], vBeforePlain.rocks[i], `batch ${i} stays clean on plain asteroid[1] mutation`);
+  }
+  assert.equal(vAfterPlain.spires, vBeforePlain.spires, 'spireMesh stays clean on plain asteroid mutation');
+  plainAst.scale.setScalar(1);
+  tSpace.updateAsteroids(0);
+
+  // 6c. Camera facing away from the belt throttles to ~6 Hz and catches up rotation accurately
+  const awayCam = makeCam([0, -500, 0], [0, -1500, 0]);
+  const dt = 1 / 60;
+  const startRot = tSpace.asteroids[0].rotation.clone();
+  const spin0 = tSpace.asteroids[0].userData.spin;
+  const relayStartRot = tSpace.relay.rotation.y;
+  const vBeforeAway = snapshotVersions(tSpace);
+  let zeroUploadAwayFrames = 0;
+  for (let f = 0; f < 60; f++) {
+    const vf0 = snapshotVersions(tSpace);
+    tSpace.updateAsteroids(dt, { camera: awayCam });
+    if (totalVersionDelta(vf0, snapshotVersions(tSpace)) === 0) zeroUploadAwayFrames += 1;
+  }
+  const awayUploads = totalVersionDelta(vBeforeAway, snapshotVersions(tSpace));
+  assert.ok(zeroUploadAwayFrames >= 50, `off-screen camera skips uploads on >=50/60 frames (got ${zeroUploadAwayFrames}/60)`);
+  assert.ok(awayUploads <= 70, `off-screen camera reduces uploads/sec from 420 to <=70 (got ${awayUploads})`);
+  assert.ok(
+    Math.abs((tSpace.relay.rotation.y - relayStartRot) - tSpace.relay.userData.spin.y * (60 * dt)) < 1e-9,
+    'non-instanced relay keeps rotating smoothly on every active frame while instanced asteroids throttle',
+  );
+  // Looking back at the belt wakes asteroids and catches up accumulated dt accurately
+  const lookAtAst0 = makeCam([tSpace.asteroids[0].position.x, tSpace.asteroids[0].position.y, tSpace.asteroids[0].position.z + 100], [
+    tSpace.asteroids[0].position.x, tSpace.asteroids[0].position.y, tSpace.asteroids[0].position.z,
+  ]);
+  tSpace.updateAsteroids(dt, { camera: lookAtAst0 });
+  const totalElapsed = 61 * dt;
+  assert.ok(
+    Math.abs((tSpace.asteroids[0].rotation.x - startRot.x) - spin0.x * totalElapsed) < 1e-9,
+    'throttled asteroid catches up rotation.x accurately using accumulated dt',
+  );
+  assert.ok(
+    Math.abs((tSpace.asteroids[0].rotation.y - startRot.y) - spin0.y * totalElapsed) < 1e-9,
+    'throttled asteroid catches up rotation.y accurately using accumulated dt',
+  );
+  assert.ok(
+    Math.abs((tSpace.asteroids[0].rotation.z - startRot.z) - spin0.z * totalElapsed) < 1e-9,
+    'throttled asteroid catches up rotation.z accurately using accumulated dt',
+  );
+
+  // 6d. Distant in-view camera throttles to ~15 Hz (substantially fewer than 420 uploads/sec)
+  const farCam = makeCam([0, 740, 2200], [0, 740, 0]);
+  tSpace.updateAsteroids(dt, { camera: farCam }); // establish inView state
+  const vBeforeFar = snapshotVersions(tSpace);
+  let zeroUploadFarFrames = 0;
+  for (let f = 0; f < 60; f++) {
+    const vf0 = snapshotVersions(tSpace);
+    tSpace.updateAsteroids(dt, { camera: farCam });
+    if (totalVersionDelta(vf0, snapshotVersions(tSpace)) === 0) zeroUploadFarFrames += 1;
+  }
+  const farUploads = totalVersionDelta(vBeforeFar, snapshotVersions(tSpace));
+  assert.ok(zeroUploadFarFrames >= 40, `distant in-view camera skips uploads on >=40/60 frames (got ${zeroUploadFarFrames}/60)`);
+  assert.ok(farUploads <= 140, `distant in-view camera reduces uploads/sec from 420 to <=140 (got ${farUploads})`);
+
+  // 6e. SpaceMiner hit-flash, fracture, and 45s respawn update immediately even while throttled off-screen or at dt=0
+  const cryAst = tSpace.crystalAsteroids[0];
+  const tShuttleGroup = new THREE.Group();
+  tShuttleGroup.position.copy(cryAst.position).add(new THREE.Vector3(-120, 0, 0));
+  tShuttleGroup.updateMatrixWorld(true);
+  const tShuttle = {
+    group: tShuttleGroup,
+    get forward() { return new THREE.Vector3(1, 0, 0).applyQuaternion(this.group.quaternion); },
+  };
+  // Prime off-screen throttling so next frame would normally skip
+  tSpace.updateAsteroids(dt, { camera: awayCam });
+  // Beam hit triggers hitFlash + scale pulse (beam ticks every 0.16s, hitFlash lasts 0.14s)
+  tMiner.toggleWeapon(); // beam
+  for (let i = 0; i < 3; i++) {
+    tMiner.update(0.06, { active: true, firing: true, shuttle: tShuttle });
+  }
+  assert.ok(cryAst.userData.hitFlash > 0, 'beam hit triggers hitFlash');
+  assert.ok(cryAst.scale.x > 1, 'hitFlash pulses asteroid scale above 1');
+  const vBeforeFlash = snapshotVersions(tSpace);
+  tSpace.updateAsteroids(dt, { camera: awayCam });
+  const vAfterFlash = snapshotVersions(tSpace);
+  assert.equal(vAfterFlash.rocks[0] - vBeforeFlash.rocks[0], 1, 'hit-flash updates rock batch immediately even while off-screen');
+  assert.equal(vAfterFlash.spires - vBeforeFlash.spires, 1, 'hit-flash updates spireMesh immediately even while off-screen');
+  for (let i = 1; i < vBeforeFlash.rocks.length; i++) {
+    assert.equal(vAfterFlash.rocks[i], vBeforeFlash.rocks[i], `unaffected rock batch ${i} skips upload during off-screen hit-flash`);
+  }
+
+  // Fracture the crystal asteroid and verify dt=0 reflects it immediately
+  for (let i = 0; i < 60 && !cryAst.userData.cracked; i++) {
+    tMiner.update(0.1, { active: true, firing: true, shuttle: tShuttle });
+  }
+  assert.equal(cryAst.userData.cracked, true, 'crystal asteroid fractured');
+  const vBeforeCrack = snapshotVersions(tSpace);
+  tSpace.updateAsteroids(0);
+  const vAfterCrack = snapshotVersions(tSpace);
+  assert.equal(vAfterCrack.rocks[0] - vBeforeCrack.rocks[0], 1, 'fracture updates rock batch immediately at dt=0');
+  assert.equal(vAfterCrack.spires - vBeforeCrack.spires, 1, 'fracture updates spireMesh immediately at dt=0');
+  assert.equal(instanceScaleMag(tSpace.rockBatches[0], 0), 0, 'fractured rock collapses to zero scale at dt=0');
+  for (let k = 0; k < 4; k++) {
+    assert.equal(instanceScaleMag(tSpace.spireMesh, k), 0, `fractured spire ${k} collapses to zero scale at dt=0`);
+  }
+
+  // 45-second respawn restores rock and spires immediately even while throttled off-screen
+  tMiner.update(45.1, { active: false });
+  assert.equal(cryAst.userData.cracked, false, 'asteroid respawns after 45s');
+  assert.equal(cryAst.visible, true, 'respawned asteroid becomes visible');
+  const vBeforeRespawn = snapshotVersions(tSpace);
+  tSpace.updateAsteroids(dt, { camera: awayCam });
+  const vAfterRespawn = snapshotVersions(tSpace);
+  assert.equal(vAfterRespawn.rocks[0] - vBeforeRespawn.rocks[0], 1, 'respawn updates rock batch immediately while off-screen');
+  assert.equal(vAfterRespawn.spires - vBeforeRespawn.spires, 1, 'respawn updates spireMesh immediately while off-screen');
+  assert.ok(instanceScaleMag(tSpace.rockBatches[0], 0) > 0, 'respawned rock matrix restored immediately');
+  for (let k = 0; k < 4; k++) {
+    assert.ok(instanceScaleMag(tSpace.spireMesh, k) > 0, `respawned spire ${k} matrix restored immediately`);
+  }
+  console.log('spaceMining: zero-delta guard, dirty tracking & tiered camera updates passed');
+}

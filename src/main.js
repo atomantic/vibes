@@ -7206,7 +7206,7 @@ function stepSimulation(dt, fadeDt, t) {
       if (nearBay) outside.motes.userData.uniforms.uTime.value = t;
     }
     if (space?.group.visible) {
-      space.updateAsteroids(dt);
+      space.updateAsteroids(dt, { camera });
       space.vespera?.update(dt, t);
       space.halcyon?.update(dt, t);
 
