@@ -984,15 +984,17 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
 
     // Walkable regions for the entire seamless L-Stairwell
     allowed.push(
-      { x0: ax + 10.42, x1: ax + 12.18, z0: az + 1.35, z1: az + 2.25, y: ay + 0, indoor: true, zone: 'stairwell', surface: 'grate' },
+      { x0: ax + 10.7, x1: ax + 11.9, z0: az + 1.35, z1: az + 2.15, y: ay, indoor: true, zone: 'stairwell', surface: 'grate' },
       {
-        x0: ax + 10.45, x1: ax + 12.15, z0: az + 2.05, z1: az + 4.18,
+        x0: ax + 10.7, x1: ax + 11.9, z0: az + 2.05, z1: az + 4.18,
         y: (x, z) => ay - 2.25 * clamp((z - (az + 2.1)) / 2.0, 0, 1),
         indoor: true, zone: 'stairwell', surface: 'grate',
       },
-      { x0: ax + 10.45, x1: ax + 12.48, z0: az + 3.92, z1: az + 4.98, y: ay - 2.25, indoor: true, zone: 'stairwell', surface: 'grate' },
+      { x0: ax + 10.7, x1: ax + 12.4, z0: az + 4.12, z1: az + 4.76, y: ay - 2.25, indoor: true, zone: 'stairwell', surface: 'grate' },
       {
-        x0: ax + 12.22, x1: ax + 14.78, z0: az + 3.92, z1: az + 4.96,
+        // Keep the walking lane between the rails and overlap the inset
+        // landing past the end of the inner partition.
+        x0: ax + 12.22, x1: ax + 15.1, z0: az + 4.12, z1: az + 4.76,
         y: (x, z) => ay - 2.25 - 2.25 * clamp((x - (ax + 12.35)) / 2.3, 0, 1),
         indoor: true, zone: 'stairLower', surface: 'grate',
       },
@@ -1279,9 +1281,11 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
     // Coolant manifolds along port & starboard walls
     for (const sz of [-1, 1]) {
       for (const mx of [-17.6, -15.2, -10.8]) {
-        zb.cyl(0.26, 0.26, z.height - 0.8, 10, mats.pipe, mx, y0 + z.height / 2, sz * 3.45);
-        zb.cyl(0.32, 0.32, 0.2, 10, mats.shipTeal, mx, y0 + 2.2, sz * 3.45, { ink: false });
-        zb.cyl(0.32, 0.32, 0.2, 10, mats.shipTeal, mx, y0 + 5.6, sz * 3.45, { ink: false });
+        const mz = sz * 3.45;
+        zb.cyl(0.26, 0.26, z.height - 0.8, 10, mats.pipe, mx, y0 + z.height / 2, mz);
+        zb.cyl(0.32, 0.32, 0.2, 10, mats.shipTeal, mx, y0 + 2.2, mz, { ink: false });
+        zb.cyl(0.32, 0.32, 0.2, 10, mats.shipTeal, mx, y0 + 5.6, mz, { ink: false });
+        obstacles.push({ x: ax + mx, z: az + mz, r: 0.26, y0: ay + y0 + 0.4, y1: ay + y0 + z.height - 0.4 });
       }
     }
     // keep wall-dressing screens and panels out from behind the manifold pipes
@@ -1343,7 +1347,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // First add all room floors so rooms take priority over narrow doorway threshold bridges
   for (const z of ZONES) {
     if (!z.customFloor) {
-      const inset = z.id === 'concourse' ? 0.4 : (z.id === 'stairLower' ? 0.16 : (z.id === 'quarters' || z.id.startsWith('cabin') ? 0.26 : 0.32));
+      const inset = z.id === 'concourse' || z.id === 'stairLower' ? 0.4 : (z.id === 'quarters' || z.id.startsWith('cabin') ? 0.26 : 0.32);
       allowed.push({
         x0: ax + z.bounds.x0 + inset,
         x1: ax + z.bounds.x1 - inset,

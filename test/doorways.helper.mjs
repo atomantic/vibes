@@ -76,6 +76,11 @@ export function checkDoorways(ship, mats) {
   assert.equal(cast(11.3, y - 2.25 + 1.8, 4.1, 0, 1, 0.8).length, 0, 'mid-landing headroom');
   assert.equal(cast(15.5, lower + 0.15, 4.1, 0, 1, 0.7).length, 0, 'lower landing clear of hull rails');
   pilot.pos.set(-1, lower, 3);
+  assert.ok(pilot._free(14.8, 4.45, lower), 'walk off the last stair');
+  assert.equal(pilot._free(14.67, 3.82, lower), false, 'solid stair partition');
+  for (const x of [-17.6, -15.2, -10.8]) {
+    for (const z of [-3.45, 3.45]) assert.equal(pilot._free(x, z, lower), false, 'solid coolant manifold');
+  }
   for (const x of [-5, -2.4, 2]) assert.equal(pilot._free(x, 4.35, lower), false, 'solid hangar wall');
   for (const x of [-11.6, 9.6]) {
     for (const z of [8, 20]) assert.equal(pilot._free(x, z, lower), false, 'solid landing beacon');
