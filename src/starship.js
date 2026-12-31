@@ -247,10 +247,88 @@ function makeShipDoor(mats, doorParent, ax, ay, az, d, floorY, zones) {
   };
 }
 
+function collectSharedMaterials(mats, screens) {
+  const shared = new Set();
+  const addMat = (m) => {
+    if (!m || typeof m !== 'object') return;
+    if (Array.isArray(m)) {
+      for (const item of m) addMat(item);
+      return;
+    }
+    if (m.isMaterial) shared.add(m);
+  };
+  if (mats && typeof mats === 'object') {
+    for (const v of Object.values(mats)) addMat(v);
+  }
+  if (screens && typeof screens === 'object') {
+    for (const v of Object.values(screens)) {
+      if (Array.isArray(v)) {
+        for (const item of v) addMat(item?.material);
+      } else {
+        addMat(v?.material);
+      }
+    }
+  }
+  return shared;
+}
+
+function disposeStagedInterior(root, builders, mats, screens, extraMats = []) {
+  const sharedMats = collectSharedMaterials(mats, screens);
+  const disposedGeos = new Set();
+  const disposedMats = new Set();
+  const disposedTexs = new Set();
+  const disposeGeo = (g) => {
+    if (g && !disposedGeos.has(g)) {
+      disposedGeos.add(g);
+      g.dispose?.();
+    }
+  };
+  const disposeMat = (m) => {
+    if (!m || typeof m !== 'object') return;
+    if (Array.isArray(m)) {
+      for (const item of m) disposeMat(item);
+      return;
+    }
+    if (sharedMats.has(m) || disposedMats.has(m)) return;
+    disposedMats.add(m);
+    if (m.map?.isTexture && !disposedTexs.has(m.map)) {
+      disposedTexs.add(m.map);
+      m.map.dispose?.();
+    }
+    m.dispose?.();
+  };
+  if (root) {
+    root.traverse((obj) => {
+      if (obj.geometry) disposeGeo(obj.geometry);
+      if (obj.material) disposeMat(obj.material);
+    });
+    root.clear();
+  }
+  for (const builder of builders) {
+    if (!builder) continue;
+    if (builder.groups) {
+      for (const [mat, geos] of builder.groups) {
+        disposeMat(mat);
+        for (const g of geos) disposeGeo(g);
+      }
+      builder.groups.clear();
+    }
+    if (Array.isArray(builder.ink)) {
+      for (const g of builder.ink) disposeGeo(g);
+      builder.ink.length = 0;
+    }
+    if (Array.isArray(builder.inkTasks)) {
+      for (const task of builder.inkTasks) disposeGeo(task?.geo);
+      builder.inkTasks.length = 0;
+    }
+  }
+  for (const m of extraMats) disposeMat(m);
+}
+
 // The Shearwater (KSO-1): 65 m orbital survey tender with full Deck 01 + Deck 02,
 // walkable L-shaped stairwell, two-storey animated Harmonic Drive Core, live screens,
 // wayfinding plaques, Starboard Orbital Flight Deck, docking autopilot & hull bumpers.
-export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: globalLightPool = null }, at = ORBIT) {
+export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: globalLightPool = null, deferInterior = false }, at = ORBIT) {
   const ax = at.x ?? ORBIT.x;
   const ay = at.y ?? ORBIT.y;
   const az = at.z ?? ORBIT.z;
@@ -268,7 +346,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // =========================================================================
   // 1. EXTERIOR HULL SHELL (alwaysVisible when starship is visible)
   // =========================================================================
-  const b = new Builder();
+  const b = new Builder({ asyncInk: true });
 
   // Aft habitat hollow shell (x = -16..-7, z = -5.4..+5.4) so Engineering's
   // upper Drive Core gallery is visible through Concourse's West window!
@@ -491,7 +569,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // Rotating exterior survey dish
   const dishPivot = new THREE.Group();
   dishPivot.position.set(-3.8, 8.5, 1.6);
-  const dishB = new Builder();
+  const dishB = new Builder({ asyncInk: true });
   const dishGeo = new THREE.SphereGeometry(2.1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 3);
   dishGeo.rotateX(-Math.PI / 2 + 0.55);
   dishB.add(dishGeo, mats.shipHull, { angle: 60 });
@@ -500,7 +578,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   group.add(dishPivot);
 
   // Exterior hull decals (layer 1)
-  const mb = new Builder();
+  const mb = new Builder({ asyncInk: true });
   mb.plane(7.2, 1.8, mats.shipName, 13.5, 3.72, 5.48);
   mb.plane(7.2, 1.8, mats.shipName, 13.5, 3.72, -5.48, { rotY: Math.PI });
   mb.plane(3.2, 1.2, mats.shipRegistry, -21.5, 2.6, 5.26);
@@ -512,7 +590,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // =========================================================================
   // 8. STARBOARD ORBITAL FLIGHT DECK (alwaysVisible: part of exterior + walkable!)
   // =========================================================================
-  const fdb = new Builder();
+  const fdb = new Builder({ asyncInk: true });
   const fdY = DECK.lower;
   const fdCx = -1.5, fdCz = 12.8;
   // Main cantilevered deck platform (x = -14.8..+10.8, z = 4.0..21.2)
@@ -584,6 +662,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
 
   const obstacles = [];
   const allowed = [];
+  const doors = [];
   const zoneGroups = new Map();
   const zoneById = new Map(ZONES.map((z) => [z.id, z]));
   const zoneNeighbors = new Map(ZONES.map((z) => {
@@ -591,12 +670,57 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
     if (z.extraVisible) z.extraVisible.forEach((id) => set.add(id));
     return [z.id, set];
   }));
-
-  // --- Zone 1: Concourse (with West viewing window into Engineering Drive Core!)
   const concourseZone = zoneById.get('concourse');
+
+  // --- Flight Deck Walkable Region + Shuttle Cradle (`vehicleFloor: true`)
+  zoneGroups.set('flightDeck', flightDeckExterior);
+  allowed.push(
+    // Walkable Flight Deck apron (accessible from Hangar airlock door at x=-2.2..0.2, z=3.8)
+    { x0: ax - 13.8, x1: ax + 10.4, z0: az + 4.0, z1: az + 20.6, y: ay + DECK.lower, indoor: true, zone: 'flightDeck', surface: 'pad' },
+    // Vehicle landing cradle for the Ibis-7 shuttle!
+    { x: ax + cradleX, z: az + cradleZ, r: 11.5, y: ay + DECK.lower, indoor: true, vehicleFloor: true, zone: 'flightDeck', surface: 'pad' },
+  );
+
+  let interiorReady = false;
+  let bridgeHolo = null;
+  let driveCore = null;
+  let coreRingA = null;
+  let coreRingB = null;
+  let coreColumnMat = null;
+
+  const interiorSeed = Math.floor(r.next() * 0xffffffff) >>> 0;
+
+  function buildInteriorZones() {
+    const r = rng(interiorSeed);
+    const stagedRoot = new THREE.Group();
+    const stagedZoneGroups = new Map();
+    const stagedAllowed = [];
+    const stagedObstacles = [];
+    const stagedDoors = [];
+    const stagedBuilders = [];
+    const trackBuilder = (builder) => {
+      stagedBuilders.push(builder);
+      return builder;
+    };
+    let stagedBridgeHolo = null;
+    let stagedDriveCore = null;
+    let stagedCoreRingA = null;
+    let stagedCoreRingB = null;
+    let stagedCoreColumnMat = null;
+
+    // Shadow live collections so no scene graph, zone map, door list, or
+    // collision array is mutated until the entire interior finishes cleanly.
+    const interior = stagedRoot;
+    const zoneGroups = stagedZoneGroups;
+    const allowed = stagedAllowed;
+    const obstacles = stagedObstacles;
+    const doors = stagedDoors;
+
+    try {
+  // --- Zone 1: Concourse (with West viewing window into Engineering Drive Core!)
   {
-    const cb = new Builder();
-    const decals = new Builder();
+    const cb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     for (let x = -hw + 1; x < hw; x += 2) {
       for (let z = -hd + 1; z < hd; z += 2) {
         cb.box(1.94, 0.06, 1.94, mats.floor, x, -0.03, z);
@@ -669,8 +793,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Zones 2a & 2b: Main Spine (Aft & Forward)
   for (const id of ['spineAft', 'spineFore']) {
     const z = zoneById.get(id);
-    const zb = new Builder();
-    const decals = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     const walls = buildCompartmentShell(zb, mats, z, { decalBuilder: decals, zoneById });
     const span = z.bounds.x1 - z.bounds.x0 - 0.8;
     pipeH(zb, mats, r, walls.north, 0, z.height - 0.55, span);
@@ -691,7 +815,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Zone 3: Wardroom & Galley
   {
     const z = zoneById.get('wardroom');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const cx = (z.bounds.x0 + z.bounds.x1) / 2;
     const walls = buildCompartmentShell(zb, mats, z, {
       windows: { north: [{ u0: 7.8 - cx, u1: 13.0 - cx, v0: 0.85, v1: 2.95, kind: 'window', panes: 4 }] },
@@ -733,7 +857,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Zone 4: Survey Lab
   {
     const z = zoneById.get('surveyLab');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const cx = (z.bounds.x0 + z.bounds.x1) / 2;
     const walls = buildCompartmentShell(zb, mats, z, {
       windows: { north: [{ u0: 14.6 - cx, u1: 19.2 - cx, v0: 1.0, v1: 2.8, kind: 'window', panes: 3 }] },
@@ -768,7 +892,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Zone 5: Medbay
   {
     const z = zoneById.get('medbay');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const cx = (z.bounds.x0 + z.bounds.x1) / 2;
     const walls = buildCompartmentShell(zb, mats, z, {
       windows: { south: [{ u0: cx - 9.5, u1: cx - 7.7, v0: 1.25, v1: 2.55, kind: 'window', panes: 2 }] },
@@ -798,8 +922,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Zone 6: Walkable L-Shaped Stairwell (Deck 01 y=0 -> Mid y=-2.25 -> Deck 02 y=-4.5!)
   {
     const z = zoneById.get('stairwell');
-    const zb = new Builder();
-    const decals = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     const walls = buildCompartmentShell(zb, mats, z, { skipFloor: true });
 
     // Top landing deck plate (z = 1.2..2.12, y = 0)
@@ -890,8 +1014,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Zone 7: Crew Quarters Side Corridor
   {
     const z = zoneById.get('quarters');
-    const zb = new Builder();
-    const decals = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     const walls = buildCompartmentShell(zb, mats, z, { decalBuilder: decals, zoneById });
     pipeH(zb, mats, r, walls.north, 0, z.height - 0.5, 6.8);
     walls.north.exclude.push([-3.6, 3.6, z.height - 0.8, z.height - 0.25]);
@@ -909,7 +1033,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   for (let i = 0; i < cabinIds.length; i++) {
     const z = zoneById.get(cabinIds[i]);
     const rc = rng(4100 + i * 97);
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const walls = buildCompartmentShell(zb, mats, z, {
       windows: { south: [{ u0: -0.45, u1: 0.45, v0: 1.35, v1: 2.25, kind: 'window', panes: 1 }] },
     });
@@ -942,10 +1066,10 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   }
 
   // --- Zone 12: Bridge (live Orbit Plot, live Shuttle Telemetry, Astrogation Table)
-  const bridgeHolo = new THREE.Group();
+  stagedBridgeHolo = new THREE.Group();
   {
     const z = zoneById.get('bridge');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const walls = buildCompartmentShell(zb, mats, z, {
       windows: {
         east: [{ u0: -3.2, u1: 3.2, v0: 1.05, v1: 3.35, kind: 'window', panes: 5 }],
@@ -981,10 +1105,10 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
       new THREE.MeshBasicMaterial({ color: 0xffa6e6, transparent: true, opacity: 0.7 }),
     );
     bhRing.rotation.x = Math.PI / 2 - 0.3;
-    bridgeHolo.add(bhSphere, bhRing);
-    bridgeHolo.position.set(atx, 1.32, atz);
-    bridgeHolo.traverse((o) => o.layers.set(1));
-    bg.add(bridgeHolo);
+    stagedBridgeHolo.add(bhSphere, bhRing);
+    stagedBridgeHolo.position.set(atx, 1.32, atz);
+    stagedBridgeHolo.traverse((o) => o.layers.set(1));
+    bg.add(stagedBridgeHolo);
 
     zoneGroups.set(z.id, bg);
   }
@@ -996,8 +1120,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Lower Deck 1: Stairwell Lower Landing
   {
     const z = zoneById.get('stairLower');
-    const zb = new Builder();
-    const decals = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     // Leave West wall open at z = 3.8..5.0 (u = 0.7..1.9) for Flight 2 stairs!
     const walls = buildCompartmentShell(zb, mats, z, {
       floorMat: mats.shipHullDark,
@@ -1017,8 +1141,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Lower Deck 2: Lower Spine
   {
     const z = zoneById.get('lowerSpine');
-    const zb = new Builder();
-    const decals = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     const walls = buildCompartmentShell(zb, mats, z, { floorMat: mats.shipHullDark, decalBuilder: decals, zoneById });
     const span = z.bounds.x1 - z.bounds.x0 - 0.8;
     pipeH(zb, mats, r, walls.north, 0, z.height - 0.52, span);
@@ -1038,7 +1162,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Lower Deck 3: Cargo Hold
   {
     const z = zoneById.get('cargoHold');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const y0 = DECK.lower;
     const walls = buildCompartmentShell(zb, mats, z, { floorMat: mats.shipHullDark });
     // Tall ore crate racks along port & east walls
@@ -1061,7 +1185,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Lower Deck 4: Hydroponics (lush violet & green botanical sanctuary!)
   {
     const z = zoneById.get('hydroponics');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const y0 = DECK.lower;
     const cx = (z.bounds.x0 + z.bounds.x1) / 2;
     const walls = buildCompartmentShell(zb, mats, z, {
@@ -1085,7 +1209,7 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Lower Deck 5: Life Support & EVA Bay
   {
     const z = zoneById.get('evaBay');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const y0 = DECK.lower;
     const walls = buildCompartmentShell(zb, mats, z, { floorMat: mats.shipHullDark });
     // Atmospheric scrubber stacks along west wall
@@ -1105,8 +1229,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   // --- Lower Deck 6: Hangar Prep Bay (links Engineering, Lower Spine, and Starboard Orbital Flight Deck!)
   {
     const z = zoneById.get('hangar');
-    const zb = new Builder();
-    const decals = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
+    const decals = trackBuilder(new Builder({ asyncInk: true }));
     const y0 = DECK.lower;
     const walls = buildCompartmentShell(zb, mats, z, { floorMat: mats.shipHullDark, decalBuilder: decals, zoneById });
     // Recessed ventral glass inspection well in center of hangar floor
@@ -1131,11 +1255,10 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
   }
 
   // --- Lower Deck 7: Two-Storey Engineering & Animated Harmonic Drive Core!
-  const driveCore = new THREE.Group();
-  let coreRingA, coreRingB, coreColumnMat;
+  stagedDriveCore = new THREE.Group();
   {
     const z = zoneById.get('engineering');
-    const zb = new Builder();
+    const zb = trackBuilder(new Builder({ asyncInk: true }));
     const y0 = DECK.lower;
     const walls = buildCompartmentShell(zb, mats, z, {
       floorMat: mats.shipHullDark,
@@ -1186,8 +1309,8 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
     const eg = zb.finish(interior);
 
     // Animated Harmonic Drive Core plasma column + counter-rotating gyro containment rings!
-    coreColumnMat = mats.corePlasma.clone();
-    const coreCol = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, z.height - 0.9, 16), coreColumnMat);
+    stagedCoreColumnMat = mats.corePlasma.clone();
+    const coreCol = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, z.height - 0.9, 16), stagedCoreColumnMat);
     coreCol.position.set(coreX, y0 + z.height / 2, 0);
     coreCol.layers.set(1);
 
@@ -1198,33 +1321,23 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
     innerHelix.position.copy(coreCol.position);
     innerHelix.layers.set(1);
 
-    coreRingA = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.14, 10, 28), mats.coreRing);
-    coreRingA.position.set(coreX, y0 + 2.6, 0);
-    coreRingB = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.14, 10, 28), mats.coreRing);
-    coreRingB.position.set(coreX, y0 + 6.55, 0); // visible right through the Concourse West window!
+    stagedCoreRingA = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.14, 10, 28), mats.coreRing);
+    stagedCoreRingA.position.set(coreX, y0 + 2.6, 0);
+    stagedCoreRingB = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.14, 10, 28), mats.coreRing);
+    stagedCoreRingB.position.set(coreX, y0 + 6.55, 0); // visible right through the Concourse West window!
 
-    driveCore.add(coreCol, innerHelix, coreRingA, coreRingB);
-    driveCore.userData.helix = innerHelix;
-    eg.add(driveCore);
+    stagedDriveCore.add(coreCol, innerHelix, stagedCoreRingA, stagedCoreRingB);
+    stagedDriveCore.userData.helix = innerHelix;
+    eg.add(stagedDriveCore);
 
     zoneGroups.set(z.id, eg);
   }
-
-  // --- Flight Deck Walkable Region + Shuttle Cradle (`vehicleFloor: true`)
-  zoneGroups.set('flightDeck', flightDeckExterior);
-  allowed.push(
-    // Walkable Flight Deck apron (accessible from Hangar airlock door at x=-2.2..0.2, z=3.8)
-    { x0: ax - 13.8, x1: ax + 10.4, z0: az + 4.0, z1: az + 20.6, y: ay + DECK.lower, indoor: true, zone: 'flightDeck', surface: 'pad' },
-    // Vehicle landing cradle for the Ibis-7 shuttle!
-    { x: ax + cradleX, z: az + cradleZ, r: 11.5, y: ay + DECK.lower, indoor: true, vehicleFloor: true, zone: 'flightDeck', surface: 'pad' },
-  );
 
   // =========================================================================
   // 11. WALKABLE REGIONS & SLIDING DOORS (generated from ZONES)
   // =========================================================================
   const doorParent = new THREE.Group();
   interior.add(doorParent);
-  const doors = [];
   const seenDoors = new Set();
 
   // First add all room floors so rooms take priority over narrow doorway threshold bridges
@@ -1282,6 +1395,23 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
       doors.push(makeShipDoor(mats, doorParent, ax, ay, az, d, z.floorY, [z.id, d.to]));
     }
   }
+      return {
+        root: stagedRoot,
+        zoneGroups: stagedZoneGroups,
+        allowed: stagedAllowed,
+        obstacles: stagedObstacles,
+        doors: stagedDoors,
+        bridgeHolo: stagedBridgeHolo,
+        driveCore: stagedDriveCore,
+        coreRingA: stagedCoreRingA,
+        coreRingB: stagedCoreRingB,
+        coreColumnMat: stagedCoreColumnMat,
+      };
+    } catch (err) {
+      disposeStagedInterior(stagedRoot, stagedBuilders, mats, screens, [stagedCoreColumnMat]);
+      throw err;
+    }
+  } // end buildInteriorZones
 
   // =========================================================================
   // 12. SOLID HULL BUMPER SPHERES (for orbital shuttle collision!)
@@ -1483,21 +1613,27 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
         slot.light.intensity = slot.fromPower + (slot.toPower - slot.fromPower) * u;
       }
 
-      // Animate Harmonic Drive Core
-      const spd = harmonicDawn ? 4.2 : coreMode === 'OVERDRIVE' ? 2.8 : coreMode === 'STANDBY' ? 0.45 : 1.2;
-      coreAngle += dt * spd;
-      coreRingA.rotation.set(Math.sin(coreAngle * 0.7) * 0.55, coreAngle, Math.cos(coreAngle * 0.5) * 0.4);
-      coreRingB.rotation.set(Math.cos(coreAngle * 0.6) * 0.55, -coreAngle * 1.15, Math.sin(coreAngle * 0.4) * 0.4);
-      driveCore.userData.helix.rotation.y = coreAngle * 0.6;
-      const pulse = 0.8 + 0.2 * Math.sin(t * (harmonicDawn ? 12 : coreMode === 'OVERDRIVE' ? 9 : 3.2));
-      if (harmonicDawn) coreColumnMat.color.setRGB(0.95 * pulse, 0.92 * pulse, 1.0 * pulse);
-      else if (coreMode === 'OVERDRIVE') coreColumnMat.color.setRGB(1.0 * pulse, 0.55 * pulse, 0.92 * pulse);
-      else if (coreMode === 'STANDBY') coreColumnMat.color.setRGB(0.35 * pulse, 0.68 * pulse, 0.92 * pulse);
-      else coreColumnMat.color.setRGB(0.5 * pulse, 0.96 * pulse, 1.0 * pulse);
+      if (interiorReady) {
+        // Animate Harmonic Drive Core
+        const spd = harmonicDawn ? 4.2 : coreMode === 'OVERDRIVE' ? 2.8 : coreMode === 'STANDBY' ? 0.45 : 1.2;
+        coreAngle += dt * spd;
+        if (coreRingA) coreRingA.rotation.set(Math.sin(coreAngle * 0.7) * 0.55, coreAngle, Math.cos(coreAngle * 0.5) * 0.4);
+        if (coreRingB) coreRingB.rotation.set(Math.cos(coreAngle * 0.6) * 0.55, -coreAngle * 1.15, Math.sin(coreAngle * 0.4) * 0.4);
+        if (driveCore?.userData?.helix) driveCore.userData.helix.rotation.y = coreAngle * 0.6;
+        const pulse = 0.8 + 0.2 * Math.sin(t * (harmonicDawn ? 12 : coreMode === 'OVERDRIVE' ? 9 : 3.2));
+        if (coreColumnMat) {
+          if (harmonicDawn) coreColumnMat.color.setRGB(0.95 * pulse, 0.92 * pulse, 1.0 * pulse);
+          else if (coreMode === 'OVERDRIVE') coreColumnMat.color.setRGB(1.0 * pulse, 0.55 * pulse, 0.92 * pulse);
+          else if (coreMode === 'STANDBY') coreColumnMat.color.setRGB(0.35 * pulse, 0.68 * pulse, 0.92 * pulse);
+          else coreColumnMat.color.setRGB(0.5 * pulse, 0.96 * pulse, 1.0 * pulse);
+        }
 
-      // Animate Bridge astrogation holo
-      bridgeHolo.rotation.y = t * 0.45;
-      bridgeHolo.position.y = 1.32 + Math.sin(t * 1.8) * 0.03;
+        // Animate Bridge astrogation holo
+        if (bridgeHolo) {
+          bridgeHolo.rotation.y = t * 0.45;
+          bridgeHolo.position.y = 1.32 + Math.sin(t * 1.8) * 0.03;
+        }
+      }
 
       // Animate Flight Deck approach chevrons & containment field barrier
       dockOpenAmt = damp(dockOpenAmt, dockOpenTarget, 3.5, dt);
@@ -1509,6 +1645,36 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
       }
     }
   }
+
+  function ensureInterior() {
+    if (interiorReady) return { built: false, allowed: [], obstacles: [] };
+    const staged = buildInteriorZones();
+    // Atomic commit: attach staged zone/door groups to live `interior` without
+    // disturbing pre-attached children (e.g. SignalBell, life.aboardGroup, GravOrbSystem).
+    while (staged.root.children.length > 0) {
+      interior.add(staged.root.children[0]);
+    }
+    for (const [id, zg] of staged.zoneGroups) zoneGroups.set(id, zg);
+    if (staged.allowed.length) allowed.push(...staged.allowed);
+    if (staged.obstacles.length) obstacles.push(...staged.obstacles);
+    if (staged.doors.length) doors.push(...staged.doors);
+    bridgeHolo = staged.bridgeHolo;
+    driveCore = staged.driveCore;
+    coreRingA = staged.coreRingA;
+    coreRingB = staged.coreRingB;
+    coreColumnMat = staged.coreColumnMat;
+    interiorReady = true;
+    const zoneId = activeZoneId || 'concourse';
+    applyZoneCulling(zoneId);
+    retargetPool(zoneId, null, true);
+    return {
+      built: true,
+      allowed: staged.allowed,
+      obstacles: staged.obstacles,
+    };
+  }
+
+  if (!deferInterior) ensureInterior();
 
   // Initialize culling & light pool on arrival concourse for shader precompile
   update(0, new THREE.Vector3(ax, ay, az), 'concourse', 0);
@@ -1528,10 +1694,12 @@ export function buildStarship(scene, { mats, rng: r, screens = null, lightPool: 
     doors,
     arrival: { pos: new THREE.Vector3(ax, ay, az - 3.48), yaw: 0 },
     pad: { x: ax - 3.8, z: az + 1.4, r: 1.5 },
+    get interiorReady() { return interiorReady; },
     get visibleZones() { return visibleZones; },
     get coreMode() { return coreMode; },
     get shipMood() { return shipMood; },
     get harmonicDawn() { return harmonicDawn; },
+    ensureInterior,
     cycleCoreMode,
     cycleShipMood,
     setHarmonicDawn,
