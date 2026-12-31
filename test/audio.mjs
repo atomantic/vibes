@@ -5,6 +5,10 @@
 // impulse responses and footstep PCM) that those voices and beds are built
 // from — no mock needed, just the exported generators.
 import assert from 'node:assert/strict';
+import { registerThreeLoader } from './helpers.mjs';
+
+registerThreeLoader();
+const THREE = await import('three');
 
 function param(value) {
   return {
@@ -82,6 +86,7 @@ const {
   LANDMARK_HUM_DEFS,
   AMBIENT_VOICE_DEFS,
   MAX_DUSK_SKY_VOICES,
+  MAX_RETIRING_DUSK_SKY_VOICES,
   DUSK_SKY_HYSTERESIS,
   isOutdoorAudioZone,
   buildDuskSkyPayloads,
@@ -1970,17 +1975,220 @@ const everything = (active) => {
     const southVoices = Object.keys(south.skyHumPayloads);
     const displaced = westVoices.filter((id) => !southVoices.includes(id));
     assert.ok(displaced.length > 0, 'large camera pan swaps at least one sky voice');
-    panSound.update({ ...south.skyHumPayloads, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    panSound.update({ ...south.skyHumPayloads, maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES, zone: 'outdoors', sun: 0.2, camera: camSteady });
     for (const id of displaced) {
       const v = panSound._voices.get(id);
       assert.ok(v && v.silentSince !== null && v.bus.gain.eff === 0, `displaced voice ${id} enters _silenceVoice fade`);
     }
+    // Mid-grace transient budget: active + retiring non-comet sky voices stay bounded even before retirement
+    assert.ok(
+      panSound.ambientStats().voices.length <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+      `mid-grace pan live sky voices <= ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} (got ${panSound.ambientStats().voices.length})`,
+    );
+    assert.ok(
+      panSound.ambientStats().oscillators <= 44,
+      `mid-grace pan oscillators bounded <= 44 without comet (got ${panSound.ambientStats().oscillators})`,
+    );
     panSound.ctx.currentTime += 3;
-    panSound.update({ ...south.skyHumPayloads, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    panSound.update({ ...south.skyHumPayloads, maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES, zone: 'outdoors', sun: 0.2, camera: camSteady });
     for (const id of displaced) {
       assert.ok(!panSound._voices.has(id), `displaced voice ${id} retires after VOICE_GRACE_SEC`);
     }
     assert.ok(panSound.ambientStats().oscillators <= 32, `post-pan oscillators stay <= 32 without comet (got ${panSound.ambientStats().oscillators})`);
+
+    // Rapid 360° camera spin within the grace window: retiring sky voices are bounded to
+    // MAX_RETIRING_DUSK_SKY_VOICES (evicting oldest-silenced first), preventing a 15-voice spike
+    const spinSound = fresh();
+    const spinKeys = new Set();
+    const spinDirs = [
+      { x: -1, y: 0.2, z: -0.3 },
+      { x: 0, y: 0.2, z: 1 },
+      { x: 1, y: 0.2, z: 0.3 },
+      { x: 0.5, y: 0.4, z: -0.8 },
+      { x: -0.3, y: 0.7, z: -0.6 },
+      { x: 0.6, y: 0.2, z: 0.7 },
+    ];
+    for (const dir of spinDirs) {
+      spinSound.ctx.currentTime += 0.05; // 50 ms per pan — well inside the 1.32s grace window
+      const spun = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky,
+        sun: 0.2,
+        cameraDir: dir,
+        activeKeys: spinKeys,
+      });
+      spinSound.update({
+        ...spun.skyHumPayloads,
+        maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES,
+        zone: 'outdoors',
+        sun: 0.2,
+        camera: camSteady,
+      });
+      let retiringCount = 0;
+      for (const v of spinSound._voices.values()) {
+        if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) retiringCount++;
+      }
+      assert.ok(
+        retiringCount <= MAX_RETIRING_DUSK_SKY_VOICES,
+        `rapid spin retiring sky voices <= ${MAX_RETIRING_DUSK_SKY_VOICES} (got ${retiringCount})`,
+      );
+      assert.ok(
+        spinSound.ambientStats().voices.length <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+        `rapid spin live sky voices <= ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} (got ${spinSound.ambientStats().voices.length})`,
+      );
+      assert.ok(
+        spinSound.ambientStats().oscillators <= 44,
+        `rapid spin live oscillators <= 44 without comet (got ${spinSound.ambientStats().oscillators})`,
+      );
+    }
+
+    // Hard concurrent budget option: maxRetiringSkyVoices: 0 retires displaced voices immediately
+    spinSound.ctx.currentTime += 0.05;
+    const hardSpun = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: -1, y: 0.15, z: -0.1 },
+      activeKeys: spinKeys,
+    });
+    spinSound.update({
+      ...hardSpun.skyHumPayloads,
+      maxRetiringSkyVoices: 0,
+      zone: 'outdoors',
+      sun: 0.2,
+      camera: camSteady,
+    });
+    assert.ok(
+      spinSound.ambientStats().voices.length <= MAX_DUSK_SKY_VOICES,
+      `maxRetiringSkyVoices: 0 enforces hard live voice ceiling <= ${MAX_DUSK_SKY_VOICES} (got ${spinSound.ambientStats().voices.length})`,
+    );
+    assert.ok(
+      spinSound.ambientStats().oscillators <= 32,
+      `maxRetiringSkyVoices: 0 enforces hard live oscillator ceiling <= 32 (got ${spinSound.ambientStats().oscillators})`,
+    );
+
+    // Real THREE.js rotated/scaled nested fixture: giantGroup.lookAt/rotateZ/rotateX -> umbralGroup
+    // With camera aimed at the true world-relative moon direction [0.1984, 0.4103, -0.8901] and
+    // maxVoices: 1, umbral (score ~1.22143) must beat rift (score ~1.21074) rather than losing
+    // to naive local-sum direction [0.2874, 0.5364, -0.7935] (score ~1.20004).
+    {
+      const scene = new THREE.Scene();
+      const skyRig = new THREE.Group();
+      skyRig.position.set(250, 12, -180);
+      scene.add(skyRig);
+
+      const giantGroup = new THREE.Group();
+      giantGroup.position.set(826, 526, -1455);
+      giantGroup.lookAt(0, 0, 0);
+      giantGroup.rotateZ(0.31);
+      giantGroup.rotateX(0.19);
+      skyRig.add(giantGroup);
+
+      const umbralGroup = new THREE.Group();
+      const umbralAngle = 2.3;
+      umbralGroup.position.set(
+        Math.cos(umbralAngle) * 523,
+        Math.sin(umbralAngle) * 490,
+        Math.sin(umbralAngle) * 183,
+      );
+      giantGroup.add(umbralGroup);
+
+      // Compute true world-relative moon direction and place rift ~18.85° away so its
+      // score (~1.21074) sits strictly between naive umbral (~1.20004) and true umbral (~1.22143).
+      umbralGroup.updateWorldMatrix(true, false);
+      skyRig.updateWorldMatrix(true, false);
+      const trueMoonDir = new THREE.Vector3()
+        .setFromMatrixPosition(umbralGroup.matrixWorld)
+        .sub(new THREE.Vector3().setFromMatrixPosition(skyRig.matrixWorld))
+        .normalize();
+      assert.ok(
+        Math.abs(trueMoonDir.x - 0.1984) < 1e-3
+          && Math.abs(trueMoonDir.y - 0.4103) < 1e-3
+          && Math.abs(trueMoonDir.z - (-0.8901)) < 1e-3,
+        `THREE moon fixture matches true world-relative direction (got ${trueMoonDir.toArray().map((n) => n.toFixed(4))})`,
+      );
+
+      // Build rift direction at cos(theta) = sqrt((1.21074 - 0.022/0.035) / 0.65) from trueMoonDir
+      const targetCos = Math.sqrt((1.21074 - 0.022 / 0.035) / 0.65);
+      const targetSin = Math.sqrt(1 - targetCos * targetCos);
+      const ortho = new THREE.Vector3(0, 1, 0).cross(trueMoonDir).normalize();
+      const riftDir = trueMoonDir.clone().multiplyScalar(targetCos).addScaledVector(ortho, targetSin).normalize();
+      const riftGroup = new THREE.Group();
+      riftGroup.position.copy(riftDir).multiplyScalar(1000);
+      skyRig.add(riftGroup);
+
+      // Also verify real THREE aurora (origin group + offset mesh) and scaled nested parent
+      const auroraGroup = new THREE.Group();
+      const auroraMesh = new THREE.Mesh();
+      auroraMesh.position.set(-195, 522, -620);
+      auroraGroup.add(auroraMesh);
+      skyRig.add(auroraGroup);
+
+      const realCosmicSky = {
+        skyRig,
+        skyHums: [
+          { key: 'riftmere', humKey: 'rift', duskStart: 0.4, duskSpan: 0.3 },
+          { key: 'moonlet', humKey: 'umbral', duskStart: 0.44, duskSpan: 0.3 },
+          { key: 'aurora', humKey: 'aurora', duskStart: 0.5, duskSpan: 0.32 },
+        ],
+        riftmere: { group: riftGroup },
+        moonlet: { group: umbralGroup },
+        aurora: { group: auroraGroup, mesh: auroraMesh },
+      };
+
+      // Without explicit cameraPos (resolves skyRig from cosmicSky / scene)
+      const pickMoon = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky: realCosmicSky,
+        sun: 0.05,
+        cameraDir: trueMoonDir,
+        maxVoices: 1,
+        activeKeys: new Set(),
+      });
+      assert.deepEqual(
+        Object.keys(pickMoon.skyHumPayloads),
+        ['umbral'],
+        'rotated THREE giantGroup -> moonlet selects umbral over rift when camera aims at true moon direction',
+      );
+
+      // With explicit cameraPos (matching src/main.js) and without cosmicSky.skyRig
+      const pickMoonViaCamPos = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky: { ...realCosmicSky, skyRig: undefined },
+        sun: 0.05,
+        cameraDir: trueMoonDir,
+        cameraPos: skyRig.position,
+        maxVoices: 1,
+        activeKeys: new Set(),
+      });
+      assert.deepEqual(
+        Object.keys(pickMoonViaCamPos.skyHumPayloads),
+        ['umbral'],
+        'explicit cameraPos also selects umbral over rift for rotated THREE nested fixture',
+      );
+
+      // Looking at real THREE aurora selects aurora via mesh world position
+      const auroraDir = new THREE.Vector3(-195, 522, -620).normalize();
+      const pickAurora = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky: realCosmicSky,
+        sun: 0.05,
+        cameraDir: auroraDir,
+        cameraPos: skyRig.position,
+        maxVoices: 1,
+        activeKeys: new Set(),
+      });
+      assert.deepEqual(
+        Object.keys(pickAurora.skyHumPayloads),
+        ['aurora'],
+        'real THREE aurora selects aurora via world transform of offset mesh',
+      );
+    }
 
     // Indoor dusk (bay & airlock) and aboard: true still gate all sky voices to 20 static oscillators
     for (const opts of [{ zone: 'bay', aboard: false }, { zone: 'airlock', aboard: false }, { zone: 'outdoors', aboard: true }]) {

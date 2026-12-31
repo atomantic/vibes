@@ -933,6 +933,27 @@ export class Sound {
     }
   }
 
+  // Bounds concurrent retiring (fading-out) non-comet dusk sky voices during rapid
+  // camera pans by evicting the oldest-silenced (furthest-faded) voices first.
+  _pruneRetiringSkyVoices(limit) {
+    let retiring = 0;
+    for (const v of this._voices.values()) {
+      if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) retiring++;
+    }
+    while (retiring > limit) {
+      let oldest = null;
+      for (const v of this._voices.values()) {
+        if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) {
+          if (!oldest || v.silentSince < oldest.silentSince) oldest = v;
+        }
+      }
+      if (!oldest) break;
+      retireAmbientVoice(oldest);
+      this._voices.delete(oldest.def.id);
+      retiring--;
+    }
+  }
+
   // Live Web Audio sources: the static beds plus whichever lazy voices are
   // currently built. Used by the playthrough to bound idle DSP.
   ambientStats() {
@@ -1104,7 +1125,11 @@ export class Sound {
   }
 
   update(opts = {}) {
-    const { zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE', aboard = false, evaThrust = 0, crystal = null, paused = false } = opts;
+    const {
+      zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE',
+      aboard = false, evaThrust = 0, crystal = null, paused = false,
+      maxRetiringSkyVoices = Infinity,
+    } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
     if (this.muted || this.ctx.state !== 'running') {
       if (shuttle) this._lastLanded = shuttle.landed;
@@ -1293,6 +1318,9 @@ export class Sound {
       tuneAmbientVoice(v, x, m, now);
       const hum = isSky ? { gain: target, fade: x, active: true } : { gain: target, dist, active: true };
       this[def.hum] = def.report ? Object.assign(hum, def.report(input, m)) : hum;
+    }
+    if (Number.isFinite(maxRetiringSkyVoices)) {
+      this._pruneRetiringSkyVoices(Math.max(0, Math.floor(maxRetiringSkyVoices)));
     }
 
     // --- Orbital ambience: a low breathing star-drone that fades in with

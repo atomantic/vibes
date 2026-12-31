@@ -465,8 +465,14 @@ export function retireAmbientVoice(voice) {
   voice.gainTc = undefined;
 }
 
-// Maximum concurrent dusk sky-body shimmers (excluding the separate Ember Comet slot).
+// Maximum concurrent active dusk sky-body shimmers (excluding the separate Ember Comet slot).
 export const MAX_DUSK_SKY_VOICES = 3;
+// Maximum retiring (fading-out) dusk sky-body shimmers allowed to linger in their
+// VOICE_GRACE_SEC / 6*gainTc crossfade tail concurrently (excluding Ember Comet).
+// Steady-state outdoor dusk holds <= MAX_DUSK_SKY_VOICES (+ 1 comet); during rapid
+// 360° camera pans, total live non-comet sky voices stay bounded to
+// <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES.
+export const MAX_RETIRING_DUSK_SKY_VOICES = MAX_DUSK_SKY_VOICES;
 // Score bonus for previously active sky bodies to prevent frame-to-frame voice thrash.
 export const DUSK_SKY_HYSTERESIS = 0.08;
 const DUSK_SKY_LOOK_WEIGHT = 0.65;
@@ -479,32 +485,106 @@ const _topHumKey = new Array(MAX_DUSK_SKY_VOICES);
 const _topFade = new Array(MAX_DUSK_SKY_VOICES);
 const _topScore = new Array(MAX_DUSK_SKY_VOICES);
 const _bodyDir = { x: 0, y: 0, z: 0 };
+const _origin = { x: 0, y: 0, z: 0 };
 const _activeSkyKeys = new WeakMap();
 
-// Reads a sky body's sky-relative direction vector into `out` without allocating.
-// Handles plain `{ position }` mocks, direct `skyRig` children (`group.position`),
-// `aurora` (mesh offset inside an origin group), and nested orbiters like `moonlet`.
-function readSkyBodyDir(body, out) {
+function isFiniteVec3(v) {
+  return Boolean(v) && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
+
+// Writes a Three.js Object3D's world translation into `out` without allocating.
+function readWorldPos(node, out) {
+  if (!node || typeof node.updateWorldMatrix !== 'function') return false;
+  node.updateWorldMatrix(true, false);
+  const te = node.matrixWorld?.elements;
+  if (!te || !Number.isFinite(te[12]) || !Number.isFinite(te[13]) || !Number.isFinite(te[14])) return false;
+  out.x = te[12];
+  out.y = te[13];
+  out.z = te[14];
+  return true;
+}
+
+// Reads a sky body's world-space direction relative to `origin` (skyRig / camera)
+// into `out` without allocating. Uses Three.js world matrices when available so
+// rotated/scaled nested parents (e.g. giantGroup -> moonlet) compose accurately,
+// and falls back to parent transform composition for plain mock objects.
+function readSkyBodyDir(body, out, origin = null) {
   if (!body || typeof body !== 'object') return false;
+  const group = body.group;
+  const mesh = body.mesh;
+  const groupPos = group?.position;
+  const meshPos = mesh?.position;
+  const groupAtOrigin = !isFiniteVec3(groupPos)
+    || (groupPos.x * groupPos.x + groupPos.y * groupPos.y + groupPos.z * groupPos.z) <= 1e-6;
+  const meshNonZero = isFiniteVec3(meshPos)
+    && (meshPos.x * meshPos.x + meshPos.y * meshPos.y + meshPos.z * meshPos.z) > 1e-6;
+  const target = (mesh && groupAtOrigin && meshNonZero) ? mesh : group;
+
   let x = 0;
   let y = 0;
   let z = 0;
-  const groupPos = body.group?.position;
-  const meshPos = body.mesh?.position;
-  if (groupPos && Number.isFinite(groupPos.x) && Number.isFinite(groupPos.y) && Number.isFinite(groupPos.z)) {
-    x = groupPos.x;
-    y = groupPos.y;
-    z = groupPos.z;
-    if (x * x + y * y + z * z <= 1e-6 && meshPos && Number.isFinite(meshPos.x) && Number.isFinite(meshPos.y) && Number.isFinite(meshPos.z)) {
+  if (target && typeof target.updateWorldMatrix === 'function' && target.matrixWorld?.elements) {
+    target.updateWorldMatrix(true, false);
+    const te = target.matrixWorld.elements;
+    if (!Number.isFinite(te[12]) || !Number.isFinite(te[13]) || !Number.isFinite(te[14])) return false;
+    x = te[12];
+    y = te[13];
+    z = te[14];
+    if (origin) {
+      x -= origin.x;
+      y -= origin.y;
+      z -= origin.z;
+    } else {
+      // Walk to the root; in scene -> skyRig -> ... -> target, topChild is skyRig.
+      let root = target;
+      let topChild = null;
+      while (root.parent) {
+        topChild = root;
+        root = root.parent;
+      }
+      if (topChild && topChild !== target && (root.isScene || !isFiniteVec3(root.position))) {
+        const oe = topChild.matrixWorld?.elements;
+        if (oe && Number.isFinite(oe[12]) && Number.isFinite(oe[13]) && Number.isFinite(oe[14])) {
+          x -= oe[12];
+          y -= oe[13];
+          z -= oe[14];
+        }
+      }
+    }
+  } else if (group && isFiniteVec3(groupPos)) {
+    if (groupAtOrigin && meshNonZero) {
       x = meshPos.x;
       y = meshPos.y;
       z = meshPos.z;
+    } else {
+      x = groupPos.x;
+      y = groupPos.y;
+      z = groupPos.z;
     }
-    // Accumulate intermediate parents (e.g. moonlet -> giantGroup), stopping before
+    // Compose intermediate parents (e.g. moonlet -> giantGroup), stopping before
     // skyRig (whose parent is scene, with scene.parent === null).
-    for (let p = body.group.parent; p && p.parent && p.parent.parent; p = p.parent) {
+    for (let p = group.parent; p && p.parent && p.parent.parent; p = p.parent) {
+      const ps = p.scale;
+      if (isFiniteVec3(ps)) {
+        x *= ps.x;
+        y *= ps.y;
+        z *= ps.z;
+      }
+      const pq = p.quaternion;
+      if (pq && Number.isFinite(pq.x) && Number.isFinite(pq.y) && Number.isFinite(pq.z) && Number.isFinite(pq.w)) {
+        const qx = pq.x;
+        const qy = pq.y;
+        const qz = pq.z;
+        const qw = pq.w;
+        const tx = 2 * (qy * z - qz * y);
+        const ty = 2 * (qz * x - qx * z);
+        const tz = 2 * (qx * y - qy * x);
+        x += qw * tx + (qy * tz - qz * ty);
+        y += qw * ty + (qz * tx - qx * tz);
+        z += qw * tz + (qx * ty - qy * tx);
+      }
       const pp = p.position;
-      if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.y) && Number.isFinite(pp.z)) {
+      if (isFiniteVec3(pp)) {
         x += pp.x;
         y += pp.y;
         z += pp.z;
@@ -512,7 +592,7 @@ function readSkyBodyDir(body, out) {
     }
   } else {
     const pos = body.position ?? meshPos ?? body;
-    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return false;
+    if (!isFiniteVec3(pos)) return false;
     x = pos.x;
     y = pos.y;
     z = pos.z;
@@ -539,6 +619,7 @@ export function buildDuskSkyPayloads({
   cosmicSky = null,
   sun = 1,
   cameraDir = null,
+  cameraPos = null,
   maxVoices = MAX_DUSK_SKY_VOICES,
   activeKeys = null,
 } = {}) {
@@ -583,6 +664,18 @@ export function buildDuskSkyPayloads({
     }
   }
 
+  let origin = null;
+  if (hasCam) {
+    if (isFiniteVec3(cameraPos)) {
+      _origin.x = cameraPos.x;
+      _origin.y = cameraPos.y;
+      _origin.z = cameraPos.z;
+      origin = _origin;
+    } else if (cosmicSky.skyRig && readWorldPos(cosmicSky.skyRig, _origin)) {
+      origin = _origin;
+    }
+  }
+
   let count = 0;
   for (let i = 0; i < cosmicSky.skyHums.length; i++) {
     const { key, humKey, duskStart, duskSpan } = cosmicSky.skyHums[i];
@@ -593,7 +686,7 @@ export function buildDuskSkyPayloads({
 
     const level = SKY_SHIMMER_LEVEL.get(humKey) ?? 0.024;
     let score = fade * (level / SKY_SHIMMER_MAX_LEVEL);
-    if (hasCam && readSkyBodyDir(body, _bodyDir)) {
+    if (hasCam && readSkyBodyDir(body, _bodyDir, origin)) {
       const dot = _bodyDir.x * cx + _bodyDir.y * cy + _bodyDir.z * cz;
       if (dot > 0) score += DUSK_SKY_LOOK_WEIGHT * fade * dot * dot;
     }

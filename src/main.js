@@ -9,7 +9,7 @@ import {
   setLoadingProgress, finishLoadingOverlay,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
-import { LANDMARK_HUM_DEFS, buildDuskSkyPayloads } from './ambientVoices.js';
+import { LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads } from './ambientVoices.js';
 import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
 import { MissionManager, CHAPTERS, buildTitleSummary } from './missions.js';
@@ -7474,9 +7474,11 @@ function loop(now) {
       cosmicSky: life?.cosmicSky,
       sun: sunNow(),
       cameraDir: camera.getWorldDirection(_camFwd),
+      cameraPos: camera.position,
     });
     sound.update({
       ...skyHumPayloads,
+      maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES,
       zone: controls.zone,
       camera,
       rover,
