@@ -88,16 +88,35 @@ const { CUES } = await import('../src/cues.js');
 const { FRAMES } = await import('../src/armory.js');
 
 const camera = { position: { y: 2 }, matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } };
-const fresh = () => {
-  const s = new Sound();
-  s.unlock();
-  return s;
-};
 const everything = (active) => {
   const o = {};
   for (const d of SKY_SHIMMER_DEFS) o[d.id] = { active, fade: 0.8 };
   for (const d of LANDMARK_HUM_DEFS) o[d.id] = { active, x: 1, y: 2, z: 3, dist: 6, swell: 0.5, res: 0.7 };
   return o;
+};
+
+// Before post-gesture audio tables finish loading, Sound declares every
+// ambient telemetry field synchronously and play()/update() remain safe no-ops
+// for deferred tables while static beds still initialize synchronously.
+{
+  const pre = new Sound();
+  for (const d of AMBIENT_VOICE_DEFS) {
+    assert.ok(d.hum in pre, `${d.hum} is declared synchronously on Sound before unlock`);
+    assert.equal(pre[d.hum], null, `${d.hum} starts null before unlock`);
+  }
+  pre.unlock();
+  assert.equal(pre.unlocked, true, 'unlock() initializes Web Audio synchronously');
+  assert.ok(pre._nodes, '_init() builds static beds synchronously on unlock()');
+  pre.play('door', { at: { x: 1, y: 2, z: 3 }, gain: 0.7 });
+  pre.update({ zone: 'outdoors', camera, ...everything(true) });
+  assert.deepEqual(pre.ambientStats().voices, [], 'update() before deferred tables load stays safe with no lazy voices');
+  await pre.ensureTablesLoaded();
+}
+
+const fresh = () => {
+  const s = new Sound();
+  s.unlock();
+  return s;
 };
 
 // A positioned recorded cue retires its source, gain and HRTF panner together.

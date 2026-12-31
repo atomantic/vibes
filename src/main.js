@@ -1,18 +1,11 @@
 import * as THREE from 'three';
 import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
-  ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-  isSkyRouteHash, SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
-} from './worldData.js';
-import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
-  setLoadingProgress, finishLoadingOverlay,
+  setLoadingProgress, finishLoadingOverlay, isSkyRouteHash,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
-import { LANDMARK_HUM_DEFS, buildDuskSkyPayloads } from './ambientVoices.js';
-import { Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup } from './codex.js';
 import { storage, STORAGE_STATES } from './storage.js';
-import { MissionManager, CHAPTERS, buildTitleSummary } from './missions.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { isTouch, keyText } from './touchText.js';
@@ -20,12 +13,12 @@ import { keepOffline } from './offline.js';
 import { ActionLock } from './actionLock.js';
 import { createPositionRestoreGate, createPoseSaveCache } from './positionRestore.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
-import { runStagedExteriorMount, runStagedSurfaceWorldMount } from './stagedMount.js';
 
 // This module ran, so the startup guard in index.html steps aside; the error handlers below take over.
 window.removeEventListener('error', window.__solistationStartupGuard, true);
 
-// Expedition-only module bindings populated on demand by ensureExpeditionReady().
+// Expedition-only module bindings populated on demand by ensureExpeditionReady()
+// (and codex/missions bindings also populated on demand by ensureCodexHydrated()).
 let Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR;
 let Intro, Dawn, Comms, Companion, Crew;
 let WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN;
@@ -37,6 +30,15 @@ let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
 let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
 let unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
+let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
+let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD;
+let LANDMARK_HUM_DEFS, buildDuskSkyPayloads;
+let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
+let MissionManager, CHAPTERS, buildTitleSummary;
+let LANDMARK_HUM_RANGE = {};
+let _orbitCenterFallback = null;
+let EVA_BAY_SPOT = null;
+let CAMPAIGN = [];
 let expeditionModulesLoaded = false;
 let expeditionBuildState = 'idle'; // 'idle' | 'loading' | 'building' | 'ready' | 'failed'
 let expeditionBuildError = null;
@@ -88,8 +90,6 @@ const STATION_LIGHT_RANGE = 160; // metres from the bay, across or up, at which 
 const ABOARD_AT = 2000;
 const SAVE_MAX_RADIUS = 1500; // saved surface positions farther from the origin are rejected
 const FADE_DUR = 0.45;
-// A landmark hum is gathered only inside its voice's audible range.
-const LANDMARK_HUM_RANGE = Object.fromEntries(LANDMARK_HUM_DEFS.map((d) => [d.id, d.range]));
 
 let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, space, starship, orbitBackdrop, post, controls, ui, sound;
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
@@ -203,6 +203,7 @@ let arcadeCam = null; // { pos, look } while seated at an in-station arcade cabi
 let saveAcc = 0;
 const savedPoseCache = createPoseSaveCache();
 let saveClearedExternally = false; // another tab erased the expedition: see codex.onReload and build()'s storage listener
+const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight;
@@ -1020,7 +1021,6 @@ function callLeviathan() {
   return true;
 }
 
-const _orbitCenterFallback = new THREE.Vector3(ORBIT.x, ORBIT.y + 0.5, ORBIT.z + 2.0);
 function drawMap() {
   if (!ui.mapModal || ui.mapModal.hidden || ui.mapMode === 'galaxy') return;
   if (!worldMap) {
@@ -1493,6 +1493,7 @@ function loadPosition(d = readSavedPosition()) {
 }
 
 function titleSummary() {
+  if (!codex || !missions || !buildTitleSummary) return null;
   return buildTitleSummary({ codex, missions, storage, saveKey: SAVE_KEY });
 }
 
@@ -2123,6 +2124,7 @@ const exteriorLoader = createModuleLoader(
     import('./vehicles.js'),
     import('./speeder.js'),
     import('./encounters.js'),
+    import('./stagedMount.js'),
   ]).then(([
     { Meadow },
     { Deposits },
@@ -2138,6 +2140,7 @@ const exteriorLoader = createModuleLoader(
     { Rover, Shuttle },
     { buildSpeeder, SpeederBike },
     { FrontierEncounters },
+    { runStagedExteriorMount },
   ]) => {
     runStagedExteriorMount({
       scene,
@@ -2549,6 +2552,7 @@ const surfaceWorldLoader = createModuleLoader(
       { buildShip },
       { buildRover },
       { GravOrbSystem, RoverCircuit, HarmonicFinale, HarmonicSynth, EchoShardSystem },
+      { runStagedSurfaceWorldMount },
     ] = await Promise.all([
       import('./outside.js'),
       import('./field.js'),
@@ -2556,6 +2560,7 @@ const surfaceWorldLoader = createModuleLoader(
       import('./ship.js'),
       import('./rover.js'),
       import('./toys.js'),
+      import('./stagedMount.js'),
     ]);
     if (faulted) return null;
     const prevGroundHeight = groundHeight;
@@ -2818,6 +2823,105 @@ function ensureSurfaceWorld() {
   return surfaceWorldLoader();
 }
 
+function hasStoredExpeditionSave() {
+  if (speedrunActive) return false;
+  const codexRaw = storage.getItem(CODEX_KEY);
+  if (codexRaw.ok && codexRaw.value) return true;
+  const posRaw = storage.getItem(SAVE_KEY);
+  if (posRaw.ok && posRaw.value) return true;
+  return false;
+}
+
+function hasProvisionalExpeditionSave() {
+  if (speedrunActive) return false;
+  const posRaw = storage.getItem(SAVE_KEY);
+  if (posRaw.ok && posRaw.value) return true;
+  const codexRaw = storage.getItem(CODEX_KEY);
+  if (!codexRaw.ok || !codexRaw.value) return false;
+  try {
+    const d = JSON.parse(codexRaw.value);
+    if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+    const zones = Array.isArray(d.zones) ? d.zones : [];
+    if (zones.length > 1 || zones.some((z) => z !== 'bay' && z !== 'cryo')) return true;
+    for (const key of ['crystals', 'logs', 'milestones', 'roosts', 'songs', 'hullNodes', 'echoShards', 'resonance', 'gear', 'dispatches', 'visitedSystems', 'skills']) {
+      if (Array.isArray(d[key]) && d[key].length > 0) return true;
+    }
+    return Boolean(d.finaleCompleted || d.wreckSalvaged || d.pack || d.armory);
+  } catch {
+    return false;
+  }
+}
+
+function initCodexAndMissions() {
+  if (codex && missions) return;
+  codex = new Codex({ persist: !speedrunActive });
+  missions = new MissionManager(codex, {
+    onChapterComplete: (ch, state, completed) => {
+      if (!expeditionReady) return;
+      const last = completed[completed.length - 1];
+      if (ch !== last) return;
+      sound?.play('chapterComplete', { gain: 0.85 });
+      if (!state.allDone) {
+        const first = completed[0];
+        const heading = first === last ? `CHAPTER ${ch.num}` : `CHAPTERS ${first.num}–${last.num}`;
+        openChapter(state.active, `${heading} COMPLETE · UP NEXT`);
+      }
+    },
+    onFinaleReady: () => {
+      if (!expeditionReady) return;
+      ui?.showToast('FINALE UNLOCKED', 'Head to the Shearwater Bridge Astrogation Table to initiate Harmonic Dawn!', 'amber');
+    },
+  });
+  codex.onNotify = (kicker, body) => {
+    const isMilestone = kicker.includes('MILESTONE');
+    // Milestone toasts are surveys' biggest rewards — give them their own fanfare
+    // rather than falling back to silence (chapters get chapterComplete separately).
+    if (isMilestone) sound?.play('milestone', { gain: 0.85 });
+    ui?.showToast(kicker, body, isMilestone ? 'amber' : 'default');
+  };
+  codex.onChange = () => refreshProgress();
+  // Another tab rewrote or erased the codex (Codex.reload ran): adopt its
+  // chapters and world state silently (syncWorldFromCodex) and refresh the
+  // title's Continue summary; onChange then refreshes the HUD and Codex panel.
+  // An erase means a new expedition began elsewhere: removing an already absent
+  // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
+  codex.onReload = ({ erased }) => {
+    if (erased && !speedrunActive) {
+      saveClearedExternally = true;
+      savedPoseCache.clear();
+      beginPendingAction();
+      expeditionGen++;
+    }
+    if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
+    kitHud?.clearPackUndo?.();
+    syncWorldFromCodex();
+    screenMgr?.markAllDirty();
+    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
+  };
+}
+
+const codexLoader = createModuleLoader(
+  () => (codex && missions && validateCodexBackup ? { codex, missions } : null),
+  async () => {
+    if (!Codex || !MissionManager || !validateCodexBackup || !buildTitleSummary) {
+      const [codexMod, missionsMod] = await Promise.all([
+        import('./codex.js'),
+        import('./missions.js'),
+      ]);
+      ({
+        Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
+      } = codexMod);
+      ({ MissionManager, CHAPTERS, buildTitleSummary } = missionsMod);
+      CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
+    }
+    initCodexAndMissions();
+    return { codex, missions };
+  },
+);
+function ensureCodexHydrated() {
+  return codexLoader();
+}
+
 async function loadExpeditionModules() {
   if (expeditionModulesLoaded) return;
   const mod = await import('./expeditionModules.js');
@@ -2833,7 +2937,18 @@ async function loadExpeditionModules() {
     Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
     unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
+    ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
+    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
+    LANDMARK_HUM_DEFS, buildDuskSkyPayloads,
+    Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
+    MissionManager, CHAPTERS, buildTitleSummary,
   } = mod);
+  // A landmark hum is gathered only inside its voice's audible range.
+  LANDMARK_HUM_RANGE = Object.fromEntries(LANDMARK_HUM_DEFS.map((d) => [d.id, d.range]));
+  _orbitCenterFallback = new THREE.Vector3(ORBIT.x, ORBIT.y + 0.5, ORBIT.z + 2.0);
+  EVA_BAY_SPOT = new THREE.Vector3(ORBIT.x + 8.6, ORBIT.y + DECK.lower, ORBIT.z + 2.7);
+  CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
+  initCodexAndMissions();
   expeditionModulesLoaded = true;
 }
 
@@ -3062,11 +3177,12 @@ function resetExpedition() {
   interactables?.clearSignals();
   navPingedUntil = 0;
   if (controls) controls.echoTime = 0;
-  codex.reset();
+  if (codex) codex.reset();
+  else if (!speedrunActive) storage.removeItem('solistation-codex-v1');
   savedPoseCache.clear();
   kitHud?.clearPackUndo?.();
   if (crew) wakeCrew();
-  missions.reset();
+  missions?.reset();
   finale?.reset();
   sound?.setFinale?.(false);
   starship?.setHarmonicDawn(false);
@@ -3127,7 +3243,6 @@ function resetExpedition() {
 }
 
 // --- spacewalk
-const EVA_BAY_SPOT = new THREE.Vector3(ORBIT.x + 8.6, ORBIT.y + DECK.lower, ORBIT.z + 2.7);
 function beginEva() {
   if (fade || controls.mode !== 'walk') return;
   const startGen = expeditionGen;
@@ -4107,8 +4222,6 @@ function syncSkills() {
   ui.renderHub(codex, { pack });
 }
 
-const CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
-
 // PIP-1 introduces the next task, unless the expedition is only being set up.
 function taskChanged(was) {
   if (!expeditionReady || !pip) return;
@@ -4773,6 +4886,8 @@ function registerSurfaceInteractables({
 
 async function buildExpeditionWorld() {
   if (expeditionReady || faulted) return;
+  initCodexAndMissions();
+  sound?.registerZones(ZONES);
   ui = new UI(settings, {
     onChange: (k, v) => {
       if (fade && k === 'mode') {
@@ -5637,24 +5752,6 @@ async function buildExpeditionWorld() {
 
 async function build() {
   if (!speedrunActive) storage.probe();
-  codex = new Codex({ persist: !speedrunActive });
-  missions = new MissionManager(codex, {
-    onChapterComplete: (ch, state, completed) => {
-      if (!expeditionReady) return;
-      const last = completed[completed.length - 1];
-      if (ch !== last) return;
-      sound?.play('chapterComplete', { gain: 0.85 });
-      if (!state.allDone) {
-        const first = completed[0];
-        const heading = first === last ? `CHAPTER ${ch.num}` : `CHAPTERS ${first.num}–${last.num}`;
-        openChapter(state.active, `${heading} COMPLETE · UP NEXT`);
-      }
-    },
-    onFinaleReady: () => {
-      if (!expeditionReady) return;
-      ui?.showToast('FINALE UNLOCKED', 'Head to the Shearwater Bridge Astrogation Table to initiate Harmonic Dawn!', 'amber');
-    },
-  });
 
   menu = new Menu({
     onStart: startExpedition,
@@ -5667,20 +5764,24 @@ async function build() {
       menu.updateTitleSave(titleSummary());
     },
     onRestoreCorruptSave: (raw, opts) => {
-      const res = storage.restoreCorrupt(raw, { ...opts, validate: validateCodexBackup });
-      if (!res.ok) {
-        if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
-          codex.reload();
-          menu.setStorageStatus(storage.status);
-          menu.updateTitleSave(titleSummary());
+      const run = () => {
+        const res = storage.restoreCorrupt(raw, { ...opts, validate: validateCodexBackup });
+        if (!res.ok) {
+          if (res.error === 'stale-quarantine' || res.error === 'not-corrupt') {
+            codex.reload();
+            menu.setStorageStatus(storage.status);
+            menu.updateTitleSave(titleSummary());
+          }
+          return res;
         }
+        codex.reload();
+        savedPoseCache.clear();
+        menu.setStorageStatus(storage.status);
+        menu.updateTitleSave(titleSummary());
         return res;
-      }
-      codex.reload();
-      savedPoseCache.clear();
-      menu.setStorageStatus(storage.status);
-      menu.updateTitleSave(titleSummary());
-      return res;
+      };
+      if (codex && missions && validateCodexBackup) return run();
+      return ensureCodexHydrated().then(run);
     },
     onMap: () => { menu.showPause(false); ui?.openMap(); },
     onSynth: () => { menu.showPause(false); ui?.toggleSynth(true); },
@@ -5707,32 +5808,16 @@ async function build() {
   });
   menu.setStorageStatus(storage.status);
 
-  codex.onNotify = (kicker, body) => {
-    const isMilestone = kicker.includes('MILESTONE');
-    // Milestone toasts are surveys' biggest rewards — give them their own fanfare
-    // rather than falling back to silence (chapters get chapterComplete separately).
-    if (isMilestone) sound?.play('milestone', { gain: 0.85 });
-    ui?.showToast(kicker, body, isMilestone ? 'amber' : 'default');
-  };
-  codex.onChange = () => refreshProgress();
-  // Another tab rewrote or erased the codex (Codex.reload ran): adopt its
-  // chapters and world state silently (syncWorldFromCodex) and refresh the
-  // title's Continue summary; onChange then refreshes the HUD and Codex panel.
-  // An erase means a new expedition began elsewhere: removing an already absent
-  // SAVE_KEY fires no storage event, so stop saving this tab's stale spot here too.
-  codex.onReload = ({ erased }) => {
-    if (erased && !speedrunActive) {
-      saveClearedExternally = true;
-      savedPoseCache.clear();
-      beginPendingAction();
-      expeditionGen++;
+  // Only load codex.js and missions.js at boot when saved data already exists
+  // in localStorage; first-time Title Screen and Sky Run visits skip them.
+  if (hasStoredExpeditionSave()) {
+    try {
+      await ensureCodexHydrated();
+      menu.setStorageStatus(storage.status);
+    } catch (err) {
+      console.warn('Deferred codex load failed:', err);
     }
-    if (erased && codex.pinnedWaypoint?.startsWith('trail:')) codex.pinnedWaypoint = null;
-    kitHud?.clearPackUndo?.();
-    syncWorldFromCodex();
-    screenMgr?.markAllDirty();
-    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
-  };
+  }
 
   progress(0.05, 'Warming up the renderer…');
   await nextFrame();
@@ -5751,7 +5836,6 @@ async function build() {
   sound = new Sound();
   sound.setUnavailableHandler(onAudioUnavailable);
   if (!window.AudioContext) sound.unlock();
-  sound.registerZones(ZONES);
   sound.setVolume(settings.volume);
   sound.setMusic(settings.music);
   sound.setLevel('musicLevel', settings.musicLevel);
@@ -5818,17 +5902,41 @@ async function build() {
   gamepad.deadzone = settings.deadzone;
   gamepad.vibration = settings.vibration;
 
-  // Another tab erased the saved spot (New expedition / Reset all): do not write
-  // this tab's stale coordinates back on hide or close. Input here clears it.
+  // Another tab created, updated, or erased the saved expedition or spot:
+  // keep Title Screen Continue controls accurate (hydrating codex on demand if
+  // this tab booted with no save), and do not write stale coordinates back on hide.
+  let storageSyncGen = 0;
   window.addEventListener('storage', (e) => {
-    if (speedrunActive || (e.key !== SAVE_KEY && e.key !== null)) return;
-    savedPoseCache.clear();
-    if (e.newValue === null) {
-      saveClearedExternally = true;
-      beginPendingAction();
-      expeditionGen++;
+    if (speedrunActive || (e.key !== SAVE_KEY && e.key !== CODEX_KEY && e.key !== null)) return;
+    const syncGen = ++storageSyncGen;
+    if (e.key === SAVE_KEY || e.key === null) {
+      savedPoseCache.clear();
+      if (e.newValue === null) {
+        saveClearedExternally = true;
+        beginPendingAction();
+        expeditionGen++;
+      }
     }
-    if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
+    if (!codex) {
+      if (e.newValue !== null || hasStoredExpeditionSave()) {
+        if (menu?.titleOpen && hasProvisionalExpeditionSave() && menu.continueBtn) {
+          menu.continueBtn.hidden = false;
+        }
+        void ensureCodexHydrated().then(() => {
+          if (syncGen !== storageSyncGen) return;
+          menu?.setStorageStatus(storage.status);
+          if (menu?.titleOpen && !menu._launchBusy && !menu._launchError) {
+            menu.updateTitleSave(titleSummary());
+          }
+        }).catch(() => {});
+      } else if (menu?.titleOpen) {
+        menu.updateTitleSave(null);
+      }
+      return;
+    }
+    if ((e.key === SAVE_KEY || e.key === null) && menu?.titleOpen) {
+      menu.updateTitleSave(titleSummary());
+    }
   });
   const resumeSaving = () => { saveClearedExternally = false; };
   window.addEventListener('keydown', resumeSaving, true);
@@ -5912,11 +6020,12 @@ async function build() {
       get comms() { return comms; },
       get pip() { return pip; },
       get crew() { return crew; },
-      wakeCrew, sound, codex,
+      wakeCrew, sound,
+      get codex() { return codex; },
       get screens() { return screens; },
       get interactables() { return interactables; },
       get life() { return life; },
-      missions,
+      get missions() { return missions; },
       get pack() { return pack; },
       get playerRig() { return playerRig; },
       get kitHud() { return kitHud; },
@@ -5937,7 +6046,7 @@ async function build() {
       capturePhoto, getPhotoCount: () => photoCount, resetExpedition,
       runSpeedrun: async (opts = {}) => {
         speedrunActive = true;
-        codex.persist = false;
+        if (codex) codex.persist = false;
         await ensureAllSubsystems();
         if (baseBuild) baseBuild.persist = false;
         const m = await import('./speedrun.js');

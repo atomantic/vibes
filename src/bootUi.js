@@ -168,3 +168,6 @@ export function finishLoadingOverlay() {
   el.classList.add('done');
   setTimeout(() => el.remove(), 800);
 }
+
+// Sky Run URL hash matcher (also exported from src/worldData.js for compatibility).
+export const isSkyRouteHash = (hash) => /^#\/sky(?:\/([^/?#]*))?\/?$/.test(hash);

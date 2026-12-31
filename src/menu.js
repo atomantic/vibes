@@ -4,8 +4,25 @@
 
 import { FOCUSABLE, isVisible, trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
-import { getGroupedMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
+
+let controlsRegistryMod = null;
+let controlsRegistryPromise = null;
+
+function loadControlsRegistry() {
+  if (controlsRegistryMod) return Promise.resolve(controlsRegistryMod);
+  if (!controlsRegistryPromise) {
+    controlsRegistryPromise = import('./controlsRegistry.js').then((mod) => {
+      controlsRegistryMod = mod;
+      controlsRegistryPromise = null;
+      return mod;
+    }).catch((err) => {
+      controlsRegistryPromise = null;
+      throw err;
+    });
+  }
+  return controlsRegistryPromise;
+}
 
 const STORAGE_BADGES = {
   [STORAGE_STATES.OK]: 'LOCAL SAVE',
@@ -57,10 +74,11 @@ export class Menu {
     this._copyAttempt = 0;
     this._downloadTimer = 0;
     this._recoveryGen = 0;
+    this._restoreAttemptId = 0;
     this._recoveryStatusOwner = null;
     this._recoveryStatusRev = 0;
     this._lastQuarantineGen = storage.quarantineGen;
-    this._renderControlsTable();
+    this._controlsRendered = false;
     this.setStorageStatus(storage.status);
 
     const on = (id, fn) => $(id)?.addEventListener('click', fn);
@@ -126,6 +144,7 @@ export class Menu {
       this._resetRecoveryConfirmation();
       this._resetCopyFeedback();
       this._bumpRecoveryGen();
+      this._restoreAttemptId += 1;
       this._setPasteRecoveryOpen(false);
       this._setRecoveryStatus('');
       handlers.onClearCorruptSave?.();
@@ -204,9 +223,21 @@ export class Menu {
     }
   }
 
+  _ensureControlsTable() {
+    if (controlsRegistryMod) {
+      this._renderControlsTable();
+      return Promise.resolve(controlsRegistryMod);
+    }
+    return loadControlsRegistry().then((mod) => {
+      this._renderControlsTable();
+      return mod;
+    });
+  }
+
   _renderControlsTable() {
+    if (!controlsRegistryMod) return;
     const padCol = this._padProfile === 'playstation' ? 'PS5 DualSense' : this._padProfile === 'nintendo' ? 'Nintendo Pad' : 'Gamepad';
-    const groups = getGroupedMenuControlRows(this._padProfile);
+    const groups = controlsRegistryMod.getGroupedMenuControlRows(this._padProfile);
     const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const formatKbdSeg = (seg) => {
       const m = seg.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
@@ -281,13 +312,20 @@ export class Menu {
       if (!el) continue;
       el.innerHTML = `<table><colgroup><col class="ctl-col-action"><col class="ctl-col-primary"><col class="ctl-col-pad"></colgroup><thead><tr><th scope="col">Action</th><th scope="col">${primaryCol}</th><th scope="col">${padCol}</th></tr></thead><tbody>${sections}</tbody></table>`;
     }
+    this._controlsRendered = true;
     this._syncTitleControlsFade?.();
     this._syncPauseControlsFade?.();
   }
 
   setPadProfile(profile, name = '') {
     this._padProfile = profile || 'xbox';
-    this._renderControlsTable();
+    const controlsOpen = Boolean(
+      this.titleEl?.classList?.contains('show-controls')
+      || this.pauseEl?.classList?.contains('show-controls')
+    );
+    if (this._controlsRendered || controlsOpen) {
+      void this._ensureControlsTable().catch(() => {});
+    }
     const badge = document.getElementById('titlePadBadge');
     if (badge) {
       if (name) {
@@ -307,6 +345,7 @@ export class Menu {
     const opener = document.getElementById('titleHow');
     opener?.setAttribute('aria-expanded', on);
     if (on) {
+      void this._ensureControlsTable?.().catch(() => {});
       this.titleEl.scrollTop = 0;
       if (this._titleControlsEl) this._titleControlsEl.scrollTop = 0;
       (this._titleControlsEl || document.getElementById('titleClose'))?.focus({ preventScroll: true });
@@ -357,6 +396,7 @@ export class Menu {
     const opener = document.getElementById('pauseControlsBtn');
     opener?.setAttribute('aria-expanded', on);
     if (on) {
+      void this._ensureControlsTable?.().catch(() => {});
       this.pauseEl.scrollTop = 0;
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
       (this._pauseControlsEl || document.getElementById('pauseControlsBack'))?.focus({ preventScroll: true });
@@ -392,6 +432,7 @@ export class Menu {
   showTitle(save) {
     if (!this.titleEl) return;
     this._bumpRecoveryGen();
+    this._restoreAttemptId += 1;
     this._launchBusy = false;
     this._savedTitleStatus = null;
     this._renderSave(save);
@@ -667,23 +708,44 @@ export class Menu {
   }
 
   _restoreCorruptBackup(rawText, opts) {
+    const expectedRaw = opts?.expectedRaw !== undefined ? opts.expectedRaw : storage.corruptBackup;
+    const expectedGen = opts?.expectedGen !== undefined ? opts.expectedGen : storage.quarantineGen;
+    const restoreOpts = { ...opts, expectedRaw, expectedGen };
     this._bumpRecoveryGen();
-    const res = this.handlers.onRestoreCorruptSave
-      ? this.handlers.onRestoreCorruptSave(rawText, opts)
-      : storage.restoreCorrupt(rawText, opts);
-    if (!res?.ok) {
-      if (storage.writeLocked && this.recoveryBanner && !this.recoveryBanner.hidden) {
-        this._setRecoveryStatus(res?.message || 'Save data could not be restored.', 'restore');
+    const attemptId = ++this._restoreAttemptId;
+    const applyResult = (res, isAsync) => {
+      if (isAsync && attemptId !== this._restoreAttemptId) {
+        return { ok: false, stale: true, error: 'stale-restore', message: null };
+      }
+      if (!res?.ok) {
+        if (
+          storage.writeLocked
+          && this.recoveryBanner
+          && !this.recoveryBanner.hidden
+          && (!isAsync || (storage.quarantineGen === expectedGen && storage.corruptBackup === expectedRaw && this.titleOpen))
+        ) {
+          this._setRecoveryStatus(res?.message || 'Save data could not be restored.', 'restore');
+        }
+        return res;
+      }
+      if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
+      this._setPasteRecoveryOpen(false);
+      this._setRecoveryStatus('');
+      if (this.titleOpen) {
+        (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
       }
       return res;
+    };
+    const res = this.handlers.onRestoreCorruptSave
+      ? this.handlers.onRestoreCorruptSave(rawText, restoreOpts)
+      : storage.restoreCorrupt(rawText, restoreOpts);
+    if (res && typeof res.then === 'function') {
+      return res.then(
+        (resolved) => applyResult(resolved, true),
+        () => applyResult({ ok: false, error: 'restore-failed', message: 'Save data could not be restored.' }, true),
+      );
     }
-    if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
-    this._setPasteRecoveryOpen(false);
-    this._setRecoveryStatus('');
-    if (this.titleOpen) {
-      (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
-    }
-    return res;
+    return applyResult(res, false);
   }
 
   // Another tab changed the stored expedition while the title is open: redraw
@@ -732,6 +794,7 @@ export class Menu {
   hideTitle() {
     if (!this.titleOpen) return;
     this._bumpRecoveryGen();
+    this._restoreAttemptId += 1;
     this._launchError = '';
     this.titleStatus?.classList?.remove('launch-error');
     this.titleEl.hidden = true;

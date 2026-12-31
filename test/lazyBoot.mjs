@@ -139,6 +139,19 @@ function collectStaticGraph(entryRel) {
     'src/sunShadow.js',
     'src/player.js',
     'src/kitHud.js',
+    // Deferred post-gesture audio, codex/campaign, world data, staged mount, and controls registry
+    'src/cues.js',
+    'src/ambientVoices.js',
+    'src/codex.js',
+    'src/missions.js',
+    'src/landmarks.js',
+    'src/inventory.js',
+    'src/skills.js',
+    'src/armory.js',
+    'src/circuitMedal.js',
+    'src/worldData.js',
+    'src/stagedMount.js',
+    'src/controlsRegistry.js',
   ];
   const leaked = mustBeDeferred.filter((m) => graph.has(m));
   assert.deepEqual(
@@ -147,9 +160,39 @@ function collectStaticGraph(entryRel) {
     `Deferred modules leaked into static import graph of src/main.js: ${leaked.join(', ')}`,
   );
   assert.ok(
-    graph.size <= 30,
-    `Expected trimmed title-first static local boot graph <= 30 files, got ${graph.size}`,
+    graph.size <= 18,
+    `Expected trimmed title-first static local boot graph <= 18 files, got ${graph.size}`,
   );
+  assert.equal(
+    graph.size,
+    16,
+    `Expected exactly 16 static local src/ modules in boot graph, got ${graph.size}: ${[...graph].sort().join(', ')}`,
+  );
+  // Verify maximum static import depth from src/main.js is <= 2.
+  const depths = new Map([['src/main.js', 0]]);
+  const depthQueue = [resolve(ROOT, 'src/main.js')];
+  while (depthQueue.length) {
+    const file = depthQueue.shift();
+    const rel = file.slice(ROOT.length + 1).replace(/\\/g, '/');
+    const d = depths.get(rel);
+    let src;
+    try { src = readFileSync(file, 'utf8'); } catch { continue; }
+    for (const re of [STATIC_IMPORT_RE, STATIC_REEXPORT_RE]) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(src))) {
+        const next = resolve(dirname(file), m[1]);
+        if (!next.startsWith(ROOT)) continue;
+        const nextRel = next.slice(ROOT.length + 1).replace(/\\/g, '/');
+        if (!depths.has(nextRel)) {
+          depths.set(nextRel, d + 1);
+          depthQueue.push(next);
+        }
+      }
+    }
+  }
+  const maxDepth = Math.max(...depths.values());
+  assert.ok(maxDepth <= 2, `Expected max static boot import depth <= 2, got ${maxDepth}`);
   const expeditionGraph = collectStaticGraph('src/expeditionModules.js');
   for (const rel of [
     'src/outside.js',
@@ -193,7 +236,12 @@ function collectStaticGraph(entryRel) {
   ]) {
     assert.ok(preloadHrefs.includes(expected), `Expected title-first modulepreload to include ${expected}`);
   }
-  for (const excluded of ['./src/expeditionModules.js', './src/outside.js', './src/ui.js', './src/room.js', './src/ship.js']) {
+  for (const excluded of [
+    './src/expeditionModules.js', './src/outside.js', './src/ui.js', './src/room.js', './src/ship.js',
+    './src/cues.js', './src/ambientVoices.js', './src/codex.js', './src/missions.js',
+    './src/landmarks.js', './src/inventory.js', './src/skills.js', './src/armory.js',
+    './src/circuitMedal.js', './src/worldData.js', './src/stagedMount.js', './src/controlsRegistry.js',
+  ]) {
     assert.ok(!preloadHrefs.includes(excluded), `Expected title-first modulepreload to exclude ${excluded}`);
   }
   console.log(`PASS: title-first modulepreload graph includes Sky Run + 6 static deps (${preloadHrefs.length} total preloads)`);
@@ -3051,7 +3099,7 @@ function countTypes(root) {
       ${piece('const expeditionLoader = createModuleLoader(', 'async function ensureAllSubsystems()')}
       ${piece('function syncWorldFromCodex()', '// Vehicles must be put back where they parked at boot')}
       ${piece('function refreshProgress()', 'function toolsHolstered()')}
-      ${piece('function syncSkills()', 'const CAMPAIGN =')}
+      ${piece('function syncSkills()', '// PIP-1 introduces the next task')}
       ${piece('function taskChanged(was)', 'function triggerHarmonicDawn(')}
       return {
         ensureExpeditionReady,
@@ -3142,4 +3190,79 @@ function countTypes(root) {
   }
 
   console.log('PASS: title-first recovery state machine, partial-build terminal fault, and early callback guards');
+}
+
+// 15. Menu defers src/controlsRegistry.js until a Controls panel opens, and setPadProfile()
+//     skips rendering while Controls panels have never been rendered or opened.
+{
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  const classes = () => {
+    const set = new Set();
+    return {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      toggle: (c, force) => (force === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (force ? set.add(c) : set.delete(c), Boolean(force))),
+      contains: (c) => set.has(c),
+    };
+  };
+  const makeEl = (id) => ({
+    id,
+    hidden: false,
+    disabled: false,
+    innerHTML: '',
+    textContent: '',
+    scrollTop: 0,
+    dataset: {},
+    classList: classes(),
+    attrs: new Map(),
+    addEventListener() {},
+    setAttribute(k, v) { this.attrs.set(k, v); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    focus() {},
+    contains() { return false; },
+  });
+  const els = Object.fromEntries([
+    'titleScreen', 'pauseMenu', 'titleStatus', 'titleStorageBadge', 'titleStorageNote',
+    'titleRecoveryBanner', 'titleRecoveryCopy', 'titleRecoveryDownload', 'titleRecoveryFile',
+    'titleRecoveryPasteToggle', 'titleRecoveryPastePanel', 'titleRecoveryPasteInput',
+    'titleRecoveryStatus', 'titleRecoveryReset', 'titleContinue', 'titleNew', 'titleOperation',
+    'titleReplay', 'titleRun', 'titleHow', 'titleClose', 'titleControls', 'pauseControls',
+    'pauseControlsBtn', 'pauseControlsBack', 'titlePadBadge',
+  ].map((id) => [id, makeEl(id)]));
+  globalThis.window = { addEventListener() {} };
+  globalThis.document = {
+    body: { classList: classes() },
+    documentElement: {},
+    getElementById: (id) => els[id] || null,
+    querySelector: () => ({ textContent: '' }),
+    addEventListener() {},
+  };
+  try {
+    const { Menu } = await import('../src/menu.js');
+    const m = new Menu({
+      onStart: () => {}, onOperation: () => {}, onSkyRun: () => {},
+      onResume: () => {}, onSettings: () => {}, onCodex: () => {},
+      onPack: () => {}, onPhoto: () => {}, onBay: () => {}, onTitle: () => {},
+    });
+    assert.equal(els.titleControls.innerHTML, '', 'Menu constructor must not eagerly render #titleControls');
+    assert.equal(els.pauseControls.innerHTML, '', 'Menu constructor must not eagerly render #pauseControls');
+
+    m.setPadProfile('playstation', 'DualSense');
+    await Promise.resolve();
+    assert.equal(els.titleControls.innerHTML, '', 'setPadProfile() must not render closed unrendered controls table');
+
+    m._showTitleControls(true);
+    await m._ensureControlsTable();
+    assert.ok(els.titleControls.innerHTML.includes('PS5 DualSense'), 'opening Title Controls renders table for active pad profile');
+    assert.ok(els.pauseControls.innerHTML.includes('PS5 DualSense'), 'opening Controls populates #pauseControls as well');
+
+    m.setPadProfile('xbox', 'Xbox Controller');
+    await m._ensureControlsTable();
+    assert.ok(els.titleControls.innerHTML.includes('Gamepad'), 'setPadProfile() re-renders once controls table is rendered');
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.window = origWin;
+  }
+  console.log('PASS: Menu defers controlsRegistry.js until Controls drawer opens and re-renders on pad profile change');
 }
