@@ -7,6 +7,7 @@ import { Pack, STACK, ITEMS, REFINERY } from '../src/inventory.js';
 import { LOCKERS, PODS } from '../src/gearSites.js';
 import { FRAMES, equipFrame, recoverFrame } from '../src/armory.js';
 import { frameArt, itemArt } from '../src/packArt.js';
+import { focusableIn } from '../src/focusTrap.js';
 
 registerThreeLoader();
 const { packPage, PackView } = await import('../src/packView.js');
@@ -161,6 +162,43 @@ for (const [id, recipe] of Object.entries(REFINERY)) {
   assert.match(recovered, /Frame recovered/);
   assert.match(recovered, /data-locate="blaster"/);
   assert.doesNotMatch(recovered, /data-equip=|Defeat a Warden/);
+}
+
+// The inspected Armory card is the only frame in Tab order. Preview changes
+// keep the roving stop in sync with aria-pressed, while focusableIn skips the
+// other cards and reaches the inspector action next.
+{
+  const p = fresh();
+  p.grant('blaster');
+  const html = packPage(p, 'armory', 'finch');
+  const cards = [...html.matchAll(/data-frame-id="([^"]+)" aria-pressed="(true|false)" tabindex="(-?\d+)"/g)];
+  assert.equal(cards.length, FRAMES.length);
+  assert.equal(cards.filter(([, , pressed, tabIndex]) => pressed === 'true' && tabIndex === '0').length, 1);
+  assert.ok(cards.filter(([, , pressed, tabIndex]) => pressed === 'false' && tabIndex === '-1').length === FRAMES.length - 1);
+
+  const old = { attrs: { 'aria-pressed': 'true' }, tabIndex: 0,
+    getAttribute(name) { return this.attrs[name] ?? null; },
+    setAttribute(name, value) { this.attrs[name] = String(value); } };
+  const next = { dataset: { frameId: 'rook' }, attrs: { 'aria-pressed': 'false' }, tabIndex: -1,
+    getAttribute(name) { return this.attrs[name] ?? null; },
+    setAttribute(name, value) { this.attrs[name] = String(value); } };
+  const inspector = { innerHTML: '' };
+  const view = { body: { querySelector(selector) {
+    if (selector === '[data-frame-id][aria-pressed="true"]') return old;
+    if (selector === '.kit-inspector') return inspector;
+    return null;
+  } }, pack: p };
+  PackView.prototype.preview.call(view, next);
+  assert.equal(old.getAttribute('aria-pressed'), 'false');
+  assert.equal(old.tabIndex, -1);
+  assert.equal(next.getAttribute('aria-pressed'), 'true');
+  assert.equal(next.tabIndex, 0);
+
+  const selected = { tabIndex: 0, disabled: false, offsetParent: {}, matches: () => false };
+  const equip = { tabIndex: 0, disabled: false, offsetParent: {}, matches: () => false };
+  const unselected = { tabIndex: -1, disabled: false, offsetParent: {}, matches: () => false };
+  assert.deepEqual(focusableIn({ querySelectorAll: () => [selected, unselected, equip] }), [selected, equip],
+    'Tab proceeds from the selected card to the enabled inspector action');
 }
 
 // One trigger pull is the unit of comparison. Check Finch's seven pellets,
