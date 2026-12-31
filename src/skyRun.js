@@ -402,12 +402,22 @@ export class SkyRun {
     const unavailable = Boolean(this.sound?.disabled);
     const reason = this.sound?.unavailableReason || '';
     const unavailableTitle = reason ? `Audio unavailable (${reason})` : 'Audio unavailable';
+    const tablesError = !unavailable && Boolean(this.sound?.tablesError);
+    const tablesErrorTitle = 'Audio cues could not load — click again to retry or reload the page';
     if (titleBtn) {
       titleBtn.disabled = unavailable;
+      if (titleBtn.dataset) {
+        if (tablesError) titleBtn.dataset.tablesError = 'true';
+        else delete titleBtn.dataset.tablesError;
+      }
       if (unavailable) {
         titleBtn.removeAttribute('aria-pressed');
         titleBtn.setAttribute('aria-label', 'Audio unavailable');
         titleBtn.title = unavailableTitle;
+      } else if (tablesError) {
+        titleBtn.setAttribute('aria-pressed', String(!this.sound.muted));
+        titleBtn.setAttribute('aria-label', 'Sound (cues failed to load — click or reload to retry)');
+        titleBtn.title = tablesErrorTitle;
       } else {
         titleBtn.setAttribute('aria-pressed', String(!this.sound.muted));
         titleBtn.setAttribute('aria-label', 'Sound');
@@ -416,10 +426,18 @@ export class SkyRun {
     }
     if (raceBtn) {
       raceBtn.disabled = unavailable;
+      if (raceBtn.dataset) {
+        if (tablesError) raceBtn.dataset.tablesError = 'true';
+        else delete raceBtn.dataset.tablesError;
+      }
       if (unavailable) {
         raceBtn.textContent = 'Audio unavailable';
         raceBtn.removeAttribute('aria-pressed');
         raceBtn.title = unavailableTitle;
+      } else if (tablesError) {
+        raceBtn.textContent = this.sound.muted ? 'Sound off' : 'Sound on';
+        raceBtn.setAttribute('aria-pressed', String(!this.sound.muted));
+        raceBtn.title = tablesErrorTitle;
       } else {
         raceBtn.textContent = this.sound.muted ? 'Sound off' : 'Sound on';
         raceBtn.setAttribute('aria-pressed', String(!this.sound.muted));
