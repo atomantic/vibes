@@ -4,8 +4,25 @@
 
 import { FOCUSABLE, isVisible, trapFocus, releaseFocus, syncScrollFade } from './focusTrap.js';
 import { isTouch } from './touchText.js';
-import { getGroupedMenuControlRows } from './controlsRegistry.js';
 import { storage, STORAGE_STATES } from './storage.js';
+
+let controlsRegistryMod = null;
+let controlsRegistryPromise = null;
+
+function loadControlsRegistry() {
+  if (controlsRegistryMod) return Promise.resolve(controlsRegistryMod);
+  if (!controlsRegistryPromise) {
+    controlsRegistryPromise = import('./controlsRegistry.js').then((mod) => {
+      controlsRegistryMod = mod;
+      controlsRegistryPromise = null;
+      return mod;
+    }).catch((err) => {
+      controlsRegistryPromise = null;
+      throw err;
+    });
+  }
+  return controlsRegistryPromise;
+}
 
 const STORAGE_BADGES = {
   [STORAGE_STATES.OK]: 'LOCAL SAVE',
@@ -57,10 +74,16 @@ export class Menu {
     this._copyAttempt = 0;
     this._downloadTimer = 0;
     this._recoveryGen = 0;
+    this._restoreAttemptId = 0;
     this._recoveryStatusOwner = null;
     this._recoveryStatusRev = 0;
     this._lastQuarantineGen = storage.quarantineGen;
-    this._renderControlsTable();
+    this._controlsRendered = false;
+    this._loadControlsRegistry = typeof handlers?.loadControlsRegistry === 'function'
+      ? handlers.loadControlsRegistry
+      : loadControlsRegistry;
+    this._controlsMod = null;
+    this._controlsLoadPromise = null;
     this.setStorageStatus(storage.status);
 
     const on = (id, fn) => $(id)?.addEventListener('click', fn);
@@ -83,7 +106,8 @@ export class Menu {
         this.newBtn.classList.add('danger');
         return;
       }
-      handlers.onStart('new');
+      const confirmedErase = Boolean(this._confirmNew);
+      handlers.onStart('new', { confirmedErase });
     });
     on('titleOperation', () => {
       if (storage.writeLocked || this._launchBusy) return;
@@ -126,6 +150,7 @@ export class Menu {
       this._resetRecoveryConfirmation();
       this._resetCopyFeedback();
       this._bumpRecoveryGen();
+      this._restoreAttemptId += 1;
       this._setPasteRecoveryOpen(false);
       this._setRecoveryStatus('');
       handlers.onClearCorruptSave?.();
@@ -174,9 +199,18 @@ export class Menu {
         this.moveFocus(['ArrowUp', 'ArrowLeft'].includes(e.code) ? -1 : 1);
       }
     });
+    const onControlsClick = (e) => {
+      const target = e.target?.closest?.('[data-controls-retry], [data-controls-reload]') || e.target;
+      if (target?.dataset?.controlsRetry) {
+        void this._ensureControlsTable().catch(() => {});
+      } else if (target?.dataset?.controlsReload) {
+        if (typeof location !== 'undefined') location.reload();
+      }
+    };
     this._titleControlsEl = $('titleControls');
     // Native animated keyboard scrolling may stall behind expensive WebGL
     // frames. Page the focused Controls region synchronously instead.
+    this._titleControlsEl?.addEventListener('click', onControlsClick);
     this._titleControlsEl?.addEventListener('keydown', (e) => this._handleTitleControlsKeydown(e));
     this._syncTitleControlsFade = () => syncScrollFade(this._titleControlsEl);
     this._titleControlsEl?.addEventListener('scroll', this._syncTitleControlsFade, { passive: true });
@@ -186,6 +220,7 @@ export class Menu {
       this._titleControlsRO.observe(this._titleControlsEl);
     }
     this._pauseControlsEl = $('pauseControls');
+    this._pauseControlsEl?.addEventListener('click', onControlsClick);
     this._pauseControlsEl?.addEventListener('keydown', (e) => this._handlePauseControlsKeydown(e));
     this._syncPauseControlsFade = () => syncScrollFade(this._pauseControlsEl);
     this._pauseControlsEl?.addEventListener('scroll', this._syncPauseControlsFade, { passive: true });
@@ -204,9 +239,53 @@ export class Menu {
     }
   }
 
+  _getControlsRegistryMod() {
+    return this._loadControlsRegistry === loadControlsRegistry ? controlsRegistryMod : this._controlsMod;
+  }
+
+  _renderControlsStatus(kind) {
+    const html = kind === 'error'
+      ? '<div class="ctl-error" role="status"><p class="ctl-error-msg">Could not load controls reference. Check your connection and try again, or reload the page.</p><div class="ctl-error-actions"><button type="button" class="ctl-retry-btn" data-controls-retry="true">Retry</button><button type="button" class="ctl-reload-btn" data-controls-reload="true">Reload page</button></div></div>'
+      : '<p class="ctl-status" role="status">Loading controls…</p>';
+    for (const id of ['titleControls', 'pauseControls']) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    }
+    this._syncTitleControlsFade?.();
+    this._syncPauseControlsFade?.();
+  }
+
+  _ensureControlsTable() {
+    const cached = this._getControlsRegistryMod();
+    if (cached) {
+      this._renderControlsTable();
+      return Promise.resolve(cached);
+    }
+    if (this._controlsLoadPromise) return this._controlsLoadPromise;
+    if (!this._controlsRendered) this._renderControlsStatus('loading');
+    const p = Promise.resolve().then(() => this._loadControlsRegistry()).then((mod) => {
+      if (!mod || typeof mod.getGroupedMenuControlRows !== 'function') {
+        throw new Error('Controls registry unavailable');
+      }
+      if (this._loadControlsRegistry !== loadControlsRegistry) this._controlsMod = mod;
+      this._renderControlsTable();
+      return mod;
+    }).catch((err) => {
+      console.warn('Could not load controls registry:', err);
+      if (!this._controlsRendered) this._renderControlsStatus('error');
+      throw err;
+    }).finally(() => {
+      if (this._controlsLoadPromise === p) this._controlsLoadPromise = null;
+    });
+    this._controlsLoadPromise = p;
+    return p;
+  }
+
   _renderControlsTable() {
+    const mod = this._getControlsRegistryMod();
+    if (!mod) return;
     const padCol = this._padProfile === 'playstation' ? 'PS5 DualSense' : this._padProfile === 'nintendo' ? 'Nintendo Pad' : 'Gamepad';
-    const groups = getGroupedMenuControlRows(this._padProfile);
+    const groups = mod.getGroupedMenuControlRows(this._padProfile);
     const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const formatKbdSeg = (seg) => {
       const m = seg.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
@@ -281,13 +360,20 @@ export class Menu {
       if (!el) continue;
       el.innerHTML = `<table><colgroup><col class="ctl-col-action"><col class="ctl-col-primary"><col class="ctl-col-pad"></colgroup><thead><tr><th scope="col">Action</th><th scope="col">${primaryCol}</th><th scope="col">${padCol}</th></tr></thead><tbody>${sections}</tbody></table>`;
     }
+    this._controlsRendered = true;
     this._syncTitleControlsFade?.();
     this._syncPauseControlsFade?.();
   }
 
   setPadProfile(profile, name = '') {
     this._padProfile = profile || 'xbox';
-    this._renderControlsTable();
+    const controlsOpen = Boolean(
+      this.titleEl?.classList?.contains('show-controls')
+      || this.pauseEl?.classList?.contains('show-controls')
+    );
+    if (this._controlsRendered || controlsOpen) {
+      void this._ensureControlsTable().catch(() => {});
+    }
     const badge = document.getElementById('titlePadBadge');
     if (badge) {
       if (name) {
@@ -307,6 +393,7 @@ export class Menu {
     const opener = document.getElementById('titleHow');
     opener?.setAttribute('aria-expanded', on);
     if (on) {
+      void this._ensureControlsTable?.().catch(() => {});
       this.titleEl.scrollTop = 0;
       if (this._titleControlsEl) this._titleControlsEl.scrollTop = 0;
       (this._titleControlsEl || document.getElementById('titleClose'))?.focus({ preventScroll: true });
@@ -357,6 +444,7 @@ export class Menu {
     const opener = document.getElementById('pauseControlsBtn');
     opener?.setAttribute('aria-expanded', on);
     if (on) {
+      void this._ensureControlsTable?.().catch(() => {});
       this.pauseEl.scrollTop = 0;
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
       (this._pauseControlsEl || document.getElementById('pauseControlsBack'))?.focus({ preventScroll: true });
@@ -392,6 +480,7 @@ export class Menu {
   showTitle(save) {
     if (!this.titleEl) return;
     this._bumpRecoveryGen();
+    this._restoreAttemptId += 1;
     this._launchBusy = false;
     this._savedTitleStatus = null;
     this._renderSave(save);
@@ -667,23 +756,44 @@ export class Menu {
   }
 
   _restoreCorruptBackup(rawText, opts) {
+    const expectedRaw = opts?.expectedRaw !== undefined ? opts.expectedRaw : storage.corruptBackup;
+    const expectedGen = opts?.expectedGen !== undefined ? opts.expectedGen : storage.quarantineGen;
+    const restoreOpts = { ...opts, expectedRaw, expectedGen };
     this._bumpRecoveryGen();
-    const res = this.handlers.onRestoreCorruptSave
-      ? this.handlers.onRestoreCorruptSave(rawText, opts)
-      : storage.restoreCorrupt(rawText, opts);
-    if (!res?.ok) {
-      if (storage.writeLocked && this.recoveryBanner && !this.recoveryBanner.hidden) {
-        this._setRecoveryStatus(res?.message || 'Save data could not be restored.', 'restore');
+    const attemptId = ++this._restoreAttemptId;
+    const applyResult = (res, isAsync) => {
+      if (isAsync && attemptId !== this._restoreAttemptId) {
+        return { ok: false, stale: true, error: 'stale-restore', message: null };
+      }
+      if (!res?.ok) {
+        if (
+          storage.writeLocked
+          && this.recoveryBanner
+          && !this.recoveryBanner.hidden
+          && (!isAsync || (storage.quarantineGen === expectedGen && storage.corruptBackup === expectedRaw && this.titleOpen))
+        ) {
+          this._setRecoveryStatus(res?.message || 'Save data could not be restored.', 'restore');
+        }
+        return res;
+      }
+      if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
+      this._setPasteRecoveryOpen(false);
+      this._setRecoveryStatus('');
+      if (this.titleOpen) {
+        (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
       }
       return res;
+    };
+    const res = this.handlers.onRestoreCorruptSave
+      ? this.handlers.onRestoreCorruptSave(rawText, restoreOpts)
+      : storage.restoreCorrupt(rawText, restoreOpts);
+    if (res && typeof res.then === 'function') {
+      return res.then(
+        (resolved) => applyResult(resolved, true),
+        () => applyResult({ ok: false, error: 'restore-failed', message: 'Save data could not be restored.' }, true),
+      );
     }
-    if (this.recoveryPasteInput) this.recoveryPasteInput.value = '';
-    this._setPasteRecoveryOpen(false);
-    this._setRecoveryStatus('');
-    if (this.titleOpen) {
-      (this._hasSave ? this.continueBtn : this.newBtn)?.focus({ preventScroll: true });
-    }
-    return res;
+    return applyResult(res, false);
   }
 
   // Another tab changed the stored expedition while the title is open: redraw
@@ -708,9 +818,16 @@ export class Menu {
     this._launchError = '';
     this.titleStatus?.classList?.remove('launch-error');
     this.newBtn.classList.remove('danger');
-    this.replayBtn.hidden = !save;
+    this.replayBtn.hidden = !save || Boolean(save.provisional);
     document.querySelector('#titleOperation span').textContent = save ? 'Side mission' : 'Combat start';
-    if (save) {
+    if (save?.provisional) {
+      this.continueBtn.hidden = false;
+      this.newBtn.textContent = 'New expedition';
+      this.newBtn.classList.remove('accent');
+      this.titleStatus.textContent = save.state === 'error'
+        ? 'Saved expedition detected — could not read save details. Continue or confirm New expedition.'
+        : 'Saved expedition detected — loading save details…';
+    } else if (save) {
       this.continueBtn.hidden = false;
       this.newBtn.textContent = 'New expedition';
       this.newBtn.classList.remove('accent');
@@ -732,6 +849,7 @@ export class Menu {
   hideTitle() {
     if (!this.titleOpen) return;
     this._bumpRecoveryGen();
+    this._restoreAttemptId += 1;
     this._launchError = '';
     this.titleStatus?.classList?.remove('launch-error');
     this.titleEl.hidden = true;
@@ -746,6 +864,7 @@ export class Menu {
     document.getElementById('pauseControlsBtn')?.setAttribute('aria-expanded', 'false');
     this._sync();
     if (on) {
+      void this._ensureControlsTable?.().catch(() => {});
       if (this._pauseControlsEl) this._pauseControlsEl.scrollTop = 0;
       trapFocus(this.pauseEl, { initial: document.getElementById('pauseResume') });
       this._syncPauseControlsFade?.();

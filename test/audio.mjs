@@ -75,6 +75,7 @@ class MockCtx {
 globalThis.window = { AudioContext: MockCtx };
 const {
   Sound,
+  ensureAudioAvailable,
   sabineRT60,
   generateZoneIR,
   generateFootstepSample,
@@ -95,16 +96,35 @@ const { CUES } = await import('../src/cues.js');
 const { FRAMES } = await import('../src/armory.js');
 
 const camera = { position: { y: 2 }, matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } };
-const fresh = () => {
-  const s = new Sound();
-  s.unlock();
-  return s;
-};
 const everything = (active) => {
   const o = {};
   for (const d of SKY_SHIMMER_DEFS) o[d.id] = { active, fade: 0.8 };
   for (const d of LANDMARK_HUM_DEFS) o[d.id] = { active, x: 1, y: 2, z: 3, dist: 6, swell: 0.5, res: 0.7 };
   return o;
+};
+
+// Before post-gesture audio tables finish loading, Sound declares every
+// ambient telemetry field synchronously and play()/update() remain safe no-ops
+// for deferred tables while static beds still initialize synchronously.
+{
+  const pre = new Sound();
+  for (const d of AMBIENT_VOICE_DEFS) {
+    assert.ok(d.hum in pre, `${d.hum} is declared synchronously on Sound before unlock`);
+    assert.equal(pre[d.hum], null, `${d.hum} starts null before unlock`);
+  }
+  pre.unlock();
+  assert.equal(pre.unlocked, true, 'unlock() initializes Web Audio synchronously');
+  assert.ok(pre._nodes, '_init() builds static beds synchronously on unlock()');
+  pre.play('door', { at: { x: 1, y: 2, z: 3 }, gain: 0.7 });
+  pre.update({ zone: 'outdoors', camera, ...everything(true) });
+  assert.deepEqual(pre.ambientStats().voices, [], 'update() before deferred tables load stays safe with no lazy voices');
+  await pre.ensureTablesLoaded();
+}
+
+const fresh = () => {
+  const s = new Sound();
+  s.unlock();
+  return s;
 };
 
 // A positioned recorded cue retires its source, gain and HRTF panner together.
@@ -2450,6 +2470,58 @@ const everything = (active) => {
     assert.equal(panSound.ambientStats().oscillators, 20, 'airlock dusk settles to 20 static oscillators');
     assert.deepEqual(panSound.ambientStats().voices, [], 'airlock dusk retires all sky voices');
   }
+}
+
+// --- Deferred audio table import failure retries on next gesture / ensureAudioAvailable ---
+{
+  const ambientMod = await import('../src/ambientVoices.js');
+  let attempts = 0;
+  const errorEvents = [];
+  const flaky = new Sound({
+    loadTables: () => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new Error('Simulated network error'));
+      return Promise.resolve({ CUES, ambientVoices: ambientMod });
+    },
+  });
+  flaky.setTablesErrorHandler((reason) => errorEvents.push(reason));
+
+  // First gesture: AudioContext starts running, but table import fails.
+  flaky.unlock();
+  assert.equal(flaky.ctx.state, 'running', 'AudioContext is running after first unlock');
+  assert.equal(flaky.tablesLoaded, false, 'tablesLoaded is false before tables resolve');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(attempts, 1, 'first unlock attempted table import once');
+  assert.equal(flaky.tablesLoaded, false, 'tablesLoaded remains false after import rejection');
+  assert.match(flaky.tablesError, /Simulated network error/, 'tablesError records failure reason');
+  assert.deepEqual(errorEvents, ['Simulated network error'], 'tables error handler notified on failure');
+
+  // Early cue / ambient calls stay safe no-ops and never trigger frame-rate retries.
+  const nodesBeforeFailPlay = flaky.ctx.nodes.length;
+  flaky.play('door', { gain: 0.7 });
+  flaky.update({ zone: 'outdoors', camera, ...everything(true) });
+  assert.equal(flaky.ctx.nodes.length, nodesBeforeFailPlay, 'play() drops cue safely while tables are absent');
+  assert.deepEqual(flaky.ambientStats().voices, [], 'update() spawns no lazy voices while tables are absent');
+  assert.equal(attempts, 1, 'play() and update() do not retry failed table imports at frame rate');
+
+  // Next gesture / ensureAudioAvailable retries even though AudioContext is already running,
+  // and concurrent unlock() calls while that retry is in flight are deduplicated.
+  const ok = ensureAudioAvailable(flaky);
+  assert.equal(ok, true, 'ensureAudioAvailable returns true when AudioContext is running');
+  flaky.unlock();
+  await flaky.ensureTablesLoaded();
+  assert.equal(attempts, 2, 'ensureAudioAvailable + concurrent unlock() deduplicated to a single retry');
+  assert.equal(flaky.tablesLoaded, true, 'tablesLoaded becomes true after retry succeeds');
+  assert.equal(flaky.tablesError, null, 'tablesError clears after recovery');
+  assert.deepEqual(errorEvents, ['Simulated network error', null], 'tables error handler notified of recovery');
+
+  // Cues and ambient voices now synthesize normally.
+  const nodesBeforeCue = flaky.ctx.nodes.length;
+  flaky.play('door', { gain: 0.7 });
+  assert.ok(flaky.ctx.nodes.length > nodesBeforeCue, 'play() synthesizes cues after table recovery');
+  flaky.ctx.currentTime += 0.2;
+  flaky.update({ zone: 'outdoors', camera, ...everything(true) });
+  assert.ok(flaky.ambientStats().voices.length > 0, 'update() activates ambient voices after table recovery');
 }
 
 console.log('audio: all ambient voice and cue tests passed');

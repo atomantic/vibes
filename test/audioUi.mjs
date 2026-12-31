@@ -300,6 +300,24 @@ try {
   assert.deepEqual(f3.applied, [true, false], 'race KeyM persists muted=false');
   assert.equal(titleSoundBtn.getAttribute('aria-pressed'), 'true', 'titleSound aria-pressed returns to true');
   assert.equal(raceSoundBtn.textContent, 'Sound on', 'raceSound returns to Sound on');
+
+  // 9. SkyRun.syncSound preserves audio-table error tooltip/aria-label until recovered
+  workingSound.tablesError = 'Network timeout';
+  f3.skyRun.syncSound();
+  assert.equal(titleSoundBtn.disabled, false, 'titleSound stays enabled when audio tables fail so gestures can retry');
+  assert.equal(titleSoundBtn.dataset.tablesError, 'true', 'titleSound marks data-tables-error during tablesError');
+  assert.match(titleSoundBtn.getAttribute('aria-label'), /cues failed to load/i, 'titleSound aria-label keeps retry guidance');
+  assert.match(titleSoundBtn.title, /Audio cues could not load/i, 'titleSound tooltip keeps retry guidance');
+  assert.equal(raceSoundBtn.dataset.tablesError, 'true', 'raceSound marks data-tables-error during tablesError');
+  assert.match(raceSoundBtn.title, /Audio cues could not load/i, 'raceSound tooltip keeps retry guidance');
+
+  workingSound.tablesError = null;
+  f3.skyRun.syncSound();
+  assert.equal(titleSoundBtn.dataset.tablesError, undefined, 'titleSound clears data-tables-error after recovery');
+  assert.equal(titleSoundBtn.getAttribute('aria-label'), 'Sound', 'titleSound aria-label restores after recovery');
+  assert.equal(titleSoundBtn.title, 'Toggle sound (M)', 'titleSound tooltip restores after recovery');
+  assert.equal(raceSoundBtn.dataset.tablesError, undefined, 'raceSound clears data-tables-error after recovery');
+  assert.equal(raceSoundBtn.title, 'Toggle sound (M)', 'raceSound tooltip restores after recovery');
 } finally {
   console.warn = savedWarn;
 }

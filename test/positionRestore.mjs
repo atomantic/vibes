@@ -116,7 +116,7 @@ assert.match(main, /if \(document\.hidden\) codex\?\.flush\?\.\(\)/);
 assert.match(main, /if \(document\.hidden\) savePosition\(\)/);
 assert.match(main, /if \(on\) \{\s*codex\?\.flush\?\.\(\);\s*savePosition\(\);/);
 assert.match(main, /if \(!initial\) \{\s*codex\?\.flush\?\.\(\);\s*savePosition\(\);/);
-assert.match(main, /window\.addEventListener\('storage', \(e\) => \{\s*if \(speedrunActive \|\| \(e\.key !== SAVE_KEY && e\.key !== null\)\) return;\s*cancelScheduledPositionSave\(\);/);
+assert.match(main, /window\.addEventListener\('storage', \(e\) => \{\s*if \(speedrunActive \|\| \(e\.key !== SAVE_KEY && e\.key !== CODEX_KEY && e\.key !== null\)\) return;\s*const syncGen = \+\+storageSyncGen;\s*if \(e\.key === SAVE_KEY \|\| e\.key === null\) \{\s*cancelScheduledPositionSave\(\);/);
 assert.match(main, /codex\.onReload = \(\{ erased \}\) => \{\s*if \(erased && !speedrunActive\) \{\s*cancelScheduledPositionSave\(\);/);
 assert.match(main, /if \(!controls\.frozen\) \{\s*saveAcc \+= dt;\s*if \(saveAcc > 3\) \{ saveAcc = 0; schedulePositionSave\(\); \}\s*\}/);
 assert.match(save, /if \(savedPoseCache\.matches\(pose\)\) return;/);

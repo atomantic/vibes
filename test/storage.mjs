@@ -864,6 +864,34 @@ function makeDomError(name, message = name) {
     assert.equal(els.titleRecoveryBanner.hidden, true, 'recovery banner hidden after re-syncing to newer valid save');
     assert.ok(codex.zones.has('dome'), 'codex re-synced to silent intervening valid save');
 
+    // (d2) Async onRestoreCorruptSave (awaiting dynamic import of validateCodexBackup) is fenced against concurrent tab edits
+    {
+      const corruptAsync = '{"zones":["async-corrupt"';
+      mem.setItem('solistation-codex-v1', corruptAsync);
+      codex.reload();
+      menu.setStorageStatus(storage.status);
+      assert.equal(storage.writeLocked, true);
+      const origHandler = menu.handlers.onRestoreCorruptSave;
+      const gate = makeDeferred();
+      menu.handlers.onRestoreCorruptSave = async (raw, opts) => {
+        await gate.promise;
+        return origHandler(raw, opts);
+      };
+      try {
+        const pendingRestore = menu._restoreCorruptBackup(JSON.stringify({ zones: ['bay', 'pod'] }));
+        const concurrentValid = JSON.stringify({ zones: ['bay', 'bridge', 'hangar'], milestones: ['orbit'] });
+        mem.setItem('solistation-codex-v1', concurrentValid);
+        gate.resolve();
+        const asyncRes = await pendingRestore;
+        assert.equal(asyncRes.ok, false, 'async restore rejected when another tab replaced corrupt save during import');
+        assert.equal(asyncRes.error, 'stale-quarantine');
+        assert.equal(mem.getItem('solistation-codex-v1'), concurrentValid, 'concurrent tab save preserved after async restore');
+        assert.equal(storage.writeLocked, false, 'async restore re-synced storage lock state');
+      } finally {
+        menu.handlers.onRestoreCorruptSave = origHandler;
+      }
+    }
+
     // (e) Delayed Copy backup success/rejection fenced across paste errors, concurrent copies, reset, and new quarantine
     const flushMicrotasks = async () => {
       await Promise.resolve();
