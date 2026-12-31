@@ -5,6 +5,10 @@
 // impulse responses and footstep PCM) that those voices and beds are built
 // from — no mock needed, just the exported generators.
 import assert from 'node:assert/strict';
+import { registerThreeLoader } from './helpers.mjs';
+
+registerThreeLoader();
+const THREE = await import('three');
 
 function param(value) {
   return {
@@ -81,6 +85,9 @@ const {
   SKY_SHIMMER_DEFS,
   LANDMARK_HUM_DEFS,
   AMBIENT_VOICE_DEFS,
+  MAX_DUSK_SKY_VOICES,
+  MAX_RETIRING_DUSK_SKY_VOICES,
+  DUSK_SKY_HYSTERESIS,
   isOutdoorAudioZone,
   buildDuskSkyPayloads,
 } = await import('../src/ambientVoices.js');
@@ -718,10 +725,53 @@ const fresh = () => {
   assert.equal(bootSound._irBuffers.size, 0, 'registerZones() allocates no zone IR AudioBuffers');
   assert.equal(bootSound._footsteps, null, 'registerZones() allocates no footstep AudioBuffers');
 
+  const prevRICGlobal = globalThis.requestIdleCallback;
+  const prevCancelRICGlobal = globalThis.cancelIdleCallback;
+  const installMockRIC = () => {
+    const queue = [];
+    const cancelled = [];
+    let nextId = 1;
+    globalThis.requestIdleCallback = (cb, opts) => {
+      const id = nextId++;
+      queue.push({ id, cb, opts });
+      return id;
+    };
+    globalThis.cancelIdleCallback = (id) => {
+      cancelled.push(id);
+      const idx = queue.findIndex((item) => item.id === id);
+      if (idx !== -1) queue.splice(idx, 1);
+    };
+    return {
+      queue,
+      cancelled,
+      stepOne(deadline) {
+        const item = queue.shift();
+        if (!item) return false;
+        item.cb(deadline);
+        return true;
+      },
+      drainUntil(pred, maxSlices = 500) {
+        let count = 0;
+        while (queue.length && !pred() && count < maxSlices) {
+          queue.shift().cb({ didTimeout: false, timeRemaining: () => 50 });
+          count++;
+        }
+        return count;
+      },
+    };
+  };
+  const restoreRIC = () => {
+    if (prevRICGlobal === undefined) delete globalThis.requestIdleCallback;
+    else globalThis.requestIdleCallback = prevRICGlobal;
+    if (prevCancelRICGlobal === undefined) delete globalThis.cancelIdleCallback;
+    else globalThis.cancelIdleCallback = prevCancelRICGlobal;
+  };
+
   try {
     // Unlock at both 44.1 kHz and 48 kHz: exactly 2 ConvolverNodes wired to master, 0 upfront IRs/footsteps.
     for (const rate of [44100, 48000]) {
       const PrevCtx = globalThis.window.AudioContext;
+      const ric = installMockRIC();
       let createBufferCalls = 0;
       class RateCtx extends MockCtx {
         constructor() {
@@ -751,15 +801,24 @@ const fresh = () => {
         assert.deepEqual(Object.keys(s._footsteps), [], `no footsteps synthesized on unlock at ${rate} Hz`);
         assert.equal(createBufferCalls, 2, 'only white and pink noise buffers are allocated on unlock');
 
-        // Enter 'bay': lazily builds stereo IR at ctx.sampleRate and fades in over 0.3 s.
+        // Enter 'bay': does not block the frame; promotes 'bay' to the front of chunked warmup.
         s.update({ zone: 'bay', camera });
-        assert.equal(s._irBuffers.size, 1, 'entering bay synthesizes only bay IR');
+        assert.equal(s._irBuffers.size, 0, 'entering unwarmed bay allocates no IR synchronously');
+        assert.equal(createBufferCalls, 2, 'no buffer allocated during Sound.update() on cold zone');
+        assert.equal(s._warmupQueue[0]?.type, 'zoneIR', 'missing zone IR promoted to front of warmup queue');
+        assert.equal(s._warmupQueue[0]?.zone, 'bay', 'bay is prioritized at front of warmup queue');
+        assert.ok(s._reverbPool.every((slot) => slot.zone === null && slot.mix === 0), 'audio stays dry while bay IR builds');
+
+        // Step chunked warmup until bay IR completes: attaches to slot A and fades in over REVERB_FADE_SEC.
+        const baySlices = ric.drainUntil(() => s._irBuffers.has('bay'));
+        assert.ok(baySlices >= 1, 'bay IR completes across bounded idle slices');
+        assert.equal(s._irBuffers.size, 1, 'prioritized bay IR completes before other zones');
         const bayBuf = s._irBuffers.get('bay');
         assert.equal(bayBuf.numberOfChannels, 2, 'zone IR buffer is stereo');
         assert.equal(bayBuf.sampleRate, rate, `zone IR built at ${rate} Hz`);
         const slotA = s._reverbPool.find((slot) => slot.zone === 'bay');
         const slotB = s._reverbPool.find((slot) => slot !== slotA);
-        assert.ok(slotA && slotA.conv.buffer === bayBuf, 'slot A holds bay IR buffer');
+        assert.ok(slotA && slotA.conv.buffer === bayBuf, 'slot A holds bay IR buffer once warmup completes');
         assert.equal(slotB.zone, null, 'slot B stays idle until a second room is entered');
 
         for (let i = 0; i < 6; i++) {
@@ -769,13 +828,17 @@ const fresh = () => {
         assert.equal(slotA.mix, 1, 'bay slot reaches full mix after 0.3 s');
         assert.ok(Math.abs(slotA.send.gain.eff - 0.36) < 1e-6, 'bay slot reaches REVERB_WET_GAIN (0.36)');
 
-        // Walk into 'cryo': assigns cryo IR to slot B and crossfades smoothly.
+        // Walk into 'cryo': promotes cryo without blocking, then assigns cryo IR to slot B and crossfades.
         const beforeCryo = createBufferCalls;
         s.ctx.currentTime += 0.05;
         s.update({ zone: 'cryo', camera });
-        assert.equal(createBufferCalls, beforeCryo + 1, 'entering cryo synthesizes 1 new IR buffer');
-        assert.equal(slotB.zone, 'cryo', 'slot B takes cryo');
+        assert.equal(createBufferCalls, beforeCryo, 'entering unwarmed cryo allocates no IR synchronously');
+        assert.equal(s._warmupQueue[0]?.zone, 'cryo', 'cryo promoted to front of warmup queue');
+        ric.drainUntil(() => s._irBuffers.has('cryo'));
+        assert.equal(slotB.zone, 'cryo', 'slot B takes cryo once chunked IR finishes');
         assert.equal(slotB.conv.buffer, s._irBuffers.get('cryo'), 'slot B holds cryo IR buffer');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'cryo', camera });
         assert.ok(slotA.mix < 1 && slotA.mix > 0, 'slot A fades down during doorway crossfade');
         assert.ok(slotB.mix > 0 && slotB.mix < 1, 'slot B fades up during doorway crossfade');
 
@@ -791,13 +854,16 @@ const fresh = () => {
         assert.ok(slotA.mix > bayMixMid, 'bay ramps back up cleanly');
         assert.ok(slotB.mix < cryoMixMid, 'cryo fades back down cleanly');
 
-        // Let bay finish, enter hallway (evicting cryo from slot B), then return to cryo:
-        // cryo's cached AudioBuffer is reused without calling createBuffer again.
+        // Let bay finish, enter hallway (prioritize + complete, evicting cryo from slot B),
+        // then return to cryo: cryo's cached AudioBuffer is reused without calling createBuffer again.
         for (let i = 0; i < 6; i++) {
           s.ctx.currentTime += 0.06;
           s.update({ zone: 'bay', camera });
         }
         assert.equal(slotB.mix, 0, 'slot B faded to 0');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'hallway', camera });
+        ric.drainUntil(() => s._irBuffers.has('hallway'));
         s.ctx.currentTime += 0.05;
         s.update({ zone: 'hallway', camera });
         assert.equal(slotB.zone, 'hallway', 'slot B takes hallway');
@@ -810,6 +876,16 @@ const fresh = () => {
         s.update({ zone: 'cryo', camera });
         assert.equal(createBufferCalls, beforeCryoAgain, 're-entering cryo reuses cached AudioBuffer');
         assert.equal(slotA.zone, 'cryo', 'inactive slot A loads cached cryo buffer');
+
+        // Leaving an unwarmed zone before its IR finishes caches the IR without attaching it to a slot.
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'pod', camera });
+        assert.equal(s._warmupQueue[0]?.zone, 'pod', 'pod promoted to front');
+        s.ctx.currentTime += 0.05;
+        s.update({ zone: 'outdoors', camera });
+        ric.drainUntil(() => s._irBuffers.has('pod'));
+        assert.ok(s._irBuffers.has('pod'), 'pod IR still finishes and caches in background');
+        assert.ok(s._reverbPool.every((slot) => slot.zone !== 'pod'), 'pod is not attached after leaving for outdoors');
 
         // Walking outdoors fades both slots to 0.
         for (let i = 0; i < 7; i++) {
@@ -832,77 +908,203 @@ const fresh = () => {
         }
       } finally {
         globalThis.window.AudioContext = PrevCtx;
+        restoreRIC();
       }
     }
 
-    // Lazy per-surface footstep synthesis and fallback to 'deck'.
+    // Bit-for-bit identity: chunked zone IR synthesis produces identical stereo PCM to generateZoneIR().
     {
-      let bufAllocCount = 0;
-      const s = fresh();
-      const origCreateBuffer = s.ctx.createBuffer.bind(s.ctx);
-      s.ctx.createBuffer = (...args) => { bufAllocCount++; return origCreateBuffer(...args); };
-
-      assert.deepEqual(Object.keys(s._footsteps), [], 'footstep bank starts empty');
-      s.playFootstep('deck', 'step');
-      assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'only deck synthesized on first deck step');
-      assert.equal(bufAllocCount, 14, '14 buffers (7 step + 7 land) synthesized for deck');
-      assert.equal(s._footsteps.deck.step.length, 7);
-      assert.equal(s._footsteps.deck.land.length, 7);
-
-      // Repeat deck land and unknown surface fallback reuse cached 'deck' with zero allocations.
-      const beforeRepeat = bufAllocCount;
-      s.playFootstep('deck', 'land');
-      s.playFootstep('no-such-surface', 'step');
-      s.playFootstep('no-such-surface', 'land');
-      assert.equal(bufAllocCount, beforeRepeat, 'cached deck and unknown surface fallback allocate no buffers');
-      assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'unknown surface does not pollute cache');
-
-      // All 5 surfaces in FOOTSTEP_SURFACES synthesize lazily and play step + land.
-      for (const surface of FOOTSTEP_SURFACES) {
-        const beforeNodes = s.ctx.nodes.length;
-        s.playFootstep(surface, 'step');
-        s.playFootstep(surface, 'land');
-        assert.ok(s._footsteps[surface], `${surface} bank is cached`);
-        assert.equal(s._footsteps[surface].step.length, 7, `${surface} has 7 step variants`);
-        assert.equal(s._footsteps[surface].land.length, 7, `${surface} has 7 land variants`);
-        const played = s.ctx.nodes.slice(beforeNodes).filter((n) => n.kind === 'buf' && n.started);
-        assert.equal(played.length, 2, `${surface} plays both step and land`);
-        assert.ok(s._footsteps[surface].step.includes(played[0].buffer), `${surface} step uses matching buffer`);
-        assert.ok(s._footsteps[surface].land.includes(played[1].buffer), `${surface} land uses matching buffer`);
-      }
-    }
-
-    // Idle warm-up via requestIdleCallback warms remaining surfaces one per slice.
-    {
-      const prevRIC = globalThis.requestIdleCallback;
-      const queue = [];
-      globalThis.requestIdleCallback = (cb) => { queue.push(cb); return queue.length; };
+      const ric = installMockRIC();
       try {
         const s = fresh();
-        assert.equal(queue.length, 1, 'unlock schedules idle footstep warm-up when available');
-        assert.deepEqual(Object.keys(s._footsteps), [], 'no surfaces warmed synchronously');
-        queue.shift()();
-        assert.equal(Object.keys(s._footsteps).length, 1, 'one idle slice warms one surface');
-        while (queue.length) queue.shift()();
-        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 'all surfaces warmed across idle slices');
-
-        // Re-unlocking a Sound instance after its context is cleared re-arms idle warm-up
-        // and ignores any pending idle callback from the previous context.
-        s.ctx = null;
-        s.unlock();
-        assert.equal(queue.length, 1, 're-unlock re-arms idle footstep warm-up');
-        assert.deepEqual(Object.keys(s._footsteps), [], 're-unlock resets footstep cache');
-        const pendingOld = queue.shift();
-        s.ctx = null;
-        s.unlock();
-        assert.equal(queue.length, 1, 'second re-unlock schedules a fresh warm-up callback');
-        pendingOld();
-        assert.deepEqual(Object.keys(s._footsteps), [], 'stale idle callback from prior context is ignored');
-        while (queue.length) queue.shift()();
-        assert.equal(Object.keys(s._footsteps).length, FOOTSTEP_SURFACES.length, 're-unlocked session warms all surfaces');
+        const zonesToCheck = ['bay', 'cryo', 'hallway', 'pod', 'airlock', 'cabin', 'cockpit', 'concourse'];
+        ric.drainUntil(() => zonesToCheck.every((z) => s._irBuffers.has(z)), 2000);
+        for (const [idx, zone] of zonesToCheck.entries()) {
+          const cached = s._irBuffers.get(zone);
+          assert.ok(cached, `chunked warmup built IR for ${zone}`);
+          const direct = generateZoneIR(ZONE_ACOUSTICS[zone], s.ctx.sampleRate, 1000 + (idx + 1) * 37);
+          assert.deepEqual(cached.getChannelData(0), direct.left, `${zone} left IR matches generateZoneIR bit-for-bit`);
+          assert.deepEqual(cached.getChannelData(1), direct.right, `${zone} right IR matches generateZoneIR bit-for-bit`);
+        }
       } finally {
-        if (prevRIC === undefined) delete globalThis.requestIdleCallback;
-        else globalThis.requestIdleCallback = prevRIC;
+        restoreRIC();
+      }
+    }
+
+    // Single-variant lazy footstep synthesis and fallback to 'deck'.
+    {
+      const ric = installMockRIC();
+      try {
+        let bufAllocCount = 0;
+        const s = fresh();
+        const origCreateBuffer = s.ctx.createBuffer.bind(s.ctx);
+        s.ctx.createBuffer = (...args) => { bufAllocCount++; return origCreateBuffer(...args); };
+
+        assert.deepEqual(Object.keys(s._footsteps), [], 'footstep bank starts empty');
+        s.playFootstep('deck', 'step');
+        assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'only deck synthesized on first deck step');
+        assert.equal(bufAllocCount, 1, 'exactly 1 footstep buffer synthesized synchronously on cold miss');
+        assert.equal(s._footsteps.deck.step.length, 1, '1 step variant cached on first deck step');
+        assert.equal(s._footsteps.deck.land.length, 0, 'land variants remain unallocated until needed or warmed');
+
+        // Repeat deck step and unknown surface fallback reuse cached 'deck' step with zero allocations.
+        const beforeRepeatStep = bufAllocCount;
+        s.playFootstep('deck', 'step');
+        s.playFootstep('no-such-surface', 'step');
+        assert.equal(bufAllocCount, beforeRepeatStep, 'cached deck step and unknown surface fallback allocate no buffers');
+        assert.deepEqual(Object.keys(s._footsteps), ['deck'], 'unknown surface does not pollute cache');
+
+        // First deck land allocates exactly 1 land buffer; unknown surface land reuses it.
+        s.playFootstep('deck', 'land');
+        assert.equal(bufAllocCount, beforeRepeatStep + 1, 'first deck land allocates exactly 1 buffer');
+        assert.equal(s._footsteps.deck.land.length, 1);
+        s.playFootstep('no-such-surface', 'land');
+        assert.equal(bufAllocCount, beforeRepeatStep + 1, 'unknown surface land reuses cached deck land');
+
+        // All 5 surfaces in FOOTSTEP_SURFACES synthesize lazily (1 per surface+kind) and play immediately.
+        for (const surface of FOOTSTEP_SURFACES) {
+          const beforeNodes = s.ctx.nodes.length;
+          s.playFootstep(surface, 'step');
+          s.playFootstep(surface, 'land');
+          assert.ok(s._footsteps[surface], `${surface} bank is cached`);
+          assert.equal(s._footsteps[surface].step.length, 1, `${surface} has 1 step variant before warmup`);
+          assert.equal(s._footsteps[surface].land.length, 1, `${surface} has 1 land variant before warmup`);
+          const played = s.ctx.nodes.slice(beforeNodes).filter((n) => n.kind === 'buf' && n.started);
+          assert.equal(played.length, 2, `${surface} plays both step and land`);
+          assert.ok(s._footsteps[surface].step.includes(played[0].buffer), `${surface} step uses matching buffer`);
+          assert.ok(s._footsteps[surface].land.includes(played[1].buffer), `${surface} land uses matching buffer`);
+        }
+        assert.equal(bufAllocCount, FOOTSTEP_SURFACES.length * 2, 'only 1 step + 1 land allocated per surface before warmup');
+
+        // Draining the warmup queue fills all 7 step and 7 land variants for every surface
+        // and all stereo IR buffers in ZONE_ACOUSTICS.
+        ric.drainUntil(() => ric.queue.length === 0, 2000);
+        for (const surface of FOOTSTEP_SURFACES) {
+          assert.equal(s._footsteps[surface].step.length, 7, `${surface} warmed to 7 step variants`);
+          assert.equal(s._footsteps[surface].land.length, 7, `${surface} warmed to 7 land variants`);
+        }
+        for (const zone of Object.keys(ZONE_ACOUSTICS)) {
+          assert.ok(s._irBuffers.has(zone), `warmup filled stereo IR for ${zone}`);
+        }
+      } finally {
+        restoreRIC();
+      }
+    }
+
+    // Deadline-budgeted idle warmup via requestIdleCallback + re-unlock safety.
+    {
+      const ric = installMockRIC();
+      try {
+        const s = fresh();
+        assert.equal(ric.queue.length, 1, 'unlock schedules idle PCM warm-up when available');
+        assert.deepEqual(Object.keys(s._footsteps), [], 'no surfaces warmed synchronously');
+        assert.equal(s._irBuffers.size, 0, 'no zone IRs warmed synchronously');
+
+        // Exhausted deadline (timeRemaining() === 0, didTimeout === false) yields without doing work.
+        ric.stepOne({ didTimeout: false, timeRemaining: () => 0 });
+        assert.deepEqual(Object.keys(s._footsteps), [], 'exhausted deadline performs no synthesis');
+        assert.equal(ric.queue.length, 1, 'exhausted deadline reschedules warmup');
+
+        // Tight deadline (starts at 3 ms then drops to 0 after 1 unit) warms exactly 1 footstep variant.
+        let calls = 0;
+        ric.stepOne({ didTimeout: false, timeRemaining: () => (calls++ === 0 ? 3 : 0) });
+        const warmedVariants = Object.values(s._footsteps).reduce(
+          (acc, bank) => acc + bank.step.length + bank.land.length,
+          0,
+        );
+        assert.equal(warmedVariants, 1, 'tight deadline warms exactly 1 footstep variant per slice');
+        assert.equal(ric.queue.length, 1, 'more warmup slices scheduled after yielding');
+
+        // Registering a new zone after unlock enqueues its IR for warmup.
+        const dynamicZone = { id: '_dynamicWarmupZone', acoustics: { dims: [8, 4, 6], absorption: 0.2 } };
+        try {
+          s.registerZones([dynamicZone]);
+          assert.equal(s._irBuffers.has(dynamicZone.id), false, 'dynamic registerZones does not synthesize synchronously');
+          ric.drainUntil(() => ric.queue.length === 0, 2000);
+          for (const surface of FOOTSTEP_SURFACES) {
+            assert.equal(s._footsteps[surface].step.length, 7, `${surface} warmed all 7 step variants`);
+            assert.equal(s._footsteps[surface].land.length, 7, `${surface} warmed all 7 land variants`);
+          }
+          assert.ok(s._irBuffers.has(dynamicZone.id), 'dynamically registered zone IR warmed in idle queue');
+        } finally {
+          delete ZONE_ACOUSTICS[dynamicZone.id];
+        }
+
+        // Re-unlocking a Sound instance after its context is cleared cancels pending callbacks,
+        // re-arms idle warm-up, resets caches, and ignores stale callbacks from the previous context.
+        s.ctx = null;
+        s.unlock();
+        assert.equal(ric.queue.length, 1, 're-unlock re-arms idle warm-up');
+        assert.deepEqual(Object.keys(s._footsteps), [], 're-unlock resets footstep cache');
+        assert.equal(s._irBuffers.size, 0, 're-unlock resets zone IR cache');
+        const oldEntry = ric.queue[0];
+        s.ctx = null;
+        s.unlock();
+        assert.ok(ric.cancelled.includes(oldEntry.id), 'second re-unlock cancels prior idle callback handle');
+        assert.equal(ric.queue.length, 1, 'second re-unlock schedules a fresh warm-up callback');
+        oldEntry.cb({ didTimeout: false, timeRemaining: () => 50 });
+        assert.deepEqual(Object.keys(s._footsteps), [], 'stale idle callback from prior context is ignored');
+        assert.equal(s._irBuffers.size, 0, 'stale idle callback does not populate IR cache');
+        ric.drainUntil(() => ric.queue.length === 0, 2000);
+        for (const surface of FOOTSTEP_SURFACES) {
+          assert.equal(s._footsteps[surface].step.length, 7, `re-unlocked session warms ${surface} step`);
+          assert.equal(s._footsteps[surface].land.length, 7, `re-unlocked session warms ${surface} land`);
+        }
+        assert.ok(Object.keys(ZONE_ACOUSTICS).every((z) => s._irBuffers.has(z)), 're-unlocked session warms all zone IRs');
+      } finally {
+        restoreRIC();
+      }
+    }
+
+    // setTimeout fallback when requestIdleCallback is unavailable (e.g. Safari).
+    {
+      const prevTimeout = globalThis.setTimeout;
+      const prevClearTimeout = globalThis.clearTimeout;
+      const timers = [];
+      const cleared = [];
+      let nextTimerId = 1;
+      delete globalThis.requestIdleCallback;
+      globalThis.setTimeout = (cb, ms) => {
+        const id = nextTimerId++;
+        timers.push({ id, cb, ms });
+        return id;
+      };
+      globalThis.clearTimeout = (id) => {
+        cleared.push(id);
+        const idx = timers.findIndex((t) => t.id === id);
+        if (idx !== -1) timers.splice(idx, 1);
+      };
+      try {
+        const s = fresh();
+        assert.equal(timers.length, 1, 'fallback schedules warmup via setTimeout when requestIdleCallback is missing');
+        assert.deepEqual(Object.keys(s._footsteps), [], 'no footsteps warmed synchronously in fallback mode');
+        assert.equal(s._irBuffers.size, 0, 'no zone IRs warmed synchronously in fallback mode');
+
+        // Re-unlock cancels pending setTimeout and ignores stale callback.
+        const staleTimer = timers[0];
+        s.ctx = null;
+        s.unlock();
+        assert.ok(cleared.includes(staleTimer.id), 're-unlock calls clearTimeout on pending fallback timer');
+        assert.equal(timers.length, 1, 're-unlock schedules fresh fallback timer');
+        staleTimer.cb();
+        assert.deepEqual(Object.keys(s._footsteps), [], 'stale setTimeout callback is ignored');
+
+        // Draining fallback timers warms all footsteps and zone IRs.
+        let guard = 0;
+        while (timers.length && guard++ < 2000) {
+          timers.shift().cb();
+        }
+        for (const surface of FOOTSTEP_SURFACES) {
+          assert.equal(s._footsteps[surface].step.length, 7, `fallback warms all 7 ${surface} step variants`);
+          assert.equal(s._footsteps[surface].land.length, 7, `fallback warms all 7 ${surface} land variants`);
+        }
+        for (const zone of Object.keys(ZONE_ACOUSTICS)) {
+          assert.ok(s._irBuffers.has(zone), `fallback warms stereo IR for ${zone}`);
+        }
+      } finally {
+        globalThis.setTimeout = prevTimeout;
+        globalThis.clearTimeout = prevClearTimeout;
+        restoreRIC();
       }
     }
   } finally {
@@ -1745,17 +1947,17 @@ const fresh = () => {
     assert.equal(isOutdoorAudioZone('bay'), false, 'bay is not an outdoor audio zone');
     assert.equal(isOutdoorAudioZone('airlock'), false, 'airlock is not an outdoor audio zone');
     const campProduced = buildDuskSkyPayloads({ aboard: false, zone: 'miningCamp', cosmicSky, sun: 0.1 });
-    assert.equal(Object.keys(campProduced.skyHumPayloads).length, 15, 'miningCamp produces all 15 dusk sky shimmers');
-    assert.ok(campProduced.cometHum?.active, 'miningCamp produces comet hum');
+    assert.equal(Object.keys(campProduced.skyHumPayloads).length, MAX_DUSK_SKY_VOICES, 'miningCamp caps dusk sky shimmers to MAX_DUSK_SKY_VOICES');
+    assert.ok(campProduced.cometHum?.active, 'miningCamp produces comet hum in its separate slot');
     const aboardProduced = buildDuskSkyPayloads({ aboard: true, zone: 'outdoors', cosmicSky, sun: 0.1 });
     assert.deepEqual(aboardProduced, { cometHum: null, skyHumPayloads: {} }, 'aboard gates off sky and comet payloads');
 
-    // Phase 1: Outdoor dusk builds all 16 sky voices + 2 static landmarks and stays < 5 AudioParam events/frame
+    // Phase 1: Outdoor dusk builds capped sky voices (3 + comet) + 2 static landmarks and stays < 5 AudioParam events/frame
     for (let i = 0; i < 40; i++) {
       dusk.ctx.currentTime += 1 / 30;
       stepDusk({ zone: 'outdoors' });
     }
-    assert.equal(dusk.ambientStats().voices.length, SKY_SHIMMER_DEFS.length + 2, '16 sky voices + 2 landmarks built outdoors');
+    assert.equal(dusk.ambientStats().voices.length, MAX_DUSK_SKY_VOICES + 1 + 2, 'capped sky voices (3 + comet) + 2 landmarks built outdoors');
 
     const before = countParamCalls(dusk.ctx);
     dusk.ctx.currentTime += 1 / 60;
@@ -1782,7 +1984,7 @@ const fresh = () => {
     // Phase 3: Indoor -> Outdoor within grace period reuses the existing voice instances (no rebuild)
     dusk.ctx.currentTime += 0.2;
     const reuseProduced = stepDusk({ zone: 'outdoors' });
-    assert.equal(Object.keys(reuseProduced.skyHumPayloads).length, 15, 'returning outdoors restores sky payloads');
+    assert.equal(Object.keys(reuseProduced.skyHumPayloads).length, MAX_DUSK_SKY_VOICES, 'returning outdoors restores capped sky payloads');
     assert.ok(reuseProduced.cometHum?.active, 'returning outdoors restores comet payload');
     assert.equal(dusk._voices.get('frost'), frostBeforeIndoor, 'frost voice instance is reused within grace period');
     assert.equal(dusk._voices.get('comet'), cometBeforeIndoor, 'comet voice instance is reused within grace period');
@@ -1808,12 +2010,464 @@ const fresh = () => {
     const inAfter = countParamCalls(dusk.ctx);
     assert.equal((inAfter.targets - inBefore.targets) + (inAfter.values - inBefore.values), 0, 'steady indoor dusk emits 0 AudioParam events');
 
-    // Phase 5: Indoor -> Outdoor after retirement cleanly rebuilds fresh sky voices
+    // Phase 5: Indoor -> Outdoor after retirement cleanly rebuilds capped sky voices
     dusk.ctx.currentTime += 1 / 60;
     stepDusk({ zone: 'outdoors', lm: {} });
-    assert.equal(dusk.ambientStats().voices.length, SKY_SHIMMER_DEFS.length, 'all 16 sky voices rebuild on return outdoors');
+    assert.equal(dusk.ambientStats().voices.length, MAX_DUSK_SKY_VOICES + 1, 'capped sky voices (3 + comet) rebuild on return outdoors');
+    assert.ok(dusk.ambientStats().oscillators <= 35, `outdoor dusk oscillators bounded with comet (got ${dusk.ambientStats().oscillators})`);
     assert.notEqual(dusk._voices.get('frost'), frostBeforeIndoor, 'post-retirement frost is a freshly built voice');
     assert.notEqual(dusk._voices.get('comet'), cometBeforeIndoor, 'post-retirement comet is a freshly built voice');
+  }
+
+  // 10. Regression: top-K dusk sky voice cap, oscillator/DSP node ceiling, camera look
+  //     alignment, hysteresis stability, and graceful retirement of displaced voices.
+  {
+    assert.equal(MAX_DUSK_SKY_VOICES, 3, 'default dusk sky voice cap is 3');
+    assert.ok(DUSK_SKY_HYSTERESIS > 0, 'dusk sky hysteresis is positive');
+
+    const skyHums = [
+      { key: 'lantern', humKey: 'lantern', duskStart: 0.34, duskSpan: 0.24 },
+      { key: 'frostmere', humKey: 'frost', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'saltmere', humKey: 'salt', duskStart: 0.36, duskSpan: 0.26 },
+      { key: 'dunemere', humKey: 'dune', duskStart: 0.38, duskSpan: 0.28 },
+      { key: 'riftmere', humKey: 'rift', duskStart: 0.4, duskSpan: 0.3 },
+      { key: 'tidemere', humKey: 'tide', duskStart: 0.42, duskSpan: 0.3 },
+      { key: 'shardmere', humKey: 'shard', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'moonlet', humKey: 'umbral', duskStart: 0.44, duskSpan: 0.3 },
+      { key: 'ringmere', humKey: 'ringmere', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'vigil', humKey: 'vigil', duskStart: 0.46, duskSpan: 0.34 },
+      { key: 'halo', humKey: 'halo', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'aurora', humKey: 'aurora', duskStart: 0.5, duskSpan: 0.32 },
+      { key: 'stormmere', humKey: 'stormmere', duskStart: 0.42, duskSpan: 0.3 },
+      { key: 'phasemere', humKey: 'phase', duskStart: 0.4, duskSpan: 0.28 },
+      { key: 'armillary', humKey: 'armillary', duskStart: 0.42, duskSpan: 0.3 },
+    ];
+
+    const sceneNode = { parent: null };
+    const skyRigNode = { parent: sceneNode, position: { x: 250, y: 12, z: -180 } };
+    const giantGroupNode = { parent: skyRigNode, position: { x: 826, y: 526, z: -1455 } };
+    const makeSkyObj = (x, y, z) => ({ group: { parent: skyRigNode, position: { x, y, z } } });
+
+    let cometActive = true;
+    const cosmicSky = {
+      comet: {},
+      cometState: () => ({ active: cometActive, fade: cometActive ? 0.7 : 0 }),
+      skyHums,
+      lantern: makeSkyObj(-900, 180, -400),
+      frostmere: makeSkyObj(900, 200, -300),
+      saltmere: makeSkyObj(0, 150, 900),
+      dunemere: makeSkyObj(100, 140, 880),
+      riftmere: makeSkyObj(850, 180, 300),
+      tidemere: makeSkyObj(880, 160, 420),
+      shardmere: makeSkyObj(-700, 260, -700),
+      // Nested moonlet orbiting giantGroup (parent -> giantGroup -> skyRig -> scene)
+      moonlet: { group: { parent: giantGroupNode, position: { x: 100, y: 80, z: 30 } } },
+      ringmere: makeSkyObj(-980, 120, -100),
+      vigil: makeSkyObj(600, 520, -400),
+      halo: makeSkyObj(0, 720, -500),
+      // Aurora: group at origin, mesh carries sky offset
+      aurora: { group: { parent: skyRigNode, position: { x: 0, y: 0, z: 0 } }, mesh: { position: { x: -195, y: 522, z: -620 } } },
+      stormmere: makeSkyObj(-600, 500, -400),
+      phasemere: makeSkyObj(520, 220, 620),
+      armillary: makeSkyObj(450, 600, -420),
+    };
+
+    // At sun 0.20 outdoors & miningCamp: at most 3 skyHumPayloads + separate cometHum
+    for (const zone of ['outdoors', 'miningCamp']) {
+      const out = buildDuskSkyPayloads({ aboard: false, zone, cosmicSky, sun: 0.2 });
+      const keys = Object.keys(out.skyHumPayloads);
+      assert.ok(keys.length > 0 && keys.length <= MAX_DUSK_SKY_VOICES, `${zone} at sun 0.20 emits <= ${MAX_DUSK_SKY_VOICES} sky payloads (got ${keys.length})`);
+      assert.ok(out.cometHum?.active, `${zone} at sun 0.20 keeps cometHum in its separate slot`);
+    }
+
+    // Oscillator & DSP node ceiling at sun 0.20 with comet active (<= 35 osc, <= 4 voices, <= 38 DSP nodes)
+    const capSound = fresh();
+    const camSteady = makeCam(0, 2, 0, 0);
+    const withComet = buildDuskSkyPayloads({ aboard: false, zone: 'outdoors', cosmicSky, sun: 0.2 });
+    capSound.update({ ...withComet.skyHumPayloads, comet: withComet.cometHum, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    const statsWithComet = capSound.ambientStats();
+    let skyDspNodes = 0;
+    for (const v of capSound._voices.values()) skyDspNodes += v.nodes.length;
+    assert.ok(statsWithComet.voices.length <= MAX_DUSK_SKY_VOICES + 1, `at most 4 active sky voices with comet (got ${statsWithComet.voices.length})`);
+    assert.ok(statsWithComet.oscillators <= 35, `peak outdoor dusk oscillators <= 35 with comet (got ${statsWithComet.oscillators})`);
+    assert.equal(capSound.ctx.live('osc'), statsWithComet.oscillators, 'live oscillator count matches ambientStats');
+    assert.ok(skyDspNodes <= 38, `active dusk sky DSP nodes <= 38 with comet (got ${skyDspNodes})`);
+
+    // Without comet: <= 32 live oscillators and <= 3 active sky voices
+    cometActive = false;
+    capSound.ctx.currentTime += 0.1;
+    const noComet = buildDuskSkyPayloads({ aboard: false, zone: 'outdoors', cosmicSky, sun: 0.2 });
+    assert.equal(noComet.cometHum, null, 'inactive comet emits null cometHum');
+    capSound.update({ ...noComet.skyHumPayloads, comet: noComet.cometHum, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    capSound.ctx.currentTime += 3;
+    capSound.update({ ...noComet.skyHumPayloads, comet: noComet.cometHum, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    const statsNoComet = capSound.ambientStats();
+    assert.ok(statsNoComet.voices.length <= MAX_DUSK_SKY_VOICES, `at most 3 active sky voices without comet (got ${statsNoComet.voices.length})`);
+    assert.ok(statsNoComet.oscillators <= 32, `peak outdoor dusk oscillators <= 32 without comet (got ${statsNoComet.oscillators})`);
+
+    // Custom maxVoices cap works and never blocks cometHum
+    cometActive = true;
+    const customCap = buildDuskSkyPayloads({ aboard: false, zone: 'outdoors', cosmicSky, sun: 0.2, maxVoices: 2 });
+    assert.equal(Object.keys(customCap.skyHumPayloads).length, 2, 'custom maxVoices caps skyHumPayloads to 2');
+    assert.ok(customCap.cometHum?.active, 'custom maxVoices preserves separate cometHum slot');
+
+    // Camera look alignment selects bodies in view (including aurora mesh offset & nested moonlet)
+    const lookSouth = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: 0, y: 0.15, z: 1 },
+      activeKeys: new Set(),
+    });
+    assert.ok('salt' in lookSouth.skyHumPayloads || 'dune' in lookSouth.skyHumPayloads, 'looking south favors southern bodies (salt/dune)');
+
+    const lookMoonlet = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: 826, y: 526, z: -1455 },
+      activeKeys: new Set(),
+    });
+    assert.ok('umbral' in lookMoonlet.skyHumPayloads, 'looking toward giantGroup/moonlet favors umbral via parent offset');
+
+    const lookAurora = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: -195, y: 522, z: -620 },
+      activeKeys: new Set(),
+    });
+    assert.ok('aurora' in lookAurora.skyHumPayloads, 'looking toward aurora favors aurora via mesh.position');
+
+    // Hysteresis holds active sky voices steady during minor sun drift and small camera jitter
+    const hystKeys = new Set();
+    const baseLook = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: -0.9, y: 0.2, z: -0.4 },
+      activeKeys: hystKeys,
+    });
+    const baseSelected = Object.keys(baseLook.skyHumPayloads).sort();
+    const jitterLook = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.205,
+      cameraDir: { x: -0.87, y: 0.23, z: -0.43 },
+      activeKeys: hystKeys,
+    });
+    assert.deepEqual(Object.keys(jitterLook.skyHumPayloads).sort(), baseSelected, 'minor sun drift and camera jitter keep active sky voices steady');
+
+    // Large camera pan swaps voices cleanly and Sound retires displaced voices through _silenceVoice + VOICE_GRACE_SEC
+    const panSound = fresh();
+    const panKeys = new Set();
+    const west = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: -1, y: 0.15, z: -0.1 },
+      activeKeys: panKeys,
+    });
+    panSound.update({ ...west.skyHumPayloads, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    const westVoices = Object.keys(west.skyHumPayloads);
+
+    panSound.ctx.currentTime += 1 / 60;
+    const south = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: 0.1, y: 0.15, z: 1 },
+      activeKeys: panKeys,
+    });
+    const southVoices = Object.keys(south.skyHumPayloads);
+    const displaced = westVoices.filter((id) => !southVoices.includes(id));
+    assert.ok(displaced.length > 0, 'large camera pan swaps at least one sky voice');
+    panSound.update({ ...south.skyHumPayloads, maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    for (const id of displaced) {
+      const v = panSound._voices.get(id);
+      assert.ok(v && v.silentSince !== null && v.bus.gain.eff === 0, `displaced voice ${id} enters _silenceVoice fade`);
+    }
+    // Mid-grace transient budget: active + retiring non-comet sky voices stay bounded even before retirement
+    assert.ok(
+      panSound.ambientStats().voices.length <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+      `mid-grace pan live sky voices <= ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} (got ${panSound.ambientStats().voices.length})`,
+    );
+    assert.ok(
+      panSound.ambientStats().oscillators <= 44,
+      `mid-grace pan oscillators bounded <= 44 without comet (got ${panSound.ambientStats().oscillators})`,
+    );
+    panSound.ctx.currentTime += 3;
+    panSound.update({ ...south.skyHumPayloads, maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES, zone: 'outdoors', sun: 0.2, camera: camSteady });
+    for (const id of displaced) {
+      assert.ok(!panSound._voices.has(id), `displaced voice ${id} retires after VOICE_GRACE_SEC`);
+    }
+    assert.ok(panSound.ambientStats().oscillators <= 32, `post-pan oscillators stay <= 32 without comet (got ${panSound.ambientStats().oscillators})`);
+
+    // Rapid 15-pan camera sweep at 1/60s intervals (well inside the 1.32s grace window) across
+    // all 15 real SKY_SHIMMER_DEFS bodies without passing maxRetiringSkyVoices explicitly:
+    // default Sound.update bounds retiring sky voices to MAX_RETIRING_DUSK_SKY_VOICES (evicting
+    // oldest-silenced first), preventing a 15-voice / 80-oscillator / 150-node DSP spike.
+    const spinSound = fresh();
+    const idleLiveNodes = spinSound.ctx.nodes.filter((n) => !n.disconnected).length;
+    const spinKeys = new Set();
+    const seenSkyBodies = new Set();
+    // 15 directions aimed toward all 15 sky bodies in cosmicSky (spread across the dome)
+    const spinDirs = [
+      { x: -900, y: 180, z: -400 },   // lantern
+      { x: 0, y: 150, z: 900 },       // saltmere
+      { x: 900, y: 200, z: -300 },    // frostmere
+      { x: -980, y: 120, z: -100 },   // ringmere
+      { x: 850, y: 180, z: 300 },     // riftmere
+      { x: -700, y: 260, z: -700 },   // shardmere
+      { x: 520, y: 220, z: 620 },     // phasemere
+      { x: 926, y: 606, z: -1425 },   // moonlet
+      { x: 100, y: 140, z: 880 },     // dunemere
+      { x: -600, y: 500, z: -400 },   // stormmere
+      { x: 880, y: 160, z: 420 },     // tidemere
+      { x: 0, y: 720, z: -500 },      // halo
+      { x: 600, y: 520, z: -400 },    // vigil
+      { x: -195, y: 522, z: -620 },   // aurora
+      { x: 450, y: 600, z: -420 },    // armillary
+    ];
+    let peakSkyVoices = 0;
+    let peakLiveOscs = 0;
+    let peakSkyDspNodes = 0;
+    let peakCtxLiveNodes = 0;
+    for (const dir of spinDirs) {
+      spinSound.ctx.currentTime += 1 / 60; // 16.7 ms per pan — 15 pans = 0.25s, all inside 1.32s grace
+      const spun = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky,
+        sun: 0.2,
+        cameraDir: dir,
+        activeKeys: spinKeys,
+      });
+      const payloadKeys = Object.keys(spun.skyHumPayloads);
+      assert.ok(
+        payloadKeys.length <= MAX_DUSK_SKY_VOICES,
+        `rapid 15-pan payload count <= ${MAX_DUSK_SKY_VOICES} (got ${payloadKeys.length})`,
+      );
+      for (const k of payloadKeys) seenSkyBodies.add(k);
+      // Omit maxRetiringSkyVoices to verify default Sound.update enforces the retiring-pool cap
+      spinSound.update({
+        ...spun.skyHumPayloads,
+        zone: 'outdoors',
+        sun: 0.2,
+        camera: camSteady,
+      });
+      let retiringCount = 0;
+      let liveSkyDspNodes = 0;
+      for (const v of spinSound._voices.values()) {
+        liveSkyDspNodes += v.nodes.length;
+        if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) retiringCount++;
+      }
+      const stats = spinSound.ambientStats();
+      const liveOscs = spinSound.ctx.live('osc');
+      const liveCtxNodes = spinSound.ctx.nodes.filter((n) => !n.disconnected).length;
+      peakSkyVoices = Math.max(peakSkyVoices, stats.voices.length);
+      peakLiveOscs = Math.max(peakLiveOscs, liveOscs);
+      peakSkyDspNodes = Math.max(peakSkyDspNodes, liveSkyDspNodes);
+      peakCtxLiveNodes = Math.max(peakCtxLiveNodes, liveCtxNodes);
+      assert.ok(
+        retiringCount <= MAX_RETIRING_DUSK_SKY_VOICES,
+        `rapid 15-pan retiring sky voices <= ${MAX_RETIRING_DUSK_SKY_VOICES} (got ${retiringCount})`,
+      );
+      assert.ok(
+        stats.voices.length <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+        `rapid 15-pan live sky voices <= ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} (got ${stats.voices.length})`,
+      );
+      assert.equal(liveOscs, stats.oscillators, 'rapid 15-pan MockCtx live oscillators match ambientStats');
+      assert.ok(
+        liveOscs <= 44,
+        `rapid 15-pan live oscillators <= 44 without comet (got ${liveOscs})`,
+      );
+      assert.ok(
+        liveSkyDspNodes <= 60,
+        `rapid 15-pan live sky DSP nodes <= 60 without comet (got ${liveSkyDspNodes})`,
+      );
+      assert.ok(
+        liveCtxNodes <= idleLiveNodes + 60,
+        `rapid 15-pan total connected MockCtx nodes <= idle (${idleLiveNodes}) + 60 (got ${liveCtxNodes})`,
+      );
+    }
+    assert.ok(
+      seenSkyBodies.size > MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+      `rapid 15-pan sweep activated > ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} distinct sky bodies (got ${seenSkyBodies.size})`,
+    );
+    assert.ok(
+      peakSkyVoices <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES
+        && peakLiveOscs <= 44
+        && peakSkyDspNodes <= 60
+        && peakCtxLiveNodes <= idleLiveNodes + 60,
+      `rapid 15-pan peaks stayed bounded (voices=${peakSkyVoices}, oscs=${peakLiveOscs}, skyNodes=${peakSkyDspNodes}, ctxNodes=${peakCtxLiveNodes})`,
+    );
+
+    // Hard concurrent budget option: maxRetiringSkyVoices: 0 retires displaced voices immediately
+    spinSound.ctx.currentTime += 0.05;
+    const hardSpun = buildDuskSkyPayloads({
+      aboard: false,
+      zone: 'outdoors',
+      cosmicSky,
+      sun: 0.2,
+      cameraDir: { x: -1, y: 0.15, z: -0.1 },
+      activeKeys: spinKeys,
+    });
+    spinSound.update({
+      ...hardSpun.skyHumPayloads,
+      maxRetiringSkyVoices: 0,
+      zone: 'outdoors',
+      sun: 0.2,
+      camera: camSteady,
+    });
+    assert.ok(
+      spinSound.ambientStats().voices.length <= MAX_DUSK_SKY_VOICES,
+      `maxRetiringSkyVoices: 0 enforces hard live voice ceiling <= ${MAX_DUSK_SKY_VOICES} (got ${spinSound.ambientStats().voices.length})`,
+    );
+    assert.ok(
+      spinSound.ambientStats().oscillators <= 32,
+      `maxRetiringSkyVoices: 0 enforces hard live oscillator ceiling <= 32 (got ${spinSound.ambientStats().oscillators})`,
+    );
+
+    // Real THREE.js rotated/scaled nested fixture: giantGroup.lookAt/rotateZ/rotateX -> umbralGroup
+    // With camera aimed at the true world-relative moon direction [0.1984, 0.4103, -0.8901] and
+    // maxVoices: 1, umbral (score ~1.22143) must beat rift (score ~1.21074) rather than losing
+    // to naive local-sum direction [0.2874, 0.5364, -0.7935] (score ~1.20004).
+    {
+      const scene = new THREE.Scene();
+      const skyRig = new THREE.Group();
+      skyRig.position.set(250, 12, -180);
+      scene.add(skyRig);
+
+      const giantGroup = new THREE.Group();
+      giantGroup.position.set(826, 526, -1455);
+      giantGroup.lookAt(0, 0, 0);
+      giantGroup.rotateZ(0.31);
+      giantGroup.rotateX(0.19);
+      skyRig.add(giantGroup);
+
+      const umbralGroup = new THREE.Group();
+      const umbralAngle = 2.3;
+      umbralGroup.position.set(
+        Math.cos(umbralAngle) * 523,
+        Math.sin(umbralAngle) * 490,
+        Math.sin(umbralAngle) * 183,
+      );
+      giantGroup.add(umbralGroup);
+
+      // Compute true world-relative moon direction and place rift ~18.85° away so its
+      // score (~1.21074) sits strictly between naive umbral (~1.20004) and true umbral (~1.22143).
+      umbralGroup.updateWorldMatrix(true, false);
+      skyRig.updateWorldMatrix(true, false);
+      const trueMoonDir = new THREE.Vector3()
+        .setFromMatrixPosition(umbralGroup.matrixWorld)
+        .sub(new THREE.Vector3().setFromMatrixPosition(skyRig.matrixWorld))
+        .normalize();
+      assert.ok(
+        Math.abs(trueMoonDir.x - 0.1984) < 1e-3
+          && Math.abs(trueMoonDir.y - 0.4103) < 1e-3
+          && Math.abs(trueMoonDir.z - (-0.8901)) < 1e-3,
+        `THREE moon fixture matches true world-relative direction (got ${trueMoonDir.toArray().map((n) => n.toFixed(4))})`,
+      );
+
+      // Build rift direction at cos(theta) = sqrt((1.21074 - 0.022/0.035) / 0.65) from trueMoonDir
+      const targetCos = Math.sqrt((1.21074 - 0.022 / 0.035) / 0.65);
+      const targetSin = Math.sqrt(1 - targetCos * targetCos);
+      const ortho = new THREE.Vector3(0, 1, 0).cross(trueMoonDir).normalize();
+      const riftDir = trueMoonDir.clone().multiplyScalar(targetCos).addScaledVector(ortho, targetSin).normalize();
+      const riftGroup = new THREE.Group();
+      riftGroup.position.copy(riftDir).multiplyScalar(1000);
+      skyRig.add(riftGroup);
+
+      // Also verify real THREE aurora (origin group + offset mesh) and scaled nested parent
+      const auroraGroup = new THREE.Group();
+      const auroraMesh = new THREE.Mesh();
+      auroraMesh.position.set(-195, 522, -620);
+      auroraGroup.add(auroraMesh);
+      skyRig.add(auroraGroup);
+
+      const realCosmicSky = {
+        skyRig,
+        skyHums: [
+          { key: 'riftmere', humKey: 'rift', duskStart: 0.4, duskSpan: 0.3 },
+          { key: 'moonlet', humKey: 'umbral', duskStart: 0.44, duskSpan: 0.3 },
+          { key: 'aurora', humKey: 'aurora', duskStart: 0.5, duskSpan: 0.32 },
+        ],
+        riftmere: { group: riftGroup },
+        moonlet: { group: umbralGroup },
+        aurora: { group: auroraGroup, mesh: auroraMesh },
+      };
+
+      // Without explicit cameraPos (resolves skyRig from cosmicSky / scene)
+      const pickMoon = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky: realCosmicSky,
+        sun: 0.05,
+        cameraDir: trueMoonDir,
+        maxVoices: 1,
+        activeKeys: new Set(),
+      });
+      assert.deepEqual(
+        Object.keys(pickMoon.skyHumPayloads),
+        ['umbral'],
+        'rotated THREE giantGroup -> moonlet selects umbral over rift when camera aims at true moon direction',
+      );
+
+      // With explicit cameraPos (matching src/main.js) and without cosmicSky.skyRig
+      const pickMoonViaCamPos = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky: { ...realCosmicSky, skyRig: undefined },
+        sun: 0.05,
+        cameraDir: trueMoonDir,
+        cameraPos: skyRig.position,
+        maxVoices: 1,
+        activeKeys: new Set(),
+      });
+      assert.deepEqual(
+        Object.keys(pickMoonViaCamPos.skyHumPayloads),
+        ['umbral'],
+        'explicit cameraPos also selects umbral over rift for rotated THREE nested fixture',
+      );
+
+      // Looking at real THREE aurora selects aurora via mesh world position
+      const auroraDir = new THREE.Vector3(-195, 522, -620).normalize();
+      const pickAurora = buildDuskSkyPayloads({
+        aboard: false,
+        zone: 'outdoors',
+        cosmicSky: realCosmicSky,
+        sun: 0.05,
+        cameraDir: auroraDir,
+        cameraPos: skyRig.position,
+        maxVoices: 1,
+        activeKeys: new Set(),
+      });
+      assert.deepEqual(
+        Object.keys(pickAurora.skyHumPayloads),
+        ['aurora'],
+        'real THREE aurora selects aurora via world transform of offset mesh',
+      );
+    }
+
+    // Indoor dusk (bay & airlock) and aboard: true still gate all sky voices to 20 static oscillators
+    for (const opts of [{ zone: 'bay', aboard: false }, { zone: 'airlock', aboard: false }, { zone: 'outdoors', aboard: true }]) {
+      const gated = buildDuskSkyPayloads({ ...opts, cosmicSky, sun: 0.2, cameraDir: { x: 0, y: 0.2, z: -1 } });
+      assert.deepEqual(gated, { cometHum: null, skyHumPayloads: {} }, `gated (${opts.zone}, aboard=${opts.aboard}) emits empty sky payloads and null comet`);
+    }
+    panSound.ctx.currentTime += 0.1;
+    panSound.update({ zone: 'airlock', sun: 0.2, camera: camSteady });
+    panSound.ctx.currentTime += 3;
+    panSound.update({ zone: 'airlock', sun: 0.2, camera: camSteady });
+    assert.equal(panSound.ambientStats().oscillators, 20, 'airlock dusk settles to 20 static oscillators');
+    assert.deepEqual(panSound.ambientStats().voices, [], 'airlock dusk retires all sky voices');
   }
 }
 

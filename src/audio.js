@@ -106,6 +106,9 @@ const DEFAULT_SAMPLE_RATE = 48000;
 const FADE_SEC = 0.5;
 const REVERB_FADE_SEC = 0.3;
 const REVERB_WET_GAIN = 0.36;
+const PCM_WARMUP_BUDGET_MS = 4.5;
+const PCM_WARMUP_IDLE_TIMEOUT_MS = 50;
+const ZONE_IR_CHUNK_SAMPLES = 16384;
 
 // The Serath harmonic chord set used by the generative pad while Operation
 // Harmonic Dawn is burning: the same crystal tones as the finale fanfare,
@@ -125,9 +128,7 @@ export function sabineRT60(dims, absorption) {
   return clamp((0.161 * volume) / (surface * alpha), 0.15, 2.2);
 }
 
-// Synthesize a decorrelated stereo room impulse response normalized to unit
-// average-channel energy so loudness never jumps across doorways.
-export function generateZoneIR(acoustics, sampleRate = DEFAULT_SAMPLE_RATE, seed = 1001) {
+function createZoneIRGenerator(acoustics, sampleRate = DEFAULT_SAMPLE_RATE, seed = 1001) {
   const rt60 = sabineRT60(acoustics.dims, acoustics.absorption);
   const preDelay = Math.min(acoustics.dims[0], acoustics.dims[1], acoustics.dims[2]) / 343;
   const preSamples = Math.max(0, Math.round(preDelay * sampleRate));
@@ -144,50 +145,86 @@ export function generateZoneIR(acoustics, sampleRate = DEFAULT_SAMPLE_RATE, seed
   const fadeOutLen = Math.min(tailSamples, Math.max(1, Math.round(0.01 * sampleRate)));
   const fadeOutStart = tailSamples - fadeOutLen;
 
+  let i = 0;
   let env = 1;
   let lpL = 0;
   let lpR = 0;
   let a = 0;
   let b = 1;
   let sumSq = 0;
+  let normIdx = preSamples;
+  let scale = 1;
+  let phase = 'tail';
+  let result = null;
 
-  for (let i = 0; i < tailSamples; i++) {
-    // Control-rate HF tilt update: cutoff drops over the tail so highs decay faster than lows.
-    if ((i & 63) === 0) {
-      const u = i / tailSamples;
-      const fc = 9500 * Math.exp(-2.1 * u) + 850;
-      a = Math.exp((-2 * Math.PI * fc) / sampleRate);
-      b = 1 - a;
-    }
+  return {
+    get done() { return phase === 'done'; },
+    get result() { return result; },
+    step(maxSamples = ZONE_IR_CHUNK_SAMPLES) {
+      if (phase === 'done') return result;
+      const limit = Number.isFinite(maxSamples) ? Math.max(1, Math.floor(maxSamples)) : Infinity;
+      if (phase === 'tail') {
+        const end = limit === Infinity ? tailSamples : Math.min(tailSamples, i + limit);
+        for (; i < end; i++) {
+          // Control-rate HF tilt update: cutoff drops over the tail so highs decay faster than lows.
+          if ((i & 63) === 0) {
+            const u = i / tailSamples;
+            const fc = 9500 * Math.exp(-2.1 * u) + 850;
+            a = Math.exp((-2 * Math.PI * fc) / sampleRate);
+            b = 1 - a;
+          }
 
-    const wL = rL.next() * 2 - 1;
-    const wR = rR.next() * 2 - 1;
-    lpL = b * wL + a * lpL;
-    lpR = b * wR + a * lpR;
+          const wL = rL.next() * 2 - 1;
+          const wR = rR.next() * 2 - 1;
+          lpL = b * wL + a * lpL;
+          lpR = b * wR + a * lpR;
 
-    let fade = 1;
-    if (i < fadeInLen) fade = i / fadeInLen;
-    else if (i > fadeOutStart) fade = (tailSamples - i) / fadeOutLen;
+          let fade = 1;
+          if (i < fadeInLen) fade = i / fadeInLen;
+          else if (i > fadeOutStart) fade = (tailSamples - i) / fadeOutLen;
 
-    const sL = lpL * env * fade;
-    const sR = lpR * env * fade;
-    const idx = preSamples + i;
-    left[idx] = sL;
-    right[idx] = sR;
-    sumSq += sL * sL + sR * sR;
-    env *= decayStep;
-  }
+          const sL = lpL * env * fade;
+          const sR = lpR * env * fade;
+          const idx = preSamples + i;
+          left[idx] = sL;
+          right[idx] = sR;
+          sumSq += sL * sL + sR * sR;
+          env *= decayStep;
+        }
+        if (i >= tailSamples) {
+          const avgChEnergy = 0.5 * sumSq;
+          if (avgChEnergy > 1e-12) {
+            scale = 1 / Math.sqrt(avgChEnergy);
+            phase = 'norm';
+          } else {
+            phase = 'done';
+            result = { left, right, sampleRate, rt60, preDelay };
+            return result;
+          }
+        }
+        if (limit !== Infinity) return null;
+      }
+      if (phase === 'norm') {
+        const normEnd = limit === Infinity ? totalLen : Math.min(totalLen, normIdx + limit * 4);
+        for (; normIdx < normEnd; normIdx++) {
+          left[normIdx] *= scale;
+          right[normIdx] *= scale;
+        }
+        if (normIdx >= totalLen) {
+          phase = 'done';
+          result = { left, right, sampleRate, rt60, preDelay };
+          return result;
+        }
+      }
+      return null;
+    },
+  };
+}
 
-  const avgChEnergy = 0.5 * sumSq;
-  if (avgChEnergy > 1e-12) {
-    const scale = 1 / Math.sqrt(avgChEnergy);
-    for (let i = preSamples; i < totalLen; i++) {
-      left[i] *= scale;
-      right[i] *= scale;
-    }
-  }
-
-  return { left, right, sampleRate, rt60, preDelay };
+// Synthesize a decorrelated stereo room impulse response normalized to unit
+// average-channel energy so loudness never jumps across doorways.
+export function generateZoneIR(acoustics, sampleRate = DEFAULT_SAMPLE_RATE, seed = 1001) {
+  return createZoneIRGenerator(acoustics, sampleRate, seed).step(Infinity);
 }
 
 // Synthesize one mono footstep ('step' or 'land') PCM buffer for a given floor surface.
@@ -461,7 +498,9 @@ export class Sound {
     this._activeReverbZone = null;
     this._irBuffers = new Map();
     this._footsteps = null;
-    this._footstepWarmupScheduled = false;
+    this._warmupGen = 0;
+    this._warmupHandle = null;
+    this._warmupQueue = [];
     this._lastFootVariant = {};
     this.crystalHum = null; // { freq, gain, scanned, dist } from the last update()
     // { gain, fade, active } (sky) or { gain, dist, active, ... } (landmark)
@@ -482,6 +521,7 @@ export class Sound {
   // Register additional room zones (e.g. Shearwater compartments from ZONES)
   // so their ambient hum and deterministic Sabine reverb seeds are ready on demand.
   registerZones(zones = []) {
+    let addedAcoustics = false;
     for (const z of zones) {
       if (!z?.id) continue;
       if (!(z.id in STATION_ZONES)) {
@@ -492,8 +532,13 @@ export class Sound {
       }
       if (Object.hasOwn(ZONE_ACOUSTICS, z.id)) {
         assignZoneSeed(z.id);
+        if (this.ctx && !this.disabled && !this._irBuffers.has(z.id)) {
+          this._enqueueZoneIR(z.id);
+          addedAcoustics = true;
+        }
       }
     }
+    if (addedAcoustics) this._schedulePcmWarmup();
   }
 
   setUnavailableHandler(fn) {
@@ -505,6 +550,7 @@ export class Sound {
     const wasDisabled = this.disabled;
     this.disabled = true;
     this.unavailableReason = err?.message || 'Web Audio unavailable';
+    this._cancelPcmWarmup();
     if (!this._warned) {
       this._warned = true;
       console.warn('Sound disabled (Web Audio unavailable):', err);
@@ -541,15 +587,15 @@ export class Sound {
         white: makeNoiseBuffer(ctx, 4, 'white', 505),
         pink: makeNoiseBuffer(ctx, 4, 'pink', 909),
       };
+      this._cancelPcmWarmup();
       this._irBuffers.clear();
       this._footsteps = Object.create(null);
-      this._footstepWarmupScheduled = false;
       this._nodes = countCreated(ctx, this._bedCounts, () => this._buildGraph(ctx, master, this._noise));
       for (const [channel, bus] of Object.entries(this.mix)) {
         bus.gain.value = channel === 'music' && !this.musicEnabled ? 0 : this.levels[channel + 'Level'];
       }
       this._ambientSend.gain.value = this.levels.ambienceLevel;
-      this._scheduleFootstepWarmup();
+      this._initPcmWarmup();
       return true;
     } catch (err) {
       this._fail(err);
@@ -570,42 +616,195 @@ export class Sound {
     return buf;
   }
 
-  _getFootstepBank(surface) {
+  _attachReverbZone(zone, buf, now) {
+    if (!this._reverbPool || !buf) return;
+    const pool = this._reverbPool;
+    if (pool[0].zone === zone || pool[1].zone === zone) return;
+    const slot = pool[0].mix <= pool[1].mix ? pool[0] : pool[1];
+    if (slot.mix > 0) {
+      slot.mix = 0;
+      slot.send.gain.setValueAtTime(0, now);
+    }
+    slot.zone = zone;
+    slot.conv.buffer = buf;
+  }
+
+  _synthesizeFootstepVariant(surface, kind, variant) {
     if (!this.ctx || !this._footsteps) return null;
     const key = FOOTSTEP_SURFACES.includes(surface) ? surface : 'deck';
+    const footKind = kind === 'land' ? 'land' : 'step';
     let bank = this._footsteps[key];
-    if (bank) return bank;
+    if (!bank) {
+      bank = { step: [], land: [] };
+      this._footsteps[key] = bank;
+    }
+    if (bank[footKind][variant]) return bank[footKind][variant];
     const ctx = this.ctx;
     const sr = ctx.sampleRate;
-    bank = { step: [], land: [] };
-    for (let v = 0; v < FOOTSTEP_VARIANTS; v++) {
-      for (const kind of ['step', 'land']) {
-        const pcm = generateFootstepSample(key, kind, v, sr);
-        const buf = ctx.createBuffer(1, pcm.length, sr);
-        buf.getChannelData(0).set(pcm);
-        bank[kind].push(buf);
-      }
+    const pcm = generateFootstepSample(key, footKind, variant, sr);
+    const buf = ctx.createBuffer(1, pcm.length, sr);
+    buf.getChannelData(0).set(pcm);
+    bank[footKind][variant] = buf;
+    return buf;
+  }
+
+  _getFootstepBank(surface, kind = 'step') {
+    if (!this.ctx || !this._footsteps) return null;
+    const key = FOOTSTEP_SURFACES.includes(surface) ? surface : 'deck';
+    const footKind = kind === 'land' ? 'land' : 'step';
+    let bank = this._footsteps[key];
+    if (!bank) {
+      bank = { step: [], land: [] };
+      this._footsteps[key] = bank;
     }
-    this._footsteps[key] = bank;
+    if (bank[footKind].length === 0) {
+      this._synthesizeFootstepVariant(key, footKind, 0);
+    }
     return bank;
   }
 
-  _scheduleFootstepWarmup() {
-    if (this._footstepWarmupScheduled || typeof requestIdleCallback !== 'function') return;
-    const ctx = this.ctx;
-    if (!ctx) return;
-    this._footstepWarmupScheduled = true;
-    let idx = 0;
-    const warmNext = () => {
-      if (this.disabled || this.ctx !== ctx || ctx.state === 'closed') return;
-      while (idx < FOOTSTEP_SURFACES.length && this._footsteps?.[FOOTSTEP_SURFACES[idx]]) {
-        idx++;
+  _cancelPcmWarmup() {
+    this._warmupGen++;
+    if (this._warmupHandle) {
+      const { type, id } = this._warmupHandle;
+      this._warmupHandle = null;
+      if (type === 'ric') {
+        if (typeof cancelIdleCallback === 'function') cancelIdleCallback(id);
+      } else {
+        clearTimeout(id);
       }
-      if (idx >= FOOTSTEP_SURFACES.length) return;
-      this._getFootstepBank(FOOTSTEP_SURFACES[idx++]);
-      if (idx < FOOTSTEP_SURFACES.length) requestIdleCallback(warmNext);
-    };
-    requestIdleCallback(warmNext);
+    }
+    this._warmupQueue = [];
+  }
+
+  _enqueueZoneIR(zone, front = false) {
+    if (!this.ctx || this.disabled || !Object.hasOwn(ZONE_ACOUSTICS, zone) || this._irBuffers.has(zone)) return;
+    const idx = this._warmupQueue.findIndex((t) => t.type === 'zoneIR' && t.zone === zone);
+    if (idx !== -1) {
+      if (front && idx > 0) {
+        const [task] = this._warmupQueue.splice(idx, 1);
+        this._warmupQueue.unshift(task);
+      }
+      return;
+    }
+    const task = { type: 'zoneIR', zone, gen: null };
+    if (front) this._warmupQueue.unshift(task);
+    else this._warmupQueue.push(task);
+  }
+
+  _prioritizeZoneIR(zone) {
+    if (!this.ctx || this.disabled || !Object.hasOwn(ZONE_ACOUSTICS, zone) || this._irBuffers.has(zone)) return;
+    this._enqueueZoneIR(zone, true);
+    this._schedulePcmWarmup();
+  }
+
+  _initPcmWarmup() {
+    if (!this.ctx || this.disabled) return;
+    this._warmupQueue = [];
+    for (const surface of FOOTSTEP_SURFACES) {
+      for (let v = 0; v < FOOTSTEP_VARIANTS; v++) {
+        this._warmupQueue.push({ type: 'footstep', surface, kind: 'step', variant: v });
+        this._warmupQueue.push({ type: 'footstep', surface, kind: 'land', variant: v });
+      }
+    }
+    for (const zone of Object.keys(ZONE_ACOUSTICS)) {
+      this._warmupQueue.push({ type: 'zoneIR', zone, gen: null });
+    }
+    this._schedulePcmWarmup();
+  }
+
+  _stepPcmWarmupUnit() {
+    const ctx = this.ctx;
+    if (!ctx || this.disabled || ctx.state === 'closed') return false;
+    while (this._warmupQueue.length > 0) {
+      const task = this._warmupQueue[0];
+      if (task.type === 'footstep') {
+        this._warmupQueue.shift();
+        if (this._footsteps?.[task.surface]?.[task.kind]?.[task.variant]) continue;
+        this._synthesizeFootstepVariant(task.surface, task.kind, task.variant);
+        return true;
+      }
+      if (task.type === 'zoneIR') {
+        if (!Object.hasOwn(ZONE_ACOUSTICS, task.zone) || this._irBuffers.has(task.zone)) {
+          this._warmupQueue.shift();
+          continue;
+        }
+        if (!task.gen) {
+          task.gen = createZoneIRGenerator(ZONE_ACOUSTICS[task.zone], ctx.sampleRate, assignZoneSeed(task.zone));
+        }
+        const ir = task.gen.step(ZONE_IR_CHUNK_SAMPLES);
+        if (ir) {
+          this._warmupQueue.shift();
+          const buf = ctx.createBuffer(2, ir.left.length, ctx.sampleRate);
+          buf.getChannelData(0).set(ir.left);
+          buf.getChannelData(1).set(ir.right);
+          this._irBuffers.set(task.zone, buf);
+          if (this._activeReverbZone === task.zone) {
+            this._attachReverbZone(task.zone, buf, ctx.currentTime);
+          }
+        }
+        return true;
+      }
+      this._warmupQueue.shift();
+    }
+    return false;
+  }
+
+  _runPcmWarmupSlice(deadline) {
+    const hasDeadline = typeof deadline?.timeRemaining === 'function';
+    const didTimeout = Boolean(deadline?.didTimeout);
+    const initialRemaining = hasDeadline ? deadline.timeRemaining() : PCM_WARMUP_BUDGET_MS;
+    if (hasDeadline && !didTimeout && initialRemaining < 1) {
+      this._schedulePcmWarmup();
+      return;
+    }
+    const effectiveBudget = hasDeadline && !didTimeout
+      ? Math.min(PCM_WARMUP_BUDGET_MS, Math.max(1, initialRemaining - 1))
+      : PCM_WARMUP_BUDGET_MS;
+
+    const sliceStart = performance.now();
+    let units = 0;
+    while (this._warmupQueue.length > 0) {
+      if (units > 0) {
+        const elapsed = performance.now() - sliceStart;
+        if (elapsed >= effectiveBudget) break;
+        if (hasDeadline && !didTimeout && deadline.timeRemaining() <= 1) break;
+      }
+      const unitStart = performance.now();
+      const ran = this._stepPcmWarmupUnit();
+      if (!ran) break;
+      units++;
+      const unitMs = performance.now() - unitStart;
+      const elapsed = performance.now() - sliceStart;
+      if (elapsed + Math.max(unitMs, 1.5) > effectiveBudget) break;
+    }
+
+    if (this._warmupQueue.length > 0) {
+      this._schedulePcmWarmup();
+    }
+  }
+
+  _schedulePcmWarmup() {
+    if (this._warmupHandle || !this._warmupQueue.length) return;
+    const ctx = this.ctx;
+    if (!ctx || this.disabled || ctx.state === 'closed') return;
+    const gen = this._warmupGen;
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback((deadline) => {
+        if (this._warmupHandle?.id === id) this._warmupHandle = null;
+        if (gen !== this._warmupGen || this.disabled || this.ctx !== ctx || ctx.state === 'closed') return;
+        this._runPcmWarmupSlice(deadline);
+      }, { timeout: PCM_WARMUP_IDLE_TIMEOUT_MS });
+      this._warmupHandle = { type: 'ric', id };
+    } else if (typeof setTimeout === 'function') {
+      const id = setTimeout(() => {
+        if (this._warmupHandle?.id === id) this._warmupHandle = null;
+        if (gen !== this._warmupGen || this.disabled || this.ctx !== ctx || ctx.state === 'closed') return;
+        this._runPcmWarmupSlice(null);
+      }, 0);
+      id?.unref?.();
+      this._warmupHandle = { type: 'timer', id };
+    }
   }
 
   _buildGraph(ctx, master, noise) {
@@ -980,6 +1179,28 @@ export class Sound {
     }
   }
 
+  // Bounds concurrent retiring (fading-out) non-comet dusk sky voices during rapid
+  // camera pans by evicting the oldest-silenced (furthest-faded) voices first.
+  _pruneRetiringSkyVoices(limit) {
+    if (!_ambientVoices) return;
+    let retiring = 0;
+    for (const v of this._voices.values()) {
+      if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) retiring++;
+    }
+    while (retiring > limit) {
+      let oldest = null;
+      for (const v of this._voices.values()) {
+        if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) {
+          if (!oldest || v.silentSince < oldest.silentSince) oldest = v;
+        }
+      }
+      if (!oldest) break;
+      _ambientVoices.retireAmbientVoice(oldest);
+      this._voices.delete(oldest.def.id);
+      retiring--;
+    }
+  }
+
   // Live Web Audio sources: the static beds plus whichever lazy voices are
   // currently built. Used by the playthrough to bound idle DSP.
   ambientStats() {
@@ -1156,7 +1377,11 @@ export class Sound {
   }
 
   update(opts = {}) {
-    const { zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE', aboard = false, evaThrust = 0, crystal = null, paused = false } = opts;
+    const {
+      zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE',
+      aboard = false, evaThrust = 0, crystal = null, paused = false,
+      maxRetiringSkyVoices,
+    } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
     if (this.muted || this.ctx.state !== 'running') {
       if (shuttle) this._lastLanded = shuttle.landed;
@@ -1219,17 +1444,13 @@ export class Sound {
       const targetZone = Object.hasOwn(ZONE_ACOUSTICS, zone) ? zone : null;
       if (targetZone !== this._activeReverbZone) {
         this._activeReverbZone = targetZone;
-        if (targetZone !== null && pool[0].zone !== targetZone && pool[1].zone !== targetZone) {
-          const slot = pool[0].mix <= pool[1].mix ? pool[0] : pool[1];
-          const buf = this._getZoneIRBuffer(targetZone);
-          if (buf) {
-            if (slot.mix > 0) {
-              slot.mix = 0;
-              slot.send.gain.setValueAtTime(0, now);
-            }
-            slot.zone = targetZone;
-            slot.conv.buffer = buf;
-          }
+      }
+      if (targetZone !== null && pool[0].zone !== targetZone && pool[1].zone !== targetZone) {
+        const buf = this._irBuffers.get(targetZone);
+        if (buf) {
+          this._attachReverbZone(targetZone, buf, now);
+        } else {
+          this._prioritizeZoneIR(targetZone);
         }
       }
       const rStep = dt / REVERB_FADE_SEC;
@@ -1293,7 +1514,7 @@ export class Sound {
     // --- Lazy ambient voices (loaded dynamically on unlock via src/ambientVoices.js)
     if (_ambientVoices) {
       const {
-        AMBIENT_VOICE_DEFS, CORE_VOICE, CRYSTAL_VOICE, ORBIT_VOICE,
+        AMBIENT_VOICE_DEFS, CORE_VOICE, CRYSTAL_VOICE, MAX_RETIRING_DUSK_SKY_VOICES, ORBIT_VOICE,
         setVoiceParam, tuneAmbientVoice,
       } = _ambientVoices;
 
@@ -1332,6 +1553,7 @@ export class Sound {
 
       // --- Sky-body shimmers and landmark hums, driven from their tables.
       const air = 1 - clamp(spaceMix, 0, 1);
+      let activeNonCometSky = 0;
       for (const def of AMBIENT_VOICE_DEFS) {
         // Named params (`frost`, `horn`, ...) or a `sky` / `landmarks` map.
         const input = opts[def.id] ?? (def.kind === 'sky' ? opts.sky : opts.landmarks)?.[def.id] ?? null;
@@ -1348,10 +1570,17 @@ export class Sound {
           this[def.hum] = null;
           continue;
         }
+        if (isSky && def.id !== 'comet') activeNonCometSky++;
         if (v.panner) setNodePos(v.panner, input.x ?? 0, input.y ?? 0, input.z ?? 0, now);
         tuneAmbientVoice(v, x, m, now);
         const hum = isSky ? { gain: target, fade: x, active: true } : { gain: target, dist, active: true };
         this[def.hum] = def.report ? Object.assign(hum, def.report(input, m)) : hum;
+      }
+      const retireLimit = maxRetiringSkyVoices !== undefined
+        ? maxRetiringSkyVoices
+        : (activeNonCometSky > 0 ? MAX_RETIRING_DUSK_SKY_VOICES : Infinity);
+      if (Number.isFinite(retireLimit)) {
+        this._pruneRetiringSkyVoices(Math.max(0, Math.floor(retireLimit)));
       }
 
       // --- Orbital ambience: a low breathing star-drone that fades in with
@@ -1504,7 +1733,7 @@ export class Sound {
 
   playFootstep(surface = 'deck', kind = 'step', { hurry = false, impact = 4.4 } = {}) {
     if (this.disabled || !this.ctx || !this.unlocked || this.muted || this.ctx.state !== 'running') return;
-    const bank = this._getFootstepBank(surface);
+    const bank = this._getFootstepBank(surface, kind);
     if (!bank) return;
     const list = kind === 'land' ? bank.land : bank.step;
     if (!list || !list.length) return;

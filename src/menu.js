@@ -101,7 +101,8 @@ export class Menu {
         this.newBtn.classList.add('danger');
         return;
       }
-      handlers.onStart('new');
+      const confirmedErase = Boolean(this._confirmNew);
+      handlers.onStart('new', { confirmedErase });
     });
     on('titleOperation', () => {
       if (storage.writeLocked || this._launchBusy) return;
@@ -770,9 +771,16 @@ export class Menu {
     this._launchError = '';
     this.titleStatus?.classList?.remove('launch-error');
     this.newBtn.classList.remove('danger');
-    this.replayBtn.hidden = !save;
+    this.replayBtn.hidden = !save || Boolean(save.provisional);
     document.querySelector('#titleOperation span').textContent = save ? 'Side mission' : 'Combat start';
-    if (save) {
+    if (save?.provisional) {
+      this.continueBtn.hidden = false;
+      this.newBtn.textContent = 'New expedition';
+      this.newBtn.classList.remove('accent');
+      this.titleStatus.textContent = save.state === 'error'
+        ? 'Saved expedition detected — could not read save details. Continue or confirm New expedition.'
+        : 'Saved expedition detected — loading save details…';
+    } else if (save) {
       this.continueBtn.hidden = false;
       this.newBtn.textContent = 'New expedition';
       this.newBtn.classList.remove('accent');

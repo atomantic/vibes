@@ -652,7 +652,7 @@ function countTypes(root) {
     ${piece('function openInitialTitle()', 'function resolveWarmWaiters(')}
     ${piece('function resetExpedition()', '// --- spacewalk')}
     ${piece('function reportLaunchFailure(', 'function hearSignal(')}
-    ${piece('async function runStartExpedition(kind)', '// Direct jumps that sound like the transit beam')}
+    ${piece('async function runStartExpedition(kind, { confirmedErase = false } = {})', '// Direct jumps that sound like the transit beam')}
     ${piece('function goTo(dest)', 'function getWaypoints()')}
     return {
       toggleBuildMode,
@@ -1484,7 +1484,7 @@ function countTypes(root) {
         }
         let h;
         const realMenu = new Menu({
-          onStart(kind) { return h?.api.startExpedition(kind); },
+          onStart(kind, opts) { return h?.api.startExpedition(kind, opts); },
           onOperation() { return h?.api.startOperation(); },
           onSkyRun() { return h?.api.startSkyRun(); },
           onResume() {},
@@ -3265,4 +3265,495 @@ function countTypes(root) {
     globalThis.window = origWin;
   }
   console.log('PASS: Menu defers controlsRegistry.js until Controls drawer opens and re-renders on pad profile change');
+}
+
+// 16. Save preservation under failed initial codex hydration and cross-tab pending hydration.
+//     Verifies fail-closed provisional title state (Menu._hasSave=true, Continue visible, New erase
+//     confirmation required) and post-await recheck before resetExpedition() using real Menu,
+//     real storage, real Codex, real MissionManager/buildTitleSummary, and real src/main.js logic.
+{
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  const origLS = globalThis.localStorage;
+  const origNav = globalThis.navigator;
+
+  const makeStore = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key(i) { return [...map.keys()][i] ?? null; },
+      getItem(k) { return map.has(k) ? map.get(k) : null; },
+      setItem(k, v) { map.set(String(k), String(v)); },
+      removeItem(k) { map.delete(String(k)); },
+      clear() { map.clear(); },
+    };
+  };
+
+  const classes = () => {
+    const set = new Set();
+    return {
+      add: (...cs) => cs.forEach((c) => set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      toggle: (c, force) => (force === undefined ? (set.has(c) ? (set.delete(c), false) : (set.add(c), true)) : (force ? set.add(c) : set.delete(c), Boolean(force))),
+      contains: (c) => set.has(c),
+    };
+  };
+
+  const makeEl = (id) => ({
+    id,
+    hidden: false,
+    disabled: false,
+    innerHTML: '',
+    textContent: '',
+    scrollTop: 0,
+    dataset: {},
+    classList: classes(),
+    attrs: new Map(),
+    listeners: Object.create(null),
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    click() {
+      if (this.disabled) return;
+      for (const fn of this.listeners.click || []) fn({ target: this, preventDefault() {} });
+    },
+    setAttribute(k, v) { this.attrs.set(k, v); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    focus() {},
+    contains() { return false; },
+    querySelectorAll() { return []; },
+  });
+
+  const ls = makeStore();
+  const winListeners = Object.create(null);
+  const els = Object.fromEntries([
+    'titleScreen', 'pauseMenu', 'titleStatus', 'titleStorageBadge', 'titleStorageNote',
+    'titleRecoveryBanner', 'titleRecoveryCopy', 'titleRecoveryDownload', 'titleRecoveryFile',
+    'titleRecoveryPasteToggle', 'titleRecoveryPastePanel', 'titleRecoveryPasteInput',
+    'titleRecoveryStatus', 'titleRecoveryReset', 'titleContinue', 'titleNew', 'titleOperation',
+    'titleReplay', 'titleRun', 'titleHow', 'titleClose', 'titleControls', 'pauseControls',
+    'pauseControlsBtn', 'pauseControlsBack', 'titlePadBadge',
+  ].map((id) => [id, makeEl(id)]));
+  const opSpan = { textContent: '' };
+
+  globalThis.localStorage = ls;
+  globalThis.window = {
+    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    dispatchStorage(ev) { for (const fn of winListeners.storage || []) fn(ev); },
+  };
+  globalThis.document = {
+    activeElement: null,
+    body: { classList: classes() },
+    documentElement: {},
+    getElementById: (id) => els[id] || null,
+    querySelector: (sel) => (sel === '#titleOperation span' ? opSpan : null),
+    addEventListener() {},
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { maxTouchPoints: 0, userAgent: 'node-test' },
+  });
+
+  const piece = (start, end) => {
+    const a = mainSource.indexOf(start);
+    const b = mainSource.indexOf(end, a);
+    assert.ok(a >= 0 && b > a, `Missing slice ${start} .. ${end}`);
+    return mainSource.slice(a, b);
+  };
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const titleSummarySrc = piece('function titleSummary()', 'function onAudioUnavailable(');
+  const hasStoredSrc = piece('function hasStoredExpeditionSave()', 'function initCodexAndMissions(');
+  const runStartSrc = piece('async function runStartExpedition(kind, { confirmedErase = false } = {})', '// Direct jumps that sound like the transit beam');
+  const resetSrc = piece('function resetExpedition()', '// --- spacewalk');
+  const storageListenerSrc = piece('let storageSyncGen = 0;', 'const resumeSaving = () =>');
+
+  const buildSavePreservationHarness = new Function(
+    'THREE', 'env',
+    `let {
+      CODEX_KEY, SAVE_KEY, BASE_SAVE_KEY, storage, menu, speedrunActive,
+      codex, missions, buildTitleSummary, codexHydrationState, ensureCodexHydrated,
+      expeditionReady, expeditionBuildState, ensureExpeditionReady,
+      surfaceWorldLoaded, surfaceWorldTerminalError, ensureSurfaceWorld,
+      hasSavedBase, hydrateSavedBaseForLaunch, hasQueuedSkyRoute,
+      faulted, positionRestore, settings, persisted, fade, firstEntry, intro, dawn,
+      summaryIn, leviathan, deepSpace, controls, ui, sound, canvas,
+      readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
+      switchField, parkVehicles, endEva, saveSettings, resumeExpedition, ensureVault, arriveInBay,
+      relock, hintText, reportLaunchFailure, actionLock, TRANSITION_LABELS,
+      comms, interactables, crew, wakeCrew, finale, circuit, echoShards, bell, setRelayRecovered,
+      synth, gear, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner,
+      baseBuild, roverTurretCool, roverRamCool, starship, kitHud, encounters, spaceMiner, spaceCombat,
+      kitHinted, slideJumpHinted, litFor, orbs, life, fauna, meadow, skySong, duskMix, applySky,
+      eva, outside, photoCount, refreshProgress, loadBaseBuild, loadWorldMap,
+    } = env;
+    let navPingedUntil = 0;
+    let pendingActionGen = 0;
+    const beginPendingAction = () => ++pendingActionGen;
+    const isCurrentAction = (gen) => gen === pendingActionGen;
+    let expeditionGen = 0;
+    let saveClearedExternally = false;
+    let lastZoneId = null;
+    const savedPoseCache = { clear() {}, remember() {}, matches: () => false };
+    const INTRO = false;
+    function runTitleLaunch(fn, label = TRANSITION_LABELS.expedition) {
+      if (actionLock.busy) return null;
+      return actionLock.run('launch', async () => {
+        const fromTitle = Boolean(menu?.titleOpen);
+        if (fromTitle) menu?.setLaunchBusy?.(true, label);
+        try { return await fn(); }
+        finally { if (fromTitle) menu?.setLaunchBusy?.(false); }
+      });
+    }
+    ${titleSummarySrc}
+    ${hasStoredSrc}
+    ${resetSrc}
+    ${runStartSrc}
+    ${storageListenerSrc}
+    return {
+      titleSummary,
+      hasStoredExpeditionSave,
+      startExpedition,
+      resetExpedition,
+      getState: () => ({ codex, missions, codexHydrationState, firstEntry, expeditionReady }),
+      setState(patch) {
+        if ('codex' in patch) codex = patch.codex;
+        if ('missions' in patch) missions = patch.missions;
+        if ('buildTitleSummary' in patch) buildTitleSummary = patch.buildTitleSummary;
+        if ('codexHydrationState' in patch) codexHydrationState = patch.codexHydrationState;
+        if ('ensureCodexHydrated' in patch) ensureCodexHydrated = patch.ensureCodexHydrated;
+        if ('expeditionReady' in patch) expeditionReady = patch.expeditionReady;
+      },
+    };`,
+  );
+
+  try {
+    const { Menu } = await import('../src/menu.js');
+    const { storage } = await import('../src/storage.js');
+    const { Codex } = await import('../src/codex.js');
+    const { MissionManager, buildTitleSummary: realBuildTitleSummary } = await import('../src/missions.js');
+    const { ActionLock } = await import('../src/actionLock.js');
+
+    const realSavePayload = JSON.stringify({
+      zones: ['bay', 'valley'],
+      crystals: ['valley-0'],
+      milestones: ['firstCrystal'],
+    });
+    const realPosPayload = JSON.stringify({ x: 12, y: 0, z: -8, yaw: 0.4, pitch: 0 });
+
+    const makeScenario = ({ initialHydrationState = 'idle', ensureCodexHydratedFn, onHydrateExpedition }) => {
+      winListeners.storage = [];
+      for (const el of [els.titleContinue, els.titleNew, els.titleOperation, els.titleReplay, els.titleRun]) {
+        el.listeners = Object.create(null);
+        el.disabled = false;
+        el.hidden = false;
+      }
+      const events = [];
+      let lastStartPromise = null;
+      let api;
+      const realMenu = new Menu({
+        onStart(kind, opts) {
+          events.push(['onStart', kind, Boolean(opts?.confirmedErase)]);
+          lastStartPromise = api.startExpedition(kind, opts);
+          return lastStartPromise;
+        },
+        onOperation() {},
+        onSkyRun() {},
+        onResume() {},
+        onSettings() {},
+        onCodex() {},
+        onPack() {},
+        onPhoto() {},
+        onBay() {},
+        onTitle() {},
+      });
+      api = buildSavePreservationHarness(THREE, {
+        CODEX_KEY: 'solistation-codex-v1',
+        SAVE_KEY: 'solistation-save-v1',
+        BASE_SAVE_KEY: 'solistation-base-v1',
+        storage,
+        menu: realMenu,
+        speedrunActive: false,
+        codex: null,
+        missions: null,
+        buildTitleSummary: null,
+        codexHydrationState: initialHydrationState,
+        ensureCodexHydrated: ensureCodexHydratedFn,
+        expeditionReady: false,
+        expeditionBuildState: 'idle',
+        ensureExpeditionReady: async () => {
+          await onHydrateExpedition(api);
+          api.setState({ expeditionReady: true });
+          return true;
+        },
+        surfaceWorldLoaded: true,
+        surfaceWorldTerminalError: null,
+        ensureSurfaceWorld: async () => {},
+        hasSavedBase: () => false,
+        hydrateSavedBaseForLaunch: async () => true,
+        hasQueuedSkyRoute: () => false,
+        faulted: false,
+        positionRestore: { blocked: false },
+        settings: { mode: 'walk' },
+        persisted: {},
+        fade: null,
+        firstEntry: true,
+        intro: { running: false, stop() {}, start() {} },
+        dawn: { stop() {} },
+        summaryIn: 0,
+        leviathan: null,
+        deepSpace: null,
+        controls: {
+          mode: 'walk',
+          pos: new THREE.Vector3(),
+          yaw: 0,
+          pitch: 0,
+          setMode(m) { this.mode = m; },
+          teleport(pos) { this.pos.copy(pos); events.push(['teleport', pos.x, pos.z]); },
+          reset() { events.push(['controls.reset']); },
+          resetInput() {},
+          standUp() {},
+        },
+        ui: { sync() {}, setHint() {}, closeAllOverlays() {}, flash() {} },
+        sound: { fadeWorld() {}, play() {} },
+        canvas: { focus() {} },
+        readSavedPosition: () => JSON.parse(ls.getItem('solistation-save-v1') || 'null'),
+        savedPositionNeedsRealm: () => false,
+        ensureRealmForPosition: async () => {},
+        loadPosition: () => {
+          const raw = JSON.parse(ls.getItem('solistation-save-v1') || 'null');
+          return raw ? { pos: new THREE.Vector3(raw.x, raw.y, raw.z), yaw: raw.yaw, pitch: raw.pitch } : null;
+        },
+        switchField() {},
+        parkVehicles() {},
+        endEva() {},
+        saveSettings() {},
+        resumeExpedition: () => events.push(['resumeExpedition']),
+        ensureVault: async () => {},
+        arriveInBay: () => events.push(['arriveInBay']),
+        relock() {},
+        hintText: () => '',
+        reportLaunchFailure() {},
+        actionLock: new ActionLock(),
+        TRANSITION_LABELS: { expedition: 'Loading expedition…' },
+        comms: null,
+        interactables: null,
+        crew: null,
+        wakeCrew: null,
+        finale: null,
+        circuit: null,
+        echoShards: null,
+        bell: null,
+        setRelayRecovered() {},
+        synth: null,
+        gear: null,
+        exoFx: null,
+        frontier: null,
+        weather: null,
+        worldEvents: null,
+        biomes: null,
+        nurseryHinted: false,
+        visorScanner: null,
+        baseBuild: null,
+        roverTurretCool: 0,
+        roverRamCool: 0,
+        starship: null,
+        kitHud: null,
+        encounters: null,
+        spaceMiner: null,
+        spaceCombat: null,
+        kitHinted: false,
+        slideJumpHinted: false,
+        litFor: null,
+        orbs: null,
+        life: null,
+        fauna: null,
+        meadow: null,
+        skySong: null,
+        duskMix: 0,
+        applySky() {},
+        eva: null,
+        outside: null,
+        photoCount: 0,
+        refreshProgress() {},
+        loadBaseBuild: () => Promise.resolve(),
+        loadWorldMap: () => Promise.resolve(),
+      });
+      return { api, realMenu, events, getLastStartPromise: () => lastStartPromise };
+    };
+
+    const hydrateRealCodex = (api) => {
+      const c = new Codex({ persist: true });
+      const m = new MissionManager(c);
+      api.setState({
+        codex: c,
+        missions: m,
+        buildTitleSummary: realBuildTitleSummary,
+        codexHydrationState: 'ready',
+      });
+      return { codex: c, missions: m };
+    };
+
+    // 16a. Failed initial codex hydration with an existing save must fail closed and preserve save.
+    {
+      ls.clear();
+      ls.setItem('solistation-codex-v1', realSavePayload);
+      ls.setItem('solistation-save-v1', realPosPayload);
+
+      const { api, realMenu, events, getLastStartPromise } = makeScenario({
+        initialHydrationState: 'error',
+        ensureCodexHydratedFn: () => Promise.reject(new Error('Simulated codex import failure')),
+        onHydrateExpedition: async (a) => { hydrateRealCodex(a); },
+      });
+
+      const initialSum = api.titleSummary();
+      assert.deepEqual(initialSum, { provisional: true, state: 'error' }, 'Failed initial hydration with raw save must return provisional error summary');
+      realMenu.showTitle(initialSum);
+      assert.equal(realMenu._hasSave, true, 'Menu._hasSave must stay true when initial hydration fails with existing save');
+      assert.equal(els.titleContinue.hidden, false, 'Continue button must remain visible when initial hydration fails with existing save');
+      assert.equal(els.titleNew.textContent, 'New expedition', 'New button must not downgrade to Begin expedition when raw save exists');
+      assert.equal(els.titleNew.classList.contains('accent'), false, 'New button must not take primary accent when raw save exists');
+      assert.match(els.titleStatus.textContent, /Saved expedition detected/);
+
+      // First click on New expedition must ask for erase confirmation instead of starting 'new'.
+      els.titleNew.click();
+      assert.equal(events.length, 0, 'First click on New expedition must not launch new expedition');
+      assert.equal(realMenu._confirmNew, true, 'First click must arm erase confirmation');
+      assert.equal(els.titleNew.textContent, 'Erase progress and start over?');
+      assert.equal(ls.getItem('solistation-codex-v1'), realSavePayload, 'Stored codex must remain untouched after first click');
+
+      // Even if startExpedition('new') is called without confirmedErase (e.g. race/bypass) and
+      // ensureExpeditionReady() hydrates the real save, post-await recheck must abort before reset.
+      const unconfirmedResult = await api.startExpedition('new');
+      assert.equal(unconfirmedResult, false, 'Unconfirmed startExpedition(new) must abort when hydrated save exists');
+      assert.equal(realMenu.titleOpen, true, 'Title screen must stay open after aborting unconfirmed erase');
+      assert.equal(api.getState().firstEntry, true, 'Aborted unconfirmed new must preserve firstEntry for subsequent Continue');
+      assert.equal(api.getState().codex.crystals.has('valley-0'), true, 'Hydrated codex progress must not be erased');
+      assert.ok(ls.getItem('solistation-codex-v1').includes('valley-0'), 'localStorage codex save must be preserved');
+      assert.equal(ls.getItem('solistation-save-v1'), realPosPayload, 'localStorage position save must be preserved');
+      assert.equal(realMenu._hasSave, true, 'Title must reflect authoritative save after abort');
+      assert.match(els.titleStatus.textContent, /Saved expedition found/);
+
+      // Subsequent Continue must restore saved position and preserve all progress.
+      const continued = await api.startExpedition('continue');
+      assert.equal(continued, true, 'Continue after failed initial hydration must succeed once expedition hydrates');
+      assert.equal(realMenu.titleOpen, false, 'Continue must hide title');
+      assert.ok(events.some(([k, x, z]) => k === 'teleport' && x === 12 && z === -8), 'Continue must restore saved coordinates');
+      assert.equal(api.getState().codex.crystals.has('valley-0'), true, 'Continue must preserve hydrated codex progress');
+
+      // Explicit double-click confirmation on New expedition must pass confirmedErase=true and reset.
+      realMenu.showTitle(api.titleSummary());
+      els.titleNew.click();
+      assert.equal(realMenu._confirmNew, true);
+      els.titleNew.click();
+      const confirmedLaunch = await getLastStartPromise();
+      assert.equal(confirmedLaunch, true, 'Confirmed New expedition must complete');
+      assert.ok(events.some(([k, kind, confirmed]) => k === 'onStart' && kind === 'new' && confirmed === true), 'Second click must confirm erase');
+      assert.equal(api.getState().codex.crystals.has('valley-0'), false, 'Confirmed erase must reset codex');
+      assert.equal(ls.getItem('solistation-save-v1'), null, 'Confirmed erase must clear saved position');
+    }
+
+    // 16b. Cross-tab storage event while hydration is pending must fail closed and preserve save.
+    {
+      ls.clear();
+      const pendingHydration = deferred();
+      const { api, realMenu, events } = makeScenario({
+        initialHydrationState: 'idle',
+        ensureCodexHydratedFn: () => {
+          api.setState({ codexHydrationState: 'pending' });
+          return pendingHydration.promise;
+        },
+        onHydrateExpedition: async (a) => { hydrateRealCodex(a); },
+      });
+
+      realMenu.showTitle(api.titleSummary());
+      assert.equal(realMenu._hasSave, false, 'Fresh tab starts with _hasSave=false');
+      assert.equal(els.titleContinue.hidden, true, 'Fresh tab hides Continue');
+      assert.equal(els.titleNew.textContent, 'Begin expedition', 'Fresh tab labels Begin expedition');
+
+      // Another tab writes a save while hydration is still pending.
+      ls.setItem('solistation-codex-v1', realSavePayload);
+      ls.setItem('solistation-save-v1', realPosPayload);
+      globalThis.window.dispatchStorage({ key: 'solistation-codex-v1', newValue: realSavePayload });
+
+      assert.equal(realMenu._hasSave, true, 'Cross-tab storage event must immediately set _hasSave=true while hydration is pending');
+      assert.equal(els.titleContinue.hidden, false, 'Cross-tab storage event must reveal Continue while hydration is pending');
+      assert.equal(els.titleNew.textContent, 'New expedition', 'Cross-tab storage event must relabel Begin to New expedition while hydration is pending');
+      assert.match(els.titleStatus.textContent, /loading save details/);
+
+      // Clicking New once while hydration is pending must ask for confirmation and NOT erase save.
+      els.titleNew.click();
+      assert.equal(events.length, 0, 'Clicking New while cross-tab hydration is pending must not launch new expedition');
+      assert.equal(realMenu._confirmNew, true, 'Clicking New while cross-tab hydration is pending must require confirmation');
+      assert.equal(els.titleNew.textContent, 'Erase progress and start over?');
+      assert.equal(ls.getItem('solistation-codex-v1'), realSavePayload, 'Cross-tab save must remain intact');
+
+      // Even if an unconfirmed Begin expedition was already in flight, post-await recheck must abort.
+      const racedNew = await api.startExpedition('new');
+      assert.equal(racedNew, false, 'In-flight unconfirmed new expedition must abort when cross-tab save hydrates');
+      assert.ok(ls.getItem('solistation-codex-v1').includes('valley-0'), 'Cross-tab codex save must not be erased by in-flight Begin');
+      assert.equal(ls.getItem('solistation-save-v1'), realPosPayload, 'Cross-tab position save must not be erased by in-flight Begin');
+      assert.equal(api.getState().codex.crystals.has('valley-0'), true, 'Hydrated cross-tab codex must remain intact');
+      pendingHydration.resolve();
+    }
+
+    // 16c. Cross-tab pending hydration resolving updates to authoritative chapter summary,
+    //      and rejecting remains fail-closed with error status.
+    {
+      ls.clear();
+      const pendingOk = deferred();
+      const sOk = makeScenario({
+        initialHydrationState: 'idle',
+        ensureCodexHydratedFn: () => {
+          sOk.api.setState({ codexHydrationState: 'pending' });
+          return pendingOk.promise.then(() => { hydrateRealCodex(sOk.api); });
+        },
+        onHydrateExpedition: async (a) => { hydrateRealCodex(a); },
+      });
+      sOk.realMenu.showTitle(sOk.api.titleSummary());
+      ls.setItem('solistation-codex-v1', realSavePayload);
+      globalThis.window.dispatchStorage({ key: 'solistation-codex-v1', newValue: realSavePayload });
+      assert.equal(sOk.realMenu._hasSave, true);
+      assert.match(els.titleStatus.textContent, /loading save details/);
+      pendingOk.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(sOk.realMenu._hasSave, true);
+      assert.match(els.titleStatus.textContent, /Chapter \d+ · .+ · \d+\/\d+ surveyed/, 'Resolved cross-tab hydration must render authoritative summary');
+
+      ls.clear();
+      const pendingErr = deferred();
+      const sErr = makeScenario({
+        initialHydrationState: 'idle',
+        ensureCodexHydratedFn: () => {
+          sErr.api.setState({ codexHydrationState: 'pending' });
+          return pendingErr.promise.catch((err) => {
+            sErr.api.setState({ codexHydrationState: 'error' });
+            throw err;
+          });
+        },
+        onHydrateExpedition: async (a) => { hydrateRealCodex(a); },
+      });
+      sErr.realMenu.showTitle(sErr.api.titleSummary());
+      ls.setItem('solistation-codex-v1', realSavePayload);
+      globalThis.window.dispatchStorage({ key: 'solistation-codex-v1', newValue: realSavePayload });
+      pendingErr.reject(new Error('Simulated cross-tab hydration failure'));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(sErr.realMenu._hasSave, true, 'Failed cross-tab hydration must keep _hasSave=true');
+      assert.equal(els.titleContinue.hidden, false, 'Failed cross-tab hydration must keep Continue visible');
+      assert.equal(els.titleNew.textContent, 'New expedition', 'Failed cross-tab hydration must keep New expedition label');
+      assert.match(els.titleStatus.textContent, /could not read save details/, 'Failed cross-tab hydration must show recovery/error status');
+    }
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.window = origWin;
+    globalThis.localStorage = origLS;
+    if (origNav === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+  }
+  console.log('PASS: Save preservation under failed initial hydration and cross-tab pending storage events');
 }

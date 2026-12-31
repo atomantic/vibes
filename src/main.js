@@ -32,7 +32,7 @@ let unlockSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlo
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD;
-let LANDMARK_HUM_DEFS, buildDuskSkyPayloads;
+let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
 let MissionManager, CHAPTERS, buildTitleSummary;
 let LANDMARK_HUM_RANGE = {};
@@ -1493,8 +1493,16 @@ function loadPosition(d = readSavedPosition()) {
 }
 
 function titleSummary() {
-  if (!codex || !missions || !buildTitleSummary) return null;
-  return buildTitleSummary({ codex, missions, storage, saveKey: SAVE_KEY });
+  if (codex && missions && buildTitleSummary) {
+    return buildTitleSummary({ codex, missions, storage, saveKey: SAVE_KEY });
+  }
+  if (hasStoredExpeditionSave()) {
+    return {
+      provisional: true,
+      state: codexHydrationState === 'error' ? 'error' : 'pending',
+    };
+  }
+  return null;
 }
 
 function onAudioUnavailable(reason) {
@@ -2823,6 +2831,8 @@ function ensureSurfaceWorld() {
   return surfaceWorldLoader();
 }
 
+let codexHydrationState = 'idle'; // 'idle' | 'pending' | 'ready' | 'error'
+
 function hasStoredExpeditionSave() {
   if (speedrunActive) return false;
   const codexRaw = storage.getItem(CODEX_KEY);
@@ -2832,28 +2842,11 @@ function hasStoredExpeditionSave() {
   return false;
 }
 
-function hasProvisionalExpeditionSave() {
-  if (speedrunActive) return false;
-  const posRaw = storage.getItem(SAVE_KEY);
-  if (posRaw.ok && posRaw.value) return true;
-  const codexRaw = storage.getItem(CODEX_KEY);
-  if (!codexRaw.ok || !codexRaw.value) return false;
-  try {
-    const d = JSON.parse(codexRaw.value);
-    if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
-    const zones = Array.isArray(d.zones) ? d.zones : [];
-    if (zones.length > 1 || zones.some((z) => z !== 'bay' && z !== 'cryo')) return true;
-    for (const key of ['crystals', 'logs', 'milestones', 'roosts', 'songs', 'hullNodes', 'echoShards', 'resonance', 'gear', 'dispatches', 'visitedSystems', 'skills']) {
-      if (Array.isArray(d[key]) && d[key].length > 0) return true;
-    }
-    return Boolean(d.finaleCompleted || d.wreckSalvaged || d.pack || d.armory);
-  } catch {
-    return false;
-  }
-}
-
 function initCodexAndMissions() {
-  if (codex && missions) return;
+  if (codex && missions) {
+    if (buildTitleSummary) codexHydrationState = 'ready';
+    return;
+  }
   codex = new Codex({ persist: !speedrunActive });
   missions = new MissionManager(codex, {
     onChapterComplete: (ch, state, completed) => {
@@ -2898,27 +2891,36 @@ function initCodexAndMissions() {
     screenMgr?.markAllDirty();
     if (menu?.titleOpen) menu.updateTitleSave(titleSummary());
   };
+  if (buildTitleSummary) codexHydrationState = 'ready';
 }
 
 const codexLoader = createModuleLoader(
   () => (codex && missions && validateCodexBackup ? { codex, missions } : null),
   async () => {
-    if (!Codex || !MissionManager || !validateCodexBackup || !buildTitleSummary) {
-      const [codexMod, missionsMod] = await Promise.all([
-        import('./codex.js'),
-        import('./missions.js'),
-      ]);
-      ({
-        Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
-      } = codexMod);
-      ({ MissionManager, CHAPTERS, buildTitleSummary } = missionsMod);
-      CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
+    codexHydrationState = 'pending';
+    try {
+      if (!Codex || !MissionManager || !validateCodexBackup || !buildTitleSummary) {
+        const [codexMod, missionsMod] = await Promise.all([
+          import('./codex.js'),
+          import('./missions.js'),
+        ]);
+        ({
+          Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
+        } = codexMod);
+        ({ MissionManager, CHAPTERS, buildTitleSummary } = missionsMod);
+        CAMPAIGN = CHAPTERS.flatMap((ch) => ch.tasks.map((t) => t.id));
+      }
+      initCodexAndMissions();
+      codexHydrationState = 'ready';
+      return { codex, missions };
+    } catch (err) {
+      if (!codex || !missions || !buildTitleSummary) codexHydrationState = 'error';
+      throw err;
     }
-    initCodexAndMissions();
-    return { codex, missions };
   },
 );
 function ensureCodexHydrated() {
+  if (!codex || !missions || !buildTitleSummary) codexHydrationState = 'pending';
   return codexLoader();
 }
 
@@ -2939,7 +2941,7 @@ async function loadExpeditionModules() {
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
-    LANDMARK_HUM_DEFS, buildDuskSkyPayloads,
+    LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
     MissionManager, CHAPTERS, buildTitleSummary,
   } = mod);
@@ -3517,7 +3519,7 @@ function signalGoals(id, flying) {
   }
 }
 
-async function runStartExpedition(kind) {
+async function runStartExpedition(kind, { confirmedErase = false } = {}) {
   if (faulted || positionRestore.blocked || storage.writeLocked) return false;
   let gen = beginPendingAction();
   const startedFromTitle = Boolean(menu?.titleOpen);
@@ -3571,6 +3573,17 @@ async function runStartExpedition(kind) {
   }
   if (!isCurrentAction(gen) || positionRestore.blocked || storage.writeLocked) return false;
   if (startedFromTitle && (!menu?.titleOpen || hasQueuedSkyRoute())) return false;
+  if (kind === 'new' && !confirmedErase) {
+    const currentSave = titleSummary();
+    if (currentSave) {
+      if (menu?.titleOpen) {
+        menu.setStorageStatus?.(storage.status);
+        menu.updateTitleSave?.(currentSave);
+        menu.setLaunchError?.('Saved expedition found — click Continue, or click New expedition again to erase it.');
+      }
+      return false;
+    }
+  }
   firstEntry = false;
   if (kind === 'new') {
     resetExpedition();
@@ -3658,9 +3671,9 @@ function scheduleExpeditionUiPrefetch(gen) {
   else setTimeout(run, 0);
 }
 
-function startExpedition(kind) {
+function startExpedition(kind, opts) {
   if (faulted || positionRestore.blocked || storage.writeLocked) return;
-  return runTitleLaunch(() => runStartExpedition(kind));
+  return runTitleLaunch(() => runStartExpedition(kind, opts));
 }
 
 function startSkyRun() {
@@ -5919,16 +5932,22 @@ async function build() {
     }
     if (!codex) {
       if (e.newValue !== null || hasStoredExpeditionSave()) {
-        if (menu?.titleOpen && hasProvisionalExpeditionSave() && menu.continueBtn) {
-          menu.continueBtn.hidden = false;
+        const hydration = ensureCodexHydrated();
+        if (menu?.titleOpen) {
+          menu.updateTitleSave(titleSummary());
         }
-        void ensureCodexHydrated().then(() => {
+        void hydration.then(() => {
           if (syncGen !== storageSyncGen) return;
           menu?.setStorageStatus(storage.status);
-          if (menu?.titleOpen && !menu._launchBusy && !menu._launchError) {
+          if (menu?.titleOpen) {
             menu.updateTitleSave(titleSummary());
           }
-        }).catch(() => {});
+        }).catch(() => {
+          if (syncGen !== storageSyncGen) return;
+          if (menu?.titleOpen) {
+            menu.updateTitleSave(titleSummary());
+          }
+        });
       } else if (menu?.titleOpen) {
         menu.updateTitleSave(null);
       }
@@ -7315,7 +7334,7 @@ function stepSimulation(dt, fadeDt, t) {
       if (nearBay) outside.motes.userData.uniforms.uTime.value = t;
     }
     if (space?.group.visible) {
-      space.updateAsteroids(dt);
+      space.updateAsteroids(dt, { camera });
       space.vespera?.update(dt, t);
       space.halcyon?.update(dt, t);
 
@@ -7582,9 +7601,12 @@ function loop(now) {
       zone: controls.zone,
       cosmicSky: life?.cosmicSky,
       sun: sunNow(),
+      cameraDir: camera.getWorldDirection(_camFwd),
+      cameraPos: camera.position,
     });
     sound.update({
       ...skyHumPayloads,
+      maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES,
       zone: controls.zone,
       camera,
       rover,
