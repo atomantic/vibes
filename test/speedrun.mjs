@@ -500,6 +500,7 @@ async function main() {
       const afterRun = await guard(cdp.send('Runtime.evaluate', {
         expression: `(() => {
           window.__lilac.codex.recordStarCatch();
+          window.__lilac.codex.flush();
           const deployed = window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
           return JSON.stringify({
             records: [localStorage.getItem(${JSON.stringify(CODEX_KEY)}), localStorage.getItem(${JSON.stringify(BASE_KEY)})],
@@ -634,6 +635,7 @@ async function main() {
         const resumedEval = await guard(cdp.send('Runtime.evaluate', {
           expression: `(() => {
             window.__lilac.codex.recordStarCatch();
+            window.__lilac.codex.flush();
             window.__lilac.baseBuild.deploy('beacon', { x: 7, z: -8 });
             return JSON.stringify({ codex: JSON.parse(localStorage.getItem(${JSON.stringify(CODEX_KEY)})), base: JSON.parse(localStorage.getItem(${JSON.stringify(BASE_KEY)})) });
           })()`,
