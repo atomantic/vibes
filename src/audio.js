@@ -1,6 +1,6 @@
 import { clamp, lerp, rng } from './util.js';
 import {
-  AMBIENT_VOICE_DEFS, CORE_VOICE, CRYSTAL_VOICE, ORBIT_VOICE, VOICE_GRACE_SEC,
+  AMBIENT_VOICE_DEFS, CORE_VOICE, CRYSTAL_VOICE, MAX_RETIRING_DUSK_SKY_VOICES, ORBIT_VOICE, VOICE_GRACE_SEC,
   createAmbientVoice, loopNoise, retireAmbientVoice, setVoiceParam, tuneAmbientVoice,
 } from './ambientVoices.js';
 import { CUES } from './cues.js';
@@ -1128,7 +1128,7 @@ export class Sound {
     const {
       zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE',
       aboard = false, evaThrust = 0, crystal = null, paused = false,
-      maxRetiringSkyVoices = Infinity,
+      maxRetiringSkyVoices,
     } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
     if (this.muted || this.ctx.state !== 'running') {
@@ -1298,6 +1298,7 @@ export class Sound {
 
     // --- Sky-body shimmers and landmark hums, driven from their tables.
     const air = 1 - clamp(spaceMix, 0, 1);
+    let activeNonCometSky = 0;
     for (const def of AMBIENT_VOICE_DEFS) {
       // Named params (`frost`, `horn`, ...) or a `sky` / `landmarks` map.
       const input = opts[def.id] ?? (def.kind === 'sky' ? opts.sky : opts.landmarks)?.[def.id] ?? null;
@@ -1314,13 +1315,17 @@ export class Sound {
         this[def.hum] = null;
         continue;
       }
+      if (isSky && def.id !== 'comet') activeNonCometSky++;
       if (v.panner) setNodePos(v.panner, input.x ?? 0, input.y ?? 0, input.z ?? 0, now);
       tuneAmbientVoice(v, x, m, now);
       const hum = isSky ? { gain: target, fade: x, active: true } : { gain: target, dist, active: true };
       this[def.hum] = def.report ? Object.assign(hum, def.report(input, m)) : hum;
     }
-    if (Number.isFinite(maxRetiringSkyVoices)) {
-      this._pruneRetiringSkyVoices(Math.max(0, Math.floor(maxRetiringSkyVoices)));
+    const retireLimit = maxRetiringSkyVoices !== undefined
+      ? maxRetiringSkyVoices
+      : (activeNonCometSky > 0 ? MAX_RETIRING_DUSK_SKY_VOICES : Infinity);
+    if (Number.isFinite(retireLimit)) {
+      this._pruneRetiringSkyVoices(Math.max(0, Math.floor(retireLimit)));
     }
 
     // --- Orbital ambience: a low breathing star-drone that fades in with

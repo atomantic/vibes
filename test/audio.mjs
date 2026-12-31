@@ -1996,20 +1996,38 @@ const everything = (active) => {
     }
     assert.ok(panSound.ambientStats().oscillators <= 32, `post-pan oscillators stay <= 32 without comet (got ${panSound.ambientStats().oscillators})`);
 
-    // Rapid 360° camera spin within the grace window: retiring sky voices are bounded to
-    // MAX_RETIRING_DUSK_SKY_VOICES (evicting oldest-silenced first), preventing a 15-voice spike
+    // Rapid 15-pan camera sweep at 1/60s intervals (well inside the 1.32s grace window) across
+    // all 15 real SKY_SHIMMER_DEFS bodies without passing maxRetiringSkyVoices explicitly:
+    // default Sound.update bounds retiring sky voices to MAX_RETIRING_DUSK_SKY_VOICES (evicting
+    // oldest-silenced first), preventing a 15-voice / 80-oscillator / 150-node DSP spike.
     const spinSound = fresh();
+    const idleLiveNodes = spinSound.ctx.nodes.filter((n) => !n.disconnected).length;
     const spinKeys = new Set();
+    const seenSkyBodies = new Set();
+    // 15 directions aimed toward all 15 sky bodies in cosmicSky (spread across the dome)
     const spinDirs = [
-      { x: -1, y: 0.2, z: -0.3 },
-      { x: 0, y: 0.2, z: 1 },
-      { x: 1, y: 0.2, z: 0.3 },
-      { x: 0.5, y: 0.4, z: -0.8 },
-      { x: -0.3, y: 0.7, z: -0.6 },
-      { x: 0.6, y: 0.2, z: 0.7 },
+      { x: -900, y: 180, z: -400 },   // lantern
+      { x: 0, y: 150, z: 900 },       // saltmere
+      { x: 900, y: 200, z: -300 },    // frostmere
+      { x: -980, y: 120, z: -100 },   // ringmere
+      { x: 850, y: 180, z: 300 },     // riftmere
+      { x: -700, y: 260, z: -700 },   // shardmere
+      { x: 520, y: 220, z: 620 },     // phasemere
+      { x: 926, y: 606, z: -1425 },   // moonlet
+      { x: 100, y: 140, z: 880 },     // dunemere
+      { x: -600, y: 500, z: -400 },   // stormmere
+      { x: 880, y: 160, z: 420 },     // tidemere
+      { x: 0, y: 720, z: -500 },      // halo
+      { x: 600, y: 520, z: -400 },    // vigil
+      { x: -195, y: 522, z: -620 },   // aurora
+      { x: 450, y: 600, z: -420 },    // armillary
     ];
+    let peakSkyVoices = 0;
+    let peakLiveOscs = 0;
+    let peakSkyDspNodes = 0;
+    let peakCtxLiveNodes = 0;
     for (const dir of spinDirs) {
-      spinSound.ctx.currentTime += 0.05; // 50 ms per pan — well inside the 1.32s grace window
+      spinSound.ctx.currentTime += 1 / 60; // 16.7 ms per pan — 15 pans = 0.25s, all inside 1.32s grace
       const spun = buildDuskSkyPayloads({
         aboard: false,
         zone: 'outdoors',
@@ -2018,30 +2036,65 @@ const everything = (active) => {
         cameraDir: dir,
         activeKeys: spinKeys,
       });
+      const payloadKeys = Object.keys(spun.skyHumPayloads);
+      assert.ok(
+        payloadKeys.length <= MAX_DUSK_SKY_VOICES,
+        `rapid 15-pan payload count <= ${MAX_DUSK_SKY_VOICES} (got ${payloadKeys.length})`,
+      );
+      for (const k of payloadKeys) seenSkyBodies.add(k);
+      // Omit maxRetiringSkyVoices to verify default Sound.update enforces the retiring-pool cap
       spinSound.update({
         ...spun.skyHumPayloads,
-        maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES,
         zone: 'outdoors',
         sun: 0.2,
         camera: camSteady,
       });
       let retiringCount = 0;
+      let liveSkyDspNodes = 0;
       for (const v of spinSound._voices.values()) {
+        liveSkyDspNodes += v.nodes.length;
         if (v.def.kind === 'sky' && v.def.id !== 'comet' && v.silentSince !== null) retiringCount++;
       }
+      const stats = spinSound.ambientStats();
+      const liveOscs = spinSound.ctx.live('osc');
+      const liveCtxNodes = spinSound.ctx.nodes.filter((n) => !n.disconnected).length;
+      peakSkyVoices = Math.max(peakSkyVoices, stats.voices.length);
+      peakLiveOscs = Math.max(peakLiveOscs, liveOscs);
+      peakSkyDspNodes = Math.max(peakSkyDspNodes, liveSkyDspNodes);
+      peakCtxLiveNodes = Math.max(peakCtxLiveNodes, liveCtxNodes);
       assert.ok(
         retiringCount <= MAX_RETIRING_DUSK_SKY_VOICES,
-        `rapid spin retiring sky voices <= ${MAX_RETIRING_DUSK_SKY_VOICES} (got ${retiringCount})`,
+        `rapid 15-pan retiring sky voices <= ${MAX_RETIRING_DUSK_SKY_VOICES} (got ${retiringCount})`,
       );
       assert.ok(
-        spinSound.ambientStats().voices.length <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
-        `rapid spin live sky voices <= ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} (got ${spinSound.ambientStats().voices.length})`,
+        stats.voices.length <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+        `rapid 15-pan live sky voices <= ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} (got ${stats.voices.length})`,
+      );
+      assert.equal(liveOscs, stats.oscillators, 'rapid 15-pan MockCtx live oscillators match ambientStats');
+      assert.ok(
+        liveOscs <= 44,
+        `rapid 15-pan live oscillators <= 44 without comet (got ${liveOscs})`,
       );
       assert.ok(
-        spinSound.ambientStats().oscillators <= 44,
-        `rapid spin live oscillators <= 44 without comet (got ${spinSound.ambientStats().oscillators})`,
+        liveSkyDspNodes <= 60,
+        `rapid 15-pan live sky DSP nodes <= 60 without comet (got ${liveSkyDspNodes})`,
+      );
+      assert.ok(
+        liveCtxNodes <= idleLiveNodes + 60,
+        `rapid 15-pan total connected MockCtx nodes <= idle (${idleLiveNodes}) + 60 (got ${liveCtxNodes})`,
       );
     }
+    assert.ok(
+      seenSkyBodies.size > MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES,
+      `rapid 15-pan sweep activated > ${MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES} distinct sky bodies (got ${seenSkyBodies.size})`,
+    );
+    assert.ok(
+      peakSkyVoices <= MAX_DUSK_SKY_VOICES + MAX_RETIRING_DUSK_SKY_VOICES
+        && peakLiveOscs <= 44
+        && peakSkyDspNodes <= 60
+        && peakCtxLiveNodes <= idleLiveNodes + 60,
+      `rapid 15-pan peaks stayed bounded (voices=${peakSkyVoices}, oscs=${peakLiveOscs}, skyNodes=${peakSkyDspNodes}, ctxNodes=${peakCtxLiveNodes})`,
+    );
 
     // Hard concurrent budget option: maxRetiringSkyVoices: 0 retires displaced voices immediately
     spinSound.ctx.currentTime += 0.05;
