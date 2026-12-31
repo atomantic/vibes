@@ -5,7 +5,7 @@ import {
   setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
-import { storage, STORAGE_STATES } from './storage.js';
+import { storage, STORAGE_STATES, CODEX_BACKUP_KEY, clearSkyRunStorage } from './storage.js';
 import { Menu } from './menu.js';
 import { GamepadInput, PAD_GLYPHS, padPromptKey, padSeatLabel } from './gamepad.js';
 import { isTouch, keyText } from './touchText.js';
@@ -5324,8 +5324,9 @@ async function buildExpeditionWorld() {
       persisted.sun = DEFAULTS.sun;
       persisted.resolution = DEFAULTS.resolution;
       if (skyRun) skyRun.clearSavedProgress();
-      else import('./skyRun.js').then((m) => m.clearSkyRunData()).catch(() => {});
+      else clearSkyRunStorage();
       if (storage.writeLocked) storage.clearCorrupt();
+      else storage.removeItem(CODEX_BACKUP_KEY);
       resetExpedition();
       userSet.clear();
       ui.sync();

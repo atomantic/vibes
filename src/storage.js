@@ -10,6 +10,8 @@ export const STORAGE_STATES = Object.freeze({
 });
 
 export const CODEX_BACKUP_KEY = 'solistation-codex-v1-backup';
+export const SKY_FILTER_KEY = 'solistation-kite-filters';
+export const SKY_BEST_KEY_PREFIX = 'solistation-kite-v1-';
 export const PROBE_KEY = 'solistation-storage-probe-v1';
 const WARN_COOLDOWN_MS = 12000;
 
@@ -454,3 +456,8 @@ export class StorageService {
 }
 
 export const storage = new StorageService();
+
+export function clearSkyRunStorage(svc = storage) {
+  svc.removeItem(SKY_FILTER_KEY);
+  svc.removeByPrefix(SKY_BEST_KEY_PREFIX);
+}
