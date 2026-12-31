@@ -421,7 +421,7 @@ function setRealm(camY) {
 
   if (bootCompiled && post) {
     const realmKey = aboard ? 'aboard' : camY >= 540 ? 'orbit' : 'surface';
-    if (!compiledRealms.has(realmKey)) {
+    if (!compiledRealms.has(realmKey) && (realmKey !== 'aboard' || starship?.interiorReady)) {
       compiledRealms.add(realmKey);
       const skip = new Set();
       if (starship?.interior && !starship.interior.visible) skip.add(starship.interior);
@@ -841,6 +841,7 @@ function leaveVehicle() {
   } else if (controls.mode === 'fly') {
     if (shuttle.autopilot) return;
     if (!shuttle.landed) { ui.flash(deepSpace?.active ? wayHomeText() : 'Land first: slow down and settle onto the pad or dock at the Shearwater'); return; }
+    if (ship.group.position.y > ABOARD_AT) ensureStarshipInterior();
     controls.setMode('walk');
     boardShip();
   }
@@ -1469,8 +1470,10 @@ function savedPositionNeedsRealm(d) {
 
 async function ensureRealmForPosition(d) {
   const realm = savedPositionNeedsRealm(d);
-  if (realm === 'orbital') await ensureOrbital();
-  else if (realm === 'vault') await ensureVault();
+  if (realm === 'orbital') {
+    await ensureOrbital();
+    ensureStarshipInterior();
+  } else if (realm === 'vault') await ensureVault();
   else if (realm === 'exterior') await ensureExterior();
 }
 
@@ -1841,7 +1844,7 @@ const orbitalLoader = createModuleLoader(
     import('./toys.js'),
   ]).then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
-    starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool }, ORBIT);
+    starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool, deferInterior: true }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
     outside?.skyRig?.add(orbitBackdrop);
     flushHorizonStages();
@@ -2100,6 +2103,19 @@ function ensureOrbital() {
   return orbitalLoader();
 }
 
+function ensureStarshipInterior() {
+  if (!starship || starship.interiorReady) return false;
+  const res = starship.ensureInterior();
+  if (!res?.built) return false;
+  if (controls) {
+    if (res.allowed?.length) controls.allowed.unshift(...res.allowed);
+    if (res.obstacles?.length) controls.obstacles.push(...res.obstacles);
+  }
+  if (startupFinalized && !speedrunActive) scheduleLazyWarmup();
+  setRealm(camera.position.y);
+  return true;
+}
+
 const exteriorBundle = () => ({
   meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle,
 });
@@ -2245,10 +2261,12 @@ const exteriorLoader = createModuleLoader(
           },
           onDockEvent: (ev) => {
             if (ev === 'dockStart') {
+              ensureStarshipInterior();
               starship.setDockOpen(true);
               sound.play('dock', { gain: 0.9 });
               ui.flash('Docking autopilot engaged · lowering mag-field barrier…');
             } else if (ev === 'dockComplete') {
+              ensureStarshipInterior();
               starship.setDockOpen(false);
               sound.play('landing', { gain: 1.0 });
               codex.unlockMilestone('dock');
@@ -2899,7 +2917,7 @@ async function ensureAllSubsystems() {
     ensureSkyRun(),
     ensureVault(),
     ensureTrophies(),
-    ensureOrbital(),
+    ensureOrbital().then(() => ensureStarshipInterior()),
     ensureWorldMap(),
     ensureGalaxyMap(),
     ensureLeviathan(),
@@ -3150,11 +3168,15 @@ function beginEva() {
       });
     };
     if (eva) {
+      ensureStarshipInterior();
       start();
       return;
     }
     ui.flash('Loading EVA airlock…');
-    return ensureOrbital().then(start);
+    return ensureOrbital().then(() => {
+      ensureStarshipInterior();
+      start();
+    });
   });
   return task?.catch((err) => {
     console.warn('EVA load failed:', err);
@@ -3806,7 +3828,10 @@ function goTo(dest) {
   const exteriorDests = new Set(['camp', 'rover', 'ship', 'fly']);
   const targetExterior = !targetAboard && exteriorDests.has(dest);
   const readyTasks = [];
-  if (targetAboard && !starship) readyTasks.push(ensureOrbital());
+  if (targetAboard) {
+    if (!starship) readyTasks.push(ensureOrbital().then(() => { ensureStarshipInterior(); }));
+    else if (!starship.interiorReady) readyTasks.push(Promise.resolve().then(() => { ensureStarshipInterior(); }));
+  }
   if (targetExterior && !exteriorLoaded) readyTasks.push(ensureExterior());
   const ready = readyTasks.length ? Promise.all(readyTasks) : null;
   if (dest === 'ship' || dest === 'fly') ship.ensureClassLoaded(settings.shipClass);
@@ -5608,7 +5633,7 @@ async function buildExpeditionWorld() {
     ensureSurfaceWorld, ensureAllSubsystems,
     tickWorld: (dt) => {
       if (fade && !fade.ready && !fade.failed && fade.warmRealm) {
-        const assetsReady = fade.warmRealm !== 'aboard' || Boolean(starship && space && orbitBackdrop);
+        const assetsReady = fade.warmRealm !== 'aboard' || Boolean(starship?.interiorReady && space && orbitBackdrop);
         if (assetsReady) {
           if (!compiledRealms.has(fade.warmRealm) && warmupQueue?.active && warmupQueue.hasStageFor?.(fade.warmRealm)) {
             warmupQueue.stepSync();
@@ -6195,7 +6220,6 @@ function startWarmup() {
       outside?.skyRig, starship.group, orbitBackdrop, space.group, spaceCombat?.group,
       ...minerMeshes, ship?.group, spaceMiner?.beamGroup,
     ].filter(Boolean);
-    const aboardShown = [outside?.skyRig, starship.group, starship.interior, orbitBackdrop].filter(Boolean);
     stages.push(
       // Hidden descendants inside active orbital roots too (raiders, bolts, beam),
       // in place of setRealm()'s own compile on the first arrival.
@@ -6210,21 +6234,26 @@ function startWarmup() {
           resolveWarmWaiters('orbit');
         },
       }),
-      // Starship interior ('aboard'): stage starship.interior and starship.group
-      // visible while hiding surface and space groups to match setRealm().
-      makeCompileStage({
-        name: 'aboard-compile',
-        shown: aboardShown,
-        visibleOnly: false,
-        visibleRoots: true,
-        realmKey: 'aboard',
-        onComplete: () => {
-          compiledRealms.add('aboard');
-          if (warmupPriorityRealm === 'aboard') warmupPriorityRealm = null;
-          resolveWarmWaiters('aboard');
-        },
-      }),
     );
+    if (starship.interiorReady) {
+      const aboardShown = [outside?.skyRig, starship.group, starship.interior, orbitBackdrop].filter(Boolean);
+      stages.push(
+        // Starship interior ('aboard'): stage starship.interior and starship.group
+        // visible while hiding surface and space groups to match setRealm().
+        makeCompileStage({
+          name: 'aboard-compile',
+          shown: aboardShown,
+          visibleOnly: false,
+          visibleRoots: true,
+          realmKey: 'aboard',
+          onComplete: () => {
+            compiledRealms.add('aboard');
+            if (warmupPriorityRealm === 'aboard') warmupPriorityRealm = null;
+            resolveWarmWaiters('aboard');
+          },
+        }),
+      );
+    }
   }
 
   // Prioritize the target realm requested by an active transition fade so its
