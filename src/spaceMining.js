@@ -322,6 +322,7 @@ export class SpaceMiner {
     a.userData.hp = 0;
     a.userData.respawnAt = 45;
     a.visible = false;
+    this.space?.markAsteroidDirty?.(a);
     this.crackedCount += 1;
 
     const ore = a.userData.ore;
@@ -387,6 +388,7 @@ export class SpaceMiner {
             a.userData.cracked = false;
             a.userData.hp = a.userData.maxHp ?? 2;
             a.visible = true;
+            this.space?.markAsteroidDirty?.(a);
             this._crackedActive = Math.max(0, this._crackedActive - 1);
           }
         }
@@ -439,6 +441,7 @@ export class SpaceMiner {
               this._spawnShards(this._beamEnd, col, 6, false, 0.75);
               a.userData.hitFlash = 0.14;
               this._hasHitFlash = true;
+              this.space?.markAsteroidDirty?.(a);
               a.userData.hp = (a.userData.hp ?? 2) - 0.65 * dmgMul;
               if (a.userData.hp <= 0) this._crackAsteroid(a, { bonusYield: 1.5, shuttle });
               else this.onEvent?.('beamMine', { asteroid: a, hp: a.userData.hp, maxHp: a.userData.maxHp });
@@ -484,6 +487,7 @@ export class SpaceMiner {
           } else {
             a.scale.setScalar(1);
           }
+          this.space?.markAsteroidDirty?.(a);
         }
       }
       this._hasHitFlash = anyFlash;
@@ -515,6 +519,7 @@ export class SpaceMiner {
             this._spawnShards(b.pos, color, 8, false, 0.8);
             hitA.userData.hitFlash = 0.18;
             this._hasHitFlash = true;
+            this.space?.markAsteroidDirty?.(hitA);
             hitA.userData.hp = (hitA.userData.hp ?? 2) - (b.dmg ?? 1);
             if (hitA.userData.hp <= 0) {
               this._crackAsteroid(hitA, { shuttle });

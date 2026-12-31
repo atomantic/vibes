@@ -1,5 +1,14 @@
 import * as THREE from 'three';
-import { noise2, rng as makeRng } from './util.js';
+import { cameraZoomScale, noise2, rng as makeRng } from './util.js';
+
+const ASTEROID_FAR_STEP = 1 / 15 - 1e-4;
+const ASTEROID_OFF_STEP = 1 / 6 - 1e-4;
+const ASTEROID_NEAR_DIST = 360;
+
+const _frustum = new THREE.Frustum();
+const _projScreen = new THREE.Matrix4();
+const _boundSphere = new THREE.Sphere();
+const _camPos = new THREE.Vector3();
 
 function rock(r, radius, detail, index) {
   let g = new THREE.IcosahedronGeometry(radius, detail);
@@ -57,6 +66,7 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   const mediumBuckets = Array.from({ length: MEDIUM_VARIANTS }, () => []);
   const largeBuckets = Array.from({ length: LARGE_VARIANTS }, () => []);
   const asteroidRecords = [];
+  const recordByProxy = new Map();
   const spireEntries = [];
 
   let oreIdx = 0;
@@ -82,14 +92,28 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
         maxHp: 2,
       },
     };
+    const baseScale = new THREE.Vector3(radius * sx, radius * sy, radius * sz);
     const rec = {
       proxy,
-      baseScale: new THREE.Vector3(radius * sx, radius * sy, radius * sz),
+      baseScale,
+      boundRadius: Math.max(baseScale.x, baseScale.y, baseScale.z) * 1.4,
       batch: null,
       batchIdx: -1,
       instanceId: -1,
       spires: null,
       wasHidden: false,
+      dirty: false,
+      accumDt: 0,
+      inView: true,
+      lastPosX: x,
+      lastPosY: y,
+      lastPosZ: z,
+      lastRotX: proxy.rotation.x,
+      lastRotY: proxy.rotation.y,
+      lastRotZ: proxy.rotation.z,
+      lastScaleX: 1,
+      lastScaleY: 1,
+      lastScaleZ: 1,
     };
     if (detail <= 1) {
       const b = mediumCount++ % MEDIUM_VARIANTS;
@@ -121,9 +145,11 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
         spires.push({ index, localMatrix });
       }
       rec.spires = spires;
+      rec.boundRadius = Math.max(rec.boundRadius, radius * 1.8);
       crystalAsteroids.push(proxy);
     }
     asteroidRecords.push(rec);
+    recordByProxy.set(proxy, rec);
     asteroids.push(proxy);
   };
   for (let i = 0; i < 70; i++) {
@@ -374,10 +400,35 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
   if (spireMesh.instanceColor) spireMesh.instanceColor.needsUpdate = true;
   group.add(spireMesh);
 
+  const orbitalBodies = [relay, vespera, halcyon];
   const dirtyBatches = new Uint8Array(rockBatches.length);
+  let farAccum = 0;
+  let offAccum = 0;
+  const markAsteroidDirty = (asteroid) => {
+    const rec = recordByProxy.get(asteroid);
+    if (rec) rec.dirty = true;
+  };
+  const isRecordStateChanged = (rec) => {
+    const a = rec.proxy;
+    const hidden = a.visible === false || a.userData.cracked;
+    if (hidden !== rec.wasHidden) return true;
+    if (hidden) return false;
+    return (
+      a.scale.x !== rec.lastScaleX
+      || a.scale.y !== rec.lastScaleY
+      || a.scale.z !== rec.lastScaleZ
+      || a.position.x !== rec.lastPosX
+      || a.position.y !== rec.lastPosY
+      || a.position.z !== rec.lastPosZ
+      || a.rotation.x !== rec.lastRotX
+      || a.rotation.y !== rec.lastRotY
+      || a.rotation.z !== rec.lastRotZ
+    );
+  };
   const writeRecordTransform = (rec) => {
     const a = rec.proxy;
     const hidden = a.visible === false || a.userData.cracked;
+    rec.dirty = false;
     if (hidden) {
       rec.batch.setMatrixAt(rec.instanceId, zeroMat);
       if (rec.spires) {
@@ -402,36 +453,126 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
       }
     }
     rec.wasHidden = false;
+    rec.lastPosX = a.position.x;
+    rec.lastPosY = a.position.y;
+    rec.lastPosZ = a.position.z;
+    rec.lastRotX = a.rotation.x;
+    rec.lastRotY = a.rotation.y;
+    rec.lastRotZ = a.rotation.z;
+    rec.lastScaleX = a.scale.x;
+    rec.lastScaleY = a.scale.y;
+    rec.lastScaleZ = a.scale.z;
   };
 
   const syncAllAsteroids = () => {
-    for (const rec of asteroidRecords) writeRecordTransform(rec);
+    farAccum = 0;
+    offAccum = 0;
+    for (const rec of asteroidRecords) {
+      rec.accumDt = 0;
+      rec.inView = true;
+      writeRecordTransform(rec);
+    }
     for (const mesh of rockBatches) mesh.instanceMatrix.needsUpdate = true;
     spireMesh.instanceMatrix.needsUpdate = true;
   };
   syncAllAsteroids();
 
-  const updateAsteroids = (dt = 0) => {
+  const updateAsteroids = (dt = 0, { camera = null } = {}) => {
     if (!group.visible) return;
-    if (dt) {
-      for (const a of asteroids) {
-        const spin = a.userData.spin;
-        if (!spin) continue;
-        a.rotation.x += spin.x * dt;
-        a.rotation.y += spin.y * dt;
-        a.rotation.z += spin.z * dt;
-      }
-    }
     dirtyBatches.fill(0);
     let spiresDirty = false;
+
+    if (dt <= 0) {
+      for (const rec of asteroidRecords) {
+        const stateChanged = isRecordStateChanged(rec);
+        if (!rec.dirty && !stateChanged) continue;
+        const a = rec.proxy;
+        const hidden = a.visible === false || a.userData.cracked;
+        if (hidden && rec.wasHidden) {
+          rec.dirty = false;
+          continue;
+        }
+        writeRecordTransform(rec);
+        dirtyBatches[rec.batchIdx] = 1;
+        if (rec.spires) spiresDirty = true;
+      }
+      for (let i = 0; i < rockBatches.length; i++) {
+        if (dirtyBatches[i]) rockBatches[i].instanceMatrix.needsUpdate = true;
+      }
+      if (spiresDirty) spireMesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
+
+    for (const body of orbitalBodies) {
+      const spin = body.userData.spin;
+      if (!spin) continue;
+      body.rotation.x += spin.x * dt;
+      body.rotation.y += spin.y * dt;
+      body.rotation.z += spin.z * dt;
+    }
+
+    let zoom = 1;
+    let farTick = true;
+    let offTick = true;
+    if (camera) {
+      camera.updateMatrixWorld();
+      _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      _frustum.setFromProjectionMatrix(_projScreen);
+      camera.getWorldPosition(_camPos);
+      zoom = cameraZoomScale(camera);
+      farAccum += dt;
+      farTick = farAccum >= ASTEROID_FAR_STEP;
+      if (farTick) farAccum = 0;
+      offAccum += dt;
+      offTick = offAccum >= ASTEROID_OFF_STEP;
+      if (offTick) offAccum = 0;
+    } else {
+      farAccum = 0;
+      offAccum = 0;
+    }
+
     for (const rec of asteroidRecords) {
       const a = rec.proxy;
       const hidden = a.visible === false || a.userData.cracked;
-      if (hidden && rec.wasHidden) continue;
+      if (hidden && rec.wasHidden) {
+        rec.dirty = false;
+        rec.accumDt = 0;
+        continue;
+      }
+      const stateChanged = isRecordStateChanged(rec);
+      rec.accumDt += dt;
+      let shouldUpdate = rec.dirty || stateChanged || !camera;
+      if (camera) {
+        _boundSphere.center.copy(a.position);
+        _boundSphere.radius = rec.boundRadius;
+        const inView = _frustum.intersectsSphere(_boundSphere);
+        const enteredView = inView && !rec.inView;
+        rec.inView = inView;
+        if (!shouldUpdate) {
+          const dx = a.position.x - _camPos.x;
+          const dy = a.position.y - _camPos.y;
+          const dz = a.position.z - _camPos.z;
+          const nearR = ASTEROID_NEAR_DIST * zoom + rec.boundRadius;
+          const isNear = dx * dx + dy * dy + dz * dz <= nearR * nearR;
+          shouldUpdate = enteredView || (inView && isNear) || (inView ? farTick : offTick);
+        }
+      }
+      if (!shouldUpdate) continue;
+      if (!hidden) {
+        const stepDt = rec.accumDt;
+        const spin = a.userData.spin;
+        if (spin && stepDt > 0) {
+          a.rotation.x += spin.x * stepDt;
+          a.rotation.y += spin.y * stepDt;
+          a.rotation.z += spin.z * stepDt;
+        }
+      }
+      rec.accumDt = 0;
       writeRecordTransform(rec);
       dirtyBatches[rec.batchIdx] = 1;
       if (rec.spires) spiresDirty = true;
     }
+
     for (let i = 0; i < rockBatches.length; i++) {
       if (dirtyBatches[i]) rockBatches[i].instanceMatrix.needsUpdate = true;
     }
@@ -488,6 +629,7 @@ export function buildSpace(scene, { mats, rng: r, floor = 480, ceiling = 1000 })
     vespera: vesperaHandle,
     halcyon: halcyonHandle,
     updateAsteroids,
+    markAsteroidDirty,
     resetAsteroids,
   };
 }
