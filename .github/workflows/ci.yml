@@ -169,25 +169,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The read-only job already filtered stale commits. Use one full tree for
+      # the in-queue recheck and the build. A second checkout in a sparse tree
+      # can leave package.json and the game files outside the working tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
-          sparse-checkout: |
-            scripts/check-deploy-freshness.sh
-            .github/workflows/ci.yml
-          sparse-checkout-cone-mode: false
       - name: Check commit freshness
         id: freshness
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check-deploy-freshness.sh
-      - if: steps.freshness.outputs.should_deploy == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: ''
       - if: steps.freshness.outputs.should_deploy == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

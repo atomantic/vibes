@@ -19,19 +19,21 @@ function extractJobBlock(source, jobName, nextJobName) {
   return source.slice(start + 1, end);
 }
 
-function assertSharedFreshnessGate(jobBlock, jobName) {
+function assertSharedFreshnessGate(jobBlock, jobName, { sparse }) {
   const sparseCheckoutPattern =
     /- uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n {8}with:\n {10}persist-credentials: false\n {10}fetch-depth: 1\n {10}sparse-checkout: \|\n {12}scripts\/check-deploy-freshness\.sh\n {12}\.github\/workflows\/ci\.yml\n {10}sparse-checkout-cone-mode: false\n/;
+  const fullCheckoutPattern =
+    /- uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n {8}with:\n {10}persist-credentials: false\n {10}fetch-depth: 1\n(?= {6}- name: Check commit freshness)/;
   const freshnessStepPattern =
     /- name: Check commit freshness\n {8}id: freshness\n {8}shell: bash\n {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {8}run: bash scripts\/check-deploy-freshness\.sh\n/;
 
-  const checkoutMatch = jobBlock.match(sparseCheckoutPattern);
+  const checkoutMatch = jobBlock.match(sparse ? sparseCheckoutPattern : fullCheckoutPattern);
   const freshnessMatch = jobBlock.match(freshnessStepPattern);
-  assert.ok(checkoutMatch, `${jobName} missing sparse actions/checkout step for freshness gate`);
+  assert.ok(checkoutMatch, `${jobName} missing ${sparse ? 'sparse' : 'full'} checkout for freshness gate`);
   assert.ok(freshnessMatch, `${jobName} missing Check commit freshness step invoking scripts/check-deploy-freshness.sh`);
   assert.ok(
     checkoutMatch.index < freshnessMatch.index,
-    `${jobName} sparse checkout must run before Check commit freshness`,
+    `${jobName} checkout must run before Check commit freshness`,
   );
 }
 
@@ -49,7 +51,7 @@ assert.match(checkJob, /^ {4}outputs:\n {6}should_deploy: \$\{\{ steps\.freshnes
 assert.doesNotMatch(checkJob, /^ {4}permissions:/m, 'check-deploy-freshness must inherit read-only workflow permissions');
 assert.doesNotMatch(checkJob, /^ {4}environment:/m, 'check-deploy-freshness must not bind github-pages environment');
 assert.doesNotMatch(checkJob, /^ {4}concurrency:/m, 'check-deploy-freshness must not enter pages-deploy concurrency queue');
-assertSharedFreshnessGate(checkJob, 'check-deploy-freshness');
+assertSharedFreshnessGate(checkJob, 'check-deploy-freshness', { sparse: true });
 
 assert.match(deployJob, /^ {4}needs: \[unit, e2e-shards, e2e, check-deploy-freshness\]$/m);
 assert.match(deployJob, /^ {4}if: needs\.check-deploy-freshness\.outputs\.should_deploy == 'true'$/m);
@@ -61,11 +63,13 @@ assert.match(deployJob, /uses: actions\/attest-build-provenance@/);
 assert.match(deployJob, /uses: actions\/upload-pages-artifact@/);
 assert.match(deployJob, /uses: actions\/deploy-pages@/);
 assert.match(deployJob, /run: node scripts\/smoke-live\.mjs/);
-assertSharedFreshnessGate(deployJob, 'deploy');
+assertSharedFreshnessGate(deployJob, 'deploy', { sparse: false });
+assert.equal(deployJob.match(/uses: actions\/checkout@/g)?.length, 1, 'recheck and build must share one checkout');
+assert.doesNotMatch(deployJob, /^\s*sparse-checkout/m, 'deploy must start with a complete working tree');
 assert.match(
   deployJob,
-  /- if: steps\.freshness\.outputs\.should_deploy == 'true'\n {8}uses: actions\/checkout@[0-9a-f]{40}[^\n]*\n {8}with:\n {10}persist-credentials: false\n {10}sparse-checkout: ''\n/,
-  'deploy full checkout must explicitly disable sparse-checkout when should_deploy is true',
+  /- name: Build and verify site bundle\n {8}if: steps\.freshness\.outputs\.should_deploy == 'true'\n {8}run: npm run verify:site\n/,
+  'build must remain conditional on the second freshness check',
 );
 
 // 2. Shared freshness script is executable, valid bash, and masks basic_auth before git
