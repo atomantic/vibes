@@ -16,6 +16,12 @@ const BARREL_DAMAGE = 75;
 const LEAP_TIME = 0.22;
 const FRAGMENTS = 7;
 
+const CHAMPION_AFFINITIES = [
+  { id: 'cryo', title: 'CRYO', color: 0x7ce8ff },
+  { id: 'solar', title: 'SOLAR', color: 0xff8a3d },
+  { id: 'void', title: 'VOID', color: 0xd49bff },
+];
+
 const ARCHETYPES = {
   jackal: {
     name: 'JACKAL', maxHp: 75, speed: 13.5, radius: 0.71, depth: 1.13, height: 1.45, damage: 11,
@@ -159,13 +165,14 @@ export class FrontierEncounters {
     return null;
   }
 
-  spawnRaid(anchorPos, { night = false, baseDefense = false, wave = null, immediate = false, allowNearOutpost = false } = {}) {
+  spawnRaid(anchorPos, { night = false, baseDefense = false, wave = null, immediate = false, allowNearOutpost = false, elite = null } = {}) {
     const nextWave = wave ?? (this.wave + 1);
     const dropPos = this._pickDropSpot(anchorPos, 32, Math.random() * Math.PI * 2, allowNearOutpost);
     if (!dropPos) {
       this.cooldown = 5;
       return null;
     }
+    const useElite = elite !== null ? Boolean(elite) : (!immediate && (nextWave >= 2 || Boolean(night) || Boolean(baseDefense)));
     this.allowNearOutpost = allowNearOutpost;
     this._sheltered = false;
     this._retreat = 0;
@@ -174,31 +181,38 @@ export class FrontierEncounters {
     this.cooldown = night ? 42 : 65;
 
     if (immediate) {
-      if (!this._deploySquad(dropPos, nextWave, Boolean(night), Boolean(baseDefense))) return null;
-      return { pos: dropPos, wave: nextWave, nightfall: this.nightfall, baseDefense: this.baseDefense };
+      if (!this._deploySquad(dropPos, nextWave, Boolean(night), Boolean(baseDefense), useElite)) return null;
+      return { pos: dropPos, wave: nextWave, nightfall: this.nightfall, baseDefense: this.baseDefense, elite: useElite };
     }
-    this._dropPod = { pos: dropPos, t: 0, dur: 0.85, night: Boolean(night), baseDefense: Boolean(baseDefense), wave: nextWave };
+    this._dropPod = { pos: dropPos, t: 0, dur: 0.85, night: Boolean(night), baseDefense: Boolean(baseDefense), wave: nextWave, elite: useElite };
     this.dropPodMesh.visible = true;
     this.dropTrail.visible = true;
     this.dropPodMesh.position.set(dropPos.x, dropPos.y + 65, dropPos.z);
     this.dropTrail.position.set(dropPos.x, dropPos.y + 65, dropPos.z);
-    this.onEvent?.('podIncoming', { pos: dropPos, wave: nextWave, nightfall: this.nightfall, baseDefense: this.baseDefense });
-    return { pos: dropPos, wave: nextWave, nightfall: this.nightfall, baseDefense: this.baseDefense };
+    this.onEvent?.('podIncoming', { pos: dropPos, wave: nextWave, nightfall: this.nightfall, baseDefense: this.baseDefense, elite: useElite });
+    return { pos: dropPos, wave: nextWave, nightfall: this.nightfall, baseDefense: this.baseDefense, elite: useElite };
   }
 
-  _deploySquad(dropPos, wave, night, baseDefense) {
+  _deploySquad(dropPos, wave, night, baseDefense, elite = false) {
     const roster = night
       ? ['stalker', 'stalker', 'goliath']
       : wave >= 3
         ? ['jackal', 'jackal', 'stalker', 'goliath']
         : ['jackal', 'jackal', 'goliath'];
+    const championIdx = elite ? roster.length - 1 : -1;
+    const affinity = elite ? CHAMPION_AFFINITIES[(wave + (night ? 1 : 0)) % CHAMPION_AFFINITIES.length] : null;
 
     // Probe each landing site at touchdown. Even a clear drop-pod centre
     // can have a cliff or a solid just inside the deployment ring.
     const start = this.foes.length;
     for (let i = 0; i < roster.length && this.foes.length < MAX_FOES; i++) {
       const type = roster[i];
-      const spec = ARCHETYPES[type];
+      const baseSpec = ARCHETYPES[type];
+      const isChamp = i === championIdx && Boolean(affinity);
+      const spec = isChamp
+        ? { ...baseSpec, name: `${affinity.title} ${baseSpec.name}`, scale: Number((baseSpec.scale * 1.16).toFixed(3)), coreColor: affinity.color }
+        : baseSpec;
+      const maxHp = isChamp ? Math.round(baseSpec.maxHp * 1.45) : baseSpec.maxHp;
       const a = (i / roster.length) * Math.PI * 2;
       const pos = this._pickDropSpot(dropPos, 4.5, a);
       if (!pos) continue;
@@ -206,8 +220,10 @@ export class FrontierEncounters {
         id: `${type}-${this._nextId++}`,
         type,
         spec,
-        hp: spec.maxHp,
-        maxHp: spec.maxHp,
+        elite: isChamp ? affinity.id : null,
+        aura: isChamp ? affinity.id : null,
+        hp: maxHp,
+        maxHp,
         pos,
         vel: new THREE.Vector3(),
         yaw: 0,
@@ -249,18 +265,18 @@ export class FrontierEncounters {
 
     this.active = true;
     this._syncMeshes(0);
-    this.onEvent?.('podImpact', { pos: dropPos, wave, nightfall: night, baseDefense, count });
+    this.onEvent?.('podImpact', { pos: dropPos, wave, nightfall: night, baseDefense, count, elite: Boolean(affinity) });
     return true;
   }
 
-  _spawnOrb(pos, kind, nightBonus = false) {
+  _spawnOrb(pos, kind, nightBonus = false, { item: forceItem = null, qty: forceQty = null } = {}) {
     const slot = this.orbs.find((o) => !o.active);
     if (!slot) return;
-    const item = Math.random() < 0.45 ? 'sungold' : Math.random() < 0.5 ? 'beryl' : 'ferrite';
+    const item = forceItem ?? (Math.random() < 0.45 ? 'sungold' : Math.random() < 0.5 ? 'beryl' : 'ferrite');
     slot.active = true;
     slot.kind = kind;
     slot.item = item;
-    slot.qty = kind === 'loot' ? (nightBonus ? 16 : 8) : 0;
+    slot.qty = forceQty ?? (kind === 'loot' ? (nightBonus ? 16 : 8) : 0);
     slot.nightBonus = nightBonus;
     slot.pos.set(pos.x, pos.y + 1.0, pos.z);
     slot.vel.set((Math.random() - 0.5) * 6, 6.5 + Math.random() * 2.5, (Math.random() - 0.5) * 6);
@@ -346,7 +362,7 @@ export class FrontierEncounters {
     return contact(this._v, this._dir.normalize(), 1, slack) / scale;
   }
 
-  hit(origin, dir, range, slack = 0) {
+  hit(origin, dir, range, slack = 0, ignore = null) {
     let best = null;
     let bestT = range;
     const v = this._v;
@@ -361,7 +377,7 @@ export class FrontierEncounters {
     }
     if (this._sheltered) return best;
     for (const f of this.foes) {
-      if (f.dead) continue;
+      if (f.dead || f === ignore) continue;
       const { eyeR, scale } = f.spec;
       const shell = this._shellContact(f, origin, dir, slack);
       this.eye(f, v).sub(origin);
@@ -371,6 +387,39 @@ export class FrontierEncounters {
         bestT = t;
         best = { foe: f, t, crit: optic <= shell };
       }
+    }
+    return best;
+  }
+
+  // Pull a living Raider horizontally toward a point in short ground-following,
+  // cover-checked steps so Grapple-Yank, Vortex and Singularity never clip cover.
+  pullFoe(foe, towardPos, maxDist = 4.5, minGap = 1.1) {
+    if (this._sheltered || !foe || foe.dead || !towardPos) return 0;
+    const pull = this._v.subVectors(towardPos, foe.pos).setY(0);
+    const dist = pull.length();
+    const travel = Math.min(Math.max(0, dist - minGap), maxDist);
+    if (travel <= 0.05) return 0;
+    const steps = Math.ceil(travel / 0.35);
+    const stepLen = travel / steps;
+    pull.normalize().multiplyScalar(stepLen);
+    let moved = 0;
+    for (let i = 0; i < steps; i++) {
+      if (!this._move(foe, pull.x, pull.z)) break;
+      moved += stepLen;
+    }
+    return moved;
+  }
+
+  nearestLiving(exclude, maxDist = 18, fromPos = null) {
+    if (this._sheltered) return null;
+    const origin = fromPos ?? exclude?.pos;
+    if (!origin) return null;
+    let best = null;
+    let bestD = maxDist;
+    for (const f of this.foes) {
+      if (f.dead || f === exclude) continue;
+      const d = f.pos.distanceTo(origin);
+      if (d <= bestD) { bestD = d; best = f; }
     }
     return best;
   }
@@ -421,7 +470,10 @@ export class FrontierEncounters {
       const nightBonus = this.nightfall || foe.type === 'stalker';
       this._spawnOrb(foe.pos, 'loot', nightBonus);
       this._spawnOrb(foe.pos, Math.random() < 0.5 ? 'shield' : 'overclock', nightBonus);
-      this.onEvent?.('kill', { foe, nightBonus, xp: nightBonus ? 80 : 40 });
+      if (foe.elite) {
+        this._spawnOrb(foe.pos, 'loot', nightBonus, { item: 'core', qty: 1 });
+      }
+      this.onEvent?.('kill', { foe, nightBonus, elite: foe.elite || null, xp: foe.elite ? 120 : nightBonus ? 80 : 40 });
       this._checkWaveClear();
     }
     return dealt;
@@ -455,15 +507,7 @@ export class FrontierEncounters {
       const falloff = 1 - 0.3 * (d / radius);
       this.damage(f, Math.round(dmg * falloff), { element });
       if (element === 'void' && !f.dead) {
-        const pull = this._v.subVectors(pos, f.pos).setY(0);
-        const travel = Math.min(pull.length() - 1, 4.5);
-        // Short ground-following steps cannot pull a machine under a
-        // ledge or tunnel through a narrow mesa when both ends are clear.
-        if (travel > 0) {
-          const steps = Math.ceil(travel / 0.35);
-          pull.normalize().multiplyScalar(travel / steps);
-          for (let i = 0; i < steps; i++) if (!this._move(f, pull.x, pull.z)) break;
-        }
+        this.pullFoe(f, pos, 4.5, 1.0);
       }
       hits++;
     }
@@ -703,7 +747,7 @@ export class FrontierEncounters {
         this._dropPod = null;
         this.dropPodMesh.visible = false;
         this.dropTrail.visible = false;
-        this._deploySquad(dp.pos, dp.wave, dp.night, dp.baseDefense);
+        this._deploySquad(dp.pos, dp.wave, dp.night, dp.baseDefense, Boolean(dp.elite));
       }
     }
 
@@ -726,6 +770,7 @@ export class FrontierEncounters {
       if (f.flash > 0) f.flash = Math.max(0, f.flash - dt);
       if (f.cryoT > 0) f.cryoT = Math.max(0, f.cryoT - dt);
       if (f.primed > 0) f.primed = Math.max(0, f.primed - dt);
+      if (f.voidT > 0) f.voidT = Math.max(0, f.voidT - dt);
       if (f.burnT > 0) {
         f.burnT = Math.max(0, f.burnT - dt);
         f.burnTick += dt;
@@ -886,13 +931,18 @@ export class FrontierEncounters {
       this._v.copy(f.pos).y += f.lift;
       this._m.compose(this._v, this._q, this._s.setScalar(sc));
       body.setMatrixAt(body.count, this._m);
-      this._c.setHex(f.cryoT > 0 ? 0x91fcff : f.burnT > 0 ? 0xffbb85 : 0xffffff);
+      this._c.setHex(f.cryoT > 0 ? 0x91fcff : f.burnT > 0 ? 0xffbb85 : (f.voidT > 0 || f.primed > 0) ? 0xe0b8ff : 0xffffff);
       if (f.flash > 0 && !this.reducedMotion) this._c.multiplyScalar(1.65);
       body.setColorAt(body.count++, this._c);
-      const r = sc * f.spec.eyeR * (1 + 0.19 * f.charge);
+      const r = sc * f.spec.eyeR * (1 + 0.19 * f.charge + (f.primed > 0 && !this.reducedMotion ? Math.sin(t * 14) * 0.12 : 0));
       this._m.compose(this.eye(f, this._v), this._q, this._s.setScalar(r));
       this.coreMesh.setMatrixAt(this.coreMesh.count, this._m);
-      this._c.setHex(this._sheltered || f.stagger > 0 ? 0x705064 : f.charge > 0 ? 0xff3543 : f.spec.coreColor);
+      this._c.setHex(
+        this._sheltered || f.stagger > 0 ? 0x705064
+          : f.charge > 0 ? 0xff3543
+            : f.primed > 0 && Math.sin(t * 14) > 0 ? 0x8ef4ff
+              : f.spec.coreColor,
+      );
       this.coreMesh.setColorAt(this.coreMesh.count++, this._c);
       if (f.charge > 0) this._warning(f);
     }

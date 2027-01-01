@@ -1,5 +1,6 @@
-// Serath's salvageable blaster frames all fit the same grip, cooling jacket
-// and secondary lance. The pack and the firing simulation share these specs.
+// Serath's salvageable blaster frames and swappable tactical Mod Chips all fit
+// the same grip, cooling jacket and secondary lance. The pack, Armory UI and
+// firing simulation share these specs.
 import { computeSkillMods } from './skills.js';
 import { BLASTER_DAMAGE } from './inventory.js';
 
@@ -16,7 +17,7 @@ export const FRAMES = [
   },
   {
     id: 'ibis', name: 'Ibis', type: 'Rail rifle', tier: 'Rare', element: 'arc', color: '#8eeaff',
-    source: 'Defeat a Warden.', perk: 'A high-velocity arc slug punches through the first Warden into a second. Bonus vs charging foes.',
+    source: 'Defeat a Warden.', perk: 'A high-velocity arc slug punches through the first hostile into a second. Bonus vs charging foes.',
     gap: 0.53, pellets: 1, power: 2.5, heat: 0.14, speed: 260, kick: 1.35, pitch: 1.14,
   },
   {
@@ -36,7 +37,7 @@ export const FRAMES = [
   },
   {
     id: 'afterglow', name: 'Afterglow', type: 'Starburst bow', tier: 'Relic', element: 'solar', color: '#ffe271',
-    source: 'Complete Last Light.', perk: 'One hit primes a Warden. The next detonates a shockwave through the pack.',
+    source: 'Complete Last Light.', perk: 'One hit primes a hostile. The next detonates a shockwave through the pack.',
     gap: 0.35, pellets: 1, power: 1.85, heat: 0.11, speed: 88, kick: 1.15, pitch: 0.82,
   },
   {
@@ -46,13 +47,95 @@ export const FRAMES = [
   },
 ];
 
+// Fabricable, freely swappable Mod Chips that customize any unlocked blaster frame.
+export const MOD_CHIPS = [
+  {
+    id: 'cryo_core',
+    name: 'Cryo Resonator',
+    short: '-18% heat · Crits chill',
+    perk: 'Cuts heat per shot by 18%. Weakpoint criticals chill foes, priming Thermal Shock and Superconduct.',
+    color: '#7ce8ff',
+    cost: { beryl: 30, quartz: 20 },
+    heatMul: 0.82,
+    critChill: 3.5,
+  },
+  {
+    id: 'ricochet',
+    name: 'Ricochet Prism',
+    short: 'Deflected shots ricochet',
+    perk: 'Bolts deflected off terrain, cover or armor ricochet once toward the nearest hostile within 18 m at 80% power.',
+    color: '#ffd268',
+    cost: { sungold: 25, ferrite: 35 },
+    ricochetRange: 18,
+    ricochetMul: 0.8,
+  },
+  {
+    id: 'siphon',
+    name: 'Vampiric Coil',
+    short: 'Hits & vents restore shield',
+    perk: 'Direct hits restore +4 Suit Shield (+12 on eye criticals), and Thermal Vent restores +25 Shield.',
+    color: '#83ffcd',
+    cost: { core: 2, quartz: 30 },
+    hitShield: 4,
+    critShield: 12,
+    ventShield: 25,
+  },
+  {
+    id: 'volatile',
+    name: 'Volatile Payload',
+    short: 'Crits & kills erupt in 5.5 m nova',
+    perk: 'Weakpoint criticals and takedowns trigger a 5.5 m elemental nova dealing 32 area damage and spreading status.',
+    color: '#ff8a3d',
+    cost: { sungold: 30, core: 2 },
+    novaRadius: 5.5,
+    novaDamage: 32,
+  },
+  {
+    id: 'overclock',
+    name: 'Turbo Capacitor',
+    short: '+18% fire rate · 5 s Overclock',
+    perk: 'Boosts fire rate by 18%. Thermal Vent Overclock lasts 5 seconds and increases power by +55%.',
+    color: '#d49bff',
+    cost: { beryl: 35, core: 2 },
+    gapMul: 1 / 1.18,
+    overclockDuration: 5.0,
+    overclockMul: 1.55,
+  },
+  {
+    id: 'stabilizer',
+    name: 'Kinetic Stabilizer',
+    short: '+35% bolt speed · +20% crit',
+    perk: 'Increases projectile speed by 35%, cuts recoil kick by 35%, and adds +20% weakpoint critical damage.',
+    color: '#96f0ee',
+    cost: { ferrite: 40, beryl: 25 },
+    speedMul: 1.35,
+    kickMul: 0.65,
+    critBonus: 0.2,
+  },
+];
+
+export const MOD_BY_ID = Object.fromEntries(MOD_CHIPS.map((m) => [m.id, m]));
+
 const findFrame = (id) => FRAMES.find((f) => f.id === id);
 const DROPS = { ibis: 'vaultbreaker', shrike: 'overlord', kestrel: 'vaultbreaker', helion: 'overlord' };
 
 export function readArmory(data) {
+  const mods = MOD_CHIPS
+    .map((m) => m.id)
+    .filter((id) => Array.isArray(data?.mods) && data.mods.includes(id));
+  const owned = new Set(mods);
+  const fitted = {};
+  if (data?.fitted && typeof data.fitted === 'object' && !Array.isArray(data.fitted)) {
+    for (const f of FRAMES) {
+      const modId = data.fitted[f.id];
+      if (typeof modId === 'string' && owned.has(modId)) fitted[f.id] = modId;
+    }
+  }
   return {
     equipped: findFrame(data?.equipped)?.id ?? FRAMES[0].id,
     finds: Object.keys(DROPS).filter((id) => Array.isArray(data?.finds) && data.finds.includes(id)),
+    mods,
+    fitted,
   };
 }
 
@@ -74,6 +157,60 @@ export function frameUnlocked(codex, id) {
 export function equippedFrame(codex) {
   const frame = findFrame(codex.armory?.equipped);
   return frame && frameUnlocked(codex, frame.id) ? frame : FRAMES[0];
+}
+
+export function modOwned(codex, modId) {
+  return Object.hasOwn(MOD_BY_ID, modId) && Boolean(codex?.armory?.mods?.includes(modId));
+}
+
+export function equippedMod(codex, frameId) {
+  const id = codex?.armory?.fitted?.[frameId];
+  return id && modOwned(codex, id) ? MOD_BY_ID[id] : null;
+}
+
+export function craftModBlocked(pack, modId) {
+  if (!Object.hasOwn(MOD_BY_ID, modId)) return 'unknown';
+  if (modOwned(pack.codex, modId)) return 'owned';
+  const { cost } = MOD_BY_ID[modId];
+  return Object.entries(cost).every(([item, n]) => pack.count(item) >= n) ? null : 'cost';
+}
+
+export function craftMod(pack, modId) {
+  const { codex } = pack;
+  let crafted = false;
+  codex.edit(() => {
+    if (craftModBlocked(pack, modId)) return false;
+    for (const [item, n] of Object.entries(MOD_BY_ID[modId].cost)) codex.pack[item] -= n;
+    if (!Array.isArray(codex.armory.mods)) codex.armory.mods = [];
+    codex.armory.mods.push(modId);
+    crafted = true;
+  });
+  if (crafted) {
+    codex.onChange?.();
+    pack.onChange('modCraft');
+  }
+  return crafted;
+}
+
+export function fitMod(pack, frameId, modId) {
+  const { codex } = pack;
+  let changed = false;
+  codex.edit(() => {
+    if (!frameUnlocked(codex, frameId)) return false;
+    if (!codex.armory.fitted || typeof codex.armory.fitted !== 'object') codex.armory.fitted = {};
+    if (modId === null || modId === undefined || modId === '') {
+      if (!Object.hasOwn(codex.armory.fitted, frameId)) return false;
+      delete codex.armory.fitted[frameId];
+      changed = true;
+      return;
+    }
+    if (!modOwned(codex, modId)) return false;
+    if (codex.armory.fitted[frameId] === modId) return false;
+    codex.armory.fitted[frameId] = modId;
+    changed = true;
+  });
+  if (changed) pack.onChange('modFit');
+  return changed;
 }
 
 export function equipFrame(pack, id) {
@@ -104,12 +241,37 @@ export function baseDamage(codex, skills = computeSkillMods(codex)) {
   return Math.round((codex.upgrades.has('coil') ? BLASTER_DAMAGE.coil : BLASTER_DAMAGE.base) * skills.blasterDmgMul);
 }
 
-export function frameStats(codex, id) {
+// Effective runtime parameters for a frame after applying its fitted Mod Chip.
+export function effectiveFrame(codex, id) {
   const f = findFrame(id);
   if (!f) return null;
+  const mod = equippedMod(codex, f.id);
+  if (!mod) {
+    return { ...f, mod: null, critBonus: 0 };
+  }
   return {
-    damage: Math.round(baseDamage(codex) * f.power),
-    rpm: Math.round(60 / f.gap),
-    shots: Math.ceil(1 / f.heat),
+    ...f,
+    mod,
+    gap: f.gap * (mod.gapMul ?? 1),
+    heat: f.heat * (mod.heatMul ?? 1),
+    speed: Math.round(f.speed * (mod.speedMul ?? 1)),
+    kick: f.kick * (mod.kickMul ?? 1),
+    critBonus: mod.critBonus ?? 0,
+  };
+}
+
+export function frameStats(codex, id) {
+  const eff = effectiveFrame(codex, id);
+  if (!eff) return null;
+  return {
+    damage: Math.round(baseDamage(codex) * eff.power),
+    rpm: Math.round(60 / eff.gap),
+    speed: eff.speed,
+    shots: Math.ceil(1 / eff.heat),
+    gap: eff.gap,
+    heat: eff.heat,
+    kick: eff.kick,
+    critBonus: eff.critBonus,
+    mod: eff.mod,
   };
 }

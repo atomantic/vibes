@@ -4298,6 +4298,17 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         return codex.armory.equipped === id && gear.tool === 'blaster';
       };
       record('Armory: compare and equip scattergun, then return to carbine', fit('finch') && fit('rook'), codex.armory.equipped);
+      const modCards = document.querySelectorAll('#packBody .kit-mod-card').length;
+      pack.add('beryl', 30);
+      pack.add('quartz', 20);
+      document.querySelector('#packBody [data-craft-mod="cryo_core"]')?.click();
+      document.querySelector('#packBody [data-fit-mod="cryo_core"]')?.click();
+      const modFitted = codex.armory.fitted?.rook === 'cryo_core'
+        && gear.frameMod?.id === 'cryo_core'
+        && Boolean(document.querySelector('#packBody .kit-mod-badge')?.textContent?.includes('Cryo Resonator'));
+      document.querySelector('#packBody [data-unfit-mod="rook"]')?.click();
+      const modRemoved = !codex.armory.fitted?.rook && !gear.frameMod;
+      record('Armory: craft, fit, and remove weapon Mod Chip in pack UI', modCards === 6 && modFitted && modRemoved, `cards=${modCards} · fitted=${modFitted} · removed=${modRemoved}`);
       ui.togglePack(false);
       controls.frozen = false;
 

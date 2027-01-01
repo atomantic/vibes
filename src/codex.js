@@ -763,7 +763,12 @@ export class Codex {
     }
     if (Array.isArray(this.dials) && this.dials.some((v) => v > 0)) return true;
     if (Object.values(this.pack).some((v) => v > 0)) return true;
-    if (this.armory && (this.armory.equipped !== 'rook' || this.armory.finds.length > 0)) return true;
+    if (this.armory && (
+      this.armory.equipped !== 'rook'
+      || this.armory.finds.length > 0
+      || (Array.isArray(this.armory.mods) && this.armory.mods.length > 0)
+      || (this.armory.fitted && Object.keys(this.armory.fitted).length > 0)
+    )) return true;
     if (this.lastCrystal !== null) return true;
     if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
@@ -1263,9 +1268,15 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
       }
       recognizedFields += 1;
     } else if (k === 'armory') {
+      const validMods = val?.mods === undefined
+        || (Array.isArray(val.mods) && val.mods.every((v) => typeof v === 'string' && v.length > 0));
+      const validFitted = val?.fitted === undefined
+        || (Boolean(val.fitted) && typeof val.fitted === 'object' && !Array.isArray(val.fitted)
+          && Object.entries(val.fitted).every(([fk, mv]) => fk.length > 0 && typeof mv === 'string' && mv.length > 0));
       if (!val || typeof val !== 'object' || Array.isArray(val)
         || (val.equipped !== undefined && (typeof val.equipped !== 'string' || val.equipped.length === 0))
-        || (val.finds !== undefined && (!Array.isArray(val.finds) || !val.finds.every((v) => typeof v === 'string' && v.length > 0)))) {
+        || (val.finds !== undefined && (!Array.isArray(val.finds) || !val.finds.every((v) => typeof v === 'string' && v.length > 0)))
+        || !validMods || !validFitted) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "armory" has an invalid format.' };
       }
       recognizedFields += 1;
