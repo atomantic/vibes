@@ -1,6 +1,9 @@
 // Field Pack panels. All displayed names, artwork and costs come from local
 // catalogs. Only ids and quantities cross the Codex boundary.
-import { FRAMES, frameRecovered, frameUnlocked, equippedFrame, equipFrame, frameStats } from './armory.js';
+import {
+  FRAMES, MOD_CHIPS, MOD_BY_ID, frameRecovered, frameUnlocked, equippedFrame, equipFrame,
+  frameStats, modOwned, equippedMod, craftModBlocked, craftMod, fitMod,
+} from './armory.js';
 import { TECH_RECIPES } from './worldData.js';
 import { bindTabs, keepFocus } from './focusTrap.js';
 import { nearestInDirection } from './focusNav.js';
@@ -185,9 +188,9 @@ function cargo(pack, focus, confirmDrop = null) {
 // splash, status and Overclock). Apply the per-pellet rounding used by Gear
 // before summing, and use the native gap instead of the rounded rate.
 function output(codex, frame) {
-  const { damage, rpm, shots } = frameStats(codex, frame.id);
+  const { damage, rpm, speed, shots, gap } = frameStats(codex, frame.id);
   const volley = damage * frame.pellets;
-  return { damage, volley, dps: Math.round(volley / frame.gap), rpm, speed: frame.speed, shots };
+  return { damage, volley, dps: Math.round(volley / gap), rpm, speed, shots };
 }
 
 function statBars(pack, frame, compare) {
@@ -218,9 +221,47 @@ function statBars(pack, frame, compare) {
     </div>`;
 }
 
+function modBay(pack, frame, owned) {
+  if (!owned) return '';
+  const { codex } = pack;
+  const activeMod = equippedMod(codex, frame.id);
+  const cards = MOD_CHIPS.map((chip) => {
+    const has = modOwned(codex, chip.id);
+    const fitted = activeMod?.id === chip.id;
+    const blocked = !has ? craftModBlocked(pack, chip.id) : null;
+    const costs = !has
+      ? `<div class="kit-mod-costs">${Object.entries(chip.cost).map(([item, need]) => {
+        const have = pack.count(item);
+        return `<span class="${have < need ? 'kit-short' : ''}">${ITEMS[item].name} ${have}/${need}</span>`;
+      }).join(' · ')}</div>`
+      : '';
+    const btn = has
+      ? fitted
+        ? `<button type="button" class="kit-action kit-outline" data-unfit-mod="${frame.id}" aria-pressed="true" aria-label="Remove ${chip.name} from ${frame.name}">Remove</button>`
+        : `<button type="button" class="kit-action" data-fit-mod="${chip.id}" data-mod-frame="${frame.id}" aria-pressed="false" aria-label="Fit ${chip.name} onto ${frame.name}">Fit</button>`
+      : `<button type="button" class="kit-action" data-craft-mod="${chip.id}" aria-label="${blocked ? 'Need parts for' : 'Craft'} ${chip.name}" ${blocked ? 'disabled' : ''}>${blocked ? 'Need parts' : 'Craft'}</button>`;
+    return `<article class="kit-mod-card ${fitted ? 'fitted' : has ? 'owned' : ''}" style="--swatch:${chip.color}" title="${chip.perk}">
+      <div class="kit-mod-copy">
+        <h5>${chip.name}</h5>
+        <p>${chip.short}</p>
+        ${costs}
+      </div>
+      ${btn}
+    </article>`;
+  }).join('');
+  return `<section class="kit-mods" aria-label="Weapon Mod Chips">
+    <div class="kit-mods-head">
+      <h4>Mod chip</h4>
+      <small style="--swatch:${activeMod ? activeMod.color : '#c0bace'}">${activeMod ? `Fitted · ${activeMod.name}` : 'Empty slot · Craft or fit a chip'}</small>
+    </div>
+    <div class="kit-mods-grid">${cards}</div>
+  </section>`;
+}
+
 function inspection(pack, frame) {
   const { codex } = pack, fitted = equippedFrame(codex), hasGun = pack.has('blaster');
   const owned = frameUnlocked(codex, frame.id), active = hasGun && fitted.id === frame.id;
+  const activeMod = owned ? equippedMod(codex, frame.id) : null;
   let hint = frame.source;
   if (!hasGun && frameRecovered(codex, frame.id)) hint = 'Frame recovered. Find the blaster grip.';
   if (active) {
@@ -236,6 +277,7 @@ function inspection(pack, frame) {
           <h3>${frame.name}</h3>
         </div>
         <span class="kit-element">${glyph(frame.element)}${frame.element}</span>
+        ${activeMod ? `<span class="kit-mod-badge" style="--mod-swatch:${activeMod.color}">◆ ${activeMod.name}</span>` : ''}
         ${frameArt(frame.id)}
       </div>
       <p>${frame.perk}</p>
@@ -243,6 +285,7 @@ function inspection(pack, frame) {
       <div class="kit-equip"><p>${hint}</p>
         ${!hasGun ? locate(pack, 'blaster', 'Track grip') : `<button type="button" class="kit-action" data-equip="${frame.id}" ${!owned || active ? 'disabled' : ''}>${active ? 'Equipped' : owned ? 'Equip' : 'Locked'}</button>`}
       </div>
+      ${modBay(pack, frame, owned)}
     </article>`;
 }
 
@@ -252,10 +295,12 @@ function armory(pack, selected) {
   const found = FRAMES.filter((f) => frameUnlocked(codex, f.id));
   const choices = FRAMES.map((f, i) => {
     const owned = found.includes(f), equipped = owned && f === fitted;
+    const mod = owned ? equippedMod(codex, f.id) : null;
     const badge = !owned ? `${glyph('lock')}<span class="sr-only">Locked</span>`
       : equipped ? `<em>${glyph('check')} Fitted</em>` : '';
+    const modDot = mod ? `<i class="kit-mod-dot" style="--mod-swatch:${mod.color}" title="Mod: ${mod.name}" aria-hidden="true"></i>` : '';
     return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f === frame}" tabindex="${f === frame ? 0 : -1}" style="--swatch:${f.color}">
-      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}<kbd class="keys-only">${i + 1}</kbd></button>`;
+      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}${modDot}<kbd class="keys-only">${i + 1}</kbd></button>`;
   }).join('');
   return `<div class="kit-armory">
     <section class="kit-rack">
@@ -584,6 +629,26 @@ export class PackView {
       // On success the inventory callback already repaints the screen.
       if (!equipFrame(pack, d.equip)) this.draw();
       body.querySelector('[data-frame-id][aria-pressed="true"]')?.focus();
+    } else if (d.craftMod) {
+      if (craftMod(pack, d.craftMod)) {
+        const chip = MOD_BY_ID[d.craftMod];
+        this.notice = { tone: 'info', text: `Fabricated ${chip?.name ?? d.craftMod}. Fit it onto any unlocked frame.` };
+        on.fabricated?.();
+      }
+      this.draw();
+      body.querySelector(`[data-fit-mod="${d.craftMod}"]`)?.focus({ preventScroll: true });
+    } else if (d.fitMod) {
+      const frameId = d.modFrame || this.selected || equippedFrame(pack.codex).id;
+      this.selected = frameId;
+      fitMod(pack, frameId, d.fitMod);
+      this.draw();
+      body.querySelector(`[data-unfit-mod="${frameId}"]`)?.focus({ preventScroll: true });
+    } else if (d.unfitMod) {
+      const frameId = d.unfitMod;
+      this.selected = frameId;
+      fitMod(pack, frameId, null);
+      this.draw();
+      body.querySelector('.kit-mods button:not(:disabled)')?.focus({ preventScroll: true });
     } else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 

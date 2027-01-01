@@ -1,6 +1,6 @@
 // Quick-draw overlay. Keep catalog numbers stable as other frames unlock.
 // Mount the illustrations once, then move only the selected tab and readout.
-import { FRAMES, equippedFrame, frameStats, frameUnlocked } from './armory.js';
+import { FRAMES, equippedFrame, equippedMod, frameStats, frameUnlocked } from './armory.js';
 import { frameArt } from './packArt.js';
 
 const TRAITS = {
@@ -54,10 +54,12 @@ export class FrameRack {
     panel.style.setProperty('--slots', count);
     panel.style.setProperty('--rack-color', selected.color);
     const { damage, rpm } = frameStats(codex, selected.id);
+    const mod = equippedMod(codex, selected.id);
+    const modTag = mod ? ` · ◆ ${mod.name}` : '';
     const hint = preview ? '1–8 / wheel · release to fit' : input === 'touch' ? 'Tap to fit'
       : input === 'pad' ? 'Aim + ← / →' : 'Hold ] + 1–8';
     this.readout.innerHTML = frameUnlocked(codex, selected.id)
-      ? `<b>${selected.name}</b><em>${selected.element}</em><span>${TRAITS[selected.id] ?? selected.type}</span>
+      ? `<b>${selected.name}</b><em>${selected.element}</em><span>${TRAITS[selected.id] ?? selected.type}${modTag}</span>
         <small>${damage * selected.pellets} DMG · ${rpm} RPM</small><i>${hint}</i>`
       : `<b>${selected.name} locked</b>${selected.source}`;
     panel.hidden = false;

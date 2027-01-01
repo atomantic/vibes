@@ -313,7 +313,9 @@ export class KitHud {
       ventPrompt = true;
       color = '#7ef6ff';
     } else if (s.allowed && !s.paused && s.overclock > 0.02 && !a?.deposit) {
-      text = `OVERCLOCK +40% · ${(s.overclock * 3.5).toFixed(1)}s`;
+      const pct = s.overclockPct ?? 40;
+      const secs = s.overclockSec ?? (s.overclock * 3.5);
+      text = `OVERCLOCK +${pct}% · ${secs.toFixed(1)}s`;
       color = '#7ef6ff';
     } else if (a?.deposit) {
       const dist = s.visor && a.dist != null ? ` · ${a.dist}m` : '';

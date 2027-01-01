@@ -2304,6 +2304,7 @@ const exteriorLoader = createModuleLoader(
                 const dmg = encounters.damage(encHit.foe, 18, { crit: Boolean(encHit.crit), dir: data.dir });
                 kitHud?.hitMark?.(Boolean(encHit.crit));
                 kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
+                if (encHit.foe.primed > 0) gear._shatter?.(encHit.foe);
               } else if (foe) {
                 const dmg = foe.crit ? 26 : 16;
                 wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: data.dir, point: endPt });
@@ -2490,7 +2491,12 @@ const exteriorLoader = createModuleLoader(
             if (ev === 'podIncoming') {
               const dash = gamepad?.active ? PAD_GLYPHS[gamepad.profile].RB : isTouch ? 'DASH' : 'Z';
               const tactic = controls.mode === 'drive' ? 'Steer clear of the red strike zone.' : `Shoot the glowing core to stop an attack. Press ${dash} at impact for Overclock.`;
-              ui.showToast(data.nightfall ? 'NIGHTFALL RAID · 2× LOOT' : 'ORBITAL DROP-POD INCOMING', tactic, data.nightfall ? 'cyan' : 'amber');
+              const title = data.nightfall
+                ? 'NIGHTFALL RAID · 2× LOOT'
+                : data.elite
+                  ? 'ELITE DROP-POD INCOMING'
+                  : 'ORBITAL DROP-POD INCOMING';
+              ui.showToast(title, tactic, data.nightfall ? 'cyan' : 'amber');
             } else if (ev === 'podImpact') {
               shake = Math.max(shake, 0.22);
               screenFlash = Math.max(screenFlash, 0.36);
@@ -2530,6 +2536,15 @@ const exteriorLoader = createModuleLoader(
                 kitHud?.gain?.(data.item, data.qty);
               }
               refreshProgress();
+            } else if (ev === 'kill') {
+              if (gear?.skillMods?.siphonShield) {
+                gear.shield = Math.min(gear.shieldMax, gear.shield + gear.skillMods.siphonShield);
+              }
+              if (data?.elite) {
+                shake = Math.max(shake, 0.2);
+                sound?.play('wardenDown', { at: data.foe?.pos, ref: 24, gain: 0.9, pitch: 0.88 });
+                ui.showStyle('CHAMPION FELLED', `${data.foe?.spec?.name || 'ELITE'} · +CORE ORB`, 'amber');
+              }
             } else if (ev === 'waveClear') {
               sound?.play('vaultCleared', { gain: 0.92 });
               const gains = [];
@@ -2557,6 +2572,10 @@ const exteriorLoader = createModuleLoader(
               ui.showStyle(title, bonus, tone);
               sound.play('styleCombo', { gain: 0.32, pitch: tone === 'crimson' ? 1.18 : tone === 'amber' ? 1.08 : 1 });
               if (title === 'PLASMA LANCE' || title === 'LANCE EYE CRIT') screenFlash = Math.max(screenFlash, 0.34);
+              if (title === 'THERMAL SHOCK' || title === 'SINGULARITY' || title === 'RESONANCE OVERLOAD') {
+                shake = Math.max(shake, 0.16);
+                screenFlash = Math.max(screenFlash, 0.24);
+              }
               if (title === 'OVERLORD FELLED') {
                 shake = Math.max(shake, 0.28);
                 screenFlash = Math.max(screenFlash, 0.6);
@@ -7118,6 +7137,7 @@ function updateSurface(dt, t) {
         const dmg = encounters.damage(encHit.foe, 24, { crit: Boolean(encHit.crit), dir: aimDir });
         kitHud?.hitMark?.(Boolean(encHit.crit));
         kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
+        if (encHit.foe.primed > 0) gear._shatter?.(encHit.foe);
       } else if (foe) {
         const dmg = foe.crit ? 36 : 24;
         wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: aimDir, point: endPt });

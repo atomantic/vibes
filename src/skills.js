@@ -170,6 +170,9 @@ export function computePilotProgress(codex) {
     + (codex.gates?.size || 0) * 35
     + (codex.hullNodes?.size || 0) * 50
     + (codex.songs?.size || 0) * 75
+    + (codex.fieldSurveys?.size || 0) * 75
+    + (codex.dispatches?.size || 0) * 120
+    + (codex.armory?.mods?.length || 0) * 50
     + (codex.wreckSalvaged ? 120 : 0);
 
   let level = 1;

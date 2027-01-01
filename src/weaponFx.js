@@ -307,6 +307,32 @@ export class WeaponFx {
     }
   }
 
+  // Stylized graphic-novel burst for Elemental Reactions, Volatile Nova and Ricochet Prism.
+  reaction(pos, kind, power = 1) {
+    const scale = power * (this.reduced ? 0.6 : 1);
+    const primary = kind === 'thermal' ? colors.helion
+      : kind === 'superconduct' ? colors.ibis
+        : kind === 'singularity' ? colors.vortex
+          : kind === 'overload' ? colors.lance
+            : kind === 'ricochet' ? colors.afterglow
+              : colors.hot;
+    const secondary = kind === 'thermal' ? colors.kestrel
+      : kind === 'singularity' ? colors.afterglow
+        : colors.plasma;
+    this._spawn(STAR, pos, v.set(0, 0.4, 0), primary, 1.15 * scale, 0.16);
+    this._spawn(RING, pos, v.set(0, 0.2, 0), primary, 1.45 * scale, 0.28, 0.92);
+    if (this.reduced) return;
+    this._spawn(RING, pos, v.set(0, 0.1, 0), secondary, 0.95 * scale, 0.24, 0.85);
+    const count = kind === 'ricochet' ? 6 : 12;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * TAU + (i % 2) * 0.18;
+      const spd = (kind === 'singularity' ? -3.4 : 4.6) * scale * (0.7 + (i % 3) * 0.25);
+      v.set(Math.cos(ang) * spd, 1.4 + (i % 3) * 0.9, Math.sin(ang) * spd);
+      this._spawn(i % 2 ? STREAK : GLINT, pos, v, i % 2 ? primary : secondary,
+        (i % 2 ? 0.048 : 0.11) * scale, 0.2 + (i % 3) * 0.05, 0.95, kind === 'singularity' ? 0 : 7);
+    }
+  }
+
   update(dt, visible) {
     this.light.intensity = visible ? this.strength * (this.lightTime / 0.095) ** 2 : 0;
     this.lightTime = Math.max(0, this.lightTime - dt);
