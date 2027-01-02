@@ -6,11 +6,15 @@ import { getContextualNote } from './missions.js';
 import { bindTabs, trapFocus, releaseFocus, keepFocus, syncScrollFade } from './focusTrap.js';
 import { createOverlayRegistry, MODAL_CLOSE_GLYPHS } from './overlayRegistry.js';
 import { isTouch, keyText, padText } from './touchText.js';
-import { UPGRADES } from './inventory.js';
+import { UPGRADES, ITEMS } from './inventory.js';
 import { CACHES } from './gearSites.js';
 import { BUILD_GLYPHS, PAD_GLYPHS, padPromptKey } from './gamepad.js';
 import { SUIT_PRESETS, SUIT_PRESET_IDS } from './player.js';
-import { SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META, getShipClass } from './ships.js';
+import {
+  SHIP_CLASSES, SHIP_CLASS_IDS, SHIP_THEMES, SHIP_THEME_IDS, SHIP_STAT_META,
+  SHIP_MODS, MAX_EQUIPPED_SHIP_MODS, effectiveShipSpec,
+  shipModOwned, equippedShipModIds, craftShipModBlocked,
+} from './ships.js';
 import { computePilotProgress } from './skills.js';
 import { renderPilot, PilotGains } from './pilot.js';
 import {
@@ -1325,8 +1329,14 @@ export class UI {
     }
     if (this.flightWeapon) {
       const weaponText = state.weapon === 'beam'
-        ? (state.beamOverheated ? 'PHASE BEAM · COOLING' : 'PHASE BEAM · +50% ORE')
-        : 'PULSE CANNON';
+        ? (state.beamOverclock > 0
+          ? 'PHASE BEAM · OVERCLOCK'
+          : state.beamOverheated
+            ? 'PHASE BEAM · COOLING'
+            : (state.beamHeat ?? 0) >= 0.35
+              ? 'PHASE BEAM · VENT [R]'
+              : 'PHASE BEAM · +50% ORE')
+        : (state.beamOverclock > 0 ? 'PULSE CANNON · OVERCLOCK' : 'PULSE CANNON');
       if (fg.weaponText !== weaponText) { this.flightWeapon.textContent = weaponText; fg.weaponText = weaponText; }
     }
     if (this.flightRegime) {
@@ -1368,7 +1378,9 @@ export class UI {
       const show = Boolean(tgt);
       if (this.flightTarget.hidden === show) this.flightTarget.hidden = !show;
       if (show) {
-        const targetText = `${tgt.name.toUpperCase()} · ${Math.round(tgt.dist)} m (${Math.max(0, Math.ceil(tgt.hp))}/${tgt.maxHp})`;
+        const shPart = (tgt.shield ?? 0) > 0 ? ` · SHIELD ${Math.ceil(tgt.shield)}/${tgt.maxShield}` : '';
+        const cryoPart = tgt.chilled ? ' · CHILLED' : '';
+        const targetText = `${tgt.name.toUpperCase()} · ${Math.round(tgt.dist)} m (${Math.max(0, Math.ceil(tgt.hp))}/${tgt.maxHp})${shPart}${cryoPart}`;
         if (fg.targetText !== targetText) { this.flightTarget.textContent = targetText; fg.targetText = targetText; }
         const isCrystal = Boolean(tgt.isCrystal);
         if (fg.isCrystal !== isCrystal) { this.flightTarget.classList.toggle('crystal', isCrystal); fg.isCrystal = isCrystal; }
@@ -1395,7 +1407,9 @@ export class UI {
       this._flightLockRaider = isRaider;
     }
     if (this.flightLockTag) {
-      const label = `${isRaider ? 'LOCK · ' : ''}${lock.name.toUpperCase()} · ${Math.round(lock.dist)}m (${Math.max(0, Math.ceil(lock.hp))}/${lock.maxHp})`;
+      const shPart = (lock.shield ?? 0) > 0 ? ` · SHIELD ${Math.ceil(lock.shield)}/${lock.maxShield}` : '';
+      const cryoPart = lock.chilled ? ' · CHILLED' : '';
+      const label = `${isRaider ? 'LOCK · ' : ''}${lock.name.toUpperCase()} · ${Math.round(lock.dist)}m (${Math.max(0, Math.ceil(lock.hp))}/${lock.maxHp})${shPart}${cryoPart}`;
       if (this._flightLockTag !== label) {
         this.flightLockTag.textContent = label;
         this._flightLockTag = label;
@@ -2813,7 +2827,9 @@ export class UI {
   _renderStarshipHangar() {
     const curClass = this.settings.shipClass || 'fighter';
     const curTheme = this.settings.shipTheme || 'kestrel';
-    const spec = getShipClass(curClass);
+    const pack = this.handlers.getPack?.() ?? null;
+    const codex = pack?.codex ?? null;
+    const spec = effectiveShipSpec(curClass, codex);
     const nameEl = this.$('shipHeroName');
     const roleEl = this.$('shipHeroRole');
     const descEl = this.$('shipHeroDesc');
@@ -2907,6 +2923,47 @@ export class UI {
         });
       });
     }
+
+    const modGrid = this.$('shipModsGrid');
+    const modCountEl = this.$('shipModsCount');
+    if (modGrid) {
+      const fittedIds = codex ? equippedShipModIds(codex) : [];
+      if (modCountEl) modCountEl.textContent = `${fittedIds.length} / ${MAX_EQUIPPED_SHIP_MODS} FITTED`;
+      modGrid.innerHTML = SHIP_MODS.map((m) => {
+        const owned = codex ? shipModOwned(codex, m.id) : false;
+        const fitted = fittedIds.includes(m.id);
+        const blocked = !owned && pack ? craftShipModBlocked(pack, m.id) : 'cost';
+        const costHtml = !owned
+          ? `<div class="ship-mod-costs">${Object.entries(m.cost).map(([item, need]) => {
+            const have = pack ? pack.count(item) : 0;
+            return `<span class="${have < need ? 'short' : ''}">${ITEMS[item]?.name ?? item} ${have}/${need}</span>`;
+          }).join(' · ')}</div>`
+          : '';
+        const btn = owned
+          ? `<button type="button" class="btn ship-mod-btn${fitted ? ' accent' : ''}" data-ship-mod-toggle="${m.id}" aria-pressed="${fitted}">${fitted ? 'Remove' : 'Fit'}</button>`
+          : `<button type="button" class="btn ship-mod-btn" data-ship-mod-craft="${m.id}"${blocked ? ' disabled' : ''}>${blocked ? 'Need parts' : 'Craft'}</button>`;
+        return `<article class="ship-mod-card${fitted ? ' fitted' : ''}" style="--swatch:${m.color}" title="${m.perk}">
+          <div class="ship-mod-copy">
+            <h4>${m.name}</h4>
+            <p>${m.short}</p>
+            ${costHtml}
+          </div>
+          ${btn}
+        </article>`;
+      }).join('');
+      modGrid.querySelectorAll('[data-ship-mod-craft]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.handlers.onCraftShipMod?.(btn.dataset.shipModCraft);
+          this.renderStarshipHangar();
+        });
+      });
+      modGrid.querySelectorAll('[data-ship-mod-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.handlers.onToggleShipMod?.(btn.dataset.shipModToggle);
+          this.renderStarshipHangar();
+        });
+      });
+    }
   }
 
   renderGalaxyInspector(gal) {
@@ -2927,14 +2984,19 @@ export class UI {
 
     const sel = gal.getSelected();
     const it = sel.item;
-    const shipSpec = getShipClass(this.settings.shipClass || 'fighter');
+    const pack = this.handlers.getPack?.() ?? null;
+    const shipSpec = effectiveShipSpec(this.settings.shipClass || 'fighter', pack?.codex ?? null);
+    const signals = gal.getActiveSignals?.() ?? null;
     const box = this.$('galaxyInspect');
     if (box && it) {
       const isHere = !isSys && it.id === gal.currentSystemId;
       const visited = !isSys && gal.visitedSystems?.has(it.id);
+      const cleared = !isSys && gal.clearedSectors?.has(it.id);
+      const sig = !isSys ? signals?.get(it.id) : null;
       const route = sel.route;
       const relic = !isSys && gal.surveys?.[it.id];
       const resolved = relic && gal.fieldSurveys.has(it.id);
+      const signalHtml = sig ? `<div class="gal-signal-box ${sig.kind === 'surge' ? 'surge' : ''}">⚡ ${sig.label}<br/>${sig.detail}</div>` : '';
       const surveyHtml = relic ? `<div class="gal-route-box"><b>${resolved ? '✓ ' : ''}${relic.name}</b><br/>${resolved ? relic.observation : 'Mine a crystal vein and approach the relic within 85 m.'}</div>` : '';
       const meta = isSys
         ? [
@@ -2958,9 +3020,10 @@ export class UI {
           : `⚡ HYPER-WARP TO ${it.name.toUpperCase()}`;
       box.innerHTML = `
         <div class="hub-sec-kicker">${isSys ? 'ORBITAL TELEMETRY' : `STELLAR TELEMETRY · ${gal.visitedSystems?.size ?? 1}/${gal._starSystems.length} CHARTED`}</div>
-        <div class="gal-title">${it.name}${visited ? '<span class="gal-visited-pill">CHARTED</span>' : ''}</div>
+        <div class="gal-title">${it.name}${visited ? '<span class="gal-visited-pill">CHARTED</span>' : ''}${cleared ? '<span class="gal-visited-pill">SECURED</span>' : ''}</div>
         <div class="gal-sub">${isSys ? it.kind : it.spectral}</div>
         <div class="gal-meta">${meta.map(([k, v]) => `<div class="gal-kv"><small>${k}</small><b>${v}</b></div>`).join('')}</div>
+        ${signalHtml}
         ${surveyHtml}
         ${routeHtml}
         <div class="gal-tags">${(it.resources || []).map((r) => `<span class="gal-tag">${r}</span>`).join('')}</div>
@@ -2988,11 +3051,12 @@ export class UI {
         qList.innerHTML = items.map((o) => {
           const active = o.id === gal.selectedId;
           const visited = !isSys && gal.visitedSystems?.has(o.id);
+          const hasSig = !isSys && Boolean(signals?.has(o.id));
           const tag = !isSys && o.id === gal.currentSystemId
             ? 'HERE'
             : isSys
               ? o.kind.split('·')[0].trim()
-              : `${visited ? '✓ ' : ''}${o.ly} LY`;
+              : `${hasSig ? '⚡ ' : ''}${visited ? '✓ ' : ''}${o.ly} LY`;
           return `<button type="button" class="gal-quick-btn ${active ? 'active' : ''}" aria-pressed="${active}" data-gal-id="${o.id}">
             <span>${o.name}</span><small>${tag}</small>
           </button>`;

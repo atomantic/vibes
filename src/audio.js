@@ -515,6 +515,11 @@ export class Sound {
     // per table voice, from the last update(); null while silent.
     for (const hum of AMBIENT_HUM_FIELDS) this[hum] = null;
     this.orbitHum = null; // { gain, spaceMix } from the last update()
+    this.combatHum = null; // { gain, intensity, boss } from the last update()
+    this.stormHum = null; // { gain, intensity, sheltered } from the last update()
+    this.speederHum = null; // { gain, speed, boosting, drifting } from the last update()
+    this._combatStep = 0;
+    this._combatNextAt = 0;
     this._orbitPingTimer = 24; // seconds until the next sparse distant relay echo
     this._finaleUntil = 0;
     this.finaleActive = false; // Operation Harmonic Dawn is burning
@@ -1449,8 +1454,9 @@ export class Sound {
 
   update(opts = {}) {
     const {
-      zone = 'bay', camera, rover, shuttle, spaceMix = 0, coreMode = 'CRUISE',
+      zone = 'bay', camera, rover, speeder = null, shuttle, spaceMix = 0, coreMode = 'CRUISE',
       aboard = false, evaThrust = 0, crystal = null, paused = false,
+      combat = 0, boss = false, stormIntensity = 0, sheltered = false,
       maxRetiringSkyVoices,
     } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
@@ -1586,8 +1592,8 @@ export class Sound {
     const ambientVoices = this._getAmbientVoices();
     if (ambientVoices) {
       const {
-        AMBIENT_VOICE_DEFS, CORE_VOICE, CRYSTAL_VOICE, MAX_RETIRING_DUSK_SKY_VOICES, ORBIT_VOICE,
-        setVoiceParam, tuneAmbientVoice,
+        AMBIENT_VOICE_DEFS, COMBAT_VOICE, CORE_VOICE, CRYSTAL_VOICE, MAX_RETIRING_DUSK_SKY_VOICES, ORBIT_VOICE,
+        SPEEDER_VOICE, STORM_VOICE, setVoiceParam, tuneAmbientVoice,
       } = ambientVoices;
 
       // --- Engineering Harmonic Drive Core resonant drone (aboard only)
@@ -1683,6 +1689,74 @@ export class Sound {
             }
             this._orbitPingTimer = 26 + Math.random() * 18;
           }
+        }
+      }
+
+      // --- Adaptive Tactical Combat & Boss Pulse (lazy voice, 0 idle cost)
+      if (COMBAT_VOICE) {
+        const cLevel = isPaused || !this.wantsMusic ? 0 : clamp(combat, 0, 1);
+        const isBoss = Boolean(boss);
+        const target = cLevel > 0.04 ? cLevel * (isBoss ? 0.135 : 0.088) * musicDuck : 0;
+        const v = this._driveVoice(COMBAT_VOICE, target, now);
+        if (v) {
+          if (now >= this._combatNextAt) {
+            this._combatNextAt = now + (isBoss ? 1.4 : 2.1);
+            const roots = isBoss ? [61.74, 65.41, 73.42, 55.0] : [55.0, 65.41, 49.0, 55.0];
+            const root = roots[this._combatStep % roots.length];
+            this._combatStep = (this._combatStep + 1) % roots.length;
+            setVoiceParam(v, v.oscs[0].frequency, root, now, 0.16);
+            setVoiceParam(v, v.oscs[1].frequency, root * 1.5, now, 0.16);
+            setVoiceParam(v, v.oscs[2].frequency, root * (isBoss ? 3.0 : 2.0), now, 0.16);
+          }
+          setVoiceParam(v, v.filter.frequency, (isBoss ? 480 : 290) + cLevel * (isBoss ? 220 : 120), now, 0.2);
+          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss };
+        } else {
+          this.combatHum = null;
+        }
+      }
+
+      // --- Crystal Storm Rain-Sheet & Ion-Crackle Bed (lazy voice, shelter-muffled)
+      if (STORM_VOICE) {
+        const sLevel = isPaused || aboard ? 0 : clamp(stormIntensity, 0, 1);
+        const airNow = 1 - clamp(spaceMix, 0, 1);
+        const isSheltered = Boolean(sheltered);
+        const target = sLevel > 0.02 && airNow > 0.05
+          ? sLevel * (isSheltered ? 0.14 : 0.34) * airNow * ambientDuck
+          : 0;
+        const v = this._driveVoice(STORM_VOICE, target, now);
+        if (v) {
+          setVoiceParam(v, v.filter.frequency, isSheltered ? 210 : 420 + sLevel * 220, now, 0.22);
+          if (v.noiseFilter) {
+            setVoiceParam(v, v.noiseFilter.frequency, isSheltered ? 420 : 1150 + sLevel * 850, now, 0.22);
+          }
+          this.stormHum = { gain: target, intensity: sLevel, sheltered: isSheltered };
+        } else {
+          this.stormHum = null;
+        }
+      }
+
+      // --- Zephyr-9 Hover Speeder Repulsor Turbine (lazy voice, 0 idle cost)
+      if (SPEEDER_VOICE) {
+        const mounted = Boolean(speeder?.mounted) && !isPaused;
+        const spd = mounted ? Math.abs(speeder.speed || 0) : 0;
+        const boosting = Boolean(mounted && (speeder.boosting || (speeder.surgeTimer ?? 0) > 0));
+        const drifting = Boolean(mounted && speeder.drifting);
+        const target = mounted
+          ? clamp(0.085 + spd * 0.0075 + (boosting ? 0.095 : 0) + (drifting ? 0.045 : 0), 0, 0.42) * ambientDuck
+          : 0;
+        const v = this._driveVoice(SPEEDER_VOICE, target, now);
+        if (v) {
+          const baseHz = 88 + spd * 4.4 + (boosting ? 42 : 0) + (drifting ? 22 : 0);
+          setVoiceParam(v, v.oscs[0].frequency, baseHz, now, 0.05);
+          setVoiceParam(v, v.oscs[1].frequency, baseHz * 2.0, now, 0.05);
+          setVoiceParam(v, v.oscs[2].frequency, baseHz * (boosting ? 1.52 : 1.48), now, 0.05);
+          setVoiceParam(v, v.filter.frequency, 360 + spd * 32 + (boosting ? 540 : 0) + (drifting ? 280 : 0), now, 0.06);
+          if (v.noiseFilter) {
+            setVoiceParam(v, v.noiseFilter.frequency, 680 + spd * 44 + (drifting ? 620 : 0), now, 0.06);
+          }
+          this.speederHum = { gain: target, speed: spd, boosting, drifting };
+        } else {
+          this.speederHum = null;
         }
       }
     }

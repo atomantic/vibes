@@ -347,6 +347,38 @@ export const CORE_VOICE = {
   filter: { type: 'lowpass', freq: 260 },
   voices: [osc(SINE, 65.4, 1), osc(TRI, 130.8, 0.35)],
 };
+// Adaptive Tactical Combat & Boss Pulse: lazy procedural synth tension bed
+// that fades in during Warden, Raid, Orbital, and Boss engagements and retires
+// cleanly once combat clears (zero idle oscillators).
+export const COMBAT_VOICE = {
+  id: 'combat', reverb: false, threshold: AUDIBLE, gainTc: 0.18,
+  filter: lowpass(280, 1.6),
+  voices: [
+    osc(SAW, 55.0, 0.36),
+    osc(TRI, 82.41, 0.24, { detune: 5 }),
+    osc(SINE, 164.81, 0.16),
+  ],
+  lfo: [2.2, 165],
+};
+// Crystal Storm Rain-Sheet & Ion-Crackle Bed: scales with weather intensity
+// and muffles warmly inside shelters/cabins.
+export const STORM_VOICE = {
+  id: 'storm', reverb: true, threshold: AUDIBLE, gainTc: 0.22,
+  filter: lowpass(320, 0.8),
+  voices: [osc(SINE, 42.0, 0.22), osc(TRI, 84.0, 0.08, { detune: 7 })],
+  noise: { color: 'pink', offset: 2.7, filter: bandpass(1350, 0.75), gain: 0.52, lfo: [0.65, 380] },
+};
+// Zephyr-9 Hover Speeder continuous magnetic repulsor turbine.
+export const SPEEDER_VOICE = {
+  id: 'speeder', reverb: false, threshold: AUDIBLE, gainTc: 0.06,
+  filter: lowpass(520, 1.25),
+  voices: [
+    osc(TRI, 96, 0.38),
+    osc(SINE, 192, 0.2, { detune: 6 }),
+    osc(SAW, 144, 0.1),
+  ],
+  noise: { color: 'pink', offset: 0.9, filter: bandpass(980, 1.4), gain: 0.22 },
+};
 
 export const AMBIENT_VOICE_DEFS = [...SKY_SHIMMER_DEFS, ...LANDMARK_HUM_DEFS];
 

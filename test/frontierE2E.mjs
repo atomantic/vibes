@@ -197,6 +197,59 @@ export function flyFrontier() {
       check('the Afterglow bow can be equipped from the pack', codex.armory.equipped === 'afterglow');
       tap(1);
     }
+
+    // Starship Tech Bay UI: craft & auto-fit Aegis Reactive Core and verify live shield boost
+    a.pack.add('quartz', 40);
+    a.pack.add('core', 4);
+    ui.togglePanel(true);
+    ui.setHubTab('starship');
+    const shieldBefore = spaceCombat.maxShield;
+    const modCards = document.querySelectorAll('#shipModsGrid .ship-mod-card').length;
+    document.querySelector('#shipModsGrid [data-ship-mod-craft="aegis_core"]')?.click();
+    check(
+      'Starship Tech Bay crafts and auto-fits Aegis Reactive Core with live shield boost',
+      modCards === 6
+        && codex.shipArmory.mods.includes('aegis_core')
+        && codex.shipArmory.equipped.includes('aegis_core')
+        && spaceCombat.maxShield > shieldBefore
+        && byId('shipModsCount')?.textContent === '1 / 2 FITTED',
+      JSON.stringify({ modCards, shipArmory: codex.shipArmory, shieldBefore, maxShield: spaceCombat.maxShield }),
+    );
+    ui.togglePanel(false);
+
+    // High-conflict Deep Space sector: Galactic Signals, Slipstream Rings, and Shielded Sector Frigate
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', bubbles: true, cancelable: true }));
+    a.galaxyMap.setView('galaxy');
+    a.galaxyMap.setFilter('all');
+    ui.renderGalaxyInspector(a.galaxyMap);
+    const sigCount = a.galaxyMap.getActiveSignals().size;
+    a.galaxyMap.select('cinder-verge');
+    ui.renderGalaxyInspector(a.galaxyMap);
+    byId('galWarpBtn')?.click();
+    step(260);
+    const frigate = deepSpace.combat?.units?.find((u) => u.kind === 'frigate');
+    check(
+      'Cinder Verge mounts active Sector Frigate, Slipstream Rings, and deep-space combat routing',
+      sigCount === 2
+        && deepSpace.active
+        && deepSpace.rings.length === 2
+        && spaceMiner.combat === deepSpace.combat
+        && Boolean(frigate && frigate.shield > 0 && frigate.shieldMesh?.visible),
+      JSON.stringify({ sigCount, active: deepSpace.active, rings: deepSpace.rings?.length, frigate: frigate ? { hp: frigate.hp, shield: frigate.shield } : null }),
+    );
+    if (deepSpace.combat) {
+      for (const u of deepSpace.combat.units) deepSpace.combat.hitRaider(u, 100);
+      codex.flush();
+      const saveAfterClear = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+      check(
+        'clearing a hostile deep-space sector persists clearedSectors and shipArmory in Codex',
+        codex.clearedSectors.has('cinder-verge')
+          && Array.isArray(saveAfterClear?.clearedSectors) && saveAfterClear.clearedSectors.includes('cinder-verge')
+          && Array.isArray(saveAfterClear?.shipArmory?.mods) && saveAfterClear.shipArmory.mods.includes('aegis_core'),
+        JSON.stringify({ clearedSectors: [...codex.clearedSectors], saved: saveAfterClear?.clearedSectors }),
+      );
+    }
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

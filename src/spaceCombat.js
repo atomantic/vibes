@@ -69,6 +69,9 @@ export class SpaceCombat {
     this.hull = HULL_MAX;
     this.maxHull = HULL_MAX;
     this.shieldDelay = 0;
+    this.shieldDelayMul = 1;
+    this.aegisNovaRadius = 0;
+    this.aegisNovaDmg = 0;
     this.kills = 0;
     this.engaged = false;
     this.raiders = [];
@@ -121,6 +124,7 @@ export class SpaceCombat {
         hitRadius: isAce ? RAIDER_HIT_RADIUS * 1.35 : RAIDER_HIT_RADIUS,
         alive: true,
         hitFlash: 0,
+        cryoT: 0,
         fireCool: 1.2 + (i % 3) * 0.45,
         respawnTimer: 0,
       });
@@ -183,6 +187,9 @@ export class SpaceCombat {
 
   setShipSpec(spec) {
     this.shipClass = spec?.id ?? 'fighter';
+    this.shieldDelayMul = spec?.mods?.shieldDelayMul ?? 1;
+    this.aegisNovaRadius = spec?.mods?.aegisNovaRadius ?? 0;
+    this.aegisNovaDmg = spec?.mods?.aegisNovaDmg ?? 0;
     const prevS = this.maxShield || SHIELD_MAX;
     const prevH = this.maxHull || HULL_MAX;
     const nextS = spec?.mods?.shieldMax ?? SHIELD_MAX;
@@ -216,11 +223,30 @@ export class SpaceCombat {
   }
 
   // Every weapon and the Interceptor's counterfire use the same shield gate.
-  hitRaider(raider, damage = 1) {
+  hitRaider(raider, damage = 1, opts = null) {
     if (!raider || !raider.alive) return false;
     if ((raider.isFlagship || raider.isRelay) && !this.flagship.canHit(raider)) return false;
+    let dmg = damage;
+    if (opts) {
+      if ((raider.isRelay || (raider.shield ?? 0) > 0) && (opts.shieldDmgMul ?? 1) > 1) {
+        dmg *= opts.shieldDmgMul;
+      }
+      if ((opts.hitShield ?? 0) > 0 && this.shield < this.maxShield) {
+        this.shield = Math.min(this.maxShield, this.shield + opts.hitShield);
+      }
+      if (opts.isMissile && (raider.cryoT ?? 0) > 0 && (opts.shatterMul ?? 1) > 1) {
+        dmg *= opts.shatterMul;
+        raider.cryoT = 0;
+        this._spawnRing(raider.pos, 18, 0x7ce8ff, 0.72);
+        this.cue('CRYO SHATTER', `${raider.name.toUpperCase()} · SHATTERED`, 'cyan');
+        this.onEvent?.('cryoShatter', { raider, pos: raider.pos, damage: dmg });
+      }
+      if ((opts.cryoSec ?? 0) > 0 && !raider.isFlagship) {
+        raider.cryoT = Math.max(raider.cryoT ?? 0, opts.cryoSec);
+      }
+    }
     raider.hitFlash = 0.22;
-    raider.hp = Math.max(0, raider.hp - damage);
+    raider.hp = Math.max(0, raider.hp - dmg);
     if (raider.hp > 0) {
       this.onEvent?.('raiderHit', { raider, hp: raider.hp, maxHp: raider.maxHp });
       return true;
@@ -287,6 +313,20 @@ export class SpaceCombat {
         this.hitRaider(target, attacker.isFlagship ? 15 : 3);
       }
     }
+    if (this.aegisNovaRadius > 0) {
+      this._deflect(0x83ffcd);
+      this._spawnRing(pos, this.aegisNovaRadius * 0.7, 0x83ffcd, 0.7);
+      for (const b of this._bolts) {
+        if (b.life > 0 && b.pos.distanceTo(pos) <= this.aegisNovaRadius) b.life = 0;
+      }
+      for (const r of this.targets) {
+        if (r.alive && !r.shielded && r.pos.distanceTo(pos) <= this.aegisNovaRadius + (r.hitRadius || 10)) {
+          this.hitRaider(r, this.aegisNovaDmg || 4, { shieldDmgMul: 1.5 });
+        }
+      }
+      this.onEvent?.('aegisNova', { pos, radius: this.aegisNovaRadius });
+      this.cue('AEGIS NOVA', 'REACTIVE PULSE DISCHARGED', 'cyan');
+    }
   }
 
   // Raiders and the flagship share the same hit/repair order, including
@@ -296,7 +336,7 @@ export class SpaceCombat {
       if (!this.evaded) this._counter(shuttle, attacker);
       return;
     }
-    this.shieldDelay = 3.6;
+    this.shieldDelay = 3.6 * (this.shieldDelayMul || 1);
     const shielded = this.shield > 0;
     const overflow = Math.max(0, damage - this.shield);
     this.shield = Math.max(0, this.shield - damage);
@@ -365,6 +405,7 @@ export class SpaceCombat {
       this.deflector.visible = false;
 
       for (const r of this.raiders) {
+        if (r.cryoT > 0) r.cryoT = Math.max(0, r.cryoT - dt);
         if (!r.alive) {
           r.respawnTimer -= dt;
           if (r.respawnTimer <= 0) {
@@ -416,8 +457,10 @@ export class SpaceCombat {
         continue;
       }
 
+      if (r.cryoT > 0) r.cryoT = Math.max(0, r.cryoT - dt);
+      const cryoSlow = r.cryoT > 0 ? 0.6 : 1;
       const prevX = r.pos.x, prevY = r.pos.y, prevZ = r.pos.z;
-      r.phase += r.speed * dt;
+      r.phase += r.speed * cryoSlow * dt;
       const distToShip = shipPos ? r.pos.distanceTo(shipPos) : Infinity;
       const engage = Boolean(shipPos && distToShip < ENGAGE_RANGE);
       if (engage) anyEngaged = true;
@@ -430,8 +473,8 @@ export class SpaceCombat {
         const ty = this._v.y + Math.sin(r.phase * 1.8) * 34 + 12;
         const tz = this._v.z + Math.sin(r.phase * 1.35) * 92;
         this._v.set(tx, ty, tz).sub(r.pos).multiplyScalar(1 - Math.exp(-1.5 * dt));
-        r.pos.add(this._v.clampLength(0, (r.isAce ? 190 : 145) * dt));
-        r.fireCool -= dt;
+        r.pos.add(this._v.clampLength(0, (r.isAce ? 190 : 145) * cryoSlow * dt));
+        r.fireCool -= dt * cryoSlow;
         if (r.fireCool <= 0 && distToShip > 28) {
           r.fireCool = 1.75 + Math.random() * 0.65;
           this._fireBolt(r, shipPos, shipVel);
@@ -519,6 +562,7 @@ export class SpaceCombat {
       r.alive = true;
       r.hp = r.maxHp;
       r.hitFlash = 0;
+      r.cryoT = 0;
       r.respawnTimer = 0;
       r.mesh.visible = true;
       r.mesh.scale.setScalar(1);

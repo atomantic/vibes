@@ -45,6 +45,8 @@ export class ToonPost {
       uVignette: { value: 0.22 },
       uWake: { value: new THREE.Vector3() }, // eyes: how far shut, how unfocused, how cold (0..1)
       uSpeedFx: { value: 0 }, // radial chromatic punch + stylized speed-lines (0..1)
+      uWarp: { value: 0 }, // hyper-warp volumetric star-streak tunnel & prism burst (0..1)
+      uOverclock: { value: 0 }, // electrified golden-cyan overclock perimeter pulse (0..1)
       uVisor: { value: 0 }, // tactical analysis visor tint & scanlines (0..1)
       uFlash: { value: 0 }, // lightning / slam / lance screen flash (0..1)
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
@@ -71,7 +73,7 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uVisor, uFlash, uDamage, uFilter, uAtmo;
+        uniform float uSpeedFx, uWarp, uOverclock, uVisor, uFlash, uDamage, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         uniform vec4 uSweep;
         uniform mat4 uRays;
@@ -96,7 +98,7 @@ export class ToonPost {
         void main() {
           vec2 center = vUv - 0.5;
           float rad = length(center);
-          float chromaAmt = (uSpeedFx * 0.0042 + uDamage * 0.0085) * smoothstep(0.16, 0.72, rad);
+          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085) * smoothstep(0.14, 0.72, rad);
           vec3 col;
           if (chromaAmt > 0.0001) {
             vec2 dir = rad > 1e-4 ? center / rad : vec2(0.0);
@@ -186,6 +188,27 @@ export class ToonPost {
             float fine = sin(ang * 44.0 + rayId * 1.7) * 0.5 + 0.5;
             float rim = smoothstep(0.30, 0.68, rad) * smoothstep(0.58, 0.96, streak * fine);
             col = mix(col, vec3(0.74, 0.97, 1.0), rim * uSpeedFx * 0.36);
+          }
+          if (uWarp > 0.01) {
+            // Volumetric radial hyperspace streaks & prismatic tunnel glow
+            float ang = atan(center.y, center.x);
+            float laneA = floor((ang + 3.14159) * 28.0);
+            float laneB = floor((ang + 3.14159) * 56.0);
+            float flowA = fract(rad * 4.5 - uTime * 3.6 + hash21(vec2(laneA, 1.3)));
+            float flowB = fract(rad * 7.2 - uTime * 5.2 + hash21(vec2(laneB, 7.9)));
+            float streakA = smoothstep(0.78, 0.99, flowA) * smoothstep(0.12, 0.66, rad);
+            float streakB = smoothstep(0.84, 0.99, flowB) * smoothstep(0.18, 0.72, rad);
+            vec3 warpTint = mix(vec3(0.56, 0.95, 1.0), vec3(0.78, 0.56, 1.0), smoothstep(0.25, 0.75, rad));
+            col += warpTint * (streakA * 0.55 + streakB * 0.38) * uWarp;
+            col = mix(col, col * vec3(0.94, 0.98, 1.08) + vec3(0.10, 0.16, 0.28), smoothstep(0.28, 0.78, rad) * uWarp * 0.45);
+          }
+          if (uOverclock > 0.01) {
+            // Electrified golden-cyan harmonic rim pulse during Overclock surges
+            float ang = atan(center.y, center.x);
+            float pulse = 0.62 + 0.38 * sin(uTime * 11.0 + ang * 6.0);
+            float ocRim = smoothstep(0.32, 0.78, rad);
+            vec3 ocTint = mix(vec3(0.42, 0.96, 1.0), vec3(1.0, 0.84, 0.42), 0.5 + 0.5 * sin(uTime * 4.2 + ang * 3.0));
+            col = mix(col, col + ocTint * 0.24, ocRim * pulse * uOverclock * 0.68);
           }
           if (uVisor > 0.01) {
             // Tactical Analysis Visor optical scanlines & cyan-teal edge tint

@@ -77,6 +77,46 @@ export const BIO_SPECIES = {
     note: 'Tuned stone gateway framing a floating harmonic ring aligned directly with Vespera Shard.',
     reward: { sungold: 20 },
   },
+  monolith: {
+    id: 'monolith',
+    title: 'OBSIDIAN MONOLITH ANOMALY',
+    kind: 'WONDER · BASALT ANCHOR',
+    stats: 'Six-Pillar Ring · Piezo-Ground · Ion Capacitor',
+    note: 'Pre-human obsidian polyhedron grounding atmospheric lightning into clean harmonic shield power.',
+    reward: { sungold: 25 },
+  },
+  observatory: {
+    id: 'observatory',
+    title: 'SUNKEN OBSERVATORY DOME',
+    kind: 'WONDER · CELESTIAL ASTROLABE',
+    stats: 'Geodesic Brass · Tri-Body Orrery · Active',
+    note: 'Ancient dome tracking Serath, Vespera Shard, and Cryo-Comet Halcyon in lockstep resonance.',
+    reward: { beryl: 25 },
+  },
+  jackal: {
+    id: 'jackal',
+    title: 'RAIDER JACKAL SKIRMISHER',
+    kind: 'HOSTILE · QUAD-LEG DROP UNIT',
+    stats: 'Hull 75 · High Mobility · Weakpoint: Optic Core',
+    note: 'Fast orbital drop-pod interceptor designed to flank surveyors and flush them out of cover.',
+    reward: { ferrite: 20 },
+  },
+  stalker: {
+    id: 'stalker',
+    title: 'RAIDER STALKER INTERCEPTOR',
+    kind: 'HOSTILE · HOVER ASSAULT DRONE',
+    stats: 'Hull 115 · Tether Lunge · Weakpoint: Optic Core',
+    note: 'Hover-chassis raider capable of leaping across mesas; interrupt its charging optic for a heavy stagger.',
+    reward: { beryl: 20 },
+  },
+  goliath: {
+    id: 'goliath',
+    title: 'RAIDER GOLIATH ENFORCER',
+    kind: 'HOSTILE · HEAVY MORTAR UNIT',
+    stats: 'Hull 260 · Plasma Mortar · Elemental Champions',
+    note: 'Armored orbital siege frame. Detonate nearby volatile barrels or stack elemental reactions to shatter its guard.',
+    reward: { sungold: 25 },
+  },
 };
 export const BIO_TOTAL = Object.keys(BIO_SPECIES).length;
 
@@ -105,12 +145,12 @@ export class VisorScanner {
     return this.codex?.scannedBio ? this.codex.scannedBio.size : this._localScanned.size;
   }
 
-  _pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes }) {
+  _pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes, encounters, wonders }) {
     let best = null;
     let bestScore = Infinity;
 
     const test = (id, pos, maxDist, minDot = 0.94) => {
-      if (!pos) return;
+      if (!pos || !BIO_SPECIES[id]) return;
       this._v.subVectors(pos, origin);
       const dist = this._v.length();
       if (dist < 1.5 || dist > maxDist * (this.skillRangeMul || 1)) return;
@@ -141,13 +181,20 @@ export class VisorScanner {
         if (!w.dead) test(w.boss ? 'overlord' : 'warden', w.pos, 85, 0.94);
       }
     }
+    if (encounters?.foes) {
+      for (const f of encounters.foes) {
+        if (f.alive) test(f.kind, f.pos, 90, 0.93);
+      }
+    }
+    if (wonders?.monolithPos) test('monolith', wonders.monolithPos, 95, 0.91);
+    if (wonders?.observatoryPos) test('observatory', wonders.observatoryPos, 95, 0.91);
     if (biomes?.scanTargets) {
       for (const t of biomes.scanTargets) test(t.id, t.pos, t.range || 95, 0.91);
     }
     return best;
   }
 
-  update(dt, { active = false, origin = null, dir = null, fauna = null, leviathan = null, wardens = null, biomes = null } = {}) {
+  update(dt, { active = false, origin = null, dir = null, fauna = null, leviathan = null, wardens = null, biomes = null, encounters = null, wonders = null } = {}) {
     if (!active || !origin || !dir) {
       this.target = null;
       this._scanId = null;
@@ -155,7 +202,7 @@ export class VisorScanner {
       return null;
     }
 
-    const found = this._pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes });
+    const found = this._pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes, encounters, wonders });
     if (!found) {
       this.target = null;
       this._scanId = null;

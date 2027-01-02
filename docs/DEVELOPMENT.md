@@ -270,6 +270,7 @@ src/shipDetail.js class-specific hull, engine and instrument details
 src/bellwether.js flagship, relay shields and railgun, with moths in lanternMoths.js
 src/galaxyMap.js  Serath orrery, star systems and routes
 src/deepSpace.js  disposable survey fields, relics, asteroids and mines
+src/sectorCombat.js  deep-space interceptors, rail-drones and Shielded Sector Frigates
 src/orbitalSky.js procedural planetary vistas for survey flights
 src/fieldSurvey.js local sample, relic approach and one-time cargo claim
 src/trophies.js   evolving 3D Expedition Trophy & Relic Pedestal in Kestrel Observation Bay

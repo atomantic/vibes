@@ -4,7 +4,7 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
-import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE } from './worldData.js';
+import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES } from './worldData.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
@@ -181,7 +181,7 @@ export class WorldMap {
   }
 
   _frameSignature(frame) {
-    const { player, yaw, rover, shuttle, codex, herd, flock, warren, leviathan, wardens } = frame;
+    const { player, yaw, rover, speeder, shuttle, codex, herd, flock, warren, leviathan, wardens, worldEvent, baseItems } = frame;
     const crystalBits = membershipBits(this.outside.crystals, (c) => codex.crystals.has(c.index));
     const milestoneBits = membershipBits(this.outside.landmarks, (lm) => codex.milestones.has(lm.milestone));
     const gearBits = membershipBits(LOCKERS, (l) => codex.gear.has(l.gear));
@@ -189,10 +189,23 @@ export class WorldMap {
     const songBits = membershipBits(SONGS, (s) => codex.songs.has(s.id));
     let sig = `${Math.round(player.x * 4)},${Math.round(player.z * 4)},${Math.round((yaw || 0) * 100)}`
       + `|${rover ? `${Math.round(rover.x * 4)},${Math.round(rover.z * 4)}` : ''}`
+      + `|${speeder ? `${Math.round(speeder.x * 4)},${Math.round(speeder.z * 4)}` : ''}`
       + `|${shuttle ? `${Math.round(shuttle.x * 4)},${Math.round(shuttle.z * 4)},${shuttle.y < 300 ? 1 : 0}` : ''}`
       + `|${crystalBits},${milestoneBits},${gearBits},${cacheBits},${songBits},${codex.songs.size}`
-      + `,${codex.milestones.has('monolith') ? 1 : 0}${codex.milestones.has('observatory') ? 1 : 0}${codex.milestones.has('leviathan') ? 1 : 0}`
+      + `,${codex.milestones.has('monolith') ? 1 : 0}${codex.milestones.has('observatory') ? 1 : 0}${codex.milestones.has('leviathan') ? 1 : 0}${codex.wreckSalvaged ? 1 : 0}`
       + `|${frame.pinned || ''}|${this.hover || ''}|${this._width}`;
+    if (worldEvent?.pos) {
+      sig += `|e:${worldEvent.kind},${Math.round(worldEvent.pos.x * 2)},${Math.round(worldEvent.pos.z * 2)}`;
+    }
+    if (baseItems?.length) {
+      sig += '|b:';
+      for (let i = 0; i < baseItems.length; i++) {
+        const b = baseItems[i];
+        if (b?.pos && (b.kind === 'beacon' || b.kind === 'hab' || b.kind === 'reactor' || b.kind === 'pad')) {
+          sig += `${b.id}:${Math.round(b.pos.x)},${Math.round(b.pos.z)};`;
+        }
+      }
+    }
     if (wardens?.sites?.length) {
       let ws = '';
       for (let i = 0; i < wardens.sites.length; i++) {
@@ -303,7 +316,7 @@ export class WorldMap {
   }
 
   draw(frame) {
-    const { player, yaw, rover, shuttle, codex, names, herd, flock, warren, leviathan, wardens } = frame;
+    const { player, yaw, rover, speeder, shuttle, codex, names, herd, flock, warren, leviathan, wardens, worldEvent, baseItems } = frame;
     const pinned = frame.pinned?.replace(/^trail:/, 'lm:');
     this._frame = frame;
     if (!this._resizeObserver && (this._sizeStale || this._width <= 0)) {
@@ -393,7 +406,55 @@ export class WorldMap {
     place('outpost', 'Kestrel Outpost', -4, -33, '#ffe9c4', 1);
     place('camp', 'Camp 04', outside.camp.x, outside.camp.z, '#ffe9c4', 1);
     place('rover', 'Rover', rover.x, rover.z, '#ff8a6a', 2);
+    if (speeder) place('speeder', 'Zephyr-9', speeder.x, speeder.z, '#7ef6ff', 2);
     if (shuttle.y < 300) place('shuttle', 'Ibis-7', shuttle.x, shuttle.z, '#7fe3c8', 2);
+    // Signature Frontier Biomes (Fungal Grove, KSS Albatross, First Choir Arches)
+    if (BIOME_SITES?.fungal) {
+      const [px, py] = dot(BIOME_SITES.fungal.x, BIOME_SITES.fungal.z, 5.4, '#7fffe0', pinned === 'biome:fungal' ? '#ffe082' : '#17111f');
+      addObstacle(px, py, 6.5);
+      queueLabel('Fungal Grove', px, py, '#9effea', { id: 'biome:fungal', priority: 4, radius: 6 });
+      add('biome:fungal', 'Bioluminescent Fungal Grove', px, py);
+    }
+    if (BIOME_SITES?.wreck) {
+      const [px, py] = dot(BIOME_SITES.wreck.x, BIOME_SITES.wreck.z, 5.4, codex.wreckSalvaged ? '#8fd8cc' : '#ffb86b', pinned === 'biome:freighter' ? '#8ef4ff' : '#17111f');
+      addObstacle(px, py, 6.5);
+      queueLabel('Albatross', px, py, '#ffd29e', { id: 'biome:freighter', priority: 4, radius: 6 });
+      add('biome:freighter', codex.wreckSalvaged ? 'KSS Albatross (salvaged)' : 'KSS Albatross Wreck', px, py);
+    }
+    if (BIOME_SITES?.arches?.[0]) {
+      const arch = BIOME_SITES.arches[0];
+      const [px, py] = dot(arch.x, arch.z, 4.8, '#d49bff', pinned === 'biome:arches' ? '#ffe082' : '#17111f');
+      addObstacle(px, py, 6);
+      add('biome:arches', 'First Choir Resonance Arches', px, py);
+    }
+    // Dynamic World Event (Volatile Geode / Orbital Crash-Pod)
+    if (worldEvent?.pos) {
+      const evColor = worldEvent.kind === 'geode' ? '#ff9852' : '#7ef6ff';
+      const evLabel = worldEvent.kind === 'geode' ? 'Volatile Geode' : 'Crash-Pod';
+      const [px, py] = dot(worldEvent.pos.x, worldEvent.pos.z, 6.2, evColor, '#ffffff');
+      addObstacle(px, py, 7.5);
+      queueLabel(evLabel, px, py, evColor, { id: 'worldEvent', priority: 2, radius: 7 });
+      add('worldEvent', `${evLabel} · Dynamic Frontier Event`, px, py);
+    }
+    // Deployed Frontier Base Key Nodes (beacons, hab domes, reactors, pads)
+    if (baseItems?.length) {
+      for (const b of baseItems) {
+        if (!b?.pos || (b.kind !== 'beacon' && b.kind !== 'hab' && b.kind !== 'reactor' && b.kind !== 'pad')) continue;
+        const [px, py] = toMap(b.pos.x, b.pos.z);
+        g.save();
+        g.translate(px, py);
+        g.rotate(Math.PI / 4);
+        g.fillStyle = b.kind === 'beacon' ? '#7ef6ff' : b.kind === 'reactor' ? '#ffd266' : '#8ff0da';
+        g.strokeStyle = pinned === `base:${b.id}` ? '#ffe082' : '#17111f';
+        g.lineWidth = 1.8;
+        g.fillRect(-4, -4, 8, 8);
+        g.strokeRect(-4, -4, 8, 8);
+        g.restore();
+        addObstacle(px, py, 6);
+        const bName = b.kind === 'beacon' ? 'Base Beacon' : b.kind === 'hab' ? 'Hab Dome' : b.kind === 'reactor' ? 'Solar Reactor' : 'Vehicle Pad';
+        add(`base:${b.id}`, bName, px, py);
+      }
+    }
     // Lockers still holding gear, opened pods and the vaults.
     const box = (id, name, x, z, color, r = 5) => {
       const [px, py] = toMap(x, z);

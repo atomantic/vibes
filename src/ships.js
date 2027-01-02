@@ -233,3 +233,232 @@ export const SHIP_STAT_META = [
   { key: 'maneuver', label: 'Maneuverability', color: '#6ff0b4' },
   { key: 'cargo', label: 'Mining & Cargo', color: '#ffd166' },
 ];
+
+export const MAX_EQUIPPED_SHIP_MODS = 2;
+
+// Craftable, freely swappable Starship Tech Modules that customize any vessel
+// in the fleet (up to 2 fitted simultaneously in the Starship Hangar).
+export const SHIP_MODS = [
+  {
+    id: 'scatter_array',
+    name: 'Positron Scatter Array',
+    short: '3-bolt plasma spread · 1.86× burst',
+    perk: 'Splits each twin pulse cannon volley into a tight 3-bolt plasma spread for heavy close-range burst damage.',
+    color: '#ff8c5a',
+    cost: { ferrite: 30, beryl: 25 },
+    statDelta: { damage: 14 },
+    scatterBolts: 3,
+    scatterDamageMul: 0.62,
+  },
+  {
+    id: 'tachyon_lance',
+    name: 'Tachyon Lance Coil',
+    short: '+55% velocity · +50% vs shields',
+    perk: 'Accelerates cannon bolts by 55%, boosts base damage by 35%, and deals +50% bonus damage against shields and relays.',
+    color: '#6ef3ff',
+    cost: { sungold: 25, beryl: 30 },
+    statDelta: { damage: 16, hyperdrive: 6 },
+    boltSpeedMul: 1.55,
+    dmgMul: 1.35,
+    shieldDmgMul: 1.5,
+  },
+  {
+    id: 'cryo_disruptor',
+    name: 'Cryo-Phase Disruptor',
+    short: 'Chills foes · Missiles shatter +55%',
+    perk: 'Cannon and Phase Beam hits chill hostile craft for 4 s (-40% maneuver and fire rate), siphon +4 shield on hit, and prime +55% Cryo Shatter missile bursts.',
+    color: '#7ce8ff',
+    cost: { beryl: 35, quartz: 25 },
+    statDelta: { damage: 10, shield: 10 },
+    cryoSec: 4.0,
+    hitShield: 4,
+    shatterMul: 1.55,
+  },
+  {
+    id: 'swarm_pod',
+    name: 'Swarm Micro-Pod',
+    short: 'Quad homing salvo · -20% reload',
+    perk: 'Doubles homing micro-missile pods from 2 to 4 per launch and cuts missile reload cooldown by 20%.',
+    color: '#ff6bd6',
+    cost: { sungold: 30, core: 2 },
+    statDelta: { damage: 12, maneuver: 4 },
+    missileCount: 4,
+    missileCdMul: 0.8,
+  },
+  {
+    id: 'aegis_core',
+    name: 'Aegis Reactive Core',
+    short: '+40% shield · Roll Aegis Nova',
+    perk: 'Raises maximum Deflector Shield by 40%, cuts recharge delay by 30%, and unleashes a 42 m Aegis Nova shockwave on barrel-roll counters.',
+    color: '#83ffcd',
+    cost: { core: 2, quartz: 30 },
+    statDelta: { shield: 20, maneuver: 6 },
+    shieldMaxMul: 1.4,
+    shieldDelayMul: 0.7,
+    aegisNovaRadius: 42,
+    aegisNovaDmg: 4,
+  },
+  {
+    id: 'phase_overdrive',
+    name: 'Phase Overdrive Siphon',
+    short: '5 s Beam Overclock · +25% Pulse',
+    perk: 'Extends active Phase Beam Thermal Vent Overclock to 5 s (+60% beam and mining power, +35% cannon cadence) and boosts Pulse Engine speed and refill by 25%.',
+    color: '#d49bff',
+    cost: { beryl: 30, core: 2 },
+    statDelta: { hyperdrive: 16, cargo: 14, maneuver: 8 },
+    ventOverclockSec: 5.0,
+    ventPowerMul: 1.6,
+    ventFireRateMul: 1.35,
+    pulseMul: 1.25,
+    speedMul: 1.12,
+  },
+];
+
+export const SHIP_MOD_BY_ID = Object.fromEntries(SHIP_MODS.map((m) => [m.id, m]));
+
+export function readShipArmory(data) {
+  const mods = SHIP_MODS
+    .map((m) => m.id)
+    .filter((id) => Array.isArray(data?.mods) && data.mods.includes(id));
+  const owned = new Set(mods);
+  const equipped = [];
+  if (Array.isArray(data?.equipped)) {
+    for (const id of data.equipped) {
+      if (typeof id === 'string' && owned.has(id) && !equipped.includes(id) && equipped.length < MAX_EQUIPPED_SHIP_MODS) {
+        equipped.push(id);
+      }
+    }
+  }
+  return { mods, equipped };
+}
+
+export function shipModOwned(codex, modId) {
+  return Object.hasOwn(SHIP_MOD_BY_ID, modId) && Boolean(codex?.shipArmory?.mods?.includes(modId));
+}
+
+export function equippedShipModIds(codex) {
+  const list = codex?.shipArmory?.equipped;
+  if (!Array.isArray(list)) return [];
+  return list.filter((id) => shipModOwned(codex, id)).slice(0, MAX_EQUIPPED_SHIP_MODS);
+}
+
+function equippedShipMods(codex) {
+  return equippedShipModIds(codex).map((id) => SHIP_MOD_BY_ID[id]);
+}
+
+export function craftShipModBlocked(pack, modId) {
+  if (!Object.hasOwn(SHIP_MOD_BY_ID, modId)) return 'unknown';
+  if (shipModOwned(pack.codex, modId)) return 'owned';
+  const { cost } = SHIP_MOD_BY_ID[modId];
+  return Object.entries(cost).every(([item, n]) => pack.count(item) >= n) ? null : 'cost';
+}
+
+export function craftShipMod(pack, modId) {
+  const { codex } = pack;
+  let crafted = false;
+  codex.edit(() => {
+    if (craftShipModBlocked(pack, modId)) return false;
+    for (const [item, n] of Object.entries(SHIP_MOD_BY_ID[modId].cost)) codex.pack[item] -= n;
+    if (!codex.shipArmory || typeof codex.shipArmory !== 'object') codex.shipArmory = readShipArmory();
+    if (!Array.isArray(codex.shipArmory.mods)) codex.shipArmory.mods = [];
+    codex.shipArmory.mods.push(modId);
+    // Auto-fit if a tech bay slot is open so freshly crafted hardware pays off immediately.
+    if (!Array.isArray(codex.shipArmory.equipped)) codex.shipArmory.equipped = [];
+    if (codex.shipArmory.equipped.length < MAX_EQUIPPED_SHIP_MODS && !codex.shipArmory.equipped.includes(modId)) {
+      codex.shipArmory.equipped.push(modId);
+    }
+    crafted = true;
+  });
+  if (crafted) {
+    codex.onChange?.();
+    pack.onChange?.('shipModCraft');
+  }
+  return crafted;
+}
+
+export function toggleShipMod(pack, modId, { equip = null } = {}) {
+  const { codex } = pack;
+  let changed = false;
+  codex.edit(() => {
+    if (!shipModOwned(codex, modId)) return false;
+    if (!Array.isArray(codex.shipArmory.equipped)) codex.shipArmory.equipped = [];
+    const idx = codex.shipArmory.equipped.indexOf(modId);
+    const wantFit = equip === null ? idx === -1 : Boolean(equip);
+    if (wantFit) {
+      if (idx !== -1) return false;
+      if (codex.shipArmory.equipped.length >= MAX_EQUIPPED_SHIP_MODS) {
+        codex.shipArmory.equipped.shift();
+      }
+      codex.shipArmory.equipped.push(modId);
+      changed = true;
+    } else {
+      if (idx === -1) return false;
+      codex.shipArmory.equipped.splice(idx, 1);
+      changed = true;
+    }
+  });
+  if (changed) {
+    codex.onChange?.();
+    pack.onChange?.('shipModFit');
+  }
+  return changed;
+}
+
+export function effectiveShipSpec(shipClassId, codex = null) {
+  const base = getShipClass(shipClassId);
+  const activeMods = codex ? equippedShipMods(codex) : [];
+  const mods = {
+    ...base.mods,
+    boltSpeedMul: 1,
+    shieldDmgMul: 1,
+    scatterBolts: 1,
+    scatterDamageMul: 1,
+    cryoSec: 0,
+    hitShield: 0,
+    shatterMul: 1,
+    missileCount: 2,
+    missileCdMul: 1,
+    shieldDelayMul: 1,
+    aegisNovaRadius: 0,
+    aegisNovaDmg: 0,
+    ventOverclockSec: 3.2,
+    ventPowerMul: 1.35,
+    ventFireRateMul: 1.18,
+  };
+  const stats = { ...base.stats };
+  for (const m of activeMods) {
+    if (m.dmgMul) mods.dmgMul *= m.dmgMul;
+    if (m.speedMul) mods.speedMul *= m.speedMul;
+    if (m.pulseMul) mods.pulseMul *= m.pulseMul;
+    if (m.boltSpeedMul) mods.boltSpeedMul *= m.boltSpeedMul;
+    if (m.shieldDmgMul) mods.shieldDmgMul *= m.shieldDmgMul;
+    if (m.scatterBolts) {
+      mods.scatterBolts = Math.max(mods.scatterBolts, m.scatterBolts);
+      mods.scatterDamageMul = m.scatterDamageMul ?? 0.62;
+    }
+    if (m.cryoSec) {
+      mods.cryoSec = Math.max(mods.cryoSec, m.cryoSec);
+      mods.hitShield += m.hitShield ?? 0;
+      mods.shatterMul = Math.max(mods.shatterMul, m.shatterMul ?? 1.55);
+    }
+    if (m.missileCount) mods.missileCount = Math.max(mods.missileCount, m.missileCount);
+    if (m.missileCdMul) mods.missileCdMul *= m.missileCdMul;
+    if (m.shieldMaxMul) mods.shieldMax = Math.round(mods.shieldMax * m.shieldMaxMul);
+    if (m.shieldDelayMul) mods.shieldDelayMul *= m.shieldDelayMul;
+    if (m.aegisNovaRadius) {
+      mods.aegisNovaRadius = Math.max(mods.aegisNovaRadius, m.aegisNovaRadius);
+      mods.aegisNovaDmg = Math.max(mods.aegisNovaDmg, m.aegisNovaDmg ?? 4);
+    }
+    if (m.ventOverclockSec) {
+      mods.ventOverclockSec = Math.max(mods.ventOverclockSec, m.ventOverclockSec);
+      mods.ventPowerMul = Math.max(mods.ventPowerMul, m.ventPowerMul ?? 1.6);
+      mods.ventFireRateMul = Math.max(mods.ventFireRateMul, m.ventFireRateMul ?? 1.35);
+    }
+    if (m.statDelta) {
+      for (const [k, delta] of Object.entries(m.statDelta)) {
+        stats[k] = Math.min(100, (stats[k] ?? 0) + delta);
+      }
+    }
+  }
+  return { ...base, mods, stats, shipMods: activeMods };
+}

@@ -1,6 +1,7 @@
 // Field Survey Codex, original world lore, discovery persistence, and waypoint tracker.
 
 import { readArmory } from './armory.js';
+import { readShipArmory } from './ships.js';
 import { SYSTEM_BY_ID, loadDispatches } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
@@ -285,7 +286,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors',
 ];
 
 export class Codex {
@@ -334,6 +335,7 @@ export class Codex {
     this._unknown = {};
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
+    this.shipArmory = readShipArmory();
     loadDispatches(this);
     this.pack = {}; // item id -> count carried (src/inventory.js)
     this.lastCrystal = null;
@@ -675,7 +677,7 @@ export class Codex {
     const { pack: storedPack, ...fields } = d;
     this._unknown = { ...fields, pack: {} };
     if (typeof d.expedition === 'string') this._expedition = d.expedition;
-    for (const k of ['visitedSystems', 'fieldSurveys']) {
+    for (const k of ['visitedSystems', 'fieldSurveys', 'clearedSectors']) {
       if (!Array.isArray(d[k])) continue;
       for (const id of d[k]) {
         if (typeof id !== 'string' || !Object.hasOwn(SYSTEM_BY_ID, id) || id === 'solis-iv') continue;
@@ -740,6 +742,7 @@ export class Codex {
     if (d.hydroMisted) this.hydroMisted = true;
     if (d.wreckSalvaged) this.wreckSalvaged = true;
     this.armory = readArmory(d.armory);
+    this.shipArmory = readShipArmory(d.shipArmory);
     loadDispatches(this, d);
   }
 
@@ -768,6 +771,10 @@ export class Codex {
       || this.armory.finds.length > 0
       || (Array.isArray(this.armory.mods) && this.armory.mods.length > 0)
       || (this.armory.fitted && Object.keys(this.armory.fitted).length > 0)
+    )) return true;
+    if (this.shipArmory && (
+      (Array.isArray(this.shipArmory.mods) && this.shipArmory.mods.length > 0)
+      || (Array.isArray(this.shipArmory.equipped) && this.shipArmory.equipped.length > 0)
     )) return true;
     if (this.lastCrystal !== null) return true;
     if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
@@ -810,10 +817,12 @@ export class Codex {
       caches: [...this.caches],
       pack: { ...this._unknown.pack, ...this.pack },
       armory: this.armory,
+      shipArmory: this.shipArmory,
       dispatches: [...this.dispatches],
       dials: this.dials,
       visitedSystems: [...this.visitedSystems],
       fieldSurveys: [...this.fieldSurveys],
+      clearedSectors: [...this.clearedSectors],
       roosts: [...this.roosts],
       bellStrikes: this.bellStrikes,
       synthCalibrated: this.synthCalibrated,
@@ -1199,7 +1208,7 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
 const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
@@ -1278,6 +1287,15 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
         || (val.finds !== undefined && (!Array.isArray(val.finds) || !val.finds.every((v) => typeof v === 'string' && v.length > 0)))
         || !validMods || !validFitted) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "armory" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'shipArmory') {
+      const validMods = val?.mods === undefined
+        || (Array.isArray(val.mods) && val.mods.every((v) => typeof v === 'string' && v.length > 0));
+      const validEq = val?.equipped === undefined
+        || (Array.isArray(val.equipped) && val.equipped.every((v) => typeof v === 'string' && v.length > 0));
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validMods || !validEq) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "shipArmory" has an invalid format.' };
       }
       recognizedFields += 1;
     }

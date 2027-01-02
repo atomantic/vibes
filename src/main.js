@@ -22,7 +22,7 @@ window.removeEventListener('error', window.__solistationStartupGuard, true);
 let Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR;
 let Intro, Dawn, Comms, Companion, Crew;
 let WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN;
-let buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS;
+let buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS, SHIP_MOD_BY_ID, effectiveShipSpec, craftShipMod, toggleShipMod;
 let ToonPost, Controls, FLOW_SECONDS, UI;
 let performPhotoCapture, ScreenManager, createWorldScreens, Interactables;
 let landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD;
@@ -199,7 +199,7 @@ let nurseryHinted = false;
 let pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
 let duskMix = 0; // the Leviathan brings the dusk with her: 0 the player's sun, 1 hers
-let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0;
+let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0;
 let photoOverrides = null; // { sun, fov } saved while Photo Mode scrubs them
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let kitHinted = false, toolHinted = null, songHinted = false;
@@ -666,7 +666,7 @@ function resize() {
 const yawFacing = (f) => Math.atan2(-f.x, -f.z);
 
 function applyShipClass(classId, { notify = false, load = false } = {}) {
-  const spec = getShipClass(classId);
+  const spec = effectiveShipSpec ? effectiveShipSpec(classId, codex) : getShipClass(classId);
   if (ship) {
     ship.setClass(spec.id);
     if (load) ship.ensureClassLoaded(spec.id);
@@ -1047,8 +1047,19 @@ function drawMap() {
   worldMap.draw({
     player: aboard ? (starship?.center ?? _orbitCenterFallback) : surveyPosition(),
     yaw: controls.mode === 'ride' ? (leviathan?.yaw ?? 0) - Math.PI / 2 : controls.mode === 'drive' ? yawFacing(activeGroundVehicle().forward) : controls.mode === 'fly' && shuttle ? yawFacing(shuttle.forward) : controls.yaw,
-    rover: roverParts.group.position, shuttle: ship.group.position, codex, names: MILESTONES,
-    herd: fauna?.herd.members ?? [], flock: fauna?.flock.members ?? [], warren: fauna?.warren.home ?? null, leviathan, wardens, pinned: codex.pinnedWaypoint,
+    rover: roverParts.group.position,
+    speeder: speeder?.group?.position ?? null,
+    shuttle: ship.group.position,
+    codex,
+    names: MILESTONES,
+    herd: fauna?.herd.members ?? [],
+    flock: fauna?.flock.members ?? [],
+    warren: fauna?.warren.home ?? null,
+    leviathan,
+    wardens,
+    worldEvent: worldEvents?.active ?? null,
+    baseItems: baseBuild?.items ?? null,
+    pinned: codex.pinnedWaypoint,
   });
 }
 
@@ -1719,6 +1730,7 @@ const galaxyMapLoader = createModuleLoader(
     });
     galaxyMap.visitedSystems = codex.visitedSystems;
     galaxyMap.fieldSurveys = codex.fieldSurveys;
+    galaxyMap.clearedSectors = codex.clearedSectors;
     galaxyMap.surveys = SURVEYS;
     ui.renderGalaxyInspector(galaxyMap);
     galaxyMap.render(0.016, { shipPos: shuttle?.group?.position });
@@ -1984,6 +1996,15 @@ const orbitalLoader = createModuleLoader(
           sound?.play('shieldDeflect', { gain: 0.85 });
           gamepad?.rumble(0.25, 0.65, 110);
           ui.showStyle('BARREL ROLL EVADE', '+25% PULSE', 'cyan');
+        } else if (ev === 'cryoShatter') {
+          sound?.play('shipCryoShatter', { gain: 0.92 });
+          gamepad?.rumble(0.55, 0.72, 160);
+          shake = Math.max(shake, 0.16);
+          screenFlash = Math.max(screenFlash, 0.34);
+        } else if (ev === 'aegisNova') {
+          sound?.play('shipAegisNova', { gain: 0.9 });
+          gamepad?.rumble(0.45, 0.75, 170);
+          screenFlash = Math.max(screenFlash, 0.3);
         } else if (ev === 'shieldHit') {
           sound?.play('shieldHit', { gain: 0.82 });
           gamepad?.rumble(0.55, 0.45, 150);
@@ -2020,11 +2041,25 @@ const orbitalLoader = createModuleLoader(
       combat: spaceCombat,
       pack,
       onEvent: (ev, data) => {
-        if (ev === 'cannon') { sound?.play('shuttleCannon', { gain: 0.82, pitch: 0.96 + Math.random() * 0.08 }); gamepad?.rumble(0.18, 0.32, 60); }
-        else if (ev === 'missile') {
-          sound?.play('shuttleBoost', { gain: 0.76, pitch: 1.12 });
+        if (ev === 'cannon') {
+          const cue = data?.tachyon ? 'shipTachyon' : data?.scatter ? 'shipScatter' : 'shuttleCannon';
+          sound?.play(cue, { gain: 0.82, pitch: 0.96 + Math.random() * 0.08 });
+          gamepad?.rumble(0.18, 0.32, 60);
+        } else if (ev === 'beamVent') {
+          sound?.play('shipVent', { gain: 0.9 });
+          gamepad?.rumble(0.32, 0.68, 150);
+          screenFlash = Math.max(screenFlash, 0.28);
+          ui.showStyle('PHASE OVERCLOCK', `${data.duration.toFixed(1)}s SUPERCHARGE`, 'cyan');
+        } else if (ev === 'volatileBoom') {
+          sound?.play('volatileBoom', { gain: 0.98 });
+          gamepad?.rumble(0.85, 0.9, 280);
+          shake = Math.max(shake, 0.28);
+          screenFlash = Math.max(screenFlash, 0.56);
+          ui.showStyle('DEEP-CORE DETONATION', data?.chained ? `${data.chained} CHAIN FRACTURED · +1 CORE` : '+12 SUNGOLD · +1 CORE', 'amber');
+        } else if (ev === 'missile') {
+          sound?.play('shuttleBoost', { gain: 0.76, pitch: data?.quad ? 1.24 : 1.12 });
           gamepad?.rumble(0.42, 0.65, 140);
-          ui.showStyle('MICRO-MISSILES', data?.target ? `LOCK: ${data.target.name}` : 'HOMING SALVO', 'cyan');
+          ui.showStyle(data?.quad ? 'SWARM QUAD-SALVO' : 'MICRO-MISSILES', data?.target ? `LOCK: ${data.target.name}` : 'HOMING SALVO', 'cyan');
         }
         else if (ev === 'beamMine') {
           sound?.play('mineBeam', { gain: 0.52, pitch: 0.94 + Math.random() * 0.12 });
@@ -2062,7 +2097,7 @@ const orbitalLoader = createModuleLoader(
       shuttle.bumpers = starship.bumpers;
       shuttle.docking = starship.docking;
     }
-    const spec = getShipClass(settings.shipClass);
+    const spec = effectiveShipSpec ? effectiveShipSpec(settings.shipClass, codex) : getShipClass(settings.shipClass);
     spaceMiner.setShipSpec(spec);
     spaceCombat.setShipSpec(spec);
 
@@ -2387,7 +2422,7 @@ const exteriorLoader = createModuleLoader(
             ui.setHint(hintText());
           },
         });
-        nextShuttle.setShipSpec(getShipClass(settings.shipClass));
+        nextShuttle.setShipSpec(effectiveShipSpec ? effectiveShipSpec(settings.shipClass, codex) : getShipClass(settings.shipClass));
         if (space && spaceCombat) {
           nextShuttle.asteroids = [...space.asteroids, spaceCombat.flagship.mesh];
         }
@@ -3065,7 +3100,7 @@ async function loadExpeditionModules() {
     Toon, Builder, createMaterials, buildRoom, ROOM, AIRLOCK, DOOR,
     Intro, Dawn, Comms, Companion, Crew,
     WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN,
-    buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS,
+    buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS, SHIP_MOD_BY_ID, effectiveShipSpec, craftShipMod, toggleShipMod,
     ToonPost, Controls, FLOW_SECONDS, UI,
     performPhotoCapture, ScreenManager, createWorldScreens, Interactables,
     landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD,
@@ -3267,6 +3302,7 @@ function syncWorldFromCodex() {
   if (!expeditionReady) return;
   eva?.setDone(codex.hullNodes);
   bell?.setRungs(codex.resonance);
+  applyShipClass(settings.shipClass);
   refreshSuit();
   if (crew) wakeCrew();
   echoShards?.setCollected(codex.echoShards);
@@ -3345,6 +3381,7 @@ function resetExpedition() {
   ui?.setWeather?.(null);
   ui?.setExoGauge?.(null);
   if (deepSpace?.active) switchField(null);
+  if (typeof applyShipClass === 'function') applyShipClass(settings.shipClass);
   spaceMiner?.reset();
   spaceCombat?.reset();
   ui?.setFlightLock?.(null);
@@ -3940,6 +3977,20 @@ const FAST_TRAVEL_DESTS = new Set(['bay', 'hall', 'pod', 'camp', 'bridge', 'engi
 
 // One active field owns the ship's collision and weapon targets. Keep the
 // home belt intact when jumping, including partially mined veins and loot.
+function awardSignalBounty(system) {
+  if (!system || !galaxyMap || !pack) return false;
+  const sig = galaxyMap.getActiveSignals?.()?.get(system.id);
+  if (!sig) return false;
+  const bonus = { sungold: 20, core: 1 };
+  for (const [item, qty] of Object.entries(bonus)) {
+    const took = pack.add(item, qty);
+    if (took > 0) kitHud?.gain?.(item, took);
+  }
+  ui.showStyle('GALACTIC SIGNAL BOUNTY', `${sig.label} · +20 SUNGOLD · +1 CORE`, 'amber');
+  sound?.play('milestone', { gain: 0.9 });
+  return true;
+}
+
 function switchField(system) {
   if (!spaceMiner || !fieldSurvey || !deepSpace || !space || !spaceCombat) return;
   spaceMiner.clearProjectiles();
@@ -3948,11 +3999,61 @@ function switchField(system) {
   if (system) {
     deepSpace.enter(system);
     deepSpace.surveyed = fieldSurvey.logged;
+    deepSpace.combat?.bind({
+      ownerCombat: spaceCombat,
+      pack,
+      onEvent: (ev, data) => {
+        if (ev === 'sniperLock') {
+          sound?.play('sniperLock', { at: data.pos, ref: 180, gain: 0.8 });
+          gamepad?.rumble(0.45, 0.35, 140);
+          ui.showStyle('RAIL-DRONE LOCK', 'SIDESTEP OR ROLL', 'crimson');
+        } else if (ev === 'frigateShieldBreak') {
+          sound?.play('frigateShieldBreak', { gain: 0.95 });
+          gamepad?.rumble(0.75, 0.85, 220);
+          shake = Math.max(shake, 0.22);
+          screenFlash = Math.max(screenFlash, 0.45);
+        } else if (ev === 'cryoShatter') {
+          sound?.play('shipCryoShatter', { gain: 0.92 });
+          gamepad?.rumble(0.55, 0.72, 160);
+          shake = Math.max(shake, 0.16);
+          screenFlash = Math.max(screenFlash, 0.34);
+        } else if (ev === 'raiderFire') {
+          sound?.play('raiderFire', { at: data.pos, ref: 90, gain: 0.55, pitch: data.sniper ? 1.38 : 1.0 });
+        } else if (ev === 'raiderHit') {
+          sound?.play('asteroidHit', { gain: 0.72, pitch: 1.25 });
+          gamepad?.rumble(0.3, 0.5, 80);
+          kitHud?.hitMark?.(true);
+        } else if (ev === 'raiderDown') {
+          sound?.play('raiderDown', { gain: 0.95 });
+          gamepad?.rumble(0.8, 0.9, 260);
+          shake = Math.max(shake, data?.isBoss ? 0.32 : 0.22);
+          screenFlash = Math.max(screenFlash, data?.isBoss ? 0.65 : 0.48);
+          kitHud?.hitMark?.(true);
+          const salvage = Object.entries(data.deposited).map(([id, n]) => `+${n} ${id.toUpperCase()}`).join(' · ');
+          ui.showStyle(data?.isBoss ? 'SECTOR FRIGATE DESTROYED' : 'HOSTILE DOWN', salvage || 'PACK FULL', 'crimson');
+        }
+      },
+      onHarvest: (deposited) => {
+        for (const [item, qty] of Object.entries(deposited)) kitHud?.gain?.(item, qty);
+        refreshProgress();
+      },
+      onSectorClear: (sys) => {
+        const wasNew = !codex.clearedSectors.has(sys.id);
+        awardSignalBounty(sys);
+        if (wasNew) {
+          codex.edit(() => { codex.clearedSectors.add(sys.id); });
+          codex.onChange?.();
+        }
+        sound?.play('vaultCleared', { gain: 0.95 });
+        ui.showToast('SECTOR SECURED', `${sys.name} hostile squadron neutralized.`, 'cyan');
+        refreshProgress();
+      },
+    });
     if (galaxyMap) codex.edit(() => galaxyMap.markVisited(system.id));
   }
   if (galaxyMap) galaxyMap.currentSystemId = system?.id ?? 'solis-iv';
   spaceMiner.space = system ? deepSpace : space;
-  spaceMiner.combat = system ? null : spaceCombat;
+  spaceMiner.combat = system ? (deepSpace.combat?.units?.length ? deepSpace.combat : null) : spaceCombat;
   shuttle.asteroids = system ? deepSpace.solids : [...space.asteroids, spaceCombat.flagship.mesh];
   shuttle.goal = null;
   interactables?.clearSignals();
@@ -3964,7 +4065,18 @@ function switchField(system) {
 function flySurvey(dt, t) {
   if (!deepSpace || !fieldSurvey || !spaceCombat) return;
   const pos = shuttle.group.position;
-  const damage = deepSpace.update(dt, t, camera.position, pos);
+  const damage = deepSpace.update(dt, t, camera.position, pos, {
+    shuttle: shuttle.warp ? null : shuttle,
+    camera,
+    onRingPass: () => {
+      shuttle.boost();
+      shuttle.refillPulse?.(1);
+      spaceCombat.shield = Math.min(spaceCombat.maxShield, spaceCombat.shield + 20);
+      sound?.play('boostRing', { gain: 0.88 });
+      gamepad?.rumble(0.32, 0.55, 130);
+      ui.showStyle('HARMONIC SLIPSTREAM', 'PULSE FUEL FULL · +20 SHIELD', 'cyan');
+    },
+  });
   if (!dt || shuttle.warp) return;
   if (damage) spaceCombat.incoming(shuttle, null, damage);
   if (pos.distanceTo(FIELD_START) > FIELD_RADIUS) {
@@ -3976,6 +4088,7 @@ function flySurvey(dt, t) {
   if (outcome === 'logged') {
     const { name, observation, reward } = deepSpace.target;
     for (const [item, qty] of Object.entries(reward)) kitHud.gain(item, qty);
+    awardSignalBounty(deepSpace.system);
     ui.showToast(name.toUpperCase(), observation, 'cyan');
     gamepad.rumble(0.32, 0.65, 360);
     sound.play('gate', { gain: 0.9, pitch: 1.25 });
@@ -4245,10 +4358,20 @@ function getWaypoints() {
   if (biomes) {
     pts.push({ id: 'biome:fungal', label: 'FUNGAL GROVE', pos: new THREE.Vector3(BIOME_SITES.fungal.x, groundHeight(BIOME_SITES.fungal.x, BIOME_SITES.fungal.z) + 4, BIOME_SITES.fungal.z), kind: 'crystal', realm: 'surface' });
     pts.push({ id: 'biome:freighter', label: 'KSS ALBATROSS', pos: biomes.wreckSalvagePos, kind: 'poi', realm: 'surface' });
+    if (BIOME_SITES.arches?.[0]) {
+      const a = BIOME_SITES.arches[0];
+      pts.push({ id: 'biome:arches', label: 'CHOIR ARCHES', pos: new THREE.Vector3(a.x, groundHeight(a.x, a.z) + 5, a.z), kind: 'poi', realm: 'surface' });
+    }
+  }
+  if (speeder?.group?.position) {
+    pts.push({ id: 'speeder', label: 'ZEPHYR-9', pos: speeder.group.position, kind: 'poi', realm: 'surface' });
   }
   if (baseBuild) {
     for (const o of baseBuild.items) {
       if (o.kind === 'beacon') pts.push({ id: o.id, label: 'CUSTOM BEACON', pos: o.pos, kind: 'crystal', realm: 'surface' });
+      if (codex.pinnedWaypoint === `base:${o.id}`) {
+        pts.push({ id: `base:${o.id}`, label: (TECH_RECIPES[o.kind]?.name || 'BASE NODE').toUpperCase(), pos: o.pos, kind: 'crystal', realm: 'surface' });
+      }
     }
   }
   // Landmarks and singers join the compass only once they are pinned on the map.
@@ -5197,6 +5320,23 @@ async function buildExpeditionWorld() {
       ui.announceSkillChange('All skill points refunded');
     },
     onHangarOpen: () => preloadHangarShips(),
+    getPack: () => pack,
+    onCraftShipMod: (id) => {
+      if (!pack || !craftShipMod?.(pack, id)) return;
+      applyShipClass(settings.shipClass);
+      const m = SHIP_MOD_BY_ID?.[id];
+      sound?.play('shipModCraft', { gain: 0.9 });
+      gamepad?.rumble(0.38, 0.6, 130);
+      if (m) ui.showToast('STARSHIP MODULE CRAFTED', `${m.name} · ${m.short}`, 'cyan');
+      refreshProgress();
+    },
+    onToggleShipMod: (id) => {
+      if (!pack || !toggleShipMod?.(pack, id)) return;
+      applyShipClass(settings.shipClass);
+      sound?.play('shipModFit', { gain: 0.85 });
+      gamepad?.rumble(0.24, 0.42, 85);
+      refreshProgress();
+    },
     onGalaxyOpen: () => {
       if (galaxyMap) {
         ui.renderGalaxyInspector(galaxyMap);
@@ -5535,7 +5675,7 @@ async function buildExpeditionWorld() {
     deployState: () => {
       baseBuild?.syncFromStorage?.();
       const items = baseBuild?.items ?? [];
-      const maxItems = baseBuild?.maxItems ?? 12;
+      const maxItems = baseBuild?.maxItems ?? 48;
       const playerPos = surveyPosition() ?? null;
       if (!inOpen() || camera.position.y >= SPACE_AT || deepSpace?.active) {
         return {
@@ -5570,10 +5710,14 @@ async function buildExpeditionWorld() {
     },
     dismantle: (id) => {
       if (!baseBuild) return;
-      const removed = baseBuild.remove(id);
-      if (!removed) return;
-      sound.play('mineChip', { gain: 0.45, pitch: 0.72 });
-      kitHud.showPackNotice(`Dismantled ${TECH_RECIPES[removed.kind]?.name ?? 'device'}.`, 'info');
+      const res = baseBuild.dismantle(id, pack);
+      if (!res?.item) return;
+      sound.play('buildScrap', { gain: 0.62 });
+      const refunded = Object.entries(res.refund || {}).map(([it, n]) => `+${n} ${ITEMS[it]?.name ?? it}`).join(', ');
+      kitHud.showPackNotice(
+        `Dismantled ${TECH_RECIPES[res.item.kind]?.name ?? 'device'}${refunded ? ` (refunded ${refunded})` : ''}.`,
+        'info',
+      );
       refreshProgress();
     },
     deploy: (kind, opts = {}) => {
@@ -5840,6 +5984,9 @@ async function buildExpeditionWorld() {
     if (/^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') selectTool(TOOLS[e.code[5] - 1]);
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
       if (!gear?.thermalVent()) cycleTool();
+    }
+    if (e.code === 'KeyR' && !e.repeat && controls.mode === 'fly' && !shuttle?.landed && spaceMiner?.weapon === 'beam') {
+      spaceMiner.ventBeam();
     }
     if (e.code === 'KeyG' && !e.repeat) {
       if (starcatchTarget()) catchMeteor();
@@ -7097,24 +7244,61 @@ function updateSurface(dt, t) {
     }
     roverParts.turretPitch.rotation.z = damp(roverParts.turretPitch.rotation.z, clamp(Math.asin(clamp(_camFwd.y, -0.5, 0.65)), -0.35, 0.6), 10, dt);
 
-    // Rover Turbo Ram: boosting at speed into Wardens deals 38 kinetic dmg!
-    if ((rover.boosting || rover.surgeTimer > 0) && Math.abs(rover.speed) > 15 && roverRamCool <= 0 && wardens?.members) {
-      for (const w of wardens.members) {
-        if (w.dead) continue;
-        const d = Math.hypot(w.pos.x - rover.group.position.x, w.pos.z - rover.group.position.z);
-        if (d < 4.0 && Math.abs(w.pos.y - rover.group.position.y) < 4.0) {
-          roverRamCool = 0.65;
-          wardens.damage(w, 38, { crit: true });
-          w.primed = 6.0;
-          w.vel.addScaledVector(rover.forward, 18);
-          exoFx?.triggerSlam(w.pos, 0.85);
-          sound.play('exoSlamHit', { gain: 0.95 });
-          gamepad?.rumble(0.75, 0.85, 200);
-          shake = Math.max(shake, 0.18);
-          kitHud?.hitMark?.(true);
-          kitHud?.damagePop?.(38, { crit: true });
-          ui.showStyle('ROVER TURBO RAM', '38 DMG · WARDEN PRIMED', 'amber');
-          break;
+    // Rover Turbo Ram: boosting at speed into Wardens, Frontier Raiders, or explosive barrels deals 38 kinetic dmg!
+    if ((rover.boosting || rover.surgeTimer > 0) && Math.abs(rover.speed) > 15 && roverRamCool <= 0) {
+      let rammed = false;
+      if (wardens?.members) {
+        for (const w of wardens.members) {
+          if (w.dead) continue;
+          const d = Math.hypot(w.pos.x - rover.group.position.x, w.pos.z - rover.group.position.z);
+          if (d < 4.0 && Math.abs(w.pos.y - rover.group.position.y) < 4.0) {
+            roverRamCool = 0.65;
+            wardens.damage(w, 38, { crit: true });
+            w.primed = 6.0;
+            w.vel.addScaledVector(rover.forward, 18);
+            exoFx?.triggerSlam(w.pos, 0.85);
+            sound.play('exoSlamHit', { gain: 0.95 });
+            gamepad?.rumble(0.75, 0.85, 200);
+            shake = Math.max(shake, 0.18);
+            kitHud?.hitMark?.(true);
+            kitHud?.damagePop?.(38, { crit: true });
+            ui.showStyle('ROVER TURBO RAM', '38 DMG · WARDEN PRIMED', 'amber');
+            rammed = true;
+            break;
+          }
+        }
+      }
+      if (!rammed && encounters?.foes) {
+        for (const f of encounters.foes) {
+          if (!f.alive) continue;
+          const d = Math.hypot(f.pos.x - rover.group.position.x, f.pos.z - rover.group.position.z);
+          if (d < 4.2 && Math.abs(f.pos.y - rover.group.position.y) < 4.0) {
+            roverRamCool = 0.65;
+            const dmg = encounters.damage(f, 38, { crit: true, dir: rover.forward });
+            f.primed = 6.0;
+            f.vel?.addScaledVector?.(rover.forward, 18);
+            exoFx?.triggerSlam(f.pos, 0.85);
+            sound.play('exoSlamHit', { gain: 0.95 });
+            gamepad?.rumble(0.75, 0.85, 200);
+            shake = Math.max(shake, 0.18);
+            kitHud?.hitMark?.(true);
+            kitHud?.damagePop?.(dmg, { crit: true, worldPos: f.pos, camera });
+            ui.showStyle('ROVER TURBO RAM', `${dmg} CRIT · RAIDER PRIMED`, 'amber');
+            rammed = true;
+            break;
+          }
+        }
+      }
+      if (!rammed && encounters?.barrels) {
+        for (const b of encounters.barrels) {
+          if (!b.alive) continue;
+          const d = Math.hypot(b.pos.x - rover.group.position.x, b.pos.z - rover.group.position.z);
+          if (d < 3.6 && Math.abs(b.pos.y - rover.group.position.y) < 3.8) {
+            roverRamCool = 0.65;
+            encounters.detonateBarrel(b, { wardens });
+            shake = Math.max(shake, 0.22);
+            break;
+          }
         }
       }
     }
@@ -7295,6 +7479,8 @@ function updateSurface(dt, t) {
       leviathan,
       wardens,
       biomes,
+      encounters,
+      wonders: frontier,
     });
   }
   // Update playable Exo-Suit character rig BEFORE gear so 3rd-person right-hand weapon socket is fresh!
@@ -7533,6 +7719,9 @@ function stepSimulation(dt, fadeDt, t) {
           dist: tgt.dist,
           hp: tgt.hp,
           maxHp: tgt.maxHp,
+          shield: tgt.shield ?? 0,
+          maxShield: tgt.maxShield ?? 0,
+          chilled: Boolean(tgt.chilled),
         });
       } else ui.setFlightLock(null);
     } else ui.setFlightLock(null);
@@ -7545,7 +7734,7 @@ function stepSimulation(dt, fadeDt, t) {
     shield: spaceCombat ? spaceCombat.shield / spaceCombat.maxShield : 1,
     hull: spaceCombat ? spaceCombat.hull / spaceCombat.maxHull : 1,
     missileReady: Boolean(spaceMiner?.missileReady),
-    engaged: Boolean(spaceCombat?.engaged),
+    engaged: Boolean(spaceCombat?.engaged || deepSpace?.combat?.engaged),
     hot: shuttle.boosting || shuttle.boostTimer > 0,
     low: shuttle.boostLock || shuttle.boostFuel < 0.22,
     speed: shuttle.speed,
@@ -7558,10 +7747,13 @@ function stepSimulation(dt, fadeDt, t) {
         : shuttle.docked ? 'DOCKED'
           : shuttle.landed ? 'LANDED'
             : shuttle.inDockCorridor() ? 'DOCK READY'
-              : spaceCombat?.engaged ? spaceCombat.flagship.status || (spaceMiner?.missileReady ? 'COMBAT · MSL' : 'COMBAT')
+              : (spaceCombat?.engaged || deepSpace?.combat?.engaged)
+                ? (spaceCombat?.flagship?.status || (deepSpace?.combat?.bossActive ? 'FRIGATE · COMBAT' : (spaceMiner?.missileReady ? 'COMBAT · MSL' : 'COMBAT')))
                 : shuttle.space > 0.35 ? (spaceMiner?.missileReady ? 'ORBIT · MSL' : 'ORBIT') : 'ATMO',
     weapon: spaceMiner?.weapon || 'cannon',
+    beamHeat: spaceMiner?.beamHeat ?? 0,
     beamOverheated: Boolean(spaceMiner?.beamOverheated),
+    beamOverclock: spaceMiner?.beamOverclock ?? 0,
     target: spaceMiner?.target ?? null,
   } : null);
   document.body.classList.toggle('warping', Boolean(shuttle?.warp));
@@ -7671,7 +7863,7 @@ function stepSimulation(dt, fadeDt, t) {
 
   // Playable toys & Grand Finale spectacle
   orbs?.update(dt, t, { aboard, playerPos: controls.pos, playerVel: controls.vel, visibleZones: starship?.visibleZones, paused: controls.frozen });
-  circuit?.update(dt, t, { aboard, mode: controls.mode, rover, paused: controls.frozen });
+  circuit?.update(dt, t, { aboard, mode: controls.mode, rover: activeGroundVehicle(), paused: controls.frozen });
   echoShards?.update(dt, t, { shuttle, aboard: aboard || Boolean(deepSpace?.active) || Boolean(shuttle?.warp), spaceMix: deepSpace?.active || shuttle?.warp ? 0 : sm });
   bell?.update(dt, t);
   // Surface landmarks are invisible (and unreachable) while aboard in orbit.
@@ -7709,6 +7901,15 @@ function stepSimulation(dt, fadeDt, t) {
           ? Math.max(shuttle.boosting || shuttle.boostTimer > 0 ? 0.95 : 0, clamp((shuttle.speed - 95) / 160, 0, 0.55))
           : 0;
   speedFx = damp(speedFx, wantSpeedFx, 9, dt);
+  const wantWarpFx = reducedMotion || ui.photoMode || !shuttle?.warp ? 0 : Math.sin(clamp(shuttle.warp.t, 0, 1) * Math.PI);
+  warpFx = damp(warpFx, wantWarpFx, 8, dt);
+  const wantOverclockFx = reducedMotion || ui.photoMode ? 0
+    : Math.max(
+      (gear?.overclock ?? 0) > 0 ? 0.95 : 0,
+      (spaceMiner?.beamOverclock ?? 0) > 0 ? 0.9 : 0,
+      (!aboard && inOpen() && weather?.state === 'storm' ? 0.36 * (weather?.intensity ?? 0) : 0),
+    );
+  overclockFx = damp(overclockFx, wantOverclockFx, 6, dt);
   const wantAtmo = !ui.photoMode && camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
     ? 0.36 + (weather?.intensity ?? 0) * 0.24
     : 0;
@@ -7719,6 +7920,8 @@ function stepSimulation(dt, fadeDt, t) {
   screenFlash = Math.max(0, screenFlash - dt * 2.8);
   damagePulse = Math.max(0, damagePulse - dt * 2.4);
   post.uniforms.uSpeedFx.value = speedFx;
+  if (post.uniforms.uWarp) post.uniforms.uWarp.value = warpFx;
+  if (post.uniforms.uOverclock) post.uniforms.uOverclock.value = overclockFx;
   post.uniforms.uVisor.value = visorFx;
   post.uniforms.uFlash.value = Math.min(1, Math.max(screenFlash, (weather?.flash ?? 0) * (outside?.group.visible && inOpen() ? 0.85 : 0)));
   post.uniforms.uDamage.value = damagePulse;
@@ -7863,12 +8066,33 @@ function loop(now) {
       cameraDir: camera.getWorldDirection(_camFwd),
       cameraPos: camera.position,
     });
+    const combatIntensity = clamp(
+      (wardens?.fighting ? 0.78 : 0)
+      + (encounters?.active ? 0.85 : 0)
+      + (spaceCombat?.engaged ? 0.88 : 0)
+      + (deepSpace?.combat?.engaged ? 0.92 : 0),
+      0,
+      1,
+    );
+    const bossCombat = Boolean(wardens?.activeBoss || spaceCombat?.flagship?.engaged || deepSpace?.combat?.bossActive);
+    const inHab = Boolean(baseBuild?.items?.some((b) => b.kind === 'hab' && b.pos
+      && Math.hypot(b.pos.x - controls.pos.x, b.pos.z - controls.pos.z) < 4.8));
+    const speederAudio = controls.mode === 'drive' && activeGroundVehicle()?.isSpeeder
+      ? {
+        mounted: true,
+        speed: speeder.speed,
+        boosting: speeder.boosting,
+        surgeTimer: speeder.surgeTimer,
+        drifting: speeder.drifting,
+      }
+      : null;
     sound.update({
       ...skyHumPayloads,
       maxRetiringSkyVoices: MAX_RETIRING_DUSK_SKY_VOICES,
       zone: controls.zone,
       camera,
       rover,
+      speeder: speederAudio,
       shuttle,
       spaceMix: sm,
       coreMode: starship?.coreMode ?? 'NOMINAL',
@@ -7879,6 +8103,10 @@ function loop(now) {
       riding: controls.mode === 'ride',
       listening: !ui.synthModal.hidden || (skySong?.level ?? 0) > .03 || intro.hush,
       paused: menu.pauseOpen,
+      combat: combatIntensity,
+      boss: bossCombat,
+      stormIntensity: !aboard && outside?.group.visible && camera.position.y < SPACE_AT ? (weather?.intensity ?? 0) : 0,
+      sheltered: Boolean(!inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || inHab),
       evaThrust: controls.mode === 'eva' ? (controls.evaThrust || 0) : controls.jetting ? 0.8 : 0,
       crystal: crystalHum,
       mining: miningHum,
@@ -7950,7 +8178,7 @@ function loop(now) {
       } else if (controls.mode === 'drive') {
         const veh = activeGroundVehicle();
         const name = veh.isSpeeder ? 'ZEPHYR-9' : 'ROVER';
-        const circuitTag = !veh.isSpeeder && circuit.statusText ? ` · ${circuit.statusText}` : '';
+        const circuitTag = circuit.statusText ? ` · ${circuit.statusText}` : '';
         // Follow a change in daylight, leaving manual overrides intact.
         const dark = sunNow() < 0.16, lightKey = name + dark;
         if (isTouch && lightKey !== litFor) { litFor = lightKey; if (veh.headlights !== dark) veh.toggleHeadlights(); }
