@@ -205,7 +205,7 @@ mockLocalStorage();
   assert.equal(SKY_RAIL_PYLON_EXCLUSIONS.length, 15, '15 pylon exclusion footprints (5 per line)');
   assert.ok(SKY_RAIL_PYLON_EXCLUSIONS.every((e) => e.scatter === 0), 'Sky-Rail pylons keep scatter:0 so crystal indices stay stable');
   assert.ok(FRONTIER_EXCLUSIONS.length >= SKY_RAIL_PYLON_EXCLUSIONS.length);
-  assert.equal(TROPHY_SPECS.length, 10, '10 Expedition Relics including Rail Crest & Aether Crown');
+  assert.equal(TROPHY_SPECS.length, 11, '11 Expedition Relics including Rail Crest, Aether Crown & Choir Key');
 
   const scene = new THREE.Scene();
   const rails = new SkyRailNetwork(scene, { ground: () => 0 });

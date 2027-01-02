@@ -167,9 +167,9 @@ const makeDummyMats = () => {
   assert.equal(whipRes.arm, 'monowire');
   assert.equal(whipRes.hits, 2, 'Monowire cleaves both wide-angle Raider & distant Warden Overlord');
   assert.equal(whipRes.ramSiphoned, 40, 'Monowire siphons +20 Breach RAM per struck hostile');
-  assert.equal(breachDeck.ram, ramBefore + 40);
+  assert.equal(breachDeck.ram, ramBefore + 58, 'Monowire (+40) + Cryo-Void Fracture Echo (+18) refills Suit RAM');
   assert.equal(whipRes.aegisBroken, true, 'Monowire destabilizes Sovereign Overlord Aegis');
-  assert.ok(boss.cryoT > 0 && foeSide.voidT > 0, 'Monowire spreads active Cryo status and applies Void Tether across squad');
+  assert.ok(boss.cryoT > 0 && foeSide.voidT > 0 && played.includes('reactionFracture'), 'Monowire spreads Cryo & Void Tether across squad and detonates Cryo-Void Fracture');
   assert.ok(played.includes('monowireWhip'), 'Monowire plays monowireWhip audio cue');
   assert.ok(wingman.echoCount >= 1, 'PIP-1 Harmonic Echo Twin mirrored the Cyber-Arm strike');
   assert.ok(played.includes('wingmanEcho'), 'PIP-1 Echo played wingmanEcho audio cue');
@@ -182,7 +182,7 @@ const makeDummyMats = () => {
   assert.equal(SKY_ISLAND_SITES.length, 3, '3 Floating Harmonic Aether Sky-Islands defined');
   assert.equal(SKY_ISLAND_EXCLUSIONS.length, 3);
   assert.ok(FRONTIER_EXCLUSIONS.length >= 16, 'Sky-Island exclusions registered in FRONTIER_EXCLUSIONS');
-  assert.equal(TROPHY_SPECS.length, 10, '10 Expedition Relics including Aether Crown');
+  assert.equal(TROPHY_SPECS.length, 11, '11 Expedition Relics including Aether Crown & Choir Key');
 
   const scene = new THREE.Scene();
   const skyIslands = new SkyIslandNetwork(scene, { mats: makeDummyMats(), ground: () => 2 });
@@ -318,7 +318,7 @@ const makeDummyMats = () => {
   gear._strike({ frame: eclipse, damage: 30 }, wA, true, new THREE.Vector3(0, 0, -1));
   assert.ok(wB.pos.distanceTo(wA.pos) < distBefore, 'Eclipse crit pulls nearby foe inward');
   assert.equal(gear.shield, 58, 'Eclipse crit siphons +8 Suit Shield');
-  assert.equal(breachDeck.ram, ramBefore + 6, 'Eclipse crit siphons +6 Breach RAM');
+  assert.equal(breachDeck.ram, ramBefore + 14, 'Eclipse crit siphons +6 Breach RAM (+8 Choir Reliquary Harmonic Conduit)');
   assert.ok(played.includes('eclipsePulse'));
 }
 

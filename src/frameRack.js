@@ -1,11 +1,12 @@
 // Quick-draw overlay. Keep catalog numbers stable as other frames unlock.
 // Mount the illustrations once, then move only the selected tab and readout.
-import { FRAMES, equippedFrame, equippedMod, frameStats, frameUnlocked } from './armory.js';
+import { FRAMES, FRAME_KEYS, equippedFrame, equippedMod, frameStats, frameUnlocked } from './armory.js';
 import { frameArt } from './packArt.js';
 
 const TRAITS = {
   rook: 'Low heat', finch: 'Close spread', ibis: 'Piercing', kestrel: 'Slow + shatter',
   helion: 'Splash + burn', shrike: 'Eye hits cool', afterglow: 'Two-hit burst', vortex: 'Pull + prime',
+  solaris: 'Melt ramp + burn', tempest: 'Arc chain ×2', glacier: 'Chill → 8m nova', eclipse: 'Crit implode + siphon',
 };
 
 export class FrameRack {
@@ -24,7 +25,7 @@ export class FrameRack {
     });
     panel.innerHTML = `<div class="rack-slots">${FRAMES.map((frame, i) => `
       <button type="button" style="--swatch:${frame.color}" aria-label="Equip ${frame.name}, ${frame.type}">
-        <span>${i + 1}</span>${frameArt(frame.id)}<strong>${frame.name}</strong>
+        <span>${FRAME_KEYS[i] ?? (i + 1)}</span>${frameArt(frame.id)}<strong>${frame.name}</strong>
       </button>`).join('')}</div>
       <div class="rack-readout" role="status" aria-atomic="true"></div>`;
     this.buttons = [...panel.querySelectorAll('button')];
@@ -56,8 +57,8 @@ export class FrameRack {
     const { damage, rpm } = frameStats(codex, selected.id);
     const mod = equippedMod(codex, selected.id);
     const modTag = mod ? ` · ◆ ${mod.name}` : '';
-    const hint = preview ? '1–8 / wheel · release to fit' : input === 'touch' ? 'Tap to fit'
-      : input === 'pad' ? 'Aim + ← / →' : 'Hold ] + 1–8';
+    const hint = preview ? '1–= / wheel · release to fit' : input === 'touch' ? 'Tap to fit'
+      : input === 'pad' ? 'Aim + ← / →' : 'Hold ] + 1–=';
     this.readout.innerHTML = frameUnlocked(codex, selected.id)
       ? `<b>${selected.name}</b><em>${selected.element}</em><span>${TRAITS[selected.id] ?? selected.type}${modTag}</span>
         <small>${damage * selected.pellets} DMG · ${rpm} RPM</small><i>${hint}</i>`

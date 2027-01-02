@@ -5,6 +5,54 @@ import { computeSkillMods } from './skills.js';
 import { equippedCyberwareIds } from './cyberware.js';
 import { BLASTER_DAMAGE } from './inventory.js';
 
+export const FRAME_KEYS = Object.freeze(['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=']);
+export const FRAME_KEY_CODES = Object.freeze([
+  'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6',
+  'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal',
+]);
+
+// Borderlands 4-inspired Manufacturer / Foundry Mastery Traits shared across
+// runtime combat (gear.js), Armory inspection cards (packView.js), and tests.
+export const FOUNDRY_TRAITS = Object.freeze({
+  'KESTREL PRECISION': Object.freeze({
+    id: 'kestrel_precision',
+    foundry: 'KESTREL PRECISION',
+    name: 'Deadeye Telemetry',
+    color: '#96f0ee',
+    short: 'Consecutive crits stack +15% dmg (up to +45%)',
+    desc: 'Back-to-back weakpoint criticals lock Deadeye Telemetry, adding +15% crit damage per streak stack (up to +45%).',
+  }),
+  'AEGIS TACTICAL': Object.freeze({
+    id: 'aegis_tactical',
+    foundry: 'AEGIS TACTICAL',
+    name: 'Barrier Capacitor',
+    color: '#7fffe0',
+    short: 'Aerial/slide/rail hits restore +3 Shield & cut delay',
+    desc: 'Landed hits while airborne, powersliding, or grinding a Sky-Rail restore +3 Suit Shield and accelerate shield recovery.',
+  }),
+  'HELIOS FOUNDRY': Object.freeze({
+    id: 'helios_foundry',
+    foundry: 'HELIOS FOUNDRY',
+    name: 'Thermal Overdrive',
+    color: '#ff9a42',
+    short: '+25% dmg & +20% blast radius above 50% heat',
+    desc: 'Running the receiver hot (≥50% heat) engages Thermal Overdrive: +25% bonus Solar damage and +20% wider blast/nova radius.',
+  }),
+  'CHOIR RELIQUARY': Object.freeze({
+    id: 'choir_reliquary',
+    foundry: 'CHOIR RELIQUARY',
+    name: 'Harmonic Conduit',
+    color: '#d49bff',
+    short: 'Crits & reactions grant +8 RAM & +8% Skill charge',
+    desc: 'Every weakpoint critical hit or elemental reaction feeds +8 Breach Deck RAM and +8% Exo-Suit Action Skill charge.',
+  }),
+});
+
+export function foundryTrait(frameOrId) {
+  const f = typeof frameOrId === 'string' ? FRAMES.find((x) => x.id === frameOrId) : frameOrId;
+  return f?.foundry ? (FOUNDRY_TRAITS[f.foundry] ?? null) : null;
+}
+
 export const FRAMES = [
   {
     id: 'rook', name: 'Rook', type: 'Pulse carbine', tier: 'Field', foundry: 'KESTREL PRECISION', element: 'solar', color: '#ffb559',

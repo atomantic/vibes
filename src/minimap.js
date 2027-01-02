@@ -3,6 +3,7 @@
 import { clamp } from './util.js';
 import { MAP_VIEW, paintReliefCanvas } from './worldMap.js';
 import { prefersReducedMotion } from './bootUi.js';
+import { PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES } from './worldData.js';
 
 export const MINIMAP_SIZE = 168;
 export const MINIMAP_MODES = Object.freeze(['recon', 'tactical', 'off']);
@@ -395,7 +396,8 @@ export class TacticalMinimap {
   _frameSignature(frame, radius, reducedMotion) {
     const {
       player, yaw, rover, speeder, shuttle, wingman,
-      encounters, wardens, baseItems, worldEvent, pinnedTarget, now = 0,
+      encounters, wardens, patrols, operationPerimeter, dispatchTarget,
+      baseItems, worldEvent, pinnedTarget, now = 0,
     } = frame;
     let hasPulse = false;
     let sig = `${Math.round(player.x * 2)},${Math.round(player.z * 2)},${Math.round((yaw || 0) * 60)},${radius}`;
@@ -404,6 +406,21 @@ export class TacticalMinimap {
     if (shuttle && shuttle.y < 300) sig += `|sh:${Math.round(shuttle.x)},${Math.round(shuttle.z)}`;
     if (wingman?.active && wingman.pos) sig += `|wm:${Math.round(wingman.pos.x)},${Math.round(wingman.pos.z)}`;
     if (pinnedTarget) sig += `|pn:${pinnedTarget.id || ''}:${Math.round(pinnedTarget.x)},${Math.round(pinnedTarget.z)}`;
+    if (operationPerimeter && Number.isFinite(operationPerimeter.x)) {
+      sig += `|op:${Math.round(operationPerimeter.x)},${Math.round(operationPerimeter.z)},${Math.round(operationPerimeter.radius || 28)}`;
+    }
+    if (dispatchTarget && Number.isFinite(dispatchTarget.x)) {
+      hasPulse = true;
+      sig += `|dp:${Math.round(dispatchTarget.x)},${Math.round(dispatchTarget.z)}`;
+    }
+    if (patrols?.length) {
+      sig += '|pt:';
+      for (let i = 0; i < patrols.length; i++) {
+        const pt = patrols[i];
+        if (!pt || !Number.isFinite(pt.x)) continue;
+        sig += `${pt.id}:${Math.round(pt.x)},${Math.round(pt.z)},${Math.round(pt.coneX || 0)},${Math.round(pt.coneZ || 0)},${pt.state};`;
+      }
+    }
     if (worldEvent?.pos) {
       hasPulse = true;
       sig += `|ev:${worldEvent.kind}:${Math.round(worldEvent.pos.x)},${Math.round(worldEvent.pos.z)}`;
@@ -414,8 +431,9 @@ export class TacticalMinimap {
         const f = encounters.foes[i];
         if (!f || f.dead || !f.pos) continue;
         const ch = f.charge > 0 ? 1 : 0;
+        const hj = (f.hijackT || 0) > 0 ? 1 : 0;
         if (ch) hasPulse = true;
-        sig += `${Math.round(f.pos.x)},${Math.round(f.pos.z)},${ch};`;
+        sig += `${Math.round(f.pos.x)},${Math.round(f.pos.z)},${ch}${hj};`;
       }
     }
     if (encounters?.barrels?.length) {
@@ -479,7 +497,8 @@ export class TacticalMinimap {
 
     const {
       player, yaw = 0, rover, speeder, shuttle, wingman,
-      encounters, wardens, baseItems, worldEvent, pinnedTarget, now = 0,
+      encounters, wardens, patrols, operationPerimeter, dispatchTarget,
+      baseItems, worldEvent, pinnedTarget, now = 0,
     } = frame;
     const route = this._ensureRoute(player, pinnedTarget);
 
@@ -554,6 +573,45 @@ export class TacticalMinimap {
       g.setLineDash([5, 4]);
       g.lineWidth = 2;
       g.strokeStyle = '#7fffe0';
+      g.stroke();
+      g.restore();
+    }
+
+    // Serath Sky-Rail energy lines
+    if (SKY_RAIL_LINES?.length) {
+      for (let li = 0; li < SKY_RAIL_LINES.length; li++) {
+        const rail = SKY_RAIL_LINES[li];
+        g.save();
+        g.beginPath();
+        for (let ai = 0; ai < rail.anchors.length; ai++) {
+          const [ax, az] = rail.anchors[ai];
+          const pt = projectToRadar(ax, az, player.x, player.z, yaw, radius, radarR);
+          const px = cx + pt.rawX;
+          const py = cy + pt.rawY;
+          if (ai === 0) g.moveTo(px, py);
+          else g.lineTo(px, py);
+        }
+        g.lineWidth = 1.6;
+        g.strokeStyle = rail.color;
+        g.globalAlpha = 0.52;
+        g.stroke();
+        g.restore();
+      }
+    }
+
+    // Active Operation perimeter ring
+    if (operationPerimeter && Number.isFinite(operationPerimeter.x) && Number.isFinite(operationPerimeter.z)) {
+      const p = projectToRadar(operationPerimeter.x, operationPerimeter.z, player.x, player.z, yaw, radius, radarR);
+      const pxPerMeter = radarR / radius;
+      const ringPx = Math.max(6, (operationPerimeter.radius || 28) * pxPerMeter);
+      g.save();
+      g.beginPath();
+      g.arc(cx + p.rawX, cy + p.rawY, ringPx, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(255, 198, 92, 0.14)';
+      g.fill();
+      g.strokeStyle = '#ffd266';
+      g.lineWidth = 1.4;
+      g.setLineDash([4, 3]);
       g.stroke();
       g.restore();
     }
@@ -659,13 +717,77 @@ export class TacticalMinimap {
       }
     }
 
-    // Active Frontier Raiders (pulsing ring when charge > 0)
+    // Phase Rifts, Aether Sky-Islands & First Choir Vault Sanctuaries
+    for (let i = 0; i < PHASE_RIFT_SITES.length; i++) {
+      const rf = PHASE_RIFT_SITES[i];
+      drawDiamond(rf.x, rf.z, 2.5, rf.color, '#17111f', 1.1);
+    }
+    for (let i = 0; i < SKY_ISLAND_SITES.length; i++) {
+      const isl = SKY_ISLAND_SITES[i];
+      drawDiamond(isl.x, isl.z, 3.0, isl.color, '#ffffff', 1.1);
+    }
+    for (let i = 0; i < CHOIR_VAULT_SITES.length; i++) {
+      const cv = CHOIR_VAULT_SITES[i];
+      drawDiamond(cv.x, cv.z, 3.2, cv.color, '#ffe488', 1.2);
+    }
+
+    // Active Spatial Field Dispatch marker
+    if (dispatchTarget && Number.isFinite(dispatchTarget.x) && Number.isFinite(dispatchTarget.z)) {
+      const hit = drawDiamond(dispatchTarget.x, dispatchTarget.z, 3.6, '#7fffe0', '#ffffff', 1.3);
+      if (hit) {
+        g.beginPath();
+        g.arc(hit.px, hit.py, 5.5 + pulse * 3.0, 0, Math.PI * 2);
+        g.strokeStyle = 'rgba(127, 255, 224, 0.65)';
+        g.lineWidth = 1.2;
+        g.stroke();
+      }
+    }
+
+    // Roaming Aerial Sentinel Patrol Drones & Searchlight Cones
+    if (patrols?.length) {
+      const pxPerMeter = radarR / radius;
+      for (let i = 0; i < patrols.length; i++) {
+        const pt = patrols[i];
+        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
+        const dp = projectToRadar(pt.x, pt.z, player.x, player.z, yaw, radius, radarR - 3);
+        if (dp.clamped) continue;
+        const dx = cx + dp.x;
+        const dy = cy + dp.y;
+        const pCol = pt.state === 'alerted' ? '#ff3d54'
+          : pt.state === 'suspicious' ? '#ffba42'
+            : pt.blind ? '#9c7fd4' : '#6ce8ff';
+        if (!pt.blind && Number.isFinite(pt.coneX) && Number.isFinite(pt.coneZ)) {
+          const cp = projectToRadar(pt.coneX, pt.coneZ, player.x, player.z, yaw, radius, radarR);
+          const ccx = cx + cp.rawX;
+          const ccy = cy + cp.rawY;
+          const cr = Math.max(3.5, (pt.coneRadius || 8) * pxPerMeter);
+          const vx = ccx - dx, vy = ccy - dy;
+          const vlen = Math.hypot(vx, vy) || 1;
+          const nx = -vy / vlen, ny = vx / vlen;
+          g.save();
+          g.fillStyle = pt.state === 'alerted' ? 'rgba(255,61,84,0.32)'
+            : pt.state === 'suspicious' ? 'rgba(255,186,66,0.28)'
+              : 'rgba(108,232,255,0.20)';
+          g.beginPath();
+          g.moveTo(dx, dy);
+          g.lineTo(ccx + nx * cr, ccy + ny * cr);
+          g.arc(ccx, ccy, cr, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+          g.closePath();
+          g.fill();
+          g.restore();
+        }
+        drawDot(pt.x, pt.z, 3.0, pCol, '#141024', 1.2);
+      }
+    }
+
+    // Active Frontier Raiders (pulsing ring when charge > 0, magenta when Neural-Hijacked!)
     if (encounters?.foes?.length) {
       for (let i = 0; i < encounters.foes.length; i++) {
         const f = encounters.foes[i];
         if (!f || f.dead || !f.pos) continue;
-        const hit = drawDot(f.pos.x, f.pos.z, 3.3, '#ff4558', '#1e0b14', 1.2);
-        if (hit && f.charge > 0) {
+        const fill = (f.hijackT || 0) > 0 ? '#f29eff' : '#ff4558';
+        const hit = drawDot(f.pos.x, f.pos.z, 3.3, fill, '#1e0b14', 1.2);
+        if (hit && f.charge > 0 && !(f.hijackT > 0)) {
           const ringR = 5.5 + pulse * 4.5;
           g.beginPath();
           g.arc(hit.px, hit.py, ringR, 0, Math.PI * 2);

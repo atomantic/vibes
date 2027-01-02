@@ -212,6 +212,7 @@ src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack 
 src/pilot.js      branching skill inspector, Exo-Suit Cyberware Bay, pilot statistics and level-up feedback with pilot.css
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
 src/cyberware.js  Cyberpunk-inspired 5-slot Exo-Suit Cyberware Implant Bay (Neural, Subdermal, Legs, Tactical Optics & Cyber-Arms)
+src/loadouts.js   Borderlands 4 / Cyberpunk-inspired 3-slot Exo-Suit Loadout Presets (atomic snapshot/swap for Frame, Mod, Ordnance, Action Skill, PIP-1 & Cyberware)
 src/exocraftMods.js  No Man's Sky-inspired craftable Exocraft Tech Module Bay for Rover & Zephyr-9 Hover Speeder
 src/ordnance.js   Borderlands 4-inspired rechargeable Tactical Ordnance Arsenal (Frag, Solar MIRV, Cryo Stasis Dome & Void Seeker Swarm)
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
@@ -221,6 +222,7 @@ src/actionSkills.js  selectable Exo-Suit Action Skills (Solar Supernova, Chrono 
 src/phaseRifts.js  Split-Fiction Harmonic Phase Rift Portals and 5-shard Split-Polarity Cascade Trials on Serath
 src/skyRails.js   Serath Harmonic Sky-Rail Network (3 rideable energy zip-rails with Overdrive, reversal, combat & launch combos)
 src/skyIslands.js  Floating Harmonic Aether Sky-Islands on Serath (3 floating crystal monoliths, Ascension Updraft Columns & summit beacons)
+src/choirVaults.js  First Choir Resonance Vault Sanctuaries on Serath (3 elemental 3-pylon sanctuaries, Choir Key relic & Overcharge Shrines)
 src/bounties.js   dynamic Frontier Bounties & rotating cross-realm Contract Board with streak multipliers
 src/dispatches.js live spatial Field Dispatch radio contract state machine (Escort, Cryo-Core Courier, Erratic Relic Triage)
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets

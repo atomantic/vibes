@@ -343,7 +343,7 @@ export class Wardens {
     w.wait = 1.65 + w.i * 0.8;
     w.locked = false;
     w.surge = w.salvo = w.primed = w.aegisDown = 0;
-    w.burnT = w.burnTick = w.cryoT = w.voidT = 0;
+    w.burnT = w.burnTick = w.cryoT = w.voidT = w.arcT = 0;
     w.spread = w.role.spread;
   }
 
@@ -652,6 +652,7 @@ export class Wardens {
     if ((w.aegisDown || 0) > 0) w.aegisDown = Math.max(0, w.aegisDown - dt);
     if ((w.cryoT || 0) > 0) w.cryoT = Math.max(0, w.cryoT - dt);
     if ((w.voidT || 0) > 0) w.voidT = Math.max(0, w.voidT - dt);
+    if ((w.arcT || 0) > 0) w.arcT = Math.max(0, w.arcT - dt);
     if ((w.burnT || 0) > 0) {
       w.burnT = Math.max(0, w.burnT - dt);
       w.burnTick = (w.burnTick || 0) + dt;

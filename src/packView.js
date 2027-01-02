@@ -1,9 +1,10 @@
 // Field Pack panels. All displayed names, artwork and costs come from local
 // catalogs. Only ids and quantities cross the Codex boundary.
 import {
-  FRAMES, MOD_CHIPS, MOD_BY_ID, frameRecovered, frameUnlocked, equippedFrame, equipFrame,
-  frameStats, modOwned, equippedMod, craftModBlocked, craftMod, fitMod,
+  FRAMES, FRAME_KEYS, MOD_CHIPS, MOD_BY_ID, frameRecovered, frameUnlocked, equippedFrame, equipFrame,
+  frameStats, modOwned, equippedMod, craftModBlocked, craftMod, fitMod, foundryTrait,
 } from './armory.js';
+import { LOADOUT_SLOTS, saveLoadout, applyLoadout, loadoutSummary } from './loadouts.js';
 import {
   ORDNANCE_SPECS, ORDNANCE_BY_ID, ordnanceOwned, equippedOrdnance,
   craftOrdnanceBlocked, craftOrdnance, equipOrdnance,
@@ -276,10 +277,11 @@ function inspection(pack, frame) {
   let hint = frame.source;
   if (!hasGun && frameRecovered(codex, frame.id)) hint = 'Frame recovered. Find the blaster grip.';
   if (active) {
-    hint = `Field swap · <span class="keys-only">Hold [ or ] and press 1–0</span><span class="pad-only">Aim + ← / →</span><span class="kit-touch">Tap FRAME, then a weapon</span>`;
+    hint = `Field swap · <span class="keys-only">Hold [ or ] and press 1–=</span><span class="pad-only">Aim + ← / →</span><span class="kit-touch">Tap FRAME, then a weapon</span>`;
   } else if (owned) {
     hint = `Swap ${fitted.name} → ${frame.name}`;
   }
+  const fTrait = foundryTrait(frame);
   return `<article class="kit-hero" style="--swatch:${frame.color}">
       <div class="kit-blueprint">
         ${plateScenery()}
@@ -292,6 +294,7 @@ function inspection(pack, frame) {
         ${frameArt(frame.id)}
       </div>
       <p>${frame.perk}</p>
+      ${fTrait ? `<div class="kit-foundry-trait" style="--swatch:${fTrait.color}" title="${fTrait.desc}"><b>${fTrait.foundry} · ${fTrait.name}</b><span>${fTrait.short}</span></div>` : ''}
       ${statBars(pack, frame, hasGun && !active && fitted)}
       <div class="kit-equip"><p>${hint}</p>
         ${!hasGun ? locate(pack, 'blaster', 'Track grip') : `<button type="button" class="kit-action" data-equip="${frame.id}" ${!owned || active ? 'disabled' : ''}>${active ? 'Equipped' : owned ? 'Equip' : 'Locked'}</button>`}
@@ -338,6 +341,30 @@ function ordnanceBay(pack) {
   </section>`;
 }
 
+function loadoutBay(pack) {
+  const { codex } = pack;
+  const cards = LOADOUT_SLOTS.map((slot) => {
+    const info = loadoutSummary(codex, slot.id);
+    return `<article class="kit-loadout-card ${info.saved ? 'saved' : ''}" style="--swatch:${info.color}">
+      <div class="kit-mod-copy">
+        <h5>${info.index}. ${info.name} <small>${info.saved ? 'SAVED' : 'ARCHETYPE'}</small></h5>
+        <p>${info.frameName} · ${info.ordnanceName} · ${info.skillName} · PIP ${info.wingmanName} · ${info.cyberCount} Chrome</p>
+      </div>
+      <div class="kit-loadout-actions">
+        <button type="button" class="kit-action" data-apply-loadout="${slot.id}" aria-label="Apply loadout ${info.name}">Load</button>
+        <button type="button" class="kit-action kit-outline" data-save-loadout="${slot.id}" aria-label="Save current build to ${info.name}">Save</button>
+      </div>
+    </article>`;
+  }).join('');
+  return `<section class="kit-loadouts" aria-label="Exo-Suit Loadout Presets">
+    <div class="kit-mods-head">
+      <h4>Exo-Suit Loadout Presets</h4>
+      <small>One-click swap · Frame, Mod, Ordnance, Skill, PIP-1 &amp; Cyberware</small>
+    </div>
+    <div class="kit-loadout-grid">${cards}</div>
+  </section>`;
+}
+
 function armory(pack, selected) {
   const { codex } = pack, fitted = equippedFrame(codex);
   const frame = FRAMES.find((f) => f.id === selected) ?? fitted;
@@ -349,7 +376,7 @@ function armory(pack, selected) {
       : equipped ? `<em>${glyph('check')} Fitted</em>` : '';
     const modDot = mod ? `<i class="kit-mod-dot" style="--mod-swatch:${mod.color}" title="Mod: ${mod.name}" aria-hidden="true"></i>` : '';
     return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f === frame}" tabindex="${f === frame ? 0 : -1}" style="--swatch:${f.color}">
-      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}${modDot}<kbd class="keys-only">${(i + 1) % 10}</kbd></button>`;
+      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}${modDot}<kbd class="keys-only">${FRAME_KEYS[i] ?? (i + 1)}</kbd></button>`;
   }).join('');
   return `<div class="kit-armory">
     <section class="kit-rack">
@@ -357,7 +384,7 @@ function armory(pack, selected) {
       <div class="kit-choices" role="group" aria-label="Inspect blaster frames">${choices}</div>
     </section>
     <div class="kit-inspector" aria-live="polite">${inspection(pack, frame)}</div>
-  </div>${ordnanceBay(pack)}`;
+  </div>${ordnanceBay(pack)}${loadoutBay(pack)}`;
 }
 
 function recipes(pack, tab, deployCtx = null, deploying = null) {
@@ -791,6 +818,25 @@ export class PackView {
       toggleExocraftMod(pack, d.toggleExocraft);
       this.draw();
       body.querySelector(`[data-toggle-exocraft="${d.toggleExocraft}"]`)?.focus({ preventScroll: true });
+    } else if (d.saveLoadout) {
+      if (saveLoadout(pack, d.saveLoadout)) {
+        const info = loadoutSummary(pack.codex, d.saveLoadout);
+        this.notice = { tone: 'info', text: `Saved current Exo-Suit build to Loadout ${info?.index}: ${info?.name}.` };
+        on.loadoutChanged?.('save', info);
+      }
+      this.draw();
+      body.querySelector(`[data-save-loadout="${d.saveLoadout}"]`)?.focus({ preventScroll: true });
+    } else if (d.applyLoadout) {
+      const res = applyLoadout(pack, d.applyLoadout);
+      if (res.ok) {
+        const note = res.skipped.length
+          ? `Loaded ${res.name} (${res.applied.length} equipped · ${res.skipped.length} locked).`
+          : `Loaded ${res.name} (${res.applied.length} systems synced).`;
+        this.notice = { tone: 'info', text: note };
+        on.loadoutChanged?.('apply', res);
+      }
+      this.draw();
+      body.querySelector(`[data-apply-loadout="${d.applyLoadout}"]`)?.focus({ preventScroll: true });
     } else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 

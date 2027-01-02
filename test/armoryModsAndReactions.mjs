@@ -186,7 +186,7 @@ const setupWardens = () => {
   assert.ok(wB.hp < wBHp0, 'Thermal Shock splashes nearby Warden');
   assert.ok(jackal.hp < jackalHp0, 'Thermal Shock splashes nearby Frontier Raider');
   assert.ok(styles.some(([t]) => t === 'THERMAL SHOCK'), 'Thermal Shock callout fires');
-  assert.ok(cues.includes('elementalReaction'), 'elementalReaction cue fires');
+  assert.ok(cues.includes('reactionThermal'), 'reactionThermal cue fires');
 
   // Superconduct: Ibis (Arc) on Cryo-chilled target chains lightning, interrupts & bleeds heat
   setupWardens();
@@ -331,6 +331,7 @@ const setupWardens = () => {
   f0.hp = f0.maxHp = 200;
   f1.hp = f1.maxHp = 200;
   f0.primed = f1.primed = 0;
+  f0.arcT = f1.arcT = 0;
   f1.pos.set(4, 0, -8);
   equipFrame(pack, 'afterglow');
   gear._strikeRaider({ frame: gear.frame, eff: effectiveFrame(codex, 'afterglow'), mod: null, damage: 30 }, f0, false, gear._dir, f0.pos);

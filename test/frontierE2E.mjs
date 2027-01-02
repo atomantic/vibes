@@ -499,6 +499,41 @@ export function flyFrontier() {
       JSON.stringify({ hadIslands, aetherRelicLit, mythicGlacier, mythicEclipse, exocraftBayShown, exocraftCrafted, echoWired }),
     );
 
+    // Harmonic Overdrive live E2E: First Choir Resonance Vault Sanctuaries + 11th Choir Key Relic,
+    // Exo-Suit Loadout Presets & Foundry Trait in Armory DOM, 5 Netrunner Breach Protocols & Anomaly Harmonic Beacon
+    const vaults = a.choirVaults;
+    const hadVaults = Boolean(vaults?.vaults?.length === 3 && vaults?.obstacles?.length === 12);
+    if (hadVaults) {
+      vaults.unseal('vault-embers');
+      codex.recordChoirVault('vault-embers');
+      a.trophies?.sync(codex);
+    }
+    const choirRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'choirVault' && s.unlocked));
+    const breachDeckObj = a.breachDeck;
+    const breachHijackOk = Boolean(breachDeckObj?.select?.('neural_hijack') && breachDeckObj.selected?.id === 'neural_hijack');
+    const breachPingOk = Boolean(breachDeckObj?.select?.('choir_ping') && breachDeckObj.selected?.id === 'choir_ping');
+    breachDeckObj?.select?.('short_circuit');
+    const hadAnomalyBeacon = Boolean(anomalyObj?.beacon);
+    if (hadAnomalyBeacon && !anomalyObj.beaconClaimed) {
+      anomalyObj.update(0.1, 4.0, anomalyObj.beacon.pos.clone());
+    }
+    const beaconClaimed = Boolean(anomalyObj?.beaconClaimed);
+    tap(12);
+    document.querySelector('#packBody [data-pack-tab="armory"]')?.click();
+    const foundryTraitShown = Boolean(document.querySelector('#packBody .kit-foundry-trait'));
+    const loadoutBayShown = Boolean(document.querySelector('#packBody .kit-loadouts'));
+    document.querySelector('#packBody [data-save-loadout="slot1"]')?.click();
+    const loadoutSaved = Boolean(codex.loadouts?.slot1?.frame);
+    document.querySelector('#packBody [data-apply-loadout="slot2"]')?.click();
+    const loadoutSwapped = codex.actionSkill === 'singularity' && codex.wingmanMode === 'echo';
+    document.querySelector('#packBody [data-apply-loadout="slot1"]')?.click();
+    tap(1);
+    check(
+      'Harmonic Overdrive wires Choir Vaults, 11th Choir Key Relic, Loadout Presets, Foundry Traits, 5 Breach Protocols & Harmonic Beacon',
+      hadVaults && choirRelicLit && breachHijackOk && breachPingOk && hadAnomalyBeacon && beaconClaimed && foundryTraitShown && loadoutBayShown && loadoutSaved && loadoutSwapped,
+      JSON.stringify({ hadVaults, choirRelicLit, breachHijackOk, breachPingOk, hadAnomalyBeacon, beaconClaimed, foundryTraitShown, loadoutBayShown, loadoutSaved, loadoutSwapped }),
+    );
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

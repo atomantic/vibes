@@ -518,6 +518,8 @@ export class Sound {
     this.combatHum = null; // { gain, intensity, boss } from the last update()
     this.stormHum = null; // { gain, intensity, sheltered } from the last update()
     this.speederHum = null; // { gain, speed, boosting, drifting } from the last update()
+    this._dilationFilter = null;
+    this.dilationHz = 22000;
     this._combatStep = 0;
     this._combatNextAt = 0;
     this._orbitPingTimer = 24; // seconds until the next sparse distant relay echo
@@ -619,6 +621,10 @@ export class Sound {
     try {
       const ctx = new Ctx({ latencyHint: 'interactive' });
       const master = ctx.createGain();
+      const dilationFilter = ctx.createBiquadFilter();
+      dilationFilter.type = 'lowpass';
+      dilationFilter.frequency.value = 22000;
+      dilationFilter.Q.value = 0.85;
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.value = -14;
       compressor.knee.value = 18;
@@ -626,11 +632,14 @@ export class Sound {
       compressor.attack.value = 0.005;
       compressor.release.value = 0.15;
       master.gain.value = this.muted ? 0 : this.volume;
-      master.connect(compressor);
+      master.connect(dilationFilter);
+      dilationFilter.connect(compressor);
       compressor.connect(ctx.destination);
 
       this.ctx = ctx;
       this.master = master;
+      this._dilationFilter = dilationFilter;
+      this.dilationHz = 22000;
       this.mix = { music: ctx.createGain(), effects: ctx.createGain(), ambience: ctx.createGain() };
       for (const bus of Object.values(this.mix)) bus.connect(master);
       this.soundscape = new Soundscape(ctx, this.mix);
@@ -1773,6 +1782,15 @@ export class Sound {
           this.speederHum = null;
         }
       }
+    }
+
+    // Cyberpunk Time-Dilation master low-pass muffle during Sandevistan / Kerenzikov reflex slow-mo
+    if (this._dilationFilter) {
+      const rf = isPaused ? 0 : clamp(reflex || 0, 0, 1);
+      const targetHz = rf > 0.02 ? Math.round(22000 * Math.pow(950 / 22000, rf)) : 22000;
+      this.dilationHz = targetHz;
+      this._setTarget(this._dilationFilter.frequency, targetHz, now, rf > 0.02 ? 0.08 : 0.14);
+      this._setTarget(this._dilationFilter.Q, 0.85 + rf * 1.4, now, 0.1);
     }
 
     // Let the crystal synth and the Leviathan's own score have the stage.

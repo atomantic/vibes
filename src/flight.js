@@ -122,6 +122,9 @@ export const TWISTS = {
   aether: { name: 'Aether', kit: 'aethers', weight: .35, group: 'wind',
     tip: 'Ride rising sky-island plumes high to build Aether Glide.',
     blurb: 'Floating sky-island plumes lift the kite on alternating updrafts — soaring above +1.5 m charges Aether Glide (+26% pace and +14% wider rings), while sinking low vents the charge.' },
+  resonance: { name: 'Resonance', kit: 'resonators', weight: .35, group: 'pace',
+    tip: 'Clean gates pulse pace & crisp stick; 3-chain chord boosts.',
+    blurb: 'Every clean gate strikes a decaying harmonic tempo pulse (+28% peak pace & sharper stick); every 3rd consecutive ring fires a Choir Chord (+0.25 boost & +14% wider ring), while a miss briefly damps speed.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1972,6 +1975,16 @@ export const COURSES = [
     [-11,4], [-8,-1], [0,-3], [8,1], [4,5], [0,3],
   ],
   look: { tint: 'hue-rotate(24deg) saturate(1.18) brightness(1.06)', fog: 0x8cc2e0, canyon: { rock: 0x3b4d6e, cap: 0xffe29a, dark: 0x1a243d, light: 0xfff4d6, crystal: 0x7ce8ff, water: 0x2c4a6b, streak: 0xffe9b5 } } },
+  // Choir Harmonics: rare Easy-tier melodic run (56 m/s, 10.2 m rings, 106 m spacing)
+  // built around the Resonance twist — chain clean rings for decaying harmonic pace
+  // surges, sharper stick response, and every-3rd-gate Choir Chord boost refills.
+  { name: 'Choir Harmonics', twist: 'resonance', speed: 56, radius: 10.2, spacing: 106, medals: targets(21.2, 29.0, 36.0), points: [
+    [0,0],
+    [-6,2], [-11,5], [-4,7], [5,5], [12,2], [11,-3],
+    [4,-5], [-4,-3], [-11,1], [-9,6], [-1,8], [8,6],
+    [12,1], [7,-4], [-2,-5], [-9,-1], [-4,3], [0,1],
+  ],
+  look: { tint: 'hue-rotate(-28deg) saturate(1.26) brightness(1.02)', fog: 0x4b3b75, canyon: { rock: 0x342856, cap: 0xffd27a, dark: 0x18122b, light: 0xfff0c8, crystal: 0x7fffe0, water: 0x261d42, streak: 0x9ef6ff } } },
 ];
 
 // Slipstream: hugging the upcoming gate's centerline builds a wake (0..1) that
@@ -2038,6 +2051,20 @@ export const aetherWindAt = (d, seed = 0) => ({
 });
 export const aetherRideAt = (level) => AETHER.floor + (AETHER.peak - AETHER.floor) * clamp(level, 0, 1);
 export const aetherRadius = (course, level) => course.radius * (1 + AETHER.ringGain * clamp(level, 0, 1));
+
+// Resonance: clean gates trigger a decaying harmonic tempo pulse (+28% peak pace
+// and sharper stick response); every 3rd consecutive ring strikes a Choir Chord
+// (+0.25 boost refill & +14% wider next ring), while a miss damps pace briefly.
+export const RESONANCE = {
+  peak: .28, decay: .38, missFloor: .86, missHold: 1.5,
+  chordEvery: 3, chordBoost: .25, chordRadius: .14, crispInertia: 14,
+};
+export const resonanceRideAt = (level, broke = 0) => (
+  broke > 0 ? RESONANCE.missFloor : 1 + RESONANCE.peak * clamp(level, 0, 1)
+);
+export const resonanceRadius = (course, chordReady) => (
+  course.radius * (chordReady ? 1 + RESONANCE.chordRadius : 1)
+);
 
 // One palette per course, read from each course's own `look`, so a palette can
 // never slide onto a neighbouring course when courses are reordered.
@@ -2260,6 +2287,32 @@ const TWIST_BEHAVIOR = {
     liveRadius: f => aetherRadius(f.course, f.aether),
     onMiss(f) { f.aether = 0; },
   },
+  // Resonance: decaying harmonic pace pulse on clean passes, sharper stick feel,
+  // and every-3rd-gate Choir Chord boost refill + expanded catch ring.
+  resonance: {
+    tick(f, dt) {
+      if (f.resonance > 0) f.resonance = Math.max(0, f.resonance - RESONANCE.decay * dt);
+      if (f.resonanceBroke > 0) f.resonanceBroke = Math.max(0, f.resonanceBroke - dt);
+    },
+    ride: f => resonanceRideAt(f.resonance, f.resonanceBroke),
+    inertia: f => (f.resonance > 0.2 ? RESONANCE.crispInertia : 10),
+    liveRadius: f => resonanceRadius(f.course, f.resonanceChord),
+    onPass(f, perfect) {
+      f.resonanceBroke = 0;
+      f.resonance = clamp(f.resonance + (perfect ? 0.58 : 0.44), 0, 1);
+      f.resonanceChord = false;
+      if (f.chain > 0 && f.chain % RESONANCE.chordEvery === 0) {
+        f.resonanceChord = true;
+        f.chords++;
+        f.charge = Math.min(1, f.charge + RESONANCE.chordBoost);
+      }
+    },
+    onMiss(f) {
+      f.resonance = 0;
+      f.resonanceChord = false;
+      f.resonanceBroke = RESONANCE.missHold;
+    },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2286,6 +2339,10 @@ export class Flight {
     this.slip = 0;
     this.prism = 0;
     this.aether = 0;
+    this.resonance = 0;
+    this.resonanceBroke = 0;
+    this.resonanceChord = false;
+    this.chords = 0;
     this.speed = this.course.speed;
     this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = 0;
     this.missed = [];

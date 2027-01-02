@@ -383,6 +383,9 @@ export class FrontierEncounters {
         burnTick: 0,
         primed: 0,
         voidT: 0,
+        arcT: 0,
+        hijackT: 0,
+        hijackCool: 0,
       });
     }
 
@@ -539,6 +542,9 @@ export class FrontierEncounters {
         burnTick: 0,
         primed: 0,
         voidT: 0,
+        arcT: 0,
+        hijackT: 0,
+        hijackCool: 0,
       });
     }
     // Place 2 tactical barrels per operation wave for elemental counterplay.
@@ -877,6 +883,51 @@ export class FrontierEncounters {
     return hits;
   }
 
+  // Cyberpunk Neural Hijack AI: a corrupted Raider ignores the player and
+  // turns aggressively against the nearest living squadmate within 28 m.
+  _huntRogue(f, dt) {
+    if (f.stagger > 0) {
+      f.stagger = Math.max(0, f.stagger - dt);
+      f.vel.multiplyScalar(Math.max(0, 1 - 6 * dt));
+      return;
+    }
+    let prey = null;
+    let bestD = 28;
+    for (const other of this.foes) {
+      if (other === f || other.dead) continue;
+      const d = other.pos.distanceTo(f.pos);
+      if (d < bestD) { bestD = d; prey = other; }
+    }
+    if (!prey) {
+      f.vel.multiplyScalar(Math.max(0, 1 - 6 * dt));
+      return;
+    }
+    const dx = prey.pos.x - f.pos.x;
+    const dz = prey.pos.z - f.pos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    f.yaw = Math.atan2(dx, dz);
+    const desired = f.type === 'goliath' ? 9 : 3.2;
+    if (dist > desired) {
+      const spd = f.spec.speed * 0.9;
+      f.vel.x = (dx / dist) * spd;
+      f.vel.z = (dz / dist) * spd;
+      f.pos.x += f.vel.x * dt;
+      f.pos.z += f.vel.z * dt;
+      f.pos.y = this.ground(f.pos.x, f.pos.z);
+      f.stride += dt * spd * 1.4;
+    } else {
+      f.vel.set(0, 0, 0);
+    }
+    f.hijackCool = Math.max(0, (f.hijackCool || 0) - dt);
+    if (f.hijackCool <= 0 && dist <= (f.type === 'goliath' ? 24 : 10)) {
+      f.hijackCool = f.type === 'goliath' ? 1.1 : 0.95;
+      const dmg = Math.max(18, Math.round(f.spec.damage * 1.8));
+      const dealt = this.damage(prey, dmg, { crit: false, element: 'void' });
+      this._pulse(prey.pos, 1.8, 0xf29eff);
+      this.onEvent?.('hijackStrike', { attacker: f, target: prey, damage: dealt, pos: prey.pos.clone() });
+    }
+  }
+
   _checkWaveClear() {
     if (this.active && !this.foes.some((f) => !f.dead)) {
       this.active = false;
@@ -913,8 +964,8 @@ export class FrontierEncounters {
   // Stay with the first attacker through its tell. Hysteresis at the
   // frustum edge keeps head bob from repeatedly changing the live region.
   _threatLabel(camera) {
-    if (!this._threat?.charge || this._threat.dead) {
-      this._threat = this.foes.find((f) => !f.dead && f.charge > 0);
+    if (!this._threat?.charge || this._threat.dead || (this._threat.hijackT || 0) > 0) {
+      this._threat = this.foes.find((f) => !f.dead && f.charge > 0 && (f.hijackT || 0) <= 0);
       this._bearing = '';
     }
     if (!this._threat) return null;
@@ -1313,6 +1364,8 @@ export class FrontierEncounters {
       if (f.cryoT > 0) f.cryoT = Math.max(0, f.cryoT - dt);
       if (f.primed > 0) f.primed = Math.max(0, f.primed - dt);
       if (f.voidT > 0) f.voidT = Math.max(0, f.voidT - dt);
+      if (f.arcT > 0) f.arcT = Math.max(0, f.arcT - dt);
+      if (f.hijackT > 0) f.hijackT = Math.max(0, f.hijackT - dt);
       if (f.burnT > 0) {
         f.burnT = Math.max(0, f.burnT - dt);
         f.burnTick += dt;
@@ -1322,7 +1375,10 @@ export class FrontierEncounters {
           if (f.dead) continue;
         }
       }
-      if (exposed) {
+      if (f.hijackT > 0) {
+        f.charge = f.lunge = 0;
+        this._huntRogue(f, dt);
+      } else if (exposed) {
         if (this._canSeeHard(f, anchor)) anyHardLOS = true;
         if (!flusher && (f.type === 'goliath' || f.elite) && f.stagger <= 0) flusher = f;
         this._hunt(f, dt, anchor);
@@ -1532,7 +1588,7 @@ export class FrontierEncounters {
       this._v.copy(f.pos).y += f.lift;
       this._m.compose(this._v, this._q, this._s.setScalar(sc));
       body.setMatrixAt(body.count, this._m);
-      this._c.setHex(f.cryoT > 0 ? 0x91fcff : f.burnT > 0 ? 0xffbb85 : (f.voidT > 0 || f.primed > 0) ? 0xe0b8ff : 0xffffff);
+      this._c.setHex(f.hijackT > 0 ? 0xf29eff : f.cryoT > 0 ? 0x91fcff : f.burnT > 0 ? 0xffbb85 : (f.voidT > 0 || f.primed > 0) ? 0xe0b8ff : 0xffffff);
       if (f.flash > 0 && !this.reducedMotion) this._c.multiplyScalar(1.65);
       body.setColorAt(body.count++, this._c);
       const eyeWorld = this.eye(f, this._start);
@@ -1540,14 +1596,15 @@ export class FrontierEncounters {
         const sil = this.silhouettes[f.type];
         sil.setMatrixAt(sil.count++, this._m);
       }
-      const r = sc * f.spec.eyeR * (1 + 0.19 * f.charge + (f.primed > 0 && !this.reducedMotion ? Math.sin(t * 14) * 0.12 : 0));
+      const r = sc * f.spec.eyeR * (1 + 0.19 * f.charge + ((f.primed > 0 || f.hijackT > 0) && !this.reducedMotion ? Math.sin(t * 14) * 0.12 : 0));
       this._m.compose(eyeWorld, this._q, this._s.setScalar(r));
       this.coreMesh.setMatrixAt(this.coreMesh.count, this._m);
       this._c.setHex(
-        this._sheltered || f.stagger > 0 ? 0x705064
-          : f.charge > 0 ? 0xff3543
-            : f.primed > 0 && Math.sin(t * 14) > 0 ? 0x8ef4ff
-              : f.spec.coreColor,
+        f.hijackT > 0 ? (Math.sin(t * 18) > 0 ? 0xf29eff : 0x7ef6ff)
+          : this._sheltered || f.stagger > 0 ? 0x705064
+            : f.charge > 0 ? 0xff3543
+              : f.primed > 0 && Math.sin(t * 14) > 0 ? 0x8ef4ff
+                : f.spec.coreColor,
       );
       this.coreMesh.setColorAt(this.coreMesh.count++, this._c);
       if (f.charge > 0) this._warning(f);

@@ -31,6 +31,8 @@ export { ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkil
 export { PhaseRiftSystem, PHASE_RIFT_SITES, RIFT_REWARD } from './phaseRifts.js';
 export { SkyRailNetwork, SKY_RAIL_LINES } from './skyRails.js';
 export { SkyIslandNetwork, SKY_ISLAND_SITES } from './skyIslands.js';
+export { ChoirVaultNetwork, CHOIR_VAULT_SITES } from './choirVaults.js';
+export { LOADOUT_SLOTS, saveLoadout, applyLoadout, loadoutSummary } from './loadouts.js';
 export {
   EXOCRAFT_MODS, EXOCRAFT_MOD_BY_ID, computeExocraftMods, craftExocraftMod, toggleExocraftMod,
 } from './exocraftMods.js';

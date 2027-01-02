@@ -75,7 +75,7 @@ const resetRange = (d = 8) => {
     w.hp = 500;
     w.dead = 0;
     w.charge = w.primed = 0;
-    w.cryoT = w.burnT = w.burnTick = w.voidT = 0;
+    w.cryoT = w.burnT = w.burnTick = w.voidT = w.arcT = 0;
     w.yaw = Math.PI;
   }
   a.pos.set(0, 4, -d);

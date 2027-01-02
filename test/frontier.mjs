@@ -6,7 +6,7 @@ registerThreeLoader();
 
 const THREE = await import('three');
 const { FrontierWonders } = await import('../src/geysers.js');
-const { GEYSER_SITES, PHASE_RIFT_SITES, SKY_RAIL_PYLON_EXCLUSIONS, SKY_ISLAND_EXCLUSIONS, FRONTIER_EXCLUSIONS } = await import('../src/worldData.js');
+const { GEYSER_SITES, PHASE_RIFT_SITES, SKY_RAIL_PYLON_EXCLUSIONS, SKY_ISLAND_EXCLUSIONS, CHOIR_VAULT_EXCLUSIONS, FRONTIER_EXCLUSIONS } = await import('../src/worldData.js');
 const { buildSpace } = await import('../src/space.js');
 const { TrophyPedestal, TROPHY_SPECS } = await import('../src/trophies.js');
 const { SerathBiomes } = await import('../src/biomes.js');
@@ -24,7 +24,7 @@ const mats = {
   const scene = new THREE.Scene();
   const fw = new FrontierWonders(scene, { mats, ground: () => 0 });
   assert.equal(fw.geysers.length, GEYSER_SITES.length);
-  assert.equal(FRONTIER_EXCLUSIONS.length, GEYSER_SITES.length + 2 + PHASE_RIFT_SITES.length + SKY_RAIL_PYLON_EXCLUSIONS.length + SKY_ISLAND_EXCLUSIONS.length);
+  assert.equal(FRONTIER_EXCLUSIONS.length, GEYSER_SITES.length + 2 + PHASE_RIFT_SITES.length + SKY_RAIL_PYLON_EXCLUSIONS.length + SKY_ISLAND_EXCLUSIONS.length + CHOIR_VAULT_EXCLUSIONS.length);
   assert.equal(fw.obstacles.length, 8, 'monolith dais + observatory pedestal & 6 dome ribs');
   assert.ok(fw.obstacles.every((o) => Number.isFinite(o.y0) && Number.isFinite(o.y1)));
 

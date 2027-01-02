@@ -5,9 +5,10 @@ import { readOrdnance } from './ordnance.js';
 import { readExocraftMods } from './exocraftMods.js';
 import { readShipArmory } from './ships.js';
 import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
+import { readLoadouts, LOADOUT_SLOT_IDS } from './loadouts.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
-import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES } from './worldData.js';
+import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
@@ -207,6 +208,13 @@ export const CREW_LOGS = {
     title: 'Stone Held by Song',
     body: 'Three inverted crystal-basalt sanctuaries float thirty metres above Serath’s plains, anchored by rising harmonic updraft columns. Each summit beacon harmonizes the upper sky directly into the Kestrel carrier chord.',
   },
+  choirVault: {
+    id: 'choirVault',
+    author: 'First Choir Vault Archive',
+    role: 'Resonance Vault Sanctuaries · Serath Frontier',
+    title: 'Three Locks, One Chord',
+    body: 'Three ancient open-air Reliquary Vaults rest along Serath’s outer ridges, each sealed behind three elemental lock pylons. Breaking the resonance locks awakens the central spire into an overcharge shrine and fast-travel anchor.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -289,6 +297,8 @@ export const MILESTONES = {
   skyRail: { title: 'Rail Rider', desc: 'Traversed a Serath Harmonic Sky-Rail line across the frontier.' },
   aetherWalker: { title: 'Aether Climber', desc: 'Ascended a Floating Aether Sky-Island and claimed its summit beacon.' },
   aetherMaster: { title: 'Sky Sanctuary Sovereign', desc: 'Harmonized all three Floating Aether Sky-Island beacons across Serath.' },
+  choirVault: { title: 'Choir Vault Breaker', desc: 'Cracked all three harmonic lock pylons and unsealed a First Choir Vault Sanctuary.' },
+  vaultMaster: { title: 'Reliquary Sovereign', desc: 'Unsealed all three First Choir Resonance Vault Sanctuaries across Serath.' },
   cyberVanguard: { title: 'Chromed Vanguard', desc: 'Installed Cyberware implants across Exo-Suit anatomical slots.' },
   cavity: { title: 'Piezo Cavity', desc: 'Listened at the deep-mantle piezo cavity beneath Kestrel basin — the twilight answered.' },
   lens: { title: 'Meridian Lens', desc: 'Aligned the Meridian Lens on the ridge and surveyed the frontier — every landmark answered the survey.' },
@@ -328,7 +338,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
 ];
 
 export class Codex {
@@ -381,6 +391,7 @@ export class Codex {
     this.exocraftMods = readExocraftMods();
     this.shipArmory = readShipArmory();
     this.cyberware = readCyberware();
+    this.loadouts = readLoadouts();
     this.wingmanMode = null;
     this.actionSkill = null;
     this.bounties = readBounties();
@@ -800,6 +811,7 @@ export class Codex {
     this.exocraftMods = readExocraftMods(d.exocraftMods);
     this.shipArmory = readShipArmory(d.shipArmory);
     this.cyberware = readCyberware(d.cyberware);
+    this.loadouts = readLoadouts(d.loadouts);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
       this.wingmanMode = d.wingmanMode;
     }
@@ -817,6 +829,10 @@ export class Codex {
     if (Array.isArray(d.skyIslands)) {
       const validIslandIds = new Set(SKY_ISLAND_SITES.map((s) => s.id));
       for (const id of d.skyIslands) if (validIslandIds.has(id)) this.skyIslands.add(id);
+    }
+    if (Array.isArray(d.choirVaults)) {
+      const validVaultIds = new Set(CHOIR_VAULT_SITES.map((s) => s.id));
+      for (const id of d.choirVaults) if (validVaultIds.has(id)) this.choirVaults.add(id);
     }
     this.bounties = readBounties(d.bounties);
     this.operations = readOperations(d.operations);
@@ -865,6 +881,7 @@ export class Codex {
       (Array.isArray(this.cyberware.owned) && this.cyberware.owned.length > 0)
       || (this.cyberware.equipped && Object.values(this.cyberware.equipped).some(Boolean))
     )) return true;
+    if (this.loadouts && Object.keys(this.loadouts).length > 0) return true;
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
     if (this.actionSkill && this.actionSkill !== 'supernova') return true;
     if (this.bounties && (this.bounties.completedCount > 0 || this.bounties.streak > 0 || this.bounties.active?.some((a) => a.progress > 0))) return true;
@@ -914,6 +931,7 @@ export class Codex {
       exocraftMods: this.exocraftMods,
       shipArmory: this.shipArmory,
       cyberware: this.cyberware,
+      loadouts: this.loadouts,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
       ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
       phaseRifts: [...this.phaseRifts],
@@ -921,6 +939,7 @@ export class Codex {
       evaPods: [...this.evaPods],
       skyRails: [...this.skyRails],
       skyIslands: [...this.skyIslands],
+      choirVaults: [...this.choirVaults],
       bounties: this.bounties,
       operations: this.operations,
       dispatches: [...this.dispatches],
@@ -1393,6 +1412,24 @@ export class Codex {
     return added;
   }
 
+  recordChoirVault(vaultId) {
+    const valid = CHOIR_VAULT_SITES.some((s) => s.id === vaultId);
+    if (!valid || this.choirVaults.has(vaultId)) return false;
+    let added = false;
+    this.edit(() => {
+      if (this.choirVaults.has(vaultId)) return false;
+      this.choirVaults.add(vaultId);
+      added = true;
+    });
+    if (added) {
+      this.unlockLog('choirVault');
+      this.unlockMilestone('choirVault');
+      if (this.choirVaults.size >= CHOIR_VAULT_SITES.length) this.unlockMilestone('vaultMaster');
+      this.onChange();
+    }
+    return added;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1418,7 +1455,7 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
 const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
@@ -1534,6 +1571,14 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
           && Object.entries(val.equipped).every(([sk, iv]) => CYBERWARE_SLOT_IDS.includes(sk) && (iv === null || (typeof iv === 'string' && iv.length > 0))));
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "cyberware" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'loadouts') {
+      const valid = Boolean(val) && typeof val === 'object' && !Array.isArray(val)
+        && Object.entries(val).every(([sk, preset]) => LOADOUT_SLOT_IDS.includes(sk)
+          && Boolean(preset) && typeof preset === 'object' && !Array.isArray(preset));
+      if (!valid) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "loadouts" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'wingmanMode') {

@@ -7,7 +7,7 @@ import { traceCover } from './cover.js';
 import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
 import { GEAR, ITEMS } from './inventory.js';
-import { FRAMES, baseDamage, effectiveFrame, equipFrame, equippedFrame, equippedMod, frameUnlocked, recoverFrame } from './armory.js';
+import { FRAMES, FRAME_KEY_CODES, baseDamage, effectiveFrame, equipFrame, equippedFrame, equippedMod, frameUnlocked, recoverFrame } from './armory.js';
 import { equippedOrdnance, cycleOrdnance as cycleOrdnanceSpec, ORDNANCE_BY_ID } from './ordnance.js';
 import { buildFrameModel, buildFieldTool } from './frameModels.js';
 import { FrameRack } from './frameRack.js';
@@ -44,17 +44,20 @@ const VAULT_HOSTILE = new THREE.Color(0xff3d4a), VAULT_CLEARED = new THREE.Color
 const glow = (color, extra = {}) => new THREE.MeshBasicMaterial({ color, fog: false, ...extra });
 const boltFlow = (controls, crit) => crit ? 1 + (controls?.parkourFlow || 0) * 0.08 : 1;
 
-// Pure elemental synergy matrix shared across Vault Wardens and Frontier Raiders.
-// Combining two active elements triggers one of four deterministic reactions.
+// Pure 6-pair elemental alchemy matrix shared across Vault Wardens and Frontier Raiders.
+// Combining any two distinct active elements triggers one of six deterministic reactions.
 export function detectElementalReaction(incomingElement, target) {
   if (!incomingElement || !target) return null;
   const cryo = (target.cryoT || 0) > 0 || target.aura === 'cryo';
   const burn = (target.burnT || 0) > 0 || target.aura === 'solar';
   const voided = (target.voidT || 0) > 0 || target.aura === 'void';
+  const arced = (target.arcT || 0) > 0;
   const primed = (target.primed || 0) > 0;
   if ((incomingElement === 'solar' && cryo) || (incomingElement === 'cryo' && burn)) return 'thermal';
   if (incomingElement === 'arc' && cryo) return 'superconduct';
   if ((incomingElement === 'void' && burn) || (incomingElement === 'solar' && voided)) return 'singularity';
+  if ((incomingElement === 'void' && cryo) || (incomingElement === 'cryo' && voided)) return 'fracture';
+  if ((incomingElement === 'arc' && burn) || (incomingElement === 'solar' && arced)) return 'plasmaArc';
   if (incomingElement === 'arc' && (primed || voided)) return 'overload';
   return null;
 }
@@ -165,8 +168,8 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
-    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, choirVaults = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
+    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, choirVaults, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this._pendingFrame = null;
     this._releaseTrigger = false;
@@ -609,10 +612,11 @@ export class Gear {
   }
 
   pickFrameKey(code, repeat) {
-    if (!this._pendingFrame || !this._frameKeyHeld() || !/^Digit[1-8]$/.test(code)) return false;
+    const idx = FRAME_KEY_CODES.indexOf(code);
+    if (!this._pendingFrame || !this._frameKeyHeld() || idx < 0 || idx >= FRAMES.length) return false;
     this.controls.keys.delete(code); // Digit4 must not engage the visor
     if (repeat) return true;
-    this._pendingFrame = FRAMES[Number(code[5]) - 1];
+    this._pendingFrame = FRAMES[idx];
     this._showRack(this._pendingFrame, 'keys');
     return true;
   }
@@ -1247,10 +1251,14 @@ export class Gear {
       }
     }
 
+    let preCryo = 0;
+    let preBurn = 0;
     if (this.encounters?.foes && !this.encounters._sheltered) {
       for (const f of this.encounters.foes) {
         if (f.dead) continue;
         if (!inMeleeCone(origin, fwd, f.pos, range, coneDeg).hit) continue;
+        preCryo = Math.max(preCryo, f.cryoT || 0);
+        preBurn = Math.max(preBurn, f.burnT || 0);
         const isParry = isParryableLunge(f);
         const dmg = isParry ? Math.round(baseDmg * 1.65) : baseDmg;
         if (isParry) {
@@ -1283,6 +1291,8 @@ export class Gear {
       for (const w of this.wardens.members) {
         if (w.dead) continue;
         if (!inMeleeCone(origin, fwd, w.pos, range, coneDeg).hit) continue;
+        preCryo = Math.max(preCryo, w.cryoT || 0);
+        preBurn = Math.max(preBurn, w.burnT || 0);
         const armEl = arm === 'mantis' ? 'solar' : arm === 'monowire' ? 'void' : null;
         if (arm === 'monowire' && w.boss && this.wardens?.destabilizeAegis?.(w, 4.5)) aegisBroken = true;
         if (armEl) this.triggerBreachReaction?.(w, armEl, true, baseDmg);
@@ -1312,7 +1322,7 @@ export class Gear {
         this.breachDeck.addRam(ramSiphoned);
       }
       if (cw.meleeSpreadStatus && struck.length > 1) {
-        let maxCryo = 0, maxBurn = 0, maxVoid = 0;
+        let maxCryo = preCryo, maxBurn = preBurn, maxVoid = 0;
         for (const s of struck) {
           maxCryo = Math.max(maxCryo, s.entity.cryoT || 0);
           maxBurn = Math.max(maxBurn, s.entity.burnT || 0);
@@ -1458,10 +1468,14 @@ export class Gear {
     return reaction;
   }
 
-  // Resolve one of the 4 Elemental Reaction Combos across Wardens and Raiders.
+  // Resolve one of the 6 Elemental Reaction Combos across Wardens and Raiders.
   _triggerReaction(reaction, origin, primaryTarget, baseDmg, isRaider = false) {
     if (!reaction || !origin) return null;
     this.on?.reaction?.(reaction);
+    if (this.frame?.foundry === 'CHOIR RELIQUARY') {
+      this.breachDeck?.addRam?.(8);
+      this.actionSkills?.addCharge?.(8);
+    }
     const oc = this.overclockMul;
     if (reaction === 'thermal') {
       if (primaryTarget) { primaryTarget.cryoT = 0; primaryTarget.burnT = 0; }
@@ -1498,7 +1512,7 @@ export class Gear {
       this.fx?.reaction?.(origin, 'thermal', radius * 0.25);
       this._shatterTime = 0.4;
       this.ripple?.position.copy(origin);
-      this.sound?.play?.('elementalReaction', { at: origin, ref: 24, gain: 0.94, pitch: 1.0 });
+      this.sound?.play?.('reactionThermal', { at: origin, ref: 24, gain: 0.94, pitch: 1.0 });
       this.on?.haptic?.(0.6, 0.8, 150);
       this.on?.style?.('THERMAL SHOCK', `${hits > 1 ? `${hits} HIT · ` : ''}+${burstDmg} BURST`, 'amber');
       return { reaction, hits, bonus: burstDmg };
@@ -1550,7 +1564,7 @@ export class Gear {
       this.heat = Math.max(0, this.heat - 0.15);
       this._burst(origin, COLORS.beryl, 12);
       this.fx?.reaction?.(origin, 'superconduct', 1.6);
-      this.sound?.play?.('elementalReaction', { at: origin, ref: 24, gain: 0.9, pitch: 1.32 });
+      this.sound?.play?.('reactionSuperconduct', { at: origin, ref: 24, gain: 0.9, pitch: 1.0 });
       this.on?.haptic?.(0.45, 0.65, 125);
       this.on?.style?.('SUPERCONDUCT', chained.length ? `${chained.length} CHAINED · -15% HEAT` : 'DISRUPT · -15% HEAT', 'cyan');
       return { reaction, hits: chained.length, bonus: chainDmg * chained.length };
@@ -1581,7 +1595,7 @@ export class Gear {
           if (f.dead) continue;
           const d = f.pos.distanceTo(origin);
           if (d > radius) continue;
-          if (f !== primaryTarget) this.encounters.pullFoe(f, origin, 5.2, 1.1);
+          if (f !== primaryTarget) this.encounters.pullFoe?.(f, origin, 5.2, 1.1);
           f.primed = 6.0;
           this.encounters.damage(f, dmg, { element: null });
           this.hud?.damagePop?.(dmg, { element: 'void', worldPos: f.pos, camera: this.camera });
@@ -1593,10 +1607,116 @@ export class Gear {
       this.fx?.reaction?.(origin, 'singularity', 2.2);
       this._shatterTime = 0.45;
       this.ripple?.position.copy(origin);
-      this.sound?.play?.('elementalReaction', { at: origin, ref: 26, gain: 0.96, pitch: 0.78 });
+      this.sound?.play?.('reactionSingularity', { at: origin, ref: 26, gain: 0.96, pitch: 1.0 });
       this.on?.haptic?.(0.68, 0.88, 175);
       this.on?.style?.('SINGULARITY', `${hits} PULLED & PRIMED`, 'cyan');
       return { reaction, hits, bonus: dmg * hits };
+    }
+
+    if (reaction === 'fracture') {
+      if (primaryTarget) { primaryTarget.cryoT = 0; primaryTarget.voidT = 0; }
+      const radius = 8.5;
+      const burstDmg = Math.max(18, Math.round(baseDmg * 0.55 * oc));
+      const splashDmg = Math.round(36 * oc);
+      let hits = 0;
+      if (primaryTarget && !primaryTarget.dead) {
+        primaryTarget.stagger = Math.max(primaryTarget.stagger || 0, 2.6);
+        if (primaryTarget.boss) this.wardens?.destabilizeAegis?.(primaryTarget, 4.0);
+        if (isRaider) this.encounters?.damage?.(primaryTarget, burstDmg, { element: null });
+        else this.wardens?.damage?.(primaryTarget, burstDmg, { crit: true });
+        this.hud?.damagePop?.(burstDmg, { crit: true, element: 'cryo', worldPos: origin, camera: this.camera });
+        hits++;
+      }
+      if (this.wardens?.members) {
+        for (const w of this.wardens.members) {
+          if (w.dead || w === primaryTarget || w.pos.distanceTo(origin) > radius) continue;
+          const d = w.pos.distanceTo(origin);
+          if (d > 1.2) {
+            const pull = this._v.subVectors(origin, w.pos).setY(0).normalize();
+            w.pos.addScaledVector(pull, Math.min(d - 1.1, 4.2));
+          }
+          w.stagger = Math.max(w.stagger || 0, 1.4);
+          this.wardens.damage(w, splashDmg, { crit: false });
+          this.hud?.damagePop?.(splashDmg, { element: 'void', worldPos: w.pos, camera: this.camera });
+          hits++;
+        }
+      }
+      if (this.encounters?.foes && !this.encounters._sheltered) {
+        for (const f of this.encounters.foes) {
+          if (f.dead || f === primaryTarget || f.pos.distanceTo(origin) > radius) continue;
+          this.encounters.pullFoe?.(f, origin, 4.2, 1.2);
+          f.stagger = Math.max(f.stagger || 0, 1.8);
+          this.encounters.damage(f, splashDmg, { element: null });
+          this.hud?.damagePop?.(splashDmg, { element: 'void', worldPos: f.pos, camera: this.camera });
+          hits++;
+        }
+      }
+      this.breachDeck?.addRam?.(18);
+      this.actionSkills?.addCharge?.(12);
+      this._burst(origin, COLORS.beryl, 14);
+      this._burst(origin, COLORS.quartz, 14);
+      this.fx?.reaction?.(origin, 'fracture', 2.0);
+      this._shatterTime = 0.42;
+      this.ripple?.position.copy(origin);
+      this.sound?.play?.('reactionFracture', { at: origin, ref: 26, gain: 0.94, pitch: 1.0 });
+      this.on?.haptic?.(0.62, 0.82, 160);
+      this.on?.style?.('FRACTURE ECLIPSE', `${hits} SHATTERED · +18 RAM`, 'cyan');
+      return { reaction, hits, bonus: burstDmg };
+    }
+
+    if (reaction === 'plasmaArc') {
+      if (primaryTarget) { primaryTarget.burnT = 0; primaryTarget.arcT = 0; }
+      const chainDmg = Math.max(20, Math.round(baseDmg * 0.5 * oc));
+      const range = 18;
+      const candidates = [];
+      if (this.wardens?.members) {
+        for (const w of this.wardens.members) {
+          if (!w.dead && w !== primaryTarget) {
+            const d = w.pos.distanceTo(origin);
+            if (d <= range) candidates.push({ target: w, isRaider: false, d });
+          }
+        }
+      }
+      if (this.encounters?.foes && !this.encounters._sheltered) {
+        for (const f of this.encounters.foes) {
+          if (!f.dead && f !== primaryTarget) {
+            const d = f.pos.distanceTo(origin);
+            if (d <= range) candidates.push({ target: f, isRaider: true, d });
+          }
+        }
+      }
+      candidates.sort((a, b) => a.d - b.d);
+      const chained = candidates.slice(0, 2);
+      let hits = 0;
+      if (primaryTarget && !primaryTarget.dead) {
+        if (isRaider) this.encounters?.damage?.(primaryTarget, chainDmg, { element: null });
+        else this.wardens?.damage?.(primaryTarget, chainDmg, { crit: true });
+        this.hud?.damagePop?.(chainDmg, { crit: true, element: 'solar', worldPos: origin, camera: this.camera });
+        hits++;
+      }
+      for (const c of chained) {
+        if (c.isRaider) this.encounters.damage(c.target, chainDmg, { element: null });
+        else this.wardens.damage(c.target, chainDmg, { crit: false });
+        c.target.burnT = Math.max(c.target.burnT || 0, 3.0);
+        this.hud?.damagePop?.(chainDmg, { arc: true, element: 'solar', worldPos: c.target.pos, camera: this.camera });
+        this._burst(c.target.pos, COLORS.sungold, 10);
+        hits++;
+      }
+      if (chained.length && this.arc && this._w) {
+        this._strand(this.arc, origin, chained[0].target.pos, 0.058);
+        this.arc.material.opacity = 0.96;
+        this._arcT = 0.25;
+      }
+      this.heat = Math.max(0, this.heat - 0.2);
+      this._overclockT = Math.max(this._overclockT || 0, 2.5);
+      this._overclockMax = Math.max(this._overclockMax || 3.5, 2.5);
+      this._burst(origin, COLORS.sungold, 14);
+      this._burst(origin, COLORS.beryl, 10);
+      this.fx?.reaction?.(origin, 'plasmaArc', 1.85);
+      this.sound?.play?.('reactionPlasmaArc', { at: origin, ref: 26, gain: 0.94, pitch: 1.0 });
+      this.on?.haptic?.(0.55, 0.75, 145);
+      this.on?.style?.('PLASMA ARC', `${hits} SCORCHED · OVERCLOCK 2.5s`, 'amber');
+      return { reaction, hits, bonus: chainDmg * hits };
     }
 
     if (reaction === 'overload') {
@@ -1606,11 +1726,55 @@ export class Gear {
       }
       this.shield = Math.min(this.shieldMax, this.shield + 20);
       this.fx?.reaction?.(origin, 'overload', 2.5);
-      this.sound?.play?.('elementalReaction', { at: origin, ref: 26, gain: 0.94, pitch: 1.18 });
+      this.sound?.play?.('reactionOverload', { at: origin, ref: 26, gain: 0.94, pitch: 1.0 });
       this._shatter(primaryTarget, { radiusMul: 1.35, dmgMul: 1.25, label: 'RESONANCE OVERLOAD' });
       return { reaction, hits: 1, bonus: 20 };
     }
     return null;
+  }
+
+  // Borderlands 4 Foundry Mastery Trait hooks:
+  // Kestrel Precision -> Deadeye Telemetry stacking crit (+15%/stack up to +45%)
+  // Aegis Tactical    -> Barrier Capacitor (+3 Shield on airborne/slide/rail hit)
+  // Helios Foundry    -> Thermal Overdrive (+25% dmg & +20% blast radius >=50% heat)
+  // Choir Reliquary   -> Harmonic Conduit (+8 RAM & +8% Action Skill on crits/reactions)
+  _foundryCritBonus(shot, target, crit) {
+    if (shot?.frame?.foundry !== 'KESTREL PRECISION') return 0;
+    if (!crit) {
+      this._deadeyeStacks = 0;
+      return 0;
+    }
+    const freshTarget = !target || target !== this._deadeyeTarget || target.hp >= (target.maxHp ?? target.hp);
+    if (this._deadeyeFrame !== shot.frame.id || freshTarget) {
+      this._deadeyeStacks = 0;
+    }
+    const bonus = Math.min(3, this._deadeyeStacks || 0) * 0.15;
+    this._deadeyeFrame = shot.frame.id;
+    this._deadeyeTarget = target;
+    this._deadeyeStacks = Math.min(3, (this._deadeyeStacks || 0) + 1);
+    return bonus;
+  }
+
+  _foundryThermalMul(shot) {
+    if (shot?.frame?.foundry !== 'HELIOS FOUNDRY') return 1;
+    return this.heat >= 0.5 ? 1.25 : 1;
+  }
+
+  _applyFoundryOnHit(shot, crit) {
+    const foundry = shot?.frame?.foundry;
+    if (!foundry) return;
+    if (foundry === 'AEGIS TACTICAL' && !shot.aegisFired) {
+      const mobile = this.controls?.grounded === false || Boolean(this.controls?.sliding) || Boolean(this.controls?.railRiding);
+      if (mobile) {
+        shot.aegisFired = true;
+        this.shield = Math.min(this.shieldMax, this.shield + 3);
+        this.sinceHit = Math.max(this.sinceHit, (this.sinceHit || 0) + 0.6);
+      }
+    } else if (foundry === 'CHOIR RELIQUARY' && crit && !shot.choirConduitFired) {
+      shot.choirConduitFired = true;
+      this.breachDeck?.addRam?.(8);
+      this.actionSkills?.addCharge?.(8);
+    }
   }
 
   // Apply equipped Mod Chip on-hit perks (Vampiric Coil, Cryo Resonator, Volatile Payload).
@@ -2336,6 +2500,8 @@ export class Gear {
           hp: Math.ceil(f.hp), maxHp: f.maxHp, state: 'hostile',
           core: raid.crit, charging: f.charge > 0, stagger: f.stagger > 0,
           primed: (f.primed ?? 0) > 0, elite: f.elite || null,
+          burn: (f.burnT ?? 0) > 0, cryo: (f.cryoT ?? 0) > 0, voided: (f.voidT ?? 0) > 0,
+          vuln: (f.breachVulnT ?? 0) > 0, hijacked: (f.hijackT ?? 0) > 0,
         };
       } else if (dep) {
         if (this.tool === 'multitool') this.aim = { deposit: dep, item: dep.item, share: this.deposits.share(dep), hot: this.heat >= BEAM_SWEET && !this.jammed, dist: Math.round(this.camera.position.distanceTo(this._at)) };
@@ -2346,6 +2512,11 @@ export class Gear {
           name: w.name || 'WARDEN',
           boss: Boolean(w.boss),
           primed: (w.primed ?? 0) > 0,
+          burn: (w.burnT ?? 0) > 0,
+          cryo: (w.cryoT ?? 0) > 0,
+          voided: (w.voidT ?? 0) > 0,
+          vuln: (w.breachVulnT ?? 0) > 0,
+          aegisDown: Boolean(w.boss && (w.aegisDown ?? 0) > 0),
           hp: Math.max(1, Math.ceil(w.hp)),
           maxHp: w.maxHp ?? WARDEN_HP,
           dist: Math.round(foe.t),
@@ -2469,16 +2640,23 @@ export class Gear {
 
     const { dep, foe, encHit, patrolHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
     const opHit = !encHit && !patrolHit && this.operationArena?.hit?.(this.camera.position, this._dir, endPt.distanceTo(this.camera.position) + 0.5) || null;
-    this._at.copy(endPt);
-    this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
-    this.on?.disturb?.(endPt, 44, 1.15);
-    if (hit || opHit) this.impact(endPt, this._dir, 'lance', obstacle, (patrolHit || foe || encHit || opHit) ? ((patrolHit?.crit || foe?.crit || encHit?.crit || opHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
+    const vaultHit = !encHit && !patrolHit && !opHit && this.choirVaults?.hitPylonRay?.(this.camera.position, this._dir, endPt.distanceTo(this.camera.position) + 0.5) || null;
+    this._at.copy(vaultHit?.pos || endPt);
+    this.fx?.lance(this._tip, this._at, this.frame.id, upgraded ? 1.5 : 1.2);
+    this.on?.disturb?.(this._at, 44, 1.15);
+    if (hit || opHit || vaultHit) this.impact(this._at, this._dir, 'lance', obstacle, (patrolHit || foe || encHit || opHit || vaultHit) ? ((patrolHit?.crit || foe?.crit || encHit?.crit || opHit?.crit || vaultHit) ? 'critical' : 'armor') : 'ground', 1.55);
 
     const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
     const mod = this.frameMod;
     const mult = (upgraded ? 2.8 : 2.0) * this.overclockMul * (this.skillMods?.lanceDmgMul ?? 1) * flowBonus;
     const lanceShot = { frame: this.frame ?? FRAMES[0], mod, damage: Math.round(this.boltDamage * mult) };
-    if (patrolHit?.drone) {
+    if (vaultHit) {
+      const el = this.frame?.element || 'solar';
+      const res = this.choirVaults.damagePylon(vaultHit.vault, vaultHit.pylon, Math.round(this.boltDamage * mult), { element: el });
+      this.hud?.hitMark?.(Boolean(res?.polarityMatch || res?.cracked));
+      this.hud?.damagePop?.(res?.dealt || Math.round(this.boltDamage * mult), { crit: Boolean(res?.polarityMatch), element: el, worldPos: vaultHit.pos, camera: this.camera });
+      this._burst(vaultHit.pos, COLORS.sungold, 14);
+    } else if (patrolHit?.drone) {
       this._aimT = 0;
       const el = this.frame?.element || 'solar';
       const crit = Boolean(patrolHit.crit);
@@ -2642,10 +2820,11 @@ export class Gear {
     const flowBonus = boltFlow(this.controls, crit);
     const baseCrit = coreCrit ? WARDEN_CORE_CRIT_MULT : WARDEN_CRIT_MULT;
     const cyberCrit = this.cyberMods?.critBonus ?? 0;
-    const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + cyberCrit + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0);
+    const deadeyeBonus = this._foundryCritBonus(shot, warden, crit);
+    const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0);
     const reaction = detectElementalReaction(el, warden);
     const wasChilled = (warden.cryoT || 0) > 0;
-    let extraMul = this._solarisMeltMul(shot, warden);
+    let extraMul = this._solarisMeltMul(shot, warden) * this._foundryThermalMul(shot);
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
     let cryoShatter = false;
     const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
@@ -2662,6 +2841,7 @@ export class Gear {
     this._burst(this._at, coreCrit ? COLORS.beryl : crit ? COLORS.sungold : COLORS.core, coreCrit ? 14 : crit ? 10 : 6);
     this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera, target: warden });
     this.on?.combatCharge?.(crit ? 10 : 4);
+    this._applyFoundryOnHit(shot, crit);
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
       if (crit) {
@@ -2680,16 +2860,18 @@ export class Gear {
       this._burst(warden.pos, COLORS.beryl, 14);
       this.on?.style?.('CRYO SHATTER', '+50% CRIT DMG', 'cyan');
     }
-    if ((shot.frame.id === 'kestrel' || shot.frame.id === 'glacier') && !cryoShatter && reaction !== 'thermal') {
+    if ((shot.frame.id === 'kestrel' || shot.frame.id === 'glacier') && !cryoShatter && reaction !== 'thermal' && reaction !== 'fracture') {
       warden.cryoT = shot.frame.id === 'glacier' ? 4.5 : 4.0;
     } else if (shot.frame.id === 'eclipse') {
-      if (reaction !== 'singularity') warden.voidT = Math.max(warden.voidT || 0, 3.5);
+      if (reaction !== 'singularity' && reaction !== 'fracture') warden.voidT = Math.max(warden.voidT || 0, 3.5);
+    } else if (el === 'arc' && reaction !== 'plasmaArc' && reaction !== 'superconduct' && reaction !== 'overload') {
+      warden.arcT = Math.max(warden.arcT || 0, 3.5);
     } else if (shot.frame.id === 'helion') {
-      if (reaction !== 'thermal') {
+      if (reaction !== 'thermal' && reaction !== 'plasmaArc') {
         warden.burnT = 3.5;
         warden.burnTick = 0;
       }
-      const splashR = shot.frame.splash || 6.5;
+      const splashR = (shot.frame.splash || 6.5) * (this.heat >= 0.5 ? 1.2 : 1);
       if (this.wardens?.members) {
         for (const other of this.wardens.members) {
           if (other === warden || other.dead) continue;
@@ -2770,15 +2952,18 @@ export class Gear {
     const reaction = detectElementalReaction(el, foe);
     const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
     const cyberCrit = this.cyberMods?.critBonus ?? 0;
-    const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + cyberCrit + this._taggedCritBonus(foe)) : 1;
+    const deadeyeBonus = this._foundryCritBonus(shot, foe, crit);
+    const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + this._taggedCritBonus(foe)) : 1;
     const vulnMul = (foe.breachVulnT || 0) > 0 ? 1.35 : 1;
-    const meltMul = this._solarisMeltMul(shot, foe);
+    const meltMul = this._solarisMeltMul(shot, foe) * this._foundryThermalMul(shot);
     const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul * meltMul * (glacierShatter ? 1.5 : 1);
     if (glacierShatter) foe.cryoT = 0;
-    const applyEl = reaction === 'thermal' || reaction === 'singularity' ? null : el;
+    const applyEl = (reaction === 'thermal' || reaction === 'singularity' || reaction === 'fracture' || reaction === 'plasmaArc') ? null : el;
     const dealt = this.encounters.damage(foe, damage, { crit, element: applyEl, dir });
+    if (el === 'arc' && !reaction) foe.arcT = Math.max(foe.arcT || 0, 3.5);
     this.impact(hitPos, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
     this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: hitPos, camera: this.camera, target: foe });
+    this._applyFoundryOnHit(shot, crit);
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
       if (crit) {
@@ -2867,10 +3052,23 @@ export class Gear {
     const patrolHit = this.patrols?.hit?.(b.pos, b.dir, patrolLimit, 0) || null;
     const opLimit = patrolHit ? patrolHit.t : patrolLimit;
     const opHit = this.operationArena?.hit?.(b.pos, b.dir, opLimit) || null;
-    if (opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    const vaultLimit = opHit ? opHit.t : opLimit;
+    const vaultHit = this.choirVaults?.hitPylonRay?.(b.pos, b.dir, vaultLimit) || null;
+    if (vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (opHit?.target) {
+    if (vaultHit) {
+      b.pos.addScaledVector(b.dir, vaultHit.t);
+      const el = shot.frame.element || 'solar';
+      const res = this.choirVaults.damagePylon(vaultHit.vault, vaultHit.pylon, shot.damage, { element: el });
+      this.impact(b.pos, b.dir, shot.frame.id, null, res?.polarityMatch ? 'critical' : 'crystal', 0.95);
+      this.hud?.damagePop?.(res?.dealt || shot.damage, { crit: Boolean(res?.polarityMatch), element: el, worldPos: b.pos, camera: this.camera });
+      if (!shot.hit) {
+        shot.hit = true;
+        this.sound.play(res?.polarityMatch ? 'boltCrit' : 'boltHit', { gain: 0.85, pitch: res?.polarityMatch ? 1.12 : 1.25 });
+        this.hud?.hitMark?.(Boolean(res?.polarityMatch || res?.cracked));
+      }
+    } else if (opHit?.target) {
       b.pos.addScaledVector(b.dir, opHit.t);
       this._aimT = 0;
       const crit = Boolean(opHit.crit);
