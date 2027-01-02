@@ -2580,6 +2580,10 @@ const BUILD_COMBAT_CUES = {
   barrelBlast: { tones: [[0, 0.48, 0.44, 160, 30, 'triangle'], [0.02, 0.32, 0.24, 340, 90, 'sawtooth']], hiss: [[0, 0.58, 0.78, 2200, 220, 'lowpass', 0.8]] },
   lootPickup: { tones: [[0, 0.08, 0.18, 660, 987.77, 'sine'], [0.06, 0.12, 0.16, 987.77, 1318.5, 'triangle']] },
   stalkerHowl: { tones: [[0, 0.42, 0.22, 240, 520, 'sawtooth'], [0.18, 0.46, 0.18, 520, 310, 'triangle']], hiss: [[0, 0.52, 0.32, 900, 2100, 'bandpass', 2.4]] },
+  raidFlank: { tones: [[0, 0.08, 0.18, 540, 880, 'triangle'], [0.09, 0.1, 0.2, 760, 1180, 'sine']], hiss: [[0, 0.12, 0.16, 1800, 3200, 'bandpass', 2.6]] },
+  raidSuppress: { tones: [[0, 0.18, 0.24, 190, 130, 'sawtooth'], [0.18, 0.22, 0.24, 155, 110, 'triangle']], hiss: [[0, 0.16, 0.22, 720, 420, 'lowpass', 1.2]] },
+  raidSmoke: { tones: [[0, 0.14, 0.26, 260, 92, 'triangle'], [0.06, 0.36, 0.16, 1480, 420, 'sine']], hiss: [[0.02, 0.48, 0.42, 3200, 760, 'bandpass', 1.6]] },
+  coverBreak: { tones: [[0, 0.24, 0.3, 210, 56, 'sawtooth'], [0.03, 0.18, 0.22, 620, 160, 'triangle']], hiss: [[0, 0.38, 0.52, 2600, 420, 'bandpass', 1.2]] },
 };
 
 // In-station Sky Run arcade cabinet power-up, exit, and medal fanfare.

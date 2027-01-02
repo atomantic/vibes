@@ -261,6 +261,7 @@ src/weather.js    dynamic Serath planetary weather (Ion Squalls, Crystal Storms,
 src/deposits.js   mineable crystals, boulders and lodes, shrunk inside the merged geometry
 src/wardens.js    the sentries (and Sovereign Vault Warden Overlord boss) that guard the vaults
 src/encounters.js pooled frontier raids, charged attacks, cover, core interrupts and temporary overflow for raid rewards
+src/tactics.js    pure tactical squad coordinator: cover scoring/reservation, suppress/flank roles and attacker budget
 src/raidModels.js painted chassis, moving legs and ground warnings for the three raider types
 src/wardenFields.js   vault mechanisms and Sovereign shockwave
 src/kitHud.js     toolbelt, shield, pickup ticker, damage and heat
