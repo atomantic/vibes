@@ -1266,7 +1266,8 @@ export class Gear {
   }
 
   impact(point, dir, id, obstacle, kind = 'ground', power = 1) {
-    if (obstacle?.fungal) {
+    if (obstacle?.barricade) kind = 'armor';
+    else if (obstacle?.fungal) {
       this.on?.spore?.(obstacle, point, power);
       kind = 'fungal';
     } else if (obstacle?.wildlife) kind = 'wildlife';
@@ -1278,6 +1279,7 @@ export class Gear {
   // pull a controller or touch player's aim off a nearer resource onto a foe.
   _assistAim() {
     const eye = this.camera.position;
+    if (!this.controls?.adsActive && this.encounters?.isObscuredBySmoke?.(eye, this._dir, 60)) return;
     const lock = this.wardens.hit(eye, this._dir, 60, 0.075);
     const raid = this.encounters?.hit(eye, this._dir, lock?.t ?? 60, 0.055);
     if (raid?.barrel || !(raid || lock) || this.wardens.hit(eye, this._dir, 60)) return;
@@ -1332,6 +1334,7 @@ export class Gear {
       if (raid?.barrel) {
         this.aim = { barrel: raid.barrel, blast: raid.blast, dist: Math.round(raid.t) };
       } else if (raid?.foe) {
+        if (!this.controls?.adsActive && this.encounters?.isObscuredBySmoke?.(this.camera.position, this._dir, raid.t)) return;
         const f = raid.foe;
         this.aim = {
           raider: f, name: f.spec.name, dist: Math.round(raid.t),
@@ -1535,6 +1538,10 @@ export class Gear {
         this._chainCapacitor(foe.warden, foe.warden.pos, Math.round(this.boltDamage * 1.15), 22, 20, 0.055);
       }
     } else if (hit) {
+      if (obstacle?.barricade && this.encounters?.damageBarricade) {
+        this.encounters.damageBarricade(obstacle.barricade, lanceShot.damage);
+        this.hud?.hitMark?.(false);
+      }
       this.sound.play('boltHit', { at: endPt, ref: 14, gain: 0.64 });
     }
 
@@ -1857,6 +1864,10 @@ export class Gear {
       if (this._tryRicochet(b, shot, b.pos, foe.warden)) return true;
     } else if (cover || groundHit <= step) {
       b.pos.addScaledVector(b.dir, travel);
+      if (cover?.obstacle?.barricade && this.encounters?.damageBarricade) {
+        this.encounters.damageBarricade(cover.obstacle.barricade, shot.damage);
+        this.hud?.hitMark?.(false);
+      }
       this.impact(b.pos, b.dir, shot.frame.id, cover?.obstacle, 'ground', shot.frame.pellets > 1 ? 0.55 : 1);
       if (this._tryRicochet(b, shot, b.pos, null)) return true;
       if (!shot.impact) this.sound.play('boltHit', { at: b.pos, ref: 12, gain: 0.5 });

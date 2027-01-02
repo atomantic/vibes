@@ -236,7 +236,7 @@ const fresh = () => {
 // --- play() dispatches every cue through the CUES map -------------------------
 {
   const names = Object.keys(CUES);
-  assert.equal(names.length, 224, `all 224 cue names are mapped (${names.length})`);
+  assert.equal(names.length, 228, `all 228 cue names are mapped (${names.length})`);
   const s = fresh();
   for (const name of names) {
     for (const opts of [{}, { at: { x: 1, y: 0, z: 2 }, pitch: 1.1, freq: 440 }]) {

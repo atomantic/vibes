@@ -2537,6 +2537,9 @@ const exteriorLoader = createModuleLoader(
                   const got = deposits.take(dep, take);
                   if (got > 0) gear.bankOre(dep.item, got);
                 }
+              } else if (obstacle?.barricade && encounters?.damageBarricade) {
+                encounters.damageBarricade(obstacle.barricade, Math.round(18 * ocMul));
+                kitHud?.hitMark?.(false);
               }
             }
           },
@@ -2729,6 +2732,8 @@ const exteriorLoader = createModuleLoader(
           mats, reducedMotion, pack,
           ground: surfaceAtFn,
           cover: (origin, dir, distance) => gear?.cover(origin, dir, distance),
+          obstacles: controls?.obstacles || null,
+          onObstaclesChange: () => { if (controls) controls._obstacleIndex = null; },
           isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 3.5),
           onEvent: (ev, data) => {
             if (ev === 'podIncoming') {
@@ -2748,6 +2753,19 @@ const exteriorLoader = createModuleLoader(
               exoFx?.triggerSlam(data.pos, 1.15);
             } else if (ev === 'charge') {
               sound?.play('wardenAlert', { at: data.pos, ref: 20, gain: 0.42, pitch: data.ranged ? 0.78 : 1.3 });
+            } else if (ev === 'flanking') {
+              sound?.play('raidFlank', { at: data.pos, ref: 28, gain: 0.46 });
+              ui.showStyle('FLANKING', data.side < 0 ? 'LEFT FLANK' : 'RIGHT FLANK', 'amber');
+            } else if (ev === 'suppressing') {
+              sound?.play('raidSuppress', { at: data.pos, ref: 30, gain: 0.5 });
+              ui.showStyle('SUPPRESSING', 'GOLIATH PINNING', 'amber');
+            } else if (ev === 'smokeOut') {
+              sound?.play('raidSmoke', { at: data.pos, ref: 32, gain: 0.62 });
+              ui.showStyle('SMOKE OUT', 'VISOR SEES THROUGH', 'cyan');
+            } else if (ev === 'coverBroken') {
+              sound?.play('coverBreak', { at: data.pos, ref: 28, gain: 0.72 });
+              shake = Math.max(shake, 0.14);
+              ui.showStyle('COVER BROKEN', 'BARRICADE SHATTERED', 'amber');
             } else if (ev === 'interrupt') {
               sound?.play('arcChain', { at: data.pos, ref: 24, gain: 0.88 });
               const ready = Math.floor(controls.dashCharges);
@@ -7736,6 +7754,9 @@ function updateSurface(dt, t) {
             sound.play('mineChip', { gain: 0.55, pitch: 1.05 });
           }
         }
+      } else if (obstacle?.barricade && encounters?.damageBarricade) {
+        encounters.damageBarricade(obstacle.barricade, 24);
+        kitHud?.hitMark?.(false);
       }
     }
   }
@@ -7873,6 +7894,8 @@ function updateSurface(dt, t) {
       anchor: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
       night,
       baseCount: baseBuild?.items.length ?? 0,
+      visor: Boolean(outEnc && controls.mode === 'walk' && controls.adsActive && !buildMode?.active),
+      eyePos: camera.position,
     });
     encounterHudEl ??= document.getElementById('encounterHud');
     const ehud = encounterHudEl;
