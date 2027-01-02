@@ -543,6 +543,8 @@ function countRenderables(root) {
       baseBuild: null,
       buildMode: null,
       encounters: null,
+      operationRunner: null,
+      operationArena: null,
       space: null,
       spaceMiner: null,
       spaceCombat: null,

@@ -3,6 +3,7 @@
 import { readArmory } from './armory.js';
 import { readShipArmory } from './ships.js';
 import { readBounties } from './bounties.js';
+import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
 import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
@@ -247,6 +248,8 @@ export const MILESTONES = {
   skyhook: { title: 'Skyhook', desc: 'Reeled up onto a mesa summit with the grappling hook.' },
   vaultbreaker: { title: 'Vaultbreaker', desc: 'Defeated every Warden guarding a Sungold vault.' },
   overlord: { title: 'Sovereign Slayer', desc: 'Defeated the armored Warden Overlord guarding the Sovereign Vault.' },
+  frontierOps: { title: 'Frontier Operator', desc: 'Completed a multi-stage Frontier Combat Operation on Serath.' },
+  apexOperator: { title: 'Apex Operator', desc: 'Earned a Gold medal or Apex-tier clear in a Frontier Combat Operation.' },
   tinkerer: { title: 'Tinkerer', desc: 'Built all ten field upgrades.' },
   finale: { title: 'Harmonic Dawn', desc: 'Ignited the Serath Orbital Resonance Beacon from the Shearwater Bridge.' },
   echo: { title: 'Echo Hunter', desc: 'Recovered all five harmonic Echo Shards drifting through Serath’s asteroid belt.' },
@@ -349,6 +352,7 @@ export class Codex {
     this.wingmanMode = null;
     this.actionSkill = null;
     this.bounties = readBounties();
+    this.operations = readOperations();
     loadDispatches(this);
     this.pack = {}; // item id -> count carried (src/inventory.js)
     this.lastCrystal = null;
@@ -767,6 +771,7 @@ export class Codex {
       for (const id of d.phaseRifts) if (validIds.has(id)) this.phaseRifts.add(id);
     }
     this.bounties = readBounties(d.bounties);
+    this.operations = readOperations(d.operations);
     loadDispatches(this, d);
   }
 
@@ -803,6 +808,7 @@ export class Codex {
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
     if (this.actionSkill && this.actionSkill !== 'supernova') return true;
     if (this.bounties && (this.bounties.completedCount > 0 || this.bounties.streak > 0 || this.bounties.active?.some((a) => a.progress > 0))) return true;
+    if (hasOperationProgress(this.operations)) return true;
     if (this.lastCrystal !== null) return true;
     if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
@@ -849,6 +855,7 @@ export class Codex {
       ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
       phaseRifts: [...this.phaseRifts],
       bounties: this.bounties,
+      operations: this.operations,
       dispatches: [...this.dispatches],
       dials: this.dials,
       visitedSystems: [...this.visitedSystems],
@@ -895,6 +902,16 @@ export class Codex {
     });
     this.onChange();
     return true;
+  }
+
+  recordOperationClear(opId, difficulty, medal, elapsedSec) {
+    const res = recordOperationClear(this.operations, opId, difficulty, medal, elapsedSec);
+    if (!res) return null;
+    this._deferMutation(() => Boolean(recordOperationClear(this.operations, opId, difficulty, medal, elapsedSec)));
+    this.unlockMilestone('frontierOps');
+    if (medal === 'gold' || difficulty === 'apex') this.unlockMilestone('apexOperator');
+    this.onChange();
+    return res;
   }
 
   unlockSkill(id) {

@@ -1639,11 +1639,14 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           run: (lm) => {
             // The needle chases the bearing home to the Outpost: not a dead sway.
             const needleYaw = lm.needle?.rotation?.y;
+            const bearingErr = Number.isFinite(needleYaw)
+              ? Math.abs(Math.atan2(Math.sin(needleYaw - Math.atan2(-lm.x, -lm.z)), Math.cos(needleYaw - Math.atan2(-lm.x, -lm.z))))
+              : Infinity;
             record(
               'World: Compass needle points home',
               Number.isFinite(needleYaw)
                 && Math.abs(needleYaw) > 0.05
-                && Math.abs(needleYaw - Math.atan2(-lm.x, -lm.z)) < 0.6,
+                && bearingErr < 0.6,
               `needleYaw=${needleYaw?.toFixed(2)}`,
             );
           },
@@ -2369,6 +2372,16 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
     await walkRoute('Walk: Bay -> Command Console', [[hw - 2.4, -5.0]], { expectZone: 'bay' });
     const moodBefore = ctx.settings.stationMood;
     await interactWith('bayConsole', { verify: () => ctx.settings.stationMood !== moodBefore || 'lighting mood did not cycle' });
+
+    await walkRoute('Walk: Bay -> Tactical Operations Console', [[hw - 2.4, -1.6]], { expectZone: 'bay' });
+    await interactWith('bayOpsConsole', {
+      expectCue: 'holo',
+      verify: () => {
+        const open = !ui.panel?.hidden && document.querySelectorAll('#opsGrid .op-card').length === 3;
+        ui.togglePanel?.(false);
+        return open || 'Frontier Combat Operations launcher did not render 3 operations';
+      },
+    });
 
     await walkRoute('Walk: Bay -> PIP-1 Drone', [[-2.5, 1.5]], { expectZone: 'bay', tol: 1.8 });
     await greetDrone('pip');
@@ -4601,7 +4614,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
       surface: [
         'vaultBreaker',
         ...(vault?.pods?.filter((p) => p.who).map((p) => `berth-${p.who.id}`) || []),
-        'bayHatch', 'bayArcade', 'bayTrophies', 'bayConsole', 'drone-pip', 'podHolo',
+        'bayHatch', 'bayArcade', 'bayTrophies', 'bayConsole', 'bayOpsConsole', 'drone-pip', 'podHolo',
         'drone-tern', 'shuttlePilot', 'shuttleHatch', 'roverBoard', 'miningRig',
         'drone-vesk', 'orb-camp',
         ...SURFACE_LANDMARKS.map((row) => row.visit.interact.id),
