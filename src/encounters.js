@@ -70,6 +70,8 @@ export class FrontierEncounters {
     this.active = false;
     this.nightfall = false;
     this.baseDefense = false;
+    this.suppressAutoRaids = false;
+    this.operationWave = false;
     this._dropPod = null; // { pos, t, dur, night, baseDefense, wave }
     this._nextId = 0;
 
@@ -267,6 +269,129 @@ export class FrontierEncounters {
     this._syncMeshes(0);
     this.onEvent?.('podImpact', { pos: dropPos, wave, nightfall: night, baseDefense, count, elite: Boolean(affinity) });
     return true;
+  }
+
+  // Spawn a curated Frontier Combat Operation wave with difficulty multipliers.
+  spawnOperationWave(anchorPos, {
+    roster = ['jackal', 'jackal', 'goliath'],
+    eliteIndices = [],
+    affinities = [],
+    night = false,
+    bossIndex = -1,
+    bossName = null,
+    bossHpMul = 1,
+    difficultyMod = null,
+    spread = 20,
+  } = {}) {
+    if (!anchorPos) return 0;
+    const fireRate = difficultyMod?.fireRate ?? 1;
+    const accuracy = difficultyMod?.accuracy ?? 1;
+    const damageMul = difficultyMod?.damage ?? 1;
+    const hpMul = difficultyMod?.hp ?? 1;
+
+    this.allowNearOutpost = true;
+    this.operationWave = true;
+    this._sheltered = false;
+    this._retreat = 0;
+    this.nightfall = Boolean(night);
+    this.baseDefense = false;
+
+    const eliteSet = new Set(eliteIndices);
+    let affCursor = 0;
+    const start = this.foes.length;
+    for (let i = 0; i < roster.length && this.foes.length < MAX_FOES; i++) {
+      const type = roster[i];
+      const baseSpec = ARCHETYPES[type];
+      if (!baseSpec) continue;
+      const isChamp = eliteSet.has(i);
+      const isBoss = i === bossIndex;
+      const affId = isChamp ? affinities[affCursor++ % Math.max(1, affinities.length)] : null;
+      const affinity = affId ? CHAMPION_AFFINITIES.find((a) => a.id === affId) ?? CHAMPION_AFFINITIES[0] : null;
+      const scaleMul = isBoss ? 1.24 : isChamp ? 1.16 : 1;
+      const spec = {
+        ...baseSpec,
+        name: isBoss && bossName ? bossName : affinity ? `${affinity.title} ${baseSpec.name}` : baseSpec.name,
+        scale: Number((baseSpec.scale * scaleMul).toFixed(3)),
+        coreColor: affinity ? affinity.color : baseSpec.coreColor,
+        damage: Math.max(1, Math.round(baseSpec.damage * damageMul * (isBoss ? 1.2 : 1))),
+        windup: Math.max(0.32, baseSpec.windup / fireRate),
+        cooldown: Math.max(0.55, baseSpec.cooldown / fireRate),
+      };
+      const maxHp = Math.round(baseSpec.maxHp * hpMul * (isBoss ? bossHpMul : isChamp ? 1.45 : 1));
+      const a = (i / Math.max(1, roster.length)) * Math.PI * 2 + 0.35;
+      const pos = this._pickDropSpot(anchorPos, spread, a, true)
+        ?? new THREE.Vector3(
+          anchorPos.x + Math.cos(a) * Math.min(14, spread),
+          this.ground(anchorPos.x + Math.cos(a) * Math.min(14, spread), anchorPos.z + Math.sin(a) * Math.min(14, spread)),
+          anchorPos.z + Math.sin(a) * Math.min(14, spread),
+        );
+      this.foes.push({
+        id: `op-${type}-${this._nextId++}`,
+        type,
+        spec,
+        elite: affinity ? affinity.id : null,
+        aura: affinity ? affinity.id : null,
+        boss: isBoss,
+        accuracyMul: accuracy,
+        hp: maxHp,
+        maxHp,
+        pos,
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        lift: 0,
+        stride: 0,
+        charge: 0,
+        stagger: 0,
+        target: new THREE.Vector3(),
+        flank: i % 2 ? -1 : 1,
+        lunge: 0,
+        dead: false,
+        attackCool: (0.9 + i * 0.35) / fireRate,
+        flash: 0,
+        cryoT: 0,
+        burnT: 0,
+        burnTick: 0,
+        primed: 0,
+        voidT: 0,
+      });
+    }
+    // Place 2 tactical barrels per operation wave for elemental counterplay.
+    this.barrels = this.barrels.filter((b) => b.active).slice(2 - MAX_BARRELS);
+    for (let i = 0; i < 2 && this.barrels.length < MAX_BARRELS; i++) {
+      const pos = this._pickDropSpot(anchorPos, 11, i * Math.PI + 0.8, true);
+      if (!pos) continue;
+      this.barrels.push({ id: `op-barrel-${this._nextId++}`, pos, active: true });
+    }
+    const count = this.foes.length - start;
+    if (count > 0) {
+      this.active = true;
+      this._syncMeshes(0);
+    }
+    return count;
+  }
+
+  clearOperationWave() {
+    this.foes.length = 0;
+    this.barrels.length = 0;
+    this._dropPod = null;
+    this.dropPodMesh.visible = false;
+    this.dropTrail.visible = false;
+    this.active = false;
+    this.operationWave = false;
+    this.allowNearOutpost = false;
+    this.nightfall = false;
+    this.baseDefense = false;
+    this._threat = null;
+    this._nextCharge = 0;
+    for (const b of this.bolts) b.life = 0;
+    for (const p of this.pulses) p.life = 0;
+    this._syncMeshes(0);
+  }
+
+  livingCount() {
+    let n = 0;
+    for (const f of this.foes) if (!f.dead) n++;
+    return n;
   }
 
   _spawnOrb(pos, kind, nightBonus = false, { item: forceItem = null, qty: forceQty = null } = {}) {
@@ -530,6 +655,10 @@ export class FrontierEncounters {
     if (this.active && !this.foes.some((f) => !f.dead)) {
       this.active = false;
       for (const bolt of this.bolts) bolt.life = 0;
+      if (this.operationWave) {
+        this.foes.length = 0;
+        return;
+      }
       const mult = this.nightfall ? 2 : 1;
       const core = this._stow('core', mult);
       const sungold = this._stow('sungold', 20 * mult);
@@ -647,7 +776,7 @@ export class FrontierEncounters {
         this.eye(f, bolt.pos);
         bolt.origin = (bolt.origin ?? new THREE.Vector3()).copy(f.pos);
         bolt.vel.subVectors(target, bolt.pos).y += 1;
-        bolt.vel.normalize().multiplyScalar(22);
+        bolt.vel.normalize().multiplyScalar(22 * (f.accuracyMul || 1));
         return;
       }
       f.lunge = LEAP_TIME;
@@ -754,7 +883,7 @@ export class FrontierEncounters {
     }
 
     // 2. Auto-spawn Frontier Raids when exploring beyond Kestrel's safe zone
-    if (enabled && anchor && fromOutpost >= SAFE_RADIUS && !this.active && !this._dropPod) {
+    if (enabled && !this.suppressAutoRaids && anchor && fromOutpost >= SAFE_RADIUS && !this.active && !this._dropPod) {
       if (fromOutpost > 55 || baseCount >= 2) {
         this.cooldown -= dt;
         if (this.cooldown <= 0) {
@@ -1004,6 +1133,8 @@ export class FrontierEncounters {
     this.wave = 0;
     this.nightfall = false;
     this.baseDefense = false;
+    this.suppressAutoRaids = false;
+    this.operationWave = false;
     this.cooldown = 52;
     this._nextCharge = 0;
     this.allowNearOutpost = false;

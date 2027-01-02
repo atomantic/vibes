@@ -441,6 +441,17 @@
                 <p class="note">Complete <strong>Operation Harmonic Dawn</strong> across Serath and the two-deck <em>Shearwater</em> to awaken the planetary aurora.</p>
               </div>
             </div>
+
+            <div class="hub-card ops-card" id="hubOpsCard">
+              <div class="ops-head">
+                <div>
+                  <div class="hub-sec-kicker">FRONTIER COMBAT OPERATIONS // REPLAYABLE 3-STAGE MISSIONS</div>
+                  <p id="opsStatusNote" class="ops-sub">Deploy to a Serath combat sector for multi-stage firefights, stage checkpoints, and Bronze/Silver/Gold medals.</p>
+                </div>
+                <div class="ops-diff-bar" id="opsDiffBar" role="radiogroup" aria-label="Operation difficulty tier"></div>
+              </div>
+              <div id="opsGrid" class="ops-grid"></div>
+            </div>
           </section>
 
           <!-- TAB 3: AAA CATEGORIZED SETTINGS -->
@@ -822,6 +833,17 @@
     </div>
     <div id="hurt" class="hurt" aria-hidden="true"></div>
     <div id="encounterHud" class="encounter-hud" hidden aria-live="polite"></div>
+    <div id="opDownModal" class="op-down-modal overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="opDownTitle" hidden>
+      <div class="op-down-card overlay-card">
+        <div class="hub-sec-kicker" id="opDownKicker">FRONTIER OPERATION // STAGE CHECKPOINT</div>
+        <h2 id="opDownTitle">Suit Shield Collapsed</h2>
+        <p id="opDownBody">Your stage progress is preserved. Retry the current stage or abort back to Kestrel Bay.</p>
+        <div class="op-down-actions">
+          <button id="opRetryBtn" class="btn accent" type="button">Retry Stage</button>
+          <button id="opAbortBtn" class="btn" type="button">Abort Operation</button>
+        </div>
+      </div>
+    </div>
     <div id="bossBar" class="boss-bar" role="progressbar" aria-label="Boss health" aria-valuemin="0" aria-valuemax="260" aria-valuenow="260" hidden>
       <div class="boss-head"><span>WARDEN OVERLORD · SOVEREIGN VAULT</span><b class="boss-hp">260 / 260</b></div>
       <div class="boss-track" aria-hidden="true"><i class="boss-fill"></i></div>

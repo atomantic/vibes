@@ -1314,6 +1314,10 @@ export class Gear {
       if (raid && (tool === 'blaster' || raid.foe) && !this.worldEvents?.hitGeodeRay?.(this.camera.position, this._dir, raid.t)) {
         return { wall, raid };
       }
+      if (tool === 'blaster' && this.operationArena) {
+        const opHit = this.operationArena.hit(this.camera.position, this._dir, limit);
+        if (opHit) return { wall, opHit };
+      }
     }
     return { wall, foe: dep ? null : foe, dep };
   }
@@ -1328,8 +1332,15 @@ export class Gear {
       const dist = this._reach(this.hookRange, 1.5);
       this.aim = { reach: dist < Infinity, dist: dist < Infinity ? Math.round(dist) : null };
     } else if (this.tool === 'blaster' || this.tool === 'multitool') {
-      const { foe, dep, raid } = this._targetOnRay(this.tool);
-      if (raid?.barrel) {
+      const { foe, dep, raid, opHit } = this._targetOnRay(this.tool);
+      if (opHit?.target) {
+        const t = opHit.target;
+        this.aim = {
+          name: t.label, dist: Math.round(opHit.t),
+          hp: Math.ceil(t.hp), maxHp: t.maxHp, state: 'hostile',
+          core: opHit.crit,
+        };
+      } else if (raid?.barrel) {
         this.aim = { barrel: raid.barrel, blast: raid.blast, dist: Math.round(raid.t) };
       } else if (raid?.foe) {
         const f = raid.foe;
@@ -1470,21 +1481,29 @@ export class Gear {
     this._blasterHeat(upgraded ? 0.22 : 0.3);
 
     const { dep, foe, encHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
+    const opHit = !encHit && this.operationArena?.hit?.(this.camera.position, this._dir, endPt.distanceTo(this.camera.position) + 0.5) || null;
     this._at.copy(endPt);
     this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
-    if (hit) this.impact(endPt, this._dir, 'lance', obstacle, (foe || encHit) ? ((foe?.crit || encHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
+    if (hit || opHit) this.impact(endPt, this._dir, 'lance', obstacle, (foe || encHit || opHit) ? ((foe?.crit || encHit?.crit || opHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
 
     const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
     const mod = this.frameMod;
     const mult = (upgraded ? 2.8 : 2.0) * this.overclockMul * (this.skillMods?.lanceDmgMul ?? 1) * flowBonus;
     const lanceShot = { frame: this.frame ?? FRAMES[0], mod, damage: Math.round(this.boltDamage * mult) };
-    if (encHit?.barrel) {
+    if (opHit?.target) {
+      const crit = Boolean(opHit.crit);
+      const dealt = this.operationArena.damage(opHit.target, Math.round(this.boltDamage * mult), { crit });
+      this.hud?.hitMark?.(crit);
+      this.hud?.damagePop?.(dealt, { crit, element: this.frame?.element || 'solar', worldPos: endPt, camera: this.camera });
+      if (crit) this.on?.crit?.();
+    } else if (encHit?.barrel) {
       this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
       this.hud?.hitMark?.(true);
     } else if (encHit?.foe) {
       this._aimT = 0;
       const el = this.frame?.element || 'solar';
       const crit = Boolean(encHit.crit);
+      if (crit) this.on?.crit?.();
       const reaction = detectElementalReaction(el, encHit.foe);
       const tagBonus = crit ? this._taggedCritBonus(encHit.foe) : 0;
       const dmg = Math.round(this.boltDamage * mult * (crit ? 1 + (mod?.critBonus ?? 0) + tagBonus : 1));
@@ -1633,6 +1652,7 @@ export class Gear {
       if (crit) {
         this._critStreak = Math.min(5, (this._critStreak || 0) + 1);
         this._critStreakT = 2.8;
+        this.on?.crit?.();
       }
       const critPitch = (coreCrit ? 1.18 : 1.0) + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
       this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
@@ -1733,6 +1753,7 @@ export class Gear {
       if (crit) {
         this._critStreak = Math.min(5, (this._critStreak || 0) + 1);
         this._critStreakT = 2.8;
+        this.on?.crit?.();
       }
       const critPitch = 1.0 + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
       this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
@@ -1802,10 +1823,25 @@ export class Gear {
     const geoHit = this.worldEvents?.hitGeodeRay?.(b.pos, b.dir, nearest);
     const encLimit = geoHit ? geoHit.t : nearest;
     const encHit = this.encounters?.hit?.(b.pos, b.dir, encLimit, 0, b.pierced) || null;
-    if (encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    const opLimit = encHit ? encHit.t : encLimit;
+    const opHit = this.operationArena?.hit?.(b.pos, b.dir, opLimit) || null;
+    if (opHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, opHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (encHit?.barrel) {
+    if (opHit?.target) {
+      b.pos.addScaledVector(b.dir, opHit.t);
+      this._aimT = 0;
+      const crit = Boolean(opHit.crit);
+      const dealt = this.operationArena.damage(opHit.target, shot.damage, { crit });
+      this.impact(b.pos, b.dir, shot.frame.id, null, crit ? 'critical' : 'armor', 0.9);
+      this.hud?.damagePop?.(dealt, { crit, element: shot.frame.element || 'solar', worldPos: b.pos, camera: this.camera });
+      if (!shot.hit) {
+        shot.hit = true;
+        this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.78, pitch: crit ? 1.08 : 1.25 });
+        this.hud?.hitMark?.(crit);
+        if (crit) this.on?.crit?.();
+      }
+    } else if (encHit?.barrel) {
       this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
       this.hud?.hitMark?.(true);
     } else if (encHit?.foe) {
