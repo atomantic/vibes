@@ -30,6 +30,7 @@ export { PipWingman, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode } fro
 export { ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill } from './actionSkills.js';
 export { PhaseRiftSystem, PHASE_RIFT_SITES, RIFT_REWARD } from './phaseRifts.js';
 export { BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier } from './bounties.js';
+export { FieldDispatchSystem, DISPATCH_ARCHETYPES, DISPATCH_SPECS } from './dispatches.js';
 export { Pack, GEAR, TOOLS, UPGRADES, ITEMS } from './inventory.js';
 export { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 export { PlayerRig, SUIT_PRESETS } from './player.js';

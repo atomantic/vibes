@@ -33,7 +33,7 @@ let unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMo
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
-let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier;
+let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
 let MissionManager, CHAPTERS, buildTitleSummary;
@@ -198,7 +198,20 @@ const compiledRealms = new Set();
 let bootCompiled = false;
 let dynamicShadowCasters;
 let nurseryHinted = false;
-let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, bountyBoard, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let lastFaunaDisturbAt = -Infinity;
+
+function disturbFauna(origin, radius, intensity = 1) {
+  if (!origin || !outside?.group.visible || camera.position.y > SPACE_AT) return;
+  if (fieldDispatches?.status === 'active' && fieldDispatches.active?.archetype === 'escort') {
+    fieldDispatches.clearHazardNear(origin, Math.max(18, radius * 0.45));
+  }
+  if (!fauna) return;
+  const now = Number.isFinite(simTime) ? simTime : performance.now() / 1000;
+  if (now - lastFaunaDisturbAt < 0.5) return;
+  lastFaunaDisturbAt = now;
+  fauna.disturb(origin, radius, intensity);
+}
 let roverTurretCool = 0, roverRamCool = 0;
 let duskMix = 0; // the Leviathan brings the dusk with her: 0 the player's sun, 1 hers
 let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0, phaseFx = 0, empPhasePulse = 0;
@@ -2765,6 +2778,7 @@ const exteriorLoader = createModuleLoader(
             nova: (at) => {
               sound.play('wardenAlert', { at, ref: 36, gain: 0.9, pitch: 0.72 });
               gamepad?.rumble(0.45, 0.7, 140);
+              disturbFauna(at, 75, 1.6);
             },
             cleared: (v) => {
               sound.play('vaultCleared', { at: v.home, ref: 45, gain: 0.9 });
@@ -2789,6 +2803,10 @@ const exteriorLoader = createModuleLoader(
             },
             call: (species, p) => {
               if (camera.position.y > SPACE_AT) return;
+              if (species === 'striderStartle') {
+                sound.play('striderStartle', { at: p, ref: 28, gain: inOpen() ? 0.72 : 0.25 });
+                return;
+              }
               sound.play(`${species}Call`, { at: p, ref: { strider: 20, skyray: 14, glimmer: 3 }[species], gain: inOpen() ? 0.55 : 0.2 });
             },
           },
@@ -2869,6 +2887,7 @@ const exteriorLoader = createModuleLoader(
               sound?.play(data.nightfall ? 'stalkerHowl' : 'dropPodImpact', { gain: 0.9 });
               gamepad?.rumble(0.55, 0.72, 180);
               exoFx?.triggerSlam(data.pos, 1.15);
+              disturbFauna(data.pos, 58, 1.4);
             } else if (ev === 'charge') {
               sound?.play('wardenAlert', { at: data.pos, ref: 20, gain: 0.42, pitch: data.ranged ? 0.78 : 1.3 });
             } else if (ev === 'flanking') {
@@ -2896,6 +2915,7 @@ const exteriorLoader = createModuleLoader(
               screenFlash = Math.max(screenFlash, 0.45);
               sound?.play('barrelBlast', { at: data.pos, ref: 30, gain: 0.96 });
               exoFx?.triggerSlam(data.pos, 1.3);
+              disturbFauna(data.pos, 52, 1.35);
               ui.showStyle('VOLATILE DETONATION', data.hits > 0 ? `${data.hits} HIT` : 'BOOM', 'amber');
             } else if (ev === 'lootHeld') {
               ui.showStyle('PACK FULL', `LOOT HELD · ${data.seconds}s TO MAKE ROOM`, 'amber');
@@ -2982,6 +3002,7 @@ const exteriorLoader = createModuleLoader(
               bountyBoard?.record('reaction', 1);
             },
             mined: (qty) => bountyBoard?.record('mine', qty),
+            disturb: (pos, radius, intensity) => disturbFauna(pos, radius, intensity),
             reflex: (dur) => {
               if (!reducedMotion && !speedrunActive) reflexT = Math.max(reflexT, dur || 1.15);
             },
@@ -3524,7 +3545,7 @@ async function loadExpeditionModules() {
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
-    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier,
+    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
     MissionManager, CHAPTERS, buildTitleSummary,
@@ -3820,6 +3841,9 @@ function resetExpedition() {
   if (controls?.mode === 'ride') controls.setMode('walk');
   leviathan?.reset();
   fauna?.reset();
+  fieldDispatches?.reset();
+  lastFaunaDisturbAt = -Infinity;
+  ui?.setDispatchSummary?.(null);
   meadow?.reset();
   skySong?.stop();
   if (duskMix > 0) { duskMix = 0; applySky(); }
@@ -4784,6 +4808,10 @@ function getWaypoints() {
   if (worldEvents?.active) {
     pts.push({ id: 'worldEvent', label: worldEvents.active.label, pos: worldEvents.active.pos, kind: 'crystal', realm: 'surface' });
   }
+  const dispatchWp = fieldDispatches?.activeWaypoint?.();
+  if (dispatchWp) {
+    pts.push({ id: 'dispatch', label: dispatchWp.label, pos: new THREE.Vector3(dispatchWp.x, groundHeight(dispatchWp.x, dispatchWp.z) + 2.5, dispatchWp.z), kind: 'crystal', realm: 'surface' });
+  }
   if (biomes) {
     pts.push({ id: 'biome:fungal', label: 'FUNGAL GROVE', pos: new THREE.Vector3(BIOME_SITES.fungal.x, groundHeight(BIOME_SITES.fungal.x, BIOME_SITES.fungal.z) + 4, BIOME_SITES.fungal.z), kind: 'crystal', realm: 'surface' });
     pts.push({ id: 'biome:freighter', label: 'KSS ALBATROSS', pos: biomes.wreckSalvagePos, kind: 'poi', realm: 'surface' });
@@ -5231,6 +5259,46 @@ function registerWorldInteractables() {
       apply('stationMood', next);
       sound.play('alert', { gain: 0.7 });
       ui.showToast('STATION LIGHTING', `Outpost shifted to ${next.toUpperCase()} mode`);
+    },
+  });
+
+  // 1a. Kestrel Bay Field Dispatch Radio Console (on-demand spatial contracts)
+  interactables.add({
+    id: 'bayDispatch',
+    pos: new THREE.Vector3(hw - 0.85, 1.3, -1.6),
+    radius: 1.0, maxDist: 3.4, realm: 'surface',
+    get label() {
+      if (fieldDispatches?.status === 'offered') return `ACCEPT DISPATCH · ${fieldDispatches.offer.title.toUpperCase()}`;
+      if (fieldDispatches?.status === 'active') return `DISPATCH ACTIVE · ${fieldDispatches.active.title.toUpperCase()}`;
+      return 'REQUEST FIELD DISPATCH CONTRACT';
+    },
+    action: 'RADIO',
+    onInteract: () => {
+      if (!fieldDispatches) return;
+      if (fieldDispatches.status === 'offered') {
+        fieldDispatches.acceptOffer({ currentWaypoint: codex.pinnedWaypoint });
+      } else if (fieldDispatches.status === 'active') {
+        const s = fieldDispatches.hudSummary();
+        ui.showToast('ACTIVE FIELD DISPATCH', s?.subtitle || fieldDispatches.active.title, 'cyan');
+      } else {
+        const res = fieldDispatches.requestDispatch({
+          anchor: controls?.pos ?? null,
+          currentWaypoint: codex.pinnedWaypoint,
+          autoAccept: true,
+          ctx: {
+            inCutscene: Boolean(dawn?.running || comms?.carding),
+            activeOperation: Boolean(getLastLightOp()?.tracking),
+            activeRaid: Boolean(encounters?.active),
+            cryoIntro: Boolean(intro?.running),
+            skyRun: Boolean(skyRun?.active),
+            speedrun: Boolean(speedrunActive),
+          },
+        });
+        if (!res.ok) ui.flash('Field Dispatch channel busy right now.');
+      }
+      sound.play('chime', { gain: 0.6, pitch: 1.18 });
+      ui.setDispatchSummary?.(fieldDispatches.hudSummary());
+      refreshProgress();
     },
   });
 
@@ -5849,6 +5917,35 @@ async function buildExpeditionWorld() {
       refreshProgress();
       ui.flash('Frontier Contracts rotated to a fresh board.');
     },
+    onRequestDispatch: () => {
+      if (!fieldDispatches) return;
+      const res = fieldDispatches.requestDispatch({
+        anchor: controls?.pos ?? null,
+        currentWaypoint: codex.pinnedWaypoint,
+        autoAccept: true,
+        ctx: {
+          inCutscene: Boolean(dawn?.running || comms?.carding),
+          activeOperation: Boolean(getLastLightOp()?.tracking),
+          activeRaid: Boolean(encounters?.active),
+          cryoIntro: Boolean(intro?.running),
+          skyRun: Boolean(skyRun?.active),
+          speedrun: Boolean(speedrunActive),
+        },
+      });
+      if (!res.ok) ui.flash(res.reason === 'already-active' ? 'A Field Dispatch is already active.' : 'Field Dispatch channel unavailable right now.');
+      sound.play('chime', { gain: 0.58, pitch: 1.16 });
+      ui.setDispatchSummary?.(fieldDispatches.hudSummary());
+      refreshProgress();
+    },
+    onDispatchAction: (act) => {
+      if (!fieldDispatches) return;
+      if (act === 'accept') fieldDispatches.acceptOffer({ currentWaypoint: codex.pinnedWaypoint });
+      else if (act === 'decline') fieldDispatches.declineOffer();
+      else if (act === 'abandon') fieldDispatches.abandon();
+      else if (act === 'stabilize' || act === 'dismantle') fieldDispatches.chooseTriage(act);
+      ui.setDispatchSummary?.(fieldDispatches.hudSummary());
+      refreshProgress();
+    },
     onJump: () => {
       if (controls.mode === 'drive') leaveVehicle();
       else controls.jump();
@@ -6045,12 +6142,53 @@ async function buildExpeditionWorld() {
       sound?.play('bountyComplete', { gain: 0.9 });
       gamepad?.rumble(0.42, 0.72, 180);
       for (const [it, q] of Object.entries(done.paid || {})) if (q > 0) kitHud?.gain?.(it, q);
+      const xpGain = done.pilotXp ?? 85;
       ui?.showToast(
-        `CONTRACT COMPLETE · ${done.spec.title.toUpperCase()}`,
-        `${done.multiplier.toFixed(2).replace(/\.00$/, '.0')}× Streak Payout (+85 Pilot XP) · Streak ${done.streak}`,
+        `${done.isDispatch ? 'DISPATCH COMPLETE' : 'CONTRACT COMPLETE'} · ${done.spec.title.toUpperCase()}`,
+        `${done.multiplier.toFixed(2).replace(/\.00$/, '.0')}× Streak Payout (+${xpGain} Pilot XP) · Streak ${done.streak}`,
         'amber',
       );
-      ui?.showStyle('CONTRACT CLEARED', `${done.spec.discipline} · STREAK ${done.streak}`, 'amber');
+      ui?.showStyle(done.isDispatch ? 'DISPATCH CLEARED' : 'CONTRACT CLEARED', `${done.spec.discipline} · STREAK ${done.streak}`, 'amber');
+      refreshProgress();
+    },
+  });
+  fieldDispatches = new FieldDispatchSystem({
+    bountyBoard,
+    onOffer: (job) => {
+      comms?.say(job.offerLine, { who: 'PIP-1 · DISPATCH', kind: 'pip', pitch: 1.08 });
+      ui?.showToast('FIELD DISPATCH · INCOMING', `${job.title} — Open Contracts (K) or Kestrel Radio to accept`, 'cyan');
+      ui?.setDispatchSummary?.(fieldDispatches.hudSummary());
+    },
+    onStart: (job) => {
+      codex.pinnedWaypoint = 'dispatch';
+      sound?.play('radar', { gain: 0.7 });
+      ui?.showToast('FIELD DISPATCH ACTIVE', job.title, 'amber');
+      ui?.setDispatchSummary?.(fieldDispatches.hudSummary());
+      refreshProgress();
+    },
+    onProgress: ({ job, event }) => {
+      if (event === 'hazardSpawned') ui?.showToast('ESCORT HAZARD', 'Clear the hostile interference along the escort path!', 'amber');
+      else if (event === 'hazardCleared') ui?.showStyle('HAZARD CLEARED', `${job.unitLabel.toUpperCase()} ADVANCING`, 'cyan');
+      else if (event === 'pickedUp') ui?.showToast('CRYO-CORE COLLECTED', `Sprint to ${job.destination.name} — keep stability above 50% for bonus payout!`, 'amber');
+      else if (event === 'reachedSignal') ui?.showToast('ERRATIC RELIC REACHED', 'Open Contracts (K) to Stabilize (+XP/Core, shield drain) or Dismantle (+Gold/Beryl)', 'cyan');
+      ui?.setDispatchSummary?.(fieldDispatches.hudSummary());
+    },
+    onShieldDrain: (amount) => {
+      if (gear) gear.shield = Math.max(1, gear.shield - amount);
+    },
+    onWaypointRestore: (prev) => {
+      if (codex.pinnedWaypoint === 'dispatch') codex.pinnedWaypoint = prev ?? null;
+      refreshProgress();
+    },
+    onComplete: (done) => {
+      comms?.say(done.radioLine, { who: 'PIP-1 · DISPATCH', kind: 'pip', now: true, pitch: 1.12 });
+      ui?.setDispatchSummary?.(null);
+      refreshProgress();
+    },
+    onFail: (fail) => {
+      comms?.say(fail.radioLine, { who: 'PIP-1 · DISPATCH', kind: 'pip', pitch: 0.96 });
+      ui?.showToast('FIELD DISPATCH ENDED', fail.reason, 'amber');
+      ui?.setDispatchSummary?.(null);
       refreshProgress();
     },
   });
@@ -6672,6 +6810,7 @@ async function buildExpeditionWorld() {
     get actionSkills() { return actionSkills; },
     get phaseRifts() { return phaseRifts; },
     get bountyBoard() { return bountyBoard; },
+    get fieldDispatches() { return fieldDispatches; },
     triggerVisorBreach,
     triggerActionSkill,
     triggerShipEmp,
@@ -6993,6 +7132,7 @@ async function build() {
       get actionSkills() { return actionSkills; },
       get phaseRifts() { return phaseRifts; },
       get bountyBoard() { return bountyBoard; },
+    get fieldDispatches() { return fieldDispatches; },
       triggerVisorBreach,
       triggerActionSkill,
       triggerShipEmp,
@@ -7658,7 +7798,13 @@ function updateSurface(dt, t) {
     if (controls.mode === 'walk') meadow.push(p.x, p.z, 1.5, controls.grounded ? 1 : 0.5);
     if (roverParts) meadow.push(roverParts.group.position.x, roverParts.group.position.z, 3, 1);
     const alt = !shuttle || shuttle.landed ? Infinity : shuttle.altitude;
-    if (alt < 26 && ship) meadow.push(ship.group.position.x, ship.group.position.z, 9 + (26 - alt) * 0.5, 1 - alt / 26);
+    if (alt < 26 && ship) {
+      meadow.push(ship.group.position.x, ship.group.position.z, 9 + (26 - alt) * 0.5, 1 - alt / 26);
+      disturbFauna(ship.group.position, 44, clamp(1 - alt / 26, 0.4, 1.2));
+    }
+    if (speeder && controls.vehicle === speeder && Math.abs(speeder.speed) > 14) {
+      disturbFauna(speeder.group.position, 32, clamp(Math.abs(speeder.speed) / 28, 0.5, 1.1));
+    }
   }
   const night = clamp((0.3 - sunNow()) / 0.25, 0, 1), riding = controls.mode === 'ride';
   const inAir = camera.position.y < 540 && (vault ? vault.level(controls.pos) !== 1 : true), awake = inAir && !controls.frozen;
@@ -7815,6 +7961,22 @@ function updateSurface(dt, t) {
       anchor: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
       storm: weather?.state === 'storm',
     });
+  }
+  if (fieldDispatches && outside) {
+    const playerPos = controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos;
+    fieldDispatches.update(awake && !fade ? dt : 0, {
+      outdoors: outside.group.visible && inOpen() && camera.position.y < SPACE_AT && (controls.mode === 'walk' || controls.mode === 'drive'),
+      playerPos,
+      inCutscene: Boolean(dawn?.running || comms?.carding),
+      activeOperation: Boolean(getLastLightOp()?.tracking),
+      activeRaid: Boolean(encounters?.active),
+      cryoIntro: Boolean(intro?.running),
+      skyRun: Boolean(skyRun?.active),
+      modalOpen: Boolean(ui?.hasOpenModal?.() || ui?.codexOpen || ui?.helpOpen || ui?.menuOpen),
+      speedrun: Boolean(speedrunActive),
+      inSpace: camera.position.y >= SPACE_AT || Boolean(deepSpace?.active),
+    });
+    ui?.setDispatchSummary?.(fieldDispatches.hudSummary());
   }
   // Exocraft Rover Roof-Mounted Pulse/Mining Turret & Turbo Ram!
   if (roverTurretCool > 0) roverTurretCool = Math.max(0, roverTurretCool - dt);

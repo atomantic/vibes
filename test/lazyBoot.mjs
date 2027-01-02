@@ -641,7 +641,7 @@ function countTypes(root) {
       synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, empPhasePulse,
       baseBuild, buildMode, ensureBaseBuild, syncBuildHud,
       roverTurretCool, roverRamCool, spaceMiner, spaceCombat, kitHinted, litFor,
-      orbs, life, fauna, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
+      orbs, life, fauna, fieldDispatches, lastFaunaDisturbAt, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
       loadBaseBuild, kitHud, loadWorldMap, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, apply, activePad, boardShip, startFade, triggerExteriorAssets,
       loadOrbital, ensureSurfaceWorld, ensureExterior, ensureOrbital, ensureStarshipInterior, groundHeight, flushHorizonStages,
@@ -3464,7 +3464,7 @@ function countTypes(root) {
       comms, interactables, crew, wakeCrew, finale, circuit, echoShards, bell, setRelayRecovered,
       synth, gear, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, empPhasePulse,
       baseBuild, roverTurretCool, roverRamCool, starship, kitHud, encounters, spaceMiner, spaceCombat,
-      kitHinted, slideJumpHinted, litFor, orbs, life, fauna, meadow, skySong, duskMix, applySky,
+      kitHinted, slideJumpHinted, litFor, orbs, life, fauna, fieldDispatches, lastFaunaDisturbAt, meadow, skySong, duskMix, applySky,
       eva, outside, photoCount, refreshProgress, loadBaseBuild, loadWorldMap,
     } = env;
     let navPingedUntil = 0;

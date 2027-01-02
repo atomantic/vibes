@@ -601,6 +601,7 @@ export class Gear {
     this.ripple?.position.copy(gs.pos);
     this.sound.play('grenadeBlast', { at: gs.pos, ref: 28, gain: 0.98 });
     this.on?.haptic?.(0.75, 0.9, 200);
+    this.on?.disturb?.(gs.pos, 50, 1.35);
     const radius = 8.5;
     let hits = 0;
     if (this.wardens?.members) {
@@ -1832,6 +1833,7 @@ export class Gear {
     const { dep, foe, encHit, patrolHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
     this._at.copy(endPt);
     this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
+    this.on?.disturb?.(endPt, 44, 1.15);
     if (hit) this.impact(endPt, this._dir, 'lance', obstacle, (patrolHit || foe || encHit) ? ((patrolHit?.crit || foe?.crit || encHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
 
     const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
@@ -1978,6 +1980,7 @@ export class Gear {
     this._flashTime = 0.13;
     this.sound.play('blaster', { frame: frame.id, gain: 0.5 + eff.kick * 0.1, pitch: frame.pitch * (0.94 + Math.random() * 0.12) });
     this.on?.haptic?.(0.18 * eff.kick, 0.35 * eff.kick, 55 * eff.kick);
+    this.on?.disturb?.(this.camera.position, 34, 0.85);
     return true;
   }
 

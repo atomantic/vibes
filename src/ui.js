@@ -2442,6 +2442,10 @@ export class UI {
     this._syncCodexBodyFade();
   }
 
+  setDispatchSummary(summary) {
+    this._dispatchSummary = summary || null;
+  }
+
   _renderCodex(codex, waypoints, onPin, missionState) {
     if (!codex) return;
     this._lastCodexArgs = { codex, waypoints, onPin, missionState };
@@ -2527,15 +2531,29 @@ export class UI {
             <div class="bounty-reward">${rewardStr}</div>
           </article>`;
         }).join('');
+        const ds = this._dispatchSummary;
+        const dispatchBanner = ds ? `<div class="bounty-dispatch-strip" style="margin-bottom:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(126,246,255,0.32);background:rgba(16,28,44,0.68);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+          <div>
+            <strong style="color:#8ef4ff;font-size:12px;letter-spacing:0.06em">FIELD DISPATCH · ${ds.title.toUpperCase()}</strong>
+            <div style="font-size:11px;opacity:0.86">${ds.subtitle}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${ds.status === 'offered' ? '<button type="button" class="codex-tracker-help" data-dispatch-act="accept">Accept</button><button type="button" class="codex-tracker-help" data-dispatch-act="decline">Decline</button>' : ''}
+            ${ds.choiceReady ? '<button type="button" class="codex-tracker-help" data-dispatch-act="stabilize">Stabilize (+XP/Core)</button><button type="button" class="codex-tracker-help" data-dispatch-act="dismantle">Dismantle (+Gold/Beryl)</button>' : ''}
+            ${ds.status === 'active' ? '<button type="button" class="codex-tracker-help" data-dispatch-act="abandon">Stand Down</button>' : ''}
+          </div>
+        </div>` : '';
         return `<section class="bounty-board" aria-label="Frontier Contracts and Bounties">
           <div class="bounty-head">
             <h4>Frontier Contracts</h4>
             <div class="bounty-meta">
               <span class="bounty-streak">${mul.toFixed(2).replace(/\.00$/, '.0')}× PAYOUT · STREAK ${st.streak}</span>
               <span>${st.completedCount} CLEARED</span>
+              <button type="button" class="codex-tracker-help" data-request-dispatch="1">Field Dispatch</button>
               <button type="button" class="codex-tracker-help" data-reroll-bounties="1">Refresh Board</button>
             </div>
           </div>
+          ${dispatchBanner}
           <div class="bounty-grid">${cards}</div>
         </section>`;
       })() : '';
@@ -2549,6 +2567,14 @@ export class UI {
       `;
       this.codexBody.querySelector('[data-reroll-bounties]')?.addEventListener('click', () => {
         this.handlers.onRerollBounties?.();
+      });
+      this.codexBody.querySelector('[data-request-dispatch]')?.addEventListener('click', () => {
+        this.handlers.onRequestDispatch?.();
+      });
+      this.codexBody.querySelectorAll('[data-dispatch-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.handlers.onDispatchAction?.(btn.getAttribute('data-dispatch-act'));
+        });
       });
       this.codexBody.querySelector('[data-codex-help]')?.addEventListener('click', () => {
         this.toggleCodex(false);
