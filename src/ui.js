@@ -3769,6 +3769,29 @@ export class UI {
     }
   }
 
+  setWanted(state) {
+    const el = this.$?.('wantedHud');
+    if (!el) return;
+    const on = Boolean(state && state.tier > 0);
+    const key = on
+      ? `${state.tier}|${state.evading ? 1 : 0}|${Math.round((state.evadeProgress || 0) * 20)}|${state.short}`
+      : 'off';
+    if (this._wantedKey === key) return;
+    this._wantedKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    el.style.setProperty('--wanted-col', state.color || '#ffcf66');
+    el.classList.toggle('evading', Boolean(state.evading));
+    const pips = el.querySelectorAll('.wanted-pips i');
+    for (let i = 0; i < pips.length; i++) pips[i].classList.toggle('lit', i < state.tier);
+    const lbl = this.$('wantedLabel');
+    const sub = this.$('wantedSub');
+    const fill = this.$('wantedEvadeFill');
+    if (lbl) lbl.textContent = state.name || state.short || `TIER ${state.tier}`;
+    if (sub) sub.textContent = state.evading ? 'EVADING' : `THREAT TIER ${state.tier}`;
+    if (fill) fill.style.transform = `scaleX(${state.evading ? Math.max(0, Math.min(1, state.evadeProgress || 0)) : 0})`;
+  }
+
   finishLoading() {
     if (!this.loading) return;
     this.loading.classList.add('done');

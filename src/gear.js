@@ -15,6 +15,7 @@ import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods, suitVitals, suitSystems } from './skills.js';
 import { computeCyberwareMods } from './cyberware.js';
 import { computeRelicMods } from './relics.js';
+import { computeContrabandMods } from './contraband.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { WARDEN_CORE_CRIT_MULT, WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
 
@@ -28,6 +29,9 @@ export const MELEE_PARRY_STAGGER_RADIUS = 5.0;
 export const MELEE_PARRY_SHIELD = 20;
 export const MELEE_PARRY_HEAT_SHED = 0.35;
 export const MELEE_TOUCH_PROXIMITY = 6.0;
+export const EXECUTION_HP_RATIO = 0.28;
+export const EXECUTION_RANGE = 7.5;
+export const EXECUTION_ARM_RANGE = 10.5;
 export const VENT_DURATION = 0.9;
 export const VENT_SWEET_START = 0.32;
 export const VENT_SWEET_END = 0.58;
@@ -89,6 +93,32 @@ export function inMeleeCone(origin, forward, targetPos, range = MELEE_RANGE, con
 // True while a Frontier Raider is in its parryable lunge windup or leap.
 export function isParryableLunge(foe) {
   return Boolean(foe && !foe.dead && ((foe.charge || 0) > 0.55 || (foe.lunge || 0) > 0));
+}
+
+// Pure Kinetic Execution candidate detector: finds the closest staggered or
+// critical-HP (<28%) non-boss Raider or Vault Warden inside the forward arc.
+export function findExecutionTarget(origin, forward, foes, wardens, range = EXECUTION_RANGE) {
+  if (!origin || !forward) return null;
+  let best = null;
+  let bestDist = range;
+  const check = (ent, isWarden) => {
+    if (!ent || ent.dead || ent.boss || !ent.pos) return;
+    const maxHp = ent.maxHp || (isWarden ? WARDEN_HP : 75);
+    const hpRatio = (ent.hp ?? maxHp) / Math.max(1, maxHp);
+    const vulnerable = (ent.stagger || 0) > 0.15 || hpRatio <= EXECUTION_HP_RATIO;
+    if (!vulnerable) return;
+    const res = inMeleeCone(origin, forward, ent.pos, bestDist, 85);
+    if (!res.hit || res.dist >= bestDist) return;
+    bestDist = res.dist;
+    best = { entity: ent, isWarden, dist: res.dist, hpRatio, staggered: (ent.stagger || 0) > 0.15 };
+  };
+  if (Array.isArray(foes)) {
+    for (const f of foes) check(f, false);
+  }
+  if (Array.isArray(wardens)) {
+    for (const w of wardens) check(w, true);
+  }
+  return best;
 }
 
 // Active Thermal Vent sweet-spot window (seconds inside the 0.9 s cycle).
@@ -169,8 +199,8 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, choirVaults = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
-    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, choirVaults, player, outside, solids, ground, sound, hud, flash, on });
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, choirVaults = null, colossus = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
+    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, choirVaults, colossus, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this._pendingFrame = null;
     this._releaseTrigger = false;
@@ -181,6 +211,9 @@ export class Gear {
     this.sinceHit = 99;
     this.cellSpent = 0;
     this._owed = 0; this._cool = 0; this._hum = 0; this._was = false; this._kick = 0; this._draw = 0; this._aimT = 0; this._fullT = 0; this._arcT = 0; this._lanceCool = 0; this._wasAds = false; this._overclockT = 0; this._overclockMax = 3.5; this._overclockBonusMul = 0;
+    this._execBuffT = 0; this._execIframeT = 0; this._ventBuffShots = 0; this._skillBuffT = 0;
+    this.executionReady = null;
+    this.contrabandMods = null;
     this._vent = null;
     this._meleeT = 0;
     this._meleeCool = 0;
@@ -531,8 +564,9 @@ export class Gear {
     this.hookRange = systems.hookRange;
     this.cyberMods = computeCyberwareMods(pack.codex);
     this.relicMods = computeRelicMods(pack.codex);
+    this.contrabandMods = computeContrabandMods(pack.codex, this.frame?.id);
     this.vitals = suitVitals(pack.built('weave'), sk);
-    const max = this.vitals.max + (this.relicMods?.shieldBonus || 0);
+    const max = Math.max(40, Math.round((this.vitals.max + (this.relicMods?.shieldBonus || 0)) * (this.contrabandMods?.shieldMaxMul ?? 1)));
     if (max !== this.shieldMax) {
       // Free skill refunds must round-trip without healing. Keep fractional
       // charge across a respec, but still fill the new tanks on crafting Weave.
@@ -1111,6 +1145,23 @@ export class Gear {
     return pose;
   }
 
+  _liveContraband(target = null) {
+    const airborne = Boolean(this.controls && (!this.controls.grounded || this.controls.sliding || this.controls.skyRail));
+    return computeContrabandMods(this.pack?.codex, this.frame?.id, {
+      airborne,
+      heatRatio: this.heat,
+      shieldRatio: this.shieldMax > 0 ? this.shield / this.shieldMax : 1,
+      execBuffT: this._execBuffT || 0,
+      ventBuffShots: this._ventBuffShots || 0,
+      skillBuffT: this._skillBuffT || 0,
+      targetBreached: Boolean(target && ((target.breachVulnT || 0) > 0 || (target.breachT || 0) > 0 || (target.blindT || 0) > 0 || (target.hijackT || 0) > 0)),
+    });
+  }
+
+  notifyActionSkill() {
+    this._skillBuffT = 8.0;
+  }
+
   _finishVent({ perfect = false } = {}) {
     const vState = this._vent;
     this._vent = null;
@@ -1119,8 +1170,10 @@ export class Gear {
     const mod = this.frameMod;
     const baseDur = mod?.overclockDuration ?? 3.5;
     const baseMul = mod?.overclockMul ?? 1.4;
+    const ventCbMul = this.contrabandMods?.ventBonusMul ?? 1;
     const dur = perfect ? baseDur + VENT_PERFECT_BONUS_SEC : baseDur;
-    this._overclockBonusMul = perfect ? VENT_PERFECT_BONUS_MUL : 0;
+    this._overclockBonusMul = perfect ? VENT_PERFECT_BONUS_MUL * ventCbMul : 0;
+    if (perfect) this._ventBuffShots = 4;
     const pct = Math.round((baseMul + this._overclockBonusMul - 1) * 100);
     this._overclockT = dur;
     this._overclockMax = dur;
@@ -1186,6 +1239,72 @@ export class Gear {
     const arm = cw.meleeArm || null; // 'mantis' | 'monowire' | null
     const range = cw.meleeRange > 0 ? cw.meleeRange : MELEE_RANGE;
     const coneDeg = cw.meleeConeDeg > 0 ? cw.meleeConeDeg : MELEE_CONE_DEG;
+
+    // Kinetic Stagger / Low-HP Execution Finisher (Cyberpunk 2077 / Doom glory-kill)
+    const execRange = arm ? EXECUTION_ARM_RANGE : EXECUTION_RANGE;
+    const execCand = findExecutionTarget(
+      this._at.set(pos.x, pos.y + 1.15, pos.z),
+      fwd,
+      this.encounters && !this.encounters._sheltered ? this.encounters.foes : null,
+      this.wardens?.members,
+      execRange,
+    );
+    if (execCand) {
+      const target = execCand.entity;
+      const dx = target.pos.x - pos.x, dz = target.pos.z - pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1.6) {
+        const step = Math.min(execRange, d - 1.5);
+        pos.x += (dx / d) * step;
+        pos.z += (dz / d) * step;
+        const surf = this.surfaceAt(pos.x, pos.z);
+        if (Number.isFinite(surf) && pos.y < surf) pos.y = surf;
+      }
+      this._meleeT = MELEE_DURATION + 0.08;
+      this._meleeCool = MELEE_COOLDOWN * 0.85;
+      this._meleeParry = false;
+      this._execIframeT = 0.55;
+      this._execBuffT = 6.0;
+      this._kick = 0.85;
+      this._meleeFxArm = arm || 'mantis';
+      if (this.meleeArcGroup) {
+        this.meleeArcGroup.position.set(pos.x, pos.y + 1.15, pos.z);
+        this.meleeArcGroup.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0);
+        this.meleeArcGroup.scale.setScalar(arm === 'monowire' ? 2.6 : 1.5);
+        this.mantisArcA.visible = this.mantisArcB.visible = arm !== 'monowire';
+        this.monowireArc.visible = arm === 'monowire';
+        this.meleeArcGroup.visible = true;
+      }
+      const finishDmg = Math.max(240, Math.ceil((target.hp || 100) * 3));
+      const armEl = arm === 'monowire' ? 'void' : 'solar';
+      if (execCand.isWarden) {
+        this.wardens.damage(target, finishDmg, { crit: true, dir: fwd, point: target.pos, element: armEl });
+      } else {
+        this.encounters.damage(target, finishDmg, { crit: true, dir: fwd, element: armEl });
+      }
+      const cb = this._liveContraband(target);
+      const shieldGain = Math.round(45 * (cb.execShieldMul ?? 1));
+      const skillGain = Math.round(18 * (cb.execSkillMul ?? 1) * (this.relicMods?.skillChargeMul ?? 1));
+      this.shield = Math.min(this.shieldMax, this.shield + shieldGain);
+      this.breachDeck?.addRam?.(35);
+      this.actionSkills?.addCharge?.(skillGain);
+      if (this.controls) {
+        this.controls.dashCharges = Math.min(this.controls.dashMax ?? 2, (this.controls.dashCharges ?? 0) + 1);
+      }
+      this.controls?.addParkourFlow?.('EXECUTION');
+      this._burst(target.pos, arm === 'monowire' ? COLORS.quartz : COLORS.sungold, 24);
+      this.hud?.hitMark?.(true, true);
+      this.hud?.damagePop?.(finishDmg, { crit: true, element: armEl, worldPos: target.pos, camera: this.camera });
+      this.sound?.play?.('executionSlash', { gain: 0.95, pitch: arm === 'monowire' ? 0.92 : 1.06 });
+      this.sound?.play?.('killConfirm', { gain: 0.8 });
+      this.on?.hitstop?.(0.068);
+      this.on?.impactPulse?.(0.9);
+      this.on?.haptic?.(0.85, 0.95, 195);
+      this.on?.style?.('KINETIC EXECUTION', `+${shieldGain} SHIELD · +35 RAM · +${skillGain}% SKILL`, 'amber');
+      this.on?.execution?.({ target, isWarden: execCand.isWarden, pos: target.pos.clone(), shieldGain, skillGain, arm });
+      this.on?.melee?.({ pos: pos.clone(), dir: fwd.clone(), parried: false, hits: 1, arm, lunged: true, execution: true, ramSiphoned: 35, aegisBroken: false });
+      return { ok: true, hits: 1, parried: false, execution: true, totalDmg: finishDmg, arm, lunged: true, ramSiphoned: 35, aegisBroken: false };
+    }
 
     // Harmonic Mantis Blades: magnetic forward lunge up to 6.5 m toward crosshair hostile
     let lunged = false;
@@ -1487,8 +1606,10 @@ export class Gear {
       this.breachDeck?.addRam?.(15);
       this.actionSkills?.addCharge?.(14 * (this.relicMods?.skillChargeMul ?? 1));
     }
-    const reactMul = (this.relicMods?.reactionDmgMul ?? 1) * (this.opMutators?.reactionDmgMul ?? 1);
+    const cbReact = this._liveContraband(primaryTarget);
+    const reactMul = (this.relicMods?.reactionDmgMul ?? 1) * (this.opMutators?.reactionDmgMul ?? 1) * (cbReact.alchemyDmgMul ?? 1);
     const reactRadMul = this.opMutators?.reactionRadMul ?? 1;
+    this.on?.impactPulse?.(0.45);
     const oc = this.overclockMul * reactMul;
     if (reaction === 'thermal') {
       if (primaryTarget) { primaryTarget.cryoT = 0; primaryTarget.burnT = 0; }
@@ -2201,14 +2322,37 @@ export class Gear {
     }
     const prevShield = this.shield;
     if (prevShield < this.shieldMax - 1) this._shieldWasLow = true;
+    if (this._execBuffT > 0) this._execBuffT = Math.max(0, this._execBuffT - dt);
+    if (this._execIframeT > 0) this._execIframeT = Math.max(0, this._execIframeT - dt);
+    if (this._skillBuffT > 0) this._skillBuffT = Math.max(0, this._skillBuffT - dt);
     if (this.camoTimer > 0) this.camoTimer = Math.max(0, this.camoTimer - dt);
     if (this._dischargeCool > 0) this._dischargeCool = Math.max(0, this._dischargeCool - dt);
     const camoRegen = this.camoTimer > 0 ? (this.cyberMods?.shieldRegenMul ?? 1) : 1;
-    const relicRegen = (this.relicMods?.shieldRegenMul ?? 1) * (this.companionLuck ? 1.15 : 1);
+    const relicRegen = (this.relicMods?.shieldRegenMul ?? 1) * (this.companionLuck ? 1.15 : 1) * (this.contrabandMods?.shieldRegenMul ?? 1);
     if (this.sinceHit > this.vitals.delay) this.shield = Math.min(this.shieldMax, this.shield + dt * this.vitals.regen * camoRegen * relicRegen);
     if (this._shieldWasLow && this.shield >= this.shieldMax - 0.01) {
       this._shieldWasLow = false;
       if (allowed && !paused) this.sound?.play?.('shieldReady', { gain: 0.52 });
+    }
+    // Live Execution Ready proximity detection for HUD prompt
+    if (allowed && !paused && this.controls?.pos && this.camera?.getWorldDirection) {
+      this.camera.getWorldDirection(this._dir);
+      const fwdExec = this._w.set(this._dir.x, 0, this._dir.z);
+      if (fwdExec.lengthSq() > 1e-4) {
+        fwdExec.normalize();
+        const execR = this.cyberMods?.meleeArm ? EXECUTION_ARM_RANGE : EXECUTION_RANGE;
+        this.executionReady = findExecutionTarget(
+          this._at.set(this.controls.pos.x, this.controls.pos.y + 1.15, this.controls.pos.z),
+          fwdExec,
+          this.encounters && !this.encounters._sheltered ? this.encounters.foes : null,
+          this.wardens?.members,
+          execR,
+        );
+      } else {
+        this.executionReady = null;
+      }
+    } else {
+      this.executionReady = null;
     }
     if (this.cellSpent > 0) this.cellSpent = Math.max(0, this.cellSpent - dt);
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
@@ -2276,7 +2420,8 @@ export class Gear {
         sliding: Boolean(controls.sliding || (controls.dashTimer ?? 0) > 0),
       },
       aim: this.aim, allowed, paused, busy: controls.tether !== null,
-      boss: this.bossOverride ?? (allowed ? this.wardens?.activeBoss ?? null : null),
+      executionReady: this.executionReady,
+      boss: this.bossOverride ?? (allowed ? (this.colossus?.engaged && this.colossus.alive ? this.colossus.hudState() : this.wardens?.activeBoss ?? null) : null),
       dt,
     });
   }
@@ -2622,7 +2767,7 @@ export class Gear {
   // so the fraction of a unit carries over to the next one.
   bankOre(item, got) {
     const carry = (this._yieldCarry ??= {});
-    const totalYieldMul = (this.skillMods?.yieldMul ?? 1) * (this.relicMods?.yieldMul ?? 1) * (this.companionLuck ? 1.25 : 1);
+    const totalYieldMul = (this.skillMods?.yieldMul ?? 1) * (this.relicMods?.yieldMul ?? 1) * (this.companionLuck ? 1.25 : 1) * (this.contrabandMods?.harvestMul ?? 1);
     const due = (carry[item] ?? 0) + got * (totalYieldMul - 1);
     const bonus = Math.floor(due + 1e-9);
     carry[item] = due - bonus;
@@ -2638,7 +2783,8 @@ export class Gear {
   _blasterHeat(cost) {
     if (this.actionSkills?.zeroHeat) return;
     const cooled = !this.controls?.grounded && this.pack?.codex?.logs?.has('canopy');
-    this.heat = Math.min(1, this.heat + cost * (cooled ? 0.8 : 1));
+    const cbHeat = this._liveContraband().heatMul ?? 1;
+    this.heat = Math.min(1, this.heat + cost * (cooled ? 0.8 : 1) * cbHeat);
     if (this.heat >= 1) {
       this.jammed = true;
       this.sound.play('overheat', { gain: 0.8 });
@@ -2768,7 +2914,8 @@ export class Gear {
     let free = 0;
     for (const b of this.bolts) if (b.life <= 0 && ++free >= frame.pellets) break;
     if (free < frame.pellets) return true;
-    this._cool = eff.gap * (this.phaseRifts?.resonanceActive ? 0.8 : 1);
+    const cbShot = this._liveContraband();
+    this._cool = (eff.gap * (this.phaseRifts?.resonanceActive ? 0.8 : 1)) / (cbShot.fireRateMul ?? 1);
     this._blasterHeat(eff.heat);
     let amped = false;
     if (eff.mod?.id === 'chain_amp') {
@@ -2837,13 +2984,17 @@ export class Gear {
     const airborne = Boolean(this.controls && (!this.controls.grounded || this.controls.skyRail));
     const cyberCrit = (this.cyberMods?.critBonus ?? 0) + (this.relicMods?.critBonus ?? 0) + (airborne ? (this.opMutators?.airCritBonus ?? 0) : 0);
     const deadeyeBonus = this._foundryCritBonus(shot, warden, crit);
-    const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0);
+    const cb = this._liveContraband(warden);
+    const critMult = (baseCrit + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0)) * (crit ? (cb.critDmgMul ?? 1) : 1);
+    if (this._ventBuffShots > 0) this._ventBuffShots = Math.max(0, this._ventBuffShots - 1);
     const reaction = detectElementalReaction(el, warden);
     const wasChilled = (warden.cryoT || 0) > 0;
     let extraMul = this._solarisMeltMul(shot, warden) * this._foundryThermalMul(shot)
       * (this.relicMods?.weaponDmgMul ?? 1)
       * (airborne ? (this.relicMods?.airDmgMul ?? 1) : 1)
-      * (this.opMutators?.outgoingMul ?? 1);
+      * (this.opMutators?.outgoingMul ?? 1)
+      * (cb.weaponDmgMul ?? 1);
+    if ((cb.hitShieldSiphon ?? 0) > 0) this.shield = Math.min(this.shieldMax, this.shield + cb.hitShieldSiphon);
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
     let cryoShatter = false;
     const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
@@ -2871,9 +3022,11 @@ export class Gear {
         this.on?.crit?.();
       }
       const critPitch = (coreCrit ? 1.18 : 1.0) + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
+      const killedW = wasAliveW && Boolean(warden.dead);
       this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
+      if (killedW) this.sound.play('killConfirm', { gain: 0.72 });
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
-      this.hud.hitMark(crit);
+      this.hud.hitMark(crit, killedW);
     }
 
     // Elemental affinities
@@ -2975,12 +3128,16 @@ export class Gear {
     const airborne = Boolean(this.controls && (!this.controls.grounded || this.controls.skyRail));
     const cyberCrit = (this.cyberMods?.critBonus ?? 0) + (this.relicMods?.critBonus ?? 0) + (airborne ? (this.opMutators?.airCritBonus ?? 0) : 0);
     const deadeyeBonus = this._foundryCritBonus(shot, foe, crit);
-    const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + this._taggedCritBonus(foe)) : 1;
+    const cb = this._liveContraband(foe);
+    const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + this._taggedCritBonus(foe)) * (cb.critDmgMul ?? 1) : 1;
+    if (this._ventBuffShots > 0) this._ventBuffShots = Math.max(0, this._ventBuffShots - 1);
     const vulnMul = (foe.breachVulnT || 0) > 0 ? 1.35 : 1;
     const meltMul = this._solarisMeltMul(shot, foe) * this._foundryThermalMul(shot)
       * (this.relicMods?.weaponDmgMul ?? 1)
       * (airborne ? (this.relicMods?.airDmgMul ?? 1) : 1)
-      * (this.opMutators?.outgoingMul ?? 1);
+      * (this.opMutators?.outgoingMul ?? 1)
+      * (cb.weaponDmgMul ?? 1);
+    if ((cb.hitShieldSiphon ?? 0) > 0) this.shield = Math.min(this.shieldMax, this.shield + cb.hitShieldSiphon);
     const wasAliveR = !foe.dead;
     const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul * meltMul * (glacierShatter ? 1.5 : 1);
     if (glacierShatter) foe.cryoT = 0;
@@ -2999,9 +3156,11 @@ export class Gear {
         this.on?.crit?.();
       }
       const critPitch = 1.0 + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
+      const killedR = wasAliveR && Boolean(foe.dead);
       this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
+      if (killedR) this.sound.play('killConfirm', { gain: 0.72 });
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
-      this.hud?.hitMark?.(crit);
+      this.hud?.hitMark?.(crit, killedR);
     }
 
     if (shot.frame.id === 'helion') {
@@ -3083,10 +3242,28 @@ export class Gear {
     const vaultHit = this.choirVaults?.hitPylonRay?.(b.pos, b.dir, vaultLimit) || null;
     const jamLimit = vaultHit ? vaultHit.t : vaultLimit;
     const jamHit = this.dispatchProps?.hit?.(b.pos, b.dir, jamLimit) || null;
-    if (jamHit || vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, jamHit?.dist ?? vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    const colLimit = jamHit ? jamHit.dist : jamLimit;
+    const colHit = this.colossus?.alive ? this.colossus.rayHit(b.pos, b.dir, colLimit) : null;
+    if (colHit || jamHit || vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, colHit?.dist ?? jamHit?.dist ?? vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (jamHit?.target) {
+    if (colHit) {
+      b.pos.addScaledVector(b.dir, colHit.dist);
+      const cb = this._liveContraband(this.colossus);
+      const raw = Math.round(shot.damage * (cb.weaponDmgMul ?? 1) * (colHit.crit ? (cb.critDmgMul ?? 1) : 1));
+      const el = shot.frame.element || 'solar';
+      const res = this.colossus.damage(raw, { part: colHit.part, ventIdx: colHit.ventIdx ?? -1, element: el });
+      this.impact(b.pos, b.dir, shot.frame.id, null, colHit.crit ? 'critical' : 'armor', 1.15);
+      this._burst(b.pos, colHit.part === 'core' ? COLORS.beryl : colHit.crit ? COLORS.sungold : COLORS.core, colHit.crit ? 14 : 7);
+      this.hud?.damagePop?.(res.dmg, { crit: Boolean(res.crit), element: el, worldPos: b.pos, camera: this.camera });
+      if (!shot.hit) {
+        shot.hit = true;
+        this.sound.play(res.crit ? 'boltCrit' : 'boltHit', { gain: 0.9, pitch: colHit.part === 'core' ? 1.18 : 1.05 });
+        if (res.killed) this.sound.play('killConfirm', { gain: 0.85 });
+        if (res.ventBroken || res.knelt || res.killed) this.on?.impactPulse?.(0.8);
+        this.hud?.hitMark?.(Boolean(res.crit), Boolean(res.killed));
+      }
+    } else if (jamHit?.target) {
       b.pos.addScaledVector(b.dir, jamHit.dist);
       const dmg = Math.round(shot.damage * (jamHit.crit ? 1.5 : 1));
       const res = this.dispatchProps.damageJammer(jamHit.target, dmg);
@@ -3257,6 +3434,18 @@ export class Gear {
       h.out = 0;
       this._kick = 1;
       this.sound.play('hookFire', { gain: 0.85, pitch: 1.12 });
+      return;
+    }
+    // Grapple onto the Roaming Siege Colossus Dorsal Core or Carapace for aerial weakpoint strikes!
+    const colHook = this.colossus?.alive ? this.colossus.rayHit(eye, this._dir, limit) : null;
+    if (colHook) {
+      h.miss = false;
+      h.to.copy(this.colossus.corePos);
+      h.dir.copy(this._dir);
+      h.state = 'out';
+      h.out = 0;
+      this._kick = 1;
+      this.sound.play('hookFire', { gain: 0.88, pitch: 1.04 });
       return;
     }
     this._ray.set(eye, this._dir);
@@ -3581,11 +3770,12 @@ export class Gear {
   }
 
   hurt(n) {
+    if ((this._execIframeT || 0) > 0) return;
     const wasPositive = this.shield > 0;
-    const scaled = n * (this.opMutators?.incomingMul ?? 1);
+    const scaled = n * (this.opMutators?.incomingMul ?? 1) * (this.contrabandMods?.incomingDmgMul ?? 1);
     this.shield -= scaled;
     this.sinceHit = 0;
-    this.sound.play('shieldHit', { gain: 0.9 });
+    this.sound.play(wasPositive && this.shield <= 0 ? 'shieldBreak' : 'shieldHit', { gain: 0.92 });
     this.on?.haptic?.(0.7, 0.5, 160);
     this.hud.hurt();
     if (wasPositive && this.shield <= this.shieldMax * 0.25 && (this.cyberMods?.dischargeRadius || 0) > 0 && (this._dischargeCool || 0) <= 0) {

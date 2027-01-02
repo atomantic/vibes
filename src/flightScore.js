@@ -42,31 +42,34 @@ function instrument(ctx, bus) {
     voice(src, time, length, gain, .002, 0);
   }
 
-  function beat(time, index, overdrive = false) {
+  function beat(time, index, overdrive = false, chain = 0, speedRatio = 1) {
     const bar = Math.floor(index / 4) % chords.length;
     const chord = chords[bar];
     const step = index % 4;
-    // Kick pitch sweep, snare and offbeat hats.
+    const energy = Math.min(1.4, Math.max(0.75, speedRatio));
+    // Kick pitch sweep, snare and speed-reactive offbeat hats.
     tone(time, 155, .57, .65, 'sine', 0, .002, 48);
     if (step % 2) {
       noise(time, .33, .22);
       tone(time, 210, .19, .19, 'triangle', 0, .002, 134);
     }
-    noise(time + .25, .14, .066);
-    noise(time + .376, .051, .039);
+    noise(time + .25, .14, .066 * energy);
+    noise(time + .376, .051, .039 * energy);
+    if (overdrive || speedRatio > 1.2) noise(time + .125, .042, .032 * energy, 1.35);
     for (const offset of [.09, .25, .375]) {
       const f = hz(chord[0] + (offset > .3 && step === 3 ? 12 : 0));
       tone(time + offset, f, .43, .22, 'triangle');
-      tone(time + offset, 2 * f, .19, .08);
+      tone(time + offset, 2 * f, .19, overdrive ? .11 : .08);
     }
     for (const note of chord.slice(1)) {
       tone(time, hz(note), .91, .043, 'triangle', -.52, .14);
       tone(time, hz(note) * 1.004, .91, .04, 'triangle', .52, .14);
     }
     // Glass arpeggio with a dotted-eighth stereo echo (bright high-octave lift on boost/streak overdrive).
+    const highSparkle = chain >= 5;
     for (let i = 0; i < 4; i++) {
       const n = [1, 3, 2, 4, 3, 2, 4, 2][(step % 2) * 4 + i];
-      const oct = (bar >= 4 || i === 0 ? 12 : 0) + (overdrive && i % 2 === 1 ? 12 : 0);
+      const oct = (bar >= 4 || i === 0 ? 12 : 0) + ((overdrive || highSparkle) && i % 2 === 1 ? 12 : 0);
       const f = hz(chord[n] + oct);
       const t = time + i / 8;
       tone(t, f, .49, i ? (overdrive ? .078 : .062) : .108, 'triangle', i % 2 ? .35 : -.35);
@@ -107,13 +110,14 @@ export class FlightScore {
       this.index = 0;
     }
     const overdrive = Boolean(state?.boosting || (state?.chain ?? 0) >= 3);
+    const damped = Boolean(state?.damped);
     if (this.filter) {
-      const targetHz = overdrive ? 5400 : 2100 + Math.max(0, ((state?.speedRatio ?? 1) - 1) * 2400);
+      const targetHz = damped ? 950 : overdrive ? 5600 : 2100 + Math.max(0, ((state?.speedRatio ?? 1) - 1) * 2400);
       this.filter.frequency.setTargetAtTime(targetHz, ctx.currentTime, .08);
     }
     if (this.next < ctx.currentTime + .15) {
       this.next = Math.max(this.next, ctx.currentTime);
-      this.synth.beat(this.next, this.index++, overdrive);
+      this.synth.beat(this.next, this.index++, overdrive, state?.chain ?? 0, state?.speedRatio ?? 1);
       this.next += .5;
     }
   }

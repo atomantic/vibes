@@ -6,6 +6,7 @@ import { readExocraftMods } from './exocraftMods.js';
 import { readShipArmory } from './ships.js';
 import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
 import { readRelics, RELIC_SLOT_IDS } from './relics.js';
+import { readContraband, CONTRABAND_BY_ID, ANOINTMENT_BY_ID, ANOINTMENT_RARITIES } from './contraband.js';
 import { readLoadouts, LOADOUT_SLOT_IDS } from './loadouts.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
@@ -335,6 +336,10 @@ export const MILESTONES = {
   ribcage: { title: 'The Fossil Ribcage', desc: 'Read the Fossil Ribcage on the far western rim — the old ribs hold the frontier\'s deep time and the light sweeps down the spine.' },
   glimmerBond: { title: 'Meadow Bond', desc: 'Bonded with a wild Serath Meadow Glimmer companion — it now trots beside your Exo-Suit and senses hidden frontier finds.' },
   wormholeRider: { title: 'Singularity Jumper', desc: 'Slingshot through a Deep-Space Singularity Wormhole directly into a linked star system.' },
+  colossusSlayer: { title: 'Titan Breaker', desc: 'Ruptured the leg thermal vents and brought down the roaming First-Choir Siege Colossus on Serath.' },
+  dreadnoughtSlayer: { title: 'Dreadnought Bane', desc: 'Broke the trench shield generators and destroyed a Pirate or Singularity Dreadnought in deep space.' },
+  apexPurger: { title: 'MaxTac Survivor', desc: 'Triggered and purged a high-tier Sentinel Threat Lockdown on Serath.' },
+  kineticFinisher: { title: 'Kinetic Executioner', desc: 'Performed a close-quarters Stagger Execution finisher with your Exo-Suit.' },
 };
 
 // Persisted Set fields: zones visited, crystal indices scanned, species ids
@@ -345,7 +350,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults', 'dreadnoughts',
 ];
 
 export class Codex {
@@ -399,6 +404,7 @@ export class Codex {
     this.shipArmory = readShipArmory();
     this.cyberware = readCyberware();
     this.relics = readRelics();
+    this.contraband = readContraband();
     this.companion = readCompanion();
     this.loadouts = readLoadouts();
     this.wingmanMode = null;
@@ -413,6 +419,9 @@ export class Codex {
     this.goldenGoals = 0;
     this.roverBestSec = null;
     this.bellStrikes = 0; // total bell strikes this expedition
+    this.colossusKills = 0;
+    this.executions = 0;
+    this.wantedPurges = 0;
     this.synthCalibrated = false;
     this.finaleCompleted = false;
     this.crewMet = false; // said hello to all four, once they were up
@@ -746,7 +755,7 @@ export class Codex {
     const { pack: storedPack, ...fields } = d;
     this._unknown = { ...fields, pack: {} };
     if (typeof d.expedition === 'string') this._expedition = d.expedition;
-    for (const k of ['visitedSystems', 'fieldSurveys', 'clearedSectors', 'anomalies']) {
+    for (const k of ['visitedSystems', 'fieldSurveys', 'clearedSectors', 'anomalies', 'dreadnoughts']) {
       if (!Array.isArray(d[k])) continue;
       for (const id of d[k]) {
         if (typeof id !== 'string' || !Object.hasOwn(SYSTEM_BY_ID, id) || id === 'solis-iv') continue;
@@ -808,6 +817,9 @@ export class Codex {
     // been outside keeps it.
     else if (this.zones.has('outdoors')) this.gear.add('jetpack');
     if (isCount(d.bellStrikes)) this.bellStrikes = d.bellStrikes;
+    if (isCount(d.colossusKills)) this.colossusKills = d.colossusKills;
+    if (isCount(d.executions)) this.executions = d.executions;
+    if (isCount(d.wantedPurges)) this.wantedPurges = d.wantedPurges;
     if (d.synthCalibrated) this.synthCalibrated = true;
     if (d.finaleCompleted) this.finaleCompleted = true;
     if (d.crewMet) this.crewMet = true;
@@ -821,6 +833,7 @@ export class Codex {
     this.shipArmory = readShipArmory(d.shipArmory);
     this.cyberware = readCyberware(d.cyberware);
     this.relics = readRelics(d.relics);
+    this.contraband = readContraband(d.contraband);
     this.companion = readCompanion(d.companion);
     this.loadouts = readLoadouts(d.loadouts);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
@@ -896,6 +909,13 @@ export class Codex {
       (Array.isArray(this.relics.owned) && this.relics.owned.length > 0)
       || (this.relics.equipped && Object.values(this.relics.equipped).some(Boolean))
     )) return true;
+    if (this.contraband && (
+      (Array.isArray(this.contraband.ownedProtocols) && this.contraband.ownedProtocols.length > 0)
+      || Boolean(this.contraband.equippedProtocol)
+      || (this.contraband.anointments && Object.keys(this.contraband.anointments).length > 0)
+      || this.contraband.forgeCount > 0
+      || this.contraband.trades > 0
+    )) return true;
     if (this.companion && (this.companion.bonded || this.companion.pets > 0)) return true;
     if (this.loadouts && Object.keys(this.loadouts).length > 0) return true;
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
@@ -903,7 +923,7 @@ export class Codex {
     if (this.bounties && (this.bounties.completedCount > 0 || this.bounties.streak > 0 || this.bounties.active?.some((a) => a.progress > 0))) return true;
     if (hasOperationProgress(this.operations)) return true;
     if (this.lastCrystal !== null) return true;
-    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
+    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0 || this.colossusKills > 0 || this.executions > 0 || this.wantedPurges > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
     return Boolean(
       this.synthCalibrated || this.finaleCompleted || this.crewMet
@@ -948,12 +968,14 @@ export class Codex {
       shipArmory: this.shipArmory,
       cyberware: this.cyberware,
       relics: this.relics,
+      contraband: this.contraband,
       companion: this.companion,
       loadouts: this.loadouts,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
       ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
       phaseRifts: [...this.phaseRifts],
       anomalies: [...this.anomalies],
+      dreadnoughts: [...this.dreadnoughts],
       evaPods: [...this.evaPods],
       skyRails: [...this.skyRails],
       skyIslands: [...this.skyIslands],
@@ -967,6 +989,9 @@ export class Codex {
       clearedSectors: [...this.clearedSectors],
       roosts: [...this.roosts],
       bellStrikes: this.bellStrikes,
+      colossusKills: this.colossusKills,
+      executions: this.executions,
+      wantedPurges: this.wantedPurges,
       synthCalibrated: this.synthCalibrated,
       finaleCompleted: this.finaleCompleted,
       crewMet: this.crewMet,
@@ -1497,6 +1522,56 @@ export class Codex {
     return this.companion.pets;
   }
 
+  recordColossusKill() {
+    let first = false;
+    this.edit(() => {
+      first = this.colossusKills === 0;
+      this.colossusKills = (this.colossusKills || 0) + 1;
+      return true;
+    });
+    if (first) this.unlockMilestone('colossusSlayer');
+    this.onChange();
+    return { first, count: this.colossusKills };
+  }
+
+  recordDreadnought(systemId) {
+    if (!systemId || !Object.hasOwn(SYSTEM_BY_ID, systemId) || systemId === 'solis-iv') return { first: false, total: this.dreadnoughts.size };
+    let first = false;
+    this.edit(() => {
+      first = !this.dreadnoughts.has(systemId);
+      this.visitedSystems.add(systemId);
+      this.dreadnoughts.add(systemId);
+      return true;
+    });
+    if (first) this.unlockMilestone('dreadnoughtSlayer');
+    this.onChange();
+    return { first, total: this.dreadnoughts.size };
+  }
+
+  recordExecution() {
+    let first = false;
+    this.edit(() => {
+      first = this.executions === 0;
+      this.executions = (this.executions || 0) + 1;
+      return true;
+    });
+    if (first) this.unlockMilestone('kineticFinisher');
+    this.onChange();
+    return { first, count: this.executions };
+  }
+
+  recordWantedPurge(peakTier = 1) {
+    let first = false;
+    this.edit(() => {
+      first = this.wantedPurges === 0;
+      this.wantedPurges = (this.wantedPurges || 0) + 1;
+      return true;
+    });
+    if (first || peakTier >= 4) this.unlockMilestone('apexPurger');
+    this.onChange();
+    return { first, count: this.wantedPurges };
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1522,10 +1597,10 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'dreadnoughts', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
-const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
+const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes', 'colossusKills', 'executions', 'wantedPurges']);
 const CODEX_BOOL_FIELDS = new Set([
   'synthCalibrated', 'finaleCompleted', 'crewMet',
   'podHoloCycled', 'medScanned', 'hydroMisted', 'wreckSalvaged',
@@ -1648,6 +1723,23 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
           && Object.entries(val.equipped).every(([sk, iv]) => RELIC_SLOT_IDS.includes(sk) && (iv === null || (typeof iv === 'string' && iv.length > 0))));
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "relics" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'contraband') {
+      const validOwned = val?.ownedProtocols === undefined
+        || (Array.isArray(val.ownedProtocols) && val.ownedProtocols.every((v) => typeof v === 'string' && Object.hasOwn(CONTRABAND_BY_ID, v)));
+      const validEq = val?.equippedProtocol === undefined || val?.equippedProtocol === null
+        || (typeof val.equippedProtocol === 'string' && Object.hasOwn(CONTRABAND_BY_ID, val.equippedProtocol));
+      const validAnoint = val?.anointments === undefined
+        || (Boolean(val.anointments) && typeof val.anointments === 'object' && !Array.isArray(val.anointments)
+          && Object.values(val.anointments).every((a) => Boolean(a) && typeof a === 'object' && !Array.isArray(a)
+            && typeof a.id === 'string' && Object.hasOwn(ANOINTMENT_BY_ID, a.id)
+            && (a.rarity === undefined || Object.hasOwn(ANOINTMENT_RARITIES, a.rarity))
+            && (a.roll === undefined || Number.isFinite(a.roll))));
+      const validForge = val?.forgeCount === undefined || isCount(val.forgeCount);
+      const validTrades = val?.trades === undefined || isCount(val.trades);
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq || !validAnoint || !validForge || !validTrades) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "contraband" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'companion') {

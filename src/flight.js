@@ -128,6 +128,12 @@ export const TWISTS = {
   aperture: { name: 'Aperture', kit: 'apertures', weight: .35, group: 'gate',
     tip: 'Irises breathe; boost or bullseye locks the next gate wide.',
     blurb: 'Mechanical astrolabe irises breathe open and shut around every gate — boosting or threading a bullseye locks the next aperture wide open (+22% ring & +10% focus pace), while a miss snaps it tight.' },
+  carve: { name: 'Carve', kit: 'ribbons', weight: .3, group: 'line',
+    tip: 'Hold smooth banking arcs to build Carve Flow & exit pace.',
+    blurb: 'Sweeping canyon slip-ribbons reward smooth sustained banks — carving clean arcs charges Carve Flow (+22% exit pace & crisp gyro handling), while twitchy reversals bleed momentum.' },
+  overburn: { name: 'Overburn', kit: 'furnaces', weight: .4, group: 'pace',
+    tip: 'Boost heats core for +28% pace; clean gates vent flameout.',
+    blurb: 'Uncapped afterburn coils stack up to +28% extra speed as boost heats the core; clean gate passes vent thermal load, while redlining or running dry triggers a 1.05s flameout drag.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1998,7 +2004,35 @@ export const COURSES = [
     [-12,0.2], [-7.5,-4.6], [1.5,-5.2], [9.5,-1.8], [5.5,3.0], [0,1.2],
   ],
   look: { tint: 'hue-rotate(14deg) saturate(1.24) brightness(1.02) contrast(1.06)', fog: 0x3a2638, canyon: { rock: 0x2e2136, cap: 0xffca68, dark: 0x160f1c, light: 0xfff1cc, crystal: 0x7fffe0, water: 0x22172c, streak: 0xffd98a } } },
+  // Ribbon Drift: first-ever Easy-tier line-group course (rare 58 m/s, wide 10.6 m
+  // rings, 108 m spacing, 18 sweeping S-curve gates) with the Carve twist.
+  { name: 'Ribbon Drift', twist: 'carve', speed: 58, radius: 10.6, spacing: 108, medals: targets(20.5, 27.5, 34.0), points: [
+    [0,0],
+    [5.5,1.6], [10.5,3.4], [8.5,5.0], [3.0,4.6], [-3.5,2.8], [-9.5,0.4],
+    [-11.0,-2.4], [-6.5,-4.4], [-0.5,-4.0], [6.0,-2.0], [10.5,1.0], [8.5,4.2],
+    [2.5,5.4], [-4.5,3.8], [-9.5,0.8], [-5.0,-2.4], [0,-0.4],
+  ],
+  look: { tint: 'hue-rotate(-148deg) saturate(1.22) brightness(1.04)', fog: 0x45698f, canyon: { rock: 0x2c4263, cap: 0xff9c7a, dark: 0x152236, light: 0xfff3d6, crystal: 0x6ef3ff, water: 0x223859, streak: 0x9ef6ff } } },
+  // Crucible Burn: first-ever Expert-tier pace-group course (rare hyper 84 m/s,
+  // tight 7.1 m rings, 100 m spacing, 20 sharp gates) with the Overburn twist.
+  { name: 'Crucible Burn', twist: 'overburn', speed: 84, radius: 7.1, spacing: 100, medals: targets(15.6, 21.2, 25.0), points: [
+    [0,0],
+    [9.5,3.0], [-4.0,6.5], [-13.5,1.5], [-5.0,-5.5], [10.5,-6.0], [14.5,2.5],
+    [3.5,7.2], [-11.0,4.5], [-14.0,-3.8], [-1.5,-7.0], [12.0,-3.2], [13.5,4.8],
+    [0.5,7.4], [-12.5,3.0], [-10.0,-5.8], [4.5,-6.5], [14.0,-0.5], [6.5,5.2], [0,0.6],
+  ],
+  look: { tint: 'hue-rotate(34deg) saturate(1.42) brightness(0.92) contrast(1.12)', fog: 0x3b1721, canyon: { rock: 0x2c1420, cap: 0xff7b42, dark: 0x14080e, light: 0xffdf7a, crystal: 0xffa642, water: 0x260d18, streak: 0xffb866 } } },
 ];
+
+// Carve: smooth sustained lateral banking charges Carve Flow (0..1), adding up
+// to +22% exit pace and crisper handling inertia; abrupt bank reversals bleed flow.
+export const CARVE = { minVx: 4.5, chargeRate: 0.65, decayRate: 0.28, reversePenalty: 0.14, paceBonus: 0.22, passBonus: 0.18 };
+export const carveRideAt = (carve) => 1 + CARVE.paceBonus * clamp(carve, 0, 1);
+
+// Overburn: boosting ramps thermal afterburn (0..1) for up to +28% stacked speed;
+// clean gates vent heat while redlining or emptying boost triggers a 1.05s flameout drag.
+export const OVERBURN = { heatRate: 0.50, coolRate: 0.45, paceBonus: 0.28, perfectVent: 0.46, clearVent: 0.22, flameoutSec: 1.05, flameoutPace: 0.68 };
+export const overburnRideAt = (burn, flameout = 0) => (flameout > 0 ? OVERBURN.flameoutPace : 1 + OVERBURN.paceBonus * clamp(burn, 0, 1));
 
 // Aperture: breathing astrolabe irises around every gate. Boosting or clean
 // bullseyes lock the next iris wide open (+22% radius & +10% pace); a miss
@@ -2363,6 +2397,68 @@ const TWIST_BEHAVIOR = {
       f.aperturePinched = 1;
     },
   },
+  // Carve: smooth sustained lateral arcs build Carve Flow (+22% exit pace &
+  // crisp gyro stability); jerky reversals bleed flow.
+  carve: {
+    tick(f, dt) {
+      const avx = Math.abs(f.vx);
+      if (avx >= CARVE.minVx) {
+        const sign = Math.sign(f.vx);
+        if (f._carveSign && sign !== f._carveSign && Math.abs(f._prevVx || 0) >= CARVE.minVx) {
+          f.carve = Math.max(0, f.carve - CARVE.reversePenalty);
+        } else {
+          f.carve = clamp(f.carve + CARVE.chargeRate * dt, 0, 1);
+        }
+        f._carveSign = sign;
+      } else {
+        f.carve = Math.max(0, f.carve - CARVE.decayRate * dt);
+      }
+      f._prevVx = f.vx;
+    },
+    ride: f => carveRideAt(f.carve),
+    inertia: f => 10 + f.carve * 5,
+    onPass(f, perfect) {
+      f.carve = clamp(f.carve + (perfect ? CARVE.passBonus : CARVE.passBonus * 0.55), 0, 1);
+    },
+    onMiss(f) {
+      f.carve *= 0.35;
+    },
+  },
+  // Overburn: boosting ramps thermal afterburn (+28% stacked speed); clean
+  // gates vent heat while redlining or emptying boost triggers a flameout drag.
+  overburn: {
+    tick(f, dt) {
+      if (f.flameout > 0) {
+        f.flameout = Math.max(0, f.flameout - dt);
+        f.overburn = Math.max(0, f.overburn - OVERBURN.coolRate * 1.4 * dt);
+        return;
+      }
+      if (f.boosting) {
+        f.overburn = clamp(f.overburn + OVERBURN.heatRate * dt, 0, 1);
+        if (f.overburn >= 1 || f.charge <= 0.01) {
+          f.flameout = OVERBURN.flameoutSec;
+          f.overburn = 0;
+        }
+      } else {
+        f.overburn = Math.max(0, f.overburn - OVERBURN.coolRate * dt);
+      }
+    },
+    ride: f => overburnRideAt(f.overburn, f.flameout),
+    onPass(f, perfect) {
+      f.overburn = Math.max(0, f.overburn - (perfect ? OVERBURN.perfectVent : OVERBURN.clearVent));
+      if (perfect && f.flameout > 0) f.flameout = Math.max(0, f.flameout - 0.5);
+    },
+    onMiss(f) {
+      if (f.boosting) {
+        f.overburn = clamp(f.overburn + 0.16, 0, 1);
+        if (f.overburn >= 1) {
+          f.flameout = OVERBURN.flameoutSec;
+          f.overburn = 0;
+          f.ride = OVERBURN.flameoutPace;
+        }
+      }
+    },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2396,8 +2492,13 @@ export class Flight {
     this.apertureLock = 0;
     this.aperturePinched = 0;
     this.apertureOpen = 1;
+    this.carve = 0;
+    this._carveSign = 0;
+    this._prevVx = 0;
+    this.overburn = 0;
+    this.flameout = 0;
     this.speed = this.course.speed;
-    this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = 0;
+    this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = this.maxChain = 0;
     this.missed = [];
     this.wind = { x: 0, y: 0 };
     this.charge = this.mod.startCharge ?? 1;
@@ -2511,6 +2612,7 @@ export class Flight {
     this.hits++;
     const perfect = error <= radius * .35;
     this.chain = mod.chain ? mod.chain(this, perfect) : this.chain + 1;
+    if (this.chain > this.maxChain) this.maxChain = this.chain;
     if (perfect) this.perfect++;
     mod.onPass?.(this, perfect);
     const refuel = mod.refuel ? mod.refuel(perfect) : perfect ? .55 : .22;

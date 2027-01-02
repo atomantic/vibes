@@ -543,12 +543,12 @@ export class KitHud {
     });
     set('reach', a?.reach ?? null, (v) => { this.reticle.classList.toggle('in-reach', v === true); this.reticle.classList.toggle('no-reach', v === false); });
     const boss = s.boss;
-    const bossTitle = boss ? (boss.title || BOSS_TITLES[boss.phase || 0] || BOSS_TITLES[0]) : '';
-    const bossLabel = boss ? (boss.label || BOSS_LABELS[boss.phase || 0] || BOSS_LABELS[0]) : '';
+    const bossTitle = boss ? (boss.title || (boss.name ? `${boss.name}${boss.kneeling ? ' · CORE EXPOSED!' : Number.isInteger(boss.ventsAlive) ? ` · VENTS ${boss.ventsAlive}/2` : ''}` : (BOSS_TITLES[boss.phase || 0] || BOSS_TITLES[0]))) : '';
+    const bossLabel = boss ? (boss.label || boss.name || BOSS_LABELS[boss.phase || 0] || BOSS_LABELS[0]) : '';
     const bossHp = boss ? Math.max(0, Math.ceil(boss.hp)) : 0;
     const bossMaxHp = boss ? Math.max(1, Math.ceil(boss.maxHp || 1)) : 1;
     const bossSub = boss?.hpText || `${bossHp} / ${bossMaxHp}`;
-    const bossHostile = Boolean(boss && (boss.hostile ?? boss.site?.hostile));
+    const bossHostile = Boolean(boss && (boss.hostile ?? boss.engaged ?? boss.site?.hostile));
     const bossKey = boss ? `${bossTitle}|${bossHp}/${bossMaxHp}|${bossSub}|${bossHostile ? 1 : 0}` : '';
     set('boss', bossKey, () => {
       if (!this.bossEl) return;
@@ -569,6 +569,17 @@ export class KitHud {
       if (!phaseKey) return;
       const phase = Number(boss?.phase) || 0;
       this._announceCombat(phase === 0 ? `Boss encounter: ${bossLabel}` : `Boss phase change: ${bossLabel}`);
+    });
+    set('execReady', Boolean(s.allowed && !s.paused && s.executionReady), (on) => {
+      this.reticle?.classList?.toggle('exec-ready', on);
+      if (this.aimEl && on && !s.aim) {
+        this.aimEl.textContent = 'EXECUTE [X]';
+        this.aimEl.dataset.tone = 'exec';
+        this.aimEl.hidden = false;
+      } else if (this.aimEl && !on && this.aimEl.dataset.tone === 'exec') {
+        delete this.aimEl.dataset.tone;
+        this.aimEl.hidden = true;
+      }
     });
     this._stepWorldPops(s.paused ? 0 : (s.dt ?? 0));
   }
@@ -683,10 +694,11 @@ export class KitHud {
     row.timer = setTimeout(() => row.remove(), 2600);
   }
 
-  hitMark(crit = false) {
+  hitMark(crit = false, kill = false) {
     const el = this.reticle;
     el.classList.remove(crit ? 'hit' : 'crit');
     el.classList.add(crit ? 'crit' : 'hit');
+    el.classList.toggle('kill', Boolean(kill));
     el.classList.toggle('anim-alt');
   }
   hurt() { this._pulse(this.hurtEl, 'on'); }

@@ -530,3 +530,7 @@ body.pad-active #packBody .kit-tabs [aria-selected="true"]:focus { outline-color
 .kit-loadout-card h5 small { color: var(--muted); font: 600 9.5px var(--font-mono); letter-spacing: 0.05em; margin-left: 5px; }
 .kit-loadout-actions { display: flex; flex-direction: column; gap: 5px; }
 .kit-loadout-actions .kit-action { padding: 5px 10px; font-size: 11px; }
+.kit-anoint { margin: 10px 0 12px; padding: 10px 12px; border: 1px solid rgba(255, 207, 102, 0.3); border-radius: var(--radius-md); background: rgba(28, 20, 42, 0.65); }
+.kit-anoint-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.kit-anoint-row p { margin: 0; font-size: 11.5px; color: var(--ink, #ece6ff); opacity: 0.92; }
+.kit-market { margin-top: 16px; padding: 12px 14px; border: 1px solid rgba(255, 207, 102, 0.28); border-radius: var(--radius-lg); background: rgba(22, 18, 36, 0.64); }

@@ -213,6 +213,7 @@ src/pilot.js      branching skill inspector, Exo-Suit Cyberware Bay, pilot stati
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
 src/cyberware.js  Cyberpunk-inspired 5-slot Exo-Suit Cyberware Implant Bay (Neural, Subdermal, Legs, Tactical Optics & Cyber-Arms)
 src/relics.js     Borderlands 4-inspired 9 Exo-Suit Harmonic Aspect Relics across 3 slots (Core, Conduit, Crown) with 2pc/3pc Set Bonuses
+src/contraband.js  Procedural Weapon Anointment Forge, 6 Black-Market Contraband Overclocks & System-Driven Orbital Trade Exchange
 src/loadouts.js   Borderlands 4 / Cyberpunk-inspired 3-slot Exo-Suit Loadout Presets (atomic snapshot/swap for Frame, Mod, Ordnance, Action Skill, PIP-1 & Cyberware)
 src/exocraftMods.js  No Man's Sky-inspired craftable Exocraft Tech Module Bay for Rover & Zephyr-9 Hover Speeder
 src/ordnance.js   Borderlands 4-inspired rechargeable Tactical Ordnance Arsenal (Frag, Solar MIRV, Cryo Stasis Dome & Void Seeker Swarm)
@@ -271,6 +272,8 @@ src/geysers.js    Prism Thermal Geyser updraft vents, the floating Obsidian Mono
 src/weather.js    dynamic Serath planetary weather (Ion Squalls, Crystal Storms, 3D lightning, ion-rain streaks & supercharged jetpack/mining bonuses)
 src/deposits.js   mineable crystals, boulders and lodes, shrunk inside the merged geometry
 src/wardens.js    the sentries (and Sovereign Vault Warden Overlord boss) that guard the vaults
+src/colossus.js   16-meter articulated roaming First-Choir Siege Colossus World Boss on Serath with destructible leg vents, kneel core & 3 raid attacks
+src/wanted.js     Cyberpunk 2077 / NMS-inspired 5-tier dynamic Sentinel Threat / Wanted Heat & Apex Purger escalation engine
 src/encounters.js pooled frontier raids, charged attacks, cover, core interrupts and temporary overflow for raid rewards
 src/tactics.js    pure tactical squad coordinator: cover scoring/reservation, suppress/flank roles and attacker budget
 src/patrols.js    roaming aerial Sentinel Patrol drones on Serath with Catmull-Rom circuits, searchlight cones and stealth/breach counterplay
@@ -292,6 +295,7 @@ src/bellwether.js flagship, relay shields and railgun, with moths in lanternMoth
 src/galaxyMap.js  Serath orrery, star systems and routes
 src/deepSpace.js  disposable survey fields, relics, asteroids and mines
 src/deepSpaceAnomalies.js  procedural Derelict Orbital Freighters, Astral Choir Jellyfish & Singularity Wormhole Gates in deep space
+src/dreadnought.js  deep-space Pirate Dreadnought & Galactic Core Singularity Sovereign capital boss with trench shield generators, warp engines & reactor citadel
 src/sectorCombat.js  deep-space interceptors, rail-drones and Shielded Sector Frigates
 src/orbitalSky.js procedural planetary vistas for survey flights
 src/fieldSurvey.js local sample, relic approach and one-time cargo claim

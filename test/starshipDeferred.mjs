@@ -548,6 +548,8 @@ function countRenderables(root) {
       operationArena: null,
       dispatchProps: null,
       glimmerCompanion: null,
+      colossus: null,
+      wanted: null,
       fieldDispatches: null,
       space: null,
       spaceMiner: null,

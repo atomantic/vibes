@@ -53,6 +53,8 @@ export class ToonPost {
       uVisor: { value: 0 }, // tactical analysis visor tint & scanlines (0..1)
       uFlash: { value: 0 }, // lightning / slam / lance screen flash (0..1)
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
+      uCritPulse: { value: 0 }, // critical-shield (<15%) diegetic crimson perimeter heartbeat (0..1)
+      uImpactPulse: { value: 0 }, // luminous bloom/exposure punch on Executions, Alchemy & boss breaks (0..1)
       uFilter: { value: 0 }, // Photo Mode preset index (0..4)
       uAtmo: { value: 0 }, // Moebius aerial perspective haze strength (0..1)
       uAtmoColor: { value: new THREE.Color(0xf2c5a8) }, // Moebius horizon wash tint
@@ -76,7 +78,7 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uSingularity, uVisor, uFlash, uDamage, uFilter, uAtmo;
+        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uSingularity, uVisor, uFlash, uDamage, uCritPulse, uImpactPulse, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         uniform vec4 uSweep;
         uniform mat4 uRays;
@@ -107,7 +109,7 @@ export class ToonPost {
             float pinch = sin(rad * 6.28318) * 0.018 * uSingularity * smoothstep(0.08, 0.65, rad);
             sampleUv = clamp(vUv - (rad > 1e-4 ? (center / rad) * pinch : vec2(0.0)), vec2(0.0), vec2(1.0));
           }
-          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052 + uPhase * 0.0058 + uSingularity * 0.0072) * smoothstep(0.14, 0.72, rad);
+          float chromaAmt = min(0.018, (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052 + uPhase * 0.0058 + uSingularity * 0.0072 + uImpactPulse * 0.0055) * smoothstep(0.14, 0.72, rad));
           vec3 col;
           if (chromaAmt > 0.0001) {
             vec2 dir = rad > 1e-4 ? center / rad : vec2(0.0);
@@ -258,9 +260,18 @@ export class ToonPost {
             float dmgRim = smoothstep(0.24, 0.76, rad);
             col = mix(col, vec3(1.0, 0.18, 0.30), dmgRim * uDamage * 0.52);
           }
+          if (uCritPulse > 0.01) {
+            float beat = 0.55 + 0.45 * pow(max(0.0, sin(uTime * 4.8)), 4.0);
+            float critRim = smoothstep(0.36, 0.84, rad);
+            col = mix(col, vec3(0.86, 0.10, 0.22), critRim * uCritPulse * beat * 0.38);
+          }
           vec2 vq = center * vec2(1.0, 0.82);
           col *= 1.0 - uVignette * smoothstep(0.32, 0.86, length(vq));
-          col *= exp2(uExposure + uFlash * 0.38);
+          col *= exp2(uExposure + uFlash * 0.38 + uImpactPulse * 0.22);
+          if (uImpactPulse > 0.01) {
+            float impRim = smoothstep(0.22, 0.78, rad);
+            col += vec3(0.36, 0.28, 0.14) * impRim * uImpactPulse * 0.42;
+          }
           if (uFlash > 0.01) {
             col = mix(col, col + vec3(0.28, 0.34, 0.48), uFlash * 0.35);
           }
