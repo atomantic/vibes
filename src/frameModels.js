@@ -545,9 +545,11 @@ export function buildFrameModel(mats, frame) {
     new THREE.Vector3(s * spacing, 0.02, tip).multiplyScalar(model.scale.x));
   model.userData.flare = flare;
   const idle = light.color.clone(), coolant = new THREE.Color(0x8effde);
-  model.userData.cycle = (flash, reload, reducedMotion, charge = 1) => {
+  model.userData.cycle = (flash, reload, reducedMotion, charge = 1, ventOpen = null) => {
     // Absolute poses also reset cleanly after a swap or paused animation.
-    const vent = reload > 0 && reload < 1 ? Math.sin(Math.PI * reload) : 0;
+    const vent = ventOpen !== null
+      ? Math.min(1, Math.max(0, ventOpen))
+      : (reload > 0 && reload < 1 ? Math.sin(Math.PI * reload) : 0);
     const kick = reducedMotion ? 0 : Math.min(1, Math.max(0, flash));
     // The lance leaves the breech partly open while the capacitors recharge.
     // Travel is evaluated from remaining charge, so 30 and 120 Hz agree.

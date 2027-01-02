@@ -485,6 +485,7 @@ const inOpen = () => controls.zone === 'outdoors' || controls.zone === 'miningCa
 // Where the Analysis Visor can scan: on foot, outdoors, with the view free.
 const visorAllowed = () => controls.mode === 'walk' && !fade && !ui.photoMode && inOpen() && camera.position.y < SPACE_AT;
 const ventTool = () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear) gear.thermalVent(); };
+const exoMelee = () => { if (controls && !controls.frozen && controls.mode === 'walk' && gear && !buildMode?.active) gear.exoMelee(); };
 const LEVIATHAN_SUN = 0.05;
 const sunNow = () => lerp(settings.sun, Math.min(settings.sun, LEVIATHAN_SUN), duskMix * duskMix * (3 - 2 * duskMix));
 
@@ -2825,6 +2826,15 @@ const exteriorLoader = createModuleLoader(
               if (!reducedMotion && !speedrunActive) reflexT = Math.max(reflexT, dur || 1.15);
             },
             spore: (o, point, force) => biomes?.pulseCap(o, point, force),
+            melee: (data) => {
+              exoFx?.triggerMeleeArc(data.pos, data.dir, data.parried);
+              if (data.parried) {
+                shake = Math.max(shake, 0.22);
+                screenFlash = Math.max(screenFlash, 0.34);
+              } else if (data.hits > 0) {
+                shake = Math.max(shake, 0.1);
+              }
+            },
             style: (title, bonus, tone) => {
               ui.showStyle(title, bonus, tone);
               sound.play('styleCombo', { gain: 0.32, pitch: tone === 'crimson' ? 1.18 : tone === 'amber' ? 1.08 : 1 });
@@ -5706,6 +5716,7 @@ async function buildExpeditionWorld() {
       controls.touchSlideQueued = true;
     },
     onVent: ventTool,
+    onMelee: exoMelee,
     onSummonBike: summonSpeeder,
     onToggleBuild: () => toggleBuildMode(),
     onGrenade: () => gear?.throwGrenade?.(),
@@ -6333,6 +6344,9 @@ async function buildExpeditionWorld() {
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
       if (!gear?.thermalVent()) cycleTool();
     }
+    if (e.code === 'KeyX' && !e.repeat && controls.mode === 'walk' && !buildMode?.active && gamepad?._held?.get(7) !== 'KeyX') {
+      exoMelee();
+    }
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'drive' && activeGroundVehicle()?.isSpeeder) {
       speeder?.ventCannons?.();
     }
@@ -6666,6 +6680,8 @@ async function build() {
     canInteract: () => Boolean(interactables?.active),
     canStarcatch: () => Boolean(controls && starcatchTarget()),
     buildActive: () => Boolean(buildMode?.active),
+    onMelee: exoMelee,
+    nearMeleeTarget: () => Boolean(gear?.allowed && gear?.hasNearbyHostile?.(6)),
     exoReady: () => Boolean(controls?.exoAllowed),
     onPad: () => Boolean(activePad()),
     nearPilot: () => Boolean(inCockpit() || nearShipOutside(6)),
@@ -8121,6 +8137,8 @@ function updateSurface(dt, t) {
       shieldFrac: gear ? gear.shield / Math.max(1, gear.shieldMax) : 1,
       fuelFrac: controls.jetFuel ?? 1,
       scanning: Boolean(bioHit && !bioHit.scanned),
+      meleeProgress: gear?.meleeProgress ?? 0,
+      ventHand: gear?.ventState?.hand ?? 0,
     });
   }
   if (gear) {
@@ -8338,6 +8356,7 @@ function stepSimulation(dt, fadeDt, t) {
     exo: controls.exoAllowed && !controls.frozen && !fade && !ui.photoMode,
     airborne: !controls.grounded,
     canVent: Boolean(gear?.canVent) && !controls.frozen && !fade && !ui.photoMode,
+    canMelee: Boolean(gear?.allowed && gear?.hasNearbyHostile?.(6)) && !controls.frozen && !fade && !ui.photoMode,
     tool: gear?.ready ? gear.tool : null,
     roverLights: Boolean(activeGroundVehicle()?.headlights),
     shuttleAirborne: shuttleAirborne && !controls.frozen && !fade && !ui.photoMode,
