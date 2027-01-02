@@ -3,7 +3,7 @@
 import { clamp } from './util.js';
 import { MAP_VIEW, paintReliefCanvas } from './worldMap.js';
 import { prefersReducedMotion } from './bootUi.js';
-import { PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES } from './worldData.js';
+import { PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE } from './worldData.js';
 
 export const MINIMAP_SIZE = 168;
 export const MINIMAP_MODES = Object.freeze(['recon', 'tactical', 'off']);
@@ -776,6 +776,7 @@ export class TacticalMinimap {
       const cv = CHOIR_VAULT_SITES[i];
       drawDiamond(cv.x, cv.z, 3.2, cv.color, '#ffe488', 1.2);
     }
+    drawDiamond(CRUCIBLE_SITE.x, CRUCIBLE_SITE.z, 3.8, CRUCIBLE_SITE.color, '#7ef6ff', 1.35);
 
     // Active Spatial Field Dispatch marker
     if (dispatchTarget && Number.isFinite(dispatchTarget.x) && Number.isFinite(dispatchTarget.z)) {

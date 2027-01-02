@@ -2582,13 +2582,18 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
       void main() {
         float r2 = dot(vLocal, vLocal);
         if (r2 > 1.0) discard;
+        float dist = sqrt(r2);
         float lap = 0.5 + 0.5 * sin((vLocal.x * 1.4 + vLocal.y * 0.6) * 8.5 + uTime * 0.8 + sin(uTime * 0.33 + vLocal.x * 3.5) * 0.8);
+        float shoreRipple = smoothstep(0.76, 0.98, 0.5 + 0.5 * sin(dist * 26.0 - uTime * 1.65)) * smoothstep(0.45, 0.96, dist);
+        float glint = smoothstep(0.72, 0.96, sin(vLocal.x * 14.0 - uTime * 0.9) * cos(vLocal.y * 12.0 + uTime * 0.7)) * (1.0 - r2 * 0.4);
         float deep = 1.0 - r2 * 0.55;
         vec3 deepCol = vec3(0.045, 0.13, 0.30);
         vec3 teal = vec3(0.22, 0.74, 0.68);
+        vec3 skyTint = vec3(0.78, 0.72, 0.96);
         vec3 col = mix(teal, deepCol, deep);
         col += teal * lap * 0.16;
-        col += vec3(0.62, 0.95, 0.86) * smoothstep(0.74, 0.98, r2) * 0.30;
+        col = mix(col, skyTint, smoothstep(0.35, 0.95, r2) * 0.16);
+        col += vec3(0.72, 0.97, 0.92) * (smoothstep(0.74, 0.98, r2) * 0.28 + shoreRipple * 0.22 + glint * 0.18);
         gl_FragColor = vec4(col, 0.92);
       }`,
   });

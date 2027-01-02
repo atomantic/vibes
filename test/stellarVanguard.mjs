@@ -206,8 +206,8 @@ function makeControls(pos = new THREE.Vector3(0, 0, 0)) {
   const codex = new Codex({ listen: false });
   const xpBefore = computePilotProgress(codex).xp;
   const pedestal = new TrophyPedestal(new THREE.Scene(), { mats: makeMats() });
-  assert.equal(TROPHY_SPECS.length, 14, '14 Expedition Relics including Astral Spire, Rail Crest, Aether Crown, Choir Key, Glimmer Crest, Titan Crest & Dreadnought Core');
-  assert.equal(pedestal.slots.length, 14);
+  assert.equal(TROPHY_SPECS.length, 16, '16 Expedition Relics including Astral Spire, Rail Crest, Aether Crown, Choir Key, Glimmer Crest, Titan Crest, Dreadnought Core, Crucible Crown & Admiral Astrolabe');
+  assert.equal(pedestal.slots.length, 16);
   assert.equal(pedestal.slots.find((s) => s.id === 'anomaly').unlocked, false);
 
   assert.equal(codex.recordAnomaly('vespera-prime'), true);

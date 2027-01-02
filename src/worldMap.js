@@ -4,7 +4,7 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
-import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, BIOME_SITES } from './worldData.js';
+import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE, BIOME_SITES } from './worldData.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
@@ -655,6 +655,36 @@ export class WorldMap {
         spot.fastTravel = true;
         spot.worldPos = { x: cv.x + 5.6, y: this.ground(cv.x, cv.z) + 0.6, z: cv.z };
         spot.kind = 'choirVault';
+      }
+      this.spots.push(spot);
+    }
+    // First-Choir Crucible Endless Arena (Southern Basin)
+    {
+      const id = `crucible:${CRUCIBLE_SITE.id}`;
+      const bestWave = codex.crucible?.bestWave || 0;
+      const [px, py] = toMap(CRUCIBLE_SITE.x, CRUCIBLE_SITE.z);
+      g.save();
+      g.translate(px, py);
+      g.beginPath();
+      g.arc(0, 0, 7.2, 0, Math.PI * 2);
+      g.fillStyle = bestWave >= 3 ? '#ffe488' : CRUCIBLE_SITE.color;
+      g.strokeStyle = pinned === id ? '#ffffff' : '#7ef6ff';
+      g.lineWidth = pinned === id ? 2.4 : 1.8;
+      g.fill();
+      g.stroke();
+      g.restore();
+      addObstacle(px, py, 8.2);
+      queueLabel(CRUCIBLE_SITE.shortName, px, py, '#ffcf66', { id, priority: 3, radius: 8 });
+      const spot = {
+        id,
+        name: bestWave > 0 ? `${CRUCIBLE_SITE.name} (Best: Wave ${bestWave})` : `${CRUCIBLE_SITE.name} · Endless Arena`,
+        x: px,
+        y: py,
+      };
+      if (bestWave > 0) {
+        spot.fastTravel = true;
+        spot.worldPos = { x: CRUCIBLE_SITE.x + 12, y: this.ground(CRUCIBLE_SITE.x + 12, CRUCIBLE_SITE.z) + 0.6, z: CRUCIBLE_SITE.z };
+        spot.kind = 'crucible';
       }
       this.spots.push(spot);
     }

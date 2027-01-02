@@ -910,6 +910,20 @@ const KITS = {
       b.cyl(w * .45, w * .82, w * 1.6, 6, m.light, x - side * w * .15, top + w * 2.15, z, { rotY: i * .5, ink: false });
     });
   },
+  // Keystone: twin crystalline obelisk archways cradling suspended diamond
+  // keystones along the high-speed canyon walls — zero dynamic lights.
+  keystones(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 50], w: [2.1, 3.4], streak: SWAY,
+      floor: { n: 155, piece: drip(b, r, m, { w: [.44, .9], tip: [1.4, 3.6], dot: [.5, .3] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      b.box(w * .9, w * 3.1, w * .85, m.rock, x, top + w * .5, z, { rotZ: side * .18, ink: false });
+      b.box(w * 1.75, .44, w * .65, m.cap, x - side * w * .55, top + w * 2.15, z, { rotZ: -side * .28, ink: false });
+      b.cyl(0, w * .52, w * .95, 4, m.crystal, x - side * w * .72, top + w * 2.6, z, { rotY: i * .6, ink: false });
+      b.cyl(w * .52, 0, w * .95, 4, m.light, x - side * w * .72, top + w * 1.65, z, { rotY: i * .6, ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.
@@ -1077,6 +1091,7 @@ export class Raceway {
         else if (run.twist === 'resonance' && run.resonanceChord) ringHex = 0xffdf7a;
         else if (run.twist === 'carve' && run.carve > 0.35) ringHex = 0x7fffe0;
         else if (run.twist === 'overburn') ringHex = run.flameout > 0 ? 0xff4b66 : run.overburn > 0.65 ? 0xff9a42 : 0x61ffff;
+        else if (run.twist === 'prismLock') ringHex = run.keystone > 0.55 ? 0xffdf7a : run.keystone > 0.15 ? 0x7ef6ff : 0x9b7aff;
       } else if (i > 1 && run.twist === 'polarity') {
         ringHex = (index % 2 === 0) ? 0xffb84d : 0xa96bff;
       }

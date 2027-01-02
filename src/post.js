@@ -55,6 +55,8 @@ export class ToonPost {
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
       uCritPulse: { value: 0 }, // critical-shield (<15%) diegetic crimson perimeter heartbeat (0..1)
       uImpactPulse: { value: 0 }, // luminous bloom/exposure punch on Executions, Alchemy & boss breaks (0..1)
+      uLastStand: { value: 0 }, // Borderlands-style Last Stand / Second Wind crimson-gold tunnel bleed (0..1)
+      uRain: { value: 0 }, // animated screen-space storm rain streaks & visor sheen during Serath squalls/storms (0..1)
       uFilter: { value: 0 }, // Photo Mode preset index (0..4)
       uAtmo: { value: 0 }, // Moebius aerial perspective haze strength (0..1)
       uAtmoColor: { value: new THREE.Color(0xf2c5a8) }, // Moebius horizon wash tint
@@ -78,7 +80,7 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uSingularity, uVisor, uFlash, uDamage, uCritPulse, uImpactPulse, uFilter, uAtmo;
+        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uSingularity, uVisor, uFlash, uDamage, uCritPulse, uImpactPulse, uLastStand, uRain, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         uniform vec4 uSweep;
         uniform mat4 uRays;
@@ -264,6 +266,23 @@ export class ToonPost {
             float beat = 0.55 + 0.45 * pow(max(0.0, sin(uTime * 4.8)), 4.0);
             float critRim = smoothstep(0.36, 0.84, rad);
             col = mix(col, vec3(0.86, 0.10, 0.22), critRim * uCritPulse * beat * 0.38);
+          }
+          if (uLastStand > 0.01) {
+            // Borderlands-inspired Last Stand: desaturated crimson-gold bleedout tunnel with rhythmic pulse
+            float lumLS = dot(col, vec3(0.299, 0.587, 0.114));
+            float beatLS = 0.62 + 0.38 * pow(max(0.0, sin(uTime * 6.4)), 3.0);
+            float tunnel = smoothstep(0.18, 0.72, rad);
+            col = mix(col, vec3(lumLS) * vec3(1.06, 0.88, 0.84), uLastStand * 0.48);
+            col = mix(col, vec3(0.92, 0.16, 0.24) + vec3(0.22, 0.12, 0.0) * (1.0 - tunnel), tunnel * uLastStand * beatLS * 0.64);
+          }
+          if (uRain > 0.01) {
+            // Subtle diagonal visor rain-streaks & cool ion refraction sheen during Serath storms
+            vec2 ruv = vec2(vUv.x * 26.0 + vUv.y * 5.0, vUv.y * 9.0 + uTime * 3.8);
+            float colId = floor(ruv.x);
+            float drop = fract(ruv.y + hash21(vec2(colId, 4.7)) * 6.0);
+            float streakR = smoothstep(0.82, 0.99, drop) * smoothstep(0.08, 0.22, abs(fract(ruv.x) - 0.5) < 0.08 ? 0.22 : 0.0);
+            float visorRim = smoothstep(0.18, 0.76, rad);
+            col += vec3(0.56, 0.92, 1.0) * streakR * visorRim * uRain * 0.22;
           }
           vec2 vq = center * vec2(1.0, 0.82);
           col *= 1.0 - uVignette * smoothstep(0.32, 0.86, length(vq));

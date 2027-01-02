@@ -624,6 +624,81 @@ export function flyFrontier() {
       JSON.stringify({ hadColossus, hadWanted, wantedHudVisible, wantedPurged, hadDreadnought, dreadDown, dreadRelicLit, colossusDown, titanRelicLit, cbCards, cbEquipped, anointmentForged, tradeBtns, tradeDone, hasApexUniforms }),
     );
 
+    // Crucible & Fleet E2E checks: Combat Style HUD + Second Wind, Crucible Wave/Augment/Trophy,
+    // Apex Mastery token spend, Shearwater Fleet Command + Trophy, Tactical Quick-Wheel & Post FX.
+    const hadFlow = Boolean(a.combatFlow);
+    a.combatFlow?.addAction('execution', { isKill: true });
+    a.combatFlow?.addAction('parry');
+    a.combatFlow?.addAction('reaction');
+    a.combatFlow?.addAction('airKill', { isKill: true });
+    a.combatFlow?.enterLastStand();
+    ui.setStyleRank?.(a.combatFlow?.snapshot());
+    ui.setLastStand?.(a.combatFlow?.snapshot());
+    const styleHudVisible = Boolean(byId('styleRankHud') && !byId('styleRankHud').hidden);
+    const lastStandVisible = Boolean(byId('lastStandHud') && !byId('lastStandHud').hidden);
+    const sw = a.combatFlow?.trySecondWind('e2e');
+    if (sw) a.gear?.applySecondWind?.(sw);
+    ui.setLastStand?.(a.combatFlow?.snapshot());
+    const secondWindOk = Boolean(sw && codex.secondWinds >= 1 && byId('lastStandHud')?.hidden);
+
+    const hadArena = Boolean(a.crucibleArena && a.crucibleArena.launchPads?.length === 2);
+    const hadRunner = Boolean(a.crucibleRunner);
+    if (hadRunner) {
+      const s1 = a.crucibleRunner.start({ seed: 9 });
+      for (let i = 0; i < s1.raiders; i++) a.crucibleRunner.recordKill(1);
+    }
+    const draftCards = document.querySelectorAll('#crucibleDraft [data-crucible-augment]').length;
+    document.querySelector('#crucibleDraft [data-crucible-augment]')?.click();
+    if (hadRunner) {
+      const w2 = a.crucibleRunner.remaining;
+      for (let i = 0; i < w2; i++) a.crucibleRunner.recordKill(1);
+      document.querySelector('#crucibleDraft [data-crucible-augment]')?.click();
+      const w3 = a.crucibleRunner.remaining;
+      for (let i = 0; i < w3; i++) a.crucibleRunner.recordKill(1);
+      document.querySelector('#crucibleDraft [data-crucible-extract]')?.click();
+    }
+    const crucibleRelicLit = Boolean(codex.crucible?.bestWave >= 3 && a.trophies?.slots?.some((s) => s.id === 'crucible' && s.unlocked));
+
+    a.pack.add('sungold', 120);
+    a.pack.add('beryl', 80);
+    a.pack.add('ferrite', 80);
+    a.pack.add('quartz', 80);
+    a.pack.add('core', 3);
+    codex.mastery.xp = Math.max(codex.mastery.xp || 0, 800);
+    ui.togglePanel(true);
+    ui.setHubTab?.('skills');
+    byId('pilotMasterySwitch')?.click();
+    const masteryCards = document.querySelectorAll('#pilotMastery .mastery-card').length;
+    document.querySelector('#pilotMastery [data-mastery-spend="weapon"]')?.click();
+    const masterySpent = (codex.mastery?.stats?.weapon || 0) >= 1;
+    byId('pilotFleetSwitch')?.click();
+    const fleetCards = document.querySelectorAll('#pilotFleet .fleet-card').length;
+    document.querySelector('#pilotFleet [data-fleet-recruit="meridian"]')?.click();
+    const frigateRecruited = Boolean(codex.fleet?.owned?.includes('meridian'));
+    document.querySelector('#pilotFleet [data-fleet-dispatch="meridian"]')?.click();
+    const exp = codex.fleet?.active?.find((e) => e.frigateId === 'meridian');
+    if (exp) exp.elapsed = exp.duration;
+    codex.fleet.completedCount = Math.max(codex.fleet.completedCount || 0, 2);
+    byId('pilotFleetSwitch')?.click();
+    byId('pilotFleetSwitch')?.click();
+    document.querySelector('#pilotFleet [data-fleet-claim="meridian"]')?.click();
+    const fleetRelicLit = Boolean(codex.fleet?.completedCount >= 3 && a.trophies?.slots?.some((s) => s.id === 'fleet' && s.unlocked));
+    byId('pilotFleetSwitch')?.click();
+    ui.togglePanel(false);
+
+    a.quickWheel?.show();
+    const wheelSlices = document.querySelectorAll('#quickWheel [data-wheel-slice]').length;
+    const wheelOpened = Boolean(a.quickWheel?.open && !byId('quickWheel')?.hidden);
+    a.quickWheel?.close();
+    const wheelClosed = Boolean(!a.quickWheel?.open && byId('quickWheel')?.hidden);
+    const hasCrucibleUniforms = 'uLastStand' in a.post.uniforms && 'uRain' in a.post.uniforms;
+
+    check(
+      'Crucible & Fleet wires Style/Second Wind HUD, Crucible Arena + Draft + Crown Relic, Apex Mastery, Fleet Command + Astrolabe Relic, Tactical Quick-Wheel & Post FX',
+      hadFlow && styleHudVisible && lastStandVisible && secondWindOk && hadArena && hadRunner && draftCards === 3 && crucibleRelicLit && masteryCards === 6 && masterySpent && fleetCards === 4 && frigateRecruited && fleetRelicLit && wheelSlices === 8 && wheelOpened && wheelClosed && hasCrucibleUniforms,
+      JSON.stringify({ hadFlow, styleHudVisible, lastStandVisible, secondWindOk, hadArena, hadRunner, draftCards, crucibleRelicLit, masteryCards, masterySpent, fleetCards, frigateRecruited, fleetRelicLit, wheelSlices, wheelOpened, wheelClosed, hasCrucibleUniforms }),
+    );
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

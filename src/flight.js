@@ -134,6 +134,9 @@ export const TWISTS = {
   overburn: { name: 'Overburn', kit: 'furnaces', weight: .4, group: 'pace',
     tip: 'Boost heats core for +28% pace; clean gates vent flameout.',
     blurb: 'Uncapped afterburn coils stack up to +28% extra speed as boost heats the core; clean gate passes vent thermal load, while redlining or running dry triggers a 1.05s flameout drag.' },
+  prismLock: { name: 'Keystone', kit: 'keystones', weight: .35, group: 'gate',
+    tip: 'Hold the gate centerline on approach to unlock wider rings.',
+    blurb: 'Crystalline keystone irises start tight around each gate — holding clean alignment on approach unlocks up to +28% wider rings and a +20% harmonic slipstream kick.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -2022,7 +2025,35 @@ export const COURSES = [
     [0.5,7.4], [-12.5,3.0], [-10.0,-5.8], [4.5,-6.5], [14.0,-0.5], [6.5,5.2], [0,0.6],
   ],
   look: { tint: 'hue-rotate(34deg) saturate(1.42) brightness(0.92) contrast(1.12)', fog: 0x3b1721, canyon: { rock: 0x2c1420, cap: 0xff7b42, dark: 0x14080e, light: 0xffdf7a, crystal: 0xffa642, water: 0x260d18, streak: 0xffb866 } } },
+  // Zephyr Meadow: first-ever Easy-tier Gale course (gentle 56 m/s, wide 10.8 m
+  // rings, 108 m spacing, 16 breezy sweeping gates) for crosswind onboarding.
+  { name: 'Zephyr Meadow', twist: 'gale', speed: 56, radius: 10.8, spacing: 108, medals: targets(21.4, 27.2, 33.5), points: [
+    [0,0],
+    [5.0,1.4], [9.5,3.2], [6.5,4.8], [1.0,3.8], [-5.5,1.6], [-9.8,-1.4],
+    [-6.0,-3.8], [0.5,-3.2], [6.8,-0.8], [9.5,2.6], [4.0,4.8], [-3.0,3.4],
+    [-8.5,0.4], [-4.5,-2.8], [0,0.2],
+  ],
+  look: { tint: 'hue-rotate(-118deg) saturate(1.16) brightness(1.06)', fog: 0x62a8a4, canyon: { rock: 0x2c5259, cap: 0xffe4a8, dark: 0x142c33, light: 0xfff6dc, crystal: 0x7fffe0, water: 0x21444c, streak: 0xb8fff0 } } },
+  // Valkyrie Spire: Expert gate-group course (rare 82 m/s, tight 7.4 m rings,
+  // long 106 m spacing, 18 gates) showcasing the Keystone (prismLock) twist.
+  { name: 'Valkyrie Spire', twist: 'prismLock', speed: 82, radius: 7.4, spacing: 106, medals: targets(14.6, 18.2, 22.0), points: [
+    [0,0],
+    [8.5,2.6], [-3.5,6.4], [-12.5,2.0], [-4.5,-5.2], [9.5,-5.4], [13.2,2.2],
+    [2.5,6.8], [-10.5,4.0], [-12.8,-3.5], [-1.0,-6.4], [11.0,-2.8], [12.5,4.5],
+    [0.5,6.6], [-11.5,2.4], [-8.5,-5.0], [5.0,-5.4], [0,0.5],
+  ],
+  look: { tint: 'hue-rotate(-16deg) saturate(1.34) brightness(0.98) contrast(1.08)', fog: 0x2d3266, canyon: { rock: 0x232852, cap: 0xffcf66, dark: 0x10132e, light: 0xfff3d0, crystal: 0x7ef6ff, water: 0x1a1f45, streak: 0xffe49c } } },
 ];
+
+// Keystone (prismLock): holding tight alignment to the upcoming gate centerline
+// within lockWindow charges keystone lock (0..1), opening the crystalline iris
+// from 0.78× up to 1.28× radius and delivering a +20% harmonic pace kick.
+export const KEYSTONE = {
+  band: 4.4, lockWindow: 112, riseRate: 1.55, decayRate: 1.05,
+  minScale: 0.78, maxScale: 1.28, floorPace: 0.95, paceBonus: 0.20,
+};
+export const keystoneRideAt = (lock) => KEYSTONE.floorPace + (1 + KEYSTONE.paceBonus - KEYSTONE.floorPace) * clamp(lock, 0, 1);
+export const keystoneRadius = (course, lock = 0) => course.radius * (KEYSTONE.minScale + (KEYSTONE.maxScale - KEYSTONE.minScale) * clamp(lock, 0, 1));
 
 // Carve: smooth sustained lateral banking charges Carve Flow (0..1), adding up
 // to +22% exit pace and crisper handling inertia; abrupt bank reversals bleed flow.
@@ -2459,6 +2490,29 @@ const TWIST_BEHAVIOR = {
       }
     },
   },
+  // Keystone (prismLock): holding tight alignment on approach opens the
+  // crystalline gate iris (0.78×..1.28×) and delivers a +20% slipstream kick.
+  prismLock: {
+    tick(f, dt) {
+      const gate = f.gates[f.next];
+      if (!gate) return;
+      const distAhead = gate.d - f.d;
+      const err = Math.hypot(gate.x - f.x, gate.y - f.y);
+      if (distAhead <= KEYSTONE.lockWindow && err <= KEYSTONE.band) {
+        f.keystone = clamp(f.keystone + KEYSTONE.riseRate * dt, 0, 1);
+      } else {
+        f.keystone = Math.max(0, f.keystone - KEYSTONE.decayRate * dt);
+      }
+    },
+    ride: f => keystoneRideAt(f.keystone),
+    liveRadius: (f) => keystoneRadius(f.course, f.keystone),
+    onPass(f, perfect) {
+      f.keystone = clamp(f.keystone * 0.5 + (perfect ? 0.5 : 0.25), 0, 1);
+    },
+    onMiss(f) {
+      f.keystone = 0;
+    },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2497,6 +2551,7 @@ export class Flight {
     this._prevVx = 0;
     this.overburn = 0;
     this.flameout = 0;
+    this.keystone = 0;
     this.speed = this.course.speed;
     this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = this.maxChain = 0;
     this.missed = [];

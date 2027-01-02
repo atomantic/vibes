@@ -7,6 +7,10 @@ import { readShipArmory } from './ships.js';
 import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
 import { readRelics, RELIC_SLOT_IDS } from './relics.js';
 import { readContraband, CONTRABAND_BY_ID, ANOINTMENT_BY_ID, ANOINTMENT_RARITIES } from './contraband.js';
+import { readMastery, MASTERY_STAT_IDS } from './mastery.js';
+import { readFleet, FRIGATE_IDS } from './fleetCommand.js';
+import { readCrucible } from './crucible.js';
+import { STYLE_RANK_IDS, styleRankIndex } from './combatFlow.js';
 import { readLoadouts, LOADOUT_SLOT_IDS } from './loadouts.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
@@ -221,6 +225,20 @@ export const CREW_LOGS = {
     title: 'Three Locks, One Chord',
     body: 'Three ancient open-air Reliquary Vaults rest along Serath’s outer ridges, each sealed behind three elemental lock pylons. Breaking the resonance locks awakens the central spire into an overcharge shrine and fast-travel anchor.',
   },
+  crucible: {
+    id: 'crucible',
+    author: 'Southern Basin Acoustic Log',
+    role: 'First-Choir Crucible · Serath Southern Basin',
+    title: 'The Endless Refrain',
+    body: 'South of Kestrel Outpost sits a sunken circular monolith ring whose obelisk answers combat cadence itself. Survive escalating Sentinel waves, weave harmonic Augments between surges, and extract before the chorus breaks.',
+  },
+  fleetCommand: {
+    id: 'fleetCommand',
+    author: 'KSO-1 Shearwater Astrogation',
+    role: 'Capital Fleet Command · Shearwater Bridge',
+    title: 'Wings Beyond Solis-IV',
+    body: 'Shearwater’s dorsal command array can coordinate up to four autonomous escort frigates across charted hyperlanes — Meridian, Halberd, Solitude, and Aegis — returning deep-sector salvage, Sungold, and First-Choir schematics.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -340,6 +358,10 @@ export const MILESTONES = {
   dreadnoughtSlayer: { title: 'Dreadnought Bane', desc: 'Broke the trench shield generators and destroyed a Pirate or Singularity Dreadnought in deep space.' },
   apexPurger: { title: 'MaxTac Survivor', desc: 'Triggered and purged a high-tier Sentinel Threat Lockdown on Serath.' },
   kineticFinisher: { title: 'Kinetic Executioner', desc: 'Performed a close-quarters Stagger Execution finisher with your Exo-Suit.' },
+  crucibleChampion: { title: 'Crucible Champion', desc: 'Cleared 3 or more escalating waves inside the First-Choir Crucible Arena in Serath\'s southern basin.' },
+  fleetAdmiral: { title: 'Capital Fleet Admiral', desc: 'Dispatched and debriefed 3 autonomous Shearwater Frigate Expeditions across deep space.' },
+  secondWindHero: { title: 'Second Wind', desc: 'Turned back from Last Stand by eliminating a hostile before bleedout.' },
+  styleApex: { title: 'Harmonic Apex', desc: 'Reached Combat Style Rank S or higher through relentless high-variety frontier combat.' },
 };
 
 // Persisted Set fields: zones visited, crystal indices scanned, species ids
@@ -405,6 +427,10 @@ export class Codex {
     this.cyberware = readCyberware();
     this.relics = readRelics();
     this.contraband = readContraband();
+    this.mastery = readMastery();
+    this.fleet = readFleet();
+    this.crucible = readCrucible();
+    this.styleBest = { rank: 'D', score: 0 };
     this.companion = readCompanion();
     this.loadouts = readLoadouts();
     this.wingmanMode = null;
@@ -422,6 +448,7 @@ export class Codex {
     this.colossusKills = 0;
     this.executions = 0;
     this.wantedPurges = 0;
+    this.secondWinds = 0;
     this.synthCalibrated = false;
     this.finaleCompleted = false;
     this.crewMet = false; // said hello to all four, once they were up
@@ -820,6 +847,7 @@ export class Codex {
     if (isCount(d.colossusKills)) this.colossusKills = d.colossusKills;
     if (isCount(d.executions)) this.executions = d.executions;
     if (isCount(d.wantedPurges)) this.wantedPurges = d.wantedPurges;
+    if (isCount(d.secondWinds)) this.secondWinds = d.secondWinds;
     if (d.synthCalibrated) this.synthCalibrated = true;
     if (d.finaleCompleted) this.finaleCompleted = true;
     if (d.crewMet) this.crewMet = true;
@@ -834,6 +862,14 @@ export class Codex {
     this.cyberware = readCyberware(d.cyberware);
     this.relics = readRelics(d.relics);
     this.contraband = readContraband(d.contraband);
+    this.mastery = readMastery(d.mastery);
+    this.fleet = readFleet(d.fleet);
+    this.crucible = readCrucible(d.crucible);
+    if (d.styleBest && typeof d.styleBest === 'object') {
+      const r = typeof d.styleBest.rank === 'string' && STYLE_RANK_IDS.includes(d.styleBest.rank) ? d.styleBest.rank : 'D';
+      const sc = isCount(d.styleBest.score) ? d.styleBest.score : 0;
+      this.styleBest = { rank: r, score: sc };
+    }
     this.companion = readCompanion(d.companion);
     this.loadouts = readLoadouts(d.loadouts);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
@@ -916,6 +952,10 @@ export class Codex {
       || this.contraband.forgeCount > 0
       || this.contraband.trades > 0
     )) return true;
+    if (this.mastery && (this.mastery.xp > 0 || Object.values(this.mastery.stats || {}).some((v) => v > 0))) return true;
+    if (this.fleet && (this.fleet.owned?.length > 0 || this.fleet.completedCount > 0 || this.fleet.active?.length > 0)) return true;
+    if (this.crucible && (this.crucible.bestWave > 0 || this.crucible.totalWaves > 0 || this.crucible.clears > 0)) return true;
+    if (this.styleBest && (this.styleBest.score > 0 || this.styleBest.rank !== 'D')) return true;
     if (this.companion && (this.companion.bonded || this.companion.pets > 0)) return true;
     if (this.loadouts && Object.keys(this.loadouts).length > 0) return true;
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
@@ -923,7 +963,7 @@ export class Codex {
     if (this.bounties && (this.bounties.completedCount > 0 || this.bounties.streak > 0 || this.bounties.active?.some((a) => a.progress > 0))) return true;
     if (hasOperationProgress(this.operations)) return true;
     if (this.lastCrystal !== null) return true;
-    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0 || this.colossusKills > 0 || this.executions > 0 || this.wantedPurges > 0) return true;
+    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0 || this.colossusKills > 0 || this.executions > 0 || this.wantedPurges > 0 || this.secondWinds > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
     return Boolean(
       this.synthCalibrated || this.finaleCompleted || this.crewMet
@@ -969,6 +1009,10 @@ export class Codex {
       cyberware: this.cyberware,
       relics: this.relics,
       contraband: this.contraband,
+      mastery: this.mastery,
+      fleet: this.fleet,
+      crucible: this.crucible,
+      styleBest: this.styleBest,
       companion: this.companion,
       loadouts: this.loadouts,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
@@ -992,6 +1036,7 @@ export class Codex {
       colossusKills: this.colossusKills,
       executions: this.executions,
       wantedPurges: this.wantedPurges,
+      secondWinds: this.secondWinds,
       synthCalibrated: this.synthCalibrated,
       finaleCompleted: this.finaleCompleted,
       crewMet: this.crewMet,
@@ -1572,6 +1617,59 @@ export class Codex {
     return { first, count: this.wantedPurges };
   }
 
+  recordSecondWind() {
+    let first = false;
+    this.edit(() => {
+      first = (this.secondWinds || 0) === 0;
+      this.secondWinds = (this.secondWinds || 0) + 1;
+      return true;
+    });
+    if (first) this.unlockMilestone('secondWindHero');
+    this.onChange();
+    return { first, count: this.secondWinds };
+  }
+
+  recordStylePeak(rankId, score = 0) {
+    if (!STYLE_RANK_IDS.includes(rankId)) return false;
+    const cleanScore = Math.max(0, Math.round(Number(score) || 0));
+    let improved = false;
+    this.edit(() => {
+      if (!this.styleBest) this.styleBest = { rank: 'D', score: 0 };
+      if (styleRankIndex(rankId) > styleRankIndex(this.styleBest.rank)) {
+        this.styleBest.rank = rankId;
+        improved = true;
+      }
+      if (cleanScore > (this.styleBest.score || 0)) {
+        this.styleBest.score = cleanScore;
+        improved = true;
+      }
+      return improved;
+    });
+    if (styleRankIndex(rankId) >= styleRankIndex('S')) this.unlockMilestone('styleApex');
+    if (improved) this.onChange();
+    return improved;
+  }
+
+  recordCrucibleRun(wavesCleared = 0) {
+    const w = Math.max(0, Math.floor(Number(wavesCleared) || 0));
+    if (w <= 0) return { bestWave: this.crucible?.bestWave || 0, newRecord: false };
+    let newRecord = false;
+    this.edit(() => {
+      this.crucible = readCrucible(this.crucible);
+      if (w > this.crucible.bestWave) {
+        this.crucible.bestWave = w;
+        newRecord = true;
+      }
+      this.crucible.totalWaves += w;
+      this.crucible.clears += 1;
+      return true;
+    });
+    this.unlockLog('crucible');
+    if (w >= 3) this.unlockMilestone('crucibleChampion');
+    this.onChange();
+    return { bestWave: this.crucible.bestWave, newRecord };
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1600,7 +1698,7 @@ const CODEX_STRING_ARRAY_FIELDS = new Set([
   'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'dreadnoughts', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
-const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes', 'colossusKills', 'executions', 'wantedPurges']);
+const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes', 'colossusKills', 'executions', 'wantedPurges', 'secondWinds']);
 const CODEX_BOOL_FIELDS = new Set([
   'synthCalibrated', 'finaleCompleted', 'crewMet',
   'podHoloCycled', 'medScanned', 'hydroMisted', 'wreckSalvaged',
@@ -1740,6 +1838,43 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
       const validTrades = val?.trades === undefined || isCount(val.trades);
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq || !validAnoint || !validForge || !validTrades) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "contraband" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'mastery') {
+      const validXp = val?.xp === undefined || isCount(val.xp);
+      const validStats = val?.stats === undefined
+        || (Boolean(val.stats) && typeof val.stats === 'object' && !Array.isArray(val.stats)
+          && Object.entries(val.stats).every(([sk, sv]) => MASTERY_STAT_IDS.includes(sk) && isCount(sv)));
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validXp || !validStats) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "mastery" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'fleet') {
+      const validOwned = val?.owned === undefined
+        || (Array.isArray(val.owned) && val.owned.every((id) => FRIGATE_IDS.includes(id)));
+      const validMissions = val?.missions === undefined
+        || (Boolean(val.missions) && typeof val.missions === 'object' && !Array.isArray(val.missions)
+          && Object.entries(val.missions).every(([fk, mv]) => FRIGATE_IDS.includes(fk) && isCount(mv)));
+      const validActive = val?.active === undefined
+        || (Array.isArray(val.active) && val.active.every((e) => Boolean(e) && typeof e === 'object' && FRIGATE_IDS.includes(e.frigateId) && typeof e.systemId === 'string'));
+      const validCount = val?.completedCount === undefined || isCount(val.completedCount);
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validMissions || !validActive || !validCount) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "fleet" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'crucible') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)
+        || (val.bestWave !== undefined && !isCount(val.bestWave))
+        || (val.totalWaves !== undefined && !isCount(val.totalWaves))
+        || (val.clears !== undefined && !isCount(val.clears))) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "crucible" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'styleBest') {
+      if (!val || typeof val !== 'object' || Array.isArray(val)
+        || (val.rank !== undefined && !STYLE_RANK_IDS.includes(val.rank))
+        || (val.score !== undefined && !isCount(val.score))) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "styleBest" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'companion') {

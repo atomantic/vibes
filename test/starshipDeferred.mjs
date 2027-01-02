@@ -550,6 +550,7 @@ function countRenderables(root) {
       glimmerCompanion: null,
       colossus: null,
       wanted: null,
+      crucibleArena: null,
       fieldDispatches: null,
       space: null,
       spaceMiner: null,

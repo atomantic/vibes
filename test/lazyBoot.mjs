@@ -127,6 +127,12 @@ function collectStaticGraph(entryRel) {
     'src/companions.js',
     'src/colossus.js',
     'src/wanted.js',
+    'src/combatFlow.js',
+    'src/crucible.js',
+    'src/crucibleProps.js',
+    'src/mastery.js',
+    'src/fleetCommand.js',
+    'src/quickWheel.js',
     'src/relics.js',
     'src/contraband.js',
     'src/loadouts.js',
@@ -653,7 +659,7 @@ function countTypes(root) {
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
       switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, skyRun, ensureSkyRun,
       comms, interactables, crew, wakeCrew, missions, finale, circuit, echoShards, bell, setRelayRecovered,
-      synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, dispatchProps, glimmerCompanion, colossus, wanted, impactPulse, empPhasePulse, singularityFx,
+      synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, dispatchProps, glimmerCompanion, colossus, wanted, combatFlow, crucibleRunner, quickWheel, medStimTimer, impactPulse, empPhasePulse, singularityFx,
       baseBuild, buildMode, ensureBaseBuild, syncBuildHud,
       roverTurretCool, roverRamCool, spaceMiner, spaceCombat, kitHinted, litFor,
       orbs, life, fauna, fieldDispatches, lastFaunaDisturbAt, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
@@ -843,6 +849,10 @@ function countTypes(root) {
       glimmerCompanion: null,
       colossus: null,
       wanted: null,
+      combatFlow: null,
+      crucibleRunner: null,
+      quickWheel: null,
+      medStimTimer: 0,
       impactPulse: 0,
       empPhasePulse: 0,
       baseBuild: null,
@@ -3116,7 +3126,8 @@ function countTypes(root) {
       const CAMPAIGN = ['t1'];
       const trophies = null, biomes = null, fieldSurvey = null, pack = null, gear = null, kitHud = null;
       const eva = null, bell = null, crew = null, echoShards = null, circuit = null, space = null;
-      const frontier = null, finale = null, starship = null, visorScanner = null, breachDeck = null, wingman = null, actionSkills = null, phaseRifts = null, skyRails = null, skyIslands = null, choirVaults = null, dispatchProps = null, glimmerCompanion = null, colossus = null, wanted = null, weather = null;
+      const frontier = null, finale = null, starship = null, visorScanner = null, breachDeck = null, wingman = null, actionSkills = null, phaseRifts = null, skyRails = null, skyIslands = null, choirVaults = null, dispatchProps = null, glimmerCompanion = null, colossus = null, wanted = null, combatFlow = null, crucibleRunner = null, quickWheel = null, weather = null;
+      let medStimTimer = 0;
       const getLastLightOp = () => null;
       const getWaypoints = () => [];
       const renderHelpState = () => {};
@@ -3485,7 +3496,7 @@ function countTypes(root) {
       switchField, parkVehicles, endEva, saveSettings, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, reportLaunchFailure, actionLock, TRANSITION_LABELS,
       comms, interactables, crew, wakeCrew, finale, circuit, echoShards, bell, setRelayRecovered,
-      synth, gear, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, dispatchProps, glimmerCompanion, colossus, wanted, impactPulse, empPhasePulse, singularityFx,
+      synth, gear, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, dispatchProps, glimmerCompanion, colossus, wanted, combatFlow, crucibleRunner, quickWheel, medStimTimer, impactPulse, empPhasePulse, singularityFx,
       baseBuild, roverTurretCool, roverRamCool, starship, kitHud, encounters, patrols, operationRunner, operationArena, spaceMiner, spaceCombat,
       kitHinted, slideJumpHinted, litFor, orbs, life, fauna, fieldDispatches, lastFaunaDisturbAt, meadow, skySong, duskMix, applySky,
       eva, outside, photoCount, refreshProgress, loadBaseBuild, loadWorldMap,
@@ -3670,6 +3681,10 @@ function countTypes(root) {
       glimmerCompanion: null,
       colossus: null,
       wanted: null,
+      combatFlow: null,
+      crucibleRunner: null,
+      quickWheel: null,
+      medStimTimer: 0,
       impactPulse: 0,
         empPhasePulse: 0,
         baseBuild: null,
