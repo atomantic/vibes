@@ -3873,6 +3873,78 @@ export class UI {
     }
   }
 
+  setPhaseShift(state) {
+    const el = this.$?.('phaseShiftHud');
+    if (!el) return;
+    const on = Boolean(state && state.visible);
+    const key = on ? `${state.polarity}|${state.claimed || 0}` : 'off';
+    if (this._phaseShiftKey === key) return;
+    this._phaseShiftKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    const isVoid = state.polarity === 'void';
+    const col = isVoid ? '#d49bff' : '#ffcf66';
+    el.style.setProperty('--phase-col', col);
+    const glyph = this.$('phaseShiftGlyph');
+    const title = this.$('phaseShiftTitle');
+    const sub = this.$('phaseShiftSub');
+    if (glyph) glyph.textContent = isVoid ? '☾' : '☀';
+    if (title) title.textContent = isVoid ? 'VOID ASTRAL' : 'SOLAR MATERIA';
+    if (sub) sub.textContent = isVoid ? 'LOW-G GLIDE · [J] SHIFT' : '+18% DMG · [J] SHIFT';
+    if (!el._boundPhase) {
+      el._boundPhase = true;
+      el.onclick = () => this.handlers.onTogglePhaseShift?.();
+    }
+  }
+
+  setConvoyHud(state) {
+    const el = this.$?.('convoyHud');
+    if (!el) return;
+    const on = Boolean(state && state.alive && state.engaged);
+    const key = on ? `${state.locksRemaining}|${state.escortsAlive}|${state.breached ? 1 : 0}` : 'off';
+    if (this._convoyHudKey === key) return;
+    this._convoyHudKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    const title = this.$('convoyTitle');
+    const sub = this.$('convoySub');
+    const fill = this.$('convoyFill');
+    if (title) title.textContent = `ARMORED CONVOY · ${state.locksRemaining}/${state.locksTotal || 3} LOCKS`;
+    if (sub) {
+      sub.textContent = state.breached
+        ? `BREACHED (+35% DMG) · ${state.escortsAlive} ESCORTS`
+        : `${state.escortsAlive} ESCORTS · SHATTER CARGO LOCKS FOR MYTHIC LOOT`;
+    }
+    if (fill) fill.style.transform = `scaleX(${Math.max(0, Math.min(1, state.locksRemaining / Math.max(1, state.locksTotal || 3)))})`;
+  }
+
+  setFleetSupportHud(state) {
+    const el = this.$?.('fleetSupportHud');
+    if (!el) return;
+    const on = Boolean(state && state.visible);
+    const key = on ? `${state.active ? 'a' : 'r'}|${state.shipName || ''}|${Math.ceil(state.timer || 0)}|${Math.ceil(state.cooldown || 0)}` : 'off';
+    if (this._fleetHudKey === key) return;
+    this._fleetHudKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    const title = this.$('fleetSupportTitle');
+    const sub = this.$('fleetSupportSub');
+    if (state.active) {
+      if (title) title.textContent = `${(state.shipName || 'FRIGATE').toUpperCase()} ON STATION`;
+      if (sub) sub.textContent = `${state.role === 'repair' ? 'AEGIS REPAIR AURA' : 'ORBITAL BROADSIDE'} · ${Math.ceil(state.timer || 0)}s`;
+    } else if ((state.cooldown || 0) > 0) {
+      if (title) title.textContent = 'FLEET WARP RECHARGING';
+      if (sub) sub.textContent = `READY IN ${Math.ceil(state.cooldown)}s`;
+    } else {
+      if (title) title.textContent = `${(state.shipName || 'ESCORT').toUpperCase()} READY`;
+      if (sub) sub.textContent = '[B] WARP IN ORBITAL SUPPORT';
+    }
+    if (!el._boundFleet) {
+      el._boundFleet = true;
+      el.onclick = () => this.handlers.onCallFleetSupport?.();
+    }
+  }
+
   finishLoading() {
     if (!this.loading) return;
     this.loading.classList.add('done');

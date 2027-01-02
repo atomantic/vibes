@@ -57,6 +57,8 @@ const GLYPHS = {
   relay: 'M12 3v18m-5 0h10M8 8a4 4 0 0 1 8 0M6 12a6 6 0 0 1 12 0',
   silo: 'M6 5h12v14H6Zm0 5h12M6 15h12M8 3h8',
   teleporter: 'M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16Zm0 3a5 5 0 1 0 0 10 5 5 0 1 0 0-10ZM4 20h16',
+  geobay: 'M2 18h20v3H2Zm4-5 6-5 6 5M5 13v5m14-5v5M9 18v-3h6v3',
+  scanner: 'M12 13v8m-5 0h10M7 9a7 7 0 0 1 10 0M4 6a11 11 0 0 1 16 0M12 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
   multitool: 'M2 8h8v6H2ZM4 14v5h3v-5M10 9h3v4h-3m5-2h7m-7-2 6-4m-6 8 6 4',
   grapple: 'M12 21V9m0 12c-5 0-8-5-8-10m8 10c5 0 8-5 8-10M9 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M1 14l3-3 3 3m10 0 3-3 3 3',
   jetpack: 'M3 16V6l3-3 3 3v10Zm12 0V6l3-3 3 3v10ZM9 8h6m-6 5h6M6 19v2m12-2v2',

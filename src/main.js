@@ -37,10 +37,11 @@ let SentinelWantedSystem, WANTED_HEAT_SOURCES;
 let CombatFlow, STYLE_RANKS, CrucibleRunner, CRUCIBLE_AUGMENTS, CRUCIBLE_AUGMENT_BY_ID, computeCrucibleMods;
 let MASTERY_STATS, MASTERY_CAPSTONES, computeMasteryProgress, computeMasteryMods, spendMasteryToken, grantMasteryXp;
 let FRIGATE_ROSTER, FRIGATE_BY_ID, readFleet, recruitFrigate, dispatchFrigate, tickFleetExpeditions, claimFrigateExpedition;
+let DynamicScore;
 let TacticalQuickWheel, WHEEL_SLICES, applyLoadout;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
-let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, CRUCIBLE_SITE, COMPANION_BY_ID;
+let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, BIOME_SITES, PAD, CRUCIBLE_SITE, COMPANION_BY_ID;
 let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
 let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MUTATORS, mutatorRewardBonus, computeMutatorEffects, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
@@ -265,7 +266,7 @@ const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight, lightningLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena, dispatchProps, glimmerCompanion, colossus, wanted, combatFlow, crucibleRunner, crucibleArena, quickWheel;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena, dispatchProps, glimmerCompanion, colossus, wanted, combatFlow, crucibleRunner, crucibleArena, quickWheel, lootBeams, convoy, phaseShift, fleetFormation, dynamicScore;
 let medStimTimer = 0;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
@@ -462,7 +463,14 @@ function setRealm(camY) {
   if (glimmerCompanion) glimmerCompanion.group.visible = outVis && Boolean(glimmerCompanion.active);
   if (colossus) colossus.root.visible = outVis && Boolean(colossus.alive);
   if (crucibleArena) crucibleArena.root.visible = outVis;
+  if (lootBeams) lootBeams.group.visible = outVis;
+  if (convoy) convoy.root.visible = outVis;
+  if (phaseShift) phaseShift.group.visible = outVis;
   const orbitVis = home && !aboard && camY > SPACE_AT;
+  if (fleetFormation) {
+    fleetFormation.group.visible = orbitVis || Boolean(fleetFormation.support?.active && !aboard && camY > SPACE_AT);
+    fleetFormation.supportGroup.visible = Boolean(fleetFormation.support?.active && !aboard && camY > SPACE_AT);
+  }
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
     const minerVis = !aboard && (camY > SPACE_AT || spaceMiner.hasActiveEffects);
@@ -1187,6 +1195,8 @@ function drawMinimap(now = performance.now()) {
     wingman,
     companion: glimmerCompanion,
     colossus,
+    convoy,
+    lootDrops: lootBeams?.activeDrops ?? null,
     encounters,
     wardens,
     patrols: patrols?.getMapData?.() ?? null,
@@ -1474,6 +1484,44 @@ function triggerShipEmp() {
   ].filter(Boolean);
   ui.showStyle('HARMONIC EMP NOVA', details.join(' · ') || 'SECTOR PULSE', 'cyan');
   return true;
+}
+
+function togglePhaseShift(preferred = null) {
+  if (!phaseShift || !controls || fade) return null;
+  if (controls.mode !== 'walk' && controls.mode !== 'drive') return null;
+  const res = phaseShift.toggle(preferred);
+  if (!res) return null;
+  const isVoid = res.polarity === 'void';
+  sound?.play(isVoid ? 'phaseShiftVoid' : 'phaseShiftSolar', { gain: 0.82 });
+  gamepad?.rumble(0.22, 0.36, 90);
+  phaseFx = Math.max(phaseFx, 0.88);
+  ui?.showStyle(res.spec.name, res.spec.perk, isVoid ? 'cyan' : 'amber');
+  ui?.setPhaseShift?.({ visible: true, polarity: res.polarity, claimed: phaseShift.claimedCount });
+  return res;
+}
+
+function callFleetSupport(preferred = null) {
+  if (!fleetFormation || !shuttle || !codex || fade) return null;
+  if (controls?.mode !== 'fly' || shuttle.landed) return null;
+  const fl = readFleet?.(codex.fleet);
+  const res = fleetFormation.deploySupport(shuttle.pos, fl, { preferred });
+  if (!res) {
+    if (fleetFormation.support?.active) ui?.flash('Escort Frigate is already on station');
+    else if ((fleetFormation.support?.cooldown || 0) > 0) ui?.flash(`Fleet warp recharging (${Math.ceil(fleetFormation.support.cooldown)}s)`);
+    else ui?.flash('Commission a Shearwater Escort Frigate in Pilot → Fleet first');
+    return null;
+  }
+  const ship = FRIGATE_BY_ID?.[res.shipId];
+  sound?.play('fleetWarpIn', { gain: 0.96 });
+  screenFlash = Math.max(screenFlash, 0.38);
+  shake = Math.max(shake, 0.2);
+  gamepad?.rumble(0.55, 0.78, 220);
+  ui?.showStyle(
+    `${(ship?.name || res.shipId).toUpperCase()} WARPED IN`,
+    res.role === 'repair' ? 'AEGIS REPAIR AURA & DEFENSE ACTIVE (45s)' : 'ORBITAL RAILGUN BROADSIDE ONLINE (45s)',
+    res.role === 'repair' ? 'cyan' : 'amber',
+  );
+  return res;
 }
 
 function triggerRadarPulse() {
@@ -2280,7 +2328,7 @@ function ensureSkySong() {
   return skySongLoader();
 }
 
-const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell });
+const orbitalBundle = () => ({ space, starship, orbitBackdrop, eva, spaceCombat, spaceMiner, deepSpace, fieldSurvey, bell, fleetFormation });
 const preloadOrbitalModules = createModuleFetcher(() => Promise.all([
   import('./space.js'),
   import('./starship.js'),
@@ -2290,10 +2338,11 @@ const preloadOrbitalModules = createModuleFetcher(() => Promise.all([
   import('./deepSpace.js'),
   import('./fieldSurvey.js'),
   import('./toys.js'),
+  import('./fleetProps.js'),
 ]));
 const orbitalLoader = createModuleLoader(
   () => (starship ? orbitalBundle() : null),
-  () => preloadOrbitalModules().then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }]) => {
+  () => preloadOrbitalModules().then(([{ buildSpace, buildOrbitBackdrop }, { buildStarship }, { SpaceCombat }, { SpaceMiner }, { EvaSystem }, { DeepSpace }, { FieldSurvey }, { SignalBell }, { CapitalFleetFormation }]) => {
     space = buildSpace(scene, { mats, rng: rng(9001), floor: SPACE_AT + 180, ceiling: SPACE_AT + 700 });
     starship = buildStarship(scene, { mats, rng: rng(4040), screens, lightPool, deferInterior: true }, ORBIT);
     orbitBackdrop = buildOrbitBackdrop(rng(73));
@@ -2301,6 +2350,7 @@ const orbitalLoader = createModuleLoader(
     flushHorizonStages();
     bell = new SignalBell(starship.interior, { origin: ORBIT, mats });
     eva = new EvaSystem(starship, { mats, origin: ORBIT, hatchLocal: { x: 8.6, y: DECK.lower + 1.5, z: 4.55 }, scene, lampLight: evaLampLight });
+    fleetFormation = new CapitalFleetFormation(scene, { anchor: ORBIT });
 
     if (life) {
       life.starship = starship;
@@ -2660,7 +2710,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle, dispatchProps, glimmerCompanion, colossus, wanted, crucibleArena,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle, dispatchProps, glimmerCompanion, colossus, wanted, crucibleArena, lootBeams, convoy, phaseShift,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2686,6 +2736,9 @@ const preloadExteriorModules = createModuleFetcher(() => Promise.all([
   import('./companions.js'),
   import('./colossus.js'),
   import('./crucibleProps.js'),
+  import('./lootBeams.js'),
+  import('./convoy.js'),
+  import('./phaseShift.js'),
   import('./stagedMount.js'),
 ]));
 const exteriorLoader = createModuleLoader(
@@ -2715,6 +2768,9 @@ const exteriorLoader = createModuleLoader(
     { GlimmerCompanion },
     { SiegeColossus },
     { CrucibleArena },
+    { LootBeamSystem },
+    { ArmoredConvoy },
+    { PhaseShiftSystem },
     { runStagedExteriorMount },
   ]) => {
     runStagedExteriorMount({
@@ -3346,6 +3402,10 @@ const exteriorLoader = createModuleLoader(
                 sound.play('relicDrop', { gain: 0.9 });
                 ui.showToast('RELIC UNSEALED · TUNING PRISM', 'Choir Resonance Core (+22% Elemental Alchemy Dmg) acquired!', 'cyan');
               }
+              lootBeams?.spawnBurst(vault.pos || vault.center, [
+                { rarity: 'relic', label: `${vault.shortName.toUpperCase()} RELIQUARY`, rewards: { sungold: 16, core: 1 }, masteryXp: 70 },
+                { rarity: 'rare', label: 'CHOIR CRYSTALS', rewards: { beryl: 14 }, masteryXp: 35 },
+              ], { spread: 4.5, lift: 8.5 });
             }
             if (gear) gear.shield = gear.shieldMax;
             breachDeck?.addRam?.(100);
@@ -3474,6 +3534,7 @@ const exteriorLoader = createModuleLoader(
               trophies?.sync(codex);
               sound.play('colossusRoar', { gain: 0.95, pitch: 0.65 });
               sound.play('vaultCleared', { gain: 0.95 });
+              sound.play('lootMythic', { gain: 0.92 });
               impactPulse = Math.max(impactPulse, 1.0);
               screenFlash = Math.max(screenFlash, 0.62);
               shake = Math.max(shake, 0.36);
@@ -3483,6 +3544,11 @@ const exteriorLoader = createModuleLoader(
                   if (took) kitHud?.gain?.(it, took);
                 }
               }
+              lootBeams?.spawnBurst(data?.pos || colossus?.pos, [
+                { rarity: 'mythic', label: 'COLOSSUS CORE SPOILS', rewards: { sungold: 20, core: 1 }, masteryXp: 150 },
+                { rarity: 'relic', label: 'TITAN BERYL CACHE', rewards: { beryl: 18 }, masteryXp: 60 },
+                { rarity: 'rare', label: 'ARMOR PLATING', rewards: { ferrite: 20 }, masteryXp: 40 },
+              ]);
               const activeFrameId = codex?.armory?.equipped || 'rook';
               const rolled = rollAnointment?.(Date.now(), { guaranteeMinRarity: 'apex' });
               const anointed = rolled ? grantAnointment?.(codex, activeFrameId, rolled) : null;
@@ -3507,9 +3573,61 @@ const exteriorLoader = createModuleLoader(
           },
         });
         controls.obstacles.push(...nextCrucibleArena.obstacles);
+        const nextLootBeams = new LootBeamSystem(scene, { ground: terrainAtFn });
+        const nextConvoy = new ArmoredConvoy(scene, {
+          ground: terrainAtFn,
+          onEvent: (ev, data) => {
+            if (ev === 'engage') {
+              sound.play('convoyAlert', { gain: 0.86 });
+              ui.showStyle('ARMORED CONVOY ENGAGED', `${data.locksLeft} CARGO LOCKS · SHATTER FOR MYTHIC LOOT`, 'amber');
+            } else if (ev === 'escortDown') {
+              combatFlow?.addAction?.('kill', { isKill: true, label: 'ESCORT DESTROYED' });
+              sound.play('killConfirm', { gain: 0.88 });
+              nextLootBeams.spawnBurst(data.pos, [
+                { rarity: 'rare', label: 'ESCORT SALVAGE', rewards: data.reward, masteryXp: 45 },
+              ]);
+              sound.play('lootDrop', { gain: 0.72 });
+              ui.showStyle('CONVOY ESCORT DOWN', '+RARE LOOT PILLAR DROPPED', 'cyan');
+            } else if (ev === 'lockBreak') {
+              combatFlow?.addAction?.('convoyLock', { label: 'CARGO LOCK SHATTERED' });
+              sound.play('convoyLock', { gain: 0.94 });
+              impactPulse = Math.max(impactPulse, 0.58);
+              shake = Math.max(shake, 0.18);
+              nextLootBeams.spawnBurst(data.pos, [
+                { rarity: 'relic', label: data.label.toUpperCase(), rewards: data.reward, masteryXp: 60 },
+              ]);
+              sound.play('lootDrop', { gain: 0.82 });
+              ui.showStyle('CARGO LOCK SHATTERED', data.locksLeft > 0 ? `${data.locksLeft} LOCK${data.locksLeft === 1 ? '' : 'S'} LEFT` : 'FINAL VAULT UNSEALED!', 'amber');
+            } else if (ev === 'breached') {
+              codex.recordConvoyBreach();
+              trophies?.sync(codex);
+              combatFlow?.addAction?.('convoyBreach', { isKill: true, label: 'CONVOY BREACHED' });
+              sound.play('convoyBreach', { gain: 0.98 });
+              sound.play('lootMythic', { gain: 0.94 });
+              impactPulse = Math.max(impactPulse, 0.96);
+              screenFlash = Math.max(screenFlash, 0.54);
+              shake = Math.max(shake, 0.3);
+              nextLootBeams.spawnBurst(data.pos, data.drops || [], { spread: 6.4, lift: 10.5 });
+              ui.showToast('ARMORED CONVOY BREACHED', 'Convoy Crest Trophy lit! Collect the 5-pillar Mythic Lootsplosion!', 'amber');
+              refreshProgress();
+            }
+          },
+        });
+        const nextPhaseShift = new PhaseShiftSystem(scene, { mats, ground: terrainAtFn });
+        controls.obstacles.push(...nextPhaseShift.obstacles);
         nextGear.colossus = nextColossus;
+        nextGear.convoy = nextConvoy;
+        nextGear.phaseShift = nextPhaseShift;
         nextGear.combatFlow = combatFlow;
-        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults, crucibleArena: nextCrucibleArena });
+        if (nextGear.on) {
+          nextGear.on.phaseParry = () => {
+            codex.recordPhaseParry();
+            impactPulse = Math.max(impactPulse, 0.62);
+            phaseFx = Math.max(phaseFx, 0.95);
+            ui.showStyle('PHASE PARRY', '+20 SHIELD · POLARITY COUNTER', 'cyan');
+          };
+        }
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults, crucibleArena: nextCrucibleArena, phaseShift: nextPhaseShift, lootBeams: nextLootBeams });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
@@ -3518,13 +3636,13 @@ const exteriorLoader = createModuleLoader(
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
           actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults,
           weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena, dispatchProps: nextDispatchProps, glimmerCompanion: nextGlimmerCompanion,
-          colossus: nextColossus, wanted: nextWanted, crucibleArena: nextCrucibleArena,
+          colossus: nextColossus, wanted: nextWanted, crucibleArena: nextCrucibleArena, lootBeams: nextLootBeams, convoy: nextConvoy, phaseShift: nextPhaseShift,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena, dispatchProps, glimmerCompanion, colossus, wanted, crucibleArena,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena, dispatchProps, glimmerCompanion, colossus, wanted, crucibleArena, lootBeams, convoy, phaseShift,
         } = staged);
       },
       sync: () => {
@@ -3551,9 +3669,12 @@ const exteriorLoader = createModuleLoader(
         glimmerCompanion?.dispose?.();
         colossus?.dispose?.();
         crucibleArena?.dispose?.();
+        lootBeams?.dispose?.();
+        convoy?.dispose?.();
+        phaseShift?.dispose?.();
         wanted?.reset?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = dispatchProps = glimmerCompanion = colossus = wanted = crucibleArena = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = dispatchProps = glimmerCompanion = colossus = wanted = crucibleArena = lootBeams = convoy = phaseShift = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3973,10 +4094,11 @@ async function loadExpeditionModules() {
     CombatFlow, STYLE_RANKS, CrucibleRunner, CRUCIBLE_AUGMENTS, CRUCIBLE_AUGMENT_BY_ID, computeCrucibleMods,
     MASTERY_STATS, MASTERY_CAPSTONES, computeMasteryProgress, computeMasteryMods, spendMasteryToken, grantMasteryXp,
     FRIGATE_ROSTER, FRIGATE_BY_ID, readFleet, recruitFrigate, dispatchFrigate, tickFleetExpeditions, claimFrigateExpedition,
+    DynamicScore,
     TacticalQuickWheel, WHEEL_SLICES, applyLoadout,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, CRUCIBLE_SITE, COMPANION_BY_ID,
+    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, BIOME_SITES, PAD, CRUCIBLE_SITE, COMPANION_BY_ID,
     ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
     OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MUTATORS, mutatorRewardBonus, computeMutatorEffects, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
@@ -4281,6 +4403,7 @@ function syncWorldFromCodex() {
   wingman?.setMode(codex.wingmanMode || 'overwatch');
   actionSkills?.select(codex.actionSkill || 'supernova');
   phaseRifts?.syncHarmonized(codex.phaseRifts);
+  phaseShift?.syncClaimed(codex.phaseSanctums);
   skyRails?.syncTraversed(codex.skyRails);
   skyIslands?.syncClaimed(codex.skyIslands);
   choirVaults?.syncUnsealed(codex.choirVaults);
@@ -4345,6 +4468,11 @@ function resetExpedition() {
   dispatchProps?.clear();
   glimmerCompanion?.setState({ active: false });
   colossus?.reset();
+  convoy?.reset();
+  lootBeams?.clear();
+  phaseShift?.toggle('solar', { force: true });
+  phaseShift?.syncClaimed?.(codex?.phaseSanctums);
+  fleetFormation?.recallSupport?.();
   wanted?.reset();
   combatFlow?.reset();
   crucibleRunner?.reset();
@@ -4355,6 +4483,9 @@ function resetExpedition() {
   ui?.setStyleRank?.(null);
   ui?.setLastStand?.(null);
   ui?.setCrucible?.(null);
+  ui?.setPhaseShift?.(null);
+  ui?.setConvoyHud?.(null);
+  ui?.setFleetSupportHud?.(null);
   impactPulse = 0;
   if (controls) controls.gravityMul = 1;
   if (gear) gear.opMutators = null;
@@ -5841,9 +5972,9 @@ function claimDiscovery(done, give, { log = null, milestone = null, flag = null 
   return result;
 }
 
-function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands, choirVaults, crucibleArena }) {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands, choirVaults, crucibleArena, phaseShift, lootBeams }) {
   if (!interactables) return;
-  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands, choirVaults: extVaults, crucibleArena: extCrucible } = refs;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands, choirVaults: extVaults, crucibleArena: extCrucible, phaseShift: extPhaseShift, lootBeams: extLoot } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -6097,6 +6228,48 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, p
         ui.setCrucible?.(crucibleRunner.state());
       },
     });
+  }
+  if (extPhaseShift) {
+    for (const s of extPhaseShift.sanctums) {
+      addItem({
+        id: `sanctum:${s.id}`,
+        pos: s.interactPos,
+        radius: 3.2, maxDist: 9.5, realm: 'surface', modes: ['walk', 'drive'],
+        get label() {
+          return s.claimed
+            ? `${s.shortName.toUpperCase()} · HARMONIZED EQUINOX BEACON`
+            : `CLAIM ${s.shortName.toUpperCase()} EQUINOX BEACON`;
+        },
+        get action() { return s.claimed ? 'RESONATE' : 'CLAIM'; },
+        onInteract: () => {
+          const res = extPhaseShift.claim(s);
+          if (!res) return;
+          const rec = codex.recordPhaseSanctum(s.id);
+          trophies?.sync(codex);
+          sound.play('sanctumClaim', { gain: 0.96 });
+          gamepad?.rumble(0.45, 0.72, 190);
+          impactPulse = Math.max(impactPulse, 0.82);
+          phaseFx = Math.max(phaseFx, 1.0);
+          if (rec.first && res.reward) {
+            for (const [it, q] of Object.entries(res.reward)) {
+              const took = pack?.add(it, q) ?? 0;
+              if (took > 0) kitHud?.gain?.(it, took);
+            }
+            grantMasteryXp?.(codex, 140);
+            extLoot?.spawnBurst(s.interactPos, [
+              { rarity: 'mythic', label: `${s.shortName.toUpperCase()} RELIC`, rewards: { sungold: 16, core: 1 }, masteryXp: 80 },
+              { rarity: 'relic', label: 'EQUINOX BERYL', rewards: { beryl: 14 }, masteryXp: 40 },
+            ], { spread: 3.4, lift: 7.5 });
+            sound.play('lootMythic', { gain: 0.86 });
+            ui.showToast(`${s.name.toUpperCase()} HARMONIZED`, 'Equinox Prism Trophy lit · Fast Travel unlocked · +4% global Polarity Dmg!', 'cyan');
+          } else {
+            if (gear) gear.shield = gear.shieldMax;
+            ui.showStyle(`${s.shortName.toUpperCase()} SURGE`, 'FULL SHIELD · EQUINOX RESONANCE', 'cyan');
+          }
+          refreshProgress();
+        },
+      });
+    }
   }
 }
 
@@ -6877,6 +7050,8 @@ async function buildExpeditionWorld() {
       if (!res) return;
       ui.setCrucible?.(null);
     },
+    onTogglePhaseShift: () => togglePhaseShift(),
+    onCallFleetSupport: () => callFleetSupport(),
     onToggleCompanion: () => {
       if (!codex) return;
       if (!codex.companion?.bonded) {
@@ -7278,6 +7453,7 @@ async function buildExpeditionWorld() {
     },
   });
 
+  dynamicScore = new DynamicScore(sound);
   combatFlow = new CombatFlow({
     onRankChange: ({ to, up, score }) => {
       if (up) {
@@ -7994,6 +8170,14 @@ async function buildExpeditionWorld() {
       e.preventDefault();
       return;
     }
+    if (e.code === 'KeyJ' && !e.repeat && !buildMode?.active && (controls.mode === 'walk' || controls.mode === 'drive') && inOpen()) {
+      togglePhaseShift();
+      return;
+    }
+    if (e.code === 'KeyB' && !e.repeat && controls.mode === 'fly' && !shuttle?.landed && (shuttle.space > 0.35 || deepSpace?.active)) {
+      callFleetSupport();
+      return;
+    }
     if (crucibleRunner?.phase === 'augment' && /^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') {
       const idx = Number(e.code[5]) - 1;
       const aug = crucibleRunner.draft?.[idx];
@@ -8278,6 +8462,13 @@ async function buildExpeditionWorld() {
     get crucibleRunner() { return crucibleRunner; },
     get combatFlow() { return combatFlow; },
     get quickWheel() { return quickWheel; },
+    get lootBeams() { return lootBeams; },
+    get convoy() { return convoy; },
+    get phaseShift() { return phaseShift; },
+    get fleetFormation() { return fleetFormation; },
+    get dynamicScore() { return dynamicScore; },
+    togglePhaseShift,
+    callFleetSupport,
     get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
     triggerVisorBreach,
@@ -8585,6 +8776,13 @@ async function build() {
       get crucibleRunner() { return crucibleRunner; },
       get crucibleArena() { return crucibleArena; },
       get quickWheel() { return quickWheel; },
+      get lootBeams() { return lootBeams; },
+      get convoy() { return convoy; },
+      get phaseShift() { return phaseShift; },
+      get fleetFormation() { return fleetFormation; },
+      get dynamicScore() { return dynamicScore; },
+      togglePhaseShift,
+      callFleetSupport,
       launchOperation: (opId, diffId, mutators) => launchOperation(opId, diffId, mutators),
       abortOperation: () => abortOperation({ returnToBay: false }),
       retryOperationCheckpoint: () => retryOperationCheckpoint(),
@@ -10073,6 +10271,136 @@ function updateSurface(dt, t) {
       controls,
     });
   }
+  if (phaseShift) {
+    const outPhase = outside.group.visible && camera.position.y < SPACE_AT;
+    phaseShift.update(awake && !fade ? dt : 0, t, { visible: outPhase });
+    const showPhaseHud = outPhase && inOpen() && !ui.photoMode && !speedrunActive && !buildMode?.active && !isTouch && (controls.mode === 'walk' || controls.mode === 'drive');
+    ui.setPhaseShift?.(showPhaseHud ? { visible: true, polarity: phaseShift.polarity, claimed: phaseShift.claimedCount } : null);
+    if (controls && inOpen() && controls.mode === 'walk') {
+      const mutGrav = operationRunner?.isRunning() ? (computeMutatorEffects?.(operationRunner.mutators)?.gravityMul ?? 1) : 1;
+      controls.gravityMul = mutGrav * (phaseShift.combatModifiers().gravityMul || 1);
+    }
+  }
+  if (convoy) {
+    const outConvoy = outside.group.visible && camera.position.y < SPACE_AT && !speedrunActive;
+    const convPlayerPos = awake && !fade && inOpen()
+      ? (controls.mode === 'drive' ? activeGroundVehicle()?.group?.position : controls.mode === 'walk' ? controls.pos : null)
+      : null;
+    convoy.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
+      visible: outConvoy,
+      playerPos: convPlayerPos,
+      onHitPlayer: (hit) => {
+        if (gear && !fade && inOpen() && controls.mode === 'walk') {
+          gear.hurt(hit.damage);
+          damagePulse = Math.max(damagePulse, 0.55);
+          shake = Math.max(shake, 0.16);
+        }
+      },
+    });
+    ui.setConvoyHud?.(outConvoy && !ui.photoMode ? convoy.status() : null);
+  }
+  if (lootBeams) {
+    const outLoot = outside.group.visible && camera.position.y < SPACE_AT;
+    const lootPlayerPos = awake && !fade && inOpen()
+      ? (controls.mode === 'drive' ? activeGroundVehicle()?.group?.position : controls.pos)
+      : null;
+    const tractorBonus = codex?.wingmanMode === 'tractor' ? 7 : 0;
+    const scannerBonus = baseBuild?.items?.some((it) => it.kind === 'scanner' && it.powered) ? 6 : 0;
+    const exoMagnet = controls?.mode === 'drive' ? (computeExocraftMods?.(codex)?.magnetRange || 0) * 0.45 : 0;
+    lootBeams.update(awake && !fade ? dt : 0, t, {
+      visible: outLoot,
+      playerPos: lootPlayerPos,
+      magnetBonus: tractorBonus + scannerBonus + exoMagnet,
+      onCollect: (drop) => {
+        if (pack && drop.rewards) {
+          for (const [it, q] of Object.entries(drop.rewards)) {
+            const took = pack.add(it, q);
+            if (took > 0) kitHud?.gain?.(it, took);
+          }
+        }
+        if (drop.masteryXp) grantMasteryXp?.(codex, drop.masteryXp);
+        if (drop.anointment) {
+          const rolled = rollAnointment?.(Date.now(), { guaranteeMinRarity: 'overclocked' });
+          if (rolled) grantAnointment?.(codex, codex.armory?.equipped || 'rook', rolled);
+        }
+        sound.play(drop.rarity?.cue || 'lootCollect', { gain: drop.rarity?.id === 'mythic' ? 0.94 : 0.78 });
+        ui.showStyle(`${drop.rarity?.label || 'LOOT'} COLLECTED`, drop.label || 'EXOTIC CACHE', drop.rarity?.id === 'mythic' ? 'amber' : 'cyan');
+        refreshProgress();
+      },
+    });
+  }
+  if (fleetFormation) {
+    const inOrbitFlight = controls.mode === 'fly' && !shuttle?.landed && (shuttle.space > 0.35 || deepSpace?.active);
+    const orbitShow = !deepSpace?.active && camera.position.y > SPACE_AT && camera.position.y <= ABOARD_AT + 40;
+    const fl = readFleet?.(codex?.fleet);
+    const hostiles = [];
+    if (deepSpace?.active) {
+      if (deepSpace.dreadnought?.alive) {
+        for (const sub of deepSpace.dreadnought.activeTargets?.() || []) {
+          if (sub.alive && sub.exposed && sub.pos) hostiles.push({ kind: 'dreadnought', sub, pos: sub.pos, alive: true });
+        }
+      }
+      for (const r of deepSpace.combat?.raiders || []) {
+        if (r.alive && r.pos) hostiles.push({ kind: 'deepRaider', target: r, pos: r.pos, alive: true });
+      }
+    } else if (spaceCombat) {
+      for (const rel of spaceCombat.flagship?.relays || []) {
+        if (rel.alive && rel.pos) hostiles.push({ kind: 'relay', target: rel, pos: rel.pos, alive: true });
+      }
+      for (const r of spaceCombat.raiders || []) {
+        if (r.alive && r.pos) hostiles.push({ kind: 'raider', target: r, pos: r.pos, alive: true });
+      }
+    }
+    fleetFormation.update(awake && !fade ? dt : 0, t, {
+      orbitVisible: orbitShow,
+      supportVisible: inOrbitFlight,
+      fleetState: fl,
+      shuttlePos: shuttle?.pos ?? null,
+      hostiles,
+      onBroadside: ({ shipId, target, damage }) => {
+        sound.play('fleetBroadside', { gain: 0.9 });
+        if (target.kind === 'dreadnought' && deepSpace?.dreadnought) {
+          deepSpace.dreadnought.hitSubsystem?.(target.sub, damage);
+        } else if (target.kind === 'deepRaider' && deepSpace?.combat) {
+          deepSpace.combat.hitRaider?.(target.target, damage);
+        } else if ((target.kind === 'relay' || target.kind === 'raider') && spaceCombat) {
+          spaceCombat.hitRaider?.(target.target, damage);
+        }
+        const ship = FRIGATE_BY_ID?.[shipId];
+        ui.showStyle(`${(ship?.name || 'FRIGATE').toUpperCase()} BROADSIDE`, `ORBITAL RAILGUN SALVO · ${damage} DMG`, 'amber');
+      },
+      onRepair: ({ shield, hull }) => {
+        if (spaceCombat) {
+          spaceCombat.shield = Math.min(spaceCombat.maxShield, spaceCombat.shield + shield);
+          spaceCombat.hull = Math.min(spaceCombat.maxHull, spaceCombat.hull + hull);
+        }
+      },
+    });
+    const availId = fleetFormation.availableSupportShip(fl);
+    const activeId = fleetFormation.support.active ? fleetFormation.support.shipId : availId;
+    const activeShip = activeId ? FRIGATE_BY_ID?.[activeId] : null;
+    ui.setFleetSupportHud?.(inOrbitFlight && !ui.photoMode && (fleetFormation.support.active || Boolean(availId)) ? {
+      visible: true,
+      active: fleetFormation.support.active,
+      shipName: activeShip?.name || 'Escort Frigate',
+      role: fleetFormation.support.shipId === 'aegis' ? 'repair' : 'broadside',
+      timer: fleetFormation.support.timer,
+      cooldown: fleetFormation.support.cooldown,
+    } : null);
+  }
+  if (dynamicScore) {
+    const scoreActive = awake && !fade && !menu.pauseOpen && !speedrunActive && !(skyRun?.inStation && skyRun.mode !== 'title');
+    dynamicScore.update(scoreActive, {
+      styleRankIndex: combatFlow?.rankIndex ?? 0,
+      bossActive: Boolean(colossus?.engaged || wardens?.bossActive),
+      dreadnoughtEngaged: Boolean(deepSpace?.dreadnought?.engaged),
+      crucibleActive: Boolean(crucibleRunner?.active),
+      crucibleBoss: Boolean(crucibleRunner?.bossWave),
+      convoyEngaged: Boolean(convoy?.engaged),
+      inCombat: Boolean(encounters?.active || spaceCombat?.engaged || deepSpace?.combat?.engaged),
+      polarity: phaseShift?.polarity || 'solar',
+    });
+  }
   if (awake && !fade && !menu.pauseOpen && codex?.fleet?.active?.length) {
     const returned = tickFleetExpeditions?.(codex, dt) || [];
     for (const fid of returned) {
@@ -10635,7 +10963,7 @@ function stepSimulation(dt, fadeDt, t) {
   empPhasePulse = Math.max(0, empPhasePulse - dt * 1.45);
   singularityFx = Math.max(0, singularityFx - dt * 1.15);
   const wantPhaseFx = reducedMotion || ui.photoMode ? 0
-    : Math.max(phaseRifts?.phaseFx ?? 0, actionSkills?.well ? 0.48 : 0, empPhasePulse);
+    : Math.max(phaseRifts?.phaseFx ?? 0, phaseShift?.shiftFlash ?? 0, actionSkills?.well ? 0.48 : 0, empPhasePulse);
   phaseFx = damp(phaseFx, wantPhaseFx, 7.5, dt);
   const wantAtmo = camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
     ? 0.36 + (weather?.intensity ?? 0) * 0.24

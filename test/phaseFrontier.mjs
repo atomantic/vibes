@@ -183,7 +183,7 @@ const makeMats = () => {
   assert.equal(xpAfter - xpBefore, 110, 'Harmonizing a Phase Rift grants +110 Pilot XP');
 
   const ped = new TrophyPedestal(scene, { mats });
-  assert.equal(TROPHY_SPECS.length, 16, 'Kestrel Trophy Pedestal hosts 16 Expedition Relics including Phase Prism, Astral Spire, Rail Crest, Aether Crown, Choir Key, Glimmer Crest, Titan Crest, Dreadnought Core, Crucible Crown & Admiral Astrolabe');
+  assert.equal(TROPHY_SPECS.length, 18, 'Kestrel Trophy Pedestal hosts 18 Expedition Relics including Phase Prism, Astral Spire, Rail Crest, Aether Crown, Choir Key, Glimmer Crest, Titan Crest, Dreadnought Core, Crucible Crown, Admiral Astrolabe, Convoy Crest & Equinox Prism');
   assert.equal(ped.sync(codex), 1, 'Phase Prism Relic lights up on Kestrel Pedestal after harmonizing a Rift');
   assert.match(ped.summary(), /Phase Prism/);
 

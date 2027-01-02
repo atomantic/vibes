@@ -217,8 +217,13 @@ src/contraband.js  Procedural Weapon Anointment Forge, 6 Black-Market Contraband
 src/combatFlow.js  Borderlands 4 / DMC-inspired Combat Style Rank Engine (D–SSS) & Second Wind / Last Stand state machine
 src/crucible.js   First-Choir Crucible endless roguelike wave gauntlet state machine with 12 stackable mid-run Augments
 src/crucibleProps.js  3D sunken circular First-Choir Crucible Arena in Serath's Southern Basin (0 dynamic lights, launch pads, wave halo)
+src/lootBeams.js  Borderlands 4-inspired 3D Lootsplosion rarity light pillars, parabolic fountain physics & magnetic collector
+src/convoy.js     Armored Sentinel Cargo Convoy Heist (3-vehicle hovering convoy, 3 destructible Cargo Locks & escorts)
+src/phaseShift.js Split-Fiction real-time Solar/Void Polarity Shifter, Phase Parry & 3 vertical dual-reality Phase Sanctuaries
 src/mastery.js    Borderlands Guardian Rank-inspired infinite post-cap Apex Mastery stats & 3 Capstone Perks
 src/fleetCommand.js  No Man's Sky-inspired Shearwater Capital Fleet Command with 4 recruitable Escort Frigates & deep-space expeditions
+src/fleetProps.js Live 3D Capital Fleet Formation flanking Shearwater & Tactical Frigate Broadside/Repair Warp-In support
+src/dynamicScore.js  Adaptive layered procedural Web Audio combat & polarity synth score engine
 src/quickWheel.js  Cyberpunk 2077-inspired 8-slice Tactical Quick-Wheel with live slow-mo switching
 src/loadouts.js   Borderlands 4 / Cyberpunk-inspired 3-slot Exo-Suit Loadout Presets (atomic snapshot/swap for Frame, Mod, Ordnance, Action Skill, PIP-1 & Cyberware)
 src/exocraftMods.js  No Man's Sky-inspired craftable Exocraft Tech Module Bay for Rover & Zephyr-9 Hover Speeder

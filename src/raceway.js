@@ -924,6 +924,20 @@ const KITS = {
       b.cyl(w * .52, 0, w * .95, 4, m.light, x - side * w * .72, top + w * 1.65, z, { rotY: i * .6, ink: false });
     });
   },
+  // Split Phase: dual-polarity fractured monolith towers — Solar gold slabs on
+  // the starboard (+X) ridge and Void crystal obelisks on the port (-X) wall.
+  splitMonoliths(b, r, m) {
+    mastField(b, r, m, {
+      top: [-2, 52], w: [2.2, 3.6], streak: CREST,
+      floor: { n: 165, piece: drip(b, r, m, { w: [.42, .88], tip: [1.5, 3.8], dot: [.55, .32] }) },
+    }, (x, z, top, w, i, side) => {
+      const solar = side > 0;
+      b.box(w * 1.1, w * 3.4, w * .9, m.rock, x, top + w * .6, z, { rotZ: side * .15, ink: false });
+      b.box(w * 1.5, .48, w * .75, solar ? m.cap : m.crystal, x - side * w * .45, top + w * 2.25, z, { rotZ: -side * .24, ink: false });
+      b.cyl(0, w * .56, w * 1.35, 6, solar ? m.light : m.crystal, x - side * w * .62, top + w * 3.1, z, { rotY: i * .5, ink: false });
+      b.box(.32, w * 2.2, .32, solar ? m.streak : m.crystal, x - side * w * .85, top + w * 1.1, z, { ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.
@@ -1092,8 +1106,9 @@ export class Raceway {
         else if (run.twist === 'carve' && run.carve > 0.35) ringHex = 0x7fffe0;
         else if (run.twist === 'overburn') ringHex = run.flameout > 0 ? 0xff4b66 : run.overburn > 0.65 ? 0xff9a42 : 0x61ffff;
         else if (run.twist === 'prismLock') ringHex = run.keystone > 0.55 ? 0xffdf7a : run.keystone > 0.15 ? 0x7ef6ff : 0x9b7aff;
-      } else if (i > 1 && run.twist === 'polarity') {
-        ringHex = (index % 2 === 0) ? 0xffb84d : 0xa96bff;
+        else if (run.twist === 'phaseShift') ringHex = run.phaseSync > 0.55 ? (gate.x >= 0 ? 0xffcf66 : 0xd49bff) : 0x7ef6ff;
+      } else if (i > 1 && (run.twist === 'polarity' || run.twist === 'phaseShift')) {
+        ringHex = (run.twist === 'phaseShift' ? gate.x >= 0 : index % 2 === 0) ? 0xffb84d : 0xd49bff;
       }
       lit.color.setHex(ringHex);
       if (dark && i > 1) return;

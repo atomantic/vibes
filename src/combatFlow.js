@@ -53,6 +53,9 @@ export const STYLE_ACTIONS = Object.freeze({
   secondWind: { label: 'SECOND WIND', points: 180 },
   bossBreak: { label: 'WEAKPOINT SHATTER', points: 170 },
   crucibleWave: { label: 'WAVE CLEARED', points: 140 },
+  phaseParry: { label: 'PHASE PARRY', points: 135 },
+  convoyLock: { label: 'CARGO LOCK SHATTERED', points: 130 },
+  convoyBreach: { label: 'CONVOY BREACHED', points: 200 },
 });
 
 export const LAST_STAND_DURATIONS = Object.freeze([8.0, 6.0, 4.5]);

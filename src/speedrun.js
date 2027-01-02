@@ -3316,6 +3316,20 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           verify: () => ctx.biomes._wreckLooted || 'KSS Albatross salvage pod did not claim',
         });
       }
+      if (ctx.phaseShift?.sanctums?.length) {
+        for (let si = 0; si < ctx.phaseShift.sanctums.length; si++) {
+          const s = ctx.phaseShift.sanctums[si];
+          controls.teleport(s.landingPos.clone(), Math.atan2(s.landingPos.x - s.x, s.landingPos.z - s.z), 0.14);
+          simStep(0.05);
+          await interactWith(`sanctum:${s.id}`, {
+            verify: () => codex.phaseSanctums.has(s.id) || `Phase Sanctuary ${s.id} did not claim`,
+          });
+          simStep(0.05);
+        }
+        record('World: all 3 vertical Solar/Void Phase Sanctuaries claim and log phaseSanctum',
+          codex.phaseSanctums.size === ctx.phaseShift.sanctums.length && codex.milestones.has('phaseSanctum'),
+          `claimed=${codex.phaseSanctums.size}`);
+      }
     }
 
     // Prove every progression flag/milestone seeded by the isolated campaign shard
@@ -4714,6 +4728,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         'skyIsland-aether-solar', 'skyIsland-aether-cryo', 'skyIsland-aether-zenith',
         'choirVault-vault-embers', 'choirVault-vault-frost', 'choirVault-vault-echoes',
         'crucibleObelisk',
+        'sanctum:sanctum-solar', 'sanctum:sanctum-void', 'sanctum:sanctum-equinox',
       ],
       campaign: [
         'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',

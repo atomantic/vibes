@@ -16,7 +16,7 @@ import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
 import {
   SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS,
-  PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES,
+  PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES,
   COMPANION_VARIANT_IDS, readCompanion,
 } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
@@ -239,6 +239,20 @@ export const CREW_LOGS = {
     title: 'Wings Beyond Solis-IV',
     body: 'Shearwater’s dorsal command array can coordinate up to four autonomous escort frigates across charted hyperlanes — Meridian, Halberd, Solitude, and Aegis — returning deep-sector salvage, Sungold, and First-Choir schematics.',
   },
+  convoy: {
+    id: 'convoy',
+    author: 'Frontier Intercept Log',
+    role: 'Armored Cargo Convoy · Serath Western Plains',
+    title: 'The Rolling Vault',
+    body: 'An automated Sentinel armored hauler escorted by twin skimmer interceptors still sweeps Serath’s outer badlands carrying sealed Sungold vaults. Shattering all three cargo locks spills an Apex cache across the lilac dunes.',
+  },
+  sanctum: {
+    id: 'sanctum',
+    author: 'First Choir Polarity Codex',
+    role: 'Vertical Phase Sanctuaries · Serath Horizons',
+    title: 'Two Worlds, One Step',
+    body: 'Three towering Equinox Sanctuaries stand along Serath’s distant ridges, built from alternating Solar Materia and Void Astral hard-light bridges. Only a surveyor who snaps polarity mid-leap can reach their summit beacons.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -362,6 +376,8 @@ export const MILESTONES = {
   fleetAdmiral: { title: 'Capital Fleet Admiral', desc: 'Dispatched and debriefed 3 autonomous Shearwater Frigate Expeditions across deep space.' },
   secondWindHero: { title: 'Second Wind', desc: 'Turned back from Last Stand by eliminating a hostile before bleedout.' },
   styleApex: { title: 'Harmonic Apex', desc: 'Reached Combat Style Rank S or higher through relentless high-variety frontier combat.' },
+  convoyRaider: { title: 'Convoy Breaker', desc: 'Cracked all three cargo locks on Serath\'s roaming Armored Sentinel Cargo Convoy.' },
+  phaseSanctum: { title: 'Split-Reality Climber', desc: 'Scaled a vertical Solar/Void Phase Sanctuary and claimed its Summit Equinox Beacon.' },
 };
 
 // Persisted Set fields: zones visited, crystal indices scanned, species ids
@@ -372,7 +388,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults', 'dreadnoughts',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'phaseSanctums', 'anomalies', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults', 'dreadnoughts',
 ];
 
 export class Codex {
@@ -449,6 +465,8 @@ export class Codex {
     this.executions = 0;
     this.wantedPurges = 0;
     this.secondWinds = 0;
+    this.convoyBreaches = 0;
+    this.phaseParries = 0;
     this.synthCalibrated = false;
     this.finaleCompleted = false;
     this.crewMet = false; // said hello to all four, once they were up
@@ -848,6 +866,8 @@ export class Codex {
     if (isCount(d.executions)) this.executions = d.executions;
     if (isCount(d.wantedPurges)) this.wantedPurges = d.wantedPurges;
     if (isCount(d.secondWinds)) this.secondWinds = d.secondWinds;
+    if (isCount(d.convoyBreaches)) this.convoyBreaches = d.convoyBreaches;
+    if (isCount(d.phaseParries)) this.phaseParries = d.phaseParries;
     if (d.synthCalibrated) this.synthCalibrated = true;
     if (d.finaleCompleted) this.finaleCompleted = true;
     if (d.crewMet) this.crewMet = true;
@@ -881,6 +901,10 @@ export class Codex {
     if (Array.isArray(d.phaseRifts)) {
       const validIds = new Set(PHASE_RIFT_SITES.map((s) => s.id));
       for (const id of d.phaseRifts) if (validIds.has(id)) this.phaseRifts.add(id);
+    }
+    if (Array.isArray(d.phaseSanctums)) {
+      const validSanctumIds = new Set(PHASE_SANCTUM_SITES.map((s) => s.id));
+      for (const id of d.phaseSanctums) if (validSanctumIds.has(id)) this.phaseSanctums.add(id);
     }
     if (Array.isArray(d.skyRails)) {
       const validRailIds = new Set(SKY_RAIL_LINES.map((s) => s.id));
@@ -963,7 +987,7 @@ export class Codex {
     if (this.bounties && (this.bounties.completedCount > 0 || this.bounties.streak > 0 || this.bounties.active?.some((a) => a.progress > 0))) return true;
     if (hasOperationProgress(this.operations)) return true;
     if (this.lastCrystal !== null) return true;
-    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0 || this.colossusKills > 0 || this.executions > 0 || this.wantedPurges > 0 || this.secondWinds > 0) return true;
+    if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0 || this.colossusKills > 0 || this.executions > 0 || this.wantedPurges > 0 || this.secondWinds > 0 || this.convoyBreaches > 0 || this.phaseParries > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
     return Boolean(
       this.synthCalibrated || this.finaleCompleted || this.crewMet
@@ -1018,6 +1042,7 @@ export class Codex {
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
       ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
       phaseRifts: [...this.phaseRifts],
+      phaseSanctums: [...this.phaseSanctums],
       anomalies: [...this.anomalies],
       dreadnoughts: [...this.dreadnoughts],
       evaPods: [...this.evaPods],
@@ -1037,6 +1062,8 @@ export class Codex {
       executions: this.executions,
       wantedPurges: this.wantedPurges,
       secondWinds: this.secondWinds,
+      convoyBreaches: this.convoyBreaches,
+      phaseParries: this.phaseParries,
       synthCalibrated: this.synthCalibrated,
       finaleCompleted: this.finaleCompleted,
       crewMet: this.crewMet,
@@ -1670,6 +1697,42 @@ export class Codex {
     return { bestWave: this.crucible.bestWave, newRecord };
   }
 
+  recordConvoyBreach() {
+    let first = false;
+    this.edit(() => {
+      first = (this.convoyBreaches || 0) === 0;
+      this.convoyBreaches = (this.convoyBreaches || 0) + 1;
+      return true;
+    });
+    this.unlockLog('convoy');
+    if (first) this.unlockMilestone('convoyRaider');
+    this.onChange();
+    return { first, count: this.convoyBreaches };
+  }
+
+  recordPhaseSanctum(sanctumId) {
+    if (!PHASE_SANCTUM_SITES.some((s) => s.id === sanctumId)) return { first: false, total: this.phaseSanctums.size };
+    let first = false;
+    this.edit(() => {
+      first = !this.phaseSanctums.has(sanctumId);
+      this.phaseSanctums.add(sanctumId);
+      return first;
+    });
+    this.unlockLog('sanctum');
+    if (first) this.unlockMilestone('phaseSanctum');
+    this.onChange();
+    return { first, total: this.phaseSanctums.size };
+  }
+
+  recordPhaseParry() {
+    this.edit(() => {
+      this.phaseParries = (this.phaseParries || 0) + 1;
+      return true;
+    });
+    this.onChange();
+    return this.phaseParries;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1695,10 +1758,10 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'dreadnoughts', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'phaseSanctums', 'anomalies', 'dreadnoughts', 'evaPods', 'skyRails', 'skyIslands', 'choirVaults',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
-const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes', 'colossusKills', 'executions', 'wantedPurges', 'secondWinds']);
+const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes', 'colossusKills', 'executions', 'wantedPurges', 'secondWinds', 'convoyBreaches', 'phaseParries']);
 const CODEX_BOOL_FIELDS = new Set([
   'synthCalibrated', 'finaleCompleted', 'crewMet',
   'podHoloCycled', 'medScanned', 'hydroMisted', 'wreckSalvaged',

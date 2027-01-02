@@ -305,22 +305,22 @@ mockLocalStorage();
 
 // --- 6. Upgraded 2-Row Stepped 14-Relic Kestrel Trophy Gallery ---
 {
-  assert.equal(TROPHY_SPECS.length, 16);
+  assert.equal(TROPHY_SPECS.length, 18);
   const codex = new Codex({ persist: false, listen: false });
   codex.recordColossusKill();
   codex.recordDreadnought('galactic-core');
   const pedestal = new TrophyPedestal(new THREE.Scene());
   pedestal.sync(codex);
-  assert.equal(pedestal.slots.length, 16);
+  assert.equal(pedestal.slots.length, 18);
   assert.ok(pedestal.slots.find((s) => s.id === 'colossus')?.unlocked, '13th Titan Crest relic lights up');
   assert.ok(pedestal.slots.find((s) => s.id === 'dreadnought')?.unlocked, '14th Dreadnought Core relic lights up');
 
   const front = pedestal.slots.filter((s) => s.lz < 0);
   const rear = pedestal.slots.filter((s) => s.lz > 0);
-  assert.equal(front.length, 8);
-  assert.equal(rear.length, 8);
+  assert.equal(front.length, 9);
+  assert.equal(rear.length, 9);
   for (const s of pedestal.slots) {
-    assert.ok(Math.abs(s.lx) <= 1.11, `socket ${s.id} fits inside plinth width (${s.lx})`);
+    assert.ok(Math.abs(s.lx) <= 1.2, `socket ${s.id} fits inside plinth width (${s.lx})`);
   }
   // Verify zero physical socket overlap (adjacent center-to-center spacing > pad diameter 0.26 m)
   for (const row of [front, rear]) {

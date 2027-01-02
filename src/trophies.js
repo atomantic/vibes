@@ -19,6 +19,8 @@ export const TROPHY_SPECS = [
   { id: 'dreadnought', name: 'Dreadnought Core', color: 0x6ef3ff, check: (c) => (c.dreadnoughts?.size || 0) > 0 || c.milestones.has('dreadnoughtSlayer') },
   { id: 'crucible', name: 'Crucible Crown', color: 0xff9a42, check: (c) => (c.crucible?.bestWave || 0) >= 3 || c.milestones.has('crucibleChampion') },
   { id: 'fleet', name: 'Admiral Astrolabe', color: 0x6ff0b4, check: (c) => (c.fleet?.completedCount || 0) >= 3 || c.milestones.has('fleetAdmiral') },
+  { id: 'convoy', name: 'Convoy Crest', color: 0xffd452, check: (c) => (c.convoyBreaches || 0) > 0 || c.milestones.has('convoyRaider') },
+  { id: 'sanctum', name: 'Equinox Prism', color: 0xd49bff, check: (c) => (c.phaseSanctums?.size || 0) > 0 || c.milestones.has('phaseSanctum') },
   { id: 'finale', name: 'Harmonic Dawn', color: 0x7fe3c8, check: (c) => Boolean(c.finaleCompleted) },
   { id: 'arcade', name: 'Sky Run Crest', color: 0xffdf7a, check: (c) => c.milestones.has('arcade') },
 ];
@@ -137,6 +139,24 @@ function makeRelicMesh(id, colorHex) {
     const ring3 = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.01, 6, 16), wireMat);
     ring3.rotation.set(-Math.PI / 3, -Math.PI / 4, 0);
     g.add(core, ring1, ring2, ring3);
+  } else if (id === 'convoy') {
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.075, 0.24), mat);
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.14), wireMat);
+    wingL.position.set(-0.095, 0, 0.02);
+    const wingR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.14), wireMat);
+    wingR.position.set(0.095, 0, 0.02);
+    const lock = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), mat);
+    lock.position.y = 0.085;
+    g.add(hull, wingL, wingR, lock);
+  } else if (id === 'sanctum') {
+    const spireTop = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.15, 6), mat);
+    spireTop.position.y = 0.075;
+    const spireBot = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.15, 6), wireMat);
+    spireBot.rotation.x = Math.PI;
+    spireBot.position.y = -0.075;
+    const eqRing = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.014, 6, 18), mat);
+    eqRing.rotation.x = Math.PI / 2;
+    g.add(spireTop, spireBot, eqRing);
   } else if (id === 'finale') {
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 1), mat);
     const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.014, 6, 20), mat);
@@ -164,19 +184,19 @@ export class TrophyPedestal {
     const frameMat = mats?.frame || new THREE.MeshBasicMaterial({ color: 0x62587a });
 
     // Stepped sculpted plinth
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.16, 0.88), bodyMat);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.16, 0.88), bodyMat);
     base.position.set(0, 0.08, 0);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.78, 0.72), bodyMat);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.78, 0.72), bodyMat);
     body.position.set(0, 0.55, 0);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.08, 0.78), trimMat);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.08, 0.78), trimMat);
     top.position.set(0, 0.98, 0);
-    const riser = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.12, 0.34), bodyMat);
+    const riser = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.12, 0.34), bodyMat);
     riser.position.set(0, 1.08, 0.18);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.05), frameMat);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.05, 0.05), frameMat);
     rail.position.set(0, 0.92, -0.37);
     // Sculpted plinth with illuminated front rim trim & 2-row stepped holographic gallery
     const trimGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(2.38, 0.035, 0.035),
+      new THREE.BoxGeometry(2.58, 0.035, 0.035),
       new THREE.MeshBasicMaterial({ color: 0x8ef4ff }),
     );
     trimGlow.position.set(0, 0.97, -0.39);
@@ -193,7 +213,7 @@ export class TrophyPedestal {
       const rear = i >= rowSize;
       const col = rear ? i - rowSize : i;
       const colsInRow = rear ? Math.max(1, TROPHY_SPECS.length - rowSize) : rowSize;
-      const span = 2.16;
+      const span = 2.36;
       const lx = colsInRow <= 1 ? 0 : -span * 0.5 + (col / (colsInRow - 1)) * span;
       const lz = rear ? 0.18 : -0.18;
       const baseY = rear ? 1.165 : 1.045;

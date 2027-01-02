@@ -137,6 +137,9 @@ export const TWISTS = {
   prismLock: { name: 'Keystone', kit: 'keystones', weight: .35, group: 'gate',
     tip: 'Hold the gate centerline on approach to unlock wider rings.',
     blurb: 'Crystalline keystone irises start tight around each gate — holding clean alignment on approach unlocks up to +28% wider rings and a +20% harmonic slipstream kick.' },
+  phaseShift: { name: 'Split Phase', kit: 'splitMonoliths', weight: .35, group: 'gate',
+    tip: 'Cross the canyon midline to match each gate’s Solar/Void phase.',
+    blurb: 'Gates alternate between Solar Gold and Void Amethyst realms across the centerline — matching a gate’s phase opens its ring by +24% and surges speed by +22%, while mismatching narrows the aperture.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -2043,7 +2046,34 @@ export const COURSES = [
     [0.5,6.6], [-11.5,2.4], [-8.5,-5.0], [5.0,-5.4], [0,0.5],
   ],
   look: { tint: 'hue-rotate(-16deg) saturate(1.34) brightness(0.98) contrast(1.08)', fog: 0x2d3266, canyon: { rock: 0x232852, cap: 0xffcf66, dark: 0x10132e, light: 0xfff3d0, crystal: 0x7ef6ff, water: 0x1a1f45, streak: 0xffe49c } } },
+  // Twin Horizon: first-ever Easy-tier Drift course (rare 52 m/s, wide 11.2 m
+  // gently swaying rings, 108 m spacing, 16 gates) for drift-line onboarding.
+  { name: 'Twin Horizon', twist: 'drift', speed: 52, radius: 11.2, spacing: 108, medals: targets(23.5, 29.0, 35.5), points: [
+    [0,0],
+    [4.4,1.0], [-4.8,2.0], [5.4,2.4], [-10.6,1.2], [6.2,-1.6], [-5.2,-2.4],
+    [4.6,-1.6], [-4.8,1.2], [5.6,2.4], [-10.6,1.6], [5.2,-1.0], [-4.6,-2.2],
+    [4.2,-1.0], [-4.0,1.0], [0.8,0.4],
+  ],
+  look: { tint: 'hue-rotate(18deg) saturate(1.28) brightness(1.04)', fog: 0x4b356e, canyon: { rock: 0x352454, cap: 0xffcf66, dark: 0x18102b, light: 0xfff1c4, crystal: 0xd49bff, water: 0x261840, streak: 0xffdf88 } } },
+  // Paradox Divide: Expert-tier Split Phase slalom (rare 84 m/s, tight 7.2 m
+  // rings, 108 m spacing, 18 high-contrast Solar/Void polarity crossings).
+  { name: 'Paradox Divide', twist: 'phaseShift', speed: 84, radius: 7.2, spacing: 108, medals: targets(14.8, 18.2, 22.0), points: [
+    [0,0],
+    [6.8,2.2], [-7.4,4.2], [8.2,1.4], [-8.6,-3.4], [7.6,-4.4], [-7.0,2.0],
+    [8.8,4.4], [-8.2,1.0], [7.4,-3.8], [-8.8,-1.8], [7.8,3.4], [-7.4,4.4],
+    [8.4,-1.4], [-8.0,-4.0], [6.8,-2.2], [-6.0,2.6], [1.0,0.4],
+  ],
+  look: { tint: 'hue-rotate(-36deg) saturate(1.42) brightness(0.94) contrast(1.12)', fog: 0x251a48, canyon: { rock: 0x1d143b, cap: 0xffb84d, dark: 0x0c081d, light: 0xfff5d4, crystal: 0xd49bff, water: 0x150e2e, streak: 0x8ef4ff } } },
 ];
+
+// Split Phase (phaseShift): gates alternate Solar (+1) and Void (-1) across the
+// canyon centerline. Flying on the gate's matching polarity side charges
+// phaseSync (0..1), opening the gate up to 1.24× and surging pace by +22%.
+export const PHASE_SHIFT = {
+  riseRate: 1.75, decayRate: 1.15, minScale: 0.82, maxScale: 1.24, floorPace: 0.94, paceBonus: 0.22,
+};
+export const phaseShiftRideAt = (sync) => PHASE_SHIFT.floorPace + (1 + PHASE_SHIFT.paceBonus - PHASE_SHIFT.floorPace) * clamp(sync, 0, 1);
+export const phaseShiftRadius = (course, sync = 0) => course.radius * (PHASE_SHIFT.minScale + (PHASE_SHIFT.maxScale - PHASE_SHIFT.minScale) * clamp(sync, 0, 1));
 
 // Keystone (prismLock): holding tight alignment to the upcoming gate centerline
 // within lockWindow charges keystone lock (0..1), opening the crystalline iris
@@ -2513,6 +2543,32 @@ const TWIST_BEHAVIOR = {
       f.keystone = 0;
     },
   },
+  // Split Phase (phaseShift): alternating Solar (+1) and Void (-1) polarity gates.
+  // Crossing into the upcoming gate's polarity half charges phaseSync (0..1),
+  // widening the aperture and firing a +22% Twin-Phase pace surge.
+  phaseShift: {
+    tick(f, dt) {
+      const gate = f.gates[f.next];
+      if (!gate) return;
+      const want = gate.x >= 0 ? 1 : -1;
+      const kitePhase = f.x >= 0 ? 1 : -1;
+      f.phasePolarity = kitePhase;
+      const matched = (kitePhase === want) || Math.abs(gate.x) < 1.5;
+      if (matched) {
+        f.phaseSync = clamp(f.phaseSync + PHASE_SHIFT.riseRate * dt, 0, 1);
+      } else {
+        f.phaseSync = Math.max(0, f.phaseSync - PHASE_SHIFT.decayRate * dt);
+      }
+    },
+    ride: f => phaseShiftRideAt(f.phaseSync),
+    liveRadius: (f) => phaseShiftRadius(f.course, f.phaseSync),
+    onPass(f, perfect) {
+      f.phaseSync = clamp(f.phaseSync * 0.55 + (perfect ? 0.45 : 0.25), 0, 1);
+    },
+    onMiss(f) {
+      f.phaseSync = 0;
+    },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2552,6 +2608,8 @@ export class Flight {
     this.overburn = 0;
     this.flameout = 0;
     this.keystone = 0;
+    this.phaseSync = 0.5;
+    this.phasePolarity = 1;
     this.speed = this.course.speed;
     this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = this.maxChain = 0;
     this.missed = [];

@@ -4,7 +4,7 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
-import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE, BIOME_SITES } from './worldData.js';
+import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE, BIOME_SITES } from './worldData.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
@@ -685,6 +685,35 @@ export class WorldMap {
         spot.fastTravel = true;
         spot.worldPos = { x: CRUCIBLE_SITE.x + 12, y: this.ground(CRUCIBLE_SITE.x + 12, CRUCIBLE_SITE.z) + 0.6, z: CRUCIBLE_SITE.z };
         spot.kind = 'crucible';
+      }
+      this.spots.push(spot);
+    }
+    // Split-Reality Vertical Phase Sanctuaries (3 Dual-Polarity Towers)
+    for (const ps of PHASE_SANCTUM_SITES) {
+      const id = `sanctum:${ps.id}`;
+      const claimed = codex.phaseSanctums?.has(ps.id);
+      const [px, py] = toMap(ps.x, ps.z);
+      g.save();
+      g.translate(px, py);
+      g.rotate(Math.PI / 4);
+      g.fillStyle = claimed ? '#7fffe0' : ps.color;
+      g.strokeStyle = pinned === id ? '#ffffff' : '#17111f';
+      g.lineWidth = pinned === id ? 2.3 : 1.7;
+      g.fillRect(-5.2, -5.2, 10.4, 10.4);
+      g.strokeRect(-5.2, -5.2, 10.4, 10.4);
+      g.restore();
+      addObstacle(px, py, 7.2);
+      queueLabel(ps.shortName, px, py, claimed ? '#7fffe0' : ps.color, { id, priority: 3, radius: 7 });
+      const spot = {
+        id,
+        name: claimed ? `${ps.name} (Harmonized · Fast Travel)` : `${ps.name} · Split-Polarity Tower`,
+        x: px,
+        y: py,
+      };
+      if (claimed) {
+        spot.fastTravel = true;
+        spot.worldPos = { x: ps.x + 2.4, y: this.ground(ps.x, ps.z) + 20.0, z: ps.z };
+        spot.kind = 'sanctum';
       }
       this.spots.push(spot);
     }

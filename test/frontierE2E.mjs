@@ -699,6 +699,49 @@ export function flyFrontier() {
       JSON.stringify({ hadFlow, styleHudVisible, lastStandVisible, secondWindOk, hadArena, hadRunner, draftCards, crucibleRelicLit, masteryCards, masterySpent, fleetCards, frigateRecruited, fleetRelicLit, wheelSlices, wheelOpened, wheelClosed, hasCrucibleUniforms }),
     );
 
+    // Astral Vanguard E2E checks: Split-Reality Dual-Polarity Shifter + live platform collision toggle + HUD + Equinox Prism trophy,
+    // Armored Sentinel Cargo Convoy Heist + 5-pillar Lootsplosion + Convoy Crest trophy, Live 3D Capital Fleet Formation & Broadside Support, & Adaptive DynamicScore.
+    const hadPhase = Boolean(a.phaseShift && a.phaseShift.sanctums?.length === 3);
+    const hadConvoy = Boolean(a.convoy && a.convoy.locks?.length === 3);
+    const hadLoot = Boolean(a.lootBeams);
+    const hadFleet3D = Boolean(a.fleetFormation && a.fleetFormation.ships?.size === 4);
+    const hadScore = Boolean(a.dynamicScore);
+
+    const ps0 = a.phaseShift?.sanctums?.[0];
+    const solarPlat = ps0?.platforms?.find((p) => p.polarity === 'solar');
+    const voidPlat = ps0?.platforms?.find((p) => p.polarity === 'void');
+    const phaseStartOk = Boolean(solarPlat?.obstacle?.active && !voidPlat?.obstacle?.active);
+    const shifted = a.phaseShift?.toggle();
+    ui.setPhaseShift?.({ visible: true, polarity: shifted?.polarity, claimed: a.phaseShift?.claimedCount || 0 });
+    const phaseSwapOk = Boolean(shifted?.polarity === 'void' && !solarPlat?.obstacle?.active && voidPlat?.obstacle?.active);
+    const phaseHudVisible = Boolean(byId('phaseShiftHud') && !byId('phaseShiftHud').hidden && byId('phaseShiftTitle')?.textContent === 'VOID ASTRAL');
+    ui.setPhaseShift?.(null);
+    const claimedSanctum = a.phaseShift?.claim('sanctum-solar');
+    if (claimedSanctum) {
+      codex.recordPhaseSanctum('sanctum-solar');
+      a.trophies?.sync(codex);
+    }
+    const sanctumRelicLit = Boolean(codex.phaseSanctums?.has('sanctum-solar') && a.trophies?.slots?.some((s) => s.id === 'sanctum' && s.unlocked));
+
+    let convoyLootCount = 0;
+    if (hadConvoy) {
+      a.convoy.breach();
+      for (const lock of a.convoy.locks) {
+        a.convoy.damage({ kind: 'lock', target: lock, crit: true }, 240);
+      }
+      convoyLootCount = a.lootBeams?.activeCount || 0;
+    }
+    const convoyRelicLit = Boolean(codex.convoyBreaches >= 1 && a.trophies?.slots?.some((s) => s.id === 'convoy' && s.unlocked));
+    const fleetSupportOk = Boolean(a.fleetFormation?.deploySupport(new a.THREE.Vector3(0, 1100, 0), codex.fleet));
+    a.fleetFormation?.recallSupport();
+    a.phaseShift?.toggle('solar', { force: true });
+
+    check(
+      'Astral Vanguard wires Dual-Polarity Shifter + live collision swap + Equinox Prism, Armored Convoy + Lootsplosion + Convoy Crest, 3D Capital Fleet Support & Dynamic Score',
+      hadPhase && hadConvoy && hadLoot && hadFleet3D && hadScore && phaseStartOk && phaseSwapOk && phaseHudVisible && sanctumRelicLit && convoyLootCount >= 5 && convoyRelicLit && fleetSupportOk,
+      JSON.stringify({ hadPhase, hadConvoy, hadLoot, hadFleet3D, hadScore, phaseStartOk, phaseSwapOk, phaseHudVisible, sanctumRelicLit, convoyLootCount, convoyRelicLit, fleetSupportOk }),
+    );
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

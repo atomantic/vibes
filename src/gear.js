@@ -200,8 +200,8 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, choirVaults = null, colossus = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
-    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, choirVaults, colossus, player, outside, solids, ground, sound, hud, flash, on });
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, choirVaults = null, colossus = null, convoy = null, phaseShift = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
+    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, choirVaults, colossus, convoy, phaseShift, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this._pendingFrame = null;
     this._releaseTrigger = false;
@@ -758,6 +758,9 @@ export class Gear {
     let hits = 0;
     if (this.dispatchProps?.damageJammersInRadius) {
       hits += this.dispatchProps.damageJammersInRadius(pos, effRadius, effDmg);
+    }
+    if (this.convoy?.alive) {
+      if (this.convoy.hitArea(pos, effRadius, effDmg, { element: el }) > 0) hits++;
     }
     if (this.wardens?.members) {
       for (const w of this.wardens.members) {
@@ -3005,6 +3008,7 @@ export class Gear {
       * (this.masteryMods?.dmgMul ?? 1)
       * (this.crucibleMods?.dmgMul ?? 1)
       * (this.combatFlow?.mods?.dmgMul ?? 1)
+      * (this.phaseShift?.combatModifiers?.().dmgMul ?? 1)
       * (this._overkillReady ? 1.3 : 1);
     if (this._overkillReady) this._overkillReady = false;
     if ((cb.hitShieldSiphon ?? 0) > 0) this.shield = Math.min(this.shieldMax, this.shield + cb.hitShieldSiphon);
@@ -3153,6 +3157,7 @@ export class Gear {
       * (this.masteryMods?.dmgMul ?? 1)
       * (this.crucibleMods?.dmgMul ?? 1)
       * (this.combatFlow?.mods?.dmgMul ?? 1)
+      * (this.phaseShift?.combatModifiers?.().dmgMul ?? 1)
       * (this._overkillReady ? 1.3 : 1);
     if (this._overkillReady) this._overkillReady = false;
     if ((cb.hitShieldSiphon ?? 0) > 0) this.shield = Math.min(this.shieldMax, this.shield + cb.hitShieldSiphon);
@@ -3266,10 +3271,25 @@ export class Gear {
     const jamHit = this.dispatchProps?.hit?.(b.pos, b.dir, jamLimit) || null;
     const colLimit = jamHit ? jamHit.dist : jamLimit;
     const colHit = this.colossus?.alive ? this.colossus.rayHit(b.pos, b.dir, colLimit) : null;
-    if (colHit || jamHit || vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, colHit?.dist ?? jamHit?.dist ?? vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    const convLimit = colHit ? colHit.dist : colLimit;
+    const convHit = this.convoy?.alive ? this.convoy.rayHit(b.pos, b.dir, convLimit) : null;
+    if (convHit || colHit || jamHit || vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, convHit?.dist ?? colHit?.dist ?? jamHit?.dist ?? vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (colHit) {
+    if (convHit) {
+      b.pos.addScaledVector(b.dir, convHit.dist);
+      const el = shot.frame.element || 'solar';
+      const pMul = this.phaseShift?.combatModifiers?.().dmgMul ?? 1;
+      const res = this.convoy.damage(convHit, Math.round(shot.damage * pMul), { element: el });
+      this.impact(b.pos, b.dir, shot.frame.id, null, convHit.crit ? 'critical' : 'armor', 1.05);
+      this._burst(b.pos, convHit.crit ? COLORS.sungold : COLORS.beryl, convHit.crit ? 12 : 6);
+      this.hud?.damagePop?.(res.dealt, { crit: Boolean(convHit.crit), element: el, worldPos: b.pos, camera: this.camera });
+      if (!shot.hit) {
+        shot.hit = true;
+        this.sound.play(res.broke ? 'convoyLock' : (convHit.crit ? 'boltCrit' : 'boltHit'), { gain: 0.9 });
+        this.hud?.hitMark?.(Boolean(convHit.crit), Boolean(res.broke));
+      }
+    } else if (colHit) {
       b.pos.addScaledVector(b.dir, colHit.dist);
       const cb = this._liveContraband(this.colossus);
       const raw = Math.round(shot.damage * (cb.weaponDmgMul ?? 1) * (colHit.crit ? (cb.critDmgMul ?? 1) : 1));
@@ -3846,6 +3866,15 @@ export class Gear {
   hurt(n) {
     if ((this._execIframeT || 0) > 0) return;
     const wasPositive = this.shield > 0;
+    const parry = this.phaseShift?.checkParry?.();
+    if (parry?.parried) {
+      const reduced = n * parry.dmgMul;
+      this.shield = Math.min(this.shieldMax, Math.max(1, this.shield - reduced + parry.shieldGain));
+      this.sound.play('phaseParry', { gain: 0.94 });
+      this.combatFlow?.addAction?.('phaseParry', { label: 'PHASE PARRY' });
+      this.on?.phaseParry?.(parry);
+      return;
+    }
     const scaled = n * (this.opMutators?.incomingMul ?? 1) * (this.contrabandMods?.incomingDmgMul ?? 1) * (this.crucibleMods?.incomingMul ?? 1);
     if (this.combatFlow?.lastStand) {
       this.combatFlow.onPlayerHurt(scaled);
