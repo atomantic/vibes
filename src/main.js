@@ -26,7 +26,7 @@ let WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN;
 let buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS, SHIP_MOD_BY_ID, effectiveShipSpec, craftShipMod, toggleShipMod;
 let ToonPost, Controls, FLOW_SECONDS, UI;
 let performPhotoCapture, ScreenManager, createWorldScreens, Interactables;
-let landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD;
+let landmarkPoint, surveyTrail, Router, nextStop, extractGoalRoute, worthDriving, gap, NEEDS, ABOARD;
 let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
 let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
 let unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
@@ -666,6 +666,7 @@ function apply(key, value, { persist = true } = {}) {
     case 'dayCycle': case 'guide': break;
     case 'minimap': {
       if (value === 'off') minimap?.setVisible(false);
+      else if (!minimap) ensureMinimap().then(() => drawMinimap(performance.now()));
       else drawMinimap(performance.now());
       break;
     }
@@ -1137,17 +1138,26 @@ function drawMap() {
 }
 
 function drawMinimap(now = performance.now()) {
-  if (!outside || !controls || !ui) return;
+  if (!controls || !ui) return;
   const aboard = controls.pos.y > ABOARD_AT;
-  const onSurfaceOutdoors = !aboard && (
-    controls.mode === 'drive'
-    || controls.mode === 'ride'
-    || (controls.mode === 'walk' && (controls.zone === 'outdoors' || controls.zone === 'miningCamp'))
-    || (controls.mode === 'fly' && shuttle && shuttle.space < 0.35 && shuttle.group.position.y < 300)
-  );
+  const flying = controls.mode === 'fly' && Boolean(shuttle);
+  let context = null;
+  if (controls.mode === 'eva') {
+    context = 'eva';
+  } else if (flying) {
+    context = (shuttle.space < 0.35 && shuttle.group.position.y < 300) ? 'surface' : 'space';
+  } else if (aboard) {
+    context = controls.mode === 'walk' ? 'starship' : null;
+  } else if (controls.mode === 'drive' || controls.mode === 'ride') {
+    context = 'surface';
+  } else if (controls.mode === 'walk') {
+    context = (controls.zone === 'outdoors' || controls.zone === 'miningCamp' || controls.zone === 'cabin' || controls.zone === 'cockpit')
+      ? 'surface'
+      : 'station';
+  }
   const show = settings.minimap !== 'off'
     && !isTouch
-    && onSurfaceOutdoors
+    && Boolean(context)
     && !menu?.titleOpen
     && !menu?.open
     && !intro?.running
@@ -1163,16 +1173,91 @@ function drawMinimap(now = performance.now()) {
     ensureMinimap();
     return;
   }
+  if (outside) minimap.setOutside(outside);
+  const playerPos = flying ? shuttle.group.position : surveyPosition();
+  if (!playerPos) return;
+
   let pinnedTarget = null;
   if (codex?.pinnedWaypoint) {
-    const wp = getWaypoints().find((w) => w.id === codex.pinnedWaypoint && w.realm !== 'space');
-    if (wp?.pos) pinnedTarget = { id: wp.id, x: wp.pos.x, z: wp.pos.z };
+    const wp = getWaypoints().find((w) => w.id === codex.pinnedWaypoint && (context === 'space' ? true : w.realm !== 'space'));
+    if (wp?.pos) pinnedTarget = { id: wp.id, name: wp.label, x: wp.pos.x, y: wp.pos.y, z: wp.pos.z };
   }
+
+  let goalTarget = null;
+  if (operationRunner?.isRunning?.()) {
+    const opGoal = operationRunner.getGoalState?.({ hostilesRemaining: encounters?.livingCount?.() ?? 0 });
+    const targetPos = operationArena?.nearestActiveTarget?.(controls.pos)?.pos ?? opGoal?.anchor;
+    if (targetPos && Number.isFinite(targetPos.x) && Number.isFinite(targetPos.z)) {
+      goalTarget = {
+        id: `op:${opGoal?.text || 'active'}`,
+        name: opGoal?.text || 'OPERATION',
+        x: targetPos.x,
+        y: targetPos.y ?? playerPos.y,
+        z: targetPos.z,
+        dist: Math.hypot(targetPos.x - playerPos.x, targetPos.z - playerPos.z),
+      };
+    }
+  } else if (way?.pos && Number.isFinite(way.pos.x) && Number.isFinite(way.pos.z)) {
+    goalTarget = {
+      id: way.id || 'goal',
+      name: way.name || 'OBJECTIVE',
+      x: way.pos.x,
+      y: way.pos.y,
+      z: way.pos.z,
+      dist: way.left ?? way.dist,
+    };
+  }
+
+  let allies = null;
+  if ((context === 'station' || context === 'starship') && life?.drones?.length) {
+    const wantRealm = context === 'starship' ? 'aboard' : 'surface';
+    allies = [];
+    for (let i = 0; i < life.drones.length; i++) {
+      const d = life.drones[i];
+      if (!d?.worldPos || d.realm !== wantRealm) continue;
+      allies.push({ x: d.worldPos.x, y: d.worldPos.y, z: d.worldPos.z });
+    }
+  }
+
+  let spaceTargets = null;
+  if (context === 'eva' || context === 'space') {
+    spaceTargets = [];
+    if (context === 'eva' && eva) {
+      for (let i = 0; i < (eva.nodes?.length ?? 0); i++) {
+        const n = eva.nodes[i];
+        if (!n || n.done || !n.world) continue;
+        spaceTargets.push({ x: n.world.x, y: n.world.y, z: n.world.z, hostile: false });
+      }
+      if (eva.hatchWorld) {
+        spaceTargets.push({ x: eva.hatchWorld.x, y: eva.hatchWorld.y, z: eva.hatchWorld.z, hostile: false });
+      }
+    } else {
+      const orbTargets = orbitalTargets?.() ?? [];
+      for (let i = 0; i < orbTargets.length; i++) {
+        const t = orbTargets[i];
+        if (!t?.pos) continue;
+        spaceTargets.push({ x: t.pos.x, y: t.pos.y, z: t.pos.z, hostile: false });
+      }
+      if (spaceCombat?.raiders?.length) {
+        for (let i = 0; i < spaceCombat.raiders.length; i++) {
+          const r = spaceCombat.raiders[i];
+          if (!r?.alive || !r.mesh?.position) continue;
+          const p = r.mesh.position;
+          spaceTargets.push({ x: p.x, y: p.y, z: p.z, hostile: true });
+        }
+      }
+      if (spaceCombat?.flagship?.alive && spaceCombat.flagship.pos) {
+        const fp = spaceCombat.flagship.pos;
+        spaceTargets.push({ x: fp.x, y: fp.y, z: fp.z, hostile: true });
+      }
+    }
+  }
+
   const yaw = controls.mode === 'ride'
     ? (leviathan?.yaw ?? 0) - Math.PI / 2
     : controls.mode === 'drive'
       ? yawFacing(activeGroundVehicle().forward)
-      : controls.mode === 'fly' && shuttle
+      : flying
         ? yawFacing(shuttle.forward)
         : controls.yaw;
   const activeOpAnchor = operationRunner?.isRunning?.() && operationRunner.stage?.perimeterRadius
@@ -1185,10 +1270,11 @@ function drawMinimap(now = performance.now()) {
   const dispatchTarget = dispatchWp ? { x: dispatchWp.x, z: dispatchWp.z, label: dispatchWp.label } : null;
   minimap.setVisible(true);
   minimap.draw({
-    player: surveyPosition(),
+    context,
+    player: playerPos,
     yaw,
     mode: settings.minimap,
-    driving: controls.mode === 'drive',
+    driving: controls.mode === 'drive' || (flying && context === 'surface'),
     rover: roverParts?.group?.position ?? null,
     speeder: speeder?.group?.position ?? null,
     shuttle: ship?.group?.position ?? null,
@@ -1205,6 +1291,11 @@ function drawMinimap(now = performance.now()) {
     baseItems: baseBuild?.items ?? null,
     worldEvent: worldEvents?.active ?? null,
     pinnedTarget,
+    goalTarget,
+    goalRoute: (context === 'station' || context === 'starship') ? wayRoute : null,
+    stationPad: pod?.pad ?? null,
+    allies,
+    spaceTargets,
     now,
   });
 }
@@ -2097,8 +2188,11 @@ const minimapLoader = createModuleLoader(
       root: document.getElementById('minimapHud'),
       canvas: document.getElementById('minimapCanvas'),
       badge: document.getElementById('minimapBadge'),
+      goalRoot: document.getElementById('minimapGoal'),
+      goalName: document.getElementById('minimapGoalName'),
+      goalDist: document.getElementById('minimapGoalDist'),
       outside,
-      ground: groundHeight,
+      ground: (x, z) => groundHeight(x, z),
       onCycleMode: () => {
         const next = nextMinimapMode(settings.minimap);
         settings.minimap = next;
@@ -4083,7 +4177,7 @@ async function loadExpeditionModules() {
     buildHallway, HALL, buildPod, POD, getShipClass, SHIP_CLASS_IDS, SHIP_MOD_BY_ID, effectiveShipSpec, craftShipMod, toggleShipMod,
     ToonPost, Controls, FLOW_SECONDS, UI,
     performPhotoCapture, ScreenManager, createWorldScreens, Interactables,
-    landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOARD,
+    landmarkPoint, surveyTrail, Router, nextStop, extractGoalRoute, worthDriving, gap, NEEDS, ABOARD,
     SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible,
     Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
     unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
@@ -9275,6 +9369,7 @@ function vertCue(dy) {
 const things = new Map(); // everything with a prompt, by id
 let router = null;
 let way = null; // the next stop on the mission, from findWay()
+let wayRoute = null; // ordered doorway/lift/pad polyline for indoor/starship minimap
 let pinned = null; // the place pinned on the map or in the codex, if it can be pointed at
 const marked = new Map(); // where the markers on screen point, by id
 
@@ -9352,7 +9447,7 @@ const haltFor = (id) => (/^(beltGate|echo)/.test(id) ? 0 : id === 'shearwater' ?
 // Works out what the markers and the goal line point at, a few times a second.
 function findWay() {
   const { mode, pos } = controls;
-  way = pinned = null;
+  way = pinned = wayRoute = null;
   if (shuttle) shuttle.goal = null;
   if (intro.running) { way = intro.guide(); return; }
   if (fade || vault?.riding || shuttle?.autopilot || shuttle?.docked && mode === 'fly') return;
@@ -9380,9 +9475,18 @@ function findWay() {
   const found = router.find(zone, from, side ?? goalsFor(nextTask));
   if (!found) return;
   way = nextStop(from, found);
+  const startOutdoor = zone === 'outdoors';
+  const wheels = roverParts?.group?.position;
+  const roverOverride = Boolean(wheels) && mode === 'walk' && zone === 'outdoors' && worthDriving(from, wheels, way.pos);
   // Too far to walk, with the rover standing by.
-  const wheels = roverParts.group.position;
-  if (mode === 'walk' && zone === 'outdoors' && worthDriving(from, wheels, way.pos)) way = { id: 'roverBoard', name: 'ROVER', pos: { x: wheels.x, y: wheels.y + 1.6, z: wheels.z }, dist: gap(from, wheels), left: found.dist };
+  if (roverOverride) {
+    way = { id: 'roverBoard', name: 'ROVER', pos: { x: wheels.x, y: wheels.y + 1.6, z: wheels.z }, dist: gap(from, wheels), left: found.dist };
+    wayRoute = null;
+  } else if (startOutdoor && found.path.length === 0) {
+    wayRoute = null;
+  } else {
+    wayRoute = extractGoalRoute(from, found);
+  }
 }
 
 // A pin comes off once its place is reached.
@@ -10607,6 +10711,7 @@ function stepSimulation(dt, fadeDt, t) {
         ui?.hideTransition?.();
         controls.frozen = ui.hasOpenModal();
         syncBuildHud();
+        updateGoal();
       }
     }
   }

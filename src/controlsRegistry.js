@@ -523,7 +523,7 @@ export const CONTROL_ENTRIES = Object.freeze([
   {
     id: 'minimap-cycle',
     category: 'menus',
-    action: 'Cycle Tactical Minimap',
+    action: 'Toggle / Cycle Tactical Minimap',
     guideKeys: [','],
     menu: null, // compact menu shares the survey map row
     help: null,

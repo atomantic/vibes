@@ -4,8 +4,11 @@ import {
   MINIMAP_SIZE,
   MINIMAP_MODES,
   MINIMAP_RADII,
+  MINIMAP_CONTEXT_RADII,
   nextMinimapMode,
   resolveMinimapRadius,
+  formatMinimapDistance,
+  elevationDir,
   clampToRim,
   projectToRadar,
   pointToPolylineDist,
@@ -16,7 +19,11 @@ import {
 } from '../src/minimap.js';
 import { paintReliefCanvas } from '../src/worldMap.js';
 import { DEFAULTS, loadSettings } from '../src/bootUi.js';
-import { mockLocalStorage } from './helpers.mjs';
+import { ORBIT } from '../src/worldData.js';
+import { mockLocalStorage, registerThreeLoader } from './helpers.mjs';
+
+registerThreeLoader();
+const { UI } = await import('../src/ui.js');
 
 const approx = (a, b, eps = 1e-4, msg = '') => {
   assert.ok(Math.abs(a - b) <= eps, `${msg} (expected ${b}, got ${a})`);
@@ -41,6 +48,29 @@ const approx = (a, b, eps = 1e-4, msg = '') => {
   assert.equal(MINIMAP_RADII.tactical, 90);
   assert.equal(MINIMAP_RADII.recon, 180);
   assert.equal(MINIMAP_RADII.vehicle, 320);
+
+  // Multi-context radii
+  assert.equal(resolveMinimapRadius('tactical', false, 'station'), MINIMAP_CONTEXT_RADII.station.tactical);
+  assert.equal(resolveMinimapRadius('recon', false, 'station'), MINIMAP_CONTEXT_RADII.station.recon);
+  assert.equal(resolveMinimapRadius('tactical', false, 'starship'), MINIMAP_CONTEXT_RADII.starship.tactical);
+  assert.equal(resolveMinimapRadius('recon', false, 'starship'), MINIMAP_CONTEXT_RADII.starship.recon);
+  assert.equal(resolveMinimapRadius('tactical', false, 'eva'), MINIMAP_CONTEXT_RADII.eva.tactical);
+  assert.equal(resolveMinimapRadius('recon', false, 'eva'), MINIMAP_CONTEXT_RADII.eva.recon);
+  assert.equal(resolveMinimapRadius('tactical', false, 'space'), MINIMAP_CONTEXT_RADII.space.tactical);
+  assert.equal(resolveMinimapRadius('recon', false, 'space'), MINIMAP_CONTEXT_RADII.space.recon);
+  assert.equal(resolveMinimapRadius('off', false, 'station'), 0);
+  assert.equal(resolveMinimapRadius('off', false, 'space'), 0);
+
+  // Distance & elevation helpers
+  assert.equal(formatMinimapDistance(0), '0 m');
+  assert.equal(formatMinimapDistance(42.4), '42 m');
+  assert.equal(formatMinimapDistance(994), '994 m');
+  assert.equal(formatMinimapDistance(1250), '1.3 km');
+  assert.equal(formatMinimapDistance(NaN), '');
+  assert.equal(elevationDir(10, 0, 2.5), 1);
+  assert.equal(elevationDir(-10, 0, 2.5), -1);
+  assert.equal(elevationDir(1, 0, 2.5), 0);
+  assert.equal(elevationDir(NaN, 0, 2.5), 0);
 }
 
 // -----------------------------------------------------------------------------
@@ -296,6 +326,215 @@ const approx = (a, b, eps = 1e-4, msg = '') => {
   assert.equal(loadSettings().minimap, 'off');
   store.set(KEY, JSON.stringify({ minimap: 'bogus' }));
   assert.equal(loadSettings().minimap, 'recon');
+}
+
+// -----------------------------------------------------------------------------
+// 6. Multi-realm blueprints, Borderlands-style gold goal navigation & UI toggle
+// -----------------------------------------------------------------------------
+{
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevMatchMedia = globalThis.matchMedia;
+
+  let drawCalls = 0;
+  let strokeColors = [];
+  let fillColors = [];
+  const makeCtx = () => ({
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    lineDashOffset: 0,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    imageSmoothingEnabled: true,
+    save() { drawCalls++; },
+    restore() { drawCalls++; },
+    scale() { drawCalls++; },
+    translate() { drawCalls++; },
+    rotate() { drawCalls++; },
+    clearRect() { drawCalls++; },
+    fillRect() { drawCalls++; fillColors.push(this.fillStyle); },
+    strokeRect() { drawCalls++; strokeColors.push(this.strokeStyle); },
+    beginPath() { drawCalls++; },
+    closePath() { drawCalls++; },
+    moveTo() { drawCalls++; },
+    lineTo() { drawCalls++; },
+    arc() { drawCalls++; },
+    clip() { drawCalls++; },
+    fill() { drawCalls++; fillColors.push(this.fillStyle); },
+    stroke() { drawCalls++; strokeColors.push(this.strokeStyle); },
+    setLineDash() { drawCalls++; },
+    drawImage() { drawCalls++; },
+    fillText() { drawCalls++; },
+    createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4) }; },
+    putImageData() {},
+  });
+
+  try {
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.matchMedia = () => ({ matches: true });
+    globalThis.document = {
+      createElement: () => ({ width: 0, height: 0, getContext: () => makeCtx() }),
+    };
+
+    const classSet = new Set();
+    const goalRoot = {
+      hidden: true,
+      classList: {
+        toggle(cls, force) {
+          if (force) classSet.add(cls);
+          else classSet.delete(cls);
+        },
+        contains(cls) { return classSet.has(cls); },
+      },
+    };
+    const goalName = { textContent: '' };
+    const goalDist = { textContent: '' };
+    const badge = { textContent: '' };
+    const canvas = { width: 0, height: 0, getContext: () => makeCtx() };
+    const root = { hidden: true, addEventListener() {} };
+
+    // Starts indoors with outside = null (deferred exterior load)
+    const mm = new TacticalMinimap({
+      root, canvas, badge, goalRoot, goalName, goalDist,
+      outside: null, ground: () => 0,
+    });
+
+    const stationFrame = {
+      context: 'station',
+      player: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode: 'recon',
+      goalTarget: { id: 'airlock', name: 'AIRLOCK', x: -7.7, y: 0, z: -18.9, dist: 21 },
+      goalRoute: [{ x: 0, y: 0, z: 0 }, { x: -7.7, y: 0, z: -8 }, { x: -7.7, y: 0, z: -18.9 }],
+      allies: [{ x: -2, y: 1, z: -3 }],
+      now: 1000,
+    };
+    mm.draw(stationFrame);
+    assert.equal(badge.textContent, 'KESTREL · 38m');
+    assert.equal(goalRoot.hidden, false);
+    assert.equal(goalRoot.classList.contains('is-pin'), false);
+    assert.equal(goalName.textContent, 'AIRLOCK');
+    assert.equal(goalDist.textContent, '21 m');
+    assert.ok(strokeColors.includes('#ffd45a'), 'gold goal route line drawn indoors');
+    assert.ok(fillColors.includes('#ffd45a'), 'gold goal objective marker drawn indoors');
+
+    // Idle reduced-motion frame indoors performs zero draw calls
+    drawCalls = 0;
+    mm.draw({ ...stationFrame, now: 2000 });
+    assert.equal(drawCalls, 0, 'idle reduced-motion station frame performs zero draw calls');
+
+    // Cryo Vault badge + elevation arrow
+    mm.draw({ ...stationFrame, player: { x: 0, y: -8.2, z: 5 }, goalTarget: { id: 'lift', name: 'LIFT', x: 0, y: 0, z: 5, dist: 8 }, now: 2100 });
+    assert.equal(badge.textContent, 'VAULT · 38m');
+    assert.equal(goalDist.textContent, '8 m ▲');
+
+    // Fallback to cyan pinnedTarget readout when no goalTarget is present
+    mm.draw({
+      context: 'station',
+      player: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode: 'recon',
+      pinnedTarget: { id: 'camp', name: 'Camp 04', x: 0, y: 0, z: -120, dist: 120 },
+      now: 2200,
+    });
+    assert.equal(goalRoot.hidden, false);
+    assert.equal(goalRoot.classList.contains('is-pin'), true);
+    assert.equal(goalName.textContent, 'CAMP 04');
+    assert.equal(goalDist.textContent, '120 m');
+
+    // Hidden readout when neither goal nor pin exists
+    mm.draw({ context: 'station', player: { x: 0, y: 0, z: 0 }, yaw: 0, mode: 'recon', now: 2300 });
+    assert.equal(goalRoot.hidden, true);
+
+    // Starship Deck 01 / Deck 02 switching
+    mm.draw({ context: 'starship', player: { x: ORBIT.x, y: ORBIT.y, z: ORBIT.z }, yaw: 0, mode: 'tactical', now: 2400 });
+    assert.equal(badge.textContent, 'DECK 01 · 24m');
+    mm.draw({ context: 'starship', player: { x: ORBIT.x, y: ORBIT.y - 4.5, z: ORBIT.z }, yaw: 0, mode: 'tactical', now: 2500 });
+    assert.equal(badge.textContent, 'DECK 02 · 24m');
+
+    // EVA and Space radar badges + rim-clamped gold arrow for distant space goal
+    fillColors = [];
+    mm.draw({
+      context: 'eva',
+      player: { x: ORBIT.x, y: ORBIT.y, z: ORBIT.z },
+      yaw: 0,
+      mode: 'recon',
+      spaceTargets: [{ x: ORBIT.x + 12, y: ORBIT.y + 20, z: ORBIT.z - 10, hostile: false }],
+      now: 2600,
+    });
+    assert.equal(badge.textContent, 'EVA · 90m');
+
+    fillColors = [];
+    mm.draw({
+      context: 'space',
+      player: { x: 0, y: 1200, z: 0 },
+      yaw: 0,
+      mode: 'recon',
+      goalTarget: { id: 'relay', name: 'RELAY KSO-R4', x: 1800, y: 1250, z: -400, dist: 1844 },
+      spaceTargets: [{ x: 200, y: 1200, z: -150, hostile: true }],
+      now: 2700,
+    });
+    assert.equal(badge.textContent, 'ORBIT · 900m');
+    assert.equal(goalDist.textContent, '1.8 km ▲');
+    assert.ok(fillColors.includes('#ffd45a'), 'clamped gold rim chevron drawn for far space goal');
+    assert.ok(fillColors.includes('#ff4558'), 'hostile space target drawn in red');
+
+    // setOutside() attaches deferred exterior terrain cleanly
+    const mockOutside = { field: { height: () => 0, drift: () => 0.2, density: () => 0.5 }, mesaTop: () => -10, road: [] };
+    mm.setOutside(mockOutside);
+    assert.equal(mm.outside, mockOutside);
+    mm.draw({
+      context: 'surface',
+      player: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode: 'recon',
+      goalTarget: { id: 'spire', name: 'CHOIR SPIRE', x: 0, y: 0, z: -140, dist: 140 },
+      now: 2800,
+    });
+    assert.ok(mm._goalRoute && mm._goalRoute.length >= 2, 'surface goal route uses cached Dijkstra path');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+    if (prevMatchMedia === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = prevMatchMedia;
+  }
+
+  // UI.prototype.toggleMinimap remembers last active zoom mode and flips aria-pressed
+  const attrs = new Map();
+  const fakeBtn = { setAttribute: (k, v) => attrs.set(k, v) };
+  const changes = [];
+  const flashes = [];
+  const fakeUi = Object.assign(Object.create(UI.prototype), {
+    settings: { minimap: 'tactical' },
+    minimapBtn: fakeBtn,
+    inputs: {},
+    _lastMinimapMode: 'recon',
+    _syncSuit() {},
+    _syncVisualPreset() {},
+    _refreshOutput() {},
+    handlers: { onChange: (k, v) => changes.push([k, v]) },
+    flash: (msg) => flashes.push(msg),
+  });
+  fakeUi.sync();
+  assert.equal(attrs.get('aria-pressed'), 'true');
+  assert.equal(fakeUi._lastMinimapMode, 'tactical');
+
+  assert.equal(fakeUi.toggleMinimap(), 'off');
+  assert.equal(attrs.get('aria-pressed'), 'false');
+  assert.equal(fakeUi.settings.minimap, 'off');
+
+  assert.equal(fakeUi.toggleMinimap(), 'tactical', 're-enabling restores last active zoom mode');
+  assert.equal(attrs.get('aria-pressed'), 'true');
+  assert.equal(fakeUi.settings.minimap, 'tactical');
+  assert.deepEqual(changes, [['minimap', 'off'], ['minimap', 'tactical']]);
+  assert.deepEqual(flashes, ['Minimap: Off', 'Minimap: Tactical']);
 }
 
 console.log('minimap tests passed');

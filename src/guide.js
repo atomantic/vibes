@@ -108,6 +108,42 @@ export function nextStop(pos, { goal, path, dist }) {
   };
 }
 
+// Ordered polyline of doorway / waypoint positions from `from` along the
+// router's path to the next `act` step (like a lift or transit pad) or to the
+// goal itself, so a floorplan minimap can draw a continuous breadcrumb trail
+// without jumping across realms.
+export function extractGoalRoute(from, found) {
+  if (!from || !found?.goal || !Array.isArray(found.path)) return [];
+  const { goal, path } = found;
+  let i = 0;
+  while (i < path.length && !path[i].way.act && passed(from, path[i].pos, path[i + 1]?.pos ?? goal.pos)) i++;
+  const raw = [{ x: from.x, y: from.y ?? 0, z: from.z }];
+  let stoppedAtAct = false;
+  for (; i < path.length; i++) {
+    const p = path[i];
+    if (p?.pos) raw.push({ x: p.pos.x, y: p.pos.y ?? 0, z: p.pos.z });
+    if (p?.way?.act) { stoppedAtAct = true; break; }
+  }
+  if (!stoppedAtAct && goal.pos) {
+    raw.push({ x: goal.pos.x, y: goal.pos.y ?? 0, z: goal.pos.z });
+  }
+  if (raw.length <= 2) return raw;
+  const deduped = [raw[0]];
+  for (let k = 1; k < raw.length - 1; k++) {
+    const prev = deduped[deduped.length - 1];
+    const pt = raw[k];
+    if (Math.hypot(pt.x - prev.x, pt.z - prev.z) >= 0.3) deduped.push(pt);
+  }
+  const last = raw[raw.length - 1];
+  const prev = deduped[deduped.length - 1];
+  if (deduped.length === 1 || Math.hypot(last.x - prev.x, last.z - prev.z) >= 0.3) {
+    deduped.push(last);
+  } else {
+    deduped[deduped.length - 1] = last;
+  }
+  return deduped;
+}
+
 // Whether walking to the rover and driving on beats walking all the way.
 export const worthDriving = (pos, rover, to) => gap(pos, rover) / WALK + MOUNT + gap(rover, to) / DRIVE < gap(pos, to) / WALK;
 

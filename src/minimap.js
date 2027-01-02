@@ -3,7 +3,10 @@
 import { clamp } from './util.js';
 import { MAP_VIEW, paintReliefCanvas } from './worldMap.js';
 import { prefersReducedMotion } from './bootUi.js';
-import { PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE } from './worldData.js';
+import {
+  ORBIT, DECK, ZONES, LIFT, VAULT, ROOM, HALL, POD, AIRLOCK,
+  PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE,
+} from './worldData.js';
 
 export const MINIMAP_SIZE = 168;
 export const MINIMAP_MODES = Object.freeze(['recon', 'tactical', 'off']);
@@ -11,6 +14,12 @@ export const MINIMAP_RADII = Object.freeze({
   tactical: 90,
   recon: 180,
   vehicle: 320,
+});
+export const MINIMAP_CONTEXT_RADII = Object.freeze({
+  station: Object.freeze({ tactical: 24, recon: 38 }),
+  starship: Object.freeze({ tactical: 24, recon: 38 }),
+  eva: Object.freeze({ tactical: 45, recon: 90 }),
+  space: Object.freeze({ tactical: 400, recon: 900 }),
 });
 
 const ROUTE_GRID_N = 64;
@@ -26,10 +35,26 @@ export function nextMinimapMode(current) {
   return MINIMAP_MODES[(idx < 0 ? 0 : idx + 1) % MINIMAP_MODES.length];
 }
 
-export function resolveMinimapRadius(mode, driving = false) {
+export function resolveMinimapRadius(mode, driving = false, context = 'surface') {
   if (mode === 'off') return 0;
-  if (driving) return MINIMAP_RADII.vehicle;
-  return mode === 'tactical' ? MINIMAP_RADII.tactical : MINIMAP_RADII.recon;
+  if (context === 'surface' || !MINIMAP_CONTEXT_RADII[context]) {
+    if (driving) return MINIMAP_RADII.vehicle;
+    return mode === 'tactical' ? MINIMAP_RADII.tactical : MINIMAP_RADII.recon;
+  }
+  const bucket = MINIMAP_CONTEXT_RADII[context];
+  return mode === 'tactical' ? bucket.tactical : bucket.recon;
+}
+
+export function formatMinimapDistance(meters) {
+  if (!Number.isFinite(meters) || meters < 0) return '';
+  return meters < 995 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+
+export function elevationDir(targetY, playerY, threshold = 4) {
+  if (!Number.isFinite(targetY) || !Number.isFinite(playerY)) return 0;
+  const dy = targetY - playerY;
+  if (Math.abs(dy) <= threshold) return 0;
+  return dy > 0 ? 1 : -1;
 }
 
 export function clampToRim(x, y, maxRadius) {
@@ -323,10 +348,17 @@ export function findRoute(grid, startX, startZ, goalX, goalZ, {
 }
 
 export class TacticalMinimap {
-  constructor({ root, canvas, badge = null, outside, ground, onCycleMode = null }) {
+  constructor({
+    root, canvas, badge = null,
+    goalRoot = null, goalName = null, goalDist = null,
+    outside, ground, onCycleMode = null,
+  }) {
     this.root = root;
     this.canvas = canvas;
     this.badge = badge;
+    this.goalRoot = goalRoot;
+    this.goalName = goalName;
+    this.goalDist = goalDist;
     this.ctx = canvas ? canvas.getContext('2d') : null;
     this.outside = outside;
     this.ground = ground;
@@ -338,8 +370,13 @@ export class TacticalMinimap {
     this._routeTargetKey = null;
     this._routeTargetX = NaN;
     this._routeTargetZ = NaN;
+    this._goalRoute = null;
+    this._goalRouteKey = null;
+    this._goalRouteX = NaN;
+    this._goalRouteZ = NaN;
     this._lastSig = null;
     this._lastBadge = '';
+    this._lastGoalSig = '';
     this._dpr = 0;
 
     if (root && onCycleMode) {
@@ -350,10 +387,57 @@ export class TacticalMinimap {
     }
   }
 
+  setOutside(outside) {
+    if (outside && this.outside !== outside) {
+      this.outside = outside;
+      this.relief = null;
+      this.walkGrid = null;
+      this._route = null;
+      this._goalRoute = null;
+      this._lastSig = null;
+    }
+  }
+
   setVisible(visible) {
     if (!this.root) return;
     const hide = !visible;
     if (this.root.hidden !== hide) this.root.hidden = hide;
+  }
+
+  _syncGoalReadout(goalTarget, pinnedTarget, player, context) {
+    if (!this.goalRoot) return;
+    const active = goalTarget && Number.isFinite(goalTarget.x) && Number.isFinite(goalTarget.z)
+      ? { target: goalTarget, isPin: false }
+      : (pinnedTarget && Number.isFinite(pinnedTarget.x) && Number.isFinite(pinnedTarget.z)
+        ? { target: pinnedTarget, isPin: true }
+        : null);
+    if (!active) {
+      if (this._lastGoalSig !== '') {
+        this._lastGoalSig = '';
+        this.goalRoot.hidden = true;
+      }
+      return;
+    }
+    const { target, isPin } = active;
+    const name = String(target.name || (isPin ? 'WAYPOINT' : 'OBJECTIVE')).toUpperCase();
+    const rawDist = Number.isFinite(target.dist)
+      ? target.dist
+      : Math.hypot(
+        target.x - player.x,
+        Number.isFinite(target.y) && Number.isFinite(player.y) ? target.y - player.y : 0,
+        target.z - player.z,
+      );
+    const threshold = (context === 'station' || context === 'starship') ? 2.5 : context === 'surface' ? 6 : 15;
+    const elev = elevationDir(target.y, player.y, threshold);
+    const elevArrow = elev > 0 ? ' ▲' : elev < 0 ? ' ▼' : '';
+    const distText = `${formatMinimapDistance(rawDist)}${elevArrow}`;
+    const goalSig = `${isPin ? 'p' : 'g'}|${name}|${distText}`;
+    if (goalSig === this._lastGoalSig) return;
+    this._lastGoalSig = goalSig;
+    this.goalRoot.hidden = false;
+    this.goalRoot.classList?.toggle('is-pin', isPin);
+    if (this.goalName) this.goalName.textContent = name;
+    if (this.goalDist) this.goalDist.textContent = distText;
   }
 
   _syncBackingSize() {
@@ -393,14 +477,71 @@ export class TacticalMinimap {
     return this._route;
   }
 
+  _ensureGoalRoute(player, goalTarget) {
+    if (!goalTarget || !Number.isFinite(goalTarget.x) || !Number.isFinite(goalTarget.z) || !this.outside) {
+      this._goalRoute = null;
+      this._goalRouteKey = null;
+      this._goalRouteX = NaN;
+      this._goalRouteZ = NaN;
+      return null;
+    }
+    const key = goalTarget.id || '';
+    const targetMoved = key !== this._goalRouteKey
+      || Math.hypot(goalTarget.x - this._goalRouteX, goalTarget.z - this._goalRouteZ) > ROUTE_TARGET_SHIFT_M;
+    const deviated = !this._goalRoute || pointToPolylineDist(player.x, player.z, this._goalRoute) > ROUTE_DEVIATION_M;
+    if (targetMoved || deviated) {
+      if (!this.walkGrid) {
+        this.walkGrid = buildWalkabilityGrid(this.outside, this.ground);
+      }
+      this._goalRoute = findRoute(this.walkGrid, player.x, player.z, goalTarget.x, goalTarget.z);
+      this._goalRouteKey = key;
+      this._goalRouteX = goalTarget.x;
+      this._goalRouteZ = goalTarget.z;
+    }
+    return this._goalRoute;
+  }
+
   _frameSignature(frame, radius, reducedMotion) {
     const {
-      player, yaw, rover, speeder, shuttle, wingman, companion, colossus,
+      context = 'surface', player, yaw, rover, speeder, shuttle, wingman, companion, colossus,
       encounters, wardens, patrols, operationPerimeter, dispatchTarget,
-      baseItems, worldEvent, pinnedTarget, now = 0,
+      baseItems, worldEvent, pinnedTarget, goalTarget, goalRoute, allies, spaceTargets,
+      now = 0,
     } = frame;
     let hasPulse = false;
-    let sig = `${Math.round(player.x * 2)},${Math.round(player.z * 2)},${Math.round((yaw || 0) * 60)},${radius}`;
+    let sig = `${context}:${Math.round(player.x * 2)},${Math.round((player.y ?? 0) * 2)},${Math.round(player.z * 2)},${Math.round((yaw || 0) * 60)},${radius}`;
+    if (goalTarget && Number.isFinite(goalTarget.x) && Number.isFinite(goalTarget.z)) {
+      sig += `|gl:${goalTarget.id || ''}:${Math.round(goalTarget.x)},${Math.round(goalTarget.y ?? 0)},${Math.round(goalTarget.z)}:${goalTarget.name || ''}:${Math.round(goalTarget.dist ?? 0)}`;
+    }
+    if (goalRoute?.length) {
+      const a = goalRoute[0], b = goalRoute[goalRoute.length - 1];
+      sig += `|gr:${goalRoute.length}:${Math.round(a.x)},${Math.round(a.z)}:${Math.round(b.x)},${Math.round(b.z)}`;
+    }
+    if (pinnedTarget) sig += `|pn:${pinnedTarget.id || ''}:${Math.round(pinnedTarget.x)},${Math.round(pinnedTarget.y ?? 0)},${Math.round(pinnedTarget.z)}:${pinnedTarget.name || ''}`;
+    if (context === 'station' || context === 'starship') {
+      if (allies?.length) {
+        sig += '|al:';
+        for (let i = 0; i < allies.length; i++) {
+          const al = allies[i];
+          if (!al || !Number.isFinite(al.x)) continue;
+          sig += `${Math.round(al.x)},${Math.round(al.y ?? 0)},${Math.round(al.z)};`;
+        }
+      }
+      if (hasPulse && !reducedMotion) sig += `|t:${Math.floor(now / 70)}`;
+      return sig;
+    }
+    if (context === 'eva' || context === 'space') {
+      if (spaceTargets?.length) {
+        sig += '|st:';
+        for (let i = 0; i < spaceTargets.length; i++) {
+          const st = spaceTargets[i];
+          if (!st || !Number.isFinite(st.x)) continue;
+          sig += `${Math.round(st.x)},${Math.round(st.y ?? 0)},${Math.round(st.z)},${st.hostile ? 1 : 0};`;
+        }
+      }
+      if (hasPulse && !reducedMotion) sig += `|t:${Math.floor(now / 70)}`;
+      return sig;
+    }
     if (rover) sig += `|rv:${Math.round(rover.x)},${Math.round(rover.z)}`;
     if (speeder) sig += `|sp:${Math.round(speeder.x)},${Math.round(speeder.z)}`;
     if (shuttle && shuttle.y < 300) sig += `|sh:${Math.round(shuttle.x)},${Math.round(shuttle.z)}`;
@@ -410,7 +551,6 @@ export class TacticalMinimap {
       hasPulse = true;
       sig += `|cl:${Math.round(colossus.pos.x)},${Math.round(colossus.pos.z)},${colossus.kneeling ? 1 : 0}`;
     }
-    if (pinnedTarget) sig += `|pn:${pinnedTarget.id || ''}:${Math.round(pinnedTarget.x)},${Math.round(pinnedTarget.z)}`;
     if (operationPerimeter && Number.isFinite(operationPerimeter.x)) {
       sig += `|op:${Math.round(operationPerimeter.x)},${Math.round(operationPerimeter.z)},${Math.round(operationPerimeter.radius || 28)}`;
     }
@@ -473,39 +613,206 @@ export class TacticalMinimap {
     return sig;
   }
 
+  _badgeText(context, mode, driving, radius, player) {
+    if (context === 'station') {
+      const inVault = (player.y ?? 0) < -4;
+      return `${inVault ? 'VAULT' : 'KESTREL'} · ${radius}m`;
+    }
+    if (context === 'starship') {
+      const lower = ((player.y ?? ORBIT.y) - ORBIT.y) < (DECK.main + DECK.lower) * 0.5;
+      return `${lower ? 'DECK 02' : 'DECK 01'} · ${radius}m`;
+    }
+    if (context === 'eva') return `EVA · ${radius}m`;
+    if (context === 'space') return `ORBIT · ${radius}m`;
+    return driving
+      ? `DRIVE · ${radius}m`
+      : `${mode === 'tactical' ? 'TACTICAL' : 'RECON'} · ${radius}m`;
+  }
+
+  _drawStationBlueprint(g, player, yaw, radius, radarR, cx, cy, stationPad) {
+    const inVault = (player.y ?? 0) < -4;
+    const toPx = (wx, wz) => {
+      const p = projectToRadar(wx, wz, player.x, player.z, yaw, radius, radarR);
+      return [cx + p.rawX, cy + p.rawY];
+    };
+    const pxPerMeter = radarR / radius;
+    const strokeRectPoly = (x0, z0, x1, z1, fill, stroke, lw = 1.4, dash = null) => {
+      const corners = [toPx(x0, z0), toPx(x1, z0), toPx(x1, z1), toPx(x0, z1)];
+      g.save();
+      if (dash) g.setLineDash(dash);
+      g.beginPath();
+      g.moveTo(corners[0][0], corners[0][1]);
+      for (let i = 1; i < 4; i++) g.lineTo(corners[i][0], corners[i][1]);
+      g.closePath();
+      if (fill) { g.fillStyle = fill; g.fill(); }
+      if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+      g.restore();
+    };
+    const strokeCircle = (wx, wz, rMeters, fill, stroke, lw = 1.4, dash = null) => {
+      const [px, py] = toPx(wx, wz);
+      g.save();
+      if (dash) g.setLineDash(dash);
+      g.beginPath();
+      g.arc(px, py, Math.max(2, rMeters * pxPerMeter), 0, Math.PI * 2);
+      if (fill) { g.fillStyle = fill; g.fill(); }
+      if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); }
+      g.restore();
+    };
+    const drawMain = (active) => {
+      const fill = active ? 'rgba(42, 32, 68, 0.78)' : null;
+      const stroke = active ? 'rgba(142, 244, 255, 0.6)' : 'rgba(142, 244, 255, 0.16)';
+      const dash = active ? null : [3, 3];
+      const hw = ROOM.W * 0.5, hd = ROOM.D * 0.5;
+      strokeRectPoly(-hw, -hd, hw, hd, fill, stroke, active ? 1.5 : 1, dash);
+      strokeRectPoly(HALL.x0, HALL.z0, HALL.x1, HALL.z1, fill, stroke, active ? 1.4 : 1, dash);
+      strokeCircle(POD.cx, POD.cz, POD.R, fill, stroke, active ? 1.5 : 1, dash);
+      strokeRectPoly(AIRLOCK.x0, AIRLOCK.zOut, AIRLOCK.x1, AIRLOCK.zIn, fill, stroke, active ? 1.4 : 1, dash);
+      if (active) {
+        // Airlock egress ramp leading north onto Serath
+        strokeRectPoly(AIRLOCK.x0, AIRLOCK.rampEnd, AIRLOCK.x1, AIRLOCK.zOut, 'rgba(62, 48, 86, 0.45)', 'rgba(255, 198, 128, 0.48)', 1.1);
+        // Transit pad ring inside the round Observation Pod
+        const padX = stationPad?.x ?? POD.cx;
+        const padZ = stationPad?.z ?? POD.cz;
+        strokeCircle(padX, padZ, stationPad?.r ?? 1.5, 'rgba(126, 246, 255, 0.18)', 'rgba(126, 246, 255, 0.7)', 1.2);
+      }
+    };
+    const drawVault = (active) => {
+      const fill = active ? 'rgba(42, 32, 68, 0.8)' : null;
+      const stroke = active ? 'rgba(142, 244, 255, 0.62)' : 'rgba(142, 244, 255, 0.16)';
+      const dash = active ? null : [3, 3];
+      strokeCircle(VAULT.x, VAULT.z, VAULT.r, fill, stroke, active ? 1.5 : 1, dash);
+    };
+    // Inactive level first, active level on top
+    if (inVault) { drawMain(false); drawVault(true); }
+    else { drawVault(false); drawMain(true); }
+    // Lift shaft connecting Bay and Cryo Vault
+    strokeCircle(LIFT.x, LIFT.z, LIFT.r, 'rgba(255, 212, 90, 0.16)', 'rgba(255, 212, 90, 0.75)', 1.2);
+  }
+
+  _drawStarshipBlueprint(g, player, yaw, radius, radarR, cx, cy) {
+    const playerDeck = ((player.y ?? ORBIT.y) - ORBIT.y) < (DECK.main + DECK.lower) * 0.5 ? 'lower' : 'main';
+    const otherDeck = playerDeck === 'main' ? 'lower' : 'main';
+    const toPx = (wx, wz) => {
+      const p = projectToRadar(wx, wz, player.x, player.z, yaw, radius, radarR);
+      return [cx + p.rawX, cy + p.rawY];
+    };
+    const drawDeck = (deckId, active) => {
+      const fill = active ? 'rgba(42, 32, 68, 0.76)' : null;
+      const stroke = active ? 'rgba(142, 244, 255, 0.56)' : 'rgba(142, 244, 255, 0.14)';
+      const dash = active ? null : [3, 3];
+      for (let i = 0; i < ZONES.length; i++) {
+        const z = ZONES[i];
+        if (z.deck !== deckId) continue;
+        const { x0, x1, z0, z1 } = z.bounds;
+        const corners = [
+          toPx(ORBIT.x + x0, ORBIT.z + z0),
+          toPx(ORBIT.x + x1, ORBIT.z + z0),
+          toPx(ORBIT.x + x1, ORBIT.z + z1),
+          toPx(ORBIT.x + x0, ORBIT.z + z1),
+        ];
+        g.save();
+        if (dash) g.setLineDash(dash);
+        g.beginPath();
+        g.moveTo(corners[0][0], corners[0][1]);
+        for (let k = 1; k < 4; k++) g.lineTo(corners[k][0], corners[k][1]);
+        g.closePath();
+        if (fill) {
+          const isStair = z.id === 'stairwell' || z.id === 'stairLower';
+          g.fillStyle = isStair ? 'rgba(255, 212, 90, 0.16)' : fill;
+          g.fill();
+        }
+        g.strokeStyle = stroke;
+        g.lineWidth = active ? 1.35 : 0.9;
+        g.stroke();
+        g.restore();
+
+        if (active && z.doors?.length) {
+          g.save();
+          g.strokeStyle = 'rgba(14, 11, 26, 0.85)';
+          g.lineWidth = 2.6;
+          for (let d = 0; d < z.doors.length; d++) {
+            const dr = z.doors[d];
+            const [ax, ay] = toPx(ORBIT.x + dr.x0, ORBIT.z + dr.z0);
+            const [bx, by] = toPx(ORBIT.x + dr.x1, ORBIT.z + dr.z1);
+            g.beginPath();
+            g.moveTo(ax, ay);
+            g.lineTo(bx, by);
+            g.stroke();
+          }
+          g.restore();
+        }
+      }
+    };
+    drawDeck(otherDeck, false);
+    drawDeck(playerDeck, true);
+  }
+
+  _drawElevationCaret(g, px, py, dir, color = '#fff7d6') {
+    if (!dir) return;
+    g.save();
+    g.fillStyle = color;
+    g.beginPath();
+    if (dir > 0) {
+      g.moveTo(px, py - 9.2);
+      g.lineTo(px + 3, py - 5.8);
+      g.lineTo(px - 3, py - 5.8);
+    } else {
+      g.moveTo(px, py + 9.2);
+      g.lineTo(px + 3, py + 5.8);
+      g.lineTo(px - 3, py + 5.8);
+    }
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+
   draw(frame) {
     if (!this.ctx || !frame?.player) return;
+    const context = frame.context || 'surface';
     const mode = frame.mode || 'recon';
     const driving = Boolean(frame.driving);
-    const radius = resolveMinimapRadius(mode, driving);
+    const radius = resolveMinimapRadius(mode, driving, context);
     if (radius <= 0) {
       this.setVisible(false);
       return;
     }
 
+    const {
+      player, yaw = 0, rover, speeder, shuttle, wingman, companion, colossus, convoy, lootDrops,
+      encounters, wardens, patrols, operationPerimeter, dispatchTarget,
+      baseItems, worldEvent, pinnedTarget, goalTarget, goalRoute: frameGoalRoute,
+      stationPad = null, allies = null, spaceTargets = null, now = 0,
+    } = frame;
+
+    this._syncGoalReadout(goalTarget, pinnedTarget, player, context);
+
     const dpr = this._syncBackingSize();
     const reducedMotion = prefersReducedMotion();
     const sig = this._frameSignature(frame, radius, reducedMotion);
-    const badgeLabel = driving
-      ? `DRIVE · ${radius}m`
-      : `${mode === 'tactical' ? 'TACTICAL' : 'RECON'} · ${radius}m`;
+    const badgeLabel = this._badgeText(context, mode, driving, radius, player);
     if (this.badge && badgeLabel !== this._lastBadge) {
       this.badge.textContent = badgeLabel;
       this._lastBadge = badgeLabel;
     }
-    if (this.relief && sig === this._lastSig) return;
+    const ready = context !== 'surface' || Boolean(this.relief) || !this.outside;
+    if (ready && sig === this._lastSig) return;
     this._lastSig = sig;
 
-    if (!this.relief && this.outside) {
+    if (context === 'surface' && !this.relief && this.outside) {
       this.relief = paintReliefCanvas(this.outside, this.ground);
     }
 
-    const {
-      player, yaw = 0, rover, speeder, shuttle, wingman, companion, colossus, convoy, lootDrops,
-      encounters, wardens, patrols, operationPerimeter, dispatchTarget,
-      baseItems, worldEvent, pinnedTarget, now = 0,
-    } = frame;
-    const route = this._ensureRoute(player, pinnedTarget);
+    const pinnedRoute = context === 'surface' ? this._ensureRoute(player, pinnedTarget) : null;
+    let activeGoalRoute = null;
+    if (goalTarget && Number.isFinite(goalTarget.x) && Number.isFinite(goalTarget.z)) {
+      if (frameGoalRoute?.length >= 2) {
+        activeGoalRoute = frameGoalRoute;
+      } else if (context === 'surface') {
+        activeGoalRoute = this._ensureGoalRoute(player, goalTarget);
+      } else {
+        activeGoalRoute = [{ x: player.x, z: player.z }, { x: goalTarget.x, z: goalTarget.z }];
+      }
+    }
 
     const g = this.ctx;
     const size = MINIMAP_SIZE;
@@ -524,102 +831,9 @@ export class TacticalMinimap {
     g.arc(cx, cy, radarR, 0, Math.PI * 2);
     g.clip();
 
-    // Backdrop fill for areas beyond MAP_VIEW bounds
-    g.fillStyle = '#1b152b';
+    // Backdrop fill per realm
+    g.fillStyle = (context === 'eva' || context === 'space') ? '#0f0d1f' : '#1b152b';
     g.fillRect(0, 0, size, size);
-
-    // Shared baked relief terrain, rotated heading-up and centered on player
-    if (this.relief) {
-      const worldSpan = MAP_VIEW.half * 2;
-      const pxPerMeter = radarR / radius;
-      const drawSize = worldSpan * pxPerMeter;
-      const uPlayer = (player.x - (MAP_VIEW.x - MAP_VIEW.half)) / worldSpan;
-      const vPlayer = (player.z - (MAP_VIEW.z - MAP_VIEW.half)) / worldSpan;
-      g.save();
-      g.translate(cx, cy);
-      g.rotate(yaw);
-      g.imageSmoothingEnabled = true;
-      g.drawImage(this.relief, -uPlayer * drawSize, -vPlayer * drawSize, drawSize, drawSize);
-      g.restore();
-    }
-
-    // Subtle radar tint & range rings
-    g.fillStyle = 'rgba(14, 11, 26, 0.24)';
-    g.fillRect(0, 0, size, size);
-
-    g.strokeStyle = 'rgba(142, 244, 255, 0.18)';
-    g.lineWidth = 1;
-    g.beginPath();
-    g.arc(cx, cy, radarR * 0.5, 0, Math.PI * 2);
-    g.stroke();
-
-    g.strokeStyle = 'rgba(142, 244, 255, 0.12)';
-    g.beginPath();
-    g.moveTo(cx - radarR, cy); g.lineTo(cx + radarR, cy);
-    g.moveTo(cx, cy - radarR); g.lineTo(cx, cy + radarR);
-    g.stroke();
-
-    // Smoothed route polyline to pinned surface target
-    if (route && route.length >= 2) {
-      g.save();
-      g.beginPath();
-      for (let i = 0; i < route.length; i++) {
-        const pt = projectToRadar(route[i].x, route[i].z, player.x, player.z, yaw, radius, radarR);
-        const px = cx + pt.rawX;
-        const py = cy + pt.rawY;
-        if (i === 0) g.moveTo(px, py);
-        else g.lineTo(px, py);
-      }
-      g.lineCap = 'round';
-      g.lineJoin = 'round';
-      g.lineWidth = 4;
-      g.strokeStyle = 'rgba(14, 11, 26, 0.78)';
-      g.stroke();
-      g.setLineDash([5, 4]);
-      g.lineWidth = 2;
-      g.strokeStyle = '#7fffe0';
-      g.stroke();
-      g.restore();
-    }
-
-    // Serath Sky-Rail energy lines
-    if (SKY_RAIL_LINES?.length) {
-      for (let li = 0; li < SKY_RAIL_LINES.length; li++) {
-        const rail = SKY_RAIL_LINES[li];
-        g.save();
-        g.beginPath();
-        for (let ai = 0; ai < rail.anchors.length; ai++) {
-          const [ax, az] = rail.anchors[ai];
-          const pt = projectToRadar(ax, az, player.x, player.z, yaw, radius, radarR);
-          const px = cx + pt.rawX;
-          const py = cy + pt.rawY;
-          if (ai === 0) g.moveTo(px, py);
-          else g.lineTo(px, py);
-        }
-        g.lineWidth = 1.6;
-        g.strokeStyle = rail.color;
-        g.globalAlpha = 0.52;
-        g.stroke();
-        g.restore();
-      }
-    }
-
-    // Active Operation perimeter ring
-    if (operationPerimeter && Number.isFinite(operationPerimeter.x) && Number.isFinite(operationPerimeter.z)) {
-      const p = projectToRadar(operationPerimeter.x, operationPerimeter.z, player.x, player.z, yaw, radius, radarR);
-      const pxPerMeter = radarR / radius;
-      const ringPx = Math.max(6, (operationPerimeter.radius || 28) * pxPerMeter);
-      g.save();
-      g.beginPath();
-      g.arc(cx + p.rawX, cy + p.rawY, ringPx, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(255, 198, 92, 0.14)';
-      g.fill();
-      g.strokeStyle = '#ffd266';
-      g.lineWidth = 1.4;
-      g.setLineDash([4, 3]);
-      g.stroke();
-      g.restore();
-    }
 
     const drawDot = (wx, wz, r, fill, stroke = '#17111f', lw = 1.3) => {
       const p = projectToRadar(wx, wz, player.x, player.z, yaw, radius, radarR - 3);
@@ -654,6 +868,190 @@ export class TacticalMinimap {
       g.restore();
       return { px, py, p };
     };
+
+    const drawRoutePolyline = (pts, strokeColor, lineWidth, dash, dashOffset = 0, casingWidth = lineWidth + 2) => {
+      if (!pts || pts.length < 2) return;
+      g.save();
+      g.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const pt = projectToRadar(pts[i].x, pts[i].z, player.x, player.z, yaw, radius, radarR);
+        const px = cx + pt.rawX;
+        const py = cy + pt.rawY;
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      g.lineWidth = casingWidth;
+      g.strokeStyle = 'rgba(14, 11, 26, 0.84)';
+      g.stroke();
+      g.setLineDash(dash);
+      if (dashOffset && 'lineDashOffset' in g) g.lineDashOffset = dashOffset;
+      g.lineWidth = lineWidth;
+      g.strokeStyle = strokeColor;
+      g.stroke();
+      g.restore();
+    };
+
+    if (context === 'surface') {
+      // Shared baked relief terrain, rotated heading-up and centered on player
+      if (this.relief) {
+        const worldSpan = MAP_VIEW.half * 2;
+        const pxPerMeter = radarR / radius;
+        const drawSize = worldSpan * pxPerMeter;
+        const uPlayer = (player.x - (MAP_VIEW.x - MAP_VIEW.half)) / worldSpan;
+        const vPlayer = (player.z - (MAP_VIEW.z - MAP_VIEW.half)) / worldSpan;
+        g.save();
+        g.translate(cx, cy);
+        g.rotate(yaw);
+        g.imageSmoothingEnabled = true;
+        g.drawImage(this.relief, -uPlayer * drawSize, -vPlayer * drawSize, drawSize, drawSize);
+        g.restore();
+      }
+
+      // Subtle radar tint & range rings
+      g.fillStyle = 'rgba(14, 11, 26, 0.24)';
+      g.fillRect(0, 0, size, size);
+
+      g.strokeStyle = 'rgba(142, 244, 255, 0.18)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(cx, cy, radarR * 0.5, 0, Math.PI * 2);
+      g.stroke();
+
+      g.strokeStyle = 'rgba(142, 244, 255, 0.12)';
+      g.beginPath();
+      g.moveTo(cx - radarR, cy); g.lineTo(cx + radarR, cy);
+      g.moveTo(cx, cy - radarR); g.lineTo(cx, cy + radarR);
+      g.stroke();
+    } else if (context === 'station') {
+      g.strokeStyle = 'rgba(142, 244, 255, 0.1)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(cx, cy, radarR * 0.5, 0, Math.PI * 2);
+      g.stroke();
+      this._drawStationBlueprint(g, player, yaw, radius, radarR, cx, cy, stationPad);
+    } else if (context === 'starship') {
+      g.strokeStyle = 'rgba(142, 244, 255, 0.1)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(cx, cy, radarR * 0.5, 0, Math.PI * 2);
+      g.stroke();
+      this._drawStarshipBlueprint(g, player, yaw, radius, radarR, cx, cy);
+    } else {
+      // EVA / Space orbital radar grid
+      g.strokeStyle = 'rgba(142, 244, 255, 0.16)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(cx, cy, radarR * 0.33, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.arc(cx, cy, radarR * 0.66, 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = 'rgba(142, 244, 255, 0.1)';
+      g.beginPath();
+      g.moveTo(cx - radarR, cy); g.lineTo(cx + radarR, cy);
+      g.moveTo(cx, cy - radarR); g.lineTo(cx, cy + radarR);
+      g.stroke();
+
+      if (context === 'eva') {
+        const toPx = (wx, wz) => {
+          const p = projectToRadar(wx, wz, player.x, player.z, yaw, radius, radarR);
+          return [cx + p.rawX, cy + p.rawY];
+        };
+        const corners = [
+          toPx(ORBIT.x - 20.5, ORBIT.z - 5.2),
+          toPx(ORBIT.x + 26, ORBIT.z - 5.2),
+          toPx(ORBIT.x + 26, ORBIT.z + 21),
+          toPx(ORBIT.x - 20.5, ORBIT.z + 21),
+        ];
+        g.save();
+        g.beginPath();
+        g.moveTo(corners[0][0], corners[0][1]);
+        for (let i = 1; i < 4; i++) g.lineTo(corners[i][0], corners[i][1]);
+        g.closePath();
+        g.fillStyle = 'rgba(42, 32, 68, 0.65)';
+        g.fill();
+        g.strokeStyle = 'rgba(142, 244, 255, 0.56)';
+        g.lineWidth = 1.4;
+        g.stroke();
+        g.restore();
+      }
+    }
+
+    const pinMatchesGoal = Boolean(
+      pinnedTarget && goalTarget
+      && Math.hypot(pinnedTarget.x - goalTarget.x, pinnedTarget.z - goalTarget.z) < 4,
+    );
+
+    // Smoothed cyan route polyline to custom pinned surface target (if distinct from goal)
+    if (pinnedRoute && pinnedRoute.length >= 2 && !pinMatchesGoal) {
+      drawRoutePolyline(pinnedRoute, '#7fffe0', 2, [5, 4], 0, 4);
+    }
+
+    if (context === 'surface') {
+      // Serath Sky-Rail energy lines
+      if (SKY_RAIL_LINES?.length) {
+        for (let li = 0; li < SKY_RAIL_LINES.length; li++) {
+          const rail = SKY_RAIL_LINES[li];
+          g.save();
+          g.beginPath();
+          for (let ai = 0; ai < rail.anchors.length; ai++) {
+            const [ax, az] = rail.anchors[ai];
+            const pt = projectToRadar(ax, az, player.x, player.z, yaw, radius, radarR);
+            const px = cx + pt.rawX;
+            const py = cy + pt.rawY;
+            if (ai === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+          }
+          g.lineWidth = 1.6;
+          g.strokeStyle = rail.color;
+          g.globalAlpha = 0.52;
+          g.stroke();
+          g.restore();
+        }
+      }
+
+      // Active Operation perimeter ring
+      if (operationPerimeter && Number.isFinite(operationPerimeter.x) && Number.isFinite(operationPerimeter.z)) {
+        const p = projectToRadar(operationPerimeter.x, operationPerimeter.z, player.x, player.z, yaw, radius, radarR);
+        const pxPerMeter = radarR / radius;
+        const ringPx = Math.max(6, (operationPerimeter.radius || 28) * pxPerMeter);
+        g.save();
+        g.beginPath();
+        g.arc(cx + p.rawX, cy + p.rawY, ringPx, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255, 198, 92, 0.14)';
+        g.fill();
+        g.strokeStyle = '#ffd266';
+        g.lineWidth = 1.4;
+        g.setLineDash([4, 3]);
+        g.stroke();
+        g.restore();
+      }
+    } else if (context === 'station' || context === 'starship') {
+      if (allies?.length) {
+        for (let i = 0; i < allies.length; i++) {
+          const al = allies[i];
+          if (!al || !Number.isFinite(al.x) || !Number.isFinite(al.z)) continue;
+          drawDot(al.x, al.z, 2.8, '#8ef4ff', '#121c2e', 1.2);
+        }
+      }
+    } else if (spaceTargets?.length) {
+      for (let i = 0; i < spaceTargets.length; i++) {
+        const st = spaceTargets[i];
+        if (!st || !Number.isFinite(st.x) || !Number.isFinite(st.z)) continue;
+        const col = st.hostile ? '#ff4558' : '#7ef6ff';
+        const hit = st.hostile
+          ? drawDiamond(st.x, st.z, 3.2, col, '#1e0b14', 1.2)
+          : drawDot(st.x, st.z, 2.9, col, '#121c2e', 1.2);
+        if (hit && Number.isFinite(st.y) && Number.isFinite(player.y)) {
+          const dir = elevationDir(st.y, player.y, 15);
+          if (dir) this._drawElevationCaret(g, hit.px, hit.py, dir, col);
+        }
+      }
+    }
+
+    if (context === 'surface') {
 
     // Deployed base structures (turrets, habs, beacons, reactors, pads)
     if (baseItems?.length) {
@@ -885,8 +1283,10 @@ export class TacticalMinimap {
       }
     }
 
+    } // end surface entities
+
     // Pinned objective / landmark / trail stop (clamped to rim with arrow if out of range)
-    if (pinnedTarget && Number.isFinite(pinnedTarget.x) && Number.isFinite(pinnedTarget.z)) {
+    if (pinnedTarget && !pinMatchesGoal && Number.isFinite(pinnedTarget.x) && Number.isFinite(pinnedTarget.z)) {
       const p = projectToRadar(pinnedTarget.x, pinnedTarget.z, player.x, player.z, yaw, radius, radarR - 5);
       const px = cx + p.x;
       const py = cy + p.y;
@@ -909,6 +1309,49 @@ export class TacticalMinimap {
       } else {
         drawDiamond(pinnedTarget.x, pinnedTarget.z, 4.2, '#7fffe0', '#141024', 1.6);
       }
+    }
+
+    // Borderlands 4-style gold goal breadcrumb trail & objective marker
+    if (activeGoalRoute && activeGoalRoute.length >= 2) {
+      drawRoutePolyline(activeGoalRoute, '#ffd45a', 2.4, [6, 4], 0, 4.6);
+    }
+    if (goalTarget && Number.isFinite(goalTarget.x) && Number.isFinite(goalTarget.z)) {
+      const p = projectToRadar(goalTarget.x, goalTarget.z, player.x, player.z, yaw, radius, radarR - 5);
+      const px = cx + p.x;
+      const py = cy + p.y;
+      const elevThreshold = (context === 'station' || context === 'starship') ? 2.5 : context === 'surface' ? 6 : 15;
+      const elev = elevationDir(goalTarget.y, player.y, elevThreshold);
+      if (p.clamped) {
+        g.save();
+        g.translate(px, py);
+        g.rotate(p.angle + Math.PI * 0.5);
+        g.fillStyle = '#ffd45a';
+        g.strokeStyle = '#141024';
+        g.lineWidth = 1.7;
+        g.beginPath();
+        g.moveTo(0, -7.2);
+        g.lineTo(5.2, 4.8);
+        g.lineTo(0, 2.2);
+        g.lineTo(-5.2, 4.8);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.restore();
+      } else {
+        g.save();
+        g.beginPath();
+        g.arc(px, py, 7.5, 0, Math.PI * 2);
+        g.strokeStyle = 'rgba(255, 212, 90, 0.58)';
+        g.lineWidth = 1.5;
+        g.stroke();
+        g.restore();
+        drawDiamond(goalTarget.x, goalTarget.z, 4.6, '#ffd45a', '#141024', 1.6);
+        g.beginPath();
+        g.arc(px, py, 1.5, 0, Math.PI * 2);
+        g.fillStyle = '#fff7d6';
+        g.fill();
+      }
+      if (elev) this._drawElevationCaret(g, px, py, elev, '#ffd45a');
     }
 
     // Center player chevron (always heading-up)

@@ -1,7 +1,7 @@
 // Node test for the way to the next goal (src/guide.js): which doors it leads
 // through, what the marker says, and the way round something solid.
 import assert from 'node:assert/strict';
-import { gap, NEEDS, ABOARD, Router, nextStop, worthDriving, misses, Detour } from '../src/guide.js';
+import { gap, NEEDS, ABOARD, Router, nextStop, extractGoalRoute, worthDriving, misses, Detour } from '../src/guide.js';
 import { CHAPTERS } from '../src/missions.js';
 
 const at = (x, z, y = 0) => ({ x, y, z });
@@ -57,6 +57,23 @@ for (const id of ABOARD) assert.ok(NEEDS[id], `${id} is a task`);
 
   const down = stop('lab', at(-8, 0), core);
   assert.deepEqual([down.name, down.dist, down.left], ['LIFT', 20, 30], 'names what has to be worked first, and says how far it is in all');
+
+  // extractGoalRoute: multi-room doorway breadcrumb trail, skipping passed doors, stopping at act steps
+  const multiRoute = extractGoalRoute(at(-8, -2), router.find('lab', at(-8, -2), [log]));
+  assert.equal(multiRoute.length, 4, 'start -> lab|spine -> spine|cabin -> goal');
+  assert.deepEqual(multiRoute[0], { x: -8, y: 0, z: -2 });
+  assert.deepEqual(multiRoute[1], { x: 0, y: 0, z: 0 });
+  assert.deepEqual(multiRoute[2], { x: 6, y: 0, z: 3 });
+  assert.deepEqual(multiRoute[3], { x: 6, y: 0, z: 8 });
+
+  const skippedRoute = extractGoalRoute(at(-3, -1.5), router.find('lab', at(-3, -1.5), [log]));
+  assert.equal(skippedRoute.length, 3, 'passed doorway is skipped from breadcrumb trail');
+  assert.deepEqual(skippedRoute[1], { x: 6, y: 0, z: 3 });
+  assert.deepEqual(skippedRoute[2], { x: 6, y: 0, z: 8 });
+
+  const actRoute = extractGoalRoute(at(-8, 0), router.find('lab', at(-8, 0), [core]));
+  assert.equal(actRoute.length, 3, 'route stops at the act step (lift) without jumping across realms');
+  assert.deepEqual(actRoute[2], { x: 12, y: 0, z: 0 }, 'terminates on the lift position');
 }
 
 // Walking to the rover pays off on a long trip, not for a few steps.

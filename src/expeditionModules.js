@@ -22,7 +22,7 @@ export { performPhotoCapture } from './notifications.js';
 export { ScreenManager, createWorldScreens } from './screens.js';
 export { Interactables } from './interact.js';
 export { landmarkPoint, surveyTrail } from './landmarks.js';
-export { Router, nextStop, worthDriving, gap, NEEDS, ABOARD } from './guide.js';
+export { Router, nextStop, extractGoalRoute, worthDriving, gap, NEEDS, ABOARD } from './guide.js';
 export { SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible } from './sunShadow.js';
 export { VisorScanner, BIO_SPECIES, BIO_TOTAL } from './visorScan.js';
 export { BreachDeck, BREACH_PROTOCOLS, BARREL_BREACH, BREACH_BY_ID } from './breach.js';
