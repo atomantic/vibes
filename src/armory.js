@@ -2,6 +2,7 @@
 // the same grip, cooling jacket and secondary lance. The pack, Armory UI and
 // firing simulation share these specs.
 import { computeSkillMods } from './skills.js';
+import { equippedCyberwareIds } from './cyberware.js';
 import { BLASTER_DAMAGE } from './inventory.js';
 
 export const FRAMES = [
@@ -54,6 +55,16 @@ export const FRAMES = [
     id: 'tempest', name: 'Tempest', type: 'Tesla arc coil', tier: 'Mythic', foundry: 'CHOIR RELIQUARY', element: 'arc', color: '#64efff',
     source: 'Clear a hostile Deep-Space sector or defeat the Sovereign Overlord.', perk: 'High-voltage arc bolts chain lightning to 2 nearby foes within 14 m for 65% damage.',
     gap: 0.29, pellets: 1, power: 1.35, heat: 0.105, speed: 185, kick: 0.92, pitch: 1.08, arcChain: 2,
+  },
+  {
+    id: 'glacier', name: 'Glacier', type: 'Cryo shard lance', tier: 'Mythic', foundry: 'AEGIS TACTICAL', element: 'cryo', color: '#6cf0ff',
+    source: 'Claim an Aether Sky-Island beacon or complete a Frontier Combat Operation.', perk: 'High-velocity cryo lances chill foes; striking a Chilled target erupts an 8 m Glacial Shatter Nova.',
+    gap: 0.34, pellets: 1, power: 1.55, heat: 0.11, speed: 225, kick: 0.95, pitch: 1.38, glacialNova: 8.0,
+  },
+  {
+    id: 'eclipse', name: 'Eclipse', type: 'Void prism carbine', tier: 'Mythic', foundry: 'CHOIR RELIQUARY', element: 'void', color: '#d98aff',
+    source: 'Traverse a Serath Sky-Rail or install 2 Exo-Suit Cyberware implants.', perk: 'Rapid resonant Void rounds; weakpoint criticals implode foes within 5.5 m and siphon +8 Shield & +6 RAM.',
+    gap: 0.16, pellets: 1, power: 0.92, heat: 0.064, speed: 175, kick: 0.58, pitch: 0.94, eclipsePull: 5.5, eclipseSiphon: 8,
   },
 ];
 
@@ -181,6 +192,14 @@ export function frameRecovered(codex, id) {
   }
   if (id === 'tempest') {
     return Boolean((codex.clearedSectors?.size || 0) > 0 || codex.milestones?.has('overlord'));
+  }
+  if (id === 'glacier') {
+    return Boolean((codex.skyIslands?.size || 0) > 0 || codex.milestones?.has('aetherWalker')
+      || codex.milestones?.has('frontierOps'));
+  }
+  if (id === 'eclipse') {
+    return Boolean((codex.skyRails?.size || 0) > 0 || codex.milestones?.has('skyRail')
+      || equippedCyberwareIds(codex).length >= 2);
   }
   // Each Warden drop carries two compatible frames. Keep either find from
   // earlier builds, even before the player's first vault-clear milestone.

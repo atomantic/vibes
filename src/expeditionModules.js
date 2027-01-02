@@ -30,6 +30,10 @@ export { PipWingman, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode } fro
 export { ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill } from './actionSkills.js';
 export { PhaseRiftSystem, PHASE_RIFT_SITES, RIFT_REWARD } from './phaseRifts.js';
 export { SkyRailNetwork, SKY_RAIL_LINES } from './skyRails.js';
+export { SkyIslandNetwork, SKY_ISLAND_SITES } from './skyIslands.js';
+export {
+  EXOCRAFT_MODS, EXOCRAFT_MOD_BY_ID, computeExocraftMods, craftExocraftMod, toggleExocraftMod,
+} from './exocraftMods.js';
 export { BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier } from './bounties.js';
 export { FieldDispatchSystem, DISPATCH_ARCHETYPES, DISPATCH_SPECS } from './dispatches.js';
 export {

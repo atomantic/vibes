@@ -259,24 +259,26 @@ export function flyFrontier() {
         && byId('shipModsCount')?.textContent === '1 / 2 FITTED',
       JSON.stringify({ modCards, shipArmory: codex.shipArmory, shieldBefore, maxShield: spaceCombat.maxShield }),
     );
-    // Stellar Vanguard & Prism Horizon Cyberware Bay UI: craft & auto-install across Neural, Legs & Tactical Optics
+    // Stellar Vanguard, Prism Horizon & Aether Chrome Cyberware Bay UI: craft & auto-install across Neural, Legs, Tactical Optics & Cyber-Arms
     ui.setHubTab('skills');
     byId('pilotCyberSwitch')?.click();
     const cwCards = document.querySelectorAll('#pilotCyberware .cw-card').length;
     document.querySelector('#pilotCyberware [data-cyber-craft="fortified_ankles"]')?.click();
     document.querySelector('#pilotCyberware [data-cyber-craft="ram_overclock"]')?.click();
     document.querySelector('#pilotCyberware [data-cyber-craft="kiroshi_oracle"]')?.click();
-    const cyberOk = cwCards === 8
+    document.querySelector('#pilotCyberware [data-cyber-craft="mantis_blades"]')?.click();
+    const cyberOk = cwCards === 10
       && codex.cyberware.equipped.legs === 'fortified_ankles'
       && codex.cyberware.equipped.neural === 'ram_overclock'
       && codex.cyberware.equipped.optics === 'kiroshi_oracle'
+      && codex.cyberware.equipped.arms === 'mantis_blades'
       && controls.cyberDoubleJump === true
       && a.breachDeck.maxRam === 140
       && a.visorScanner.skillSpeedMul >= 1.4;
     byId('pilotCyberSwitch')?.click();
     ui.togglePanel(false);
     check(
-      'Stellar Vanguard Cyberware Bay crafts & installs implants with live Double-Jump and 140 RAM',
+      'Stellar Vanguard & Aether Chrome Cyberware Bay crafts & installs implants across 5 slots (Double-Jump, 140 RAM, Mantis Blades)',
       cyberOk,
       JSON.stringify({ cwCards, cyberware: codex.cyberware, dblJump: controls.cyberDoubleJump, maxRam: a.breachDeck.maxRam }),
     );
@@ -463,6 +465,38 @@ export function flyFrontier() {
       'Prism Horizon wires Tactical Ordnance Armory Bay, Solar Slipstream Ring chains, Serath Sky-Rail Network & 9th Rail Crest Relic',
       ordnanceBayShown && stasisEquipped && hadSlipRings && slipChainDone && hadRails && railRelicLit,
       JSON.stringify({ ordnanceBayShown, stasisEquipped, hadSlipRings, slipChainDone, hadRails, railRelicLit }),
+    );
+
+    // Aether Chrome live E2E: Floating Aether Sky-Islands + 10th Aether Crown Relic,
+    // Mythic Glacier/Eclipse Armory cards, Exocraft Tech Bay crafting & PIP-1 Harmonic Echo Twin
+    const islands = a.skyIslands;
+    const hadIslands = Boolean(islands?.islands?.length === 3 && islands?.obstacles?.length === 3);
+    if (hadIslands) {
+      islands.claim('aether-solar');
+      codex.recordSkyIsland('aether-solar');
+      a.trophies?.sync(codex);
+    }
+    const aetherRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'skyIsland' && s.unlocked));
+    a.pack.add('ferrite', 40);
+    a.pack.add('beryl', 40);
+    tap(12);
+    document.querySelector('#packBody [data-pack-tab="armory"]')?.click();
+    const mythicGlacier = Boolean(document.querySelector('#packBody [data-frame-id="glacier"]'));
+    const mythicEclipse = Boolean(document.querySelector('#packBody [data-frame-id="eclipse"]'));
+    document.querySelector('#packBody [data-pack-tab="tech"]')?.click();
+    const exocraftBayShown = Boolean(document.querySelector('#packBody .kit-exocraft'));
+    document.querySelector('#packBody [data-craft-exocraft="repulsor_overdrive"]')?.click();
+    const exocraftCrafted = Boolean(codex.exocraftMods?.equipped?.includes('repulsor_overdrive'));
+    const echoBtn = document.querySelector('#packBody [data-wingman-mode="echo"]');
+    echoBtn?.click();
+    const echoWired = codex.wingmanMode === 'echo';
+    tap(1);
+    codex.setWingmanMode('overwatch');
+    wm?.setMode('overwatch');
+    check(
+      'Aether Chrome wires Floating Sky-Islands, 10th Aether Crown Relic, Mythic Glacier/Eclipse, Exocraft Tech Bay & PIP-1 Echo',
+      hadIslands && aetherRelicLit && mythicGlacier && mythicEclipse && exocraftBayShown && exocraftCrafted && echoWired,
+      JSON.stringify({ hadIslands, aetherRelicLit, mythicGlacier, mythicEclipse, exocraftBayShown, exocraftCrafted, echoWired }),
     );
 
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);

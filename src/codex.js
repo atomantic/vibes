@@ -2,11 +2,12 @@
 
 import { readArmory } from './armory.js';
 import { readOrdnance } from './ordnance.js';
+import { readExocraftMods } from './exocraftMods.js';
 import { readShipArmory } from './ships.js';
 import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
-import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES, SKY_RAIL_LINES } from './worldData.js';
+import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
@@ -199,6 +200,13 @@ export const CREW_LOGS = {
     title: 'Riding the High Wire',
     body: 'Three First-Choir energy conduits still arc between Kestrel Ridge, the Fungal Grove, KSS Albatross, and the Northern Arches. Locking Exo-Suit boot magnets onto the carrier cable lets a surveyor carve above the mesas at 38 m/s and vault straight into battle.',
   },
+  aetherIsles: {
+    id: 'aetherIsles',
+    author: 'Upper-Atmosphere Survey Log',
+    role: 'Floating Aether Sky-Islands · Serath Skyline',
+    title: 'Stone Held by Song',
+    body: 'Three inverted crystal-basalt sanctuaries float thirty metres above Serath’s plains, anchored by rising harmonic updraft columns. Each summit beacon harmonizes the upper sky directly into the Kestrel carrier chord.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -279,6 +287,8 @@ export const MILESTONES = {
   riftMaster: { title: 'Rift Harmonicist', desc: 'Harmonized all three Solar, Cryo, and Void Phase Rifts across Serath.' },
   anomalyHunter: { title: 'Astral Pathfinder', desc: 'Investigated three Deep-Space Anomalies across the star cluster.' },
   skyRail: { title: 'Rail Rider', desc: 'Traversed a Serath Harmonic Sky-Rail line across the frontier.' },
+  aetherWalker: { title: 'Aether Climber', desc: 'Ascended a Floating Aether Sky-Island and claimed its summit beacon.' },
+  aetherMaster: { title: 'Sky Sanctuary Sovereign', desc: 'Harmonized all three Floating Aether Sky-Island beacons across Serath.' },
   cyberVanguard: { title: 'Chromed Vanguard', desc: 'Installed Cyberware implants across Exo-Suit anatomical slots.' },
   cavity: { title: 'Piezo Cavity', desc: 'Listened at the deep-mantle piezo cavity beneath Kestrel basin — the twilight answered.' },
   lens: { title: 'Meridian Lens', desc: 'Aligned the Meridian Lens on the ridge and surveyed the frontier — every landmark answered the survey.' },
@@ -318,7 +328,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands',
 ];
 
 export class Codex {
@@ -368,6 +378,7 @@ export class Codex {
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
     this.ordnance = readOrdnance();
+    this.exocraftMods = readExocraftMods();
     this.shipArmory = readShipArmory();
     this.cyberware = readCyberware();
     this.wingmanMode = null;
@@ -786,6 +797,7 @@ export class Codex {
     if (d.wreckSalvaged) this.wreckSalvaged = true;
     this.armory = readArmory(d.armory);
     this.ordnance = readOrdnance(d.ordnance);
+    this.exocraftMods = readExocraftMods(d.exocraftMods);
     this.shipArmory = readShipArmory(d.shipArmory);
     this.cyberware = readCyberware(d.cyberware);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
@@ -801,6 +813,10 @@ export class Codex {
     if (Array.isArray(d.skyRails)) {
       const validRailIds = new Set(SKY_RAIL_LINES.map((s) => s.id));
       for (const id of d.skyRails) if (validRailIds.has(id)) this.skyRails.add(id);
+    }
+    if (Array.isArray(d.skyIslands)) {
+      const validIslandIds = new Set(SKY_ISLAND_SITES.map((s) => s.id));
+      for (const id of d.skyIslands) if (validIslandIds.has(id)) this.skyIslands.add(id);
     }
     this.bounties = readBounties(d.bounties);
     this.operations = readOperations(d.operations);
@@ -836,6 +852,10 @@ export class Codex {
     if (this.ordnance && (
       this.ordnance.equipped !== 'frag'
       || (Array.isArray(this.ordnance.owned) && this.ordnance.owned.some((id) => id !== 'frag'))
+    )) return true;
+    if (this.exocraftMods && (
+      (Array.isArray(this.exocraftMods.owned) && this.exocraftMods.owned.length > 0)
+      || (Array.isArray(this.exocraftMods.equipped) && this.exocraftMods.equipped.length > 0)
     )) return true;
     if (this.shipArmory && (
       (Array.isArray(this.shipArmory.mods) && this.shipArmory.mods.length > 0)
@@ -891,6 +911,7 @@ export class Codex {
       pack: { ...this._unknown.pack, ...this.pack },
       armory: this.armory,
       ordnance: this.ordnance,
+      exocraftMods: this.exocraftMods,
       shipArmory: this.shipArmory,
       cyberware: this.cyberware,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
@@ -899,6 +920,7 @@ export class Codex {
       anomalies: [...this.anomalies],
       evaPods: [...this.evaPods],
       skyRails: [...this.skyRails],
+      skyIslands: [...this.skyIslands],
       bounties: this.bounties,
       operations: this.operations,
       dispatches: [...this.dispatches],
@@ -1353,6 +1375,24 @@ export class Codex {
     return added;
   }
 
+  recordSkyIsland(islandId) {
+    const valid = SKY_ISLAND_SITES.some((s) => s.id === islandId);
+    if (!valid || this.skyIslands.has(islandId)) return false;
+    let added = false;
+    this.edit(() => {
+      if (this.skyIslands.has(islandId)) return false;
+      this.skyIslands.add(islandId);
+      added = true;
+    });
+    if (added) {
+      this.unlockLog('aetherIsles');
+      this.unlockMilestone('aetherWalker');
+      if (this.skyIslands.size >= SKY_ISLAND_SITES.length) this.unlockMilestone('aetherMaster');
+      this.onChange();
+    }
+    return added;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1378,7 +1418,7 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails', 'skyIslands',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
 const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
@@ -1466,6 +1506,15 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
         || (typeof val.equipped === 'string' && val.equipped.length > 0);
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "ordnance" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'exocraftMods') {
+      const validOwned = val?.owned === undefined
+        || (Array.isArray(val.owned) && val.owned.every((v) => typeof v === 'string' && v.length > 0));
+      const validEq = val?.equipped === undefined
+        || (Array.isArray(val.equipped) && val.equipped.every((v) => typeof v === 'string' && v.length > 0));
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "exocraftMods" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'shipArmory') {

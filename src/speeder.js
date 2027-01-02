@@ -230,6 +230,7 @@ export class SpeederBike {
     this._cannonOverclockMax = 4.0;
     this._barrelIdx = 0;
     this.summonT = 0;
+    this.exocraftMods = { speedMul: 1, boostRegenMul: 1, jumpMul: 1, weaponDmgMul: 1, weaponHeatMul: 1, weaponCryoSec: 0, driftChargeMul: 1, shockwaveRadius: 8.0, shockwaveDmgMul: 1, driftShield: 0, magnetRange: 0, shatterBoostGain: 0 };
 
     this._camDist = 6.8;
     this._spaceWas = false;
@@ -248,6 +249,14 @@ export class SpeederBike {
 
   get forward() { return new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading)); }
   get canVentCannons() { return this.cannonHeat >= 0.35 || this.cannonOverheated; }
+
+  setExocraftMods(mods) {
+    this.exocraftMods = {
+      speedMul: 1, boostRegenMul: 1, jumpMul: 1, weaponDmgMul: 1, weaponHeatMul: 1, weaponCryoSec: 0,
+      driftChargeMul: 1, shockwaveRadius: 8.0, shockwaveDmgMul: 1, driftShield: 0, magnetRange: 0, shatterBoostGain: 0,
+      ...(mods || {}),
+    };
+  }
 
   // Active Thermal Vent for Zephyr-9 twin pulse cannons (R while warm/overheated).
   ventCannons() {
@@ -402,7 +411,7 @@ export class SpeederBike {
     this._spaceWas = spaceHeld;
     if (wantJump && !this.airborne && this.jumpCool <= 0) {
       this.airborne = true;
-      this.vy = 10.5;
+      this.vy = 10.5 * (this.exocraftMods?.jumpMul ?? 1);
       this.airY = 0.08;
       this.squash = 0.14;
       this.drifting = false;
@@ -418,17 +427,22 @@ export class SpeederBike {
       this.drifting = true;
       this.braking = false;
       if (Math.abs(steer) > 0.15) {
-        this.driftCharge = Math.min(1, this.driftCharge + dt * 1.15);
-        this.boostFuel = Math.min(1, this.boostFuel + dt * 0.2);
+        this.driftCharge = Math.min(1, this.driftCharge + dt * 1.15 * (this.exocraftMods?.driftChargeMul ?? 1));
+        this.boostFuel = Math.min(1, this.boostFuel + dt * 0.2 * (this.exocraftMods?.boostRegenMul ?? 1));
       }
     } else {
       if (wasDrifting && !this.airborne && this.driftCharge >= 0.4) {
         const power = clamp(this.driftCharge, 0.4, 1);
         this.surge(0.35 * power, 9 * power, 0.9 * power);
         this._dustPool.burst(power >= 0.85 ? 14 : 8, 0xffd966, this);
-        this.onEvent?.('driftBoost', { power });
+        this.onEvent?.('driftBoost', { power, shieldGain: this.exocraftMods?.driftShield ?? 0 });
         if (power >= 0.85) {
-          this.onEvent?.('driftShockwave', { pos: this.group.position.clone(), power, radius: 8.0 });
+          this.onEvent?.('driftShockwave', {
+            pos: this.group.position.clone(),
+            power,
+            radius: this.exocraftMods?.shockwaveRadius ?? 8.0,
+            dmgMul: this.exocraftMods?.shockwaveDmgMul ?? 1,
+          });
         }
       }
       this.drifting = false;
@@ -455,11 +469,12 @@ export class SpeederBike {
       this.boostRegenDelay = Math.max(0, this.boostRegenDelay - dt);
     } else {
       const stormBonus = 1 + clamp(input.storm || 0, 0, 1) * 0.35;
-      this.boostFuel = Math.min(1, this.boostFuel + dt * 0.28 * stormBonus);
+      this.boostFuel = Math.min(1, this.boostFuel + dt * 0.28 * stormBonus * (this.exocraftMods?.boostRegenMul ?? 1));
     }
 
     const hotBoost = this.boosting || this.surgeTimer > 0;
-    const targetMax = this.surgeTimer > 0 ? 48 : this.boosting ? 44 : 24;
+    const speedMul = this.exocraftMods?.speedMul ?? 1;
+    const targetMax = (this.surgeTimer > 0 ? 48 : this.boosting ? 44 : 24) * speedMul;
     if (this.braking) {
       this.speed = damp(this.speed, 0, 6.5, dt);
     } else if (this.speed > targetMax) {
@@ -553,7 +568,8 @@ export class SpeederBike {
     if (input.fire && !this.cannonOverheated && this.cannonCool <= 0) {
       const overclocked = this.cannonOverclock > 0;
       this.cannonCool = overclocked ? 0.075 : 0.11;
-      this.cannonHeat = Math.min(1, this.cannonHeat + (overclocked ? 0.06 : 0.115));
+      const heatMul = this.exocraftMods?.weaponHeatMul ?? 1;
+      this.cannonHeat = Math.min(1, this.cannonHeat + (overclocked ? 0.06 : 0.115) * heatMul);
       if (this.cannonHeat >= 1) {
         this.cannonOverheated = true;
         this.onEvent?.('cannonOverheat');

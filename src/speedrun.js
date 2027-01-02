@@ -3249,6 +3249,21 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           simStep(0.05);
         }
       }
+      if (ctx.skyIslands?.islands?.length) {
+        for (let ii = 0; ii < ctx.skyIslands.islands.length; ii++) {
+          const isl = ctx.skyIslands.islands[ii];
+          const stand = new THREE.Vector3(isl.x + 3.4, isl.deckY + 0.3, isl.z + 2.6);
+          controls.teleport(stand, Math.atan2(stand.x - isl.x, stand.z - isl.z), 0.14);
+          simStep(0.05);
+          await interactWith(`skyIsland-${isl.id}`, {
+            verify: () => codex.skyIslands.has(isl.id) || `Aether Sky-Island ${isl.id} beacon did not claim`,
+          });
+          simStep(0.05);
+        }
+        record('World: all 3 Floating Aether Sky-Island beacons harmonize and log aetherMaster',
+          codex.skyIslands.size === ctx.skyIslands.islands.length && codex.milestones.has('aetherMaster'),
+          `claimed=${codex.skyIslands.size}`);
+      }
       if (ctx.biomes?.wreckSalvagePos) {
         const wreck = ctx.biomes.wreck;
         const approach = (x, z, pitch) => {
@@ -4653,6 +4668,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         'skyRail-rail-grove-start', 'skyRail-rail-grove-end',
         'skyRail-rail-albatross-start', 'skyRail-rail-albatross-end',
         'skyRail-rail-canyon-start', 'skyRail-rail-canyon-end',
+        'skyIsland-aether-solar', 'skyIsland-aether-cryo', 'skyIsland-aether-zenith',
       ],
       campaign: [
         'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',

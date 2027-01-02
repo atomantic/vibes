@@ -119,6 +119,9 @@ export const TWISTS = {
   prism: { name: 'Prism', kit: 'prisms', weight: .35, group: 'line',
     tip: 'Ride the glowing gate-to-gate beam for +32% rail speed.',
     blurb: 'Every gate pair projects a live Harmonic Conduit beam — riding tight along the diagonal chord between gates locks Prism Resonance (+32% speed and boost trickle), while drifting off the rail drags pace.' },
+  aether: { name: 'Aether', kit: 'aethers', weight: .35, group: 'wind',
+    tip: 'Ride rising sky-island plumes high to build Aether Glide.',
+    blurb: 'Floating sky-island plumes lift the kite on alternating updrafts — soaring above +1.5 m charges Aether Glide (+26% pace and +14% wider rings), while sinking low vents the charge.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1959,6 +1962,16 @@ export const COURSES = [
     [0,0],
   ],
   look: { tint: 'hue-rotate(152deg) saturate(1.22) brightness(.88) contrast(1.12)', fog: 0x162634, canyon: { rock: 0x1c2838, cap: 0xffb8a6, dark: 0x0b121c, light: 0xe6fff8, crystal: 0x7fffe0, water: 0x111f2c, streak: 0xffd6a6 } } },
+  // Aether Spires: a serene, rare Easy-tier soaring run at 58 m/s with wide
+  // 10.5 m harmonic rings floating above sky-island updrafts — ride high thermals
+  // to charge Aether Glide speed and expanded catch rings.
+  { name: 'Aether Spires', twist: 'aether', speed: 58, radius: 10.5, spacing: 112, medals: targets(23.0, 30.0, 36.0), points: [
+    [0,0],
+    [6,3], [11,6], [6,8], [-2,6], [-10,3], [-12,-1],
+    [-6,-4], [2,-2], [10,2], [12,6], [5,8], [-4,7],
+    [-11,4], [-8,-1], [0,-3], [8,1], [4,5], [0,3],
+  ],
+  look: { tint: 'hue-rotate(24deg) saturate(1.18) brightness(1.06)', fog: 0x8cc2e0, canyon: { rock: 0x3b4d6e, cap: 0xffe29a, dark: 0x1a243d, light: 0xfff4d6, crystal: 0x7ce8ff, water: 0x2c4a6b, streak: 0xffe9b5 } } },
 ];
 
 // Slipstream: hugging the upcoming gate's centerline builds a wake (0..1) that
@@ -2010,6 +2023,21 @@ export const prismChordAt = (prev, gate, d) => {
   return { x: x0 + (gate.x - x0) * u, y: y0 + (gate.y - y0) * u };
 };
 export const prismRideAt = (level) => PRISM.floor + (PRISM.peak - PRISM.floor) * clamp(level, 0, 1);
+
+// Aether: floating sky-island updraft columns lift the kite on alternating
+// vertical currents — soaring above +1.5 m builds Aether Glide (+26% pace,
+// +14% wider harmonic gate rings, and gentle boost fuel trickle), while
+// dipping below -4 m vents the charge down to 0.90x.
+export const AETHER = {
+  lift: 3.2, swing: 1.8, period: 165, highY: 1.5, lowY: -4.0,
+  floor: .90, peak: 1.26, rise: 1.4, fall: 1.8, ringGain: .14, trickle: .07,
+};
+export const aetherWindAt = (d, seed = 0) => ({
+  x: 0,
+  y: AETHER.lift + AETHER.swing * Math.sin(d / AETHER.period * Math.PI * 2 + seed * 1.3),
+});
+export const aetherRideAt = (level) => AETHER.floor + (AETHER.peak - AETHER.floor) * clamp(level, 0, 1);
+export const aetherRadius = (course, level) => course.radius * (1 + AETHER.ringGain * clamp(level, 0, 1));
 
 // One palette per course, read from each course's own `look`, so a palette can
 // never slide onto a neighbouring course when courses are reordered.
@@ -2214,6 +2242,24 @@ const TWIST_BEHAVIOR = {
     ride: f => prismRideAt(f.prism),
     onMiss(f) { f.prism = 0; },
   },
+  // Aether: sky-island updraft columns lift the kite; soaring high charges
+  // Aether Glide for faster cruise pace, wider gate rings, and boost trickle.
+  aether: {
+    tick(f, dt) {
+      if (f.y >= AETHER.highY) {
+        f.aether = clamp(f.aether + AETHER.rise * dt, 0, 1);
+        if (!f.boosting) f.charge = Math.min(1, f.charge + AETHER.trickle * f.aether * dt);
+      } else if (f.y <= AETHER.lowY) {
+        f.aether = clamp(f.aether - AETHER.fall * dt, 0, 1);
+      } else {
+        f.aether = clamp(f.aether - AETHER.fall * 0.25 * dt, 0, 1);
+      }
+    },
+    wind: f => aetherWindAt(f.d, f.seed),
+    ride: f => aetherRideAt(f.aether),
+    liveRadius: f => aetherRadius(f.course, f.aether),
+    onMiss(f) { f.aether = 0; },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2239,6 +2285,7 @@ export class Flight {
     this.rebated = 0;
     this.slip = 0;
     this.prism = 0;
+    this.aether = 0;
     this.speed = this.course.speed;
     this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = 0;
     this.missed = [];

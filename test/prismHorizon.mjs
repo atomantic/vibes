@@ -205,7 +205,7 @@ mockLocalStorage();
   assert.equal(SKY_RAIL_PYLON_EXCLUSIONS.length, 15, '15 pylon exclusion footprints (5 per line)');
   assert.ok(SKY_RAIL_PYLON_EXCLUSIONS.every((e) => e.scatter === 0), 'Sky-Rail pylons keep scatter:0 so crystal indices stay stable');
   assert.ok(FRONTIER_EXCLUSIONS.length >= SKY_RAIL_PYLON_EXCLUSIONS.length);
-  assert.equal(TROPHY_SPECS.length, 9, '9 Expedition Relics including Rail Crest');
+  assert.equal(TROPHY_SPECS.length, 10, '10 Expedition Relics including Rail Crest & Aether Crown');
 
   const scene = new THREE.Scene();
   const rails = new SkyRailNetwork(scene, { ground: () => 0 });
@@ -292,8 +292,8 @@ mockLocalStorage();
 
 // 3. Cyberpunk Cyberware 4th Anatomical Slot (Tactical Optics)
 {
-  assert.equal(CYBERWARE_SLOTS.length, 4, '4 anatomical Cyberware slots including Tactical Optics');
-  assert.equal(CYBERWARE_IMPLANTS.length, 8, '8 total Cyberware implants');
+  assert.equal(CYBERWARE_SLOTS.length, 5, '5 anatomical Cyberware slots including Tactical Optics & Cyber-Arms');
+  assert.equal(CYBERWARE_IMPLANTS.length, 10, '10 total Cyberware implants');
   assert.ok(CYBERWARE_BY_ID.kiroshi_oracle && CYBERWARE_BY_ID.smart_link);
 
   const codex = new Codex({ persist: false, listen: false });

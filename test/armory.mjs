@@ -104,6 +104,8 @@ wardens.damage(boss, boss.hp);
 assert.equal(gains.at(-1), 'shrike');
 codex.dispatches.add('last-light');
 codex.phaseRifts.add('rift-solar');
+codex.skyIslands.add('aether-solar');
+codex.skyRails.add('rail-grove');
 
 for (const frame of FRAMES) {
   resetRange();

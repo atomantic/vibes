@@ -177,9 +177,12 @@ export function computePilotProgress(codex) {
     + (codex.shipArmory?.mods?.length || 0) * 60
     + (codex.clearedSectors?.size || 0) * 100
     + (codex.phaseRifts?.size || 0) * 110
+    + (codex.skyRails?.size || 0) * 90
+    + (codex.skyIslands?.size || 0) * 110
     + (codex.anomalies?.size || 0) * 110
     + (codex.evaPods?.size || 0) * 55
     + (codex.cyberware?.owned?.length || 0) * 75
+    + (codex.exocraftMods?.owned?.length || 0) * 55
     + (codex.bounties?.completedCount || 0) * 85
     + (codex.bounties?.dispatchXp || 0)
     + operationXp(codex.operations)

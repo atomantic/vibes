@@ -181,6 +181,8 @@ export class Gear {
     this._meleeT = 0;
     this._meleeCool = 0;
     this._meleeParry = false;
+    this._meleeFxArm = null;
+    if (this.meleeArcGroup) this.meleeArcGroup.visible = false;
     this.aim = null; // { deposit | warden | raider | barrel | reach }
     this.hook = { state: 'idle', at: new THREE.Vector3(), to: new THREE.Vector3(), dir: new THREE.Vector3(), out: 0, miss: false, warden: null, raider: null };
 
@@ -276,6 +278,25 @@ export class Gear {
 
     scene.add(this.hand, this.claw, this.beam, this.halo, this.arc, this.rope, this.spot, this.grenadeMesh, this.stasisGroup);
 
+    // Pooled Layer-1 3D Cyber-Arm Melee FX (Harmonic Mantis Blades & Choir Monowire Whip; 0 draw cost idle)
+    this.meleeArcGroup = new THREE.Group();
+    this.meleeArcGroup.visible = false;
+    this.mantisArcMat = glow(0xff9c4a, { transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide });
+    const slashGeo = new THREE.RingGeometry(1.15, 1.85, 22, 1, -0.95, 1.9);
+    slashGeo.rotateX(-Math.PI / 2);
+    this.mantisArcA = new THREE.Mesh(slashGeo, this.mantisArcMat);
+    this.mantisArcA.rotation.z = 0.42;
+    this.mantisArcB = new THREE.Mesh(slashGeo, this.mantisArcMat);
+    this.mantisArcB.rotation.z = -0.42;
+    this.monowireArcMat = glow(0xd49bff, { transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide });
+    const whipGeo = new THREE.RingGeometry(3.6, 4.15, 32, 1, -1.0, 2.0);
+    whipGeo.rotateX(-Math.PI / 2);
+    this.monowireArc = new THREE.Mesh(whipGeo, this.monowireArcMat);
+    this.meleeArcGroup.add(this.mantisArcA, this.mantisArcB, this.monowireArc);
+    this.meleeArcGroup.traverse((o) => o.layers.set(1));
+    scene.add(this.meleeArcGroup);
+    this._meleeFxArm = null;
+
     this._ray = new THREE.Raycaster();
     this._dir = new THREE.Vector3(); this._tip = new THREE.Vector3(); this._at = new THREE.Vector3(); this._v = new THREE.Vector3(); this._w = new THREE.Vector3();
     this._q = new THREE.Quaternion(); this._m = new THREE.Matrix4(); this._s = new THREE.Vector3(); this._c = new THREE.Color();
@@ -301,6 +322,11 @@ export class Gear {
       if (reason === 'ordnanceEquip') {
         this.sound.play('modFit', { gain: 0.74, pitch: 1.12 });
         this.on.haptic?.(0.18, 0.34, 55);
+        return;
+      }
+      if (reason === 'exocraftCraft' || reason === 'exocraftFit') {
+        this.sound.play('exocraftMod', { gain: 0.76, pitch: reason === 'exocraftCraft' ? 1.08 : 1.0 });
+        this.on.haptic?.(0.2, 0.36, 65);
         return;
       }
       if (reason !== 'frame') return;
@@ -1130,7 +1156,8 @@ export class Gear {
     return false;
   }
 
-  // Close-quarters Exo-Melee kinetic gauntlet strike & Just-Frame Counter-Parry.
+  // Close-quarters Exo-Melee kinetic gauntlet strike, Cyber-Arm Mantis/Monowire
+  // abilities, and Just-Frame Counter-Parry.
   exoMelee() {
     if (!this.allowed || this.paused || this._meleeCool > 0) return null;
     const pos = this.controls?.pos;
@@ -1143,22 +1170,76 @@ export class Gear {
     } else {
       fwd.normalize();
     }
+
+    const cw = this.cyberMods || {};
+    const arm = cw.meleeArm || null; // 'mantis' | 'monowire' | null
+    const range = cw.meleeRange > 0 ? cw.meleeRange : MELEE_RANGE;
+    const coneDeg = cw.meleeConeDeg > 0 ? cw.meleeConeDeg : MELEE_CONE_DEG;
+
+    // Harmonic Mantis Blades: magnetic forward lunge up to 6.5 m toward crosshair hostile
+    let lunged = false;
+    if (arm === 'mantis' && cw.meleeLunge > 0) {
+      let bestTarget = null;
+      let bestD = cw.meleeLunge + 3.5;
+      const checkLunge = (ent) => {
+        if (!ent || ent.dead || !ent.pos) return;
+        const dx = ent.pos.x - pos.x, dz = ent.pos.z - pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 2.2 || d > bestD || Math.abs(ent.pos.y - pos.y) > 4.2) return;
+        const dot = (dx * fwd.x + dz * fwd.z) / d;
+        if (dot < 0.55) return;
+        bestD = d;
+        bestTarget = ent;
+      };
+      if (this.encounters?.foes && !this.encounters._sheltered) {
+        for (const f of this.encounters.foes) checkLunge(f);
+      }
+      if (this.wardens?.members) {
+        for (const w of this.wardens.members) checkLunge(w);
+      }
+      if (bestTarget) {
+        const dx = bestTarget.pos.x - pos.x, dz = bestTarget.pos.z - pos.z;
+        const d = Math.hypot(dx, dz);
+        const step = Math.min(cw.meleeLunge, Math.max(0, d - 2.0));
+        if (step > 0.25) {
+          pos.x += (dx / d) * step;
+          pos.z += (dz / d) * step;
+          const surf = this.surfaceAt(pos.x, pos.z);
+          if (Number.isFinite(surf) && pos.y < surf) pos.y = surf;
+          lunged = true;
+        }
+      }
+    }
+
     const origin = this._at.set(pos.x, pos.y + 1.15, pos.z);
 
     this._meleeT = MELEE_DURATION;
     this._meleeCool = MELEE_COOLDOWN;
     this._meleeParry = false;
     this._kick = Math.max(this._kick, 0.45);
+    this._meleeFxArm = arm;
+    if (arm && this.meleeArcGroup) {
+      this.meleeArcGroup.position.copy(origin);
+      this.meleeArcGroup.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0);
+      this.meleeArcGroup.scale.setScalar(arm === 'monowire' ? 2.4 : 1.15);
+      this.mantisArcA.visible = this.mantisArcB.visible = arm === 'mantis';
+      this.monowireArc.visible = arm === 'monowire';
+      this.meleeArcGroup.visible = true;
+    }
 
-    const baseDmg = Math.round(42 * (this.skillMods?.lanceDmgMul ?? 1) * this.overclockMul * (1 + (this.controls?.parkourFlow || 0) * 0.08));
+    const armDmgMul = cw.meleeDmgMul ?? 1;
+    const baseDmg = Math.round(42 * armDmgMul * (this.skillMods?.lanceDmgMul ?? 1) * this.overclockMul * (1 + (this.controls?.parkourFlow || 0) * 0.08));
     let hits = 0;
     let totalDmg = 0;
     let parried = false;
+    let kills = 0;
+    let aegisBroken = false;
+    const struck = [];
 
     if (this.encounters?.barrels) {
       for (const b of this.encounters.barrels) {
         if (!b.active) continue;
-        if (inMeleeCone(origin, fwd, b.pos, MELEE_RANGE, MELEE_CONE_DEG).hit) {
+        if (inMeleeCone(origin, fwd, b.pos, range, coneDeg).hit) {
           this.encounters.detonateBarrel(b, { wardens: this.wardens });
           this.hud?.hitMark?.(true);
           hits++;
@@ -1169,7 +1250,7 @@ export class Gear {
     if (this.encounters?.foes && !this.encounters._sheltered) {
       for (const f of this.encounters.foes) {
         if (f.dead) continue;
-        if (!inMeleeCone(origin, fwd, f.pos, MELEE_RANGE, MELEE_CONE_DEG).hit) continue;
+        if (!inMeleeCone(origin, fwd, f.pos, range, coneDeg).hit) continue;
         const isParry = isParryableLunge(f);
         const dmg = isParry ? Math.round(baseDmg * 1.65) : baseDmg;
         if (isParry) {
@@ -1178,12 +1259,21 @@ export class Gear {
           f.lunge = 0;
           f.attackCool = Math.max(f.attackCool || 0, 1.4);
         }
-        const dealt = this.encounters.damage(f, dmg, { crit: isParry, dir: fwd });
+        const armEl = arm === 'mantis' ? 'solar' : arm === 'monowire' ? 'void' : null;
+        if (armEl) this.triggerBreachReaction?.(f, armEl, false, dmg);
+        const dealt = this.encounters.damage(f, dmg, { crit: isParry || arm === 'mantis', dir: fwd, element: armEl });
+        if (cw.meleeBurnSec > 0) f.burnT = Math.max(f.burnT || 0, cw.meleeBurnSec);
+        if (cw.meleeVoidSec > 0) {
+          f.voidT = Math.max(f.voidT || 0, cw.meleeVoidSec);
+          f.primed = Math.max(f.primed || 0, 5.0);
+        }
         f.stagger = Math.max(f.stagger || 0, isParry ? 1.45 : 0.95);
         f.vel?.addScaledVector?.(fwd, isParry ? 15 : 11);
-        this._burst(f.pos, isParry ? COLORS.beryl : COLORS.sungold, isParry ? 16 : 10);
-        this.hud?.hitMark?.(isParry);
-        this.hud?.damagePop?.(dealt, { crit: isParry, worldPos: f.pos, camera: this.camera });
+        this._burst(f.pos, isParry ? COLORS.beryl : arm === 'monowire' ? COLORS.quartz : COLORS.sungold, isParry ? 16 : 10);
+        this.hud?.hitMark?.(isParry || Boolean(arm));
+        this.hud?.damagePop?.(dealt, { crit: isParry || arm === 'mantis', element: armEl, worldPos: f.pos, camera: this.camera });
+        if (f.dead) kills++;
+        struck.push({ entity: f, isWarden: false });
         hits++;
         totalDmg += dealt;
       }
@@ -1192,16 +1282,68 @@ export class Gear {
     if (this.wardens?.members) {
       for (const w of this.wardens.members) {
         if (w.dead) continue;
-        if (!inMeleeCone(origin, fwd, w.pos, MELEE_RANGE, MELEE_CONE_DEG).hit) continue;
-        this.wardens.damage(w, baseDmg, { crit: false, dir: fwd, point: w.pos });
+        if (!inMeleeCone(origin, fwd, w.pos, range, coneDeg).hit) continue;
+        const armEl = arm === 'mantis' ? 'solar' : arm === 'monowire' ? 'void' : null;
+        if (arm === 'monowire' && w.boss && this.wardens?.destabilizeAegis?.(w, 4.5)) aegisBroken = true;
+        if (armEl) this.triggerBreachReaction?.(w, armEl, true, baseDmg);
+        this.wardens.damage(w, baseDmg, { crit: arm === 'mantis' || aegisBroken, dir: fwd, point: w.pos, element: armEl });
+        if (cw.meleeBurnSec > 0) w.burnT = Math.max(w.burnT || 0, cw.meleeBurnSec);
+        if (cw.meleeVoidSec > 0) {
+          w.voidT = Math.max(w.voidT || 0, cw.meleeVoidSec);
+          w.primed = Math.max(w.primed || 0, 5.0);
+        }
         w.stagger = Math.max(w.stagger || 0, 0.9);
         w.vel?.addScaledVector?.(fwd, 9.5);
-        this._burst(w.pos, COLORS.sungold, 10);
-        this.hud?.hitMark?.(false);
-        this.hud?.damagePop?.(baseDmg, { crit: false, worldPos: w.pos, camera: this.camera });
+        this._burst(w.pos, arm === 'monowire' ? COLORS.quartz : COLORS.sungold, 10);
+        this.hud?.hitMark?.(Boolean(arm));
+        this.hud?.damagePop?.(baseDmg, { crit: arm === 'mantis' || aegisBroken, element: armEl, worldPos: w.pos, camera: this.camera });
+        if (w.dead) kills++;
+        struck.push({ entity: w, isWarden: true });
         hits++;
         totalDmg += baseDmg;
       }
+    }
+
+    // Choir Monowire Whip: siphon Breach RAM per hostile & propagate active statuses across struck squad
+    let ramSiphoned = 0;
+    if (arm === 'monowire' && struck.length > 0) {
+      if (cw.meleeRamPerHit > 0 && this.breachDeck?.addRam) {
+        ramSiphoned = struck.length * cw.meleeRamPerHit;
+        this.breachDeck.addRam(ramSiphoned);
+      }
+      if (cw.meleeSpreadStatus && struck.length > 1) {
+        let maxCryo = 0, maxBurn = 0, maxVoid = 0;
+        for (const s of struck) {
+          maxCryo = Math.max(maxCryo, s.entity.cryoT || 0);
+          maxBurn = Math.max(maxBurn, s.entity.burnT || 0);
+          maxVoid = Math.max(maxVoid, s.entity.voidT || 0);
+        }
+        for (const s of struck) {
+          if (maxCryo > 0) s.entity.cryoT = Math.max(s.entity.cryoT || 0, Math.min(4.0, maxCryo));
+          if (maxBurn > 0) s.entity.burnT = Math.max(s.entity.burnT || 0, Math.min(4.0, maxBurn));
+          if (maxVoid > 0) s.entity.voidT = Math.max(s.entity.voidT || 0, Math.min(4.0, maxVoid));
+        }
+      }
+    }
+
+    // Harmonic Mantis Blades: refill 1 Exo-Dash charge on melee takedown
+    if (arm === 'mantis' && cw.meleeKillDashRefill && kills > 0 && this.controls) {
+      this.controls.dashCharges = Math.min(this.controls.dashMax ?? 2, (this.controls.dashCharges ?? 0) + 1);
+    }
+
+    // PIP-1 Harmonic Echo Twin mirrors Cyber-Arm melee strikes in opposite polarity
+    if (struck.length > 0 && this.wingman?.echoActive) {
+      const first = struck[0];
+      this.wingman.echoStrike(first.entity, {
+        sourceElement: arm === 'monowire' ? 'void' : 'solar',
+        damage: baseDmg,
+        isWarden: first.isWarden,
+        wardens: this.wardens,
+        encounters: this.encounters,
+        gear: this,
+        fx: this.fx,
+        sound: this.sound,
+      });
     }
 
     if (parried) {
@@ -1240,17 +1382,23 @@ export class Gear {
       this.on?.haptic?.(0.75, 0.9, 165);
       this.on?.style?.('COUNTER PARRY', '+20 SHIELD · -35% HEAT · STAGGER', 'cyan');
     } else if (hits > 0) {
-      this.sound?.play?.('meleeHit', { gain: 0.88 });
-      this.on?.hitstop?.(0.028);
-      this.on?.haptic?.(0.5, 0.65, 110);
-      this.on?.style?.('EXO-MELEE', `${totalDmg} DMG · STAGGER`, 'amber');
+      this.sound?.play?.(arm === 'mantis' ? 'mantisSlash' : arm === 'monowire' ? 'monowireWhip' : 'meleeHit', { gain: 0.9 });
+      this.on?.hitstop?.(arm ? 0.036 : 0.028);
+      this.on?.haptic?.(0.55, 0.72, 120);
+      if (arm === 'mantis') {
+        this.on?.style?.('MANTIS SLASH', `${totalDmg} SOLAR${kills ? ' · +1 DASH' : lunged ? ' · LUNGE' : ''}`, 'amber');
+      } else if (arm === 'monowire') {
+        this.on?.style?.('MONOWIRE WHIP', `${hits} HIT · +${ramSiphoned} RAM${aegisBroken ? ' · AEGIS BREAK' : ''}`, 'cyan');
+      } else {
+        this.on?.style?.('EXO-MELEE', `${totalDmg} DMG · STAGGER`, 'amber');
+      }
     } else {
-      this.sound?.play?.('meleeSwing', { gain: 0.72 });
+      this.sound?.play?.(arm === 'mantis' ? 'mantisSlash' : arm === 'monowire' ? 'monowireWhip' : 'meleeSwing', { gain: 0.72 });
       this.on?.haptic?.(0.18, 0.32, 55);
     }
 
-    this.on?.melee?.({ pos: origin.clone(), dir: fwd.clone(), parried, hits });
-    return { ok: true, hits, parried, totalDmg };
+    this.on?.melee?.({ pos: origin.clone(), dir: fwd.clone(), parried, hits, arm, lunged, ramSiphoned, aegisBroken });
+    return { ok: true, hits, parried, totalDmg, arm, lunged, ramSiphoned, aegisBroken };
   }
 
   // Find the nearest living hostile (Warden or Frontier Raider) within range.
@@ -1593,6 +1741,79 @@ export class Gear {
     return chosen.length;
   }
 
+  // Glacier Mythic Cryo Shard-Lance: striking an already-Chilled hostile erupts
+  // an 8 m Glacial Shatter Nova chilling nearby foes and dealing burst AoE.
+  _glacierNova(shot, originTarget, originPos, baseDmg) {
+    if (shot?.frame?.id !== 'glacier' || !originPos) return 0;
+    const radius = shot.frame.glacialNova ?? 8.0;
+    const novaDmg = Math.max(12, Math.round(baseDmg * 0.65));
+    let count = 0;
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (w.dead || w === originTarget) continue;
+        if (w.pos.distanceTo(originPos) <= radius) {
+          this.wardens.damage(w, novaDmg, { crit: false });
+          w.cryoT = Math.max(w.cryoT || 0, 4.0);
+          this.hud?.damagePop?.(novaDmg, { element: 'cryo', worldPos: w.pos, camera: this.camera });
+          this._burst(w.pos, COLORS.beryl, 8);
+          count++;
+        }
+      }
+    }
+    if (this.encounters?.foes && !this.encounters._sheltered) {
+      for (const f of this.encounters.foes) {
+        if (f.dead || f === originTarget) continue;
+        if (f.pos.distanceTo(originPos) <= radius) {
+          this.encounters.damage(f, novaDmg, { crit: false, element: 'cryo' });
+          f.cryoT = Math.max(f.cryoT || 0, 4.0);
+          this.hud?.damagePop?.(novaDmg, { element: 'cryo', worldPos: f.pos, camera: this.camera });
+          this._burst(f.pos, COLORS.beryl, 8);
+          count++;
+        }
+      }
+    }
+    this.fx?.reaction?.(originPos, 'superconduct', 1.5);
+    this.sound?.play?.('glacierShatter', { at: originPos, ref: 24, gain: 0.88 });
+    this.on?.style?.('GLACIAL SHATTER', count ? `8 m NOVA · ${count} CHILLED` : '8 m CRYO NOVA', 'cyan');
+    return count;
+  }
+
+  // Eclipse Mythic Void Carbine: weakpoint criticals implode foes within 5.5 m
+  // and siphon Suit Shield & Breach RAM directly to the Exo-Suit.
+  _eclipseCritPulse(shot, originTarget, originPos) {
+    if (shot?.frame?.id !== 'eclipse' || !originPos) return 0;
+    const pullR = shot.frame.eclipsePull ?? 5.5;
+    const shieldGain = shot.frame.eclipseSiphon ?? 8;
+    this.shield = Math.min(this.shieldMax, this.shield + shieldGain);
+    this.breachDeck?.addRam?.(6);
+    let pulled = 0;
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (w.dead || w === originTarget) continue;
+        const d = w.pos.distanceTo(originPos);
+        if (d <= pullR && d > 1.0) {
+          const pull = this._v.subVectors(originPos, w.pos).setY(0).normalize();
+          w.pos.addScaledVector(pull, Math.min(d - 1.0, 3.2));
+          w.voidT = Math.max(w.voidT || 0, 3.5);
+          pulled++;
+        }
+      }
+    }
+    if (this.encounters?.foes && !this.encounters._sheltered) {
+      for (const f of this.encounters.foes) {
+        if (f.dead || f === originTarget) continue;
+        if (f.pos.distanceTo(originPos) <= pullR) {
+          this.encounters.pullFoe(f, originPos, 3.2, 1.0);
+          f.voidT = Math.max(f.voidT || 0, 3.5);
+          pulled++;
+        }
+      }
+    }
+    this._burst(originPos, COLORS.quartz, 10);
+    this.sound?.play?.('eclipsePulse', { at: originPos, ref: 20, gain: 0.78 });
+    return pulled;
+  }
+
   // Ricochet Prism: bounce a deflected round once toward the nearest visible hostile.
   _tryRicochet(b, shot, hitPos, excludeTarget) {
     const mod = shot?.mod;
@@ -1723,7 +1944,24 @@ export class Gear {
     if (adsOn && !this._wasAds) this.sound.play('visorZoom', { gain: 0.45 });
     this._wasAds = adsOn;
     this._cool -= dt; this._lanceCool -= dt; this._fullT -= dt;
-    if (this._meleeT > 0) this._meleeT = Math.max(0, this._meleeT - dt);
+    if (this._meleeT > 0) {
+      this._meleeT = Math.max(0, this._meleeT - dt);
+      if (this.meleeArcGroup?.visible) {
+        const u = clamp(1 - this._meleeT / MELEE_DURATION, 0, 1);
+        const fade = (1 - u) * (1 - u);
+        if (this._meleeFxArm === 'mantis') {
+          this.mantisArcMat.opacity = fade * 0.92;
+          this.mantisArcA.rotation.y = -0.6 + u * 1.4;
+          this.mantisArcB.rotation.y = 0.6 - u * 1.4;
+        } else if (this._meleeFxArm === 'monowire') {
+          this.monowireArcMat.opacity = fade * 0.92;
+          this.monowireArc.rotation.y = -0.9 + u * 1.8;
+        }
+        if (this._meleeT <= 0) this.meleeArcGroup.visible = false;
+      }
+    } else if (this.meleeArcGroup?.visible) {
+      this.meleeArcGroup.visible = false;
+    }
     if (this._meleeCool > 0) this._meleeCool = Math.max(0, this._meleeCool - dt);
     if (this._overclockT > 0) {
       this._overclockT = Math.max(0, this._overclockT - dt);
@@ -2406,10 +2644,12 @@ export class Gear {
     const cyberCrit = this.cyberMods?.critBonus ?? 0;
     const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + cyberCrit + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0);
     const reaction = detectElementalReaction(el, warden);
+    const wasChilled = (warden.cryoT || 0) > 0;
     let extraMul = this._solarisMeltMul(shot, warden);
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
     let cryoShatter = false;
-    if (crit && (warden.cryoT || 0) > 0 && !reaction) {
+    const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
+    if ((crit || glacierShatter) && wasChilled && !reaction) {
       extraMul *= 1.5;
       warden.cryoT = 0;
       cryoShatter = true;
@@ -2440,8 +2680,10 @@ export class Gear {
       this._burst(warden.pos, COLORS.beryl, 14);
       this.on?.style?.('CRYO SHATTER', '+50% CRIT DMG', 'cyan');
     }
-    if (shot.frame.id === 'kestrel' && !cryoShatter && reaction !== 'thermal') {
-      warden.cryoT = 4.0;
+    if ((shot.frame.id === 'kestrel' || shot.frame.id === 'glacier') && !cryoShatter && reaction !== 'thermal') {
+      warden.cryoT = shot.frame.id === 'glacier' ? 4.5 : 4.0;
+    } else if (shot.frame.id === 'eclipse') {
+      if (reaction !== 'singularity') warden.voidT = Math.max(warden.voidT || 0, 3.5);
     } else if (shot.frame.id === 'helion') {
       if (reaction !== 'thermal') {
         warden.burnT = 3.5;
@@ -2493,6 +2735,14 @@ export class Gear {
 
     this._applyModOnHit(shot, warden, crit, Boolean(warden.dead), warden.pos);
     if (shot.frame.id === 'tempest') this._tempestChain(shot, warden, warden.pos, dmg);
+    if (glacierShatter) this._glacierNova(shot, warden, warden.pos, dmg);
+    if (shot.frame.id === 'eclipse' && crit) this._eclipseCritPulse(shot, warden, warden.pos);
+    if (crit && this.wingman?.echoActive) {
+      this.wingman.echoStrike(warden, {
+        sourceElement: el, damage: dmg, isWarden: true,
+        wardens: this.wardens, encounters: this.encounters, gear: this, fx: this.fx, sound: this.sound,
+      });
+    }
 
     if (reaction) {
       this._triggerReaction(reaction, warden.pos, warden, dmg, false);
@@ -2516,12 +2766,15 @@ export class Gear {
   // Unified Frontier Raider hit handler with full frame perk, Mod Chip and reaction parity.
   _strikeRaider(shot, foe, crit, dir, hitPos) {
     const el = shot.frame.element || 'solar';
+    const wasChilled = (foe.cryoT || 0) > 0;
     const reaction = detectElementalReaction(el, foe);
+    const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
     const cyberCrit = this.cyberMods?.critBonus ?? 0;
     const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + cyberCrit + this._taggedCritBonus(foe)) : 1;
     const vulnMul = (foe.breachVulnT || 0) > 0 ? 1.35 : 1;
     const meltMul = this._solarisMeltMul(shot, foe);
-    const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul * meltMul;
+    const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul * meltMul * (glacierShatter ? 1.5 : 1);
+    if (glacierShatter) foe.cryoT = 0;
     const applyEl = reaction === 'thermal' || reaction === 'singularity' ? null : el;
     const dealt = this.encounters.damage(foe, damage, { crit, element: applyEl, dir });
     this.impact(hitPos, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
@@ -2569,6 +2822,14 @@ export class Gear {
 
     this._applyModOnHit(shot, foe, crit, Boolean(foe.dead), foe.pos);
     if (shot.frame.id === 'tempest') this._tempestChain(shot, foe, foe.pos, dealt);
+    if (glacierShatter) this._glacierNova(shot, foe, foe.pos, dealt);
+    if (shot.frame.id === 'eclipse' && crit) this._eclipseCritPulse(shot, foe, foe.pos);
+    if (crit && this.wingman?.echoActive) {
+      this.wingman.echoStrike(foe, {
+        sourceElement: el, damage: dealt, isWarden: false,
+        wardens: this.wardens, encounters: this.encounters, gear: this, fx: this.fx, sound: this.sound,
+      });
+    }
 
     if (reaction) {
       this._triggerReaction(reaction, foe.pos, foe, dealt, true);
@@ -3181,6 +3442,8 @@ export class Gear {
     this._meleeT = 0;
     this._meleeCool = 0;
     this._meleeParry = false;
+    this._meleeFxArm = null;
+    if (this.meleeArcGroup) this.meleeArcGroup.visible = false;
     this.grenadeCool = 0;
     this.grenadeCoolMax = 7.0;
     this.grenadeState.active = false;

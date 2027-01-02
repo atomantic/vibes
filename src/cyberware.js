@@ -1,6 +1,6 @@
 // Cyberpunk 2077-inspired Exo-Suit Cyberware Implant Bay.
-// Four anatomical slots (Neural Cortex, Subdermal Weave, Leg Actuators, Tactical Optics),
-// two distinct craftable/swappable implants per slot = 8 implants.
+// Five anatomical slots (Neural Cortex, Subdermal Weave, Leg Actuators,
+// Tactical Optics, Cyber-Arms), two craftable/swappable implants per slot = 10 implants.
 // Pure data + Codex/Pack transaction helpers so unit tests and UI share one spec.
 
 export const CYBERWARE_SLOTS = [
@@ -8,6 +8,7 @@ export const CYBERWARE_SLOTS = [
   { id: 'subdermal', name: 'Subdermal Weave', accent: '#d49bff', desc: 'Optical phase-cloaking & reactive shock defense.' },
   { id: 'legs', name: 'Leg Actuators', accent: '#ffd266', desc: 'Thruster double-jump & kinetic ground-slam tendons.' },
   { id: 'optics', name: 'Tactical Optics', accent: '#7fffe0', desc: 'Kiroshi biometric scan overdrive & smart-link ballistics.' },
+  { id: 'arms', name: 'Cyber-Arms', accent: '#ff8a5c', desc: 'Harmonic Mantis Blades & Choir Monowire melee cyberware.' },
 ];
 
 export const CYBERWARE_SLOT_IDS = CYBERWARE_SLOTS.map((s) => s.id);
@@ -93,6 +94,26 @@ export const CYBERWARE_IMPLANTS = [
     cost: { sungold: 30, ferrite: 25, core: 1 },
     mods: { ordnanceCdMul: 0.72, critRamRefund: 12 },
   },
+  {
+    id: 'mantis_blades',
+    slot: 'arms',
+    name: 'Harmonic Mantis Blades',
+    short: '6.5 m Lunge · +80% Solar Slash · Kill Dash Refill',
+    perk: 'Deploys twin forearm plasma blades that lunge 6.5 m into targets for +80% Solar melee damage, ignite Scorch reactions, and refill 1 Exo-Dash charge on takedown.',
+    color: '#ff8a5c',
+    cost: { sungold: 30, ferrite: 30, core: 1 },
+    mods: { meleeArm: 'mantis', meleeDmgMul: 1.8, meleeLunge: 6.5, meleeBurnSec: 4.5, meleeKillDashRefill: true },
+  },
+  {
+    id: 'monowire',
+    slot: 'arms',
+    name: 'Choir Monowire Whip',
+    short: '11.5 m Cleave · +20 RAM/Hit · Spreads Breach',
+    perk: 'Extends an 11.5 m / 115° luminous Void-Arc monowire whip that cleaves squads, siphons +20 Breach RAM per hit, cracks Aegis plates, and propagates active statuses.',
+    color: '#d49bff',
+    cost: { quartz: 30, beryl: 30, core: 1 },
+    mods: { meleeArm: 'monowire', meleeRange: 11.5, meleeConeDeg: 115, meleeRamPerHit: 20, meleeVoidSec: 4.0, meleeSpreadStatus: true },
+  },
 ];
 
 export const CYBERWARE_BY_ID = Object.fromEntries(CYBERWARE_IMPLANTS.map((c) => [c.id, c]));
@@ -102,7 +123,7 @@ export function readCyberware(data) {
     .map((c) => c.id)
     .filter((id) => Array.isArray(data?.owned) && data.owned.includes(id));
   const ownedSet = new Set(owned);
-  const equipped = { neural: null, subdermal: null, legs: null, optics: null };
+  const equipped = { neural: null, subdermal: null, legs: null, optics: null, arms: null };
   if (data?.equipped && typeof data.equipped === 'object' && !Array.isArray(data.equipped)) {
     for (const slot of CYBERWARE_SLOT_IDS) {
       const id = data.equipped[slot];
@@ -152,6 +173,16 @@ export function computeCyberwareMods(codex) {
     autoTagRadius: 0,
     ordnanceCdMul: 1,
     critRamRefund: 0,
+    meleeArm: null,
+    meleeDmgMul: 1,
+    meleeLunge: 0,
+    meleeBurnSec: 0,
+    meleeKillDashRefill: false,
+    meleeRange: 0,
+    meleeConeDeg: 0,
+    meleeRamPerHit: 0,
+    meleeVoidSec: 0,
+    meleeSpreadStatus: false,
   };
   for (const id of equippedCyberwareIds(codex)) {
     const m = CYBERWARE_BY_ID[id]?.mods;
@@ -177,6 +208,16 @@ export function computeCyberwareMods(codex) {
     if (m.autoTagRadius) mods.autoTagRadius = Math.max(mods.autoTagRadius, m.autoTagRadius);
     if (m.ordnanceCdMul) mods.ordnanceCdMul *= m.ordnanceCdMul;
     if (m.critRamRefund) mods.critRamRefund += m.critRamRefund;
+    if (m.meleeArm) mods.meleeArm = m.meleeArm;
+    if (m.meleeDmgMul) mods.meleeDmgMul *= m.meleeDmgMul;
+    if (m.meleeLunge) mods.meleeLunge = Math.max(mods.meleeLunge, m.meleeLunge);
+    if (m.meleeBurnSec) mods.meleeBurnSec = Math.max(mods.meleeBurnSec, m.meleeBurnSec);
+    if (m.meleeKillDashRefill) mods.meleeKillDashRefill = true;
+    if (m.meleeRange) mods.meleeRange = Math.max(mods.meleeRange, m.meleeRange);
+    if (m.meleeConeDeg) mods.meleeConeDeg = Math.max(mods.meleeConeDeg, m.meleeConeDeg);
+    if (m.meleeRamPerHit) mods.meleeRamPerHit += m.meleeRamPerHit;
+    if (m.meleeVoidSec) mods.meleeVoidSec = Math.max(mods.meleeVoidSec, m.meleeVoidSec);
+    if (m.meleeSpreadStatus) mods.meleeSpreadStatus = true;
   }
   return mods;
 }
@@ -199,7 +240,7 @@ export function craftCyberware(pack, id) {
     if (!Array.isArray(codex.cyberware.owned)) codex.cyberware.owned = [];
     codex.cyberware.owned.push(id);
     if (!codex.cyberware.equipped || typeof codex.cyberware.equipped !== 'object') {
-      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null, optics: null };
+      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null, optics: null, arms: null };
     }
     // Auto-install into the anatomical slot if empty so newly crafted chrome pays off immediately.
     if (!codex.cyberware.equipped[spec.slot]) {
@@ -221,7 +262,7 @@ export function equipCyberware(pack, id, { install = null } = {}) {
     if (!cyberwareOwned(codex, id)) return false;
     const spec = CYBERWARE_BY_ID[id];
     if (!codex.cyberware.equipped || typeof codex.cyberware.equipped !== 'object') {
-      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null, optics: null };
+      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null, optics: null, arms: null };
     }
     const cur = codex.cyberware.equipped[spec.slot];
     const want = install === null ? cur !== id : Boolean(install);

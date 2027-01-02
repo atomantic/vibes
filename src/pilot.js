@@ -59,6 +59,7 @@ export function pilotStats(pack, skills = pack.codex.skills) {
     'Takedown shield': sk.siphonShield,
     'Vault parry': sk.mirrorGuard ? 'On' : 'Off',
     'Lance & slam': percent(sk.lanceDmgMul * cw.slamMul),
+    'Cyber-Arm': cw.meleeArm === 'mantis' ? 'Mantis Blades' : cw.meleeArm === 'monowire' ? 'Monowire Whip' : 'Gauntlet',
     'Dash charges': dashMax,
     'Slide launch': percent(sk.launchMul * cw.slideMul),
     'Air dash fuel': percent(sk.dashFuel),
@@ -111,7 +112,7 @@ function statSheet(pack, stats, prog) {
   const base = pilotStats(pack, new Set());
   const damage = Object.keys(stats).find(k => k.endsWith(' damage') || k.endsWith('preview'));
   const groups = [
-    ['Shield capacity', 'Recharge', 'Recovery delay', damage, 'Takedown shield', 'Vault parry', 'Lance & slam'],
+    ['Shield capacity', 'Recharge', 'Recovery delay', damage, 'Takedown shield', 'Vault parry', 'Lance & slam', 'Cyber-Arm'],
     ['Run speed', 'Dash charges', 'Dash refill', 'Jetpack burn', 'Slide launch', 'Air dash fuel', 'Hook reach', 'Fling strength'],
     ['Scan speed', 'Scan range', 'Mining rate', 'Beam heat', 'Resource yield', 'Vent threshold', 'Cooling rate', 'Scan surge', 'Storm bonus', 'Pylon range'],
   ];
