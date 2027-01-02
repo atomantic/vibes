@@ -3,7 +3,7 @@
 import { clamp } from './util.js';
 import { MAP_VIEW, paintReliefCanvas } from './worldMap.js';
 import { prefersReducedMotion } from './bootUi.js';
-import { PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE } from './worldData.js';
+import { PHASE_RIFT_SITES, PHASE_SANCTUM_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, CRUCIBLE_SITE } from './worldData.js';
 
 export const MINIMAP_SIZE = 168;
 export const MINIMAP_MODES = Object.freeze(['recon', 'tactical', 'off']);
@@ -501,7 +501,7 @@ export class TacticalMinimap {
     }
 
     const {
-      player, yaw = 0, rover, speeder, shuttle, wingman, companion, colossus,
+      player, yaw = 0, rover, speeder, shuttle, wingman, companion, colossus, convoy, lootDrops,
       encounters, wardens, patrols, operationPerimeter, dispatchTarget,
       baseItems, worldEvent, pinnedTarget, now = 0,
     } = frame;
@@ -776,7 +776,32 @@ export class TacticalMinimap {
       const cv = CHOIR_VAULT_SITES[i];
       drawDiamond(cv.x, cv.z, 3.2, cv.color, '#ffe488', 1.2);
     }
+    for (let i = 0; i < PHASE_SANCTUM_SITES.length; i++) {
+      const ps = PHASE_SANCTUM_SITES[i];
+      drawDiamond(ps.x, ps.z, 3.3, ps.color, '#ffffff', 1.2);
+    }
     drawDiamond(CRUCIBLE_SITE.x, CRUCIBLE_SITE.z, 3.8, CRUCIBLE_SITE.color, '#7ef6ff', 1.35);
+
+    // Roaming Armored Sentinel Cargo Convoy
+    if (convoy?.alive && convoy.pos) {
+      const hit = drawDiamond(convoy.pos.x, convoy.pos.z, 4.1, '#ffd452', '#ff4c6b', 1.5);
+      if (hit) {
+        g.beginPath();
+        g.arc(hit.px, hit.py, 5.5 + pulse * 3.0, 0, Math.PI * 2);
+        g.strokeStyle = 'rgba(255, 212, 82, 0.72)';
+        g.lineWidth = 1.3;
+        g.stroke();
+      }
+    }
+
+    // Active 3D Lootsplosion Pillars (Rare/Relic/Mythic drops)
+    if (lootDrops?.length) {
+      for (let i = 0; i < lootDrops.length; i++) {
+        const ld = lootDrops[i];
+        if (!ld?.active || !ld.pos) continue;
+        drawDot(ld.pos.x, ld.pos.z, ld.rarity?.id === 'mythic' ? 3.4 : 2.3, ld.rarity?.color || '#7ef6ff', '#141024', 1.0);
+      }
+    }
 
     // Active Spatial Field Dispatch marker
     if (dispatchTarget && Number.isFinite(dispatchTarget.x) && Number.isFinite(dispatchTarget.z)) {

@@ -250,25 +250,25 @@ mockLocalStorage();
   assert.equal(picked?.id, 'ordnance');
 }
 
-// --- 7. 16-Relic Stepped Kestrel Trophy Gallery ---
+// --- 7. 18-Relic Stepped Kestrel Trophy Gallery ---
 {
-  assert.equal(TROPHY_SPECS.length, 16);
+  assert.equal(TROPHY_SPECS.length, 18);
   const codex = new Codex({ persist: false, listen: false });
   codex.recordCrucibleRun(3);
   codex.fleet.completedCount = 3;
   const pedestal = new TrophyPedestal(new THREE.Scene());
   pedestal.sync(codex);
-  assert.equal(pedestal.slots.length, 16);
+  assert.equal(pedestal.slots.length, 18);
   assert.ok(pedestal.slots.find((s) => s.id === 'crucible')?.unlocked, '15th Crucible Crown relic lights up');
   assert.ok(pedestal.slots.find((s) => s.id === 'fleet')?.unlocked, '16th Admiral Astrolabe relic lights up');
 
   const front = pedestal.slots.filter((s) => s.lz < 0);
   const rear = pedestal.slots.filter((s) => s.lz > 0);
-  assert.equal(front.length, 8);
-  assert.equal(rear.length, 8);
+  assert.equal(front.length, 9);
+  assert.equal(rear.length, 9);
   for (const row of [front, rear]) {
     for (let i = 1; i < row.length; i++) {
-      assert.ok(Math.abs(row[i].lx - row[i - 1].lx) > 0.28, '16-relic sockets have zero physical overlap');
+      assert.ok(Math.abs(row[i].lx - row[i - 1].lx) > 0.28, '18-relic sockets have zero physical overlap');
     }
   }
 }

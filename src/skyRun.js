@@ -268,6 +268,14 @@ const TWIST_UI = {
         setGaugeText(value, tag, cache);
         setGaugeTransform(icon, `rotate(${Math.round((r.keystone || 0) * 45)}deg) scale(${(0.84 + (r.keystone || 0) * 0.34).toFixed(2)})`, cache);
       } } },
+  phaseShift: { startCue: 'phaseShiftSolar', cues: { perfect: cue('PHASE SYNC', 'phaseShiftVoid') },
+    gauge: { icon: '◈', label: 'PHASE', bg: '#1a1134cc', accent: '#d49bff', labelColor: '#fff5e0', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.phaseSync || 0) * 100);
+        const side = (r.phasePolarity || 1) > 0 ? 'SOLAR' : 'VOID';
+        setGaugeText(value, `${side} ${pct}%`, cache);
+        setGaugeTransform(icon, `rotate(${(r.phasePolarity || 1) > 0 ? 0 : 180}deg) scale(${(0.88 + (r.phaseSync || 0) * 0.3).toFixed(2)})`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2388,6 +2396,21 @@ const SILHOUETTES = {
     }
     drawFloorStreaks(c, 18, 3, pal.crystal, pal.streak, 2, () => [r.range(4, 12), 1.3]);
   },
+  splitMonoliths(c) {
+    const { ctx, r, pal, w: cw, h, side, ground, fill } = c;
+    for (let i = 0; i < 10; i++) {
+      const x = side(), top = r.range(h * .14, h * .48), bw = r.range(5, 9);
+      const solar = x > cw * .5;
+      fill(pal.rock, () => ctx.rect(x - bw * .38, top + 3, bw * .76, ground - top - 3));
+      fill(solar ? pal.cap : pal.crystal, () => ctx.rect(x - bw * .62, top, bw * 1.24, 2.8));
+      fill(solar ? pal.light : pal.crystal, () => {
+        ctx.moveTo(x, top - 7);
+        ctx.lineTo(x + 3.5, top);
+        ctx.lineTo(x - 3.5, top);
+      });
+    }
+    drawFloorStreaks(c, 18, 3, pal.cap, pal.crystal, 2, () => [r.range(4, 12), 1.3]);
+  },
   canyon(c) {
     const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
@@ -2989,6 +3012,26 @@ const TRACES = {
       ctx.lineTo(px, py + rad);
       ctx.lineTo(px - rad, py);
       ctx.closePath();
+      ctx.stroke();
+    }
+  },
+  phaseShift({ ctx, pal, pts, cx, h }) {
+    // Split vertical midline dividing Solar Gold and Void Amethyst rings
+    ctx.strokeStyle = hex(pal.streak) + '44';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx, 6);
+    ctx.lineTo(cx, h - 6);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.35;
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const solar = px >= cx;
+      ctx.strokeStyle = hex(solar ? pal.cap : pal.crystal) + 'cc';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.1, solar ? -Math.PI / 2 : Math.PI / 2, solar ? Math.PI / 2 : Math.PI * 1.5);
       ctx.stroke();
     }
   },

@@ -14,7 +14,7 @@ const STORAGE_KEY = 'solistation-base-v1';
 const MAX_ITEMS = 48;
 export const POWER_RANGE = 28;
 const TURRET_RANGE = 40;
-export const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab', 'silo', 'teleporter']);
+export const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab', 'silo', 'teleporter', 'geobay', 'scanner']);
 export const SILO_CAP = Object.freeze({ quartz: 60, sungold: 30 });
 
 // Auto-Harvester hotspot density multiplier (1.0× baseline -> up to 2.5× near
@@ -353,6 +353,29 @@ function _buildTechTemplate(kind) {
     animParts.push({
       layer: 1, matKey: 'glow', ghostWire: true, geometry: portalGeo,
       pos: [0, 2.0, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'geobay') {
+    // No Man's Sky-inspired Exocraft Geobay summoning platform & holo arch
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(3.1, 3.5, 0.32, 8), [0, 0.16, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(2.55, 2.75, 0.12, 8), [0, 0.36, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(0.45, 2.4, 0.45), [-2.55, 1.35, 0], [0, 0, -0.22]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(0.45, 2.4, 0.45), [2.55, 1.35, 0], [0, 0, 0.22]);
+    const haloGeo = new THREE.TorusGeometry(2.65, 0.09, 6, 28);
+    haloGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: haloGeo,
+      pos: [0, 0.56, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'scanner') {
+    // Planetary Signal Array dish pedestal + rotating harmonic radar dish
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(0.9, 1.25, 0.42, 8), [0, 0.21, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(0.26, 0.42, 2.6, 8), [0, 1.65, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.OctahedronGeometry(0.32, 0), [0, 3.35, 0]);
+    const dishGeo = new THREE.TorusGeometry(1.15, 0.085, 6, 24);
+    dishGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: dishGeo,
+      pos: [0, 3.1, 0], rot: [0.65, 0, 0], scale: [1, 1, 1], anim: 'spin',
     });
   } else {
     // Portable Jump-Pad
@@ -1030,6 +1053,8 @@ export class BaseBuilder {
           else if (o.kind === 'reactor') this._scratchEuler.y = t * 1.8;
           else if (o.kind === 'relay') this._scratchEuler.z = t * (o.powered ? 3.2 : 0.7);
           else if (o.kind === 'teleporter') this._scratchEuler.z = t * (o.powered ? 2.4 : 1.1);
+          else if (o.kind === 'geobay') this._scratchEuler.z = t * (o.powered ? 2.2 : 0.9);
+          else if (o.kind === 'scanner') this._scratchEuler.y = t * (o.powered ? 2.6 : 0.8);
           else if (o.kind === 'pad') this._scratchScale.setScalar(0.95 + Math.sin(t * 2.5) * 0.05);
           else if (o.kind === 'miner') {
             const ready = (o.timer ?? 0) >= 18;
@@ -1177,7 +1202,8 @@ export class BaseBuilder {
         const playerNear = Boolean(refPos && Math.hypot(refPos.x - o.pos.x, refPos.z - o.pos.z) < 12);
         if (o.timer >= 18) {
           const hotspot = hotspotMultiplier(o.pos, { deposits, geysers });
-          const mult = (gear?.skillMods?.yieldMul || 1) * hotspot;
+          const scannerBoost = this.items.some((s) => s.kind === 'scanner' && s.powered && s.pos.distanceTo(o.pos) <= POWER_RANGE) ? 1.25 : 1;
+          const mult = (gear?.skillMods?.yieldMul || 1) * hotspot * scannerBoost;
           const want = Math.round(5 * mult);
           let harvestedDirect = false;
           if (playerNear && pack) {
@@ -1235,6 +1261,10 @@ export class BaseBuilder {
       } else if (o.kind === 'pad' && d < 5.0) {
         if (activeVeh) activeVeh.boostFuel = Math.min(1, (activeVeh.boostFuel ?? 1) + dt * 0.85);
         if (controls) controls.jetFuel = Math.min(1, (controls.jetFuel ?? 1) + dt * 0.65);
+      } else if (o.kind === 'geobay' && d < 7.5) {
+        if (activeVeh) activeVeh.boostFuel = Math.min(1, (activeVeh.boostFuel ?? 1) + dt * 1.3 * pMul);
+        if (gear) gear.shield = Math.min(gear.shieldMax, gear.shield + dt * 24 * pMul);
+        if (controls) controls.jetFuel = Math.min(1, (controls.jetFuel ?? 1) + dt * 0.85 * pMul);
       } else if (o.kind === 'jumppad' && this._padCool <= 0) {
         if (controls?.mode === 'walk' && d < 2.1 && Math.abs(refPos.y - o.pos.y) < 1.6) {
           this._padCool = 0.9;

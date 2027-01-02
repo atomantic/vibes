@@ -927,6 +927,24 @@ export const TECH_RECIPES = {
     color: 0xd49bff,
     snap: 'grid',
   },
+  geobay: {
+    id: 'geobay',
+    name: 'Exocraft Geobay',
+    category: 'tech',
+    note: 'Orbital digistruct pad that supercharges & repairs Rovers and Zephyr-9 speeders.',
+    cost: { ferrite: 30, beryl: 14, sungold: 10 },
+    color: 0x7ef6ff,
+    snap: 'grid',
+  },
+  scanner: {
+    id: 'scanner',
+    name: 'Planetary Signal Dish',
+    category: 'tech',
+    note: 'Powered harmonic array that boosts nearby Harvesters (+25%) & Loot Magnet reach.',
+    cost: { ferrite: 18, quartz: 16, sungold: 8 },
+    color: 0xffd452,
+    snap: 'center',
+  },
 };
 
 // --- EVA constants (re-exported by src/eva.js) ---
@@ -1222,6 +1240,59 @@ export const CHOIR_VAULT_EXCLUSIONS = CHOIR_VAULT_SITES.map((s) => ({
   sage: 16,
 }));
 
+// --- Split-Fiction-inspired Vertical Dual-Polarity Phase Sanctuaries on Serath ---
+export const PHASE_SANCTUM_SITES = Object.freeze([
+  {
+    id: 'sanctum-solar',
+    name: 'Solaris Spire Sanctum',
+    shortName: 'Solaris Spire',
+    desc: 'Eastern mesa dual-reality ascent tower alternating Solar and Void hard-light bridges.',
+    startPolarity: 'solar',
+    color: '#ffcf66',
+    hex: 0xffcf66,
+    accentHex: 0xd49bff,
+    x: 186,
+    z: -48,
+    reward: { sungold: 36, beryl: 24, core: 2 },
+  },
+  {
+    id: 'sanctum-void',
+    name: 'Umbral Cascade Sanctum',
+    shortName: 'Umbral Cascade',
+    desc: 'Western dusk rim vertical polarity tower suspended over Serath’s outer badlands.',
+    startPolarity: 'void',
+    color: '#d49bff',
+    hex: 0xd49bff,
+    accentHex: 0x7ef6ff,
+    x: -196,
+    z: -124,
+    reward: { beryl: 34, quartz: 26, core: 2 },
+  },
+  {
+    id: 'sanctum-equinox',
+    name: 'Equinox Crown Sanctum',
+    shortName: 'Equinox Crown',
+    desc: 'Northern horizon monolith crest testing mid-air Solar/Void polarity switching.',
+    startPolarity: 'solar',
+    color: '#7fffe0',
+    hex: 0x7fffe0,
+    accentHex: 0xffcf66,
+    x: -128,
+    z: -292,
+    reward: { sungold: 42, beryl: 28, core: 3 },
+  },
+]);
+
+const PHASE_SANCTUM_EXCLUSIONS = PHASE_SANCTUM_SITES.map((s) => ({
+  name: s.id,
+  x: s.x,
+  z: s.z,
+  r: 13.5,
+  mesa: 26,
+  scatter: 0,
+  sage: 16,
+}));
+
 // --- First-Choir Crucible Endless Arena on Serath's Southern Basin ---
 export const CRUCIBLE_SITE = Object.freeze({
   id: 'choir-crucible',
@@ -1244,6 +1315,7 @@ export const FRONTIER_EXCLUSIONS = [
   ...SKY_RAIL_PYLON_EXCLUSIONS,
   ...SKY_ISLAND_EXCLUSIONS,
   ...CHOIR_VAULT_EXCLUSIONS,
+  ...PHASE_SANCTUM_EXCLUSIONS,
   { name: CRUCIBLE_SITE.id, x: CRUCIBLE_SITE.x, z: CRUCIBLE_SITE.z, r: CRUCIBLE_SITE.r, mesa: 30, scatter: 0, sage: 22 },
 ];
 

@@ -91,8 +91,8 @@ const { SYSTEM_BY_ID } = await import('../src/worldData.js');
 
 // --- 2. Living Frontier Base Tech: Door, Multi-Hop Relay, Resource Silo & Warp Gate ---
 {
-  assert.equal(Object.keys(TECH_RECIPES).length, 16, '16 base recipes defined');
-  assert.equal(BUILD_ORDER.length, 16, 'BuildMode exposes all 16 base recipes');
+  assert.equal(Object.keys(TECH_RECIPES).length, 18, '18 base recipes defined');
+  assert.equal(BUILD_ORDER.length, 18, 'BuildMode exposes all 18 base recipes');
   for (const kind of ['door', 'relay', 'silo', 'teleporter']) {
     assert.ok(TECH_RECIPES[kind], `TECH_RECIPES.${kind} exists`);
     assert.ok(BUILD_ORDER.includes(kind), `BUILD_ORDER includes ${kind}`);
@@ -329,7 +329,7 @@ const { SYSTEM_BY_ID } = await import('../src/worldData.js');
 // --- 6. Bonded Meadow Glimmer Companion & 12th Kestrel Trophy Relic ---
 {
   assert.equal(COMPANION_VARIANTS.length, 3);
-  assert.equal(TROPHY_SPECS.length, 16, '16 Kestrel Expedition Relics including Glimmer Crest, Titan Crest, Dreadnought Core, Crucible Crown & Admiral Astrolabe');
+  assert.equal(TROPHY_SPECS.length, 18, '18 Kestrel Expedition Relics including Glimmer Crest, Titan Crest, Dreadnought Core, Crucible Crown, Admiral Astrolabe, Convoy Crest & Equinox Prism');
   assert.ok(TROPHY_SPECS.some((s) => s.id === 'glimmerBond' && s.name === 'Glimmer Crest'));
 
   const codex = new Codex({ persist: false, listen: false });
@@ -348,7 +348,7 @@ const { SYSTEM_BY_ID } = await import('../src/worldData.js');
   const glimmerSlot = pedestal.slots.find((s) => s.id === 'glimmerBond');
   assert.ok(glimmerSlot && glimmerSlot.unlocked, 'Glimmer Crest trophy lights up on Kestrel Pedestal');
   for (const s of pedestal.slots) {
-    assert.ok(Math.abs(s.lx) <= 1.11, `trophy slot ${s.id} stays cleanly inside 2.45 m plinth (${s.lx})`);
+    assert.ok(Math.abs(s.lx) <= 1.2, `trophy slot ${s.id} stays cleanly inside 2.65 m plinth (${s.lx})`);
   }
 
   // Simulate companion terrain following, deposit sensing, patrol alert & Harmonic Luck petting

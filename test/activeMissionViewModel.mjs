@@ -229,11 +229,11 @@ function fakeEl() {
     assert.match(ui.helpBody.innerHTML, /choose Solis-IV \(Serath\) and jump/);
     assert.doesNotMatch(ui.helpBody.innerHTML, /Serath System/);
 
-    // Post-finale accurately labels all 21 Crew Logs & Field Archives
+    // Post-finale accurately labels all 23 Crew Logs & Field Archives
     const doneState = { ...state, allDone: true };
     ui.renderHelp(doneState, { codex, op: null, survey: null });
     const expectedLogs = Object.keys(CREW_LOGS).length;
-    assert.equal(expectedLogs, 21);
+    assert.equal(expectedLogs, 23);
     assert.match(ui.helpBody.innerHTML, new RegExp(`0/${expectedLogs} Crew Logs &amp; Field Archives`));
     assert.doesNotMatch(ui.helpBody.innerHTML, /Black-Box entries/);
   } finally {

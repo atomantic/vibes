@@ -9,7 +9,7 @@ import {
 
 export const BUILD_ORDER = [
   'foundation', 'wall', 'door', 'ramp', 'roof', 'hab',
-  'turret', 'reactor', 'relay', 'silo', 'teleporter', 'pad',
+  'turret', 'reactor', 'relay', 'silo', 'teleporter', 'pad', 'geobay', 'scanner',
   'pylon', 'miner', 'jumppad', 'beacon',
 ];
 
