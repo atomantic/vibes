@@ -209,8 +209,9 @@ src/ship.js       Ibis-7 shuttle: hollow hull, live cockpit, wings, spotlight
 src/ships.js      starship fleet catalog, class ratings, livery themes & gameplay modifiers
 src/shipHull.js   baked rigid shuttle airframe surface columns for walking under and landing on wings
 src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack & color presets
-src/pilot.js      branching skill inspector, pilot statistics and level-up feedback with pilot.css
+src/pilot.js      branching skill inspector, Exo-Suit Cyberware Bay, pilot statistics and level-up feedback with pilot.css
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
+src/cyberware.js  Cyberpunk-inspired 3-slot Exo-Suit Cyberware Implant Bay (Neural, Subdermal & Leg actuators)
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
 src/breach.js     Kiroshi Visor Quickhack / Harmonic Breach Cyberdeck and Suit RAM protocols
 src/wingman.js    PIP-1 active field wingman drone (Overwatch, Aegis Pulse & Tractor Harvest protocols)
@@ -281,6 +282,7 @@ src/shipDetail.js class-specific hull, engine and instrument details
 src/bellwether.js flagship, relay shields and railgun, with moths in lanternMoths.js
 src/galaxyMap.js  Serath orrery, star systems and routes
 src/deepSpace.js  disposable survey fields, relics, asteroids and mines
+src/deepSpaceAnomalies.js  procedural Derelict Orbital Freighters, Astral Choir Jellyfish & Singularity Wormhole Gates in deep space
 src/sectorCombat.js  deep-space interceptors, rail-drones and Shielded Sector Frigates
 src/orbitalSky.js procedural planetary vistas for survey flights
 src/fieldSurvey.js local sample, relic approach and one-time cargo claim

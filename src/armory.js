@@ -6,44 +6,54 @@ import { BLASTER_DAMAGE } from './inventory.js';
 
 export const FRAMES = [
   {
-    id: 'rook', name: 'Rook', type: 'Pulse carbine', tier: 'Field', element: 'solar', color: '#ffb559',
+    id: 'rook', name: 'Rook', type: 'Pulse carbine', tier: 'Field', foundry: 'KESTREL PRECISION', element: 'solar', color: '#ffb559',
     source: 'Open the blaster locker.', perk: 'Accurate automatic fire. The coolest single shot.',
     gap: 0.18, pellets: 1, power: 1, heat: 0.055, speed: 120, kick: 1, pitch: 1,
   },
   {
-    id: 'finch', name: 'Finch', type: 'Scattergun', tier: 'Field', element: 'solar', color: '#ff7977',
+    id: 'finch', name: 'Finch', type: 'Scattergun', tier: 'Field', foundry: 'AEGIS TACTICAL', element: 'solar', color: '#ff7977',
     source: 'Open the blaster locker.', perk: 'Seven pellets converge up close. Pull a Warden in with the hook.',
     gap: 0.48, pellets: 7, power: 0.4, heat: 0.165, speed: 105, kick: 1.6, pitch: 0.66,
   },
   {
-    id: 'ibis', name: 'Ibis', type: 'Rail rifle', tier: 'Rare', element: 'arc', color: '#8eeaff',
+    id: 'ibis', name: 'Ibis', type: 'Rail rifle', tier: 'Rare', foundry: 'KESTREL PRECISION', element: 'arc', color: '#8eeaff',
     source: 'Defeat a Warden.', perk: 'A high-velocity arc slug punches through the first hostile into a second. Bonus vs charging foes.',
     gap: 0.53, pellets: 1, power: 2.5, heat: 0.14, speed: 260, kick: 1.35, pitch: 1.14,
   },
   {
-    id: 'kestrel', name: 'Kestrel', type: 'Cryo burst SMG', tier: 'Rare', element: 'cryo', color: '#7ce8ff',
+    id: 'kestrel', name: 'Kestrel', type: 'Cryo burst SMG', tier: 'Rare', foundry: 'AEGIS TACTICAL', element: 'cryo', color: '#7ce8ff',
     source: 'Defeat a Warden.', perk: 'Three cryo rounds slow foes by 45%. Shatter with an eye hit or slam for +50% damage.',
     gap: 0.24, pellets: 3, power: 0.55, heat: 0.085, speed: 155, kick: 0.72, pitch: 1.42,
   },
   {
-    id: 'helion', name: 'Helion', type: 'Solar plasma mortar', tier: 'Rare', element: 'solar', color: '#ff8a3d',
+    id: 'helion', name: 'Helion', type: 'Solar plasma mortar', tier: 'Rare', foundry: 'HELIOS FOUNDRY', element: 'solar', color: '#ff8a3d',
     source: 'Defeat the Sovereign Overlord.', perk: 'Volatile solar shell explodes in a 6.5 m blast, igniting every foe in range.',
     gap: 0.62, pellets: 1, power: 2.1, heat: 0.19, speed: 78, kick: 1.75, pitch: 0.58, splash: 6.5,
   },
   {
-    id: 'shrike', name: 'Shrike', type: 'Twin repeater', tier: 'Relic', element: 'void', color: '#d49bff',
+    id: 'shrike', name: 'Shrike', type: 'Twin repeater', tier: 'Relic', foundry: 'AEGIS TACTICAL', element: 'void', color: '#d49bff',
     source: 'Defeat the Sovereign Overlord.', perk: 'Paired bolts from twin barrels. Eye hits bleed off heat.',
     gap: 0.10, pellets: 2, power: 0.4, heat: 0.065, speed: 145, kick: 0.55, pitch: 1.32,
   },
   {
-    id: 'afterglow', name: 'Afterglow', type: 'Starburst bow', tier: 'Relic', element: 'solar', color: '#ffe271',
+    id: 'afterglow', name: 'Afterglow', type: 'Starburst bow', tier: 'Relic', foundry: 'CHOIR RELIQUARY', element: 'solar', color: '#ffe271',
     source: 'Complete Last Light.', perk: 'One hit primes a hostile. The next detonates a shockwave through the pack.',
     gap: 0.35, pellets: 1, power: 1.85, heat: 0.11, speed: 88, kick: 1.15, pitch: 0.82,
   },
   {
-    id: 'vortex', name: 'Vortex', type: 'Void arc cannon', tier: 'Relic', element: 'void', color: '#c47dff',
+    id: 'vortex', name: 'Vortex', type: 'Void arc cannon', tier: 'Relic', foundry: 'CHOIR RELIQUARY', element: 'void', color: '#c47dff',
     source: 'Complete Last Light.', perk: 'Resonant void orb pulls nearby foes inward and primes them for Harmonic Shatter.',
     gap: 0.44, pellets: 1, power: 1.65, heat: 0.135, speed: 96, kick: 1.2, pitch: 0.76, pull: 8.0,
+  },
+  {
+    id: 'solaris', name: 'Solaris', type: 'Helios melt lance', tier: 'Mythic', foundry: 'HELIOS FOUNDRY', element: 'solar', color: '#ffcb47',
+    source: 'Harmonize a Phase Rift or investigate a Deep-Space Anomaly.', perk: 'Consecutive hits on the same target ramp Solar Melt up to +100% damage and ignite Scorch.',
+    gap: 0.14, pellets: 1, power: 0.85, heat: 0.068, speed: 195, kick: 0.62, pitch: 1.24, meltStep: 0.25,
+  },
+  {
+    id: 'tempest', name: 'Tempest', type: 'Tesla arc coil', tier: 'Mythic', foundry: 'CHOIR RELIQUARY', element: 'arc', color: '#64efff',
+    source: 'Clear a hostile Deep-Space sector or defeat the Sovereign Overlord.', perk: 'High-voltage arc bolts chain lightning to 2 nearby foes within 14 m for 65% damage.',
+    gap: 0.29, pellets: 1, power: 1.35, heat: 0.105, speed: 185, kick: 0.92, pitch: 1.08, arcChain: 2,
   },
 ];
 
@@ -112,6 +122,27 @@ export const MOD_CHIPS = [
     kickMul: 0.65,
     critBonus: 0.2,
   },
+  {
+    id: 'singularity_cell',
+    name: 'Singularity Matrix',
+    short: 'Crits pull 9 m · +12% Skill charge',
+    perk: 'Weakpoint criticals and takedowns implode foes within 9 m toward the strike and grant +12% Exo-Suit Action Skill charge.',
+    color: '#c47dff',
+    cost: { core: 2, beryl: 35 },
+    pullRadius: 9,
+    skillCharge: 12,
+  },
+  {
+    id: 'chain_amp',
+    name: 'Amped Overcharger',
+    short: 'Every 4th shot +85% · refunds heat',
+    perk: 'Every 4th shot fires an Amped Overcharge Bolt dealing +85% bonus damage and refunding 18% blaster heat on weakpoint hits.',
+    color: '#ffcb47',
+    cost: { sungold: 30, quartz: 30 },
+    ampEvery: 4,
+    ampMul: 1.85,
+    ampHeatRefund: 0.18,
+  },
 ];
 
 export const MOD_BY_ID = Object.fromEntries(MOD_CHIPS.map((m) => [m.id, m]));
@@ -144,6 +175,13 @@ export function readArmory(data) {
 export function frameRecovered(codex, id) {
   if (id === 'rook' || id === 'finch') return codex.gear.has('blaster');
   if (id === 'afterglow' || id === 'vortex') return Boolean(codex.dispatches?.has('last-light'));
+  if (id === 'solaris') {
+    return Boolean((codex.phaseRifts?.size || 0) > 0 || (codex.anomalies?.size || 0) > 0
+      || codex.milestones?.has('phaseRift') || codex.milestones?.has('anomalyHunter'));
+  }
+  if (id === 'tempest') {
+    return Boolean((codex.clearedSectors?.size || 0) > 0 || codex.milestones?.has('overlord'));
+  }
   // Each Warden drop carries two compatible frames. Keep either find from
   // earlier builds, even before the player's first vault-clear milestone.
   return Object.hasOwn(DROPS, id) && (codex.milestones.has(DROPS[id])

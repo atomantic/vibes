@@ -6,6 +6,8 @@ import { ITEMS } from './inventory.js';
 import { noise2, rng } from './util.js';
 import { orbitalSky } from './orbitalSky.js';
 import { SectorCombat } from './sectorCombat.js';
+import { DeepSpaceAnomaly, ANOMALY_SPECS } from './deepSpaceAnomalies.js';
+export { ANOMALY_SPECS };
 
 export const SURVEYS = {
   'vespera-prime': {
@@ -621,6 +623,7 @@ export class DeepSpace {
     for (const m of this.mines) this.asteroids.push(m.mesh);
     this.rings = buildSlipstreamRings(this.group, system, pos);
     this.combat = new SectorCombat(this.group, system, pos);
+    this.anomaly = new DeepSpaceAnomaly(this.group, system, { seed: look.seed });
     // The relic has a stand-off collision surface, but no ore and no lock.
     this.solids = [...this.asteroids, { position: pos, userData: { r: 27 } }];
     this.update(0, 0, HOME, HOME);
@@ -638,10 +641,13 @@ export class DeepSpace {
     }
   }
 
-  update(dt, t, eye, ship, { shuttle = null, camera = null, onRingPass = null } = {}) {
+  update(dt, t, eye, ship, { shuttle = null, camera = null, onRingPass = null, onJellyAttune = null, onWormholeSlingshot = null } = {}) {
     if (!this.active) return 0;
     this.sky.update(t, eye);
     this.moveRelic(dt, t, this.surveyed);
+    if (this.anomaly?.active) {
+      this.anomaly.update(dt, t, ship, { onJellyAttune, onWormholeSlingshot });
+    }
     for (const body of this.asteroids) {
       const v = body.userData.spin;
       body.rotation.x += v.x * dt;
@@ -690,7 +696,7 @@ export class DeepSpace {
     for (const asset of dispose) asset.dispose();
     this.group.clear();
     this.sky?.dispose();
-    this.system = this.target = this.sky = this.moveRelic = this.combat = null;
+    this.system = this.target = this.sky = this.moveRelic = this.combat = this.anomaly = null;
     this.asteroids = [];
     this.solids = [];
     this.mines = [];

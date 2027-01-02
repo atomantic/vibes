@@ -113,6 +113,9 @@ export const TWISTS = {
   polarity: { name: 'Polarity', kit: 'rifts', weight: .35, group: 'wind',
     tip: 'Lateral shear flips Solar/Void at every gate.',
     blurb: 'The phase lane alternates — Solar gates pull starboard and Void gates pull port, snapping the lateral shear cleanly at every crossing. Anticipate the flip or barrel-roll through it.' },
+  gravity: { name: 'Gravity Well', kit: 'wells', weight: .35, group: 'wind',
+    tip: 'Orbiting singularity pulls off-axis; skim near it to slingshot.',
+    blurb: 'An orbiting gravity well sweeps the canyon perimeter, bending the kite radially toward its core while rewarding close horizon skims with a +22% gravitational slingshot surge.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1931,6 +1934,17 @@ export const COURSES = [
     [0,0],
   ],
   look: { tint: 'hue-rotate(278deg) saturate(1.18) brightness(.86) contrast(1.12)', fog: 0x221036, canyon: { rock: 0x24163c, cap: 0xffcf66, dark: 0x0e081c, light: 0xf4e0ff, crystal: 0xd49bff, water: 0x170c2b, streak: 0xffcf66 } } },
+  // Event Horizon: an orbiting singularity canyon sprint at 80 m/s with 7.4 m
+  // rings — the moving gravity well pulls radially and rewards close horizon
+  // skims with a gravitational slingshot surge.
+  { name: 'Event Horizon', twist: 'gravity', speed: 80, radius: 7.4, spacing: 98, medals: targets(16.5, 20.8, 24.8), points: [
+    [0,0],
+    [7.2,2.6], [10.4,5.0], [5.8,6.2], [-2.8,5.4], [-9.4,2.2], [-10.8,-2.8],
+    [-6.2,-5.6], [1.6,-5.8], [8.8,-3.4], [11.0,1.4], [6.6,5.2], [-1.4,6.0],
+    [-8.6,3.4], [-10.4,-1.8], [-5.4,-5.2], [2.4,-5.0], [8.2,-1.6], [4.6,2.8],
+    [0,0],
+  ],
+  look: { tint: 'hue-rotate(256deg) saturate(1.26) brightness(.78) contrast(1.18)', fog: 0x160a2a, canyon: { rock: 0x1b1130, cap: 0xffd066, dark: 0x090514, light: 0xf4e4ff, crystal: 0x9b7cff, water: 0x120824, streak: 0xffd87a } } },
 ];
 
 // Slipstream: hugging the upcoming gate's centerline builds a wake (0..1) that
@@ -1944,6 +1958,30 @@ export const slipstreamAt = (s) => SLIPSTREAM.floor + (SLIPSTREAM.peak - SLIPSTR
 // spatial sinusoid) and Beat (clock-based gust).
 export const POLARITY = { shear: 7.4 };
 export const polarityAt = (gateIndex) => ({ x: (gateIndex % 2 === 0 ? 1 : -1) * POLARITY.shear, y: 0 });
+
+// Gravity Well: an orbiting singularity sweeps the canyon perimeter, pulling
+// the kite radially off-axis while rewarding close horizon skims with a +22%
+// gravitational slingshot boost.
+export const GRAVITY = { orbitX: 16, orbitY: 8.5, rate: 0.72, pull: 6.4, slingDist: 14, boost: 0.22 };
+export const gravityWellAt = (t, seed = 0) => ({
+  x: Math.cos(t * GRAVITY.rate + seed) * GRAVITY.orbitX,
+  y: Math.sin(t * GRAVITY.rate * 1.15 + seed * 0.7) * GRAVITY.orbitY,
+});
+export const gravityWindAt = (x, y, t, seed = 0) => {
+  const well = gravityWellAt(t, seed);
+  const dx = well.x - x;
+  const dy = well.y - y;
+  const dist = Math.hypot(dx, dy);
+  const mag = GRAVITY.pull * (1 - clamp(dist / 32, 0, 0.75));
+  const inv = 1 / Math.max(dist, 2);
+  return { x: dx * inv * mag, y: dy * inv * mag * 0.72 };
+};
+export const gravityRideAt = (x, y, t, seed = 0) => {
+  const well = gravityWellAt(t, seed);
+  const dist = Math.hypot(well.x - x, well.y - y);
+  if (dist >= GRAVITY.slingDist) return 1;
+  return 1 + GRAVITY.boost * (1 - dist / GRAVITY.slingDist);
+};
 
 // One palette per course, read from each course's own `look`, so a palette can
 // never slide onto a neighbouring course when courses are reordered.
@@ -2127,6 +2165,11 @@ const TWIST_BEHAVIOR = {
   // Polarity: gate-indexed alternating Solar (+X) / Void (-X) lateral phase shear.
   polarity: {
     wind: f => polarityAt(f.next),
+  },
+  // Gravity Well: orbiting singularity pulls radially and slingshots speed on close skims.
+  gravity: {
+    wind: f => gravityWindAt(f.x, f.y, f.elapsed, f.seed),
+    ride: f => gravityRideAt(f.x, f.y, f.elapsed, f.seed),
   },
 };
 const NOOP_MOD = {};

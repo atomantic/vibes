@@ -30,6 +30,7 @@ let landmarkPoint, surveyTrail, Router, nextStop, worthDriving, gap, NEEDS, ABOA
 let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
 let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
 let unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
+let CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equippedCyberwareIds;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
@@ -215,7 +216,7 @@ function disturbFauna(origin, radius, intensity = 1) {
 }
 let roverTurretCool = 0, roverRamCool = 0;
 let duskMix = 0; // the Leviathan brings the dusk with her: 0 the player's sun, 1 hers
-let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0, phaseFx = 0, empPhasePulse = 0;
+let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0, phaseFx = 0, empPhasePulse = 0, singularityFx = 0;
 let reflexT = 0, hitstopT = 0, slideRamCool = 0, baseStormSurgeT = 0;
 let encounterHudEl = null, lastSquallBody = false, lastStormBody = false, lastWarpingBody = false;
 const triggerHitstop = (dur = 0.038) => {
@@ -1349,7 +1350,7 @@ function triggerVisorBreach(target = visorScanner?.target) {
       } else {
         ui.showStyle('SHORT CIRCUIT', ev.reaction ? `${ev.reaction.toUpperCase()} CHAIN` : 'ARC DISRUPT', 'cyan');
       }
-      actionSkills?.addCharge(14);
+      actionSkills?.addCharge(14 + (gear?.cyberMods?.breachSkillRefund || 0));
       bountyBoard?.record('breach', 1);
     },
   });
@@ -1994,7 +1995,7 @@ function ensureMinimap() {
 
 const galaxyMapLoader = createModuleLoader(
   () => galaxyMap,
-  () => Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS }]) => {
+  () => Promise.all([import('./galaxyMap.js'), import('./deepSpace.js')]).then(([{ GalaxyMap }, { SURVEYS, ANOMALY_SPECS }]) => {
     galaxyMap = new GalaxyMap(document.getElementById('galaxyCanvas'), {
       onSelect: () => ui.renderGalaxyInspector(galaxyMap),
       onWarp: (sel) => engageGalaxyJump(sel),
@@ -2002,7 +2003,9 @@ const galaxyMapLoader = createModuleLoader(
     galaxyMap.visitedSystems = codex.visitedSystems;
     galaxyMap.fieldSurveys = codex.fieldSurveys;
     galaxyMap.clearedSectors = codex.clearedSectors;
+    galaxyMap.anomalies = codex.anomalies;
     galaxyMap.surveys = SURVEYS;
+    galaxyMap.anomalySpecs = ANOMALY_SPECS;
     ui.renderGalaxyInspector(galaxyMap);
     galaxyMap.render(0.016, { shipPos: shuttle?.group?.position });
     return galaxyMap;
@@ -2346,6 +2349,24 @@ const orbitalLoader = createModuleLoader(
           sound?.play('asteroidHit', { gain: 0.72, pitch: 0.92 + Math.random() * 0.16 });
           gamepad?.rumble(0.25, 0.4, 75);
           kitHud?.hitMark?.(false);
+        } else if (ev === 'freighterPodCrack') {
+          sound?.play('freighterPodCrack', { gain: 0.92 });
+          gamepad?.rumble(0.55, 0.78, 175);
+          shake = Math.max(shake, 0.16);
+          screenFlash = Math.max(screenFlash, 0.34);
+          ui.showStyle('CARGO POD BREACHED', data?.remaining > 0 ? `${data.remaining} POD${data.remaining === 1 ? '' : 'S'} REMAINING` : 'ALL PODS SALVAGED!', 'amber');
+        } else if (ev === 'anomalyComplete') {
+          const sys = data?.system;
+          const spec = data?.spec;
+          if (sys && spec && codex.recordAnomaly(sys.id)) {
+            for (const [item, qty] of Object.entries(spec.reward || {})) {
+              const took = pack?.add(item, qty) ?? 0;
+              if (took > 0) kitHud?.gain?.(item, took);
+            }
+            sound?.play('milestone', { gain: 0.95 });
+            ui.showToast(`ANOMALY LOGGED · ${spec.name.toUpperCase()}`, spec.lore, 'cyan');
+            refreshProgress();
+          }
         } else if (ev === 'asteroidCrack') {
           sound?.play('asteroidCrack', { gain: 0.95 });
           bountyBoard?.record('asteroidCrack', 1);
@@ -2475,6 +2496,28 @@ const orbitalLoader = createModuleLoader(
           },
         });
       }
+      for (const pod of eva.pods) {
+        addItem({
+          id: `evaPod:${pod.id}`,
+          pos: () => pod.world,
+          radius: 1.8, maxDist: 7.5, modes: ['eva'],
+          enabled: () => !pod.collected,
+          label: `SALVAGE ${pod.name.toUpperCase()}`, action: 'SALVAGE',
+          onInteract: () => {
+            if (!codex.recordEvaPod(pod.id)) return;
+            eva.setPodsCollected(codex.evaPods);
+            for (const [item, qty] of Object.entries(pod.reward || {})) {
+              const took = pack?.add(item, qty) ?? 0;
+              if (took > 0) kitHud?.gain?.(item, took);
+            }
+            sound.play('freighterPodCrack', { gain: 0.88 });
+            gamepad?.rumble(0.32, 0.56, 130);
+            ui.showToast('EVA SALVAGE RECOVERED', `${pod.name} extracted · ${codex.evaPods.size}/${eva.pods.length} hull caches recovered.`, 'cyan');
+            refreshProgress();
+          },
+        });
+      }
+      eva.setPodsCollected(codex.evaPods);
       addItem({
         id: 'signalBell',
         pos: () => bell.worldPos,
@@ -3564,6 +3607,7 @@ async function loadExpeditionModules() {
     SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible,
     Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
     unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
+    CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equippedCyberwareIds,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
@@ -3847,6 +3891,7 @@ function syncWorldFromCodex() {
   missions?.syncFromCodex();
   if (!expeditionReady) return;
   eva?.setDone(codex.hullNodes);
+  eva?.setPodsCollected?.(codex.evaPods);
   bell?.setRungs(codex.resonance);
   applyShipClass(settings.shipClass);
   refreshSuit();
@@ -3935,6 +3980,7 @@ function resetExpedition() {
   actionSkills?.select('supernova');
   phaseRifts?.reset();
   empPhasePulse = 0;
+  singularityFx = 0;
   if (baseBuild) baseBuild.clearAll();
   else if (!speedrunActive) storage.removeItem(BASE_SAVE_KEY);
   roverTurretCool = 0;
@@ -3962,6 +4008,7 @@ function resetExpedition() {
   skySong?.stop();
   if (duskMix > 0) { duskMix = 0; applySky(); }
   eva?.setDone(codex.hullNodes);
+  eva?.setPodsCollected?.(codex.evaPods);
   // Every surface landmark resets on a fresh expedition. The persistent ones
   // (the beacon, the spire, the lens and the Hollow Spire) drop their held
   // signal; the derived ones only drop their one-shot ring, glow and bursts —
@@ -4643,6 +4690,45 @@ function flySurvey(dt, t) {
       gamepad?.rumble(0.32, 0.55, 130);
       ui.showStyle('WORMHOLE SLIPSTREAM', 'FUEL FULL · +25 SHIELD · EMP −50%', 'cyan');
     },
+    onJellyAttune: (spec, info) => {
+      spaceCombat.shield = spaceCombat.maxShield;
+      spaceCombat.hull = spaceCombat.maxHull;
+      shuttle.refillPulse?.(1);
+      if (spaceMiner) spaceMiner._empCool = 0;
+      empPhasePulse = Math.max(empPhasePulse, 0.85);
+      sound?.play('astralJelly', { gain: 0.95 });
+      gamepad?.rumble(0.35, 0.62, 180);
+      ui.showStyle('ASTRAL HARMONY', 'SHIELD · HULL · PULSE · EMP RESTORED', 'cyan');
+      if (info?.first && info.system && codex.recordAnomaly(info.system.id)) {
+        for (const [item, qty] of Object.entries(spec.reward || {})) {
+          const took = pack?.add(item, qty) ?? 0;
+          if (took > 0) kitHud?.gain?.(item, took);
+        }
+        ui.showToast(`ANOMALY LOGGED · ${spec.name.toUpperCase()}`, spec.lore, 'cyan');
+        refreshProgress();
+      }
+    },
+    onWormholeSlingshot: (spec, info) => {
+      shuttle.boost();
+      shuttle.vel.addScaledVector(shuttle.forward, 210);
+      shuttle.refillPulse?.(1);
+      spaceCombat.shield = Math.min(spaceCombat.maxShield, spaceCombat.shield + 45);
+      singularityFx = 1.0;
+      empPhasePulse = Math.max(empPhasePulse, 0.9);
+      shake = Math.max(shake, 0.22);
+      screenFlash = Math.max(screenFlash, 0.42);
+      sound?.play('wormholeJump', { gain: 0.98 });
+      gamepad?.rumble(0.65, 0.9, 260);
+      ui.showStyle('SINGULARITY SLINGSHOT', '2.8× GRAVITY IMPULSE · +45 SHIELD', 'amber');
+      if (info?.first && info.system && codex.recordAnomaly(info.system.id)) {
+        for (const [item, qty] of Object.entries(spec.reward || {})) {
+          const took = pack?.add(item, qty) ?? 0;
+          if (took > 0) kitHud?.gain?.(item, took);
+        }
+        ui.showToast(`ANOMALY LOGGED · ${spec.name.toUpperCase()}`, spec.lore, 'cyan');
+        refreshProgress();
+      }
+    },
   });
   if (!dt || shuttle.warp) return;
   if (damage) spaceCombat.incoming(shuttle, null, damage);
@@ -5099,7 +5185,19 @@ function refreshProgress() {
 // Until then the open Field Pack and the walking pace still follow the codex.
 function refreshSuit() {
   if (!expeditionReady) return;
-  if (gear) { gear.refresh(); return; }
+  const cw = computeCyberwareMods?.(codex) || null;
+  if (controls && cw) {
+    controls.cyberDoubleJump = Boolean(cw.doubleJump);
+    controls.cyberJumpMul = cw.jumpMul || 1;
+    controls.cyberSlideMul = cw.slideMul || 1;
+    controls.cyberSpeedMul = cw.speedMul || 1;
+  }
+  if (breachDeck && cw) breachDeck.setCyberware(cw);
+  if (gear) {
+    gear.cyberMods = cw;
+    gear.refresh();
+    return;
+  }
   if (controls) controls.paceMul = computeSkillMods(codex).speedMul;
   kitHud?.refresh();
 }
@@ -5968,6 +6066,24 @@ async function buildExpeditionWorld() {
       sound?.playEffect('click', 0.35);
       ui.announceSkillChange('All skill points refunded');
     },
+    onCraftCyberware: (id) => {
+      if (!pack || !craftCyberware?.(pack, id)) return;
+      const spec = CYBERWARE_BY_ID?.[id];
+      if (equippedCyberwareIds?.(codex).length >= 3) codex.unlockMilestone('cyberVanguard');
+      sound?.play('cyberEquip', { gain: 0.9 });
+      gamepad?.rumble(0.36, 0.62, 135);
+      if (spec) ui.showToast('CYBERWARE FABRICATED', `${spec.name} · ${spec.short}`, 'cyan');
+      refreshProgress();
+    },
+    onEquipCyberware: (id) => {
+      if (!pack || !equipCyberware?.(pack, id)) return;
+      const spec = CYBERWARE_BY_ID?.[id];
+      if (equippedCyberwareIds?.(codex).length >= 3) codex.unlockMilestone('cyberVanguard');
+      sound?.play('cyberEquip', { gain: 0.82 });
+      gamepad?.rumble(0.24, 0.45, 90);
+      if (spec) ui.flash(`${spec.name} updated in Cyberware Bay`);
+      refreshProgress();
+    },
     onHangarOpen: () => preloadHangarShips(),
     getPack: () => pack,
     onCraftShipMod: (id) => {
@@ -6688,8 +6804,31 @@ async function buildExpeditionWorld() {
         const gain = Math.min(2, 5 - controls.parkourFlow);
         ui.showStyle('ECHO DASH', gain > 0 ? `+${gain} FLOW` : 'MAX FLOW', 'cyan');
       }
+      if ((gear?.cyberMods?.kerenzikovSec || 0) > 0 && (data.airborne || controls.adsActive)) {
+        reflexT = Math.max(reflexT, gear.cyberMods.kerenzikovSec);
+        singularityFx = Math.max(singularityFx, 0.65);
+        sound.play('kerenzikov', { gain: 0.85 });
+        ui.showStyle('KERENZIKOV', 'REFLEX DILATION · +25% CRIT', 'cyan');
+      }
+      if ((gear?.cyberMods?.camoSec || 0) > 0) {
+        gear.camoTimer = gear.cyberMods.camoSec;
+        sound.play('phaseCloak', { gain: 0.75 });
+        ui.showStyle('PHASE CLOAK', '+45% SHIELD REGEN · STEALTH', 'cyan');
+      }
       sound.play('exoDash', { gain: 0.72, pitch: data.airborne ? 1.12 : 1 });
       gamepad?.rumble(0.28, 0.55, 95);
+    } else if (ev === 'doubleJump') {
+      exoFx?.triggerDoubleJump(data.pos);
+      sound.play('doubleJump', { gain: 0.78 });
+      gamepad?.rumble(0.28, 0.48, 95);
+      ui.showStyle('AIR KICK', 'THRUSTER DOUBLE-JUMP', 'cyan');
+    } else if (ev === 'evaSurge') {
+      sound.play('evaSurge', { gain: 0.82 });
+      gamepad?.rumble(0.32, 0.52, 110);
+      ui.showStyle('RCS SURGE', 'EVA THRUSTER BURST', 'cyan');
+    } else if (ev === 'evaReel') {
+      sound.play('evaReel', { gain: 0.7 });
+      gamepad?.rumble(0.18, 0.3, 75);
     } else if (ev === 'slideStart') {
       sound.play('exoSlide', { gain: 0.58 });
       gamepad?.rumble(0.22, 0.35, 90);
@@ -9210,6 +9349,7 @@ function stepSimulation(dt, fadeDt, t) {
     : Math.max(reflexT > 0 ? clamp(reflexT / 0.45, 0, 1) : 0, actionSkills?.chronoStrength ?? 0);
   reflexFx = damp(reflexFx, wantReflexFx, 10, dt);
   empPhasePulse = Math.max(0, empPhasePulse - dt * 1.45);
+  singularityFx = Math.max(0, singularityFx - dt * 1.15);
   const wantPhaseFx = reducedMotion || ui.photoMode ? 0
     : Math.max(phaseRifts?.phaseFx ?? 0, actionSkills?.well ? 0.48 : 0, empPhasePulse);
   phaseFx = damp(phaseFx, wantPhaseFx, 7.5, dt);
@@ -9227,6 +9367,7 @@ function stepSimulation(dt, fadeDt, t) {
   if (post.uniforms.uOverclock) post.uniforms.uOverclock.value = overclockFx;
   if (post.uniforms.uReflex) post.uniforms.uReflex.value = reflexFx;
   if (post.uniforms.uPhase) post.uniforms.uPhase.value = phaseFx;
+  if (post.uniforms.uSingularity) post.uniforms.uSingularity.value = reducedMotion || ui.photoMode ? 0 : singularityFx;
   post.uniforms.uVisor.value = visorFx;
   post.uniforms.uFlash.value = Math.min(1, Math.max(screenFlash, (weather?.flash ?? 0) * (outside?.group.visible && inOpen() ? 0.85 : 0)));
   post.uniforms.uDamage.value = damagePulse;

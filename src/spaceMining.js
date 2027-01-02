@@ -206,6 +206,34 @@ export class SpaceMiner {
       }
     }
 
+    const pods = this.space?.anomaly?.pods;
+    if (pods?.length) {
+      for (const p of pods) {
+        if (!p.alive) continue;
+        this._v.subVectors(p.pos, origin);
+        const dist = this._v.length();
+        if (dist < 10 || dist > TARGET_RANGE) continue;
+        const dot = this._v.dot(forward) / dist;
+        if (dot < 0.955) continue;
+        const score = (1 - dot) * 1200 + dist * 0.22 - 28;
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            pod: p,
+            isPod: true,
+            isRaider: false,
+            isCrystal: false,
+            pos: p.pos,
+            leadPos: p.pos,
+            dist,
+            name: p.name,
+            hp: p.hp,
+            maxHp: p.maxHp,
+          };
+        }
+      }
+    }
+
     const list = this.space?.asteroids;
     if (!list) return best;
     for (const a of list) {
@@ -244,26 +272,33 @@ export class SpaceMiner {
 
   get empCooldown() { return this._empCool; }
   get empReady() { return this._empCool <= 0; }
-  get empRatio() { return Math.max(0, Math.min(1, 1 - this._empCool / EMP_COOLDOWN)); }
+  get empRatio() {
+    const cd = EMP_COOLDOWN * (this.shipSpec?.mods?.empCdMul ?? 1);
+    return Math.max(0, Math.min(1, 1 - this._empCool / cd));
+  }
 
   refundEmp(fraction = 0.5) {
     if (this._empCool <= 0) return;
-    this._empCool = Math.max(0, this._empCool - EMP_COOLDOWN * Math.max(0, Math.min(1, fraction)));
+    const cd = EMP_COOLDOWN * (this.shipSpec?.mods?.empCdMul ?? 1);
+    this._empCool = Math.max(0, this._empCool - cd * Math.max(0, Math.min(1, fraction)));
   }
 
-  // Starship Heavy Ordinance: Harmonic EMP Nova (165 m radius).
+  // Starship Heavy Ordinance: Harmonic EMP Nova (165 m base radius, boosted by Hyper-Rail Accelerator).
   // Strips 60% of Sector Frigate & Relay shields, jams Raiders for 4 s, clears
   // incoming enemy plasma bolts, and detonates nearby deep-space proximity mines.
   triggerEmp(shuttle, { combat = null, deepSpace = null } = {}) {
     if (!shuttle || this._empCool > 0) return { ok: false, reason: 'cooldown', cooldown: this._empCool };
     const origin = shuttle.group.position.clone();
-    this._empCool = EMP_COOLDOWN;
-    this._empWave = { age: 0, dur: 0.95, pos: origin };
+    const sm = this.shipSpec?.mods || {};
+    const empRadius = EMP_RADIUS * (sm.empRadiusMul ?? 1);
+    const empCd = EMP_COOLDOWN * (sm.empCdMul ?? 1);
+    this._empCool = empCd;
+    this._empWave = { age: 0, dur: 0.95, pos: origin, radius: empRadius };
     this.empSphere.position.copy(origin);
     this.empSphere.scale.setScalar(4);
     this.empSphere.visible = true;
     this.empMat.opacity = 0.85;
-    this._spawnRing(origin, EMP_RADIUS * 0.55, 0x7ef6ff);
+    this._spawnRing(origin, empRadius * 0.55, 0x7ef6ff);
 
     const activeCombat = combat || this.combat;
     let affected = 0;
@@ -275,7 +310,7 @@ export class SpaceMiner {
       const units = activeCombat.targets ?? activeCombat.units ?? activeCombat.raiders ?? [];
       for (const u of units) {
         if (!u || !u.alive || !u.pos) continue;
-        if (u.pos.distanceTo(origin) > EMP_RADIUS) continue;
+        if (u.pos.distanceTo(origin) > empRadius) continue;
         if ((u.shield ?? 0) > 0) {
           const strip = Math.max(1, Math.ceil(u.shield * 0.6));
           u.shield = Math.max(0, u.shield - strip);
@@ -284,13 +319,14 @@ export class SpaceMiner {
         }
         if ('fireCool' in u) u.fireCool = Math.max(u.fireCool || 0, 4.0);
         if ('cryoT' in u) u.cryoT = Math.max(u.cryoT || 0, 4.0);
-        activeCombat.hitRaider?.(u, u.isRelay ? 3 : 2, { shieldDmgMul: 2.0 });
+        const bossMul = (u.isBoss || u.isFlagship || u.isRelay) ? (sm.bossDmgMul ?? 1) : 1;
+        activeCombat.hitRaider?.(u, (u.isRelay ? 3 : 2) * bossMul, { shieldDmgMul: 2.0 });
         this._spawnShards(u.pos, 0x7ef6ff, 10, false, 1.0);
         affected++;
       }
       if (Array.isArray(activeCombat._bolts)) {
         for (const b of activeCombat._bolts) {
-          if (b.life > 0 && b.pos.distanceTo(origin) <= EMP_RADIUS) {
+          if (b.life > 0 && b.pos.distanceTo(origin) <= empRadius) {
             b.life = 0;
             boltsCleared++;
           }
@@ -301,9 +337,16 @@ export class SpaceMiner {
     if (deepSpace?.active && Array.isArray(deepSpace.mines)) {
       for (const m of deepSpace.mines) {
         if (!m?.mesh?.visible) continue;
-        if (m.mesh.position.distanceTo(origin) <= EMP_RADIUS) {
+        if (m.mesh.position.distanceTo(origin) <= empRadius) {
           this._crackAsteroid(m.mesh, { shuttle });
           minesCleared++;
+        }
+      }
+    }
+    if (deepSpace?.active && deepSpace.anomaly?.pods?.length) {
+      for (const pod of deepSpace.anomaly.pods) {
+        if (pod.alive && pod.pos.distanceTo(origin) <= empRadius) {
+          this._hitFreighterPod(deepSpace.anomaly, pod, 3);
         }
       }
     }
@@ -311,6 +354,34 @@ export class SpaceMiner {
     const res = { ok: true, pos: origin, affected, shieldsStripped, boltsCleared, minesCleared };
     this.onEvent?.('shipEmp', res);
     return res;
+  }
+
+  _hitFreighterPod(anomaly, pod, dmg) {
+    if (!anomaly || !pod || !pod.alive) return false;
+    const ok = anomaly.hitPod(pod, dmg, {
+      onPodCrack: (p, info) => {
+        this._spawnShards(p.pos, 0xffd266, 20, true, 1.4);
+        this._spawnRing(p.pos, 18, 0xffd266);
+        const yieldMul = this.shipSpec?.mods?.yieldMul ?? 1;
+        const deposited = {};
+        for (const [item, qty] of Object.entries(info.reward || {})) {
+          const scaled = Math.max(1, Math.round(qty * yieldMul));
+          const took = this.pack ? this.pack.add(item, scaled) : scaled;
+          if (took > 0) deposited[item] = took;
+        }
+        const crackShield = this.shipSpec?.mods?.crackShield ?? 0;
+        const shipCombat = this.combat?.ownerCombat || this.combat;
+        if (crackShield > 0 && shipCombat && shipCombat.shield < shipCombat.maxShield) {
+          shipCombat.shield = Math.min(shipCombat.maxShield, shipCombat.shield + crackShield);
+        }
+        this.onHarvest?.(deposited, p);
+        this.onEvent?.('freighterPodCrack', { pod: p, deposited, remaining: info.remaining, total: info.total });
+      },
+      onComplete: (spec, sys) => {
+        this.onEvent?.('anomalyComplete', { spec, system: sys, kind: 'freighter' });
+      },
+    });
+    return ok;
   }
 
   // Active Phase-Beam Thermal Vent: pressing R while warm (>=35% heat) or
@@ -510,6 +581,12 @@ export class SpaceMiner {
         if (took > 0) deposited[item] = (deposited[item] || 0) + took;
       }
     }
+    // Grav-Salvage Array restores Deflector Shield on every asteroid fracture
+    const crackShield = this.shipSpec?.mods?.crackShield ?? 0;
+    const shipCombat = this.combat?.ownerCombat || this.combat;
+    if (crackShield > 0 && shipCombat && shipCombat.shield < shipCombat.maxShield) {
+      shipCombat.shield = Math.min(shipCombat.maxShield, shipCombat.shield + crackShield);
+    }
     this.onHarvest?.(deposited, a);
     this.onEvent?.('asteroidCrack', { asteroid: a, ore, deposited, viaBeam: bonusYield > 1, volatile: isVolatile });
 
@@ -627,12 +704,16 @@ export class SpaceMiner {
           if (this._beamTick >= 0.16) {
             this._beamTick = 0;
             if (this.target.isRaider && this.target.raider?.alive) {
-              this.combat.hitRaider(this.target.raider, Math.max(1, dmgMul), {
+              const bossMul = (this.target.raider.isBoss || this.target.raider.isFlagship || this.target.raider.isRelay) ? (sm.bossDmgMul ?? 1) : 1;
+              this.combat.hitRaider(this.target.raider, Math.max(1, dmgMul * bossMul), {
                 shieldDmgMul: sm.shieldDmgMul ?? 1,
                 cryoSec: sm.cryoSec ?? 0,
                 hitShield: sm.hitShield ?? 0,
               });
               this._spawnShards(this._beamEnd, ocActive ? 0xd49bff : 0xffe48f, 6, false, 0.7);
+            } else if (this.target.isPod && this.target.pod?.alive && this.space?.anomaly) {
+              this._spawnShards(this._beamEnd, 0xffd266, 6, false, 0.75);
+              this._hitFreighterPod(this.space.anomaly, this.target.pod, 0.75 * dmgMul);
             } else if (this.target.asteroid && !this.target.asteroid.userData.cracked) {
               const a = this.target.asteroid;
               const col = a.userData.ore ? a.userData.ore.color : 0xffe48f;
@@ -662,7 +743,7 @@ export class SpaceMiner {
       this._empWave.age += dt;
       const u = Math.min(1, this._empWave.age / this._empWave.dur);
       const ease = 1 - Math.pow(1 - u, 2.4);
-      this.empSphere.scale.setScalar(4 + ease * EMP_RADIUS * 0.72);
+      this.empSphere.scale.setScalar(4 + ease * (this._empWave.radius || EMP_RADIUS) * 0.72);
       this.empSphere.rotation.y += dt * 1.4;
       this.empMat.opacity = (1 - u) * (1 - u) * 0.85;
       if (u >= 1) {
@@ -717,17 +798,25 @@ export class SpaceMiner {
           const { hitR, hitA, hitDist } = this._nearestProjectileHit(
             b.pos, b.dir, step, 1.25, 1.15, raiders, asteroids,
           );
+          const anomaly = this.space?.anomaly;
+          const podHit = !hitR && !hitA && anomaly?.pods?.length ? anomaly.rayHitPod(b.pos, b.dir, step, 1.25) : null;
           if (hitR) {
             b.pos.addScaledVector(b.dir, hitDist);
             b.life = 0;
             const aliveBefore = hitR.alive;
-            this.combat.hitRaider(hitR, b.dmg ?? 1, {
+            const bossMul = (hitR.isBoss || hitR.isFlagship || hitR.isRelay) ? (this.shipSpec?.mods?.bossDmgMul ?? 1) : 1;
+            this.combat.hitRaider(hitR, (b.dmg ?? 1) * bossMul, {
               shieldDmgMul: b.shieldDmgMul ?? 1,
               cryoSec: b.cryoSec ?? 0,
               hitShield: b.hitShield ?? 0,
             });
             this._spawnShards(b.pos, b.cryoSec > 0 ? 0x7ce8ff : 0xff5e78, hitR.alive ? 10 : 22, !hitR.alive && aliveBefore, hitR.alive ? 0.85 : 1.4);
             if (!hitR.alive && aliveBefore) this._spawnRing(hitR.pos, 14, 0xffc94d);
+          } else if (podHit) {
+            b.pos.addScaledVector(b.dir, podHit.dist);
+            b.life = 0;
+            this._spawnShards(b.pos, 0xffd266, 8, false, 0.9);
+            this._hitFreighterPod(anomaly, podHit.pod, b.dmg ?? 1);
           } else if (hitA) {
             b.pos.addScaledVector(b.dir, hitDist);
             b.life = 0;

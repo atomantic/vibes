@@ -46,6 +46,7 @@ pack.grant('blaster');
 codex.unlockMilestone('vaultbreaker');
 codex.unlockMilestone('overlord');
 codex.dispatches.add('last-light');
+codex.phaseRifts.add('rift-solar');
 
 for (const f of FRAMES) {
   assert.equal(frameUnlocked(codex, f.id), true, `${f.id} unlocks properly`);

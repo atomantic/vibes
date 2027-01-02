@@ -3352,8 +3352,13 @@ export class UI {
       const route = sel.route;
       const relic = !isSys && gal.surveys?.[it.id];
       const resolved = relic && gal.fieldSurveys.has(it.id);
+      const anomalySpec = !isSys && gal.anomalySpecs?.[it.id];
+      const anomalyDone = Boolean(anomalySpec && gal.anomalies?.has(it.id));
       const signalHtml = sig ? `<div class="gal-signal-box ${sig.kind === 'surge' ? 'surge' : ''}">⚡ ${sig.label}<br/>${sig.detail}</div>` : '';
       const surveyHtml = relic ? `<div class="gal-route-box"><b>${resolved ? '✓ ' : ''}${relic.name}</b><br/>${resolved ? relic.observation : 'Mine a crystal vein and approach the relic within 85 m.'}</div>` : '';
+      const anomalyHtml = anomalySpec
+        ? `<div class="gal-route-box"><b>${anomalyDone ? '✓ ' : '✦ '}${anomalySpec.name}</b> (${anomalySpec.kind === 'freighter' ? 'DERELICT WRECK' : anomalySpec.kind === 'jelly' ? 'ASTRAL MEGAFAUNA' : 'SINGULARITY GATE'})<br/>${anomalySpec.lore}</div>`
+        : '';
       const meta = isSys
         ? [
           ['CLASS', it.kind],
@@ -3381,6 +3386,7 @@ export class UI {
         <div class="gal-meta">${meta.map(([k, v]) => `<div class="gal-kv"><small>${k}</small><b>${v}</b></div>`).join('')}</div>
         ${signalHtml}
         ${surveyHtml}
+        ${anomalyHtml}
         ${routeHtml}
         <div class="gal-tags">${(it.resources || []).map((r) => `<span class="gal-tag">${r}</span>`).join('')}</div>
         <p class="gal-desc">${it.desc}</p>

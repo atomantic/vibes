@@ -2417,6 +2417,22 @@ function blasterCue(c) {
       addNoiseSnap(c, { len: .29, gain: .51, drive: 2, color: 'white', f0: 4600, f1: 820, q: 1.8, attack: .002 });
       addNoiseSnap(c, { at: .015, len: .68, gain: 1.38, f0: 820, f1: 6400, q: 2.25, drive: 3, attack: .07 });
       break;
+    case 'solaris':
+      // Helios melt lance: crisp golden crystalline beam chirp + radiant harmonic tail.
+      addSubKick(c, { len: .18, gain: .32, f0: 150, f1: 42, drive: 2 });
+      addFmPlasma(c, { len: .19, gain: .25, carF0: 1180, carF1: 620, modDepth: 340, filtF0: 4200, filtF1: 1100, filtQ: 1.8, drive: 3 });
+      addBend(c, { at: .006, len: .28, bend: .045, gain: .18, from: 2150, via: 1620, to: 1180, type: 'sine' });
+      addNoiseSnap(c, { len: .16, gain: .42, color: 'white', f0: 5100, f1: 1800, q: 1.4, attack: .002 });
+      break;
+    case 'tempest':
+      // Tesla arc coil: stereo high-voltage crackle + resonant induction buzz.
+      addSubKick(c, { len: .28, gain: .42, f0: 118, f1: 29, drive: 3 });
+      for (const side of [-1, 1]) {
+        const arcPort = panEmitter(c, side * .45);
+        addBend(arcPort, { at: side < 0 ? 0 : .018, len: .21, bend: .03, gain: .24, from: 3200 + 480 * side, via: 960, to: 210, type: 'sawtooth' });
+      }
+      addNoiseSnap(c, { len: .25, gain: .64, drive: 3, color: 'white', f0: 6200, f1: 920, q: 1.6, attack: .001 });
+      break;
     default:
       // Rook pulse carbine and legacy rover emitter.
       addSubKick(c, { len: .26, gain: .395, f0: 136, f1: 34, drive: 3 });
@@ -2983,6 +2999,82 @@ const FRONTIER_CUES = {
       [0.04, 0.24, 0.16, 880, 1174.66, 'sine'],
     ],
     hiss: [[0, 0.22, 0.3, 1600, 3600, 'bandpass', 2.0]],
+  },
+  tempestArc: {
+    tones: [
+      [0, 0.14, 0.26, 2240, 680, 'sawtooth'],
+      [0.03, 0.19, 0.22, 1680, 920, 'triangle'],
+    ],
+    hiss: [[0, 0.2, 0.42, 4800, 1200, 'bandpass', 2.2]],
+  },
+  cyberEquip: {
+    tones: [
+      [0, 0.12, 0.28, 160, 88, 'triangle'],
+      [0.06, 0.24, 0.22, 523.25, 783.99, 'sine'],
+      [0.14, 0.3, 0.2, 783.99, 1046.5, 'sine'],
+    ],
+    hiss: [[0, 0.15, 0.28, 2800, 900, 'bandpass', 1.9]],
+  },
+  kerenzikov: {
+    tones: [
+      [0, 0.48, 0.32, 320, 74, 'sine'],
+      [0.04, 0.42, 0.18, 1480, 620, 'triangle'],
+    ],
+    hiss: [[0, 0.38, 0.36, 3600, 420, 'bandpass', 1.4]],
+  },
+  phaseCloak: {
+    tones: [
+      [0, 0.32, 0.2, 740, 1480, 'sine'],
+      [0.05, 0.36, 0.16, 1110, 555, 'triangle'],
+    ],
+    hiss: [[0, 0.3, 0.34, 1800, 4600, 'bandpass', 2.3]],
+  },
+  doubleJump: {
+    tones: [
+      [0, 0.16, 0.28, 210, 490, 'triangle'],
+      [0.02, 0.2, 0.18, 490, 840, 'sine'],
+    ],
+    hiss: [[0, 0.18, 0.4, 1400, 3400, 'bandpass', 1.6]],
+  },
+  freighterPodCrack: {
+    tones: [
+      [0, 0.24, 0.34, 190, 54, 'sawtooth'],
+      [0.08, 0.32, 0.22, 659.25, 987.77, 'sine'],
+    ],
+    hiss: [[0, 0.3, 0.5, 2600, 540, 'bandpass', 1.3]],
+  },
+  astralJelly: {
+    tones: [
+      [0, 0.65, 0.24, 329.63, 493.88, 'sine'],
+      [0.09, 0.72, 0.22, 493.88, 739.99, 'sine'],
+      [0.18, 0.85, 0.18, 659.25, 987.77, 'triangle'],
+    ],
+  },
+  wormholeJump: {
+    tones: [
+      [0, 0.62, 0.38, 128, 46, 'sawtooth'],
+      [0.05, 0.56, 0.24, 380, 1240, 'triangle'],
+      [0.16, 0.72, 0.2, 880, 1760, 'sine'],
+    ],
+    hiss: [[0, 0.64, 0.62, 640, 4200, 'bandpass', 1.5]],
+  },
+  evaSurge: {
+    tones: [[0, 0.24, 0.22, 260, 520, 'triangle']],
+    hiss: [[0, 0.32, 0.48, 2200, 4800, 'bandpass', 1.7]],
+  },
+  evaReel: {
+    tones: [
+      [0, 0.1, 0.18, 620, 880, 'triangle'],
+      [0.08, 0.12, 0.16, 740, 1020, 'triangle'],
+    ],
+    hiss: [[0, 0.16, 0.22, 1800, 2600, 'bandpass', 2.4]],
+  },
+  gravityWell: {
+    tones: [
+      [0, 0.34, 0.28, 142, 84, 'sine'],
+      [0.04, 0.36, 0.18, 420, 640, 'triangle'],
+    ],
+    hiss: [[0, 0.28, 0.3, 900, 2400, 'bandpass', 1.8]],
   },
 };
 

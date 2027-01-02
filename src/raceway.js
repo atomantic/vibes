@@ -797,6 +797,19 @@ const KITS = {
       b.cyl(.18, .9, w * 1.8, 6, mat, x - side * w * .22, top + 1.8, z, { ink: false });
     });
   },
+  // Gravity Well: dark-obsidian lensing obelisks crowned with golden accretion
+  // hoops framing suspended violet singularity orbs along the canyon flanks.
+  wells(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 50], w: [2.0, 3.2], streak: SWAY,
+      floor: { n: 155, piece: drip(b, r, m, { w: [.44, .95], tip: [1.4, 3.8], dot: [.55, .3] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      b.cyl(w * .45, w * .85, w * 2.4, 6, m.dark, x, top - w * .8, z, { ink: false });
+      b.box(w * 2.2, .45, w * 2.2, m.cap, x - side * w * .25, top + 1.1, z, { rotZ: side * .42, rotY: i * .5, ink: false });
+      b.cyl(w * .42, w * .42, w * .85, 8, m.crystal, x - side * w * .25, top + 1.1, z, { ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.

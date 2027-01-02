@@ -206,6 +206,14 @@ const TWIST_UI = {
         setGaugeText(value, solar ? 'SOLAR →' : '← VOID', cache);
         setGaugeTransform(icon, `rotate(${solar ? 45 : -45}deg)`, cache);
       } } },
+  gravity: { startCue: 'gravityWell', cues: { perfect: cue('SLING', 'gravityWell') },
+    gauge: { icon: '◎', label: 'GRAVITY', bg: '#140826cc', accent: '#ffd066', labelColor: '#f4e4ff', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const boost = Math.round((r.ride - 1) * 100);
+        const dir = r.wind.x >= 0 ? (r.wind.y >= 0 ? '↗' : '↘') : (r.wind.y >= 0 ? '↖' : '↙');
+        setGaugeText(value, boost > 2 ? `SLING +${boost}%` : `PULL ${dir}`, cache);
+        setGaugeTransform(icon, `scale(${(1 + boost * 0.012).toFixed(2)})`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2134,6 +2142,23 @@ const SILHOUETTES = {
       fill(i % 2 ? pal.cap : pal.crystal, () => ctx.arc(x, y, 1.4, 0, tau));
     }
   },
+  wells(c) {
+    const { ctx, r, pal, w, h, ground, fill } = c;
+    drawMastRow(c, 9, [.14, .44], [10, 20], (x, top, s) => {
+      ctx.save();
+      ctx.strokeStyle = hex(pal.cap);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(x, top - 2.2, s * .34, s * .14, -.35, 0, tau);
+      ctx.stroke();
+      ctx.restore();
+      fill(pal.crystal, () => ctx.arc(x, top - 2.2, 2.2, 0, tau));
+    });
+    for (let i = 0; i < 18; i++) {
+      const x = r.range(0, w), y = ground + r.range(2, h - ground - 2);
+      fill(i % 2 ? pal.cap : pal.crystal, () => ctx.arc(x, y, 1.5, 0, tau));
+    }
+  },
   springs(c) {
     const { ctx, r, pal, w, h, ground, fill } = c;
     // A tight coil wrapped around each mast — a helix of thick bands —
@@ -2665,6 +2690,20 @@ const TRACES = {
       ctx.moveTo(solar ? px + 1.5 : px - 1.5, py - 2.2);
       ctx.lineTo(solar ? px + 3.8 : px - 3.8, py);
       ctx.lineTo(solar ? px + 1.5 : px - 1.5, py + 2.2);
+      ctx.stroke();
+    }
+  },
+  gravity({ ctx, pal, pts }) {
+    ctx.lineWidth = 1.35;
+    for (let i = 2; i < pts.length; i += 3) {
+      const [px, py] = pts[i];
+      ctx.strokeStyle = hex(pal.cap) + '99';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.4, 0, tau);
+      ctx.stroke();
+      ctx.strokeStyle = hex(pal.crystal) + 'cc';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.0, 0, tau);
       ctx.stroke();
     }
   },

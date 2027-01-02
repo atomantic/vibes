@@ -61,11 +61,21 @@ export class BreachDeck {
   constructor() {
     this.maxRam = BREACH_RAM_MAX;
     this.ram = BREACH_RAM_MAX;
+    this.ramRegenMul = 1;
     this.selectedIndex = 0;
     this.cooldown = 0;
     this.uploadFlash = 0;
     this.totalBreaches = 0;
     this._v = new THREE.Vector3();
+  }
+
+  setCyberware(mods) {
+    const nextMax = BREACH_RAM_MAX + (mods?.bonusRam || 0);
+    const delta = nextMax - this.maxRam;
+    this.maxRam = nextMax;
+    this.ramRegenMul = mods?.ramRegenMul || 1;
+    if (delta > 0) this.ram = Math.min(this.maxRam, this.ram + delta);
+    else this.ram = Math.min(this.maxRam, this.ram);
   }
 
   get selected() {
@@ -107,10 +117,10 @@ export class BreachDeck {
     if (dt <= 0) return;
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.uploadFlash > 0) this.uploadFlash = Math.max(0, this.uploadFlash - dt * 2.4);
-    const rate = BREACH_BASE_REGEN
+    const rate = (BREACH_BASE_REGEN
       + (overclock > 0 ? 7 : 0)
       + (flow >= 3 ? 4 : 0)
-      + (tractorBoost ? 4 : 0);
+      + (tractorBoost ? 4 : 0)) * (this.ramRegenMul || 1);
     this.ram = Math.min(this.maxRam, this.ram + rate * dt);
   }
 

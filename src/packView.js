@@ -268,7 +268,7 @@ function inspection(pack, frame) {
   let hint = frame.source;
   if (!hasGun && frameRecovered(codex, frame.id)) hint = 'Frame recovered. Find the blaster grip.';
   if (active) {
-    hint = `Field swap · <span class="keys-only">Hold [ or ] and press 1–8</span><span class="pad-only">Aim + ← / →</span><span class="kit-touch">Tap FRAME, then a weapon</span>`;
+    hint = `Field swap · <span class="keys-only">Hold [ or ] and press 1–0</span><span class="pad-only">Aim + ← / →</span><span class="kit-touch">Tap FRAME, then a weapon</span>`;
   } else if (owned) {
     hint = `Swap ${fitted.name} → ${frame.name}`;
   }
@@ -276,7 +276,7 @@ function inspection(pack, frame) {
       <div class="kit-blueprint">
         ${plateScenery()}
         <div class="kit-identity">
-          <small>${frame.tier} · ${frame.type}</small>
+          <small>${frame.tier} · ${frame.type}${frame.foundry ? ` · ${frame.foundry}` : ''}</small>
           <h3>${frame.name}</h3>
         </div>
         <span class="kit-element">${glyph(frame.element)}${frame.element}</span>
@@ -303,7 +303,7 @@ function armory(pack, selected) {
       : equipped ? `<em>${glyph('check')} Fitted</em>` : '';
     const modDot = mod ? `<i class="kit-mod-dot" style="--mod-swatch:${mod.color}" title="Mod: ${mod.name}" aria-hidden="true"></i>` : '';
     return `<button type="button" data-frame-id="${f.id}" aria-pressed="${f === frame}" tabindex="${f === frame ? 0 : -1}" style="--swatch:${f.color}">
-      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}${modDot}<kbd class="keys-only">${i + 1}</kbd></button>`;
+      ${frameArt(f.id)}<b>${f.name}</b><small>${f.type}</small>${badge}${modDot}<kbd class="keys-only">${(i + 1) % 10}</kbd></button>`;
   }).join('');
   return `<div class="kit-armory">
     <section class="kit-rack">

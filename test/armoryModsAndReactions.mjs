@@ -25,7 +25,7 @@ const { packPage } = await import('../src/packView.js');
 // --- 1. Mod Chip schema, crafting, multi-tab atomicity, persistence & backup validation
 {
   store.clear();
-  assert.equal(MOD_CHIPS.length, 6, 'six fabricable Mod Chips exist');
+  assert.equal(MOD_CHIPS.length, 8, 'eight fabricable Mod Chips exist');
   assert.equal(new Set(MOD_CHIPS.map((m) => m.id)).size, MOD_CHIPS.length, 'mod ids are unique');
   assert.deepEqual(readArmory({ mods: ['bogus', 'siphon', 'siphon'], fitted: { rook: 'siphon', finch: 'ricochet', nope: 'siphon' } }), {
     equipped: 'rook',

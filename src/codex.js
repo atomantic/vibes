@@ -2,6 +2,7 @@
 
 import { readArmory } from './armory.js';
 import { readShipArmory } from './ships.js';
+import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
 import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES } from './worldData.js';
@@ -183,6 +184,13 @@ export const CREW_LOGS = {
     title: 'The Dual-State Thresholds',
     body: 'Three octagonal Rift Portals anchor Serath’s eastern overlook, western basin, and northern canyon verge. Attuning a gate fractures local space into alternating Solar and Void shard-lines—flooding an attuned Exo-Suit with phase lift and supercharged resonance.',
   },
+  anomaly: {
+    id: 'anomaly',
+    author: 'Deep-Space Astrometrics Log',
+    role: 'Cluster-Wide Anomaly Telemetry · Stellar Vanguard',
+    title: 'Wrecks, Medusae & Horizon Wells',
+    body: 'Beyond Solis-IV, every star system harbors an older echo: split freighter hulks clinging to sealed cargo pods, bioluminescent astral jellyfish singing in harmonic fifths, and ancient Choir singularity gates that slingshot hulls between worlds.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -261,6 +269,8 @@ export const MILESTONES = {
   spire: { title: 'Resonant Choir Spire', desc: 'Resonated the triple-axis Choir Spire on the plains — the full chorus sings.' },
   phaseRift: { title: 'Phase Walker', desc: 'Harmonized a Split-Polarity Phase Rift trial across the Serath frontier.' },
   riftMaster: { title: 'Rift Harmonicist', desc: 'Harmonized all three Solar, Cryo, and Void Phase Rifts across Serath.' },
+  anomalyHunter: { title: 'Astral Pathfinder', desc: 'Investigated three Deep-Space Anomalies across the star cluster.' },
+  cyberVanguard: { title: 'Chromed Vanguard', desc: 'Installed Cyberware implants across all three Exo-Suit anatomical slots.' },
   cavity: { title: 'Piezo Cavity', desc: 'Listened at the deep-mantle piezo cavity beneath Kestrel basin — the twilight answered.' },
   lens: { title: 'Meridian Lens', desc: 'Aligned the Meridian Lens on the ridge and surveyed the frontier — every landmark answered the survey.' },
   windwatch: { title: 'Windwatch', desc: 'Logged the wind at the Signal Ridge weather vane — the ridge reads the drift that sweeps the plains.' },
@@ -299,7 +309,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods',
 ];
 
 export class Codex {
@@ -349,6 +359,7 @@ export class Codex {
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
     this.shipArmory = readShipArmory();
+    this.cyberware = readCyberware();
     this.wingmanMode = null;
     this.actionSkill = null;
     this.bounties = readBounties();
@@ -694,12 +705,17 @@ export class Codex {
     const { pack: storedPack, ...fields } = d;
     this._unknown = { ...fields, pack: {} };
     if (typeof d.expedition === 'string') this._expedition = d.expedition;
-    for (const k of ['visitedSystems', 'fieldSurveys', 'clearedSectors']) {
+    for (const k of ['visitedSystems', 'fieldSurveys', 'clearedSectors', 'anomalies']) {
       if (!Array.isArray(d[k])) continue;
       for (const id of d[k]) {
         if (typeof id !== 'string' || !Object.hasOwn(SYSTEM_BY_ID, id) || id === 'solis-iv') continue;
         this.visitedSystems.add(id);
         this[k].add(id);
+      }
+    }
+    if (Array.isArray(d.evaPods)) {
+      for (const id of d.evaPods) {
+        if (typeof id === 'string' && id.length > 0) this.evaPods.add(id);
       }
     }
     if (Array.isArray(d.zones)) d.zones.forEach((v) => this.zones.add(v));
@@ -760,6 +776,7 @@ export class Codex {
     if (d.wreckSalvaged) this.wreckSalvaged = true;
     this.armory = readArmory(d.armory);
     this.shipArmory = readShipArmory(d.shipArmory);
+    this.cyberware = readCyberware(d.cyberware);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
       this.wingmanMode = d.wingmanMode;
     }
@@ -804,6 +821,10 @@ export class Codex {
     if (this.shipArmory && (
       (Array.isArray(this.shipArmory.mods) && this.shipArmory.mods.length > 0)
       || (Array.isArray(this.shipArmory.equipped) && this.shipArmory.equipped.length > 0)
+    )) return true;
+    if (this.cyberware && (
+      (Array.isArray(this.cyberware.owned) && this.cyberware.owned.length > 0)
+      || (this.cyberware.equipped && Object.values(this.cyberware.equipped).some(Boolean))
     )) return true;
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
     if (this.actionSkill && this.actionSkill !== 'supernova') return true;
@@ -851,9 +872,12 @@ export class Codex {
       pack: { ...this._unknown.pack, ...this.pack },
       armory: this.armory,
       shipArmory: this.shipArmory,
+      cyberware: this.cyberware,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
       ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
       phaseRifts: [...this.phaseRifts],
+      anomalies: [...this.anomalies],
+      evaPods: [...this.evaPods],
       bounties: this.bounties,
       operations: this.operations,
       dispatches: [...this.dispatches],
@@ -1260,6 +1284,37 @@ export class Codex {
     return added;
   }
 
+  recordAnomaly(systemId) {
+    if (!systemId || systemId === 'solis-iv' || !Object.hasOwn(SYSTEM_BY_ID, systemId) || this.anomalies.has(systemId)) {
+      return false;
+    }
+    let added = false;
+    this.edit(() => {
+      if (this.anomalies.has(systemId)) return false;
+      this.visitedSystems.add(systemId);
+      this.anomalies.add(systemId);
+      added = true;
+    });
+    if (added) {
+      this.unlockLog('anomaly');
+      if (this.anomalies.size >= 3) this.unlockMilestone('anomalyHunter');
+      this.onChange();
+    }
+    return added;
+  }
+
+  recordEvaPod(podId) {
+    if (!podId || typeof podId !== 'string' || this.evaPods.has(podId)) return false;
+    let added = false;
+    this.edit(() => {
+      if (this.evaPods.has(podId)) return false;
+      this.evaPods.add(podId);
+      added = true;
+    });
+    if (added) this.onChange();
+    return added;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1285,7 +1340,7 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
 const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
@@ -1373,6 +1428,16 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
         || (Array.isArray(val.equipped) && val.equipped.every((v) => typeof v === 'string' && v.length > 0));
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validMods || !validEq) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "shipArmory" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'cyberware') {
+      const validOwned = val?.owned === undefined
+        || (Array.isArray(val.owned) && val.owned.every((v) => typeof v === 'string' && v.length > 0));
+      const validEq = val?.equipped === undefined
+        || (Boolean(val.equipped) && typeof val.equipped === 'object' && !Array.isArray(val.equipped)
+          && Object.entries(val.equipped).every(([sk, iv]) => CYBERWARE_SLOT_IDS.includes(sk) && (iv === null || (typeof iv === 'string' && iv.length > 0))));
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "cyberware" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'wingmanMode') {

@@ -107,6 +107,15 @@ export class Controls {
     this.zone = this.regionAt(this.pos.x, this.pos.z, this.pos.y)?.zone || 'outdoors';
     this.evaRoll = 0;
     this.evaThrust = 0;
+    this.evaSurgeTimer = 0;
+    this.evaSurgeCool = 0;
+    this.evaReeling = false;
+    // Cyberware mobility modifiers synced from Codex Cyberware Bay
+    this.cyberDoubleJump = false;
+    this.cyberJumpMul = 1;
+    this.cyberSlideMul = 1;
+    this.cyberSpeedMul = 1;
+    this._doubleJumpUsed = false;
     // Jetpack: hold Space (or JUMP) in the air. The owner allows it outdoors,
     // once the pack has been found, and sets what its upgrades are worth.
     this.jetAllowed = false;
@@ -143,6 +152,10 @@ export class Controls {
     this.fovKick = 0;
     this.eyeOffset = 0;
     this.landKick = 0;
+    this._doubleJumpUsed = false;
+    this.evaSurgeTimer = 0;
+    this.evaSurgeCool = 0;
+    this.evaReeling = false;
     this.exoRoll = 0;
     // Dying Light parkour: ledge mantle, auto-vault, wall-run, wall-kick & Flow chain.
     this.mantling = false;
@@ -478,6 +491,15 @@ export class Controls {
     this._resetExo();
     this.evaRoll = 0;
     this.evaThrust = 0;
+    this.evaSurgeTimer = 0;
+    this.evaSurgeCool = 0;
+    this.evaReeling = false;
+    // Cyberware mobility modifiers synced from Codex Cyberware Bay
+    this.cyberDoubleJump = false;
+    this.cyberJumpMul = 1;
+    this.cyberSlideMul = 1;
+    this.cyberSpeedMul = 1;
+    this._doubleJumpUsed = false;
     if (mode === 'gaze') { this.gazeYaw = 0; this.gazePitch = 0; this.gazeZoom = 1; }
     if (this.joy) { this.joy = null; this.onJoystick('hide'); }
     this.onStateChange();
@@ -567,6 +589,10 @@ export class Controls {
     this.fovKick = 0;
     this.eyeOffset = 0;
     this.landKick = 0;
+    this._doubleJumpUsed = false;
+    this.evaSurgeTimer = 0;
+    this.evaSurgeCool = 0;
+    this.evaReeling = false;
     this.exoRoll = 0;
     this.mantling = false;
     this.mantleTimer = 0;
@@ -1078,21 +1104,51 @@ export class Controls {
       if (this.pad) { f += this.pad.y; s += this.pad.x; }
       const u = ((k.has('Space') || this.touchClimb) ? 1 : 0) - ((k.has('ShiftLeft') || k.has('ShiftRight') || this.touchDescend) ? 1 : 0);
       this.jumpQueued = false;
+      if (this.evaSurgeCool > 0) this.evaSurgeCool = Math.max(0, this.evaSurgeCool - dt);
+      if (this.evaSurgeTimer > 0) this.evaSurgeTimer = Math.max(0, this.evaSurgeTimer - dt);
+      const evaDashKey = k.has('KeyZ');
+      const evaSurgeEdge = this.dashQueued || (evaDashKey && !this._prevDashKey);
+      this._prevDashKey = evaDashKey;
+      this.dashQueued = false;
+      if (evaSurgeEdge && this.evaSurgeCool <= 0 && this.evaSurgeTimer <= 0) {
+        this.evaSurgeTimer = 0.6;
+        this.evaSurgeCool = 2.4;
+        this.onExo?.('evaSurge', { pos: this.pos.clone() });
+      }
+      const surging = this.evaSurgeTimer > 0;
       const len = Math.hypot(f, s, u);
       if (len > 1) { f /= len; s /= len; }
       const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
-      const thrust = 6.5;
+      const thrust = surging ? 11.4 : 6.5;
       this.vel.x += (-sy * cp * f + cy * s) * thrust * dt;
       this.vel.y += (sp * f + u) * thrust * dt;
       this.vel.z += (-cy * cp * f - sy * s) * thrust * dt;
-      this.vel.multiplyScalar(Math.exp(-(len > 0.05 ? 0.35 : 1.3) * dt));
+      const reeling = Boolean(this.eva && k.has('KeyR'));
+      if (reeling && !this.evaReeling) this.onExo?.('evaReel', { pos: this.pos.clone() });
+      this.evaReeling = reeling;
+      if (reeling && this.eva?.hatchWorld) {
+        const rx = this.eva.hatchWorld.x - this.pos.x;
+        const ry = this.eva.hatchWorld.y - this.pos.y;
+        const rz = this.eva.hatchWorld.z - this.pos.z;
+        const rd = Math.hypot(rx, ry, rz);
+        if (rd > 2.2) {
+          const pull = Math.min(11.5, rd * 2.4) / rd;
+          this.vel.x = damp(this.vel.x, rx * pull, 4.5, dt);
+          this.vel.y = damp(this.vel.y, ry * pull, 4.5, dt);
+          this.vel.z = damp(this.vel.z, rz * pull, 4.5, dt);
+        }
+      } else {
+        this.vel.multiplyScalar(Math.exp(-(len > 0.05 ? 0.35 : 1.3) * dt));
+      }
+      const maxSpd = surging ? 15.8 : reeling ? 12.2 : 9;
       const speed = this.vel.length();
-      if (speed > 9) this.vel.multiplyScalar(9 / speed);
+      if (speed > maxSpd) this.vel.multiplyScalar(maxSpd / speed);
       if (this.eva) this.eva.resolve(this.pos, this.vel, dt);
       else this.pos.addScaledVector(this.vel, dt);
-      this.evaThrust = Math.min(1, len);
+      this.evaThrust = surging ? 1 : Math.min(1, len);
       this.evaRoll = damp(this.evaRoll || 0, -s * 0.07, 4, dt);
+      this.fovKick = damp(this.fovKick || 0, surging ? 5.5 : 0, 8, dt);
       this._tpBlend = damp(this._tpBlend, this.thirdPerson ? 1 : 0, 10, dt);
       if (this._tpBlend > 0.005) {
         const b = this._tpBlend;
@@ -1108,7 +1164,7 @@ export class Controls {
         cam.position.copy(this.pos);
       }
       cam.rotation.set(this.pitch, this.yaw, this.evaRoll, 'YXZ');
-      cam.fov = this.view;
+      cam.fov = this.view + (this.fovKick || 0);
       this.moving = false;
       this.zone = 'eva';
       cam.updateProjectionMatrix();
@@ -1130,7 +1186,7 @@ export class Controls {
       const hurrying = k.has('ShiftLeft') || k.has('ShiftRight') || this.hurry || Boolean(this.joy?.run);
       const flowMul = (this.parkourFlow || 0) > 0 ? 1 + (this.parkourFlow || 0) * 0.05 : 1;
       const lift = this.jetPower * (this.phaseLiftMul || 1);
-      const speed = this.pace * (this.jetFlight ? 2.7 * lift : this.paceMul * (this.chronoSpeedMul || 1) * flowMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
+      const speed = this.pace * (this.jetFlight ? 2.7 * lift : this.paceMul * (this.cyberSpeedMul || 1) * (this.chronoSpeedMul || 1) * flowMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
       const tx = (-sy * f + cy * s) * speed;
       const tz = (-cy * f - sy * s) * speed;
@@ -1381,7 +1437,7 @@ export class Controls {
             this.slideTimer = 0;
             this.slideDirX = dx;
             this.slideDirZ = dz;
-            this.slideSpeed = Math.max(curSpd + 3.8, 11.2 * exoPower);
+            this.slideSpeed = Math.max(curSpd + 3.8, 11.2 * exoPower * (this.cyberSlideMul || 1));
             this.fovKick = Math.max(this.fovKick, 4.5);
             this.onExo?.('slideStart', { pos: this.pos.clone(), dirX: dx, dirZ: dz });
           }
@@ -1482,15 +1538,16 @@ export class Controls {
       const beforeY = this.pos.y;
       const wasGrounded = this.grounded;
       let impactSpeed = 0;
+      const airJumpQueued = this.jumpQueued;
       if (this._takeJump(dt)) {
         if (this.sliding) {
           // Slide-Jump: convert slide speed into a boosted low-G forward leap
           this.sliding = false;
           this.touchSlideActive = false;
-          const launchSpd = (this.launchMul ?? 1) * Math.min(18.5 * exoPower, Math.max(Math.hypot(this.vel.x, this.vel.z) + 3.2, 12.5 * exoPower));
+          const launchSpd = (this.launchMul ?? 1) * (this.cyberSlideMul || 1) * Math.min(18.5 * exoPower, Math.max(Math.hypot(this.vel.x, this.vel.z) + 3.2, 12.5 * exoPower));
           this.vel.x = this.slideDirX * launchSpd;
           this.vel.z = this.slideDirZ * launchSpd;
-          this.vy = 6.2;
+          this.vy = 6.2 * (this.cyberJumpMul || 1);
           this.grounded = false;
           this.jetArm = 0.12;
           this.jetFlight = true;
@@ -1498,10 +1555,20 @@ export class Controls {
           this.onExo?.('slideJump', { pos: this.pos.clone(), speed: launchSpd });
           this.addParkourFlow('SLIDE JUMP');
         } else {
-          this.vy = 4.4;
+          this.vy = 4.4 * (this.cyberJumpMul || 1);
           this.grounded = false;
           this.jetArm = 0.2;
         }
+      } else if (!this.grounded && !this.slamming && !this.mantling && !(this.wallRunSide) && this.exoAllowed && this.cyberDoubleJump && !this._doubleJumpUsed && airJumpQueued) {
+        // Cyberpunk Fortified Thruster Ankles: crisp midair Double-Jump Air-Kick
+        this._doubleJumpUsed = true;
+        this._clearJump();
+        this.vy = Math.max(this.vy, 6.2 * (this.cyberJumpMul || 1));
+        this.jetArm = 0.14;
+        this.jetFlight = true;
+        this.fovKick = Math.max(this.fovKick, 5.5);
+        this.onExo?.('doubleJump', { pos: this.pos.clone() });
+        this.addParkourFlow('AIR KICK');
       }
       if (line) {
         // Reeling in: the line carries the weight, and a rock face in the way is climbed.
@@ -1537,6 +1604,7 @@ export class Controls {
           this.pos.y = floorY;
           this.vy = 0;
           this.grounded = true;
+          this._doubleJumpUsed = false;
           this.jetting = this.jetFlight = false;
           if (this.slamming) {
             const dropHeight = Math.max(2.2, this.slamStartY - floorY);
