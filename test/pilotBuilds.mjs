@@ -233,6 +233,7 @@ for (const tool of ['blaster', 'multitool']) {
   tick();
   assert.equal(gear.canVent, true);
   assert.equal(gear.thermalVent(), true);
+  gear._stepVent(0.95);
   assert.equal(gear.heat, 0);
 }
 learn(pilot, 'res_pulse', 'res_choir');

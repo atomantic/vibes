@@ -862,6 +862,7 @@ export class UI {
     this.fragBtn = this.$('fragBtn');
     this.frameBtn = this.$('frameBtn');
     this.ventBtn = this.$('ventBtn');
+    this.meleeBtn = this.$('meleeBtn');
     this.driftBtn = this.$('driftBtn');
     this.missileBtn = this.$('missileBtn');
     this.swapWeaponBtn = this.$('swapWeaponBtn');
@@ -889,6 +890,7 @@ export class UI {
     this._bindTap(this.fragBtn, () => handlers.onGrenade?.());
     this._bindTap(this.frameBtn, () => handlers.onCycleFrame?.());
     this._bindTap(this.ventBtn, () => handlers.onVent?.());
+    this._bindTap(this.meleeBtn, () => handlers.onMelee?.());
     this._bindTap(this.visorBtn, () => handlers.onVisor?.());
     this._bindTap(this.swapWeaponBtn, () => handlers.onSwapWeapon?.());
     this._bindTap(this.rollBtn, () => handlers.onRoll?.());
@@ -2105,6 +2107,7 @@ export class UI {
     if (this.fragBtn) this.fragBtn.hidden = true;
     if (this.frameBtn) this.frameBtn.hidden = true;
     if (this.ventBtn) this.ventBtn.hidden = true;
+    if (this.meleeBtn) this.meleeBtn.hidden = true;
     if (this.missileBtn) this.missileBtn.hidden = true;
     if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
     if (this.rollBtn) this.rollBtn.hidden = true;
@@ -2144,6 +2147,7 @@ export class UI {
     exo = false,
     airborne = false,
     canVent = false,
+    canMelee = false,
     visorReady = false,
     visorOn = false,
     tool = null,
@@ -2159,6 +2163,7 @@ export class UI {
     const mode = this._mode;
     const showExo = mode === 'walk' && Boolean(exo);
     const showVent = mode === 'walk' && Boolean(canVent);
+    const showMelee = mode === 'walk' && Boolean(canMelee);
     const showAir = mode === 'fly' && Boolean(shuttleAirborne);
     const showFire = (mode === 'walk' && Boolean(tool)) || mode === 'drive' || showAir;
     const fireLabel = mode === 'walk'
@@ -2181,6 +2186,9 @@ export class UI {
     });
     set('vent', showVent, (v) => {
       if (this.ventBtn) this.ventBtn.hidden = !v;
+    });
+    set('melee', showMelee, (v) => {
+      if (this.meleeBtn) this.meleeBtn.hidden = !v;
     });
     set('visor', mode === 'walk' && Boolean(visorReady), (v) => {
       if (this.visorBtn) this.visorBtn.hidden = !v;

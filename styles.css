@@ -1371,6 +1371,7 @@ kbd[hidden] { display: none; }
 .touch-pill.scan { border-color: var(--pink); color: var(--pink); }
 .touch-pill.visor { border-color: #7fffe0; color: #7fffe0; }
 .touch-pill.vent { border-color: #7fffe0; color: #7fffe0; }
+.touch-pill.melee { border-color: #ffd97a; color: #ffd97a; }
 .touch-pill.slam { border-color: var(--accent); color: var(--accent); }
 .touch-pill.bike { border-color: rgba(126, 246, 255, 0.85); color: #8ef4ff; }
 .touch-pill.build { border-color: rgba(155, 212, 232, 0.88); color: #c4ecff; }
@@ -2727,6 +2728,12 @@ body.racing #titleScreen { display:none; }
 .tool-slot:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-color: var(--cyan); }
 .tool-heat { position: absolute; left: 50%; bottom: 22px; width: 76px; height: 5px; margin-left: -38px; border-radius: 3px; overflow: hidden; background: rgba(14, 11, 26, 0.65); }
 .tool-heat i { display: block; height: 100%; background: var(--amber); transform-origin: left; }
+.tool-heat .vent-sweet { position: absolute; top: 0; bottom: 0; left: 35.56%; width: 28.89%; background: rgba(126, 246, 255, 0.48); border-left: 1px solid #7ef6ff; border-right: 1px solid #7ef6ff; pointer-events: none; }
+.tool-heat .vent-cursor { position: absolute; top: -1px; bottom: -1px; left: 0; width: 3px; margin-left: -1.5px; background: #ffffff; box-shadow: 0 0 6px #7ef6ff; pointer-events: none; }
+.tool-heat.venting { height: 7px; outline: 1px solid rgba(126, 246, 255, 0.72); box-shadow: 0 0 10px rgba(126, 246, 255, 0.55); }
+.tool-heat.venting.in-sweet { box-shadow: 0 0 14px rgba(127, 255, 224, 0.95); outline-color: #7fffe0; }
+.tool-heat.venting.in-sweet .vent-sweet { background: rgba(127, 255, 224, 0.82); }
+.tool-heat.venting.vent-missed .vent-sweet { opacity: 0.22; }
 .tool-heat.sweet { box-shadow: 0 0 8px rgba(255, 200, 96, 0.65); }
 .tool-heat.sweet i { background: #ffe07a; }
 .tool-heat.can-vent { box-shadow: 0 0 10px rgba(126, 246, 255, 0.72); outline: 1px solid rgba(126, 246, 255, 0.75); }

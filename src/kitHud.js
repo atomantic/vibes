@@ -74,6 +74,8 @@ export class KitHud {
     this.on = on;
     this.belt = $('toolbelt');
     this.heat = $('toolHeat');
+    this.ventSweet = this.heat?.querySelector?.('.vent-sweet') ?? null;
+    this.ventCursor = this.heat?.querySelector?.('.vent-cursor') ?? null;
     this.shieldEl = $('shield');
     this.gauge = buildGauge(this.shieldEl);
     this.gains = $('gains');
@@ -289,11 +291,26 @@ export class KitHud {
     set('recoil', frame && !s.visor ? Math.round((s.recoil ?? 0) * 8) : 0, (v) => this.pattern.style.setProperty('--spread', 1 + v * 0.04));
     const heat = s.ready && s.tool !== 'grapple' && s.heat > 0.01 ? Math.round(s.heat * 50) / 50 : 0;
     const oc = s.allowed && !s.paused && s.overclock > 0.01 ? Math.round(s.overclock * 50) / 50 : 0;
-    set('heat', heat || oc, (v) => { this.heat.hidden = !v; this.heat.firstElementChild.style.transform = `scaleX(${v})`; });
+    const venting = Boolean(s.ready && s.vent?.active);
+    const ventSweet = Boolean(venting && s.vent.inSweetSpot && !s.vent.missed);
+    const ventMissed = Boolean(venting && s.vent.missed);
+    const ventCursor = venting ? Math.round((s.vent.progress ?? 0) * 100) : -1;
+    set('heatVis', Boolean(heat || oc || venting), (v) => { this.heat.hidden = !v; });
+    set('heatFill', heat || oc, (v) => { this.heat.firstElementChild.style.transform = `scaleX(${v})`; });
     set('jam', s.jammed, (v) => this.heat.classList.toggle('jammed', v));
     set('sweet', Boolean(s.sweet), (v) => this.heat.classList.toggle('sweet', v));
     set('canVent', Boolean(s.canVent), (v) => this.heat.classList.toggle('can-vent', v));
     set('overclock', Boolean(oc), (v) => this.heat.classList.toggle('overclock', v));
+    set('venting', venting, (v) => {
+      this.heat.classList.toggle('venting', v);
+      if (this.ventSweet) this.ventSweet.hidden = !v;
+      if (this.ventCursor) this.ventCursor.hidden = !v;
+    });
+    set('ventSweet', ventSweet, (v) => this.heat.classList.toggle('in-sweet', v));
+    set('ventMissed', ventMissed, (v) => this.heat.classList.toggle('vent-missed', v));
+    set('ventCursor', ventCursor, (v) => {
+      if (this.ventCursor && v >= 0) this.ventCursor.style.left = `${v}%`;
+    });
     if (this.grenadePill) {
       const showFrag = Boolean(s.allowed && !s.paused && this.pack.has('blaster'));
       set('fragShow', showFrag, (v) => { this.grenadePill.hidden = !v; });
