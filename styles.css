@@ -190,6 +190,7 @@ body.photo-mode .weather-pill,
 body.photo-mode .hud-dismiss,
 body.photo-mode .coach,
 body.photo-mode .fps,
+body.photo-mode .hud-mode-toast,
 body.photo-mode .build-hud,
 body.photo-mode .encounter-hud,
 body.photo-mode .minimap-hud,
@@ -199,7 +200,74 @@ body.photo-mode .tap-ring {
   pointer-events: none !important;
 }
 /* The buttons in these hidden groups also leave the Tab order (opacity alone does not). */
-body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, .touch-cluster, .touch-utility, .toolbelt, .toast, .caption, .zone-banner, .boss-bar, .weather-pill, .style-feed, .title-card, .build-hud, .encounter-hud, .minimap-hud, .dmg-pop.world-pop, .tap-ring) {
+body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, .touch-cluster, .touch-utility, .toolbelt, .toast, .hud-mode-toast, .caption, .zone-banner, .boss-bar, .weather-pill, .style-feed, .title-card, .build-hud, .encounter-hud, .minimap-hud, .dmg-pop.world-pop, .tap-ring) {
+  visibility: hidden;
+}
+
+/* Visor turn inertia (.hud-lag) & 3-state HUD declutter modes */
+.hud-lag {
+  transform: translate3d(var(--hud-lag-x, 0px), var(--hud-lag-y, 0px), 0);
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-lag {
+    transform: none !important;
+    will-change: auto;
+  }
+}
+
+.hud-mode-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(22px, calc(16px + var(--sb, 0px)));
+  transform: translateX(-50%) translateY(6px);
+  z-index: var(--z-hud);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(14, 12, 26, 0.88);
+  border: 1px solid rgba(142, 244, 255, 0.38);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color: var(--text-strong);
+  font: 600 11px/1.2 var(--font-mono);
+  letter-spacing: 0.1em;
+  opacity: 0;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.hud-mode-toast[hidden] { display: none; }
+.hud-mode-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.hud-mode-toast strong { color: var(--cyan); letter-spacing: 0.14em; }
+.hud-mode-toast span { color: var(--muted); font-weight: 500; letter-spacing: 0.04em; }
+@media (prefers-reduced-motion: reduce) {
+  .hud-mode-toast { transition: opacity 120ms ease; transform: translateX(-50%); }
+  .hud-mode-toast.show { transform: translateX(-50%); }
+}
+
+body.hud-minimal:not(.menu-open):not(.modal-open):not(.title-open):not(.cinema) :is(.topbar, .compass, .mission-card, .goal-bar, .keys, .pad-pill, .weather-pill, .hint) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden;
+}
+body.hud-minimal:not(.menu-open):not(.modal-open):not(.title-open):not(.cinema) :is(.toolbelt, #shield, .suit-pulse):not(.hud-dynamic-show) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden;
+}
+
+body.hud-immersive:not(.menu-open):not(.modal-open):not(.title-open):not(.cinema) :is(
+  .topbar, .compass, .mission-card, .goal-bar, .toolbelt, .bottom-left-hud,
+  #shield, .suit-pulse, .keys, .pad-pill, .fps, .reticle, .interact-prompt,
+  .nav-markers, .flight-lock, .visor-bracket, .boss-bar, .encounter-hud, .minimap-hud,
+  .gains, .style-feed, .zone-banner, .touch-cluster, .touch-utility, .joystick
+) {
+  opacity: 0 !important;
+  pointer-events: none !important;
   visibility: hidden;
 }
 

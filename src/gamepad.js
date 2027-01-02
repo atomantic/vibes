@@ -87,7 +87,7 @@ const COMMON = {
   17: 'KeyN', // PS5 DualSense Touchpad click — Survey Map
   11: 'KeyV', // R3 — Toggle 1st / 3rd-Person Camera (on foot & EVA!)
   12: 'KeyJ', // d-pad up — Missions (upgraded to Field Pack KeyB outdoors)
-  13: 'KeyH', // d-pad down — Crystal Synth
+  13: 'Shift+KeyH', // d-pad down — Crystal Synth
   15: 'KeyP', // d-pad right — Photo mode
 };
 const BY_MODE = {
@@ -226,7 +226,15 @@ export class GamepadInput {
   _key(type, code) {
     // dispatched on the body, not the window, so capture-phase listeners on the
     // window run before bubble-phase ones exactly as they do for a real key
-    document.body.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
+    const shift = typeof code === 'string' && code.startsWith('Shift+');
+    const raw = shift ? code.slice(6) : code;
+    document.body.dispatchEvent(new KeyboardEvent(type, {
+      code: raw,
+      key: shift ? 'H' : raw,
+      shiftKey: shift,
+      bubbles: true,
+      cancelable: true,
+    }));
   }
 
   _releasePhotoCapture() {

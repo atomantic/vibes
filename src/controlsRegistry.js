@@ -579,21 +579,34 @@ export const CONTROL_ENTRIES = Object.freeze([
     id: 'tracker-synth',
     category: 'menus',
     action: 'Mission Tracker / Synth',
-    guideKeys: ['J', 'H'],
+    guideKeys: ['J', 'Shift+H'],
     menu: {
       action: 'Tracker · crystal synth',
-      keyboard: 'J · H',
+      keyboard: 'J · Shift+H',
       gamepad: () => '↑ indoors · ↓ on foot',
       touch: '◆ Goal · PAUSE menu',
     },
     help: {
-      keyboard: ['J / H', 'Mission Tracker / Crystal Harmonic Synth'],
+      keyboard: ['J / Shift+H', 'Mission Tracker / Crystal Harmonic Synth'],
       touch: ['◆ Goal', 'Open the Mission Card'],
     },
     hub: {
-      keyboard: { action: 'Mission Tracker / Synth', keys: ['J', '/', 'H'] },
+      keyboard: { action: 'Mission Tracker / Synth', keys: ['J', '/', 'Shift+H'] },
       controller: () => ({ action: 'Mission Tracker / Synth', value: '↑ indoors / ↓ on foot' }),
       touch: { action: 'Mission Tracker / Synth', value: '◆ Goal / PAUSE menu' },
+    },
+  },
+  {
+    id: 'hud-mode',
+    category: 'menus',
+    action: 'HUD Declutter Mode',
+    guideKeys: ['H'],
+    menu: null, // shared with photo-outside row to keep menu table compact
+    help: {
+      keyboard: ['H', 'Cycle HUD Mode (Full / Minimal / Immersive)'],
+    },
+    hub: {
+      keyboard: { action: 'HUD Declutter Mode', keys: ['H'] },
     },
   },
   {
@@ -602,8 +615,8 @@ export const CONTROL_ENTRIES = Object.freeze([
     action: 'Photo Mode / Outside View',
     guideKeys: ['P', 'O'],
     menu: {
-      action: 'Photo · outside view',
-      keyboard: 'P · O',
+      action: 'Photo · outside · HUD',
+      keyboard: 'P · O · H',
       gamepad: () => '→ · ← on Shearwater',
       touch: 'Pause menu · Command Hub',
     },

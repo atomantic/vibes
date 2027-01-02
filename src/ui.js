@@ -372,6 +372,7 @@ export class UI {
     this.codexTab = 'missions';
 
     this.missionCard = this.$('missionCard');
+    this.missionCard?.classList?.add('hud-lag');
     this.missionBtn = this.$('missionBtn');
     this.missionBadge = this.$('missionBadge');
     this.mcKicker = this.$('mcKicker');
@@ -928,7 +929,7 @@ export class UI {
         return;
       }
 
-      if (e.code === 'KeyH' && !e.repeat) {
+      if (e.code === 'KeyH' && e.shiftKey && !e.repeat) {
         this.toggleSynth();
         return;
       }
@@ -1058,7 +1059,9 @@ export class UI {
   }
 
   _notifyModal() {
-    this.handlers.onModalChange?.(this.hasOpenModal());
+    const open = this.hasOpenModal();
+    document.body.classList.toggle('modal-open', open);
+    this.handlers.onModalChange?.(open);
   }
 
   _buildSynthPads() {
@@ -3496,6 +3499,39 @@ export class UI {
   }
   flash(text) {
     this.notifications.flash(text, (worded, opts) => this.setHint(worded, opts));
+  }
+
+  setHudMode(mode = 'full') {
+    const normalized = mode === 'minimal' || mode === 'immersive' ? mode : 'full';
+    document.body.dataset.hudMode = normalized;
+    document.body.classList.toggle('hud-minimal', normalized === 'minimal');
+    document.body.classList.toggle('hud-immersive', normalized === 'immersive');
+  }
+
+  showHudModeToast(mode = 'full') {
+    const el = this.$('hudModeToast');
+    const labels = {
+      full: ['HUD · FULL', 'Standard visor & telemetry · H to cycle'],
+      minimal: ['HUD · MINIMAL', 'Contextual kit & combat only · H to cycle'],
+      immersive: ['HUD · IMMERSIVE', 'Visor chrome hidden · H to restore'],
+    };
+    const [title, sub] = labels[mode] || labels.full;
+    if (this.statusEl) this.statusEl.textContent = `${title}: ${sub}`;
+    if (!el) {
+      this.flash(`${title} — ${sub}`);
+      return;
+    }
+    el.innerHTML = `<strong>${title}</strong><span>${sub}</span>`;
+    el.hidden = false;
+    el.classList.add('show');
+    clearTimeout(this._hudModeToastTimer);
+    this._hudModeToastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      clearTimeout(this._hudModeToastHideTimer);
+      this._hudModeToastHideTimer = setTimeout(() => {
+        if (!el.classList.contains('show')) el.hidden = true;
+      }, 240);
+    }, 1800);
   }
 
   joystickEvent(kind, x, y, dx, dy, run = false) {

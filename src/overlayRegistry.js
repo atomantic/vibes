@@ -31,7 +31,7 @@ export const OVERLAY_SPECS = {
     selector: '.synth-actions button, #synthClose',
     closeBtn: CLOSE_BTN,
     initialFocus: () => null,
-    isCloseKey: (e) => e.code === 'KeyH' && !e.repeat,
+    isCloseKey: (e) => e.code === 'KeyH' && e.shiftKey && !e.repeat,
     allowShortcut: () => false,
   },
   finaleModal: {

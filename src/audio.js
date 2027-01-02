@@ -1892,6 +1892,42 @@ export class Sound {
     };
   }
 
+  // Subtle low-gain critical-shield visor pulse cue.
+  playVisorPulse({ critical = true, gain = 0.08 } = {}) {
+    if (this.disabled || !this.ctx || !this.unlocked || this.muted || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    if (now - (this._lastVisorPulse ?? -99) < 0.9) return;
+    this._lastVisorPulse = now;
+
+    const vol = Math.min(0.12, Math.max(0.01, gain));
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const f0 = critical ? 520 : 440;
+    const f1 = critical ? 370 : 330;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f1, now + 0.14);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = f0;
+    filter.Q.value = 1.6;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0004, now);
+    env.gain.linearRampToValueAtTime(vol, now + 0.014);
+    env.gain.exponentialRampToValueAtTime(0.0004, now + 0.17);
+
+    osc.connect(filter).connect(env).connect(this.mix.effects);
+    osc.start(now);
+    osc.stop(now + 0.19);
+    osc.onended = () => {
+      for (const nd of [osc, filter, env]) {
+        try { nd.disconnect(); } catch { /* ignore */ }
+      }
+    };
+  }
+
   playFootstep(surface = 'deck', kind = 'step', { hurry = false, impact = 4.4 } = {}) {
     if (this.disabled || !this.ctx || !this.unlocked || this.muted || this.ctx.state !== 'running') return;
     const bank = this._getFootstepBank(surface, kind);
