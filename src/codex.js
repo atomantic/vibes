@@ -5,10 +5,15 @@ import { readOrdnance } from './ordnance.js';
 import { readExocraftMods } from './exocraftMods.js';
 import { readShipArmory } from './ships.js';
 import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
+import { readRelics, RELIC_SLOT_IDS } from './relics.js';
 import { readLoadouts, LOADOUT_SLOT_IDS } from './loadouts.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
-import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES } from './worldData.js';
+import {
+  SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS,
+  PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES,
+  COMPANION_VARIANT_IDS, readCompanion,
+} from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
@@ -328,6 +333,8 @@ export const MILESTONES = {
   lanternpost: { title: 'The Lantern Post', desc: 'Lit the Lantern Post on the far western rim — the frontier keeps its own lamp burning for the night.' },
   chimetree: { title: 'The Chime Tree', desc: 'Read the Chime Tree on the far open western plains — the quartz swings in the gale and the frontier keeps its own music.' },
   ribcage: { title: 'The Fossil Ribcage', desc: 'Read the Fossil Ribcage on the far western rim — the old ribs hold the frontier\'s deep time and the light sweeps down the spine.' },
+  glimmerBond: { title: 'Meadow Bond', desc: 'Bonded with a wild Serath Meadow Glimmer companion — it now trots beside your Exo-Suit and senses hidden frontier finds.' },
+  wormholeRider: { title: 'Singularity Jumper', desc: 'Slingshot through a Deep-Space Singularity Wormhole directly into a linked star system.' },
 };
 
 // Persisted Set fields: zones visited, crystal indices scanned, species ids
@@ -391,6 +398,8 @@ export class Codex {
     this.exocraftMods = readExocraftMods();
     this.shipArmory = readShipArmory();
     this.cyberware = readCyberware();
+    this.relics = readRelics();
+    this.companion = readCompanion();
     this.loadouts = readLoadouts();
     this.wingmanMode = null;
     this.actionSkill = null;
@@ -811,6 +820,8 @@ export class Codex {
     this.exocraftMods = readExocraftMods(d.exocraftMods);
     this.shipArmory = readShipArmory(d.shipArmory);
     this.cyberware = readCyberware(d.cyberware);
+    this.relics = readRelics(d.relics);
+    this.companion = readCompanion(d.companion);
     this.loadouts = readLoadouts(d.loadouts);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
       this.wingmanMode = d.wingmanMode;
@@ -881,6 +892,11 @@ export class Codex {
       (Array.isArray(this.cyberware.owned) && this.cyberware.owned.length > 0)
       || (this.cyberware.equipped && Object.values(this.cyberware.equipped).some(Boolean))
     )) return true;
+    if (this.relics && (
+      (Array.isArray(this.relics.owned) && this.relics.owned.length > 0)
+      || (this.relics.equipped && Object.values(this.relics.equipped).some(Boolean))
+    )) return true;
+    if (this.companion && (this.companion.bonded || this.companion.pets > 0)) return true;
     if (this.loadouts && Object.keys(this.loadouts).length > 0) return true;
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
     if (this.actionSkill && this.actionSkill !== 'supernova') return true;
@@ -931,6 +947,8 @@ export class Codex {
       exocraftMods: this.exocraftMods,
       shipArmory: this.shipArmory,
       cyberware: this.cyberware,
+      relics: this.relics,
+      companion: this.companion,
       loadouts: this.loadouts,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
       ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
@@ -990,8 +1008,8 @@ export class Codex {
     return true;
   }
 
-  recordOperationClear(opId, difficulty, medal, elapsedSec) {
-    const res = recordOperationClear(this.operations, opId, difficulty, medal, elapsedSec);
+  recordOperationClear(opId, difficulty, medal, elapsedSec, mutators = []) {
+    const res = recordOperationClear(this.operations, opId, difficulty, medal, elapsedSec, mutators);
     if (!res) return null;
     this._deferMutation(() => Boolean(recordOperationClear(this.operations, opId, difficulty, medal, elapsedSec)));
     this.unlockMilestone('frontierOps');
@@ -1430,6 +1448,55 @@ export class Codex {
     return added;
   }
 
+  bondCompanion(variant = 'amber') {
+    const clean = COMPANION_VARIANT_IDS.includes(variant) ? variant : 'amber';
+    let first = false;
+    this.edit(() => {
+      if (!this.companion) this.companion = readCompanion();
+      first = !this.companion.bonded;
+      this.companion.bonded = true;
+      this.companion.summoned = true;
+      this.companion.variant = clean;
+      return true;
+    });
+    if (first) this.unlockMilestone('glimmerBond');
+    this.onChange();
+    return { first, companion: this.companion };
+  }
+
+  setCompanionSummoned(on) {
+    if (!this.companion?.bonded) return false;
+    const next = Boolean(on);
+    if (this.companion.summoned === next) return false;
+    this.edit(() => {
+      this.companion.summoned = next;
+      return true;
+    });
+    this.onChange();
+    return true;
+  }
+
+  setCompanionVariant(variant) {
+    if (!COMPANION_VARIANT_IDS.includes(variant)) return false;
+    this.edit(() => {
+      if (!this.companion) this.companion = readCompanion();
+      this.companion.variant = variant;
+      return true;
+    });
+    this.onChange();
+    return true;
+  }
+
+  recordCompanionPet() {
+    if (!this.companion?.bonded) return 0;
+    this.edit(() => {
+      this.companion.pets = (this.companion.pets || 0) + 1;
+      return true;
+    });
+    this.onChange();
+    return this.companion.pets;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1571,6 +1638,26 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
           && Object.entries(val.equipped).every(([sk, iv]) => CYBERWARE_SLOT_IDS.includes(sk) && (iv === null || (typeof iv === 'string' && iv.length > 0))));
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "cyberware" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'relics') {
+      const validOwned = val?.owned === undefined
+        || (Array.isArray(val.owned) && val.owned.every((v) => typeof v === 'string' && v.length > 0));
+      const validEq = val?.equipped === undefined
+        || (Boolean(val.equipped) && typeof val.equipped === 'object' && !Array.isArray(val.equipped)
+          && Object.entries(val.equipped).every(([sk, iv]) => RELIC_SLOT_IDS.includes(sk) && (iv === null || (typeof iv === 'string' && iv.length > 0))));
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "relics" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'companion') {
+      const validVar = val?.variant === undefined || COMPANION_VARIANT_IDS.includes(val.variant);
+      const validPets = val?.pets === undefined || isCount(val.pets);
+      if (!val || typeof val !== 'object' || Array.isArray(val)
+        || (val.bonded !== undefined && typeof val.bonded !== 'boolean')
+        || (val.summoned !== undefined && typeof val.summoned !== 'boolean')
+        || !validVar || !validPets) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "companion" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'loadouts') {

@@ -262,7 +262,7 @@ export class WorldMap {
       sig += '|b:';
       for (let i = 0; i < baseItems.length; i++) {
         const b = baseItems[i];
-        if (b?.pos && (b.kind === 'beacon' || b.kind === 'hab' || b.kind === 'reactor' || b.kind === 'pad')) {
+        if (b?.pos && (b.kind === 'beacon' || b.kind === 'hab' || b.kind === 'reactor' || b.kind === 'pad' || b.kind === 'teleporter' || b.kind === 'silo' || b.kind === 'relay')) {
           sig += `${b.id}:${Math.round(b.pos.x)},${Math.round(b.pos.z)};`;
         }
       }
@@ -499,21 +499,21 @@ export class WorldMap {
     // Deployed Frontier Base Key Nodes (beacons, hab domes, reactors, pads)
     if (baseItems?.length) {
       for (const b of baseItems) {
-        if (!b?.pos || (b.kind !== 'beacon' && b.kind !== 'hab' && b.kind !== 'reactor' && b.kind !== 'pad')) continue;
+        if (!b?.pos || (b.kind !== 'beacon' && b.kind !== 'hab' && b.kind !== 'reactor' && b.kind !== 'pad' && b.kind !== 'teleporter' && b.kind !== 'silo' && b.kind !== 'relay')) continue;
         const [px, py] = toMap(b.pos.x, b.pos.z);
         g.save();
         g.translate(px, py);
         g.rotate(Math.PI / 4);
-        g.fillStyle = b.kind === 'beacon' ? '#7ef6ff' : b.kind === 'reactor' ? '#ffd266' : '#8ff0da';
+        g.fillStyle = b.kind === 'teleporter' ? '#d49bff' : b.kind === 'silo' ? '#ffe078' : b.kind === 'relay' ? '#64f0ff' : b.kind === 'beacon' ? '#7ef6ff' : b.kind === 'reactor' ? '#ffd266' : '#8ff0da';
         g.strokeStyle = pinned === `base:${b.id}` ? '#ffe082' : '#17111f';
         g.lineWidth = 1.8;
         g.fillRect(-4, -4, 8, 8);
         g.strokeRect(-4, -4, 8, 8);
         g.restore();
         addObstacle(px, py, 6);
-        const bName = b.kind === 'beacon' ? 'Base Beacon' : b.kind === 'hab' ? 'Hab Dome' : b.kind === 'reactor' ? 'Solar Reactor' : 'Vehicle Pad';
+        const bName = b.kind === 'teleporter' ? 'Harmonic Warp Gate' : b.kind === 'silo' ? 'Resource Silo' : b.kind === 'relay' ? 'Power Relay Mast' : b.kind === 'beacon' ? 'Base Beacon' : b.kind === 'hab' ? 'Hab Dome' : b.kind === 'reactor' ? 'Solar Reactor' : 'Vehicle Pad';
         const spot = { id: `base:${b.id}`, name: bName, x: px, y: py };
-        if (b.kind === 'beacon' || b.kind === 'hab') {
+        if (b.kind === 'beacon' || b.kind === 'hab' || b.kind === 'teleporter') {
           spot.fastTravel = true;
           spot.worldPos = b.pos;
           spot.kind = b.kind;

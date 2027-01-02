@@ -44,6 +44,100 @@ export const DIFFICULTIES = [
 export const DIFFICULTY_IDS = DIFFICULTIES.map((d) => d.id);
 export const DIFFICULTY_BY_ID = Object.fromEntries(DIFFICULTIES.map((d) => [d.id, d]));
 
+// Borderlands 4-inspired Stackable Tactical Mutators for Combat Operations.
+// Each active mutator stacks +25% Sungold & Pilot XP (up to 2.5x) plus bonus
+// Warden Cores (+1 at 2+, +2 at 4+, +3 at 6) while reshaping live combat physics.
+export const MUTATORS = Object.freeze([
+  Object.freeze({
+    id: 'alchemy_surge',
+    label: 'Alchemy Surge',
+    short: 'ALCHEMY',
+    color: '#7fffe0',
+    desc: 'Elemental Reactions deal +75% damage & +35% blast radius.',
+  }),
+  Object.freeze({
+    id: 'low_gravity',
+    label: 'Lunar Flux',
+    short: 'LOW-G',
+    color: '#9ef6ff',
+    desc: '0.62× Serath gravity for high-air leaps & +25% airborne crit.',
+  }),
+  Object.freeze({
+    id: 'storm_lock',
+    label: 'Tempest Lock',
+    short: 'STORM',
+    color: '#7ce8ff',
+    desc: 'Locks Serath in an active Ion Storm (supercharged jets & Arc turrets).',
+  }),
+  Object.freeze({
+    id: 'volatile_foes',
+    label: 'Volatile Frames',
+    short: 'VOLATILE',
+    color: '#ff9a42',
+    desc: 'Defeated Raiders detonate in a 9 m elemental nova (42 dmg).',
+  }),
+  Object.freeze({
+    id: 'glass_vanguard',
+    label: 'Glass Vanguard',
+    short: 'GLASS',
+    color: '#ff6b7a',
+    desc: '+45% outgoing player damage and +45% incoming Raider damage.',
+  }),
+  Object.freeze({
+    id: 'neural_overdrive',
+    label: 'Neural Overdrive',
+    short: 'NEURAL',
+    color: '#d49bff',
+    desc: '2.0× Suit RAM regen & +40% Quickhack Breach protocol damage.',
+  }),
+]);
+
+export const MUTATOR_IDS = Object.freeze(MUTATORS.map((m) => m.id));
+export const MUTATOR_BY_ID = Object.freeze(Object.fromEntries(MUTATORS.map((m) => [m.id, m])));
+
+export function normalizeMutators(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const id of list) {
+    if (typeof id === 'string' && Object.hasOwn(MUTATOR_BY_ID, id) && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+export function mutatorRewardBonus(list) {
+  const clean = normalizeMutators(list);
+  const count = clean.length;
+  return {
+    count,
+    ids: clean,
+    rewardMul: Number((1 + count * 0.25).toFixed(2)),
+    xpMul: Number((1 + count * 0.25).toFixed(2)),
+    bonusCores: Math.floor(count / 2),
+  };
+}
+
+export function computeMutatorEffects(list) {
+  const active = new Set(normalizeMutators(list));
+  return {
+    ids: [...active],
+    count: active.size,
+    reactionDmgMul: active.has('alchemy_surge') ? 1.75 : 1,
+    reactionRadMul: active.has('alchemy_surge') ? 1.35 : 1,
+    gravityMul: active.has('low_gravity') ? 0.62 : 1,
+    airCritBonus: active.has('low_gravity') ? 0.25 : 0,
+    forceStorm: active.has('storm_lock'),
+    volatileBurst: active.has('volatile_foes') ? 42 : 0,
+    outgoingMul: active.has('glass_vanguard') ? 1.45 : 1,
+    incomingMul: active.has('glass_vanguard') ? 1.45 : 1,
+    ramRegenMul: active.has('neural_overdrive') ? 2.0 : 1,
+    breachDmgMul: active.has('neural_overdrive') ? 1.4 : 1,
+  };
+}
+
 const MEDALS = ['bronze', 'silver', 'gold'];
 export const MEDAL_RANK = { none: 0, bronze: 1, silver: 2, gold: 3 };
 export const MEDAL_LABELS = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };
@@ -252,8 +346,8 @@ export function formatOperationTime(sec) {
 }
 
 // Deterministic Bronze / Silver / Gold medal calculation from clear time,
-// tactical bonuses (crits, elemental reactions, zero-down bonus), and downs.
-export function gradeOperation({ opId, difficulty = 'standard', elapsedSec = 0, downs = 0, crits = 0, reactions = 0 }) {
+// tactical bonuses (crits, elemental reactions, zero-down bonus), mutators, and downs.
+export function gradeOperation({ opId, difficulty = 'standard', elapsedSec = 0, downs = 0, crits = 0, reactions = 0, mutators = [] }) {
   const op = OPERATION_BY_ID[opId];
   const diff = DIFFICULTY_BY_ID[normalizeDifficulty(difficulty)];
   if (!op) throw new Error(`Unknown operation: ${opId}`);
@@ -261,6 +355,7 @@ export function gradeOperation({ opId, difficulty = 'standard', elapsedSec = 0, 
   const cleanDowns = Math.max(0, Math.floor(Number(downs) || 0));
   const cleanCrits = Math.max(0, Math.floor(Number(crits) || 0));
   const cleanReactions = Math.max(0, Math.floor(Number(reactions) || 0));
+  const mut = mutatorRewardBonus(mutators);
 
   const skillBonusSec = Math.min(25, cleanCrits * 0.75 + cleanReactions * 2.5);
   const noDownBonusSec = cleanDowns === 0 ? 10 : 0;
@@ -272,13 +367,15 @@ export function gradeOperation({ opId, difficulty = 'standard', elapsedSec = 0, 
   else if (effectiveSec <= op.parSilverSec) medal = 'silver';
 
   const medalMul = MEDAL_REWARD_MUL[medal];
-  const sungold = Math.round(op.baseReward.sungold * diff.rewardMul * medalMul);
-  const core = Math.max(1, Math.round(op.baseReward.core * diff.rewardMul * (medal === 'gold' ? 1.35 : medal === 'silver' ? 1.15 : 1)));
-  const xp = Math.round(op.baseReward.xp * diff.xpMul * medalMul);
+  const sungold = Math.round(op.baseReward.sungold * diff.rewardMul * medalMul * mut.rewardMul);
+  const core = Math.max(1, Math.round(op.baseReward.core * diff.rewardMul * (medal === 'gold' ? 1.35 : medal === 'silver' ? 1.15 : 1))) + mut.bonusCores;
+  const xp = Math.round(op.baseReward.xp * diff.xpMul * medalMul * mut.xpMul);
 
   return {
     opId: op.id,
     difficulty: diff.id,
+    mutators: mut.ids,
+    mutatorMul: mut.rewardMul,
     medal,
     medalLabel: MEDAL_LABELS[medal],
     elapsedSec: Number(cleanTime.toFixed(2)),
@@ -325,10 +422,14 @@ export function readOperations(raw) {
     if (Number.isInteger(rec.clears) && rec.clears > clears) clears = rec.clears;
 
     if (clears > 0 || bestMedal || bestSec !== null) {
+      const bestMutators = Number.isInteger(rec.bestMutators) && rec.bestMutators >= 0
+        ? Math.min(MUTATORS.length, rec.bestMutators)
+        : 0;
       out[op.id] = {
         bestMedal: bestMedal || 'bronze',
         bestSec,
         clears: Math.max(1, clears),
+        ...(bestMutators > 0 ? { bestMutators } : {}),
         tiers,
       };
     }
@@ -336,11 +437,12 @@ export function readOperations(raw) {
   return out;
 }
 
-export function recordOperationClear(store, opId, difficulty, medal, elapsedSec) {
+export function recordOperationClear(store, opId, difficulty, medal, elapsedSec, mutators = []) {
   const op = OPERATION_BY_ID[opId];
   if (!op || !MEDALS.includes(medal)) return null;
   const diffId = normalizeDifficulty(difficulty);
   const sec = Math.max(1, Number((Number(elapsedSec) || 1).toFixed(2)));
+  const mutCount = normalizeMutators(mutators).length;
 
   const prev = store[opId];
   const firstClear = !prev;
@@ -354,6 +456,7 @@ export function recordOperationClear(store, opId, difficulty, medal, elapsedSec)
   entry.clears += 1;
   if (!prevMedal || MEDAL_RANK[medal] > MEDAL_RANK[prevMedal]) entry.bestMedal = medal;
   if (prevSec === null || sec < prevSec) entry.bestSec = sec;
+  if (mutCount > (entry.bestMutators || 0)) entry.bestMutators = mutCount;
 
   const prevTier = entry.tiers[diffId];
   const nextTier = prevTier
@@ -415,6 +518,8 @@ export class OperationRunner {
     this.state = 'idle'; // 'idle' | 'active' | 'stageClear' | 'downed' | 'completed' | 'aborted'
     this.op = null;
     this.difficulty = DIFFICULTY_BY_ID.standard;
+    this.mutators = [];
+    this.mutatorEffects = computeMutatorEffects([]);
     this.stageIndex = 0;
     this.elapsedSec = 0;
     this.checkpointElapsedSec = 0;
@@ -461,16 +566,18 @@ export class OperationRunner {
     };
   }
 
-  start(opId, difficulty = 'standard') {
+  start(opId, difficulty = 'standard', mutators = []) {
     const op = OPERATION_BY_ID[opId];
     if (!op) throw new Error(`Unknown operation: ${opId}`);
     this.reset();
     this.op = op;
     this.difficulty = DIFFICULTY_BY_ID[normalizeDifficulty(difficulty)];
+    this.mutators = normalizeMutators(mutators);
+    this.mutatorEffects = computeMutatorEffects(this.mutators);
     this.stageIndex = 0;
     this.checkpointElapsedSec = 0;
     this._enterStage(0, { isRetry: false });
-    return { op: this.op, difficulty: this.difficulty, stage: this.stage, stageIndex: 0 };
+    return { op: this.op, difficulty: this.difficulty, mutators: this.mutators, stage: this.stage, stageIndex: 0 };
   }
 
   _enterStage(index, { isRetry = false } = {}) {
@@ -566,6 +673,7 @@ export class OperationRunner {
         downs: this.downs,
         crits: this.crits,
         reactions: this.reactions,
+        mutators: this.mutators,
       });
       this.onEvent?.('completed', {
         op: this.op,
@@ -734,10 +842,11 @@ export class OperationRunner {
       detail = `${hostilesRemaining} HOSTILE${hostilesRemaining === 1 ? '' : 'S'}`;
     }
 
+    const mutSuffix = this.mutators.length ? ` · +${this.mutators.length}M` : '';
     return {
       active: true,
       nightfall: Boolean(st.waves?.[this.waveIndex]?.night),
-      label: `${this.op.shortTitle} [${this.difficulty.short}] · ${stageTag} · ${detail}`,
+      label: `${this.op.shortTitle} [${this.difficulty.short}${mutSuffix}] · ${stageTag} · ${detail}`,
     };
   }
 

@@ -534,6 +534,41 @@ export function flyFrontier() {
       JSON.stringify({ hadVaults, choirRelicLit, breachHijackOk, breachPingOk, hadAnomalyBeacon, beaconClaimed, foundryTraitShown, loadoutBayShown, loadoutSaved, loadoutSwapped }),
     );
 
+    // Solstice Frontier live E2E: Pilot Relics & Set Synergy Bay, Meadow Glimmer Companion + 12th Glimmer Crest Relic,
+    // Operation Tactical Mutators UI, 3D Field Dispatch Props, and 16-recipe Base Tech (Relay/Silo/Door/Warp Gate)
+    const hadDispatchProps = Boolean(a.dispatchProps && a.dispatchProps.jammers?.length === 2);
+    const hadCompanion = Boolean(a.glimmerCompanion);
+    a.pack.add('sungold', 40);
+    a.pack.add('ferrite', 40);
+    a.pack.add('core', 3);
+    ui.togglePanel(true);
+    ui.setHubTab?.('skills');
+    byId('pilotRelicSwitch')?.click();
+    const relicCards = document.querySelectorAll('#pilotRelics [data-relic-craft], #pilotRelics [data-relic-equip]').length;
+    document.querySelector('#pilotRelics [data-relic-craft="solaris_core"]')?.click();
+    const relicForged = Boolean(codex.relics?.owned?.includes('solaris_core'));
+    document.querySelector('#pilotRelics [data-companion-toggle]')?.click();
+    const companionBonded = Boolean(codex.companion?.bonded && a.glimmerCompanion?.active);
+    a.trophies?.sync(codex);
+    const glimmerRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'glimmerBond' && s.unlocked));
+    document.querySelector('#pilotRelics [data-companion-pet]')?.click();
+    const companionPetted = Boolean(codex.companion?.pets >= 1 && a.glimmerCompanion?.hasLuck);
+    byId('pilotRelicSwitch')?.click();
+    ui.setHubTab?.('world');
+    const mutBtns = document.querySelectorAll('#opsMutatorBar [data-op-mutator]');
+    const hadMutators = mutBtns.length === 6;
+    mutBtns[0]?.click();
+    mutBtns[1]?.click();
+    const mutSelected = ui.opsMutators?.length === 2;
+    mutBtns[0]?.click();
+    mutBtns[1]?.click();
+    ui.togglePanel(false);
+    check(
+      'Solstice Frontier wires Relics & Set Synergy Bay, Glimmer Companion + 12th Trophy, 6 Op Mutators & 3D Dispatch Props',
+      hadDispatchProps && hadCompanion && relicCards === 9 && relicForged && companionBonded && glimmerRelicLit && companionPetted && hadMutators && mutSelected,
+      JSON.stringify({ hadDispatchProps, hadCompanion, relicCards, relicForged, companionBonded, glimmerRelicLit, companionPetted, hadMutators, mutSelected }),
+    );
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

@@ -137,6 +137,7 @@ export const ANOMALY_SPECS = {
 export const ANOMALY_SYSTEM_IDS = Object.keys(ANOMALY_SPECS);
 
 const POD_REWARD = { sungold: 8, beryl: 6, ferrite: 10 };
+export const FREIGHTER_CORE_REWARD = Object.freeze({ sungold: 35, core: 2, beryl: 20 });
 export const SLIPSTREAM_RING_REWARD = Object.freeze({ sungold: 15, beryl: 15 });
 export const ANOMALY_BEACON_REWARD = Object.freeze({ sungold: 14, beryl: 14, patch: 1 });
 
@@ -252,9 +253,51 @@ function buildFreighter(parent, spec, pos, seed) {
     };
   });
 
+  // Targetable Exposed Reactor Core unlocked once all 3 Cargo Pods shatter
+  const coreWorldPos = new THREE.Vector3(0, 0, -4).applyMatrix4(root.matrixWorld);
+  const coreGroup = new THREE.Group();
+  coreGroup.position.copy(coreWorldPos);
+  const coreGemMat = new THREE.MeshBasicMaterial({ color: spec.accent, transparent: true, opacity: 0.72, fog: false });
+  const coreRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffe488, transparent: true, opacity: 0.35, depthWrite: false,
+    blending: THREE.AdditiveBlending, fog: false,
+  });
+  const blastMat = new THREE.MeshBasicMaterial({
+    color: 0x7ef6ff, transparent: true, opacity: 0, side: THREE.DoubleSide,
+    depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+  });
+  const coreGem = new THREE.Mesh(new THREE.IcosahedronGeometry(4.4, 0), coreGemMat);
+  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(7.2, 0.36, 6, 28), coreRingMat);
+  const blastRing = new THREE.Mesh(new THREE.TorusGeometry(12, 0.65, 6, 36), blastMat);
+  blastRing.visible = false;
+  coreGroup.add(coreGem, coreRing, blastRing);
+  coreGroup.traverse((o) => o.layers.set(1));
+  parent.add(coreGroup);
+  const coreNode = {
+    id: 'core',
+    name: `${spec.name} · Reactor Core`,
+    mesh: coreGroup,
+    gem: coreGem,
+    ring: coreRing,
+    gemMat: coreGemMat,
+    ringMat: coreRingMat,
+    blastRing,
+    blastMat,
+    pos: coreWorldPos,
+    hp: 5,
+    maxHp: 5,
+    hitRadius: 11.5,
+    exposed: false,
+    alive: true,
+    cracked: false,
+    blastAge: -1,
+    reward: FREIGHTER_CORE_REWARD,
+  };
+
   return {
     root,
     pods,
+    core: coreNode,
     beaconRing,
     beaconMat,
     update(dt, t, discovered) {
@@ -266,6 +309,29 @@ function buildFreighter(parent, spec, pos, seed) {
         if (!p.alive) continue;
         p.ring.rotation.x = t * 1.4 + i;
         p.ring.rotation.y = t * 1.1;
+      }
+      if (coreNode.alive) {
+        const spd = coreNode.exposed ? 2.4 : 0.6;
+        coreNode.gem.rotation.y = t * spd;
+        coreNode.gem.rotation.x = t * (spd * 0.55);
+        coreNode.ring.rotation.z = -t * (spd * 0.9);
+        coreNode.ring.rotation.x = Math.PI * 0.38 + Math.sin(t * 2.2) * 0.25;
+        coreNode.gemMat.opacity = coreNode.exposed ? (0.82 + 0.16 * Math.sin(t * 7)) : 0.36;
+        coreNode.ringMat.opacity = coreNode.exposed ? (0.72 + 0.24 * Math.sin(t * 8)) : 0.18;
+        const sc = coreNode.exposed ? (1.12 + 0.12 * Math.sin(t * 6.5)) : 0.88;
+        coreNode.gem.scale.setScalar(sc);
+      } else {
+        coreNode.gem.visible = false;
+        coreNode.ring.visible = false;
+        if (coreNode.blastAge >= 0) {
+          coreNode.blastAge += dt;
+          const u = Math.min(1, coreNode.blastAge / 1.1);
+          coreNode.blastRing.visible = u < 1;
+          coreNode.blastRing.scale.setScalar(1 + u * 5.2);
+          coreNode.blastRing.rotation.x = t * 1.5;
+          coreNode.blastMat.opacity = (1 - u) * (1 - u) * 0.95;
+          if (u >= 1) coreNode.blastAge = -1;
+        }
       }
     },
   };
@@ -483,6 +549,7 @@ export class DeepSpaceAnomaly {
     this.slingshotCooldown = 0;
     this.attuneCooldown = 0;
     this.pods = [];
+    this.core = null;
     this.slipstreamRings = [];
     this.beacon = null;
     this.pos = null;
@@ -494,6 +561,7 @@ export class DeepSpaceAnomaly {
     if (this.spec.kind === 'freighter') {
       this._rig = buildFreighter(parent, this.spec, this.pos, seed);
       this.pods = this._rig.pods;
+      this.core = this._rig.core;
       this.radius = 26;
     } else if (this.spec.kind === 'jelly') {
       this._rig = buildJellyfish(parent, this.spec, this.pos);
@@ -522,11 +590,44 @@ export class DeepSpaceAnomaly {
     pod.mesh.visible = false;
     const remaining = this.remainingPods;
     onPodCrack?.(pod, { remaining, total: this.pods.length, reward: pod.reward });
-    if (remaining === 0 && !this.discovered) {
-      this.discovered = true;
-      onComplete?.(this.spec, this.system);
+    if (remaining === 0) {
+      if (this.core && this.core.alive) {
+        this.core.exposed = true;
+        this.core.gemMat.color.setHex(0xffe488);
+      }
+      if (!this.discovered) {
+        this.discovered = true;
+        onComplete?.(this.spec, this.system);
+      }
     }
     return true;
+  }
+
+  // Damage the exposed Derelict Freighter Reactor Core (unlocked once all 3 pods shatter).
+  hitCore(damage = 1, { onCoreCrack = null } = {}) {
+    const c = this.core;
+    if (!c || !c.alive || !c.exposed) return false;
+    c.hp = Math.max(0, c.hp - damage);
+    if (c.hp > 0) return true;
+    c.alive = false;
+    c.cracked = true;
+    c.blastAge = 0;
+    c.blastRing.visible = true;
+    onCoreCrack?.(c, { spec: this.spec, system: this.system, reward: c.reward });
+    return true;
+  }
+
+  rayHitCore(origin, dir, maxDist, pad = 1.25) {
+    const c = this.core;
+    if (!c || !c.alive || !c.exposed) return null;
+    const oc = new THREE.Vector3().subVectors(origin, c.pos);
+    const b = oc.dot(dir);
+    const r = c.hitRadius * pad;
+    const cc = oc.lengthSq() - r * r;
+    const disc = b * b - cc;
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    return (t >= 0 && t <= maxDist) ? { core: c, dist: t } : null;
   }
 
   // Test projectile hit against any intact cargo pods (returns closest hit pod or null).

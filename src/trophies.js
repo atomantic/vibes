@@ -14,6 +14,7 @@ export const TROPHY_SPECS = [
   { id: 'skyRail', name: 'Rail Crest', color: 0x7fffe0, check: (c) => (c.skyRails?.size || 0) > 0 || c.milestones.has('skyRail') },
   { id: 'skyIsland', name: 'Aether Crown', color: 0xffe488, check: (c) => (c.skyIslands?.size || 0) > 0 || c.milestones.has('aetherWalker') },
   { id: 'choirVault', name: 'Choir Key', color: 0xff9a42, check: (c) => (c.choirVaults?.size || 0) > 0 || c.milestones.has('vaultMaster') },
+  { id: 'glimmerBond', name: 'Glimmer Crest', color: 0xffd25e, check: (c) => Boolean(c.companion?.bonded) || c.milestones.has('glimmerBond') },
   { id: 'finale', name: 'Harmonic Dawn', color: 0x7fe3c8, check: (c) => Boolean(c.finaleCompleted) },
   { id: 'arcade', name: 'Sky Run Crest', color: 0xffdf7a, check: (c) => c.milestones.has('arcade') },
 ];
@@ -85,6 +86,17 @@ function makeRelicMesh(id, colorHex) {
     const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.011, 6, 6), wireMat);
     ringB.rotation.x = Math.PI / 2;
     g.add(key, ringA, ringB);
+  } else if (id === 'glimmerBond') {
+    const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), mat);
+    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.12, 4), mat);
+    earL.position.set(-0.055, 0.09, 0);
+    earL.rotation.z = 0.25;
+    const earR = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.12, 4), mat);
+    earR.position.set(0.055, 0.09, 0);
+    earR.rotation.z = -0.25;
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.013, 6, 18), wireMat);
+    halo.rotation.x = Math.PI / 2.2;
+    g.add(head, earL, earR, halo);
   } else if (id === 'finale') {
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 1), mat);
     const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.014, 6, 20), mat);
@@ -135,7 +147,7 @@ export class TrophyPedestal {
     const coneGeo = new THREE.ConeGeometry(0.17, 0.44, 12, 1, true);
     coneGeo.rotateX(Math.PI);
     this.slots = TROPHY_SPECS.map((spec, i) => {
-      const lx = -1.1 + i * 0.22;
+      const lx = -1.1 + (i / Math.max(1, TROPHY_SPECS.length - 1)) * 2.2;
       const pad = new THREE.Mesh(padGeo, frameMat);
       pad.position.set(lx, 1.045, 0);
       const ringMat = new THREE.MeshBasicMaterial({ color: 0x4a4263, transparent: true, opacity: 0.45 });

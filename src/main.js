@@ -31,11 +31,12 @@ let SunShadow, createDynamicCasterTracker, isSurfaceShadowVisible;
 let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS;
 let unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
 let CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equippedCyberwareIds;
+let RELIC_BY_ID, computeRelicMods, craftRelic, grantRelic, equipRelic, equippedRelicIds;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
-let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
-let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
+let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
+let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, COMPANION_BY_ID;
 let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
-let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner;
+let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MUTATORS, mutatorRewardBonus, computeMutatorEffects, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
 let MissionManager, CHAPTERS, buildTitleSummary;
@@ -258,7 +259,7 @@ const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight, lightningLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena, dispatchProps, glimmerCompanion;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -450,6 +451,8 @@ function setRealm(camY) {
   if (encounters) encounters.group.visible = outVis;
   if (patrols) patrols.group.visible = outVis;
   if (operationArena) operationArena.group.visible = outVis && Boolean(operationRunner?.isRunning());
+  if (dispatchProps) dispatchProps.group.visible = outVis && Boolean(fieldDispatches?.active);
+  if (glimmerCompanion) glimmerCompanion.group.visible = outVis && Boolean(glimmerCompanion.active);
   const orbitVis = home && !aboard && camY > SPACE_AT;
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
@@ -1304,7 +1307,19 @@ function fallbackPrompt() {
     if (inShip()) return { key: 'F', label: 'TAKE IBIS-7 PILOT SEAT' };
     if (nearSpeeder(5.0)) return { key: 'E', label: 'MOUNT ZEPHYR-9 SPEEDER' };
     if (nearRover(5.0)) return { key: 'E', label: 'BOARD & DRIVE ROVER' };
+    if (inOpen() && fieldDispatches?.active?.archetype === 'triage' && fieldDispatches.active.phase === 'choice') {
+      return { key: 'E', label: 'STABILIZE RELIC (+2 CORES) · [R] DISMANTLE' };
+    }
+    if (inOpen() && baseBuild?.nearestTeleporter?.(controls.pos)) {
+      return { key: 'E', label: 'HARMONIC WARP GATE · FAST TRAVEL' };
+    }
+    if (inOpen() && baseBuild?.nearestSilo?.(controls.pos)) {
+      return { key: 'E', label: 'RESOURCE SILO · CLAIM STOCKPILE' };
+    }
     if (inOpen() && baseBuild?.nearestHab?.(controls.pos)) return { key: 'E', label: 'HAB FIELD TERMINAL · RESUPPLY' };
+    if (inOpen() && glimmerCompanion?.isNearPlayer?.(controls.pos)) {
+      return { key: 'E', label: 'PET MEADOW GLIMMER · HARMONIC LUCK' };
+    }
     const pad = activePad();
     if (pad === 'pod') return { key: 'T', label: 'TRANSIT TO SHEARWATER' };
     if (pad === 'starship') return { key: 'T', label: 'RETURN TO KESTREL OUTPOST' };
@@ -2402,7 +2417,19 @@ const orbitalLoader = createModuleLoader(
           gamepad?.rumble(0.55, 0.78, 175);
           shake = Math.max(shake, 0.16);
           screenFlash = Math.max(screenFlash, 0.34);
-          ui.showStyle('CARGO POD BREACHED', data?.remaining > 0 ? `${data.remaining} POD${data.remaining === 1 ? '' : 'S'} REMAINING` : 'ALL PODS SALVAGED!', 'amber');
+          ui.showStyle('CARGO POD BREACHED', data?.remaining > 0 ? `${data.remaining} POD${data.remaining === 1 ? '' : 'S'} REMAINING` : 'REACTOR CORE EXPOSED!', 'amber');
+        } else if (ev === 'freighterCoreCrack') {
+          sound?.play('freighterCore', { gain: 0.98 });
+          gamepad?.rumble(0.85, 0.95, 320);
+          shake = Math.max(shake, 0.3);
+          screenFlash = Math.max(screenFlash, 0.58);
+          shuttle?.boost?.();
+          if (grantRelic?.(codex, 'solaris_core')) {
+            sound?.play('relicDrop', { gain: 0.92 });
+            ui.showToast('MYTHIC RELIC RECOVERED · HELIOS HEART', 'Equipped Solaris Vanguard Core (+12% Weapon Dmg) from the shattered freighter core!', 'amber');
+          }
+          ui.showStyle('FREIGHTER CORE SHATTERED', '+35 SUNGOLD · +2 CORES · FULL SHIELD', 'amber');
+          refreshProgress();
         } else if (ev === 'anomalyComplete') {
           const sys = data?.system;
           const spec = data?.spec;
@@ -2621,7 +2648,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle, dispatchProps, glimmerCompanion,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2643,6 +2670,8 @@ const preloadExteriorModules = createModuleFetcher(() => Promise.all([
   import('./encounters.js'),
   import('./patrols.js'),
   import('./operationProps.js'),
+  import('./dispatchProps.js'),
+  import('./companions.js'),
   import('./stagedMount.js'),
 ]));
 const exteriorLoader = createModuleLoader(
@@ -2668,6 +2697,8 @@ const exteriorLoader = createModuleLoader(
     { FrontierEncounters },
     { SentinelPatrols },
     { OperationArena },
+    { DispatchWorldProps },
+    { GlimmerCompanion },
     { runStagedExteriorMount },
   ]) => {
     runStagedExteriorMount({
@@ -3062,6 +3093,11 @@ const exteriorLoader = createModuleLoader(
               if (gear?.skillMods?.siphonShield) {
                 gear.shield = Math.min(gear.shieldMax, gear.shield + gear.skillMods.siphonShield);
               }
+              if (operationRunner?.isRunning() && operationRunner.mutatorEffects?.volatileBurst > 0 && data?.foe?.pos) {
+                const vDmg = operationRunner.mutatorEffects.volatileBurst;
+                nextEncounters.shatterNear(data.foe.pos, 9.0, vDmg, { element: 'solar', wardens: nextWardens });
+                sound?.play('volatileBoom', { at: data.foe.pos, ref: 28, gain: 0.72, pitch: 1.18 });
+              }
               if (data?.elite) {
                 shake = Math.max(shake, 0.2);
                 sound?.play('wardenDown', { at: data.foe?.pos, ref: 24, gain: 0.9, pitch: 0.88 });
@@ -3242,6 +3278,10 @@ const exteriorLoader = createModuleLoader(
                 const took = pack.add(it, q);
                 if (took > 0) kitHud?.gain?.(it, took);
               }
+              if (grantRelic?.(codex, 'choir_core')) {
+                sound.play('relicDrop', { gain: 0.9 });
+                ui.showToast('RELIC UNSEALED · TUNING PRISM', 'Choir Resonance Core (+22% Elemental Alchemy Dmg) acquired!', 'cyan');
+              }
             }
             if (gear) gear.shield = gear.shieldMax;
             breachDeck?.addRam?.(100);
@@ -3290,6 +3330,33 @@ const exteriorLoader = createModuleLoader(
           },
         });
         nextGear.operationArena = nextOperationArena;
+        const nextDispatchProps = new DispatchWorldProps(scene, {
+          ground: terrainAtFn,
+          mats,
+          onJammerDestroyed: (_slot, info) => {
+            fieldDispatches?.clearHazardNear?.(info.pos, 48);
+            shake = Math.max(shake, 0.16);
+            screenFlash = Math.max(screenFlash, 0.24);
+            sound.play('dispatchJammer', { at: info.pos, ref: 30, gain: 0.9 });
+            ui.showStyle('JAMMER SHATTERED', 'ESCORT CONVOY RESUMING', 'cyan');
+          },
+        });
+        nextGear.dispatchProps = nextDispatchProps;
+        const nextGlimmerCompanion = new GlimmerCompanion(scene, {
+          ground: terrainAtFn,
+          onSenseFind: (find) => {
+            sound.play('glimmerChirp', { at: nextGlimmerCompanion.pos, ref: 24, gain: 0.45 });
+            if (inOpen() && !ui.hasOpenModal()) {
+              ui.flash(`Glimmer sensed ${find.label} ${find.dist} m away`);
+            }
+          },
+          onThreatWarn: (warn) => {
+            sound.play('glimmerChirp', { at: nextGlimmerCompanion.pos, ref: 24, gain: 0.58, pitch: 1.25 });
+            if (inOpen() && !ui.hasOpenModal()) {
+              ui.flash(`Glimmer chirps a warning · Sentinel Patrol ${warn.dist} m away`);
+            }
+          },
+        });
         registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
@@ -3298,13 +3365,13 @@ const exteriorLoader = createModuleLoader(
           wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
           actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults,
-          weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena,
+          weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena, dispatchProps: nextDispatchProps, glimmerCompanion: nextGlimmerCompanion,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena, dispatchProps, glimmerCompanion,
         } = staged);
       },
       sync: () => {
@@ -3327,8 +3394,10 @@ const exteriorLoader = createModuleLoader(
         skyIslands?.dispose?.();
         choirVaults?.dispose?.();
         patrols?.dispose?.();
+        dispatchProps?.dispose?.();
+        glimmerCompanion?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = dispatchProps = glimmerCompanion = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3742,11 +3811,12 @@ async function loadExpeditionModules() {
     Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT_PRESETS,
     unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
     CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equippedCyberwareIds,
+    RELIC_BY_ID, computeRelicMods, craftRelic, grantRelic, equipRelic, equippedRelicIds,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
-    ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
+    ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
+    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, COMPANION_BY_ID,
     ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
-    OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner,
+    OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MUTATORS, mutatorRewardBonus, computeMutatorEffects, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
     MissionManager, CHAPTERS, buildTitleSummary,
@@ -3934,10 +4004,11 @@ function refreshOperationsUi() {
   if (!ui || !codex) return;
   const activeOpId = operationRunner?.isRunning() ? operationRunner.op?.id ?? null : null;
   const activeDifficulty = operationRunner?.isRunning() ? operationRunner.difficulty?.id ?? null : null;
+  const activeMutators = operationRunner?.isRunning() ? operationRunner.mutators : null;
   const gateReason = !pack?.has('blaster')
     ? 'Collect your field blaster from the locker outside Kestrel Bay to deploy.'
     : '';
-  ui.renderOperations({ codex, activeOpId, activeDifficulty, gateReason });
+  ui.renderOperations({ codex, activeOpId, activeDifficulty, activeMutators, gateReason });
 }
 
 function teleportToOperationStaging(op) {
@@ -3960,7 +4031,7 @@ function teleportToOperationStaging(op) {
   setRealm(controls.pos.y);
 }
 
-async function launchOperation(opId, diffId = 'standard') {
+async function launchOperation(opId, diffId = 'standard', mutators = []) {
   if (!operationRunner || speedrunActive || intro?.running || fade || positionRestore.blocked) return false;
   if (!pack?.has('blaster')) {
     ui?.showToast('BLASTER REQUIRED', 'Collect your field blaster from the locker outside Kestrel Bay before deploying.', 'amber');
@@ -4000,7 +4071,11 @@ async function launchOperation(opId, diffId = 'standard') {
   ui?.sync?.();
   apply('mode', 'walk');
   teleportToOperationStaging(op);
-  operationRunner.start(opId, diffId);
+  operationRunner.start(opId, diffId, mutators);
+  const eff = operationRunner.mutatorEffects;
+  if (controls) controls.gravityMul = eff?.gravityMul || 1;
+  if (gear) gear.opMutators = eff?.count ? eff : null;
+  if (weather && eff?.forceStorm) weather.setMode('storm');
   return true;
 }
 
@@ -4047,6 +4122,11 @@ function syncWorldFromCodex() {
   skyRails?.syncTraversed(codex.skyRails);
   skyIslands?.syncClaimed(codex.skyIslands);
   choirVaults?.syncUnsealed(codex.choirVaults);
+  glimmerCompanion?.setState({
+    active: Boolean(codex.companion?.bonded && codex.companion?.summoned),
+    variant: codex.companion?.variant || 'amber',
+    snapNear: controls?.pos,
+  });
   const exoMods = computeExocraftMods?.(codex);
   rover?.setExocraftMods?.(exoMods);
   speeder?.setExocraftMods?.(exoMods);
@@ -4100,6 +4180,11 @@ function resetExpedition() {
   patrols?.reset();
   operationRunner?.reset();
   operationArena?.reset();
+  dispatchProps?.clear();
+  glimmerCompanion?.setState({ active: false });
+  if (controls) controls.gravityMul = 1;
+  if (gear) gear.opMutators = null;
+  if (ui) ui.opsMutators = [];
   ui?.hideOpDownModal?.();
   echoShards?.reset();
   bell?.reset();
@@ -4862,7 +4947,8 @@ function flySurvey(dt, t) {
       screenFlash = Math.max(screenFlash, 0.42);
       sound?.play('wormholeJump', { gain: 0.98 });
       gamepad?.rumble(0.65, 0.9, 260);
-      ui.showStyle('SINGULARITY SLINGSHOT', '2.8× GRAVITY IMPULSE · +45 SHIELD', 'amber');
+      const linkedSys = info?.linkSystem && SYSTEM_BY_ID?.[info.linkSystem];
+      ui.showStyle('SINGULARITY SLINGSHOT', linkedSys ? `WARP CONDUIT → ${linkedSys.name.toUpperCase()}` : '2.8× GRAVITY IMPULSE · +45 SHIELD', 'amber');
       if (info?.first && info.system && codex.recordAnomaly(info.system.id)) {
         for (const [item, qty] of Object.entries(spec.reward || {})) {
           const took = pack?.add(item, qty) ?? 0;
@@ -4870,6 +4956,21 @@ function flySurvey(dt, t) {
         }
         ui.showToast(`ANOMALY LOGGED · ${spec.name.toUpperCase()}`, spec.lore, 'cyan');
         refreshProgress();
+      }
+      if (linkedSys && !shuttle.warp && !fade) {
+        const firstTransit = codex.unlockMilestone('wormholeRider');
+        if (firstTransit) {
+          const sg = pack?.add('sungold', 15) ?? 0;
+          const cr = pack?.add('core', 1) ?? 0;
+          if (sg) kitHud?.gain?.('sungold', sg);
+          if (cr) kitHud?.gain?.('core', cr);
+          if (grantRelic?.(codex, 'aether_core')) {
+            sound?.play('relicDrop', { gain: 0.9 });
+            ui.showToast('RELIC RECOVERED · ZEPHYR GYRE', 'Aether Strider Core (+14% Speed & +15% Dash) synced from the wormhole wake!', 'cyan');
+          }
+          refreshProgress();
+        }
+        engageGalaxyJump({ view: 'galaxy', item: linkedSys });
       }
     },
     onSlipstreamRing: (_ring, info) => {
@@ -5374,19 +5475,35 @@ function refreshProgress() {
 function refreshSuit() {
   if (!expeditionReady) return;
   const cw = computeCyberwareMods?.(codex) || null;
+  const rm = computeRelicMods?.(codex) || null;
   const exoMods = computeExocraftMods?.(codex) || null;
   rover?.setExocraftMods?.(exoMods);
   speeder?.setExocraftMods?.(exoMods);
-  if (controls && cw) {
-    controls.cyberDoubleJump = Boolean(cw.doubleJump);
-    controls.cyberJumpMul = cw.jumpMul || 1;
-    controls.cyberSlideMul = cw.slideMul || 1;
-    controls.cyberSpeedMul = cw.speedMul || 1;
+  if (controls) {
+    if (cw) {
+      controls.cyberDoubleJump = Boolean(cw.doubleJump);
+      controls.cyberJumpMul = cw.jumpMul || 1;
+      controls.cyberSlideMul = cw.slideMul || 1;
+      controls.cyberSpeedMul = (cw.speedMul || 1) * (rm?.speedMul || 1);
+    } else {
+      controls.cyberSpeedMul = rm?.speedMul || 1;
+    }
   }
-  if (breachDeck && cw) breachDeck.setCyberware(cw);
+  if (breachDeck) {
+    breachDeck.setCyberware({
+      bonusRam: (cw?.bonusRam || 0) + (rm?.ramMaxBonus || 0),
+      ramRegenMul: (cw?.ramRegenMul || 1) * (rm?.ramRegenMul || 1),
+      breachDmgMul: rm?.breachDmgMul || 1,
+    });
+  }
   if (gear) {
     gear.cyberMods = cw;
+    gear.relicMods = rm;
     gear.refresh();
+    if (controls && rm) {
+      controls.dashRecharge = (gear.dashRecharge || 1.65) / (rm.dashRecoveryMul || 1);
+      controls.jetBurn = (gear.jetBurn || 3.6) * (rm.jetEfficiencyMul || 1);
+    }
     return;
   }
   if (controls) controls.paceMul = computeSkillMods(codex).speedMul;
@@ -6361,6 +6478,67 @@ async function buildExpeditionWorld() {
       if (spec) ui.flash(`${spec.name} updated in Cyberware Bay`);
       refreshProgress();
     },
+    onCraftRelic: (id) => {
+      if (!pack || !craftRelic?.(pack, id)) return;
+      const spec = RELIC_BY_ID?.[id];
+      sound?.play('relicDrop', { gain: 0.9 });
+      gamepad?.rumble(0.36, 0.62, 135);
+      if (spec) ui.showToast('ASPECT RELIC FORGED', `${spec.name} · ${spec.short}`, 'amber');
+      refreshProgress();
+    },
+    onEquipRelic: (id) => {
+      if (!pack || !equipRelic?.(pack, id)) return;
+      const spec = RELIC_BY_ID?.[id];
+      sound?.play('relicEquip', { gain: 0.85 });
+      gamepad?.rumble(0.24, 0.45, 90);
+      if (spec) ui.flash(`${spec.name} attuned in Exo-Suit Reliquary`);
+      refreshProgress();
+    },
+    onToggleCompanion: () => {
+      if (!codex) return;
+      if (!codex.companion?.bonded) {
+        const res = codex.bondCompanion(codex.companion?.variant || 'amber');
+        trophies?.sync(codex);
+        glimmerCompanion?.setState({ active: true, variant: res.companion.variant, snapNear: controls?.pos });
+        sound?.play('glimmerBond', { gain: 0.94 });
+        gamepad?.rumble(0.34, 0.56, 160);
+        if (grantRelic?.(codex, 'aether_conduit')) {
+          sound?.play('relicDrop', { gain: 0.85 });
+          ui.showToast('MEADOW BOND & RELIC', 'Glimmer companion bonded! Gifted Gale Capacitor (+22% Jet & +20% Yield).', 'amber');
+        } else {
+          ui.showToast('MEADOW GLIMMER BONDED', 'Your Glimmer companion will trot beside you outdoors and sense hidden finds!', 'amber');
+        }
+      } else {
+        const next = !codex.companion.summoned;
+        codex.setCompanionSummoned(next);
+        glimmerCompanion?.setState({ active: next, variant: codex.companion.variant, snapNear: controls?.pos });
+        sound?.play('glimmerChirp', { gain: 0.72, pitch: next ? 1.12 : 0.86 });
+        ui.flash(next ? 'Meadow Glimmer summoned to Serath' : 'Meadow Glimmer resting at the meadow');
+      }
+      refreshProgress();
+    },
+    onSetCompanionVariant: (variant) => {
+      if (!codex?.setCompanionVariant?.(variant)) return;
+      glimmerCompanion?.setState({
+        active: Boolean(codex.companion?.bonded && codex.companion?.summoned),
+        variant,
+        snapNear: controls?.pos,
+      });
+      sound?.play('glimmerChirp', { gain: 0.65 });
+      refreshProgress();
+    },
+    onPetCompanion: () => {
+      if (!codex?.companion?.bonded) return;
+      codex.recordCompanionPet();
+      glimmerCompanion?.pet();
+      sound?.play('glimmerPet', { gain: 0.85 });
+      gamepad?.rumble(0.22, 0.42, 110);
+      ui.showStyle('HARMONIC LUCK', 'GLIMMER HAPPY · +25% YIELD · +15% SHIELD REGEN (45s)', 'amber');
+      refreshProgress();
+    },
+    onMutatorToggle: () => {
+      sound?.play('mutatorToggle', { gain: 0.62 });
+    },
     onHangarOpen: () => preloadHangarShips(),
     getPack: () => pack,
     onCraftShipMod: (id) => {
@@ -6521,7 +6699,7 @@ async function buildExpeditionWorld() {
       }
     },
     onResetPos: () => goTo('bay'),
-    onLaunchOperation: (opId, diffId) => launchOperation(opId, diffId),
+    onLaunchOperation: (opId, diffId, mutators) => launchOperation(opId, diffId, mutators),
     onRetryOperation: () => retryOperationCheckpoint(),
     onAbortOperation: () => abortOperation({ returnToBay: operationRunner?.state === 'downed' }),
     onCapture: () => capturePhoto(),
@@ -6778,20 +6956,27 @@ async function buildExpeditionWorld() {
         encounters?.clearOperationWave();
         if (encounters) encounters.suppressAutoRaids = false;
         operationArena?.reset();
+        if (controls) controls.gravityMul = 1;
+        if (gear) gear.opMutators = null;
+        if (weather) weather.setMode(settings.weather);
         const r = data.result;
         const sg = pack?.add?.('sungold', r.rewards.sungold) ?? 0;
         const cr = pack?.add?.('core', r.rewards.core) ?? 0;
         if (sg) kitHud?.gain?.('sungold', sg);
         if (cr) kitHud?.gain?.('core', cr);
-        codex?.recordOperationClear(data.op.id, data.difficulty.id, r.medal, r.elapsedSec);
+        codex?.recordOperationClear(data.op.id, data.difficulty.id, r.medal, r.elapsedSec, r.mutators);
+        if (grantRelic?.(codex, (r.mutators?.length || 0) >= 2 ? 'choir_crown' : 'solaris_crown')) {
+          sound?.play('relicDrop', { gain: 0.9 });
+        }
         sound?.play('vaultCleared', { gain: 0.98 });
         screenFlash = Math.max(screenFlash, 0.42);
         gamepad?.rumble(0.55, 0.85, 220);
         const timeStr = formatOperationTime(r.elapsedSec);
         const bonusNote = r.noDownBonus ? ' · No-Down Bonus' : ` · ${r.downs} Down${r.downs === 1 ? '' : 's'}`;
+        const mutNote = r.mutators?.length ? ` · ${r.mutators.length} Mutators (${r.mutatorMul}×)` : '';
         ui?.showToast(
           `${data.op.title.toUpperCase()} · ${r.medalLabel.toUpperCase()} MEDAL`,
-          `${data.difficulty.label} cleared in ${timeStr}${bonusNote} · +${r.rewards.sungold} Sungold, +${r.rewards.core} Cores`,
+          `${data.difficulty.label}${mutNote} cleared in ${timeStr}${bonusNote} · +${r.rewards.sungold} Sungold, +${r.rewards.core} Cores`,
           r.medal === 'gold' ? 'amber' : 'cyan',
         );
         ui?.showStyle(`${r.medalLabel.toUpperCase()} MEDAL`, `${data.op.shortTitle} · ${timeStr}`, r.medal === 'gold' ? 'amber' : 'cyan');
@@ -6801,6 +6986,9 @@ async function buildExpeditionWorld() {
         encounters?.clearOperationWave();
         if (encounters) encounters.suppressAutoRaids = false;
         operationArena?.reset();
+        if (controls) controls.gravityMul = 1;
+        if (gear) gear.opMutators = null;
+        if (weather) weather.setMode(settings.weather);
         ui?.hideOpDownModal?.();
         ui?.showToast('OPERATION ABORTED', 'Returned cleanly to Serath free-roam.', 'amber');
         refreshOperationsUi();
@@ -7271,6 +7459,42 @@ async function buildExpeditionWorld() {
       if (controls.mode === 'walk' && controls.adsActive && (visorScanner?.target?.isHostile || visorScanner?.target?.isBarrel)) {
         if (triggerVisorBreach(visorScanner.target)) return;
       }
+      if (controls.mode === 'walk' && inOpen() && fieldDispatches?.active?.archetype === 'triage' && fieldDispatches.active.phase === 'choice') {
+        if (fieldDispatches.chooseTriage('stabilize')) {
+          sound.play('dispatchStabilize', { gain: 0.88 });
+          ui.showStyle('STABILIZING RELIC', 'HARMONIC CHANNEL ACTIVE (2.5s)', 'cyan');
+          return;
+        }
+      }
+      if (controls.mode === 'walk' && inOpen() && baseBuild?.nearestTeleporter?.(controls.pos)) {
+        const gate = baseBuild.nearestTeleporter(controls.pos);
+        const allGates = baseBuild.items.filter((it) => it.kind === 'teleporter' && it.id !== gate.id);
+        sound.play('teleporterWarp', { gain: 0.92 });
+        phaseFx = Math.max(phaseFx, 1.0);
+        screenFlash = Math.max(screenFlash, 0.36);
+        if (allGates.length > 0) {
+          const dest = allGates[0];
+          const gy = outside?.field?.height?.(dest.pos.x, dest.pos.z) ?? groundHeight(dest.pos.x, dest.pos.z);
+          controls.teleport(new THREE.Vector3(dest.pos.x + 2.2, gy + 0.15, dest.pos.z), controls.yaw, 0);
+          setRealm(controls.pos.y);
+          ui.showStyle('HARMONIC WARP GATE', 'LINKED OUTPOST TELEPORT COMPLETE', 'cyan');
+        } else {
+          goTo('apron');
+          ui.showStyle('HARMONIC WARP GATE', 'WARPED TO KESTREL APRON', 'cyan');
+        }
+        return;
+      }
+      if (controls.mode === 'walk' && inOpen() && baseBuild?.nearestSilo?.(controls.pos)) {
+        const got = baseBuild.collectSilos(pack, { nearPos: controls.pos, maxDist: 6.5 });
+        if (got.quartz > 0 || got.sungold > 0) {
+          if (got.quartz > 0) kitHud?.gain?.('quartz', got.quartz);
+          if (got.sungold > 0) kitHud?.gain?.('sungold', got.sungold);
+          sound.play('siloCollect', { gain: 0.85 });
+          ui.showStyle('RESOURCE SILO CLAIMED', `+${got.quartz} QUARTZ · +${got.sungold} SUNGOLD`, 'amber');
+          refreshProgress();
+          return;
+        }
+      }
       if (controls.mode === 'walk' && inOpen() && baseBuild?.nearestHab?.(controls.pos)) {
         if (gear) {
           gear.shield = gear.shieldMax;
@@ -7281,8 +7505,22 @@ async function buildExpeditionWorld() {
         controls.dashCharges = controls.dashMax ?? 2;
         breachDeck?.addRam(100);
         actionSkills?.addCharge(100);
+        const siloGot = baseBuild.collectSilos(pack);
+        if (siloGot.quartz > 0) kitHud?.gain?.('quartz', siloGot.quartz);
+        if (siloGot.sungold > 0) kitHud?.gain?.('sungold', siloGot.sungold);
         sound.play('wingmanHeal', { gain: 0.85 });
-        ui.showStyle('HAB FIELD TERMINAL', 'SHIELD · FUEL · RAM · SKILL FULL', 'cyan');
+        const extra = (siloGot.quartz || siloGot.sungold) ? ` · +${siloGot.quartz}Q/+${siloGot.sungold}G SILOS` : '';
+        ui.showStyle('HAB FIELD TERMINAL', `SHIELD · FUEL · RAM · SKILL FULL${extra}`, 'cyan');
+        if (siloGot.quartz || siloGot.sungold) refreshProgress();
+        return;
+      }
+      if (controls.mode === 'walk' && inOpen() && glimmerCompanion?.isNearPlayer?.(controls.pos)) {
+        codex.recordCompanionPet();
+        glimmerCompanion.pet();
+        sound.play('glimmerPet', { gain: 0.88 });
+        gamepad?.rumble(0.24, 0.44, 120);
+        ui.showStyle('HARMONIC LUCK', 'GLIMMER HAPPY · +25% YIELD · +15% SHIELD REGEN', 'amber');
+        refreshProgress();
         return;
       }
       toggleVehicle('rover');
@@ -7293,6 +7531,13 @@ async function buildExpeditionWorld() {
     }
     if (/^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') selectTool(TOOLS[e.code[5] - 1]);
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
+      if (inOpen() && fieldDispatches?.active?.archetype === 'triage' && fieldDispatches.active.phase === 'choice') {
+        if (fieldDispatches.chooseTriage('dismantle')) {
+          sound.play('dispatchJammer', { gain: 0.82 });
+          ui.showStyle('DISMANTLING RELIC', 'SALVAGE EXTRACTION (0.8s)', 'amber');
+          return;
+        }
+      }
       if (!gear?.thermalVent()) cycleTool();
     }
     if (e.code === 'KeyX' && !e.repeat && controls.mode === 'walk' && !buildMode?.active && gamepad?._held?.get(7) !== 'KeyX') {
@@ -7763,7 +8008,9 @@ async function build() {
       get patrols() { return patrols; },
       get operationRunner() { return operationRunner; },
       get operationArena() { return operationArena; },
-      launchOperation: (opId, diffId) => launchOperation(opId, diffId),
+      get dispatchProps() { return dispatchProps; },
+      get glimmerCompanion() { return glimmerCompanion; },
+      launchOperation: (opId, diffId, mutators) => launchOperation(opId, diffId, mutators),
       abortOperation: () => abortOperation({ returnToBay: false }),
       retryOperationCheckpoint: () => retryOperationCheckpoint(),
       get speeder() { return speeder; },
@@ -8933,6 +9180,22 @@ function updateSurface(dt, t) {
       visible: outside.group.visible && Boolean(operationRunner?.isRunning()),
       outOfPerimeter: Boolean(operationRunner?.outOfPerimeter),
     });
+    dispatchProps?.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+      visible: outside.group.visible && camera.position.y < SPACE_AT && Boolean(fieldDispatches?.active),
+      job: fieldDispatches?.active || null,
+      playerPos: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
+    });
+    if (glimmerCompanion) {
+      glimmerCompanion.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+        visible: outside.group.visible && inOpen() && camera.position.y < SPACE_AT,
+        playerPos: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
+        playerYaw: controls.yaw,
+        deposits,
+        patrols,
+        worldEvents,
+      });
+      if (gear) gear.companionLuck = Boolean(glimmerCompanion.hasLuck);
+    }
     encounters.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
       visible: outside.group.visible,
       enabled: outEnc && !speedrunActive && pack.has('blaster') && (controls.mode === 'walk' || controls.mode === 'drive'),
@@ -9037,6 +9300,12 @@ function updateSurface(dt, t) {
     onPackFull: () => {
       ui.flash('Auto-Harvester ready · Field Pack full. Free a slot to collect.');
     },
+    onDoorSlide: (door, opening) => {
+      sound.play('doorSlide', { at: door.pos, ref: 18, gain: 0.45, pitch: opening ? 1.08 : 0.9 });
+    },
+    onSiloFill: (added, silo) => {
+      sound.play('siloCollect', { at: silo.pos, ref: 24, gain: 0.42, pitch: 1.15 });
+    },
   });
   if (buildMode?.active) {
     if (!inOpen() || controls.mode !== 'walk') {
@@ -9050,6 +9319,7 @@ function updateSurface(dt, t) {
     overclock: gear?.overclock ?? 0,
     flow: controls.parkourFlow ?? 0,
     tractorBoost: Boolean(wingman?.tractorActive || phaseRifts?.resonanceActive),
+    mutatorRamMul: operationRunner?.isRunning() ? (operationRunner.mutatorEffects?.ramRegenMul || 1) : 1,
   });
   actionSkills?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible && !ui.photoMode,

@@ -480,7 +480,7 @@ const makeMockCanvas2D = () => {
   assert.equal(VAULT_PYLON_RADIUS, 1.9);
   assert.equal(VAULT_OVERCHARGE_RADIUS, 8.5);
   assert.equal(VAULT_OVERCHARGE_COOLDOWN, 25);
-  assert.equal(TROPHY_SPECS.length, 11, '11 Expedition Relics including Choir Key');
+  assert.equal(TROPHY_SPECS.length, 12, '12 Expedition Relics including Choir Key & Glimmer Crest');
   assert.ok(TROPHY_SPECS.some((s) => s.id === 'choirVault' && s.name === 'Choir Key'));
 
   const scene = new THREE.Scene();
@@ -546,7 +546,7 @@ const makeMockCanvas2D = () => {
 
   const pedestal = new TrophyPedestal(scene, { mats: makeDummyMats() });
   pedestal.sync(codex);
-  assert.equal(pedestal.slots.length, 11);
+  assert.equal(pedestal.slots.length, 12);
   assert.ok(pedestal.slots.some((s) => s.id === 'choirVault' && s.unlocked), '11th Choir Key Relic lights up');
 
   vaults.reset();

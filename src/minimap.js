@@ -457,7 +457,7 @@ export class TacticalMinimap {
       for (let i = 0; i < baseItems.length; i++) {
         const b = baseItems[i];
         if (!b?.pos) continue;
-        if (b.kind === 'turret' || b.kind === 'hab' || b.kind === 'beacon' || b.kind === 'reactor' || b.kind === 'pad') {
+        if (b.kind === 'turret' || b.kind === 'hab' || b.kind === 'beacon' || b.kind === 'reactor' || b.kind === 'pad' || b.kind === 'teleporter' || b.kind === 'silo' || b.kind === 'relay') {
           sig += `${b.kind[0]}${Math.round(b.pos.x)},${Math.round(b.pos.z)};`;
         }
       }
@@ -671,9 +671,9 @@ export class TacticalMinimap {
             g.fill();
             g.stroke();
           }
-        } else if (b.kind === 'hab' || b.kind === 'beacon' || b.kind === 'reactor' || b.kind === 'pad') {
-          const col = b.kind === 'beacon' ? '#7ef6ff' : b.kind === 'reactor' ? '#ffd266' : '#8ff0da';
-          drawDiamond(b.pos.x, b.pos.z, 2.8, col);
+        } else if (b.kind === 'hab' || b.kind === 'beacon' || b.kind === 'reactor' || b.kind === 'pad' || b.kind === 'teleporter' || b.kind === 'silo' || b.kind === 'relay') {
+          const col = b.kind === 'teleporter' ? '#d49bff' : b.kind === 'silo' ? '#ffe078' : b.kind === 'relay' ? '#64f0ff' : b.kind === 'beacon' ? '#7ef6ff' : b.kind === 'reactor' ? '#ffd266' : '#8ff0da';
+          drawDiamond(b.pos.x, b.pos.z, b.kind === 'teleporter' ? 3.5 : 2.8, col);
         }
       }
     }

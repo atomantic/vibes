@@ -40,6 +40,7 @@ export { BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier } from 
 export { FieldDispatchSystem, DISPATCH_ARCHETYPES, DISPATCH_SPECS } from './dispatches.js';
 export {
   OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID,
+  MUTATORS, MUTATOR_IDS, MUTATOR_BY_ID, mutatorRewardBonus, computeMutatorEffects,
   MEDAL_LABELS, formatOperationTime, OperationRunner,
 } from './operations.js';
 export { Pack, GEAR, TOOLS, UPGRADES, ITEMS } from './inventory.js';
@@ -50,14 +51,19 @@ export {
   CYBERWARE_SLOTS, CYBERWARE_IMPLANTS, CYBERWARE_BY_ID,
   computeCyberwareMods, craftCyberware, equipCyberware, equippedCyberwareIds,
 } from './cyberware.js';
+export {
+  RELIC_SLOTS, RELIC_SLOT_IDS, RELIC_SETS, ASPECT_RELICS, RELIC_BY_ID,
+  computeRelicMods, craftRelic, grantRelic, equipRelic, equippedRelicIds,
+} from './relics.js';
 export { FRAMES } from './armory.js';
 export { ORDNANCE_SPECS, ORDNANCE_BY_ID, craftOrdnance, equipOrdnance, cycleOrdnance } from './ordnance.js';
 export { KitHud } from './kitHud.js';
 export { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
 export { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
 export {
-  ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
+  ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
   SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
+  COMPANION_VARIANTS, COMPANION_VARIANT_IDS, COMPANION_BY_ID,
 } from './worldData.js';
 export { LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads } from './ambientVoices.js';
 export {

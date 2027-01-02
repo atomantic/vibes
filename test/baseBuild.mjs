@@ -26,7 +26,7 @@ const pack = {
 
 const scene = new THREE.Scene();
 const base = new BaseBuilder(scene, { ground: () => -2.5 });
-assert.equal(Object.keys(TECH_RECIPES).length, 12, '12 deployable field tech & modular structures defined');
+assert.equal(Object.keys(TECH_RECIPES).length, 16, '16 deployable field tech & modular structures defined');
 
 // Deploy Beacon, Shield Pylon, Auto-Harvester, and Jump-Pad
 const b = base.deploy('beacon', new THREE.Vector3(10, 0, -40), pack);

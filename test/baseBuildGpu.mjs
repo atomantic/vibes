@@ -86,9 +86,9 @@ disposedMats.clear();
 disposedInstanced.clear();
 
 const ALL_KINDS = Object.keys(TECH_RECIPES);
-assert.equal(ALL_KINDS.length, 12, '12 structure kinds defined');
+assert.equal(ALL_KINDS.length, 16, '16 structure kinds defined');
 
-// 1. Template bucket counts across all 12 kinds: 47 total (25 layer-0, 22 layer-1)
+// 1. Template bucket counts across all 16 kinds: 64 total (36 layer-0, 28 layer-1)
 {
   const scene = new THREE.Scene();
   const base = new BaseBuilder(scene, { mats: externalMats, persist: true, ground: () => 0 });
@@ -108,10 +108,10 @@ assert.equal(ALL_KINDS.length, 12, '12 structure kinds defined');
       templateGeos.add(part.geometry);
     }
   }
-  assert.equal(totalBuckets, 47, `expected 47 shared geometry buckets across 12 kinds, got ${totalBuckets}`);
-  assert.equal(l0Buckets, 25, `expected 25 layer-0 buckets, got ${l0Buckets}`);
-  assert.equal(l1Buckets, 22, `expected 22 layer-1 buckets, got ${l1Buckets}`);
-  assert.equal(templateGeos.size, 47, 'every template bucket has its own unique merged BufferGeometry');
+  assert.equal(totalBuckets, 64, `expected 64 shared geometry buckets across 16 kinds, got ${totalBuckets}`);
+  assert.equal(l0Buckets, 36, `expected 36 layer-0 buckets, got ${l0Buckets}`);
+  assert.equal(l1Buckets, 28, `expected 28 layer-1 buckets, got ${l1Buckets}`);
+  assert.equal(templateGeos.size, 64, 'every template bucket has its own unique merged BufferGeometry');
 
   // 2. BuildMode._getGhost() across all 12 kinds: 0 overwritten materials, 0 unshared geometries
   const matsBeforeGhosts = createdMats.size;
@@ -147,11 +147,11 @@ assert.equal(ALL_KINDS.length, 12, '12 structure kinds defined');
   }
   assert.equal(base.items.length, 48);
 
-  // Draw calls for 48 mixed structures (4 of each of the 12 kinds)
+  // Draw calls for 48 mixed structures (3 of each of the 16 kinds)
   const mixedDraws = countDrawCallsWithNormals(base.group);
-  assert.ok(mixedDraws.draws <= 72, `expected <= 72 draw calls for 48 mixed structures, got ${mixedDraws.draws}`);
-  assert.equal(mixedDraws.layer0, 25, 'all 25 layer-0 instanced batches active for 48 mixed structures');
-  assert.equal(mixedDraws.layer1, 22, 'all 22 layer-1 instanced batches active for 48 mixed structures');
+  assert.ok(mixedDraws.draws <= 104, `expected <= 104 draw calls for 48 mixed structures, got ${mixedDraws.draws}`);
+  assert.equal(mixedDraws.layer0, 36, 'all 36 layer-0 instanced batches active for 48 mixed structures');
+  assert.equal(mixedDraws.layer1, 28, 'all 28 layer-1 instanced batches active for 48 mixed structures');
 
   // Evict oldest at cap
   const evicted = base.deploy('pylon', new THREE.Vector3(500, 0, 0), null, { replaceOldest: true });

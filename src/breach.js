@@ -90,6 +90,7 @@ export class BreachDeck {
     const delta = nextMax - this.maxRam;
     this.maxRam = nextMax;
     this.ramRegenMul = mods?.ramRegenMul || 1;
+    this.breachDmgMul = mods?.breachDmgMul || 1;
     if (delta > 0) this.ram = Math.min(this.maxRam, this.ram + delta);
     else this.ram = Math.min(this.maxRam, this.ram);
   }
@@ -129,14 +130,14 @@ export class BreachDeck {
     return this.ram;
   }
 
-  update(dt, { overclock = 0, flow = 0, tractorBoost = false } = {}) {
+  update(dt, { overclock = 0, flow = 0, tractorBoost = false, mutatorRamMul = 1 } = {}) {
     if (dt <= 0) return;
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.uploadFlash > 0) this.uploadFlash = Math.max(0, this.uploadFlash - dt * 2.4);
     const rate = (BREACH_BASE_REGEN
       + (overclock > 0 ? 7 : 0)
       + (flow >= 3 ? 4 : 0)
-      + (tractorBoost ? 4 : 0)) * (this.ramRegenMul || 1);
+      + (tractorBoost ? 4 : 0)) * (this.ramRegenMul || 1) * (mutatorRamMul || 1);
     this.ram = Math.min(this.maxRam, this.ram + rate * dt);
   }
 
@@ -252,9 +253,11 @@ export class BreachDeck {
     }
 
     const isWarden = Boolean(wardens?.members?.includes(entity));
+    const dmgMul = (this.breachDmgMul || 1) * (gear?.opMutators?.breachDmgMul || 1);
     const applyDmg = (who, amt, isW, opts = {}) => {
-      if (isW) wardens?.damage?.(who, amt, opts);
-      else encounters?.damage?.(who, amt, opts);
+      const scaled = Math.round(amt * dmgMul);
+      if (isW) wardens?.damage?.(who, scaled, opts);
+      else encounters?.damage?.(who, scaled, opts);
     };
 
     let aegisBroken = false;

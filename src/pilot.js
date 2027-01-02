@@ -9,6 +9,11 @@ import {
   CYBERWARE_SLOTS, CYBERWARE_IMPLANTS, computeCyberwareMods,
   cyberwareOwned, craftCyberwareBlocked, equippedCyberwareIds,
 } from './cyberware.js';
+import {
+  RELIC_SLOTS, RELIC_SETS, ASPECT_RELICS, computeRelicMods,
+  relicOwned, craftRelicBlocked, equippedRelicIds,
+} from './relics.js';
+import { COMPANION_VARIANTS, readCompanion } from './worldData.js';
 import { ITEMS } from './inventory.js';
 
 const glyphs = {
@@ -41,21 +46,22 @@ const percent = (value) => Math.round(value * 100) + '%';
 export function pilotStats(pack, skills = pack.codex.skills) {
   const sk = computeSkillMods({ skills });
   const cw = computeCyberwareMods(pack.codex);
+  const rm = computeRelicMods(pack.codex);
   const { max, regen, delay } = suitVitals(pack.built('weave'), sk);
   const { dashMax, dashRecharge, jetBurn, hookRange, beamRate } = suitSystems(pack, sk);
   const frame = equippedFrame(pack.codex);
-  const hit = Math.round(baseDamage(pack.codex, sk) * frame.power);
+  const hit = Math.round(baseDamage(pack.codex, sk) * frame.power * rm.weaponDmgMul);
   return {
-    'Shield capacity': max,
-    'Recharge': number(regen * cw.shieldRegenMul) + '/s',
+    'Shield capacity': max + rm.shieldBonus,
+    'Recharge': number(regen * cw.shieldRegenMul * rm.shieldRegenMul) + '/s',
     'Recovery delay': number(delay) + ' s',
     [pack.has('blaster') ? frame.name + ' damage' : 'Rook · preview']: frame.pellets > 1 ? hit + ' × ' + frame.pellets : hit,
-    'Dash refill': number(dashRecharge) + ' s',
-    'Jetpack burn': number(jetBurn) + ' s',
+    'Dash refill': number(dashRecharge / rm.dashRecoveryMul) + ' s',
+    'Jetpack burn': number(jetBurn * rm.jetEfficiencyMul) + ' s',
     'Scan speed': percent(sk.visorSpeedMul * (cw.visorSpeedMul || 1)),
     'Mining rate': number(beamRate) + '/s',
-    'Resource yield': percent(sk.yieldMul),
-    'Run speed': percent(sk.speedMul * cw.speedMul),
+    'Resource yield': percent(sk.yieldMul * rm.yieldMul),
+    'Run speed': percent(sk.speedMul * cw.speedMul * rm.speedMul),
     'Takedown shield': sk.siphonShield,
     'Vault parry': sk.mirrorGuard ? 'On' : 'Off',
     'Lance & slam': percent(sk.lanceDmgMul * cw.slamMul),
@@ -203,6 +209,73 @@ function cyberwareBayHtml(pack) {
     <div class="cw-grid">${cols}</div>`;
 }
 
+function relicsBayHtml(pack) {
+  const { codex } = pack;
+  const equipped = codex.relics?.equipped || {};
+  const installedCount = equippedRelicIds(codex).length;
+  const rm = computeRelicMods(codex);
+  const setsBar = Object.values(RELIC_SETS).map((set) => {
+    const n = rm.setCounts[set.id] || 0;
+    const status = n >= 3 ? '3/3 FULL SET' : n >= 2 ? '2/3 ACTIVE' : `${n}/3`;
+    return `<article class="rel-set-pill${n >= 2 ? ' active' : ''}" style="--path:${set.color}">
+      <div class="rel-set-head"><strong>${set.name}</strong><small>${status}</small></div>
+      <div class="rel-set-line${n >= 2 ? ' lit' : ''}"><b>2pc</b> ${set.twoPiece}</div>
+      <div class="rel-set-line${n >= 3 ? ' lit' : ''}"><b>3pc</b> ${set.threePiece}</div>
+    </article>`;
+  }).join('');
+
+  const cols = RELIC_SLOTS.map((slot) => {
+    const activeId = equipped[slot.id] || null;
+    const relics = ASPECT_RELICS.filter((r) => r.slot === slot.id);
+    const cards = relics.map((r) => {
+      const owned = relicOwned(codex, r.id);
+      const installed = activeId === r.id;
+      const blocked = owned ? null : craftRelicBlocked(pack, r.id);
+      const costs = Object.entries(r.cost).map(([item, need]) => {
+        const have = pack.count(item);
+        const short = have < need ? ' class="cw-short"' : '';
+        return `<span${short}>${ITEMS[item]?.name || item} ${have}/${need}</span>`;
+      }).join('');
+      const btn = owned
+        ? `<button type="button" class="cw-btn ${installed ? 'installed' : 'equip'}" data-relic-equip="${r.id}">${installed ? 'EQUIPPED · REMOVE' : 'EQUIP RELIC'}</button>`
+        : `<button type="button" class="cw-btn craft" data-relic-craft="${r.id}" ${blocked ? 'disabled' : ''}>${blocked ? 'NEED PARTS' : 'FORGE & EQUIP'}</button>`;
+      return `<article class="cw-card ${installed ? 'installed' : owned ? 'owned' : ''}" style="--path:${r.color}">
+        <div class="cw-head"><strong>${r.name}</strong><small>${RELIC_SETS[r.set].name.split(' ')[0].toUpperCase()}</small></div>
+        <div class="cw-short-perk">${r.short}</div>
+        <p>${r.perk}</p>
+        ${owned ? '' : `<div class="cw-costs">${costs}</div>`}
+        ${btn}
+      </article>`;
+    }).join('');
+    return `<section class="cw-slot" style="--path:${slot.accent}">
+      <header><h3>${slot.name}</h3><small>${activeId ? '1 / 1 EQUIPPED' : 'EMPTY SLOT'}</small><p>${slot.desc}</p></header>
+      <div class="cw-cards">${cards}</div>
+    </section>`;
+  }).join('');
+
+  const comp = readCompanion(codex.companion);
+  const varBtns = COMPANION_VARIANTS.map((v) => {
+    const active = comp.variant === v.id;
+    return `<button type="button" class="rel-var-btn${active ? ' active' : ''}" data-companion-variant="${v.id}" style="--path:#${v.glow.toString(16).padStart(6, '0')}">${v.name}</button>`;
+  }).join('');
+  const compCard = `<section class="rel-companion">
+    <div class="rel-comp-head">
+      <div><strong>MEADOW GLIMMER COMPANION</strong><small>${comp.bonded ? (comp.summoned ? 'ACCOMPANYING ON SERATH' : 'RESTING AT MEADOW') : 'WILD · BOND TO SUMMON'}</small></div>
+      <div class="rel-comp-actions">
+        <button type="button" class="cw-btn ${comp.bonded && comp.summoned ? 'installed' : 'equip'}" data-companion-toggle="1">${comp.bonded ? (comp.summoned ? 'RECALL COMPANION' : 'SUMMON COMPANION') : 'BOND MEADOW GLIMMER'}</button>
+        ${comp.bonded ? `<button type="button" class="cw-btn craft" data-companion-pet="1">PET · HARMONIC LUCK (${comp.pets})</button>` : ''}
+      </div>
+    </div>
+    <p>Trots beside you across Serath, senses nearby crystals &amp; world events within 55 m, warns of Sentinel Patrols, and grants +25% harvest yield &amp; +15% shield regen for 45 s when petted.</p>
+    <div class="rel-var-row">${varBtns}</div>
+  </section>`;
+
+  return `<div class="cw-banner"><strong>HARMONIC ASPECT RELICS &amp; SET BONUSES</strong><span>${installedCount} / ${RELIC_SLOTS.length} SLOTS ATTUNED · STACK 2PC &amp; 3PC SET SYNERGIES</span></div>
+    <div class="rel-sets">${setsBar}</div>
+    <div class="cw-grid rel-grid">${cols}</div>
+    ${compCard}`;
+}
+
 export function renderPilot(ui, pack, prog) {
   const grid = ui.$('skillTreeGrid');
   if (!grid || !pack) return;
@@ -212,8 +285,10 @@ export function renderPilot(ui, pack, prog) {
   ui.$('suitStatsGrid').innerHTML = entries.slice(0, 9).map(([k, v]) => statLine(k, v)).join('');
   const sheet = ui.$('pilotStats');
   const cyberPane = ui.$('pilotCyberware');
+  const relicPane = ui.$('pilotRelics');
   const switcher = ui.$('pilotStatsSwitch');
   const cyberSwitcher = ui.$('pilotCyberSwitch');
+  const relicSwitcher = ui.$('pilotRelicSwitch');
   const bindCyberButtons = () => {
     if (!cyberPane) return;
     for (const btn of cyberPane.querySelectorAll('[data-cyber-craft]')) {
@@ -223,11 +298,31 @@ export function renderPilot(ui, pack, prog) {
       btn.onclick = () => ui.handlers.onEquipCyberware?.(btn.dataset.cyberEquip);
     }
   };
+  const bindRelicButtons = () => {
+    if (!relicPane) return;
+    for (const btn of relicPane.querySelectorAll('[data-relic-craft]')) {
+      btn.onclick = () => ui.handlers.onCraftRelic?.(btn.dataset.relicCraft);
+    }
+    for (const btn of relicPane.querySelectorAll('[data-relic-equip]')) {
+      btn.onclick = () => ui.handlers.onEquipRelic?.(btn.dataset.relicEquip);
+    }
+    for (const btn of relicPane.querySelectorAll('[data-companion-toggle]')) {
+      btn.onclick = () => ui.handlers.onToggleCompanion?.();
+    }
+    for (const btn of relicPane.querySelectorAll('[data-companion-variant]')) {
+      btn.onclick = () => ui.handlers.onSetCompanionVariant?.(btn.dataset.companionVariant);
+    }
+    for (const btn of relicPane.querySelectorAll('[data-companion-pet]')) {
+      btn.onclick = () => ui.handlers.onPetCompanion?.();
+    }
+  };
   const setBoardView = (view) => {
     ui._pilotStatsOpen = view === 'stats';
     ui._pilotCyberOpen = view === 'cyber';
+    ui._pilotRelicsOpen = view === 'relics';
     sheet.hidden = view !== 'stats';
     if (cyberPane) cyberPane.hidden = view !== 'cyber';
+    if (relicPane) relicPane.hidden = view !== 'relics';
     const showTree = view === 'tree';
     grid.hidden = ui.$('skillInspector').hidden = ui.$('pilotBranches').hidden = !showTree;
     switcher.textContent = view === 'stats' ? 'Skill tree' : 'Full stats';
@@ -237,16 +332,26 @@ export function renderPilot(ui, pack, prog) {
       cyberSwitcher.textContent = view === 'cyber' ? 'Skill tree' : (n ? `Cyberware (${n}/${CYBERWARE_SLOTS.length})` : 'Cyberware');
       cyberSwitcher.setAttribute('aria-expanded', String(view === 'cyber'));
     }
+    if (relicSwitcher) {
+      const n = equippedRelicIds(codex).length;
+      relicSwitcher.textContent = view === 'relics' ? 'Skill tree' : (n ? `Relics (${n}/${RELIC_SLOTS.length})` : 'Relics');
+      relicSwitcher.setAttribute('aria-expanded', String(view === 'relics'));
+    }
     if (view === 'stats') sheet.innerHTML = statSheet(pack, stats, prog);
     if (view === 'cyber' && cyberPane) {
       cyberPane.innerHTML = cyberwareBayHtml(pack);
       bindCyberButtons();
     }
+    if (view === 'relics' && relicPane) {
+      relicPane.innerHTML = relicsBayHtml(pack);
+      bindRelicButtons();
+    }
     ui._syncHubBodyFade();
   };
   switcher.onclick = () => setBoardView(ui._pilotStatsOpen ? 'tree' : 'stats');
   if (cyberSwitcher) cyberSwitcher.onclick = () => setBoardView(ui._pilotCyberOpen ? 'tree' : 'cyber');
-  setBoardView(ui._pilotCyberOpen ? 'cyber' : ui._pilotStatsOpen ? 'stats' : 'tree');
+  if (relicSwitcher) relicSwitcher.onclick = () => setBoardView(ui._pilotRelicsOpen ? 'tree' : 'relics');
+  setBoardView(ui._pilotRelicsOpen ? 'relics' : ui._pilotCyberOpen ? 'cyber' : ui._pilotStatsOpen ? 'stats' : 'tree');
   ui.stepPilot = (current, dx, dy) => stepPilot(ui, grid, current, dx, dy);
 
   ui.$('pilotLevel').textContent = String(prog.level).padStart(2, '0');
