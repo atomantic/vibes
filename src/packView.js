@@ -14,6 +14,10 @@ import {
   exocraftModOwned, equippedExocraftModIds, craftExocraftModBlocked, craftExocraftMod, toggleExocraftMod,
 } from './exocraftMods.js';
 import {
+  ANOINTMENT_FORGE_COST, frameAnointment, forgeAnointmentBlocked, forgeAnointment,
+  getSystemMarket, executeOrbitalTrade,
+} from './contraband.js';
+import {
   TECH_RECIPES, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode,
   ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill,
 } from './worldData.js';
@@ -286,6 +290,19 @@ function inspection(pack, frame) {
     hint = `Swap ${fitted.name} → ${frame.name}`;
   }
   const fTrait = foundryTrait(frame);
+  const an = owned ? frameAnointment(codex, frame.id) : null;
+  const forgeBlocked = owned ? forgeAnointmentBlocked(pack, frame.id) : 'Unlock frame first.';
+  const forgeCostText = Object.entries(ANOINTMENT_FORGE_COST).map(([item, n]) => `${n} ${ITEMS[item]?.name || item}`).join(' · ');
+  const anointBlock = owned ? `<section class="kit-anoint" aria-label="Weapon Anointment Calibration">
+    <div class="kit-mods-head">
+      <h4>Anointment Forge</h4>
+      <small style="--swatch:${an ? an.raritySpec.color : '#b9b2cf'}">${an ? `${an.raritySpec.label} · ${an.spec.name}` : 'Uncalibrated · Roll a procedural perk'}</small>
+    </div>
+    <div class="kit-anoint-row">
+      <p>${an ? an.label : `Spend ${forgeCostText} to calibrate a Tuned, Overclocked, or Apex combat perk onto ${frame.name}.`}</p>
+      <button type="button" class="kit-action" data-forge-anointment="${frame.id}" ${forgeBlocked ? 'disabled' : ''}>${an ? 'Recalibrate' : 'Calibrate'}</button>
+    </div>
+  </section>` : '';
   return `<article class="kit-hero" style="--swatch:${frame.color}">
       <div class="kit-blueprint">
         ${plateScenery()}
@@ -303,6 +320,7 @@ function inspection(pack, frame) {
       <div class="kit-equip"><p>${hint}</p>
         ${!hasGun ? locate(pack, 'blaster', 'Track grip') : `<button type="button" class="kit-action" data-equip="${frame.id}" ${!owned || active ? 'disabled' : ''}>${active ? 'Equipped' : owned ? 'Equip' : 'Locked'}</button>`}
       </div>
+      ${anointBlock}
       ${modBay(pack, frame, owned)}
     </article>`;
 }
@@ -476,7 +494,27 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
       <div class="kit-mod-grid">${cards}</div>
     </section>`;
   })() : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}${actionSkillStrip}${exocraftBay}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
+  const marketPanel = tab === 'refine' ? (() => {
+    const sysId = deployCtx?.systemId || 'solis-iv';
+    const market = getSystemMarket(sysId, pack.codex);
+    const rows = market.offers.map((offer) => {
+      const can = Object.entries(offer.give).every(([k, q]) => (pack.count?.(k) ?? 0) >= q);
+      const giveTxt = Object.entries(offer.give).map(([k, q]) => `${q} ${ITEMS[k]?.name || k}`).join(', ');
+      const getTxt = Object.entries(offer.receive).map(([k, q]) => `+${q} ${ITEMS[k]?.name || k}`).join(', ');
+      return `<article class="kit-mod-card ${can ? 'owned' : ''}" style="--swatch:${offer.kind === 'sell' ? '#ffcf66' : '#7ef6ff'}">
+        <div class="kit-mod-copy">
+          <h5>${offer.label} <small>${offer.tag}</small></h5>
+          <p>${giveTxt} → ${getTxt}</p>
+        </div>
+        <button type="button" class="kit-action" data-orbital-trade="${offer.id}" data-trade-system="${market.systemId}" ${can ? '' : 'disabled'}>Trade</button>
+      </article>`;
+    }).join('');
+    return `<section class="kit-mods kit-market" aria-label="Orbital Trade Exchange">
+      <div class="kit-mods-head"><h4>Orbital Trade Exchange · ${market.systemName}</h4><small>${market.economy} · ${market.demandLabel}</small></div>
+      <div class="kit-mod-grid">${rows}</div>
+    </section>`;
+  })() : '';
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}${actionSkillStrip}${exocraftBay}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${marketPanel}${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
@@ -810,6 +848,25 @@ export class PackView {
       equipOrdnance(pack, d.equipOrdnance);
       this.draw();
       body.querySelector('.kit-ordnance button:not(:disabled)')?.focus({ preventScroll: true });
+    } else if (d.forgeAnointment) {
+      const frameId = d.forgeAnointment;
+      this.selected = frameId;
+      const rolled = forgeAnointment(pack, frameId);
+      if (rolled) {
+        this.notice = { tone: 'info', text: `Calibrated ${rolled.raritySpec.label} ${rolled.spec.name}: ${rolled.label}` };
+        on.fabricated?.();
+      }
+      this.draw();
+      body.querySelector(`[data-forge-anointment="${frameId}"]`)?.focus({ preventScroll: true });
+    } else if (d.orbitalTrade) {
+      const res = executeOrbitalTrade(pack, d.tradeSystem || 'solis-iv', d.orbitalTrade);
+      if (res.ok) {
+        const gain = Object.entries(res.received).map(([k, q]) => `+${q} ${ITEMS[k]?.name || k}`).join(', ');
+        this.notice = { tone: 'info', text: `${res.market.systemName} Trade complete: ${gain}` };
+        on.fabricated?.();
+      }
+      this.draw();
+      body.querySelector(`[data-orbital-trade="${d.orbitalTrade}"]`)?.focus({ preventScroll: true });
     } else if (d.craftExocraft) {
       if (craftExocraftMod(pack, d.craftExocraft)) {
         const mod = EXOCRAFT_MOD_BY_ID[d.craftExocraft];

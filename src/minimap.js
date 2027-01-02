@@ -395,7 +395,7 @@ export class TacticalMinimap {
 
   _frameSignature(frame, radius, reducedMotion) {
     const {
-      player, yaw, rover, speeder, shuttle, wingman,
+      player, yaw, rover, speeder, shuttle, wingman, companion, colossus,
       encounters, wardens, patrols, operationPerimeter, dispatchTarget,
       baseItems, worldEvent, pinnedTarget, now = 0,
     } = frame;
@@ -405,6 +405,11 @@ export class TacticalMinimap {
     if (speeder) sig += `|sp:${Math.round(speeder.x)},${Math.round(speeder.z)}`;
     if (shuttle && shuttle.y < 300) sig += `|sh:${Math.round(shuttle.x)},${Math.round(shuttle.z)}`;
     if (wingman?.active && wingman.pos) sig += `|wm:${Math.round(wingman.pos.x)},${Math.round(wingman.pos.z)}`;
+    if (companion?.active && companion.pos) sig += `|cp:${Math.round(companion.pos.x)},${Math.round(companion.pos.z)},${companion.variant}`;
+    if (colossus?.alive && colossus.pos) {
+      hasPulse = true;
+      sig += `|cl:${Math.round(colossus.pos.x)},${Math.round(colossus.pos.z)},${colossus.kneeling ? 1 : 0}`;
+    }
     if (pinnedTarget) sig += `|pn:${pinnedTarget.id || ''}:${Math.round(pinnedTarget.x)},${Math.round(pinnedTarget.z)}`;
     if (operationPerimeter && Number.isFinite(operationPerimeter.x)) {
       sig += `|op:${Math.round(operationPerimeter.x)},${Math.round(operationPerimeter.z)},${Math.round(operationPerimeter.radius || 28)}`;
@@ -496,7 +501,7 @@ export class TacticalMinimap {
     }
 
     const {
-      player, yaw = 0, rover, speeder, shuttle, wingman,
+      player, yaw = 0, rover, speeder, shuttle, wingman, companion, colossus,
       encounters, wardens, patrols, operationPerimeter, dispatchTarget,
       baseItems, worldEvent, pinnedTarget, now = 0,
     } = frame;
@@ -683,9 +688,40 @@ export class TacticalMinimap {
     if (speeder) drawDot(speeder.x, speeder.z, 3.4, '#7ef6ff');
     if (shuttle && shuttle.y < 300) drawDot(shuttle.x, shuttle.z, 4, '#7fe3c8');
 
-    // PIP-1 Wingman
+    // PIP-1 Wingman & Bonded Meadow Glimmer Companion
     if (wingman?.active && wingman.pos) {
       drawDiamond(wingman.pos.x, wingman.pos.z, 2.8, '#8ef4ff', '#121c2e', 1.2);
+    }
+    if (companion?.active && companion.pos) {
+      const cCol = companion.variant === 'cyan' ? '#7ef6ff' : companion.variant === 'violet' ? '#d49bff' : '#ffd25e';
+      drawDot(companion.pos.x, companion.pos.z, 3.1, cCol, '#ffffff', 1.1);
+    }
+
+    // Roaming First-Choir Siege Colossus World Boss
+    if (colossus?.alive && colossus.pos) {
+      const cp = projectToRadar(colossus.pos.x, colossus.pos.z, player.x, player.z, yaw, radius, radarR - 5);
+      if (!cp.clamped || colossus.engaged || cp.distMeters < radius * 1.9) {
+        const px = cx + cp.x;
+        const py = cy + cp.y;
+        g.save();
+        g.fillStyle = colossus.kneeling ? '#ffe488' : '#ff4b66';
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(px, py - 5.4);
+        g.lineTo(px + 5.4, py);
+        g.lineTo(px, py + 5.4);
+        g.lineTo(px - 5.4, py);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.beginPath();
+        g.arc(px, py, 7.2 + pulse * 3.8, 0, Math.PI * 2);
+        g.strokeStyle = colossus.kneeling ? 'rgba(255, 228, 136, 0.78)' : 'rgba(255, 75, 102, 0.72)';
+        g.lineWidth = 1.3;
+        g.stroke();
+        g.restore();
+      }
     }
 
     // Volatile Plasma Barrels
@@ -724,7 +760,17 @@ export class TacticalMinimap {
     }
     for (let i = 0; i < SKY_ISLAND_SITES.length; i++) {
       const isl = SKY_ISLAND_SITES[i];
-      drawDiamond(isl.x, isl.z, 3.0, isl.color, '#ffffff', 1.1);
+      const hit = drawDiamond(isl.x, isl.z, 3.0, isl.color, '#ffffff', 1.1);
+      if (hit && (isl.alt ?? 28) > (player.y ?? 0) + 10) {
+        // Elevation chevron (^): floating Aether Sky-Island sits high above player
+        g.fillStyle = '#ffffff';
+        g.beginPath();
+        g.moveTo(hit.px, hit.py - 7.2);
+        g.lineTo(hit.px + 2.6, hit.py - 4.2);
+        g.lineTo(hit.px - 2.6, hit.py - 4.2);
+        g.closePath();
+        g.fill();
+      }
     }
     for (let i = 0; i < CHOIR_VAULT_SITES.length; i++) {
       const cv = CHOIR_VAULT_SITES[i];

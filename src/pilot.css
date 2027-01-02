@@ -487,3 +487,12 @@ body:is(.photo-mode,.cinema,.title-open) #pilotGain,
   #pilotGain:not([hidden]), .skill-node.is-rejected .pilot-hex { animation: none; }
   .pilot-xp i, .pilot-hex { transition: none; }
 }
+.cb-bay { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+.cb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.cb-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 11px 12px;
+  border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 3px solid var(--path, #e066ff); background: rgba(22, 14, 34, 0.78);
+}
+.cb-card.installed { border-color: var(--path, #e066ff); background: color-mix(in srgb, var(--path, #e066ff) 14%, rgba(22, 14, 34, 0.88)); }
+.cb-downside { margin: 0; font-size: 11px; color: #ff8c9e; opacity: 0.92; }

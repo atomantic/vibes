@@ -244,6 +244,22 @@ const TWIST_UI = {
         setGaugeText(value, tag, cache);
         setGaugeTransform(icon, `rotate(${Math.round((r.apertureLock || 0) * 45)}deg) scale(${(0.84 + (r.apertureOpen || 1) * 0.26).toFixed(2)})`, cache);
       } } },
+  carve: { startCue: 'skyCarveStart', cues: { perfect: cue('CARVE', 'skyCarveFlow') },
+    gauge: { icon: '↝', label: 'CARVE', bg: '#0c1f30cc', accent: '#6ef3ff', labelColor: '#e6f9ff', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.carve || 0) * 100);
+        const tag = pct >= 80 ? `FLOW ${pct}%` : `ARC ${pct}%`;
+        setGaugeText(value, tag, cache);
+        setGaugeTransform(icon, `skewX(${Math.round((r._carveSign || 0) * (r.carve || 0) * 18)}deg)`, cache);
+      } } },
+  overburn: { startCue: 'skyOverburnStart', cues: { perfect: cue('VENT', 'skyOverburnVent') },
+    gauge: { icon: '▲', label: 'OVERBURN', bg: '#260d14cc', accent: '#ff8a42', labelColor: '#ffe9d6', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.overburn || 0) * 100);
+        const tag = r.flameout > 0 ? 'FLAMEOUT' : pct >= 70 ? `REDLINE ${pct}%` : `CORE ${pct}%`;
+        setGaugeText(value, tag, cache);
+        setGaugeTransform(icon, `scale(${(0.92 + (r.overburn || 0) * 0.32).toFixed(2)})`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -1131,7 +1147,9 @@ export class SkyRun {
     const headline = document.createElement('b');
     headline.textContent = r.course.name + ' · ' + formatTime(r.time);
     if (r.finished) headline.textContent += this.record ? ' · Personal best' : ' · Best ' + formatTime(best.time);
-    $('summary').replaceChildren(headline, r.hits + '/' + r.gates.length + ' gates cleared · ' + r.perfect + ' perfect · +' + r.penalty + 's' + (r.rebated > 0 ? ' · −' + r.rebated.toFixed(2) + 's banked' : ''));
+    const avgSpd = r.elapsed > 0.05 ? Math.round(r.d / r.elapsed) : Math.round(r.course.speed);
+    const statsLine = r.hits + '/' + r.gates.length + ' gates cleared · ' + r.perfect + ' perfect · max ×' + (r.maxChain || 0) + ' · avg ' + avgSpd + ' m/s · +' + r.penalty + 's' + (r.rebated > 0 ? ' · −' + r.rebated.toFixed(2) + 's banked' : '');
+    $('summary').replaceChildren(headline, statsLine);
     if (r.missed.length) {
       const misses = document.createElement('div');
       misses.textContent = (r.missed.length === 1 ? 'Missed gate ' : 'Missed gates ') + r.missed.join(', ');
@@ -1288,8 +1306,11 @@ export class SkyRun {
     if (this.countdown > 0) {
       const previous = Math.ceil(this.countdown / .8);
       this.countdown -= dt;
-      if (this.countdown <= 0) this.sound.playEffect('rush', .5);
-      else if (previous !== Math.ceil(this.countdown / .8)) this.sound.playEffect('click', .52);
+      if (this.countdown <= 0) {
+        if (!this.sound.playEffect('rush', .5)) this.sound.play('skyCountdownGo', { gain: .78 });
+      } else if (previous !== Math.ceil(this.countdown / .8)) {
+        if (!this.sound.playEffect('click', .52)) this.sound.play('skyCountdownTick', { gain: .64, pitch: 0.9 + (4 - Math.ceil(this.countdown / .8)) * 0.1 });
+      }
       this._setHudText('cue', this.countdown > 0 ? Math.ceil(this.countdown / .8) : 'GO');
       this.feedback = .52;
       return;
@@ -1360,11 +1381,18 @@ export class SkyRun {
       let cueText = gateCue.text + (result === 'miss' ? '  +3s' : '');
       if (r.chain > 1) cueText += '  ×' + r.chain;
       const splitDelta = this._splitDeltaAt(crossed?.d ?? r.d);
+      let splitTone = '';
       if (splitDelta !== null) {
         const sign = splitDelta <= 0 ? '−' : '+';
         cueText += '  ' + sign + Math.abs(splitDelta).toFixed(2) + 's';
+        splitTone = splitDelta <= 0 ? 'ahead' : 'behind';
       }
       this._setHudText('cue', cueText);
+      if (this._hudCache.cueSplit !== splitTone) {
+        this._hudCache.cueSplit = splitTone;
+        if (splitTone) this.hudEls.cue.dataset.split = splitTone;
+        else delete this.hudEls.cue.dataset.split;
+      }
       this.feedback = .75;
       // Keep each twist's confirmation audible over the rush through a gate,
       // escalating pitch musically as a Perfect streak builds!
@@ -1372,6 +1400,9 @@ export class SkyRun {
       const layer = this.sound.playEffect(take, result === 'miss' ? .38 : .22, result === 'perfect' ? 2.4 : 1.65);
       const streakPitch = result === 'perfect' ? 1 + Math.min(Math.max(0, r.chain - 1), 7) * 0.055 : 1;
       this.sound.play(gateCue.sound, { gain: layer ? .74 : 1, pitch: streakPitch });
+      if (result === 'perfect' && r.chain > 0 && r.chain % 5 === 0) {
+        this.sound.play('streak', { gain: .72, pitch: 1 + Math.min(2, r.chain / 5 - 1) * 0.14 });
+      }
       if (result === 'perfect') this._camPunch = Math.max(this._camPunch, 0.9);
       else if (result === 'miss') this._camPunch = -0.65;
       if (result === 'miss') this.onRumble?.(0.55, 0.3, 140);
@@ -1393,11 +1424,12 @@ export class SkyRun {
         storage.setJSON(SKY_BEST_KEY_PREFIX + this.index, data);
       }
       this.show('finish');
-      this.sound.play('chapterComplete');
+      const finMedal = flightMedal(r.course, r.time);
+      this.sound.play(this.record || finMedal?.name === 'Gold' ? 'newRecord' : finMedal ? 'medal' : 'chapterComplete');
       if (this.inStation) {
         this.onStationFinish?.({
           course: r.course,
-          medal: flightMedal(r.course, r.time),
+          medal: finMedal,
           record: this.record,
           time: r.time,
         });
@@ -1533,7 +1565,12 @@ export class SkyRun {
     const scored = this.sound.updateArcade(this.mode, this.run, this.countdown);
     this.score.update(
       !scored && this.mode === 'race' && this.countdown <= 0,
-      this.run ? { boosting: this.run.boosting, chain: this.run.chain, speedRatio: this.run.speed / this.run.course.speed } : null,
+      this.run ? {
+        boosting: this.run.boosting,
+        chain: this.run.chain,
+        speedRatio: this.run.speed / this.run.course.speed,
+        damped: (this.run.flameout || 0) > 0 || (this.run.knot || 0) > 0 || (this.run.resonanceBroke || 0) > 0,
+      } : null,
     );
     renderer.setRenderTarget(null);
     renderer.render(scene, camera);
@@ -2301,6 +2338,33 @@ const SILHOUETTES = {
     }
     drawFloorStreaks(c, 18, 3, pal.streak, pal.cap, 2, () => [r.range(4, 13), 1.3]);
   },
+  ribbons(c) {
+    const { ctx, r, pal, h, side, ground, fill } = c;
+    for (let i = 0; i < 10; i++) {
+      const x = side(), top = r.range(h * .16, h * .56), span = r.range(10, 18);
+      fill(pal.rock, () => ctx.rect(x - 1.8, top, 3.6, ground - top));
+      ctx.strokeStyle = hex(i % 2 ? pal.cap : pal.crystal);
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(x - span * .6, top + 6);
+      ctx.quadraticCurveTo(x, top - 6, x + span * .6, top + 4);
+      ctx.stroke();
+      fill(pal.light, () => ctx.arc(x, top + 1, 1.8, 0, tau));
+    }
+    drawFloorStreaks(c, 18, 3, pal.crystal, pal.streak, 2, () => [r.range(5, 14), 1.3]);
+  },
+  furnaces(c) {
+    const { ctx, r, pal, h, side, ground, fill } = c;
+    for (let i = 0; i < 10; i++) {
+      const x = side(), top = r.range(h * .16, h * .54), w = r.range(6, 11);
+      fill(pal.dark, () => ctx.rect(x - w * .5, top, w, ground - top));
+      for (let k = 0; k < 3; k++) {
+        fill(k % 2 ? pal.cap : pal.crystal, () => ctx.rect(x - w * .6, top + 3 + k * 5, w * 1.2, 2.0));
+      }
+      fill(pal.light, () => { ctx.moveTo(x - 3, top); ctx.lineTo(x, top - 7); ctx.lineTo(x + 3, top); });
+    }
+    drawFloorStreaks(c, 18, 3, pal.cap, pal.light, 2, () => [r.range(4, 12), 1.5]);
+  },
   canyon(c) {
     const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
@@ -2860,6 +2924,33 @@ const TRACES = {
         ctx.lineTo(px + Math.cos(a + .55) * rOuter, py + Math.sin(a + .55) * rOuter);
         ctx.stroke();
       }
+    }
+  },
+  carve({ ctx, pal, pts }) {
+    // Sweeping aerodynamic flow ribbons hugging the curved gate path
+    ctx.strokeStyle = hex(pal.crystal) + 'aa';
+    ctx.lineWidth = 1.4;
+    for (const off of [-3.5, 3.5]) {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const [px, py] = pts[i];
+        if (i === 0) ctx.moveTo(px, py + off);
+        else ctx.lineTo(px, py + off);
+      }
+      ctx.stroke();
+    }
+  },
+  overburn({ ctx, pal, pts }) {
+    // Molten afterburn chevrons along the high-speed gate spine
+    ctx.lineWidth = 1.3;
+    for (let i = 1; i < pts.length; i += 2) {
+      const [px, py] = pts[i];
+      ctx.strokeStyle = hex(i % 4 === 1 ? pal.cap : pal.light) + 'cc';
+      ctx.beginPath();
+      ctx.moveTo(px - 3.6, py + 2.4);
+      ctx.lineTo(px, py - 3.8);
+      ctx.lineTo(px + 3.6, py + 2.4);
+      ctx.stroke();
     }
   },
   surge({ ctx, pal, w, h, pts, scale, course, at, cx, cy }) {

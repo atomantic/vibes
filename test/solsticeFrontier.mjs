@@ -329,7 +329,7 @@ const { SYSTEM_BY_ID } = await import('../src/worldData.js');
 // --- 6. Bonded Meadow Glimmer Companion & 12th Kestrel Trophy Relic ---
 {
   assert.equal(COMPANION_VARIANTS.length, 3);
-  assert.equal(TROPHY_SPECS.length, 12, '12 Kestrel Expedition Relics including Glimmer Crest');
+  assert.equal(TROPHY_SPECS.length, 14, '14 Kestrel Expedition Relics including Glimmer Crest, Titan Crest & Dreadnought Core');
   assert.ok(TROPHY_SPECS.some((s) => s.id === 'glimmerBond' && s.name === 'Glimmer Crest'));
 
   const codex = new Codex({ persist: false, listen: false });

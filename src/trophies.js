@@ -15,6 +15,8 @@ export const TROPHY_SPECS = [
   { id: 'skyIsland', name: 'Aether Crown', color: 0xffe488, check: (c) => (c.skyIslands?.size || 0) > 0 || c.milestones.has('aetherWalker') },
   { id: 'choirVault', name: 'Choir Key', color: 0xff9a42, check: (c) => (c.choirVaults?.size || 0) > 0 || c.milestones.has('vaultMaster') },
   { id: 'glimmerBond', name: 'Glimmer Crest', color: 0xffd25e, check: (c) => Boolean(c.companion?.bonded) || c.milestones.has('glimmerBond') },
+  { id: 'colossus', name: 'Titan Crest', color: 0xff5c72, check: (c) => (c.colossusKills || 0) > 0 || c.milestones.has('colossusSlayer') },
+  { id: 'dreadnought', name: 'Dreadnought Core', color: 0x6ef3ff, check: (c) => (c.dreadnoughts?.size || 0) > 0 || c.milestones.has('dreadnoughtSlayer') },
   { id: 'finale', name: 'Harmonic Dawn', color: 0x7fe3c8, check: (c) => Boolean(c.finaleCompleted) },
   { id: 'arcade', name: 'Sky Run Crest', color: 0xffdf7a, check: (c) => c.milestones.has('arcade') },
 ];
@@ -97,6 +99,25 @@ function makeRelicMesh(id, colorHex) {
     const halo = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.013, 6, 18), wireMat);
     halo.rotation.x = Math.PI / 2.2;
     g.add(head, earL, earR, halo);
+  } else if (id === 'colossus') {
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), mat);
+    const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 5), mat);
+    hornL.position.set(-0.08, 0.08, 0);
+    hornL.rotation.z = 0.35;
+    const hornR = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 5), mat);
+    hornR.position.set(0.08, 0.08, 0);
+    hornR.rotation.z = -0.35;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.014, 6, 16), wireMat);
+    ring.rotation.x = Math.PI / 2;
+    g.add(core, hornL, hornR, ring);
+  } else if (id === 'dreadnought') {
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.24), mat);
+    const prowL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.2), mat);
+    prowL.position.set(-0.075, 0, 0.02);
+    const prowR = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.2), mat);
+    prowR.position.set(0.075, 0, 0.02);
+    const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 0), wireMat);
+    g.add(spine, prowL, prowR, dome);
   } else if (id === 'finale') {
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 1), mat);
     const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.014, 6, 20), mat);
@@ -130,45 +151,54 @@ export class TrophyPedestal {
     body.position.set(0, 0.55, 0);
     const top = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.08, 0.78), trimMat);
     top.position.set(0, 0.98, 0);
+    const riser = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.12, 0.34), bodyMat);
+    riser.position.set(0, 1.08, 0.18);
     const rail = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.05), frameMat);
     rail.position.set(0, 0.92, -0.37);
-    // Sculpted plinth with illuminated front rim trim & 6 holographic projector cones
+    // Sculpted plinth with illuminated front rim trim & 2-row stepped holographic gallery
     const trimGlow = new THREE.Mesh(
       new THREE.BoxGeometry(2.38, 0.035, 0.035),
       new THREE.MeshBasicMaterial({ color: 0x8ef4ff }),
     );
     trimGlow.position.set(0, 0.97, -0.39);
     trimGlow.layers.set(1);
-    this.group.add(base, body, top, rail, trimGlow);
+    this.group.add(base, body, top, riser, rail, trimGlow);
 
-    // 6 relic sockets + translucent holographic projector cones + miniature animated sculptures
-    const padGeo = new THREE.CylinderGeometry(0.12, 0.14, 0.05, 12);
-    const ringGeo = new THREE.TorusGeometry(0.14, 0.014, 6, 18);
-    const coneGeo = new THREE.ConeGeometry(0.17, 0.44, 12, 1, true);
+    // Staggered 2-row stepped relic gallery (front row + elevated rear row, zero socket overlap)
+    const padGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.05, 12);
+    const ringGeo = new THREE.TorusGeometry(0.13, 0.014, 6, 18);
+    const coneGeo = new THREE.ConeGeometry(0.15, 0.40, 12, 1, true);
     coneGeo.rotateX(Math.PI);
+    const rowSize = Math.ceil(TROPHY_SPECS.length / 2);
     this.slots = TROPHY_SPECS.map((spec, i) => {
-      const lx = -1.1 + (i / Math.max(1, TROPHY_SPECS.length - 1)) * 2.2;
+      const rear = i >= rowSize;
+      const col = rear ? i - rowSize : i;
+      const colsInRow = rear ? Math.max(1, TROPHY_SPECS.length - rowSize) : rowSize;
+      const span = 2.08;
+      const lx = colsInRow <= 1 ? 0 : -span * 0.5 + (col / (colsInRow - 1)) * span;
+      const lz = rear ? 0.18 : -0.18;
+      const baseY = rear ? 1.165 : 1.045;
       const pad = new THREE.Mesh(padGeo, frameMat);
-      pad.position.set(lx, 1.045, 0);
+      pad.position.set(lx, baseY, lz);
       const ringMat = new THREE.MeshBasicMaterial({ color: 0x4a4263, transparent: true, opacity: 0.45 });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.set(lx, 1.08, 0);
+      ring.position.set(lx, baseY + 0.035, lz);
       ring.layers.set(1);
 
       const coneMat = new THREE.MeshBasicMaterial({
         color: spec.color, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide,
       });
       const cone = new THREE.Mesh(coneGeo, coneMat);
-      cone.position.set(lx, 1.3, 0);
+      cone.position.set(lx, baseY + 0.255, lz);
       cone.layers.set(1);
       cone.visible = false;
 
       const relic = makeRelicMesh(spec.id, spec.color);
-      relic.position.set(lx, 1.38, 0);
+      relic.position.set(lx, baseY + 0.335, lz);
       relic.visible = false;
       this.group.add(pad, ring, cone, relic);
-      return { ...spec, lx, ringMat, cone, relic, unlocked: false };
+      return { ...spec, lx, lz, baseY, ringMat, cone, relic, unlocked: false };
     });
 
     if (light) {
@@ -221,7 +251,7 @@ export class TrophyPedestal {
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
       if (!s.unlocked) continue;
-      s.relic.position.y = 1.38 + Math.sin(t * 2.1 + i * 1.1) * 0.045;
+      s.relic.position.y = (s.baseY ?? 1.045) + 0.335 + Math.sin(t * 2.1 + i * 1.1) * 0.045;
       s.relic.rotation.y = t * 0.9 + i * 0.7;
     }
   }

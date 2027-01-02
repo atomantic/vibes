@@ -880,6 +880,36 @@ const KITS = {
       b.cyl(.38, .38, .7, 8, m.light, x - side * w * .2, top + w * 1.55, z, { rotX: Math.PI / 2, ink: false });
     });
   },
+  // Carve: sculptural twin aero-ribbon swept arches banking gracefully along
+  // the canyon flanks — zero dynamic lights.
+  ribbons(b, r, m) {
+    mastField(b, r, m, {
+      top: [-6, 48], w: [2.2, 3.6], streak: SWAY,
+      floor: { n: 155, piece: drip(b, r, m, { w: [.42, .88], tip: [1.4, 3.4], dot: [.48, .28] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      const bank = side * (0.28 + (i % 3) * 0.1);
+      b.box(w * .75, w * 3.4, w * .65, m.rock, x, top + w * .6, z, { rotZ: bank, ink: false });
+      b.box(w * 2.1, .52, w * .85, m.cap, x - side * w * .55, top + w * 1.8, z, { rotZ: -bank * 1.2, ink: false });
+      b.box(w * 1.8, .26, .35, m.crystal, x - side * w * .72, top + w * 2.25, z, { rotZ: -bank * 1.2, ink: false });
+      b.cyl(.32, .32, w * 2.4, 6, m.light, x - side * w * .28, top + w * 1.0, z, { rotZ: bank, ink: false });
+    });
+  },
+  // Overburn: volcanic furnace-vent monoliths with glowing amber thermal louvers
+  // lining the chasm — zero dynamic lights.
+  furnaces(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 52], w: [2.4, 3.8], streak: SWAY,
+      floor: { n: 160, piece: drip(b, r, m, { w: [.48, .96], tip: [1.5, 3.8], dot: [.54, .32] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      b.box(w * 1.35, w * 2.8, w * 1.35, m.dark, x, top + w * .2, z, { ink: false });
+      for (let k = 0; k < 4; k++) {
+        b.box(w * 1.55, .36, w * 1.55, k % 2 ? m.cap : m.crystal, x, top - w * .6 + k * w * .7, z, { ink: false });
+      }
+      b.cyl(w * .45, w * .82, w * 1.6, 6, m.light, x - side * w * .15, top + w * 2.15, z, { rotY: i * .5, ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.
@@ -1038,10 +1068,19 @@ export class Raceway {
       // A pulse course breathes its rings around the charted radius.
       ring.scale.setScalar(run.liveRadius(gate, run.elapsed));
       ring.rotation.z = run.elapsed * .28 + index;
-      // While a reversal field is flipped, the upcoming target gate glows hot magenta.
-      const inverted = run.twist === 'reversal' && run.inverted;
-      lit.color.setHex(i === 0 ? (run.chain ? 0x96ffaf : 0xff4141)
-        : i === 1 ? (inverted ? 0xff4fd8 : 0x61ffff) : 0xffb056);
+      // Twist-aware 3D gate tinting for clear peripheral telegraphing across specialty courses.
+      let ringHex = i === 0 ? (run.chain ? 0x96ffaf : 0xff4141) : i === 1 ? 0x61ffff : 0xffb056;
+      if (i === 1) {
+        if (run.twist === 'reversal' && run.inverted) ringHex = 0xff4fd8;
+        else if (run.twist === 'polarity') ringHex = (index % 2 === 0) ? 0xffcf66 : 0xc47fff;
+        else if (run.twist === 'aperture') ringHex = run.aperturePinched > 0 ? 0xff4b66 : run.apertureLock > 0.1 ? 0xffdf7a : 0x61ffff;
+        else if (run.twist === 'resonance' && run.resonanceChord) ringHex = 0xffdf7a;
+        else if (run.twist === 'carve' && run.carve > 0.35) ringHex = 0x7fffe0;
+        else if (run.twist === 'overburn') ringHex = run.flameout > 0 ? 0xff4b66 : run.overburn > 0.65 ? 0xff9a42 : 0x61ffff;
+      } else if (i > 1 && run.twist === 'polarity') {
+        ringHex = (index % 2 === 0) ? 0xffb84d : 0xa96bff;
+      }
+      lit.color.setHex(ringHex);
       if (dark && i > 1) return;
       const prev = gates[index - 1] || { x: 0, y: 0, d: 0 };
       for (let j = 1; j < 12; j++) {

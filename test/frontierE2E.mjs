@@ -569,6 +569,61 @@ export function flyFrontier() {
       JSON.stringify({ hadDispatchProps, hadCompanion, relicCards, relicForged, companionBonded, glimmerRelicLit, companionPetted, hadMutators, mutSelected }),
     );
 
+    // Apex Eclipse live E2E: 5-Tier Wanted Heat HUD, 16m Roaming Siege Colossus + 13th Titan Crest Relic,
+    // Deep-Space Dreadnought in Cinder Verge + 14th Dreadnought Core Relic, Contraband Protocols Bay,
+    // Procedural Weapon Anointment Forge, Orbital Trade Exchange & Post-Processing Crit/Impact Uniforms
+    const hadColossus = Boolean(a.colossus && a.colossus.vents?.length === 2);
+    const hadWanted = Boolean(a.wanted);
+    if (a.wanted) {
+      a.wanted.addHeat(40, { source: 'e2e', minTier: 2 });
+    }
+    const wantedHudVisible = Boolean(byId('wantedHud') && !byId('wantedHud').hidden);
+    a.wanted?.purgeNetwork?.({ reason: 'e2e' });
+    const wantedPurged = Boolean(byId('wantedHud')?.hidden && codex.wantedPurges >= 1);
+    const hadDreadnought = Boolean(deepSpace?.dreadnought?.active && deepSpace.dreadnought.subsystems?.length === 5);
+    if (hadDreadnought) {
+      for (const s of deepSpace.dreadnought.subsystems) {
+        if (s.kind === 'shieldGen' && s.alive) deepSpace.dreadnought.hitSubsystem(s, 50);
+      }
+      if (deepSpace.dreadnought.citadel.exposed) deepSpace.dreadnought.hitSubsystem(deepSpace.dreadnought.citadel, 200);
+    }
+    const dreadDown = Boolean(codex.dreadnoughts?.has('cinder-verge'));
+    const dreadRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'dreadnought' && s.unlocked));
+    if (hadColossus) {
+      a.colossus.damage(200, { part: 'vent', ventIdx: 0 });
+      a.colossus.damage(200, { part: 'vent', ventIdx: 1 });
+      a.colossus.damage(1200, { part: 'core' });
+    }
+    const colossusDown = Boolean(codex.colossusKills >= 1);
+    const titanRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'colossus' && s.unlocked));
+    a.pack.add('sungold', 50);
+    a.pack.add('beryl', 40);
+    a.pack.add('ferrite', 40);
+    a.pack.add('core', 4);
+    ui.togglePanel(true);
+    ui.setHubTab?.('skills');
+    byId('pilotRelicSwitch')?.click();
+    const cbCards = document.querySelectorAll('#pilotRelics .cb-card').length;
+    document.querySelector('#pilotRelics [data-contraband-craft="blackwall_daemon"]')?.click();
+    const cbEquipped = codex.contraband?.equippedProtocol === 'blackwall_daemon';
+    byId('pilotRelicSwitch')?.click();
+    ui.togglePanel(false);
+    tap(12);
+    document.querySelector('#packBody [data-pack-tab="armory"]')?.click();
+    document.querySelector('#packBody [data-forge-anointment]')?.click();
+    const anointmentForged = Boolean(codex.contraband?.forgeCount >= 1);
+    document.querySelector('#packBody [data-pack-tab="refine"]')?.click();
+    const tradeBtns = document.querySelectorAll('#packBody [data-orbital-trade]').length;
+    document.querySelector('#packBody [data-orbital-trade="sell_ferrite"]')?.click();
+    const tradeDone = Boolean(codex.contraband?.trades >= 1);
+    tap(1);
+    const hasApexUniforms = 'uCritPulse' in a.post.uniforms && 'uImpactPulse' in a.post.uniforms;
+    check(
+      'Apex Eclipse wires Wanted HUD, Siege Colossus + Titan Crest, Dreadnought + Core Relic, Contraband Bay, Anointment Forge & Orbital Trade',
+      hadColossus && hadWanted && wantedHudVisible && wantedPurged && hadDreadnought && dreadDown && dreadRelicLit && colossusDown && titanRelicLit && cbCards === 6 && cbEquipped && anointmentForged && tradeBtns === 6 && tradeDone && hasApexUniforms,
+      JSON.stringify({ hadColossus, hadWanted, wantedHudVisible, wantedPurged, hadDreadnought, dreadDown, dreadRelicLit, colossusDown, titanRelicLit, cbCards, cbEquipped, anointmentForged, tradeBtns, tradeDone, hasApexUniforms }),
+    );
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

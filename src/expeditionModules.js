@@ -55,6 +55,10 @@ export {
   RELIC_SLOTS, RELIC_SLOT_IDS, RELIC_SETS, ASPECT_RELICS, RELIC_BY_ID,
   computeRelicMods, craftRelic, grantRelic, equipRelic, equippedRelicIds,
 } from './relics.js';
+export {
+  CONTRABAND_BY_ID, computeContrabandMods, craftContraband, equipContraband, rollAnointment, grantAnointment,
+} from './contraband.js';
+export { SentinelWantedSystem, WANTED_HEAT_SOURCES } from './wanted.js';
 export { FRAMES } from './armory.js';
 export { ORDNANCE_SPECS, ORDNANCE_BY_ID, craftOrdnance, equipOrdnance, cycleOrdnance } from './ordnance.js';
 export { KitHud } from './kitHud.js';

@@ -7,7 +7,8 @@ import { noise2, rng } from './util.js';
 import { orbitalSky } from './orbitalSky.js';
 import { SectorCombat } from './sectorCombat.js';
 import { DeepSpaceAnomaly, ANOMALY_SPECS } from './deepSpaceAnomalies.js';
-export { ANOMALY_SPECS };
+import { SectorDreadnought, DREADNOUGHT_SYSTEMS } from './dreadnought.js';
+export { ANOMALY_SPECS, DREADNOUGHT_SYSTEMS };
 
 export const SURVEYS = {
   'vespera-prime': {
@@ -624,6 +625,7 @@ export class DeepSpace {
     this.rings = buildSlipstreamRings(this.group, system, pos);
     this.combat = new SectorCombat(this.group, system, pos);
     this.anomaly = new DeepSpaceAnomaly(this.group, system, { seed: look.seed });
+    this.dreadnought = new SectorDreadnought(this.group, system);
     // The relic has a stand-off collision surface, but no ore and no lock.
     this.solids = [...this.asteroids, { position: pos, userData: { r: 27 } }];
     this.update(0, 0, HOME, HOME);
@@ -682,6 +684,11 @@ export class DeepSpace {
       if (combatHit > 0) hit = Math.max(hit, combatHit);
       if (!this.warning && this.combat.warning) this.warning = this.combat.warning;
     }
+    if (this.dreadnought?.active) {
+      const dreadHit = this.dreadnought.update(dt, t, ship, { shuttle, camera });
+      if (dreadHit > 0) hit = Math.max(hit, dreadHit);
+      if (!this.warning && this.dreadnought.warning) this.warning = this.dreadnought.warning;
+    }
     return hit;
   }
 
@@ -696,7 +703,7 @@ export class DeepSpace {
     for (const asset of dispose) asset.dispose();
     this.group.clear();
     this.sky?.dispose();
-    this.system = this.target = this.sky = this.moveRelic = this.combat = this.anomaly = null;
+    this.system = this.target = this.sky = this.moveRelic = this.combat = this.anomaly = this.dreadnought = null;
     this.asteroids = [];
     this.solids = [];
     this.mines = [];

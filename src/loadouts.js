@@ -6,6 +6,7 @@ import { FRAMES, MOD_BY_ID, equippedFrame, equippedMod, frameUnlocked, modOwned 
 import { ORDNANCE_BY_ID, equippedOrdnance, ordnanceOwned } from './ordnance.js';
 import { CYBERWARE_SLOT_IDS, CYBERWARE_BY_ID, cyberwareOwned, readCyberware } from './cyberware.js';
 import { RELIC_SLOT_IDS, RELIC_BY_ID, relicOwned, readRelics } from './relics.js';
+import { CONTRABAND_BY_ID, contrabandOwned, readContraband } from './contraband.js';
 import {
   ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill,
   WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode,
@@ -31,6 +32,7 @@ export const LOADOUT_SLOTS = Object.freeze([
         arms: 'mantis_blades',
       },
       relics: { core: 'solaris_core', conduit: 'solaris_conduit', crown: 'solaris_crown' },
+      contraband: 'overburn_capacitor',
     },
   }),
   Object.freeze({
@@ -52,6 +54,7 @@ export const LOADOUT_SLOTS = Object.freeze([
         arms: 'monowire',
       },
       relics: { core: 'choir_core', conduit: 'choir_conduit', crown: 'choir_crown' },
+      contraband: 'blackwall_daemon',
     },
   }),
   Object.freeze({
@@ -73,6 +76,7 @@ export const LOADOUT_SLOTS = Object.freeze([
         arms: 'monowire',
       },
       relics: { core: 'aether_core', conduit: 'aether_conduit', crown: 'aether_crown' },
+      contraband: 'aether_overdrive',
     },
   }),
 ]);
@@ -110,10 +114,13 @@ function sanitizePreset(raw) {
   } else {
     for (const slot of RELIC_SLOT_IDS) relics[slot] = null;
   }
+  const contraband = typeof raw.contraband === 'string' && Object.hasOwn(CONTRABAND_BY_ID, raw.contraband)
+    ? raw.contraband
+    : null;
   const name = typeof raw.name === 'string' && raw.name.trim()
     ? raw.name.trim().slice(0, 28)
     : null;
-  return { name, frame, mod, ordnance, actionSkill, wingman, cyberware, relics };
+  return { name, frame, mod, ordnance, actionSkill, wingman, cyberware, relics, contraband };
 }
 
 export function readLoadouts(data) {
@@ -133,6 +140,7 @@ export function captureLoadout(codex) {
   const ord = equippedOrdnance(codex);
   const cw = readCyberware(codex?.cyberware);
   const rel = readRelics(codex?.relics);
+  const cb = readContraband(codex?.contraband);
   return {
     frame: frame.id,
     mod: mod?.id ?? null,
@@ -141,6 +149,7 @@ export function captureLoadout(codex) {
     wingman: normalizeWingmanMode(codex?.wingmanMode),
     cyberware: { ...cw.equipped },
     relics: { ...rel.equipped },
+    contraband: cb.equippedProtocol,
   };
 }
 
@@ -244,6 +253,17 @@ export function applyLoadout(pack, slotId) {
         }
       }
     }
+    if (preset.contraband !== undefined) {
+      if (!codex.contraband || typeof codex.contraband !== 'object') codex.contraband = readContraband();
+      if (!preset.contraband) {
+        if (codex.loadouts?.[slotId]) codex.contraband.equippedProtocol = null;
+      } else if (contrabandOwned(codex, preset.contraband)) {
+        codex.contraband.equippedProtocol = preset.contraband;
+        applied.push(`contraband:${preset.contraband}`);
+      } else {
+        skipped.push(`contraband:${preset.contraband}`);
+      }
+    }
     return true;
   });
 
@@ -263,6 +283,7 @@ export function loadoutSummary(codex, slotId) {
   const wingObj = WINGMAN_MODES[normalizeWingmanMode(preset.wingman)];
   const cyberCount = CYBERWARE_SLOT_IDS.filter((s) => Boolean(preset.cyberware?.[s])).length;
   const relicCount = RELIC_SLOT_IDS.filter((s) => Boolean(preset.relics?.[s])).length;
+  const contrabandName = preset.contraband ? (CONTRABAND_BY_ID[preset.contraband]?.name || null) : null;
   return {
     id: spec.id,
     index: spec.index,
@@ -275,5 +296,6 @@ export function loadoutSummary(codex, slotId) {
     wingmanName: wingObj?.name || 'OVERWATCH',
     cyberCount,
     relicCount,
+    contrabandName,
   };
 }

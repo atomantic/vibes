@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, AETHER, aetherWindAt, aetherRideAt, aetherRadius, APERTURE, apertureRadius, apertureRideAt, parseBest } from '../src/flight.js';
+import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, AETHER, aetherWindAt, aetherRideAt, aetherRadius, APERTURE, apertureRadius, apertureRideAt, CARVE, carveRideAt, OVERBURN, overburnRideAt, parseBest } from '../src/flight.js';
 
 assert.equal(COURSE_LOOK.length, COURSES.length, 'one sky palette per course');
 for (const [i, course] of COURSES.entries()) {
@@ -79,7 +79,7 @@ for (const [i, course] of COURSES.entries()) {
   // A surge, heat, crescendo, stall, knot or spark course's cruise speed
   // varies under the kite, so neither its closed-form finish time nor its
   // projected finish time has a constant-speed closed form.
-  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether' || course.twist === 'resonance' || course.twist === 'aperture';
+  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether' || course.twist === 'resonance' || course.twist === 'aperture' || course.twist === 'carve' || course.twist === 'overburn';
   for (let tick = 0; tick < 6000 && !slow.finished; tick++) {
     if (slow.step(dt, 0, 0, false) && !surge) {
       // A ledger course refunds seconds off the clock, so its closed form
@@ -1295,6 +1295,35 @@ assert.equal(new Flight(0).wind.x, 0);
   const rMiss = new Flight(idx);
   while (rMiss.next < 2 && !rMiss.finished) rMiss.step(dt, 1, 1, false);
   assert.ok(rMiss.missed.length > 0 && rMiss.aperturePinched === 1, 'missing a gate pinches the aperture tight');
+}
+
+// Carve: first-ever Easy line-group course — smooth sustained lateral arcs build Carve Flow (+22% exit pace).
+{
+  const idx = byTwist('carve');
+  assert.ok(idx >= 0, 'a carve course exists');
+  const course = COURSES[idx];
+  assert.equal(courseDifficulty(course).tier, 0, 'Ribbon Drift fills the Easy line-group gap');
+  assert.equal(carveRideAt(0), 1);
+  assert.ok(Math.abs(carveRideAt(1) - (1 + CARVE.paceBonus)) < 1e-9);
+  const r = new Flight(idx);
+  for (let i = 0; i < 60; i++) r.step(dt, 0.85, 0, false);
+  assert.ok(r.carve > 0.25 && r.ride > 1, 'smooth lateral banking builds Carve Flow');
+}
+
+// Overburn: first-ever Expert pace-group course — boosting heats core up to +28% pace; redlining triggers flameout.
+{
+  const idx = byTwist('overburn');
+  assert.ok(idx >= 0, 'an overburn course exists');
+  const course = COURSES[idx];
+  assert.equal(courseDifficulty(course).tier, 3, 'Crucible Burn fills the Expert pace-group gap');
+  assert.equal(overburnRideAt(0, 0), 1);
+  assert.ok(Math.abs(overburnRideAt(1, 0) - (1 + OVERBURN.paceBonus)) < 1e-9);
+  assert.equal(overburnRideAt(0.5, 0.5), OVERBURN.flameoutPace);
+  const r = new Flight(idx);
+  for (let i = 0; i < 40; i++) r.step(dt, 0, 0, true);
+  assert.ok(r.overburn > 0.1 && r.ride > 1, 'boosting heats Overburn core and boosts pace');
+  for (let i = 0; i < 300 && r.flameout === 0 && !r.finished; i++) r.step(dt, 1, 1, true);
+  assert.ok(r.flameout > 0 && r.ride < 1, 'redlining without clean vents triggers Flameout drag');
 }
 
 // Stored personal bests: only well-formed records survive a read.

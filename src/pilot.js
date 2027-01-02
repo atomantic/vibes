@@ -13,6 +13,10 @@ import {
   RELIC_SLOTS, RELIC_SETS, ASPECT_RELICS, computeRelicMods,
   relicOwned, craftRelicBlocked, equippedRelicIds,
 } from './relics.js';
+import {
+  CONTRABAND_PROTOCOLS, contrabandOwned, equippedContraband,
+  craftContrabandBlocked, computeContrabandMods,
+} from './contraband.js';
 import { COMPANION_VARIANTS, readCompanion } from './worldData.js';
 import { ITEMS } from './inventory.js';
 
@@ -47,25 +51,28 @@ export function pilotStats(pack, skills = pack.codex.skills) {
   const sk = computeSkillMods({ skills });
   const cw = computeCyberwareMods(pack.codex);
   const rm = computeRelicMods(pack.codex);
+  const cb = computeContrabandMods(pack.codex, equippedFrame(pack.codex).id);
+  const eqCb = equippedContraband(pack.codex);
   const { max, regen, delay } = suitVitals(pack.built('weave'), sk);
   const { dashMax, dashRecharge, jetBurn, hookRange, beamRate } = suitSystems(pack, sk);
   const frame = equippedFrame(pack.codex);
   const hit = Math.round(baseDamage(pack.codex, sk) * frame.power * rm.weaponDmgMul);
   return {
-    'Shield capacity': max + rm.shieldBonus,
-    'Recharge': number(regen * cw.shieldRegenMul * rm.shieldRegenMul) + '/s',
+    'Shield capacity': Math.max(40, Math.round((max + rm.shieldBonus) * cb.shieldMaxMul)),
+    'Recharge': number(regen * cw.shieldRegenMul * rm.shieldRegenMul * cb.shieldRegenMul) + '/s',
     'Recovery delay': number(delay) + ' s',
     [pack.has('blaster') ? frame.name + ' damage' : 'Rook · preview']: frame.pellets > 1 ? hit + ' × ' + frame.pellets : hit,
     'Dash refill': number(dashRecharge / rm.dashRecoveryMul) + ' s',
-    'Jetpack burn': number(jetBurn * rm.jetEfficiencyMul) + ' s',
+    'Jetpack burn': number(jetBurn * rm.jetEfficiencyMul * cb.jetpackMul) + ' s',
     'Scan speed': percent(sk.visorSpeedMul * (cw.visorSpeedMul || 1)),
     'Mining rate': number(beamRate) + '/s',
-    'Resource yield': percent(sk.yieldMul * rm.yieldMul),
+    'Resource yield': percent(sk.yieldMul * rm.yieldMul * cb.harvestMul),
     'Run speed': percent(sk.speedMul * cw.speedMul * rm.speedMul),
     'Takedown shield': sk.siphonShield,
     'Vault parry': sk.mirrorGuard ? 'On' : 'Off',
     'Lance & slam': percent(sk.lanceDmgMul * cw.slamMul),
     'Cyber-Arm': cw.meleeArm === 'mantis' ? 'Mantis Blades' : cw.meleeArm === 'monowire' ? 'Monowire Whip' : 'Gauntlet',
+    'Contraband': eqCb ? eqCb.name : 'None',
     'Dash charges': dashMax,
     'Slide launch': percent(sk.launchMul * cw.slideMul),
     'Air dash fuel': percent(sk.dashFuel),
@@ -270,10 +277,37 @@ function relicsBayHtml(pack) {
     <div class="rel-var-row">${varBtns}</div>
   </section>`;
 
+  const eqProto = equippedContraband(codex);
+  const cbCards = CONTRABAND_PROTOCOLS.map((p) => {
+    const owned = contrabandOwned(codex, p.id);
+    const active = eqProto?.id === p.id;
+    const blocked = owned ? null : craftContrabandBlocked(pack, p.id);
+    const costs = Object.entries(p.cost).map(([item, need]) => {
+      const have = pack.count(item);
+      const short = have < need ? ' class="cw-short"' : '';
+      return `<span${short}>${ITEMS[item]?.name || item} ${have}/${need}</span>`;
+    }).join('');
+    const btn = owned
+      ? `<button type="button" class="cw-btn ${active ? 'installed' : 'equip'}" data-contraband-equip="${p.id}">${active ? 'ACTIVE · REMOVE' : 'INSTALL PROTOCOL'}</button>`
+      : `<button type="button" class="cw-btn craft" data-contraband-craft="${p.id}" ${blocked ? 'disabled' : ''}>${blocked ? 'NEED PARTS' : 'UNLOCK & EQUIP'}</button>`;
+    return `<article class="cb-card ${active ? 'installed' : owned ? 'owned' : ''}" style="--path:${p.color}">
+      <div class="cw-head"><strong>${p.name}</strong><small>${active ? 'BLACK MARKET · LIVE' : owned ? 'UNLOCKED' : 'CONTRABAND'}</small></div>
+      <div class="cw-short-perk">${p.upside}</div>
+      <p class="cb-downside">${p.downside}</p>
+      ${owned ? '' : `<div class="cw-costs">${costs}</div>`}
+      ${btn}
+    </article>`;
+  }).join('');
+  const cbSection = `<section class="cb-bay" aria-label="Black-Market Contraband Protocols">
+    <div class="cw-banner"><strong>BLACK-MARKET CONTRABAND PROTOCOLS</strong><span>${eqProto ? `ACTIVE: ${eqProto.name.toUpperCase()}` : 'NONE INSTALLED · HIGH-RISK OVERCLOCKS'}</span></div>
+    <div class="cb-grid">${cbCards}</div>
+  </section>`;
+
   return `<div class="cw-banner"><strong>HARMONIC ASPECT RELICS &amp; SET BONUSES</strong><span>${installedCount} / ${RELIC_SLOTS.length} SLOTS ATTUNED · STACK 2PC &amp; 3PC SET SYNERGIES</span></div>
     <div class="rel-sets">${setsBar}</div>
     <div class="cw-grid rel-grid">${cols}</div>
-    ${compCard}`;
+    ${compCard}
+    ${cbSection}`;
 }
 
 export function renderPilot(ui, pack, prog) {
@@ -314,6 +348,12 @@ export function renderPilot(ui, pack, prog) {
     }
     for (const btn of relicPane.querySelectorAll('[data-companion-pet]')) {
       btn.onclick = () => ui.handlers.onPetCompanion?.();
+    }
+    for (const btn of relicPane.querySelectorAll('[data-contraband-craft]')) {
+      btn.onclick = () => ui.handlers.onCraftContraband?.(btn.dataset.contrabandCraft);
+    }
+    for (const btn of relicPane.querySelectorAll('[data-contraband-equip]')) {
+      btn.onclick = () => ui.handlers.onEquipContraband?.(btn.dataset.contrabandEquip);
     }
   };
   const setBoardView = (view) => {

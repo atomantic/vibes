@@ -262,6 +262,35 @@ export class SpaceMiner {
       }
     }
 
+    const dreadTargets = this.space?.dreadnought?.activeTargets?.();
+    if (dreadTargets?.length) {
+      for (const sub of dreadTargets) {
+        this._v.subVectors(sub.pos, origin);
+        const dist = this._v.length();
+        if (dist < 10 || dist > TARGET_RANGE + 40) continue;
+        const dot = this._v.dot(forward) / dist;
+        if (dot < 0.94) continue;
+        const score = (1 - dot) * 1200 + dist * 0.2 - (sub.kind === 'citadel' ? 42 : 34);
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            dreadSub: sub,
+            isDreadSub: true,
+            isPod: false,
+            isCore: false,
+            isRaider: false,
+            isCrystal: false,
+            pos: sub.pos,
+            leadPos: sub.pos,
+            dist,
+            name: sub.name,
+            hp: sub.hp,
+            maxHp: sub.maxHp,
+          };
+        }
+      }
+    }
+
     const list = this.space?.asteroids;
     if (!list) return best;
     for (const a of list) {
@@ -383,6 +412,13 @@ export class SpaceMiner {
         this._hitFreighterCore(deepSpace.anomaly, 3);
       }
     }
+    if (deepSpace?.active && deepSpace.dreadnought?.active && deepSpace.dreadnought.alive) {
+      for (const sub of deepSpace.dreadnought.activeTargets()) {
+        if (sub.pos.distanceTo(origin) <= empRadius) {
+          this._hitDreadnoughtPart(deepSpace.dreadnought, sub, 4);
+        }
+      }
+    }
 
     const res = { ok: true, pos: origin, affected, shieldsStripped, boltsCleared, minesCleared };
     this.onEvent?.('shipEmp', res);
@@ -439,6 +475,18 @@ export class SpaceMiner {
     });
   }
 
+  _hitDreadnoughtPart(dreadnought, sub, dmg) {
+    if (!dreadnought?.active || !dreadnought.alive || !sub?.alive || !sub.exposed) return false;
+    const bossMul = this.shipSpec?.mods?.bossDmgMul ?? 1;
+    const aliveBefore = sub.alive;
+    const ok = dreadnought.hitSubsystem(sub, dmg * bossMul);
+    if (ok) {
+      this._spawnShards(sub.pos, sub.kind === 'shieldGen' ? 0x6ef3ff : 0xffcf66, !sub.alive && aliveBefore ? 24 : 8, !sub.alive && aliveBefore, !sub.alive ? 1.55 : 0.9);
+      if (!sub.alive && aliveBefore) this._spawnRing(sub.pos, sub.kind === 'citadel' ? 38 : 20, sub.kind === 'shieldGen' ? 0x6ef3ff : 0xffb84d);
+    }
+    return ok;
+  }
+
   // Active Phase-Beam Thermal Vent: pressing R while warm (>=35% heat) or
   // overheated flushes all heat instantly and triggers a Phase Overclock surge.
   ventBeam() {
@@ -468,7 +516,7 @@ export class SpaceMiner {
     const scatterMul = scatterCount > 1 ? (sm.scatterDamageMul ?? 0.62) : 1;
     const boltSpeed = BOLT_SPEED * (sm.boltSpeedMul ?? 1);
     const tachyon = (sm.boltSpeedMul ?? 1) > 1.2;
-    this._cool = (overclock ? FIRE_CADENCE * 0.65 : FIRE_CADENCE) / fireRateMul;
+    this._cool = (overclock ? FIRE_CADENCE * 0.65 : FIRE_CADENCE) / (fireRateMul * (this.contrabandFireRateMul || 1));
     const origin = shuttle.group.position;
     const fwd = shuttle.forward;
     const locked = this.findTarget(origin, fwd);
@@ -556,7 +604,7 @@ export class SpaceMiner {
       m.dmg = 3 * dmgMul;
       m.shieldDmgMul = sm.shieldDmgMul ?? 1;
       m.shatterMul = sm.shatterMul ?? 1;
-      m.target = locked ? (locked.raider || locked.asteroid) : null;
+      m.target = locked ? (locked.raider || locked.dreadSub || locked.asteroid) : null;
     }
     this._hasMissiles = true;
     this.onEvent?.('missile', { target: locked, quad });
@@ -781,6 +829,9 @@ export class SpaceMiner {
             } else if (this.target.isCore && this.target.core?.exposed && this.target.core?.alive && this.space?.anomaly) {
               this._spawnShards(this._beamEnd, 0x7ef6ff, 8, false, 0.9);
               this._hitFreighterCore(this.space.anomaly, 0.9 * dmgMul);
+            } else if (this.target.isDreadSub && this.target.dreadSub?.alive && this.space?.dreadnought) {
+              this._spawnShards(this._beamEnd, 0xffcf66, 8, false, 0.95);
+              this._hitDreadnoughtPart(this.space.dreadnought, this.target.dreadSub, 0.95 * dmgMul);
             } else if (this.target.asteroid && !this.target.asteroid.userData.cracked) {
               const a = this.target.asteroid;
               const col = a.userData.ore ? a.userData.ore.color : 0xffe48f;
@@ -898,8 +949,10 @@ export class SpaceMiner {
             b.pos, b.dir, step, 1.25, 1.15, raiders, asteroids,
           );
           const anomaly = this.space?.anomaly;
+          const dread = this.space?.dreadnought;
           const podHit = !hitR && !hitA && anomaly?.pods?.length ? anomaly.rayHitPod(b.pos, b.dir, step, 1.25) : null;
           const coreHit = !hitR && !hitA && !podHit && anomaly?.core?.exposed ? anomaly.rayHitCore(b.pos, b.dir, step, 1.25) : null;
+          const dreadHit = !hitR && !hitA && !podHit && !coreHit && dread?.active && dread.alive ? dread.rayHit(b.pos, b.dir, step, 1.5) : null;
           if (hitR) {
             b.pos.addScaledVector(b.dir, hitDist);
             b.life = 0;
@@ -922,6 +975,10 @@ export class SpaceMiner {
             b.life = 0;
             this._spawnShards(b.pos, 0x7ef6ff, 10, false, 1.0);
             this._hitFreighterCore(anomaly, b.dmg ?? 1);
+          } else if (dreadHit) {
+            b.pos.addScaledVector(b.dir, dreadHit.t);
+            b.life = 0;
+            this._hitDreadnoughtPart(dread, dreadHit.sub, b.dmg ?? 1);
           } else if (hitA) {
             b.pos.addScaledVector(b.dir, hitDist);
             b.life = 0;
@@ -965,6 +1022,8 @@ export class SpaceMiner {
           const { hitR, hitA, hitDist } = this._nearestProjectileHit(
             m.pos, m.dir, mStep, 1.95, 1.35, raiders, asteroids,
           );
+          const dread = this.space?.dreadnought;
+          const dreadMHit = !hitR && !hitA && dread?.active && dread.alive ? dread.rayHit(m.pos, m.dir, mStep, 2.2) : null;
           if (hitR) {
             m.pos.addScaledVector(m.dir, hitDist);
             m.life = 0;
@@ -976,6 +1035,11 @@ export class SpaceMiner {
             });
             this._spawnShards(m.pos, 0xff6bd6, 18, !hitR.alive && aliveBefore, 1.35);
             this._spawnRing(m.pos, 16, 0xff6bd6);
+          } else if (dreadMHit) {
+            m.pos.addScaledVector(m.dir, dreadMHit.t);
+            m.life = 0;
+            this._hitDreadnoughtPart(dread, dreadMHit.sub, m.dmg ?? 3);
+            this._spawnRing(m.pos, 18, 0xff6bd6);
           } else if (hitA) {
             m.pos.addScaledVector(m.dir, hitDist);
             m.life = 0;

@@ -4083,3 +4083,31 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 .op-down-card p { margin: 0 0 16px; font-size: 0.86rem; line-height: 1.45; color: var(--text); }
 .op-down-actions { display: flex; gap: 10px; }
 .op-down-actions .btn { flex: 1; }
+
+.wanted-hud {
+  position: fixed; top: calc(var(--st, 0px) + var(--topbar-h, 54px) + 12px); right: calc(var(--sr, 0px) + 16px);
+  z-index: 18; display: flex; flex-direction: column; gap: 4px; min-width: 176px;
+  padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(255, 110, 128, 0.55);
+  background: rgba(18, 11, 28, 0.84); backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); pointer-events: none;
+  --wanted-col: #ffcf66;
+}
+.wanted-hud[hidden] { display: none; }
+.wanted-pips { display: flex; gap: 5px; }
+.wanted-pips i {
+  flex: 1; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.16);
+  transition: background 0.2s, box-shadow 0.2s;
+}
+.wanted-pips i.lit { background: var(--wanted-col); box-shadow: 0 0 8px var(--wanted-col); }
+.wanted-copy { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.wanted-copy b { font-size: 11px; letter-spacing: 0.08em; color: var(--wanted-col); text-transform: uppercase; }
+.wanted-copy small { font-size: 9.5px; letter-spacing: 0.06em; color: rgba(235, 228, 255, 0.72); text-transform: uppercase; }
+.wanted-hud.evading .wanted-copy small { color: #7fffe0; }
+.wanted-evade-bar { height: 3px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.wanted-evade-bar i { display: block; height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0); background: #7fffe0; }
+#reticle.kill .reticle-core { box-shadow: 0 0 14px #ffcf66, 0 0 24px #ff4b66; }
+#reticle.exec-ready .reticle-core { border-color: #ffcf66; box-shadow: 0 0 12px rgba(255, 207, 102, 0.9); }
+#gearAim[data-tone="exec"] { color: #ffcf66; border-color: rgba(255, 207, 102, 0.7); background: rgba(34, 16, 22, 0.86); font-weight: 700; letter-spacing: 0.09em; }
+#cue[data-split="ahead"] { color: #7fffe0; }
+#cue[data-split="behind"] { color: #ff8e8e; }
+body:is(.photo-mode,.cinema,.title-open) .wanted-hud { visibility: hidden; }
