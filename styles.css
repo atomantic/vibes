@@ -1465,6 +1465,16 @@ kbd[hidden] { display: none; }
   #app:has(.encounter-hud:not([hidden])) .gains { left: calc(50vw - 99px); bottom: calc(8px + var(--sb)); max-width: 148px; }
 }
 .encounter-hud.night { background: rgba(24, 14, 52, 0.88); border-color: rgba(126, 246, 255, 0.85); color: #b8f6ff; }
+.encounter-hud.patrol-suspicious {
+  background: linear-gradient(90deg, rgba(255, 186, 66, 0.42) var(--patrol-fill, 0%), rgba(42, 28, 14, 0.86) var(--patrol-fill, 0%));
+  border-color: rgba(255, 198, 92, 0.9);
+  color: #fff0c8;
+}
+.encounter-hud.patrol-alerted {
+  background: linear-gradient(90deg, rgba(255, 61, 84, 0.56) var(--patrol-fill, 100%), rgba(56, 12, 24, 0.9) var(--patrol-fill, 100%));
+  border-color: rgba(255, 86, 106, 0.96);
+  color: #ffe3e7;
+}
 @media (max-width: 900px) and (max-height: 460px) and (orientation: landscape) {
   .touch-utility {
     flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; max-width: 48vw;

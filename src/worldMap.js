@@ -191,7 +191,7 @@ export class WorldMap {
   }
 
   _frameSignature(frame) {
-    const { player, yaw, rover, speeder, shuttle, codex, herd, flock, warren, leviathan, wardens, worldEvent, baseItems } = frame;
+    const { player, yaw, rover, speeder, shuttle, codex, herd, flock, warren, leviathan, wardens, patrols, worldEvent, baseItems } = frame;
     const crystalBits = membershipBits(this.outside.crystals, (c) => codex.crystals.has(c.index));
     const milestoneBits = membershipBits(this.outside.landmarks, (lm) => codex.milestones.has(lm.milestone));
     const gearBits = membershipBits(LOCKERS, (l) => codex.gear.has(l.gear));
@@ -240,6 +240,13 @@ export class WorldMap {
     }
     if (warren) sig += `|r:${Math.round(warren.x * 2)},${Math.round(warren.y * 2)}`;
     if (leviathan) sig += `|l:${Math.round(leviathan.pos.x * 2)},${Math.round(leviathan.pos.z * 2)},${Math.round((leviathan.yaw || 0) * 50)}`;
+    if (patrols?.length) {
+      sig += '|p:';
+      for (let i = 0; i < patrols.length; i++) {
+        const p = patrols[i];
+        sig += `${p.id}:${Math.round(p.x)},${Math.round(p.z)},${Math.round(p.coneX)},${Math.round(p.coneZ)},${p.state};`;
+      }
+    }
     return sig;
   }
 
@@ -335,7 +342,7 @@ export class WorldMap {
   }
 
   draw(frame) {
-    const { player, yaw, rover, speeder, shuttle, codex, names, herd, flock, warren, leviathan, wardens, worldEvent, baseItems } = frame;
+    const { player, yaw, rover, speeder, shuttle, codex, names, herd, flock, warren, leviathan, wardens, patrols, worldEvent, baseItems } = frame;
     const pinned = frame.pinned?.replace(/^trail:/, 'lm:');
     this._frame = frame;
     if (!this._resizeObserver && (this._sizeStale || this._width <= 0)) {
@@ -571,6 +578,56 @@ export class WorldMap {
         g.fillStyle = '#ffb2df'; g.beginPath(); g.ellipse(-30, 0, 44, 9, 0, 0, Math.PI * 2); g.fill();
         g.beginPath(); g.moveTo(-6, 0); g.lineTo(-36, 34); g.lineTo(-26, 0); g.lineTo(-36, -34); g.fill(); g.restore();
         queueLabel('The Leviathan', lx, ly, '#ffd3ee', { priority: 5, radius: 8 });
+      }
+    }
+    if (patrols?.length) {
+      const mapScale = SIZE / (VIEW.half * 2);
+      for (const p of patrols) {
+        const [dx, dy] = toMap(p.x, p.z);
+        if (dx < -30 || dy < -30 || dx > SIZE + 30 || dy > SIZE + 30) continue;
+        const color = p.state === 'alerted' ? '#ff3d54'
+          : p.state === 'suspicious' ? '#ffba42'
+            : p.blind ? '#9c7fd4' : '#6ce8ff';
+        if (!p.blind) {
+          const [cx, cy] = toMap(p.coneX, p.coneZ);
+          const cr = Math.max(5, (p.coneRadius || 8) * mapScale);
+          const vx = cx - dx, vy = cy - dy;
+          const vlen = Math.hypot(vx, vy) || 1;
+          const nx = -vy / vlen, ny = vx / vlen;
+          g.save();
+          g.fillStyle = p.state === 'alerted' ? 'rgba(255,61,84,0.28)'
+            : p.state === 'suspicious' ? 'rgba(255,186,66,0.25)'
+              : 'rgba(108,232,255,0.18)';
+          g.beginPath();
+          g.moveTo(dx, dy);
+          g.lineTo(cx + nx * cr, cy + ny * cr);
+          g.arc(cx, cy, cr, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+          g.closePath();
+          g.fill();
+          g.strokeStyle = color;
+          g.lineWidth = 1.1;
+          g.globalAlpha = 0.55;
+          g.beginPath();
+          g.arc(cx, cy, cr, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+        g.save();
+        g.translate(dx, dy);
+        g.rotate(p.yaw);
+        g.fillStyle = color;
+        g.strokeStyle = '#17111f';
+        g.lineWidth = 1.8;
+        g.beginPath();
+        g.moveTo(0, 7);
+        g.lineTo(6, -5);
+        g.lineTo(0, -2);
+        g.lineTo(-6, -5);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.restore();
+        addObstacle(dx, dy, 8);
       }
     }
     g.save(); g.translate(ux, uy); g.rotate(-yaw);

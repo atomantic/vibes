@@ -227,7 +227,7 @@ const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight, lightningLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -417,6 +417,7 @@ function setRealm(camY) {
   if (baseBuild) baseBuild.group.visible = outVis;
   if (buildMode) buildMode.group.visible = outVis && buildMode.active;
   if (encounters) encounters.group.visible = outVis;
+  if (patrols) patrols.group.visible = outVis;
   const orbitVis = home && !aboard && camY > SPACE_AT;
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
@@ -1063,6 +1064,7 @@ function drawMap() {
     warren: fauna?.warren.home ?? null,
     leviathan,
     wardens,
+    patrols: patrols?.getMapData?.() ?? null,
     worldEvent: worldEvents?.active ?? null,
     baseItems: baseBuild?.items ?? null,
     pinned: codex.pinnedWaypoint,
@@ -1225,6 +1227,7 @@ function triggerVisorBreach(target = visorScanner?.target) {
     gear,
     wardens,
     encounters,
+    patrols,
     visorScanner,
     fx: gear?.fx,
     sound,
@@ -1240,7 +1243,7 @@ function triggerVisorBreach(target = visorScanner?.target) {
       } else if (ev.proto.id === 'meltdown') {
         ui.showStyle('THERMAL MELTDOWN', ev.spread > 0 ? `CONTAGION ×${ev.spread + 1}` : 'IGNITED', 'amber');
       } else if (ev.proto.id === 'optic_reboot') {
-        ui.showStyle('OPTIC REBOOT', 'STUNNED 4s · +35% VULN', 'cyan');
+        ui.showStyle('OPTIC REBOOT', ev.blinded ? 'SEARCHLIGHT BLINDED · 8s' : 'STUNNED 4s · +35% VULN', 'cyan');
       } else {
         ui.showStyle('SHORT CIRCUIT', ev.reaction ? `${ev.reaction.toUpperCase()} CHAIN` : 'ARC DISRUPT', 'cyan');
       }
@@ -2399,7 +2402,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx, rover, shuttle,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2419,6 +2422,7 @@ const preloadExteriorModules = createModuleFetcher(() => Promise.all([
   import('./vehicles.js'),
   import('./speeder.js'),
   import('./encounters.js'),
+  import('./patrols.js'),
   import('./stagedMount.js'),
 ]));
 const exteriorLoader = createModuleLoader(
@@ -2442,6 +2446,7 @@ const exteriorLoader = createModuleLoader(
     { Rover, Shuttle },
     { buildSpeeder, SpeederBike },
     { FrontierEncounters },
+    { SentinelPatrols },
     { runStagedExteriorMount },
   ]) => {
     runStagedExteriorMount({
@@ -2806,8 +2811,33 @@ const exteriorLoader = createModuleLoader(
             }
           },
         });
+        const nextPatrols = new SentinelPatrols(scene, {
+          mats,
+          ground: terrainAtFn,
+          mesaTop: outside.mesaTop,
+          reducedMotion,
+          onEvent: (ev, data) => {
+            if (ev === 'sonar') {
+              sound.play('patrolSonar', { at: data.pos, ref: 50, gain: 0.45, pitch: data.pitch });
+            } else if (ev === 'alerted') {
+              sound.play('patrolAlert', { at: data.pos, ref: 60, gain: 0.8 });
+              ui.showStyle('SENTINEL ALERT', 'RAID UPLINK · 3.5s · SHOOT OR REBOOT', 'amber');
+            } else if (ev === 'raidTriggered') {
+              nextEncounters.spawnRaid(data.targetPos, { night: Boolean(data.night), allowNearOutpost: false });
+            } else if (ev === 'destroyed') {
+              sound.play('patrolDestroy', { at: data.pos, ref: 60, gain: 0.92 });
+              screenFlash = Math.max(screenFlash, 0.25);
+              shake = Math.max(shake, 0.16);
+              gamepad?.rumble(0.5, 0.8, 160);
+              for (const drop of data.salvage) {
+                nextEncounters.spawnSalvageOrb(data.pos, drop);
+              }
+              ui.showStyle('SENTINEL DOWN', 'SUNGOLD & CORE SALVAGE', 'amber');
+            }
+          },
+        });
         const nextGear = new Gear(scene, {
-          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, encounters: nextEncounters, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion, lightPool,
+          mats, camera, controls, pack, deposits: nextDeposits, wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, worldEvents: nextWorldEvents, player: playerRig, outside, sound, hud: kitHud, reducedMotion, lightPool,
           solids: [propsGroup, outside.group, nextDeposits.group, roomGroup, hallGroup, ship.group, roverParts.group, nextSpeederParts.group],
           ground: terrainAtFn,
           flash: (text) => ui.flash(text),
@@ -2907,7 +2937,7 @@ const exteriorLoader = createModuleLoader(
         nextWeather.setMode(settings.weather);
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
-          wardens: nextWardens, encounters: nextEncounters, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
+          wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
           actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts,
           weather: nextWeather, exoFx: nextExoFx,
@@ -2915,7 +2945,7 @@ const exteriorLoader = createModuleLoader(
       },
       publish: (staged) => {
         ({
-          rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, fauna, worldEvents, gear,
+          rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
           frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx,
         } = staged);
       },
@@ -2936,7 +2966,8 @@ const exteriorLoader = createModuleLoader(
         }
         wingman?.dispose?.();
         actionSkills?.dispose?.();
-        rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = fauna = worldEvents = null;
+        patrols?.dispose?.();
+        rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
         gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = weather = exoFx = null;
         exteriorLoaded = false;
       },
@@ -3609,6 +3640,7 @@ function resetExpedition() {
   if (!speedrunActive) storage.removeItem(SAVE_KEY);
   circuit?.reset();
   encounters?.reset();
+  patrols?.reset();
   echoShards?.reset();
   bell?.reset();
   setRelayRecovered(false);
@@ -6472,6 +6504,7 @@ async function buildExpeditionWorld() {
     get meadow() { return meadow; },
     get deposits() { return deposits; },
     get wardens() { return wardens; },
+    get patrols() { return patrols; },
     get fauna() { return fauna; },
     get worldEvents() { return worldEvents; },
     get gear() { return gear; },
@@ -6775,6 +6808,7 @@ async function build() {
       get baseBuild() { return baseBuild; },
       get buildMode() { return buildMode; },
       get encounters() { return encounters; },
+      get patrols() { return patrols; },
       get speeder() { return speeder; },
       toggleBuildMode,
       summonSpeeder,
@@ -7874,16 +7908,39 @@ function updateSurface(dt, t) {
       night,
       baseCount: baseBuild?.items.length ?? 0,
     });
+    if (patrols) {
+      const patrolPos = controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos;
+      const crouching = controls.mode === 'walk' && (controls.keys.has('KeyC') || controls.sliding || controls.touchSlideActive);
+      patrols.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
+        visible: outside.group.visible,
+        enabled: outEnc && !speedrunActive && (controls.mode === 'walk' || controls.mode === 'drive'),
+        playerPos: patrolPos,
+        playerEyePos: controls.mode === 'walk' ? camera.position : patrolPos,
+        crouching,
+        obstacles: controls._getObstacleIndex?.() ?? controls.obstacles,
+        night,
+        reducedMotion,
+      });
+    }
     encounterHudEl ??= document.getElementById('encounterHud');
     const ehud = encounterHudEl;
     if (ehud) {
-      const est = !controls.frozen && !isWorldHudSuppressed() && (controls.mode === 'walk' || controls.mode === 'drive') ? encounters.getHudState(camera) : null;
-      const hideEnc = !est || !outEnc;
+      const hudAllowed = !controls.frozen && !isWorldHudSuppressed() && (controls.mode === 'walk' || controls.mode === 'drive');
+      const est = hudAllowed ? encounters.getHudState(camera) : null;
+      const pst = !est && hudAllowed ? patrols?.getHudState?.() : null;
+      const hideEnc = (!est && !pst) || !outEnc;
       if (ehud.hidden !== hideEnc) ehud.hidden = hideEnc;
       if (!hideEnc) {
-        if (ehud.textContent !== est.label) ehud.textContent = est.label;
-        const isNight = Boolean(est.nightfall);
+        const nextLabel = est ? est.label : pst.label;
+        if (ehud.textContent !== nextLabel) ehud.textContent = nextLabel;
+        const isNight = Boolean(est?.nightfall);
+        const isSusp = Boolean(pst && pst.state === 'suspicious');
+        const isAlert = Boolean(pst && pst.state === 'alerted');
         if (ehud.classList.contains('night') !== isNight) ehud.classList.toggle('night', isNight);
+        if (ehud.classList.contains('patrol-suspicious') !== isSusp) ehud.classList.toggle('patrol-suspicious', isSusp);
+        if (ehud.classList.contains('patrol-alerted') !== isAlert) ehud.classList.toggle('patrol-alerted', isAlert);
+        if (pst) ehud.style.setProperty('--patrol-fill', `${Math.round(pst.fill * 100)}%`);
+        else ehud.style.removeProperty('--patrol-fill');
       }
     }
   }
@@ -8065,6 +8122,7 @@ function updateSurface(dt, t) {
       wardens,
       biomes,
       encounters,
+      patrols,
       wonders: frontier,
     });
   }

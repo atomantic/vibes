@@ -283,6 +283,10 @@ export class FrontierEncounters {
     slot.ttl = LOOT_SECONDS;
   }
 
+  spawnSalvageOrb(pos, { item = 'sungold', qty = 10, kind = 'loot' } = {}) {
+    this._spawnOrb(pos, kind, false, { item, qty });
+  }
+
   // Only credit what fits. The suit can briefly hold the rest while the
   // player opens the pack and makes room. One balance per material keeps
   // several magnetic pickups from competing for the same empty slot.
