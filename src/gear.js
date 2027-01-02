@@ -13,7 +13,7 @@ import { FrameRack } from './frameRack.js';
 import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods, suitVitals, suitSystems } from './skills.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
-import { WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
+import { WARDEN_CORE_CRIT_MULT, WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
 
 const BEAM_RANGE = 15;
 export const BEAM_SWEET = 0.55; // heat threshold where the mining beam runs hot
@@ -157,9 +157,11 @@ export class Gear {
 
   // In hand and allowed to fire right now.
   get ready() { return this.allowed && Boolean(this.tool) && !this.paused; }
+  get overclock() { return this._overclockT > 0 ? clamp(this._overclockT / (this._overclockMax || 3.5), 0, 1) : 0; }
   get frameMod() { return this.pack?.codex && this.frame ? equippedMod(this.pack.codex, this.frame.id) : null; }
   get overclockDur() { return this.frameMod?.overclockDuration ?? 3.5; }
   get overclockMul() { return this._overclockT > 0 ? (this.frameMod?.overclockMul ?? 1.4) : 1; }
+  _taggedCritBonus(target) { return this.visorScanner?.isTagged?.(target) ? 0.2 : 0; }
 
   surfaceAt(x, z) { return Math.max(this.ground(x, z), this.outside.mesaTop(x, z) ?? -Infinity); }
 
@@ -1069,6 +1071,7 @@ export class Gear {
       overclockPct: Math.round((this.overclockMul - 1) * 100) || 40,
       grenadeReady: this.grenadeCool <= 0,
       grenadePct: clamp(1 - this.grenadeCool / 7, 0, 1),
+      grenadeElement: this.frame?.element || 'solar',
       visor: adsOn || visorActive, lanceReady: adsOn && this.tool === 'blaster' && !this.jammed && this._lanceCool <= 0,
       recoil: clamp(this._flashTime / 0.13, 0, 1),
       lanceCharge,
@@ -1431,7 +1434,8 @@ export class Gear {
       const el = this.frame?.element || 'solar';
       const crit = Boolean(encHit.crit);
       const reaction = detectElementalReaction(el, encHit.foe);
-      const dmg = Math.round(this.boltDamage * mult * (crit ? 1 + (mod?.critBonus ?? 0) : 1));
+      const tagBonus = crit ? this._taggedCritBonus(encHit.foe) : 0;
+      const dmg = Math.round(this.boltDamage * mult * (crit ? 1 + (mod?.critBonus ?? 0) + tagBonus : 1));
       const dealt = this.encounters.damage(encHit.foe, dmg, { crit, element: el, dir: this._dir });
       this.hud?.hitMark?.(crit);
       this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: endPt, camera: this.camera });
@@ -1451,15 +1455,27 @@ export class Gear {
       this._burst(endPt, COLORS[dep.item], 12);
     } else if (foe) {
       const el = this.frame?.element || 'solar';
+      const brokeAegis = foe.blocked === 'aegis' && this.wardens?.destabilizeAegis?.(foe.warden, 4.5);
+      if (brokeAegis) {
+        this._burst(endPt, COLORS.beryl, 18);
+        this.sound.play('aegisBreak', { at: endPt, ref: 24, gain: 0.95 });
+        this.on?.style?.('AEGIS BROKEN', 'CORE EXPOSED · 4.5s', 'amber');
+        this.on?.hitstop?.(0.042);
+      }
       const crit = Boolean(foe.crit);
+      const coreCrit = Boolean(foe.coreCrit);
       const reaction = detectElementalReaction(el, foe.warden);
-      const dmg = Math.round(this.boltDamage * mult * (crit ? WARDEN_CRIT_MULT + (mod?.critBonus ?? 0) : 1));
-      this.wardens.damage(foe.warden, dmg, { crit, dir: this._dir, point: endPt });
+      const baseCrit = coreCrit ? WARDEN_CORE_CRIT_MULT : WARDEN_CRIT_MULT;
+      const tagBonus = crit ? this._taggedCritBonus(foe.warden) : 0;
+      const dmg = Math.round(this.boltDamage * mult * (brokeAegis ? 0.85 : 1) * (crit ? baseCrit + (mod?.critBonus ?? 0) + tagBonus : 1));
+      this.wardens.damage(foe.warden, dmg, { crit: crit || brokeAegis, dir: this._dir, point: endPt });
       this._aimT = 0;
       this._burst(endPt, COLORS.sungold, 14);
-      this.hud?.hitMark?.(crit);
-      this.hud?.damagePop?.(dmg, { crit, element: el, worldPos: endPt, camera: this.camera });
-      this.on?.style?.(crit ? 'LANCE EYE CRIT' : 'PLASMA LANCE', `${dmg} DMG`, crit ? 'amber' : 'cyan');
+      this.hud?.hitMark?.(crit || brokeAegis);
+      this.hud?.damagePop?.(dmg, { crit: crit || brokeAegis, element: el, worldPos: endPt, camera: this.camera });
+      if (!brokeAegis) {
+        this.on?.style?.(coreCrit ? 'CORE SHATTER!' : crit ? 'LANCE EYE CRIT' : 'PLASMA LANCE', `${dmg} DMG`, crit ? 'amber' : 'cyan');
+      }
       this._applyModOnHit(lanceShot, foe.warden, crit, Boolean(foe.warden.dead), endPt);
       if (reaction) this._triggerReaction(reaction, foe.warden.pos, foe.warden, dmg, false);
       else this._shatter(foe.warden);
@@ -1538,10 +1554,11 @@ export class Gear {
     return true;
   }
 
-  _strike(shot, warden, crit, dir) {
+  _strike(shot, warden, crit, dir, { coreCrit = false } = {}) {
     const el = shot.frame.element || 'solar';
     const flowBonus = boltFlow(this.controls, crit);
-    const critMult = WARDEN_CRIT_MULT + (shot.eff?.critBonus ?? 0);
+    const baseCrit = coreCrit ? WARDEN_CORE_CRIT_MULT : WARDEN_CRIT_MULT;
+    const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + (crit ? this._taggedCritBonus(warden) : 0);
     const reaction = detectElementalReaction(el, warden);
     let extraMul = 1;
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
@@ -1555,11 +1572,11 @@ export class Gear {
     this.wardens.damage(warden, dmg, { crit, dir, point: this._at });
     this._aimT = 0;
     this.impact(this._at, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
-    this._burst(this._at, crit ? COLORS.sungold : COLORS.core, crit ? 10 : 6);
+    this._burst(this._at, coreCrit ? COLORS.beryl : crit ? COLORS.sungold : COLORS.core, coreCrit ? 14 : crit ? 10 : 6);
     this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera });
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
-      this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? 1 : 1.3 });
+      this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: coreCrit ? 1.18 : crit ? 1 : 1.3 });
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
       this.hud.hitMark(crit);
     }
@@ -1631,7 +1648,7 @@ export class Gear {
         this.on?.style?.('AFTERGLOW', 'PRIMED · HIT AGAIN TO SHATTER', 'amber');
       }
     } else if (crit && !this._shatter(warden) && !shot.crit && !cryoShatter) {
-      this.on?.style?.('EYE CRIT!', `×${critMult.toFixed(2).replace(/\.00$/, '')} DMG`, 'amber');
+      this.on?.style?.(coreCrit ? 'CORE CRIT!' : 'EYE CRIT!', `×${critMult.toFixed(2).replace(/\.00$/, '')} DMG`, 'amber');
     }
 
     if (!crit || shot.crit) return;
@@ -1645,7 +1662,7 @@ export class Gear {
   _strikeRaider(shot, foe, crit, dir, hitPos) {
     const el = shot.frame.element || 'solar';
     const reaction = detectElementalReaction(el, foe);
-    const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0)) : 1;
+    const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + this._taggedCritBonus(foe)) : 1;
     const damage = shot.damage * boltFlow(this.controls, crit) * critScale;
     const applyEl = reaction === 'thermal' || reaction === 'singularity' ? null : el;
     const dealt = this.encounters.damage(foe, damage, { crit, element: applyEl, dir });
@@ -1713,7 +1730,8 @@ export class Gear {
     const groundHit = this._raySurface(b.pos, b.dir, step, 0.4);
     const cover = this.cover(b.pos, b.dir, Math.min(step, groundHit));
     const travel = cover?.t ?? Math.min(step, groundHit);
-    const foe = this.wardens.hit(b.pos, b.dir, travel, 0, b.pierced);
+    const isRail = shot.frame.id === 'ibis';
+    const foe = this.wardens.hit(b.pos, b.dir, travel, 0, b.pierced, { pierce: isRail });
     const dep = this.deposits.hit(b.pos, b.dir, foe ? foe.t : travel, this._at);
     const nearest = dep ? b.pos.distanceTo(this._at) : foe ? foe.t : travel;
     const geoHit = this.worldEvents?.hitGeodeRay?.(b.pos, b.dir, nearest);
@@ -1749,8 +1767,25 @@ export class Gear {
     } else if (foe) {
       b.pos.addScaledVector(b.dir, foe.t);
       this._at.copy(b.pos);
-      this._strike(shot, foe.warden, Boolean(foe.crit), b.dir);
-      if (shot.frame.id === 'ibis' && !b.pierced) {
+      if (foe.blocked === 'aegis') {
+        this.impact(this._at, b.dir, shot.frame.id, null, 'armor', 0.85);
+        this._burst(this._at, COLORS.beryl, 10);
+        if (!shot.impact) {
+          this.sound.play('aegisDeflect', { at: this._at, ref: 20, gain: 0.85 });
+          this.on?.haptic?.(0.18, 0.35, 65);
+          this.on?.style?.('AEGIS DEFLECT', 'USE LANCE · IBIS · OR GRAPPLE', 'cyan');
+        }
+        if (this._tryRicochet(b, shot, b.pos, foe.warden)) return true;
+        shot.impact = true;
+        return false;
+      }
+      if (isRail && foe.warden.boss && (foe.warden.aegisDown ?? 0) <= 0 && this.wardens?.destabilizeAegis?.(foe.warden, 4.5)) {
+        this.sound.play('aegisBreak', { at: this._at, ref: 24, gain: 0.92 });
+        this.on?.style?.('RAIL PIERCE', 'AEGIS BROKEN · CORE EXPOSED', 'amber');
+        this.on?.hitstop?.(0.04);
+      }
+      this._strike(shot, foe.warden, Boolean(foe.crit), b.dir, { coreCrit: Boolean(foe.coreCrit) });
+      if (isRail && !b.pierced) {
         b.pierced = foe.warden;
         return this._sweepBolt(b, shot, step - foe.t);
       }
@@ -1916,9 +1951,10 @@ export class Gear {
         this.controls.tether = { x: w.pos.x, y: w.pos.y + 1.5, z: w.pos.z, climbTo: w.pos.y + 4.0 };
         h.state = 'reel';
         w.primed = 6.0;
-        this._burst(w.pos, COLORS.beryl, 12);
-        this.sound.play('hookLatch', { gain: 0.95, pitch: 1.15 });
-        this.on?.style?.('OVERLORD REEL', 'AERIAL SLAM + PRIMED', 'amber');
+        const broke = this.wardens?.destabilizeAegis?.(w, 4.5);
+        this._burst(w.pos, COLORS.beryl, 14);
+        this.sound.play(broke ? 'aegisBreak' : 'hookLatch', { gain: 0.95, pitch: 1.15 });
+        this.on?.style?.('OVERLORD REEL', broke ? 'AEGIS BROKEN · CORE EXPOSED' : 'AERIAL SLAM + PRIMED', 'amber');
         return;
       }
       // Normal Warden: yank it toward the player, deal 18 impact dmg, and Resonant-Prime it!
@@ -2023,6 +2059,76 @@ export class Gear {
     return { wardensHit, depositsHit, wardenRadius, depositRadius };
   }
 
+  // Kinetic Power Slide-Ram: sliding into a Raider, Warden, or Volatile Barrel
+  // delivers a close-quarters shock impact, staggering foes and shattering Cryo/Primed targets.
+  slideRam(pos, dirX, dirZ) {
+    if (!pos) return null;
+    const dmg = Math.round(34 * (this.skillMods?.lanceDmgMul ?? 1) * this.overclockMul * (1 + (this.controls?.parkourFlow || 0) * 0.08));
+    const pushDir = this._v.set(dirX || 0, 0, dirZ || 0);
+    if (pushDir.lengthSq() < 1e-4) pushDir.set(0, 0, -1);
+    else pushDir.normalize();
+
+    if (this.encounters?.barrels) {
+      for (const b of this.encounters.barrels) {
+        if (!b.active) continue;
+        if (Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) < 2.6 && Math.abs(b.pos.y - pos.y) < 2.5) {
+          this.encounters.detonateBarrel(b, { wardens: this.wardens });
+          this.sound?.play?.('slideRam', { gain: 0.9 });
+          return { kind: 'barrel', damage: dmg, pos: b.pos.clone() };
+        }
+      }
+    }
+    if (this.encounters?.foes && !this.encounters._sheltered) {
+      for (const f of this.encounters.foes) {
+        if (f.dead) continue;
+        if (Math.hypot(f.pos.x - pos.x, f.pos.z - pos.z) < 2.8 && Math.abs(f.pos.y - pos.y) < 2.8) {
+          const chilled = (f.cryoT || 0) > 0;
+          const hitDmg = chilled ? Math.round(dmg * 1.5) : dmg;
+          if (chilled) f.cryoT = 0;
+          const dealt = this.encounters.damage(f, hitDmg, { crit: chilled, dir: pushDir });
+          f.stagger = Math.max(f.stagger || 0, 1.0);
+          f.vel?.addScaledVector?.(pushDir, 12);
+          this._burst(f.pos, chilled ? COLORS.beryl : COLORS.sungold, 14);
+          this.hud?.hitMark?.(true);
+          this.hud?.damagePop?.(dealt, { crit: true, element: chilled ? 'cryo' : null, worldPos: f.pos, camera: this.camera });
+          if (f.primed > 0) this._shatter(f);
+          else f.primed = 5.0;
+          this.controls?.addParkourFlow?.('SLIDE RAM');
+          this.sound?.play?.('slideRam', { gain: 0.92 });
+          this.on?.haptic?.(0.55, 0.72, 140);
+          this.on?.hitstop?.(0.036);
+          this.on?.style?.(chilled ? 'CRYO SLIDE SHATTER' : 'KINETIC SLIDE-RAM', `${dealt} DMG · +FLOW`, chilled ? 'cyan' : 'amber');
+          return { kind: 'raider', target: f, damage: dealt, pos: f.pos.clone() };
+        }
+      }
+    }
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (w.dead) continue;
+        if (Math.hypot(w.pos.x - pos.x, w.pos.z - pos.z) < 3.0 && Math.abs(w.pos.y - pos.y) < 3.5) {
+          const chilled = (w.cryoT || 0) > 0;
+          const hitDmg = chilled ? Math.round(dmg * 1.5) : dmg;
+          if (chilled) w.cryoT = 0;
+          this.wardens.damage(w, hitDmg, { crit: true, dir: pushDir, point: w.pos });
+          w.stagger = Math.max(w.stagger || 0, 0.85);
+          w.vel?.addScaledVector?.(pushDir, 10);
+          this._burst(w.pos, chilled ? COLORS.beryl : COLORS.sungold, 14);
+          this.hud?.hitMark?.(true);
+          this.hud?.damagePop?.(hitDmg, { crit: true, element: chilled ? 'cryo' : null, worldPos: w.pos, camera: this.camera });
+          if (w.primed > 0) this._shatter(w);
+          else w.primed = 5.0;
+          this.controls?.addParkourFlow?.('SLIDE RAM');
+          this.sound?.play?.('slideRam', { gain: 0.92 });
+          this.on?.haptic?.(0.55, 0.72, 140);
+          this.on?.hitstop?.(0.036);
+          this.on?.style?.(chilled ? 'CRYO SLIDE SHATTER' : 'KINETIC SLIDE-RAM', `${hitDmg} DMG · +FLOW`, chilled ? 'cyan' : 'amber');
+          return { kind: 'warden', target: w, damage: hitDmg, pos: w.pos.clone() };
+        }
+      }
+    }
+    return null;
+  }
+
   // --- suit shield
   takeWardenHit(damage) {
     if (this.skillMods.mirrorGuard) return this.takeRaidHit(damage);
@@ -2042,9 +2148,12 @@ export class Gear {
       return true;
     }
     this._overclockT = Math.max(this._overclockT, 2);
-    this.sound.play('arcChain', { gain: 0.68, pitch: 1.18 });
-    this.on?.style?.('PERFECT DASH', 'OVERCLOCK · +40% DAMAGE', 'cyan');
-    this.on?.haptic?.(0.2, 0.45, 85);
+    this._overclockMax = Math.max(this._overclockMax || 3.5, 2);
+    this.sound.play('reflexSurge', { gain: 0.85 });
+    this.on?.reflex?.(1.15);
+    this.on?.hitstop?.(0.04);
+    this.on?.style?.('PERFECT DASH', 'REFLEX SURGE · OVERCLOCK +40%', 'cyan');
+    this.on?.haptic?.(0.32, 0.58, 120);
     return false;
   }
 

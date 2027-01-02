@@ -47,6 +47,7 @@ export class ToonPost {
       uSpeedFx: { value: 0 }, // radial chromatic punch + stylized speed-lines (0..1)
       uWarp: { value: 0 }, // hyper-warp volumetric star-streak tunnel & prism burst (0..1)
       uOverclock: { value: 0 }, // electrified golden-cyan overclock perimeter pulse (0..1)
+      uReflex: { value: 0 }, // Cyberpunk-style Perfect Dash reflex time-dilation optics (0..1)
       uVisor: { value: 0 }, // tactical analysis visor tint & scanlines (0..1)
       uFlash: { value: 0 }, // lightning / slam / lance screen flash (0..1)
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
@@ -73,7 +74,7 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uWarp, uOverclock, uVisor, uFlash, uDamage, uFilter, uAtmo;
+        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uVisor, uFlash, uDamage, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         uniform vec4 uSweep;
         uniform mat4 uRays;
@@ -98,7 +99,7 @@ export class ToonPost {
         void main() {
           vec2 center = vUv - 0.5;
           float rad = length(center);
-          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085) * smoothstep(0.14, 0.72, rad);
+          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052) * smoothstep(0.14, 0.72, rad);
           vec3 col;
           if (chromaAmt > 0.0001) {
             vec2 dir = rad > 1e-4 ? center / rad : vec2(0.0);
@@ -209,6 +210,16 @@ export class ToonPost {
             float ocRim = smoothstep(0.32, 0.78, rad);
             vec3 ocTint = mix(vec3(0.42, 0.96, 1.0), vec3(1.0, 0.84, 0.42), 0.5 + 0.5 * sin(uTime * 4.2 + ang * 3.0));
             col = mix(col, col + ocTint * 0.24, ocRim * pulse * uOverclock * 0.68);
+          }
+          if (uReflex > 0.01) {
+            // Crisp Reflex Dilation focus halo & high-clarity golden-teal rim during Perfect Dash slow-mo
+            float ang = atan(center.y, center.x);
+            float reflexRim = smoothstep(0.26, 0.76, rad);
+            float ripple = 0.7 + 0.3 * sin(rad * 18.0 - uTime * 9.0 + ang * 2.0);
+            vec3 reflexTint = mix(vec3(0.28, 0.94, 0.98), vec3(1.0, 0.78, 0.34), smoothstep(0.3, 0.75, rad));
+            float lumR = dot(col, vec3(0.299, 0.587, 0.114));
+            vec3 crisp = mix(vec3(lumR), col, 1.18) * vec3(0.95, 1.02, 1.08);
+            col = mix(col, crisp + reflexTint * 0.18 * ripple, reflexRim * uReflex * 0.75);
           }
           if (uVisor > 0.01) {
             // Tactical Analysis Visor optical scanlines & cyan-teal edge tint

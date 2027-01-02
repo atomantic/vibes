@@ -99,6 +99,12 @@ export class KitHud {
     this.reticle.querySelector('.hit-marker').addEventListener('animationend', () => this.reticle.classList.remove('hit', 'crit'));
     this.aimEl = $('gearAim');
     this.hurtEl = $('hurt');
+    this.hurtRing = $('hurtRing');
+    this._hurtArcs = this.hurtRing ? [...(this.hurtRing.querySelectorAll?.('.hurt-arc') || [])] : [];
+    this._hurtArcIdx = 0;
+    this.grenadePill = $('grenadePill');
+    this.grenadeFill = $('grenadeFill');
+    this.grenadeLabel = $('grenadeLabel');
     this.fire = $('fireBtn');
     this.view = null;
     this._packArgs = [$('packBody'), pack, on];
@@ -273,6 +279,21 @@ export class KitHud {
     set('sweet', Boolean(s.sweet), (v) => this.heat.classList.toggle('sweet', v));
     set('canVent', Boolean(s.canVent), (v) => this.heat.classList.toggle('can-vent', v));
     set('overclock', Boolean(oc), (v) => this.heat.classList.toggle('overclock', v));
+    if (this.grenadePill) {
+      const showFrag = Boolean(s.allowed && !s.paused && this.pack.has('blaster'));
+      set('fragShow', showFrag, (v) => { this.grenadePill.hidden = !v; });
+      if (showFrag) {
+        const gPct = Math.round((s.grenadePct ?? 1) * 50) / 50;
+        const gReady = Boolean(s.grenadeReady ?? true);
+        const gEl = s.grenadeElement || 'solar';
+        set('fragPct', gPct, (v) => { if (this.grenadeFill) this.grenadeFill.style.transform = `scaleX(${v})`; });
+        set('fragReady', gReady, (v) => this.grenadePill.classList.toggle('ready', v));
+        set('fragEl', gEl, (v) => {
+          this.grenadePill.dataset.element = v;
+          if (this.grenadeLabel) this.grenadeLabel.textContent = `${v.toUpperCase()} FRAG`;
+        });
+      }
+    }
     this._updateShield(s);
     const a = s.aim;
     const vs = s.visorScan;
@@ -430,6 +451,25 @@ export class KitHud {
     el.classList.add(crit ? 'crit' : 'hit');
   }
   hurt() { this._pulse(this.hurtEl, 'on'); }
+
+  // Project an attacker's 3D world position onto camera azimuth and pulse a
+  // crisp directional threat chevron around the reticle alongside hurt().
+  hurtFrom(worldPos, camera) {
+    this.hurt();
+    if (!worldPos || !camera || !this._hurtArcs.length) return;
+    const dx = worldPos.x - camera.position.x;
+    const dz = worldPos.z - camera.position.z;
+    if (dx * dx + dz * dz < 1e-4) return;
+    const m = camera.matrixWorld?.elements;
+    if (!m) return;
+    // Camera right = (+m[0], +m[2]), camera forward = (-m[8], -m[10]) on XZ plane
+    const fwdDot = dx * -m[8] + dz * -m[10];
+    const rightDot = dx * m[0] + dz * m[2];
+    const deg = (Math.atan2(rightDot, fwdDot) * 180) / Math.PI;
+    const arc = this._hurtArcs[this._hurtArcIdx++ % this._hurtArcs.length];
+    arc.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+    this._pulse(arc, 'on');
+  }
   _pulse(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 
   frameGain(frame) {

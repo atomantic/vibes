@@ -5,10 +5,13 @@ import * as THREE from 'three';
 
 const EVENT_COOLDOWN = 75;
 const EVENT_DURATION = 90;
+const STORM_CRYSTAL_DURATION = 45;
 const GEODE_HP = 45;
+const STORM_CRYSTAL_HP = 30;
 const REWARDS = {
   geode: { sungold: 25, beryl: 20, core: 1 },
   pod: { quartz: 20, sungold: 15, core: 1 },
+  stormCrystal: { beryl: 28, sungold: 22 },
 };
 
 export class WorldEvents {
@@ -90,6 +93,33 @@ export class WorldEvents {
     this.podGroup.visible = false;
     this.group.add(this.podGroup);
 
+    // 3. Storm-Charged Arc Spire (forged by physical Crystal Storm lightning strikes)
+    this.stormCrystalGroup = new THREE.Group();
+    const scMat = new THREE.MeshBasicMaterial({ color: 0x7ef6ff });
+    const scGoldMat = new THREE.MeshBasicMaterial({ color: 0xffdf7a });
+    const scGlow = new THREE.MeshBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide });
+    const scBase = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.3, 6, 14), darkMat);
+    scBase.rotation.x = Math.PI / 2;
+    scBase.position.y = 0.2;
+    const scSpire = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), scMat);
+    scSpire.scale.set(0.75, 2.8, 0.75);
+    scSpire.position.y = 2.0;
+    scSpire.layers.set(1);
+    const scCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), scGoldMat);
+    scCore.position.y = 2.15;
+    scCore.layers.set(1);
+    const scBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.65, 62, 8, 1, true), scGlow);
+    scBeam.position.y = 31;
+    scBeam.layers.set(1);
+    const scRing = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.075, 6, 24), scGlow);
+    scRing.rotation.x = Math.PI / 2;
+    scRing.position.y = 0.35;
+    scRing.layers.set(1);
+    this.stormCrystalRing = scRing;
+    this.stormCrystalGroup.add(scBase, scSpire, scCore, scBeam, scRing);
+    this.stormCrystalGroup.visible = false;
+    this.group.add(this.stormCrystalGroup);
+
     // Expanding shockwave ring on claim / shatter
     this.burstMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
     this.burstRing = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.4, 24), this.burstMat);
@@ -100,39 +130,49 @@ export class WorldEvents {
     this._burstT = -1;
   }
 
-  spawn(kind, anchorPos, { angle = Math.random() * Math.PI * 2, dist = 82 } = {}) {
-    let x = Math.max(-240, Math.min(240, anchorPos.x + Math.cos(angle) * dist));
-    let z = Math.max(-250, Math.min(60, anchorPos.z + Math.sin(angle) * dist));
-    if (this.isClear) {
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const a = angle + attempt * 0.42;
-        const d = dist + (attempt % 3) * 14 - 14;
-        const cx = Math.max(-240, Math.min(240, anchorPos.x + Math.cos(a) * d));
-        const cz = Math.max(-250, Math.min(60, anchorPos.z + Math.sin(a) * d));
-        if (this.isClear(cx, cz)) { x = cx; z = cz; break; }
+  spawn(kind, anchorPos, { angle = Math.random() * Math.PI * 2, dist = 82, exactPos = null } = {}) {
+    let x, z;
+    if (exactPos) {
+      x = Math.max(-240, Math.min(240, exactPos.x));
+      z = Math.max(-250, Math.min(60, exactPos.z));
+    } else {
+      x = Math.max(-240, Math.min(240, anchorPos.x + Math.cos(angle) * dist));
+      z = Math.max(-250, Math.min(60, anchorPos.z + Math.sin(angle) * dist));
+      if (this.isClear) {
+        for (let attempt = 0; attempt < 16; attempt++) {
+          const a = angle + attempt * 0.42;
+          const d = dist + (attempt % 3) * 14 - 14;
+          const cx = Math.max(-240, Math.min(240, anchorPos.x + Math.cos(a) * d));
+          const cz = Math.max(-250, Math.min(60, anchorPos.z + Math.sin(a) * d));
+          if (this.isClear(cx, cz)) { x = cx; z = cz; break; }
+        }
       }
     }
     const y = this.ground(x, z);
     const pos = new THREE.Vector3(x, y, z);
+    const isCrystal = kind === 'stormCrystal';
+    const maxHp = kind === 'geode' ? GEODE_HP : isCrystal ? STORM_CRYSTAL_HP : 1;
     this.active = {
       kind,
       pos,
-      hp: kind === 'geode' ? GEODE_HP : 1,
-      maxHp: kind === 'geode' ? GEODE_HP : 1,
-      ttl: EVENT_DURATION,
-      label: kind === 'geode' ? 'STORM GEODE' : 'CRASH POD',
+      hp: maxHp,
+      maxHp,
+      ttl: isCrystal ? STORM_CRYSTAL_DURATION : EVENT_DURATION,
+      label: kind === 'geode' ? 'STORM GEODE' : isCrystal ? 'ARC SPIRE' : 'CRASH POD',
     };
     this.geodeGroup.visible = kind === 'geode';
     this.podGroup.visible = kind === 'pod';
-    (kind === 'geode' ? this.geodeGroup : this.podGroup).position.copy(pos);
+    this.stormCrystalGroup.visible = isCrystal;
+    const grp = kind === 'geode' ? this.geodeGroup : isCrystal ? this.stormCrystalGroup : this.podGroup;
+    grp.position.copy(pos);
     this.cooldown = EVENT_COOLDOWN;
     this.onEvent?.('spawn', this.active);
     return this.active;
   }
 
-  // Ray-sphere intersection against the active Geode (used by Gear & Rover Turret).
+  // Ray-sphere intersection against the active Geode or Storm-Charged Arc Spire.
   hitGeodeRay(origin, dir, maxDist = 80) {
-    if (!this.active || this.active.kind !== 'geode') return null;
+    if (!this.active || (this.active.kind !== 'geode' && this.active.kind !== 'stormCrystal')) return null;
     const cx = this.active.pos.x;
     const cy = this.active.pos.y + 1.3;
     const cz = this.active.pos.z;
@@ -171,7 +211,7 @@ export class WorldEvents {
     if (!this.active) return 0;
     const res = this.hit(pos, radius, dmg);
     if (!res) return 0;
-    if (res.shattered && res.event.kind === 'geode' && res.rewards && pack) {
+    if (res.shattered && (res.event.kind === 'geode' || res.event.kind === 'stormCrystal') && res.rewards && pack) {
       for (const [item, qty] of Object.entries(res.rewards)) {
         const took = pack.add(item, qty);
         if (took > 0) onGain?.(item, took);
@@ -200,11 +240,12 @@ export class WorldEvents {
     this.active = null;
     this.geodeGroup.visible = false;
     this.podGroup.visible = false;
+    this.stormCrystalGroup.visible = false;
     this.completed += 1;
     this.burstRing.position.set(done.pos.x, done.pos.y + 0.4, done.pos.z);
     this.burstRing.scale.setScalar(1);
     this.burstRing.visible = true;
-    this.burstMat.color.setHex(done.kind === 'geode' ? 0xffd24a : 0x8ef4ff);
+    this.burstMat.color.setHex(done.kind === 'geode' ? 0xffd24a : done.kind === 'stormCrystal' ? 0x7ef6ff : 0x8ef4ff);
     this._burstT = 0;
     this.onEvent?.('complete', { event: done, rewards });
     return { shattered: true, event: done, rewards };
@@ -224,8 +265,8 @@ export class WorldEvents {
 
     if (this.active) {
       this.active.ttl -= dt;
-      const ring = this.active.kind === 'geode' ? this.geodeRing : this.podRing;
-      ring.rotation.z = t * 1.4;
+      const ring = this.active.kind === 'geode' ? this.geodeRing : this.active.kind === 'stormCrystal' ? this.stormCrystalRing : this.podRing;
+      ring.rotation.z = t * (this.active.kind === 'stormCrystal' ? 2.4 : 1.4);
       ring.scale.setScalar(1 + Math.sin(t * 3.5) * 0.14);
       if (this.podStrobe && this.active.kind === 'pod') {
         this.podStrobe.scale.setScalar(0.75 + 0.45 * Math.abs(Math.sin(t * 5.2)));
@@ -239,6 +280,7 @@ export class WorldEvents {
         this.active = null;
         this.geodeGroup.visible = false;
         this.podGroup.visible = false;
+        this.stormCrystalGroup.visible = false;
       }
       return;
     }
@@ -256,6 +298,7 @@ export class WorldEvents {
     this.completed = 0;
     this.geodeGroup.visible = false;
     this.podGroup.visible = false;
+    this.stormCrystalGroup.visible = false;
     this.burstRing.visible = false;
     this._burstT = -1;
   }

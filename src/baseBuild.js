@@ -12,9 +12,35 @@ export { TECH_RECIPES };
 
 const STORAGE_KEY = 'solistation-base-v1';
 const MAX_ITEMS = 48;
-const POWER_RANGE = 28;
+export const POWER_RANGE = 28;
 const TURRET_RANGE = 40;
-const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab']);
+export const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab']);
+
+// Auto-Harvester hotspot density multiplier (1.0× baseline -> up to 2.5× near
+// active mineral lodes & Prism Thermal Geysers). Pure helper shared by BaseBuilder and BuildMode.
+export function hotspotMultiplier(pos, { deposits = null, geysers = null } = {}) {
+  if (!pos) return 1;
+  let bonus = 0;
+  const list = deposits?.list ?? (Array.isArray(deposits) ? deposits : null);
+  if (list) {
+    for (const d of list) {
+      if ((d.left ?? 1) <= 0) continue;
+      const dist = Math.hypot(d.x - pos.x, d.z - pos.z);
+      if (dist <= 22) {
+        const w = 1 - dist / 22;
+        bonus += (d.item === 'sungold' ? 0.55 : 0.35) * w;
+      }
+    }
+  }
+  const vents = geysers?.geysers ?? (Array.isArray(geysers) ? geysers : null);
+  if (vents) {
+    for (const g of vents) {
+      const dist = Math.hypot(g.x - pos.x, g.z - pos.z);
+      if (dist <= 26) bonus += 0.85 * (1 - dist / 26);
+    }
+  }
+  return Math.min(2.5, Math.round((1 + bonus) * 100) / 100);
+}
 
 const _tplMat = new THREE.Matrix4();
 const _tplSubMat = new THREE.Matrix4();
@@ -840,7 +866,7 @@ export class BaseBuilder {
     releaseTechTemplateOwner(this);
   }
 
-  update(dt, t, { visible = true, controls = null, gear = null, rover = null, speeder = null, pack = null, wardens = null, encounters = null, onLaunch = null, onHarvest = null, onPackFull = null, onTurretFire = null } = {}) {
+  update(dt, t, { visible = true, controls = null, gear = null, rover = null, speeder = null, pack = null, wardens = null, encounters = null, deposits = null, geysers = null, visorScanner = null, stormSurge = false, turretElement = null, onLaunch = null, onHarvest = null, onPackFull = null, onTurretFire = null } = {}) {
     this.group.visible = visible;
     if (!visible || dt <= 0) return;
     if (this._powerDirty) this._rebuildPowerGrid();
@@ -850,7 +876,8 @@ export class BaseBuilder {
     const refPos = activeVeh ? activeVeh.group.position : controls?.pos;
 
     for (const o of this.items) {
-      const pMul = o.powered ? 1.5 : 1;
+      const surgeMul = o.powered && stormSurge ? 1.5 : 1;
+      const pMul = (o.powered ? 1.5 : 1) * surgeMul;
       const pool = this._pools.get(o.kind);
       if (pool && pool.animBatches.length > 0 && o._slot >= 0) {
         const firstPart = pool.animBatches[0].part;
@@ -874,20 +901,29 @@ export class BaseBuilder {
 
       if (o.kind === 'turret') {
         if (o.fireCool > 0) o.fireCool = Math.max(0, o.fireCool - dt);
-        let best = null, bestD = TURRET_RANGE, isWarden = false;
+        let best = null, bestD = TURRET_RANGE, bestTagged = false, isWarden = false;
+        const consider = (candidate, wardenFlag) => {
+          const d = o.pos.distanceTo(candidate.pos);
+          if (d >= TURRET_RANGE) return;
+          const tagged = Boolean(visorScanner?.isTagged?.(candidate.foe ?? candidate));
+          if ((tagged && !bestTagged) || (tagged === bestTagged && d < bestD)) {
+            bestD = d;
+            best = candidate;
+            bestTagged = tagged;
+            isWarden = wardenFlag;
+          }
+        };
         if (wardens?.members) {
           for (const w of wardens.members) {
             if (w.dead || (!w.site?.hostile && !w.site?.warned)) continue;
-            const d = o.pos.distanceTo(w.pos);
-            if (d < bestD) { bestD = d; best = w; isWarden = true; }
+            consider(w, true);
           }
         }
         const extra = encounters?.getTargets?.();
         if (extra) {
           for (const foe of extra) {
             if (foe.dead) continue;
-            const d = o.pos.distanceTo(foe.pos);
-            if (d < bestD) { bestD = d; best = foe; isWarden = false; }
+            consider(foe, false);
           }
         }
         if (best) {
@@ -906,12 +942,45 @@ export class BaseBuilder {
             }
           }
           if (o.fireCool <= 0) {
-            o.fireCool = o.powered ? 0.36 : 0.55;
-            if (isWarden) wardens.damage(best, 18);
-            else best.damage?.(18);
+            const stormArc = Boolean(o.powered && stormSurge);
+            const element = o.powered ? (turretElement || (stormArc ? 'arc' : null)) : null;
+            o.fireCool = stormArc ? 0.28 : o.powered ? 0.36 : 0.55;
+            if (isWarden) {
+              wardens.damage(best, 18);
+              if (element === 'cryo') best.cryoT = Math.max(best.cryoT || 0, 3.0);
+              else if (element === 'solar') best.burnT = Math.max(best.burnT || 0, 3.0);
+              else if (element === 'void') best.voidT = Math.max(best.voidT || 0, 3.0);
+              else if (element === 'arc') best.primed = Math.max(best.primed || 0, 4.5);
+            } else {
+              best.damage?.(18, { element });
+            }
+            let arcChainPos = null;
+            if (stormArc) {
+              // Storm-surged powered turrets arc-chain lightning to a nearby second hostile!
+              let second = null, secD = 16, secWarden = false;
+              if (wardens?.members) {
+                for (const w of wardens.members) {
+                  if (w.dead || w === best) continue;
+                  const d = w.pos.distanceTo(best.pos);
+                  if (d < secD) { secD = d; second = w; secWarden = true; }
+                }
+              }
+              if (extra) {
+                for (const f of extra) {
+                  if (f.dead || f === best) continue;
+                  const d = f.pos.distanceTo(best.pos);
+                  if (d < secD) { secD = d; second = f; secWarden = false; }
+                }
+              }
+              if (second) {
+                if (secWarden) wardens.damage(second, 12);
+                else second.damage?.(12, { element: 'arc' });
+                arcChainPos = second.pos.clone();
+              }
+            }
             this._muzzle.set(o.pos.x, o.pos.y + 1.65, o.pos.z);
             this._target.copy(best.pos);
-            onTurretFire?.(this._muzzle.clone(), this._target.clone(), o);
+            onTurretFire?.(this._muzzle.clone(), this._target.clone(), o, { element, stormArc, tagged: bestTagged, arcChainPos });
           }
         }
         continue;
@@ -938,7 +1007,8 @@ export class BaseBuilder {
       } else if (o.kind === 'miner') {
         o.timer = Math.min(18, o.timer + dt * pMul);
         if (o.timer >= 18 && d < 12 && pack) {
-          const mult = gear?.skillMods?.yieldMul || 1;
+          const hotspot = hotspotMultiplier(o.pos, { deposits, geysers });
+          const mult = (gear?.skillMods?.yieldMul || 1) * hotspot;
           const want = Math.round(5 * mult);
           const qRoom = typeof pack.room === 'function' ? pack.room('quartz') : want;
           const gRoom = typeof pack.room === 'function' ? pack.room('sungold') : want;

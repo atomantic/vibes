@@ -647,7 +647,7 @@ class Herd {
 
   call(member = this.members[0]) { member.call = 3.2; }
 
-  update(dt, t, { viewer, night, calm = false }) {
+  update(dt, t, { viewer, night, calm = false, storm = 0 }) {
     const [lead] = this.members;
     const [gx, gz] = ROUND[this.leg];
     const left = Math.hypot(gx - lead.pos.x, gz - lead.pos.z);
@@ -765,12 +765,14 @@ class Herd {
       this.tailSeg, this.tailLantern, this.thigh, this.shin, this.kneeCap, this.hoof,
     ]) x.instanceMatrix.needsUpdate = true;
 
-    // Per-instance bioluminescent wave: each Strider pulses independently, blazing cyan-gold on its own call
+    // Per-instance bioluminescent wave: each Strider pulses independently, blazing cyan-gold on its own call or during Crystal Storms
     const baseNight = lerp(0.72, 1.18, night);
+    const stormBoost = clamp(storm || 0, 0, 1);
     for (const m of this.members) {
-      const mPulse = 0.8 + 0.2 * Math.sin(t * 1.7 + m.phase * 1.3);
+      const mPulse = 0.8 + 0.2 * Math.sin(t * (1.7 + stormBoost * 1.4) + m.phase * 1.3);
       const callBoost = clamp(m.call / 1.2, 0, 1);
-      this._col.setHex(0x8ff0da).lerp(STRIDER_CALL_COL, callBoost * 0.7).multiplyScalar(baseNight * mPulse * (1 + callBoost * 0.55));
+      const flare = Math.max(callBoost, stormBoost * 0.65);
+      this._col.setHex(0x8ff0da).lerp(STRIDER_CALL_COL, flare * 0.7).multiplyScalar(baseNight * mPulse * (1 + callBoost * 0.55 + stormBoost * 0.32));
       this.lamps.setColorAt(m.i, this._col);
       this.eyes.setColorAt(m.i, this._col);
       this.tailLantern.setColorAt(m.i, this._col);
@@ -1155,10 +1157,11 @@ class Flock {
     return out.set(cx + Math.cos(a) * 52, 26 + 8 * Math.sin(t * 0.11), cz + Math.sin(a) * 38);
   }
 
-  update(dt, t, { night, leader = null }) {
+  update(dt, t, { night, leader = null, storm = 0 }) {
     this.reply.value = Math.max(0, this.reply.value - dt);
     this.time += dt;
     this.timeUniform.value = t;
+    const stormLift = clamp(storm || 0, 0, 1) * 9.0;
     this.escort = clamp(this.escort + (leader ? dt : -dt) * 0.16, 0, 1);
     if (leader) { this.anchor.copy(leader.pos); this.anchorYaw = leader.yaw; }
     const e = this.escort * this.escort * (3 - 2 * this.escort);
@@ -1166,7 +1169,7 @@ class Flock {
       const T = this.time - m.lag;
       this._roam(T, _a);
       this._roam(T + 0.4, _b).sub(_a).normalize();
-      _a.x += -_b.z * m.side; _a.z += _b.x * m.side; _a.y += m.lift + Math.sin(T * 0.7 + m.beat) * 1.4;
+      _a.x += -_b.z * m.side; _a.z += _b.x * m.side; _a.y += m.lift + stormLift + Math.sin(T * 0.7 + m.beat) * 1.4;
       if (e > 0) {
         const row = Math.floor(m.i / 2), sd = m.i % 2 ? 1 : -1;
         const f = 34 - row * 11 + Math.sin(t * 0.3 + m.beat) * 6, w = sd * (30 + row * 3.4 + Math.sin(t * 0.42 + m.beat * 2) * 7);
@@ -1195,7 +1198,7 @@ class Flock {
     this.fresh = false;
     this.body.instanceMatrix.needsUpdate = true;
     this.body.geometry.attributes.aRayPhase.needsUpdate = true;
-    this.skin.emissiveIntensity = lerp(0.08, 0.78, night);
+    this.skin.emissiveIntensity = lerp(0.08, 0.78, night) + clamp(storm || 0, 0, 1) * 0.42;
   }
 }
 
@@ -1447,7 +1450,7 @@ class Warren {
     return true;
   }
 
-  update(dt, t, { viewer, speed, facing, night, outdoors }) {
+  update(dt, t, { viewer, speed, facing, night, outdoors, storm = 0 }) {
     const r = this.rand;
     this.faceTime.value = t;
     this.reply = Math.max(0, this.reply - dt);
@@ -1531,8 +1534,9 @@ class Warren {
       this.tail.setMatrixAt(m.i, _m.compose(tailRoot, _q, _s.setScalar(m.size)));
       this.lights.setMatrixAt(m.i, _m);
       const moodK = lerp(0.75, 1.18, night);
+      const stormGlow = clamp(storm || 0, 0, 1);
       this._gCol.copy(m.shy > 0 ? this._shyCol : this._curCol).multiplyScalar(moodK * (curious ? 1.18 : m.shy > 0 ? 0.82 : 0.96));
-      this._gCol.lerp(this._replyCol, answer).multiplyScalar(1 + answer * 0.6);
+      this._gCol.lerp(this._replyCol, Math.max(answer, stormGlow * 0.58)).multiplyScalar(1 + answer * 0.6 + stormGlow * 0.35);
       this.lights.setColorAt(m.i, this._gCol);
       this.earLights.setColorAt(m.i * 2, this._gCol);
       this.earLights.setColorAt(m.i * 2 + 1, this._gCol);

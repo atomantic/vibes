@@ -199,7 +199,11 @@ let nurseryHinted = false;
 let pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
 let duskMix = 0; // the Leviathan brings the dusk with her: 0 the player's sun, 1 hers
-let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0;
+let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0;
+let reflexT = 0, hitstopT = 0, slideRamCool = 0, baseStormSurgeT = 0;
+const triggerHitstop = (dur = 0.038) => {
+  if (!reducedMotion && !speedrunActive) hitstopT = Math.max(hitstopT, dur);
+};
 let photoOverrides = null; // { sun, fov } saved while Photo Mode scrubs them
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let kitHinted = false, toolHinted = null, songHinted = false;
@@ -1216,6 +1220,10 @@ function triggerRadarPulse() {
   if (!controls || fade) return;
   const aboard = camera.position.y > ABOARD_AT;
   const isSpace = controls.mode === 'fly' && shuttle.space > 0.35;
+  if (controls.mode === 'walk' && controls.adsActive && visorScanner?.tagCurrent?.()) {
+    // Immediate Kiroshi Visor Tactical Tag on Q while aiming at a hostile
+    return;
+  }
   sound.play('radar', { gain: 0.9 });
   playerRig?.triggerScanPulse?.();
 
@@ -1836,7 +1844,12 @@ function syncBuildHud() {
   const scrapBtn = document.getElementById('buildScrapBtn');
   const scrapLabel = document.getElementById('buildScrapLabel');
   if (nameEl) nameEl.textContent = `${st.name}${st.snapped ? ' · SNAP' : ''}`;
-  if (metaEl) metaEl.textContent = Object.entries(st.cost).map(([it, n]) => `${n} ${ITEMS[it]?.name || it}`).join(' · ');
+  if (metaEl) {
+    const parts = [Object.entries(st.cost).map(([it, n]) => `${n} ${ITEMS[it]?.name || it}`).join(' · ')];
+    if (st.powerLinks > 0) parts.push(`⚡ ${st.powerLinks} POWER LINK${st.powerLinks > 1 ? 'S' : ''}`);
+    if (st.kind === 'miner' && st.hotspotPct > 100) parts.push(`HOTSPOT ${st.hotspotPct}%`);
+    metaEl.textContent = parts.filter(Boolean).join(' · ');
+  }
   if (countEl) countEl.textContent = `${st.count}/${st.maxItems}`;
   if (scrapBtn) {
     scrapBtn.hidden = !st.aimedName;
@@ -2326,28 +2339,58 @@ const exteriorLoader = createModuleLoader(
               sound?.play('roverDriftBoost', { gain: 0.9, pitch: 1.15 + (data?.power ?? 0.5) * 0.22 });
               gamepad?.rumble(0.55, 0.72, 165);
               ui.showStyle('SLINGSHOT BOOST', '+48 M/S TURBO SURGE', 'amber');
+            } else if (ev === 'driftShockwave' && data?.pos) {
+              sound?.play('driftShockwave', { gain: 0.92 });
+              exoFx?.triggerSlam(data.pos, 1.05);
+              gamepad?.rumble(0.68, 0.85, 195);
+              shake = Math.max(shake, 0.18);
+              const r = data.radius ?? 8.0;
+              let hits = 0;
+              if (encounters?.shatterNear) hits += encounters.shatterNear(data.pos, r, 36, { element: 'arc', wardens: null });
+              if (wardens?.members) {
+                for (const w of wardens.members) {
+                  if (w.dead || w.pos.distanceTo(data.pos) > r) continue;
+                  wardens.damage(w, 36, { crit: true });
+                  w.primed = 6.0;
+                  hits++;
+                }
+              }
+              if (worldEvents?.shatterNear) worldEvents.shatterNear(data.pos, r, 45, pack, (it, q) => kitHud?.gain?.(it, q));
+              if (hits > 0) {
+                kitHud?.hitMark?.(true);
+                ui.showStyle('DRIFT SHOCKWAVE', `${hits} HIT · PRIMED`, 'cyan');
+              }
+            } else if (ev === 'cannonVent') {
+              sound?.play('speederVent', { gain: 0.85 });
+              gamepad?.rumble(0.32, 0.55, 110);
+              screenFlash = Math.max(screenFlash, 0.22);
+              ui.showStyle('CANNON VENT', 'OVERCLOCK 4.0s · +45% ROF', 'cyan');
+            } else if (ev === 'cannonOverheat') {
+              sound?.play('overheat', { gain: 0.75 });
+              ui.flash('Zephyr-9 cannons overheated · vent into Overclock!');
             } else if (ev === 'fire' && gear && data?.origin && data?.dir) {
+              const ocMul = data.overclocked ? 1.35 : 1;
               const { foe, encHit, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(data.origin, data.dir, data.origin, 85, 0.14);
-              gear.fx.lance(data.origin, endPt, 'speeder', 0.95);
+              gear.fx.lance(data.origin, endPt, data.overclocked ? 'lance' : 'speeder', data.overclocked ? 1.25 : 0.95);
               if (hit) gear.impact(endPt, data.dir, 'speeder', obstacle, (foe || encHit) ? 'armor' : 'ground', 0.95);
-              sound?.play('speederCannon', { gain: 0.52, pitch: 0.95 + Math.random() * 0.14 });
+              sound?.play('speederCannon', { gain: 0.52, pitch: (data.overclocked ? 1.16 : 0.95) + Math.random() * 0.14 });
               gamepad?.rumble(0.14, 0.22, 45);
               if (encHit?.barrel) {
                 encounters?.detonateBarrel(encHit.barrel, { wardens });
                 kitHud?.hitMark?.(true);
               } else if (encHit?.foe) {
-                const dmg = encounters.damage(encHit.foe, 18, { crit: Boolean(encHit.crit), dir: data.dir });
+                const dmg = encounters.damage(encHit.foe, Math.round(18 * ocMul), { crit: Boolean(encHit.crit), dir: data.dir });
                 kitHud?.hitMark?.(Boolean(encHit.crit));
                 kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
                 if (encHit.foe.primed > 0) gear._shatter?.(encHit.foe);
               } else if (foe) {
-                const dmg = foe.crit ? 26 : 16;
+                const dmg = Math.round((foe.crit ? 26 : 16) * ocMul);
                 wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: data.dir, point: endPt });
                 kitHud?.hitMark?.(Boolean(foe.crit));
                 kitHud?.damagePop?.(dmg, { crit: Boolean(foe.crit) });
                 if (foe.warden.primed > 0) gear._shatter?.(foe.warden);
               } else if (geoHit) {
-                worldEvents.damageGeode(geoHit.geode, 18, pack, (it, q) => kitHud?.gain?.(it, q));
+                worldEvents.damageGeode(geoHit.geode, Math.round(18 * ocMul), pack, (it, q) => kitHud?.gain?.(it, q));
                 kitHud?.hitMark?.(true);
               } else if (dep) {
                 if (dep.vault) wardens.provoke(dep.vault);
@@ -2445,13 +2488,17 @@ const exteriorLoader = createModuleLoader(
             cover: (origin, dir, distance) => gear.cover(origin, dir, distance),
             impact: (point, obstacle, dir) => gear.impact(point, dir, 'enemy', obstacle, 'hull', 0.85),
             shot: (at) => sound.play('wardenShot', { at, ref: 14, gain: 0.7 }),
-            hit: (n) => {
+            hit: (n, hitPos, sourcePos) => {
               if (!gear.takeWardenHit(n)) return;
+              kitHud?.hurtFrom?.(sourcePos ?? hitPos, camera);
               shake = Math.min(0.18, shake + 0.11);
               damagePulse = Math.min(1, damagePulse + 0.72);
             },
             down: (w) => gear.wardenDown(w),
-            phase: (_, phase) => ui.showStyle(phase === 2 ? 'FORKED SALVO' : 'SOLAR NOVA', phase === 2 ? 'SLIP BETWEEN BURSTS' : 'JUMP THE WAVE', 'crimson'),
+            phase: (_, phase) => {
+              triggerHitstop(0.045);
+              ui.showStyle(phase === 2 ? 'FORKED SALVO' : 'SOLAR NOVA', phase === 2 ? 'SLIP BETWEEN BURSTS' : 'JUMP THE WAVE', 'crimson');
+            },
             nova: (at) => {
               sound.play('wardenAlert', { at, ref: 36, gain: 0.9, pitch: 0.72 });
               gamepad?.rumble(0.45, 0.7, 140);
@@ -2489,13 +2536,19 @@ const exteriorLoader = createModuleLoader(
           isClear: (x, z) => !Number.isFinite(outside.mesaTop(x, z)) && controls.free(x, z, 5),
           onEvent: (ev, data) => {
             if (ev === 'spawn') {
-              sound?.play('alert', { gain: 0.7, pitch: 1.15 });
-              pip?.react(data.kind === 'geode' ? 'worldGeode' : 'worldPod');
+              sound?.play(data.kind === 'stormCrystal' ? 'stormStrike' : 'alert', { gain: 0.74, pitch: 1.15 });
+              if (data.kind !== 'stormCrystal') pip?.react(data.kind === 'geode' ? 'worldGeode' : 'worldPod');
               ui.showToast(
-                data.kind === 'geode' ? '⚡ STORM-FUSED GEODE DETECTED' : '📡 ORBITAL CRASH-POD DETECTED',
+                data.kind === 'geode'
+                  ? '⚡ STORM-FUSED GEODE DETECTED'
+                  : data.kind === 'stormCrystal'
+                    ? '⚡ STORM-CHARGED ARC SPIRE'
+                    : '📡 ORBITAL CRASH-POD DETECTED',
                 data.kind === 'geode'
                   ? 'Follow the golden flare on your compass — shatter it with Blaster, Lance, or Rover Turret!'
-                  : 'Follow the cyan flare on your compass — approach or drive up to claim its salvage!',
+                  : data.kind === 'stormCrystal'
+                    ? 'Lightning fused an unstable crystal spire nearby — shatter it within 45s for rich ore + Overclock!'
+                    : 'Follow the cyan flare on your compass — approach or drive up to claim its salvage!',
                 data.kind === 'geode' ? 'amber' : 'cyan',
               );
             } else if (ev === 'complete') {
@@ -2507,11 +2560,22 @@ const exteriorLoader = createModuleLoader(
                   const took = pack.add(item, qty);
                   if (took > 0) kitHud?.gain?.(item, took);
                 }
+              } else if (data?.event?.kind === 'stormCrystal' && gear) {
+                gear._overclockT = Math.max(gear._overclockT || 0, 4.0);
+                gear._overclockMax = Math.max(gear._overclockMax || 3.5, 4.0);
               }
               ui.showStyle(
-                data?.event?.kind === 'geode' ? 'GEODE SHATTERED' : 'CRASH-POD SALVAGED',
-                data?.event?.kind === 'geode' ? '+25 GOLD · +20 BERYL · +1 CORE' : '+20 QUARTZ · +15 GOLD · +1 CORE',
-                'amber',
+                data?.event?.kind === 'geode'
+                  ? 'GEODE SHATTERED'
+                  : data?.event?.kind === 'stormCrystal'
+                    ? 'ARC SPIRE SHATTERED'
+                    : 'CRASH-POD SALVAGED',
+                data?.event?.kind === 'geode'
+                  ? '+25 GOLD · +20 BERYL · +1 CORE'
+                  : data?.event?.kind === 'stormCrystal'
+                    ? '+28 BERYL · +22 GOLD · OVERCLOCK'
+                    : '+20 QUARTZ · +15 GOLD · +1 CORE',
+                data?.event?.kind === 'stormCrystal' ? 'cyan' : 'amber',
               );
               refreshProgress();
             }
@@ -2544,6 +2608,7 @@ const exteriorLoader = createModuleLoader(
               sound?.play('arcChain', { at: data.pos, ref: 24, gain: 0.88 });
               const ready = Math.floor(controls.dashCharges);
               controls.dashCharges = Math.min(controls.dashMax, controls.dashCharges + 1);
+              triggerHitstop(0.036);
               ui.showStyle('CORE BREAK', ready < controls.dashMax ? 'ATTACK STOPPED · +1 DASH' : 'ATTACK STOPPED', 'cyan');
               gamepad?.rumble(0.22, 0.4, 75);
             } else if (ev === 'barrelBlast') {
@@ -2590,6 +2655,7 @@ const exteriorLoader = createModuleLoader(
               ui.showStyle(data.nightfall ? 'NIGHTFALL CLEARED' : 'RAID CLEARED', gains.join(' · '), 'amber');
               refreshProgress();
             } else if (ev === 'hitPlayer' && gear?.takeRaidHit(data.damage || 10)) {
+              kitHud?.hurtFrom?.(data.origin ?? data.pos, camera);
               damagePulse = Math.min(1, damagePulse + 0.65);
             }
           },
@@ -2602,18 +2668,24 @@ const exteriorLoader = createModuleLoader(
           on: {
             milestone: (key) => codex.unlockMilestone(key),
             haptic: (s, w, d) => gamepad?.rumble(s, w, d),
+            hitstop: (dur) => triggerHitstop(dur),
+            reflex: (dur) => {
+              if (!reducedMotion && !speedrunActive) reflexT = Math.max(reflexT, dur || 1.15);
+            },
             spore: (o, point, force) => biomes?.pulseCap(o, point, force),
             style: (title, bonus, tone) => {
               ui.showStyle(title, bonus, tone);
               sound.play('styleCombo', { gain: 0.32, pitch: tone === 'crimson' ? 1.18 : tone === 'amber' ? 1.08 : 1 });
               if (title === 'PLASMA LANCE' || title === 'LANCE EYE CRIT') screenFlash = Math.max(screenFlash, 0.34);
-              if (title === 'THERMAL SHOCK' || title === 'SINGULARITY' || title === 'RESONANCE OVERLOAD') {
+              if (title === 'THERMAL SHOCK' || title === 'SUPERCONDUCT' || title === 'SINGULARITY' || title === 'RESONANCE OVERLOAD') {
                 shake = Math.max(shake, 0.16);
                 screenFlash = Math.max(screenFlash, 0.24);
+                triggerHitstop(0.038);
               }
               if (title === 'OVERLORD FELLED') {
                 shake = Math.max(shake, 0.28);
                 screenFlash = Math.max(screenFlash, 0.6);
+                triggerHitstop(0.055);
                 codex.unlockLog('overlord');
                 pip?.react('overlordDown');
               }
@@ -2648,6 +2720,11 @@ const exteriorLoader = createModuleLoader(
             sound.play('chime', { gain: 0.22, pitch: 0.9 + p * 0.65 });
             playerRig?.triggerScanPulse?.();
           },
+          onTag: ({ spec }) => {
+            sound.play('visorTag', { gain: 0.8 });
+            gamepad?.rumble(0.18, 0.36, 65);
+            ui.showStyle('TARGET TAGGED', `${spec?.title || 'HOSTILE'} · +20% CRIT`, 'amber');
+          },
           onFull: () => ui.flash('No room in your pack. Drop something first.'),
           onComplete: ({ spec, deposited, count, total }) => {
             gear?.scanSurge();
@@ -2658,6 +2735,7 @@ const exteriorLoader = createModuleLoader(
             refreshProgress();
           },
         });
+        nextGear.visorScanner = nextVisorScanner;
         const nextWeather = new SerathWeather(scene, {
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
@@ -5985,6 +6063,9 @@ async function buildExpeditionWorld() {
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'walk') {
       if (!gear?.thermalVent()) cycleTool();
     }
+    if (e.code === 'KeyR' && !e.repeat && controls.mode === 'drive' && activeGroundVehicle()?.isSpeeder) {
+      speeder?.ventCannons?.();
+    }
     if (e.code === 'KeyR' && !e.repeat && controls.mode === 'fly' && !shuttle?.landed && spaceMiner?.weapon === 'beam') {
       spaceMiner.ventBeam();
     }
@@ -7107,6 +7188,7 @@ function updateSurface(dt, t) {
     collide, colliders: _faunaColliders,
     speed: controls.mode === 'walk' ? controls.vel.length() : 20,
     calm: Boolean(leviathan?.near) && !riding, leader: leviathan?.near ? leviathan : null,
+    storm: weather?.intensity ?? 0,
   });
   if (awake && !deepSpace?.active && wildlife?.length) controls.followWildlife(wildlife);
   if (onSurface && fauna && meadow) {
@@ -7199,25 +7281,34 @@ function updateSurface(dt, t) {
     camera,
     controls: awake && !fade ? controls : null,
     rover: awake && !fade && controls.mode === 'drive' ? activeGroundVehicle() : null,
-    onLaunch: (g) => {
-      exoFx?.triggerSlam(new THREE.Vector3(g.x, g.y + 0.3, g.z), 0.75);
-      sound.play('geyserLaunch', { gain: 0.9 });
+    onLaunch: (g, meta) => {
+      exoFx?.triggerSlam(new THREE.Vector3(g.x, g.y + 0.3, g.z), meta?.overcharged ? 1.15 : 0.75);
+      sound.play('geyserLaunch', { gain: 0.9, pitch: meta?.overcharged ? 1.15 : 1 });
       gamepad?.rumble(0.5, 0.75, 190);
+      if (meta?.overcharged && gear) {
+        gear._overclockT = Math.max(gear._overclockT || 0, 4.0);
+        gear._overclockMax = Math.max(gear._overclockMax || 3.5, 4.0);
+      }
       const isNew = codex.unlockMilestone('geyser');
       if (isNew) refreshProgress();
       pip?.react('geyserFirst');
-      ui.showStyle('THERMAL LAUNCH', 'JET & DASH FULL', 'cyan');
-      ui.flash(`${g.name} updraft! Jetpack & Exo-Dash recharged`);
+      ui.showStyle(meta?.overcharged ? 'SUPER-GEYSER LAUNCH' : 'THERMAL LAUNCH', meta?.overcharged ? 'OVERCLOCK + JET & DASH FULL' : 'JET & DASH FULL', meta?.overcharged ? 'amber' : 'cyan');
+      ui.flash(`${g.name} ${meta?.overcharged ? 'overcharged ' : ''}updraft! Jetpack & Exo-Dash recharged`);
     },
-    onRoverLaunch: (g) => {
-      exoFx?.triggerSlam(new THREE.Vector3(g.x, g.y + 0.4, g.z), 0.95);
-      sound.play('geyserLaunch', { gain: 0.95, pitch: 0.85 });
+    onRoverLaunch: (g, meta) => {
+      exoFx?.triggerSlam(new THREE.Vector3(g.x, g.y + 0.4, g.z), meta?.overcharged ? 1.2 : 0.95);
+      sound.play('geyserLaunch', { gain: 0.95, pitch: meta?.isSpeeder ? 1.08 : 0.85 });
       gamepad?.rumble(0.65, 0.85, 220);
       shake = Math.max(shake, 0.16);
       const isNew = codex.unlockMilestone('geyser');
       if (isNew) refreshProgress();
       pip?.react('geyserFirst');
-      ui.showStyle('ROVER GEYSER LAUNCH', 'TURBO FULL · AIRBORNE!', 'amber');
+      const title = meta?.overcharged
+        ? 'SUPER-GEYSER LAUNCH'
+        : meta?.isSpeeder
+          ? 'SPEEDER GEYSER LAUNCH'
+          : 'ROVER GEYSER LAUNCH';
+      ui.showStyle(title, 'TURBO FULL · AIRBORNE!', 'amber');
     },
   });
   if (worldEvents) {
@@ -7270,7 +7361,7 @@ function updateSurface(dt, t) {
       }
       if (!rammed && encounters?.foes) {
         for (const f of encounters.foes) {
-          if (!f.alive) continue;
+          if (f.dead) continue;
           const d = Math.hypot(f.pos.x - rover.group.position.x, f.pos.z - rover.group.position.z);
           if (d < 4.2 && Math.abs(f.pos.y - rover.group.position.y) < 4.0) {
             roverRamCool = 0.65;
@@ -7291,7 +7382,7 @@ function updateSurface(dt, t) {
       }
       if (!rammed && encounters?.barrels) {
         for (const b of encounters.barrels) {
-          if (!b.alive) continue;
+          if (!b.active) continue;
           const d = Math.hypot(b.pos.x - rover.group.position.x, b.pos.z - rover.group.position.z);
           if (d < 3.6 && Math.abs(b.pos.y - rover.group.position.y) < 3.8) {
             roverRamCool = 0.65;
@@ -7344,12 +7435,37 @@ function updateSurface(dt, t) {
       }
     }
   }
+  if (baseStormSurgeT > 0) baseStormSurgeT = Math.max(0, baseStormSurgeT - dt);
+  if (slideRamCool > 0) slideRamCool = Math.max(0, slideRamCool - dt);
+  if (hitstopT > 0) hitstopT = Math.max(0, hitstopT - dt);
+  if (reflexT > 0) reflexT = Math.max(0, reflexT - dt);
+  if (awake && !fade && controls.mode === 'walk' && controls.sliding && slideRamCool <= 0 && gear && inOpen()) {
+    const ramHit = gear.slideRam(controls.pos, controls.slideDirX, controls.slideDirZ);
+    if (ramHit) {
+      slideRamCool = 0.55;
+      exoFx?.triggerSlam(ramHit.pos, 0.72);
+      shake = Math.max(shake, 0.14);
+    }
+  }
   if (weather) {
     const outNow = outside.group.visible && inOpen() && camera.position.y < SPACE_AT;
+    const strikeTargets = [];
+    if (frontier?.awakened && frontier.monolithPos) {
+      strikeTargets.push({ kind: 'monolith', pos: frontier.monolithPos, target: frontier });
+    }
+    if (frontier?.geysers) {
+      for (const g of frontier.geysers) strikeTargets.push({ kind: 'geyser', pos: { x: g.x, y: g.y, z: g.z }, target: g });
+    }
+    if (baseBuild?.items) {
+      for (const item of baseBuild.items) {
+        if (item.kind === 'reactor') strikeTargets.push({ kind: 'reactor', pos: item.pos, target: item });
+      }
+    }
     weather.update(awake && !fade ? dt : 0, t, {
       visible: outside.group.visible,
       outdoors: outNow,
       anchor: controls.pos,
+      targets: strikeTargets,
       onEvent: (ev, data) => {
         if (ev === 'state') {
           sound.play('stormWarn', { gain: 0.75 });
@@ -7365,9 +7481,23 @@ function updateSurface(dt, t) {
         } else if (ev === 'thunder') {
           sound.play('stormThunder', { gain: 0.55 + data.intensity * 0.35 });
           gamepad?.rumble(0.35 * data.intensity, 0.25 * data.intensity, 180);
+        } else if (ev === 'strike' && data?.pos) {
+          if (data.targetKind === 'monolith' && frontier?.triggerMonolithSurge?.(12)) {
+            sound.play('stormStrike', { at: data.pos, ref: 40, gain: 0.9 });
+            ui.showStyle('MONOLITH STORM SURGE', 'BASE GRIDS SUPERCHARGED · 12s', 'amber');
+          } else if (data.targetKind === 'geyser' && frontier?.overchargeGeyser?.(data.target, 16)) {
+            sound.play('stormStrike', { at: data.pos, ref: 32, gain: 0.78 });
+          } else if (data.targetKind === 'reactor') {
+            baseStormSurgeT = Math.max(baseStormSurgeT, 10);
+            sound.play('stormStrike', { at: data.pos, ref: 36, gain: 0.85 });
+            ui.showStyle('REACTOR OVERCHARGED', 'ARC TURRETS ACTIVE · 10s', 'cyan');
+          } else if (data.targetKind === 'terrain' && weather.state === 'storm' && !speedrunActive && worldEvents && !worldEvents.active) {
+            worldEvents.spawn('stormCrystal', controls.pos, { exactPos: data.pos });
+          }
         }
       },
     });
+    controls.stormIntensity = outNow ? weather.intensity : 0;
     if (gear) {
       controls.jetBurn = gear.jetBurn * (outNow ? weather.jetpackMul : 1);
       controls.dashRecharge = gear.dashRecharge / (outNow ? weather.dashMul : 1);
@@ -7388,11 +7518,17 @@ function updateSurface(dt, t) {
   ui.setRoverGauge(controls.mode === 'drive' ? (() => {
     const veh = activeGroundVehicle();
     return {
+      isSpeeder: Boolean(veh.isSpeeder),
+      speed: veh.speed,
       fuel: veh.boostFuel,
       hot: veh.boosting || veh.surgeTimer > 0,
       low: veh.boostLock || veh.boostFuel < 0.22,
       drift: veh.drifting ? veh.driftCharge : 0,
       driftReady: veh.drifting && veh.driftCharge >= (veh.isSpeeder ? 0.4 : 0.45),
+      cannonHeat: veh.isSpeeder ? veh.cannonHeat : 0,
+      cannonOverheated: veh.isSpeeder ? veh.cannonOverheated : false,
+      cannonOverclock: veh.isSpeeder ? veh.cannonOverclock : 0,
+      canVent: veh.isSpeeder ? veh.canVentCannons : false,
     };
   })() : null);
 
@@ -7401,7 +7537,8 @@ function updateSurface(dt, t) {
   const wardenTarget = controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos;
   const wardensInRealm = inAir && !deepSpace?.active;
   const wardensVisible = outside.group.visible;
-  wardens?.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+  const combatDt = hitstopT > 0 ? 0 : reflexT > 0 ? dt * 0.38 : dt;
+  wardens?.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
     target: wardenTarget,
     exposed: live && (controls.canDrop || controls.mode === 'drive'),
     visible: wardensVisible,
@@ -7410,7 +7547,7 @@ function updateSurface(dt, t) {
   });
   if (encounters) {
     const outEnc = outside.group.visible && inOpen() && camera.position.y < SPACE_AT;
-    encounters.update(awake && !fade && wardensInRealm ? dt : 0, t, {
+    encounters.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
       visible: outside.group.visible,
       enabled: outEnc && !speedrunActive && pack.has('blaster') && (controls.mode === 'walk' || controls.mode === 'drive'),
       anchor: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
@@ -7428,6 +7565,7 @@ function updateSurface(dt, t) {
     }
   }
   biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
+  const stormSurgeActive = Boolean(frontier?.stormSurgeActive || baseStormSurgeT > 0);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
     controls: awake && !fade ? controls : null,
@@ -7436,10 +7574,16 @@ function updateSurface(dt, t) {
     speeder: controls.vehicle === speeder ? speeder : null,
     wardens,
     encounters,
+    deposits,
+    geysers: frontier,
+    visorScanner,
+    stormSurge: stormSurgeActive,
+    turretElement: gear?.frame?.element || null,
     pack,
-    onTurretFire: (muzzle, targetPos) => {
-      gear?.fx?.lance(muzzle, targetPos, 'turret', 1.1);
-      sound?.play('turretFire', { at: muzzle, ref: 30, gain: 0.65 });
+    onTurretFire: (muzzle, targetPos, _turret, meta) => {
+      gear?.fx?.lance(muzzle, targetPos, meta?.stormArc ? 'lance' : 'turret', meta?.stormArc ? 1.3 : 1.1);
+      if (meta?.arcChainPos) gear?.fx?.lance(targetPos, meta.arcChainPos, 'lance', 0.9);
+      sound?.play(meta?.stormArc ? 'arcChain' : 'turretFire', { at: muzzle, ref: 30, gain: 0.65 });
     },
     onLaunch: (_o, isVeh) => {
       sound.play('geyserLaunch', { gain: 0.9, pitch: isVeh ? 0.88 : 1.1 });
@@ -7463,7 +7607,7 @@ function updateSurface(dt, t) {
     if (!inOpen() || controls.mode !== 'walk') {
       buildMode.toggle(false);
     } else {
-      buildMode.update(dt, t, { camera, controls, pack });
+      buildMode.update(dt, t, { camera, controls, pack, deposits, geysers: frontier });
     }
     syncBuildHud();
   }
@@ -7482,6 +7626,31 @@ function updateSurface(dt, t) {
       encounters,
       wonders: frontier,
     });
+  }
+  if (bioHit?.worldPos && visorOn && !ui.photoMode && !fade && !isWorldHudSuppressed()) {
+    const p3 = _navV.copy(bioHit.worldPos).applyMatrix4(camera.matrixWorldInverse);
+    if (p3.z < -1.2) {
+      p3.applyMatrix4(camera.projectionMatrix);
+      if (Math.abs(p3.x) < 0.9 && Math.abs(p3.y) < 0.9) {
+        ui.setVisorBracket({
+          x: (p3.x * 0.5 + 0.5) * window.innerWidth,
+          y: (-p3.y * 0.5 + 0.5) * window.innerHeight,
+          title: bioHit.spec.title,
+          kind: bioHit.spec.kind,
+          stats: bioHit.spec.stats,
+          tactical: bioHit.tactical,
+          dist: bioHit.dist,
+          progress: bioHit.progress,
+          scanned: bioHit.scanned,
+          isHostile: bioHit.isHostile,
+          tagged: bioHit.tagged,
+          hp: bioHit.hp,
+          maxHp: bioHit.maxHp,
+        });
+      } else ui.setVisorBracket(null);
+    } else ui.setVisorBracket(null);
+  } else {
+    ui.setVisorBracket(null);
   }
   // Update playable Exo-Suit character rig BEFORE gear so 3rd-person right-hand weapon socket is fresh!
   // Always step with real dt whenever not frozen/fading — works on Serath, Cryo Vault, Shearwater (y=2400) & Orbital EVA!
@@ -7906,10 +8075,13 @@ function stepSimulation(dt, fadeDt, t) {
   const wantOverclockFx = reducedMotion || ui.photoMode ? 0
     : Math.max(
       (gear?.overclock ?? 0) > 0 ? 0.95 : 0,
+      (speeder?.cannonOverclock ?? 0) > 0 ? 0.9 : 0,
       (spaceMiner?.beamOverclock ?? 0) > 0 ? 0.9 : 0,
       (!aboard && inOpen() && weather?.state === 'storm' ? 0.36 * (weather?.intensity ?? 0) : 0),
     );
   overclockFx = damp(overclockFx, wantOverclockFx, 6, dt);
+  const wantReflexFx = reducedMotion || ui.photoMode || reflexT <= 0 ? 0 : clamp(reflexT / 0.45, 0, 1);
+  reflexFx = damp(reflexFx, wantReflexFx, 10, dt);
   const wantAtmo = !ui.photoMode && camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
     ? 0.36 + (weather?.intensity ?? 0) * 0.24
     : 0;
@@ -7922,6 +8094,7 @@ function stepSimulation(dt, fadeDt, t) {
   post.uniforms.uSpeedFx.value = speedFx;
   if (post.uniforms.uWarp) post.uniforms.uWarp.value = warpFx;
   if (post.uniforms.uOverclock) post.uniforms.uOverclock.value = overclockFx;
+  if (post.uniforms.uReflex) post.uniforms.uReflex.value = reflexFx;
   post.uniforms.uVisor.value = visorFx;
   post.uniforms.uFlash.value = Math.min(1, Math.max(screenFlash, (weather?.flash ?? 0) * (outside?.group.visible && inOpen() ? 0.85 : 0)));
   post.uniforms.uDamage.value = damagePulse;
@@ -8105,6 +8278,9 @@ function loop(now) {
       paused: menu.pauseOpen,
       combat: combatIntensity,
       boss: bossCombat,
+      bossPhase: wardens?.activeBoss?.phase ?? 0,
+      overclock: Math.max(gear?.overclock ?? 0, (speeder?.cannonOverclock ?? 0) > 0 ? 1 : 0, (spaceMiner?.beamOverclock ?? 0) > 0 ? 1 : 0),
+      flow: controls.parkourFlow ?? 0,
       stormIntensity: !aboard && outside?.group.visible && camera.position.y < SPACE_AT ? (weather?.intensity ?? 0) : 0,
       sheltered: Boolean(!inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || inHab),
       evaThrust: controls.mode === 'eva' ? (controls.evaThrust || 0) : controls.jetting ? 0.8 : 0,

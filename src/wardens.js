@@ -12,6 +12,8 @@ export const WARDEN_HP = 90;
 export const WARDEN_BOSS_HP = 600;
 const WARDEN_BOSS_SCALE = 1.75;
 export const WARDEN_CRIT_MULT = 1.75;
+export const WARDEN_CORE_CRIT_MULT = 2.25;
+const AEGIS_PLATE_RADIUS = 0.62;
 const PER_VAULT = 3;
 const LEASH = 68;
 const ACTIVE_RADIUS = 110;
@@ -56,6 +58,41 @@ export function eyePos(w, out = new THREE.Vector3()) {
   const yaw = w.yaw ?? 0;
   const sc = w.scale ?? 1;
   return out.set(w.pos.x + Math.sin(yaw) * EYE_FORWARD * sc, w.pos.y + EYE_LIFT * sc, w.pos.z + Math.cos(yaw) * EYE_FORWARD * sc);
+}
+
+// World-space centre of the Sovereign Overlord's exposed chest core weakpoint.
+export function bossCorePos(w, out = new THREE.Vector3()) {
+  const yaw = w.yaw ?? 0;
+  const sc = w.scale ?? 1;
+  return out.set(w.pos.x + Math.sin(yaw) * 0.55 * sc, w.pos.y - 0.58 * sc, w.pos.z + Math.cos(yaw) * 0.55 * sc);
+}
+
+// Deterministic active orbiting hexagonal Aegis shield plates for a Sovereign Overlord.
+export function overlordAegisPlates(w, t = 0) {
+  if (!w?.boss || w.dead || (w.aegisDown ?? 0) > 0) return [];
+  const shieldsLeft = Math.max(0, 4 - (w.phase || 1));
+  if (shieldsLeft <= 0) return [];
+  const sc = w.scale ?? WARDEN_BOSS_SCALE;
+  const surge = Math.sin(Math.PI * (w.surge || 0));
+  const orbitR = (2.75 + surge * 1.15) * sc;
+  const radius = AEGIS_PLATE_RADIUS * sc;
+  const out = [];
+  for (let k = 0; k < shieldsLeft; k++) {
+    const ang = t * (0.9 + (w.phase || 1) * 0.45) + (k / shieldsLeft) * Math.PI * 2;
+    const nx = Math.sin(ang);
+    const nz = Math.cos(ang);
+    out.push({
+      index: k,
+      center: new THREE.Vector3(
+        w.pos.x + nx * orbitR,
+        w.pos.y - 0.35 * sc + Math.sin(t * 2.4 + k * 2) * 0.22,
+        w.pos.z + nz * orbitR,
+      ),
+      normal: new THREE.Vector3(nx, 0, nz),
+      radius,
+    });
+  }
+  return out;
 }
 
 function mergeClean(list) {
@@ -284,7 +321,9 @@ export class Wardens {
     this._pose = new THREE.Vector3();
     this._dir = new THREE.Vector3();
     this._eye = new THREE.Vector3();
+    this._core = new THREE.Vector3();
     this._c = new THREE.Color();
+    this._clock = 0;
     this._draw(0);
   }
 
@@ -294,7 +333,7 @@ export class Wardens {
     w.pos.set(w.site.home.x + Math.cos(a) * 6, w.site.home.y + lift, w.site.home.z + Math.sin(a) * 6);
     w.vel.set(0, 0, 0);
     this._rearm(w);
-    w.dead = w.flash = w.stagger = w.charge = w.recoilKick = 0;
+    w.dead = w.flash = w.stagger = w.charge = w.recoilKick = w.aegisDown = 0;
   }
 
   _rearm(w) {
@@ -303,9 +342,22 @@ export class Wardens {
     w.phase = w.boss ? 1 : 0;
     w.wait = 1.65 + w.i * 0.8;
     w.locked = false;
-    w.surge = w.salvo = w.primed = 0;
+    w.surge = w.salvo = w.primed = w.aegisDown = 0;
     w.burnT = w.burnTick = w.cryoT = w.voidT = 0;
     w.spread = w.role.spread;
+  }
+
+  // Temporarily destabilize a Sovereign Overlord's orbiting Aegis shields,
+  // opening its chest core weakpoint for amplified critical strikes.
+  destabilizeAegis(w, duration = 4.5) {
+    if (!w?.boss || w.dead) return false;
+    const wasUp = (w.aegisDown ?? 0) <= 0;
+    w.aegisDown = Math.max(w.aegisDown ?? 0, duration);
+    w.stagger = Math.max(w.stagger || 0, 0.75);
+    if (wasUp) this._spawnShatter(w.plate ?? w.pos, 6, 1.15);
+    this._drawDirty = true;
+    this._bossDrawDirty = true;
+    return wasUp;
   }
 
   _spawnShatter(pos, count, scale = 1) {
@@ -339,15 +391,40 @@ export class Wardens {
 
   get fighting() { return this.sites.some((s) => s.hostile); }
 
-  hit(origin, dir, range, slack = 0, exclude = null) {
-    let best = null, bestT = range, bestCrit = false;
+  hit(origin, dir, range, slack = 0, exclude = null, { pierce = false } = {}) {
+    let best = null, bestT = range, bestCrit = false, bestCoreCrit = false, bestBlocked = null, bestPlateIndex = -1, bestPos = null;
     const eye = this._eye ?? (this._eye = new THREE.Vector3());
+    const core = this._core ?? (this._core = new THREE.Vector3());
+    const clock = this._clock ?? 0;
     for (const w of this.members) {
       if (w.dead || w === exclude) continue;
-      let tEye = Infinity, tBody = Infinity;
+      let tEye = Infinity, tCore = Infinity, tBody = Infinity, tPlate = Infinity, plateIdx = -1;
+      let plateHitPos = null;
       const yaw = w.yaw ?? 0;
       const fx = Math.sin(yaw), fz = Math.cos(yaw);
       const sc = w.scale ?? 1;
+
+      // Test Sovereign Overlord's active orbiting Aegis shield plates first.
+      if (!pierce && w.boss && (w.aegisDown ?? 0) <= 0) {
+        const plates = overlordAegisPlates(w, clock);
+        for (const p of plates) {
+          const denom = dir.dot(p.normal);
+          if (Math.abs(denom) < 0.14) continue;
+          this._v.subVectors(p.center, origin);
+          const tp = this._v.dot(p.normal) / denom;
+          if (tp < 0 || tp >= range || tp >= tPlate) continue;
+          const hx = origin.x + dir.x * tp - p.center.x;
+          const hy = origin.y + dir.y * tp - p.center.y;
+          const hz = origin.z + dir.z * tp - p.center.z;
+          const r = p.radius;
+          if (hx * hx + hy * hy + hz * hz <= r * r) {
+            tPlate = tp;
+            plateIdx = p.index;
+            plateHitPos = new THREE.Vector3(origin.x + dir.x * tp, origin.y + dir.y * tp, origin.z + dir.z * tp);
+          }
+        }
+      }
+
       if (dir.x * fx + dir.z * fz < 0) {
         eyePos(w, eye);
         this._v.subVectors(eye, origin);
@@ -359,6 +436,21 @@ export class Wardens {
           if (eAlong + half >= 0) {
             const hit = Math.max(0, eAlong - half);
             if (hit < range) tEye = hit;
+          }
+        }
+        // Exposed Sovereign Chest Core weakpoint during Aegis breakdown, phase surge, or stagger.
+        if (w.boss && ((w.aegisDown ?? 0) > 0 || (w.surge ?? 0) > 0 || (w.stagger ?? 0) > 0)) {
+          bossCorePos(w, core);
+          this._v.subVectors(core, origin);
+          const cAlong = this._v.dot(dir);
+          const coreR = 0.56 * sc + Math.max(0, cAlong) * slack * 0.5;
+          const cPerp2 = Math.max(0, this._v.lengthSq() - cAlong * cAlong);
+          if (cPerp2 < coreR * coreR) {
+            const half = Math.sqrt(coreR * coreR - cPerp2);
+            if (cAlong + half >= 0) {
+              const hit = Math.max(0, cAlong - half);
+              if (hit < range) tCore = hit;
+            }
           }
         }
       }
@@ -373,16 +465,34 @@ export class Wardens {
           if (hit < range) tBody = hit;
         }
       }
-      const t = Math.min(tEye, tBody);
+      const tHull = Math.min(tEye, tCore, tBody);
+      const blockedByPlate = tPlate < tHull;
+      const t = blockedByPlate ? tPlate : tHull;
       const wSite = w.site?.id ?? '', bSite = best?.site?.id ?? '';
       const earlier = t < bestT || (t === bestT && best !== null && (wSite < bSite || (wSite === bSite && (w.i ?? 0) < (best.i ?? 0))));
       if (earlier) {
         bestT = t;
         best = w;
-        bestCrit = (tEye < range && tEye <= tBody) || w.charge > CRIT_CHARGE;
+        if (blockedByPlate) {
+          bestCrit = false;
+          bestCoreCrit = false;
+          bestBlocked = 'aegis';
+          bestPlateIndex = plateIdx;
+          bestPos = plateHitPos;
+        } else {
+          bestBlocked = null;
+          bestPlateIndex = -1;
+          bestPos = null;
+          bestCoreCrit = tCore < range && tCore <= tBody && tCore <= tEye;
+          bestCrit = bestCoreCrit || (tEye < range && tEye <= tBody) || w.charge > CRIT_CHARGE;
+        }
       }
     }
-    return best ? { warden: best, t: bestT, crit: bestCrit } : null;
+    if (!best) return null;
+    if (bestBlocked) return { warden: best, t: bestT, crit: false, blocked: bestBlocked, plateIndex: bestPlateIndex, pos: bestPos };
+    return bestCoreCrit
+      ? { warden: best, t: bestT, crit: true, coreCrit: true }
+      : { warden: best, t: bestT, crit: bestCrit };
   }
 
   nearestLiving(exclude, maxDist = 18) {
@@ -439,6 +549,7 @@ export class Wardens {
 
   update(dt, t, { target, exposed, visible, outdoors = true, simulate = visible }) {
     this.meshes.visible = visible;
+    this._clock = t;
     if (!simulate) {
       // Returning from orbit should never resume an unseen attack.
       if (this.fighting || this.shardMesh.count || this.boltMesh.count || this.nova.active || this.members.some((w) => w.impact.age < Infinity)) this.calm();
@@ -538,6 +649,7 @@ export class Wardens {
     w.surge = Math.max(0, w.surge - dt * 1.3);
     w.stagger = Math.max(0, w.stagger - dt);
     w.recoilKick = Math.max(0, w.recoilKick - dt * 4.5);
+    if ((w.aegisDown || 0) > 0) w.aegisDown = Math.max(0, w.aegisDown - dt);
     if ((w.cryoT || 0) > 0) w.cryoT = Math.max(0, w.cryoT - dt);
     if ((w.voidT || 0) > 0) w.voidT = Math.max(0, w.voidT - dt);
     if ((w.burnT || 0) > 0) {
@@ -610,7 +722,7 @@ export class Wardens {
     if (role === ANCHOR) {
       this.on.shot?.(w.aim, false);
       if (Math.hypot(target.x - w.aim.x, target.z - w.aim.z) < STRIKE_RADIUS && Math.abs(target.y - w.aim.y) < 3.5) {
-        this.on.hit?.(role.damage, w.aim);
+        this.on.hit?.(role.damage, w.aim, w.pos);
       }
       return;
     }
@@ -671,7 +783,7 @@ export class Wardens {
         if (this.surfaceAt(b.pos.x, b.pos.z) > b.pos.y) { b.life = 0; break; }
         if (exposed && travel > 0 && Math.hypot(b.pos.x - target.x, b.pos.z - target.z) < 0.75 && b.pos.y > target.y - 0.2 && b.pos.y < target.y + 2.1) {
           b.life = 0;
-          this.on.hit?.(role.damage, b.pos);
+          this.on.hit?.(role.damage, b.pos, b.source?.pos ?? b.pos);
           break;
         }
         if (cover && j === steps - 1) {
@@ -799,15 +911,16 @@ export class Wardens {
           const bSc = sc * (1 + surge * 0.52);
           this._q2.setFromEuler(this._e.set(t * 0.75, w.yaw - t * 1.15, t * 0.45));
           this.bossCrown.setMatrixAt(bossIdx, this._m.compose(pose, this._q2, this._s.setScalar(bSc)));
+          const shieldsLeft = w.dead || (w.aegisDown ?? 0) > 0 ? 0 : 4 - w.phase;
           if (this.bossCore) {
-            const corePulse = sc * (0.7 + (w.phase - 1) * 0.25 + Math.sin(t * 10) * 0.18 + surge * 0.38);
-            this.bossCore.setColorAt(bossIdx, this._c.copy(w.phase === 3 ? HOSTILE : BOSS_EYE).lerp(FLASH_HOT, surge));
+            const coreExposed = (w.aegisDown ?? 0) > 0 || (w.surge ?? 0) > 0 || (w.stagger ?? 0) > 0;
+            const corePulse = sc * (0.7 + (w.phase - 1) * 0.25 + Math.sin(t * 10) * 0.18 + surge * 0.38 + (coreExposed ? 0.22 : 0));
+            this.bossCore.setColorAt(bossIdx, this._c.copy(coreExposed ? CALM : w.phase === 3 ? HOSTILE : BOSS_EYE).lerp(FLASH_HOT, surge));
             this.bossCore.instanceColor.needsUpdate = true;
             this._v.set(pose.x + Math.sin(w.yaw) * 0.55 * sc, pose.y - 0.58 * sc, pose.z + Math.cos(w.yaw) * 0.55 * sc);
             this._q2.setFromEuler(this._e.set(t * 1.6, w.yaw + t * 2.2, 0));
             this.bossCore.setMatrixAt(bossIdx, this._m.compose(this._v, this._q2, this._s.setScalar(corePulse)));
           }
-          const shieldsLeft = w.dead ? 0 : 4 - w.phase;
           for (let k = 0; k < 3; k++) {
             const idx = bossIdx * 3 + k;
             if (k >= shieldsLeft) {

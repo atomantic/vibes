@@ -433,9 +433,14 @@ export class UI {
     this.exoFlow = this.$('exoFlow');
     this.roverGauge = this.$('roverGauge');
     this.roverBoostWrap = this.roverGauge?.querySelector('.rg-boost') ?? null;
+    this.roverBoostLabel = this.$('roverBoostLabel');
     this.roverBoostFill = this.$('roverBoostFill');
     this.roverDriftWrap = this.$('roverDriftWrap');
     this.roverDriftFill = this.$('roverDriftFill');
+    this.roverHeatWrap = this.$('roverHeatWrap');
+    this.roverHeatFill = this.$('roverHeatFill');
+    this.roverHeatLabel = this.$('roverHeatLabel');
+    this.roverSpeed = this.$('roverSpeed');
     this.flightGauge = this.$('flightGauge');
     this.flightBoostWrap = this.flightGauge?.querySelector('.fg-boost') ?? null;
     this.flightBoostFill = this.$('flightBoostFill');
@@ -451,6 +456,13 @@ export class UI {
     this.ckHorizon = this.$('ckHorizon');
     this.flightLock = this.$('flightLock');
     this.flightLockTag = this.$('flightLockTag');
+    this.visorBracket = this.$('visorBracket');
+    this.visorBracketKind = this.$('visorBracketKind');
+    this.visorBracketDist = this.$('visorBracketDist');
+    this.visorBracketTitle = this.$('visorBracketTitle');
+    this.visorBracketMeta = this.$('visorBracketMeta');
+    this.visorBracketFill = this.$('visorBracketFill');
+    this.visorBracketTag = this.$('visorBracketTag');
     this.styleFeed = this.$('styleFeed');
     this.helpBody = this.$('helpBody');
     this._helpTaskId = null;
@@ -1274,25 +1286,68 @@ export class UI {
     }
   }
 
-  // Rover turbo/drift bar while driving; null hides it cleanly.
+  // Rover / Zephyr-9 telemetry bar while driving; null hides it cleanly.
   setRoverGauge(state) {
     if (!this.roverGauge) return;
     const hide = !state;
     if (this.roverGauge.hidden !== hide) this.roverGauge.hidden = hide;
     if (hide) return;
+    const rg = this._rg ??= {};
     const fuel = Math.max(0, Math.min(1, state.fuel ?? 0));
-    if (this.roverBoostFill) this.roverBoostFill.style.transform = `scaleX(${fuel.toFixed(3)})`;
+    const fuelTransform = `scaleX(${fuel.toFixed(3)})`;
+    if (this.roverBoostFill && rg.fuelTransform !== fuelTransform) {
+      this.roverBoostFill.style.transform = fuelTransform;
+      rg.fuelTransform = fuelTransform;
+    }
     if (this.roverBoostWrap) {
-      this.roverBoostWrap.classList.toggle('hot', Boolean(state.hot));
-      this.roverBoostWrap.classList.toggle('low', Boolean(state.low));
+      const hot = Boolean(state.hot);
+      if (rg.hot !== hot) { this.roverBoostWrap.classList.toggle('hot', hot); rg.hot = hot; }
+      const low = Boolean(state.low);
+      if (rg.low !== low) { this.roverBoostWrap.classList.toggle('low', low); rg.low = low; }
+    }
+    if (this.roverBoostLabel) {
+      const bLabel = state.isSpeeder ? 'ZEPHYR' : 'TURBO';
+      if (rg.bLabel !== bLabel) { this.roverBoostLabel.textContent = bLabel; rg.bLabel = bLabel; }
     }
     const showDrift = (state.drift ?? 0) > 0.01;
     if (this.roverDriftWrap) {
       if (this.roverDriftWrap.hidden === showDrift) this.roverDriftWrap.hidden = !showDrift;
-      this.roverDriftWrap.classList.toggle('ready', Boolean(state.driftReady));
+      const driftReady = Boolean(state.driftReady);
+      if (rg.driftReady !== driftReady) { this.roverDriftWrap.classList.toggle('ready', driftReady); rg.driftReady = driftReady; }
     }
     if (showDrift && this.roverDriftFill) {
-      this.roverDriftFill.style.transform = `scaleX(${Math.max(0, Math.min(1, state.drift)).toFixed(3)})`;
+      const driftTransform = `scaleX(${Math.max(0, Math.min(1, state.drift)).toFixed(3)})`;
+      if (rg.driftTransform !== driftTransform) { this.roverDriftFill.style.transform = driftTransform; rg.driftTransform = driftTransform; }
+    }
+    if (this.roverSpeed) {
+      const hasSpeed = Number.isFinite(state.speed);
+      if (this.roverSpeed.hidden === hasSpeed) this.roverSpeed.hidden = !hasSpeed;
+      if (hasSpeed) {
+        const speedText = `${Math.round(Math.abs(state.speed))} m/s`;
+        if (rg.speedText !== speedText) { this.roverSpeed.textContent = speedText; rg.speedText = speedText; }
+      }
+    }
+    if (this.roverHeatWrap) {
+      const showHeat = Boolean(state.isSpeeder && ((state.cannonHeat ?? 0) > 0.02 || (state.cannonOverclock ?? 0) > 0.02 || state.cannonOverheated));
+      if (this.roverHeatWrap.hidden === showHeat) this.roverHeatWrap.hidden = !showHeat;
+      if (showHeat) {
+        const oc = (state.cannonOverclock ?? 0) > 0.02;
+        const val = oc ? Math.min(1, state.cannonOverclock / 4) : Math.max(0, Math.min(1, state.cannonHeat ?? 0));
+        const heatTransform = `scaleX(${val.toFixed(3)})`;
+        if (this.roverHeatFill && rg.heatTransform !== heatTransform) {
+          this.roverHeatFill.style.transform = heatTransform;
+          rg.heatTransform = heatTransform;
+        }
+        const overheated = Boolean(state.cannonOverheated);
+        const canVent = Boolean(state.canVent);
+        if (rg.oc !== oc) { this.roverHeatWrap.classList.toggle('overclock', oc); rg.oc = oc; }
+        if (rg.overheated !== overheated) { this.roverHeatWrap.classList.toggle('jammed', overheated); rg.overheated = overheated; }
+        if (rg.canVent !== canVent) { this.roverHeatWrap.classList.toggle('can-vent', canVent); rg.canVent = canVent; }
+        if (this.roverHeatLabel) {
+          const hLabel = oc ? 'OVERCLOCK' : overheated ? 'OVERHEAT · [R]' : canVent ? 'VENT [R]' : 'CANNONS';
+          if (rg.hLabel !== hLabel) { this.roverHeatLabel.textContent = hLabel; rg.hLabel = hLabel; }
+        }
+      }
     }
   }
 
@@ -1414,6 +1469,53 @@ export class UI {
         this.flightLockTag.textContent = label;
         this._flightLockTag = label;
       }
+    }
+  }
+
+  // Screen-projected 3D Kiroshi Analysis Visor telemetry bracket for surface targets.
+  setVisorBracket(lock) {
+    if (!this.visorBracket) return;
+    const hide = !lock;
+    if (this.visorBracket.hidden !== hide) this.visorBracket.hidden = hide;
+    if (hide) return;
+    const vb = this._vb ??= {};
+    const transform = `translate3d(${lock.x.toFixed(1)}px, ${lock.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    if (vb.transform !== transform) {
+      this.visorBracket.style.transform = transform;
+      vb.transform = transform;
+    }
+    const hostile = Boolean(lock.isHostile);
+    if (vb.hostile !== hostile) { this.visorBracket.classList.toggle('hostile', hostile); vb.hostile = hostile; }
+    const scanned = Boolean(lock.scanned);
+    if (vb.scanned !== scanned) { this.visorBracket.classList.toggle('scanned', scanned); vb.scanned = scanned; }
+    const tagged = Boolean(lock.tagged);
+    if (vb.tagged !== tagged) { this.visorBracket.classList.toggle('tagged', tagged); vb.tagged = tagged; }
+    if (this.visorBracketKind) {
+      const kind = lock.kind || 'BIOMETRIC';
+      if (vb.kind !== kind) { this.visorBracketKind.textContent = kind; vb.kind = kind; }
+    }
+    if (this.visorBracketDist) {
+      const dist = `${Math.round(lock.dist ?? 0)}m`;
+      if (vb.dist !== dist) { this.visorBracketDist.textContent = dist; vb.dist = dist; }
+    }
+    if (this.visorBracketTitle) {
+      const title = lock.title || '';
+      if (vb.title !== title) { this.visorBracketTitle.textContent = title; vb.title = title; }
+    }
+    if (this.visorBracketMeta) {
+      const hpPart = lock.hp != null && lock.maxHp ? `HP ${lock.hp}/${lock.maxHp} · ` : '';
+      const meta = `${hpPart}${lock.tactical || lock.stats || ''}`;
+      if (vb.meta !== meta) { this.visorBracketMeta.textContent = meta; vb.meta = meta; }
+    }
+    if (this.visorBracketFill) {
+      const fillTransform = `scaleX(${Math.max(0.02, Math.min(1, lock.progress ?? 0)).toFixed(3)})`;
+      if (vb.fillTransform !== fillTransform) { this.visorBracketFill.style.transform = fillTransform; vb.fillTransform = fillTransform; }
+    }
+    if (this.visorBracketTag) {
+      const tagText = tagged ? '★ TAGGED · +20% CRIT · TURRET LOCK' : hostile ? 'HOLD VISOR OR PING TO TAG' : '';
+      const showTag = Boolean(tagText);
+      if (this.visorBracketTag.hidden === showTag) this.visorBracketTag.hidden = !showTag;
+      if (showTag && vb.tagText !== tagText) { this.visorBracketTag.textContent = tagText; vb.tagText = tagText; }
     }
   }
 

@@ -2,7 +2,10 @@
 // Projects a snapping holographic ghost onto Serath terrain & existing decks
 // with zero modal obstruction. Supports keyboard, mouse, gamepad & touch.
 import * as THREE from 'three';
-import { getTechTemplate, registerTechTemplateOwner, releaseTechTemplateOwner, TECH_RECIPES } from './baseBuild.js';
+import {
+  getTechTemplate, registerTechTemplateOwner, releaseTechTemplateOwner,
+  TECH_RECIPES, POWER_RANGE, POWERED_KINDS, hotspotMultiplier,
+} from './baseBuild.js';
 
 export const BUILD_ORDER = [
   'foundation', 'wall', 'ramp', 'roof', 'hab',
@@ -26,6 +29,8 @@ export class BuildMode {
     this.snapped = false;
     this.valid = false;
     this.affordable = false;
+    this.powerLinks = 0;
+    this.hotspotPct = 100;
     this.targetPos = new THREE.Vector3();
     this.aimedItem = null;
 
@@ -48,6 +53,17 @@ export class BuildMode {
     this.group.visible = false;
     this._ghosts = new Map();
     this._disposed = false;
+    // Live holographic power-conduit preview lines showing 28m links before placement
+    const previewGeo = new THREE.BufferGeometry();
+    previewGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 6), 3));
+    previewGeo.setDrawRange(0, 0);
+    this.previewLinks = new THREE.LineSegments(
+      previewGeo,
+      new THREE.LineBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    this.previewLinks.layers.set(1);
+    this.previewLinks.frustumCulled = false;
+    this.group.add(this.previewLinks);
     registerTechTemplateOwner(this);
     scene?.add(this.group);
 
@@ -93,6 +109,12 @@ export class BuildMode {
     this._ghosts.clear();
     this.ghostMat.dispose();
     this.ghostWireMat.dispose();
+    if (this.previewLinks) {
+      this.group.remove(this.previewLinks);
+      this.previewLinks.geometry.dispose();
+      this.previewLinks.material.dispose();
+      this.previewLinks = null;
+    }
     this.group.parent?.remove(this.group);
     releaseTechTemplateOwner(this);
   }
@@ -135,6 +157,7 @@ export class BuildMode {
   _solveSnap(rawX, rawZ) {
     const items = this.baseBuild?.items || [];
     const foundations = items.filter((i) => i.kind === 'foundation');
+    const walls = items.filter((i) => i.kind === 'wall');
     const recipe = TECH_RECIPES[this.kind];
     const snap = recipe?.snap || 'center';
     let x = rawX;
@@ -162,7 +185,7 @@ export class BuildMode {
           }
         }
       }
-    } else if (snap === 'edge' && foundations.length) {
+    } else if (snap === 'edge') {
       let bestDist = 2.4;
       for (const f of foundations) {
         const fy = f.yaw || 0;
@@ -186,7 +209,27 @@ export class BuildMode {
           }
         }
       }
-    } else if (snap === 'roof' && foundations.length) {
+      // Wall-to-wall side snapping & multi-story wall stacking
+      if (this.kind === 'wall' && walls.length) {
+        for (const w of walls) {
+          const wy = w.yaw || 0;
+          const c = Math.cos(wy), s = Math.sin(wy);
+          for (const [ox, oz, dy] of [[4, 0, 0], [-4, 0, 0], [0, 0, 3.2]]) {
+            const sx = w.pos.x + ox * c - oz * s;
+            const sz = w.pos.z + ox * s + oz * c;
+            const d = Math.hypot(rawX - sx, rawZ - sz);
+            if (d < bestDist) {
+              bestDist = d;
+              x = sx;
+              z = sz;
+              y = w.pos.y + dy;
+              yaw = wy;
+              snapped = true;
+            }
+          }
+        }
+      }
+    } else if (snap === 'roof') {
       let bestDist = 2.8;
       for (const f of foundations) {
         const d = Math.hypot(rawX - f.pos.x, rawZ - f.pos.z);
@@ -197,6 +240,26 @@ export class BuildMode {
           y = f.pos.y + 1.6;
           yaw = f.yaw || 0;
           snapped = true;
+        }
+      }
+      // Snap roof panels cleanly onto standalone wall runs when no foundation is closer
+      if (walls.length) {
+        for (const w of walls) {
+          const wy = w.yaw || 0;
+          const c = Math.cos(wy), s = Math.sin(wy);
+          for (const side of [-2, 2]) {
+            const sx = w.pos.x - side * s;
+            const sz = w.pos.z + side * c;
+            const d = Math.hypot(rawX - sx, rawZ - sz);
+            if (d < bestDist) {
+              bestDist = d;
+              x = sx;
+              z = sz;
+              y = w.pos.y + 0.15;
+              yaw = wy;
+              snapped = true;
+            }
+          }
         }
       }
     } else if (snap === 'center' && foundations.length) {
@@ -235,7 +298,37 @@ export class BuildMode {
     return best;
   }
 
-  update(dt, t, { camera = null, controls = null, pack = null } = {}) {
+  _updatePowerPreview() {
+    this.powerLinks = 0;
+    if (!this.previewLinks) return;
+    const items = this.baseBuild?.items || [];
+    const isReactor = this.kind === 'reactor';
+    const needsPower = POWERED_KINDS.has(this.kind);
+    if (!isReactor && !needsPower) {
+      this.previewLinks.geometry.setDrawRange(0, 0);
+      return;
+    }
+    const attr = this.previewLinks.geometry.attributes.position;
+    const maxSegs = Math.floor(attr.count / 2);
+    let segs = 0;
+    const gy = this.targetPos.y + (isReactor ? 2.65 : 1.6);
+    for (const item of items) {
+      const connects = isReactor ? POWERED_KINDS.has(item.kind) : item.kind === 'reactor';
+      if (!connects) continue;
+      if (this.targetPos.distanceTo(item.pos) > POWER_RANGE) continue;
+      this.powerLinks++;
+      if (segs < maxSegs) {
+        const o = segs * 2;
+        attr.setXYZ(o, this.targetPos.x, gy, this.targetPos.z);
+        attr.setXYZ(o + 1, item.pos.x, item.pos.y + (item.kind === 'reactor' ? 2.65 : 1.6), item.pos.z);
+        segs++;
+      }
+    }
+    this.previewLinks.geometry.setDrawRange(0, segs * 2);
+    attr.needsUpdate = true;
+  }
+
+  update(dt, t, { camera = null, controls = null, pack = null, deposits = null, geysers = null } = {}) {
     this.group.visible = this.active;
     if (!this.active || !camera) return;
 
@@ -249,6 +342,10 @@ export class BuildMode {
     this.targetPos.set(solved.x, solved.y, solved.z);
     this.snapped = solved.snapped;
     this._solvedYaw = solved.yaw;
+    this._updatePowerPreview();
+    this.hotspotPct = this.kind === 'miner'
+      ? Math.round(hotspotMultiplier(this.targetPos, { deposits, geysers }) * 100)
+      : 100;
 
     this.aimedItem = this._findAimedItem(camera);
     this.affordable = this.baseBuild ? this.baseBuild.canAfford(this.kind, pack) : false;
@@ -305,6 +402,8 @@ export class BuildMode {
       affordable: this.baseBuild ? this.baseBuild.canAfford(this.kind, pack) : false,
       snapped: this.snapped,
       valid: this.valid,
+      powerLinks: this.powerLinks,
+      hotspotPct: this.hotspotPct,
       aimedName: this.aimedItem ? (TECH_RECIPES[this.aimedItem.kind]?.name || this.aimedItem.kind) : null,
       count: this.baseBuild?.items.length ?? 0,
       maxItems: this.baseBuild?.maxItems ?? 48,

@@ -71,6 +71,16 @@
       <div class="fl-bracket"></div>
       <div class="fl-tag" id="flightLockTag"></div>
     </div>
+    <div id="visorBracket" class="visor-bracket" hidden aria-hidden="true">
+      <div class="vb-frame"></div>
+      <div class="vb-card">
+        <div class="vb-head"><span id="visorBracketKind">BIOMETRIC</span><b id="visorBracketDist">0m</b></div>
+        <div class="vb-title" id="visorBracketTitle"></div>
+        <div class="vb-meta" id="visorBracketMeta"></div>
+        <div class="vb-bar"><i id="visorBracketFill"></i></div>
+        <div class="vb-tag" id="visorBracketTag" hidden></div>
+      </div>
+    </div>
     <div id="styleFeed" class="style-feed" aria-hidden="true"></div>
 
     <div id="compass" class="compass" hidden aria-hidden="true">
@@ -108,6 +118,11 @@
     <div id="captionLive" class="sr-only" aria-live="polite"></div>
 
     <div id="reticle" class="reticle" aria-hidden="true">
+      <svg id="hurtRing" class="hurt-ring" viewBox="-46 -46 92 92" aria-hidden="true">
+        <g class="hurt-arc"><path d="M-12 -39 A41 41 0 0 1 12 -39 L8 -33 A34 34 0 0 0 -8 -33 Z"/></g>
+        <g class="hurt-arc"><path d="M-12 -39 A41 41 0 0 1 12 -39 L8 -33 A34 34 0 0 0 -8 -33 Z"/></g>
+        <g class="hurt-arc"><path d="M-12 -39 A41 41 0 0 1 12 -39 L8 -33 A34 34 0 0 0 -8 -33 Z"/></g>
+      </svg>
       <div class="reticle-core"></div>
       <div id="dmgPops" class="dmg-pops" aria-hidden="true"></div>
       <div id="jetGauge" class="jet-gauge" hidden><i></i></div>
@@ -829,12 +844,15 @@
       <div id="weatherPill" class="weather-pill" hidden aria-hidden="true"></div>
       <div id="exoGauge" class="exo-gauge" hidden aria-hidden="true">
         <span class="rg-bar eg-dash"><i id="exoDashFill"></i><b id="exoDashLabel">EXO DASH · 2/2</b></span>
+        <span class="fg-pill eg-grenade" id="grenadePill" hidden><i id="grenadeFill"></i><b id="grenadeLabel">SOLAR FRAG</b></span>
         <span class="fg-pill eg-state" id="exoState" hidden></span>
         <span class="fg-pill eg-flow" id="exoFlow" hidden></span>
       </div>
       <div id="roverGauge" class="rover-gauge" hidden aria-hidden="true">
-        <span class="rg-bar rg-boost"><i id="roverBoostFill"></i><b>TURBO</b></span>
+        <span class="rg-bar rg-boost"><i id="roverBoostFill"></i><b id="roverBoostLabel">TURBO</b></span>
         <span class="rg-bar rg-drift" id="roverDriftWrap" hidden><i id="roverDriftFill"></i><b>DRIFT</b></span>
+        <span class="rg-bar rg-heat" id="roverHeatWrap" hidden><i id="roverHeatFill"></i><b id="roverHeatLabel">CANNONS</b></span>
+        <span class="fg-pill rg-speed" id="roverSpeed" hidden>0 m/s</span>
       </div>
       <div id="flightGauge" class="flight-gauge" hidden aria-hidden="true">
         <span class="rg-bar fg-boost"><i id="flightBoostFill"></i><b>PULSE</b></span>
