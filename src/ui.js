@@ -161,7 +161,7 @@ export function resolveActiveMission(missionState, op = null, survey = null) {
   };
 }
 const AUDIO_INPUT_KEYS = ['volume', 'effectsLevel', 'ambienceLevel', 'musicLevel', 'music', 'muted'];
-const WORDED_TITLE_IDS = ['missionBtn', 'codexBtn', 'mapBtn', 'packBtn', 'hubBtn', 'pauseBtn', 'mcCollapse', 'mcHelp'];
+const WORDED_TITLE_IDS = ['missionBtn', 'codexBtn', 'mapBtn', 'minimapBtn', 'packBtn', 'hubBtn', 'pauseBtn', 'mcCollapse', 'mcHelp'];
 
 // Single canonical fast-travel destination list rendered in Command Hub WORLD & TRAVEL.
 export const FAST_TRAVEL_DESTINATIONS = Object.freeze([
@@ -621,6 +621,9 @@ export class UI {
     this.mapMode = 'surface';
     this._lastMapMode = null;
     bindClick('mapBtn', () => this.toggleMap());
+    this.minimapBtn = this.$('minimapBtn');
+    this._lastMinimapMode = settings?.minimap && settings.minimap !== 'off' ? settings.minimap : 'recon';
+    bindClick('minimapBtn', () => this.toggleMinimap());
     bindClick('mapClose', () => this.toggleMap(false));
     this.mapModal?.addEventListener('click', (e) => { if (e.target === this.mapModal) this.toggleMap(false); });
     const mapTabsEl = this.mapModal?.querySelector('.map-mode-tabs');
@@ -3070,8 +3073,29 @@ export class UI {
     }
   }
 
+  toggleMinimap() {
+    const cur = this.settings?.minimap;
+    let next;
+    if (cur === 'off') {
+      next = this._lastMinimapMode || 'recon';
+    } else {
+      if (cur === 'recon' || cur === 'tactical') this._lastMinimapMode = cur;
+      next = 'off';
+    }
+    if (this.settings) this.settings.minimap = next;
+    this.sync?.();
+    this.handlers?.onChange?.('minimap', next);
+    const label = next === 'off' ? 'Off' : next === 'tactical' ? 'Tactical' : 'Recon';
+    this.flash?.(`Minimap: ${label}`);
+    return next;
+  }
+
   sync() {
     this._syncSuit();
+    if (this.settings?.minimap === 'recon' || this.settings?.minimap === 'tactical') {
+      this._lastMinimapMode = this.settings.minimap;
+    }
+    this.minimapBtn?.setAttribute?.('aria-pressed', String(this.settings?.minimap !== 'off'));
     for (const [key, el] of Object.entries(this.inputs)) {
       if (el.type === 'checkbox') el.checked = !!this.settings[key];
       else el.value = String(this.settings[key]);

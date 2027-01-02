@@ -50,6 +50,10 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4 3.5 6.5V20L9 17.5l6 2.5 5.5-2.5V4L15 6.5 9 4zM9 4v13.5M15 6.5V20" /></svg>
           <span>MAP</span><span id="mapBadge"></span>
         </button>
+        <button id="minimapBtn" class="pill-btn minimap-pill" type="button" aria-pressed="true" title="Toggle Minimap (,)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4.5" stroke-dasharray="3 2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3" /><polygon points="12,8.5 14.8,12 12,15.5 9.2,12" fill="currentColor" stroke="none" /></svg>
+          <span>MINIMAP</span>
+        </button>
         <button id="packBtn" class="pill-btn pack-pill" type="button" title="Field Pack (B)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6V5a3 3 0 0 1 6 0v1M5 9a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9zm0 4h14M10 13v2h4v-2" /></svg>
           <span>PACK</span>
@@ -89,9 +93,14 @@
       <div class="compass-caret"></div>
     </div>
 
-    <div id="minimapHud" class="minimap-hud" hidden aria-hidden="true" title="Tactical Minimap (, to cycle)">
+    <div id="minimapHud" class="minimap-hud" hidden aria-hidden="true" title="Tactical Minimap (, to cycle · click to zoom)">
       <canvas id="minimapCanvas" class="minimap-canvas" width="168" height="168"></canvas>
       <div id="minimapBadge" class="minimap-badge">RECON · 180m</div>
+      <div id="minimapGoal" class="minimap-goal" hidden>
+        <i class="mm-goal-icon" aria-hidden="true"></i>
+        <span id="minimapGoalName" class="mm-goal-name"></span>
+        <b id="minimapGoalDist" class="mm-goal-dist"></b>
+      </div>
     </div>
 
     <!-- The next goal on a phone, where the mission card would cover the view -->

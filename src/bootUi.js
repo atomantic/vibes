@@ -281,6 +281,7 @@ export const isSkyRouteHash = (hash) => /^#\/sky(?:\/([^/?#]*))?\/?$/.test(hash)
 export const LIFT = { x: 0, z: 5, r: 1.5 };
 export const VAULT = { x: LIFT.x, z: LIFT.z, r: 6.4, y: -8.2, h: 4.2 };
 export const ROOM = { W: 18, D: 16, H: 5.2, T: 0.4 };
+export const AIRLOCK = { x0: -8.6, x1: -6.8, h: 2.8, zIn: -8, zOut: -10.9, rampEnd: -18.9 };
 export const DOOR = { z0: 1.0, z1: 3.4, h: 2.8, x: -9 };
 export const HALL = { x0: -25.6, x1: -ROOM.W / 2, z0: DOOR.z0, z1: DOOR.z1, h: 3.0 };
 export const POD = { R: 6.5, H: 5.0, N: 12, cx: HALL.x0 - 6.5 - 0.2, cz: (HALL.z0 + HALL.z1) / 2 };

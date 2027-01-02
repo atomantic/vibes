@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { wallFrame, screen, pipeH } from './greebles.js';
 import { Builder } from './builder.js';
 import { SlidingDoor } from './slidingDoor.js';
-import { LIFT, SHAFT_R, ROOM, DOOR } from './worldData.js';
+import { LIFT, SHAFT_R, ROOM, AIRLOCK, DOOR } from './worldData.js';
 import { arcadeCabinet } from './props.js';
 import { placard, banquette, cuttings } from './kestrel.js';
 
@@ -50,8 +50,7 @@ function hatchFloor(b, mats) {
   }
 }
 
-export { ROOM, DOOR };
-export const AIRLOCK = { x0: -8.6, x1: -6.8, h: 2.8, zIn: -8, zOut: -10.9, rampEnd: -18.9 };
+export { ROOM, DOOR, AIRLOCK };
 
 // The painted panels travel with the pressure seal. Both faces share a
 // draw even when seen through multiple open doors along the same axis.

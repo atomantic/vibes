@@ -55,7 +55,7 @@ For a short overview see the [README](../README.md).
 | O | Toggle outside view of the *Shearwater* (while aboard; Esc also returns) | | | |
 | V | Change view | | Toggle cockpit and chase view | Change view |
 | N | Survey Map | Survey Map | Survey Map | Survey Map |
-| , | Cycle Tactical Minimap (Recon / Tactical / Off) | Cycle Tactical Minimap | Cycle Tactical Minimap | |
+| , | Toggle or cycle Tactical Minimap (Recon / Tactical / Off; or click **MINIMAP**) | Toggle or cycle Tactical Minimap | Toggle or cycle Tactical Minimap | Toggle or cycle Tactical Minimap |
 | K / Tab | Open / close Field Survey Codex & Crew Logs (Tab under pointer lock) | Open / close Codex | Open / close Codex | Open / close Codex |
 | P | Toggle Photo Mode (hides HUD chrome) | Toggle Photo Mode | Toggle Photo Mode | Toggle Photo Mode |
 | Enter | Skip the [opening](#waking-up); capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode |

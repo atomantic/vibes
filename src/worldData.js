@@ -1,7 +1,7 @@
 // Lightweight shared world constants extracted so core boot modules avoid
 // statically importing heavy 3D, orbital, and modal runtime modules.
 import {
-  LIFT, VAULT, ROOM, DOOR, HALL, POD,
+  LIFT, VAULT, ROOM, AIRLOCK, DOOR, HALL, POD,
   isStationInteriorPosition, predictSavedPositionRealm, predictLaunchPlan,
 } from './bootUi.js';
 
@@ -375,7 +375,7 @@ export const ZONES = [
 
 // --- Cryo vault & lift coordinates (defined in src/bootUi.js, re-exported here and by src/vault.js) ---
 export {
-  LIFT, VAULT, ROOM, DOOR, HALL, POD,
+  LIFT, VAULT, ROOM, AIRLOCK, DOOR, HALL, POD,
   isStationInteriorPosition, predictSavedPositionRealm, predictLaunchPlan,
 };
 export const SHAFT_R = 1.62;
