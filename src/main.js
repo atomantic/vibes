@@ -3,6 +3,7 @@ import { rng, damp, lerp, clamp, keyBlockedByTarget } from './util.js';
 import {
   DEFAULTS, loadSettings, saveSettings, resetSettings, showFaultOverlay, clearFaultOverlay,
   setLoadingProgress, finishLoadingOverlay, isSkyRouteHash, predictLaunchPlan, sanitizeDiagnosticText,
+  nextHudMode, createHudInertiaState, stepHudInertia, prefersReducedMotion,
 } from './bootUi.js';
 import { Sound, ensureAudioAvailable, createSoundToggle } from './audio.js';
 import { storage, STORAGE_STATES, CODEX_BACKUP_KEY, clearSkyRunStorage } from './storage.js';
@@ -206,6 +207,21 @@ let encounterHudEl = null, lastSquallBody = false, lastStormBody = false, lastWa
 const triggerHitstop = (dur = 0.038) => {
   if (!reducedMotion && !speedrunActive) hitstopT = Math.max(hitstopT, dur);
 };
+const hudInertiaState = createHudInertiaState();
+let appRootEl = null;
+let lastHudLagX = 0;
+let lastHudLagY = 0;
+function syncHudInertiaDom(x, y) {
+  const qx = Math.round(x * 20) / 20;
+  const qy = Math.round(y * 20) / 20;
+  if (qx === lastHudLagX && qy === lastHudLagY) return;
+  lastHudLagX = qx;
+  lastHudLagY = qy;
+  appRootEl ??= document.getElementById('app');
+  if (!appRootEl) return;
+  appRootEl.style.setProperty('--hud-lag-x', `${qx.toFixed(2)}px`);
+  appRootEl.style.setProperty('--hud-lag-y', `${qy.toFixed(2)}px`);
+}
 let photoOverrides = null; // { sun, fov } saved while Photo Mode scrubs them
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let kitHinted = false, toolHinted = null, songHinted = false;
@@ -644,6 +660,13 @@ function apply(key, value, { persist = true } = {}) {
     case 'vibration': if (gamepad) gamepad.vibration = value; break;
     case 'invertY': controls.invertY = value; break;
     case 'headBob': controls.headBob = value; break;
+    case 'hudMode': ui?.setHudMode?.(value); break;
+    case 'hudInertia':
+      if (!value || reducedMotion || prefersReducedMotion()) {
+        stepHudInertia(hudInertiaState, { enabled: false }, 0);
+        syncHudInertiaDom(0, 0);
+      }
+      break;
     case 'shadows': sunShadow?.setEnabled(value); break;
     case 'meadow': meadow?.setAmount(value * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1)); break;
   }
@@ -5964,6 +5987,7 @@ async function buildExpeditionWorld() {
   kitHud = new KitHud(pack, {
     vent: ventTool,
     select: selectTool,
+    visorPulse: ({ critical } = {}) => sound?.playVisorPulse?.({ critical }),
     pack: () => ui.togglePack(true),
     openBuildMode: () => { ui.togglePack(false); toggleBuildMode(true); },
     wingmanMode: (mode) => {
@@ -6394,6 +6418,17 @@ async function buildExpeditionWorld() {
     }
     if (e.code === 'KeyO' && !e.repeat) toggleOutsideView();
     if (e.code === 'Escape' && !e.repeat && controls.mode === 'outside') toggleOutsideView();
+    if (e.code === 'KeyH' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) {
+      settings.hudMode = nextHudMode(settings.hudMode);
+      apply('hudMode', settings.hudMode);
+      ui?.sync?.();
+      ui?.showHudModeToast?.(settings.hudMode);
+      sound?.play?.('chime', {
+        gain: 0.28,
+        pitch: settings.hudMode === 'full' ? 1.12 : settings.hudMode === 'minimal' ? 0.96 : 0.82,
+      });
+      return;
+    }
     if (e.code === 'KeyT' && !e.repeat) {
       if (controls.mode === 'walk' && controls.adsActive && !activePad() && breachDeck) {
         const nextProto = breachDeck.cycle(1);
@@ -8792,6 +8827,36 @@ function loop(now) {
     renderer.info.reset();
     post.render(t);
     ui.drawSynthWave(dt);
+
+    // Subtle visor turn inertia (.hud-lag) for peripheral HUD clusters.
+    if (controls && camera) {
+      camera.getWorldDirection(_camFwd);
+      const camYaw = Math.atan2(-_camFwd.x, -_camFwd.z);
+      const camPitch = Math.asin(clamp(_camFwd.y, -1, 1));
+      const m = camera.matrixWorld.elements;
+      const vx = controls.vel?.x ?? 0;
+      const vy = controls.vel?.y ?? 0;
+      const vz = controls.vel?.z ?? 0;
+      const strafe = vx * m[0] + vz * m[2];
+      const inertiaActive = Boolean(
+        settings.hudInertia
+        && !reducedMotion
+        && !prefersReducedMotion()
+        && !controls.frozen
+        && !ui.photoMode
+        && !ui.hasOpenModal(),
+      );
+      const lag = stepHudInertia(hudInertiaState, {
+        enabled: inertiaActive,
+        reducedMotion: reducedMotion || prefersReducedMotion(),
+        activeMode: controls.mode === 'walk' || controls.mode === 'drive' || controls.mode === 'fly',
+        yaw: camYaw,
+        pitch: camPitch,
+        strafe,
+        vertical: vy,
+      }, dt);
+      syncHudInertiaDom(lag.x, lag.y);
+    }
 
     // HUD, Compass & contextual prompts
     hudAcc += dt;

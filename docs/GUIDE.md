@@ -61,7 +61,8 @@ For a short overview see the [README](../README.md).
 | M | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound |
 | I | Command Hub | Command Hub | Command Hub | Command Hub |
 | U | Skills Hub | Skills Hub | Skills Hub | Skills Hub |
-| H | Crystal Harmonic Synth (Esc or H closes) | | | |
+| H | Cycle HUD declutter mode (Full, Minimal, Immersive) | Cycle HUD mode | Cycle HUD mode | Cycle HUD mode |
+| Shift+H | Crystal Harmonic Synth (Esc or Shift+H closes) | | | |
 | J | Mission Tracker | Mission Tracker | Mission Tracker | Mission Tracker |
 | ? / F1 | Mission Help & Hints | Mission Help & Hints | Mission Help & Hints | Mission Help & Hints |
 | ↑ / ↓ | | | Pitch | |

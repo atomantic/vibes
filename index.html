@@ -85,7 +85,7 @@
     <div id="styleFeed" class="style-feed" aria-hidden="true"></div>
 
     <div id="compass" class="compass" hidden aria-hidden="true">
-      <div class="compass-track" id="compassTrack"></div>
+      <div class="compass-track hud-lag" id="compassTrack"></div>
       <div class="compass-caret"></div>
     </div>
 
@@ -520,6 +520,17 @@
 
               <div class="hub-card">
                 <div class="hub-sec-kicker">DISPLAY &amp; SAVE DATA</div>
+                <div class="row">
+                  <label for="hudMode">HUD visibility</label>
+                  <select id="hudMode">
+                    <option value="full">Full (Default)</option>
+                    <option value="minimal">Minimal (Contextual)</option>
+                    <option value="immersive">Immersive (Hidden)</option>
+                  </select>
+                </div>
+                <label class="row check">
+                  <input id="hudInertia" type="checkbox" checked /><span>Visor turn inertia</span>
+                </label>
                 <div class="row slider">
                   <label for="fov">Field of view</label><output id="fov-out" for="fov">70</output>
                   <input id="fov" type="range" min="50" max="100" step="1" value="70" />
@@ -842,7 +853,8 @@
     </div>
 
     <div id="fpsBox" class="fps" hidden>-- fps</div>
-    <div class="bottom-left-hud">
+    <div id="hudModeToast" class="hud-mode-toast" role="status" aria-live="polite" hidden></div>
+    <div class="bottom-left-hud hud-lag">
       <div id="weatherPill" class="weather-pill" hidden aria-hidden="true"></div>
       <div id="exoGauge" class="exo-gauge" hidden aria-hidden="true">
         <span class="rg-bar eg-dash"><i id="exoDashFill"></i><b id="exoDashLabel">EXO DASH · 2/2</b></span>
@@ -871,7 +883,10 @@
       <div id="hud" class="hud" hidden></div>
       <div id="status" class="sr-only" role="status" aria-live="polite"></div>
       <div id="hint" class="hint">Click to explore · WASD + mouse · E interact · Q radar · ? help · K codex</div>
-      <div id="shield" class="shield" role="progressbar" aria-label="Suit shield" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden><i aria-hidden="true"></i><span aria-hidden="true">SHIELD</span></div>
+      <div class="suit-vitals-row">
+        <div id="shield" class="shield" role="progressbar" aria-label="Suit shield" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" hidden><i aria-hidden="true"></i><span aria-hidden="true">SHIELD</span></div>
+        <div id="suitPulse" class="suit-pulse" aria-hidden="true" hidden></div>
+      </div>
     </div>
 
     <div id="joystick" class="joystick" hidden><div class="knob"></div></div>

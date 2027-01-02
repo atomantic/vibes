@@ -592,10 +592,10 @@ export async function runLifecycle(cdp, baseUrl, { loadMs = 120000, pageErrors =
     await key('Escape');
     check(`lifecycle: closing ${modal} returns focus to ${btn}`, !(await visible(modal)) && at === btn && (await focused()) === btn, `${at} -> ${await focused()}`);
   }
-  // Help and Synth modals via keyboard shortcuts (? and H)
-  for (const [code, modal] of [['Slash', 'helpModal'], ['KeyH', 'synthModal']]) {
+  // Help and Synth modals via keyboard shortcuts (? and Shift+H)
+  for (const [code, modal, opts] of [['Slash', 'helpModal'], ['KeyH', 'synthModal', { shift: true }]]) {
     await ev(`document.getElementById('scene').focus()`);
-    await key(code);
+    await key(code, opts);
     await waitFor(`!document.getElementById(${JSON.stringify(modal)}).hidden`, `${modal} via ${code}`);
     check(`lifecycle: ${modal} takes focus when opened`, await focusIn(modal), await focused());
     wrap = await wraps(modal);

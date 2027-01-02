@@ -1,6 +1,7 @@
 // The field kit on screen: toolbelt, shield, pickup ticker, what the reticle
 // is on, and the pack window (B) with its slots and workbench.
 import { isTouch, keyText, padText } from './touchText.js';
+import { computeSuitPulseBpm } from './bootUi.js';
 import { GEAR, ITEMS, TOOLS } from './inventory.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { itemArt, frameArt } from './packArt.js';
@@ -55,6 +56,10 @@ function buildGauge(el) {
   const track = part('track');
   part('trail', track);
   part('fill', track);
+  const shards = part('shards', track);
+  shards.innerHTML = `<svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true">
+    <path class="suit-crack" d="M8 0l5 5-3 3 6 4M32 0l-4 6 5 2-4 4M58 0l6 4-4 4 5 4M84 0l-5 5 4 3-3 4"/>
+  </svg>`;
   const reserve = part('reserve');
   reserve.innerHTML = `<svg viewBox="0 0 38 24" aria-hidden="true">
     ${[1, 2].map((n) => `<g transform="translate(${18 * (n - 1)} 0)" class="suit-cell">
@@ -64,18 +69,33 @@ function buildGauge(el) {
     </g>`).join('')}
   </svg>`;
   const cells = part('cells', reserve);
-  return { value, max, state, timer, dial, track, cells };
+  return { value, max, state, timer, dial, track, shards, cells };
+}
+
+function buildPulse(el) {
+  if (!el) return null;
+  el.innerHTML = `<svg class="ecg-svg" viewBox="0 0 56 18" fill="none" aria-hidden="true">
+    <path class="ecg-base" d="M0 10h12l3-6 4 11 4-8 2 3h31"/>
+    <path class="ecg-sweep" pathLength="1" d="M0 10h12l3-6 4 11 4-8 2 3h31"/>
+  </svg><span class="ecg-bpm">64</span>`;
+  return { bpm: el.querySelector?.('.ecg-bpm') ?? null };
 }
 
 export class KitHud {
-  // on: { select(id), pack(), build(id), drop(item, n), deploy(id), trackLocker(id), fabricated(), vent() }
+  // on: { select(id), pack(), build(id), drop(item, n), deploy(id), trackLocker(id), fabricated(), vent(), visorPulse() }
   constructor(pack, on) {
     this.pack = pack;
     this.on = on;
     this.belt = $('toolbelt');
+    this.belt?.classList?.add('hud-lag');
     this.heat = $('toolHeat');
     this.shieldEl = $('shield');
     this.gauge = buildGauge(this.shieldEl);
+    this.pulseEl = $('suitPulse');
+    this.pulseNodes = buildPulse(this.pulseEl);
+    this._beltActiveT = 0;
+    this._shieldActiveT = 0;
+    this._visorPulseCooldown = 0;
     this.gains = $('gains');
     this.bossEl = $('bossBar');
     this.combatStatusEl = $('combatStatusLive');
@@ -199,9 +219,11 @@ export class KitHud {
   _updateShield(s) {
     const el = this.shieldEl, g = this.gauge, was = this.state;
     const active = s.allowed && !s.paused;
+    const dt = s.paused ? 0 : Math.max(0, s.dt ?? 0);
     if (was.suitActive !== active) {
       was.suitActive = active;
       el.hidden = !active;
+      if (this.pulseEl) this.pulseEl.hidden = !active;
     }
     if (!active) return;
 
@@ -217,11 +239,72 @@ export class KitHud {
     const changed = now !== was.shield || max !== was.shieldMax;
     const rescue = cells !== was.cells || spent !== was.spent;
     const recovery = tenths !== was.tenths || regen !== was.regen || delay !== was.delay || full !== was.full;
+
+    // Minimal mode dynamic visibility: show shield on damage, recharge, Life Cell spent, or boss combat.
+    const shieldEngaged = !full || (s.sinceHit ?? Infinity) < 3.0 || spent || Boolean(s.boss);
+    if (shieldEngaged) this._shieldActiveT = 1.6;
+    else if (this._shieldActiveT > 0) this._shieldActiveT = Math.max(0, this._shieldActiveT - dt);
+    const showDynamicShield = shieldEngaged || this._shieldActiveT > 0;
+    if (was.shieldDynamic !== showDynamicShield) {
+      was.shieldDynamic = showDynamicShield;
+      el.classList.toggle('hud-dynamic-show', showDynamicShield);
+      this.pulseEl?.classList?.toggle('hud-dynamic-show', showDynamicShield);
+    }
+
+    // Suit-pulse ECG cadence & critical-shield visor audio cue.
+    if (this.pulseEl) {
+      const ex = s.exertion ?? {};
+      const { bpm, zone } = computeSuitPulseBpm({
+        sprinting: Boolean(ex.sprinting),
+        jetting: Boolean(ex.jetting),
+        sliding: Boolean(ex.sliding),
+        sinceHit: s.sinceHit ?? 99,
+        shieldFrac: fraction,
+        inCombat: Boolean(s.boss || (s.sinceHit ?? 99) < 4),
+      });
+      if (bpm !== was.pulseBpm) {
+        was.pulseBpm = bpm;
+        const period = `${(60 / bpm).toFixed(3)}s`;
+        this.pulseEl.style?.setProperty?.('--pulse-period', period);
+        if (this.pulseNodes?.bpm) this.pulseNodes.bpm.textContent = String(bpm);
+      }
+      if (zone !== was.pulseZone) {
+        was.pulseZone = zone;
+        this.pulseEl.classList.toggle('exertion', zone === 'exertion');
+        this.pulseEl.classList.toggle('critical', zone === 'critical');
+      }
+      if (!showDynamicShield) {
+        const dynamicPulse = bpm >= 102;
+        if (was.pulseOnlyDynamic !== dynamicPulse) {
+          was.pulseOnlyDynamic = dynamicPulse;
+          this.pulseEl.classList.toggle('hud-dynamic-show', dynamicPulse);
+        }
+      } else {
+        was.pulseOnlyDynamic = true;
+      }
+    }
+
+    if (this._visorPulseCooldown > 0) this._visorPulseCooldown = Math.max(0, this._visorPulseCooldown - dt);
+    if (level === 'CRITICAL' && (was.level !== 'CRITICAL' || this._visorPulseCooldown <= 0)) {
+      this._visorPulseCooldown = 1.35;
+      this.on.visorPulse?.({ critical: true, fraction });
+    }
+
     if (!changed && !rescue && !recovery && level === was.level) return;
 
     if (changed) {
-      const hit = now < was.shield && max === was.shieldMax && !s.reducedMotion;
-      g.track.classList.toggle('hit', hit);
+      const hit = now < was.shield && max === was.shieldMax;
+      g.track.classList.toggle('hit', hit && !s.reducedMotion);
+      if (hit && g.shards) {
+        const prevFrac = Math.min(1, Math.max(0, was.shield / max));
+        const nextFrac = Math.min(1, Math.max(0, now / max));
+        const span = Math.max(0.04, prevFrac - nextFrac);
+        g.shards.style?.setProperty?.('--drop-to', String(nextFrac));
+        g.shards.style?.setProperty?.('--drop-span', String(span));
+        g.track.classList.toggle('reduced-hit', Boolean(s.reducedMotion));
+        g.track.classList.add('cracked');
+        g.track.classList.toggle('anim-alt');
+      }
       g.track.style.setProperty('--charge', now / max);
       g.value.textContent = now;
       if (max !== was.shieldMax) {
@@ -263,8 +346,24 @@ export class KitHud {
   update(s) {
     const was = this.state, set = (k, v, fn) => { if (was[k] !== v) { was[k] = v; fn(v); } };
     if (this.volley.size) this.volley.clear();
+    const dt = s.paused ? 0 : Math.max(0, s.dt ?? 0);
+    const nextTool = s.ready ? s.tool : null;
+    const nextFrame = s.ready && s.tool === 'blaster' ? s.frame : null;
+    const toolSwitched = was.tool !== undefined && (nextTool !== was.tool || nextFrame !== was.frame);
+    const beltUsed = Boolean(
+      s.allowed && !s.paused && (
+        s.firing
+        || toolSwitched
+        || s.jammed
+        || s.canVent
+        || (s.overclock ?? 0) > 0.02
+      ),
+    );
+    if (beltUsed) this._beltActiveT = 2.6;
+    else if (this._beltActiveT > 0) this._beltActiveT = Math.max(0, this._beltActiveT - dt);
+    set('beltDynamic', this._beltActiveT > 0, (v) => this.belt?.classList?.toggle('hud-dynamic-show', v));
     set('belt', this.anything && s.allowed, (v) => { this.belt.hidden = !v; });
-    set('tool', s.ready ? s.tool : null, (v) => {
+    set('tool', nextTool, (v) => {
       for (const b of this.belt.children) {
         const active = b.dataset.tool === v;
         b.classList.toggle('on', active);

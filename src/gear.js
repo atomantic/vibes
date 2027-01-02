@@ -1127,6 +1127,12 @@ export class Gear {
       visorScan: this.visorScan || null,
       shield: this.shield / this.shieldMax, vitals: this.vitals, sinceHit: this.sinceHit,
       cellSpent: this.cellSpent > 0, reducedMotion: this.reducedMotion,
+      firing: Boolean(controls.trigger),
+      exertion: {
+        sprinting: Boolean(controls.hurry || controls.keys?.has?.('ShiftLeft') || controls.keys?.has?.('ShiftRight') || controls.joy?.run),
+        jetting: Boolean(controls.jetting || controls.jetFlight),
+        sliding: Boolean(controls.sliding || (controls.dashTimer ?? 0) > 0),
+      },
       aim: this.aim, allowed, paused, busy: controls.tether !== null,
       boss: this.bossOverride ?? (allowed ? this.wardens?.activeBoss ?? null : null),
       dt,
