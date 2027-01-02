@@ -61,8 +61,8 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
-    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
+    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this._pendingFrame = null;
     this._releaseTrigger = false;
@@ -1246,7 +1246,9 @@ export class Gear {
     if (geoHit || dep) foe = null;
     let encHit = this.encounters?.hit?.(eye, dir, limit, assist) || null;
     if (encHit) { limit = encHit.t; geoHit = dep = foe = null; }
-    if (encHit || geoHit || dep || foe) cover = null;
+    let patrolHit = this.patrols?.hit?.(eye, dir, limit, assist) || null;
+    if (patrolHit) { limit = patrolHit.t; encHit = geoHit = dep = foe = null; }
+    if (patrolHit || encHit || geoHit || dep || foe) cover = null;
     point.copy(eye).addScaledVector(dir, limit);
     const line = point.clone().sub(origin);
     const len = line.length();
@@ -1259,10 +1261,10 @@ export class Gear {
         point.copy(origin).addScaledVector(line, hit);
         cover = block;
         limit = hit;
-        foe = dep = geoHit = encHit = null;
+        foe = dep = geoHit = encHit = patrolHit = null;
       }
     }
-    return { foe, encHit, dep, geoHit, point, obstacle: cover?.obstacle, hit: Boolean(encHit || foe || dep || geoHit || cover || limit < range) };
+    return { foe, encHit, patrolHit, dep, geoHit, point, obstacle: cover?.obstacle, hit: Boolean(patrolHit || encHit || foe || dep || geoHit || cover || limit < range) };
   }
 
   impact(point, dir, id, obstacle, kind = 'ground', power = 1) {
@@ -1317,6 +1319,11 @@ export class Gear {
         return { wall, raid };
       }
     }
+    if (tool === 'blaster' && this.patrols) {
+      const limit = dep ? this._at.distanceTo(this.camera.position) : depRange;
+      const patrol = this.patrols.hit(this.camera.position, this._dir, limit);
+      if (patrol) return { wall, patrol };
+    }
     return { wall, foe: dep ? null : foe, dep };
   }
 
@@ -1330,8 +1337,16 @@ export class Gear {
       const dist = this._reach(this.hookRange, 1.5);
       this.aim = { reach: dist < Infinity, dist: dist < Infinity ? Math.round(dist) : null };
     } else if (this.tool === 'blaster' || this.tool === 'multitool') {
-      const { foe, dep, raid } = this._targetOnRay(this.tool);
-      if (raid?.barrel) {
+      const { foe, dep, raid, patrol } = this._targetOnRay(this.tool);
+      if (patrol?.drone) {
+        const d = patrol.drone;
+        this.aim = {
+          raider: d, name: d.name.toUpperCase(), dist: Math.round(patrol.t),
+          hp: Math.max(1, Math.ceil(d.hp)), maxHp: d.maxHp,
+          state: d.state === 'alerted' ? 'hostile' : d.state === 'suspicious' ? 'wary' : 'calm',
+          core: patrol.crit, charging: d.state === 'alerted', stagger: d.state === 'blinded',
+        };
+      } else if (raid?.barrel) {
         this.aim = { barrel: raid.barrel, blast: raid.blast, dist: Math.round(raid.t) };
       } else if (raid?.foe) {
         if (!this.controls?.adsActive && this.encounters?.isObscuredBySmoke?.(this.camera.position, this._dir, raid.t)) return;
@@ -1472,16 +1487,26 @@ export class Gear {
     this._cool = 0.28;
     this._blasterHeat(upgraded ? 0.22 : 0.3);
 
-    const { dep, foe, encHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
+    const { dep, foe, encHit, patrolHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
     this._at.copy(endPt);
     this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
-    if (hit) this.impact(endPt, this._dir, 'lance', obstacle, (foe || encHit) ? ((foe?.crit || encHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
+    if (hit) this.impact(endPt, this._dir, 'lance', obstacle, (patrolHit || foe || encHit) ? ((patrolHit?.crit || foe?.crit || encHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
 
     const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
     const mod = this.frameMod;
     const mult = (upgraded ? 2.8 : 2.0) * this.overclockMul * (this.skillMods?.lanceDmgMul ?? 1) * flowBonus;
     const lanceShot = { frame: this.frame ?? FRAMES[0], mod, damage: Math.round(this.boltDamage * mult) };
-    if (encHit?.barrel) {
+    if (patrolHit?.drone) {
+      this._aimT = 0;
+      const el = this.frame?.element || 'solar';
+      const crit = Boolean(patrolHit.crit);
+      const dmg = Math.round(this.boltDamage * mult);
+      const dealt = this.patrols.damage(patrolHit.drone, dmg, { crit, element: el });
+      this._burst(endPt, crit ? COLORS.sungold : COLORS.beryl, crit ? 14 : 9);
+      this.hud?.hitMark?.(crit);
+      this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: endPt, camera: this.camera });
+      if (crit && patrolHit.drone.alive) this.on?.style?.('OPTIC CORE HIT', `${dealt} DMG`, 'amber');
+    } else if (encHit?.barrel) {
       this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
       this.hud?.hitMark?.(true);
     } else if (encHit?.foe) {
@@ -1570,8 +1595,9 @@ export class Gear {
     // Converge the barrel on the selected contact even at arm's length.
     // Aiming 70 m past a nearby hunter makes a centred core shot miss.
     const raid = this.encounters?.hit(eye, this._dir, foe?.t ?? Math.min(90, wall));
-    const far = raid?.t ?? foe?.t ?? Math.min(70, wall);
-    const movingTarget = raid ? raid.foe : foe?.warden;
+    const patrol = this.patrols?.hit(eye, this._dir, raid?.t ?? foe?.t ?? Math.min(95, wall));
+    const far = patrol?.t ?? raid?.t ?? foe?.t ?? Math.min(70, wall);
+    const movingTarget = patrol ? patrol.drone : raid ? raid.foe : foe?.warden;
     const muzzles = this.models?.blaster.userData.muzzles;
     if (frame.pellets > 1) {
       this._v.crossVectors(this._dir, UP);
@@ -1809,10 +1835,28 @@ export class Gear {
     const geoHit = this.worldEvents?.hitGeodeRay?.(b.pos, b.dir, nearest);
     const encLimit = geoHit ? geoHit.t : nearest;
     const encHit = this.encounters?.hit?.(b.pos, b.dir, encLimit, 0, b.pierced) || null;
-    if (encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    const patrolLimit = encHit ? encHit.t : encLimit;
+    const patrolHit = this.patrols?.hit?.(b.pos, b.dir, patrolLimit, 0) || null;
+    if (patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (encHit?.barrel) {
+    if (patrolHit?.drone) {
+      b.pos.addScaledVector(b.dir, patrolHit.t);
+      this._aimT = 0;
+      const el = shot.frame.element || 'solar';
+      const crit = Boolean(patrolHit.crit);
+      const dealt = this.patrols.damage(patrolHit.drone, shot.damage, { crit, element: el });
+      this.impact(b.pos, b.dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
+      this._burst(b.pos, crit ? COLORS.sungold : COLORS.core, crit ? 11 : 6);
+      this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: b.pos, camera: this.camera, target: patrolHit.drone });
+      if (!shot.hit || (crit && !shot.crit)) {
+        shot.hit = true;
+        if (crit) shot.crit = true;
+        this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.78, pitch: crit ? 1.15 : 1.25 });
+        this.on?.haptic?.(crit ? 0.45 : 0.2, crit ? 0.65 : 0.3, crit ? 105 : 60);
+        this.hud?.hitMark?.(crit);
+      }
+    } else if (encHit?.barrel) {
       this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
       this.hud?.hitMark?.(true);
     } else if (encHit?.foe) {

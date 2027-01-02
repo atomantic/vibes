@@ -150,6 +150,15 @@ const BARREL_SPEC = Object.freeze({
   reward: {},
 });
 
+const PATROL_SPEC = Object.freeze({
+  id: 'patrol',
+  title: 'SENTINEL RECON PATROL',
+  kind: 'HOSTILE · AERIAL DRONE',
+  stats: 'Searchlight Uplink 3.5 s · Optic Core ×2.25 · High-Value Salvage',
+  note: 'Autonomous aerial recon unit sweeping Serath’s outer basins; Optic Reboot blinds its searchlight for 8 s.',
+  reward: {},
+});
+
 export class VisorScanner {
   constructor({ codex = null, pack = null, onComplete = null, onFull = null, onTick = null, onTag = null } = {}) {
     this.codex = codex;
@@ -211,7 +220,7 @@ export class VisorScanner {
     return this.codex?.scannedBio ? this.codex.scannedBio.size : this._localScanned.size;
   }
 
-  _pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes, encounters, wonders }) {
+  _pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes, encounters, wonders, patrols }) {
     let best = null;
     let bestScore = Infinity;
 
@@ -294,6 +303,36 @@ export class VisorScanner {
         }
       }
     }
+    if (patrols?.drones) {
+      for (const d of patrols.drones) {
+        if (!d?.alive || !d.pos) continue;
+        this._v.subVectors(d.pos, origin);
+        const dist = this._v.length();
+        if (dist < 1.5 || dist > 125 * (this.skillRangeMul || 1)) continue;
+        const dot = this._v.dot(dir) / dist;
+        if (dot < 0.93) continue;
+        const score = (1 - dot) * 1200 + dist * 0.25 + 10;
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            id: 'patrol',
+            spec: PATROL_SPEC,
+            dist,
+            scanned: true,
+            worldPos: d.pos.clone(),
+            entity: d,
+            isHostile: true,
+            isPatrol: true,
+            tactical: d.state === 'blinded'
+              ? 'OPTIC BLINDED · SHOOT CORE FOR SALVAGE'
+              : 'OPTIC REBOOT BLINDS 8s · CORE CRIT ×2.25',
+            tagged: this.isTagged(d),
+            hp: Math.max(0, Math.ceil(d.hp)),
+            maxHp: Math.ceil(d.maxHp),
+          };
+        }
+      }
+    }
     if (wonders?.monolithPos) test('monolith', wonders.monolithPos, 95, 0.91, wonders);
     if (wonders?.observatoryPos) test('observatory', wonders.observatoryPos, 95, 0.91, wonders);
     if (biomes?.scanTargets) {
@@ -314,7 +353,7 @@ export class VisorScanner {
     }
   }
 
-  update(dt, { active = false, origin = null, dir = null, fauna = null, leviathan = null, wardens = null, biomes = null, encounters = null, wonders = null } = {}) {
+  update(dt, { active = false, origin = null, dir = null, fauna = null, leviathan = null, wardens = null, biomes = null, encounters = null, wonders = null, patrols = null } = {}) {
     this._tickTags(dt);
     if (!active || !origin || !dir) {
       this.target = null;
@@ -325,7 +364,7 @@ export class VisorScanner {
       return null;
     }
 
-    const found = this._pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes, encounters, wonders });
+    const found = this._pickCandidate(origin, dir, { fauna, leviathan, wardens, biomes, encounters, wonders, patrols });
     if (!found) {
       this.target = null;
       this._scanId = null;
