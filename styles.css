@@ -192,13 +192,14 @@ body.photo-mode .coach,
 body.photo-mode .fps,
 body.photo-mode .build-hud,
 body.photo-mode .encounter-hud,
+body.photo-mode .minimap-hud,
 body.photo-mode .dmg-pop.world-pop,
 body.photo-mode .tap-ring {
   opacity: 0 !important;
   pointer-events: none !important;
 }
 /* The buttons in these hidden groups also leave the Tab order (opacity alone does not). */
-body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, .touch-cluster, .touch-utility, .toolbelt, .toast, .caption, .zone-banner, .boss-bar, .weather-pill, .style-feed, .title-card, .build-hud, .encounter-hud, .dmg-pop.world-pop, .tap-ring) {
+body.photo-mode :is(.topbar, .mission-card, .goal-bar, .touch-btn, .touch-pill, .touch-cluster, .touch-utility, .toolbelt, .toast, .caption, .zone-banner, .boss-bar, .weather-pill, .style-feed, .title-card, .build-hud, .encounter-hud, .minimap-hud, .dmg-pop.world-pop, .tap-ring) {
   visibility: hidden;
 }
 
@@ -1392,6 +1393,43 @@ kbd[hidden] { display: none; }
 .build-btn.primary { border-color: #7ef6ff; background: rgba(40, 148, 166, 0.82); color: #fff; }
 .build-btn.danger { border-color: #ff6b7a; background: rgba(152, 42, 58, 0.82); color: #fff; }
 .encounter-hud { position: fixed; top: calc(var(--st) + 86px); left: 50%; transform: translateX(-50%); z-index: var(--z-hud-world); padding: 6px 14px; border-radius: 999px; background: rgba(42, 16, 30, 0.84); border: 1px solid rgba(255, 107, 122, 0.82); color: #ffe0e4; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; white-space: nowrap; }
+
+.minimap-hud {
+  position: fixed;
+  top: calc(var(--topbar-h) + var(--st) + 28px);
+  left: calc(16px + var(--sl));
+  width: 168px;
+  height: 168px;
+  z-index: var(--z-hud-base);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(20, 15, 36, 0.72) 56%, rgba(11, 10, 18, 0.92) 100%);
+  box-shadow: 0 8px 26px rgba(6, 4, 14, 0.55), inset 0 0 0 1px rgba(142, 244, 255, 0.24);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 180ms ease;
+}
+.minimap-hud[hidden] { display: none; }
+.minimap-canvas { display: block; width: 168px; height: 168px; border-radius: 50%; }
+.minimap-badge {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(14, 11, 24, 0.9);
+  border: 1px solid rgba(142, 244, 255, 0.38);
+  color: var(--cyan);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (pointer: coarse), (max-width: 900px), (max-height: 480px) {
+  .minimap-hud { display: none !important; }
+}
 /* In a raid the warning replaces the arrival banner. Leave the compass
    available unless its slot is needed on small screens or during a boss. */
 #app:has(.encounter-hud:not([hidden])) .zone-banner { visibility: hidden; }
@@ -1529,14 +1567,16 @@ kbd[hidden] { display: none; }
 .panel:not([hidden]) ~ .touch-utility,
 .panel:not([hidden]) ~ .build-hud,
 .panel:not([hidden]) ~ .encounter-hud,
+.panel:not([hidden]) ~ .minimap-hud,
 .codex-modal:not([hidden]) ~ .build-hud,
-.codex-modal:not([hidden]) ~ .encounter-hud {
+.codex-modal:not([hidden]) ~ .encounter-hud,
+.codex-modal:not([hidden]) ~ .minimap-hud {
   opacity: 0 !important;
   pointer-events: none !important;
   visibility: hidden;
 }
 body:has(.fault:not([hidden])) :is(.touch-cluster, .touch-utility),
-body:has(.fault:not([hidden])) :is(.build-hud, .encounter-hud, .dmg-pop.world-pop, .tap-ring) {
+body:has(.fault:not([hidden])) :is(.build-hud, .encounter-hud, .minimap-hud, .dmg-pop.world-pop, .tap-ring) {
   display: none;
 }
 
@@ -1577,6 +1617,7 @@ body.title-open .touch-cluster,
 body.title-open .touch-utility,
 body.title-open .build-hud,
 body.title-open .encounter-hud,
+body.title-open .minimap-hud,
 body.title-open .dmg-pop.world-pop,
 body.title-open .tap-ring,
 body.title-open .joystick,

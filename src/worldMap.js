@@ -11,9 +11,59 @@ import { LOCKERS, PODS, VAULTS } from './gearSites.js';
 import { isTouch } from './touchText.js';
 import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
 
-const VIEW = { x: -24, z: -112, half: 234 }; // Fossil Ribcage in the west through the eastern salvage pods
+export const MAP_VIEW = Object.freeze({ x: -24, z: -112, half: 234 }); // Fossil Ribcage in the west through the eastern salvage pods
+const VIEW = MAP_VIEW;
 const SIZE = 720;
 const RELIEF = 360;
+const _reliefCache = new WeakMap();
+
+// Shared shaded-relief terrain canvas builder used by both WorldMap and TacticalMinimap.
+export function paintReliefCanvas(outside, ground) {
+  if (outside && _reliefCache.has(outside)) return _reliefCache.get(outside);
+  const c = document.createElement('canvas');
+  c.width = c.height = RELIEF;
+  const g = c.getContext('2d'), img = g.createImageData(RELIEF, RELIEF);
+  const { field, mesaTop } = outside, step = (VIEW.half * 2) / RELIEF;
+  const groundAt = (x, z) => field?.height?.(x, z) ?? ground(x, z);
+  const evalH = (x, z) => {
+    const m = mesaTop(x, z), y = groundAt(x, z);
+    return m > y ? y + (m - y) * 0.55 : y;
+  };
+  const hereBuf = new Float32Array(RELIEF * RELIEF);
+  const shift = 2 / step, minIdx = Math.ceil(shift);
+  for (let j = 0; j < RELIEF; j++) for (let i = 0; i < RELIEF; i++) {
+    const x = VIEW.x - VIEW.half + (i + 0.5) * step, z = VIEW.z - VIEW.half + (j + 0.5) * step;
+    const top = mesaTop(x, z), y = groundAt(x, z);
+    const rock = top > y;
+    const here = rock ? y + (top - y) * 0.55 : y;
+    const idx = j * RELIEF + i;
+    hereBuf[idx] = here;
+    let prev;
+    if (i >= minIdx && j >= minIdx) {
+      const u = i - shift, v = j - shift;
+      const i0 = Math.floor(u), j0 = Math.floor(v);
+      const tx = u - i0, tz = v - j0;
+      const r0 = j0 * RELIEF, r1 = r0 + RELIEF;
+      const a = hereBuf[r0 + i0] + (hereBuf[r0 + i0 + 1] - hereBuf[r0 + i0]) * tx;
+      const b = hereBuf[r1 + i0] + (hereBuf[r1 + i0 + 1] - hereBuf[r1 + i0]) * tx;
+      prev = a + (b - a) * tz;
+    } else {
+      prev = evalH(x - 2, z - 2);
+    }
+    const lit = clamp(0.8 + (prev - here) * -0.16, 0.45, 1.25);
+    const v = field.drift(x, z), m = field.density(x, z);
+    let r = 74, gr = 58, b = 104;
+    if (rock) { r = 196; gr = 118; b = 172; } else {
+      r += (lerpN(58, 128, v) - r) * m * 0.8; gr += (lerpN(128, 76, v) - gr) * m * 0.8; b += (lerpN(150, 148, v) - b) * m * 0.8;
+    }
+    const band = Math.abs((here * 1.1) % 1) < 0.1 && !rock ? 1.12 : 1; // contour lines
+    const k = idx * 4;
+    img.data[k] = r * lit * band; img.data[k + 1] = gr * lit * band; img.data[k + 2] = b * lit * band; img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  if (outside) _reliefCache.set(outside, c);
+  return c;
+}
 const LABEL_PX = 13;
 const MIN_SCREEN_LABEL = 11; // CSS px
 const HIT_RADIUS = 20;
@@ -288,50 +338,9 @@ export class WorldMap {
     if (el.hidden) el.hidden = false;
   }
 
-  // Shaded relief, painted once.
+  // Shaded relief, painted once and shared with TacticalMinimap.
   _paintRelief() {
-    const c = document.createElement('canvas');
-    c.width = c.height = RELIEF;
-    const g = c.getContext('2d'), img = g.createImageData(RELIEF, RELIEF);
-    const { field, mesaTop } = this.outside, step = (VIEW.half * 2) / RELIEF;
-    const groundAt = (x, z) => field?.height?.(x, z) ?? this.ground(x, z);
-    const evalH = (x, z) => {
-      const m = mesaTop(x, z), y = groundAt(x, z);
-      return m > y ? y + (m - y) * 0.55 : y;
-    };
-    const hereBuf = new Float32Array(RELIEF * RELIEF);
-    const shift = 2 / step, minIdx = Math.ceil(shift);
-    for (let j = 0; j < RELIEF; j++) for (let i = 0; i < RELIEF; i++) {
-      const x = VIEW.x - VIEW.half + (i + 0.5) * step, z = VIEW.z - VIEW.half + (j + 0.5) * step;
-      const top = mesaTop(x, z), y = groundAt(x, z);
-      const rock = top > y;
-      const here = rock ? y + (top - y) * 0.55 : y;
-      const idx = j * RELIEF + i;
-      hereBuf[idx] = here;
-      let prev;
-      if (i >= minIdx && j >= minIdx) {
-        const u = i - shift, v = j - shift;
-        const i0 = Math.floor(u), j0 = Math.floor(v);
-        const tx = u - i0, tz = v - j0;
-        const r0 = j0 * RELIEF, r1 = r0 + RELIEF;
-        const a = hereBuf[r0 + i0] + (hereBuf[r0 + i0 + 1] - hereBuf[r0 + i0]) * tx;
-        const b = hereBuf[r1 + i0] + (hereBuf[r1 + i0 + 1] - hereBuf[r1 + i0]) * tx;
-        prev = a + (b - a) * tz;
-      } else {
-        prev = evalH(x - 2, z - 2);
-      }
-      const lit = clamp(0.8 + (prev - here) * -0.16, 0.45, 1.25);
-      const v = field.drift(x, z), m = field.density(x, z);
-      let r = 74, gr = 58, b = 104;
-      if (rock) { r = 196; gr = 118; b = 172; } else {
-        r += (lerpN(58, 128, v) - r) * m * 0.8; gr += (lerpN(128, 76, v) - gr) * m * 0.8; b += (lerpN(150, 148, v) - b) * m * 0.8;
-      }
-      const band = Math.abs((here * 1.1) % 1) < 0.1 && !rock ? 1.12 : 1; // contour lines
-      const k = idx * 4;
-      img.data[k] = r * lit * band; img.data[k + 1] = gr * lit * band; img.data[k + 2] = b * lit * band; img.data[k + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    this.relief = c;
+    this.relief = paintReliefCanvas(this.outside, this.ground);
   }
 
   draw(frame) {

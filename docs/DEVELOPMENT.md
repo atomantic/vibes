@@ -265,6 +265,7 @@ src/raidModels.js painted chassis, moving legs and ground warnings for the three
 src/wardenFields.js   vault mechanisms and Sovereign shockwave
 src/kitHud.js     toolbelt, shield, pickup ticker, damage and heat
 src/worldMap.js   the survey map and its song tracker
+src/minimap.js    live rotating corner tactical minimap with shared relief, threat radar and smoothed route line
 src/labelSolver.js  places labels clear of each other on the survey and galaxy maps
 src/landmarks.js  one table per surface landmark: milestone, prompt, cue, flashes, shimmer, update args and hum (main.js wires them all from it)
 src/space.js      asteroid belt (with crystalline ore asteroids), interactive derelict relay, visitable Vespera Shard moonlet & Cryo-Comet Halcyon, stars, Serath orbit

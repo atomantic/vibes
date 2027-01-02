@@ -12,7 +12,7 @@ export const DEFAULTS = {
   outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, grain: 0.02, glow: 0.7, vignette: 0.22,
   volume: 0.6, ...MIX_LEVELS, music: true, muted: false,
   fov: 70, resolution: 1, fps: false, devTelemetry: false,
-  sensitivity: 1, invertY: false, headBob: true, guide: true,
+  sensitivity: 1, invertY: false, headBob: true, guide: true, minimap: 'recon',
   deadzone: 0.16, vibration: true,
   shadows: true, meadow: 1,
 };
@@ -28,6 +28,7 @@ const ENUMS = {
   suitTheme: ['kestrel', 'vanguard', 'solar', 'aurora', 'nomad'],
   shipClass: ['fighter', 'explorer', 'hauler'],
   shipTheme: ['kestrel', 'crimson', 'solar', 'cobalt', 'emerald'],
+  minimap: ['recon', 'tactical', 'off'],
 };
 const RANGES = {
   exposure: [-2, 2], sun: [0, 1], outline: [0, 1], lineWeight: [0.5, 3],
@@ -134,7 +135,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'buildHud', 'encounterHud', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'buildHud', 'encounterHud', 'minimapHud', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }

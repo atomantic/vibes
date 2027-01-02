@@ -1,0 +1,763 @@
+// Live rotating corner tactical minimap with shared terrain relief, live threat
+// radar, and a cached Dijkstra + Laplacian-smoothed surface route line.
+import { clamp } from './util.js';
+import { MAP_VIEW, paintReliefCanvas } from './worldMap.js';
+import { prefersReducedMotion } from './bootUi.js';
+
+export const MINIMAP_SIZE = 168;
+export const MINIMAP_MODES = Object.freeze(['recon', 'tactical', 'off']);
+export const MINIMAP_RADII = Object.freeze({
+  tactical: 90,
+  recon: 180,
+  vehicle: 320,
+});
+
+const ROUTE_GRID_N = 64;
+const ROUTE_DEVIATION_M = 18;
+const ROUTE_TARGET_SHIFT_M = 3;
+const MESA_CLEARANCE_M = 1.2;
+const MESA_COST = 24;
+const ROAD_BONUS_COST = 0.78;
+const DIAG_STEP = Math.SQRT2;
+
+export function nextMinimapMode(current) {
+  const idx = MINIMAP_MODES.indexOf(current);
+  return MINIMAP_MODES[(idx < 0 ? 0 : idx + 1) % MINIMAP_MODES.length];
+}
+
+export function resolveMinimapRadius(mode, driving = false) {
+  if (mode === 'off') return 0;
+  if (driving) return MINIMAP_RADII.vehicle;
+  return mode === 'tactical' ? MINIMAP_RADII.tactical : MINIMAP_RADII.recon;
+}
+
+export function clampToRim(x, y, maxRadius) {
+  const dist = Math.hypot(x, y);
+  const angle = Math.atan2(y, x);
+  if (dist <= maxRadius || dist < 1e-6) {
+    return { x, y, clamped: false, angle, dist };
+  }
+  const s = maxRadius / dist;
+  return { x: x * s, y: y * s, clamped: true, angle, dist };
+}
+
+// Heading-up world XZ -> radar-local pixel offset relative to center (0, 0).
+// Matches Vibes yaw convention: yaw = atan2(-fwd.x, -fwd.z), so forward is
+// (-sin(yaw), -cos(yaw)) and right is (cos(yaw), -sin(yaw)).
+export function projectToRadar(worldX, worldZ, playerX, playerZ, yaw, radiusMeters, radarPx) {
+  const dx = worldX - playerX;
+  const dz = worldZ - playerZ;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const rxMeters = dx * cosY - dz * sinY;
+  const ryMeters = dx * sinY + dz * cosY;
+  const scale = radiusMeters > 0 ? radarPx / radiusMeters : 0;
+  const rawX = rxMeters * scale;
+  const rawY = ryMeters * scale;
+  const clamped = clampToRim(rawX, rawY, radarPx);
+  return {
+    x: clamped.x,
+    y: clamped.y,
+    rawX,
+    rawY,
+    clamped: clamped.clamped,
+    angle: clamped.angle,
+    distMeters: Math.hypot(dx, dz),
+  };
+}
+
+// Minimum Euclidean distance from (px, pz) to a polyline of { x, z } points.
+export function pointToPolylineDist(px, pz, points) {
+  if (!points || points.length === 0) return Infinity;
+  if (points.length === 1) return Math.hypot(px - points[0].x, pz - points[0].z);
+  let bestSq = Infinity;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const vx = b.x - a.x;
+    const vz = b.z - a.z;
+    const lenSq = vx * vx + vz * vz;
+    let t = 0;
+    if (lenSq > 1e-6) {
+      t = clamp(((px - a.x) * vx + (pz - a.z) * vz) / lenSq, 0, 1);
+    }
+    const cx = a.x + vx * t;
+    const cz = a.z + vz * t;
+    const dSq = (px - cx) ** 2 + (pz - cz) ** 2;
+    if (dSq < bestSq) bestSq = dSq;
+  }
+  return Math.sqrt(bestSq);
+}
+
+// Build a coarse walkability / mesa-avoidance cost grid over MAP_VIEW.
+export function buildWalkabilityGrid(outside, ground, {
+  size = ROUTE_GRID_N,
+  view = MAP_VIEW,
+} = {}) {
+  const span = view.half * 2;
+  const step = span / size;
+  const minX = view.x - view.half;
+  const minZ = view.z - view.half;
+  const costs = new Float32Array(size * size);
+  const mesaMask = new Uint8Array(size * size);
+  const groundAt = (x, z) => outside?.field?.height?.(x, z) ?? (ground ? ground(x, z) : 0);
+  const mesaTopAt = (x, z) => (outside?.mesaTop ? outside.mesaTop(x, z) : -Infinity);
+
+  for (let gz = 0; gz < size; gz++) {
+    const wz = minZ + (gz + 0.5) * step;
+    for (let gx = 0; gx < size; gx++) {
+      const wx = minX + (gx + 0.5) * step;
+      const idx = gz * size + gx;
+      const y = groundAt(wx, wz);
+      const top = mesaTopAt(wx, wz);
+      if (top > y + MESA_CLEARANCE_M) {
+        costs[idx] = MESA_COST;
+        mesaMask[idx] = 1;
+      } else {
+        const yx = groundAt(wx + step * 0.5, wz);
+        const yz = groundAt(wx, wz + step * 0.5);
+        const slope = Math.hypot(yx - y, yz - y) / Math.max(1, step * 0.5);
+        costs[idx] = 1 + clamp(slope * 1.4, 0, 2.5);
+      }
+    }
+  }
+
+  // Gently prefer road corridors where they are not on a mesa.
+  const road = outside?.road;
+  if (Array.isArray(road) && road.length > 1) {
+    for (let i = 0; i < road.length - 1; i++) {
+      const [x0, z0] = road[i];
+      const [x1, z1] = road[i + 1];
+      const segDist = Math.hypot(x1 - x0, z1 - z0);
+      const samples = Math.max(1, Math.ceil(segDist / (step * 0.6)));
+      for (let s = 0; s <= samples; s++) {
+        const t = s / samples;
+        const wx = x0 + (x1 - x0) * t;
+        const wz = z0 + (z1 - z0) * t;
+        const gx = Math.floor((wx - minX) / step);
+        const gz = Math.floor((wz - minZ) / step);
+        if (gx >= 0 && gx < size && gz >= 0 && gz < size) {
+          const idx = gz * size + gx;
+          if (!mesaMask[idx]) costs[idx] = Math.min(costs[idx], ROAD_BONUS_COST);
+        }
+      }
+    }
+  }
+
+  return { size, step, minX, minZ, costs, mesaMask };
+}
+
+function worldToGrid(grid, x, z) {
+  const gx = clamp(Math.floor((x - grid.minX) / grid.step), 0, grid.size - 1);
+  const gz = clamp(Math.floor((z - grid.minZ) / grid.step), 0, grid.size - 1);
+  return [gx, gz];
+}
+
+function gridToWorld(grid, gx, gz) {
+  return {
+    x: grid.minX + (gx + 0.5) * grid.step,
+    z: grid.minZ + (gz + 0.5) * grid.step,
+  };
+}
+
+// Laplacian smoothing with fixed endpoints; rejects moves that would enter a mesa cell.
+export function smoothRoute(points, {
+  iterations = 3,
+  alpha = 0.38,
+  grid = null,
+} = {}) {
+  if (!points || points.length <= 2) return points ? points.map((p) => ({ x: p.x, z: p.z })) : [];
+  let cur = points.map((p) => ({ x: p.x, z: p.z }));
+  for (let it = 0; it < iterations; it++) {
+    const next = cur.map((p) => ({ x: p.x, z: p.z }));
+    for (let i = 1; i < cur.length - 1; i++) {
+      const prev = cur[i - 1];
+      const self = cur[i];
+      const after = cur[i + 1];
+      const mx = (prev.x + after.x) * 0.5;
+      const mz = (prev.z + after.z) * 0.5;
+      const nx = self.x + (mx - self.x) * alpha;
+      const nz = self.z + (mz - self.z) * alpha;
+      if (grid?.mesaMask) {
+        const [gx, gz] = worldToGrid(grid, nx, nz);
+        if (grid.mesaMask[gz * grid.size + gx]) continue;
+      }
+      next[i].x = nx;
+      next[i].z = nz;
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+// Lightweight 8-connected Dijkstra + Laplacian smoother over the walkability grid.
+export function findRoute(grid, startX, startZ, goalX, goalZ, {
+  smoothIterations = 3,
+  smoothAlpha = 0.38,
+} = {}) {
+  if (!grid || !Number.isFinite(startX) || !Number.isFinite(startZ) || !Number.isFinite(goalX) || !Number.isFinite(goalZ)) {
+    return [];
+  }
+  if (Math.hypot(goalX - startX, goalZ - startZ) < 4) {
+    return [{ x: startX, z: startZ }, { x: goalX, z: goalZ }];
+  }
+
+  const { size, costs } = grid;
+  const total = size * size;
+  const [sx, sz] = worldToGrid(grid, startX, startZ);
+  const [ex, ez] = worldToGrid(grid, goalX, goalZ);
+  const startIdx = sz * size + sx;
+  const goalIdx = ez * size + ex;
+
+  if (startIdx === goalIdx) {
+    return [{ x: startX, z: startZ }, { x: goalX, z: goalZ }];
+  }
+
+  const dist = new Float32Array(total);
+  dist.fill(Infinity);
+  const prev = new Int32Array(total);
+  prev.fill(-1);
+  const visited = new Uint8Array(total);
+
+  // Tiny binary min-heap stored in parallel arrays (zero object allocations per push).
+  const heapNode = new Int32Array(total * 2);
+  const heapCost = new Float32Array(total * 2);
+  let heapLen = 0;
+
+  const push = (node, cost) => {
+    let i = heapLen++;
+    heapNode[i] = node;
+    heapCost[i] = cost;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heapCost[p] <= heapCost[i]) break;
+      const tn = heapNode[p]; heapNode[p] = heapNode[i]; heapNode[i] = tn;
+      const tc = heapCost[p]; heapCost[p] = heapCost[i]; heapCost[i] = tc;
+      i = p;
+    }
+  };
+
+  const pop = () => {
+    const top = heapNode[0];
+    heapLen--;
+    if (heapLen > 0) {
+      heapNode[0] = heapNode[heapLen];
+      heapCost[0] = heapCost[heapLen];
+      let i = 0;
+      while (true) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let smallest = i;
+        if (l < heapLen && heapCost[l] < heapCost[smallest]) smallest = l;
+        if (r < heapLen && heapCost[r] < heapCost[smallest]) smallest = r;
+        if (smallest === i) break;
+        const tn = heapNode[i]; heapNode[i] = heapNode[smallest]; heapNode[smallest] = tn;
+        const tc = heapCost[i]; heapCost[i] = heapCost[smallest]; heapCost[smallest] = tc;
+        i = smallest;
+      }
+    }
+    return top;
+  };
+
+  dist[startIdx] = 0;
+  push(startIdx, 0);
+
+  const dirs = [
+    [-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1],
+    [-1, -1, DIAG_STEP], [1, -1, DIAG_STEP], [-1, 1, DIAG_STEP], [1, 1, DIAG_STEP],
+  ];
+
+  while (heapLen > 0) {
+    const u = pop();
+    if (visited[u]) continue;
+    visited[u] = 1;
+    if (u === goalIdx) break;
+    const ux = u % size;
+    const uz = (u - ux) / size;
+    const baseDist = dist[u];
+
+    for (let d = 0; d < 8; d++) {
+      const nx = ux + dirs[d][0];
+      const nz = uz + dirs[d][1];
+      if (nx < 0 || nx >= size || nz < 0 || nz >= size) continue;
+      const v = nz * size + nx;
+      if (visited[v]) continue;
+      // Avoid diagonal corner-cutting across two mesa cells.
+      if (d >= 4 && grid.mesaMask) {
+        const adj1 = uz * size + nx;
+        const adj2 = nz * size + ux;
+        if (grid.mesaMask[adj1] && grid.mesaMask[adj2]) continue;
+      }
+      const nd = baseDist + dirs[d][2] * costs[v];
+      if (nd < dist[v]) {
+        dist[v] = nd;
+        prev[v] = u;
+        push(v, nd);
+      }
+    }
+  }
+
+  if (prev[goalIdx] === -1) {
+    return [{ x: startX, z: startZ }, { x: goalX, z: goalZ }];
+  }
+
+  const raw = [];
+  let cur = goalIdx;
+  while (cur !== -1) {
+    const gx = cur % size;
+    const gz = (cur - gx) / size;
+    raw.push(gridToWorld(grid, gx, gz));
+    if (cur === startIdx) break;
+    cur = prev[cur];
+  }
+  raw.reverse();
+  raw[0] = { x: startX, z: startZ };
+  raw[raw.length - 1] = { x: goalX, z: goalZ };
+
+  return smoothRoute(raw, {
+    iterations: smoothIterations,
+    alpha: smoothAlpha,
+    grid,
+  });
+}
+
+export class TacticalMinimap {
+  constructor({ root, canvas, badge = null, outside, ground, onCycleMode = null }) {
+    this.root = root;
+    this.canvas = canvas;
+    this.badge = badge;
+    this.ctx = canvas ? canvas.getContext('2d') : null;
+    this.outside = outside;
+    this.ground = ground;
+    this.onCycleMode = onCycleMode;
+
+    this.relief = null;
+    this.walkGrid = null;
+    this._route = null;
+    this._routeTargetKey = null;
+    this._routeTargetX = NaN;
+    this._routeTargetZ = NaN;
+    this._lastSig = null;
+    this._lastBadge = '';
+    this._dpr = 0;
+
+    if (root && onCycleMode) {
+      root.addEventListener('click', (e) => {
+        if (e.detail > 0) root.blur?.();
+        onCycleMode();
+      });
+    }
+  }
+
+  setVisible(visible) {
+    if (!this.root) return;
+    const hide = !visible;
+    if (this.root.hidden !== hide) this.root.hidden = hide;
+  }
+
+  _syncBackingSize() {
+    if (!this.canvas) return 1;
+    const dpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, 2);
+    const px = Math.round(MINIMAP_SIZE * dpr);
+    if (this.canvas.width !== px || this.canvas.height !== px || this._dpr !== dpr) {
+      this.canvas.width = px;
+      this.canvas.height = px;
+      this._dpr = dpr;
+      this._lastSig = null;
+    }
+    return dpr;
+  }
+
+  _ensureRoute(player, pinnedTarget) {
+    if (!pinnedTarget || !Number.isFinite(pinnedTarget.x) || !Number.isFinite(pinnedTarget.z)) {
+      this._route = null;
+      this._routeTargetKey = null;
+      this._routeTargetX = NaN;
+      this._routeTargetZ = NaN;
+      return null;
+    }
+    const key = pinnedTarget.id || '';
+    const targetMoved = key !== this._routeTargetKey
+      || Math.hypot(pinnedTarget.x - this._routeTargetX, pinnedTarget.z - this._routeTargetZ) > ROUTE_TARGET_SHIFT_M;
+    const deviated = !this._route || pointToPolylineDist(player.x, player.z, this._route) > ROUTE_DEVIATION_M;
+    if (targetMoved || deviated) {
+      if (!this.walkGrid) {
+        this.walkGrid = buildWalkabilityGrid(this.outside, this.ground);
+      }
+      this._route = findRoute(this.walkGrid, player.x, player.z, pinnedTarget.x, pinnedTarget.z);
+      this._routeTargetKey = key;
+      this._routeTargetX = pinnedTarget.x;
+      this._routeTargetZ = pinnedTarget.z;
+    }
+    return this._route;
+  }
+
+  _frameSignature(frame, radius, reducedMotion) {
+    const {
+      player, yaw, rover, speeder, shuttle, wingman,
+      encounters, wardens, baseItems, worldEvent, pinnedTarget, now = 0,
+    } = frame;
+    let hasPulse = false;
+    let sig = `${Math.round(player.x * 2)},${Math.round(player.z * 2)},${Math.round((yaw || 0) * 60)},${radius}`;
+    if (rover) sig += `|rv:${Math.round(rover.x)},${Math.round(rover.z)}`;
+    if (speeder) sig += `|sp:${Math.round(speeder.x)},${Math.round(speeder.z)}`;
+    if (shuttle && shuttle.y < 300) sig += `|sh:${Math.round(shuttle.x)},${Math.round(shuttle.z)}`;
+    if (wingman?.active && wingman.pos) sig += `|wm:${Math.round(wingman.pos.x)},${Math.round(wingman.pos.z)}`;
+    if (pinnedTarget) sig += `|pn:${pinnedTarget.id || ''}:${Math.round(pinnedTarget.x)},${Math.round(pinnedTarget.z)}`;
+    if (worldEvent?.pos) {
+      hasPulse = true;
+      sig += `|ev:${worldEvent.kind}:${Math.round(worldEvent.pos.x)},${Math.round(worldEvent.pos.z)}`;
+    }
+    if (encounters?.foes?.length) {
+      sig += '|ef:';
+      for (let i = 0; i < encounters.foes.length; i++) {
+        const f = encounters.foes[i];
+        if (!f || f.dead || !f.pos) continue;
+        const ch = f.charge > 0 ? 1 : 0;
+        if (ch) hasPulse = true;
+        sig += `${Math.round(f.pos.x)},${Math.round(f.pos.z)},${ch};`;
+      }
+    }
+    if (encounters?.barrels?.length) {
+      sig += '|eb:';
+      for (let i = 0; i < encounters.barrels.length; i++) {
+        const b = encounters.barrels[i];
+        if (!b || !b.active || !b.pos) continue;
+        sig += `${Math.round(b.pos.x)},${Math.round(b.pos.z)};`;
+      }
+    }
+    if (wardens?.members?.length) {
+      sig += '|wd:';
+      for (let i = 0; i < wardens.members.length; i++) {
+        const w = wardens.members[i];
+        if (!w || w.dead || !w.pos) continue;
+        sig += `${Math.round(w.pos.x)},${Math.round(w.pos.z)},${w.boss ? 1 : 0};`;
+      }
+    }
+    if (baseItems?.length) {
+      sig += '|bi:';
+      for (let i = 0; i < baseItems.length; i++) {
+        const b = baseItems[i];
+        if (!b?.pos) continue;
+        if (b.kind === 'turret' || b.kind === 'hab' || b.kind === 'beacon' || b.kind === 'reactor' || b.kind === 'pad') {
+          sig += `${b.kind[0]}${Math.round(b.pos.x)},${Math.round(b.pos.z)};`;
+        }
+      }
+    }
+    if (hasPulse && !reducedMotion) {
+      sig += `|t:${Math.floor(now / 70)}`;
+    }
+    return sig;
+  }
+
+  draw(frame) {
+    if (!this.ctx || !frame?.player) return;
+    const mode = frame.mode || 'recon';
+    const driving = Boolean(frame.driving);
+    const radius = resolveMinimapRadius(mode, driving);
+    if (radius <= 0) {
+      this.setVisible(false);
+      return;
+    }
+
+    const dpr = this._syncBackingSize();
+    const reducedMotion = prefersReducedMotion();
+    const sig = this._frameSignature(frame, radius, reducedMotion);
+    const badgeLabel = driving
+      ? `DRIVE · ${radius}m`
+      : `${mode === 'tactical' ? 'TACTICAL' : 'RECON'} · ${radius}m`;
+    if (this.badge && badgeLabel !== this._lastBadge) {
+      this.badge.textContent = badgeLabel;
+      this._lastBadge = badgeLabel;
+    }
+    if (this.relief && sig === this._lastSig) return;
+    this._lastSig = sig;
+
+    if (!this.relief && this.outside) {
+      this.relief = paintReliefCanvas(this.outside, this.ground);
+    }
+
+    const {
+      player, yaw = 0, rover, speeder, shuttle, wingman,
+      encounters, wardens, baseItems, worldEvent, pinnedTarget, now = 0,
+    } = frame;
+    const route = this._ensureRoute(player, pinnedTarget);
+
+    const g = this.ctx;
+    const size = MINIMAP_SIZE;
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const radarR = cx - 9;
+    const pulse = reducedMotion ? 0.5 : (0.5 + 0.5 * Math.sin(now * 0.008));
+
+    g.save();
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, size, size);
+
+    // Clipped circular radar viewport
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, radarR, 0, Math.PI * 2);
+    g.clip();
+
+    // Backdrop fill for areas beyond MAP_VIEW bounds
+    g.fillStyle = '#1b152b';
+    g.fillRect(0, 0, size, size);
+
+    // Shared baked relief terrain, rotated heading-up and centered on player
+    if (this.relief) {
+      const worldSpan = MAP_VIEW.half * 2;
+      const pxPerMeter = radarR / radius;
+      const drawSize = worldSpan * pxPerMeter;
+      const uPlayer = (player.x - (MAP_VIEW.x - MAP_VIEW.half)) / worldSpan;
+      const vPlayer = (player.z - (MAP_VIEW.z - MAP_VIEW.half)) / worldSpan;
+      g.save();
+      g.translate(cx, cy);
+      g.rotate(yaw);
+      g.imageSmoothingEnabled = true;
+      g.drawImage(this.relief, -uPlayer * drawSize, -vPlayer * drawSize, drawSize, drawSize);
+      g.restore();
+    }
+
+    // Subtle radar tint & range rings
+    g.fillStyle = 'rgba(14, 11, 26, 0.24)';
+    g.fillRect(0, 0, size, size);
+
+    g.strokeStyle = 'rgba(142, 244, 255, 0.18)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.arc(cx, cy, radarR * 0.5, 0, Math.PI * 2);
+    g.stroke();
+
+    g.strokeStyle = 'rgba(142, 244, 255, 0.12)';
+    g.beginPath();
+    g.moveTo(cx - radarR, cy); g.lineTo(cx + radarR, cy);
+    g.moveTo(cx, cy - radarR); g.lineTo(cx, cy + radarR);
+    g.stroke();
+
+    // Smoothed route polyline to pinned surface target
+    if (route && route.length >= 2) {
+      g.save();
+      g.beginPath();
+      for (let i = 0; i < route.length; i++) {
+        const pt = projectToRadar(route[i].x, route[i].z, player.x, player.z, yaw, radius, radarR);
+        const px = cx + pt.rawX;
+        const py = cy + pt.rawY;
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      g.lineWidth = 4;
+      g.strokeStyle = 'rgba(14, 11, 26, 0.78)';
+      g.stroke();
+      g.setLineDash([5, 4]);
+      g.lineWidth = 2;
+      g.strokeStyle = '#7fffe0';
+      g.stroke();
+      g.restore();
+    }
+
+    const drawDot = (wx, wz, r, fill, stroke = '#17111f', lw = 1.3) => {
+      const p = projectToRadar(wx, wz, player.x, player.z, yaw, radius, radarR - 3);
+      if (p.clamped) return null;
+      const px = cx + p.x;
+      const py = cy + p.y;
+      g.beginPath();
+      g.arc(px, py, r, 0, Math.PI * 2);
+      g.fillStyle = fill;
+      g.fill();
+      if (stroke) {
+        g.strokeStyle = stroke;
+        g.lineWidth = lw;
+        g.stroke();
+      }
+      return { px, py, p };
+    };
+
+    const drawDiamond = (wx, wz, r, fill, stroke = '#17111f', lw = 1.4) => {
+      const p = projectToRadar(wx, wz, player.x, player.z, yaw, radius, radarR - 3);
+      if (p.clamped) return null;
+      const px = cx + p.x;
+      const py = cy + p.y;
+      g.save();
+      g.translate(px, py);
+      g.rotate(Math.PI / 4);
+      g.fillStyle = fill;
+      g.strokeStyle = stroke;
+      g.lineWidth = lw;
+      g.fillRect(-r, -r, r * 2, r * 2);
+      g.strokeRect(-r, -r, r * 2, r * 2);
+      g.restore();
+      return { px, py, p };
+    };
+
+    // Deployed base structures (turrets, habs, beacons, reactors, pads)
+    if (baseItems?.length) {
+      for (let i = 0; i < baseItems.length; i++) {
+        const b = baseItems[i];
+        if (!b?.pos) continue;
+        if (b.kind === 'turret') {
+          const p = projectToRadar(b.pos.x, b.pos.z, player.x, player.z, yaw, radius, radarR - 3);
+          if (!p.clamped) {
+            const px = cx + p.x;
+            const py = cy + p.y;
+            g.fillStyle = '#7fffe0';
+            g.strokeStyle = '#17111f';
+            g.lineWidth = 1.2;
+            g.beginPath();
+            g.moveTo(px, py - 4);
+            g.lineTo(px + 3.6, py + 3);
+            g.lineTo(px - 3.6, py + 3);
+            g.closePath();
+            g.fill();
+            g.stroke();
+          }
+        } else if (b.kind === 'hab' || b.kind === 'beacon' || b.kind === 'reactor' || b.kind === 'pad') {
+          const col = b.kind === 'beacon' ? '#7ef6ff' : b.kind === 'reactor' ? '#ffd266' : '#8ff0da';
+          drawDiamond(b.pos.x, b.pos.z, 2.8, col);
+        }
+      }
+    }
+
+    // Vehicles: Rover, Zephyr-9, Ibis-7
+    if (rover) drawDot(rover.x, rover.z, 3.6, '#ff8a6a');
+    if (speeder) drawDot(speeder.x, speeder.z, 3.4, '#7ef6ff');
+    if (shuttle && shuttle.y < 300) drawDot(shuttle.x, shuttle.z, 4, '#7fe3c8');
+
+    // PIP-1 Wingman
+    if (wingman?.active && wingman.pos) {
+      drawDiamond(wingman.pos.x, wingman.pos.z, 2.8, '#8ef4ff', '#121c2e', 1.2);
+    }
+
+    // Volatile Plasma Barrels
+    if (encounters?.barrels?.length) {
+      for (let i = 0; i < encounters.barrels.length; i++) {
+        const b = encounters.barrels[i];
+        if (!b || !b.active || !b.pos) continue;
+        drawDot(b.pos.x, b.pos.z, 2.5, '#ff9852', '#2b1208', 1.1);
+      }
+    }
+
+    // Vault Wardens & Sovereign Overlord
+    if (wardens?.members?.length) {
+      for (let i = 0; i < wardens.members.length; i++) {
+        const w = wardens.members[i];
+        if (!w || w.dead || !w.pos) continue;
+        if (w.boss) {
+          const hit = drawDiamond(w.pos.x, w.pos.z, 4.4, '#ffd97a', '#ff3d4a', 1.8);
+          if (hit) {
+            g.beginPath();
+            g.arc(hit.px, hit.py, 7.5, 0, Math.PI * 2);
+            g.strokeStyle = 'rgba(255, 217, 122, 0.65)';
+            g.lineWidth = 1.2;
+            g.stroke();
+          }
+        } else {
+          drawDiamond(w.pos.x, w.pos.z, 3.1, '#ff7a5a', '#1d1018', 1.2);
+        }
+      }
+    }
+
+    // Active Frontier Raiders (pulsing ring when charge > 0)
+    if (encounters?.foes?.length) {
+      for (let i = 0; i < encounters.foes.length; i++) {
+        const f = encounters.foes[i];
+        if (!f || f.dead || !f.pos) continue;
+        const hit = drawDot(f.pos.x, f.pos.z, 3.3, '#ff4558', '#1e0b14', 1.2);
+        if (hit && f.charge > 0) {
+          const ringR = 5.5 + pulse * 4.5;
+          g.beginPath();
+          g.arc(hit.px, hit.py, ringR, 0, Math.PI * 2);
+          g.strokeStyle = `rgba(255, 86, 108, ${0.4 + (1 - pulse) * 0.55})`;
+          g.lineWidth = 1.6;
+          g.stroke();
+        }
+      }
+    }
+
+    // Active World Event
+    if (worldEvent?.pos) {
+      const evColor = worldEvent.kind === 'geode' ? '#ff9852' : '#7ef6ff';
+      const hit = drawDot(worldEvent.pos.x, worldEvent.pos.z, 4, evColor, '#ffffff', 1.4);
+      if (hit) {
+        g.beginPath();
+        g.arc(hit.px, hit.py, 6 + pulse * 3.5, 0, Math.PI * 2);
+        g.strokeStyle = evColor;
+        g.globalAlpha = 0.35 + (1 - pulse) * 0.45;
+        g.lineWidth = 1.3;
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+    }
+
+    // Pinned objective / landmark / trail stop (clamped to rim with arrow if out of range)
+    if (pinnedTarget && Number.isFinite(pinnedTarget.x) && Number.isFinite(pinnedTarget.z)) {
+      const p = projectToRadar(pinnedTarget.x, pinnedTarget.z, player.x, player.z, yaw, radius, radarR - 5);
+      const px = cx + p.x;
+      const py = cy + p.y;
+      if (p.clamped) {
+        g.save();
+        g.translate(px, py);
+        g.rotate(p.angle + Math.PI * 0.5);
+        g.fillStyle = '#7fffe0';
+        g.strokeStyle = '#141024';
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(0, -6.5);
+        g.lineTo(4.6, 4.5);
+        g.lineTo(0, 2);
+        g.lineTo(-4.6, 4.5);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.restore();
+      } else {
+        drawDiamond(pinnedTarget.x, pinnedTarget.z, 4.2, '#7fffe0', '#141024', 1.6);
+      }
+    }
+
+    // Center player chevron (always heading-up)
+    g.save();
+    g.translate(cx, cy);
+    g.fillStyle = '#ffffff';
+    g.strokeStyle = '#141024';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(0, -7.5);
+    g.lineTo(5.2, 5.5);
+    g.lineTo(0, 2.5);
+    g.lineTo(-5.2, 5.5);
+    g.closePath();
+    g.stroke();
+    g.fill();
+    g.restore();
+
+    g.restore(); // end circular clip
+
+    // Outer beveled radar ring
+    g.beginPath();
+    g.arc(cx, cy, radarR + 1, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(142, 244, 255, 0.45)';
+    g.lineWidth = 1.8;
+    g.stroke();
+
+    // North caret ('N') on the outer rim
+    const nx = cx + Math.sin(yaw) * (radarR + 1);
+    const ny = cy - Math.cos(yaw) * (radarR + 1);
+    g.beginPath();
+    g.arc(nx, ny, 7.2, 0, Math.PI * 2);
+    g.fillStyle = '#141024';
+    g.fill();
+    g.strokeStyle = 'rgba(142, 244, 255, 0.72)';
+    g.lineWidth = 1.2;
+    g.stroke();
+    g.font = '700 9px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#8ef4ff';
+    g.fillText('N', nx, ny + 0.5);
+
+    g.restore();
+  }
+}

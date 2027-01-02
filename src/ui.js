@@ -973,6 +973,17 @@ export class UI {
         if (tabIds[idx]) this.setHubTab(tabIds[idx]);
         return;
       }
+      if (e.code === 'Comma' && !e.repeat && !this.photoMode) {
+        const order = ['recon', 'tactical', 'off'];
+        const cur = order.indexOf(this.settings.minimap);
+        const next = order[(cur < 0 ? 0 : cur + 1) % order.length];
+        this.settings.minimap = next;
+        this.sync();
+        handlers.onChange('minimap', next);
+        const label = next === 'recon' ? 'Recon (180 m)' : next === 'tactical' ? 'Tactical (90 m)' : 'Off';
+        this.flash(`Minimap: ${label}`);
+        return;
+      }
       if (e.code === 'KeyM' && !e.repeat) {
         if (this.audioUnavailable || handlers.onCheckAudio?.() === false) {
           if (!this.audioUnavailable) this.setAudioAvailable(false);

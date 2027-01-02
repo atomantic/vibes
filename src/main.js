@@ -95,7 +95,7 @@ const FADE_DUR = 0.45;
 let renderer, scene, camera, toon, mats, room, pod, ship, roverParts, outside, space, starship, orbitBackdrop, post, controls, ui, sound;
 let codex, screenMgr, screens, interactables, life, missions, orbs, circuit, finale, synth, echoShards, bell;
 let menu, gamepad, eva, skyRun, vault, intro, dawn, comms, pip, crew, toggleSound;
-let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, flightObstacles;
+let meadow, sunShadow, fauna, leviathan, wildlife, skySong, worldMap, minimap, flightObstacles;
 let surfaceAtFn, terrainAtFn;
 let groundHeight = () => -2.75;
 let signalTint = () => 0xff9ce9;
@@ -610,6 +610,11 @@ function apply(key, value, { persist = true } = {}) {
       ui?.renderStarshipHangar?.();
       break;
     case 'dayCycle': case 'guide': break;
+    case 'minimap': {
+      if (value === 'off') minimap?.setVisible(false);
+      else drawMinimap(performance.now());
+      break;
+    }
     case 'exposure': post.uniforms.uExposure.value = value; break;
     case 'sun': {
       persisted.sun = value;
@@ -1066,6 +1071,64 @@ function drawMap() {
     worldEvent: worldEvents?.active ?? null,
     baseItems: baseBuild?.items ?? null,
     pinned: codex.pinnedWaypoint,
+  });
+}
+
+function drawMinimap(now = performance.now()) {
+  if (!outside || !controls || !ui) return;
+  const aboard = controls.pos.y > ABOARD_AT;
+  const onSurfaceOutdoors = !aboard && (
+    controls.mode === 'drive'
+    || controls.mode === 'ride'
+    || (controls.mode === 'walk' && (controls.zone === 'outdoors' || controls.zone === 'miningCamp'))
+    || (controls.mode === 'fly' && shuttle && shuttle.space < 0.35 && shuttle.group.position.y < 300)
+  );
+  const show = settings.minimap !== 'off'
+    && !isTouch
+    && onSurfaceOutdoors
+    && !menu?.titleOpen
+    && !menu?.open
+    && !intro?.running
+    && !skyRun?.active
+    && !ui.photoMode
+    && !ui.hasOpenModal()
+    && !fade;
+  if (!show) {
+    minimap?.setVisible(false);
+    return;
+  }
+  if (!minimap) {
+    ensureMinimap();
+    return;
+  }
+  let pinnedTarget = null;
+  if (codex?.pinnedWaypoint) {
+    const wp = getWaypoints().find((w) => w.id === codex.pinnedWaypoint && w.realm !== 'space');
+    if (wp?.pos) pinnedTarget = { id: wp.id, x: wp.pos.x, z: wp.pos.z };
+  }
+  const yaw = controls.mode === 'ride'
+    ? (leviathan?.yaw ?? 0) - Math.PI / 2
+    : controls.mode === 'drive'
+      ? yawFacing(activeGroundVehicle().forward)
+      : controls.mode === 'fly' && shuttle
+        ? yawFacing(shuttle.forward)
+        : controls.yaw;
+  minimap.setVisible(true);
+  minimap.draw({
+    player: surveyPosition(),
+    yaw,
+    mode: settings.minimap,
+    driving: controls.mode === 'drive',
+    rover: roverParts?.group?.position ?? null,
+    speeder: speeder?.group?.position ?? null,
+    shuttle: ship?.group?.position ?? null,
+    wingman,
+    encounters,
+    wardens,
+    baseItems: baseBuild?.items ?? null,
+    worldEvent: worldEvents?.active ?? null,
+    pinnedTarget,
+    now,
   });
 }
 
@@ -1859,6 +1922,32 @@ const worldMapLoader = createModuleLoader(
 );
 function ensureWorldMap() {
   return worldMapLoader();
+}
+
+const minimapLoader = createModuleLoader(
+  () => minimap,
+  () => import('./minimap.js').then(({ TacticalMinimap, nextMinimapMode }) => {
+    minimap = new TacticalMinimap({
+      root: document.getElementById('minimapHud'),
+      canvas: document.getElementById('minimapCanvas'),
+      badge: document.getElementById('minimapBadge'),
+      outside,
+      ground: groundHeight,
+      onCycleMode: () => {
+        const next = nextMinimapMode(settings.minimap);
+        settings.minimap = next;
+        ui?.sync?.();
+        apply('minimap', next);
+        saveSettings(settings);
+        const label = next === 'recon' ? 'Recon (180 m)' : next === 'tactical' ? 'Tactical (90 m)' : 'Off';
+        ui?.flash?.(`Minimap: ${label}`);
+      },
+    });
+    return minimap;
+  }),
+);
+function ensureMinimap() {
+  return minimapLoader();
 }
 
 const galaxyMapLoader = createModuleLoader(
@@ -8816,6 +8905,7 @@ function loop(now) {
 
     if (hudAcc > 0.14) updateGoal();
     updateNavMarkers(performance.now());
+    drawMinimap(performance.now());
 
     if (hudAcc > 0.14) {
       hudAcc = 0;
