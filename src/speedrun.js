@@ -2370,6 +2370,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
     const moodBefore = ctx.settings.stationMood;
     await interactWith('bayConsole', { verify: () => ctx.settings.stationMood !== moodBefore || 'lighting mood did not cycle' });
 
+    await walkRoute('Walk: Bay -> Field Dispatch Radio Console', [[hw - 2.2, -1.6]], { expectZone: 'bay' });
+    await interactWith('bayDispatch');
+
     await walkRoute('Walk: Bay -> PIP-1 Drone', [[-2.5, 1.5]], { expectZone: 'bay', tol: 1.8 });
     await greetDrone('pip');
 
@@ -4601,7 +4604,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
       surface: [
         'vaultBreaker',
         ...(vault?.pods?.filter((p) => p.who).map((p) => `berth-${p.who.id}`) || []),
-        'bayHatch', 'bayArcade', 'bayTrophies', 'bayConsole', 'drone-pip', 'podHolo',
+        'bayHatch', 'bayArcade', 'bayTrophies', 'bayConsole', 'bayDispatch', 'drone-pip', 'podHolo',
         'drone-tern', 'shuttlePilot', 'shuttleHatch', 'roverBoard', 'miningRig',
         'drone-vesk', 'orb-camp',
         ...SURFACE_LANDMARKS.map((row) => row.visit.interact.id),
