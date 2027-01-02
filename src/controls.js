@@ -1044,6 +1044,9 @@ export class Controls {
         boost: Boolean(this.joy?.run),
         padDrive: this.padDrive || null,
         fire: this.mode === 'drive' && this.turretFire,
+        aimOrigin: cam.position,
+        aimDir: cam.getWorldDirection(Controls._tmp),
+        storm: this.stormIntensity || 0,
       };
       this.lookDX = 0; this.lookDY = 0; this.jumpQueued = false;
       this.vehicle.update(dt, input, cam);

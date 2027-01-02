@@ -121,20 +121,77 @@ export const BIO_SPECIES = {
 export const BIO_TOTAL = Object.keys(BIO_SPECIES).length;
 
 const SCAN_SECONDS = 1.15;
+const HOSTILE_IDS = new Set(['warden', 'overlord', 'jackal', 'stalker', 'goliath']);
+const TAG_TTL = 18;
+const AUTO_TAG_HOLD = 0.45;
+
+function tacticalSummary(id, entity) {
+  if (!HOSTILE_IDS.has(id)) return null;
+  if (id === 'overlord') {
+    return (entity?.aegisDown ?? 0) > 0
+      ? 'AEGIS DOWN · CHEST CORE ×2.25'
+      : 'AEGIS SHIELDS · BREAK W/ LANCE OR IBIS';
+  }
+  if (id === 'warden') return 'OPTIC ×1.75 · PRIME → LANCE SHATTER';
+  const aura = entity?.aura || entity?.elite;
+  if (aura === 'cryo') return 'CRYO CHAMP · HIT SOLAR OR ARC';
+  if (aura === 'solar') return 'SOLAR CHAMP · HIT CRYO OR VOID';
+  if (aura === 'void') return 'VOID CHAMP · HIT SOLAR OR ARC';
+  if (id === 'goliath') return 'HEAVY MORTAR · CORE INTERRUPT / BARRELS';
+  return 'OPTIC CRIT · CORE BREAK +1 DASH';
+}
 
 export class VisorScanner {
-  constructor({ codex = null, pack = null, onComplete = null, onFull = null, onTick = null } = {}) {
+  constructor({ codex = null, pack = null, onComplete = null, onFull = null, onTick = null, onTag = null } = {}) {
     this.codex = codex;
     this.pack = pack;
     this.onComplete = onComplete;
     this.onFull = onFull;
     this.onTick = onTick;
-    this.target = null; // { id, spec, dist, scanned, progress }
+    this.onTag = onTag;
+    this.target = null; // { id, spec, dist, scanned, progress, worldPos, entity, isHostile, tactical, tagged, hp, maxHp }
+    this.taggedTargets = new Map(); // entity -> { id, spec, ttl }
     this._scanId = null;
+    this._tagEntity = null;
+    this._tagHold = 0;
     this._progress = 0;
     this._tickAcc = 0;
     this._localScanned = new Set();
     this._v = new THREE.Vector3();
+  }
+
+  isTagged(entity) {
+    if (!entity || entity.dead) return false;
+    const rec = this.taggedTargets.get(entity);
+    return Boolean(rec && rec.ttl > 0);
+  }
+
+  getTaggedEntities() {
+    const out = [];
+    for (const [entity, rec] of this.taggedTargets.entries()) {
+      if (!entity || entity.dead || rec.ttl <= 0) {
+        this.taggedTargets.delete(entity);
+        continue;
+      }
+      out.push(entity);
+    }
+    return out;
+  }
+
+  tagEntity(entity, { id = null, spec = null } = {}) {
+    if (!entity || entity.dead) return false;
+    const existing = this.taggedTargets.get(entity);
+    const fresh = !existing || existing.ttl <= 0;
+    const next = { id: id || existing?.id || null, spec: spec || existing?.spec || null, ttl: TAG_TTL };
+    this.taggedTargets.set(entity, next);
+    if (this.target && this.target.entity === entity) this.target.tagged = true;
+    if (fresh) this.onTag?.({ entity, id: next.id, spec: next.spec, ttl: TAG_TTL });
+    return fresh;
+  }
+
+  tagCurrent() {
+    if (!this.target?.isHostile || !this.target.entity || this.target.entity.dead) return false;
+    return this.tagEntity(this.target.entity, { id: this.target.id, spec: this.target.spec });
   }
 
   hasScanned(id) {
@@ -149,7 +206,7 @@ export class VisorScanner {
     let best = null;
     let bestScore = Infinity;
 
-    const test = (id, pos, maxDist, minDot = 0.94) => {
+    const test = (id, pos, maxDist, minDot = 0.94, entity = null) => {
       if (!pos || !BIO_SPECIES[id]) return;
       this._v.subVectors(pos, origin);
       const dist = this._v.length();
@@ -160,44 +217,73 @@ export class VisorScanner {
       const score = (1 - dot) * 1200 + dist * 0.25 + (scanned ? 12 : 0);
       if (score < bestScore) {
         bestScore = score;
-        best = { id, spec: BIO_SPECIES[id], dist, scanned };
+        const isHostile = HOSTILE_IDS.has(id);
+        best = {
+          id,
+          spec: BIO_SPECIES[id],
+          dist,
+          scanned,
+          worldPos: pos.clone(),
+          entity,
+          isHostile,
+          tactical: tacticalSummary(id, entity),
+          tagged: isHostile ? this.isTagged(entity) : false,
+          hp: isHostile && Number.isFinite(entity?.hp) ? Math.max(0, Math.ceil(entity.hp)) : null,
+          maxHp: isHostile && Number.isFinite(entity?.maxHp) ? Math.ceil(entity.maxHp) : null,
+        };
       }
     };
 
     if (fauna?.herd?.members) {
-      for (const m of fauna.herd.members) test('strider', m.pos, 110, 0.93);
+      for (const m of fauna.herd.members) test('strider', m.pos, 110, 0.93, m);
     }
     if (fauna?.flock?.members) {
-      for (const f of fauna.flock.members) test('skyray', f.pos, 130, 0.93);
+      for (const f of fauna.flock.members) test('skyray', f.pos, 130, 0.93, f);
     }
     if (fauna?.warren?.members) {
-      for (const g of fauna.warren.members) test('glimmer', g.pos, 45, 0.94);
+      for (const g of fauna.warren.members) test('glimmer', g.pos, 45, 0.94, g);
     }
     if (leviathan?.near && leviathan.pos) {
-      test('leviathan', leviathan.pos, 260, 0.88);
+      test('leviathan', leviathan.pos, 260, 0.88, leviathan);
     }
     if (wardens?.members) {
       for (const w of wardens.members) {
-        if (!w.dead) test(w.boss ? 'overlord' : 'warden', w.pos, 85, 0.94);
+        if (!w.dead) test(w.boss ? 'overlord' : 'warden', w.pos, 85, 0.94, w);
       }
     }
     if (encounters?.foes) {
       for (const f of encounters.foes) {
-        if (f.alive) test(f.kind, f.pos, 90, 0.93);
+        const living = f.alive !== undefined ? Boolean(f.alive) : !f.dead;
+        if (living) test(f.kind || f.type, f.pos, 90, 0.93, f);
       }
     }
-    if (wonders?.monolithPos) test('monolith', wonders.monolithPos, 95, 0.91);
-    if (wonders?.observatoryPos) test('observatory', wonders.observatoryPos, 95, 0.91);
+    if (wonders?.monolithPos) test('monolith', wonders.monolithPos, 95, 0.91, wonders);
+    if (wonders?.observatoryPos) test('observatory', wonders.observatoryPos, 95, 0.91, wonders);
     if (biomes?.scanTargets) {
-      for (const t of biomes.scanTargets) test(t.id, t.pos, t.range || 95, 0.91);
+      for (const t of biomes.scanTargets) test(t.id, t.pos, t.range || 95, 0.91, t);
     }
     return best;
   }
 
+  _tickTags(dt) {
+    if (!this.taggedTargets.size) return;
+    for (const [entity, rec] of this.taggedTargets.entries()) {
+      if (!entity || entity.dead) {
+        this.taggedTargets.delete(entity);
+        continue;
+      }
+      if (dt > 0) rec.ttl -= dt;
+      if (rec.ttl <= 0) this.taggedTargets.delete(entity);
+    }
+  }
+
   update(dt, { active = false, origin = null, dir = null, fauna = null, leviathan = null, wardens = null, biomes = null, encounters = null, wonders = null } = {}) {
+    this._tickTags(dt);
     if (!active || !origin || !dir) {
       this.target = null;
       this._scanId = null;
+      this._tagEntity = null;
+      this._tagHold = 0;
       this._progress = 0;
       return null;
     }
@@ -206,6 +292,8 @@ export class VisorScanner {
     if (!found) {
       this.target = null;
       this._scanId = null;
+      this._tagEntity = null;
+      this._tagHold = 0;
       this._progress = 0;
       return null;
     }
@@ -213,6 +301,20 @@ export class VisorScanner {
     if (found.scanned) {
       this._scanId = found.id;
       this._progress = 1;
+      if (found.isHostile && found.entity && !found.tagged) {
+        if (this._tagEntity !== found.entity) {
+          this._tagEntity = found.entity;
+          this._tagHold = 0;
+        }
+        this._tagHold += dt;
+        if (this._tagHold >= AUTO_TAG_HOLD) {
+          this.tagEntity(found.entity, { id: found.id, spec: found.spec });
+          found.tagged = true;
+        }
+      } else {
+        this._tagEntity = found.entity;
+        this._tagHold = 0;
+      }
       this.target = { ...found, progress: 1 };
       return this.target;
     }
@@ -253,6 +355,10 @@ export class VisorScanner {
         result = 'paid';
       }
       found.scanned = result !== 'full';
+      if (found.isHostile && found.entity) {
+        this.tagEntity(found.entity, { id: found.id, spec: found.spec });
+        found.tagged = true;
+      }
       if (result === 'full') this.onFull?.();
       if (result === 'paid') this.onComplete?.({ id, spec: found.spec, deposited, count: this.count, total: BIO_TOTAL });
     }
@@ -264,7 +370,10 @@ export class VisorScanner {
   reset() {
     this.target = null;
     this._scanId = null;
+    this._tagEntity = null;
+    this._tagHold = 0;
     this._progress = 0;
     this._localScanned.clear();
+    this.taggedTargets.clear();
   }
 }

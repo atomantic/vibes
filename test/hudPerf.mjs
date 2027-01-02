@@ -153,6 +153,13 @@ const flightTarget = reg('flightTarget', 'span', true);
 
 const flightLock = reg('flightLock', 'div', true);
 const flightLockTag = reg('flightLockTag', 'div');
+const visorBracket = reg('visorBracket', 'div', true);
+reg('visorBracketKind', 'span');
+reg('visorBracketDist', 'b');
+reg('visorBracketTitle', 'div');
+reg('visorBracketMeta', 'div');
+reg('visorBracketFill', 'i');
+reg('visorBracketTag', 'div', true);
 
 const cockpitHud = reg('cockpitHud', 'div', true);
 const ckHorizon = reg('ckHorizon', 'div');
@@ -378,6 +385,26 @@ assert.equal(flightLock.hidden, true);
 resetCounters();
 ui.setFlightLock(null);
 assert.equal(counters.hiddenWrites, 0);
+
+// 3b. setVisorBracket: transform positioning & dirty-checking
+const visorState = {
+  x: 520.25, y: 310.75, title: 'CUSTOS CHOIR-IV', kind: 'CONSTRUCT',
+  tactical: 'OPTIC ×1.75', dist: 28, progress: 0.75,
+  scanned: false, isHostile: true, tagged: true, hp: 75, maxHp: 90,
+};
+resetCounters();
+ui.setVisorBracket(visorState);
+assert.equal(visorBracket.hidden, false);
+assert.equal(visorBracket.style.transform, 'translate3d(520.3px, 310.8px, 0) translate(-50%, -50%)');
+assert.equal(visorBracket.classList.contains('hostile'), true);
+assert.equal(visorBracket.classList.contains('tagged'), true);
+resetCounters();
+ui.setVisorBracket({ ...visorState });
+assert.equal(counters.hiddenWrites, 0);
+assert.equal(counters.styleWrites, 0, 'steady visor bracket writes zero styles');
+assert.equal(counters.textWrites, 0, 'steady visor bracket writes zero text');
+ui.setVisorBracket(null);
+assert.equal(visorBracket.hidden, true);
 
 // ---------------------------------------------------------------------------
 // 4. setFlightGauge: cached shield label (zero querySelector), dirty-checking

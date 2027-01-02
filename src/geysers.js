@@ -25,6 +25,7 @@ export class FrontierWonders {
     this.geysers = [];
     this.awakened = false;
     this.observatoryAwake = false;
+    this.stormSurgeT = 0;
     this._waveAge = -1;
     this._launchCooldown = 0;
     this._plumesActive = false;
@@ -62,7 +63,7 @@ export class FrontierWonders {
       ring.layers.set(1);
 
       this.group.add(core, ring);
-      this.geysers.push({ ...s, y, core, coreMat, ring, ringMat, phase: i * 1.3 });
+      this.geysers.push({ ...s, y, core, coreMat, ring, ringMat, phase: i * 1.3, overchargeT: 0 });
     }
 
     // Instanced rising thermal crystal-steam particles shared across all geysers
@@ -239,9 +240,29 @@ export class FrontierWonders {
     this.astroGoldMat.opacity = this.observatoryAwake ? 1 : 0.82;
   }
 
+  triggerMonolithSurge(duration = 12) {
+    if (!this.awakened) return false;
+    this.stormSurgeT = Math.max(this.stormSurgeT, duration);
+    this._waveAge = 0;
+    this.waveRing.visible = true;
+    this.waveRing.scale.setScalar(1);
+    this.waveMat.color.copy(COL_MONO_GOLD);
+    return true;
+  }
+
+  overchargeGeyser(geyser, duration = 16) {
+    if (!geyser) return false;
+    geyser.overchargeT = Math.max(geyser.overchargeT || 0, duration);
+    return true;
+  }
+
+  get stormSurgeActive() { return this.stormSurgeT > 0; }
+
   reset() {
     this.setAwakened(false);
     this.setObservatoryAwake(false);
+    this.stormSurgeT = 0;
+    for (const g of this.geysers) g.overchargeT = 0;
     this._launchCooldown = 0;
     this._plumesActive = false;
   }
@@ -250,6 +271,7 @@ export class FrontierWonders {
     this.group.visible = visible;
     if (!visible) return;
     if (this._launchCooldown > 0) this._launchCooldown = Math.max(0, this._launchCooldown - dt);
+    if (this.stormSurgeT > 0) this.stormSurgeT = Math.max(0, this.stormSurgeT - dt);
 
     const plumeAnchor = anchor ?? camera?.position ?? null;
     const zoom = cameraZoomScale(camera);
@@ -278,23 +300,27 @@ export class FrontierWonders {
     // Animate geyser cores, rising energy rings & steam plumes
     let idx = 0;
     for (const g of this.geysers) {
-      const cycle = (t * 0.9 + g.phase) % 1;
-      g.ring.position.y = g.y + 0.55 + cycle * 9.5;
-      g.ring.scale.setScalar(0.85 + cycle * 0.65);
-      g.ringMat.opacity = (1 - cycle) * 0.65;
-      g.coreMat.opacity = 0.58 + 0.22 * Math.sin(t * 4.2 + g.phase);
+      if ((g.overchargeT || 0) > 0) g.overchargeT = Math.max(0, g.overchargeT - dt);
+      const hot = (g.overchargeT || 0) > 0;
+      const cycle = (t * (hot ? 1.35 : 0.9) + g.phase) % 1;
+      g.ring.position.y = g.y + 0.55 + cycle * (hot ? 13.5 : 9.5);
+      g.ring.scale.setScalar((hot ? 1.05 : 0.85) + cycle * 0.65);
+      g.ringMat.color.copy(hot ? COL_MONO_GOLD : COL_GEYSER_CYAN);
+      g.coreMat.color.copy(hot ? COL_MONO_GOLD : COL_GEYSER_CYAN);
+      g.ringMat.opacity = (1 - cycle) * (hot ? 0.88 : 0.65);
+      g.coreMat.opacity = (hot ? 0.78 : 0.58) + 0.22 * Math.sin(t * (hot ? 7.0 : 4.2) + g.phase);
 
       if (plumesNear) {
         for (let k = 0; k < PLUME_PER_GEYSER; k++) {
-          const u = (t * 0.68 + g.phase + k / PLUME_PER_GEYSER) % 1;
-          const swirl = t * 1.9 + k * 2.1 + g.phase;
-          const rad = 0.35 + u * 1.15;
+          const u = (t * (hot ? 0.98 : 0.68) + g.phase + k / PLUME_PER_GEYSER) % 1;
+          const swirl = t * (hot ? 2.8 : 1.9) + k * 2.1 + g.phase;
+          const rad = 0.35 + u * (hot ? 1.45 : 1.15);
           this._v.set(
             g.x + Math.cos(swirl) * rad,
-            g.y + 0.55 + u * 13.5,
+            g.y + 0.55 + u * (hot ? 17.5 : 13.5),
             g.z + Math.sin(swirl) * rad,
           );
-          const sc = (0.45 + Math.sin(u * Math.PI) * 1.05) * (1 - u * 0.35);
+          const sc = (0.45 + Math.sin(u * Math.PI) * (hot ? 1.3 : 1.05)) * (1 - u * 0.35);
           this._m.compose(this._v, this._q, this._s.set(sc, sc * 1.8, sc));
           this.plumeMesh.setMatrixAt(idx++, this._m);
         }
@@ -309,7 +335,7 @@ export class FrontierWonders {
         const dy = controls.pos.y - g.y;
         if (dx * dx + dz * dz <= 2.65 * 2.65 && dy >= -0.6 && dy <= 5.5) {
           this._launchCooldown = 0.85;
-          controls.vy = 19.5 * (controls.jetPower || 1);
+          controls.vy = (hot ? 25.5 : 19.5) * (controls.jetPower || 1);
           controls.grounded = false;
           controls.sliding = false;
           controls.slamming = false;
@@ -317,22 +343,23 @@ export class FrontierWonders {
           controls.jetArm = 0;
           controls.jetFuel = 1;
           controls.dashCharges = controls.dashMax;
-          controls.fovKick = Math.max(controls.fovKick || 0, 9.5);
-          onLaunch?.(g);
+          controls.fovKick = Math.max(controls.fovKick || 0, hot ? 12.5 : 9.5);
+          onLaunch?.(g, { overcharged: hot });
         }
       }
 
-      // Check Exocraft Rover thermal updraft launch!
+      // Check Exocraft Rover / Zephyr-9 Speeder thermal updraft launch!
       if (controls && controls.mode === 'drive' && rover && this._launchCooldown <= 0) {
         const dx = rover.x - g.x;
         const dz = rover.z - g.z;
         if (dx * dx + dz * dz <= 3.6 * 3.6 && rover.airY <= 2.2) {
           this._launchCooldown = 1.1;
           rover.airborne = true;
-          rover.vy = Math.max(rover.vy, 14.2);
-          rover.jumpFlare = 0.5;
-          rover.surge(0.65, 8.0, 1.0);
-          onRoverLaunch?.(g);
+          const baseVy = rover.isSpeeder ? 16.5 : 14.2;
+          rover.vy = Math.max(rover.vy, hot ? baseVy * 1.3 : baseVy);
+          if ('jumpFlare' in rover) rover.jumpFlare = 0.5;
+          rover.surge(hot ? 1.0 : 0.65, hot ? 11.5 : 8.0, hot ? 1.4 : 1.0);
+          onRoverLaunch?.(g, { overcharged: hot, isSpeeder: Boolean(rover.isSpeeder) });
         }
       }
     }

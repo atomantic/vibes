@@ -1456,7 +1456,7 @@ export class Sound {
     const {
       zone = 'bay', camera, rover, speeder = null, shuttle, spaceMix = 0, coreMode = 'CRUISE',
       aboard = false, evaThrust = 0, crystal = null, paused = false,
-      combat = 0, boss = false, stormIntensity = 0, sheltered = false,
+      combat = 0, boss = false, bossPhase = 0, overclock = 0, flow = 0, stormIntensity = 0, sheltered = false,
       maxRetiringSkyVoices,
     } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
@@ -1696,20 +1696,32 @@ export class Sound {
       if (COMBAT_VOICE) {
         const cLevel = isPaused || !this.wantsMusic ? 0 : clamp(combat, 0, 1);
         const isBoss = Boolean(boss);
-        const target = cLevel > 0.04 ? cLevel * (isBoss ? 0.135 : 0.088) * musicDuck : 0;
+        const bPhase = isBoss ? clamp(bossPhase || 1, 1, 3) : 0;
+        const ocBoost = clamp(overclock || 0, 0, 1);
+        const flowBoost = clamp((flow || 0) / 5, 0, 1);
+        const energy = clamp(cLevel + ocBoost * 0.25 + flowBoost * 0.2 + (bPhase >= 2 ? 0.2 : 0), 0, 1.35);
+        const target = cLevel > 0.04 ? Math.min(0.18, cLevel * (isBoss ? 0.135 : 0.088) * (1 + ocBoost * 0.22 + (bPhase >= 3 ? 0.18 : 0))) * musicDuck : 0;
         const v = this._driveVoice(COMBAT_VOICE, target, now);
         if (v) {
+          const stepInterval = isBoss
+            ? Math.max(0.72, 1.4 - (bPhase - 1) * 0.26 - ocBoost * 0.14)
+            : Math.max(0.95, 2.1 - flowBoost * 0.55 - ocBoost * 0.3);
           if (now >= this._combatNextAt) {
-            this._combatNextAt = now + (isBoss ? 1.4 : 2.1);
-            const roots = isBoss ? [61.74, 65.41, 73.42, 55.0] : [55.0, 65.41, 49.0, 55.0];
+            this._combatNextAt = now + stepInterval;
+            const roots = isBoss
+              ? (bPhase >= 3 ? [65.41, 73.42, 82.41, 61.74] : [61.74, 65.41, 73.42, 55.0])
+              : [55.0, 65.41, 49.0, 55.0];
             const root = roots[this._combatStep % roots.length];
             this._combatStep = (this._combatStep + 1) % roots.length;
-            setVoiceParam(v, v.oscs[0].frequency, root, now, 0.16);
-            setVoiceParam(v, v.oscs[1].frequency, root * 1.5, now, 0.16);
-            setVoiceParam(v, v.oscs[2].frequency, root * (isBoss ? 3.0 : 2.0), now, 0.16);
+            setVoiceParam(v, v.oscs[0].frequency, root, now, 0.12);
+            setVoiceParam(v, v.oscs[1].frequency, root * (ocBoost > 0.2 ? 2.0 : 1.5), now, 0.12);
+            setVoiceParam(v, v.oscs[2].frequency, root * (isBoss ? (bPhase >= 2 ? 3.5 : 3.0) : 2.0 + flowBoost * 0.5), now, 0.12);
           }
-          setVoiceParam(v, v.filter.frequency, (isBoss ? 480 : 290) + cLevel * (isBoss ? 220 : 120), now, 0.2);
-          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss };
+          setVoiceParam(v, v.filter.frequency, (isBoss ? 480 : 290) + energy * (isBoss ? 290 : 185), now, 0.16);
+          if (v.lfo) {
+            setVoiceParam(v, v.lfo.frequency, (isBoss ? 3.2 + bPhase * 0.8 : 2.2 + flowBoost * 1.6) + ocBoost * 1.8, now, 0.14);
+          }
+          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss, bossPhase: bPhase, overclock: ocBoost, flow: flow || 0 };
         } else {
           this.combatHum = null;
         }

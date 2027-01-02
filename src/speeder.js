@@ -225,6 +225,9 @@ export class SpeederBike {
     this.fovKick = 0;
     this.cannonCool = 0;
     this.cannonHeat = 0;
+    this.cannonOverheated = false;
+    this.cannonOverclock = 0;
+    this._cannonOverclockMax = 4.0;
     this._barrelIdx = 0;
     this.summonT = 0;
 
@@ -234,6 +237,7 @@ export class SpeederBike {
     this._dustPool = new DustPool(this.dustMesh, SPEEDER_DUST);
     this._origin = new THREE.Vector3();
     this._dir = new THREE.Vector3();
+    this._aimPt = new THREE.Vector3();
     this.cam = new ChaseCam({
       aimHold: 1.25, damping: 1.8, liftMin: -0.5, liftMax: 1.1,
       liftScale: 0.42, lerpRate: 8.5, lookAhead: 2.5, lookY: 0.95,
@@ -243,6 +247,19 @@ export class SpeederBike {
   }
 
   get forward() { return new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading)); }
+  get canVentCannons() { return this.cannonHeat >= 0.35 || this.cannonOverheated; }
+
+  // Active Thermal Vent for Zephyr-9 twin pulse cannons (R while warm/overheated).
+  ventCannons() {
+    if (!this.canVentCannons) return false;
+    const wasOverheated = this.cannonOverheated;
+    this.cannonHeat = 0;
+    this.cannonOverheated = false;
+    this.cannonOverclock = this._cannonOverclockMax;
+    this._dustPool.burst(10, 0x7ef6ff, this);
+    this.onEvent?.('cannonVent', { duration: this._cannonOverclockMax, wasOverheated });
+    return true;
+  }
 
   toggleHeadlights() {
     this._setHeadlights(!this.headlights);
@@ -321,6 +338,8 @@ export class SpeederBike {
     this.jumpCool = 0;
     this.cannonCool = 0;
     this.cannonHeat = 0;
+    this.cannonOverheated = false;
+    this.cannonOverclock = 0;
     this._camDist = 6.8;
     this._dustPool.reset();
     this.cam.reset();
@@ -406,8 +425,11 @@ export class SpeederBike {
       if (wasDrifting && !this.airborne && this.driftCharge >= 0.4) {
         const power = clamp(this.driftCharge, 0.4, 1);
         this.surge(0.35 * power, 9 * power, 0.9 * power);
-        this._dustPool.burst(8, 0xffd966, this);
+        this._dustPool.burst(power >= 0.85 ? 14 : 8, 0xffd966, this);
         this.onEvent?.('driftBoost', { power });
+        if (power >= 0.85) {
+          this.onEvent?.('driftShockwave', { pos: this.group.position.clone(), power, radius: 8.0 });
+        }
       }
       this.drifting = false;
       this.driftCharge = 0;
@@ -432,7 +454,8 @@ export class SpeederBike {
     } else if (this.boostRegenDelay > 0) {
       this.boostRegenDelay = Math.max(0, this.boostRegenDelay - dt);
     } else {
-      this.boostFuel = Math.min(1, this.boostFuel + dt * 0.28);
+      const stormBonus = 1 + clamp(input.storm || 0, 0, 1) * 0.35;
+      this.boostFuel = Math.min(1, this.boostFuel + dt * 0.28 * stormBonus);
     }
 
     const hotBoost = this.boosting || this.surgeTimer > 0;
@@ -519,16 +542,35 @@ export class SpeederBike {
     this._dustPool.update(dt, { vehicle: this, forward: f, hotBoost, color: dustColor });
     this.group.updateMatrixWorld(true);
 
-    // Twin forward pulse cannons
+    // Twin forward gimballed pulse cannons with heat, overheat & Thermal Vent Overclock
     if (this.cannonCool > 0) this.cannonCool = Math.max(0, this.cannonCool - dt);
-    if (this.cannonHeat > 0) this.cannonHeat = Math.max(0, this.cannonHeat - dt * 0.45);
-    if (input.fire && this.cannonCool <= 0) {
-      this.cannonCool = 0.11;
-      this.cannonHeat = Math.min(1, this.cannonHeat + 0.08);
+    if (this.cannonOverclock > 0) this.cannonOverclock = Math.max(0, this.cannonOverclock - dt);
+    if (this.cannonHeat > 0) {
+      const coolRate = this.cannonOverheated ? 0.34 : 0.42;
+      this.cannonHeat = Math.max(0, this.cannonHeat - dt * coolRate);
+      if (this.cannonOverheated && this.cannonHeat <= 0.25) this.cannonOverheated = false;
+    }
+    if (input.fire && !this.cannonOverheated && this.cannonCool <= 0) {
+      const overclocked = this.cannonOverclock > 0;
+      this.cannonCool = overclocked ? 0.075 : 0.11;
+      this.cannonHeat = Math.min(1, this.cannonHeat + (overclocked ? 0.06 : 0.115));
+      if (this.cannonHeat >= 1) {
+        this.cannonOverheated = true;
+        this.onEvent?.('cannonOverheat');
+      }
       const off = this.muzzleOffsets[this._barrelIdx++ % this.muzzleOffsets.length];
       this._origin.copy(off).applyMatrix4(this.group.matrixWorld);
       this._dir.copy(f).setY(clamp(this.pitch * 0.4, -0.2, 0.2)).normalize();
-      this.onEvent?.('fire', { origin: this._origin.clone(), dir: this._dir.clone() });
+      // Converge twin cannons onto camera reticle when aiming within a 42° forward cone
+      if (input.aimDir) {
+        const aimSrc = input.aimOrigin || camera?.position;
+        if (aimSrc) {
+          this._aimPt.copy(aimSrc).addScaledVector(input.aimDir, 70);
+          const toAim = this._aimPt.sub(this._origin).normalize();
+          if (toAim.dot(f) >= 0.74) this._dir.copy(toAim);
+        }
+      }
+      this.onEvent?.('fire', { origin: this._origin.clone(), dir: this._dir.clone(), overclocked });
     }
 
     // Dynamic chase camera: tight & low, widens aggressively at boost speed!

@@ -548,9 +548,10 @@ export class FrontierEncounters {
     return this.foes
       .filter((f) => !f.dead)
       .map((f) => ({
+        foe: f,
         pos: f.pos,
         dead: f.dead,
-        damage: (n) => this.damage(f, n),
+        damage: (n, opts) => this.damage(f, n, opts),
       }));
   }
 
@@ -644,6 +645,7 @@ export class FrontierEncounters {
         bolt.life = 2.4;
         bolt.dmg = spec.damage;
         this.eye(f, bolt.pos);
+        bolt.origin = (bolt.origin ?? new THREE.Vector3()).copy(f.pos);
         bolt.vel.subVectors(target, bolt.pos).y += 1;
         bolt.vel.normalize().multiplyScalar(22);
         return;
@@ -807,7 +809,7 @@ export class FrontierEncounters {
         this._v.subVectors(anchor, b.pos).y += 1;
         const gap = this._v.length();
         if (!this._blocked(b.pos, this._v.normalize(), gap)) {
-          this.onEvent?.('hitPlayer', { damage: b.dmg, pos: b.pos });
+          this.onEvent?.('hitPlayer', { damage: b.dmg, pos: b.pos, origin: b.origin ?? b.pos });
         }
       }
     }

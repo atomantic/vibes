@@ -250,6 +250,41 @@ export function flyFrontier() {
       );
     }
 
+    // Sovereign Frontier HUD & Combat wiring: Overclock shader, Directional Hurt Arcs, Grenade HUD, Visor Bracket & Speeder Vent
+    const ocBefore = a.post.uniforms.uOverclock.value;
+    a.gear._overclockT = 3.5;
+    a.gear._overclockMax = 3.5;
+    step(12);
+    const ocAfter = a.post.uniforms.uOverclock.value;
+    a.gear._overclockT = 0;
+    const hurtArcs = document.querySelectorAll('#hurtRing .hurt-arc');
+    a.gear.hud.hurtFrom(a.camera.position.clone().add(new a.THREE.Vector3(10, 0, 0)), a.camera);
+    const anyArcLit = [...hurtArcs].some((el) => el.classList.contains('on'));
+    ui.setVisorBracket({
+      x: 420, y: 260, title: 'ARCHON SOVEREIGN', kind: 'CONSTRUCT · APEX BOSS',
+      tactical: 'AEGIS SHIELDS · BREAK W/ LANCE OR IBIS', dist: 24, progress: 1,
+      scanned: true, isHostile: true, tagged: true, hp: 480, maxHp: 600,
+    });
+    const bracketShown = !byId('visorBracket').hidden
+      && byId('visorBracketTitle')?.textContent === 'ARCHON SOVEREIGN'
+      && byId('visorBracket').classList.contains('tagged');
+    ui.setVisorBracket(null);
+    a.speeder.cannonHeat = 0.8;
+    const vented = a.speeder.ventCannons();
+    check(
+      'Sovereign Frontier HUD wires Overclock shader, directional hurt arcs, Visor 2.0 bracket, grenade pill, and Speeder vent',
+      ocAfter > ocBefore + 0.2
+        && hurtArcs.length === 3
+        && anyArcLit
+        && Boolean(byId('grenadePill'))
+        && bracketShown
+        && byId('visorBracket').hidden
+        && vented
+        && a.speeder.cannonOverclock === 4.0,
+      JSON.stringify({ ocBefore, ocAfter, hurtArcs: hurtArcs.length, anyArcLit, bracketShown, vented }),
+    );
+    a.speeder.reset();
+
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {
     delete navigator.getGamepads;

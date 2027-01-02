@@ -239,13 +239,32 @@ export class SerathWeather {
     return 'CLEAR';
   }
 
-  _spawnBolt(anchor, t) {
-    const angle = (t * 2.7 + this._cycleT) % (Math.PI * 2);
-    const dist = 70 + ((t * 31) % 68);
-    const bx = anchor.x + Math.cos(angle) * dist;
-    const bz = anchor.z + Math.sin(angle) * dist;
-    const topY = anchor.y + 98;
-    const botY = anchor.y - 4;
+  _spawnBolt(anchor, t, targets = null) {
+    let bx, bz, botY;
+    let struck = null;
+    if (Array.isArray(targets) && targets.length > 0) {
+      // Prioritize conductive frontier anchors (Obsidian Monolith, base reactors, Prism Geysers) within 140 m
+      const near = [];
+      for (const item of targets) {
+        if (!item?.pos) continue;
+        const d = Math.hypot(item.pos.x - anchor.x, item.pos.z - anchor.z);
+        if (d >= 10 && d <= 140) near.push(item);
+      }
+      if (near.length > 0) {
+        struck = near[Math.floor((Math.abs(t * 7.3) + this._cycleT) % near.length)];
+        bx = struck.pos.x;
+        bz = struck.pos.z;
+        botY = Number.isFinite(struck.pos.y) ? struck.pos.y : anchor.y - 2;
+      }
+    }
+    if (!struck) {
+      const angle = (t * 2.7 + this._cycleT) % (Math.PI * 2);
+      const dist = 70 + ((t * 31) % 68);
+      bx = anchor.x + Math.cos(angle) * dist;
+      bz = anchor.z + Math.sin(angle) * dist;
+      botY = anchor.y - 4;
+    }
+    const topY = Math.max(anchor.y, botY) + 98;
     const attr = this.bolt.geometry.attributes.position;
 
     // Build jagged main trunk points
@@ -281,9 +300,15 @@ export class SerathWeather {
     this.flash = 1;
     this.bolt.visible = true;
     this.boltMat.opacity = 1;
+    this.lastStrike = {
+      pos: new THREE.Vector3(bx, botY, bz),
+      targetKind: struck?.kind || 'terrain',
+      target: struck?.target || null,
+    };
+    return this.lastStrike;
   }
 
-  update(dt, t, { visible = true, outdoors = false, anchor = null, onEvent = null } = {}) {
+  update(dt, t, { visible = true, outdoors = false, anchor = null, targets = null, onEvent = null } = {}) {
     this.group.visible = visible;
     if (dt > 0) this._cycleT += dt;
 
@@ -328,8 +353,9 @@ export class SerathWeather {
       this._boltCool -= dt * (0.6 + this.intensity);
       if (this._boltCool <= 0) {
         this._boltCool = 4.2 + ((t * 1.7) % 3.5);
-        this._spawnBolt(anchor, t);
+        const strike = this._spawnBolt(anchor, t, targets);
         onEvent?.('thunder', { intensity: this.intensity });
+        onEvent?.('strike', { ...strike, intensity: this.intensity });
       }
     }
 
@@ -431,6 +457,7 @@ export class SerathWeather {
     this._boltAge = 0;
     this._announced = 'clear';
     this.bolt.visible = false;
+    this.lastStrike = null;
     this.streaks.count = 0;
     this.splashes.count = 0;
     this.mist.count = 0;
