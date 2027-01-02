@@ -14,7 +14,8 @@ const STORAGE_KEY = 'solistation-base-v1';
 const MAX_ITEMS = 48;
 export const POWER_RANGE = 28;
 const TURRET_RANGE = 40;
-export const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab']);
+export const POWERED_KINDS = new Set(['turret', 'miner', 'pylon', 'hab', 'silo', 'teleporter']);
+export const SILO_CAP = Object.freeze({ quartz: 60, sungold: 30 });
 
 // Auto-Harvester hotspot density multiplier (1.0× baseline -> up to 2.5× near
 // active mineral lodes & Prism Thermal Geysers). Pure helper shared by BaseBuilder and BuildMode.
@@ -299,6 +300,60 @@ function _buildTechTemplate(kind) {
       layer: 1, matKey: 'glow', ghostWire: true, geometry: ringGeo,
       pos: [0, 0.44, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 1, 1], anim: 'spin',
     });
+  } else if (k === 'door') {
+    // Auto-sliding armored doorway bulkhead: static jambs + lintel + 2 sliding leaves
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(1.08, 3.2, 0.34), [-1.46, 1.6, 0]);
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(1.08, 3.2, 0.34), [1.46, 1.6, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(4.0, 0.65, 0.38), [0, 2.88, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.BoxGeometry(2.1, 0.08, 0.42), [0, 2.52, 0]);
+    const leftGeo = new THREE.BoxGeometry(0.92, 2.48, 0.18);
+    leftGeo.computeBoundingSphere();
+    const rightGeo = new THREE.BoxGeometry(0.92, 2.48, 0.18);
+    rightGeo.computeBoundingSphere();
+    animParts.push(
+      { layer: 0, matKey: 'hull', ghostWire: true, geometry: leftGeo, pos: [-0.46, 1.24, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'doorLeft' },
+      { layer: 0, matKey: 'hull', ghostWire: true, geometry: rightGeo, pos: [0.46, 1.24, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'doorRight' },
+    );
+  } else if (k === 'relay') {
+    // Multi-hop Power Relay Mast
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(0.55, 0.85, 0.45, 6), [0, 0.22, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.CylinderGeometry(0.14, 0.26, 3.3, 8), [0, 1.95, 0]);
+    _collectStatic(staticBuckets, 1, 'glow', true, new THREE.OctahedronGeometry(0.32, 0), [0, 3.8, 0]);
+    const coilGeo = new THREE.TorusGeometry(0.68, 0.075, 6, 20);
+    coilGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: coilGeo,
+      pos: [0, 3.25, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
+  } else if (k === 'silo') {
+    // Automated Resource Storage Silo with rising fill column
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(1.15, 1.32, 0.4, 8), [0, 0.2, 0]);
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(1.08, 1.15, 0.34, 8), [0, 3.15, 0]);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(0.16, 2.75, 0.16), [Math.cos(a) * 1.02, 1.72, Math.sin(a) * 1.02]);
+    }
+    _collectStatic(staticBuckets, 0, 'canopy', true, new THREE.CylinderGeometry(0.92, 0.92, 2.6, 12, 1, true), [0, 1.7, 0]);
+    const fillGeo = new THREE.CylinderGeometry(0.74, 0.74, 2.4, 10);
+    fillGeo.translate(0, 1.2, 0);
+    fillGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: false, geometry: fillGeo,
+      pos: [0, 0.42, 0], rot: [0, 0, 0], scale: [1, 0.1, 1], anim: 'siloFill',
+    });
+  } else if (k === 'teleporter') {
+    // Harmonic Warp Gate stargate dais + twin pylons + spinning portal torus
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(2.15, 2.45, 0.32, 8), [0, 0.16, 0]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(0.42, 3.4, 0.56), [-1.65, 1.85, 0], [0, 0, -0.08]);
+    _collectStatic(staticBuckets, 0, 'hull', false, new THREE.BoxGeometry(0.42, 3.4, 0.56), [1.65, 1.85, 0], [0, 0, 0.08]);
+    _collectStatic(staticBuckets, 0, 'dark', false, new THREE.BoxGeometry(3.2, 0.34, 0.58), [0, 3.62, 0]);
+    _collectStatic(staticBuckets, 1, 'aura', false, new THREE.CircleGeometry(1.38, 24), [0, 2.0, 0]);
+    const portalGeo = new THREE.TorusGeometry(1.48, 0.11, 8, 28);
+    portalGeo.computeBoundingSphere();
+    animParts.push({
+      layer: 1, matKey: 'glow', ghostWire: true, geometry: portalGeo,
+      pos: [0, 2.0, 0], rot: [0, 0, 0], scale: [1, 1, 1], anim: 'spin',
+    });
   } else {
     // Portable Jump-Pad
     _collectStatic(staticBuckets, 0, 'dark', false, new THREE.CylinderGeometry(1.65, 1.9, 0.26, 12), [0, 0.13, 0]);
@@ -406,15 +461,16 @@ export function buildTechMesh(kind, mats) {
     }
     g.add(yawHead);
     g.userData.turretYaw = yawHead;
-  } else if (tpl.animParts.length === 1) {
-    const part = tpl.animParts[0];
-    const mesh = new THREE.Mesh(part.geometry, _resolveMaterial(tpl.kind, part.matKey, mats));
-    mesh.position.set(part.pos[0], part.pos[1], part.pos[2]);
-    mesh.rotation.set(part.rot[0], part.rot[1], part.rot[2]);
-    mesh.scale.set(part.scale[0], part.scale[1], part.scale[2]);
-    if (part.layer === 1) mesh.layers.set(1);
-    g.add(mesh);
-    g.userData.spin = mesh;
+  } else if (tpl.animParts.length >= 1) {
+    for (const part of tpl.animParts) {
+      const mesh = new THREE.Mesh(part.geometry, _resolveMaterial(tpl.kind, part.matKey, mats));
+      mesh.position.set(part.pos[0], part.pos[1], part.pos[2]);
+      mesh.rotation.set(part.rot[0], part.rot[1], part.rot[2]);
+      mesh.scale.set(part.scale[0], part.scale[1], part.scale[2]);
+      if (part.layer === 1) mesh.layers.set(1);
+      g.add(mesh);
+      if (!g.userData.spin) g.userData.spin = mesh;
+    }
   }
   return g;
 }
@@ -442,13 +498,34 @@ function makeObstacleFor(kind, mesh) {
   if (kind === 'hab') {
     return { x: 0, z: 0, r: 4.8, y0: -1, y1: 0.35, zone: 'outdoors', surface: 'deck', frame: mesh };
   }
+  if (kind === 'door') {
+    return {
+      x0: -2, x1: 2, z0: -0.22, z1: 0.22, y0: 0, y1: 3.25,
+      zone: 'outdoors', surface: 'hull', frame: mesh,
+      span(lx) {
+        if (Math.abs(lx) < 0.94 && (mesh.userData.doorOpen || 0) > 0.55) {
+          return { y0: 2.52, y1: 3.25 };
+        }
+        return { y0: 0, y1: 3.25 };
+      },
+    };
+  }
+  if (kind === 'teleporter') {
+    return { x: 0, z: 0, r: 2.2, y0: -1, y1: 0.32, zone: 'outdoors', surface: 'deck', frame: mesh };
+  }
   return null;
 }
 
-function storedTech({ kind, pos, yaw = 0 }) {
+function storedTech({ kind, pos, yaw = 0, stored = null }) {
   const out = { kind, x: +pos.x.toFixed(2), z: +pos.z.toFixed(2) };
   if (Number.isFinite(yaw) && Math.abs(yaw) > 0.001) out.yaw = +yaw.toFixed(3);
   if (Number.isFinite(pos.y)) out.y = +pos.y.toFixed(2);
+  if (kind === 'silo' && stored) {
+    const sq = Math.max(0, Math.min(SILO_CAP.quartz, Math.floor(stored.quartz || 0)));
+    const sg = Math.max(0, Math.min(SILO_CAP.sungold, Math.floor(stored.sungold || 0)));
+    if (sq > 0) out.sq = sq;
+    if (sg > 0) out.sg = sg;
+  }
   return out;
 }
 
@@ -716,14 +793,21 @@ export class BaseBuilder {
     return { removed, refunded };
   }
 
-  _buildItem(kind, x, z, y = null, yaw = 0) {
+  _buildItem(kind, x, z, y = null, yaw = 0, extra = null) {
     const groundY = Number.isFinite(y) ? y : this.ground(x, z);
     const pos = new THREE.Vector3(x, groundY, z);
     const mesh = new THREE.Object3D();
     mesh.position.copy(pos);
     mesh.rotation.y = yaw || 0;
+    mesh.userData.doorOpen = 0;
     mesh.updateMatrixWorld(true);
     const obstacle = makeObstacleFor(kind, mesh);
+    const stored = kind === 'silo'
+      ? {
+        quartz: Math.max(0, Math.min(SILO_CAP.quartz, Math.floor(extra?.sq || 0))),
+        sungold: Math.max(0, Math.min(SILO_CAP.sungold, Math.floor(extra?.sg || 0))),
+      }
+      : null;
     return {
       id: `${kind}-${this._nextId++}`,
       kind,
@@ -732,6 +816,9 @@ export class BaseBuilder {
       mesh,
       obstacle,
       powered: false,
+      gridId: 0,
+      doorOpen: 0,
+      stored,
       timer: 0,
       fireCool: 0,
       fullCool: 0,
@@ -743,22 +830,70 @@ export class BaseBuilder {
   _rebuildPowerGrid() {
     this._powerDirty = false;
     const reactors = this.items.filter((i) => i.kind === 'reactor');
-    for (const i of this.items) i.powered = false;
+    const relays = this.items.filter((i) => i.kind === 'relay');
+    for (const i of this.items) {
+      i.powered = false;
+      i.gridId = 0;
+    }
     const attr = this.powerLines.geometry.attributes.position;
     let segs = 0;
     const maxSegs = Math.floor(attr.count / 2);
+    const linkY = (item) => item.pos.y + (item.kind === 'reactor' ? 2.65 : item.kind === 'relay' ? 3.5 : 1.6);
+    const pushLine = (a, b) => {
+      if (segs >= maxSegs) return;
+      const o = segs * 2;
+      attr.setXYZ(o, a.pos.x, linkY(a), a.pos.z);
+      attr.setXYZ(o + 1, b.pos.x, linkY(b), b.pos.z);
+      segs++;
+    };
+
+    // Multi-hop BFS from every Reactor through Power Relay Masts
+    const sources = [];
+    let nextGrid = 1;
+    const visited = new Set();
     for (const r of reactors) {
+      if (visited.has(r)) continue;
+      const gid = nextGrid++;
+      const queue = [r];
+      visited.add(r);
+      r.powered = true;
+      r.gridId = gid;
+      sources.push(r);
+      while (queue.length) {
+        const cur = queue.shift();
+        for (const rel of relays) {
+          if (visited.has(rel)) continue;
+          if (cur.pos.distanceTo(rel.pos) <= POWER_RANGE) {
+            visited.add(rel);
+            rel.powered = true;
+            rel.gridId = gid;
+            sources.push(rel);
+            queue.push(rel);
+            pushLine(cur, rel);
+          }
+        }
+        for (const otherR of reactors) {
+          if (visited.has(otherR)) continue;
+          if (cur.pos.distanceTo(otherR.pos) <= POWER_RANGE) {
+            visited.add(otherR);
+            otherR.powered = true;
+            otherR.gridId = gid;
+            sources.push(otherR);
+            queue.push(otherR);
+            pushLine(cur, otherR);
+          }
+        }
+      }
+    }
+
+    // Power every consumer within POWER_RANGE of any energized Reactor or Relay
+    for (const src of sources) {
       for (const node of this.items) {
         if (!POWERED_KINDS.has(node.kind)) continue;
-        const d = r.pos.distanceTo(node.pos);
-        if (d > POWER_RANGE) continue;
+        if (src.pos.distanceTo(node.pos) > POWER_RANGE) continue;
         node.powered = true;
-        if (segs < maxSegs) {
-          const o = segs * 2;
-          attr.setXYZ(o, r.pos.x, r.pos.y + 2.65, r.pos.z);
-          attr.setXYZ(o + 1, node.pos.x, node.pos.y + 1.6, node.pos.z);
-          segs++;
-        }
+        if (!node.gridId) node.gridId = src.gridId;
+        pushLine(src, node);
       }
     }
     this.powerLines.geometry.setDrawRange(0, segs * 2);
@@ -796,10 +931,15 @@ export class BaseBuilder {
       const y = Number.isFinite(data.y) ? data.y : null;
       const match = remaining.findIndex(({ kind, x, z }) => kind === data.kind && x === data.x && z === data.z);
       if (match !== -1) {
-        next.push(remaining.splice(match, 1)[0].item);
+        const existing = remaining.splice(match, 1)[0].item;
+        if (existing.kind === 'silo' && existing.stored) {
+          existing.stored.quartz = Math.max(0, Math.min(SILO_CAP.quartz, Math.floor(data.sq || 0)));
+          existing.stored.sungold = Math.max(0, Math.min(SILO_CAP.sungold, Math.floor(data.sg || 0)));
+        }
+        next.push(existing);
         continue;
       }
-      next.push(this._buildItem(data.kind, data.x, data.z, y, yaw));
+      next.push(this._buildItem(data.kind, data.x, data.z, y, yaw, data));
     }
     for (const { item } of remaining) {
       this._detachObstacle(item);
@@ -866,7 +1006,7 @@ export class BaseBuilder {
     releaseTechTemplateOwner(this);
   }
 
-  update(dt, t, { visible = true, controls = null, gear = null, rover = null, speeder = null, pack = null, wardens = null, encounters = null, deposits = null, geysers = null, visorScanner = null, stormSurge = false, turretElement = null, onLaunch = null, onHarvest = null, onPackFull = null, onTurretFire = null } = {}) {
+  update(dt, t, { visible = true, controls = null, gear = null, rover = null, speeder = null, pack = null, wardens = null, encounters = null, deposits = null, geysers = null, visorScanner = null, stormSurge = false, turretElement = null, onLaunch = null, onHarvest = null, onPackFull = null, onTurretFire = null, onDoorSlide = null, onSiloFill = null } = {}) {
     this.group.visible = visible;
     if (!visible || dt <= 0) return;
     if (this._powerDirty) this._rebuildPowerGrid();
@@ -888,6 +1028,8 @@ export class BaseBuilder {
           this._scratchScale.set(scale[0], scale[1], scale[2]);
           if (o.kind === 'jumppad') this._scratchPos.y = 0.55 + ((t * 1.1) % 1) * 1.3;
           else if (o.kind === 'reactor') this._scratchEuler.y = t * 1.8;
+          else if (o.kind === 'relay') this._scratchEuler.z = t * (o.powered ? 3.2 : 0.7);
+          else if (o.kind === 'teleporter') this._scratchEuler.z = t * (o.powered ? 2.4 : 1.1);
           else if (o.kind === 'pad') this._scratchScale.setScalar(0.95 + Math.sin(t * 2.5) * 0.05);
           else if (o.kind === 'miner') {
             const ready = (o.timer ?? 0) >= 18;
@@ -899,6 +1041,41 @@ export class BaseBuilder {
           }
           else this._scratchEuler.y = t * 1.4;
           this._scratchQuat.setFromEuler(this._scratchEuler);
+          this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
+          this._worldMat.multiplyMatrices(o.mesh.matrix, this._animMat);
+          const im = pool.animBatches[0].mesh;
+          im.setMatrixAt(o._slot, this._worldMat);
+          im.instanceMatrix.needsUpdate = true;
+        } else if (firstPart.anim === 'doorLeft') {
+          const distToDoor = refPos ? Math.hypot(refPos.x - o.pos.x, refPos.z - o.pos.z) : 99;
+          const wantOpen = distToDoor < 4.6 ? 1 : 0;
+          const wasOpen = o.doorOpen > 0.5;
+          o.doorOpen = Math.max(0, Math.min(1, o.doorOpen + (wantOpen ? 1 : -1) * dt * 4.5));
+          o.mesh.userData.doorOpen = o.doorOpen;
+          const nowOpen = o.doorOpen > 0.5;
+          if (nowOpen !== wasOpen) onDoorSlide?.(o, nowOpen);
+          const slide = o.doorOpen * 0.78;
+          for (const batch of pool.animBatches) {
+            const { pos, rot, scale, anim } = batch.part;
+            const dx = anim === 'doorLeft' ? -slide : slide;
+            this._scratchPos.set(pos[0] + dx, pos[1], pos[2]);
+            this._scratchEuler.set(rot[0], rot[1], rot[2], 'XYZ');
+            this._scratchQuat.setFromEuler(this._scratchEuler);
+            this._scratchScale.set(scale[0], scale[1], scale[2]);
+            this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
+            this._worldMat.multiplyMatrices(o.mesh.matrix, this._animMat);
+            batch.mesh.setMatrixAt(o._slot, this._worldMat);
+            batch.mesh.instanceMatrix.needsUpdate = true;
+          }
+        } else if (firstPart.anim === 'siloFill') {
+          const { pos, rot } = firstPart;
+          const totalCap = SILO_CAP.quartz + SILO_CAP.sungold;
+          const totalNow = (o.stored?.quartz || 0) + (o.stored?.sungold || 0);
+          const ratio = Math.max(0.06, Math.min(1, totalNow / totalCap));
+          this._scratchPos.set(pos[0], pos[1], pos[2]);
+          this._scratchEuler.set(rot[0], t * 0.6, rot[2], 'XYZ');
+          this._scratchQuat.setFromEuler(this._scratchEuler);
+          this._scratchScale.set(1, ratio, 1);
           this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
           this._worldMat.multiplyMatrices(o.mesh.matrix, this._animMat);
           const im = pool.animBatches[0].mesh;
@@ -994,7 +1171,53 @@ export class BaseBuilder {
         continue;
       }
 
-      if (o.kind === 'miner' && o.fullCool > 0) o.fullCool = Math.max(0, o.fullCool - dt);
+      if (o.kind === 'miner') {
+        if (o.fullCool > 0) o.fullCool = Math.max(0, o.fullCool - dt);
+        o.timer = Math.min(18, o.timer + dt * pMul);
+        const playerNear = Boolean(refPos && Math.hypot(refPos.x - o.pos.x, refPos.z - o.pos.z) < 12);
+        if (o.timer >= 18) {
+          const hotspot = hotspotMultiplier(o.pos, { deposits, geysers });
+          const mult = (gear?.skillMods?.yieldMul || 1) * hotspot;
+          const want = Math.round(5 * mult);
+          let harvestedDirect = false;
+          if (playerNear && pack) {
+            const qRoom = typeof pack.room === 'function' ? pack.room('quartz') : want;
+            const gRoom = typeof pack.room === 'function' ? pack.room('sungold') : want;
+            if (qRoom > 0 || gRoom > 0) {
+              const q = pack.add('quartz', want);
+              const g = pack.add('sungold', want);
+              if (q || g) {
+                o.timer = 0;
+                o.fullCool = 0;
+                harvestedDirect = true;
+                onHarvest?.({ quartz: q, sungold: g }, o);
+              }
+            }
+          }
+          if (!harvestedDirect) {
+            // Auto-pipe to a linked Resource Silo on the same power grid or within POWER_RANGE
+            const silo = this._findLinkedSilo(o);
+            if (silo) {
+              const qAdd = Math.min(want, SILO_CAP.quartz - silo.stored.quartz);
+              const gAdd = Math.min(want, SILO_CAP.sungold - silo.stored.sungold);
+              if (qAdd > 0 || gAdd > 0) {
+                silo.stored.quartz += qAdd;
+                silo.stored.sungold += gAdd;
+                o.timer = 0;
+                o.fullCool = 0;
+                this._save();
+                onSiloFill?.({ quartz: qAdd, sungold: gAdd }, silo, o);
+                harvestedDirect = true;
+              }
+            }
+          }
+          if (!harvestedDirect && playerNear && pack && (o.fullCool || 0) <= 0) {
+            o.fullCool = 12;
+            onPackFull?.(o);
+          }
+        }
+        continue;
+      }
       if (!refPos) continue;
       const d = Math.hypot(refPos.x - o.pos.x, refPos.z - o.pos.z);
       const pylonR = 16 * (gear?.skillMods?.pylonRangeMul || 1);
@@ -1012,32 +1235,6 @@ export class BaseBuilder {
       } else if (o.kind === 'pad' && d < 5.0) {
         if (activeVeh) activeVeh.boostFuel = Math.min(1, (activeVeh.boostFuel ?? 1) + dt * 0.85);
         if (controls) controls.jetFuel = Math.min(1, (controls.jetFuel ?? 1) + dt * 0.65);
-      } else if (o.kind === 'miner') {
-        o.timer = Math.min(18, o.timer + dt * pMul);
-        if (o.timer >= 18 && d < 12 && pack) {
-          const hotspot = hotspotMultiplier(o.pos, { deposits, geysers });
-          const mult = (gear?.skillMods?.yieldMul || 1) * hotspot;
-          const want = Math.round(5 * mult);
-          const qRoom = typeof pack.room === 'function' ? pack.room('quartz') : want;
-          const gRoom = typeof pack.room === 'function' ? pack.room('sungold') : want;
-          if (qRoom <= 0 && gRoom <= 0) {
-            if ((o.fullCool || 0) <= 0) {
-              o.fullCool = 12;
-              onPackFull?.(o);
-            }
-          } else {
-            const q = pack.add('quartz', want);
-            const g = pack.add('sungold', want);
-            if (q || g) {
-              o.timer = 0;
-              o.fullCool = 0;
-              onHarvest?.({ quartz: q, sungold: g }, o);
-            } else if ((o.fullCool || 0) <= 0) {
-              o.fullCool = 12;
-              onPackFull?.(o);
-            }
-          }
-        }
       } else if (o.kind === 'jumppad' && this._padCool <= 0) {
         if (controls?.mode === 'walk' && d < 2.1 && Math.abs(refPos.y - o.pos.y) < 1.6) {
           this._padCool = 0.9;
@@ -1073,21 +1270,82 @@ export class BaseBuilder {
     }
   }
 
-  // Player-deployed Outpost Beacons and Hab Domes eligible for Survey Map fast-travel.
+  _findLinkedSilo(miner) {
+    let best = null;
+    let bestD = Infinity;
+    for (const s of this.items) {
+      if (s.kind !== 'silo' || !s.stored) continue;
+      if (s.stored.quartz >= SILO_CAP.quartz && s.stored.sungold >= SILO_CAP.sungold) continue;
+      const sameGrid = miner.gridId > 0 && s.gridId === miner.gridId;
+      const d = miner.pos.distanceTo(s.pos);
+      if (!sameGrid && d > POWER_RANGE) continue;
+      if (d < bestD) { bestD = d; best = s; }
+    }
+    return best;
+  }
+
+  // Player-deployed Outpost Beacons, Hab Domes & Harmonic Warp Gates eligible for Survey Map fast-travel.
   getFastTravelTargets() {
     const out = [];
     for (const o of this.items) {
-      if (!o?.pos || (o.kind !== 'beacon' && o.kind !== 'hab')) continue;
+      if (!o?.pos || (o.kind !== 'beacon' && o.kind !== 'hab' && o.kind !== 'teleporter')) continue;
       out.push({
         id: `base:${o.id}`,
         itemId: o.id,
         kind: o.kind,
-        name: o.kind === 'beacon' ? 'Outpost Beacon' : 'Habitation Dome',
+        name: o.kind === 'beacon' ? 'Outpost Beacon' : o.kind === 'teleporter' ? 'Harmonic Warp Gate' : 'Habitation Dome',
         pos: o.pos,
         powered: Boolean(o.powered),
       });
     }
     return out;
+  }
+
+  // Collect stockpiled Quartz & Sungold from Resource Silos into pack.
+  collectSilos(pack, { nearPos = null, maxDist = Infinity } = {}) {
+    if (!pack) return { quartz: 0, sungold: 0, silos: 0 };
+    let quartz = 0, sungold = 0, silos = 0;
+    let dirty = false;
+    for (const s of this.items) {
+      if (s.kind !== 'silo' || !s.stored) continue;
+      if (nearPos && Math.hypot(s.pos.x - nearPos.x, s.pos.z - nearPos.z) > maxDist) continue;
+      const qGot = s.stored.quartz > 0 ? (pack.add?.('quartz', s.stored.quartz) ?? 0) : 0;
+      const gGot = s.stored.sungold > 0 ? (pack.add?.('sungold', s.stored.sungold) ?? 0) : 0;
+      if (qGot > 0 || gGot > 0) {
+        s.stored.quartz = Math.max(0, s.stored.quartz - qGot);
+        s.stored.sungold = Math.max(0, s.stored.sungold - gGot);
+        quartz += qGot;
+        sungold += gGot;
+        silos++;
+        dirty = true;
+      }
+    }
+    if (dirty) this._save();
+    return { quartz, sungold, silos };
+  }
+
+  nearestSilo(pos, maxDist = 5.5) {
+    if (!pos) return null;
+    let best = null, bestD = maxDist;
+    for (const o of this.items) {
+      if (o?.kind !== 'silo' || !o.pos) continue;
+      const total = (o.stored?.quartz || 0) + (o.stored?.sungold || 0);
+      if (total <= 0) continue;
+      const d = Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
+  }
+
+  nearestTeleporter(pos, maxDist = 5.2) {
+    if (!pos) return null;
+    let best = null, bestD = maxDist;
+    for (const o of this.items) {
+      if (o?.kind !== 'teleporter' || !o.pos) continue;
+      const d = Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
   }
 
   // Nearest deployed Habitation Dome within interactive terminal range.

@@ -234,6 +234,34 @@ export class SpaceMiner {
       }
     }
 
+    const fCore = this.space?.anomaly?.core;
+    if (fCore && fCore.exposed && fCore.alive) {
+      this._v.subVectors(fCore.pos, origin);
+      const dist = this._v.length();
+      if (dist >= 10 && dist <= TARGET_RANGE) {
+        const dot = this._v.dot(forward) / dist;
+        if (dot >= 0.945) {
+          const score = (1 - dot) * 1200 + dist * 0.2 - 36;
+          if (score < bestScore) {
+            bestScore = score;
+            best = {
+              core: fCore,
+              isCore: true,
+              isPod: false,
+              isRaider: false,
+              isCrystal: false,
+              pos: fCore.pos,
+              leadPos: fCore.pos,
+              dist,
+              name: fCore.name,
+              hp: fCore.hp,
+              maxHp: fCore.maxHp,
+            };
+          }
+        }
+      }
+    }
+
     const list = this.space?.asteroids;
     if (!list) return best;
     for (const a of list) {
@@ -350,6 +378,11 @@ export class SpaceMiner {
         }
       }
     }
+    if (deepSpace?.active && deepSpace.anomaly?.core?.exposed && deepSpace.anomaly.core.alive) {
+      if (deepSpace.anomaly.core.pos.distanceTo(origin) <= empRadius) {
+        this._hitFreighterCore(deepSpace.anomaly, 3);
+      }
+    }
 
     const res = { ok: true, pos: origin, affected, shieldsStripped, boltsCleared, minesCleared };
     this.onEvent?.('shipEmp', res);
@@ -382,6 +415,28 @@ export class SpaceMiner {
       },
     });
     return ok;
+  }
+
+  _hitFreighterCore(anomaly, dmg) {
+    if (!anomaly?.core?.exposed || !anomaly.core.alive) return false;
+    return anomaly.hitCore(dmg, {
+      onCoreCrack: (c, info) => {
+        this._spawnShards(c.pos, 0xffe488, 28, true, 1.85);
+        this._spawnRing(c.pos, 32, 0x7ef6ff);
+        this._spawnRing(c.pos, 22, 0xffe488);
+        const yieldMul = this.shipSpec?.mods?.yieldMul ?? 1;
+        const deposited = {};
+        for (const [item, qty] of Object.entries(info.reward || {})) {
+          const scaled = Math.max(1, Math.round(qty * yieldMul));
+          const took = this.pack ? this.pack.add(item, scaled) : scaled;
+          if (took > 0) deposited[item] = took;
+        }
+        const shipCombat = this.combat?.ownerCombat || this.combat;
+        if (shipCombat) shipCombat.shield = shipCombat.maxShield;
+        this.onHarvest?.(deposited, c);
+        this.onEvent?.('freighterCoreCrack', { core: c, spec: info.spec, system: info.system, deposited });
+      },
+    });
   }
 
   // Active Phase-Beam Thermal Vent: pressing R while warm (>=35% heat) or
@@ -723,6 +778,9 @@ export class SpaceMiner {
             } else if (this.target.isPod && this.target.pod?.alive && this.space?.anomaly) {
               this._spawnShards(this._beamEnd, 0xffd266, 6, false, 0.75);
               this._hitFreighterPod(this.space.anomaly, this.target.pod, 0.75 * dmgMul);
+            } else if (this.target.isCore && this.target.core?.exposed && this.target.core?.alive && this.space?.anomaly) {
+              this._spawnShards(this._beamEnd, 0x7ef6ff, 8, false, 0.9);
+              this._hitFreighterCore(this.space.anomaly, 0.9 * dmgMul);
             } else if (this.target.asteroid && !this.target.asteroid.userData.cracked) {
               const a = this.target.asteroid;
               const col = a.userData.ore ? a.userData.ore.color : 0xffe48f;
@@ -841,6 +899,7 @@ export class SpaceMiner {
           );
           const anomaly = this.space?.anomaly;
           const podHit = !hitR && !hitA && anomaly?.pods?.length ? anomaly.rayHitPod(b.pos, b.dir, step, 1.25) : null;
+          const coreHit = !hitR && !hitA && !podHit && anomaly?.core?.exposed ? anomaly.rayHitCore(b.pos, b.dir, step, 1.25) : null;
           if (hitR) {
             b.pos.addScaledVector(b.dir, hitDist);
             b.life = 0;
@@ -858,6 +917,11 @@ export class SpaceMiner {
             b.life = 0;
             this._spawnShards(b.pos, 0xffd266, 8, false, 0.9);
             this._hitFreighterPod(anomaly, podHit.pod, b.dmg ?? 1);
+          } else if (coreHit) {
+            b.pos.addScaledVector(b.dir, coreHit.dist);
+            b.life = 0;
+            this._spawnShards(b.pos, 0x7ef6ff, 10, false, 1.0);
+            this._hitFreighterCore(anomaly, b.dmg ?? 1);
           } else if (hitA) {
             b.pos.addScaledVector(b.dir, hitDist);
             b.life = 0;

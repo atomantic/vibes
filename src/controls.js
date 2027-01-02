@@ -115,6 +115,7 @@ export class Controls {
     this.cyberJumpMul = 1;
     this.cyberSlideMul = 1;
     this.cyberSpeedMul = 1;
+    this.gravityMul = 1;
     this._doubleJumpUsed = false;
     this.skyRail = null;
     this.onRailLaunch = null;
@@ -502,6 +503,7 @@ export class Controls {
     this.cyberJumpMul = 1;
     this.cyberSlideMul = 1;
     this.cyberSpeedMul = 1;
+    this.gravityMul = 1;
     this._doubleJumpUsed = false;
     this.skyRail = null;
     this.onRailLaunch = null;
@@ -1630,7 +1632,7 @@ export class Controls {
           this.vy = Math.max(this.vy - 2.4 * dt, -1.6);
           this.jetting = false;
         } else {
-          if (this.dashTimer <= 0) this.vy -= 13 * dt;
+          if (this.dashTimer <= 0) this.vy -= 13 * (this.gravityMul || 1) * dt;
           this.jetArm -= dt;
           this.jetting = this.jetAllowed && this.jetFuel > 0 && this.jetArm <= 0 && (k.has('Space') || this.touchClimb);
           if (this.jetting) {

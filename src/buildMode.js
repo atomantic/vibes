@@ -8,8 +8,8 @@ import {
 } from './baseBuild.js';
 
 export const BUILD_ORDER = [
-  'foundation', 'wall', 'ramp', 'roof', 'hab',
-  'turret', 'reactor', 'pad',
+  'foundation', 'wall', 'door', 'ramp', 'roof', 'hab',
+  'turret', 'reactor', 'relay', 'silo', 'teleporter', 'pad',
   'pylon', 'miner', 'jumppad', 'beacon',
 ];
 
@@ -157,7 +157,7 @@ export class BuildMode {
   _solveSnap(rawX, rawZ) {
     const items = this.baseBuild?.items || [];
     const foundations = items.filter((i) => i.kind === 'foundation');
-    const walls = items.filter((i) => i.kind === 'wall');
+    const walls = items.filter((i) => i.kind === 'wall' || i.kind === 'door');
     const recipe = TECH_RECIPES[this.kind];
     const snap = recipe?.snap || 'center';
     let x = rawX;
@@ -203,18 +203,19 @@ export class BuildMode {
             bestDist = d;
             x = sx;
             z = sz;
-            y = this.kind === 'wall' ? f.pos.y + 1.4 : f.pos.y;
+            y = (this.kind === 'wall' || this.kind === 'door') ? f.pos.y + 1.4 : f.pos.y;
             yaw = edgeYaw;
             snapped = true;
           }
         }
       }
-      // Wall-to-wall side snapping & multi-story wall stacking
-      if (this.kind === 'wall' && walls.length) {
+      // Wall/door-to-wall side snapping & multi-story wall stacking
+      if ((this.kind === 'wall' || this.kind === 'door') && walls.length) {
         for (const w of walls) {
           const wy = w.yaw || 0;
           const c = Math.cos(wy), s = Math.sin(wy);
-          for (const [ox, oz, dy] of [[4, 0, 0], [-4, 0, 0], [0, 0, 3.2]]) {
+          const offsets = this.kind === 'door' ? [[4, 0, 0], [-4, 0, 0]] : [[4, 0, 0], [-4, 0, 0], [0, 0, 3.2]];
+          for (const [ox, oz, dy] of offsets) {
             const sx = w.pos.x + ox * c - oz * s;
             const sz = w.pos.z + ox * s + oz * c;
             const d = Math.hypot(rawX - sx, rawZ - sz);
@@ -303,24 +304,30 @@ export class BuildMode {
     if (!this.previewLinks) return;
     const items = this.baseBuild?.items || [];
     const isReactor = this.kind === 'reactor';
+    const isRelay = this.kind === 'relay';
     const needsPower = POWERED_KINDS.has(this.kind);
-    if (!isReactor && !needsPower) {
+    if (!isReactor && !isRelay && !needsPower) {
       this.previewLinks.geometry.setDrawRange(0, 0);
       return;
     }
     const attr = this.previewLinks.geometry.attributes.position;
     const maxSegs = Math.floor(attr.count / 2);
     let segs = 0;
-    const gy = this.targetPos.y + (isReactor ? 2.65 : 1.6);
+    const gy = this.targetPos.y + (isReactor ? 2.65 : isRelay ? 3.5 : 1.6);
     for (const item of items) {
-      const connects = isReactor ? POWERED_KINDS.has(item.kind) : item.kind === 'reactor';
+      const connects = isReactor
+        ? (POWERED_KINDS.has(item.kind) || item.kind === 'relay' || item.kind === 'reactor')
+        : isRelay
+          ? (item.kind === 'reactor' || item.kind === 'relay' || POWERED_KINDS.has(item.kind))
+          : (item.kind === 'reactor' || (item.kind === 'relay' && item.powered));
       if (!connects) continue;
       if (this.targetPos.distanceTo(item.pos) > POWER_RANGE) continue;
       this.powerLinks++;
       if (segs < maxSegs) {
         const o = segs * 2;
+        const iy = item.pos.y + (item.kind === 'reactor' ? 2.65 : item.kind === 'relay' ? 3.5 : 1.6);
         attr.setXYZ(o, this.targetPos.x, gy, this.targetPos.z);
-        attr.setXYZ(o + 1, item.pos.x, item.pos.y + (item.kind === 'reactor' ? 2.65 : 1.6), item.pos.z);
+        attr.setXYZ(o + 1, item.pos.x, iy, item.pos.z);
         segs++;
       }
     }

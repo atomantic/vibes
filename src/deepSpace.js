@@ -641,12 +641,12 @@ export class DeepSpace {
     }
   }
 
-  update(dt, t, eye, ship, { shuttle = null, camera = null, onRingPass = null, onJellyAttune = null, onWormholeSlingshot = null, onSlipstreamRing = null } = {}) {
+  update(dt, t, eye, ship, { shuttle = null, camera = null, onRingPass = null, onJellyAttune = null, onWormholeSlingshot = null, onSlipstreamRing = null, onBeaconClaim = null } = {}) {
     if (!this.active) return 0;
     this.sky.update(t, eye);
     this.moveRelic(dt, t, this.surveyed);
     if (this.anomaly?.active) {
-      this.anomaly.update(dt, t, ship, { onJellyAttune, onWormholeSlingshot, onSlipstreamRing });
+      this.anomaly.update(dt, t, ship, { onJellyAttune, onWormholeSlingshot, onSlipstreamRing, onBeaconClaim });
     }
     for (const body of this.asteroids) {
       const v = body.userData.spin;

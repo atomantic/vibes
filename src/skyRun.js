@@ -236,6 +236,14 @@ const TWIST_UI = {
         setGaugeText(value, tag, cache);
         setGaugeTransform(icon, `scale(${(1 + r.resonance * 0.25).toFixed(2)})`, cache);
       } } },
+  aperture: { startCue: 'skyApertureStart', cues: { perfect: cue('LOCK', 'skyApertureLock') },
+    gauge: { icon: '◈', label: 'APERTURE', bg: '#1d1328cc', accent: '#ffca68', labelColor: '#fff1cc', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.apertureOpen || 1) * 100);
+        const tag = r.aperturePinched > 0 ? `PINCH ${pct}%` : r.apertureLock > 0.08 ? `LOCK ${pct}%` : `IRIS ${pct}%`;
+        setGaugeText(value, tag, cache);
+        setGaugeTransform(icon, `rotate(${Math.round((r.apertureLock || 0) * 45)}deg) scale(${(0.84 + (r.apertureOpen || 1) * 0.26).toFixed(2)})`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2252,6 +2260,47 @@ const SILHOUETTES = {
     }
     drawFloorStreaks(c, 18, 3, pal.streak, pal.crystal, 2, () => [r.range(4, 14), 1.2]);
   },
+  prisms(c) {
+    const { ctx, r, pal, h, side, ground, fill } = c;
+    for (let i = 0; i < 10; i++) {
+      const x = side(), top = r.range(h * .14, h * .52), s = r.range(7, 15);
+      fill(pal.rock, () => ctx.rect(x - 2.2, top, 4.4, ground - top));
+      fill(pal.crystal, () => { ctx.moveTo(x - s, top + 4); ctx.lineTo(x + s, top - 3); ctx.lineTo(x + s, top - 1); ctx.lineTo(x - s, top + 6); });
+      fill(pal.cap, () => { ctx.moveTo(x, top - 7); ctx.lineTo(x + 3.2, top - 3.8); ctx.lineTo(x, top - .6); ctx.lineTo(x - 3.2, top - 3.8); });
+    }
+    drawFloorStreaks(c, 18, 3, pal.streak, pal.crystal, 2, () => [r.range(5, 14), 1.3]);
+  },
+  aethers(c) {
+    const { ctx, r, pal, h, side, fill } = c;
+    for (let i = 0; i < 11; i++) {
+      const x = side(), y = r.range(h * .12, h * .58), s = r.range(8, 17);
+      fill(pal.rock, () => { ctx.moveTo(x - s, y); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s * 1.15); });
+      fill(pal.cap, () => ctx.rect(x - s, y - 2, s * 2, 2.6));
+      fill(pal.crystal, () => ctx.rect(x - 1.1, y + s * 1.15, 2.2, r.range(8, 18)));
+    }
+    drawFloorStreaks(c, 18, 3, pal.crystal, pal.light, 2, () => [1.5, r.range(5, 12)]);
+  },
+  apertures(c) {
+    const { ctx, r, pal, h, side, ground, fill } = c;
+    for (let i = 0; i < 10; i++) {
+      const x = side(), top = r.range(h * .14, h * .52), rad = r.range(5.5, 10.5);
+      fill(pal.rock, () => ctx.rect(x - 2.0, top + rad, 4.0, ground - (top + rad)));
+      ctx.strokeStyle = hex(i % 2 ? pal.cap : pal.crystal);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(x, top, rad, 0, tau);
+      ctx.stroke();
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * tau + i * .35;
+        ctx.beginPath();
+        ctx.moveTo(x + Math.cos(a) * rad * .42, top + Math.sin(a) * rad * .42);
+        ctx.lineTo(x + Math.cos(a + .5) * rad, top + Math.sin(a + .5) * rad);
+        ctx.stroke();
+      }
+      fill(pal.light, () => ctx.arc(x, top, 2.1, 0, tau));
+    }
+    drawFloorStreaks(c, 18, 3, pal.streak, pal.cap, 2, () => [r.range(4, 13), 1.3]);
+  },
   canyon(c) {
     const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
@@ -2779,6 +2828,38 @@ const TRACES = {
       ctx.lineTo(px, py - 6.8);
       ctx.lineTo(px + 2.6, py - 3.8);
       ctx.stroke();
+    }
+  },
+  resonance({ ctx, pal, pts }) {
+    // Harmonic chord waves expanding off every 3rd gate
+    ctx.lineWidth = 1.3;
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const chord = i % 3 === 0;
+      ctx.strokeStyle = hex(chord ? pal.cap : pal.crystal) + (chord ? 'cc' : '77');
+      ctx.beginPath();
+      ctx.arc(px, py, chord ? 4.8 : 2.6, 0, tau);
+      ctx.stroke();
+    }
+  },
+  aperture({ ctx, pal, pts }) {
+    // Concentric astrolabe iris shutters pulsing around each gate along the line
+    ctx.lineWidth = 1.25;
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const wide = i % 2 === 1;
+      const rOuter = wide ? 4.6 : 3.2;
+      ctx.strokeStyle = hex(wide ? pal.cap : pal.crystal) + 'aa';
+      ctx.beginPath();
+      ctx.arc(px, py, rOuter, 0, tau);
+      ctx.stroke();
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * tau + .4;
+        ctx.beginPath();
+        ctx.moveTo(px + Math.cos(a) * (rOuter - 1.5), py + Math.sin(a) * (rOuter - 1.5));
+        ctx.lineTo(px + Math.cos(a + .55) * rOuter, py + Math.sin(a + .55) * rOuter);
+        ctx.stroke();
+      }
     }
   },
   surge({ ctx, pal, w, h, pts, scale, course, at, cx, cy }) {

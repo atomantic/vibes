@@ -125,6 +125,9 @@ export const TWISTS = {
   resonance: { name: 'Resonance', kit: 'resonators', weight: .35, group: 'pace',
     tip: 'Clean gates pulse pace & crisp stick; 3-chain chord boosts.',
     blurb: 'Every clean gate strikes a decaying harmonic tempo pulse (+28% peak pace & sharper stick); every 3rd consecutive ring fires a Choir Chord (+0.25 boost & +14% wider ring), while a miss briefly damps speed.' },
+  aperture: { name: 'Aperture', kit: 'apertures', weight: .35, group: 'gate',
+    tip: 'Irises breathe; boost or bullseye locks the next gate wide.',
+    blurb: 'Mechanical astrolabe irises breathe open and shut around every gate — boosting or threading a bullseye locks the next aperture wide open (+22% ring & +10% focus pace), while a miss snaps it tight.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1985,7 +1988,33 @@ export const COURSES = [
     [12,1], [7,-4], [-2,-5], [-9,-1], [-4,3], [0,1],
   ],
   look: { tint: 'hue-rotate(-28deg) saturate(1.26) brightness(1.02)', fog: 0x4b3b75, canyon: { rock: 0x342856, cap: 0xffd27a, dark: 0x18122b, light: 0xfff0c8, crystal: 0x7fffe0, water: 0x261d42, streak: 0x9ef6ff } } },
+  // Solstice Crown: rare Easy-tier gate-group run (60 m/s, 10.8 m wide irises,
+  // 108 m spacing) featuring the Aperture twist — breathing mechanical irises
+  // lock wide open (+22% ring & +10% focus pace) when boosted or centered cleanly.
+  { name: 'Solstice Crown', twist: 'aperture', speed: 60, radius: 10.8, spacing: 108, medals: targets(22.0, 29.5, 35.5), points: [
+    [0,0],
+    [7,2.4], [12,5.2], [5,7.0], [-4,5.4], [-11.5,2.2], [-12,-2.6],
+    [-5,-5.2], [3.5,-4.0], [11.5,-0.4], [10.5,4.8], [2,7.2], [-7.5,5.0],
+    [-12,0.2], [-7.5,-4.6], [1.5,-5.2], [9.5,-1.8], [5.5,3.0], [0,1.2],
+  ],
+  look: { tint: 'hue-rotate(14deg) saturate(1.24) brightness(1.02) contrast(1.06)', fog: 0x3a2638, canyon: { rock: 0x2e2136, cap: 0xffca68, dark: 0x160f1c, light: 0xfff1cc, crystal: 0x7fffe0, water: 0x22172c, streak: 0xffd98a } } },
 ];
+
+// Aperture: breathing astrolabe irises around every gate. Boosting or clean
+// bullseyes lock the next iris wide open (+22% radius & +10% pace); a miss
+// snaps the next iris tight (68% radius) until cleared.
+export const APERTURE = {
+  minScale: 0.62, maxScale: 1.08, lockScale: 1.22, missScale: 0.68,
+  freq: 1.65, paceBonus: 0.10, lockDecay: 0.24, boostRise: 0.78,
+};
+export const apertureRideAt = (lock) => 1 + APERTURE.paceBonus * clamp(lock, 0, 1);
+export const apertureRadius = (course, gate, t, lock = 0, pinched = 0) => {
+  if (pinched > 0) return course.radius * APERTURE.missScale;
+  if (lock > 0.05) return course.radius * (1.02 + (APERTURE.lockScale - 1.02) * clamp(lock, 0, 1));
+  const mid = (APERTURE.minScale + APERTURE.maxScale) * 0.5;
+  const amp = (APERTURE.maxScale - APERTURE.minScale) * 0.5;
+  return course.radius * (mid + amp * Math.sin(t * APERTURE.freq + (gate?.phase ?? 0)));
+};
 
 // Slipstream: hugging the upcoming gate's centerline builds a wake (0..1) that
 // accelerates cruise pace and gently trickles boost fuel; drifting wide bleeds
@@ -2313,6 +2342,27 @@ const TWIST_BEHAVIOR = {
       f.resonanceBroke = RESONANCE.missHold;
     },
   },
+  // Aperture: mechanical astrolabe irises breathe with time; boosting or clean
+  // passes lock the next aperture wide open (+22% ring & +10% pace), while a
+  // miss snaps it tight until a clean gate restores focus.
+  aperture: {
+    tick(f, dt) {
+      if (f.boosting) f.apertureLock = clamp(f.apertureLock + APERTURE.boostRise * dt, 0, 1);
+      else if (f.apertureLock > 0) f.apertureLock = Math.max(0, f.apertureLock - APERTURE.lockDecay * dt);
+      const gate = f.gates[f.next] ?? f.gates.at(-1);
+      f.apertureOpen = apertureRadius(f.course, gate, f.elapsed, f.apertureLock, f.aperturePinched) / f.course.radius;
+    },
+    ride: f => apertureRideAt(f.apertureLock),
+    liveRadius: (f, gate, t) => apertureRadius(f.course, gate, t, f.apertureLock, f.aperturePinched),
+    onPass(f, perfect) {
+      f.aperturePinched = 0;
+      f.apertureLock = clamp(f.apertureLock + (perfect ? 0.85 : 0.42), 0, 1);
+    },
+    onMiss(f) {
+      f.apertureLock = 0;
+      f.aperturePinched = 1;
+    },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2343,6 +2393,9 @@ export class Flight {
     this.resonanceBroke = 0;
     this.resonanceChord = false;
     this.chords = 0;
+    this.apertureLock = 0;
+    this.aperturePinched = 0;
+    this.apertureOpen = 1;
     this.speed = this.course.speed;
     this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = 0;
     this.missed = [];

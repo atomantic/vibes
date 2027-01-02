@@ -182,7 +182,7 @@ const makeDummyMats = () => {
   assert.equal(SKY_ISLAND_SITES.length, 3, '3 Floating Harmonic Aether Sky-Islands defined');
   assert.equal(SKY_ISLAND_EXCLUSIONS.length, 3);
   assert.ok(FRONTIER_EXCLUSIONS.length >= 16, 'Sky-Island exclusions registered in FRONTIER_EXCLUSIONS');
-  assert.equal(TROPHY_SPECS.length, 11, '11 Expedition Relics including Aether Crown & Choir Key');
+  assert.equal(TROPHY_SPECS.length, 12, '12 Expedition Relics including Aether Crown, Choir Key & Glimmer Crest');
 
   const scene = new THREE.Scene();
   const skyIslands = new SkyIslandNetwork(scene, { mats: makeDummyMats(), ground: () => 2 });

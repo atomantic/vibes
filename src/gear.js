@@ -14,6 +14,7 @@ import { FrameRack } from './frameRack.js';
 import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods, suitVitals, suitSystems } from './skills.js';
 import { computeCyberwareMods } from './cyberware.js';
+import { computeRelicMods } from './relics.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { WARDEN_CORE_CRIT_MULT, WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
 
@@ -529,8 +530,9 @@ export class Gear {
     this.lanceUpgraded = pack.built('lance');
     this.hookRange = systems.hookRange;
     this.cyberMods = computeCyberwareMods(pack.codex);
+    this.relicMods = computeRelicMods(pack.codex);
     this.vitals = suitVitals(pack.built('weave'), sk);
-    const { max } = this.vitals;
+    const max = this.vitals.max + (this.relicMods?.shieldBonus || 0);
     if (max !== this.shieldMax) {
       // Free skill refunds must round-trip without healing. Keep fractional
       // charge across a respec, but still fill the new tanks on crafting Weave.
@@ -677,7 +679,7 @@ export class Gear {
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
     const el = spec.element === 'frame' ? (this.frame?.element || 'solar') : spec.element;
-    const cdMul = this.cyberMods?.ordnanceCdMul ?? 1;
+    const cdMul = (this.cyberMods?.ordnanceCdMul ?? 1) * (this.relicMods?.ordnanceCdMul ?? 1);
     const cd = (spec.cooldown || 7.0) * cdMul;
     this.grenadeCool = cd;
     this.grenadeCoolMax = cd;
@@ -709,14 +711,19 @@ export class Gear {
   }
 
   _blastArea(pos, radius, baseDmg, el, { label = null, crackDeposits = true } = {}) {
+    const effRadius = radius * (this.relicMods?.blastRadiusMul ?? 1);
+    const effDmg = Math.round(baseDmg * (this.relicMods?.ordnanceDmgMul ?? 1) * (this.opMutators?.outgoingMul ?? 1));
     let hits = 0;
+    if (this.dispatchProps?.damageJammersInRadius) {
+      hits += this.dispatchProps.damageJammersInRadius(pos, effRadius, effDmg);
+    }
     if (this.wardens?.members) {
       for (const w of this.wardens.members) {
         if (w.dead) continue;
         const d = w.pos.distanceTo(pos);
-        if (d > radius) continue;
-        const falloff = 1 - 0.3 * (d / radius);
-        let dmg = Math.round(baseDmg * falloff);
+        if (d > effRadius) continue;
+        const falloff = 1 - 0.3 * (d / effRadius);
+        let dmg = Math.round(effDmg * falloff);
         const reaction = detectElementalReaction(el, w);
         if (el === 'cryo') {
           w.cryoT = Math.max(w.cryoT || 0, 4.5);
@@ -1474,14 +1481,20 @@ export class Gear {
     this.on?.reaction?.(reaction);
     if (this.frame?.foundry === 'CHOIR RELIQUARY') {
       this.breachDeck?.addRam?.(8);
-      this.actionSkills?.addCharge?.(8);
+      this.actionSkills?.addCharge?.(8 * (this.relicMods?.skillChargeMul ?? 1));
     }
-    const oc = this.overclockMul;
+    if (this.relicMods?.choirReactionRefund) {
+      this.breachDeck?.addRam?.(15);
+      this.actionSkills?.addCharge?.(14 * (this.relicMods?.skillChargeMul ?? 1));
+    }
+    const reactMul = (this.relicMods?.reactionDmgMul ?? 1) * (this.opMutators?.reactionDmgMul ?? 1);
+    const reactRadMul = this.opMutators?.reactionRadMul ?? 1;
+    const oc = this.overclockMul * reactMul;
     if (reaction === 'thermal') {
       if (primaryTarget) { primaryTarget.cryoT = 0; primaryTarget.burnT = 0; }
       const burstDmg = Math.max(12, Math.round(baseDmg * 0.65 * oc));
       const splashDmg = Math.round(34 * oc);
-      const radius = 7.5;
+      const radius = 7.5 * reactRadMul;
       let hits = 0;
       if (primaryTarget && !primaryTarget.dead) {
         if (isRaider) this.encounters?.damage?.(primaryTarget, burstDmg, { element: null });
@@ -2191,7 +2204,8 @@ export class Gear {
     if (this.camoTimer > 0) this.camoTimer = Math.max(0, this.camoTimer - dt);
     if (this._dischargeCool > 0) this._dischargeCool = Math.max(0, this._dischargeCool - dt);
     const camoRegen = this.camoTimer > 0 ? (this.cyberMods?.shieldRegenMul ?? 1) : 1;
-    if (this.sinceHit > this.vitals.delay) this.shield = Math.min(this.shieldMax, this.shield + dt * this.vitals.regen * camoRegen);
+    const relicRegen = (this.relicMods?.shieldRegenMul ?? 1) * (this.companionLuck ? 1.15 : 1);
+    if (this.sinceHit > this.vitals.delay) this.shield = Math.min(this.shieldMax, this.shield + dt * this.vitals.regen * camoRegen * relicRegen);
     if (this._shieldWasLow && this.shield >= this.shieldMax - 0.01) {
       this._shieldWasLow = false;
       if (allowed && !paused) this.sound?.play?.('shieldReady', { gain: 0.52 });
@@ -2608,7 +2622,8 @@ export class Gear {
   // so the fraction of a unit carries over to the next one.
   bankOre(item, got) {
     const carry = (this._yieldCarry ??= {});
-    const due = (carry[item] ?? 0) + got * ((this.skillMods?.yieldMul ?? 1) - 1);
+    const totalYieldMul = (this.skillMods?.yieldMul ?? 1) * (this.relicMods?.yieldMul ?? 1) * (this.companionLuck ? 1.25 : 1);
+    const due = (carry[item] ?? 0) + got * (totalYieldMul - 1);
     const bonus = Math.floor(due + 1e-9);
     carry[item] = due - bonus;
     return this._gain(item, got + bonus);
@@ -2819,12 +2834,16 @@ export class Gear {
     const el = shot.frame.element || 'solar';
     const flowBonus = boltFlow(this.controls, crit);
     const baseCrit = coreCrit ? WARDEN_CORE_CRIT_MULT : WARDEN_CRIT_MULT;
-    const cyberCrit = this.cyberMods?.critBonus ?? 0;
+    const airborne = Boolean(this.controls && (!this.controls.grounded || this.controls.skyRail));
+    const cyberCrit = (this.cyberMods?.critBonus ?? 0) + (this.relicMods?.critBonus ?? 0) + (airborne ? (this.opMutators?.airCritBonus ?? 0) : 0);
     const deadeyeBonus = this._foundryCritBonus(shot, warden, crit);
     const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0);
     const reaction = detectElementalReaction(el, warden);
     const wasChilled = (warden.cryoT || 0) > 0;
-    let extraMul = this._solarisMeltMul(shot, warden) * this._foundryThermalMul(shot);
+    let extraMul = this._solarisMeltMul(shot, warden) * this._foundryThermalMul(shot)
+      * (this.relicMods?.weaponDmgMul ?? 1)
+      * (airborne ? (this.relicMods?.airDmgMul ?? 1) : 1)
+      * (this.opMutators?.outgoingMul ?? 1);
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
     let cryoShatter = false;
     const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
@@ -2834,14 +2853,16 @@ export class Gear {
       cryoShatter = true;
     }
     const vulnMul = (warden.breachVulnT || 0) > 0 ? 1.35 : 1;
+    const wasAliveW = !warden.dead;
     const dmg = Math.round(shot.damage * (crit ? critMult : 1) * flowBonus * extraMul * vulnMul);
     this.wardens.damage(warden, dmg, { crit, dir, point: this._at });
     this._aimT = 0;
     this.impact(this._at, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
     this._burst(this._at, coreCrit ? COLORS.beryl : crit ? COLORS.sungold : COLORS.core, coreCrit ? 14 : crit ? 10 : 6);
     this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera, target: warden });
-    this.on?.combatCharge?.(crit ? 10 : 4);
+    this.on?.combatCharge?.(Math.round((crit ? 10 : 4) * (this.relicMods?.skillChargeMul ?? 1)));
     this._applyFoundryOnHit(shot, crit);
+    this._applyRelicCombatPassives({ crit, killed: wasAliveW && Boolean(warden.dead), pos: warden.pos });
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
       if (crit) {
@@ -2951,11 +2972,16 @@ export class Gear {
     const wasChilled = (foe.cryoT || 0) > 0;
     const reaction = detectElementalReaction(el, foe);
     const glacierShatter = shot.frame.id === 'glacier' && wasChilled && !reaction;
-    const cyberCrit = this.cyberMods?.critBonus ?? 0;
+    const airborne = Boolean(this.controls && (!this.controls.grounded || this.controls.skyRail));
+    const cyberCrit = (this.cyberMods?.critBonus ?? 0) + (this.relicMods?.critBonus ?? 0) + (airborne ? (this.opMutators?.airCritBonus ?? 0) : 0);
     const deadeyeBonus = this._foundryCritBonus(shot, foe, crit);
     const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + cyberCrit + deadeyeBonus + this._taggedCritBonus(foe)) : 1;
     const vulnMul = (foe.breachVulnT || 0) > 0 ? 1.35 : 1;
-    const meltMul = this._solarisMeltMul(shot, foe) * this._foundryThermalMul(shot);
+    const meltMul = this._solarisMeltMul(shot, foe) * this._foundryThermalMul(shot)
+      * (this.relicMods?.weaponDmgMul ?? 1)
+      * (airborne ? (this.relicMods?.airDmgMul ?? 1) : 1)
+      * (this.opMutators?.outgoingMul ?? 1);
+    const wasAliveR = !foe.dead;
     const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul * meltMul * (glacierShatter ? 1.5 : 1);
     if (glacierShatter) foe.cryoT = 0;
     const applyEl = (reaction === 'thermal' || reaction === 'singularity' || reaction === 'fracture' || reaction === 'plasmaArc') ? null : el;
@@ -2964,6 +2990,7 @@ export class Gear {
     this.impact(hitPos, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
     this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: hitPos, camera: this.camera, target: foe });
     this._applyFoundryOnHit(shot, crit);
+    this._applyRelicCombatPassives({ crit, killed: wasAliveR && Boolean(foe.dead), pos: foe.pos });
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
       if (crit) {
@@ -3054,10 +3081,23 @@ export class Gear {
     const opHit = this.operationArena?.hit?.(b.pos, b.dir, opLimit) || null;
     const vaultLimit = opHit ? opHit.t : opLimit;
     const vaultHit = this.choirVaults?.hitPylonRay?.(b.pos, b.dir, vaultLimit) || null;
-    if (vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    const jamLimit = vaultHit ? vaultHit.t : vaultLimit;
+    const jamHit = this.dispatchProps?.hit?.(b.pos, b.dir, jamLimit) || null;
+    if (jamHit || vaultHit || opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, jamHit?.dist ?? vaultHit?.t ?? opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
-    if (vaultHit) {
+    if (jamHit?.target) {
+      b.pos.addScaledVector(b.dir, jamHit.dist);
+      const dmg = Math.round(shot.damage * (jamHit.crit ? 1.5 : 1));
+      const res = this.dispatchProps.damageJammer(jamHit.target, dmg);
+      this.impact(b.pos, b.dir, shot.frame.id, null, jamHit.crit ? 'critical' : 'armor', 0.9);
+      this.hud?.damagePop?.(dmg, { crit: Boolean(jamHit.crit), element: shot.frame.element || 'solar', worldPos: b.pos, camera: this.camera });
+      if (!shot.hit) {
+        shot.hit = true;
+        this.sound.play(res?.destroyed ? 'dispatchJammer' : (jamHit.crit ? 'boltCrit' : 'boltHit'), { gain: 0.88 });
+        this.hud?.hitMark?.(Boolean(jamHit.crit || res?.destroyed));
+      }
+    } else if (vaultHit) {
       b.pos.addScaledVector(b.dir, vaultHit.t);
       const el = shot.frame.element || 'solar';
       const res = this.choirVaults.damagePylon(vaultHit.vault, vaultHit.pylon, shot.damage, { element: el });
@@ -3519,9 +3559,31 @@ export class Gear {
     return false;
   }
 
+  _applyRelicCombatPassives({ crit = false, killed = false, pos = null } = {}) {
+    const rm = this.relicMods;
+    if (!rm) return;
+    if (crit && rm.solarisNovaOn4thCrit && pos) {
+      this._solarisCritCounter = (this._solarisCritCounter || 0) + 1;
+      if (this._solarisCritCounter >= 4) {
+        this._solarisCritCounter = 0;
+        this._blastArea(pos, 10, 55, 'solar', { label: 'SOLARIS 3PC NOVA', crackDeposits: false });
+        this.on?.style?.('SOLARIS NOVA', '3PC SET · 4TH CRIT DETONATION', 'amber');
+      }
+    }
+    if (killed && rm.aetherAirKillRefill && this.controls) {
+      const mobile = !this.controls.grounded || this.controls.sliding || Boolean(this.controls.skyRail);
+      if (mobile) {
+        this.shield = Math.min(this.shieldMax, this.shield + 28);
+        this.controls.dashCharges = Math.min(this.controls.dashMax ?? 2, (this.controls.dashCharges ?? 0) + 1);
+        this.on?.style?.('AETHER STRIDER', '3PC SET · +28 SHIELD · +1 DASH', 'cyan');
+      }
+    }
+  }
+
   hurt(n) {
     const wasPositive = this.shield > 0;
-    this.shield -= n;
+    const scaled = n * (this.opMutators?.incomingMul ?? 1);
+    this.shield -= scaled;
     this.sinceHit = 0;
     this.sound.play('shieldHit', { gain: 0.9 });
     this.on?.haptic?.(0.7, 0.5, 160);

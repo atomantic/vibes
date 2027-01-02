@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, AETHER, aetherWindAt, aetherRideAt, aetherRadius, parseBest } from '../src/flight.js';
+import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, AETHER, aetherWindAt, aetherRideAt, aetherRadius, APERTURE, apertureRadius, apertureRideAt, parseBest } from '../src/flight.js';
 
 assert.equal(COURSE_LOOK.length, COURSES.length, 'one sky palette per course');
 for (const [i, course] of COURSES.entries()) {
@@ -79,7 +79,7 @@ for (const [i, course] of COURSES.entries()) {
   // A surge, heat, crescendo, stall, knot or spark course's cruise speed
   // varies under the kite, so neither its closed-form finish time nor its
   // projected finish time has a constant-speed closed form.
-  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether' || course.twist === 'resonance';
+  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether' || course.twist === 'resonance' || course.twist === 'aperture';
   for (let tick = 0; tick < 6000 && !slow.finished; tick++) {
     if (slow.step(dt, 0, 0, false) && !surge) {
       // A ledger course refunds seconds off the clock, so its closed form
@@ -99,7 +99,7 @@ for (const [i, course] of COURSES.entries()) {
   // traveling wave, so the idle miss list is not closed-form for it either.
   // Bloom opens the judged window as the streak builds, so the closed form
   // is wrong for it too.
-  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity', 'gravity', 'aether', 'resonance'].includes(course.twist)) {
+  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity', 'gravity', 'aether', 'resonance', 'aperture'].includes(course.twist)) {
     assert.deepEqual(slow.missed, course.points.flatMap(([x,y], j) => Math.hypot(x,y) > course.radius ? [j + 1] : []));
   }
   assert.equal(flightMedal(course, slow.time), null);
@@ -1275,6 +1275,26 @@ assert.equal(new Flight(0).wind.x, 0);
   const r = new Flight(idx);
   for (let i = 0; i < 90; i++) r.step(dt, 0, 0.4, false);
   assert.ok(r.aether > 0.3 && r.ride > 1 && r.wind.y > 0, 'soaring high builds Aether Glide');
+}
+
+// Aperture: breathing astrolabe irises lock wide open (+22% ring & +10% pace) on boost/clean pass, pinch tight on miss.
+{
+  const idx = byTwist('aperture');
+  assert.ok(idx >= 0, 'an aperture course exists');
+  const course = COURSES[idx];
+  assert.equal(courseDifficulty(course).tier, 0, 'Solstice Crown is rare Easy tier');
+  assert.equal(apertureRideAt(0), 1);
+  assert.ok(Math.abs(apertureRideAt(1) - (1 + APERTURE.paceBonus)) < 1e-9);
+  const lockedR = apertureRadius(course, { phase: 0 }, 0, 1, 0);
+  const pinchedR = apertureRadius(course, { phase: 0 }, 0, 0, 1);
+  assert.ok(lockedR > course.radius * 1.18, 'full aperture lock widens ring up to +22%');
+  assert.ok(pinchedR < course.radius * 0.72, 'miss pinch tightens next ring to 68%');
+  const r = new Flight(idx);
+  for (let i = 0; i < 40; i++) r.step(dt, 0, 0, true);
+  assert.ok(r.apertureLock > 0.2 && r.ride > 1, 'boosting locks aperture wide and raises pace');
+  const rMiss = new Flight(idx);
+  while (rMiss.next < 2 && !rMiss.finished) rMiss.step(dt, 1, 1, false);
+  assert.ok(rMiss.missed.length > 0 && rMiss.aperturePinched === 1, 'missing a gate pinches the aperture tight');
 }
 
 // Stored personal bests: only well-formed records survive a read.

@@ -859,6 +859,27 @@ const KITS = {
       b.box(w * .55, w * .55, w * .55, m.light, x - side * w * .18, top + w * 2.35, z, { rotY: i * .6, ink: false });
     });
   },
+  // Aperture: monumental brass-and-obsidian Moebius astrolabe iris frames
+  // flanking the canyon with counter-angled shutter vanes framing floating cores.
+  apertures(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 50], w: [2.0, 3.3], streak: SWAY,
+      floor: { n: 155, piece: drip(b, r, m, { w: [.44, .92], tip: [1.3, 3.6], dot: [.52, .28] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      b.cyl(w * .62, w * .95, w * 1.9, 6, m.dark, x, top - w * .65, z, { ink: false });
+      // Six angled shutter iris blades arrayed around a suspended astrolabe focus
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2 + i * .35;
+        const bx = Math.cos(ang) * w * 1.25;
+        const by = Math.sin(ang) * w * 1.25;
+        b.box(w * 1.15, .42, .48, k % 2 ? m.cap : m.crystal,
+          x - side * w * .2 + bx * .5, top + w * 1.55 + by * .5, z,
+          { rotZ: ang + .55, ink: false });
+      }
+      b.cyl(.38, .38, .7, 8, m.light, x - side * w * .2, top + w * 1.55, z, { rotX: Math.PI / 2, ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.

@@ -4024,6 +4024,25 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   background: rgba(25, 19, 44, 0.75); color: var(--text); font: 700 0.7rem/1 var(--font-mono);
   letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
 }
+.ops-mutator-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 12px; padding: 8px 10px; border-radius: 6px;
+  background: rgba(18, 14, 34, 0.72); border: 1px solid rgba(190, 168, 255, 0.2);
+}
+.ops-mut-summary {
+  font: 700 0.68rem/1.1 var(--font-mono); letter-spacing: 0.1em; color: #ffd25e; text-transform: uppercase;
+}
+.ops-mut-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ops-mut-btn {
+  padding: 4px 9px; border-radius: 4px; border: 1px solid rgba(210, 195, 245, 0.28);
+  background: rgba(28, 22, 48, 0.78); color: var(--text); font: 700 0.66rem/1 var(--font-mono);
+  letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+}
+.ops-mut-btn.active {
+  border-color: var(--mut-col, #7fffe0); color: var(--mut-col, #7fffe0);
+  background: rgba(127, 255, 224, 0.14); box-shadow: 0 0 8px rgba(127, 255, 224, 0.2);
+}
+.ops-mut-btn:disabled { opacity: 0.55; cursor: default; }
 .ops-diff-btn.active {
   background: rgba(255, 184, 92, 0.24); border-color: #ffbe66; color: #fff4dd;
 }

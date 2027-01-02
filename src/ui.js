@@ -2,7 +2,8 @@ import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
 import { STAR_SYSTEMS, SYNTH_CHANNELS, BOUNTY_BY_ID } from './worldData.js';
 import { bountyStreakMultiplier, scaleBountyReward } from './bounties.js';
 import {
-  OPERATIONS, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime,
+  OPERATIONS, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID,
+  MUTATORS, mutatorRewardBonus, MEDAL_LABELS, formatOperationTime,
 } from './operations.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
@@ -397,6 +398,7 @@ export class UI {
     this.packModal = this.$('packModal');
     this.opDownModal = this.$('opDownModal');
     this.opsDiff = 'standard';
+    this.opsMutators = [];
     this.overlays = createOverlayRegistry([
       {
         id: 'opDownModal',
@@ -1209,13 +1211,17 @@ export class UI {
     this._notifyModal();
   }
 
-  renderOperations({ codex = null, activeOpId = null, activeDifficulty = null, gateReason = '' } = {}) {
+  renderOperations({ codex = null, activeOpId = null, activeDifficulty = null, activeMutators = null, gateReason = '' } = {}) {
     const diffBar = this.$('opsDiffBar');
+    const mutBar = this.$('opsMutatorBar');
     const grid = this.$('opsGrid');
     const note = this.$('opsStatusNote');
     if (!diffBar || !grid) return;
     const selectedDiff = activeDifficulty || this.opsDiff || 'standard';
     const diffSpec = DIFFICULTY_BY_ID[selectedDiff] || DIFFICULTIES[0];
+    const selectedMutators = Array.isArray(activeMutators) ? activeMutators : this.opsMutators;
+    const mutBonus = mutatorRewardBonus(selectedMutators);
+    const totalMul = Number((diffSpec.rewardMul * mutBonus.rewardMul).toFixed(2));
 
     diffBar.innerHTML = DIFFICULTIES.map((d) => {
       const active = d.id === selectedDiff;
@@ -1225,13 +1231,38 @@ export class UI {
       btn.addEventListener('click', (e) => {
         if (e.detail > 0) btn.blur();
         this.opsDiff = btn.dataset.opDiff;
-        this.renderOperations({ codex, activeOpId, activeDifficulty, gateReason });
+        this.renderOperations({ codex, activeOpId, activeDifficulty, activeMutators, gateReason });
       });
     });
 
+    if (mutBar) {
+      const locked = Boolean(activeOpId);
+      const chips = MUTATORS.map((m) => {
+        const active = selectedMutators.includes(m.id);
+        return `<button type="button" class="ops-mut-btn${active ? ' active' : ''}" aria-pressed="${active}" data-op-mutator="${m.id}" style="--mut-col:${m.color}" title="${m.desc}" ${locked ? 'disabled' : ''}>${m.short}</button>`;
+      }).join('');
+      const badge = mutBonus.count > 0
+        ? `<span class="ops-mut-summary">MUTATORS ${mutBonus.count}/${MUTATORS.length} · ${totalMul}× PAYOUT${mutBonus.bonusCores > 0 ? ` · +${mutBonus.bonusCores} CORE${mutBonus.bonusCores > 1 ? 'S' : ''}` : ''}</span>`
+        : `<span class="ops-mut-summary">TACTICAL MUTATORS (+25% PAYOUT EACH)</span>`;
+      mutBar.innerHTML = `${badge}<div class="ops-mut-chips">${chips}</div>`;
+      if (!locked) {
+        mutBar.querySelectorAll('[data-op-mutator]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            if (e.detail > 0) btn.blur();
+            const id = btn.dataset.opMutator;
+            const idx = this.opsMutators.indexOf(id);
+            if (idx >= 0) this.opsMutators.splice(idx, 1);
+            else this.opsMutators.push(id);
+            this.handlers.onMutatorToggle?.(id, idx < 0);
+            this.renderOperations({ codex, activeOpId, activeDifficulty, activeMutators, gateReason });
+          });
+        });
+      }
+    }
+
     if (note) {
       note.textContent = activeOpId
-        ? `Active operation in progress (${diffSpec.label}). Abort anytime to return cleanly to free-roam.`
+        ? `Active operation in progress (${diffSpec.label}${mutBonus.count ? ` · ${mutBonus.count} mutator${mutBonus.count > 1 ? 's' : ''}` : ''}). Abort anytime to return cleanly to free-roam.`
         : gateReason || `${diffSpec.label}: ${diffSpec.desc}`;
     }
 
@@ -1249,9 +1280,10 @@ export class UI {
       }).join('');
       const bestTime = rec?.bestSec ? formatOperationTime(rec.bestSec) : '—';
       const stagesHtml = op.stages.map((s) => `<li>${s.title}</li>`).join('');
+      const deployLabel = mutBonus.count > 0 ? `Deploy (${diffSpec.short} +${mutBonus.count}M)` : `Deploy (${diffSpec.short})`;
       const btnHtml = isActive
         ? `<button type="button" class="btn" data-op-abort="${op.id}">Abort Operation</button>`
-        : `<button type="button" class="btn accent" data-op-launch="${op.id}" ${activeOpId ? 'disabled' : ''}>Deploy (${diffSpec.short})</button>`;
+        : `<button type="button" class="btn accent" data-op-launch="${op.id}" ${activeOpId ? 'disabled' : ''}>${deployLabel}</button>`;
       return `<article class="op-card${isActive ? ' active' : ''}" data-op-id="${op.id}">
         <div class="op-card-head">
           <span class="op-card-title">${op.title}</span>
@@ -1269,7 +1301,7 @@ export class UI {
         if (e.detail > 0) btn.blur();
         const opId = btn.dataset.opLaunch;
         if (this.panel && !this.panel.hidden) this.togglePanel(false);
-        this.handlers.onLaunchOperation?.(opId, this.opsDiff);
+        this.handlers.onLaunchOperation?.(opId, this.opsDiff, [...this.opsMutators]);
       });
     });
     grid.querySelectorAll('[data-op-abort]').forEach((btn) => {

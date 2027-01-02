@@ -891,6 +891,42 @@ export const TECH_RECIPES = {
     color: 0xffd25e,
     snap: 'grid',
   },
+  door: {
+    id: 'door',
+    name: 'Doorway Bulkhead',
+    category: 'structure',
+    note: 'Auto-sliding armored bulkhead doorway that opens smoothly on approach.',
+    cost: { ferrite: 12, quartz: 6 },
+    color: 0xb6d6ff,
+    snap: 'edge',
+  },
+  relay: {
+    id: 'relay',
+    name: 'Power Relay Mast',
+    category: 'tech',
+    note: 'Chains Crystal Power Conduit energy across multi-hop 28 m spans.',
+    cost: { ferrite: 14, quartz: 10 },
+    color: 0x64f0ff,
+    snap: 'center',
+  },
+  silo: {
+    id: 'silo',
+    name: 'Resource Silo',
+    category: 'tech',
+    note: 'Auto-gathers & stores Quartz and Sungold from linked Harvesters.',
+    cost: { ferrite: 22, quartz: 12, beryl: 10 },
+    color: 0xffe078,
+    snap: 'center',
+  },
+  teleporter: {
+    id: 'teleporter',
+    name: 'Harmonic Warp Gate',
+    category: 'tech',
+    note: 'Walk-up stargate linking your Frontier Base with Kestrel & other gates.',
+    cost: { ferrite: 25, beryl: 15, sungold: 15 },
+    color: 0xd49bff,
+    snap: 'grid',
+  },
 };
 
 // --- EVA constants (re-exported by src/eva.js) ---
@@ -1369,3 +1405,23 @@ export const BOUNTY_SPECS = Object.freeze([
 ]);
 
 export const BOUNTY_BY_ID = Object.freeze(Object.fromEntries(BOUNTY_SPECS.map((b) => [b.id, b])));
+
+// --- Meadow Glimmer Companion metadata & state sanitizer (pure, shared by codex & companions) ---
+export const COMPANION_VARIANTS = Object.freeze([
+  Object.freeze({ id: 'amber', name: 'Meadow Spark', body: 0xffc86b, glow: 0xffe488, ear: 0xff9a42 }),
+  Object.freeze({ id: 'cyan', name: 'Stillwater Wisp', body: 0x8ef4ff, glow: 0x7fffe0, ear: 0x58c4e8 }),
+  Object.freeze({ id: 'violet', name: 'Choir Echo', body: 0xd9a8ff, glow: 0xf4c8ff, ear: 0x9b72d6 }),
+]);
+
+export const COMPANION_VARIANT_IDS = Object.freeze(COMPANION_VARIANTS.map((v) => v.id));
+export const COMPANION_BY_ID = Object.freeze(Object.fromEntries(COMPANION_VARIANTS.map((v) => [v.id, v])));
+
+export function readCompanion(raw) {
+  const bonded = Boolean(raw?.bonded);
+  const summoned = bonded ? (raw?.summoned !== false) : false;
+  const variant = typeof raw?.variant === 'string' && Object.hasOwn(COMPANION_BY_ID, raw.variant)
+    ? raw.variant
+    : 'amber';
+  const pets = Number.isInteger(raw?.pets) && raw.pets >= 0 ? raw.pets : 0;
+  return { bonded, summoned, variant, pets };
+}
