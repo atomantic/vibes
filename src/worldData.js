@@ -1077,6 +1077,62 @@ export const SKY_RAIL_PYLON_EXCLUSIONS = SKY_RAIL_LINES.flatMap((line) =>
   })),
 );
 
+// --- No Man's Sky-inspired Floating Harmonic Aether Sky-Islands on Serath ---
+export const SKY_ISLAND_SITES = Object.freeze([
+  {
+    id: 'aether-solar',
+    name: 'Solar Crown Isle',
+    shortName: 'Solar Crown',
+    desc: 'Floating amber basalt sanctuary overlooking Kestrel Outpost and the eastern plains.',
+    color: '#ffcf66',
+    hex: 0xffcf66,
+    accentHex: 0x7ef6ff,
+    x: 64,
+    z: 18,
+    alt: 26,
+    deckRadius: 9.0,
+    reward: { sungold: 28, beryl: 18, core: 1 },
+  },
+  {
+    id: 'aether-cryo',
+    name: 'Cryo Veil Sanctum',
+    shortName: 'Cryo Veil',
+    desc: 'Glacial crystalline spire suspended above the southern basin and Sunken Observatory.',
+    color: '#7ce8ff',
+    hex: 0x7ce8ff,
+    accentHex: 0xff9ce6,
+    x: -118,
+    z: 84,
+    alt: 30,
+    deckRadius: 9.0,
+    reward: { beryl: 28, quartz: 22, core: 1 },
+  },
+  {
+    id: 'aether-zenith',
+    name: 'Choir Zenith Spire',
+    shortName: 'Choir Zenith',
+    desc: 'High-altitude violet Choir monolith soaring above Serath\'s central valley approach.',
+    color: '#d49bff',
+    hex: 0xd49bff,
+    accentHex: 0xffd97a,
+    x: -6,
+    z: -112,
+    alt: 34,
+    deckRadius: 9.2,
+    reward: { sungold: 30, beryl: 24, core: 2 },
+  },
+]);
+
+export const SKY_ISLAND_EXCLUSIONS = SKY_ISLAND_SITES.map((s) => ({
+  name: s.id,
+  x: s.x,
+  z: s.z,
+  r: 5.5,
+  mesa: 18,
+  scatter: 0,
+  sage: 10,
+}));
+
 // Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
 export const FRONTIER_EXCLUSIONS = [
   ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
@@ -1084,6 +1140,7 @@ export const FRONTIER_EXCLUSIONS = [
   { name: OBSERVATORY_SITE.id, x: OBSERVATORY_SITE.x, z: OBSERVATORY_SITE.z, r: OBSERVATORY_SITE.r, mesa: 26, scatter: 0, sage: 18 },
   ...PHASE_RIFT_SITES.map((p) => ({ name: p.id, x: p.x, z: p.z, r: p.r, mesa: 18, scatter: 0, sage: 12 })),
   ...SKY_RAIL_PYLON_EXCLUSIONS,
+  ...SKY_ISLAND_EXCLUSIONS,
 ];
 
 // --- Surface biome site coordinates (used by src/biomes.js and core HUD/waypoints) ---
@@ -1132,6 +1189,13 @@ export const WINGMAN_MODES = Object.freeze({
     color: '#ffd97a',
     hex: 0xffd97a,
   },
+  echo: {
+    id: 'echo',
+    name: 'HARMONIC ECHO',
+    short: 'Mirrors crits, lances & melee in opposite polarity to trigger reactions',
+    color: '#f29eff',
+    hex: 0xf29eff,
+  },
   standby: {
     id: 'standby',
     name: 'STANDBY',
@@ -1141,7 +1205,7 @@ export const WINGMAN_MODES = Object.freeze({
   },
 });
 
-export const WINGMAN_MODE_IDS = Object.freeze(['overwatch', 'aegis', 'tractor', 'standby']);
+export const WINGMAN_MODE_IDS = Object.freeze(['overwatch', 'aegis', 'tractor', 'echo', 'standby']);
 
 export function normalizeWingmanMode(id) {
   return Object.hasOwn(WINGMAN_MODES, id) ? id : 'overwatch';

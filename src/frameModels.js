@@ -570,6 +570,47 @@ export function buildFrameModel(mats, frame) {
       };
       tip = muzzle(-0.49, 0, 0.044);
       break;
+    case 'glacier':
+      // Aegis Tactical cryo shard lance: elongated frost-prism twin shroud
+      // framing a crystal condensation chamber and cooling spire fins.
+      action.position.set(0, 0.022, -0.36);
+      tube(0.026, 0.34, steel, -0.33);
+      tube(0.018, 0.24, light, -0.31);
+      for (const s of sides) {
+        b.box(0.014, 0.032, 0.4, white, s * 0.048, 0.022, -0.34);
+        b.box(0.008, 0.016, 0.36, light, s * 0.058, 0.022, -0.36, unlined);
+        b.box(0.01, 0.048, 0.05, enamel, s * 0.052, 0.056, -0.22, { rotZ: -s * 0.34 });
+      }
+      for (let i = 0; i < 3; i++) {
+        b.add(new THREE.OctahedronGeometry(0.022, 0).scale(0.8, 1.5, 0.8).translate(0, 0.072, -0.22 - i * 0.068), light, unlined);
+      }
+      moving.add(new THREE.OctahedronGeometry(0.038, 0).scale(0.75, 0.75, 1.85).translate(0, 0.022, -0.36), light, unlined);
+      moving.add(new THREE.TorusGeometry(0.052, 0.007, 6, 16).translate(0, 0.022, -0.36), ceramic, unlined);
+      animate = (kick, vent) => {
+        action.rotation.z = 0.54 * kick + 0.85 * vent;
+        action.position.z = -0.36 + 0.04 * kick + 0.06 * vent;
+      };
+      tip = muzzle(-0.56, 0, 0.036);
+      break;
+    case 'eclipse':
+      // Choir Reliquary void prism carbine: twin swept crescent shrouds
+      // cradling a dark singularity core and counter-tilted void halo.
+      action.position.set(0, 0.022, -0.33);
+      tube(0.03, 0.28, plum, -0.3);
+      for (const s of sides) {
+        b.box(0.014, 0.038, 0.32, black, s * 0.054, 0.022, -0.3, { rotY: -s * 0.1 });
+        b.box(0.008, 0.018, 0.28, light, s * 0.064, 0.022, -0.31, unlined);
+      }
+      b.add(new THREE.TorusGeometry(0.068, 0.008, 6, 20, Math.PI * 1.4).rotateZ(0.4).translate(0, 0.022, -0.26), enamel, unlined);
+      moving.add(new THREE.IcosahedronGeometry(0.032, 0).translate(0, 0.022, -0.33), black, unlined);
+      moving.add(new THREE.TorusGeometry(0.058, 0.008, 6, 20).rotateX(0.42).translate(0, 0.022, -0.33), light, unlined);
+      moving.add(new THREE.TorusGeometry(0.048, 0.006, 6, 18).rotateY(Math.PI / 2).translate(0, 0.022, -0.33), enamel, unlined);
+      animate = (kick, vent) => {
+        action.rotation.z = -0.58 * kick + 0.9 * vent;
+        action.scale.x = action.scale.y = 1 + 0.15 * kick + 0.2 * vent;
+      };
+      tip = muzzle(-0.48, 0, 0.042);
+      break;
   }
   b.finish(model, { frustumCulled: false });
   // Geometry is specified in receiver space. Recenter at the actual hinge.

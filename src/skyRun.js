@@ -221,6 +221,13 @@ const TWIST_UI = {
         setGaugeText(value, pct >= 0 ? `RAIL +${pct}%` : `DRIFT ${pct}%`, cache);
         setGaugeTransform(icon, `rotate(${Math.round(r.prism * 90)}deg)`, cache);
       } } },
+  aether: { startCue: 'aetherLift', cues: { perfect: cue('SOAR', 'aetherLift') },
+    gauge: { icon: '✦', label: 'AETHER', bg: '#10203acc', accent: '#ffe29a', labelColor: '#e6f7ff', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.ride - 1) * 100);
+        setGaugeText(value, pct >= 0 ? `GLIDE +${pct}%` : `LOW ${pct}%`, cache);
+        setGaugeTransform(icon, `translateY(${(-r.aether * 5).toFixed(1)}px)`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2727,6 +2734,26 @@ const TRACES = {
       ctx.lineTo(mx, my + 3.2);
       ctx.lineTo(mx - 3.2, my);
       ctx.closePath();
+      ctx.stroke();
+    }
+  },
+  aether({ ctx, pal, pts }) {
+    // Floating sky-island inverted spires and rising updraft chevrons
+    ctx.lineWidth = 1.2;
+    for (let i = 2; i < pts.length; i += 3) {
+      const [px, py] = pts[i];
+      ctx.strokeStyle = hex(pal.cap) + 'bb';
+      ctx.beginPath();
+      ctx.moveTo(px - 4.2, py + 3.5);
+      ctx.lineTo(px + 4.2, py + 3.5);
+      ctx.lineTo(px, py + 9.2);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.strokeStyle = hex(pal.crystal) + '99';
+      ctx.beginPath();
+      ctx.moveTo(px - 2.6, py - 3.8);
+      ctx.lineTo(px, py - 6.8);
+      ctx.lineTo(px + 2.6, py - 3.8);
       ctx.stroke();
     }
   },

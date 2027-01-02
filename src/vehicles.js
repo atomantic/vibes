@@ -87,6 +87,7 @@ export class Rover {
     this._camDist = 8.5;
     this._spaceWas = false;
     this._fxClock = 0;
+    this.exocraftMods = { speedMul: 1, boostRegenMul: 1, jumpMul: 1, weaponDmgMul: 1, weaponHeatMul: 1, weaponCryoSec: 0, driftChargeMul: 1, shockwaveRadius: 8.0, shockwaveDmgMul: 1, driftShield: 0, magnetRange: 0, shatterBoostGain: 0 };
     this._dustPool = new DustPool(this.dustMesh, ROVER_DUST);
     this.cam = new ChaseCam({
       aimHold: 1.5, damping: 1.2, liftMin: -0.6, liftMax: 1.2,
@@ -97,6 +98,14 @@ export class Rover {
   }
 
   get forward() { return new THREE.Vector3(Math.cos(this.heading), 0, -Math.sin(this.heading)); }
+
+  setExocraftMods(mods) {
+    this.exocraftMods = {
+      speedMul: 1, boostRegenMul: 1, jumpMul: 1, weaponDmgMul: 1, weaponHeatMul: 1, weaponCryoSec: 0,
+      driftChargeMul: 1, shockwaveRadius: 8.0, shockwaveDmgMul: 1, driftShield: 0, magnetRange: 0, shatterBoostGain: 0,
+      ...(mods || {}),
+    };
+  }
 
   toggleHeadlights() {
     this._setHeadlights(!this.headlights);
@@ -201,7 +210,7 @@ export class Rover {
     this._spaceWas = spaceHeld;
     if (wantJump && !this.airborne && this.jumpCool <= 0) {
       this.airborne = true;
-      this.vy = 7.6;
+      this.vy = 7.6 * (this.exocraftMods?.jumpMul ?? 1);
       this.airY = 0.05;
       this.jumpFlare = 0.42;
       this.squash = 0.12;
@@ -218,14 +227,14 @@ export class Rover {
       this.drifting = true;
       this.braking = false;
       if (Math.abs(steer) > 0.2) {
-        this.driftCharge = Math.min(1, this.driftCharge + dt * 0.9);
-        this.boostFuel = Math.min(1, this.boostFuel + dt * 0.16);
+        this.driftCharge = Math.min(1, this.driftCharge + dt * 0.9 * (this.exocraftMods?.driftChargeMul ?? 1));
+        this.boostFuel = Math.min(1, this.boostFuel + dt * 0.16 * (this.exocraftMods?.boostRegenMul ?? 1));
       }
     } else {
       if (wasDrifting && !this.airborne && this.driftCharge >= 0.45) {
         const power = clamp(this.driftCharge, 0.45, 1);
         this.surge(0.28 * power, 5.5 * power, 0.72 * power);
-        this.onEvent?.('driftBoost', { power });
+        this.onEvent?.('driftBoost', { power, shieldGain: this.exocraftMods?.driftShield ?? 0 });
         this._dustPool.burst(5, 0xffd97a, this);
       }
       this.drifting = false;
@@ -251,11 +260,12 @@ export class Rover {
     } else if (this.boostRegenDelay > 0) {
       this.boostRegenDelay = Math.max(0, this.boostRegenDelay - dt);
     } else {
-      this.boostFuel = Math.min(1, this.boostFuel + dt * 0.24);
+      this.boostFuel = Math.min(1, this.boostFuel + dt * 0.24 * (this.exocraftMods?.boostRegenMul ?? 1));
     }
 
     const hotBoost = this.boosting || this.surgeTimer > 0;
-    const targetMax = hotBoost ? 28 : 14;
+    const speedMul = this.exocraftMods?.speedMul ?? 1;
+    const targetMax = (hotBoost ? 28 : 14) * speedMul;
     if (this.braking) {
       this.speed = damp(this.speed, 0, 5.5, dt);
     } else {

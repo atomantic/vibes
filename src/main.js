@@ -34,7 +34,7 @@ let CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equip
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
-let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
+let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
 let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
@@ -200,7 +200,7 @@ const compiledRealms = new Set();
 let bootCompiled = false;
 let dynamicShadowCasters;
 let nurseryHinted = false;
-let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let lastFaunaDisturbAt = -Infinity;
 
 function disturbFauna(origin, radius, intensity = 1) {
@@ -2592,7 +2592,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, weather, exoFx, rover, shuttle,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2673,24 +2673,28 @@ const exteriorLoader = createModuleLoader(
             else if (ev === 'driftBoost') {
               sound?.play('roverDriftBoost', { gain: 0.9, pitch: 1.15 + (data?.power ?? 0.5) * 0.22 });
               gamepad?.rumble(0.55, 0.72, 165);
-              ui.showStyle('SLINGSHOT BOOST', '+48 M/S TURBO SURGE', 'amber');
+              if ((data?.shieldGain ?? 0) > 0 && gear) {
+                gear.shield = Math.min(gear.shieldMax, gear.shield + data.shieldGain);
+              }
+              ui.showStyle('SLINGSHOT BOOST', data?.shieldGain ? `+48 M/S · +${data.shieldGain} SHIELD` : '+48 M/S TURBO SURGE', 'amber');
             } else if (ev === 'driftShockwave' && data?.pos) {
               sound?.play('driftShockwave', { gain: 0.92 });
               exoFx?.triggerSlam(data.pos, 1.05);
               gamepad?.rumble(0.68, 0.85, 195);
               shake = Math.max(shake, 0.18);
               const r = data.radius ?? 8.0;
+              const dmg = Math.round(36 * (data.dmgMul ?? 1));
               let hits = 0;
-              if (encounters?.shatterNear) hits += encounters.shatterNear(data.pos, r, 36, { element: 'arc', wardens: null });
+              if (encounters?.shatterNear) hits += encounters.shatterNear(data.pos, r, dmg, { element: 'arc', wardens: null });
               if (wardens?.members) {
                 for (const w of wardens.members) {
                   if (w.dead || w.pos.distanceTo(data.pos) > r) continue;
-                  wardens.damage(w, 36, { crit: true });
+                  wardens.damage(w, dmg, { crit: true });
                   w.primed = 6.0;
                   hits++;
                 }
               }
-              if (worldEvents?.shatterNear) worldEvents.shatterNear(data.pos, r, 45, pack, (it, q) => kitHud?.gain?.(it, q));
+              if (worldEvents?.shatterNear) worldEvents.shatterNear(data.pos, r, Math.round(45 * (data.dmgMul ?? 1)), pack, (it, q) => kitHud?.gain?.(it, q));
               if (hits > 0) {
                 kitHud?.hitMark?.(true);
                 ui.showStyle('DRIFT SHOCKWAVE', `${hits} HIT · PRIMED`, 'cyan');
@@ -2704,7 +2708,10 @@ const exteriorLoader = createModuleLoader(
               sound?.play('overheat', { gain: 0.75 });
               ui.flash('Zephyr-9 cannons overheated · vent into Overclock!');
             } else if (ev === 'fire' && gear && data?.origin && data?.dir) {
-              const ocMul = data.overclocked ? 1.35 : 1;
+              const exoMods = speeder?.exocraftMods || {};
+              const ocMul = (data.overclocked ? 1.35 : 1) * (exoMods.weaponDmgMul ?? 1);
+              const cryoSec = exoMods.weaponCryoSec ?? 0;
+              const boostGain = exoMods.shatterBoostGain ?? 0;
               const { foe, encHit, geoHit, dep, point: endPt, obstacle, hit } = gear.traceShot(data.origin, data.dir, data.origin, 85, 0.14);
               gear.fx.lance(data.origin, endPt, data.overclocked ? 'lance' : 'speeder', data.overclocked ? 1.25 : 0.95);
               if (hit) gear.impact(endPt, data.dir, 'speeder', obstacle, (foe || encHit) ? 'armor' : 'ground', 0.95);
@@ -2712,27 +2719,34 @@ const exteriorLoader = createModuleLoader(
               gamepad?.rumble(0.14, 0.22, 45);
               if (encHit?.barrel) {
                 encounters?.detonateBarrel(encHit.barrel, { wardens });
+                if (boostGain > 0) speeder.boostFuel = Math.min(1, speeder.boostFuel + boostGain);
                 kitHud?.hitMark?.(true);
               } else if (encHit?.foe) {
-                const dmg = encounters.damage(encHit.foe, Math.round(18 * ocMul), { crit: Boolean(encHit.crit), dir: data.dir });
+                const dmg = encounters.damage(encHit.foe, Math.round(18 * ocMul), { crit: Boolean(encHit.crit), dir: data.dir, element: cryoSec > 0 ? 'cryo' : undefined });
+                if (cryoSec > 0) encHit.foe.cryoT = Math.max(encHit.foe.cryoT || 0, cryoSec);
                 kitHud?.hitMark?.(Boolean(encHit.crit));
-                kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
+                kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), element: cryoSec > 0 ? 'cryo' : null, worldPos: endPt, camera });
                 if (encHit.foe.primed > 0) gear._shatter?.(encHit.foe);
               } else if (foe) {
                 const dmg = Math.round((foe.crit ? 26 : 16) * ocMul);
                 wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: data.dir, point: endPt });
+                if (cryoSec > 0) foe.warden.cryoT = Math.max(foe.warden.cryoT || 0, cryoSec);
                 kitHud?.hitMark?.(Boolean(foe.crit));
-                kitHud?.damagePop?.(dmg, { crit: Boolean(foe.crit) });
+                kitHud?.damagePop?.(dmg, { crit: Boolean(foe.crit), element: cryoSec > 0 ? 'cryo' : null });
                 if (foe.warden.primed > 0) gear._shatter?.(foe.warden);
               } else if (geoHit) {
                 worldEvents.damageGeode(geoHit.geode, Math.round(18 * ocMul), pack, (it, q) => kitHud?.gain?.(it, q));
+                if (boostGain > 0) speeder.boostFuel = Math.min(1, speeder.boostFuel + boostGain);
                 kitHud?.hitMark?.(true);
               } else if (dep) {
                 if (dep.vault) wardens.provoke(dep.vault);
                 const take = Math.min(3, pack.room(dep.item));
                 if (take > 0) {
                   const got = deposits.take(dep, take);
-                  if (got > 0) gear.bankOre(dep.item, got);
+                  if (got > 0) {
+                    gear.bankOre(dep.item, got);
+                    if (boostGain > 0) speeder.boostFuel = Math.min(1, speeder.boostFuel + boostGain * 0.5);
+                  }
                 }
               } else if (obstacle?.barricade && encounters?.damageBarricade) {
                 encounters.damageBarricade(obstacle.barricade, Math.round(18 * ocMul));
@@ -2761,7 +2775,10 @@ const exteriorLoader = createModuleLoader(
             else if (ev === 'driftBoost') {
               sound?.play('roverDriftBoost', { gain: 0.88, pitch: 0.95 + (data?.power ?? 0.5) * 0.2 });
               gamepad?.rumble(0.55, 0.7, 160);
-              ui.showStyle('DRIFT BOOST', '+TURBO SURGE', 'amber');
+              if ((data?.shieldGain ?? 0) > 0 && gear) {
+                gear.shield = Math.min(gear.shieldMax, gear.shield + data.shieldGain);
+              }
+              ui.showStyle('DRIFT BOOST', data?.shieldGain ? `+TURBO · +${data.shieldGain} SHIELD` : '+TURBO SURGE', 'amber');
             }
           },
         });
@@ -3174,10 +3191,17 @@ const exteriorLoader = createModuleLoader(
           mats,
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
+        const nextSkyIslands = new SkyIslandNetwork(scene, {
+          mats,
+          ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+        });
+        nextGear.breachDeck = nextBreachDeck;
+        nextGear.wingman = nextWingman;
         nextGear.actionSkills = nextActionSkills;
         nextGear.phaseRifts = nextPhaseRifts;
         nextGear.skyRails = nextSkyRails;
-        controls.obstacles.push(...nextPhaseRifts.obstacles, ...nextSkyRails.obstacles);
+        nextGear.skyIslands = nextSkyIslands;
+        controls.obstacles.push(...nextPhaseRifts.obstacles, ...nextSkyRails.obstacles, ...nextSkyIslands.obstacles);
         controls.onRailLaunch = () => {
           skyRails?.dismount({
             launch: true,
@@ -3199,21 +3223,21 @@ const exteriorLoader = createModuleLoader(
           },
         });
         nextGear.operationArena = nextOperationArena;
-        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails });
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
           wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
-          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails,
+          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands,
           weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, weather, exoFx, operationArena,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, weather, exoFx, operationArena,
         } = staged);
       },
       sync: () => {
@@ -3233,9 +3257,10 @@ const exteriorLoader = createModuleLoader(
         }
         wingman?.dispose?.();
         actionSkills?.dispose?.();
+        skyIslands?.dispose?.();
         patrols?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = weather = exoFx = operationArena = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = weather = exoFx = operationArena = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3652,7 +3677,7 @@ async function loadExpeditionModules() {
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
-    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
+    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
     OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
@@ -3952,6 +3977,10 @@ function syncWorldFromCodex() {
   actionSkills?.select(codex.actionSkill || 'supernova');
   phaseRifts?.syncHarmonized(codex.phaseRifts);
   skyRails?.syncTraversed(codex.skyRails);
+  skyIslands?.syncClaimed(codex.skyIslands);
+  const exoMods = computeExocraftMods?.(codex);
+  rover?.setExocraftMods?.(exoMods);
+  speeder?.setExocraftMods?.(exoMods);
   // Harmonic Dawn restarts its own animation and music, so only on a change.
   const dawned = codex.finaleCompleted;
   if (finale && finale.active !== dawned) {
@@ -4022,6 +4051,7 @@ function resetExpedition() {
   actionSkills?.select('supernova');
   phaseRifts?.reset();
   skyRails?.reset(controls);
+  skyIslands?.reset();
   empPhasePulse = 0;
   singularityFx = 0;
   if (baseBuild) baseBuild.clearAll();
@@ -5249,6 +5279,9 @@ function refreshProgress() {
 function refreshSuit() {
   if (!expeditionReady) return;
   const cw = computeCyberwareMods?.(codex) || null;
+  const exoMods = computeExocraftMods?.(codex) || null;
+  rover?.setExocraftMods?.(exoMods);
+  speeder?.setExocraftMods?.(exoMods);
   if (controls && cw) {
     controls.cyberDoubleJump = Boolean(cw.doubleJump);
     controls.cyberJumpMul = cw.jumpMul || 1;
@@ -5367,9 +5400,9 @@ function claimDiscovery(done, give, { log = null, milestone = null, flag = null 
   return result;
 }
 
-function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails }) {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands }) {
   if (!interactables) return;
-  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails } = refs;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -5535,6 +5568,46 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, p
             onStyle: (t1, t2, tone) => ui.showStyle(t1, t2, tone),
           });
           gamepad?.rumble(0.35, 0.6, 130);
+        },
+      });
+    }
+  }
+  if (extIslands) {
+    for (const isl of extIslands.islands) {
+      addItem({
+        id: `skyIsland-${isl.id}`,
+        pos: isl.interactPos,
+        radius: 4.2, maxDist: 10, realm: 'surface', modes: ['walk', 'fly'],
+        label: isl.claimed ? `RESONATE ${isl.shortName.toUpperCase()} BEACON` : `CLAIM ${isl.shortName.toUpperCase()} BEACON`,
+        action: 'ATTUNE',
+        onInteract: () => {
+          const res = skyIslands?.claim(isl);
+          if (!res) return;
+          const first = codex.recordSkyIsland(isl.id);
+          trophies?.sync(codex);
+          if (first && res.reward) {
+            for (const [it, q] of Object.entries(res.reward)) {
+              const took = pack.add(it, q);
+              if (took > 0) kitHud?.gain?.(it, took);
+            }
+          }
+          if (gear) gear.shield = gear.shieldMax;
+          controls.jetFuel = 1;
+          controls.dashCharges = controls.dashMax;
+          actionSkills?.addCharge(35);
+          bountyBoard?.record('flow', 1);
+          sound.play('aetherBeacon', { gain: 0.96 });
+          gamepad?.rumble(0.65, 0.85, 240);
+          screenFlash = Math.max(screenFlash, 0.42);
+          shake = Math.max(shake, 0.18);
+          ui.showToast(
+            `${isl.name.toUpperCase()} HARMONIZED`,
+            first
+              ? `${isl.desc} · Aether Crown Relic lit at Kestrel & Glacier unlocked!`
+              : 'Summit harmonic surge · Suit Shield, Jetpack & Action Skill recharged!',
+            'cyan',
+          );
+          refreshProgress();
         },
       });
     }
@@ -7259,6 +7332,7 @@ async function buildExpeditionWorld() {
     get actionSkills() { return actionSkills; },
     get phaseRifts() { return phaseRifts; },
     get skyRails() { return skyRails; },
+    get skyIslands() { return skyIslands; },
     get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
     triggerVisorBreach,
@@ -7587,6 +7661,7 @@ async function build() {
       get actionSkills() { return actionSkills; },
       get phaseRifts() { return phaseRifts; },
     get skyRails() { return skyRails; },
+    get skyIslands() { return skyIslands; },
       get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
       triggerVisorBreach,
@@ -8519,7 +8594,11 @@ function updateSurface(dt, t) {
 
     // Rover Roof Turret Fire (LMB / touch fire / Digit1 / PS5 R1 while driving)
     if (controls.turretFire && roverTurretCool <= 0 && gear) {
-      roverTurretCool = 0.24;
+      const rMods = rover?.exocraftMods || {};
+      const rDmgMul = rMods.weaponDmgMul ?? 1;
+      const rCryoSec = rMods.weaponCryoSec ?? 0;
+      const rBoostGain = rMods.shatterBoostGain ?? 0;
+      roverTurretCool = 0.24 * (rMods.weaponHeatMul ?? 1);
       roverParts.turretPitch.updateMatrixWorld(true);
       const origin = new THREE.Vector3(0.95, 0, 0).applyMatrix4(roverParts.turretPitch.matrixWorld);
       const aimDir = _camFwd.clone().normalize();
@@ -8530,20 +8609,24 @@ function updateSurface(dt, t) {
       gamepad?.rumble(0.22, 0.35, 65);
       if (encHit?.barrel) {
         encounters?.detonateBarrel(encHit.barrel, { wardens });
+        if (rBoostGain > 0 && rover) rover.boostFuel = Math.min(1, rover.boostFuel + rBoostGain);
         kitHud?.hitMark?.(true);
       } else if (encHit?.foe) {
-        const dmg = encounters.damage(encHit.foe, 24, { crit: Boolean(encHit.crit), dir: aimDir });
+        const dmg = encounters.damage(encHit.foe, Math.round(24 * rDmgMul), { crit: Boolean(encHit.crit), dir: aimDir, element: rCryoSec > 0 ? 'cryo' : undefined });
+        if (rCryoSec > 0) encHit.foe.cryoT = Math.max(encHit.foe.cryoT || 0, rCryoSec);
         kitHud?.hitMark?.(Boolean(encHit.crit));
-        kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), worldPos: endPt, camera });
+        kitHud?.damagePop?.(dmg, { crit: Boolean(encHit.crit), element: rCryoSec > 0 ? 'cryo' : null, worldPos: endPt, camera });
         if (encHit.foe.primed > 0) gear._shatter?.(encHit.foe);
       } else if (foe) {
-        const dmg = foe.crit ? 36 : 24;
+        const dmg = Math.round((foe.crit ? 36 : 24) * rDmgMul);
         wardens.damage(foe.warden, dmg, { crit: Boolean(foe.crit), dir: aimDir, point: endPt });
+        if (rCryoSec > 0) foe.warden.cryoT = Math.max(foe.warden.cryoT || 0, rCryoSec);
         kitHud?.hitMark?.(Boolean(foe.crit));
-        kitHud?.damagePop?.(dmg, { crit: Boolean(foe.crit) });
+        kitHud?.damagePop?.(dmg, { crit: Boolean(foe.crit), element: rCryoSec > 0 ? 'cryo' : null });
         if (foe.warden.primed > 0) gear._shatter?.(foe.warden);
       } else if (geoHit) {
-        worldEvents.damageGeode(geoHit.geode, 25, pack, (it, q) => kitHud?.gain?.(it, q));
+        worldEvents.damageGeode(geoHit.geode, Math.round(25 * rDmgMul), pack, (it, q) => kitHud?.gain?.(it, q));
+        if (rBoostGain > 0 && rover) rover.boostFuel = Math.min(1, rover.boostFuel + rBoostGain);
         kitHud?.hitMark?.(true);
       } else if (dep) {
         if (dep.vault) wardens.provoke(dep.vault);
@@ -8552,12 +8635,30 @@ function updateSurface(dt, t) {
           const got = deposits.take(dep, take);
           if (got > 0) {
             gear.bankOre(dep.item, got);
+            if (rBoostGain > 0 && rover) rover.boostFuel = Math.min(1, rover.boostFuel + rBoostGain * 0.5);
             sound.play('mineChip', { gain: 0.55, pitch: 1.05 });
           }
         }
       } else if (obstacle?.barricade && encounters?.damageBarricade) {
-        encounters.damageBarricade(obstacle.barricade, 24);
+        encounters.damageBarricade(obstacle.barricade, Math.round(24 * rDmgMul));
         kitHud?.hitMark?.(false);
+      }
+    }
+    // Exocraft Grav-Scoop Ore Magnet pulls nearby frontier loot orbs while driving
+    const vehActive = activeGroundVehicle();
+    const magRange = vehActive?.exocraftMods?.magnetRange ?? 0;
+    if (magRange > 0 && encounters?.orbs && vehActive?.group?.position) {
+      const vp = vehActive.group.position;
+      for (const orb of encounters.orbs) {
+        if (!orb.active || !orb.pos) continue;
+        const dx = vp.x - orb.pos.x, dy = vp.y + 1.0 - orb.pos.y, dz = vp.z - orb.pos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < magRange && dist > 1.0) {
+          const pull = (18 + (magRange - dist) * 0.7) * dt / dist;
+          orb.pos.x += dx * pull;
+          orb.pos.y += dy * pull;
+          orb.pos.z += dz * pull;
+        }
       }
     }
   }
@@ -8908,6 +9009,17 @@ function updateSurface(dt, t) {
           'cyan',
         );
         refreshProgress();
+      },
+    });
+  }
+  if (skyIslands) {
+    skyIslands.update(awake && !fade ? dt : 0, t, {
+      visible: outside.group.visible && camera.position.y < SPACE_AT,
+      controls: awake && !fade && inOpen() ? controls : null,
+      sound,
+      onUpdraft: (isl) => {
+        ui.showStyle('AETHER UPDRAFT', `ASCENDING TO ${isl.shortName.toUpperCase()}`, 'cyan');
+        gamepad?.rumble(0.28, 0.5, 110);
       },
     });
   }

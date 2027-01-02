@@ -14,9 +14,24 @@ export { WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode };
 const OVERWATCH_TAG_CD = 4.5;
 const OVERWATCH_ZAP_CD = 3.8;
 const AEGIS_HEAL_CD = 14.0;
+const ECHO_STRIKE_CD = 1.8;
 const OVERWATCH_TAG_RANGE = 36;
 const OVERWATCH_ZAP_RANGE = 32;
+const ECHO_STRIKE_RANGE = 42;
 const TRACTOR_RANGE = 22;
+
+const POLARITY_MIRROR = {
+  solar: 'void',
+  void: 'solar',
+  cryo: 'arc',
+  arc: 'cryo',
+};
+const POLARITY_HEX = {
+  solar: 0xffb85c,
+  void: 0xd49bff,
+  cryo: 0x7ce8ff,
+  arc: 0x7ef6ff,
+};
 
 export class PipWingman {
   constructor(scene, { mode = 'overwatch' } = {}) {
@@ -27,6 +42,8 @@ export class PipWingman {
     this._tagCool = 1.2;
     this._zapCool = 1.5;
     this._healCool = 0;
+    this._echoCool = 0;
+    this.echoCount = 0;
     this._beamAge = 0;
     this._beamStart = new THREE.Vector3();
     this._beamEnd = new THREE.Vector3();
@@ -86,7 +103,50 @@ export class PipWingman {
   get spec() { return WINGMAN_MODES[this.mode]; }
   get tractorActive() { return this.active && this.mode === 'tractor'; }
   get aegisActive() { return this.active && this.mode === 'aegis'; }
+  get echoActive() { return this.active && this.mode === 'echo'; }
   get healReady() { return this._healCool <= 0; }
+  get echoReady() { return this.echoActive && this._echoCool <= 0; }
+
+  // Split-Fiction Harmonic Echo Twin: mirrors player crits, lances & Cyber-Arm
+  // melee strikes in the opposite elemental polarity to trigger live reactions.
+  echoStrike(target, {
+    sourceElement = 'solar',
+    damage = 40,
+    isWarden = false,
+    wardens = null,
+    encounters = null,
+    gear = null,
+    fx = null,
+    sound = null,
+    onEvent = null,
+  } = {}) {
+    if (!this.echoActive || this._echoCool > 0 || !target || target.dead || !target.pos) return null;
+    if (this.pos.distanceTo(target.pos) > ECHO_STRIKE_RANGE) return null;
+    const mirrorEl = POLARITY_MIRROR[sourceElement] || 'void';
+    const echoDmg = Math.max(18, Math.round(damage * 0.45));
+    this._echoCool = ECHO_STRIKE_CD;
+    this.echoCount += 1;
+
+    const reaction = gear?.triggerBreachReaction?.(target, mirrorEl, isWarden, echoDmg) ?? null;
+    if (isWarden) wardens?.damage?.(target, echoDmg, { element: mirrorEl, crit: Boolean(reaction) });
+    else encounters?.damage?.(target, echoDmg, { element: mirrorEl, crit: Boolean(reaction) });
+    if (mirrorEl === 'void') {
+      target.voidT = Math.max(target.voidT || 0, 3.5);
+      target.primed = Math.max(target.primed || 0, 4.5);
+    } else if (mirrorEl === 'solar') {
+      target.burnT = Math.max(target.burnT || 0, 3.5);
+    } else if (mirrorEl === 'cryo') {
+      target.cryoT = Math.max(target.cryoT || 0, 3.5);
+    } else if (mirrorEl === 'arc') {
+      target.stagger = Math.max(target.stagger || 0, 0.9);
+    }
+    this._flashBeam(this.pos, target.pos, POLARITY_HEX[mirrorEl] || 0xf29eff, 0.34);
+    fx?.lance?.(this.pos, target.pos, 'beam', 1.0);
+    sound?.play?.('wingmanEcho', { at: this.pos, ref: 26, gain: 0.78 });
+    const res = { target, sourceElement, mirrorElement: mirrorEl, damage: echoDmg, reaction };
+    onEvent?.('echo', res);
+    return res;
+  }
 
   setMode(mode) {
     this.mode = normalizeWingmanMode(mode);
@@ -142,6 +202,7 @@ export class PipWingman {
       if (this._tagCool > 0) this._tagCool = Math.max(0, this._tagCool - dt);
       if (this._zapCool > 0) this._zapCool = Math.max(0, this._zapCool - dt);
       if (this._healCool > 0) this._healCool = Math.max(0, this._healCool - dt);
+      if (this._echoCool > 0) this._echoCool = Math.max(0, this._echoCool - dt);
       if (this._beamAge > 0) {
         this._beamAge = Math.max(0, this._beamAge - dt);
         this.beamMat.opacity = clamp(this._beamAge / 0.26, 0, 1) * 0.95;
@@ -271,6 +332,8 @@ export class PipWingman {
     this._tagCool = 1.2;
     this._zapCool = 1.5;
     this._healCool = 0;
+    this._echoCool = 0;
+    this.echoCount = 0;
     this._beamAge = 0;
     this.beam.visible = false;
     this.group.visible = false;

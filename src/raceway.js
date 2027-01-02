@@ -824,6 +824,24 @@ const KITS = {
       b.cyl(.14, .75, w * 1.4, 4, i % 2 ? m.crystal : m.cap, x - side * w * .45, top + 2.1, z, { ink: false });
     });
   },
+  // Aether: floating inverted crystal sky-islands suspended high above the
+  // canyon with golden altar plateaus and rising updraft ribbons beneath.
+  aethers(b, r, m) {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 12; i++) {
+        const x = side * r.range(48, 122), z = r.range(-320, 0), y = r.range(4, 48);
+        const w = r.range(7.5, 14.5);
+        const cone = new THREE.ConeGeometry(w * .72, w * 1.15, 7);
+        cone.rotateX(Math.PI);
+        cone.translate(x, y - w * .58, z);
+        b.add(cone, m.rock, { ink: false });
+        b.cyl(w * .76, w * .68, 1.3, 7, m.cap, x, y + .65, z, { ink: false });
+        b.cyl(.45, 1.1, w * .9, 6, i % 2 ? m.crystal : m.light, x, y + 1.4 + w * .4, z, { ink: false });
+        b.box(.42, r.range(14, 28), .42, m.crystal, x, y - w * 1.2 - 8, z, { ink: false });
+      }
+    }
+    floor(b, r, m, { slab: 'water', n: 155, x: 92, w: [.45, 1.1], h: [4, 16], d: [.22, .6], y: -49, lift: [.3, 1.6], tint: [m.crystal, m.light], rot: ['rotZ', -.06, .06] });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.

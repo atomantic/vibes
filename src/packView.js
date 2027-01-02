@@ -9,6 +9,10 @@ import {
   craftOrdnanceBlocked, craftOrdnance, equipOrdnance,
 } from './ordnance.js';
 import {
+  EXOCRAFT_MODS, EXOCRAFT_MOD_BY_ID, MAX_EQUIPPED_EXOCRAFT_MODS,
+  exocraftModOwned, equippedExocraftModIds, craftExocraftModBlocked, craftExocraftMod, toggleExocraftMod,
+} from './exocraftMods.js';
+import {
   TECH_RECIPES, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode,
   ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill,
 } from './worldData.js';
@@ -412,7 +416,36 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
       <div class="kit-wingman-row" role="group" aria-label="Exo-Suit action skill">${btns}</div>
     </section>`;
   })() : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}${actionSkillStrip}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
+  const exocraftBay = tab === 'tech' ? (() => {
+    const fitted = equippedExocraftModIds(pack?.codex);
+    const cards = EXOCRAFT_MODS.map((m) => {
+      const owned = exocraftModOwned(pack?.codex, m.id);
+      const isFit = fitted.includes(m.id);
+      const blocked = owned ? null : craftExocraftModBlocked(pack, m.id);
+      const costs = !owned
+        ? `<div class="kit-mod-costs">${Object.entries(m.cost).map(([item, need]) => {
+          const have = pack.count(item);
+          return `<span class="${have < need ? 'kit-short' : ''}">${ITEMS[item].name} ${have}/${need}</span>`;
+        }).join(' · ')}</div>`
+        : '';
+      const btn = owned
+        ? `<button type="button" class="kit-action${isFit ? ' kit-outline' : ''}" data-toggle-exocraft="${m.id}" aria-pressed="${isFit}" aria-label="${isFit ? 'Remove' : 'Install'} ${m.name}">${isFit ? 'Fitted · Remove' : 'Install'}</button>`
+        : `<button type="button" class="kit-action" data-craft-exocraft="${m.id}" aria-label="${blocked ? 'Need parts for' : 'Craft'} ${m.name}" ${blocked ? 'disabled' : ''}>${blocked ? 'Need parts' : 'Craft & Fit'}</button>`;
+      return `<article class="kit-mod-card ${isFit ? 'fitted' : owned ? 'owned' : ''}" style="--swatch:${m.color}" title="${m.perk}">
+        <div class="kit-mod-copy">
+          <h5>${m.name}</h5>
+          <p>${m.short}</p>
+          ${costs}
+        </div>
+        ${btn}
+      </article>`;
+    }).join('');
+    return `<section class="kit-mods kit-exocraft" aria-label="Exocraft Tech Modules">
+      <div class="kit-mods-head"><h4>Exocraft Tech Bay (Rover &amp; Zephyr-9)</h4><small>${fitted.length} / ${MAX_EQUIPPED_EXOCRAFT_MODS} fitted</small></div>
+      <div class="kit-mod-grid">${cards}</div>
+    </section>`;
+  })() : '';
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}${actionSkillStrip}${exocraftBay}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
@@ -746,6 +779,18 @@ export class PackView {
       equipOrdnance(pack, d.equipOrdnance);
       this.draw();
       body.querySelector('.kit-ordnance button:not(:disabled)')?.focus({ preventScroll: true });
+    } else if (d.craftExocraft) {
+      if (craftExocraftMod(pack, d.craftExocraft)) {
+        const mod = EXOCRAFT_MOD_BY_ID[d.craftExocraft];
+        this.notice = { tone: 'info', text: `Fabricated ${mod?.name ?? d.craftExocraft} for Rover & Zephyr-9.` };
+        on.fabricated?.();
+      }
+      this.draw();
+      body.querySelector('.kit-exocraft button:not(:disabled)')?.focus({ preventScroll: true });
+    } else if (d.toggleExocraft) {
+      toggleExocraftMod(pack, d.toggleExocraft);
+      this.draw();
+      body.querySelector(`[data-toggle-exocraft="${d.toggleExocraft}"]`)?.focus({ preventScroll: true });
     } else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 

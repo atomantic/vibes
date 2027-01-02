@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, parseBest } from '../src/flight.js';
+import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, AETHER, aetherWindAt, aetherRideAt, aetherRadius, parseBest } from '../src/flight.js';
 
 assert.equal(COURSE_LOOK.length, COURSES.length, 'one sky palette per course');
 for (const [i, course] of COURSES.entries()) {
@@ -79,7 +79,7 @@ for (const [i, course] of COURSES.entries()) {
   // A surge, heat, crescendo, stall, knot or spark course's cruise speed
   // varies under the kite, so neither its closed-form finish time nor its
   // projected finish time has a constant-speed closed form.
-  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism';
+  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether';
   for (let tick = 0; tick < 6000 && !slow.finished; tick++) {
     if (slow.step(dt, 0, 0, false) && !surge) {
       // A ledger course refunds seconds off the clock, so its closed form
@@ -99,7 +99,7 @@ for (const [i, course] of COURSES.entries()) {
   // traveling wave, so the idle miss list is not closed-form for it either.
   // Bloom opens the judged window as the streak builds, so the closed form
   // is wrong for it too.
-  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity', 'gravity'].includes(course.twist)) {
+  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity', 'gravity', 'aether'].includes(course.twist)) {
     assert.deepEqual(slow.missed, course.points.flatMap(([x,y], j) => Math.hypot(x,y) > course.radius ? [j + 1] : []));
   }
   assert.equal(flightMedal(course, slow.time), null);
@@ -1263,6 +1263,18 @@ assert.equal(new Flight(0).wind.x, 0);
   const r = new Flight(idx);
   for (let i = 0; i < 60; i++) r.step(dt, 0, 0, false);
   assert.ok(r.prism > 0.3 && r.ride > 1, 'riding the launch chord locks Prism Resonance');
+}
+
+// Aether: sky-island updraft columns lift the kite; soaring high builds Aether Glide pace and widens rings.
+{
+  const idx = byTwist('aether');
+  assert.ok(idx >= 0, 'an aether course exists');
+  assert.ok(aetherWindAt(0, idx).y > 0, 'aether updraft lifts kite');
+  assert.ok(aetherRideAt(0) === AETHER.floor && aetherRideAt(1) === AETHER.peak);
+  assert.ok(aetherRadius(COURSES[idx], 1) > COURSES[idx].radius, 'aether glide widens ring radius');
+  const r = new Flight(idx);
+  for (let i = 0; i < 90; i++) r.step(dt, 0, 0.4, false);
+  assert.ok(r.aether > 0.3 && r.ride > 1 && r.wind.y > 0, 'soaring high builds Aether Glide');
 }
 
 // Stored personal bests: only well-formed records survive a read.
