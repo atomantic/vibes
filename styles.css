@@ -3645,6 +3645,138 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 .eg-grenade[data-element="void"] i { background: rgba(212, 155, 255, 0.24); }
 .eg-grenade.ready { box-shadow: 0 0 8px rgba(126, 246, 255, 0.22); }
 
+/* Exo-Suit Action Skill (Ultimate) gauge pill + Phase Rift HUD pill */
+.eg-skill {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  cursor: pointer;
+  pointer-events: auto;
+  background: rgba(18, 14, 30, 0.82);
+  border: 1px solid rgba(255, 178, 92, 0.45);
+  color: #ffe3b0;
+  font: inherit;
+}
+.eg-skill i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: rgba(255, 160, 72, 0.3);
+  pointer-events: none;
+}
+.eg-skill b {
+  position: relative;
+  z-index: 1;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+.eg-skill[data-skill="sandevistan"] { border-color: rgba(126, 246, 255, 0.5); color: #b8f8ff; }
+.eg-skill[data-skill="sandevistan"] i { background: rgba(126, 246, 255, 0.26); }
+.eg-skill[data-skill="singularity"] { border-color: rgba(212, 155, 255, 0.52); color: #e8c4ff; }
+.eg-skill[data-skill="singularity"] i { background: rgba(212, 155, 255, 0.28); }
+.eg-skill.ready { box-shadow: 0 0 11px rgba(255, 212, 118, 0.42); border-color: #ffe07a; }
+.eg-skill.active { box-shadow: 0 0 14px rgba(126, 246, 255, 0.55); border-color: #7ef6ff; }
+.eg-rift {
+  border-color: rgba(212, 155, 255, 0.65);
+  background: rgba(34, 16, 56, 0.84);
+  color: #f4d8ff;
+  font-variant-numeric: tabular-nums;
+}
+.eg-rift.resonance { border-color: rgba(127, 255, 224, 0.65); color: #aefbe8; }
+.fg-emp {
+  border-color: rgba(126, 246, 255, 0.45);
+  color: #b4f5ff;
+  font-variant-numeric: tabular-nums;
+}
+.fg-emp.ready { border-color: #7ef6ff; box-shadow: 0 0 9px rgba(126, 246, 255, 0.28); }
+
+/* Frontier Bounties & Rotating Contracts Board inside Codex Missions tab */
+.bounty-board {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(154, 134, 214, 0.28);
+  border-radius: var(--radius-md);
+  background: linear-gradient(155deg, rgba(26, 20, 44, 0.72), rgba(14, 16, 30, 0.78));
+}
+.bounty-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.bounty-head h4 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffe39c;
+}
+.bounty-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #c8d8ec;
+}
+.bounty-streak {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 207, 102, 0.16);
+  border: 1px solid rgba(255, 207, 102, 0.42);
+  color: #ffe39c;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.bounty-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 9px;
+}
+.bounty-card {
+  padding: 10px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(142, 164, 214, 0.22);
+  border-left: 3px solid var(--bc, #7ef6ff);
+  background: rgba(14, 14, 28, 0.66);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.bounty-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  color: var(--bc, #7ef6ff);
+  font-weight: 700;
+}
+.bounty-card strong { font-size: 13px; color: #f6f0ff; }
+.bounty-card p { margin: 0; font-size: 11.5px; color: #c4bdd6; line-height: 1.35; }
+.bounty-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.bounty-bar i {
+  display: block;
+  height: 100%;
+  background: var(--bc, #7ef6ff);
+  transform-origin: left center;
+}
+.bounty-reward {
+  font-size: 10.5px;
+  color: #9df3ff;
+  letter-spacing: 0.04em;
+}
+
 /* Zephyr-9 / Rover telemetry extensions */
 .rg-speed {
   font-variant-numeric: tabular-nums;

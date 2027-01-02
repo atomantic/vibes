@@ -137,6 +137,47 @@ export function flyFrontier() {
     check('Circle leaves Build Mode without pausing', !buildMode.active && byId('buildHud').hidden && !controls.frozen
       && !byId('hint').textContent.includes('Build Mode'), byId('hint').textContent);
 
+    // Phase Frontier Surface E2E: Action Skills (Chrono Overdrive), Split-Polarity Phase Rift
+    // 5-shard harmonization, uPhase shader, 7th Kestrel Trophy Relic & Frontier Bounties UI
+    const ask = a.actionSkills;
+    const rifts = a.phaseRifts;
+    const bb = a.bountyBoard;
+    codex.setActionSkill('sandevistan');
+    ask?.select('sandevistan');
+    ask?.addCharge(100);
+    const chronoRes = a.triggerActionSkill?.();
+    step(2);
+    const chronoActive = Boolean(ask?.chronoActive && controls.chronoSpeedMul > 1);
+    ask?.reset();
+    const riftRun = rifts?.startTrial('rift-solar');
+    const phaseBefore = a.post.uniforms.uPhase.value;
+    step(10);
+    const phaseDuring = a.post.uniforms.uPhase.value;
+    if (riftRun) {
+      for (const sh of riftRun.shards) {
+        controls.pos.copy(sh.pos);
+        step(2);
+      }
+    }
+    const riftDone = Boolean(codex.phaseRifts.has('rift-solar') && codex.milestones.has('phaseRift'));
+    const relicLit = a.trophies?.slots?.some((s) => s.id === 'phaseRift' && s.unlocked);
+    const firstBounty = bb?.activeContracts?.[0];
+    const bountyCompleted = firstBounty ? bb.record(firstBounty.event, firstBounty.goal).length === 1 : false;
+    ui.setCodexTab('missions');
+    ui.toggleCodex(true);
+    const bountyCards = document.querySelectorAll('#codexBody .bounty-card').length;
+    ui.toggleCodex(false);
+    check(
+      'Phase Frontier wires Action Skills, Phase Rift 5-shard harmonization, 7th Trophy Relic, Frontier Bounties UI & uPhase shader',
+      Boolean(chronoRes) && chronoActive
+        && riftDone && Boolean(relicLit)
+        && phaseDuring > phaseBefore + 0.1
+        && bountyCompleted && bountyCards === 3,
+      JSON.stringify({ chronoRes, chronoActive, riftDone, relicLit, phaseBefore, phaseDuring, bountyCompleted, bountyCards }),
+    );
+    codex.setActionSkill('supernova');
+    ask?.select('supernova');
+
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', bubbles: true, cancelable: true }));
     check('Y opens the Galaxy map', !ui.mapModal.hidden && ui.mapMode === 'galaxy');
     tap(2); // First Choir, default Vespera Prime
@@ -237,10 +278,11 @@ export function flyFrontier() {
         && Boolean(frigate && frigate.shield > 0 && frigate.shieldMesh?.visible),
       JSON.stringify({ sigCount, active: deepSpace.active, rings: deepSpace.rings?.length, frigate: frigate ? { hp: frigate.hp, shield: frigate.shield } : null }),
     );
-    // Engage the live Sector Frigate to verify the Unified 3-Realm Boss Bar renders live shields + hull
+    // Engage the live Sector Frigate to verify the Unified 3-Realm Boss Bar & live Starship EMP Nova
     let frigateBossShown = false;
     let frigateBossCleared = false;
     let frigateBossTitle = '';
+    let empFired = false;
     if (frigate && deepSpace.combat) {
       a.shuttle.group.position.copy(frigate.pos).add(new a.THREE.Vector3(0, 0, 95));
       step(4);
@@ -249,6 +291,8 @@ export function flyFrontier() {
       frigateBossShown = !byId('bossBar').hidden
         && frigateBossTitle === 'SECTOR FRIGATE · SHIELDS UP'
         && hpTxt.includes('SHIELD') && hpTxt.includes('HULL');
+      const shieldPreEmp = frigate.shield;
+      empFired = Boolean(a.triggerShipEmp?.()) && frigate.shield < shieldPreEmp && !spaceMiner.empReady;
     }
     if (deepSpace.combat) {
       for (const u of deepSpace.combat.units) deepSpace.combat.hitRaider(u, 100);
@@ -343,6 +387,8 @@ export function flyFrontier() {
     );
     codex.setWingmanMode('overwatch');
     wm?.setMode('overwatch');
+
+    check('Starship Harmonic EMP Nova strips live Sector Frigate shields in Cinder Verge deep space', empFired);
 
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {

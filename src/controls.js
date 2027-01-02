@@ -46,6 +46,8 @@ export class Controls {
     this.eye = 1.65;
     this.pace = 3.4;
     this.paceMul = 1;
+    this.chronoSpeedMul = 1;
+    this.phaseLiftMul = 1;
     this.fov = 70;
     this.mode = 'walk';
 
@@ -1127,7 +1129,8 @@ export class Controls {
       if (len > 1) { f /= len; s /= len; }
       const hurrying = k.has('ShiftLeft') || k.has('ShiftRight') || this.hurry || Boolean(this.joy?.run);
       const flowMul = (this.parkourFlow || 0) > 0 ? 1 + (this.parkourFlow || 0) * 0.05 : 1;
-      const speed = this.pace * (this.jetFlight ? 2.7 * this.jetPower : this.paceMul * flowMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
+      const lift = this.jetPower * (this.phaseLiftMul || 1);
+      const speed = this.pace * (this.jetFlight ? 2.7 * lift : this.paceMul * (this.chronoSpeedMul || 1) * flowMul) * (hurrying ? (this.jetFlight ? 1.45 : 1.8) : 1);
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
       const tx = (-sy * f + cy * s) * speed;
       const tz = (-cy * f - sy * s) * speed;
@@ -1523,7 +1526,8 @@ export class Controls {
             this.jetFlight = true;
             this.jetFuel = Math.max(0, this.jetFuel - dt / this.jetBurn);
             // full thrust near the ground, easing to a hover at the ceiling
-            this.vy = Math.min(this.vy + 31 * dt, 9 * this.jetPower * clamp((floorY + 38 * this.jetPower - this.pos.y) / 8, 0, 1));
+            const lift = this.jetPower * (this.phaseLiftMul || 1);
+            this.vy = Math.min(this.vy + 31 * (this.phaseLiftMul || 1) * dt, 9 * lift * clamp((floorY + 38 * lift - this.pos.y) / 8, 0, 1));
           } else this.jetFuel = Math.min(1, this.jetFuel + dt / 9);
           if (this.jetFlight) this.vy = Math.max(this.vy, -26);
         }

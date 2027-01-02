@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, parseBest } from '../src/flight.js';
+import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, parseBest } from '../src/flight.js';
 
 assert.equal(COURSE_LOOK.length, COURSES.length, 'one sky palette per course');
 for (const [i, course] of COURSES.entries()) {
@@ -99,7 +99,7 @@ for (const [i, course] of COURSES.entries()) {
   // traveling wave, so the idle miss list is not closed-form for it either.
   // Bloom opens the judged window as the streak builds, so the closed form
   // is wrong for it too.
-  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom'].includes(course.twist)) {
+  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity'].includes(course.twist)) {
     assert.deepEqual(slow.missed, course.points.flatMap(([x,y], j) => Math.hypot(x,y) > course.radius ? [j + 1] : []));
   }
   assert.equal(flightMedal(course, slow.time), null);
@@ -1223,6 +1223,20 @@ assert.equal(new Flight(0).wind.x, 0);
   for (let i = 0; i < 30; i++) r.step(dt, 0, 0, false);
   assert.ok(r.slip < before, 'drifting wide bleeds off the slipstream wake');
   assert.ok(slipstreamAt(0) < 1 && slipstreamAt(1) > 1.2);
+}
+
+// Polarity: lateral shear flips between Solar (+X) and Void (-X) at every gate crossing.
+{
+  const idx = byTwist('polarity');
+  assert.ok(idx >= 0, 'a polarity course exists');
+  assert.equal(polarityAt(0).x, POLARITY.shear, 'even gate pulls Solar (+X)');
+  assert.equal(polarityAt(1).x, -POLARITY.shear, 'odd gate pulls Void (-X)');
+  const r = new Flight(idx);
+  r.step(dt, 0, 0, false);
+  assert.equal(r.wind.x, POLARITY.shear, 'first gate applies Solar shear');
+  while (r.next === 0 && !r.finished) r.step(dt, 0, 0, false);
+  r.step(dt, 0, 0, false);
+  assert.equal(r.wind.x, -POLARITY.shear, 'crossing gate 1 snaps shear to Void (-X)');
 }
 
 // Stored personal bests: only well-formed records survive a read.

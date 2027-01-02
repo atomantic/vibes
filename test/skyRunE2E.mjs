@@ -8,7 +8,7 @@ import { COURSES, TWISTS, courseSlug } from '../src/flight.js';
 // Twist key -> the label its HUD gauge shows in the shared #twistGauge slot,
 // for the twists that have a gauge.
 const GAUGES = { gale: 'WIND', reversal: 'REVERSED', downdraft: 'SINKING' };
-for (const k of ['thermal', 'drain', 'heat', 'crescendo', 'swell', 'gyre', 'stall', 'snag', 'knot', 'spark', 'dive', 'weight', 'latch', 'beat', 'spring', 'siphon', 'bloom', 'ledger', 'slipstream']) GAUGES[k] = k.toUpperCase();
+for (const k of ['thermal', 'drain', 'heat', 'crescendo', 'swell', 'gyre', 'stall', 'snag', 'knot', 'spark', 'dive', 'weight', 'latch', 'beat', 'spring', 'siphon', 'bloom', 'ledger', 'slipstream', 'polarity']) GAUGES[k] = k.toUpperCase();
 
 // One representative course per twist: the first course that carries it.
 const twistCourses = Object.keys(TWISTS).map((twist) => ({
@@ -163,8 +163,9 @@ export async function runSkyRunE2E({ cdp, baseUrl, pageErrors }) {
   check('Sky Run: course cards are buttons inside list items', filters.semantics);
   check('Sky Run: empty result shows the defensive no-match notice', filters.none === 0 && filters.noMatch);
   check('Sky Run: Clear filters restores every card and storage', filters.cleared === filters.total && filters.storedAfterClear === null);
-  check('Sky Run: Specialty chip filters all 28 single-course twists with distinct group badge colors',
-    filters.specialty === 28 && filters.specialtyStatus === `Showing 28 of ${filters.total} courses` && filters.badgeColorCount === 4,
+  const specialtyCount = Object.values(TWISTS).filter((t) => Boolean(t.group)).length;
+  check(`Sky Run: Specialty chip filters all ${specialtyCount} single-course twists with distinct group badge colors`,
+    filters.specialty === specialtyCount && filters.specialtyStatus === `Showing ${specialtyCount} of ${filters.total} courses` && filters.badgeColorCount === 4,
     `specialty=${filters.specialty}, status=${filters.specialtyStatus}, badgeColors=${filters.badgeColorCount}`);
   check('Sky Run: style filter persists solistation-kite-filters', filters.style === filters.styleExpect && filters.stored?.twist === 'gale', `${filters.style} gale courses`);
 

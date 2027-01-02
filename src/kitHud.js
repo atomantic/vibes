@@ -109,6 +109,17 @@ export class KitHud {
     this.grenadePill = $('grenadePill');
     this.grenadeFill = $('grenadeFill');
     this.grenadeLabel = $('grenadeLabel');
+    this.actionSkillPill = $('actionSkillPill');
+    this.actionSkillFill = $('actionSkillFill');
+    this.actionSkillLabel = $('actionSkillLabel');
+    this.riftPill = $('riftPill');
+    if (this.actionSkillPill) {
+      this.actionSkillPill.addEventListener('pointerdown', (e) => {
+        if (e.button != null && e.button !== 0) return;
+        e.preventDefault();
+      });
+      this.actionSkillPill.addEventListener('click', () => on.actionSkill?.());
+    }
     this.fire = $('fireBtn');
     this.view = null;
     this._packArgs = [$('packBody'), pack, on];
@@ -296,6 +307,40 @@ export class KitHud {
           this.grenadePill.dataset.element = v;
           if (this.grenadeLabel) this.grenadeLabel.textContent = `${v.toUpperCase()} FRAG`;
         });
+      }
+    }
+    if (this.actionSkillPill) {
+      const sk = s.actionSkill;
+      const showSk = Boolean(s.allowed && !s.paused && sk);
+      set('skShow', showSk, (v) => { this.actionSkillPill.hidden = !v; });
+      if (showSk) {
+        const pct = Math.round((sk.ratio ?? 0) * 50) / 50;
+        const ready = Boolean(sk.ready);
+        const active = Boolean(sk.active);
+        const id = sk.id || 'supernova';
+        const label = active
+          ? `${sk.shortName} · ACTIVE`
+          : ready
+            ? `${sk.shortName} · READY [7]`
+            : `${sk.shortName} · ${Math.floor((sk.ratio ?? 0) * 100)}%`;
+        set('skPct', pct, (v) => { if (this.actionSkillFill) this.actionSkillFill.style.transform = `scaleX(${v})`; });
+        set('skReady', ready, (v) => this.actionSkillPill.classList.toggle('ready', v));
+        set('skActive', active, (v) => this.actionSkillPill.classList.toggle('active', v));
+        set('skId', id, (v) => { this.actionSkillPill.dataset.skill = v; });
+        set('skLabel', label, (v) => { if (this.actionSkillLabel) this.actionSkillLabel.textContent = v; });
+      }
+    }
+    if (this.riftPill) {
+      const rf = s.phaseRift;
+      const showRf = Boolean(s.allowed && !s.paused && rf);
+      set('rfShow', showRf, (v) => { this.riftPill.hidden = !v; });
+      if (showRf) {
+        const isRes = Boolean(rf.resonance && !rf.trial);
+        const rfText = rf.trial
+          ? `PHASE RIFT · ${rf.collected}/${rf.total} · ${rf.ttl.toFixed(1)}s`
+          : `PHASE RESONANCE · ${Math.ceil(rf.resonance)}s`;
+        set('rfRes', isRes, (v) => this.riftPill.classList.toggle('resonance', v));
+        set('rfText', rfText, (v) => { this.riftPill.textContent = v; });
       }
     }
     this._updateShield(s);

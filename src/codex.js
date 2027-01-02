@@ -2,7 +2,8 @@
 
 import { readArmory } from './armory.js';
 import { readShipArmory } from './ships.js';
-import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS } from './worldData.js';
+import { readBounties } from './bounties.js';
+import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
@@ -174,6 +175,13 @@ export const CREW_LOGS = {
     title: 'Crystal Storm Supercharge',
     body: 'When Serath’s violet dust builds enough piezo-static charge, Crystal Storms sweep the basin. Rather than hiding indoors, an attuned exo-suit can drink the ambient ion field—supercharging jetpack endurance, dash recharge, and mining-beam yield.',
   },
+  phaseRift: {
+    id: 'phaseRift',
+    author: 'First Choir Phase Archive',
+    role: 'Split-Polarity Harmonic Gates · Serath Frontier',
+    title: 'The Dual-State Thresholds',
+    body: 'Three octagonal Rift Portals anchor Serath’s eastern overlook, western basin, and northern canyon verge. Attuning a gate fractures local space into alternating Solar and Void shard-lines—flooding an attuned Exo-Suit with phase lift and supercharged resonance.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -248,6 +256,8 @@ export const MILESTONES = {
   carillon: { title: 'Carillon', desc: 'Rang the Serath Signal Bell across all five crystal species.' },
   ridge: { title: 'Signal Ridge', desc: 'Re-armed the Signal Ridge beacon on the road to Mining Camp 04.' },
   spire: { title: 'Resonant Choir Spire', desc: 'Resonated the triple-axis Choir Spire on the plains — the full chorus sings.' },
+  phaseRift: { title: 'Phase Walker', desc: 'Harmonized a Split-Polarity Phase Rift trial across the Serath frontier.' },
+  riftMaster: { title: 'Rift Harmonicist', desc: 'Harmonized all three Solar, Cryo, and Void Phase Rifts across Serath.' },
   cavity: { title: 'Piezo Cavity', desc: 'Listened at the deep-mantle piezo cavity beneath Kestrel basin — the twilight answered.' },
   lens: { title: 'Meridian Lens', desc: 'Aligned the Meridian Lens on the ridge and surveyed the frontier — every landmark answered the survey.' },
   windwatch: { title: 'Windwatch', desc: 'Logged the wind at the Signal Ridge weather vane — the ridge reads the drift that sweeps the plains.' },
@@ -286,7 +296,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts',
 ];
 
 export class Codex {
@@ -337,6 +347,8 @@ export class Codex {
     this.armory = readArmory();
     this.shipArmory = readShipArmory();
     this.wingmanMode = null;
+    this.actionSkill = null;
+    this.bounties = readBounties();
     loadDispatches(this);
     this.pack = {}; // item id -> count carried (src/inventory.js)
     this.lastCrystal = null;
@@ -747,6 +759,14 @@ export class Codex {
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
       this.wingmanMode = d.wingmanMode;
     }
+    if (typeof d.actionSkill === 'string' && ACTION_SKILL_IDS.includes(d.actionSkill)) {
+      this.actionSkill = d.actionSkill;
+    }
+    if (Array.isArray(d.phaseRifts)) {
+      const validIds = new Set(PHASE_RIFT_SITES.map((s) => s.id));
+      for (const id of d.phaseRifts) if (validIds.has(id)) this.phaseRifts.add(id);
+    }
+    this.bounties = readBounties(d.bounties);
     loadDispatches(this, d);
   }
 
@@ -781,6 +801,8 @@ export class Codex {
       || (Array.isArray(this.shipArmory.equipped) && this.shipArmory.equipped.length > 0)
     )) return true;
     if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
+    if (this.actionSkill && this.actionSkill !== 'supernova') return true;
+    if (this.bounties && (this.bounties.completedCount > 0 || this.bounties.streak > 0 || this.bounties.active?.some((a) => a.progress > 0))) return true;
     if (this.lastCrystal !== null) return true;
     if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
@@ -824,6 +846,9 @@ export class Codex {
       armory: this.armory,
       shipArmory: this.shipArmory,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
+      ...(this.actionSkill ? { actionSkill: this.actionSkill } : {}),
+      phaseRifts: [...this.phaseRifts],
+      bounties: this.bounties,
       dispatches: [...this.dispatches],
       dials: this.dials,
       visitedSystems: [...this.visitedSystems],
@@ -1197,6 +1222,27 @@ export class Codex {
     return saved;
   }
 
+  setActionSkill(id) {
+    if (!ACTION_SKILL_IDS.includes(id)) return false;
+    if (this.actionSkill === id) return true;
+    const saved = this.edit(() => { this.actionSkill = id; });
+    if (saved) this.onChange();
+    return saved;
+  }
+
+  harmonizeRift(id) {
+    const valid = PHASE_RIFT_SITES.some((s) => s.id === id);
+    if (!valid || this.phaseRifts.has(id)) return false;
+    let added = false;
+    this.edit(() => {
+      if (this.phaseRifts.has(id)) return false;
+      this.phaseRifts.add(id);
+      added = true;
+    });
+    if (added) this.onChange();
+    return added;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1222,7 +1268,7 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
 const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
@@ -1315,6 +1361,22 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
     } else if (k === 'wingmanMode') {
       if (val !== null && (typeof val !== 'string' || !WINGMAN_MODE_IDS.includes(val))) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "wingmanMode" has an invalid mode.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'actionSkill') {
+      if (val !== null && (typeof val !== 'string' || !ACTION_SKILL_IDS.includes(val))) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "actionSkill" has an invalid id.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'bounties') {
+      const validActive = val?.active === undefined
+        || (Array.isArray(val.active) && val.active.every((e) => e && typeof e === 'object' && typeof e.id === 'string' && isCount(e.progress ?? 0)));
+      if (!val || typeof val !== 'object' || Array.isArray(val)
+        || (val.completedCount !== undefined && !isCount(val.completedCount))
+        || (val.streak !== undefined && !isCount(val.streak))
+        || (val.seed !== undefined && !isCount(val.seed))
+        || !validActive) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "bounties" has an invalid format.' };
       }
       recognizedFields += 1;
     }

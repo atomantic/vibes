@@ -214,6 +214,9 @@ src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live g
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
 src/breach.js     Kiroshi Visor Quickhack / Harmonic Breach Cyberdeck and Suit RAM protocols
 src/wingman.js    PIP-1 active field wingman drone (Overwatch, Aegis Pulse & Tractor Harvest protocols)
+src/actionSkills.js  selectable Exo-Suit Action Skills (Solar Supernova, Chrono Overdrive & Choir Singularity Well)
+src/phaseRifts.js  Split-Fiction Harmonic Phase Rift Portals and 5-shard Split-Polarity Cascade Trials on Serath
+src/bounties.js   dynamic Frontier Bounties & rotating cross-realm Contract Board with streak multipliers
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets
 src/buildMode.js  live 3D holographic base building mode with edge/grid snapping and dismantling
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)

@@ -16,6 +16,8 @@ const TARGET_RANGE = 360;
 const SHARD_MAX = 96;
 const RING_MAX = 10;
 const VOLATILE_RADIUS = 68;
+const EMP_COOLDOWN = 18;
+const EMP_RADIUS = 165;
 const UP = new THREE.Vector3(0, 1, 0);
 const ROCK_COLOR = new THREE.Color(0xc3b6d6);
 const DEFAULT_YIELD = { ferrite: 6 };
@@ -45,6 +47,8 @@ export class SpaceMiner {
     this._cool = 0;
     this._beamTick = 0;
     this._missileCool = 0;
+    this._empCool = 0;
+    this._empWave = null; // { age, dur, pos }
     this._boltIdx = 0;
     this._missileIdx = 0;
     this._shardIdx = 0;
@@ -132,6 +136,15 @@ export class SpaceMiner {
       this.beamGroup.add(m);
     }
     this.scene?.add(this.beamGroup);
+    // Pooled Harmonic EMP Nova expanding geodesic sphere + shockwave ring (layer 1, 0 cost idle)
+    this.empMat = new THREE.MeshBasicMaterial({
+      color: 0x7ef6ff, wireframe: true, transparent: true, opacity: 0,
+      depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    });
+    this.empSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), this.empMat);
+    this.empSphere.layers.set(1);
+    this.empSphere.visible = false;
+    this.scene?.add(this.empSphere);
     this._beamOrigin = new THREE.Vector3();
     this._beamEnd = new THREE.Vector3();
     this._beamSpan = new THREE.Vector3();
@@ -227,6 +240,77 @@ export class SpaceMiner {
 
   setShipSpec(spec) {
     this.shipSpec = spec || null;
+  }
+
+  get empCooldown() { return this._empCool; }
+  get empReady() { return this._empCool <= 0; }
+  get empRatio() { return Math.max(0, Math.min(1, 1 - this._empCool / EMP_COOLDOWN)); }
+
+  refundEmp(fraction = 0.5) {
+    if (this._empCool <= 0) return;
+    this._empCool = Math.max(0, this._empCool - EMP_COOLDOWN * Math.max(0, Math.min(1, fraction)));
+  }
+
+  // Starship Heavy Ordinance: Harmonic EMP Nova (165 m radius).
+  // Strips 60% of Sector Frigate & Relay shields, jams Raiders for 4 s, clears
+  // incoming enemy plasma bolts, and detonates nearby deep-space proximity mines.
+  triggerEmp(shuttle, { combat = null, deepSpace = null } = {}) {
+    if (!shuttle || this._empCool > 0) return { ok: false, reason: 'cooldown', cooldown: this._empCool };
+    const origin = shuttle.group.position.clone();
+    this._empCool = EMP_COOLDOWN;
+    this._empWave = { age: 0, dur: 0.95, pos: origin };
+    this.empSphere.position.copy(origin);
+    this.empSphere.scale.setScalar(4);
+    this.empSphere.visible = true;
+    this.empMat.opacity = 0.85;
+    this._spawnRing(origin, EMP_RADIUS * 0.55, 0x7ef6ff);
+
+    const activeCombat = combat || this.combat;
+    let affected = 0;
+    let shieldsStripped = 0;
+    let boltsCleared = 0;
+    let minesCleared = 0;
+
+    if (activeCombat) {
+      const units = activeCombat.targets ?? activeCombat.units ?? activeCombat.raiders ?? [];
+      for (const u of units) {
+        if (!u || !u.alive || !u.pos) continue;
+        if (u.pos.distanceTo(origin) > EMP_RADIUS) continue;
+        if ((u.shield ?? 0) > 0) {
+          const strip = Math.max(1, Math.ceil(u.shield * 0.6));
+          u.shield = Math.max(0, u.shield - strip);
+          if (u.shieldMesh) u.shieldMesh.visible = u.shield > 0;
+          shieldsStripped += strip;
+        }
+        if ('fireCool' in u) u.fireCool = Math.max(u.fireCool || 0, 4.0);
+        if ('cryoT' in u) u.cryoT = Math.max(u.cryoT || 0, 4.0);
+        activeCombat.hitRaider?.(u, u.isRelay ? 3 : 2, { shieldDmgMul: 2.0 });
+        this._spawnShards(u.pos, 0x7ef6ff, 10, false, 1.0);
+        affected++;
+      }
+      if (Array.isArray(activeCombat._bolts)) {
+        for (const b of activeCombat._bolts) {
+          if (b.life > 0 && b.pos.distanceTo(origin) <= EMP_RADIUS) {
+            b.life = 0;
+            boltsCleared++;
+          }
+        }
+      }
+    }
+
+    if (deepSpace?.active && Array.isArray(deepSpace.mines)) {
+      for (const m of deepSpace.mines) {
+        if (!m?.mesh?.visible) continue;
+        if (m.mesh.position.distanceTo(origin) <= EMP_RADIUS) {
+          this._crackAsteroid(m.mesh, { shuttle });
+          minesCleared++;
+        }
+      }
+    }
+
+    const res = { ok: true, pos: origin, affected, shieldsStripped, boltsCleared, minesCleared };
+    this.onEvent?.('shipEmp', res);
+    return res;
   }
 
   // Active Phase-Beam Thermal Vent: pressing R while warm (>=35% heat) or
@@ -573,6 +657,19 @@ export class SpaceMiner {
       this.beamHeat = Math.max(0, this.beamHeat - dt * 0.5);
       if (this.beamHeat <= 0.1) this.beamOverheated = false;
     }
+    if (this._empCool > 0) this._empCool = Math.max(0, this._empCool - dt);
+    if (this._empWave) {
+      this._empWave.age += dt;
+      const u = Math.min(1, this._empWave.age / this._empWave.dur);
+      const ease = 1 - Math.pow(1 - u, 2.4);
+      this.empSphere.scale.setScalar(4 + ease * EMP_RADIUS * 0.72);
+      this.empSphere.rotation.y += dt * 1.4;
+      this.empMat.opacity = (1 - u) * (1 - u) * 0.85;
+      if (u >= 1) {
+        this._empWave = null;
+        this.empSphere.visible = false;
+      }
+    }
     this.beamGroup.visible = beamOn;
     if (
       !active
@@ -581,6 +678,7 @@ export class SpaceMiner {
       && !this._hasMissiles
       && !this._hasShards
       && !this._hasRings
+      && !this._empWave
       && this.boltMesh.count === 0
       && this.missileMesh.count === 0
       && this.shardMesh.count === 0
@@ -765,6 +863,9 @@ export class SpaceMiner {
     this._cool = 0;
     this._beamTick = 0;
     this._missileCool = 0;
+    this._empCool = 0;
+    this._empWave = null;
+    this.empSphere.visible = false;
   }
 
   clearProjectiles() {

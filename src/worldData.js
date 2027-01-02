@@ -949,11 +949,76 @@ export const GEYSER_SITES = [
 export const MONOLITH_SITE = { id: 'monolith', name: 'Obsidian Monolith', x: 112, z: -238, r: 4.5 };
 export const OBSERVATORY_SITE = { id: 'observatory', name: 'Sunken Observatory', x: -154, z: 48, r: 6.2 };
 
+// --- Split-Fiction-inspired Harmonic Phase Rift Portals on Serath ---
+export const PHASE_RIFT_SITES = Object.freeze([
+  {
+    id: 'rift-solar',
+    name: 'Solar Rift · Mesa Overlook',
+    shortName: 'Solar Rift',
+    polarity: 'solar',
+    color: '#ffcf66',
+    hex: 0xffcf66,
+    accentHex: 0xff864c,
+    x: 88,
+    z: -56,
+    r: 4.2,
+    yaw: -0.65,
+    course: [
+      [14, 4.2, -16, 'solar'],
+      [26, 7.6, -30, 'void'],
+      [10, 9.2, -46, 'solar'],
+      [-10, 6.8, -36, 'void'],
+      [-2, 4.6, -14, 'solar'],
+    ],
+  },
+  {
+    id: 'rift-cryo',
+    name: 'Cryo Rift · Western Basin',
+    shortName: 'Cryo Rift',
+    polarity: 'cryo',
+    color: '#7ef6ff',
+    hex: 0x7ef6ff,
+    accentHex: 0xd4a6ff,
+    x: -82,
+    z: -34,
+    r: 4.2,
+    yaw: 0.72,
+    course: [
+      [-15, 4.0, -14, 'void'],
+      [-28, 7.4, -26, 'solar'],
+      [-14, 9.0, -44, 'void'],
+      [8, 6.5, -34, 'solar'],
+      [2, 4.4, -14, 'void'],
+    ],
+  },
+  {
+    id: 'rift-void',
+    name: 'Void Rift · Canyon Verge',
+    shortName: 'Void Rift',
+    polarity: 'void',
+    color: '#d49bff',
+    hex: 0xd49bff,
+    accentHex: 0x7ef6ff,
+    x: 12,
+    z: -242,
+    r: 4.2,
+    yaw: 0.25,
+    course: [
+      [-16, 4.6, 14, 'void'],
+      [-26, 8.2, 30, 'solar'],
+      [-8, 9.8, 44, 'void'],
+      [14, 7.2, 32, 'solar'],
+      [4, 4.8, 12, 'void'],
+    ],
+  },
+]);
+
 // Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
 export const FRONTIER_EXCLUSIONS = [
   ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
   { name: MONOLITH_SITE.id, x: MONOLITH_SITE.x, z: MONOLITH_SITE.z, r: MONOLITH_SITE.r, mesa: 24, scatter: 0, sage: 16 },
   { name: OBSERVATORY_SITE.id, x: OBSERVATORY_SITE.x, z: OBSERVATORY_SITE.z, r: OBSERVATORY_SITE.r, mesa: 26, scatter: 0, sage: 18 },
+  ...PHASE_RIFT_SITES.map((p) => ({ name: p.id, x: p.x, z: p.z, r: p.r, mesa: 18, scatter: 0, sage: 12 })),
 ];
 
 // --- Surface biome site coordinates (used by src/biomes.js and core HUD/waypoints) ---
@@ -1016,3 +1081,108 @@ export const WINGMAN_MODE_IDS = Object.freeze(['overwatch', 'aegis', 'tractor', 
 export function normalizeWingmanMode(id) {
   return Object.hasOwn(WINGMAN_MODES, id) ? id : 'overwatch';
 }
+
+// --- Exo-Suit Action Skills (shared by codex, actionSkills, packView & pilot without Three.js) ---
+export const ACTION_SKILLS = Object.freeze({
+  supernova: {
+    id: 'supernova',
+    branch: 'vanguard',
+    name: 'SOLAR SUPERNOVA',
+    shortName: 'SUPERNOVA',
+    color: '#ff9a42',
+    hex: 0xff9a42,
+    short: '18 m Solar shockwave · breaks Aegis · triggers reactions · +50% Shield',
+  },
+  sandevistan: {
+    id: 'sandevistan',
+    branch: 'surveyor',
+    name: 'CHRONO OVERDRIVE',
+    shortName: 'CHRONO',
+    color: '#7ef6ff',
+    hex: 0x7ef6ff,
+    short: '6.5 s time-dilation · zero blaster heat · 3× dash/jet refill · +50% crit',
+  },
+  singularity: {
+    id: 'singularity',
+    branch: 'resonator',
+    name: 'CHOIR SINGULARITY',
+    shortName: 'SINGULARITY',
+    color: '#d49bff',
+    hex: 0xd49bff,
+    short: '5 s graviton well · pulls & tags foes · Void/Arc pulses · +45 Suit RAM',
+  },
+});
+
+export const ACTION_SKILL_IDS = Object.freeze(['supernova', 'sandevistan', 'singularity']);
+
+export function normalizeActionSkill(id) {
+  return Object.hasOwn(ACTION_SKILLS, id) ? id : 'supernova';
+}
+
+// --- Rotating Frontier Contracts & Bounties (shared by codex, bounties & ui) ---
+export const BOUNTY_SLOTS = Object.freeze(['combat', 'mobility', 'frontier']);
+
+export const BOUNTY_SPECS = Object.freeze([
+  {
+    id: 'elemental_chain', slot: 'combat', discipline: 'VANGUARD', event: 'reaction', goal: 2,
+    title: 'Elemental Alchemist', desc: 'Trigger 2 elemental reactions (Thermal, Superconduct, Singularity, or Overload).',
+    color: '#ff8a3d', reward: { beryl: 20, sungold: 15, core: 1 },
+  },
+  {
+    id: 'visor_breach', slot: 'combat', discipline: 'NETRUNNER', event: 'breach', goal: 2,
+    title: 'Neural Breach Specialist', desc: 'Upload 2 Visor Quickhacks into locked hostiles or plasma barrels.',
+    color: '#7ef6ff', reward: { quartz: 20, sungold: 15, core: 1 },
+  },
+  {
+    id: 'action_surge', slot: 'combat', discipline: 'OVERDRIVE', event: 'actionSkill', goal: 1,
+    title: 'Apex Action Surge', desc: 'Unleash your Exo-Suit Action Skill in the field.',
+    color: '#ffcf66', reward: { ferrite: 25, sungold: 15, cell: 1 },
+  },
+  {
+    id: 'hostile_sweep', slot: 'combat', discipline: 'VANGUARD', event: 'hostileKill', goal: 3,
+    title: 'Frontier Warden Hunt', desc: 'Neutralize 3 Vault Wardens or Frontier Raiders on Serath.',
+    color: '#ff7a6a', reward: { sungold: 25, core: 1 },
+  },
+  {
+    id: 'parkour_flow', slot: 'mobility', discipline: 'SURVEYOR', event: 'flow', goal: 3,
+    title: 'Kinetic Parkour Flow', desc: 'Build 3 Parkour Flow chains or launch off Prism Thermal Geysers.',
+    color: '#7ef6ff', reward: { ferrite: 25, beryl: 20 },
+  },
+  {
+    id: 'arch_boost', slot: 'mobility', discipline: 'VELOCITY', event: 'archBoost', goal: 2,
+    title: 'Choir Slipstream', desc: 'Boost through 2 First Choir Arches or drift-slingshot Zephyr-9.',
+    color: '#9cf6ff', reward: { quartz: 20, sungold: 20 },
+  },
+  {
+    id: 'phase_runner', slot: 'mobility', discipline: 'RIFT RUNNER', event: 'riftShard', goal: 5,
+    title: 'Phase Rift Cascade', desc: 'Collect 5 Split-Polarity Shards during any Phase Rift Trial.',
+    color: '#d49bff', reward: { beryl: 25, sungold: 20, core: 1 },
+  },
+  {
+    id: 'storm_salvage', slot: 'frontier', discipline: 'SALVAGE', event: 'worldEvent', goal: 1,
+    title: 'Frontier Drop Salvage', desc: 'Shatter a Storm Geode, Arc Spire, or claim an Orbital Crash Pod.',
+    color: '#ffd24a', reward: { quartz: 20, sungold: 20, core: 1 },
+  },
+  {
+    id: 'field_mining', slot: 'frontier', discipline: 'PROSPECTOR', event: 'mine', goal: 25,
+    title: 'Resonant Prospector', desc: 'Extract 25 mineral units with your Mining Beam.',
+    color: '#ffa6e6', reward: { ferrite: 25, sungold: 15 },
+  },
+  {
+    id: 'base_ops', slot: 'frontier', discipline: 'ARCHITECT', event: 'baseDeploy', goal: 2,
+    title: 'Outpost Architect', desc: 'Deploy 2 modular frontier base structures or tech rigs.',
+    color: '#7fffe0', reward: { ferrite: 30, quartz: 20 },
+  },
+  {
+    id: 'belt_aces', slot: 'frontier', discipline: 'STARBOUND', event: 'spaceKill', goal: 2,
+    title: 'Orbital Interceptor', desc: 'Destroy 2 Orbital Raiders, Deep-Space units, or proximity mines.',
+    color: '#ff6f80', reward: { sungold: 25, core: 1, patch: 1 },
+  },
+  {
+    id: 'belt_ore', slot: 'frontier', discipline: 'STARBOUND', event: 'asteroidCrack', goal: 2,
+    title: 'Belt Asteroid Cracker', desc: 'Fracture 2 crystalline ore asteroids in orbit or deep space.',
+    color: '#9df3ff', reward: { beryl: 25, sungold: 20 },
+  },
+]);
+
+export const BOUNTY_BY_ID = Object.freeze(Object.fromEntries(BOUNTY_SPECS.map((b) => [b.id, b])));

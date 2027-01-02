@@ -510,6 +510,11 @@ function buildSlipstreamRings(parent, sys, targetPos) {
   });
   const outerGeo = new THREE.TorusGeometry(17, 0.55, 6, 36);
   const innerGeo = new THREE.TorusGeometry(12.5, 0.28, 5, 32);
+  const lensGeo = new THREE.CircleGeometry(11.8, 24);
+  const lensMat = new THREE.MeshBasicMaterial({
+    color: sys.tintHex, transparent: true, opacity: 0.16, side: THREE.DoubleSide,
+    depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+  });
   const offsets = [
     new THREE.Vector3(-side * 78, 22, -96),
     new THREE.Vector3(side * 86, -18, -192),
@@ -521,11 +526,13 @@ function buildSlipstreamRings(parent, sys, targetPos) {
     g.lookAt(targetPos);
     const outer = new THREE.Mesh(outerGeo, mat);
     const inner = new THREE.Mesh(innerGeo, coreMat);
+    const lens = new THREE.Mesh(lensGeo, lensMat);
     outer.layers.set(1);
     inner.layers.set(1);
-    g.add(outer, inner);
+    lens.layers.set(1);
+    g.add(outer, inner, lens);
     parent.add(g);
-    rings.push({ group: g, outer, inner, pos, cooldown: 0, flash: 0 });
+    rings.push({ group: g, outer, inner, lens, pos, cooldown: 0, flash: 0 });
   }
   return rings;
 }

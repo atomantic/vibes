@@ -4,7 +4,7 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
-import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES } from './worldData.js';
+import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES } from './worldData.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
@@ -530,6 +530,22 @@ export class WorldMap {
       addObstacle(px, py, 7.5);
       queueLabel('Observatory', px, py, awoke ? '#8fffe2' : '#ffe69c', { id: 'wonder:observatory', priority: 4, radius: 6.5 });
       add('wonder:observatory', awoke ? 'Sunken Observatory (astrolabe synced)' : 'Sunken Observatory · Ancient Dome', px, py);
+    }
+    for (const rf of PHASE_RIFT_SITES) {
+      const done = Boolean(codex.phaseRifts?.has(rf.id));
+      const [px, py] = toMap(rf.x, rf.z);
+      g.save();
+      g.translate(px, py);
+      g.rotate(Math.PI / 4);
+      g.fillStyle = done ? '#7fffe0' : rf.color;
+      g.strokeStyle = pinned === `wonder:${rf.id}` ? '#ffffff' : '#17111f';
+      g.lineWidth = pinned === `wonder:${rf.id}` ? 2.4 : 1.8;
+      g.fillRect(-4.6, -4.6, 9.2, 9.2);
+      g.strokeRect(-4.6, -4.6, 9.2, 9.2);
+      g.restore();
+      addObstacle(px, py, 7.2);
+      queueLabel(rf.shortName, px, py, done ? '#7fffe0' : rf.color, { id: `wonder:${rf.id}`, priority: 4, radius: 6.5 });
+      add(`wonder:${rf.id}`, done ? `${rf.name} (harmonized)` : `${rf.name} · Phase Trial`, px, py);
     }
     if (herd?.length) {
       for (const m of herd) dot(m.pos.x, m.pos.z, 2 + m.s * 2, '#c9a8ff', '#241c2e');

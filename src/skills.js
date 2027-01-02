@@ -175,6 +175,8 @@ export function computePilotProgress(codex) {
     + (codex.armory?.mods?.length || 0) * 50
     + (codex.shipArmory?.mods?.length || 0) * 60
     + (codex.clearedSectors?.size || 0) * 100
+    + (codex.phaseRifts?.size || 0) * 110
+    + (codex.bounties?.completedCount || 0) * 85
     + (codex.wreckSalvaged ? 120 : 0);
 
   let level = 1;

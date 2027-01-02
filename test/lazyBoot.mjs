@@ -116,6 +116,9 @@ function collectStaticGraph(entryRel) {
     'src/weather.js',
     'src/worldEvents.js',
     'src/visorScan.js',
+    'src/actionSkills.js',
+    'src/phaseRifts.js',
+    'src/bounties.js',
     'src/biomes.js',
     'src/fungal.js',
     'src/staticHull.js',
@@ -635,7 +638,7 @@ function countTypes(root) {
       readSavedPosition, savedPositionNeedsRealm, ensureRealmForPosition, loadPosition,
       switchField, parkVehicles, endEva, saveSettings, savePosition, syncTitleSoundButton, skyRun, ensureSkyRun,
       comms, interactables, crew, wakeCrew, missions, finale, circuit, echoShards, bell, setRelayRecovered,
-      synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman,
+      synth, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, empPhasePulse,
       baseBuild, buildMode, ensureBaseBuild, syncBuildHud,
       roverTurretCool, roverRamCool, spaceMiner, spaceCombat, kitHinted, litFor,
       orbs, life, fauna, meadow, skySong, duskMix, applySky, eva, photoCount, refreshProgress,
@@ -816,6 +819,9 @@ function countTypes(root) {
       visorScanner: null,
       breachDeck: null,
       wingman: null,
+      actionSkills: null,
+      phaseRifts: null,
+      empPhasePulse: 0,
       baseBuild: null,
       buildMode: null,
       ensureBaseBuild: async () => null,
@@ -3087,7 +3093,7 @@ function countTypes(root) {
       const CAMPAIGN = ['t1'];
       const trophies = null, biomes = null, fieldSurvey = null, pack = null, gear = null, kitHud = null;
       const eva = null, bell = null, crew = null, echoShards = null, circuit = null, space = null;
-      const frontier = null, finale = null, starship = null, visorScanner = null, breachDeck = null, wingman = null, weather = null;
+      const frontier = null, finale = null, starship = null, visorScanner = null, breachDeck = null, wingman = null, actionSkills = null, phaseRifts = null, weather = null;
       const getLastLightOp = () => null;
       const getWaypoints = () => [];
       const renderHelpState = () => {};
@@ -3456,7 +3462,7 @@ function countTypes(root) {
       switchField, parkVehicles, endEva, saveSettings, resumeExpedition, ensureVault, arriveInBay,
       relock, hintText, reportLaunchFailure, actionLock, TRANSITION_LABELS,
       comms, interactables, crew, wakeCrew, finale, circuit, echoShards, bell, setRelayRecovered,
-      synth, gear, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman,
+      synth, gear, exoFx, frontier, weather, worldEvents, biomes, nurseryHinted, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, empPhasePulse,
       baseBuild, roverTurretCool, roverRamCool, starship, kitHud, encounters, spaceMiner, spaceCombat,
       kitHinted, slideJumpHinted, litFor, orbs, life, fauna, meadow, skySong, duskMix, applySky,
       eva, outside, photoCount, refreshProgress, loadBaseBuild, loadWorldMap,
@@ -3632,6 +3638,9 @@ function countTypes(root) {
         visorScanner: null,
         breachDeck: null,
         wingman: null,
+        actionSkills: null,
+        phaseRifts: null,
+        empPhasePulse: 0,
         baseBuild: null,
         roverTurretCool: 0,
         roverRamCool: 0,

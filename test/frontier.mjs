@@ -6,7 +6,7 @@ registerThreeLoader();
 
 const THREE = await import('three');
 const { FrontierWonders } = await import('../src/geysers.js');
-const { GEYSER_SITES, FRONTIER_EXCLUSIONS } = await import('../src/worldData.js');
+const { GEYSER_SITES, PHASE_RIFT_SITES, FRONTIER_EXCLUSIONS } = await import('../src/worldData.js');
 const { buildSpace } = await import('../src/space.js');
 const { TrophyPedestal, TROPHY_SPECS } = await import('../src/trophies.js');
 const { SerathBiomes } = await import('../src/biomes.js');
@@ -24,7 +24,7 @@ const mats = {
   const scene = new THREE.Scene();
   const fw = new FrontierWonders(scene, { mats, ground: () => 0 });
   assert.equal(fw.geysers.length, GEYSER_SITES.length);
-  assert.equal(FRONTIER_EXCLUSIONS.length, GEYSER_SITES.length + 2);
+  assert.equal(FRONTIER_EXCLUSIONS.length, GEYSER_SITES.length + 2 + PHASE_RIFT_SITES.length);
   assert.equal(fw.obstacles.length, 8, 'monolith dais + observatory pedestal & 6 dome ribs');
   assert.ok(fw.obstacles.every((o) => Number.isFinite(o.y0) && Number.isFinite(o.y1)));
 
@@ -122,7 +122,7 @@ const mats = {
   mockCodex.finaleCompleted = true;
   assert.equal(pedestal.sync(mockCodex), 3, 'sync illuminates matching relics');
   pedestal.update(0.05, 4.0, true);
-  assert.ok(pedestal.summary().includes('3/6 Relics lit'), 'summary lists lit relic count');
+  assert.ok(pedestal.summary().includes(`3/${TROPHY_SPECS.length} Relics lit`), 'summary lists lit relic count');
 }
 
 // 4. Jet through the clearing, up into the gills and down onto the dome.

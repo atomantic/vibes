@@ -148,6 +148,7 @@ reg('flightShieldFill', 'i');
 const flightSpeed = reg('flightSpeed', 'span');
 const flightAlt = reg('flightAlt', 'span');
 const flightWeapon = reg('flightWeapon', 'span');
+const flightEmp = reg('flightEmp', 'span', true);
 const flightRegime = reg('flightRegime', 'span');
 const flightTarget = reg('flightTarget', 'span', true);
 
@@ -417,6 +418,7 @@ const gaugeState = {
   fuel: 0.75, shield: 0.6, hull: 1, engaged: true, hot: true, low: false,
   speed: 48.2, altitude: 320.4, offworld: false, orbit: true, dockReady: false,
   regime: 'ORBIT', weapon: 'pulse', beamOverheated: false,
+  emp: { ready: true, cooldown: 0, ratio: 1 },
   target: { name: 'Raider', dist: 140, hp: 35, maxHp: 50, isCrystal: false, isRaider: true },
 };
 resetCounters();
@@ -427,13 +429,16 @@ assert.equal(flightBoostFill.style.transform, 'scaleX(0.750)');
 assert.equal(flightSpeed.textContent, '48 m/s');
 assert.equal(flightAlt.textContent, 'ALT 320 m');
 assert.equal(flightWeapon.textContent, 'PULSE CANNON');
+assert.equal(flightEmp.hidden, false);
+assert.equal(flightEmp.textContent, 'EMP READY [T]');
+assert.equal(flightEmp.classList.contains('ready'), true);
 assert.equal(flightRegime.textContent, 'ORBIT');
 assert.equal(flightShieldLabel.textContent, 'SHIELD');
 assert.equal(flightTarget.textContent, 'RAIDER · 140 m (35/50)');
 
 // Identical flight gauge state -> ZERO DOM writes and ZERO querySelector calls
 resetCounters();
-ui.setFlightGauge({ ...gaugeState, target: { ...gaugeState.target } });
+ui.setFlightGauge({ ...gaugeState, emp: { ...gaugeState.emp }, target: { ...gaugeState.target } });
 assert.equal(counters.querySelectorCalls, 0);
 assert.equal(counters.hiddenWrites, 0);
 assert.equal(counters.styleWrites, 0);
