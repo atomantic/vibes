@@ -79,7 +79,7 @@ for (const [i, course] of COURSES.entries()) {
   // A surge, heat, crescendo, stall, knot or spark course's cruise speed
   // varies under the kite, so neither its closed-form finish time nor its
   // projected finish time has a constant-speed closed form.
-  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether';
+  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism' || course.twist === 'aether' || course.twist === 'resonance';
   for (let tick = 0; tick < 6000 && !slow.finished; tick++) {
     if (slow.step(dt, 0, 0, false) && !surge) {
       // A ledger course refunds seconds off the clock, so its closed form
@@ -99,7 +99,7 @@ for (const [i, course] of COURSES.entries()) {
   // traveling wave, so the idle miss list is not closed-form for it either.
   // Bloom opens the judged window as the streak builds, so the closed form
   // is wrong for it too.
-  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity', 'gravity', 'aether'].includes(course.twist)) {
+  if (!['gale', 'drift', 'pulse', 'downdraft', 'static', 'fray', 'swell', 'snag', 'beat', 'bloom', 'polarity', 'gravity', 'aether', 'resonance'].includes(course.twist)) {
     assert.deepEqual(slow.missed, course.points.flatMap(([x,y], j) => Math.hypot(x,y) > course.radius ? [j + 1] : []));
   }
   assert.equal(flightMedal(course, slow.time), null);

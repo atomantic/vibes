@@ -19,7 +19,12 @@ const SIGHTS = {
   shrike: 'M-12 -4h4v8h-4M12 -4h-4v8h4',
   afterglow: 'M-13 -5l5 5 -5 5M13 -5l-5 5 5 5M-3 11l3 3 3 -3',
   vortex: 'M0 -13a13 13 0 1 0 0.01 0M-6 0h12M0 -6v12',
+  solaris: 'M0 -14l4 5h-8ZM0 14l4 -5h-8ZM-14 0h6M8 0h6',
+  tempest: 'M-14 -6l5 6 -5 6M14 -6l-5 6 5 6M0 -13v4M0 9v4',
+  glacier: 'M0 -14l11 7v14l-11 7l-11 -7v-14ZM-7 0h3M4 0h3',
+  eclipse: 'M-12 -9a12 12 0 0 0 0 18M12 -9a12 12 0 0 1 0 18M-3 0h6M0 -3v6',
 };
+export { SIGHTS };
 const CHARGE_ARC = 'M-9 -9A12.73 12.73 0 1 0 9 -9';
 const BOSS_TITLES = ['SOVEREIGN OVERLORD', 'OVERLORD · TRIAD', 'OVERLORD · FORKED SALVO', 'OVERLORD · SOLAR NOVA'];
 const BOSS_LABELS = ['Sovereign Overlord', 'Overlord Triad phase', 'Overlord Forked Salvo phase', 'Overlord Solar Nova phase'];
@@ -478,13 +483,21 @@ export class KitHud {
       color = '#ffc864';
     } else if (a?.warden || a?.raider) {
       const dist = a.dist != null ? ` · ${a.dist}m` : '';
-      const primeTag = a.primed ? ' · ⚡ PRIMED' : '';
+      const statuses = [];
+      if (a.hijacked) statuses.push('HIJACKED');
+      if (a.aegisDown) statuses.push('AEGIS DOWN');
+      if (a.primed) statuses.push('⚡ PRIMED');
+      if (a.cryo) statuses.push('CHILL');
+      if (a.burn) statuses.push('SCORCH');
+      if (a.voided) statuses.push('VOID');
+      if (a.vuln) statuses.push('VULN');
+      const statusTag = statuses.length ? ` · ${statuses.join(' · ')}` : '';
       const visorTag = blocked ? ' · OVERHEAT' : lance && s.lanceReady ? ' · LANCE READY' : '';
       const label = a.raider
         ? a.name + (a.stagger ? ' · STUNNED' : a.core ? ' · CORE' : '')
         : a.charging ? 'CHARGING' : (a.name || 'WARDEN');
-      text = `${label} · ${a.hp}/${a.maxHp}${dist}${primeTag}${visorTag}`;
-      color = a.primed || a.stagger ? '#7ef6ff' : a.charging || a.core ? '#ffe07a' : a.boss ? '#ffd97a' : a.state === 'hostile' ? '#ff6a5a' : a.state === 'wary' ? '#ffc864' : '#8ef4ff';
+      text = `${label} · ${a.hp}/${a.maxHp}${dist}${statusTag}${visorTag}`;
+      color = a.hijacked ? '#f29eff' : (a.primed || a.stagger || a.cryo) ? '#7ef6ff' : (a.charging || a.core || a.aegisDown) ? '#ffe07a' : a.boss ? '#ffd97a' : a.state === 'hostile' ? '#ff6a5a' : a.state === 'wary' ? '#ffc864' : '#8ef4ff';
       bar = Math.max(0, Math.min(1, a.hp / a.maxHp));
       if (a.raider && isTouch) {
         // The health bar and the dedicated vent button remain visible.

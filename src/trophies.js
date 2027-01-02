@@ -13,6 +13,7 @@ export const TROPHY_SPECS = [
   { id: 'anomaly', name: 'Astral Spire', color: 0x7ef6ff, check: (c) => (c.anomalies?.size || 0) > 0 || c.milestones.has('anomalyHunter') },
   { id: 'skyRail', name: 'Rail Crest', color: 0x7fffe0, check: (c) => (c.skyRails?.size || 0) > 0 || c.milestones.has('skyRail') },
   { id: 'skyIsland', name: 'Aether Crown', color: 0xffe488, check: (c) => (c.skyIslands?.size || 0) > 0 || c.milestones.has('aetherWalker') },
+  { id: 'choirVault', name: 'Choir Key', color: 0xff9a42, check: (c) => (c.choirVaults?.size || 0) > 0 || c.milestones.has('vaultMaster') },
   { id: 'finale', name: 'Harmonic Dawn', color: 0x7fe3c8, check: (c) => Boolean(c.finaleCompleted) },
   { id: 'arcade', name: 'Sky Run Crest', color: 0xffdf7a, check: (c) => c.milestones.has('arcade') },
 ];
@@ -77,6 +78,13 @@ function makeRelicMesh(id, colorHex) {
     const crown = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), wireMat);
     crown.position.y = 0.12;
     g.add(spire, halo, crown);
+  } else if (id === 'choirVault') {
+    const key = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), mat);
+    key.scale.set(0.75, 1.55, 0.75);
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.014, 6, 6), mat);
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.011, 6, 6), wireMat);
+    ringB.rotation.x = Math.PI / 2;
+    g.add(key, ringA, ringB);
   } else if (id === 'finale') {
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 1), mat);
     const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.014, 6, 20), mat);
@@ -127,7 +135,7 @@ export class TrophyPedestal {
     const coneGeo = new THREE.ConeGeometry(0.17, 0.44, 12, 1, true);
     coneGeo.rotateX(Math.PI);
     this.slots = TROPHY_SPECS.map((spec, i) => {
-      const lx = -1.08 + i * 0.24;
+      const lx = -1.1 + i * 0.22;
       const pad = new THREE.Mesh(padGeo, frameMat);
       pad.position.set(lx, 1.045, 0);
       const ringMat = new THREE.MeshBasicMaterial({ color: 0x4a4263, transparent: true, opacity: 0.45 });

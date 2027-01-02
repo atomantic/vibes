@@ -34,6 +34,22 @@ export const BREACH_PROTOCOLS = Object.freeze([
     color: '#ff9852',
     short: 'Ignites target & spreads active elements (9.5m Contagion)',
   },
+  {
+    id: 'neural_hijack',
+    name: 'NEURAL HIJACK',
+    cost: 55,
+    element: 'void',
+    color: '#f29eff',
+    short: 'Turns Raider rogue for 9s · jams/strips Warden Aegis',
+  },
+  {
+    id: 'choir_ping',
+    name: 'CHOIR PING',
+    cost: 20,
+    element: 'arc',
+    color: '#7fffe0',
+    short: 'Tags & exposes all foes in 65m · refunds up to +20 RAM',
+  },
 ]);
 
 export const BARREL_BREACH = Object.freeze({
@@ -179,6 +195,56 @@ export class BreachDeck {
         visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
         if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.25);
         sound?.play?.('breachMeltdown', { at: worldPos, ref: 45, gain: 0.95 });
+      } else if (proto.id === 'neural_hijack') {
+        blinded = Boolean(patrols?.blind?.(entity, 10.0));
+        visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+        let zapped = 0;
+        if (encounters?.foes && worldPos) {
+          for (const f of encounters.foes) {
+            if (!f || f.dead || !f.pos || f.pos.distanceTo(worldPos) > 28) continue;
+            encounters.damage(f, 35, { element: 'arc' });
+            f.stagger = Math.max(f.stagger || 0, 1.5);
+            fx?.lance?.(worldPos, f.pos, 'beam', 1.0);
+            zapped++;
+          }
+        }
+        if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.3);
+        sound?.play?.('breachHijack', { at: worldPos, ref: 45, gain: 0.95 });
+        const res = { ok: true, proto, target, hits: 1 + zapped, aegisBroken: false, spread: zapped, reaction: null, blinded, hijacked: true };
+        onEvent?.(res);
+        return res;
+      } else if (proto.id === 'choir_ping') {
+        visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+        let linked = 0;
+        if (worldPos) {
+          for (const d of (patrols?.drones || [])) {
+            if (d && d !== entity && d.alive && d.pos && d.pos.distanceTo(worldPos) <= 65) {
+              visorScanner?.tagEntity?.(d, { id: 'patrol' });
+              linked++;
+            }
+          }
+          for (const w of (wardens?.members || [])) {
+            if (w && !w.dead && w.pos && w.pos.distanceTo(worldPos) <= 65) {
+              w.breachVulnT = Math.max(w.breachVulnT || 0, 8.0);
+              visorScanner?.tagEntity?.(w, { id: w.boss ? 'overlord' : 'warden' });
+              linked++;
+            }
+          }
+          for (const f of (encounters?.foes || [])) {
+            if (f && !f.dead && f.pos && f.pos.distanceTo(worldPos) <= 65) {
+              f.breachVulnT = Math.max(f.breachVulnT || 0, 8.0);
+              visorScanner?.tagEntity?.(f, { id: f.type });
+              linked++;
+            }
+          }
+        }
+        const refund = Math.min(20, linked * 4);
+        if (refund > 0) this.addRam(refund);
+        if (origin && worldPos) fx?.lance?.(origin, worldPos, 'beam', 1.2);
+        sound?.play?.('breachPing', { at: worldPos, ref: 45, gain: 0.9 });
+        const res = { ok: true, proto, target, hits: 1 + linked, aegisBroken: false, spread: linked, reaction: null, blinded: false, pinged: 1 + linked, ramRefund: refund };
+        onEvent?.(res);
+        return res;
       }
       const res = { ok: true, proto, target, hits: 1, aegisBroken: false, spread: 0, reaction: null, blinded };
       onEvent?.(res);
@@ -194,6 +260,9 @@ export class BreachDeck {
     let aegisBroken = false;
     let spread = 0;
     let reaction = null;
+    let hijacked = false;
+    let pinged = 0;
+    let ramRefund = 0;
 
     if (proto.id === 'short_circuit') {
       const dmg = entity.boss ? 62 : 44;
@@ -250,9 +319,64 @@ export class BreachDeck {
       }
       if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.25);
       sound?.play?.('breachMeltdown', { at: worldPos, ref: 30, gain: 0.95 });
+    } else if (proto.id === 'neural_hijack') {
+      entity.charge = 0;
+      visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+      if (!isWarden) {
+        // Cyberpunk Cyberpsychosis: Raider turns rogue and attacks its own squadmates for 9 s!
+        entity.hijackT = 9.0;
+        entity.hijackCool = 0.2;
+        entity.stagger = Math.max(entity.stagger || 0, 0.65);
+        entity.voidT = Math.max(entity.voidT || 0, 6.0);
+        entity.primed = Math.max(entity.primed || 0, 6.0);
+        hijacked = true;
+      } else {
+        // Vault Warden / Overlord: heavy neural feedback shock + strips Aegis for 5 s!
+        const dmg = entity.boss ? 70 : 54;
+        entity.stagger = Math.max(entity.stagger || 0, 4.0);
+        entity.voidT = Math.max(entity.voidT || 0, 6.0);
+        entity.primed = Math.max(entity.primed || 0, 6.0);
+        if (entity.boss && wardens?.destabilizeAegis) {
+          aegisBroken = Boolean(wardens.destabilizeAegis(entity, 5.0));
+        }
+        if (gear?.triggerBreachReaction) {
+          reaction = gear.triggerBreachReaction(entity, 'void', true, dmg);
+        }
+        applyDmg(entity, dmg, true, { crit: aegisBroken || Boolean(reaction), element: 'void' });
+        hijacked = true;
+      }
+      if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.35);
+      sound?.play?.('breachHijack', { at: worldPos, ref: 34, gain: 0.96 });
+    } else if (proto.id === 'choir_ping') {
+      entity.breachVulnT = Math.max(entity.breachVulnT || 0, 8.0);
+      entity.primed = Math.max(entity.primed || 0, 5.0);
+      visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+      pinged = 1;
+      const linkTarget = (other, id) => {
+        if (!other || other === entity || other.dead || other.alive === false || !other.pos || !worldPos) return;
+        if (other.pos.distanceTo(worldPos) > 65) return;
+        other.breachVulnT = Math.max(other.breachVulnT || 0, 8.0);
+        visorScanner?.tagEntity?.(other, { id });
+        fx?.lance?.(worldPos, other.pos, 'beam', 0.65);
+        spread += 1;
+        pinged += 1;
+      };
+      if (wardens?.members) {
+        for (const w of wardens.members) linkTarget(w, w.boss ? 'overlord' : 'warden');
+      }
+      if (encounters?.foes) {
+        for (const f of encounters.foes) linkTarget(f, f.type);
+      }
+      if (patrols?.drones) {
+        for (const d of patrols.drones) linkTarget(d, 'patrol');
+      }
+      ramRefund = Math.min(20, spread * 4);
+      if (ramRefund > 0) this.addRam(ramRefund);
+      if (origin && worldPos) fx?.lance?.(origin, worldPos, 'beam', 1.25);
+      sound?.play?.('breachPing', { at: worldPos, ref: 38, gain: 0.92 });
     }
 
-    const res = { ok: true, proto, target, hits: 1 + spread, aegisBroken, spread, reaction };
+    const res = { ok: true, proto, target, hits: 1 + spread, aegisBroken, spread, reaction, hijacked, pinged, ramRefund };
     onEvent?.(res);
     return res;
   }

@@ -4,7 +4,7 @@
 import { clamp } from './util.js';
 import { placeLabels } from './labelSolver.js';
 import { keepFocus } from './focusTrap.js';
-import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES } from './worldData.js';
+import { SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, SKY_RAIL_LINES, SKY_ISLAND_SITES, CHOIR_VAULT_SITES, BIOME_SITES } from './worldData.js';
 import { landmarkPoint, surveyTrail } from './landmarks.js';
 import { GEAR } from './inventory.js';
 import { LOCKERS, PODS, VAULTS } from './gearSites.js';
@@ -253,6 +253,7 @@ export class WorldMap {
       + `|${shuttle ? `${Math.round(shuttle.x * 4)},${Math.round(shuttle.z * 4)},${shuttle.y < 300 ? 1 : 0}` : ''}`
       + `|${crystalBits},${milestoneBits},${gearBits},${cacheBits},${songBits},${codex.songs.size}`
       + `,${codex.milestones.has('monolith') ? 1 : 0}${codex.milestones.has('observatory') ? 1 : 0}${codex.milestones.has('leviathan') ? 1 : 0}${codex.wreckSalvaged ? 1 : 0}`
+      + `,${codex.phaseRifts?.size || 0},${codex.skyRails?.size || 0},${codex.skyIslands?.size || 0},${codex.choirVaults?.size || 0}`
       + `|${frame.pinned || ''}|${this.hover || ''}|${this._width}`;
     if (worldEvent?.pos) {
       sig += `|e:${worldEvent.kind},${Math.round(worldEvent.pos.x * 2)},${Math.round(worldEvent.pos.z * 2)}`;
@@ -450,8 +451,32 @@ export class WorldMap {
       queueLabel('Fungal Grove', px, py, '#9effea', { id: 'biome:fungal', priority: 4, radius: 6 });
       add('biome:fungal', 'Bioluminescent Fungal Grove', px, py);
     }
-    if (BIOME_SITES?.wreck) {
-      const [px, py] = dot(BIOME_SITES.wreck.x, BIOME_SITES.wreck.z, 5.4, codex.wreckSalvaged ? '#8fd8cc' : '#ffb86b', pinned === 'biome:freighter' ? '#8ef4ff' : '#17111f');
+    // Serath Harmonic Sky-Rail Lines (glowing transit corridors)
+    if (SKY_RAIL_LINES?.length) {
+      for (const rail of SKY_RAIL_LINES) {
+        const done = Boolean(codex.skyRails?.has(rail.id));
+        g.save();
+        g.beginPath();
+        rail.anchors.forEach(([x, z], i) => {
+          const [px, py] = toMap(x, z);
+          if (i) g.lineTo(px, py); else g.moveTo(px, py);
+        });
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.lineWidth = 4;
+        g.strokeStyle = 'rgba(18,14,32,0.75)';
+        g.stroke();
+        g.lineWidth = done ? 2.4 : 1.7;
+        g.setLineDash(done ? [] : [5, 4]);
+        g.strokeStyle = rail.color;
+        g.globalAlpha = done ? 0.92 : 0.65;
+        g.stroke();
+        g.restore();
+      }
+    }
+    const freighterSite = BIOME_SITES?.freighter || BIOME_SITES?.wreck;
+    if (freighterSite) {
+      const [px, py] = dot(freighterSite.x, freighterSite.z, 5.4, codex.wreckSalvaged ? '#8fd8cc' : '#ffb86b', pinned === 'biome:freighter' ? '#8ef4ff' : '#17111f');
       addObstacle(px, py, 6.5);
       queueLabel('Albatross', px, py, '#ffd29e', { id: 'biome:freighter', priority: 4, radius: 6 });
       add('biome:freighter', codex.wreckSalvaged ? 'KSS Albatross (salvaged)' : 'KSS Albatross Wreck', px, py);
@@ -562,6 +587,76 @@ export class WorldMap {
       addObstacle(px, py, 7.2);
       queueLabel(rf.shortName, px, py, done ? '#7fffe0' : rf.color, { id: `wonder:${rf.id}`, priority: 4, radius: 6.5 });
       add(`wonder:${rf.id}`, done ? `${rf.name} (harmonized)` : `${rf.name} · Phase Trial`, px, py);
+    }
+    // Floating Harmonic Aether Sky-Islands (Fast-Travel enabled once claimed!)
+    for (const isl of SKY_ISLAND_SITES) {
+      const claimed = Boolean(codex.skyIslands?.has(isl.id));
+      const id = `island:${isl.id}`;
+      const [px, py] = toMap(isl.x, isl.z);
+      g.save();
+      g.translate(px, py);
+      g.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 - Math.PI / 2;
+        const rx = Math.cos(a) * 6.2;
+        const ry = Math.sin(a) * 6.2;
+        if (k === 0) g.moveTo(rx, ry); else g.lineTo(rx, ry);
+      }
+      g.closePath();
+      g.fillStyle = claimed ? '#7fffe0' : isl.color;
+      g.strokeStyle = pinned === id ? '#ffffff' : '#17111f';
+      g.lineWidth = pinned === id ? 2.4 : 1.8;
+      g.fill();
+      g.stroke();
+      g.restore();
+      addObstacle(px, py, 7.5);
+      queueLabel(isl.shortName, px, py, claimed ? '#7fffe0' : isl.color, { id, priority: 4, radius: 7 });
+      const spot = {
+        id,
+        name: claimed ? `${isl.name} (claimed)` : `${isl.name} · Floating Isle`,
+        x: px,
+        y: py,
+      };
+      if (claimed) {
+        spot.fastTravel = true;
+        spot.worldPos = { x: isl.x + (isl.deckRadius || 9) * 0.45, y: this.ground(isl.x, isl.z) + isl.alt + 0.5, z: isl.z };
+        spot.kind = 'skyIsland';
+      }
+      this.spots.push(spot);
+    }
+    // First Choir Resonance Vault Sanctuaries (Fast-Travel + Overcharge Shrine once unsealed!)
+    for (const cv of CHOIR_VAULT_SITES) {
+      const unsealed = Boolean(codex.choirVaults?.has(cv.id));
+      const id = `vault:${cv.id}`;
+      const [px, py] = toMap(cv.x, cv.z);
+      g.save();
+      g.translate(px, py);
+      g.beginPath();
+      g.moveTo(0, -6.8);
+      g.lineTo(6.2, 0);
+      g.lineTo(0, 6.8);
+      g.lineTo(-6.2, 0);
+      g.closePath();
+      g.fillStyle = unsealed ? '#7fffe0' : cv.color;
+      g.strokeStyle = pinned === id ? '#ffffff' : '#ffe488';
+      g.lineWidth = pinned === id ? 2.4 : 1.7;
+      g.fill();
+      g.stroke();
+      g.restore();
+      addObstacle(px, py, 7.8);
+      queueLabel(cv.shortName, px, py, unsealed ? '#7fffe0' : cv.color, { id, priority: 3, radius: 7 });
+      const spot = {
+        id,
+        name: unsealed ? `${cv.name} (unsealed)` : `${cv.name} · 3-Pylon Choir Vault`,
+        x: px,
+        y: py,
+      };
+      if (unsealed) {
+        spot.fastTravel = true;
+        spot.worldPos = { x: cv.x + 5.6, y: this.ground(cv.x, cv.z) + 0.6, z: cv.z };
+        spot.kind = 'choirVault';
+      }
+      this.spots.push(spot);
     }
     if (herd?.length) {
       for (const m of herd) dot(m.pos.x, m.pos.z, 2 + m.s * 2, '#c9a8ff', '#241c2e');

@@ -842,6 +842,23 @@ const KITS = {
     }
     floor(b, r, m, { slab: 'water', n: 155, x: 92, w: [.45, 1.1], h: [4, 16], d: [.22, .6], y: -49, lift: [.3, 1.6], tint: [m.crystal, m.light], rot: ['rotZ', -.06, .06] });
   },
+  // Resonance: paired acoustic tuning-fork spires flanking the canyon with
+  // suspended crystalline choir bells and shimmering horizontal wave bars.
+  resonators(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 48], w: [2.0, 3.2], streak: SWAY,
+      floor: { n: 155, piece: drip(b, r, m, { w: [.45, .95], tip: [1.4, 3.6], dot: [.55, .3] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      // Twin tuning-fork tines rising from a sculpted resonator plinth
+      b.box(w * 1.6, 1.1, w * 1.1, m.dark, x, top - w * .5, z, { ink: false });
+      for (const s of [-1, 1]) {
+        b.box(w * .36, w * 2.5, w * .36, i % 2 ? m.cap : m.rock, x + s * w * .55, top + w * .95, z, { ink: false });
+      }
+      b.cyl(.22, .22, w * 1.35, 8, m.crystal, x, top + w * 1.35, z, { rotZ: Math.PI / 2, ink: false });
+      b.box(w * .55, w * .55, w * .55, m.light, x - side * w * .18, top + w * 2.35, z, { rotY: i * .6, ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.

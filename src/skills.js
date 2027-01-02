@@ -179,6 +179,7 @@ export function computePilotProgress(codex) {
     + (codex.phaseRifts?.size || 0) * 110
     + (codex.skyRails?.size || 0) * 90
     + (codex.skyIslands?.size || 0) * 110
+    + (codex.choirVaults?.size || 0) * 120
     + (codex.anomalies?.size || 0) * 110
     + (codex.evaPods?.size || 0) * 55
     + (codex.cyberware?.owned?.length || 0) * 75

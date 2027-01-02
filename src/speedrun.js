@@ -3264,6 +3264,23 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           codex.skyIslands.size === ctx.skyIslands.islands.length && codex.milestones.has('aetherMaster'),
           `claimed=${codex.skyIslands.size}`);
       }
+      if (ctx.choirVaults?.vaults?.length) {
+        for (let vi = 0; vi < ctx.choirVaults.vaults.length; vi++) {
+          const v = ctx.choirVaults.vaults[vi];
+          const standX = v.x + 4.2;
+          const standZ = v.z + 4.2;
+          const standY = ctx.groundHeight ? ctx.groundHeight(standX, standZ) : 0;
+          controls.teleport(new THREE.Vector3(standX, standY, standZ), Math.atan2(standX - v.x, standZ - v.z), 0.12);
+          simStep(0.05);
+          await interactWith(`choirVault-${v.id}`, {
+            verify: () => codex.choirVaults.has(v.id) || `Choir Vault ${v.id} did not unseal`,
+          });
+          simStep(0.05);
+        }
+        record('World: all 3 First Choir Resonance Vaults unseal and log vaultMaster',
+          codex.choirVaults.size === ctx.choirVaults.vaults.length && codex.milestones.has('vaultMaster'),
+          `unsealed=${codex.choirVaults.size}`);
+      }
       if (ctx.biomes?.wreckSalvagePos) {
         const wreck = ctx.biomes.wreck;
         const approach = (x, z, pitch) => {
@@ -4669,6 +4686,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         'skyRail-rail-albatross-start', 'skyRail-rail-albatross-end',
         'skyRail-rail-canyon-start', 'skyRail-rail-canyon-end',
         'skyIsland-aether-solar', 'skyIsland-aether-cryo', 'skyIsland-aether-zenith',
+        'choirVault-vault-embers', 'choirVault-vault-frost', 'choirVault-vault-echoes',
       ],
       campaign: [
         'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',

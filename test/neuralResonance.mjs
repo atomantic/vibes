@@ -72,7 +72,7 @@ const makeMats = () => {
     },
   };
 
-  assert.equal(BREACH_PROTOCOLS.length, 3, '3 selectable hostile breach protocols');
+  assert.equal(BREACH_PROTOCOLS.length, 5, '5 selectable hostile breach protocols');
   assert.equal(deck.selected.id, 'short_circuit');
 
   const bossTarget = { id: 'overlord', spec: { title: 'ARCHON SOVEREIGN' }, entity: boss, isHostile: true, worldPos: boss.pos };

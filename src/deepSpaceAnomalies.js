@@ -138,6 +138,7 @@ export const ANOMALY_SYSTEM_IDS = Object.keys(ANOMALY_SPECS);
 
 const POD_REWARD = { sungold: 8, beryl: 6, ferrite: 10 };
 export const SLIPSTREAM_RING_REWARD = Object.freeze({ sungold: 15, beryl: 15 });
+export const ANOMALY_BEACON_REWARD = Object.freeze({ sungold: 14, beryl: 14, patch: 1 });
 
 function enamel(hex, fill = 0.24) {
   return new THREE.MeshLambertMaterial({ color: hex, emissive: hex, emissiveIntensity: fill, fog: false });
@@ -442,6 +443,35 @@ function buildSlipstreamRings(parent, spec, anomalyPos) {
   return rings;
 }
 
+function buildHarmonicBeacon(parent, spec, anomalyPos) {
+  const pos = anomalyPos.clone().add(new THREE.Vector3(spec.offset[0] > 0 ? -56 : 56, 18, 36));
+  const g = new THREE.Group();
+  g.position.copy(pos);
+  const coreMat = new THREE.MeshBasicMaterial({ color: spec.accent, fog: false });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: spec.color, transparent: true, opacity: 0.85, fog: false,
+  });
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(3.4, 0), coreMat);
+  core.scale.set(0.8, 1.5, 0.8);
+  const ringA = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.36, 6, 26), ringMat);
+  const ringB = new THREE.Mesh(new THREE.TorusGeometry(9.2, 0.24, 6, 28), coreMat);
+  ringB.rotation.x = Math.PI / 2.2;
+  g.add(core, ringA, ringB);
+  g.traverse((o) => o.layers.set(1));
+  parent.add(g);
+  return {
+    pos,
+    radius: 45,
+    claimed: false,
+    group: g,
+    core,
+    ringA,
+    ringB,
+    coreMat,
+    ringMat,
+  };
+}
+
 export class DeepSpaceAnomaly {
   constructor(parent, system, { seed = 101 } = {}) {
     this.parent = parent;
@@ -449,10 +479,12 @@ export class DeepSpaceAnomaly {
     this.spec = ANOMALY_SPECS[system?.id] || null;
     this.discovered = false;
     this.slipstreamCompleted = false;
+    this.beaconClaimed = false;
     this.slingshotCooldown = 0;
     this.attuneCooldown = 0;
     this.pods = [];
     this.slipstreamRings = [];
+    this.beacon = null;
     this.pos = null;
     this.radius = 28;
     this._rig = null;
@@ -471,6 +503,7 @@ export class DeepSpaceAnomaly {
       this.radius = 25;
     }
     this.slipstreamRings = buildSlipstreamRings(parent, this.spec, this.pos);
+    this.beacon = buildHarmonicBeacon(parent, this.spec, this.pos);
   }
 
   get active() { return Boolean(this.spec && this._rig); }
@@ -519,7 +552,7 @@ export class DeepSpaceAnomaly {
     return best ? { pod: best, dist: bestT } : null;
   }
 
-  update(dt, t, shipPos, { onJellyAttune = null, onWormholeSlingshot = null, onSlipstreamRing = null } = {}) {
+  update(dt, t, shipPos, { onJellyAttune = null, onWormholeSlingshot = null, onSlipstreamRing = null, onBeaconClaim = null } = {}) {
     if (!this.active) return null;
     if (this.slingshotCooldown > 0) this.slingshotCooldown = Math.max(0, this.slingshotCooldown - dt);
     if (this.attuneCooldown > 0) this.attuneCooldown = Math.max(0, this.attuneCooldown - dt);
@@ -527,6 +560,25 @@ export class DeepSpaceAnomaly {
     for (const r of this.slipstreamRings) {
       r.outer.rotation.z = t * (r.passed ? 1.15 : 0.45) + r.index * 0.9;
       r.inner.rotation.z = -t * (r.passed ? 1.65 : 0.72);
+    }
+    if (this.beacon) {
+      const b = this.beacon;
+      b.core.rotation.y = t * (b.claimed ? 1.8 : 0.85);
+      b.ringA.rotation.z = t * (b.claimed ? 1.4 : 0.55);
+      b.ringB.rotation.y = -t * (b.claimed ? 1.7 : 0.7);
+      if (shipPos && !b.claimed && shipPos.distanceTo(b.pos) <= b.radius) {
+        b.claimed = true;
+        this.beaconClaimed = true;
+        b.coreMat.color.setHex(0xffe488);
+        b.ringMat.color.setHex(0x7fffe0);
+        onBeaconClaim?.(b, {
+          system: this.system,
+          reward: ANOMALY_BEACON_REWARD,
+          hullRestore: 0.4,
+          shieldRestore: 1.0,
+          empReset: true,
+        });
+      }
     }
     if (!shipPos || dt <= 0) return null;
 

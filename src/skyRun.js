@@ -228,6 +228,14 @@ const TWIST_UI = {
         setGaugeText(value, pct >= 0 ? `GLIDE +${pct}%` : `LOW ${pct}%`, cache);
         setGaugeTransform(icon, `translateY(${(-r.aether * 5).toFixed(1)}px)`, cache);
       } } },
+  resonance: { startCue: 'resonanceChord', cues: { perfect: cue('CHORD', 'resonanceChord'), miss: cue('BREAK', 'resonanceBreak') },
+    gauge: { icon: '♪', label: 'RESONANCE', bg: '#1a1230cc', accent: '#7fffe0', labelColor: '#fff0c8', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.ride - 1) * 100);
+        const tag = r.resonanceBroke > 0 ? `DAMP ${pct}%` : r.resonanceChord ? `CHORD +${pct}%` : `PULSE +${Math.max(0, pct)}%`;
+        setGaugeText(value, tag, cache);
+        setGaugeTransform(icon, `scale(${(1 + r.resonance * 0.25).toFixed(2)})`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2171,6 +2179,22 @@ const SILHOUETTES = {
     for (let i = 0; i < 18; i++) {
       const x = r.range(0, w), y = ground + r.range(2, h - ground - 2);
       fill(i % 2 ? pal.cap : pal.crystal, () => ctx.arc(x, y, 1.5, 0, tau));
+    }
+  },
+  resonators(c) {
+    const { ctx, r, pal, w, h, ground, fill } = c;
+    drawMastRow(c, 10, [.14, .46], [10, 20], (x, top, s, i) => {
+      // Paired tuning-fork prongs + glowing harmonic bar across the gap
+      fill(i % 2 ? pal.cap : pal.rock, () => {
+        ctx.rect(x - 3.6, top - 7.5, 1.9, 8.5);
+        ctx.rect(x + 1.7, top - 7.5, 1.9, 8.5);
+      });
+      fill(pal.crystal, () => ctx.rect(x - 2.8, top - 4.5, 5.6, 1.7));
+      fill(pal.light, () => ctx.arc(x, top - 8.8, 1.8, 0, tau));
+    });
+    for (let i = 0; i < 18; i++) {
+      const x = r.range(0, w), y = ground + r.range(2, h - ground - 2);
+      fill(i % 2 ? pal.crystal : pal.cap, () => ctx.rect(x, y, 4.5, 1.5));
     }
   },
   springs(c) {

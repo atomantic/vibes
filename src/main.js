@@ -34,7 +34,7 @@ let CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equip
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
-let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
+let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
 let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
@@ -200,7 +200,7 @@ const compiledRealms = new Set();
 let bootCompiled = false;
 let dynamicShadowCasters;
 let nurseryHinted = false;
-let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let lastFaunaDisturbAt = -Infinity;
 
 function disturbFauna(origin, radius, intensity = 1) {
@@ -1155,6 +1155,14 @@ function drawMinimap(now = performance.now()) {
       : controls.mode === 'fly' && shuttle
         ? yawFacing(shuttle.forward)
         : controls.yaw;
+  const activeOpAnchor = operationRunner?.isRunning?.() && operationRunner.stage?.perimeterRadius
+    ? operationRunner.activeAnchor
+    : null;
+  const operationPerimeter = activeOpAnchor
+    ? { x: activeOpAnchor.x, z: activeOpAnchor.z, radius: operationRunner.stage.perimeterRadius }
+    : null;
+  const dispatchWp = fieldDispatches?.activeWaypoint?.() ?? null;
+  const dispatchTarget = dispatchWp ? { x: dispatchWp.x, z: dispatchWp.z, label: dispatchWp.label } : null;
   minimap.setVisible(true);
   minimap.draw({
     player: surveyPosition(),
@@ -1167,6 +1175,9 @@ function drawMinimap(now = performance.now()) {
     wingman,
     encounters,
     wardens,
+    patrols: patrols?.getMapData?.() ?? null,
+    operationPerimeter,
+    dispatchTarget,
     baseItems: baseBuild?.items ?? null,
     worldEvent: worldEvents?.active ?? null,
     pinnedTarget,
@@ -1347,6 +1358,18 @@ function triggerVisorBreach(target = visorScanner?.target) {
         ui.showStyle('THERMAL MELTDOWN', ev.spread > 0 ? `CONTAGION ×${ev.spread + 1}` : 'IGNITED', 'amber');
       } else if (ev.proto.id === 'optic_reboot') {
         ui.showStyle('OPTIC REBOOT', ev.blinded ? 'SEARCHLIGHT BLINDED · 8s' : 'STUNNED 4s · +35% VULN', 'cyan');
+      } else if (ev.proto.id === 'neural_hijack') {
+        ui.showStyle(
+          'NEURAL HIJACK',
+          ev.hijacked
+            ? 'RAIDER TURNED ROGUE · 9s'
+            : ev.blinded
+              ? `SENTINEL REWIRED · ${ev.spread || 0} ZAPPED`
+              : 'AEGIS STRIPPED · 5s',
+          'crimson',
+        );
+      } else if (ev.proto.id === 'choir_ping') {
+        ui.showStyle('CHOIR PING', `${ev.pinged || 0} TAGGED · +${ev.ramRefund || 0} RAM`, 'cyan');
       } else {
         ui.showStyle('SHORT CIRCUIT', ev.reaction ? `${ev.reaction.toUpperCase()} CHAIN` : 'ARC DISRUPT', 'cyan');
       }
@@ -1966,15 +1989,21 @@ const worldMapLoader = createModuleLoader(
           settings.mode = 'walk';
           ui.sync();
           apply('mode', 'walk');
-          const tx = destPos.x + 2.4;
-          const tz = destPos.z + 2.4;
-          const ty = groundHeight(tx, tz);
-          controls.teleport(new THREE.Vector3(tx, ty, tz), Math.atan2(destPos.x - tx, destPos.z - tz), 0);
+          const isElevatedDeck = spot.kind === 'skyIsland' && Number.isFinite(destPos.y);
+          const tx = isElevatedDeck ? destPos.x : destPos.x + 2.4;
+          const tz = isElevatedDeck ? destPos.z : destPos.z + 2.4;
+          const ty = isElevatedDeck ? destPos.y : groundHeight(tx, tz);
+          controls.teleport(new THREE.Vector3(tx, ty, tz), isElevatedDeck ? 0 : Math.atan2(destPos.x - tx, destPos.z - tz), 0);
           if (playerRig) {
             playerRig.bodyYaw = controls.yaw;
             playerRig._moveBlend = 0;
           }
-          ui.showStyle('OUTPOST TRANSIT', spot.name.toUpperCase(), 'cyan');
+          const transitBanner = spot.kind === 'skyIsland'
+            ? 'AETHER TRANSIT'
+            : spot.kind === 'choirVault'
+              ? 'SANCTUARY TRANSIT'
+              : 'OUTPOST TRANSIT';
+          ui.showStyle(transitBanner, spot.name.toUpperCase(), 'cyan');
         }, null, { label: `Transiting to ${spot.name}…`, warmRealm: 'surface' });
       },
     });
@@ -2592,7 +2621,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -3047,6 +3076,8 @@ const exteriorLoader = createModuleLoader(
               if (data.core) kitHud?.gain?.('core', data.core);
               ui.showStyle(data.nightfall ? 'NIGHTFALL CLEARED' : 'RAID CLEARED', gains.join(' · '), 'amber');
               refreshProgress();
+            } else if (ev === 'hijackStrike') {
+              sound?.play('arcChain', { at: data?.pos, ref: 26, gain: 0.46, pitch: 1.18 });
             } else if (ev === 'hitPlayer' && gear?.takeRaidHit(data.damage || 10)) {
               kitHud?.hurtFrom?.(data.origin ?? data.pos, camera);
               damagePulse = Math.min(1, damagePulse + 0.65);
@@ -3117,7 +3148,7 @@ const exteriorLoader = createModuleLoader(
               ui.showStyle(title, bonus, tone);
               sound.play('styleCombo', { gain: 0.32, pitch: tone === 'crimson' ? 1.18 : tone === 'amber' ? 1.08 : 1 });
               if (title === 'PLASMA LANCE' || title === 'LANCE EYE CRIT') screenFlash = Math.max(screenFlash, 0.34);
-              if (title === 'THERMAL SHOCK' || title === 'SUPERCONDUCT' || title === 'SINGULARITY' || title === 'RESONANCE OVERLOAD') {
+              if (title === 'THERMAL SHOCK' || title === 'SUPERCONDUCT' || title === 'SINGULARITY' || title === 'RESONANCE OVERLOAD' || title === 'FRACTURE ECLIPSE' || title === 'PLASMA ARC') {
                 shake = Math.max(shake, 0.16);
                 screenFlash = Math.max(screenFlash, 0.24);
                 triggerHitstop(0.038);
@@ -3195,13 +3226,49 @@ const exteriorLoader = createModuleLoader(
           mats,
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
+        const nextChoirVaults = new ChoirVaultNetwork(scene, {
+          mats,
+          ground: terrainAtFn,
+          onPylonCrack: ({ pylon, crackedCount, total, polarityMatch }) => {
+            sound.play('vaultPylon', { at: pylon.pos, ref: 34, gain: 0.85, pitch: 0.92 + crackedCount * 0.14 });
+            gamepad?.rumble(0.32, 0.52, 110);
+            ui.showStyle('VAULT PYLON CRACKED', `${crackedCount}/${total}${polarityMatch ? ' · 2× POLARITY' : ''}`, 'cyan');
+          },
+          onUnseal: ({ vault, reward }) => {
+            const first = codex.recordChoirVault(vault.id);
+            trophies?.sync(codex);
+            if (first && reward) {
+              for (const [it, q] of Object.entries(reward)) {
+                const took = pack.add(it, q);
+                if (took > 0) kitHud?.gain?.(it, took);
+              }
+            }
+            if (gear) gear.shield = gear.shieldMax;
+            breachDeck?.addRam?.(100);
+            actionSkills?.addCharge?.(40);
+            bountyBoard?.record('flow', 1);
+            sound.play('vaultUnseal', { gain: 0.98 });
+            gamepad?.rumble(0.68, 0.88, 260);
+            screenFlash = Math.max(screenFlash, 0.45);
+            shake = Math.max(shake, 0.22);
+            ui.showToast(
+              `${vault.name.toUpperCase()} UNSEALED`,
+              first
+                ? `${vault.desc} · Choir Key Relic lit at Kestrel & Sanctuary Fast-Travel active!`
+                : 'Sanctuary harmonic pulse · Shield, Suit RAM & Action Skill recharged!',
+              'cyan',
+            );
+            refreshProgress();
+          },
+        });
         nextGear.breachDeck = nextBreachDeck;
         nextGear.wingman = nextWingman;
         nextGear.actionSkills = nextActionSkills;
         nextGear.phaseRifts = nextPhaseRifts;
         nextGear.skyRails = nextSkyRails;
         nextGear.skyIslands = nextSkyIslands;
-        controls.obstacles.push(...nextPhaseRifts.obstacles, ...nextSkyRails.obstacles, ...nextSkyIslands.obstacles);
+        nextGear.choirVaults = nextChoirVaults;
+        controls.obstacles.push(...nextPhaseRifts.obstacles, ...nextSkyRails.obstacles, ...nextSkyIslands.obstacles, ...nextChoirVaults.obstacles);
         controls.onRailLaunch = () => {
           skyRails?.dismount({
             launch: true,
@@ -3223,21 +3290,21 @@ const exteriorLoader = createModuleLoader(
           },
         });
         nextGear.operationArena = nextOperationArena;
-        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands });
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
           wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
-          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands,
+          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults,
           weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, weather, exoFx, operationArena,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena,
         } = staged);
       },
       sync: () => {
@@ -3258,9 +3325,10 @@ const exteriorLoader = createModuleLoader(
         wingman?.dispose?.();
         actionSkills?.dispose?.();
         skyIslands?.dispose?.();
+        choirVaults?.dispose?.();
         patrols?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = weather = exoFx = operationArena = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3677,7 +3745,7 @@ async function loadExpeditionModules() {
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
-    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
+    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
     OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
@@ -3978,6 +4046,7 @@ function syncWorldFromCodex() {
   phaseRifts?.syncHarmonized(codex.phaseRifts);
   skyRails?.syncTraversed(codex.skyRails);
   skyIslands?.syncClaimed(codex.skyIslands);
+  choirVaults?.syncUnsealed(codex.choirVaults);
   const exoMods = computeExocraftMods?.(codex);
   rover?.setExocraftMods?.(exoMods);
   speeder?.setExocraftMods?.(exoMods);
@@ -4052,6 +4121,7 @@ function resetExpedition() {
   phaseRifts?.reset();
   skyRails?.reset(controls);
   skyIslands?.reset();
+  choirVaults?.reset();
   empPhasePulse = 0;
   singularityFx = 0;
   if (baseBuild) baseBuild.clearAll();
@@ -4822,6 +4892,23 @@ function flySurvey(dt, t) {
         ui.showStyle(`SLIPSTREAM RING ${info.passed}/${info.total}`, '+45% PULSE · +25 SHIELD', 'cyan');
       }
     },
+    onBeaconClaim: (_beacon, info) => {
+      if (spaceCombat) {
+        spaceCombat.hull = Math.min(spaceCombat.maxHull, spaceCombat.hull + Math.round(spaceCombat.maxHull * (info.hullRestore ?? 0.4)));
+        spaceCombat.shield = spaceCombat.maxShield;
+      }
+      if (spaceMiner && info.empReset) spaceMiner._empCool = 0;
+      for (const [item, qty] of Object.entries(info.reward || {})) {
+        const took = pack?.add(item, qty) ?? 0;
+        if (took > 0) kitHud?.gain?.(item, took);
+      }
+      empPhasePulse = Math.max(empPhasePulse, 0.72);
+      screenFlash = Math.max(screenFlash, 0.3);
+      sound?.play('anomalyBeacon', { gain: 0.94 });
+      gamepad?.rumble(0.42, 0.68, 180);
+      ui.showStyle('HARMONIC BEACON CLAIMED', '+40% HULL · FULL SHIELD · EMP RESET · +1 PATCH', 'cyan');
+      refreshProgress();
+    },
   });
   if (!dt || shuttle.warp) return;
   if (damage) spaceCombat.incoming(shuttle, null, damage);
@@ -5145,6 +5232,14 @@ function getWaypoints() {
     else if (key === 'monolith') pts.push({ id: codex.pinnedWaypoint, label: 'OBSIDIAN MONOLITH', pos: new THREE.Vector3(MONOLITH_SITE.x, groundHeight(MONOLITH_SITE.x, MONOLITH_SITE.z) + 4, MONOLITH_SITE.z), kind: 'crystal', realm: 'surface' });
     else if (key === 'observatory') pts.push({ id: codex.pinnedWaypoint, label: 'SUNKEN OBSERVATORY', pos: new THREE.Vector3(OBSERVATORY_SITE.x, groundHeight(OBSERVATORY_SITE.x, OBSERVATORY_SITE.z) + 3, OBSERVATORY_SITE.z), kind: 'poi', realm: 'surface' });
   }
+  if (kind === 'island' && SKY_ISLAND_SITES) {
+    const isl = SKY_ISLAND_SITES.find((s) => s.id === key);
+    if (isl) pts.push({ id: codex.pinnedWaypoint, label: isl.name.toUpperCase(), pos: new THREE.Vector3(isl.x, groundHeight(isl.x, isl.z) + isl.alt + 2, isl.z), kind: 'crystal', realm: 'surface' });
+  }
+  if (kind === 'vault' && CHOIR_VAULT_SITES) {
+    const v = CHOIR_VAULT_SITES.find((s) => s.id === key);
+    if (v) pts.push({ id: codex.pinnedWaypoint, label: v.name.toUpperCase(), pos: new THREE.Vector3(v.x, groundHeight(v.x, v.z) + 3.5, v.z), kind: 'crystal', realm: 'surface' });
+  }
   if (song && fauna) pts.push({ id: codex.pinnedWaypoint, label: `${song.name.toUpperCase()} SONG`, pos: songSource(key).clone(), kind: 'poi', realm: 'surface' });
   return pts;
 }
@@ -5400,9 +5495,9 @@ function claimDiscovery(done, give, { log = null, milestone = null, flag = null 
   return result;
 }
 
-function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands }) {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands, choirVaults }) {
   if (!interactables) return;
-  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands } = refs;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands, choirVaults: extVaults } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -5608,6 +5703,29 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, p
             'cyan',
           );
           refreshProgress();
+        },
+      });
+    }
+  }
+  if (extVaults) {
+    for (const v of extVaults.vaults) {
+      addItem({
+        id: `choirVault-${v.id}`,
+        pos: v.interactPos || v.pos,
+        radius: 4.2, maxDist: 10, realm: 'surface', modes: ['walk', 'drive'],
+        get label() { return v.unsealed ? `OVERCHARGE AT ${v.shortName.toUpperCase()}` : `UNSEAL ${v.shortName.toUpperCase()}`; },
+        get action() { return v.unsealed ? 'SURGE' : 'UNSEAL'; },
+        onInteract: () => {
+          if (!v.unsealed) {
+            choirVaults?.unseal(v);
+            return;
+          }
+          if (gear) gear.shield = gear.shieldMax;
+          breachDeck?.addRam?.(100);
+          actionSkills?.addCharge?.(25);
+          sound.play('vaultOvercharge', { gain: 0.9 });
+          gamepad?.rumble(0.35, 0.55, 140);
+          ui.showStyle('SANCTUARY OVERCHARGE', 'FULL SHIELD · FULL RAM · +25% SKILL', 'cyan');
         },
       });
     }
@@ -6786,6 +6904,18 @@ async function buildExpeditionWorld() {
       sound.play('chime', { gain: 0.6, pitch: 1.22 });
       ui.showStyle('ACTION SKILL', spec?.name || id.toUpperCase(), 'amber');
     },
+    loadoutChanged: (action, info) => {
+      wingman?.setMode(codex.wingmanMode || 'overwatch');
+      actionSkills?.select(codex.actionSkill || 'supernova');
+      syncSkills();
+      sound.play('loadoutSwap', { gain: 0.86, pitch: action === 'save' ? 0.92 : 1.08 });
+      gamepad?.rumble(0.22, 0.42, 90);
+      ui.showStyle(
+        action === 'save' ? 'LOADOUT SAVED' : 'LOADOUT EQUIPPED',
+        (info?.name || 'EXO-SUIT PRESET').toUpperCase(),
+        'cyan',
+      );
+    },
     build: (id) => {
       if (!pack.build(id)) return;
       refreshProgress();
@@ -7333,6 +7463,7 @@ async function buildExpeditionWorld() {
     get phaseRifts() { return phaseRifts; },
     get skyRails() { return skyRails; },
     get skyIslands() { return skyIslands; },
+    get choirVaults() { return choirVaults; },
     get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
     triggerVisorBreach,
@@ -7662,6 +7793,7 @@ async function build() {
       get phaseRifts() { return phaseRifts; },
     get skyRails() { return skyRails; },
     get skyIslands() { return skyIslands; },
+    get choirVaults() { return choirVaults; },
       get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
       triggerVisorBreach,
@@ -9023,6 +9155,20 @@ function updateSurface(dt, t) {
       },
     });
   }
+  if (choirVaults) {
+    choirVaults.update(awake && !fade ? dt : 0, t, {
+      visible: outside.group.visible && camera.position.y < SPACE_AT,
+      playerPos: awake && !fade && inOpen() ? controls.pos : null,
+      onOvercharge: (v) => {
+        if (gear) gear.shield = gear.shieldMax;
+        breachDeck?.addRam?.(100);
+        actionSkills?.addCharge?.(25);
+        sound.play('vaultOvercharge', { gain: 0.88 });
+        gamepad?.rumble(0.28, 0.48, 120);
+        ui.showStyle(`${v.shortName.toUpperCase()} SURGE`, 'FULL SHIELD · FULL RAM · +25% SKILL', 'cyan');
+      },
+    });
+  }
   if (wingman) {
     const outWing = outside.group.visible && inOpen() && camera.position.y < SPACE_AT && !speedrunActive
       && (controls.mode === 'walk' || controls.mode === 'drive');
@@ -9780,7 +9926,7 @@ function loop(now) {
       bossPhase: wardens?.activeBoss?.phase ?? 0,
       overclock: Math.max(gear?.overclock ?? 0, (speeder?.cannonOverclock ?? 0) > 0 ? 1 : 0, (spaceMiner?.beamOverclock ?? 0) > 0 ? 1 : 0),
       flow: controls.parkourFlow ?? 0,
-      reflex: reflexFx,
+      reflex: Math.max(reflexFx, actionSkills?.chronoStrength || 0),
       stormIntensity: !aboard && outside?.group.visible && camera.position.y < SPACE_AT ? (weather?.intensity ?? 0) : 0,
       sheltered: Boolean(!inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || inHab),
       evaThrust: controls.mode === 'eva' ? (controls.evaThrust || 0) : controls.jetting ? 0.8 : 0,

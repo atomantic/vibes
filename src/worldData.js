@@ -1133,6 +1133,59 @@ export const SKY_ISLAND_EXCLUSIONS = SKY_ISLAND_SITES.map((s) => ({
   sage: 10,
 }));
 
+// --- First Choir Resonance Vault Sanctuaries on Serath (3 dual-polarity lock arenas) ---
+export const CHOIR_VAULT_SITES = Object.freeze([
+  {
+    id: 'vault-embers',
+    name: 'Vault of Embers',
+    shortName: 'Ember Vault',
+    desc: 'Southeast Solar-Void First Choir sanctuary sealed by 3 harmonic lock pylons.',
+    color: '#ff9a42',
+    hex: 0xff9a42,
+    accentHex: 0xd49bff,
+    x: 158,
+    z: 58,
+    polarities: ['solar', 'void', 'solar'],
+    reward: { sungold: 34, beryl: 20, core: 2 },
+  },
+  {
+    id: 'vault-frost',
+    name: 'Vault of Frost',
+    shortName: 'Frost Vault',
+    desc: 'Southwest Cryo-Arc First Choir sanctuary shimmering across the far badlands.',
+    color: '#7ce8ff',
+    hex: 0x7ce8ff,
+    accentHex: 0x64f0ff,
+    x: -220,
+    z: 92,
+    polarities: ['cryo', 'arc', 'cryo'],
+    reward: { beryl: 34, quartz: 24, core: 2 },
+  },
+  {
+    id: 'vault-echoes',
+    name: 'Vault of Echoes',
+    shortName: 'Echo Vault',
+    desc: 'Northern Tri-Harmonic Grand Reliquary harmonizing Solar, Cryo, and Void frequencies.',
+    color: '#d49bff',
+    hex: 0xd49bff,
+    accentHex: 0xffdf7a,
+    x: -44,
+    z: -262,
+    polarities: ['solar', 'cryo', 'void'],
+    reward: { sungold: 38, beryl: 28, core: 3 },
+  },
+]);
+
+export const CHOIR_VAULT_EXCLUSIONS = CHOIR_VAULT_SITES.map((s) => ({
+  name: s.id,
+  x: s.x,
+  z: s.z,
+  r: 12.5,
+  mesa: 24,
+  scatter: 0,
+  sage: 16,
+}));
+
 // Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
 export const FRONTIER_EXCLUSIONS = [
   ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
@@ -1141,6 +1194,7 @@ export const FRONTIER_EXCLUSIONS = [
   ...PHASE_RIFT_SITES.map((p) => ({ name: p.id, x: p.x, z: p.z, r: p.r, mesa: 18, scatter: 0, sage: 12 })),
   ...SKY_RAIL_PYLON_EXCLUSIONS,
   ...SKY_ISLAND_EXCLUSIONS,
+  ...CHOIR_VAULT_EXCLUSIONS,
 ];
 
 // --- Surface biome site coordinates (used by src/biomes.js and core HUD/waypoints) ---
