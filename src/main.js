@@ -34,7 +34,7 @@ let CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equip
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
-let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
+let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
 let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
@@ -200,7 +200,7 @@ const compiledRealms = new Set();
 let bootCompiled = false;
 let dynamicShadowCasters;
 let nurseryHinted = false;
-let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, bountyBoard, fieldDispatches, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let lastFaunaDisturbAt = -Infinity;
 
 function disturbFauna(origin, radius, intensity = 1) {
@@ -1470,6 +1470,25 @@ function triggerRadarPulse() {
   }
 
   const origin = surveyPosition();
+  // Kiroshi Oracle Optics: Radar pulse outdoors auto-tags all nearby hostiles within 42 m
+  const oracleRadius = computeCyberwareMods?.(codex)?.autoTagRadius ?? 0;
+  if (oracleRadius > 0 && visorScanner && !isSpace && !aboard) {
+    let tagged = 0;
+    const tryTag = (e, id, spec) => {
+      if (!e || e.dead || e.alive === false || !e.pos || visorScanner.isTagged?.(e)) return;
+      if (e.pos.distanceTo(origin) <= oracleRadius) {
+        visorScanner.tagEntity?.(e, { id, spec });
+        tagged += 1;
+      }
+    };
+    if (wardens?.members) {
+      for (const w of wardens.members) tryTag(w, w.boss ? 'overlord' : 'warden', BIO_SPECIES?.[w.boss ? 'overlord' : 'warden']);
+    }
+    if (encounters?.foes) {
+      for (const f of encounters.foes) tryTag(f, f.type || 'jackal', BIO_SPECIES?.[f.type || 'jackal']);
+    }
+    if (tagged > 0) ui.showStyle('KIROSHI ORACLE', `${tagged} HOSTILE${tagged === 1 ? '' : 'S'} TAGGED`, 'cyan');
+  }
   const unscanned = radarSamples(outside.crystals, codex, origin);
   const first = unscanned[0];
   const lead = first && `${first.fresh ? 'NEW · ' : ''}${crystalName(first.typeIndex)} ${metres(first.dist)}`;
@@ -2573,7 +2592,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, weather, exoFx, rover, shuttle,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2758,7 +2777,13 @@ const exteriorLoader = createModuleLoader(
               gamepad?.rumble(force * 0.65, force * 0.45, 120);
             }
             if (ev === 'boostStart') { sound?.play('shuttleBoost', { gain: 0.85 }); gamepad?.rumble(0.45, 0.65, 160); }
-            else if (ev === 'roll') { sound?.play('shuttleRoll', { gain: 0.78 }); gamepad?.rumble(0.25, 0.55, 120); }
+            else if (ev === 'roll') {
+              sound?.play('shuttleRoll', { gain: 0.78 });
+              gamepad?.rumble(0.25, 0.55, 120);
+              if (spaceMiner?.triggerRollSurge?.()) {
+                ui.showStyle('CHRONO ROLL SURGE', '+35% FIRE RATE · 2.5 s', 'cyan');
+              }
+            }
           },
           onDockEvent: (ev) => {
             if (ev === 'dockStart') {
@@ -3053,6 +3078,8 @@ const exteriorLoader = createModuleLoader(
             },
             crit: () => {
               operationRunner?.recordCrit();
+              const ramRefund = computeCyberwareMods?.(codex)?.critRamRefund ?? 0;
+              if (ramRefund > 0) breachDeck?.addRam?.(ramRefund);
             },
             mined: (qty) => bountyBoard?.record('mine', qty),
             disturb: (pos, radius, intensity) => disturbFauna(pos, radius, intensity),
@@ -3143,9 +3170,23 @@ const exteriorLoader = createModuleLoader(
           mats,
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
+        const nextSkyRails = new SkyRailNetwork(scene, {
+          mats,
+          ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+        });
         nextGear.actionSkills = nextActionSkills;
         nextGear.phaseRifts = nextPhaseRifts;
-        controls.obstacles.push(...nextPhaseRifts.obstacles);
+        nextGear.skyRails = nextSkyRails;
+        controls.obstacles.push(...nextPhaseRifts.obstacles, ...nextSkyRails.obstacles);
+        controls.onRailLaunch = () => {
+          skyRails?.dismount({
+            launch: true,
+            controls,
+            sound,
+            actionSkills,
+            onStyle: (t1, t2, tone) => ui.showStyle(t1, t2, tone),
+          });
+        };
         const nextWeather = new SerathWeather(scene, {
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
@@ -3158,21 +3199,21 @@ const exteriorLoader = createModuleLoader(
           },
         });
         nextGear.operationArena = nextOperationArena;
-        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts });
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
           wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
-          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts,
+          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails,
           weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx, operationArena,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, weather, exoFx, operationArena,
         } = staged);
       },
       sync: () => {
@@ -3194,7 +3235,7 @@ const exteriorLoader = createModuleLoader(
         actionSkills?.dispose?.();
         patrols?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = weather = exoFx = operationArena = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = weather = exoFx = operationArena = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3611,7 +3652,7 @@ async function loadExpeditionModules() {
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
-    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
+    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
     OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
@@ -3910,6 +3951,7 @@ function syncWorldFromCodex() {
   wingman?.setMode(codex.wingmanMode || 'overwatch');
   actionSkills?.select(codex.actionSkill || 'supernova');
   phaseRifts?.syncHarmonized(codex.phaseRifts);
+  skyRails?.syncTraversed(codex.skyRails);
   // Harmonic Dawn restarts its own animation and music, so only on a change.
   const dawned = codex.finaleCompleted;
   if (finale && finale.active !== dawned) {
@@ -3979,6 +4021,7 @@ function resetExpedition() {
   actionSkills?.reset();
   actionSkills?.select('supernova');
   phaseRifts?.reset();
+  skyRails?.reset(controls);
   empPhasePulse = 0;
   singularityFx = 0;
   if (baseBuild) baseBuild.clearAll();
@@ -4729,6 +4772,26 @@ function flySurvey(dt, t) {
         refreshProgress();
       }
     },
+    onSlipstreamRing: (_ring, info) => {
+      shuttle.boost();
+      shuttle.vel.addScaledVector(shuttle.forward, 120);
+      shuttle.refillPulse?.(0.45);
+      spaceCombat.shield = Math.min(spaceCombat.maxShield, spaceCombat.shield + (info.completed ? spaceCombat.maxShield : 25));
+      empPhasePulse = Math.max(empPhasePulse, info.completed ? 0.85 : 0.45);
+      screenFlash = Math.max(screenFlash, info.completed ? 0.34 : 0.16);
+      sound?.play('slipstreamRing', { gain: info.completed ? 0.95 : 0.82, pitch: 0.94 + info.passed * 0.12 });
+      gamepad?.rumble(0.32, 0.56, 130);
+      if (info.completed && info.reward) {
+        for (const [item, qty] of Object.entries(info.reward)) {
+          const took = pack?.add(item, qty) ?? 0;
+          if (took > 0) kitHud?.gain?.(item, took);
+        }
+        ui.showStyle('SOLAR SLIPSTREAM CHAIN', '3/3 RINGS · +15 SUNGOLD · +15 BERYL · FULL SHIELD', 'amber');
+        refreshProgress();
+      } else {
+        ui.showStyle(`SLIPSTREAM RING ${info.passed}/${info.total}`, '+45% PULSE · +25 SHIELD', 'cyan');
+      }
+    },
   });
   if (!dt || shuttle.warp) return;
   if (damage) spaceCombat.incoming(shuttle, null, damage);
@@ -5219,9 +5282,10 @@ function cycleTool(dir) {
 function syncSkills() {
   if (!expeditionReady || !codex || !ui) return;
   const sk = computeSkillMods(codex);
+  const cw = computeCyberwareMods?.(codex);
   refreshSuit();
   if (visorScanner) {
-    visorScanner.skillSpeedMul = sk.visorSpeedMul;
+    visorScanner.skillSpeedMul = sk.visorSpeedMul * (cw?.visorSpeedMul || 1);
     visorScanner.skillRangeMul = sk.visorRangeMul;
     visorScanner.skillYieldMul = sk.yieldMul;
   }
@@ -5303,9 +5367,9 @@ function claimDiscovery(done, give, { log = null, milestone = null, flag = null 
   return result;
 }
 
-function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts }) {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails }) {
   if (!interactables) return;
-  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts } = refs;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -5449,6 +5513,28 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, p
           gamepad?.rumble(0.45, 0.72, 180);
           screenFlash = Math.max(screenFlash, 0.28);
           ui.showStyle(`${rf.shortName.toUpperCase()} OPEN`, 'COLLECT 5 PHASE SHARDS · +35% LIFT', 'cyan');
+        },
+      });
+    }
+  }
+  if (extRails) {
+    for (const term of extRails.terminals) {
+      addItem({
+        id: `skyRail-${term.id}`,
+        pos: term.pos,
+        radius: 3.6, maxDist: 9, realm: 'surface', modes: ['walk'],
+        enabled: () => !extRails.riding,
+        label: `BOARD ${term.line.shortName}`,
+        action: 'GRIND',
+        onInteract: () => {
+          skyRails?.board(term.line, {
+            u: term.u,
+            dir: term.dir,
+            controls,
+            sound,
+            onStyle: (t1, t2, tone) => ui.showStyle(t1, t2, tone),
+          });
+          gamepad?.rumble(0.35, 0.6, 130);
         },
       });
     }
@@ -7016,7 +7102,9 @@ async function buildExpeditionWorld() {
       spaceMiner.ventBeam();
     }
     if (e.code === 'KeyG' && !e.repeat) {
-      if (starcatchTarget()) catchMeteor();
+      if (e.shiftKey && controls.mode === 'walk' && inOpen() && gear) {
+        gear.cycleOrdnance?.(1);
+      } else if (starcatchTarget()) catchMeteor();
       else if (controls.mode === 'walk' && inOpen() && gear) gear.throwGrenade?.();
       else catchMeteor();
     }
@@ -7170,6 +7258,7 @@ async function buildExpeditionWorld() {
     get wingman() { return wingman; },
     get actionSkills() { return actionSkills; },
     get phaseRifts() { return phaseRifts; },
+    get skyRails() { return skyRails; },
     get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
     triggerVisorBreach,
@@ -7497,6 +7586,7 @@ async function build() {
       get wingman() { return wingman; },
       get actionSkills() { return actionSkills; },
       get phaseRifts() { return phaseRifts; },
+    get skyRails() { return skyRails; },
       get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
       triggerVisorBreach,
@@ -8797,6 +8887,30 @@ function updateSurface(dt, t) {
       },
     });
   }
+  if (skyRails) {
+    skyRails.update(awake && !fade ? dt : 0, t, {
+      visible: outside.group.visible && camera.position.y < SPACE_AT,
+      controls,
+      sound,
+      actionSkills,
+      onStyle: (t1, t2, tone) => ui.showStyle(t1, t2, tone),
+      onTraverse: (line) => {
+        const first = codex.recordSkyRail(line.id);
+        trophies?.sync(codex);
+        bountyBoard?.record('flow', 1);
+        gamepad?.rumble(0.55, 0.8, 220);
+        screenFlash = Math.max(screenFlash, 0.34);
+        ui.showToast(
+          `${line.shortName} TRAVERSED`,
+          first
+            ? `${line.route} logged · Rail Crest Relic lit at Kestrel Outpost!`
+            : `${line.route} · Sky-Rail Launch active!`,
+          'cyan',
+        );
+        refreshProgress();
+      },
+    });
+  }
   if (wingman) {
     const outWing = outside.group.visible && inOpen() && camera.position.y < SPACE_AT && !speedrunActive
       && (controls.mode === 'walk' || controls.mode === 'drive');
@@ -9323,7 +9437,7 @@ function stepSimulation(dt, fadeDt, t) {
   // and shield damage crimson fringe.
   const wantSpeedFx = reducedMotion || ui.photoMode ? 0
     : controls.mode === 'walk'
-      ? Math.max(controls.dashTimer > 0 ? 0.92 : 0, controls.sliding ? 0.48 : 0, controls.slamming ? 0.75 : 0, (controls.wallRunSide || 0) !== 0 ? 0.42 : 0, controls.vel.y > 14 ? 0.65 : 0)
+      ? Math.max(controls.dashTimer > 0 ? 0.92 : 0, controls.sliding ? 0.48 : 0, controls.slamming ? 0.75 : 0, (controls.wallRunSide || 0) !== 0 ? 0.42 : 0, controls.vel.y > 14 ? 0.65 : 0, skyRails?.speedFx ?? 0)
       : controls.mode === 'drive'
         ? (() => {
             const veh = activeGroundVehicle();

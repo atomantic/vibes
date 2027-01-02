@@ -214,6 +214,13 @@ const TWIST_UI = {
         setGaugeText(value, boost > 2 ? `SLING +${boost}%` : `PULL ${dir}`, cache);
         setGaugeTransform(icon, `scale(${(1 + boost * 0.012).toFixed(2)})`, cache);
       } } },
+  prism: { startCue: 'prismLock', cues: { perfect: cue('RAIL', 'prismLock') },
+    gauge: { icon: '◇', label: 'PRISM', bg: '#0c202acc', accent: '#7fffe0', labelColor: '#e6fff8', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.ride - 1) * 100);
+        setGaugeText(value, pct >= 0 ? `RAIL +${pct}%` : `DRIFT ${pct}%`, cache);
+        setGaugeTransform(icon, `rotate(${Math.round(r.prism * 90)}deg)`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2704,6 +2711,22 @@ const TRACES = {
       ctx.strokeStyle = hex(pal.crystal) + 'cc';
       ctx.beginPath();
       ctx.arc(px, py, 2.0, 0, tau);
+      ctx.stroke();
+    }
+  },
+  prism({ ctx, pal, pts }) {
+    // Glowing rail conduit double-lines and diamond lock-nodes along the chords
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = hex(pal.crystal) + '99';
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 3.2);
+      ctx.lineTo(mx + 3.2, my);
+      ctx.lineTo(mx, my + 3.2);
+      ctx.lineTo(mx - 3.2, my);
+      ctx.closePath();
       ctx.stroke();
     }
   },

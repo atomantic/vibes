@@ -1,11 +1,12 @@
 // Field Survey Codex, original world lore, discovery persistence, and waypoint tracker.
 
 import { readArmory } from './armory.js';
+import { readOrdnance } from './ordnance.js';
 import { readShipArmory } from './ships.js';
 import { readCyberware, CYBERWARE_SLOT_IDS } from './cyberware.js';
 import { readBounties } from './bounties.js';
 import { readOperations, recordOperationClear, hasOperationProgress } from './operations.js';
-import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES } from './worldData.js';
+import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS, ACTION_SKILL_IDS, PHASE_RIFT_SITES, SKY_RAIL_LINES } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
@@ -191,6 +192,13 @@ export const CREW_LOGS = {
     title: 'Wrecks, Medusae & Horizon Wells',
     body: 'Beyond Solis-IV, every star system harbors an older echo: split freighter hulks clinging to sealed cargo pods, bioluminescent astral jellyfish singing in harmonic fifths, and ancient Choir singularity gates that slingshot hulls between worlds.',
   },
+  skyRail: {
+    id: 'skyRail',
+    author: 'Kestrel Transit Schematic',
+    role: 'Harmonic Sky-Rail Network · Serath Valleys',
+    title: 'Riding the High Wire',
+    body: 'Three First-Choir energy conduits still arc between Kestrel Ridge, the Fungal Grove, KSS Albatross, and the Northern Arches. Locking Exo-Suit boot magnets onto the carrier cable lets a surveyor carve above the mesas at 38 m/s and vault straight into battle.',
+  },
 };
 
 export const ZONE_TITLES = {
@@ -270,7 +278,8 @@ export const MILESTONES = {
   phaseRift: { title: 'Phase Walker', desc: 'Harmonized a Split-Polarity Phase Rift trial across the Serath frontier.' },
   riftMaster: { title: 'Rift Harmonicist', desc: 'Harmonized all three Solar, Cryo, and Void Phase Rifts across Serath.' },
   anomalyHunter: { title: 'Astral Pathfinder', desc: 'Investigated three Deep-Space Anomalies across the star cluster.' },
-  cyberVanguard: { title: 'Chromed Vanguard', desc: 'Installed Cyberware implants across all three Exo-Suit anatomical slots.' },
+  skyRail: { title: 'Rail Rider', desc: 'Traversed a Serath Harmonic Sky-Rail line across the frontier.' },
+  cyberVanguard: { title: 'Chromed Vanguard', desc: 'Installed Cyberware implants across Exo-Suit anatomical slots.' },
   cavity: { title: 'Piezo Cavity', desc: 'Listened at the deep-mantle piezo cavity beneath Kestrel basin — the twilight answered.' },
   lens: { title: 'Meridian Lens', desc: 'Aligned the Meridian Lens on the ridge and surveyed the frontier — every landmark answered the survey.' },
   windwatch: { title: 'Windwatch', desc: 'Logged the wind at the Signal Ridge weather vane — the ridge reads the drift that sweeps the plains.' },
@@ -309,7 +318,7 @@ export const MILESTONES = {
 const PROGRESS_SETS = [
   'zones', 'crystals', 'crystalTypes', 'logs', 'milestones', 'gates', 'hullNodes',
   'circuitMedals', 'echoShards', 'starCatches', 'resonance', 'songs',
-  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods',
+  'gear', 'upgrades', 'caches', 'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'roosts', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails',
 ];
 
 export class Codex {
@@ -358,6 +367,7 @@ export class Codex {
     this._unknown = {};
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
+    this.ordnance = readOrdnance();
     this.shipArmory = readShipArmory();
     this.cyberware = readCyberware();
     this.wingmanMode = null;
@@ -775,6 +785,7 @@ export class Codex {
     if (d.hydroMisted) this.hydroMisted = true;
     if (d.wreckSalvaged) this.wreckSalvaged = true;
     this.armory = readArmory(d.armory);
+    this.ordnance = readOrdnance(d.ordnance);
     this.shipArmory = readShipArmory(d.shipArmory);
     this.cyberware = readCyberware(d.cyberware);
     if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
@@ -786,6 +797,10 @@ export class Codex {
     if (Array.isArray(d.phaseRifts)) {
       const validIds = new Set(PHASE_RIFT_SITES.map((s) => s.id));
       for (const id of d.phaseRifts) if (validIds.has(id)) this.phaseRifts.add(id);
+    }
+    if (Array.isArray(d.skyRails)) {
+      const validRailIds = new Set(SKY_RAIL_LINES.map((s) => s.id));
+      for (const id of d.skyRails) if (validRailIds.has(id)) this.skyRails.add(id);
     }
     this.bounties = readBounties(d.bounties);
     this.operations = readOperations(d.operations);
@@ -817,6 +832,10 @@ export class Codex {
       || this.armory.finds.length > 0
       || (Array.isArray(this.armory.mods) && this.armory.mods.length > 0)
       || (this.armory.fitted && Object.keys(this.armory.fitted).length > 0)
+    )) return true;
+    if (this.ordnance && (
+      this.ordnance.equipped !== 'frag'
+      || (Array.isArray(this.ordnance.owned) && this.ordnance.owned.some((id) => id !== 'frag'))
     )) return true;
     if (this.shipArmory && (
       (Array.isArray(this.shipArmory.mods) && this.shipArmory.mods.length > 0)
@@ -871,6 +890,7 @@ export class Codex {
       caches: [...this.caches],
       pack: { ...this._unknown.pack, ...this.pack },
       armory: this.armory,
+      ordnance: this.ordnance,
       shipArmory: this.shipArmory,
       cyberware: this.cyberware,
       ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
@@ -878,6 +898,7 @@ export class Codex {
       phaseRifts: [...this.phaseRifts],
       anomalies: [...this.anomalies],
       evaPods: [...this.evaPods],
+      skyRails: [...this.skyRails],
       bounties: this.bounties,
       operations: this.operations,
       dispatches: [...this.dispatches],
@@ -1315,6 +1336,23 @@ export class Codex {
     return added;
   }
 
+  recordSkyRail(lineId) {
+    const valid = SKY_RAIL_LINES.some((l) => l.id === lineId);
+    if (!valid || this.skyRails.has(lineId)) return false;
+    let added = false;
+    this.edit(() => {
+      if (this.skyRails.has(lineId)) return false;
+      this.skyRails.add(lineId);
+      added = true;
+    });
+    if (added) {
+      this.unlockLog('skyRail');
+      this.unlockMilestone('skyRail');
+      this.onChange();
+    }
+    return added;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1340,7 +1378,7 @@ export class Codex {
 const CODEX_STRING_ARRAY_FIELDS = new Set([
   'zones', 'crystalTypes', 'logs', 'milestones', 'hullNodes', 'circuitMedals',
   'echoShards', 'starCatches', 'songs', 'gear', 'upgrades', 'caches',
-  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods',
+  'heard', 'scannedBio', 'skills', 'dispatches', 'visitedSystems', 'fieldSurveys', 'clearedSectors', 'phaseRifts', 'anomalies', 'evaPods', 'skyRails',
 ]);
 const CODEX_INT_ARRAY_FIELDS = new Set(['crystals', 'gates', 'resonance', 'dials']);
 const CODEX_COUNT_FIELDS = new Set(['orbBest', 'orbBestStreak', 'goldenGoals', 'bellStrikes']);
@@ -1419,6 +1457,15 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
         || (val.finds !== undefined && (!Array.isArray(val.finds) || !val.finds.every((v) => typeof v === 'string' && v.length > 0)))
         || !validMods || !validFitted) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "armory" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'ordnance') {
+      const validOwned = val?.owned === undefined
+        || (Array.isArray(val.owned) && val.owned.every((v) => typeof v === 'string' && v.length > 0));
+      const validEq = val?.equipped === undefined
+        || (typeof val.equipped === 'string' && val.equipped.length > 0);
+      if (!val || typeof val !== 'object' || Array.isArray(val) || !validOwned || !validEq) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "ordnance" has an invalid format.' };
       }
       recognizedFields += 1;
     } else if (k === 'shipArmory') {

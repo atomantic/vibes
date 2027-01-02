@@ -252,24 +252,27 @@ export function flyFrontier() {
     document.querySelector('#shipModsGrid [data-ship-mod-craft="aegis_core"]')?.click();
     check(
       'Starship Tech Bay crafts and auto-fits Aegis Reactive Core with live shield boost',
-      modCards === 8
+      modCards === 10
         && codex.shipArmory.mods.includes('aegis_core')
         && codex.shipArmory.equipped.includes('aegis_core')
         && spaceCombat.maxShield > shieldBefore
         && byId('shipModsCount')?.textContent === '1 / 2 FITTED',
       JSON.stringify({ modCards, shipArmory: codex.shipArmory, shieldBefore, maxShield: spaceCombat.maxShield }),
     );
-    // Stellar Vanguard Cyberware Bay UI: craft & auto-install Fortified Thruster Ankles & Netrunner RAM Array
+    // Stellar Vanguard & Prism Horizon Cyberware Bay UI: craft & auto-install across Neural, Legs & Tactical Optics
     ui.setHubTab('skills');
     byId('pilotCyberSwitch')?.click();
     const cwCards = document.querySelectorAll('#pilotCyberware .cw-card').length;
     document.querySelector('#pilotCyberware [data-cyber-craft="fortified_ankles"]')?.click();
     document.querySelector('#pilotCyberware [data-cyber-craft="ram_overclock"]')?.click();
-    const cyberOk = cwCards === 6
+    document.querySelector('#pilotCyberware [data-cyber-craft="kiroshi_oracle"]')?.click();
+    const cyberOk = cwCards === 8
       && codex.cyberware.equipped.legs === 'fortified_ankles'
       && codex.cyberware.equipped.neural === 'ram_overclock'
+      && codex.cyberware.equipped.optics === 'kiroshi_oracle'
       && controls.cyberDoubleJump === true
-      && a.breachDeck.maxRam === 140;
+      && a.breachDeck.maxRam === 140
+      && a.visorScanner.skillSpeedMul >= 1.4;
     byId('pilotCyberSwitch')?.click();
     ui.togglePanel(false);
     check(
@@ -425,11 +428,41 @@ export function flyFrontier() {
     document.querySelector('#packBody [data-pack-tab="armory"]')?.click();
     const mythicSolaris = Boolean(document.querySelector('#packBody [data-frame-id="solaris"]'));
     const mythicTempest = Boolean(document.querySelector('#packBody [data-frame-id="tempest"]'));
+    const ordnanceBayShown = Boolean(document.querySelector('#packBody .kit-ordnance') && document.querySelector('#packBody [data-craft-ordnance="stasis"]'));
+    a.pack.add('beryl', 40);
+    a.pack.add('quartz', 40);
+    a.pack.add('core', 2);
+    document.querySelector('#packBody [data-pack-tab="armory"]')?.click();
+    document.querySelector('#packBody [data-craft-ordnance="stasis"]')?.click();
+    const stasisEquipped = codex.ordnance?.equipped === 'stasis';
     tap(1);
     check(
       'Stellar Vanguard wires Deep-Space Derelict Freighter anomaly, 8th Astral Spire Relic, Mythic Solaris/Tempest frames & uSingularity shader',
       hadAnomalyPods && anomalyLogged && astralRelicLit && hasSingularityUniform && mythicSolaris && mythicTempest,
       JSON.stringify({ hadAnomalyPods, anomalyLogged, astralRelicLit, hasSingularityUniform, mythicSolaris, mythicTempest }),
+    );
+
+    // Prism Horizon live E2E: Deep-Space Solar Slipstream Boost Rings, Tactical Ordnance Bay,
+    // Serath Harmonic Sky-Rail network & 9th Rail Crest Trophy Relic
+    const hadSlipRings = Boolean(anomalyObj?.slipstreamRings?.length === 3);
+    if (hadSlipRings) {
+      for (const ring of anomalyObj.slipstreamRings) {
+        shuttle.group.position.copy(ring.pos);
+        step(2);
+      }
+    }
+    const slipChainDone = Boolean(anomalyObj?.slipstreamCompleted);
+    const rails = a.skyRails;
+    const hadRails = Boolean(rails?.lines?.length === 3 && rails?.terminals?.length === 6);
+    if (hadRails) {
+      codex.recordSkyRail('rail-grove');
+      a.trophies?.sync(codex);
+    }
+    const railRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'skyRail' && s.unlocked));
+    check(
+      'Prism Horizon wires Tactical Ordnance Armory Bay, Solar Slipstream Ring chains, Serath Sky-Rail Network & 9th Rail Crest Relic',
+      ordnanceBayShown && stasisEquipped && hadSlipRings && slipChainDone && hadRails && railRelicLit,
+      JSON.stringify({ ordnanceBayShown, stasisEquipped, hadSlipRings, slipChainDone, hadRails, railRelicLit }),
     );
 
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);

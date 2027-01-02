@@ -3233,6 +3233,22 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           }
         }
       }
+      if (ctx.skyRails?.terminals?.length) {
+        for (let ti = 0; ti < ctx.skyRails.terminals.length; ti++) {
+          const term = ctx.skyRails.terminals[ti];
+          const standX = term.pos.x + 3.2;
+          const standZ = term.pos.z + 3.2;
+          const standY = ctx.groundHeight ? ctx.groundHeight(standX, standZ) : 0;
+          controls.teleport(new THREE.Vector3(standX, standY, standZ), Math.atan2(standX - term.pos.x, standZ - term.pos.z), 0.08);
+          simStep(0.05);
+          await interactWith(`skyRail-${term.id}`, {
+            verify: () => ctx.skyRails.riding || `Sky-Rail terminal ${term.id} did not board`,
+          });
+          simStep(0.15);
+          ctx.skyRails.dismount({ launch: false, controls });
+          simStep(0.05);
+        }
+      }
       if (ctx.biomes?.wreckSalvagePos) {
         const wreck = ctx.biomes.wreck;
         const approach = (x, z, pitch) => {
@@ -4634,6 +4650,9 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         ...SURFACE_LANDMARKS.map((row) => row.visit.interact.id),
         'obsidianMonolith', 'sunkenObservatory', 'wreckSalvage',
         'phaseRift-rift-solar', 'phaseRift-rift-cryo', 'phaseRift-rift-void',
+        'skyRail-rail-grove-start', 'skyRail-rail-grove-end',
+        'skyRail-rail-albatross-start', 'skyRail-rail-albatross-end',
+        'skyRail-rail-canyon-start', 'skyRail-rail-canyon-end',
       ],
       campaign: [
         'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',

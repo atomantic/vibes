@@ -29,6 +29,7 @@ export { BreachDeck, BREACH_PROTOCOLS, BARREL_BREACH, BREACH_BY_ID } from './bre
 export { PipWingman, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode } from './wingman.js';
 export { ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill } from './actionSkills.js';
 export { PhaseRiftSystem, PHASE_RIFT_SITES, RIFT_REWARD } from './phaseRifts.js';
+export { SkyRailNetwork, SKY_RAIL_LINES } from './skyRails.js';
 export { BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier } from './bounties.js';
 export { FieldDispatchSystem, DISPATCH_ARCHETYPES, DISPATCH_SPECS } from './dispatches.js';
 export {
@@ -44,6 +45,7 @@ export {
   computeCyberwareMods, craftCyberware, equipCyberware, equippedCyberwareIds,
 } from './cyberware.js';
 export { FRAMES } from './armory.js';
+export { ORDNANCE_SPECS, ORDNANCE_BY_ID, craftOrdnance, equipOrdnance, cycleOrdnance } from './ordnance.js';
 export { KitHud } from './kitHud.js';
 export { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
 export { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';

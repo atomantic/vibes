@@ -540,6 +540,15 @@ export class SpaceMiner {
     if (this.ringMesh.instanceColor) this.ringMesh.instanceColor.needsUpdate = true;
   }
 
+  // Trigger Chrono-Vector Afterburner fire-rate surge after a Barrel Roll.
+  triggerRollSurge() {
+    const dur = this.shipSpec?.mods?.rollSurgeSec ?? 0;
+    if (dur <= 0) return false;
+    this.beamOverclock = Math.max(this.beamOverclock, dur);
+    this.onEvent?.('rollSurge', { duration: dur });
+    return true;
+  }
+
   toggleWeapon() {
     this.weapon = this.weapon === 'cannon' ? 'beam' : 'cannon';
     this.onEvent?.('weaponSwap', { weapon: this.weapon });
@@ -671,7 +680,7 @@ export class SpaceMiner {
         const sm = this.shipSpec?.mods || {};
         const orbitLink = this.pack?.codex?.dispatches?.has('orbit-link');
         const ocActive = this.beamOverclock > 0;
-        const beamPower = ocActive ? (sm.ventPowerMul ?? 1.35) : 1;
+        const beamPower = (ocActive ? (sm.ventPowerMul ?? 1.35) : 1) * (sm.beamPowerMul ?? 1);
         const beamHeatMul = (sm.beamHeatMul ?? 1) * (orbitLink ? 0.75 : 1) * (ocActive ? 0.65 : 1);
         const dmgMul = (sm.dmgMul ?? 1) * beamPower;
         this.beamOuter.material.color.setHex(ocActive ? 0xd49bff : (sm.cryoSec ?? 0) > 0 ? 0x7ce8ff : 0xffd266);
@@ -724,6 +733,38 @@ export class SpaceMiner {
               a.userData.hp = (a.userData.hp ?? 2) - 0.65 * dmgMul;
               if (a.userData.hp <= 0) this._crackAsteroid(a, { bonusYield: ocActive ? 1.85 : 1.5, shuttle });
               else this.onEvent?.('beamMine', { asteroid: a, hp: a.userData.hp, maxHp: a.userData.maxHp });
+            }
+            // Prismatic Phase Splitter: refract secondary arc to a nearby ore rock or hostile craft
+            const chainR = sm.beamChainRadius ?? 0;
+            if (chainR > 0) {
+              let chained = false;
+              const foes = this.combat?.targets ?? this.combat?.raiders ?? [];
+              for (const r of foes) {
+                if (!r.alive || r.shielded || r === this.target.raider) continue;
+                if (r.pos.distanceTo(this._beamEnd) <= chainR) {
+                  this.combat.hitRaider(r, Math.max(0.65, dmgMul * 0.6), {
+                    shieldDmgMul: sm.shieldDmgMul ?? 1,
+                    cryoSec: sm.cryoSec ?? 0,
+                  });
+                  this._spawnShards(r.pos, 0x9ef6ff, 4, false, 0.55);
+                  chained = true;
+                  break;
+                }
+              }
+              if (!chained) {
+                for (const other of asteroids) {
+                  if (other === this.target.asteroid || other.userData.isRelay || other.userData.cracked || other.visible === false) continue;
+                  if (other.position.distanceTo(this._beamEnd) <= chainR) {
+                    other.userData.hitFlash = 0.12;
+                    this._hasHitFlash = true;
+                    this.space?.markAsteroidDirty?.(other);
+                    other.userData.hp = (other.userData.hp ?? 2) - 0.45 * dmgMul;
+                    this._spawnShards(other.position, 0x9ef6ff, 4, false, 0.55);
+                    if (other.userData.hp <= 0) this._crackAsteroid(other, { bonusYield: ocActive ? 1.85 : 1.5, shuttle });
+                    break;
+                  }
+                }
+              }
             }
           }
         }

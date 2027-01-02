@@ -335,6 +335,31 @@ export const SHIP_MODS = [
     yieldMul: 1.35,
     crackShield: 12,
   },
+  {
+    id: 'prism_beams',
+    name: 'Prismatic Phase Splitter',
+    short: '+30% Beam Power · -25% Heat · Arcs 34 m',
+    perk: 'Supercharges the Phase Mining Beam with +30% power and 25% less heat, while refracting a secondary harmonic beam onto nearby ore asteroids or hostiles within 34 m.',
+    color: '#9ef6ff',
+    cost: { quartz: 30, beryl: 30, core: 1 },
+    statDelta: { damage: 12, cargo: 16 },
+    beamPowerMul: 1.3,
+    beamHeatMul: 0.75,
+    beamChainRadius: 34,
+  },
+  {
+    id: 'chrono_thrusters',
+    name: 'Chrono-Vector Afterburners',
+    short: '+16% Speed · -22% Roll/EMP · Roll Overdrive',
+    perk: 'Raises cruising and boost speed by 16%, cuts Barrel Roll and EMP Nova cooldowns by 22%, and triggers a 2.5 s +35% Overdrive fire-rate surge after every Barrel Roll.',
+    color: '#ff9ce6',
+    cost: { sungold: 35, ferrite: 25, core: 1 },
+    statDelta: { maneuver: 16, hyperdrive: 12 },
+    speedMul: 1.16,
+    rollCdMul: 0.78,
+    empCdMul: 0.78,
+    rollSurgeSec: 2.5,
+  },
 ];
 
 export const SHIP_MOD_BY_ID = Object.fromEntries(SHIP_MODS.map((m) => [m.id, m]));
@@ -451,6 +476,9 @@ export function effectiveShipSpec(shipClassId, codex = null) {
     empRadiusMul: 1,
     empCdMul: 1,
     crackShield: 0,
+    beamPowerMul: 1,
+    beamChainRadius: 0,
+    rollSurgeSec: 0,
   };
   const stats = { ...base.stats };
   for (const m of activeMods) {
@@ -462,6 +490,11 @@ export function effectiveShipSpec(shipClassId, codex = null) {
     if (m.empRadiusMul) mods.empRadiusMul *= m.empRadiusMul;
     if (m.empCdMul) mods.empCdMul *= m.empCdMul;
     if (m.crackShield) mods.crackShield += m.crackShield;
+    if (m.beamPowerMul) mods.beamPowerMul *= m.beamPowerMul;
+    if (m.beamHeatMul) mods.beamHeatMul *= m.beamHeatMul;
+    if (m.beamChainRadius) mods.beamChainRadius = Math.max(mods.beamChainRadius, m.beamChainRadius);
+    if (m.rollCdMul) mods.rollCdMul *= m.rollCdMul;
+    if (m.rollSurgeSec) mods.rollSurgeSec = Math.max(mods.rollSurgeSec, m.rollSurgeSec);
     if (m.boltSpeedMul) mods.boltSpeedMul *= m.boltSpeedMul;
     if (m.shieldDmgMul) mods.shieldDmgMul *= m.shieldDmgMul;
     if (m.scatterBolts) {

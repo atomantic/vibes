@@ -235,6 +235,40 @@ export function frameArt(id) {
   </svg>`;
 }
 
+const ORDNANCE_ART = {
+  frag: [
+    enamel('M24 10h16l5 6v28l-5 6H24l-5-6V16Z', STEEL),
+    enamel('M20 22h24v16H20Z'),
+    enamel('M27 5h10v6H27Z', BONE),
+    glint('M23 25h8v10h-8Z'),
+    etch('M20 30h24M32 22v16'),
+  ].join(''),
+  mirv: [
+    enamel('M17 18h30l4 7v16l-4 7H17l-4-7V25Z', PLUM),
+    enamel('M14 23h10v14H14Zm13-4h10v22H27Zm13 4h10v14H40Z'),
+    enamel('M25 8h14l3 7H22Z', BONE),
+    glint('M29 22h4v14h-4Z'),
+    etch('M18 46l-5 6m19-4v7m14-9 5 6', '#ffe49e'),
+  ].join(''),
+  stasis: [
+    enamel('M32 8 50 18v24L32 52 14 42V18Z', PLUM),
+    enamel('M32 14 44 21v18L32 46 20 39V21Z'),
+    glint('M32 17 40 22v11l-8 5-8-5V22Z'),
+    etch('M32 8v44M14 18l36 24M50 18 14 42', '#eaffff'),
+  ].join(''),
+  seeker: [
+    enamel('M32 9 43 32l-11 7-11-7Z'),
+    enamel('M12 24 23 33l-5 10-8-8Zm40 0-11 9 5 10 8-8Z', BONE),
+    enamel('M27 38h10l-5 13Z', STEEL),
+    glint('M32 15 37 28h-10Z'),
+    etch('M32 39v10M16 38l-4 8m36-8 4 8', '#e6c8ff'),
+  ].join(''),
+};
+
+export function ordnanceArt(id) {
+  return `<svg class="kit-item kit-ordnance-art" aria-hidden="true" viewBox="0 0 64 60" fill="currentColor" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">${ORDNANCE_ART[id] || ORDNANCE_ART.frag}</svg>`;
+}
+
 // Looking out across the Serath mesas. Only the sky changes with the frame.
 export function plateScenery() {
   return `<svg class="kit-sky" aria-hidden="true" viewBox="0 0 640 270" preserveAspectRatio="xMidYMid slice">

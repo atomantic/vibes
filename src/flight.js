@@ -116,6 +116,9 @@ export const TWISTS = {
   gravity: { name: 'Gravity Well', kit: 'wells', weight: .35, group: 'wind',
     tip: 'Orbiting singularity pulls off-axis; skim near it to slingshot.',
     blurb: 'An orbiting gravity well sweeps the canyon perimeter, bending the kite radially toward its core while rewarding close horizon skims with a +22% gravitational slingshot surge.' },
+  prism: { name: 'Prism', kit: 'prisms', weight: .35, group: 'line',
+    tip: 'Ride the glowing gate-to-gate beam for +32% rail speed.',
+    blurb: 'Every gate pair projects a live Harmonic Conduit beam — riding tight along the diagonal chord between gates locks Prism Resonance (+32% speed and boost trickle), while drifting off the rail drags pace.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1945,6 +1948,17 @@ export const COURSES = [
     [0,0],
   ],
   look: { tint: 'hue-rotate(256deg) saturate(1.26) brightness(.78) contrast(1.18)', fog: 0x160a2a, canyon: { rock: 0x1b1130, cap: 0xffd066, dark: 0x090514, light: 0xf4e4ff, crystal: 0x9b7cff, water: 0x120824, streak: 0xffd87a } } },
+  // Prism Conduit: an iridescent sky-rail canyon run at 86 m/s with 7.0 m
+  // rings and long 104 m diagonal chords — stay locked onto the beam bridging
+  // each gate pair to ignite full Prism Resonance.
+  { name: 'Prism Conduit', twist: 'prism', speed: 86, radius: 7.0, spacing: 104, medals: targets(13.8, 17.0, 20.5), points: [
+    [0,0],
+    [6.4,2.8], [11.8,4.6], [6.8,1.2], [-1.8,-3.2], [-9.6,-4.4], [-11.2,0.8],
+    [-5.6,5.2], [3.2,5.6], [10.8,1.8], [9.4,-3.8], [1.6,-5.2], [-7.8,-2.4],
+    [-10.6,3.0], [-4.4,5.4], [4.8,3.6], [9.8,-1.6], [4.2,-3.6], [-2.8,-1.2],
+    [0,0],
+  ],
+  look: { tint: 'hue-rotate(152deg) saturate(1.22) brightness(.88) contrast(1.12)', fog: 0x162634, canyon: { rock: 0x1c2838, cap: 0xffb8a6, dark: 0x0b121c, light: 0xe6fff8, crystal: 0x7fffe0, water: 0x111f2c, streak: 0xffd6a6 } } },
 ];
 
 // Slipstream: hugging the upcoming gate's centerline builds a wake (0..1) that
@@ -1982,6 +1996,20 @@ export const gravityRideAt = (x, y, t, seed = 0) => {
   if (dist >= GRAVITY.slingDist) return 1;
   return 1 + GRAVITY.boost * (1 - dist / GRAVITY.slingDist);
 };
+
+// Prism: riding close to the live 3D diagonal chord bridging the previous gate
+// to the next gate builds Prism Resonance (0..1), boosting cruise pace up to
+// +32% and trickling boost fuel; drifting off the beam drags pace to 0.86x.
+export const PRISM = { band: 4.2, floor: .86, peak: 1.32, rise: 2.1, fall: 2.4, trickle: .09 };
+export const prismChordAt = (prev, gate, d) => {
+  const d0 = prev ? prev.d : 0;
+  const x0 = prev ? prev.x : 0;
+  const y0 = prev ? prev.y : 0;
+  const span = Math.max(1, gate.d - d0);
+  const u = clamp((d - d0) / span, 0, 1);
+  return { x: x0 + (gate.x - x0) * u, y: y0 + (gate.y - y0) * u };
+};
+export const prismRideAt = (level) => PRISM.floor + (PRISM.peak - PRISM.floor) * clamp(level, 0, 1);
 
 // One palette per course, read from each course's own `look`, so a palette can
 // never slide onto a neighbouring course when courses are reordered.
@@ -2171,6 +2199,21 @@ const TWIST_BEHAVIOR = {
     wind: f => gravityWindAt(f.x, f.y, f.elapsed, f.seed),
     ride: f => gravityRideAt(f.x, f.y, f.elapsed, f.seed),
   },
+  // Prism: riding the live diagonal chord bridging consecutive gates locks
+  // Prism Resonance for +32% rail pace and steady boost trickle.
+  prism: {
+    tick(f, dt) {
+      const gate = f.gates[f.next];
+      const prev = f.next > 0 ? f.gates[f.next - 1] : null;
+      const chord = gate ? prismChordAt(prev, gate, f.d) : null;
+      const off = chord ? Math.hypot(chord.x - f.x, chord.y - f.y) : PRISM.band + 1;
+      const onBeam = off <= PRISM.band;
+      f.prism = clamp(f.prism + (onBeam ? PRISM.rise : -PRISM.fall) * dt, 0, 1);
+      if (onBeam && !f.boosting) f.charge = Math.min(1, f.charge + PRISM.trickle * f.prism * dt);
+    },
+    ride: f => prismRideAt(f.prism),
+    onMiss(f) { f.prism = 0; },
+  },
 };
 const NOOP_MOD = {};
 
@@ -2195,6 +2238,7 @@ export class Flight {
     this.bloom = 0;
     this.rebated = 0;
     this.slip = 0;
+    this.prism = 0;
     this.speed = this.course.speed;
     this.elapsed = this.penalty = this.next = this.hits = this.perfect = this.chain = 0;
     this.missed = [];

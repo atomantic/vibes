@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, parseBest } from '../src/flight.js';
+import { COURSES, COURSE_LOOK, courseDifficulty, courseSlug, parseSkyRoute, DIFFICULTY, Flight, flightMedal, formatTime, invertedAt, PULSE, SAMPLE_RATE, surgeAt, DOWNDRAFT, ECHO, TWISTS, GLIDE, STATIC, downdraftAt, staticAt, FRAY, frayRadius, TETHER, tetherAt, THERMAL, thermalAt, DRAIN, drainAt, HEAT, heatAt, CRESCENDO, crescendoAt, SWELL, swellAt, GYRE, gyreAngle, STALL, stallAt, SNAG, KNOT, knotAt, SPARK, sparkAt, DIVE, diveAt, WEIGHT, LATCH, latchAt, BEAT, beatAt, SPRING, SIPHON, BLOOM, bloomRadius, LEDGER, SLIPSTREAM, slipstreamAt, POLARITY, polarityAt, GRAVITY, gravityWellAt, gravityWindAt, gravityRideAt, PRISM, prismChordAt, prismRideAt, parseBest } from '../src/flight.js';
 
 assert.equal(COURSE_LOOK.length, COURSES.length, 'one sky palette per course');
 for (const [i, course] of COURSES.entries()) {
@@ -79,7 +79,7 @@ for (const [i, course] of COURSES.entries()) {
   // A surge, heat, crescendo, stall, knot or spark course's cruise speed
   // varies under the kite, so neither its closed-form finish time nor its
   // projected finish time has a constant-speed closed form.
-  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity';
+  const surge = course.twist === 'surge' || course.twist === 'heat' || course.twist === 'crescendo' || course.twist === 'stall' || course.twist === 'knot' || course.twist === 'spark' || course.twist === 'latch' || course.twist === 'slipstream' || course.twist === 'gravity' || course.twist === 'prism';
   for (let tick = 0; tick < 6000 && !slow.finished; tick++) {
     if (slow.step(dt, 0, 0, false) && !surge) {
       // A ledger course refunds seconds off the clock, so its closed form
@@ -1251,6 +1251,18 @@ assert.equal(new Flight(0).wind.x, 0);
   const r = new Flight(idx);
   r.step(dt, 0, 0, false);
   assert.ok(Math.hypot(r.wind.x, r.wind.y) > 0, 'gravity flight applies radial well pull');
+}
+
+// Prism: riding the live chord bridging consecutive gates accelerates cruise pace and trickles boost.
+{
+  const idx = byTwist('prism');
+  assert.ok(idx >= 0, 'a prism course exists');
+  const chord = prismChordAt({ x: 0, y: 0, d: 0 }, { x: 12, y: 6, d: 100 }, 50);
+  assert.deepEqual(chord, { x: 6, y: 3 }, 'prismChordAt interpolates midpoint along gate chord');
+  assert.ok(prismRideAt(0) === PRISM.floor && prismRideAt(1) === PRISM.peak);
+  const r = new Flight(idx);
+  for (let i = 0; i < 60; i++) r.step(dt, 0, 0, false);
+  assert.ok(r.prism > 0.3 && r.ride > 1, 'riding the launch chord locks Prism Resonance');
 }
 
 // Stored personal bests: only well-formed records survive a read.

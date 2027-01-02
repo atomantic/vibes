@@ -5,13 +5,17 @@ import {
   frameStats, modOwned, equippedMod, craftModBlocked, craftMod, fitMod,
 } from './armory.js';
 import {
+  ORDNANCE_SPECS, ORDNANCE_BY_ID, ordnanceOwned, equippedOrdnance,
+  craftOrdnanceBlocked, craftOrdnance, equipOrdnance,
+} from './ordnance.js';
+import {
   TECH_RECIPES, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode,
   ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill,
 } from './worldData.js';
 import { bindTabs, keepFocus } from './focusTrap.js';
 import { nearestInDirection } from './focusNav.js';
 import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
-import { frameArt, itemArt, plateScenery } from './packArt.js';
+import { frameArt, itemArt, ordnanceArt, plateScenery } from './packArt.js';
 
 const TABS = { cargo: 'Cargo', armory: 'Armory', bench: 'Workbench', refine: 'Refinery', tech: 'Deploy' };
 const UNDO_MS = 8000;
@@ -292,6 +296,44 @@ function inspection(pack, frame) {
     </article>`;
 }
 
+function ordnanceBay(pack) {
+  const { codex } = pack;
+  const active = equippedOrdnance(codex);
+  const ownedCount = ORDNANCE_SPECS.filter((o) => ordnanceOwned(codex, o.id)).length;
+  const cards = ORDNANCE_SPECS.map((o) => {
+    const owned = ordnanceOwned(codex, o.id);
+    const fitted = active.id === o.id;
+    const blocked = owned ? null : craftOrdnanceBlocked(pack, o.id);
+    const costs = !owned
+      ? `<div class="kit-mod-costs">${Object.entries(o.cost).map(([item, need]) => {
+        const have = pack.count(item);
+        return `<span class="${have < need ? 'kit-short' : ''}">${ITEMS[item].name} ${have}/${need}</span>`;
+      }).join(' · ')}</div>`
+      : '';
+    const btn = owned
+      ? fitted
+        ? `<button type="button" class="kit-action kit-outline" disabled>Equipped</button>`
+        : `<button type="button" class="kit-action" data-equip-ordnance="${o.id}" aria-label="Equip ${o.name}">Equip</button>`
+      : `<button type="button" class="kit-action" data-craft-ordnance="${o.id}" aria-label="${blocked ? 'Need parts for' : 'Craft'} ${o.name}" ${blocked ? 'disabled' : ''}>${blocked ? 'Need parts' : 'Craft'}</button>`;
+    return `<article class="kit-ord-card ${fitted ? 'fitted' : owned ? 'owned' : ''}" style="--swatch:${o.color}" title="${o.perk}">
+      <div class="kit-ord-art">${ordnanceArt(o.id)}</div>
+      <div class="kit-mod-copy">
+        <h5>${o.name} <small>${o.cooldown}s</small></h5>
+        <p>${o.short}</p>
+        ${costs}
+      </div>
+      ${btn}
+    </article>`;
+  }).join('');
+  return `<section class="kit-ordnance" aria-label="Tactical Ordnance Arsenal">
+    <div class="kit-mods-head">
+      <h4>Tactical Ordnance (G · Shift+G cycle)</h4>
+      <small style="--swatch:${active.color}">Fitted · ${active.name} · ${ownedCount} / ${ORDNANCE_SPECS.length} unlocked</small>
+    </div>
+    <div class="kit-ord-grid">${cards}</div>
+  </section>`;
+}
+
 function armory(pack, selected) {
   const { codex } = pack, fitted = equippedFrame(codex);
   const frame = FRAMES.find((f) => f.id === selected) ?? fitted;
@@ -311,7 +353,7 @@ function armory(pack, selected) {
       <div class="kit-choices" role="group" aria-label="Inspect blaster frames">${choices}</div>
     </section>
     <div class="kit-inspector" aria-live="polite">${inspection(pack, frame)}</div>
-  </div>`;
+  </div>${ordnanceBay(pack)}`;
 }
 
 function recipes(pack, tab, deployCtx = null, deploying = null) {
@@ -692,6 +734,18 @@ export class PackView {
       fitMod(pack, frameId, null);
       this.draw();
       body.querySelector('.kit-mods button:not(:disabled)')?.focus({ preventScroll: true });
+    } else if (d.craftOrdnance) {
+      if (craftOrdnance(pack, d.craftOrdnance)) {
+        const spec = ORDNANCE_BY_ID[d.craftOrdnance];
+        this.notice = { tone: 'info', text: `Fabricated & equipped ${spec?.name ?? d.craftOrdnance}.` };
+        on.fabricated?.();
+      }
+      this.draw();
+      body.querySelector('.kit-ordnance button:not(:disabled)')?.focus({ preventScroll: true });
+    } else if (d.equipOrdnance) {
+      equipOrdnance(pack, d.equipOrdnance);
+      this.draw();
+      body.querySelector('.kit-ordnance button:not(:disabled)')?.focus({ preventScroll: true });
     } else if (d.refine && pack.refine(d.refine)) on.fabricated();
   }
 

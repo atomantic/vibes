@@ -137,6 +137,7 @@ export const ANOMALY_SPECS = {
 export const ANOMALY_SYSTEM_IDS = Object.keys(ANOMALY_SPECS);
 
 const POD_REWARD = { sungold: 8, beryl: 6, ferrite: 10 };
+export const SLIPSTREAM_RING_REWARD = Object.freeze({ sungold: 15, beryl: 15 });
 
 function enamel(hex, fill = 0.24) {
   return new THREE.MeshLambertMaterial({ color: hex, emissive: hex, emissiveIntensity: fill, fog: false });
@@ -393,15 +394,65 @@ function buildWormhole(parent, spec, pos) {
   };
 }
 
+function buildSlipstreamRings(parent, spec, anomalyPos) {
+  const rings = [];
+  const toAnomaly = new THREE.Vector3().subVectors(anomalyPos, HOME);
+  const dist = Math.max(80, toAnomaly.length());
+  const fwd = toAnomaly.clone().divideScalar(dist);
+  const side = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+  const up = new THREE.Vector3(0, 1, 0);
+  const ringGeo = new THREE.TorusGeometry(13.5, 0.68, 7, 32);
+  const innerGeo = new THREE.TorusGeometry(11.4, 0.24, 5, 28);
+
+  for (let i = 0; i < 3; i++) {
+    const frac = 0.28 + i * 0.22;
+    const sway = (i - 1) * 14;
+    const lift = i === 1 ? 8 : -4;
+    const pos = HOME.clone()
+      .addScaledVector(fwd, dist * frac)
+      .addScaledVector(side, sway)
+      .addScaledVector(up, lift);
+    const g = new THREE.Group();
+    g.position.copy(pos);
+    g.lookAt(anomalyPos);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: spec.color, transparent: true, opacity: 0.85, fog: false,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: spec.accent, transparent: true, opacity: 0.72, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false,
+    });
+    const outer = new THREE.Mesh(ringGeo, outerMat);
+    const inner = new THREE.Mesh(innerGeo, innerMat);
+    g.add(outer, inner);
+    g.traverse((o) => o.layers.set(1));
+    parent.add(g);
+    rings.push({
+      index: i,
+      pos,
+      radius: 17.5,
+      passed: false,
+      group: g,
+      outer,
+      inner,
+      outerMat,
+      innerMat,
+    });
+  }
+  return rings;
+}
+
 export class DeepSpaceAnomaly {
   constructor(parent, system, { seed = 101 } = {}) {
     this.parent = parent;
     this.system = system;
     this.spec = ANOMALY_SPECS[system?.id] || null;
     this.discovered = false;
+    this.slipstreamCompleted = false;
     this.slingshotCooldown = 0;
     this.attuneCooldown = 0;
     this.pods = [];
+    this.slipstreamRings = [];
     this.pos = null;
     this.radius = 28;
     this._rig = null;
@@ -419,12 +470,14 @@ export class DeepSpaceAnomaly {
       this._rig = buildWormhole(parent, this.spec, this.pos);
       this.radius = 25;
     }
+    this.slipstreamRings = buildSlipstreamRings(parent, this.spec, this.pos);
   }
 
   get active() { return Boolean(this.spec && this._rig); }
   get kind() { return this.spec?.kind || null; }
   get name() { return this.spec?.name || ''; }
   get remainingPods() { return this.pods.filter((p) => p.alive).length; }
+  get slipstreamPassedCount() { return this.slipstreamRings.filter((r) => r.passed).length; }
 
   // Damage a freighter cargo lock pod via pulse cannon, phase beam, missiles or EMP.
   hitPod(pod, damage = 1, { onPodCrack = null, onComplete = null } = {}) {
@@ -466,12 +519,35 @@ export class DeepSpaceAnomaly {
     return best ? { pod: best, dist: bestT } : null;
   }
 
-  update(dt, t, shipPos, { onJellyAttune = null, onWormholeSlingshot = null } = {}) {
+  update(dt, t, shipPos, { onJellyAttune = null, onWormholeSlingshot = null, onSlipstreamRing = null } = {}) {
     if (!this.active) return null;
     if (this.slingshotCooldown > 0) this.slingshotCooldown = Math.max(0, this.slingshotCooldown - dt);
     if (this.attuneCooldown > 0) this.attuneCooldown = Math.max(0, this.attuneCooldown - dt);
     this._rig.update(dt, t, this.discovered);
+    for (const r of this.slipstreamRings) {
+      r.outer.rotation.z = t * (r.passed ? 1.15 : 0.45) + r.index * 0.9;
+      r.inner.rotation.z = -t * (r.passed ? 1.65 : 0.72);
+    }
     if (!shipPos || dt <= 0) return null;
+
+    for (const r of this.slipstreamRings) {
+      if (r.passed) continue;
+      if (shipPos.distanceTo(r.pos) <= r.radius) {
+        r.passed = true;
+        r.outerMat.color.setHex(0x7fffe0);
+        r.innerMat.color.setHex(0xffe488);
+        const passed = this.slipstreamPassedCount;
+        const completed = passed >= this.slipstreamRings.length && !this.slipstreamCompleted;
+        if (completed) this.slipstreamCompleted = true;
+        onSlipstreamRing?.(r, {
+          passed,
+          total: this.slipstreamRings.length,
+          completed,
+          reward: completed ? SLIPSTREAM_RING_REWARD : null,
+          system: this.system,
+        });
+      }
+    }
 
     const dist = shipPos.distanceTo(this.pos);
     if (this.spec.kind === 'jelly' && dist <= 72 && this.attuneCooldown <= 0) {
