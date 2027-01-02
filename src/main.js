@@ -34,9 +34,13 @@ let CYBERWARE_BY_ID, computeCyberwareMods, craftCyberware, equipCyberware, equip
 let RELIC_BY_ID, computeRelicMods, craftRelic, grantRelic, equipRelic, equippedRelicIds;
 let CONTRABAND_BY_ID, computeContrabandMods, craftContraband, equipContraband, rollAnointment, grantAnointment;
 let SentinelWantedSystem, WANTED_HEAT_SOURCES;
+let CombatFlow, STYLE_RANKS, CrucibleRunner, CRUCIBLE_AUGMENTS, CRUCIBLE_AUGMENT_BY_ID, computeCrucibleMods;
+let MASTERY_STATS, MASTERY_CAPSTONES, computeMasteryProgress, computeMasteryMods, spendMasteryToken, grantMasteryXp;
+let FRIGATE_ROSTER, FRIGATE_BY_ID, readFleet, recruitFrigate, dispatchFrigate, tickFleetExpeditions, claimFrigateExpedition;
+let TacticalQuickWheel, WHEEL_SLICES, applyLoadout;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
-let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, COMPANION_BY_ID;
+let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, CRUCIBLE_SITE, COMPANION_BY_ID;
 let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
 let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MUTATORS, mutatorRewardBonus, computeMutatorEffects, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
@@ -261,7 +265,8 @@ const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight, lightningLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena, dispatchProps, glimmerCompanion, colossus, wanted;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena, dispatchProps, glimmerCompanion, colossus, wanted, combatFlow, crucibleRunner, crucibleArena, quickWheel;
+let medStimTimer = 0;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -456,6 +461,7 @@ function setRealm(camY) {
   if (dispatchProps) dispatchProps.group.visible = outVis && Boolean(fieldDispatches?.active);
   if (glimmerCompanion) glimmerCompanion.group.visible = outVis && Boolean(glimmerCompanion.active);
   if (colossus) colossus.root.visible = outVis && Boolean(colossus.alive);
+  if (crucibleArena) crucibleArena.root.visible = outVis;
   const orbitVis = home && !aboard && camY > SPACE_AT;
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
@@ -2654,7 +2660,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle, dispatchProps, glimmerCompanion, colossus, wanted,
+  meadow, deposits, wardens, patrols, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, rover, shuttle, dispatchProps, glimmerCompanion, colossus, wanted, crucibleArena,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2679,6 +2685,7 @@ const preloadExteriorModules = createModuleFetcher(() => Promise.all([
   import('./dispatchProps.js'),
   import('./companions.js'),
   import('./colossus.js'),
+  import('./crucibleProps.js'),
   import('./stagedMount.js'),
 ]));
 const exteriorLoader = createModuleLoader(
@@ -2707,6 +2714,7 @@ const exteriorLoader = createModuleLoader(
     { DispatchWorldProps },
     { GlimmerCompanion },
     { SiegeColossus },
+    { CrucibleArena },
     { runStagedExteriorMount },
   ]) => {
     runStagedExteriorMount({
@@ -3212,6 +3220,17 @@ const exteriorLoader = createModuleLoader(
               }
             },
             recall: () => {
+              if (crucibleRunner?.active) {
+                const res = crucibleRunner.fail();
+                if (res?.reward && pack) {
+                  if (res.reward.sungold) pack.add('sungold', res.reward.sungold);
+                  if (res.reward.beryl) pack.add('beryl', res.reward.beryl);
+                  if (res.reward.quartz) pack.add('quartz', res.reward.quartz);
+                  if (res.reward.masteryXp) grantMasteryXp?.(codex, res.reward.masteryXp);
+                }
+                if (gear) gear.crucibleMods = null;
+                ui.setCrucible?.(null);
+              }
               if (operationRunner?.isRunning()) {
                 operationRunner.onPlayerDown();
                 return;
@@ -3219,11 +3238,27 @@ const exteriorLoader = createModuleLoader(
               pip?.react('shieldRecall');
               wanted?.reset?.();
               ui.setWanted?.(null);
+              ui.setLastStand?.(null);
               ui.showToast('SUIT SHIELD DOWN', 'Emergency recall to Kestrel. Your pack is safe.', 'amber');
               goTo('bay');
             },
+            hostileKilled: () => {
+              if (crucibleRunner?.phase === 'wave') {
+                crucibleRunner.recordKill(1);
+                ui.setCrucible?.(crucibleRunner.state());
+              }
+              const styleBoost = (combatFlow?.rankIndex ?? 0) >= 4 && computeMasteryMods?.(codex)?.apexSingularity ? 2 : 1;
+              const xpRes = grantMasteryXp?.(codex, 18 * styleBoost);
+              if (xpRes?.rankedUp) {
+                sound.play('masteryLevelUp', { gain: 0.9 });
+                ui.showStyle('APEX MASTERY RANK UP', `RANK ${xpRes.rank} · +1 MASTERY TOKEN`, 'amber');
+              }
+            },
             execution: (info) => {
               codex.recordExecution();
+              combatFlow?.addAction?.('execution', { isKill: true });
+              const sw = combatFlow?.trySecondWind?.('Execution');
+              if (sw) gear?.applySecondWind?.(sw);
               bountyBoard?.record('melee', 1);
               wanted?.addHeat?.(WANTED_HEAT_SOURCES.raider, {
                 source: 'execution',
@@ -3463,8 +3498,18 @@ const exteriorLoader = createModuleLoader(
             }
           },
         });
+        const nextCrucibleArena = new CrucibleArena(scene, {
+          ground: terrainAtFn,
+          mats,
+          onLaunch: () => {
+            sound.play('geyserLaunch', { gain: 0.85, pitch: 1.15 });
+            ui.showStyle('CRUCIBLE LAUNCH PAD', 'AERIAL VANTAGE', 'cyan');
+          },
+        });
+        controls.obstacles.push(...nextCrucibleArena.obstacles);
         nextGear.colossus = nextColossus;
-        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults });
+        nextGear.combatFlow = combatFlow;
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults, crucibleArena: nextCrucibleArena });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
@@ -3473,13 +3518,13 @@ const exteriorLoader = createModuleLoader(
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
           actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts, skyRails: nextSkyRails, skyIslands: nextSkyIslands, choirVaults: nextChoirVaults,
           weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena, dispatchProps: nextDispatchProps, glimmerCompanion: nextGlimmerCompanion,
-          colossus: nextColossus, wanted: nextWanted,
+          colossus: nextColossus, wanted: nextWanted, crucibleArena: nextCrucibleArena,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena, dispatchProps, glimmerCompanion, colossus, wanted,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, skyRails, skyIslands, choirVaults, weather, exoFx, operationArena, dispatchProps, glimmerCompanion, colossus, wanted, crucibleArena,
         } = staged);
       },
       sync: () => {
@@ -3505,9 +3550,10 @@ const exteriorLoader = createModuleLoader(
         dispatchProps?.dispose?.();
         glimmerCompanion?.dispose?.();
         colossus?.dispose?.();
+        crucibleArena?.dispose?.();
         wanted?.reset?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = dispatchProps = glimmerCompanion = colossus = wanted = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = skyRails = skyIslands = choirVaults = weather = exoFx = operationArena = dispatchProps = glimmerCompanion = colossus = wanted = crucibleArena = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3924,9 +3970,13 @@ async function loadExpeditionModules() {
     RELIC_BY_ID, computeRelicMods, craftRelic, grantRelic, equipRelic, equippedRelicIds,
     CONTRABAND_BY_ID, computeContrabandMods, craftContraband, equipContraband, rollAnointment, grantAnointment,
     SentinelWantedSystem, WANTED_HEAT_SOURCES,
+    CombatFlow, STYLE_RANKS, CrucibleRunner, CRUCIBLE_AUGMENTS, CRUCIBLE_AUGMENT_BY_ID, computeCrucibleMods,
+    MASTERY_STATS, MASTERY_CAPSTONES, computeMasteryProgress, computeMasteryMods, spendMasteryToken, grantMasteryXp,
+    FRIGATE_ROSTER, FRIGATE_BY_ID, readFleet, recruitFrigate, dispatchFrigate, tickFleetExpeditions, claimFrigateExpedition,
+    TacticalQuickWheel, WHEEL_SLICES, applyLoadout,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, COMPANION_BY_ID,
+    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD, CRUCIBLE_SITE, COMPANION_BY_ID,
     ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, SkyRailNetwork, SKY_RAIL_LINES, SkyIslandNetwork, SKY_ISLAND_SITES, ChoirVaultNetwork, CHOIR_VAULT_SITES, computeExocraftMods, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
     OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MUTATORS, mutatorRewardBonus, computeMutatorEffects, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
@@ -4296,7 +4346,15 @@ function resetExpedition() {
   glimmerCompanion?.setState({ active: false });
   colossus?.reset();
   wanted?.reset();
+  combatFlow?.reset();
+  crucibleRunner?.reset();
+  quickWheel?.close();
+  medStimTimer = 0;
+  if (gear) { gear.crucibleMods = null; gear.medStimTimer = 0; }
   ui?.setWanted?.(null);
+  ui?.setStyleRank?.(null);
+  ui?.setLastStand?.(null);
+  ui?.setCrucible?.(null);
   impactPulse = 0;
   if (controls) controls.gravityMul = 1;
   if (gear) gear.opMutators = null;
@@ -5783,9 +5841,9 @@ function claimDiscovery(done, give, { log = null, milestone = null, flag = null 
   return result;
 }
 
-function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands, choirVaults }) {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts, skyRails, skyIslands, choirVaults, crucibleArena }) {
   if (!interactables) return;
-  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands, choirVaults: extVaults } = refs;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts, skyRails: extRails, skyIslands: extIslands, choirVaults: extVaults, crucibleArena: extCrucible } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -6017,6 +6075,28 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, p
         },
       });
     }
+  }
+  if (extCrucible) {
+    addItem({
+      id: 'crucibleObelisk',
+      pos: extCrucible.obeliskPos,
+      radius: 3.4, maxDist: 10.5, realm: 'surface', modes: ['walk', 'drive'],
+      get label() {
+        return crucibleRunner?.active
+          ? `EXTRACT CRUCIBLE LOOT (WAVE ${crucibleRunner.wavesCleared} CLEARED)`
+          : 'ENTER FIRST-CHOIR CRUCIBLE (ENDLESS WAVES)';
+      },
+      get action() { return crucibleRunner?.active ? 'EXTRACT' : 'CRUCIBLE'; },
+      onInteract: () => {
+        if (!crucibleRunner) return;
+        if (crucibleRunner.active) {
+          crucibleRunner.extract();
+          return;
+        }
+        crucibleRunner.start({ seed: Date.now() % 10000 + 1 });
+        ui.setCrucible?.(crucibleRunner.state());
+      },
+    });
   }
 }
 
@@ -6253,6 +6333,44 @@ function registerWorldInteractables() {
     },
   });
 
+  // 9c. Shearwater Bridge Capital Fleet Command Console (starboard aft console)
+  interactables.add({
+    id: 'bridgeFleet',
+    pos: new THREE.Vector3(ORBIT.x + 20.6, ORBIT.y + 1.15, ORBIT.z + 2.55),
+    radius: 1.0, maxDist: 3.4, realm: 'aboard', zone: 'bridge',
+    label: 'OPEN CAPITAL FLEET COMMAND', action: 'FLEET',
+    onInteract: () => {
+      codex.unlockLog('fleetCommand');
+      sound.play('fleetDispatch', { gain: 0.75 });
+      ui._pilotFleetOpen = true;
+      ui.togglePanel(true);
+      ui.setHubTab?.('skills');
+      refreshProgress();
+    },
+  });
+
+  // 9d. Shearwater Cargo Hold Fleet Manifest & Trade Console
+  interactables.add({
+    id: 'cargoFleetManifest',
+    pos: new THREE.Vector3(ORBIT.x + 7.55, ORBIT.y + DECK.lower + 1.15, ORBIT.z - 2.4),
+    radius: 1.1, maxDist: 3.6, realm: 'aboard', zone: 'cargoHold',
+    label: 'ACCESS FLEET CARGO MANIFEST', action: 'MANIFEST',
+    onInteract: () => {
+      codex.unlockLog('fleetCommand');
+      const fl = readFleet?.(codex.fleet);
+      const ready = fl?.active?.filter((e) => e.elapsed >= e.duration) || [];
+      if (ready.length > 0 && ui.handlers?.onClaimFrigate) {
+        for (const r of ready) ui.handlers.onClaimFrigate(r.frigateId);
+        return;
+      }
+      sound.play('chime', { gain: 0.72, pitch: 1.08 });
+      ui._pilotFleetOpen = true;
+      ui.togglePanel(true);
+      ui.setHubTab?.('skills');
+      refreshProgress();
+    },
+  });
+
   // 10. Wardroom Galley: Coffee Machine & Food Printer
   interactables.add({
     id: 'coffeeStation',
@@ -6314,6 +6432,23 @@ function registerWorldInteractables() {
       sound.play('bioscan', { gain: 0.8 });
       screenMgr.markAllDirty();
       ui.showToast('MEDBAY BIOSCAN', 'Vitals nominal · 0.72 G acclimation 100% · radiation clear');
+    },
+  });
+  // 12b. Medbay Field Combat Stim Synthesizer
+  interactables.add({
+    id: 'medStimDispenser',
+    pos: new THREE.Vector3(ORBIT.x + 9.74, ORBIT.y + 1.15, ORBIT.z + 2.65),
+    radius: 1.0, maxDist: 3.4, realm: 'aboard', zone: 'medbay',
+    label: 'SYNTHESIZE FIELD COMBAT STIM (+20% SHIELD · 120s)', action: 'STIM',
+    onInteract: () => {
+      medStimTimer = 120;
+      if (gear) {
+        gear.medStimTimer = medStimTimer;
+        gear.refresh();
+        gear.shield = gear.shieldMax;
+      }
+      sound.play('wingmanHeal', { gain: 0.88, pitch: 1.12 });
+      ui.showToast('MEDBAY COMBAT STIM ACTIVE', '+20% Max Suit Shield & full recharge for 120 seconds!', 'cyan');
     },
   });
 
@@ -6680,6 +6815,67 @@ async function buildExpeditionWorld() {
       gamepad?.rumble(0.22, 0.4, 85);
       if (spec) ui.flash(`${spec.name} toggled in Black-Market bay`);
       refreshProgress();
+    },
+    onSpendMastery: (statId) => {
+      if (!codex || !spendMasteryToken?.(codex, statId)) return;
+      sound?.play('masteryLevelUp', { gain: 0.86, pitch: 1.08 });
+      gamepad?.rumble(0.24, 0.45, 100);
+      gear?.refresh?.();
+      syncSkills();
+      refreshProgress();
+    },
+    onRecruitFrigate: (frigateId) => {
+      const res = recruitFrigate?.(codex, pack, frigateId);
+      if (!res?.ok) return;
+      codex.unlockLog('fleetCommand');
+      sound?.play('fleetDispatch', { gain: 0.88, pitch: 1.08 });
+      gamepad?.rumble(0.32, 0.56, 130);
+      ui.showToast('FRIGATE COMMISSIONED', `${res.frigate.name} (${res.frigate.role}) joined Shearwater Fleet Command!`, 'cyan');
+      refreshProgress();
+    },
+    onDispatchFrigate: (frigateId, systemId) => {
+      const res = dispatchFrigate?.(codex, frigateId, systemId);
+      if (!res?.ok) return;
+      sound?.play('fleetDispatch', { gain: 0.9 });
+      gamepad?.rumble(0.28, 0.5, 110);
+      ui.showToast('EXPEDITION LAUNCHED', `${res.frigate.name} en route to ${res.system.name} (${res.expedition.duration}s)`, 'amber');
+      refreshProgress();
+    },
+    onClaimFrigate: (frigateId) => {
+      const res = claimFrigateExpedition?.(codex, pack, frigateId);
+      if (!res?.ok) return;
+      if (res.reward?.masteryXp) grantMasteryXp?.(codex, res.reward.masteryXp);
+      if (res.reward?.grantAnointment) {
+        const rolled = rollAnointment?.(Date.now(), { guaranteeMinRarity: 'apex' });
+        if (rolled) grantAnointment?.(codex, codex.armory?.equipped || 'rook', rolled);
+      }
+      trophies?.sync(codex);
+      sound?.play('fleetComplete', { gain: 0.92 });
+      gamepad?.rumble(0.35, 0.62, 140);
+      const promo = res.promoted ? ` · PROMOTED TO ${res.promoted}-CLASS!` : '';
+      ui.showToast(
+        `DEBRIEF: ${res.frigate.name}${promo}`,
+        `+${res.reward.sungold} Sungold · +${res.reward.beryl} Beryl · +${res.reward.core} Core · ${res.log?.[0] || ''}`,
+        'amber',
+      );
+      refreshProgress();
+    },
+    onCrucibleAugment: (augId) => {
+      const res = crucibleRunner?.chooseAugment?.(augId);
+      if (!res) return;
+      sound?.play('crucibleAugment', { gain: 0.9 });
+      gamepad?.rumble(0.28, 0.5, 115);
+      if (gear) {
+        gear.crucibleMods = res.mods;
+        gear.refresh();
+      }
+      ui.showStyle('CRUCIBLE AUGMENT', `${res.augment.name.toUpperCase()} · WAVE ${res.nextSpec.wave}`, 'amber');
+      ui.setCrucible?.(crucibleRunner.state());
+    },
+    onCrucibleExtract: () => {
+      const res = crucibleRunner?.extract?.();
+      if (!res) return;
+      ui.setCrucible?.(null);
     },
     onToggleCompanion: () => {
       if (!codex) return;
@@ -7079,6 +7275,161 @@ async function buildExpeditionWorld() {
       ui?.showToast('FIELD DISPATCH ENDED', fail.reason, 'amber');
       ui?.setDispatchSummary?.(null);
       refreshProgress();
+    },
+  });
+
+  combatFlow = new CombatFlow({
+    onRankChange: ({ to, up, score }) => {
+      if (up) {
+        codex.recordStylePeak(to.id, score);
+        sound?.play(to.id === 'SSS' ? 'styleMax' : 'styleRankUp', { gain: 0.84, pitch: 0.94 + STYLE_RANKS.indexOf(to) * 0.05 });
+        if (to.id === 'S' || to.id === 'SS' || to.id === 'SSS') {
+          ui.showStyle(`STYLE RANK ${to.id}`, `${to.title} · ${Math.round((to.dmgMul - 1) * 100)}% DMG · ${to.xpMul}× XP`, 'amber');
+        }
+      }
+    },
+    onLastStandEnter: ({ duration }) => {
+      sound?.play('lastStandEnter', { gain: 0.95 });
+      gamepad?.rumble(0.85, 0.95, 280);
+      shake = Math.max(shake, 0.28);
+      ui.showStyle('LAST STAND!', `ELIMINATE A HOSTILE IN ${duration.toFixed(1)}s FOR SECOND WIND`, 'crimson');
+    },
+    onSecondWind: () => {
+      codex.recordSecondWind();
+      grantMasteryXp?.(codex, 65);
+      impactPulse = Math.max(impactPulse, 1.0);
+      screenFlash = Math.max(screenFlash, 0.55);
+      shake = Math.max(shake, 0.24);
+      gamepad?.rumble(0.65, 0.85, 240);
+      refreshProgress();
+    },
+    onBleedout: () => {
+      gear?.finishRecall?.();
+    },
+  });
+
+  crucibleRunner = new CrucibleRunner({
+    onWaveStart: (spec, mods) => {
+      sound?.play('crucibleHorn', { gain: 0.92, pitch: spec.bossWave ? 0.88 : 1.0 });
+      if (gear) {
+        gear.crucibleMods = mods;
+        gear.refresh();
+      }
+      if (encounters && crucibleArena) {
+        const roster = [];
+        for (let i = 0; i < spec.raiders; i++) {
+          roster.push(i === 0 && spec.bossWave ? 'goliath' : i % 3 === 1 ? 'vanguard' : 'jackal');
+        }
+        encounters.spawnOperationWave(crucibleArena.center, {
+          roster,
+          eliteIndices: spec.wave >= 2 ? [0, Math.min(2, roster.length - 1)] : [],
+          affinities: ['solar', 'cryo', 'void'],
+          bossIndex: spec.bossWave ? 0 : -1,
+          bossName: spec.bossWave ? spec.title : null,
+          bossHpMul: spec.bossWave ? 1.85 : 1,
+          difficultyMod: { hp: spec.hpMul, damage: spec.dmgMul, fireRate: 1 + (spec.wave - 1) * 0.05 },
+          spread: 14,
+        });
+      }
+      ui.showStyle(`CRUCIBLE WAVE ${spec.wave}`, spec.bossWave ? `${spec.title} · BOSS` : `${spec.raiders} HOSTILES INBOUND`, spec.bossWave ? 'crimson' : 'amber');
+      ui.setCrucible?.(crucibleRunner.state());
+    },
+    onWaveClear: ({ wave }) => {
+      combatFlow?.addAction?.('crucibleWave', { label: `WAVE ${wave} CLEARED` });
+      sound?.play('crucibleWaveClear', { gain: 0.92 });
+      impactPulse = Math.max(impactPulse, 0.72);
+      ui.showStyle(`WAVE ${wave} CLEARED`, 'CHOOSE 1 OF 3 CRUCIBLE AUGMENTS OR EXTRACT', 'cyan');
+      ui.setCrucible?.(crucibleRunner.state());
+    },
+    onExtract: ({ wavesCleared, reward }) => {
+      if (gear) {
+        gear.crucibleMods = null;
+        gear.refresh();
+      }
+      encounters?.clearOperationWave?.();
+      if (wavesCleared > 0) {
+        codex.recordCrucibleRun(wavesCleared);
+        if (pack && reward) {
+          if (reward.sungold) { pack.add('sungold', reward.sungold); kitHud?.gain?.('sungold', reward.sungold); }
+          if (reward.beryl) { pack.add('beryl', reward.beryl); kitHud?.gain?.('beryl', reward.beryl); }
+          if (reward.quartz) { pack.add('quartz', reward.quartz); kitHud?.gain?.('quartz', reward.quartz); }
+          if (reward.core) { pack.add('core', reward.core); kitHud?.gain?.('core', reward.core); }
+        }
+        if (reward?.masteryXp) grantMasteryXp?.(codex, reward.masteryXp);
+        if (reward?.anointmentRarity) {
+          const rolled = rollAnointment?.(Date.now(), { guaranteeMinRarity: reward.anointmentRarity });
+          if (rolled) grantAnointment?.(codex, codex.armory?.equipped || 'rook', rolled);
+        }
+        trophies?.sync(codex);
+        sound?.play('crucibleVictory', { gain: 0.94 });
+        ui.showToast(
+          `CRUCIBLE EXTRACTED · ${wavesCleared} WAVES`,
+          `+${reward.sungold} Sungold · +${reward.core} Core · +${reward.masteryXp} Mastery XP`,
+          'amber',
+        );
+        refreshProgress();
+      }
+      ui.setCrucible?.(null);
+    },
+    onFail: () => {
+      encounters?.clearOperationWave?.();
+      ui.setCrucible?.(null);
+    },
+  });
+
+  quickWheel = new TacticalQuickWheel(ui.$('quickWheel'), {
+    getSubtitles: () => ({
+      'loadout-1': codex?.loadouts?.['1']?.name || 'Slot 1',
+      'loadout-2': codex?.loadouts?.['2']?.name || 'Slot 2',
+      'loadout-3': codex?.loadouts?.['3']?.name || 'Slot 3',
+      ordnance: (codex?.ordnance?.equipped || 'frag').toUpperCase(),
+      skill: ACTION_SKILLS?.[codex?.actionSkill || 'supernova']?.shortName || 'SUPERNOVA',
+      wingman: (codex?.wingmanMode || 'overwatch').toUpperCase(),
+      speeder: inOpen() ? 'Summon Zephyr-9' : 'Outdoors Only',
+      companion: codex?.companion?.bonded ? (codex.companion.summoned ? 'Pet Glimmer' : 'Call Glimmer') : 'Bond Glimmer',
+    }),
+    onToggle: (open) => {
+      sound?.play(open ? 'wheelOpen' : 'wheelSelect', { gain: 0.65 });
+      if (open && document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+    },
+    onSelect: (slice) => {
+      sound?.play('wheelSelect', { gain: 0.78 });
+      if (slice.id.startsWith('loadout-')) {
+        const slot = slice.id.slice('loadout-'.length);
+        const res = applyLoadout?.(codex, pack, slot);
+        if (res?.ok) {
+          wingman?.setMode(codex.wingmanMode || 'overwatch');
+          actionSkills?.select(codex.actionSkill || 'supernova');
+          syncSkills();
+          ui.showStyle('LOADOUT SWAPPED', (res.preset?.name || `SLOT ${slot}`).toUpperCase(), 'cyan');
+          refreshProgress();
+        } else {
+          ui.flash(`Save a preset into Loadout Slot ${slot} in Field Pack → Armory first`);
+        }
+      } else if (slice.id === 'ordnance') {
+        gear?.cycleOrdnance?.(1);
+      } else if (slice.id === 'skill') {
+        const cur = codex?.actionSkill || 'supernova';
+        const idx = ACTION_SKILL_IDS.indexOf(cur);
+        const nextId = ACTION_SKILL_IDS[(idx + 1) % ACTION_SKILL_IDS.length];
+        codex.setActionSkill?.(nextId);
+        const spec = actionSkills?.select(nextId);
+        ui.showStyle('ACTION SKILL', spec?.name || nextId.toUpperCase(), 'amber');
+        refreshProgress();
+      } else if (slice.id === 'wingman') {
+        const modes = ['overwatch', 'aegis', 'tractor', 'echo', 'standby'];
+        const cur = codex?.wingmanMode || 'overwatch';
+        const nextMode = modes[(modes.indexOf(cur) + 1) % modes.length];
+        codex.setWingmanMode?.(nextMode);
+        wingman?.setMode(nextMode);
+        ui.showStyle('PIP-1 PROTOCOL', nextMode.toUpperCase(), 'cyan');
+        refreshProgress();
+      } else if (slice.id === 'speeder') {
+        summonSpeeder();
+      } else if (slice.id === 'companion') {
+        if (codex?.companion?.bonded && codex.companion.summoned) ui.handlers?.onPetCompanion?.();
+        else ui.handlers?.onToggleCompanion?.();
+      }
     },
   });
 
@@ -7631,7 +7982,31 @@ async function buildExpeditionWorld() {
     if (faulted || contextLost) return;
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || fade) return;
     if (skyRun?.inStation && skyRun.mode !== 'title') return;
+    if (quickWheel?.open && !e.repeat) {
+      if (quickWheel.handleKey(e.code)) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (ui.hasOpenModal() || !ui.panel.hidden || e.defaultPrevented) return;
+    if ((e.code === 'Digit8' || e.code === 'Backquote') && !e.repeat && !buildMode?.active && controls.mode === 'walk') {
+      quickWheel?.toggle();
+      e.preventDefault();
+      return;
+    }
+    if (crucibleRunner?.phase === 'augment' && /^Digit[123]$/.test(e.code) && !e.repeat && controls.mode === 'walk') {
+      const idx = Number(e.code[5]) - 1;
+      const aug = crucibleRunner.draft?.[idx];
+      if (aug) {
+        ui.handlers?.onCrucibleAugment?.(aug.id);
+        e.preventDefault();
+        return;
+      }
+    }
+    if (combatFlow?.lastStand && e.code === 'KeyR' && !e.repeat) {
+      combatFlow.surrenderLastStand();
+      return;
+    }
     // Enter skips the opening unless it is aimed at a button (Pause, Skip) that will take it.
     if (e.code === 'Enter' && !e.repeat && !keyBlockedByTarget(e.target, e.code)) intro.skip();
     if (buildMode?.active) {
@@ -7899,6 +8274,10 @@ async function buildExpeditionWorld() {
     get skyRails() { return skyRails; },
     get skyIslands() { return skyIslands; },
     get choirVaults() { return choirVaults; },
+    get crucibleArena() { return crucibleArena; },
+    get crucibleRunner() { return crucibleRunner; },
+    get combatFlow() { return combatFlow; },
+    get quickWheel() { return quickWheel; },
     get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
     triggerVisorBreach,
@@ -8202,6 +8581,10 @@ async function build() {
       get glimmerCompanion() { return glimmerCompanion; },
       get colossus() { return colossus; },
       get wanted() { return wanted; },
+      get combatFlow() { return combatFlow; },
+      get crucibleRunner() { return crucibleRunner; },
+      get crucibleArena() { return crucibleArena; },
+      get quickWheel() { return quickWheel; },
       launchOperation: (opId, diffId, mutators) => launchOperation(opId, diffId, mutators),
       abortOperation: () => abortOperation({ returnToBay: false }),
       retryOperationCheckpoint: () => retryOperationCheckpoint(),
@@ -8233,6 +8616,10 @@ async function build() {
     get skyRails() { return skyRails; },
     get skyIslands() { return skyIslands; },
     get choirVaults() { return choirVaults; },
+    get crucibleArena() { return crucibleArena; },
+    get crucibleRunner() { return crucibleRunner; },
+    get combatFlow() { return combatFlow; },
+    get quickWheel() { return quickWheel; },
       get bountyBoard() { return bountyBoard; },
     get fieldDispatches() { return fieldDispatches; },
       triggerVisorBreach,
@@ -9351,7 +9738,10 @@ function updateSurface(dt, t) {
   const wardenTarget = controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos;
   const wardensInRealm = inAir && !deepSpace?.active;
   const wardensVisible = outside.group.visible;
-  const combatDt = hitstopT > 0 ? 0 : (reflexT > 0 || actionSkills?.chronoActive) ? dt * 0.38 : dt;
+  const combatDt = hitstopT > 0 ? 0
+    : quickWheel?.open ? dt * 0.22
+      : (reflexT > 0 || actionSkills?.chronoActive) ? dt * 0.38
+        : dt;
   wardens?.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
     target: wardenTarget,
     exposed: live && (controls.canDrop || controls.mode === 'drive'),
@@ -9660,6 +10050,36 @@ function updateSurface(dt, t) {
       cloaked,
       inCombatLos: activeHostiles,
     });
+  }
+  if (medStimTimer > 0 && awake && !fade && !menu.pauseOpen) {
+    medStimTimer = Math.max(0, medStimTimer - dt);
+    if (gear) {
+      gear.medStimTimer = medStimTimer;
+      if (medStimTimer <= 0) gear.refresh();
+    }
+  }
+  if (combatFlow) {
+    const flowSnap = combatFlow.update(awake && !fade ? dt : 0, { paused: menu.pauseOpen });
+    ui.setStyleRank?.(flowSnap);
+    ui.setLastStand?.(flowSnap);
+    if (flowSnap.heartbeat) sound.play('lastStandBeat', { gain: 0.72 });
+  }
+  if (crucibleRunner) {
+    crucibleRunner.update(awake && !fade ? dt : 0, { paused: menu.pauseOpen });
+    crucibleArena?.update(awake && !fade ? dt : 0, t, {
+      visible: outside.group.visible && camera.position.y < SPACE_AT,
+      crucibleState: crucibleRunner.state(),
+      playerPos: awake && !fade && inOpen() ? controls.pos : null,
+      controls,
+    });
+  }
+  if (awake && !fade && !menu.pauseOpen && codex?.fleet?.active?.length) {
+    const returned = tickFleetExpeditions?.(codex, dt) || [];
+    for (const fid of returned) {
+      const fr = FRIGATE_BY_ID?.[fid];
+      sound.play('fleetComplete', { gain: 0.85 });
+      ui.showToast('FRIGATE RETURNED', `${fr?.name || fid} docked at Shearwater — claim debrief in Pilot → Fleet or Cargo Hold!`, 'cyan');
+    }
   }
   if (wingman) {
     const outWing = outside.group.visible && inOpen() && camera.position.y < SPACE_AT && !speedrunActive
@@ -10240,6 +10660,13 @@ function stepSimulation(dt, fadeDt, t) {
   post.uniforms.uDamage.value = damagePulse;
   if (post.uniforms.uCritPulse) post.uniforms.uCritPulse.value = reducedMotion ? 0 : wantCritPulse;
   if (post.uniforms.uImpactPulse) post.uniforms.uImpactPulse.value = reducedMotion || ui.photoMode ? 0 : impactPulse;
+  if (post.uniforms.uLastStand) post.uniforms.uLastStand.value = reducedMotion || ui.photoMode ? 0 : (combatFlow?.lastStand ? 1 : 0);
+  if (post.uniforms.uRain) {
+    const wantRain = !reducedMotion && !ui.photoMode && !aboard && inOpen() && outside?.group.visible && camera.position.y < SPACE_AT
+      ? clamp(((weather?.intensity ?? 0) - 0.15) / 0.85, 0, 1)
+      : 0;
+    post.uniforms.uRain.value = damp(post.uniforms.uRain.value, wantRain, 3.0, dt);
+  }
 
   // Gaze interactables & center reticle prompt
   camera.updateMatrixWorld();
@@ -10423,7 +10850,9 @@ function loop(now) {
       bossPhase: wardens?.activeBoss?.phase ?? 0,
       overclock: Math.max(gear?.overclock ?? 0, (speeder?.cannonOverclock ?? 0) > 0 ? 1 : 0, (spaceMiner?.beamOverclock ?? 0) > 0 ? 1 : 0),
       flow: controls.parkourFlow ?? 0,
-      reflex: Math.max(reflexFx, actionSkills?.chronoStrength || 0),
+      styleRank: combatFlow?.rankIndex ?? 0,
+      lastStand: combatFlow?.lastStand ? 1 : 0,
+      reflex: Math.max(reflexFx, actionSkills?.chronoStrength || 0, quickWheel?.open ? 0.65 : 0),
       stormIntensity: !aboard && outside?.group.visible && camera.position.y < SPACE_AT ? (weather?.intensity ?? 0) : 0,
       sheltered: Boolean(!inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || inHab),
       evaThrust: controls.mode === 'eva' ? (controls.evaThrust || 0) : controls.jetting ? 0.8 : 0,

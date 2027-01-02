@@ -59,6 +59,15 @@ export {
   CONTRABAND_BY_ID, computeContrabandMods, craftContraband, equipContraband, rollAnointment, grantAnointment,
 } from './contraband.js';
 export { SentinelWantedSystem, WANTED_HEAT_SOURCES } from './wanted.js';
+export { CombatFlow, STYLE_RANKS, STYLE_ACTIONS } from './combatFlow.js';
+export { CrucibleRunner, CRUCIBLE_AUGMENTS, CRUCIBLE_AUGMENT_BY_ID, computeCrucibleMods } from './crucible.js';
+export {
+  MASTERY_STATS, MASTERY_CAPSTONES, computeMasteryProgress, computeMasteryMods, spendMasteryToken, grantMasteryXp,
+} from './mastery.js';
+export {
+  FRIGATE_ROSTER, FRIGATE_BY_ID, readFleet, recruitFrigate, dispatchFrigate, tickFleetExpeditions, claimFrigateExpedition,
+} from './fleetCommand.js';
+export { TacticalQuickWheel, WHEEL_SLICES } from './quickWheel.js';
 export { FRAMES } from './armory.js';
 export { ORDNANCE_SPECS, ORDNANCE_BY_ID, craftOrdnance, equipOrdnance, cycleOrdnance } from './ordnance.js';
 export { KitHud } from './kitHud.js';
@@ -66,7 +75,7 @@ export { createWarmupQueue, prioritizeWarmupStages } from './warmup.js';
 export { PointLightPool, DEFAULT_POOL_SIZE } from './lightPool.js';
 export {
   ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, SYSTEM_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-  SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
+  SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD, CRUCIBLE_SITE,
   COMPANION_VARIANTS, COMPANION_VARIANT_IDS, COMPANION_BY_ID,
 } from './worldData.js';
 export { LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads } from './ambientVoices.js';

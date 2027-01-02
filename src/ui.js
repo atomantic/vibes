@@ -3792,6 +3792,87 @@ export class UI {
     if (fill) fill.style.transform = `scaleX(${state.evading ? Math.max(0, Math.min(1, state.evadeProgress || 0)) : 0})`;
   }
 
+  setStyleRank(snap) {
+    const el = this.$?.('styleRankHud');
+    if (!el) return;
+    const on = Boolean(snap && snap.score > 0);
+    const key = on
+      ? `${snap.rank}|${Math.round((snap.fill || 0) * 20)}|${snap.lastTag || ''}`
+      : 'off';
+    if (this._styleRankKey === key) return;
+    this._styleRankKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    el.style.setProperty('--style-col', snap.color || '#7ef6ff');
+    const badge = this.$('styleRankBadge');
+    const title = this.$('styleRankTitle');
+    const tag = this.$('styleRankTag');
+    const fill = this.$('styleRankFill');
+    if (badge) badge.textContent = snap.rank;
+    if (title) title.textContent = snap.title || 'COMBAT';
+    if (tag) tag.textContent = snap.lastTag || `SCORE ${snap.score}`;
+    if (fill) fill.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.fill || 0))})`;
+  }
+
+  setLastStand(snap) {
+    const el = this.$?.('lastStandHud');
+    if (!el) return;
+    const on = Boolean(snap && snap.lastStand);
+    const key = on ? `${Math.round((snap.lastStandTimer || 0) * 10)}` : 'off';
+    if (this._lastStandKey === key) return;
+    this._lastStandKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    const sec = this.$('lastStandSec');
+    const fill = this.$('lastStandFill');
+    if (sec) sec.textContent = `${Math.max(0, snap.lastStandTimer || 0).toFixed(1)}s`;
+    if (fill) fill.style.transform = `scaleX(${Math.max(0, Math.min(1, snap.lastStandFrac || 0))})`;
+  }
+
+  setCrucible(state) {
+    const el = this.$?.('crucibleHud');
+    if (!el) return;
+    const on = Boolean(state && state.active);
+    const draftSig = on && state.phase === 'augment' ? (state.draft || []).map((a) => a.id).join(',') : '';
+    const key = on
+      ? `${state.phase}|${state.wave}|${state.remaining}|${state.picked?.length || 0}|${draftSig}`
+      : 'off';
+    if (this._crucibleKey === key) return;
+    this._crucibleKey = key;
+    el.hidden = !on;
+    if (!on) return;
+    const title = this.$('crucibleTitle');
+    const meta = this.$('crucibleMeta');
+    const draftEl = this.$('crucibleDraft');
+    if (title) title.textContent = `FIRST-CHOIR CRUCIBLE · WAVE ${state.wave}${state.bossWave ? ' · BOSS SURGE' : ''}`;
+    if (meta) {
+      meta.textContent = state.phase === 'augment'
+        ? `WAVE CLEARED · PICK 1 AUGMENT (1–3) OR EXTRACT`
+        : `HOSTILES: ${state.remaining}/${state.totalInWave} · AUGMENTS: ${state.picked?.length || 0}`;
+    }
+    if (draftEl) {
+      const showDraft = state.phase === 'augment' && (state.draft?.length || 0) > 0;
+      draftEl.hidden = !showDraft;
+      if (showDraft) {
+        const rp = state.rewardPreview || {};
+        draftEl.innerHTML = `<div class="cr-cards">${state.draft.map((a, idx) => `<button type="button" class="cr-card" style="--aug-col:${a.color}" data-crucible-augment="${a.id}">
+          <small>[${idx + 1}] ${a.tag}</small>
+          <b>${a.name}</b>
+          <span>${a.short}</span>
+        </button>`).join('')}</div>
+        <div class="cr-extract-row">
+          <span>BANKED: +${rp.sungold || 0} Sungold · +${rp.core || 0} Core · +${rp.masteryXp || 0} Mastery XP</span>
+          <button type="button" class="btn accent" data-crucible-extract>Extract &amp; Bank Loot</button>
+        </div>`;
+        for (const btn of draftEl.querySelectorAll('[data-crucible-augment]')) {
+          btn.onclick = () => this.handlers.onCrucibleAugment?.(btn.dataset.crucibleAugment);
+        }
+        const exBtn = draftEl.querySelector('[data-crucible-extract]');
+        if (exBtn) exBtn.onclick = () => this.handlers.onCrucibleExtract?.();
+      }
+    }
+  }
+
   finishLoading() {
     if (!this.loading) return;
     this.loading.classList.add('done');

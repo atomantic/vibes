@@ -260,6 +260,14 @@ const TWIST_UI = {
         setGaugeText(value, tag, cache);
         setGaugeTransform(icon, `scale(${(0.92 + (r.overburn || 0) * 0.32).toFixed(2)})`, cache);
       } } },
+  prismLock: { startCue: 'skyApertureStart', cues: { perfect: cue('KEYLOCK', 'skyApertureLock') },
+    gauge: { icon: '◇', label: 'KEYSTONE', bg: '#121736cc', accent: '#ffcf66', labelColor: '#eef7ff', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const pct = Math.round((r.keystone || 0) * 100);
+        const tag = pct >= 70 ? `WIDE ${pct}%` : pct >= 20 ? `LOCK ${pct}%` : `SEAL ${pct}%`;
+        setGaugeText(value, tag, cache);
+        setGaugeTransform(icon, `rotate(${Math.round((r.keystone || 0) * 45)}deg) scale(${(0.84 + (r.keystone || 0) * 0.34).toFixed(2)})`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2365,6 +2373,21 @@ const SILHOUETTES = {
     }
     drawFloorStreaks(c, 18, 3, pal.cap, pal.light, 2, () => [r.range(4, 12), 1.5]);
   },
+  keystones(c) {
+    const { ctx, r, pal, h, side, ground, fill } = c;
+    for (let i = 0; i < 10; i++) {
+      const x = side(), top = r.range(h * .16, h * .52), w = r.range(5, 9);
+      fill(pal.rock, () => ctx.rect(x - w * .35, top + 4, w * .7, ground - top - 4));
+      fill(pal.cap, () => ctx.rect(x - w * .65, top + 2, w * 1.3, 2.4));
+      fill(i % 2 ? pal.crystal : pal.light, () => {
+        ctx.moveTo(x, top - 6);
+        ctx.lineTo(x + 4, top);
+        ctx.lineTo(x, top + 6);
+        ctx.lineTo(x - 4, top);
+      });
+    }
+    drawFloorStreaks(c, 18, 3, pal.crystal, pal.streak, 2, () => [r.range(4, 12), 1.3]);
+  },
   canyon(c) {
     const { ctx, r, pal, h, side, ground, fill } = c;
     for (let i = 0; i < 10; i++) {
@@ -2950,6 +2973,22 @@ const TRACES = {
       ctx.moveTo(px - 3.6, py + 2.4);
       ctx.lineTo(px, py - 3.8);
       ctx.lineTo(px + 3.6, py + 2.4);
+      ctx.stroke();
+    }
+  },
+  prismLock({ ctx, pal, pts }) {
+    // Crystalline diamond keystone reticles aligned along the course spine
+    ctx.lineWidth = 1.25;
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const rad = i % 2 === 1 ? 4.4 : 3.0;
+      ctx.strokeStyle = hex(i % 2 === 1 ? pal.cap : pal.crystal) + 'bb';
+      ctx.beginPath();
+      ctx.moveTo(px, py - rad);
+      ctx.lineTo(px + rad, py);
+      ctx.lineTo(px, py + rad);
+      ctx.lineTo(px - rad, py);
+      ctx.closePath();
       ctx.stroke();
     }
   },

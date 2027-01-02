@@ -16,6 +16,7 @@ import { computeSkillMods, suitVitals, suitSystems } from './skills.js';
 import { computeCyberwareMods } from './cyberware.js';
 import { computeRelicMods } from './relics.js';
 import { computeContrabandMods } from './contraband.js';
+import { computeMasteryMods } from './mastery.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { WARDEN_CORE_CRIT_MULT, WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
 
@@ -565,8 +566,15 @@ export class Gear {
     this.cyberMods = computeCyberwareMods(pack.codex);
     this.relicMods = computeRelicMods(pack.codex);
     this.contrabandMods = computeContrabandMods(pack.codex, this.frame?.id);
+    this.masteryMods = computeMasteryMods(pack.codex);
     this.vitals = suitVitals(pack.built('weave'), sk);
-    const max = Math.max(40, Math.round((this.vitals.max + (this.relicMods?.shieldBonus || 0)) * (this.contrabandMods?.shieldMaxMul ?? 1)));
+    const stimMul = (this.medStimTimer || 0) > 0 ? 1.2 : 1;
+    const max = Math.max(40, Math.round(
+      (this.vitals.max + (this.relicMods?.shieldBonus || 0) + (this.crucibleMods?.shieldBonus || 0))
+      * (this.contrabandMods?.shieldMaxMul ?? 1)
+      * (this.masteryMods?.shieldMul ?? 1)
+      * stimMul,
+    ));
     if (max !== this.shieldMax) {
       // Free skill refunds must round-trip without healing. Keep fractional
       // charge across a respec, but still fill the new tanks on crafting Weave.
@@ -2993,7 +3001,12 @@ export class Gear {
       * (this.relicMods?.weaponDmgMul ?? 1)
       * (airborne ? (this.relicMods?.airDmgMul ?? 1) : 1)
       * (this.opMutators?.outgoingMul ?? 1)
-      * (cb.weaponDmgMul ?? 1);
+      * (cb.weaponDmgMul ?? 1)
+      * (this.masteryMods?.dmgMul ?? 1)
+      * (this.crucibleMods?.dmgMul ?? 1)
+      * (this.combatFlow?.mods?.dmgMul ?? 1)
+      * (this._overkillReady ? 1.3 : 1);
+    if (this._overkillReady) this._overkillReady = false;
     if ((cb.hitShieldSiphon ?? 0) > 0) this.shield = Math.min(this.shieldMax, this.shield + cb.hitShieldSiphon);
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
     let cryoShatter = false;
@@ -3136,7 +3149,12 @@ export class Gear {
       * (this.relicMods?.weaponDmgMul ?? 1)
       * (airborne ? (this.relicMods?.airDmgMul ?? 1) : 1)
       * (this.opMutators?.outgoingMul ?? 1)
-      * (cb.weaponDmgMul ?? 1);
+      * (cb.weaponDmgMul ?? 1)
+      * (this.masteryMods?.dmgMul ?? 1)
+      * (this.crucibleMods?.dmgMul ?? 1)
+      * (this.combatFlow?.mods?.dmgMul ?? 1)
+      * (this._overkillReady ? 1.3 : 1);
+    if (this._overkillReady) this._overkillReady = false;
     if ((cb.hitShieldSiphon ?? 0) > 0) this.shield = Math.min(this.shieldMax, this.shield + cb.hitShieldSiphon);
     const wasAliveR = !foe.dead;
     const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul * meltMul * (glacierShatter ? 1.5 : 1);
@@ -3158,7 +3176,11 @@ export class Gear {
       const critPitch = 1.0 + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
       const killedR = wasAliveR && Boolean(foe.dead);
       this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
-      if (killedR) this.sound.play('killConfirm', { gain: 0.72 });
+      if (killedR) {
+        const ladder = [1.0, 1.12, 1.25, 1.33, 1.5, 1.66];
+        const ks = Math.min(ladder.length - 1, Math.max(0, (this.combatFlow?.killStreak || 1) - 1));
+        this.sound.play('killConfirm', { gain: 0.72, pitch: ladder[ks] });
+      }
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
       this.hud?.hitMark?.(crit, killedR);
     }
@@ -3767,14 +3789,73 @@ export class Gear {
         this.on?.style?.('AETHER STRIDER', '3PC SET · +28 SHIELD · +1 DASH', 'cyan');
       }
     }
+    if (killed) {
+      if (this.masteryMods?.overkill) this._overkillReady = true;
+      if (this.masteryMods?.momentum) this.sinceHit = Math.max(this.sinceHit, (this.vitals?.delay ?? 5) + 0.1);
+      if ((this.crucibleMods?.shieldOnKill || 0) > 0) {
+        this.shield = Math.min(this.shieldMax, this.shield + this.crucibleMods.shieldOnKill);
+      }
+      const airborne = Boolean(this.controls && !this.controls.grounded);
+      const onRail = Boolean(this.controls?.skyRail);
+      const action = onRail ? 'railKill' : airborne ? 'airKill' : 'kill';
+      this.combatFlow?.addAction?.(action, { isKill: true, mult: this.crucibleMods?.styleMul ?? 1 });
+      const sw = this.combatFlow?.trySecondWind?.('Takedown');
+      if (sw) this.applySecondWind(sw);
+      this.on?.hostileKilled?.({ pos, crit, airborne, onRail });
+    } else if (crit) {
+      this.combatFlow?.addAction?.('crit', { mult: this.crucibleMods?.styleMul ?? 1 });
+    }
+  }
+
+  applySecondWind(sw) {
+    if (!sw) return;
+    this.shield = Math.max(1, Math.ceil(this.shieldMax * (sw.shieldFrac ?? 0.75)));
+    const ocDur = sw.overclockSec ?? 3.5;
+    this._overclockT = Math.max(this._overclockT || 0, ocDur);
+    this._overclockMax = Math.max(this._overclockMax || 3.5, ocDur);
+    this.heat = 0;
+    this.jammed = false;
+    const origin = this.controls?.pos;
+    if (origin) {
+      const r = sw.shockwaveRadius ?? 13;
+      if (this.encounters?.foes) {
+        for (const f of this.encounters.foes) {
+          if (!f.dead && f.pos.distanceTo(origin) <= r) f.stagger = Math.max(f.stagger || 0, 2.2);
+        }
+      }
+      if (this.wardens?.members) {
+        for (const w of this.wardens.members) {
+          if (!w.dead && w.pos.distanceTo(origin) <= r) w.stagger = Math.max(w.stagger || 0, 1.8);
+        }
+      }
+      this.fx?.reaction?.(origin, 'thermal', 2.0);
+    }
+    this.sound?.play?.('secondWind', { gain: 0.96 });
+    this.on?.impactPulse?.(1.0);
+    this.on?.style?.('SECOND WIND!', '75% SHIELD · OVERCLOCK SURGE', 'amber');
+  }
+
+  finishRecall() {
+    this.shield = this.shieldMax;
+    this.cellSpent = 0;
+    this._letGo();
+    this.wardens.calm();
+    this.on.recall();
   }
 
   hurt(n) {
     if ((this._execIframeT || 0) > 0) return;
     const wasPositive = this.shield > 0;
-    const scaled = n * (this.opMutators?.incomingMul ?? 1) * (this.contrabandMods?.incomingDmgMul ?? 1);
+    const scaled = n * (this.opMutators?.incomingMul ?? 1) * (this.contrabandMods?.incomingDmgMul ?? 1) * (this.crucibleMods?.incomingMul ?? 1);
+    if (this.combatFlow?.lastStand) {
+      this.combatFlow.onPlayerHurt(scaled);
+      this.sound.play('shieldHit', { gain: 0.75, pitch: 0.78 });
+      this.hud.hurt();
+      return;
+    }
     this.shield -= scaled;
     this.sinceHit = 0;
+    this.combatFlow?.onPlayerHurt?.(scaled);
     this.sound.play(wasPositive && this.shield <= 0 ? 'shieldBreak' : 'shieldHit', { gain: 0.92 });
     this.on?.haptic?.(0.7, 0.5, 160);
     this.hud.hurt();
@@ -3791,11 +3872,13 @@ export class Gear {
       this.on?.style?.('LIFE CELL', 'SHIELD RESTORED · 65%', 'cyan');
       return;
     }
-    this.shield = this.shieldMax;
-    this.cellSpent = 0;
-    this._letGo();
-    this.wardens.calm();
-    this.on.recall();
+    if (this.combatFlow) {
+      this.shield = 0;
+      this._letGo();
+      this.combatFlow.enterLastStand();
+      return;
+    }
+    this.finishRecall();
   }
 
   _triggerReactiveDischarge() {

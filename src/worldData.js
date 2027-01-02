@@ -1222,6 +1222,19 @@ export const CHOIR_VAULT_EXCLUSIONS = CHOIR_VAULT_SITES.map((s) => ({
   sage: 16,
 }));
 
+// --- First-Choir Crucible Endless Arena on Serath's Southern Basin ---
+export const CRUCIBLE_SITE = Object.freeze({
+  id: 'choir-crucible',
+  name: 'First-Choir Crucible',
+  shortName: 'Choir Crucible',
+  desc: 'Sunken circular resonance arena in Serath\'s southern basin for endless roguelike wave trials.',
+  color: '#ff9a42',
+  hex: 0xff9a42,
+  x: 36,
+  z: 196,
+  r: 22,
+});
+
 // Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
 export const FRONTIER_EXCLUSIONS = [
   ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
@@ -1231,6 +1244,7 @@ export const FRONTIER_EXCLUSIONS = [
   ...SKY_RAIL_PYLON_EXCLUSIONS,
   ...SKY_ISLAND_EXCLUSIONS,
   ...CHOIR_VAULT_EXCLUSIONS,
+  { name: CRUCIBLE_SITE.id, x: CRUCIBLE_SITE.x, z: CRUCIBLE_SITE.z, r: CRUCIBLE_SITE.r, mesa: 30, scatter: 0, sage: 22 },
 ];
 
 // --- Surface biome site coordinates (used by src/biomes.js and core HUD/waypoints) ---

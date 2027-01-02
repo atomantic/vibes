@@ -24,7 +24,7 @@ const mats = {
   const scene = new THREE.Scene();
   const fw = new FrontierWonders(scene, { mats, ground: () => 0 });
   assert.equal(fw.geysers.length, GEYSER_SITES.length);
-  assert.equal(FRONTIER_EXCLUSIONS.length, GEYSER_SITES.length + 2 + PHASE_RIFT_SITES.length + SKY_RAIL_PYLON_EXCLUSIONS.length + SKY_ISLAND_EXCLUSIONS.length + CHOIR_VAULT_EXCLUSIONS.length);
+  assert.equal(FRONTIER_EXCLUSIONS.length, GEYSER_SITES.length + 3 + PHASE_RIFT_SITES.length + SKY_RAIL_PYLON_EXCLUSIONS.length + SKY_ISLAND_EXCLUSIONS.length + CHOIR_VAULT_EXCLUSIONS.length);
   assert.equal(fw.obstacles.length, 8, 'monolith dais + observatory pedestal & 6 dome ribs');
   assert.ok(fw.obstacles.every((o) => Number.isFinite(o.y0) && Number.isFinite(o.y1)));
 

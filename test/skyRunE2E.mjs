@@ -7,7 +7,7 @@ import { COURSES, TWISTS, courseSlug } from '../src/flight.js';
 
 // Twist key -> the label its HUD gauge shows in the shared #twistGauge slot,
 // for the twists that have a gauge.
-const GAUGES = { gale: 'WIND', reversal: 'REVERSED', downdraft: 'SINKING' };
+const GAUGES = { gale: 'WIND', reversal: 'REVERSED', downdraft: 'SINKING', prismLock: 'KEYSTONE' };
 for (const k of ['thermal', 'drain', 'heat', 'crescendo', 'swell', 'gyre', 'stall', 'snag', 'knot', 'spark', 'dive', 'weight', 'latch', 'beat', 'spring', 'siphon', 'bloom', 'ledger', 'slipstream', 'polarity', 'gravity', 'prism', 'aether', 'resonance', 'aperture', 'carve', 'overburn']) GAUGES[k] = k.toUpperCase();
 
 // One representative course per twist: the first course that carries it.

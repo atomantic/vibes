@@ -262,11 +262,15 @@
                   <span class="pilot-earn">Earn XP from scans, crystals, gear &amp; milestones.</span>
                   <button id="pilotCyberSwitch" type="button" aria-expanded="false" aria-controls="pilotCyberware">Cyberware</button>
                   <button id="pilotRelicSwitch" type="button" aria-expanded="false" aria-controls="pilotRelics">Relics</button>
+                  <button id="pilotMasterySwitch" type="button" aria-expanded="false" aria-controls="pilotMastery">Mastery</button>
+                  <button id="pilotFleetSwitch" type="button" aria-expanded="false" aria-controls="pilotFleet">Fleet</button>
                   <button id="pilotStatsSwitch" type="button" aria-expanded="false" aria-controls="pilotStats">Full stats</button>
                   <button id="respecSkillsBtn" type="button">Refund all</button>
                 </div>
                 <div id="pilotCyberware" hidden></div>
                 <div id="pilotRelics" hidden></div>
+                <div id="pilotMastery" hidden></div>
+                <div id="pilotFleet" hidden></div>
                 <div id="pilotStats" hidden></div>
                 <div id="pilotBranches" role="group" aria-label="Specialization">
                   <button type="button" data-branch="vanguard">Vanguard</button>
@@ -878,6 +882,28 @@
       <div class="wanted-copy"><b id="wantedLabel">RECON SWEEP</b><small id="wantedSub">SENTINEL THREAT</small></div>
       <div class="wanted-evade-bar" aria-hidden="true"><i id="wantedEvadeFill"></i></div>
     </div>
+    <div id="styleRankHud" class="style-rank-hud" role="status" aria-live="polite" hidden>
+      <div id="styleRankBadge" class="sr-badge">D</div>
+      <div class="sr-body">
+        <b id="styleRankTitle">DISSONANT</b>
+        <small id="styleRankTag">COMBAT CADENCE</small>
+        <div class="sr-bar" aria-hidden="true"><i id="styleRankFill"></i></div>
+      </div>
+    </div>
+    <div id="lastStandHud" class="last-stand-hud" role="alert" hidden>
+      <div class="ls-kicker">LAST STAND · SECOND WIND</div>
+      <div class="ls-copy">ELIMINATE ANY HOSTILE TO REVIVE <b id="lastStandSec">8.0s</b></div>
+      <div class="ls-track" aria-hidden="true"><i id="lastStandFill"></i></div>
+      <div class="ls-hint">HOLD OR PRESS <kbd>R</kbd> TO RECALL NOW</div>
+    </div>
+    <div id="crucibleHud" class="crucible-hud" role="region" aria-label="First-Choir Crucible" hidden>
+      <div class="cr-head">
+        <b id="crucibleTitle">FIRST-CHOIR CRUCIBLE · WAVE 1</b>
+        <span id="crucibleMeta">HOSTILES: 3 · AUGMENTS: 0</span>
+      </div>
+      <div id="crucibleDraft" class="cr-draft" hidden></div>
+    </div>
+    <div id="quickWheel" class="quick-wheel" role="dialog" aria-label="Tactical Quick-Wheel" hidden></div>
     <div id="bossBar" class="boss-bar" role="progressbar" aria-label="Boss health" aria-valuemin="0" aria-valuemax="260" aria-valuenow="260" hidden>
       <div class="boss-head"><span>WARDEN OVERLORD · SOVEREIGN VAULT</span><b class="boss-hp">260 / 260</b></div>
       <div class="boss-track" aria-hidden="true"><i class="boss-fill"></i></div>

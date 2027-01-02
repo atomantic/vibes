@@ -17,7 +17,14 @@ import {
   CONTRABAND_PROTOCOLS, contrabandOwned, equippedContraband,
   craftContrabandBlocked, computeContrabandMods,
 } from './contraband.js';
-import { COMPANION_VARIANTS, readCompanion } from './worldData.js';
+import {
+  MASTERY_STATS, MASTERY_CAPSTONES, computeMasteryProgress, masteryStatBonus,
+} from './mastery.js';
+import {
+  FRIGATE_ROSTER, readFleet, frigateClassForMissions, recruitFrigateBlocked,
+  recommendedSystemForFrigate,
+} from './fleetCommand.js';
+import { COMPANION_VARIANTS, readCompanion, SYSTEM_BY_ID } from './worldData.js';
 import { ITEMS } from './inventory.js';
 
 const glyphs = {
@@ -320,9 +327,100 @@ export function renderPilot(ui, pack, prog) {
   const sheet = ui.$('pilotStats');
   const cyberPane = ui.$('pilotCyberware');
   const relicPane = ui.$('pilotRelics');
+  const masteryPane = ui.$('pilotMastery');
+  const fleetPane = ui.$('pilotFleet');
   const switcher = ui.$('pilotStatsSwitch');
   const cyberSwitcher = ui.$('pilotCyberSwitch');
   const relicSwitcher = ui.$('pilotRelicSwitch');
+  const masterySwitcher = ui.$('pilotMasterySwitch');
+  const fleetSwitcher = ui.$('pilotFleetSwitch');
+  const masteryBayHtml = () => {
+    const mp = computeMasteryProgress(codex);
+    const styleBest = codex.styleBest || { rank: 'D', score: 0 };
+    const cr = codex.crucible || { bestWave: 0, totalWaves: 0, clears: 0 };
+    const cards = MASTERY_STATS.map((st) => {
+      const pts = mp.stats[st.id] || 0;
+      const cur = masteryStatBonus(st.id, pts);
+      const nxt = masteryStatBonus(st.id, pts + 1);
+      return `<article class="mastery-card" style="--path:${st.color}">
+        <div class="mastery-head"><strong>${st.name}</strong><span>${st.format(cur)} (${pts} pts)</span></div>
+        <small>${st.short} · Next: ${st.format(nxt)}</small>
+        <button type="button" class="btn" data-mastery-spend="${st.id}" ${mp.tokens <= 0 ? 'disabled' : ''}>${mp.tokens > 0 ? 'Spend 1 Token' : 'Earn Mastery XP'}</button>
+      </article>`;
+    }).join('');
+    const caps = MASTERY_CAPSTONES.map((c) => {
+      const on = mp.capstones.includes(c.id);
+      return `<article class="mastery-cap ${on ? 'unlocked' : ''}" style="--path:${c.color}">
+        <strong>${c.name}</strong>
+        <small>${on ? 'ACTIVE · ' : `UNLOCKS AT RANK ${c.minRank} · `}${c.short}</small>
+      </article>`;
+    }).join('');
+    return `<section class="mastery-bay">
+      <header class="mastery-head">
+        <b>Apex Mastery · Rank ${mp.rank}</b>
+        <span>${mp.tokens} ${mp.tokens === 1 ? 'TOKEN' : 'TOKENS'} · ${mp.xpInRank}/${mp.xpForNext} XP</span>
+      </header>
+      <small>Best Style: <b>${styleBest.rank}</b> (${styleBest.score} pts) · Second Winds: <b>${codex.secondWinds || 0}</b> · Crucible Best: <b>Wave ${cr.bestWave}</b></small>
+      <div class="mastery-grid">${cards}</div>
+      <div class="mastery-capstones">${caps}</div>
+    </section>`;
+  };
+  const fleetBayHtml = () => {
+    const fl = readFleet(codex.fleet);
+    const cards = FRIGATE_ROSTER.map((fr) => {
+      const owned = fl.owned.includes(fr.id);
+      const missions = fl.missions[fr.id] || 0;
+      const cls = frigateClassForMissions(missions);
+      const exp = fl.active.find((e) => e.frigateId === fr.id) || null;
+      const recSys = recommendedSystemForFrigate(fr.id, codex.visitedSystems);
+      let actionHtml = '';
+      if (!owned) {
+        const costStr = Object.entries(fr.cost).map(([k, v]) => `${v} ${ITEMS[k]?.name || k}`).join(' · ');
+        const blocked = recruitFrigateBlocked(codex, pack, fr.id);
+        actionHtml = `<button type="button" class="btn accent" data-fleet-recruit="${fr.id}" ${blocked ? 'disabled' : ''}>Recruit (${costStr})</button>`;
+      } else if (exp) {
+        const pct = Math.min(100, Math.round((exp.elapsed / exp.duration) * 100));
+        const sysName = SYSTEM_BY_ID[exp.systemId]?.name || exp.systemId;
+        const ready = exp.elapsed >= exp.duration;
+        actionHtml = `<div class="fleet-bar"><i style="width:${pct}%"></i></div>
+          <small>${ready ? `RETURNED FROM ${sysName.toUpperCase()}` : `EN ROUTE TO ${sysName.toUpperCase()} (${pct}%)`}</small>
+          <button type="button" class="btn ${ready ? 'accent' : ''}" data-fleet-claim="${fr.id}" ${ready ? '' : 'disabled'}>${ready ? 'Claim Debrief & Loot' : 'In Transit…'}</button>`;
+      } else {
+        actionHtml = `<button type="button" class="btn accent" data-fleet-dispatch="${fr.id}" data-fleet-system="${recSys.id}">Dispatch → ${recSys.name}</button>`;
+      }
+      return `<article class="fleet-card" style="--path:${fr.color}">
+        <div class="fleet-head"><strong>${fr.name}</strong><span class="fleet-class">${owned ? `${cls}-CLASS · ${missions} OPS` : fr.role.toUpperCase()}</span></div>
+        <small>${fr.summary}</small>
+        <small>${fr.bonusLabel}</small>
+        ${actionHtml}
+      </article>`;
+    }).join('');
+    return `<section class="fleet-bay">
+      <header class="fleet-head">
+        <b>Shearwater Capital Fleet Command</b>
+        <span>${fl.owned.length}/${FRIGATE_ROSTER.length} FRIGATES · ${fl.completedCount} EXPEDITIONS COMPLETE</span>
+      </header>
+      <div class="fleet-grid">${cards}</div>
+    </section>`;
+  };
+  const bindMasteryButtons = () => {
+    if (!masteryPane) return;
+    for (const btn of masteryPane.querySelectorAll('[data-mastery-spend]')) {
+      btn.onclick = () => ui.handlers.onSpendMastery?.(btn.dataset.masterySpend);
+    }
+  };
+  const bindFleetButtons = () => {
+    if (!fleetPane) return;
+    for (const btn of fleetPane.querySelectorAll('[data-fleet-recruit]')) {
+      btn.onclick = () => ui.handlers.onRecruitFrigate?.(btn.dataset.fleetRecruit);
+    }
+    for (const btn of fleetPane.querySelectorAll('[data-fleet-dispatch]')) {
+      btn.onclick = () => ui.handlers.onDispatchFrigate?.(btn.dataset.fleetDispatch, btn.dataset.fleetSystem);
+    }
+    for (const btn of fleetPane.querySelectorAll('[data-fleet-claim]')) {
+      btn.onclick = () => ui.handlers.onClaimFrigate?.(btn.dataset.fleetClaim);
+    }
+  };
   const bindCyberButtons = () => {
     if (!cyberPane) return;
     for (const btn of cyberPane.querySelectorAll('[data-cyber-craft]')) {
@@ -360,9 +458,13 @@ export function renderPilot(ui, pack, prog) {
     ui._pilotStatsOpen = view === 'stats';
     ui._pilotCyberOpen = view === 'cyber';
     ui._pilotRelicsOpen = view === 'relics';
+    ui._pilotMasteryOpen = view === 'mastery';
+    ui._pilotFleetOpen = view === 'fleet';
     sheet.hidden = view !== 'stats';
     if (cyberPane) cyberPane.hidden = view !== 'cyber';
     if (relicPane) relicPane.hidden = view !== 'relics';
+    if (masteryPane) masteryPane.hidden = view !== 'mastery';
+    if (fleetPane) fleetPane.hidden = view !== 'fleet';
     const showTree = view === 'tree';
     grid.hidden = ui.$('skillInspector').hidden = ui.$('pilotBranches').hidden = !showTree;
     switcher.textContent = view === 'stats' ? 'Skill tree' : 'Full stats';
@@ -377,6 +479,17 @@ export function renderPilot(ui, pack, prog) {
       relicSwitcher.textContent = view === 'relics' ? 'Skill tree' : (n ? `Relics (${n}/${RELIC_SLOTS.length})` : 'Relics');
       relicSwitcher.setAttribute('aria-expanded', String(view === 'relics'));
     }
+    if (masterySwitcher) {
+      const mp = computeMasteryProgress(codex);
+      masterySwitcher.textContent = view === 'mastery' ? 'Skill tree' : (mp.tokens > 0 ? `Mastery (${mp.tokens})` : `Mastery · R${mp.rank}`);
+      masterySwitcher.setAttribute('aria-expanded', String(view === 'mastery'));
+    }
+    if (fleetSwitcher) {
+      const fl = readFleet(codex.fleet);
+      const ready = fl.active.filter((e) => e.elapsed >= e.duration).length;
+      fleetSwitcher.textContent = view === 'fleet' ? 'Skill tree' : (ready > 0 ? `Fleet (${ready} ready)` : `Fleet (${fl.owned.length}/${FRIGATE_ROSTER.length})`);
+      fleetSwitcher.setAttribute('aria-expanded', String(view === 'fleet'));
+    }
     if (view === 'stats') sheet.innerHTML = statSheet(pack, stats, prog);
     if (view === 'cyber' && cyberPane) {
       cyberPane.innerHTML = cyberwareBayHtml(pack);
@@ -386,12 +499,28 @@ export function renderPilot(ui, pack, prog) {
       relicPane.innerHTML = relicsBayHtml(pack);
       bindRelicButtons();
     }
+    if (view === 'mastery' && masteryPane) {
+      masteryPane.innerHTML = masteryBayHtml();
+      bindMasteryButtons();
+    }
+    if (view === 'fleet' && fleetPane) {
+      fleetPane.innerHTML = fleetBayHtml();
+      bindFleetButtons();
+    }
     ui._syncHubBodyFade();
   };
   switcher.onclick = () => setBoardView(ui._pilotStatsOpen ? 'tree' : 'stats');
   if (cyberSwitcher) cyberSwitcher.onclick = () => setBoardView(ui._pilotCyberOpen ? 'tree' : 'cyber');
   if (relicSwitcher) relicSwitcher.onclick = () => setBoardView(ui._pilotRelicsOpen ? 'tree' : 'relics');
-  setBoardView(ui._pilotRelicsOpen ? 'relics' : ui._pilotCyberOpen ? 'cyber' : ui._pilotStatsOpen ? 'stats' : 'tree');
+  if (masterySwitcher) masterySwitcher.onclick = () => setBoardView(ui._pilotMasteryOpen ? 'tree' : 'mastery');
+  if (fleetSwitcher) fleetSwitcher.onclick = () => setBoardView(ui._pilotFleetOpen ? 'tree' : 'fleet');
+  setBoardView(
+    ui._pilotFleetOpen ? 'fleet'
+      : ui._pilotMasteryOpen ? 'mastery'
+        : ui._pilotRelicsOpen ? 'relics'
+          : ui._pilotCyberOpen ? 'cyber'
+            : ui._pilotStatsOpen ? 'stats' : 'tree',
+  );
   ui.stepPilot = (current, dx, dy) => stepPilot(ui, grid, current, dx, dy);
 
   ui.$('pilotLevel').textContent = String(prog.level).padStart(2, '0');

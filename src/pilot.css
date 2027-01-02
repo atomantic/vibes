@@ -496,3 +496,24 @@ body:is(.photo-mode,.cinema,.title-open) #pilotGain,
 }
 .cb-card.installed { border-color: var(--path, #e066ff); background: color-mix(in srgb, var(--path, #e066ff) 14%, rgba(22, 14, 34, 0.88)); }
 .cb-downside { margin: 0; font-size: 11px; color: #ff8c9e; opacity: 0.92; }
+.mastery-bay, .fleet-bay { display: flex; flex-direction: column; gap: 12px; }
+.mastery-head, .fleet-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.mastery-head b, .fleet-head b { font-size: 14px; letter-spacing: 0.06em; color: #ffe488; text-transform: uppercase; }
+.mastery-head span, .fleet-head span { font: 600 11px/1.2 var(--font-mono); color: #7ef6ff; }
+.mastery-grid, .fleet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.mastery-card, .fleet-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-left: 3px solid var(--path, #7ef6ff);
+  background: rgba(20, 14, 36, 0.84);
+}
+.mastery-card strong, .fleet-card strong { font-size: 13px; color: #fff; }
+.mastery-card small, .fleet-card small { font-size: 11px; color: rgba(235, 228, 255, 0.78); line-height: 1.35; }
+.mastery-capstones { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.mastery-cap {
+  padding: 9px 10px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 12, 28, 0.74); opacity: 0.6;
+}
+.mastery-cap.unlocked { opacity: 1; border-color: var(--path, #ffe488); background: color-mix(in srgb, var(--path, #ffe488) 12%, rgba(16, 12, 28, 0.88)); }
+.fleet-class { font: 800 10.5px/1 var(--font-mono); padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); color: var(--path, #7ef6ff); }
+.fleet-bar { height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.fleet-bar i { display: block; height: 100%; background: var(--path, #7ef6ff); }

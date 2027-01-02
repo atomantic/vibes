@@ -3281,6 +3281,19 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           codex.choirVaults.size === ctx.choirVaults.vaults.length && codex.milestones.has('vaultMaster'),
           `unsealed=${codex.choirVaults.size}`);
       }
+      if (ctx.crucibleArena?.obeliskPos && ctx.crucibleRunner) {
+        const ob = ctx.crucibleArena.obeliskPos;
+        const standX = ob.x + 4.4;
+        const standZ = ob.z + 4.4;
+        const standY = ctx.groundHeight ? ctx.groundHeight(standX, standZ) : 0;
+        controls.teleport(new THREE.Vector3(standX, standY, standZ), Math.atan2(standX - ob.x, standZ - ob.z), 0.14);
+        simStep(0.05);
+        await interactWith('crucibleObelisk', {
+          verify: () => ctx.crucibleRunner.active || 'Crucible Obelisk did not start Wave 1',
+        });
+        ctx.crucibleRunner.extract();
+        simStep(0.05);
+      }
       if (ctx.biomes?.wreckSalvagePos) {
         const wreck = ctx.biomes.wreck;
         const approach = (x, z, pitch) => {
@@ -3458,6 +3471,8 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
       { expectZone: 'medbay', tol: 0.35 },
     );
     await interactWith('medBioscan', { verify: () => life.bioscanTimer > 0 || 'bioscan did not trigger' });
+    await walkRoute('Walk: Medbay -> Combat Stim Synthesizer', [[8.9, 2.55]], { expectZone: 'medbay', tol: 0.45 });
+    await interactWith('medStimDispenser', { verify: () => (gear?.medStimTimer || 0) > 0 || 'medbay combat stim did not activate' });
 
     // Medbay -> Main Spine (Aft) -> Main Spine (Forward)
     await walkRoute(
@@ -3561,6 +3576,12 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
 
     await walkRoute('Walk: Bridge -> Astrogation Table', [[22.4, -1.1], [23.4, -1.2]], { expectZone: 'bridge' });
     await interactWith('astrogation');
+    await walkRoute('Walk: Bridge -> Fleet Command Console', [[21.1, -1.1], [21.1, 0], [21.4, 1.6]], { expectZone: 'bridge', tol: 0.45 });
+    await interactWith('bridgeFleet', { verify: () => (!ui.panel.hidden && codex.logs.has('fleetCommand')) || 'bridge fleet console did not open' });
+    ui.togglePanel(false);
+    ui._pilotFleetOpen = false;
+    simStep(0.05);
+    await walkRoute('Walk: Fleet Command Console -> Bridge Door', [[21.1, 0]], { expectZone: 'bridge', tol: 0.45 });
 
     // Bridge -> Main Spine (Fore & Aft) -> L-Shaped Stairwell DOWN to Deck 02!
     await walkRoute(
@@ -3597,6 +3618,11 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
       [[15.9, -2.0], [15.9, 0], [9.7, 0], [9.7, -2.2]],
       { expectZone: 'cargoHold' },
     );
+    await walkRoute('Walk: Cargo Hold -> Fleet Manifest Console', [[8.6, -2.3]], { expectZone: 'cargoHold', tol: 0.5 });
+    await interactWith('cargoFleetManifest', { verify: () => !ui.panel.hidden || 'cargo manifest console did not open' });
+    ui.togglePanel(false);
+    ui._pilotFleetOpen = false;
+    simStep(0.05);
 
     // Cargo Hold -> Lower Spine -> Life Support & EVA Bay
     await walkRoute(
@@ -4687,12 +4713,13 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         'skyRail-rail-canyon-start', 'skyRail-rail-canyon-end',
         'skyIsland-aether-solar', 'skyIsland-aether-cryo', 'skyIsland-aether-zenith',
         'choirVault-vault-embers', 'choirVault-vault-frost', 'choirVault-vault-echoes',
+        'crucibleObelisk',
       ],
       campaign: [
         'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',
-        'medBioscan', 'assayArch', 'labSynth',
+        'medBioscan', 'medStimDispenser', 'assayArch', 'labSynth',
         'log-cabin1', 'log-cabin2', 'log-cabin3', 'log-cabin4',
-        'commandChair', 'bridgeMood', 'astrogation', 'hydroMist', 'evaHatch',
+        'commandChair', 'bridgeMood', 'bridgeFleet', 'astrogation', 'hydroMist', 'cargoFleetManifest', 'evaHatch',
         ...(eva?.nodes?.map((node) => `hullNode:${node.id}`) || []),
         ...(eva?.pods?.map((pod) => `evaPod:${pod.id}`) || []),
         'evaReturn', 'signalBell', 'driveCoreConsole',

@@ -17,6 +17,8 @@ export const TROPHY_SPECS = [
   { id: 'glimmerBond', name: 'Glimmer Crest', color: 0xffd25e, check: (c) => Boolean(c.companion?.bonded) || c.milestones.has('glimmerBond') },
   { id: 'colossus', name: 'Titan Crest', color: 0xff5c72, check: (c) => (c.colossusKills || 0) > 0 || c.milestones.has('colossusSlayer') },
   { id: 'dreadnought', name: 'Dreadnought Core', color: 0x6ef3ff, check: (c) => (c.dreadnoughts?.size || 0) > 0 || c.milestones.has('dreadnoughtSlayer') },
+  { id: 'crucible', name: 'Crucible Crown', color: 0xff9a42, check: (c) => (c.crucible?.bestWave || 0) >= 3 || c.milestones.has('crucibleChampion') },
+  { id: 'fleet', name: 'Admiral Astrolabe', color: 0x6ff0b4, check: (c) => (c.fleet?.completedCount || 0) >= 3 || c.milestones.has('fleetAdmiral') },
   { id: 'finale', name: 'Harmonic Dawn', color: 0x7fe3c8, check: (c) => Boolean(c.finaleCompleted) },
   { id: 'arcade', name: 'Sky Run Crest', color: 0xffdf7a, check: (c) => c.milestones.has('arcade') },
 ];
@@ -118,6 +120,23 @@ function makeRelicMesh(id, colorHex) {
     prowR.position.set(0.075, 0, 0.02);
     const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 0), wireMat);
     g.add(spine, prowL, prowR, dome);
+  } else if (id === 'crucible') {
+    const obelisk = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), mat);
+    obelisk.scale.set(0.85, 1.5, 0.85);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.015, 6, 8), mat);
+    halo.rotation.x = Math.PI / 2;
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.011, 6, 6), wireMat);
+    crown.position.y = 0.09;
+    crown.rotation.x = Math.PI / 2;
+    g.add(obelisk, halo, crown);
+  } else if (id === 'fleet') {
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), mat);
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.013, 6, 20), mat);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.011, 6, 18), wireMat);
+    ring2.rotation.set(Math.PI / 3, Math.PI / 4, 0);
+    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.01, 6, 16), wireMat);
+    ring3.rotation.set(-Math.PI / 3, -Math.PI / 4, 0);
+    g.add(core, ring1, ring2, ring3);
   } else if (id === 'finale') {
     const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 1), mat);
     const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.014, 6, 20), mat);
@@ -174,7 +193,7 @@ export class TrophyPedestal {
       const rear = i >= rowSize;
       const col = rear ? i - rowSize : i;
       const colsInRow = rear ? Math.max(1, TROPHY_SPECS.length - rowSize) : rowSize;
-      const span = 2.08;
+      const span = 2.16;
       const lx = colsInRow <= 1 ? 0 : -span * 0.5 + (col / (colsInRow - 1)) * span;
       const lz = rear ? 0.18 : -0.18;
       const baseY = rear ? 1.165 : 1.045;

@@ -2433,6 +2433,46 @@ function blasterCue(c) {
       }
       addNoiseSnap(c, { len: .25, gain: .64, drive: 3, color: 'white', f0: 6200, f1: 920, q: 1.6, attack: .001 });
       break;
+    case 'kestrel':
+      // 3-round kinetic burst rifle: snappy crisp metallic bolt crack + short recoil thump.
+      addSubKick(c, { len: .17, gain: .36, f0: 156, f1: 44, drive: 3 });
+      addBend(c, { len: .14, bend: .019, gain: .26, from: 3120, via: 820, to: 185 });
+      addNoiseSnap(c, { len: .15, gain: .58, color: 'white', f0: 5400, f1: 1100, q: 1.15, drive: 2, attack: .001 });
+      addBend(c, { at: .048, len: .11, bend: .018, gain: .18, from: 2680, via: 740, to: 190 });
+      break;
+    case 'helion':
+      // Heavy solar plasma cannon: booming low thermal thud + sizzling radiant corona hiss.
+      addSubKick(c, { len: .44, gain: .54, f0: 128, f1: 28, drive: 4 });
+      addFmPlasma(c, { len: .34, gain: .28, carF0: 940, carF1: 165, modF0: 360, modF1: 68, modDepth: 420, filtF0: 3800, filtF1: 420, filtQ: 1.7, drive: 4 });
+      addNoiseSnap(c, { at: .012, len: .48, gain: .66, color: 'pink', f0: 2900, f1: 310, q: 1.2, drive: 3, attack: .01 });
+      break;
+    case 'vortex':
+      // Graviton singularity launcher: inverted suction pitch-bend + deep harmonic implosion.
+      addSubKick(c, { len: .46, gain: .48, f0: 92, f1: 26, drive: 3 });
+      addBend(c, { len: .32, bend: .09, gain: .26, from: 220, via: 640, to: 128, type: 'triangle' });
+      for (const side of [-1, 1]) {
+        const grav = panEmitter(c, side * .58);
+        addBend(grav, { at: .015, len: .36, bend: .075, gain: .14, from: 980 + side * 140, via: 410, to: 165, type: 'sine' });
+      }
+      addNoiseSnap(c, { len: .34, gain: .46, color: 'pink', f0: 780, f1: 2400, q: 2.1, attack: .022 });
+      break;
+    case 'glacier':
+      // Cryo crystalline shatter-lance: icy high bell overtones + pressurized frost-vent snap.
+      addSubKick(c, { len: .24, gain: .34, f0: 148, f1: 42, drive: 2 });
+      addBend(c, { len: .28, bend: .035, gain: .22, from: 3680, via: 2420, to: 1840, type: 'sine' });
+      addBend(c, { at: .01, len: .32, bend: .042, gain: .16, from: 4920, via: 3340, to: 2260, type: 'triangle' });
+      addNoiseSnap(c, { len: .26, gain: .56, color: 'white', f0: 6800, f1: 1900, type: 'highpass', q: 1.1, attack: .002 });
+      break;
+    case 'eclipse':
+      // Mythic Void-Solar rail-repeater: dark sub-void phase tear + twin golden harmonic chimes.
+      addSubKick(c, { len: .36, gain: .5, f0: 112, f1: 24, drive: 4 });
+      addFmPlasma(c, { len: .29, gain: .26, carF0: 1320, carF1: 190, modF0: 540, modF1: 88, modDepth: 480, filtF0: 4400, filtF1: 480, filtQ: 2.1, drive: 4 });
+      for (const side of [-1, 1]) {
+        const limb = panEmitter(c, side * .55);
+        addBend(limb, { at: .01, len: .38, bend: .06, gain: .14, from: 2180 + side * 320, via: 1420, to: 880, type: 'sine' });
+      }
+      addNoiseSnap(c, { len: .24, gain: .54, color: 'white', f0: 5900, f1: 720, q: 1.5, drive: 3, attack: .002 });
+      break;
     default:
       // Rook pulse carbine and legacy rover emitter.
       addSubKick(c, { len: .26, gain: .395, f0: 136, f1: 34, drive: 3 });
@@ -3512,6 +3552,108 @@ const FRONTIER_CUES = {
       [0.18, 0.38, 0.22, 783.99, 1174.66, 'sine'],
     ],
     hiss: [[0, 0.22, 0.24, 2400, 1200, 'bandpass', 2.2]],
+  },
+  styleRankUp: {
+    tones: [
+      [0, 0.12, 0.22, 523.25, 659.25, 'triangle'],
+      [0.06, 0.22, 0.24, 659.25, 783.99, 'sine'],
+      [0.12, 0.28, 0.18, 1046.5, 1318.5, 'sine'],
+    ],
+  },
+  styleMax: {
+    tones: [
+      [0, 0.16, 0.26, 261.63, 523.25, 'triangle'],
+      [0.05, 0.24, 0.24, 659.25, 783.99, 'sine'],
+      [0.11, 0.34, 0.26, 1046.5, 1567.98, 'sine'],
+      [0.18, 0.44, 0.22, 1318.5, 2093.0, 'sine'],
+    ],
+    hiss: [[0.04, 0.28, 0.18, 2200, 5200, 'bandpass', 2.6]],
+  },
+  lastStandEnter: {
+    tones: [
+      [0, 0.56, 0.42, 130.81, 49.0, 'sawtooth'],
+      [0.04, 0.48, 0.32, 220.0, 98.0, 'triangle'],
+    ],
+    hiss: [[0, 0.45, 0.3, 1800, 260, 'lowpass', 1.4]],
+  },
+  lastStandBeat: {
+    tones: [
+      [0, 0.14, 0.36, 78.0, 44.0, 'sine'],
+      [0.13, 0.16, 0.26, 68.0, 38.0, 'sine'],
+    ],
+  },
+  secondWind: {
+    tones: [
+      [0, 0.22, 0.36, 146.83, 293.66, 'sawtooth'],
+      [0.05, 0.3, 0.3, 440.0, 587.33, 'triangle'],
+      [0.12, 0.42, 0.28, 587.33, 880.0, 'sine'],
+      [0.2, 0.52, 0.26, 880.0, 1174.66, 'sine'],
+    ],
+    hiss: [[0, 0.34, 0.26, 900, 4200, 'bandpass', 1.8]],
+  },
+  crucibleHorn: {
+    tones: [
+      [0, 0.85, 0.38, 82.41, 73.42, 'sawtooth'],
+      [0.06, 0.78, 0.3, 164.81, 146.83, 'triangle'],
+      [0.14, 0.68, 0.22, 246.94, 220.0, 'sine'],
+    ],
+    hiss: [[0.04, 0.52, 0.2, 620, 1900, 'bandpass', 2.0]],
+  },
+  crucibleWaveClear: {
+    tones: [
+      [0, 0.16, 0.24, 392.0, 523.25, 'triangle'],
+      [0.09, 0.22, 0.24, 523.25, 659.25, 'sine'],
+      [0.18, 0.36, 0.22, 659.25, 783.99, 'sine'],
+    ],
+  },
+  crucibleAugment: {
+    tones: [
+      [0, 0.14, 0.22, 440.0, 659.25, 'triangle'],
+      [0.07, 0.26, 0.22, 659.25, 987.77, 'sine'],
+    ],
+    hiss: [[0, 0.18, 0.16, 1800, 4400, 'bandpass', 2.4]],
+  },
+  crucibleVictory: {
+    tones: [
+      [0, 0.24, 0.28, 261.63, 392.0, 'triangle'],
+      [0.1, 0.32, 0.28, 392.0, 523.25, 'sine'],
+      [0.2, 0.42, 0.26, 523.25, 783.99, 'sine'],
+      [0.32, 0.58, 0.24, 783.99, 1046.5, 'sine'],
+    ],
+  },
+  fleetDispatch: {
+    tones: [
+      [0, 0.28, 0.26, 196.0, 392.0, 'triangle'],
+      [0.1, 0.36, 0.22, 392.0, 587.33, 'sine'],
+    ],
+    hiss: [[0.04, 0.32, 0.24, 700, 3200, 'bandpass', 1.6]],
+  },
+  fleetComplete: {
+    tones: [
+      [0, 0.16, 0.22, 523.25, 659.25, 'sine'],
+      [0.09, 0.2, 0.22, 659.25, 783.99, 'sine'],
+      [0.18, 0.34, 0.24, 783.99, 1046.5, 'triangle'],
+    ],
+  },
+  masteryLevelUp: {
+    tones: [
+      [0, 0.2, 0.28, 293.66, 440.0, 'triangle'],
+      [0.08, 0.28, 0.26, 440.0, 659.25, 'sine'],
+      [0.16, 0.44, 0.26, 659.25, 880.0, 'sine'],
+      [0.26, 0.54, 0.22, 880.0, 1318.5, 'sine'],
+    ],
+  },
+  wheelOpen: {
+    tones: [
+      [0, 0.12, 0.18, 320.0, 540.0, 'sine'],
+    ],
+    hiss: [[0, 0.1, 0.12, 1600, 3200, 'bandpass', 2.4]],
+  },
+  wheelSelect: {
+    tones: [
+      [0, 0.08, 0.2, 580.0, 880.0, 'triangle'],
+      [0.04, 0.12, 0.16, 880.0, 1174.66, 'sine'],
+    ],
   },
 };
 

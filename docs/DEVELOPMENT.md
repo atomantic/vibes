@@ -214,6 +214,12 @@ src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live g
 src/cyberware.js  Cyberpunk-inspired 5-slot Exo-Suit Cyberware Implant Bay (Neural, Subdermal, Legs, Tactical Optics & Cyber-Arms)
 src/relics.js     Borderlands 4-inspired 9 Exo-Suit Harmonic Aspect Relics across 3 slots (Core, Conduit, Crown) with 2pc/3pc Set Bonuses
 src/contraband.js  Procedural Weapon Anointment Forge, 6 Black-Market Contraband Overclocks & System-Driven Orbital Trade Exchange
+src/combatFlow.js  Borderlands 4 / DMC-inspired Combat Style Rank Engine (D–SSS) & Second Wind / Last Stand state machine
+src/crucible.js   First-Choir Crucible endless roguelike wave gauntlet state machine with 12 stackable mid-run Augments
+src/crucibleProps.js  3D sunken circular First-Choir Crucible Arena in Serath's Southern Basin (0 dynamic lights, launch pads, wave halo)
+src/mastery.js    Borderlands Guardian Rank-inspired infinite post-cap Apex Mastery stats & 3 Capstone Perks
+src/fleetCommand.js  No Man's Sky-inspired Shearwater Capital Fleet Command with 4 recruitable Escort Frigates & deep-space expeditions
+src/quickWheel.js  Cyberpunk 2077-inspired 8-slice Tactical Quick-Wheel with live slow-mo switching
 src/loadouts.js   Borderlands 4 / Cyberpunk-inspired 3-slot Exo-Suit Loadout Presets (atomic snapshot/swap for Frame, Mod, Ordnance, Action Skill, PIP-1 & Cyberware)
 src/exocraftMods.js  No Man's Sky-inspired craftable Exocraft Tech Module Bay for Rover & Zephyr-9 Hover Speeder
 src/ordnance.js   Borderlands 4-inspired rechargeable Tactical Ordnance Arsenal (Frag, Solar MIRV, Cryo Stasis Dome & Void Seeker Swarm)

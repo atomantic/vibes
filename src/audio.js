@@ -1466,6 +1466,7 @@ export class Sound {
       zone = 'bay', camera, rover, speeder = null, shuttle, spaceMix = 0, coreMode = 'CRUISE',
       aboard = false, evaThrust = 0, crystal = null, paused = false,
       combat = 0, boss = false, bossPhase = 0, overclock = 0, flow = 0, reflex = 0, stormIntensity = 0, sheltered = false,
+      styleRank = 0, lastStand = 0,
       maxRetiringSkyVoices,
     } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
@@ -1708,30 +1709,34 @@ export class Sound {
         const bPhase = isBoss ? clamp(bossPhase || 1, 1, 3) : 0;
         const ocBoost = clamp(overclock || 0, 0, 1);
         const flowBoost = clamp((flow || 0) / 5, 0, 1);
-        const energy = clamp(cLevel + ocBoost * 0.25 + flowBoost * 0.2 + (bPhase >= 2 ? 0.2 : 0), 0, 1.35);
-        const target = cLevel > 0.04 ? Math.min(0.18, cLevel * (isBoss ? 0.135 : 0.088) * (1 + ocBoost * 0.22 + (bPhase >= 3 ? 0.18 : 0))) * musicDuck : 0;
+        const styleBoost = clamp((styleRank || 0) / 6, 0, 1);
+        const energy = clamp(cLevel + ocBoost * 0.25 + flowBoost * 0.2 + styleBoost * 0.24 + (bPhase >= 2 ? 0.2 : 0), 0, 1.5);
+        const target = cLevel > 0.04 ? Math.min(0.19, cLevel * (isBoss ? 0.135 : 0.088) * (1 + ocBoost * 0.22 + styleBoost * 0.16 + (bPhase >= 3 ? 0.18 : 0))) * musicDuck : 0;
         const v = this._driveVoice(COMBAT_VOICE, target, now);
         if (v) {
           const stepInterval = isBoss
-            ? Math.max(0.72, 1.4 - (bPhase - 1) * 0.26 - ocBoost * 0.14)
-            : Math.max(0.95, 2.1 - flowBoost * 0.55 - ocBoost * 0.3);
+            ? Math.max(0.56, 1.4 - (bPhase - 1) * 0.26 - ocBoost * 0.14 - styleBoost * 0.18)
+            : Math.max(0.68, 2.1 - flowBoost * 0.55 - ocBoost * 0.3 - styleBoost * 0.42);
           if (now >= this._combatNextAt) {
             this._combatNextAt = now + stepInterval;
             const roots = isBoss
               ? (bPhase >= 3 ? [65.41, 73.42, 82.41, 61.74] : [61.74, 65.41, 73.42, 55.0])
-              : [55.0, 65.41, 49.0, 55.0];
+              : styleRank >= 4
+                ? [55.0, 65.41, 73.42, 82.41]
+                : [55.0, 65.41, 49.0, 55.0];
             const root = roots[this._combatStep % roots.length];
+            const arpMul = styleRank >= 5 ? [2.0, 2.5, 3.0, 4.0][this._combatStep % 4] : (styleRank >= 3 ? [2.0, 2.5, 3.0, 2.5][this._combatStep % 4] : (isBoss ? (bPhase >= 2 ? 3.5 : 3.0) : 2.0 + flowBoost * 0.5));
             this._combatStep = (this._combatStep + 1) % roots.length;
             setVoiceParam(v, v.oscs[0].frequency, root, now, 0.12);
-            setVoiceParam(v, v.oscs[1].frequency, root * (ocBoost > 0.2 ? 2.0 : 1.5), now, 0.12);
-            setVoiceParam(v, v.oscs[2].frequency, root * (isBoss ? (bPhase >= 2 ? 3.5 : 3.0) : 2.0 + flowBoost * 0.5), now, 0.12);
+            setVoiceParam(v, v.oscs[1].frequency, root * (ocBoost > 0.2 || styleRank >= 4 ? 2.0 : 1.5), now, 0.12);
+            setVoiceParam(v, v.oscs[2].frequency, root * arpMul, now, 0.10);
           }
           const rf = clamp(reflex, 0, 1);
           setVoiceParam(v, v.filter.frequency, ((isBoss ? 480 : 290) + energy * (isBoss ? 290 : 185)) * (1 - rf * 0.55), now, 0.14);
           if (v.lfo) {
-            setVoiceParam(v, v.lfo.frequency, ((isBoss ? 3.2 + bPhase * 0.8 : 2.2 + flowBoost * 1.6) + ocBoost * 1.8) * (1 - rf * 0.45), now, 0.14);
+            setVoiceParam(v, v.lfo.frequency, ((isBoss ? 3.2 + bPhase * 0.8 : 2.2 + flowBoost * 1.6 + styleBoost * 2.2) + ocBoost * 1.8) * (1 - rf * 0.45), now, 0.14);
           }
-          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss, bossPhase: bPhase, overclock: ocBoost, flow: flow || 0, reflex: rf };
+          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss, bossPhase: bPhase, overclock: ocBoost, flow: flow || 0, styleRank: styleRank || 0, reflex: rf };
         } else {
           this.combatHum = null;
         }
@@ -1784,9 +1789,9 @@ export class Sound {
       }
     }
 
-    // Cyberpunk Time-Dilation master low-pass muffle during Sandevistan / Kerenzikov reflex slow-mo
+    // Cyberpunk Time-Dilation / Last Stand master low-pass muffle
     if (this._dilationFilter) {
-      const rf = isPaused ? 0 : clamp(reflex || 0, 0, 1);
+      const rf = isPaused ? 0 : clamp(Math.max(reflex || 0, (lastStand || 0) * 0.92), 0, 1);
       const targetHz = rf > 0.02 ? Math.round(22000 * Math.pow(950 / 22000, rf)) : 22000;
       this.dilationHz = targetHz;
       this._setTarget(this._dilationFilter.frequency, targetHz, now, rf > 0.02 ? 0.08 : 0.14);
