@@ -240,8 +240,11 @@ export function flyFrontier() {
     }
 
     // Starship Tech Bay UI: craft & auto-fit Aegis Reactive Core and verify live shield boost
-    a.pack.add('quartz', 40);
-    a.pack.add('core', 4);
+    a.pack.add('quartz', 80);
+    a.pack.add('beryl', 80);
+    a.pack.add('ferrite', 80);
+    a.pack.add('sungold', 80);
+    a.pack.add('core', 6);
     ui.togglePanel(true);
     ui.setHubTab('starship');
     const shieldBefore = spaceCombat.maxShield;
@@ -249,14 +252,31 @@ export function flyFrontier() {
     document.querySelector('#shipModsGrid [data-ship-mod-craft="aegis_core"]')?.click();
     check(
       'Starship Tech Bay crafts and auto-fits Aegis Reactive Core with live shield boost',
-      modCards === 6
+      modCards === 8
         && codex.shipArmory.mods.includes('aegis_core')
         && codex.shipArmory.equipped.includes('aegis_core')
         && spaceCombat.maxShield > shieldBefore
         && byId('shipModsCount')?.textContent === '1 / 2 FITTED',
       JSON.stringify({ modCards, shipArmory: codex.shipArmory, shieldBefore, maxShield: spaceCombat.maxShield }),
     );
+    // Stellar Vanguard Cyberware Bay UI: craft & auto-install Fortified Thruster Ankles & Netrunner RAM Array
+    ui.setHubTab('skills');
+    byId('pilotCyberSwitch')?.click();
+    const cwCards = document.querySelectorAll('#pilotCyberware .cw-card').length;
+    document.querySelector('#pilotCyberware [data-cyber-craft="fortified_ankles"]')?.click();
+    document.querySelector('#pilotCyberware [data-cyber-craft="ram_overclock"]')?.click();
+    const cyberOk = cwCards === 6
+      && codex.cyberware.equipped.legs === 'fortified_ankles'
+      && codex.cyberware.equipped.neural === 'ram_overclock'
+      && controls.cyberDoubleJump === true
+      && a.breachDeck.maxRam === 140;
+    byId('pilotCyberSwitch')?.click();
     ui.togglePanel(false);
+    check(
+      'Stellar Vanguard Cyberware Bay crafts & installs implants with live Double-Jump and 140 RAM',
+      cyberOk,
+      JSON.stringify({ cwCards, cyberware: codex.cyberware, dblJump: controls.cyberDoubleJump, maxRam: a.breachDeck.maxRam }),
+    );
 
     // High-conflict Deep Space sector: Galactic Signals, Slipstream Rings, and Shielded Sector Frigate
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyY', bubbles: true, cancelable: true }));
@@ -389,6 +409,28 @@ export function flyFrontier() {
     wm?.setMode('overwatch');
 
     check('Starship Harmonic EMP Nova strips live Sector Frigate shields in Cinder Verge deep space', empFired);
+
+    // Stellar Vanguard Deep-Space Anomaly (Cinder Verge Derelict Freighter) + 8th Trophy Relic + uSingularity shader + Mythic Frames
+    const anomalyObj = deepSpace.anomaly;
+    const hadAnomalyPods = Boolean(anomalyObj?.active && anomalyObj.kind === 'freighter' && anomalyObj.pods.length === 3);
+    if (anomalyObj?.pods?.length) {
+      for (const pod of anomalyObj.pods) {
+        if (pod.alive) spaceMiner._hitFreighterPod(anomalyObj, pod, 10);
+      }
+    }
+    const anomalyLogged = codex.anomalies.has('cinder-verge');
+    const astralRelicLit = Boolean(a.trophies?.slots?.some((s) => s.id === 'anomaly' && s.unlocked));
+    const hasSingularityUniform = 'uSingularity' in a.post.uniforms;
+    tap(12);
+    document.querySelector('#packBody [data-pack-tab="armory"]')?.click();
+    const mythicSolaris = Boolean(document.querySelector('#packBody [data-frame-id="solaris"]'));
+    const mythicTempest = Boolean(document.querySelector('#packBody [data-frame-id="tempest"]'));
+    tap(1);
+    check(
+      'Stellar Vanguard wires Deep-Space Derelict Freighter anomaly, 8th Astral Spire Relic, Mythic Solaris/Tempest frames & uSingularity shader',
+      hadAnomalyPods && anomalyLogged && astralRelicLit && hasSingularityUniform && mythicSolaris && mythicTempest,
+      JSON.stringify({ hadAnomalyPods, anomalyLogged, astralRelicLit, hasSingularityUniform, mythicSolaris, mythicTempest }),
+    );
 
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {

@@ -20,6 +20,12 @@ const NODE_SPECS = [
   { id: 'aft', name: 'Engineering Block', from: [-21.5, 2, 40], dir: [0, 0, -1] },
 ];
 
+export const EVA_POD_SPECS = [
+  { id: 'eva-dorsal', name: 'Dorsal Salvage Capsule', local: [10, 14.8, 4.5], reward: { sungold: 8, beryl: 10 } },
+  { id: 'eva-port', name: 'Port Telemetry Cache', local: [-4, 3.2, -13.8], reward: { sungold: 6, core: 1 } },
+  { id: 'eva-keel', name: 'Ventral Cargo Pod', local: [5, -10.4, 9.6], reward: { beryl: 8, quartz: 12 } },
+];
+
 // The ship as two boxes, the hull and the flight deck on its starboard side, and
 // points in the open all round them, for finding a way from one side to another.
 const HULL = [
@@ -157,6 +163,34 @@ export class EvaSystem {
       return HULL.every((box) => misses(a, b, box));
     });
 
+    // --- drifting orbital salvage pods outside the hull (within tether reach)
+    this.pods = [];
+    const podCoreGeo = new THREE.OctahedronGeometry(0.56, 0);
+    const podHaloGeo = new THREE.TorusGeometry(0.95, 0.045, 6, 22);
+    const podCoreMat = new THREE.MeshBasicMaterial({ color: 0xffd266, fog: false });
+    const podHaloMat = new THREE.MeshBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.78, fog: false });
+    for (const spec of EVA_POD_SPECS) {
+      const podGroup = new THREE.Group();
+      podGroup.position.set(...spec.local);
+      const core = new THREE.Mesh(podCoreGeo, podCoreMat);
+      const halo = new THREE.Mesh(podHaloGeo, podHaloMat);
+      core.layers.set(1);
+      halo.layers.set(1);
+      podGroup.add(core, halo);
+      group.add(podGroup);
+      this.pods.push({
+        id: spec.id,
+        name: spec.name,
+        reward: spec.reward,
+        group: podGroup,
+        core,
+        halo,
+        baseY: spec.local[1],
+        world: new THREE.Vector3(...spec.local).add(this.origin),
+        collected: false,
+      });
+    }
+
     // --- tether: a sagging line from the airlock to the suit
     const SEG = 20;
     this._tetherPos = new Float32Array((SEG + 1) * 3);
@@ -187,6 +221,23 @@ export class EvaSystem {
       n.done = ids.has(n.id);
       n.ringMat.color.setHex(n.done ? 0x7fffe0 : 0xffc864);
     }
+  }
+
+  setPodsCollected(ids) {
+    for (const p of this.pods) {
+      p.collected = Boolean(ids?.has?.(p.id));
+      p.group.visible = !p.collected;
+    }
+  }
+
+  nearestOpenPod(pos) {
+    let best = null;
+    for (const p of this.pods) {
+      if (p.collected) continue;
+      const d = p.world.distanceTo(pos);
+      if (!best || d < best.dist) best = { pod: p, dist: d };
+    }
+    return best;
   }
 
   nearestOpenNode(pos) {
@@ -274,6 +325,15 @@ export class EvaSystem {
       const s = n.done ? 1 : 1 + 0.16 * Math.sin(t * 3.2 + n.world.x);
       n.ring.scale.setScalar(s);
       n.ring.rotation.z = t * (n.done ? 0.3 : 1.1);
+    }
+    for (let i = 0; i < this.pods.length; i++) {
+      const p = this.pods[i];
+      if (p.collected) continue;
+      p.core.rotation.y = t * 1.1 + i;
+      p.core.rotation.x = t * 0.65;
+      p.halo.rotation.x = t * 1.3 + i * 0.7;
+      p.halo.rotation.y = t * 0.9;
+      p.group.position.y = p.baseY + Math.sin(t * 1.6 + i * 2.1) * 0.24;
     }
     if (!active) return;
     // clip the line to the suit's waist so it trails behind and below the view

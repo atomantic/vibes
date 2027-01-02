@@ -5,6 +5,11 @@ import {
   suitVitals, suitSystems, computeSkillMods,
 } from './skills.js';
 import { baseDamage, equippedFrame } from './armory.js';
+import {
+  CYBERWARE_SLOTS, CYBERWARE_IMPLANTS, computeCyberwareMods,
+  cyberwareOwned, craftCyberwareBlocked, equippedCyberwareIds,
+} from './cyberware.js';
+import { ITEMS } from './inventory.js';
 
 const glyphs = {
   van_plating: 'M20 3 35 9v10q-2 11-15 18Q7 30 5 19V9Z M20 9l9 4v6q-2 7-9 11-7-4-9-11v-6Z M20 10v19',
@@ -35,13 +40,14 @@ const number = (value) => Number(value.toFixed(2));
 const percent = (value) => Math.round(value * 100) + '%';
 export function pilotStats(pack, skills = pack.codex.skills) {
   const sk = computeSkillMods({ skills });
+  const cw = computeCyberwareMods(pack.codex);
   const { max, regen, delay } = suitVitals(pack.built('weave'), sk);
   const { dashMax, dashRecharge, jetBurn, hookRange, beamRate } = suitSystems(pack, sk);
   const frame = equippedFrame(pack.codex);
   const hit = Math.round(baseDamage(pack.codex, sk) * frame.power);
   return {
     'Shield capacity': max,
-    'Recharge': number(regen) + '/s',
+    'Recharge': number(regen * cw.shieldRegenMul) + '/s',
     'Recovery delay': number(delay) + ' s',
     [pack.has('blaster') ? frame.name + ' damage' : 'Rook · preview']: frame.pellets > 1 ? hit + ' × ' + frame.pellets : hit,
     'Dash refill': number(dashRecharge) + ' s',
@@ -49,12 +55,12 @@ export function pilotStats(pack, skills = pack.codex.skills) {
     'Scan speed': percent(sk.visorSpeedMul),
     'Mining rate': number(beamRate) + '/s',
     'Resource yield': percent(sk.yieldMul),
-    'Run speed': percent(sk.speedMul),
+    'Run speed': percent(sk.speedMul * cw.speedMul),
     'Takedown shield': sk.siphonShield,
     'Vault parry': sk.mirrorGuard ? 'On' : 'Off',
-    'Lance & slam': percent(sk.lanceDmgMul),
+    'Lance & slam': percent(sk.lanceDmgMul * cw.slamMul),
     'Dash charges': dashMax,
-    'Slide launch': percent(sk.launchMul),
+    'Slide launch': percent(sk.launchMul * cw.slideMul),
     'Air dash fuel': percent(sk.dashFuel),
     'Hook reach': hookRange + ' m',
     'Fling strength': percent(sk.grappleFlingMul),
@@ -160,6 +166,42 @@ function stepPilot(ui, grid, current, dx, dy) {
   return true;
 }
 
+function cyberwareBayHtml(pack) {
+  const { codex } = pack;
+  const equipped = codex.cyberware?.equipped || {};
+  const installedCount = equippedCyberwareIds(codex).length;
+  const cols = CYBERWARE_SLOTS.map((slot) => {
+    const activeId = equipped[slot.id] || null;
+    const implants = CYBERWARE_IMPLANTS.filter((c) => c.slot === slot.id);
+    const cards = implants.map((c) => {
+      const owned = cyberwareOwned(codex, c.id);
+      const installed = activeId === c.id;
+      const blocked = owned ? null : craftCyberwareBlocked(pack, c.id);
+      const costs = Object.entries(c.cost).map(([item, need]) => {
+        const have = pack.count(item);
+        const short = have < need ? ' class="cw-short"' : '';
+        return `<span${short}>${ITEMS[item]?.name || item} ${have}/${need}</span>`;
+      }).join('');
+      const btn = owned
+        ? `<button type="button" class="cw-btn ${installed ? 'installed' : 'equip'}" data-cyber-equip="${c.id}">${installed ? 'INSTALLED · REMOVE' : 'INSTALL IMPLANT'}</button>`
+        : `<button type="button" class="cw-btn craft" data-cyber-craft="${c.id}" ${blocked ? 'disabled' : ''}>${blocked ? 'NEED PARTS' : 'FABRICATE & INSTALL'}</button>`;
+      return `<article class="cw-card ${installed ? 'installed' : owned ? 'owned' : ''}" style="--path:${c.color}">
+        <div class="cw-head"><strong>${c.name}</strong><small>${installed ? 'ONLINE' : owned ? 'OWNED' : 'BLUEPRINT'}</small></div>
+        <div class="cw-short-perk">${c.short}</div>
+        <p>${c.perk}</p>
+        ${owned ? '' : `<div class="cw-costs">${costs}</div>`}
+        ${btn}
+      </article>`;
+    }).join('');
+    return `<section class="cw-slot" style="--path:${slot.accent}">
+      <header><h3>${slot.name}</h3><small>${activeId ? '1 / 1 ONLINE' : 'EMPTY SLOT'}</small><p>${slot.desc}</p></header>
+      <div class="cw-cards">${cards}</div>
+    </section>`;
+  }).join('');
+  return `<div class="cw-banner"><strong>EXO-SUIT CYBERWARE BAY</strong><span>${installedCount} / ${CYBERWARE_SLOTS.length} SLOTS CHROMED · SWAP FREELY ANYTIME</span></div>
+    <div class="cw-grid">${cols}</div>`;
+}
+
 export function renderPilot(ui, pack, prog) {
   const grid = ui.$('skillTreeGrid');
   if (!grid || !pack) return;
@@ -168,18 +210,42 @@ export function renderPilot(ui, pack, prog) {
   const entries = Object.entries(stats);
   ui.$('suitStatsGrid').innerHTML = entries.slice(0, 9).map(([k, v]) => statLine(k, v)).join('');
   const sheet = ui.$('pilotStats');
+  const cyberPane = ui.$('pilotCyberware');
   const switcher = ui.$('pilotStatsSwitch');
-  const viewStats = (open) => {
-    ui._pilotStatsOpen = open;
-    sheet.hidden = !open;
-    grid.hidden = ui.$('skillInspector').hidden = ui.$('pilotBranches').hidden = open;
-    switcher.textContent = open ? 'Skill tree' : 'Full stats';
-    switcher.setAttribute('aria-expanded', String(open));
-    if (open) sheet.innerHTML = statSheet(pack, stats, prog);
+  const cyberSwitcher = ui.$('pilotCyberSwitch');
+  const bindCyberButtons = () => {
+    if (!cyberPane) return;
+    for (const btn of cyberPane.querySelectorAll('[data-cyber-craft]')) {
+      btn.onclick = () => ui.handlers.onCraftCyberware?.(btn.dataset.cyberCraft);
+    }
+    for (const btn of cyberPane.querySelectorAll('[data-cyber-equip]')) {
+      btn.onclick = () => ui.handlers.onEquipCyberware?.(btn.dataset.cyberEquip);
+    }
+  };
+  const setBoardView = (view) => {
+    ui._pilotStatsOpen = view === 'stats';
+    ui._pilotCyberOpen = view === 'cyber';
+    sheet.hidden = view !== 'stats';
+    if (cyberPane) cyberPane.hidden = view !== 'cyber';
+    const showTree = view === 'tree';
+    grid.hidden = ui.$('skillInspector').hidden = ui.$('pilotBranches').hidden = !showTree;
+    switcher.textContent = view === 'stats' ? 'Skill tree' : 'Full stats';
+    switcher.setAttribute('aria-expanded', String(view === 'stats'));
+    if (cyberSwitcher) {
+      const n = equippedCyberwareIds(codex).length;
+      cyberSwitcher.textContent = view === 'cyber' ? 'Skill tree' : (n ? `Cyberware (${n}/3)` : 'Cyberware');
+      cyberSwitcher.setAttribute('aria-expanded', String(view === 'cyber'));
+    }
+    if (view === 'stats') sheet.innerHTML = statSheet(pack, stats, prog);
+    if (view === 'cyber' && cyberPane) {
+      cyberPane.innerHTML = cyberwareBayHtml(pack);
+      bindCyberButtons();
+    }
     ui._syncHubBodyFade();
   };
-  switcher.onclick = () => viewStats(sheet.hidden);
-  viewStats(Boolean(ui._pilotStatsOpen));
+  switcher.onclick = () => setBoardView(ui._pilotStatsOpen ? 'tree' : 'stats');
+  if (cyberSwitcher) cyberSwitcher.onclick = () => setBoardView(ui._pilotCyberOpen ? 'tree' : 'cyber');
+  setBoardView(ui._pilotCyberOpen ? 'cyber' : ui._pilotStatsOpen ? 'stats' : 'tree');
   ui.stepPilot = (current, dx, dy) => stepPilot(ui, grid, current, dx, dy);
 
   ui.$('pilotLevel').textContent = String(prog.level).padStart(2, '0');

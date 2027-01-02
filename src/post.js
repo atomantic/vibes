@@ -49,6 +49,7 @@ export class ToonPost {
       uOverclock: { value: 0 }, // electrified golden-cyan overclock perimeter pulse (0..1)
       uReflex: { value: 0 }, // Cyberpunk-style Perfect Dash reflex time-dilation optics (0..1)
       uPhase: { value: 0 }, // Split-Fiction Phase Rift / Wormhole prismatic edge refraction (0..1)
+      uSingularity: { value: 0 }, // Gravitational lensing rim warp for Wormholes, Kerenzikov & Gravity Wells (0..1)
       uVisor: { value: 0 }, // tactical analysis visor tint & scanlines (0..1)
       uFlash: { value: 0 }, // lightning / slam / lance screen flash (0..1)
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
@@ -75,7 +76,7 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uVisor, uFlash, uDamage, uFilter, uAtmo;
+        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uSingularity, uVisor, uFlash, uDamage, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         uniform vec4 uSweep;
         uniform mat4 uRays;
@@ -100,16 +101,22 @@ export class ToonPost {
         void main() {
           vec2 center = vUv - 0.5;
           float rad = length(center);
-          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052 + uPhase * 0.0058) * smoothstep(0.14, 0.72, rad);
+          vec2 sampleUv = vUv;
+          if (uSingularity > 0.01) {
+            // Subtle radial gravitational lensing distortion near screen perimeter
+            float pinch = sin(rad * 6.28318) * 0.018 * uSingularity * smoothstep(0.08, 0.65, rad);
+            sampleUv = clamp(vUv - (rad > 1e-4 ? (center / rad) * pinch : vec2(0.0)), vec2(0.0), vec2(1.0));
+          }
+          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052 + uPhase * 0.0058 + uSingularity * 0.0072) * smoothstep(0.14, 0.72, rad);
           vec3 col;
           if (chromaAmt > 0.0001) {
             vec2 dir = rad > 1e-4 ? center / rad : vec2(0.0);
             vec2 ca = dir * chromaAmt;
-            col.r = texture2D(tScene, clamp(vUv + ca, vec2(0.0), vec2(1.0))).r;
-            col.g = texture2D(tScene, vUv).g;
-            col.b = texture2D(tScene, clamp(vUv - ca, vec2(0.0), vec2(1.0))).b;
+            col.r = texture2D(tScene, clamp(sampleUv + ca, vec2(0.0), vec2(1.0))).r;
+            col.g = texture2D(tScene, sampleUv).g;
+            col.b = texture2D(tScene, clamp(sampleUv - ca, vec2(0.0), vec2(1.0))).b;
           } else {
-            col = texture2D(tScene, vUv).rgb;
+            col = texture2D(tScene, sampleUv).rgb;
           }
           if (uWake.y > 0.0) {
             // eyes that will not focus yet: a wide, grainy disc of samples
@@ -231,6 +238,13 @@ export class ToonPost {
             vec3 voidCol = vec3(0.76, 0.52, 1.0);
             vec3 phaseTint = mix(voidCol, solarCol, waveP);
             col = mix(col, col * vec3(0.96, 0.94, 1.06) + phaseTint * 0.22, phaseRim * uPhase * 0.62);
+          }
+          if (uSingularity > 0.01) {
+            // Golden-violet photon ring & lensing horizon shimmer
+            float angS = atan(center.y, center.x);
+            float lensRing = exp(-abs(rad - 0.44) * 14.0) * (0.65 + 0.35 * sin(angS * 6.0 - uTime * 5.2));
+            vec3 singTint = mix(vec3(0.55, 0.38, 1.0), vec3(1.0, 0.84, 0.46), 0.5 + 0.5 * cos(angS * 3.0 + uTime * 2.4));
+            col += singTint * lensRing * uSingularity * 0.42;
           }
           if (uVisor > 0.01) {
             // Tactical Analysis Visor optical scanlines & cyan-teal edge tint

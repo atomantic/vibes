@@ -206,6 +206,27 @@ const BARRELS = {
     etch('M184 46c-27 7 32 31 61 21m-6-9-8-6', '#ffefde'),
     glint('M201 46q12-10 20 1l-15 3-3 5Z'),
   ].join(''),
+  solaris: [
+    enamel('M112 50h178v12H112Z'),
+    glint('M136 53h148v4H136Z'),
+    mirrored(enamel('M118 33h144l24 10-12 8H118Z', BONE)
+      + enamel('M128 24h76l16 11h-92Z')
+      + dark('M118 42h156l-6 9H118Z')
+      + etch('M140 37h98m10 0h16')),
+    enamel('M208 32 226 56 208 80 190 56Z'),
+    glint('M208 39 218 56 208 66 198 56Z'),
+    repeat(4, (i) => enamel(`M${138 + i * 14} 28h7v14h-7Z`, PLUM)),
+  ].join(''),
+  tempest: [
+    enamel('M112 46h166v20H112Z', STEEL),
+    enamel('M126 51h144v10H126Z'),
+    glint('M134 54h132v3H134Z'),
+    repeat(5, (i) => enamel(`M${134 + i * 24} 30h11v52h-11Z`, i % 2 ? BONE : PLUM)),
+    repeat(5, (i) => etch(`M${139 + i * 24} 33v46`, '#89ffde')),
+    mirrored(enamel('M118 34h128l18 7h-146Z', BONE)
+      + etch('M254 36l16 12-16 8', '#89ffde')),
+    drum(212, 56, 30, 10),
+  ].join(''),
 };
 
 export function frameArt(id) {

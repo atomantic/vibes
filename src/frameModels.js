@@ -528,6 +528,48 @@ export function buildFrameModel(mats, frame) {
       };
       tip = muzzle(-0.48, 0, 0.048);
       break;
+    case 'solaris':
+      // Helios Foundry melt lance: twin-prong gilded emitter rails framing a
+      // suspended golden focusing prism and radial solar heat fins.
+      action.position.set(0, 0.022, -0.35);
+      tube(0.024, 0.26, light, -0.27);
+      for (const s of sides) {
+        b.box(0.015, 0.036, 0.38, white, s * 0.046, 0.022, -0.32);
+        b.box(0.01, 0.016, 0.34, brass, s * 0.056, 0.022, -0.35, unlined);
+        b.box(0.008, 0.044, 0.06, enamel, s * 0.048, 0.054, -0.18, { rotZ: -s * 0.28 });
+        b.box(0.008, 0.044, 0.06, enamel, s * 0.048, -0.012, -0.24, { rotZ: s * 0.28 });
+      }
+      for (let i = 0; i < 4; i++) {
+        b.box(0.058, 0.007, 0.012, i % 2 ? brass : titanium, 0, 0.068, -0.2 - i * 0.042, unlined);
+      }
+      moving.add(new THREE.OctahedronGeometry(0.036, 0).translate(0, 0.022, -0.35), light, unlined);
+      moving.add(new THREE.TorusGeometry(0.056, 0.008, 6, 18).translate(0, 0.022, -0.35), brass, unlined);
+      animate = (kick, vent) => {
+        action.rotation.z = 0.45 * kick - 0.92 * vent;
+        action.position.z = -0.35 + 0.035 * kick + 0.055 * vent;
+      };
+      tip = muzzle(-0.54, 0, 0.038);
+      break;
+    case 'tempest':
+      // Choir Reliquary Tesla arc coil: split crystalline bore encircled by
+      // stepped induction coils and a counter-spinning twin arc halo.
+      action.position.set(0, 0.02, -0.34);
+      tube(0.028, 0.3, steel, -0.31);
+      for (const z of [-0.22, -0.28, -0.34, -0.40]) {
+        b.add(new THREE.TorusGeometry(0.052, 0.008, 6, 16).translate(0, 0.02, z), z === -0.34 ? light : enamel, unlined);
+      }
+      for (const s of sides) {
+        b.box(0.012, 0.028, 0.32, white, s * 0.056, 0.02, -0.29);
+        b.box(0.006, 0.012, 0.28, light, s * 0.064, 0.02, -0.31, unlined);
+      }
+      moving.add(new THREE.TorusGeometry(0.072, 0.009, 6, 20).rotateX(0.35).translate(0, 0.02, -0.34), light, unlined);
+      moving.add(new THREE.TorusGeometry(0.054, 0.007, 6, 16).rotateY(Math.PI / 2).translate(0, 0.02, -0.34), ceramic, unlined);
+      animate = (kick, vent) => {
+        action.rotation.z = -0.62 * kick + 0.95 * vent;
+        action.scale.x = action.scale.y = 1 + 0.16 * kick + 0.22 * vent;
+      };
+      tip = muzzle(-0.49, 0, 0.044);
+      break;
   }
   b.finish(model, { frustumCulled: false });
   // Geometry is specified in receiver space. Recenter at the actual hinge.

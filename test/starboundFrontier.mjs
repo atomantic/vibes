@@ -35,7 +35,7 @@ const { VOICE_GRACE_SEC } = await import('../src/ambientVoices.js');
   const pack = new Pack(codex);
   const xpBefore = computePilotProgress(codex).xp;
 
-  assert.equal(SHIP_MODS.length, 6, '6 craftable Starship Tech Modules');
+  assert.equal(SHIP_MODS.length, 8, '8 craftable Starship Tech Modules');
   assert.equal(craftShipModBlocked(pack, 'scatter_array'), 'cost', 'cannot craft without parts');
   assert.equal(craftShipMod(pack, 'scatter_array'), false);
 

@@ -116,6 +116,51 @@
   font: var(--stamp); text-transform: uppercase; letter-spacing: .06em; color: var(--paper);
 }
 #pilotStatsSwitch { color: var(--mint); border-color: #609990; }
+#pilotCyberSwitch { color: #e2b4ff; border-color: #845ea8; }
+#pilotCyberware { grid-row: 2 / -1; display: flex; flex-direction: column; gap: 10px; }
+.cw-banner {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 14px; background: #211f34; border: 1px solid var(--rule); border-left: 3px solid #d49bff;
+}
+.cw-banner strong { font: italic 900 15px/1.1 var(--font-sans); color: var(--paper); letter-spacing: .04em; }
+.cw-banner span { font: var(--stamp); color: var(--mint); letter-spacing: .08em; }
+.cw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; flex: 1; }
+.cw-slot {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--path) 11%, transparent), transparent 44%), #1b192d;
+  border: 1px solid var(--rule); border-top: 3px solid var(--path);
+}
+.cw-slot header { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; }
+.cw-slot h3 { margin: 0; font: italic 900 17px/1.1 var(--font-sans); color: var(--path); }
+.cw-slot header small { font: var(--stamp); color: var(--paper); }
+.cw-slot header p { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12px; color: var(--mid); line-height: 1.3; }
+.cw-cards { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.cw-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 11px;
+  background: #242137; border: 1px solid var(--rule); border-left: 3px solid color-mix(in srgb, var(--path) 60%, transparent);
+}
+.cw-card.installed {
+  border-color: var(--path);
+  background: linear-gradient(125deg, color-mix(in srgb, var(--path) 18%, transparent), #242137 64%);
+}
+.cw-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.cw-head strong { font: 850 13px/1.2 var(--font-sans); color: var(--paper); }
+.cw-head small { font: var(--stamp); color: var(--path); }
+.cw-short-perk { font: 700 11px/1.25 var(--font-mono); color: var(--gold); }
+.cw-card p { margin: 0; font-size: 12px; line-height: 1.34; color: #d9cfe2; }
+.cw-costs { display: flex; flex-wrap: wrap; gap: 4px 8px; font: 700 11px var(--font-mono); color: var(--mint); }
+.cw-costs .cw-short { color: #ff8090; }
+.cw-btn {
+  margin-top: auto; width: 100%; border: 1px solid var(--rule); padding: 8px 10px; cursor: pointer;
+  font: var(--stamp); letter-spacing: .06em; clip-path: var(--cut);
+  background: var(--gold); color: var(--pilot-ink);
+}
+.cw-btn.equip { background: var(--mint); color: var(--pilot-ink); }
+.cw-btn.installed { background: #2d2944; color: var(--paper); border-color: var(--path); }
+.cw-btn:disabled { background: var(--rule); color: var(--mid); cursor: default; }
+@media (max-width: 900px) {
+  .cw-grid { grid-template-columns: minmax(0, 1fr); }
+}
 #respecSkillsBtn:disabled { opacity: .55; cursor: default; }
 .pilot-budget button:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
 

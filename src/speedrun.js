@@ -3631,6 +3631,17 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
       codex.hullNodes.size === eva.nodes.length && codex.milestones.has('hullSurvey'),
       `${codex.hullNodes.size}/${eva.nodes.length} nodes`,
     );
+    for (const pod of eva.pods) {
+      controls.pos.copy(pod.world).add(new THREE.Vector3(0, 0, 3));
+      controls.vel.set(0, 0, 0);
+      simStep(0.016);
+      await interactWith(`evaPod:${pod.id}`, { verify: () => codex.evaPods.has(pod.id) || 'eva pod not recorded' });
+    }
+    record(
+      'EVA: all 3 drifting orbital salvage pods recovered',
+      codex.evaPods.size === eva.pods.length,
+      `${codex.evaPods.size}/${eva.pods.length} pods`,
+    );
     // tether: thrust straight out until the line goes taut
     controls.pos.copy(eva.startPos);
     controls.vel.set(0, 0, 0);
@@ -4348,7 +4359,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         && Boolean(document.querySelector('#packBody .kit-mod-badge')?.textContent?.includes('Cryo Resonator'));
       document.querySelector('#packBody [data-unfit-mod="rook"]')?.click();
       const modRemoved = !codex.armory.fitted?.rook && !gear.frameMod;
-      record('Armory: craft, fit, and remove weapon Mod Chip in pack UI', modCards === 6 && modFitted && modRemoved, `cards=${modCards} · fitted=${modFitted} · removed=${modRemoved}`);
+      record('Armory: craft, fit, and remove weapon Mod Chip in pack UI', modCards === 8 && modFitted && modRemoved, `cards=${modCards} · fitted=${modFitted} · removed=${modRemoved}`);
       ui.togglePack(false);
       controls.frozen = false;
 
@@ -4630,6 +4641,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         'log-cabin1', 'log-cabin2', 'log-cabin3', 'log-cabin4',
         'commandChair', 'bridgeMood', 'astrogation', 'hydroMist', 'evaHatch',
         ...(eva?.nodes?.map((node) => `hullNode:${node.id}`) || []),
+        ...(eva?.pods?.map((pod) => `evaPod:${pod.id}`) || []),
         'evaReturn', 'signalBell', 'driveCoreConsole',
         'derelictRelay', 'vesperaBeacon', 'halcyonCore',
         ...(crew?.members?.map(({ who }) => `crew-${who.id}`) || []),

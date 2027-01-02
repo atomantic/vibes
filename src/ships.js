@@ -312,6 +312,29 @@ export const SHIP_MODS = [
     pulseMul: 1.25,
     speedMul: 1.12,
   },
+  {
+    id: 'rail_capacitor',
+    name: 'Hyper-Rail Accelerator',
+    short: '+45% vs Boss/Relays · -25% EMP CD',
+    perk: 'Channels heavy capital-grade capacitor slugs dealing +45% bonus damage to Sector Frigates and Flagship Relays while expanding EMP Nova radius +25% and cutting cooldown 25%.',
+    color: '#ffcb47',
+    cost: { sungold: 35, core: 2 },
+    statDelta: { damage: 18, hyperdrive: 8 },
+    bossDmgMul: 1.45,
+    empRadiusMul: 1.25,
+    empCdMul: 0.75,
+  },
+  {
+    id: 'tractor_magnet',
+    name: 'Grav-Salvage Array',
+    short: '+35% Ore Yield · +12 Shield on Crack',
+    perk: 'Magnetizes broken asteroids and derelict freighter cargo pods, increasing mineral yield by +35% and restoring +12 Deflector Shield on every fracture.',
+    color: '#7fffe0',
+    cost: { ferrite: 35, beryl: 30 },
+    statDelta: { cargo: 18, shield: 12 },
+    yieldMul: 1.35,
+    crackShield: 12,
+  },
 ];
 
 export const SHIP_MOD_BY_ID = Object.fromEntries(SHIP_MODS.map((m) => [m.id, m]));
@@ -424,12 +447,21 @@ export function effectiveShipSpec(shipClassId, codex = null) {
     ventOverclockSec: 3.2,
     ventPowerMul: 1.35,
     ventFireRateMul: 1.18,
+    bossDmgMul: 1,
+    empRadiusMul: 1,
+    empCdMul: 1,
+    crackShield: 0,
   };
   const stats = { ...base.stats };
   for (const m of activeMods) {
     if (m.dmgMul) mods.dmgMul *= m.dmgMul;
     if (m.speedMul) mods.speedMul *= m.speedMul;
     if (m.pulseMul) mods.pulseMul *= m.pulseMul;
+    if (m.yieldMul) mods.yieldMul *= m.yieldMul;
+    if (m.bossDmgMul) mods.bossDmgMul *= m.bossDmgMul;
+    if (m.empRadiusMul) mods.empRadiusMul *= m.empRadiusMul;
+    if (m.empCdMul) mods.empCdMul *= m.empCdMul;
+    if (m.crackShield) mods.crackShield += m.crackShield;
     if (m.boltSpeedMul) mods.boltSpeedMul *= m.boltSpeedMul;
     if (m.shieldDmgMul) mods.shieldDmgMul *= m.shieldDmgMul;
     if (m.scatterBolts) {

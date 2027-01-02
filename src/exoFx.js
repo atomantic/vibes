@@ -168,6 +168,20 @@ export class ExoFx {
     }
   }
 
+  triggerDoubleJump(pos) {
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      this._p.set(pos.x + Math.cos(a) * 0.42, pos.y + 0.14, pos.z + Math.sin(a) * 0.42);
+      this._v.set(Math.cos(a) * 4.4, -2.6 - (i % 3) * 0.9, Math.sin(a) * 4.4);
+      this._spawn(this._p, this._v, {
+        color: i % 2 === 0 ? COL_SPARK : COL_DASH,
+        size: 0.095 + (i % 2) * 0.035,
+        life: 0.34 + (i % 3) * 0.05,
+        gravity: 4.5,
+      });
+    }
+  }
+
   triggerSlam(pos, power = 1) {
     const radius = 9.5 + power * 2.5;
     this.slam = { age: 0, dur: SLAM_DUR, radius, x: pos.x, y: pos.y + 0.18, z: pos.z };

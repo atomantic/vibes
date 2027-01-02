@@ -103,6 +103,7 @@ const boss = wardens.members.find((w) => w.boss);
 wardens.damage(boss, boss.hp);
 assert.equal(gains.at(-1), 'shrike');
 codex.dispatches.add('last-light');
+codex.phaseRifts.add('rift-solar');
 
 for (const frame of FRAMES) {
   resetRange();
