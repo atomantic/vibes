@@ -1639,11 +1639,15 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           run: (lm) => {
             // The needle chases the bearing home to the Outpost: not a dead sway.
             const needleYaw = lm.needle?.rotation?.y;
+            const homeDelta = Math.atan2(
+              Math.sin(needleYaw - Math.atan2(-lm.x, -lm.z)),
+              Math.cos(needleYaw - Math.atan2(-lm.x, -lm.z)),
+            );
             record(
               'World: Compass needle points home',
               Number.isFinite(needleYaw)
                 && Math.abs(needleYaw) > 0.05
-                && Math.abs(needleYaw - Math.atan2(-lm.x, -lm.z)) < 0.6,
+                && Math.abs(homeDelta) < 0.6,
               `needleYaw=${needleYaw?.toFixed(2)}`,
             );
           },
