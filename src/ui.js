@@ -1,6 +1,9 @@
 import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
 import { STAR_SYSTEMS, SYNTH_CHANNELS, BOUNTY_BY_ID } from './worldData.js';
 import { bountyStreakMultiplier, scaleBountyReward } from './bounties.js';
+import {
+  OPERATIONS, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime,
+} from './operations.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';
@@ -392,7 +395,17 @@ export class UI {
     this.helpModal = this.$('helpModal');
     this.mapModal = this.$('mapModal');
     this.packModal = this.$('packModal');
+    this.opDownModal = this.$('opDownModal');
+    this.opsDiff = 'standard';
     this.overlays = createOverlayRegistry([
+      {
+        id: 'opDownModal',
+        root: this.opDownModal,
+        close: () => {
+          this.hideOpDownModal();
+          this.handlers.onAbortOperation?.();
+        },
+      },
       {
         id: 'synthModal',
         root: this.synthModal,
@@ -573,6 +586,14 @@ export class UI {
     bindClick('resetPos', () => {
       if (this.panel && !this.panel.hidden) this.togglePanel(false);
       handlers.onResetPos?.();
+    });
+    bindClick('opRetryBtn', () => {
+      this.hideOpDownModal();
+      handlers.onRetryOperation?.();
+    });
+    bindClick('opAbortBtn', () => {
+      this.hideOpDownModal();
+      handlers.onAbortOperation?.();
     });
     this.outsideBtn = this.$('outsideView');
     this.outsideHint = this.$('outsideViewHint');
@@ -1159,6 +1180,105 @@ export class UI {
     this._setModal(this.synthModal, open);
     if (open) this.updateSynthUI();
     this._notifyModal();
+  }
+
+  openOperationsHub() {
+    this.setHubTab?.('world');
+    this.togglePanel?.(true);
+    this.$('hubOpsCard')?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  showOpDownModal({ opTitle = 'Frontier Operation', stageNumber = 1, stageTitle = '', difficultyLabel = 'Standard' } = {}) {
+    if (!this.opDownModal) return;
+    const kicker = this.$('opDownKicker');
+    const title = this.$('opDownTitle');
+    const body = this.$('opDownBody');
+    const retryBtn = this.$('opRetryBtn');
+    if (kicker) kicker.textContent = `${opTitle.toUpperCase()} · ${difficultyLabel.toUpperCase()} // STAGE ${stageNumber} CHECKPOINT`;
+    if (title) title.textContent = 'Suit Shield Collapsed';
+    if (body) body.textContent = `Stage ${stageNumber} (${stageTitle}) checkpoint is locked. Retry from this stage without losing earlier progress, or abort back to Kestrel Bay.`;
+    if (retryBtn) retryBtn.textContent = `Retry Stage ${stageNumber}`;
+    if (this.photoMode) this.togglePhotoMode(false);
+    this._setModal(this.opDownModal, true, { initial: retryBtn });
+    this._notifyModal();
+  }
+
+  hideOpDownModal() {
+    if (!this.opDownModal || this.opDownModal.hidden) return;
+    this._setModal(this.opDownModal, false);
+    this._notifyModal();
+  }
+
+  renderOperations({ codex = null, activeOpId = null, activeDifficulty = null, gateReason = '' } = {}) {
+    const diffBar = this.$('opsDiffBar');
+    const grid = this.$('opsGrid');
+    const note = this.$('opsStatusNote');
+    if (!diffBar || !grid) return;
+    const selectedDiff = activeDifficulty || this.opsDiff || 'standard';
+    const diffSpec = DIFFICULTY_BY_ID[selectedDiff] || DIFFICULTIES[0];
+
+    diffBar.innerHTML = DIFFICULTIES.map((d) => {
+      const active = d.id === selectedDiff;
+      return `<button type="button" class="ops-diff-btn${active ? ' active' : ''}" role="radio" aria-checked="${active}" data-op-diff="${d.id}" title="${d.desc}">${d.label} (${d.rewardMul}×)</button>`;
+    }).join('');
+    diffBar.querySelectorAll('[data-op-diff]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (e.detail > 0) btn.blur();
+        this.opsDiff = btn.dataset.opDiff;
+        this.renderOperations({ codex, activeOpId, activeDifficulty, gateReason });
+      });
+    });
+
+    if (note) {
+      note.textContent = activeOpId
+        ? `Active operation in progress (${diffSpec.label}). Abort anytime to return cleanly to free-roam.`
+        : gateReason || `${diffSpec.label}: ${diffSpec.desc}`;
+    }
+
+    const records = codex?.operations || {};
+    grid.innerHTML = OPERATIONS.map((op) => {
+      const rec = records[op.id] || null;
+      const isActive = activeOpId === op.id;
+      const medalsHtml = DIFFICULTY_IDS.map((did) => {
+        const tier = rec?.tiers?.[did];
+        const short = DIFFICULTY_BY_ID[did].short;
+        const medal = tier?.medal || null;
+        const cls = medal ? `op-medal-pill ${medal}` : 'op-medal-pill';
+        const label = medal ? `${short} ${MEDAL_LABELS[medal][0]}` : `${short} —`;
+        return `<span class="${cls}" title="${DIFFICULTY_BY_ID[did].label}: ${medal ? MEDAL_LABELS[medal] : 'Not cleared'}">${label}</span>`;
+      }).join('');
+      const bestTime = rec?.bestSec ? formatOperationTime(rec.bestSec) : '—';
+      const stagesHtml = op.stages.map((s) => `<li>${s.title}</li>`).join('');
+      const btnHtml = isActive
+        ? `<button type="button" class="btn" data-op-abort="${op.id}">Abort Operation</button>`
+        : `<button type="button" class="btn accent" data-op-launch="${op.id}" ${activeOpId ? 'disabled' : ''}>Deploy (${diffSpec.short})</button>`;
+      return `<article class="op-card${isActive ? ' active' : ''}" data-op-id="${op.id}">
+        <div class="op-card-head">
+          <span class="op-card-title">${op.title}</span>
+          <span class="op-card-sector">${op.sector}</span>
+        </div>
+        <p class="op-card-desc">${op.tagline}</p>
+        <ol class="op-stages">${stagesHtml}</ol>
+        <div class="op-medals">${medalsHtml}<span class="op-best-time">Best ${bestTime}</span></div>
+        <div class="op-card-actions">${btnHtml}</div>
+      </article>`;
+    }).join('');
+
+    grid.querySelectorAll('[data-op-launch]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (e.detail > 0) btn.blur();
+        const opId = btn.dataset.opLaunch;
+        if (this.panel && !this.panel.hidden) this.togglePanel(false);
+        this.handlers.onLaunchOperation?.(opId, this.opsDiff);
+      });
+    });
+    grid.querySelectorAll('[data-op-abort]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (e.detail > 0) btn.blur();
+        if (this.panel && !this.panel.hidden) this.togglePanel(false);
+        this.handlers.onAbortOperation?.();
+      });
+    });
   }
 
   setMapMode(mode = 'surface', { focusContent = false } = {}) {

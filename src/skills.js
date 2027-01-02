@@ -1,5 +1,6 @@
 // Progress is derived from discoveries. Keep skill IDs stable across builds.
 import { JET_BURN_SECONDS } from './inventory.js';
+import { operationXp } from './operations.js';
 
 export const SKILL_BRANCHES = [
   {
@@ -178,6 +179,7 @@ export function computePilotProgress(codex) {
     + (codex.phaseRifts?.size || 0) * 110
     + (codex.bounties?.completedCount || 0) * 85
     + (codex.bounties?.dispatchXp || 0)
+    + operationXp(codex.operations)
     + (codex.wreckSalvaged ? 120 : 0);
 
   let level = 1;

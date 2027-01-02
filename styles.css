@@ -4013,3 +4013,54 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 .vb-breach.ready { color: #7ef6ff; }
 .map-travel-btn { margin-top: 8px; width: 100%; }
 .map-travel-btn[hidden] { display: none; }
+
+/* Frontier Combat Operations launcher & checkpoint overlay */
+.ops-card { margin-top: 14px; }
+.ops-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.ops-sub { margin: 4px 0 0; font-size: 0.78rem; color: var(--muted); max-width: 540px; }
+.ops-diff-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+.ops-diff-btn {
+  padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(220, 200, 255, 0.3);
+  background: rgba(25, 19, 44, 0.75); color: var(--text); font: 700 0.7rem/1 var(--font-mono);
+  letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
+}
+.ops-diff-btn.active {
+  background: rgba(255, 184, 92, 0.24); border-color: #ffbe66; color: #fff4dd;
+}
+.ops-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.op-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px;
+  background: rgba(18, 13, 34, 0.72); border: 1px solid rgba(210, 190, 255, 0.2);
+}
+.op-card.active { border-color: #7ef6ff; box-shadow: 0 0 0 1px rgba(126, 246, 255, 0.35); }
+.op-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.op-card-title { font: 700 0.88rem/1.2 var(--font-sans); color: var(--text-strong); }
+.op-card-sector { font: 600 0.66rem/1 var(--font-mono); letter-spacing: 0.1em; color: var(--cyan); text-transform: uppercase; }
+.op-card-desc { margin: 0; font-size: 0.75rem; line-height: 1.4; color: var(--muted); }
+.op-stages { margin: 0; padding-left: 16px; font-size: 0.72rem; line-height: 1.45; color: var(--text); }
+.op-medals { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font: 700 0.66rem/1 var(--font-mono); letter-spacing: 0.08em; }
+.op-medal-pill {
+  padding: 3px 7px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06); color: var(--muted); text-transform: uppercase;
+}
+.op-medal-pill.bronze { border-color: #d98b5f; color: #f6b995; background: rgba(217, 139, 95, 0.18); }
+.op-medal-pill.silver { border-color: #c2d4e8; color: #e8f2ff; background: rgba(194, 212, 232, 0.2); }
+.op-medal-pill.gold { border-color: #ffd24a; color: #fff0b8; background: rgba(255, 210, 74, 0.24); }
+.op-best-time { margin-left: auto; color: var(--muted); }
+.op-card-actions { margin-top: auto; display: flex; gap: 6px; }
+.op-card-actions .btn { flex: 1; }
+
+.op-down-modal {
+  position: fixed; inset: 0; z-index: var(--z-modal, 60); display: grid; place-items: center;
+  background: rgba(11, 7, 20, 0.74); backdrop-filter: blur(6px); padding: 16px;
+}
+.op-down-modal[hidden] { display: none; }
+.op-down-card {
+  width: min(440px, 100%); padding: 20px 22px; border-radius: 14px;
+  background: rgba(22, 16, 40, 0.96); border: 1px solid rgba(255, 118, 130, 0.55);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55); color: var(--text-strong);
+}
+.op-down-card h2 { margin: 6px 0 8px; font-size: 1.25rem; }
+.op-down-card p { margin: 0 0 16px; font-size: 0.86rem; line-height: 1.45; color: var(--text); }
+.op-down-actions { display: flex; gap: 10px; }
+.op-down-actions .btn { flex: 1; }

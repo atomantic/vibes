@@ -34,6 +34,7 @@ let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, D
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
 let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
 let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem;
+let OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
 let MissionManager, CHAPTERS, buildTitleSummary;
@@ -256,7 +257,7 @@ const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
 let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight, lightningLight;
-let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols;
+let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters, patrols, operationRunner, operationArena;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
 let fade = null, lastPad = null, lastDockReady = false;
@@ -447,6 +448,7 @@ function setRealm(camY) {
   if (buildMode) buildMode.group.visible = outVis && buildMode.active;
   if (encounters) encounters.group.visible = outVis;
   if (patrols) patrols.group.visible = outVis;
+  if (operationArena) operationArena.group.visible = outVis && Boolean(operationRunner?.isRunning());
   const orbitVis = home && !aboard && camY > SPACE_AT;
   if (space) space.group.visible = orbitVis;
   if (spaceMiner) {
@@ -2549,6 +2551,7 @@ const preloadExteriorModules = createModuleFetcher(() => Promise.all([
   import('./speeder.js'),
   import('./encounters.js'),
   import('./patrols.js'),
+  import('./operationProps.js'),
   import('./stagedMount.js'),
 ]));
 const exteriorLoader = createModuleLoader(
@@ -2573,6 +2576,7 @@ const exteriorLoader = createModuleLoader(
     { buildSpeeder, SpeederBike },
     { FrontierEncounters },
     { SentinelPatrols },
+    { OperationArena },
     { runStagedExteriorMount },
   ]) => {
     runStagedExteriorMount({
@@ -2916,7 +2920,8 @@ const exteriorLoader = createModuleLoader(
               sound?.play('barrelBlast', { at: data.pos, ref: 30, gain: 0.96 });
               exoFx?.triggerSlam(data.pos, 1.3);
               disturbFauna(data.pos, 52, 1.35);
-              ui.showStyle('VOLATILE DETONATION', data.hits > 0 ? `${data.hits} HIT` : 'BOOM', 'amber');
+              const opHits = operationArena?.shatterNear?.(data.pos, 10, 75) ?? 0;
+              ui.showStyle('VOLATILE DETONATION', (data.hits + opHits) > 0 ? `${data.hits + opHits} HIT` : 'BOOM', 'amber');
             } else if (ev === 'lootHeld') {
               ui.showStyle('PACK FULL', `LOOT HELD · ${data.seconds}s TO MAKE ROOM`, 'amber');
             } else if (ev === 'lootExpired') {
@@ -2939,6 +2944,7 @@ const exteriorLoader = createModuleLoader(
             } else if (ev === 'kill') {
               actionSkills?.addCharge(22);
               bountyBoard?.record('hostileKill', 1);
+              operationRunner?.recordKill();
               if (gear?.skillMods?.siphonShield) {
                 gear.shield = Math.min(gear.shieldMax, gear.shield + gear.skillMods.siphonShield);
               }
@@ -3000,6 +3006,10 @@ const exteriorLoader = createModuleLoader(
             reaction: () => {
               actionSkills?.addCharge(16);
               bountyBoard?.record('reaction', 1);
+              operationRunner?.recordReaction();
+            },
+            crit: () => {
+              operationRunner?.recordCrit();
             },
             mined: (qty) => bountyBoard?.record('mine', qty),
             disturb: (pos, radius, intensity) => disturbFauna(pos, radius, intensity),
@@ -3034,6 +3044,10 @@ const exteriorLoader = createModuleLoader(
               }
             },
             recall: () => {
+              if (operationRunner?.isRunning()) {
+                operationRunner.onPlayerDown();
+                return;
+              }
               pip?.react('shieldRecall');
               ui.showToast('SUIT SHIELD DOWN', 'Emergency recall to Kestrel. Your pack is safe.', 'amber');
               goTo('bay');
@@ -3093,6 +3107,14 @@ const exteriorLoader = createModuleLoader(
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
         const nextExoFx = new ExoFx(scene);
+        const nextOperationArena = new OperationArena(scene, {
+          ground: terrainAtFn,
+          reducedMotion,
+          onTargetDestroyed: () => {
+            operationRunner?.recordTargetDestroyed();
+          },
+        });
+        nextGear.operationArena = nextOperationArena;
         registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
@@ -3101,13 +3123,13 @@ const exteriorLoader = createModuleLoader(
           wardens: nextWardens, encounters: nextEncounters, patrols: nextPatrols, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
           actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts,
-          weather: nextWeather, exoFx: nextExoFx,
+          weather: nextWeather, exoFx: nextExoFx, operationArena: nextOperationArena,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, patrols, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx, operationArena,
         } = staged);
       },
       sync: () => {
@@ -3129,7 +3151,7 @@ const exteriorLoader = createModuleLoader(
         actionSkills?.dispose?.();
         patrols?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = patrols = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = weather = exoFx = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = weather = exoFx = operationArena = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3546,6 +3568,7 @@ async function loadExpeditionModules() {
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
     SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
     ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier, FieldDispatchSystem,
+    OPERATIONS, OPERATION_BY_ID, DIFFICULTIES, DIFFICULTY_IDS, DIFFICULTY_BY_ID, MEDAL_LABELS, formatOperationTime, OperationRunner,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
     MissionManager, CHAPTERS, buildTitleSummary,
@@ -3729,6 +3752,93 @@ function setRelayRecovered(on) {
 }
 
 // Every world object that keeps its own copy of something saved in the codex,
+function refreshOperationsUi() {
+  if (!ui || !codex) return;
+  const activeOpId = operationRunner?.isRunning() ? operationRunner.op?.id ?? null : null;
+  const activeDifficulty = operationRunner?.isRunning() ? operationRunner.difficulty?.id ?? null : null;
+  const gateReason = !pack?.has('blaster')
+    ? 'Collect your field blaster from the locker outside Kestrel Bay to deploy.'
+    : '';
+  ui.renderOperations({ codex, activeOpId, activeDifficulty, gateReason });
+}
+
+function teleportToOperationStaging(op) {
+  if (!op || !controls) return;
+  const st = {
+    x: op.anchor.x + op.stagingOffset.x,
+    z: op.anchor.z + op.stagingOffset.z,
+  };
+  const gy = outside?.field?.height?.(st.x, st.z) ?? groundHeight(st.x, st.z);
+  const yaw = Math.atan2(op.anchor.x - st.x, op.anchor.z - st.z);
+  controls.teleport(new THREE.Vector3(st.x, gy + 0.15, st.z), yaw, 0);
+  if (gear) {
+    gear.shield = gear.shieldMax;
+    gear.heat = 0;
+    gear.jammed = false;
+    if (pack?.has('blaster')) gear.setTool?.('blaster');
+  }
+  controls.jetFuel = 1;
+  controls.dashCharges = controls.dashMax ?? 2;
+  setRealm(controls.pos.y);
+}
+
+async function launchOperation(opId, diffId = 'standard') {
+  if (!operationRunner || speedrunActive || intro?.running || fade || positionRestore.blocked) return false;
+  if (!pack?.has('blaster')) {
+    ui?.showToast('BLASTER REQUIRED', 'Collect your field blaster from the locker outside Kestrel Bay before deploying.', 'amber');
+    return false;
+  }
+  const op = OPERATION_BY_ID?.[opId];
+  if (!op) return false;
+  if (operationRunner.isRunning()) {
+    ui?.flash('Abort the current operation before launching another.');
+    return false;
+  }
+  if (controls.mode === 'sit') controls.standUp();
+  if (controls.mode === 'eva') endEva({ instant: true });
+  if (controls.mode === 'ride') { leviathan?.dismount(); controls.setMode('walk'); }
+  if (controls.mode === 'fly') {
+    if (!shuttle?.landed) {
+      ui?.flash('Land or dock the shuttle before deploying to a ground operation.');
+      return false;
+    }
+    leaveVehicle();
+  }
+  if (controls.mode === 'drive') {
+    activeGroundVehicle()?.park?.();
+    ui?.setRoverGauge?.(null);
+    controls.setMode('walk');
+  }
+  if (!exteriorLoaded) {
+    try {
+      await ensureExterior();
+    } catch {
+      ui?.flash('Surface arena unavailable right now.');
+      return false;
+    }
+  }
+  if (!encounters || !operationArena) return false;
+  settings.mode = 'walk';
+  ui?.sync?.();
+  apply('mode', 'walk');
+  teleportToOperationStaging(op);
+  operationRunner.start(opId, diffId);
+  return true;
+}
+
+function retryOperationCheckpoint() {
+  if (!operationRunner || operationRunner.state !== 'downed') return false;
+  teleportToOperationStaging(operationRunner.op);
+  return operationRunner.retryCheckpoint();
+}
+
+function abortOperation({ returnToBay = false } = {}) {
+  if (!operationRunner?.isRunning()) return false;
+  const ok = operationRunner.abort();
+  if (ok && returnToBay) goTo('bay');
+  return ok;
+}
+
 // switched on or off to match it. build() restores a saved expedition with this
 // and codex.onReload adopts another tab's saves, several times a second while
 // that tab mines: it replays no fanfare and leaves a matching object alone.
@@ -3763,6 +3873,7 @@ function syncWorldFromCodex() {
   }
   if (starship && starship.harmonicDawn !== dawned) starship.setHarmonicDawn(dawned);
   if (sound && sound.finaleActive !== dawned) sound.setFinale?.(dawned, { restored: true });
+  refreshOperationsUi();
 }
 
 // Vehicles must be put back where they parked at boot — a New expedition that
@@ -3802,6 +3913,9 @@ function resetExpedition() {
   circuit?.reset();
   encounters?.reset();
   patrols?.reset();
+  operationRunner?.reset();
+  operationArena?.reset();
+  ui?.hideOpDownModal?.();
   echoShards?.reset();
   bell?.reset();
   setRelayRecovered(false);
@@ -4961,6 +5075,7 @@ function refreshProgress() {
   ui.setSongs(codex.songs.size, SONGS.length);
   const lit = trophies?.sync(codex) ?? 0;
   if (lit >= 3) pip?.react('trophiesThree');
+  refreshOperationsUi();
   const op = getLastLightOp();
   if (biomes) biomes.groundLink = codex.dispatches.has('ground-link');
   const progress = computePilotProgress(codex);
@@ -5262,10 +5377,23 @@ function registerWorldInteractables() {
     },
   });
 
-  // 1a. Kestrel Bay Field Dispatch Radio Console (on-demand spatial contracts)
+  // 1a. Kestrel Bay Tactical Operations Console -> Frontier Combat Operations
+  interactables.add({
+    id: 'bayOpsConsole',
+    pos: new THREE.Vector3(hw - 0.85, 1.3, -1.6),
+    radius: 1.2, maxDist: 4.0, realm: 'surface',
+    label: 'OPEN FRONTIER COMBAT OPERATIONS', action: 'OPS',
+    onInteract: () => {
+      sound.play('holo', { gain: 0.72 });
+      refreshOperationsUi();
+      ui.openOperationsHub();
+    },
+  });
+
+  // 1b. Kestrel Bay Field Dispatch Radio Console (on-demand spatial contracts)
   interactables.add({
     id: 'bayDispatch',
-    pos: new THREE.Vector3(hw - 0.85, 1.3, -1.6),
+    pos: new THREE.Vector3(hw - 0.85, 1.3, 1.6),
     radius: 1.0, maxDist: 3.4, realm: 'surface',
     get label() {
       if (fieldDispatches?.status === 'offered') return `ACCEPT DISPATCH · ${fieldDispatches.offer.title.toUpperCase()}`;
@@ -5287,7 +5415,7 @@ function registerWorldInteractables() {
           autoAccept: true,
           ctx: {
             inCutscene: Boolean(dawn?.running || comms?.carding),
-            activeOperation: Boolean(getLastLightOp()?.tracking),
+            activeOperation: Boolean(getLastLightOp()?.tracking || operationRunner?.isRunning?.()),
             activeRaid: Boolean(encounters?.active),
             cryoIntro: Boolean(intro?.running),
             skyRun: Boolean(skyRun?.active),
@@ -6000,6 +6128,9 @@ async function buildExpeditionWorld() {
       }
     },
     onResetPos: () => goTo('bay'),
+    onLaunchOperation: (opId, diffId) => launchOperation(opId, diffId),
+    onRetryOperation: () => retryOperationCheckpoint(),
+    onAbortOperation: () => abortOperation({ returnToBay: operationRunner?.state === 'downed' }),
     onCapture: () => capturePhoto(),
     onPhotoStudio: (action, value) => {
       if (!post || !controls) return;
@@ -6190,6 +6321,97 @@ async function buildExpeditionWorld() {
       ui?.showToast('FIELD DISPATCH ENDED', fail.reason, 'amber');
       ui?.setDispatchSummary?.(null);
       refreshProgress();
+    },
+  });
+
+  operationRunner = new OperationRunner({
+    onEvent: (ev, data) => {
+      if (ev === 'stageStart') {
+        if (encounters) {
+          encounters.suppressAutoRaids = true;
+          encounters.clearOperationWave();
+        }
+        operationArena?.configureStage({ anchor: data.anchor, stage: data.stage, difficulty: data.difficulty });
+        if (data.wave && encounters) {
+          encounters.spawnOperationWave(data.anchor, { ...data.wave, difficultyMod: data.difficulty });
+        }
+        comms?.chapter?.(
+          `${data.op.shortTitle} · ${data.difficulty.label.toUpperCase()}`,
+          `Stage ${data.stageIndex + 1}/${data.stageCount} · ${data.stage.title}`,
+          data.stage.objective,
+        );
+        sound?.play('dropPodImpact', { gain: 0.72 });
+        ui?.showStyle(
+          data.isRetry ? `CHECKPOINT RETRY · S${data.stageIndex + 1}` : `STAGE ${data.stageIndex + 1}/${data.stageCount}`,
+          data.stage.title.toUpperCase(),
+          'cyan',
+        );
+        refreshOperationsUi();
+      } else if (ev === 'spawnWave') {
+        if (data.wave && encounters) {
+          encounters.spawnOperationWave(data.anchor, { ...data.wave, difficultyMod: data.difficulty });
+        }
+        sound?.play('dropPodImpact', { gain: 0.85 });
+        ui?.showStyle('REINFORCEMENTS', `WAVE ${data.waveIndex + 1} INBOUND`, 'amber');
+      } else if (ev === 'relayHop') {
+        operationArena?.repositionBeacon(data.anchor);
+        if (data.wave && encounters) {
+          encounters.spawnOperationWave(data.anchor, { ...data.wave, difficultyMod: data.difficulty });
+        }
+        sound?.play('choirGate', { gain: 0.85 });
+        ui?.showStyle('BEACON RELAY HOP', `HOP ${data.hopIndex + 1}/${data.hopCount} · MOVE TO NEW PERIMETER`, 'cyan');
+      } else if (ev === 'targetDestroyed') {
+        shake = Math.max(shake, 0.22);
+        screenFlash = Math.max(screenFlash, 0.34);
+        sound?.play('barrelBlast', { gain: 0.9 });
+        ui?.showStyle(`${data.stage.targetLabel} DESTROYED`, `${data.destroyed}/${data.total}`, 'amber');
+      } else if (ev === 'stageClear') {
+        encounters?.clearOperationWave();
+        operationArena?.clearProps();
+        sound?.play('vaultCleared', { gain: 0.88 });
+        ui?.showStyle(`STAGE ${data.stageIndex + 1} CLEAR`, `NEXT: ${data.nextStage.title.toUpperCase()}`, 'cyan');
+      } else if (ev === 'playerDown') {
+        encounters?.clearOperationWave();
+        operationArena?.clearProps();
+        sound?.play('overheat', { gain: 0.9 });
+        ui?.showOpDownModal({
+          opTitle: data.op.title,
+          stageNumber: data.stageIndex + 1,
+          stageTitle: data.stage.title,
+          difficultyLabel: data.difficulty.label,
+        });
+        refreshOperationsUi();
+      } else if (ev === 'completed') {
+        encounters?.clearOperationWave();
+        if (encounters) encounters.suppressAutoRaids = false;
+        operationArena?.reset();
+        const r = data.result;
+        const sg = pack?.add?.('sungold', r.rewards.sungold) ?? 0;
+        const cr = pack?.add?.('core', r.rewards.core) ?? 0;
+        if (sg) kitHud?.gain?.('sungold', sg);
+        if (cr) kitHud?.gain?.('core', cr);
+        codex?.recordOperationClear(data.op.id, data.difficulty.id, r.medal, r.elapsedSec);
+        sound?.play('vaultCleared', { gain: 0.98 });
+        screenFlash = Math.max(screenFlash, 0.42);
+        gamepad?.rumble(0.55, 0.85, 220);
+        const timeStr = formatOperationTime(r.elapsedSec);
+        const bonusNote = r.noDownBonus ? ' · No-Down Bonus' : ` · ${r.downs} Down${r.downs === 1 ? '' : 's'}`;
+        ui?.showToast(
+          `${data.op.title.toUpperCase()} · ${r.medalLabel.toUpperCase()} MEDAL`,
+          `${data.difficulty.label} cleared in ${timeStr}${bonusNote} · +${r.rewards.sungold} Sungold, +${r.rewards.core} Cores`,
+          r.medal === 'gold' ? 'amber' : 'cyan',
+        );
+        ui?.showStyle(`${r.medalLabel.toUpperCase()} MEDAL`, `${data.op.shortTitle} · ${timeStr}`, r.medal === 'gold' ? 'amber' : 'cyan');
+        refreshProgress();
+        refreshOperationsUi();
+      } else if (ev === 'aborted') {
+        encounters?.clearOperationWave();
+        if (encounters) encounters.suppressAutoRaids = false;
+        operationArena?.reset();
+        ui?.hideOpDownModal?.();
+        ui?.showToast('OPERATION ABORTED', 'Returned cleanly to Serath free-roam.', 'amber');
+        refreshOperationsUi();
+      }
     },
   });
 
@@ -7106,6 +7328,11 @@ async function build() {
       get buildMode() { return buildMode; },
       get encounters() { return encounters; },
       get patrols() { return patrols; },
+      get operationRunner() { return operationRunner; },
+      get operationArena() { return operationArena; },
+      launchOperation: (opId, diffId) => launchOperation(opId, diffId),
+      abortOperation: () => abortOperation({ returnToBay: false }),
+      retryOperationCheckpoint: () => retryOperationCheckpoint(),
       get speeder() { return speeder; },
       toggleBuildMode,
       summonSpeeder,
@@ -7713,6 +7940,15 @@ const metres = (d) => (d < 995 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)
 function updateGoal() {
   findWay();
   if (pinned) arriveAtPin();
+  if (operationRunner?.isRunning()) {
+    const opGoal = operationRunner.getGoalState({ hostilesRemaining: encounters?.livingCount?.() ?? 0 });
+    if (opGoal) {
+      const targetPos = operationArena?.nearestActiveTarget?.(controls?.pos)?.pos ?? opGoal.anchor;
+      const d = targetPos && controls ? Math.hypot(targetPos.x - controls.pos.x, targetPos.z - controls.pos.z) : 0;
+      ui.setGoal(intro.running ? '' : opGoal.text, d > 4 ? metres(d) : '');
+      return;
+    }
+  }
   const left = way?.left ?? way?.dist ?? 0;
   const op = getLastLightOp();
   const text = deepSpace?.active ? (deepSpace.warning || fieldSurvey?.card?.objective || '') : op.tracking ? op.next.objective : goalText;
@@ -8224,6 +8460,17 @@ function updateSurface(dt, t) {
   });
   if (encounters) {
     const outEnc = outside.group.visible && inOpen() && camera.position.y < SPACE_AT;
+    const opActive = Boolean(operationRunner?.isRunning());
+    if (opActive && awake && !fade && wardensInRealm && !controls.frozen) {
+      operationRunner.tick(combatDt, {
+        playerPos: controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos,
+        hostilesRemaining: encounters.livingCount(),
+      });
+    }
+    operationArena?.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
+      visible: outside.group.visible && Boolean(operationRunner?.isRunning()),
+      outOfPerimeter: Boolean(operationRunner?.outOfPerimeter),
+    });
     encounters.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
       visible: outside.group.visible,
       enabled: outEnc && !speedrunActive && pack.has('blaster') && (controls.mode === 'walk' || controls.mode === 'drive'),
@@ -8251,7 +8498,8 @@ function updateSurface(dt, t) {
     const ehud = encounterHudEl;
     if (ehud) {
       const hudAllowed = !controls.frozen && !isWorldHudSuppressed() && (controls.mode === 'walk' || controls.mode === 'drive');
-      const est = hudAllowed ? encounters.getHudState(camera) : null;
+      const opHud = opActive ? operationRunner.getHudState({ hostilesRemaining: encounters.livingCount() }) : null;
+      const est = hudAllowed ? (opHud ?? encounters.getHudState(camera)) : null;
       const pst = !est && hudAllowed ? patrols?.getHudState?.() : null;
       const hideEnc = (!est && !pst) || !outEnc;
       if (ehud.hidden !== hideEnc) ehud.hidden = hideEnc;
