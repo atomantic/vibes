@@ -217,6 +217,7 @@ src/wingman.js    PIP-1 active field wingman drone (Overwatch, Aegis Pulse & Tra
 src/actionSkills.js  selectable Exo-Suit Action Skills (Solar Supernova, Chrono Overdrive & Choir Singularity Well)
 src/phaseRifts.js  Split-Fiction Harmonic Phase Rift Portals and 5-shard Split-Polarity Cascade Trials on Serath
 src/bounties.js   dynamic Frontier Bounties & rotating cross-realm Contract Board with streak multipliers
+src/dispatches.js live spatial Field Dispatch radio contract state machine (Escort, Cryo-Core Courier, Erratic Relic Triage)
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets
 src/buildMode.js  live 3D holographic base building mode with edge/grid snapping and dismantling
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)
@@ -261,12 +262,15 @@ src/weather.js    dynamic Serath planetary weather (Ion Squalls, Crystal Storms,
 src/deposits.js   mineable crystals, boulders and lodes, shrunk inside the merged geometry
 src/wardens.js    the sentries (and Sovereign Vault Warden Overlord boss) that guard the vaults
 src/encounters.js pooled frontier raids, charged attacks, cover, core interrupts and temporary overflow for raid rewards
+src/tactics.js    pure tactical squad coordinator: cover scoring/reservation, suppress/flank roles and attacker budget
+src/patrols.js    roaming aerial Sentinel Patrol drones on Serath with Catmull-Rom circuits, searchlight cones and stealth/breach counterplay
 src/operations.js  pure 3-stage Frontier Combat Operations state machine, difficulty tiers, checkpoints, medals and persistence
 src/operationProps.js  pooled 3D holographic perimeter rings and destructible emplacements for active Combat Operations
 src/raidModels.js painted chassis, moving legs and ground warnings for the three raider types
 src/wardenFields.js   vault mechanisms and Sovereign shockwave
 src/kitHud.js     toolbelt, shield, pickup ticker, damage and heat
 src/worldMap.js   the survey map and its song tracker
+src/minimap.js    live rotating corner tactical minimap with shared relief, threat radar and smoothed route line
 src/labelSolver.js  places labels clear of each other on the survey and galaxy maps
 src/landmarks.js  one table per surface landmark: milestone, prompt, cue, flashes, shimmer, update args and hum (main.js wires them all from it)
 src/space.js      asteroid belt (with crystalline ore asteroids), interactive derelict relay, visitable Vespera Shard moonlet & Cryo-Comet Halcyon, stars, Serath orbit

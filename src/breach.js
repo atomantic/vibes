@@ -119,6 +119,7 @@ export class BreachDeck {
     gear = null,
     wardens = null,
     encounters = null,
+    patrols = null,
     visorScanner = null,
     fx = null,
     sound = null,
@@ -144,6 +145,32 @@ export class BreachDeck {
       if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.25);
       sound?.play?.('breachShock', { at: worldPos, ref: 30, gain: 0.92, pitch: 0.92 });
       const res = { ok: true, proto, target, hits, aegisBroken: false, spread: 0, reaction: null };
+      onEvent?.(res);
+      return res;
+    }
+
+    // 2. Aerial Sentinel Patrol Quickhack (OPTIC REBOOT blinds searchlight for 8 s)
+    const isPatrol = Boolean(target.isPatrol || patrols?.drones?.includes(entity));
+    if (isPatrol) {
+      let blinded = false;
+      if (proto.id === 'optic_reboot') {
+        blinded = Boolean(patrols?.blind?.(entity, 8.0));
+        visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+        if (origin && worldPos) fx?.lance?.(origin, worldPos, 'beam', 1.15);
+        sound?.play?.('breachReboot', { at: worldPos, ref: 45, gain: 0.9 });
+      } else if (proto.id === 'short_circuit') {
+        patrols?.damage?.(entity, 45, { crit: false, element: 'arc' });
+        if (entity.alive) patrols?.blind?.(entity, 2.5);
+        visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+        if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.3);
+        sound?.play?.('breachShock', { at: worldPos, ref: 45, gain: 0.95 });
+      } else if (proto.id === 'meltdown') {
+        patrols?.damage?.(entity, 36, { crit: false, element: 'solar' });
+        visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+        if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.25);
+        sound?.play?.('breachMeltdown', { at: worldPos, ref: 45, gain: 0.95 });
+      }
+      const res = { ok: true, proto, target, hits: 1, aegisBroken: false, spread: 0, reaction: null, blinded };
       onEvent?.(res);
       return res;
     }

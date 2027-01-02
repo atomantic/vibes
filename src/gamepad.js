@@ -87,7 +87,7 @@ const COMMON = {
   17: 'KeyN', // PS5 DualSense Touchpad click — Survey Map
   11: 'KeyV', // R3 — Toggle 1st / 3rd-Person Camera (on foot & EVA!)
   12: 'KeyJ', // d-pad up — Missions (upgraded to Field Pack KeyB outdoors)
-  13: 'KeyH', // d-pad down — Crystal Synth
+  13: 'Shift+KeyH', // d-pad down — Crystal Synth
   15: 'KeyP', // d-pad right — Photo mode
 };
 const BY_MODE = {
@@ -149,6 +149,7 @@ export class GamepadInput {
   constructor({
     controls, menu, ui, onPause, onCommandMenu, onActive, onProfile, arcade,
     toolReady, exoReady, onPad, nearPilot, aboard, shuttleAirborne, canInteract, canStarcatch, buildActive,
+    onMelee, nearMeleeTarget,
   }) {
     this.controls = controls;
     this.menu = menu;
@@ -158,6 +159,8 @@ export class GamepadInput {
     this.arcade = arcade;
     this.onActive = onActive;
     this.onProfile = onProfile;
+    this.onMelee = onMelee || null;
+    this.nearMeleeTarget = nearMeleeTarget || null;
     this.toolReady = toolReady; // true while a held tool can fire
     this.exoReady = exoReady; // true while outdoors with exo-suit mobility active
     this.onPad = onPad; // true while standing on a transit pad or cryo lift
@@ -223,7 +226,15 @@ export class GamepadInput {
   _key(type, code) {
     // dispatched on the body, not the window, so capture-phase listeners on the
     // window run before bubble-phase ones exactly as they do for a real key
-    document.body.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true }));
+    const shift = typeof code === 'string' && code.startsWith('Shift+');
+    const raw = shift ? code.slice(6) : code;
+    document.body.dispatchEvent(new KeyboardEvent(type, {
+      code: raw,
+      key: shift ? 'H' : raw,
+      shiftKey: shift,
+      bubbles: true,
+      cancelable: true,
+    }));
   }
 
   _releasePhotoCapture() {
@@ -440,6 +451,11 @@ export class GamepadInput {
           // D-pad up opens the pack. Hold precision aim first to check the Codex.
           map[12] = adsHeld && this._prev[6] ? 'KeyK' : 'KeyB';
           delete map[6]; // L2 holds the visor even empty-handed
+          // R3 triggers close-quarters Exo-Melee when a hostile is near or while aiming.
+          if (this.onMelee && !this.buildActive?.() && !this.canStarcatch?.() && (adsHeld || this.nearMeleeTarget?.())) {
+            delete map[11];
+            if (pressed(11)) this.onMelee();
+          }
         }
         if (this.aboard && !this.aboard()) map[14] = 'KeyN'; // D-pad left opens Survey Map on surface
         if (this.buildActive?.()) Object.assign(map, BUILD_MAP); // last, so it wins over tools and exo moves

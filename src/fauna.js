@@ -14,6 +14,7 @@ import { mergeGeometries } from './builder.js';
 import { rng, clamp, damp, lerp, noise2 } from './util.js';
 import { WildlifeHull } from './wildlifeHull.js';
 import { SONGS } from './worldData.js';
+import { LAGOON } from './fieldCore.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -224,6 +225,7 @@ const ROUND = [
   [-206, -152], [-150, -214], [-78, -246], [-4, -222], [34, -168],
 ];
 const DUST_MAX = 24;
+const PLAINS_BOUNDS = { minX: -236, maxX: 196, minZ: -256, maxZ: 56, cx: -70, cz: -120 };
 
 function striderGeometry(far = false) {
   const deep = new THREE.Color(0x3a2d6e);
@@ -528,11 +530,14 @@ function striderGeometry(far = false) {
 }
 
 class Herd {
-  constructor(parent, { toon, ground, mesas, gate }) {
+  constructor(parent, { toon, ground, mesas, gate, water = LAGOON }) {
     this.ground = ground;
     // The seven-metre dais needs another five metres for a grazing Strider's
     // lowered head. Only the herd steers around it. Walkers use the arch.
-    this.avoid = gate ? [...mesas, { x: gate.x, z: gate.z, r: 12 }] : mesas;
+    const waterList = Array.isArray(water)
+      ? water.map((w) => ({ x: w.x, z: w.z, r: (w.r ?? 10) + 3 }))
+      : water ? [{ x: water.x, z: water.z, r: (water.r ?? 10) + 3 }] : [];
+    this.avoid = [...mesas, ...(gate ? [{ x: gate.x, z: gate.z, r: 12 }] : []), ...waterList];
     const g = striderGeometry();
     const skin = toon.make({ color: 0xffffff, vertexColors: true });
     const prevSkin = skin.onBeforeCompile;
@@ -588,10 +593,50 @@ class Herd {
     this.members = HERD.map((h, i) => ({
       ...h, i, pos: new THREE.Vector3(), yaw: 0, speed: 0, head: 0, look: 0, call: 0, phase: i * 1.7,
       gaitDrop: 0, roll: 0, pitch: 0, yawVel: 0, tailLag: 0,
+      startled: 0, startledMax: 0, fleeX: 0, fleeZ: 0, startleIntensity: 0, dustTimer: 0,
       feet: HIPS.map(() => ({ at: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), t: 1 })),
     }));
     this.onStep = null;
     this.reset();
+  }
+
+  get isStartled() {
+    return this.members.some((m) => m.startled > 0);
+  }
+
+  disturb(origin, radius, intensity = 1) {
+    let count = 0;
+    let nearest = null;
+    let nearestD = Infinity;
+    const r = Math.max(1, radius);
+    const kInt = clamp(intensity, 0.1, 2.5);
+    for (const m of this.members) {
+      const ox = m.pos.x - origin.x;
+      const oz = m.pos.z - origin.z;
+      const d = Math.hypot(ox, oz);
+      if (d > r) continue;
+      const prox = clamp(1 - d / r, 0.15, 1);
+      const dur = clamp(6 + 6 * clamp(prox * kInt, 0, 1), 6, 12);
+      m.startled = Math.max(m.startled, dur);
+      m.startledMax = Math.max(m.startledMax, dur);
+      m.startleIntensity = Math.max(m.startleIntensity, clamp(prox * kInt, 0.25, 1.5));
+      if (d > 0.01) {
+        m.fleeX = ox / d;
+        m.fleeZ = oz / d;
+      } else {
+        m.fleeX = Math.cos(m.yaw);
+        m.fleeZ = -Math.sin(m.yaw);
+      }
+      m.call = Math.max(m.call, 2.2);
+      m.dustTimer = 0;
+      count += 1;
+      if (d < nearestD) { nearestD = d; nearest = m; }
+    }
+    if (count > 0) {
+      this.rest = 0;
+      this.graze = 0;
+    }
+    return { count, nearest };
   }
 
   reset() {
@@ -616,6 +661,7 @@ class Herd {
       m.yaw = yaw;
       m.pos.set(x0 - Math.cos(yaw) * m.back - Math.sin(yaw) * m.side, 0, z0 + Math.sin(yaw) * m.back - Math.cos(yaw) * m.side);
       m.speed = 0; m.call = 0; m.gaitDrop = 0; m.roll = 0; m.pitch = 0; m.yawVel = 0; m.tailLag = 0;
+      m.startled = 0; m.startledMax = 0; m.fleeX = 0; m.fleeZ = 0; m.startleIntensity = 0; m.dustTimer = 0;
       m.pos.y = this.ground(m.pos.x, m.pos.z) + HIP * m.s;
       m.feet.forEach((f, k) => { this._home(m, k, 0, f.at); this._groundNormal(f.at.x, f.at.z, f.normal); f.t = 1; });
     }
@@ -655,6 +701,14 @@ class Herd {
     this.rest = Math.max(0, this.rest - dt);
     this.graze = damp(this.graze, this.rest > 2 && !calm ? 1 : 0, 0.8, dt);
     for (const m of this.members) {
+      if (m.startled > 0) {
+        m.startled = Math.max(0, m.startled - dt);
+        if (m.startled <= 0) {
+          m.startleIntensity = 0;
+          m.startledMax = 0;
+        }
+      }
+      const panic = m.startled > 0 ? clamp(m.startled / 2.5, 0, 1) : 0;
       let tx = gx, tz = gz, want = this.rest > 0 || calm ? 0 : 2.5;
       if (m !== lead) {
         const c = Math.cos(lead.yaw), s = Math.sin(lead.yaw);
@@ -667,17 +721,36 @@ class Herd {
       let dx = tx - m.pos.x, dz = tz - m.pos.z;
       const len = Math.hypot(dx, dz) || 1;
       dx /= len; dz /= len;
+      if (panic > 0) {
+        dx = lerp(dx, m.fleeX, panic);
+        dz = lerp(dz, m.fleeZ, panic);
+        // Curve startled Striders back inward before the plains edge so they never get stuck off-map.
+        const edgeMargin = 22;
+        if (m.pos.x < PLAINS_BOUNDS.minX + edgeMargin || m.pos.x > PLAINS_BOUNDS.maxX - edgeMargin
+          || m.pos.z < PLAINS_BOUNDS.minZ + edgeMargin || m.pos.z > PLAINS_BOUNDS.maxZ - edgeMargin) {
+          const ix = PLAINS_BOUNDS.cx - m.pos.x;
+          const iz = PLAINS_BOUNDS.cz - m.pos.z;
+          const il = Math.hypot(ix, iz) || 1;
+          dx += (ix / il) * 2.4;
+          dz += (iz / il) * 2.4;
+        }
+        const dl = Math.hypot(dx, dz) || 1;
+        dx /= dl; dz /= dl;
+        want = calm ? 0 : lerp(want, 8.8 + m.startleIntensity * 2.2, panic);
+      }
       for (const b of this.avoid) {
         const ox = m.pos.x - b.x, oz = m.pos.z - b.z, d = Math.hypot(ox, oz), room = b.r + 13;
         if (d > room) continue;
-        const k = (1 - (d - b.r) / 13) * 1.8;
+        const safeD = Math.max(d, 0.001);
+        const k = (1 - (d - b.r) / 13) * (panic > 0 ? 2.6 : 1.8);
         const side = Math.sign(dx * oz - dz * ox) || 1;
-        dx += (ox / d) * k + (-oz / d) * -side * k * 0.7;
-        dz += (oz / d) * k + (ox / d) * -side * k * 0.7;
+        dx += (ox / safeD) * k + (-oz / safeD) * -side * k * 0.7;
+        dz += (oz / safeD) * k + (ox / safeD) * -side * k * 0.7;
       }
-      m.speed = damp(m.speed, want, 0.7, dt);
+      m.speed = damp(m.speed, want, panic > 0 ? 2.6 : 0.7, dt);
       const prevYaw = m.yaw;
-      if (m.speed > 0.05) m.yaw += clamp(angleTo(m.yaw, Math.atan2(-dz, dx)), -0.34 * dt, 0.34 * dt);
+      const maxTurn = lerp(0.34, 1.45, panic) * dt;
+      if (m.speed > 0.05) m.yaw += clamp(angleTo(m.yaw, Math.atan2(-dz, dx)), -maxTurn, maxTurn);
       m.yawVel = damp(m.yawVel, dt > 0 ? angleTo(prevYaw, m.yaw) / dt : 0, 4, dt);
       m.tailLag = damp(m.tailLag, -m.yawVel * 0.85, 2.2, dt);
 
@@ -686,11 +759,21 @@ class Herd {
       m.pos.z -= s * m.speed * dt;
       for (const b of this.avoid) {
         const ox = m.pos.x - b.x, oz = m.pos.z - b.z, d = Math.hypot(ox, oz) || 1, room = b.r + 4 * m.s;
-        if (d < room) { const k = Math.min(room / d, 1 + (4 * dt) / d); m.pos.x = b.x + ox * k; m.pos.z = b.z + oz * k; }
+        if (d < room) { const k = Math.min(room / d, 1 + ((panic > 0 ? 10 : 4) * dt) / d); m.pos.x = b.x + ox * k; m.pos.z = b.z + oz * k; }
+      }
+      if (m.startled > 0) {
+        m.pos.x = clamp(m.pos.x, PLAINS_BOUNDS.minX, PLAINS_BOUNDS.maxX);
+        m.pos.z = clamp(m.pos.z, PLAINS_BOUNDS.minZ, PLAINS_BOUNDS.maxZ);
+        if (m.speed > 4.0 && (m.dustTimer -= dt) <= 0) {
+          m.dustTimer = 0.22;
+          const foot = m.feet[Math.floor((t * 7 + m.i) % 4)];
+          this._spawnDust(foot.at, m.s * 1.25);
+        }
       }
 
       // Feet: diagonal pairs take turns, triggering weight compression + dust on touchdown
       const reach = 1.95 * m.s;
+      const strideMul = 1 + clamp((m.speed - 2.5) * 0.14, 0, 1.1);
       let ground = 0;
       const busy = [m.feet[0].t < 1 || m.feet[3].t < 1, m.feet[1].t < 1 || m.feet[2].t < 1];
       m.feet.forEach((f, k) => {
@@ -701,7 +784,7 @@ class Herd {
             f.t = 0; f.from.copy(f.at); busy[pair] = true;
           }
         } else {
-          f.t = Math.min(1, f.t + dt / (0.82 * Math.sqrt(m.s)));
+          f.t = Math.min(1, f.t + (dt * strideMul) / (0.82 * Math.sqrt(m.s)));
           this._home(m, k, (m.speed / m.s) * 0.92, f.to);
           const e = f.t * f.t * (3 - 2 * f.t);
           f.at.lerpVectors(f.from, f.to, e);
@@ -1142,6 +1225,7 @@ class Flock {
     this.members = Array.from({ length: RAYS }, (_, i) => ({
       i, lag: i * 0.42 + r.range(0, 0.3), side: r.range(-9, 9), lift: r.range(-4, 4), size: i === 0 ? 1.35 : r.range(0.75, 1.14), beat: r.range(0, 6.28),
       pos: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), bank: 0,
+      startled: 0, scatterX: 0, scatterZ: 0, scatterLift: 0,
     }));
     this.escort = 0;
     this.anchor = new THREE.Vector3();
@@ -1149,7 +1233,41 @@ class Flock {
     this.reset();
   }
 
-  reset() { this.reply.value = 0; this.time = 40; this.escort = 0; this.fresh = true; }
+  get isStartled() {
+    return this.members.some((m) => m.startled > 0);
+  }
+
+  disturb(origin, radius, intensity = 1) {
+    let count = 0;
+    let nearest = null;
+    let nearestD = Infinity;
+    const r = Math.max(1, radius);
+    const vReach = Math.max(r, 48);
+    const kInt = clamp(intensity, 0.1, 2.5);
+    for (const m of this.members) {
+      const ox = m.pos.x - origin.x;
+      const oz = m.pos.z - origin.z;
+      const dh = Math.hypot(ox, oz);
+      const dv = Math.abs(m.pos.y - (origin.y ?? 0));
+      if (dh > r || dv > vReach) continue;
+      const prox = clamp(1 - dh / r, 0.15, 1);
+      const dur = clamp(4.5 + 4.5 * clamp(prox * kInt, 0, 1), 4.5, 9.0);
+      m.startled = Math.max(m.startled, dur);
+      m.scatterLift = Math.max(m.scatterLift, 14 + 14 * clamp(prox * kInt, 0.2, 1.4));
+      const baseAngle = dh > 0.01 ? Math.atan2(oz, ox) : m.beat;
+      const spread = ((m.i % 5) - 2) * 0.2;
+      m.scatterX = Math.cos(baseAngle + spread);
+      m.scatterZ = Math.sin(baseAngle + spread);
+      count += 1;
+      if (dh < nearestD) { nearestD = dh; nearest = m; }
+    }
+    return { count, nearest };
+  }
+
+  reset() {
+    this.reply.value = 0; this.time = 40; this.escort = 0; this.fresh = true;
+    for (const m of this.members) { m.startled = 0; m.scatterX = 0; m.scatterZ = 0; m.scatterLift = 0; }
+  }
 
   _roam(t, out) {
     const cx = -70 + 105 * Math.sin(t * 0.021), cz = -128 + 82 * Math.cos(t * 0.0263);
@@ -1177,21 +1295,32 @@ class Flock {
         _c.set(this.anchor.x + c * f + s * w, this.anchor.y + 7 + Math.sin(t * 0.5 + m.beat) * 6, this.anchor.z - s * f + c * w);
         _a.lerp(_c, e);
       }
+      if (m.startled > 0) {
+        m.startled = Math.max(0, m.startled - dt);
+        if (m.startled <= 0) m.scatterLift = 0;
+      }
+      const sk = m.startled > 0 ? clamp(m.startled / 2.2, 0, 1) : 0;
+      if (sk > 0) {
+        _a.x = clamp(_a.x + m.scatterX * 26 * sk, PLAINS_BOUNDS.minX, PLAINS_BOUNDS.maxX);
+        _a.z = clamp(_a.z + m.scatterZ * 26 * sk, PLAINS_BOUNDS.minZ, PLAINS_BOUNDS.maxZ);
+        _a.y = Math.min(95, _a.y + m.scatterLift * sk);
+      }
       if (this.fresh) m.pos.copy(_a);
       _c.copy(m.pos);
-      m.pos.lerp(_a, 1 - Math.exp(-2.6 * dt));
+      m.pos.lerp(_a, 1 - Math.exp(-(2.6 + 2.4 * sk) * dt));
       _b.subVectors(m.pos, _c);
       if (_b.lengthSq() > 1e-6) {
         _b.normalize();
         const turn = m.dir.x * _b.z - m.dir.z * _b.x;
-        m.bank = damp(m.bank, clamp((turn / Math.max(dt, 0.001)) * 1.15, -0.95, 0.95), 2.6, dt);
-        m.dir.lerp(_b, 1 - Math.exp(-5 * dt)).normalize();
+        const bankLim = lerp(0.95, 1.25, sk);
+        m.bank = damp(m.bank, clamp((turn / Math.max(dt, 0.001)) * (1.15 + 0.55 * sk), -bankLim, bankLim), 2.6 + 1.6 * sk, dt);
+        m.dir.lerp(_b, 1 - Math.exp(-(5 + 3 * sk) * dt)).normalize();
       }
       const yaw = Math.atan2(-m.dir.z, m.dir.x), pitch = Math.asin(clamp(m.dir.y, -1, 1));
       _q2.setFromEuler(_e.set(m.bank, yaw, pitch, 'YZX'));
       const size = m.size * 1.28;
       this.body.setMatrixAt(m.i, _m.compose(m.pos, _q2, _s.setScalar(size)));
-      const glide = clamp(Math.sin(t * 0.52 + m.beat) + 0.62, 0.18, 1);
+      const glide = lerp(clamp(Math.sin(t * 0.52 + m.beat) + 0.62, 0.18, 1), 1.0, sk);
       this.phaseData[m.i * 2] = m.beat * 2;
       this.phaseData[m.i * 2 + 1] = glide;
     }
@@ -1406,6 +1535,8 @@ class Warren {
     this._shyCol = new THREE.Color(0x7fb4ff);
     this._curCol = new THREE.Color(0xffe27a);
     this._replyCol = new THREE.Color(0x69fff1);
+    this._flashA = new THREE.Color(0xb8f6ff);
+    this._flashB = new THREE.Color(0xff7ce6);
     for (let i = 0; i < GLIMMERS; i++) {
       this.lights.setColorAt(i, this._gCol);
       this.earLights.setColorAt(i * 2, this._gCol);
@@ -1415,11 +1546,35 @@ class Warren {
     this.home = new THREE.Vector2();
     this.members = Array.from({ length: GLIMMERS }, (_, i) => ({
       i, pos: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(),
-      yaw: 0, targetYaw: 0, hop: 1, len: 0.3, wait: 0, size: this.rand.range(0.85, 1.28), shy: 0, tilt: 0, earPose: 0,
+      yaw: 0, targetYaw: 0, hop: 1, len: 0.3, wait: 0, size: this.rand.range(0.85, 1.28), shy: 0, startled: 0, tilt: 0, earPose: 0,
       look: 0, lift: 0,
     }));
     this.onHop = null;
     this.reset();
+  }
+
+  get isStartled() {
+    return this.members.some((m) => m.startled > 0);
+  }
+
+  disturb(origin, radius, intensity = 1) {
+    let count = 0;
+    let nearest = null;
+    let nearestD = Infinity;
+    const r = Math.max(1, radius);
+    const kInt = clamp(intensity, 0.1, 2.5);
+    for (const m of this.members) {
+      const d = Math.hypot(m.pos.x - origin.x, m.pos.z - origin.z);
+      if (d > r) continue;
+      const prox = clamp(1 - d / r, 0.15, 1);
+      const dur = clamp(5.0 + 4.0 * clamp(prox * kInt, 0, 1), 5.0, 9.0);
+      m.startled = Math.max(m.startled, dur);
+      m.shy = Math.max(m.shy, dur);
+      m.wait = Math.min(m.wait, 0.02);
+      count += 1;
+      if (d < nearestD) { nearestD = d; nearest = m; }
+    }
+    return { count, nearest };
   }
 
   reset() {
@@ -1444,7 +1599,7 @@ class Warren {
       m.pos.set(bx + Math.cos(a) * d, 0, bz + Math.sin(a) * d);
       m.pos.y = this.ground(m.pos.x, m.pos.z);
       m.from.copy(m.pos); m.to.copy(m.pos); m.hop = 1; m.wait = r.range(0, 3);
-      m.yaw = m.targetYaw = r.range(0, 6); m.shy = 0; m.tilt = 0; m.earPose = 0;
+      m.yaw = m.targetYaw = r.range(0, 6); m.shy = 0; m.startled = 0; m.tilt = 0; m.earPose = 0;
       m.look = m.lift = 0;
     }
     return true;
@@ -1461,27 +1616,32 @@ class Warren {
     }
     for (const m of this.members) {
       const dx = m.pos.x - viewer.x, dz = m.pos.z - viewer.z, d = Math.hypot(dx, dz) || 1;
-      if (d < 11 && speed > 3.9) m.shy = 2.4;
+      if (d < 11 && speed > 3.9) m.shy = Math.max(m.shy, 2.4);
       m.shy = Math.max(0, m.shy - dt);
-      const curious = this.still > 1.6 && d < 20 && m.shy <= 0;
+      m.startled = Math.max(0, m.startled - dt);
+      const curious = this.still > 1.6 && d < 20 && m.shy <= 0 && m.startled <= 0;
 
       if (m.hop < 1) {
         m.hop = Math.min(1, m.hop + dt / m.len);
         m.pos.lerpVectors(m.from, m.to, m.hop);
-        m.pos.y += Math.sin(Math.PI * m.hop) * (m.shy > 0 ? 0.95 : 0.48);
-        if (m.hop >= 1) { m.wait = m.shy > 0 ? 0.03 : r.range(0.15, 2.6); this.onHop?.(m.pos, d); }
+        m.pos.y += Math.sin(Math.PI * m.hop) * (m.startled > 0 ? 1.05 : m.shy > 0 ? 0.95 : 0.48);
+        if (m.hop >= 1) { m.wait = m.startled > 0 ? 0.04 : m.shy > 0 ? 0.03 : r.range(0.15, 2.6); this.onHop?.(m.pos, d); }
       } else if ((m.wait -= dt) <= 0) {
         let a = r.range(0, Math.PI * 2), hop = r.range(0.5, 1.3);
-        if (m.shy > 0) { a = Math.atan2(-dz, dx) + r.range(-0.5, 0.5); hop = 2.4; }
+        const hx = this.home.x - m.pos.x, hz = this.home.y - m.pos.z, hd = Math.hypot(hx, hz);
+        if (m.startled > 0) {
+          if (hd > 1.8) { a = Math.atan2(-hz, hx); hop = Math.min(2.6, hd); }
+          else { a = Math.atan2(-dz, dx); hop = 0; }
+        } else if (m.shy > 0) { a = Math.atan2(-dz, dx) + r.range(-0.5, 0.5); hop = 2.4; }
         else if (curious) { a = Math.atan2(dz, -dx) + r.range(-0.4, 0.4); hop = d > 2.2 + (m.i % 4) * 0.7 ? Math.min(1.2, d - 1.6) : 0; }
-        else if (Math.hypot(m.pos.x - this.home.x, m.pos.z - this.home.y) > 10) a = Math.atan2(-(this.home.y - m.pos.z), this.home.x - m.pos.x);
+        else if (hd > 10) a = Math.atan2(-hz, hx);
         m.targetYaw = a;
-        m.wait = curious ? r.range(0.5, 1.4) : 0.3;
+        m.wait = m.startled > 0 ? 0.18 : curious ? r.range(0.5, 1.4) : 0.3;
         const x = m.pos.x + Math.cos(a) * hop, z = m.pos.z - Math.sin(a) * hop;
         const crowded = this.members.some((o) => o !== m && Math.hypot(o.to.x - x, o.to.z - z) < 0.75 * (o.size + m.size) * 0.72);
-        if (hop > 0 && !crowded && this.field.density(x, z) > 0.04) {
+        if (hop > 0 && (!crowded || m.startled > 0) && (this.field.density(x, z) > 0.04 || m.startled > 0)) {
           m.from.copy(m.pos); m.from.y = this.ground(m.pos.x, m.pos.z);
-          m.to.set(x, this.ground(x, z), z); m.hop = 0; m.len = m.shy > 0 ? 0.3 : 0.36;
+          m.to.set(x, this.ground(x, z), z); m.hop = 0; m.len = m.startled > 0 ? 0.24 : m.shy > 0 ? 0.3 : 0.36;
         }
       }
 
@@ -1497,7 +1657,7 @@ class Warren {
       m.look = damp(m.look, listening ? toward : 0, 8, dt);
       const pitch = Math.atan2(viewer.y + 1.14 - m.pos.y, d);
       m.lift = damp(m.lift, listening ? clamp(pitch, -0.22, 0.55) : 0, 6, dt);
-      const wantEar = m.shy > 0 ? 0.98 : listening ? -0.12 : 0.22;
+      const wantEar = m.startled > 0 ? 1.15 : m.shy > 0 ? 0.98 : listening ? -0.12 : 0.22;
       m.earPose = damp(m.earPose, wantEar, 7, dt);
 
       const air = m.hop < 1 ? Math.sin(Math.PI * m.hop) : 0;
@@ -1535,8 +1695,13 @@ class Warren {
       this.lights.setMatrixAt(m.i, _m);
       const moodK = lerp(0.75, 1.18, night);
       const stormGlow = clamp(storm || 0, 0, 1);
-      this._gCol.copy(m.shy > 0 ? this._shyCol : this._curCol).multiplyScalar(moodK * (curious ? 1.18 : m.shy > 0 ? 0.82 : 0.96));
-      this._gCol.lerp(this._replyCol, Math.max(answer, stormGlow * 0.58)).multiplyScalar(1 + answer * 0.6 + stormGlow * 0.35);
+      if (m.startled > 0) {
+        const strobe = 0.5 + 0.5 * Math.sin(t * 18 + m.i * 1.3);
+        this._gCol.copy(this._flashA).lerp(this._flashB, strobe).multiplyScalar(moodK * (1.35 + strobe * 0.55));
+      } else {
+        this._gCol.copy(m.shy > 0 ? this._shyCol : this._curCol).multiplyScalar(moodK * (curious ? 1.18 : m.shy > 0 ? 0.82 : 0.96));
+        this._gCol.lerp(this._replyCol, Math.max(answer, stormGlow * 0.58)).multiplyScalar(1 + answer * 0.6 + stormGlow * 0.35);
+      }
       this.lights.setColorAt(m.i, this._gCol);
       this.earLights.setColorAt(m.i * 2, this._gCol);
       this.earLights.setColorAt(m.i * 2 + 1, this._gCol);
@@ -1591,11 +1756,11 @@ class AnimalHull extends WildlifeHull {
 }
 
 export class Fauna {
-  // `on` hooks: step(pos, size) as a strider's foot lands, call(species, pos).
-  constructor(scene, { toon, ground, field, mesas, gate, camera, on = {} }) {
+  // `on` hooks: step(pos, size) as a strider's foot lands, call(species, pos), startle(species, pos, intensity).
+  constructor(scene, { toon, ground, field, mesas, gate, water = LAGOON, camera, on = {} }) {
     this.group = new THREE.Group();
     scene.add(this.group);
-    this.herd = new Herd(this.group, { toon, ground, mesas, gate });
+    this.herd = new Herd(this.group, { toon, ground, mesas, gate, water });
     this.flock = new Flock(this.group, { toon });
     this.warren = new Warren(this.group, { toon, ground, field });
     this.camera = camera;
@@ -1734,6 +1899,30 @@ export class Fauna {
     if (species === 'skyray') this.flock.reply.value = 2.6;
     else if (species === 'glimmer') this.warren.reply = 2.6;
     else if (species === 'strider') for (const m of this.herd.members) this.herd.call(m);
+  }
+
+  // Evaluate herds, flocks, and warrens within `radius` of a combat/shockwave/flyover origin.
+  disturb(origin, radius, intensity = 1) {
+    if (!origin || !Number.isFinite(origin.x) || !Number.isFinite(origin.z) || !Number.isFinite(radius) || radius <= 0 || !Number.isFinite(intensity) || intensity <= 0) {
+      return { striders: 0, skyrays: 0, glimmers: 0, disturbed: false };
+    }
+    const striders = this.herd.disturb(origin, radius, intensity);
+    const skyrays = this.flock.disturb(origin, radius, intensity);
+    const glimmers = this.warren.disturb(origin, radius, intensity);
+    if (striders.count > 0) {
+      this.on.startle?.('strider', striders.nearest.pos, intensity);
+      this.on.call?.('striderStartle', striders.nearest.pos);
+    } else if (skyrays.count > 0) {
+      this.on.startle?.('skyray', skyrays.nearest.pos, intensity);
+    } else if (glimmers.count > 0) {
+      this.on.startle?.('glimmer', glimmers.nearest.pos, intensity);
+    }
+    return {
+      striders: striders.count,
+      skyrays: skyrays.count,
+      glimmers: glimmers.count,
+      disturbed: striders.count + skyrays.count + glimmers.count > 0,
+    };
   }
 
   update(dt, t, ctx) {

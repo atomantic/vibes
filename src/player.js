@@ -502,6 +502,8 @@ export class PlayerRig {
     shieldFrac = 1,
     fuelFrac = 1,
     scanning = false,
+    meleeProgress = 0,
+    ventHand = 0,
   } = {}) {
     if (!controls) return;
     const onFoot = controls.mode === 'walk' || controls.mode === 'eva';
@@ -511,7 +513,7 @@ export class PlayerRig {
 
     this.root.visible = showWhole || showLowerFp;
     this.upperBody.visible = showWhole;
-    this.fpArms.visible = visible && controls.mode === 'walk' && !thirdPerson && Boolean(tool);
+    this.fpArms.visible = visible && controls.mode === 'walk' && !thirdPerson && (Boolean(tool) || meleeProgress > 0);
 
     if ((showWhole || this.fpArms.visible) && !this.glbLoaded && !this._glbPromise) {
       this.ensureGLBLoaded();
@@ -617,6 +619,11 @@ export class PlayerRig {
       if (showWhole && this._aimBlend > 0.001) {
         braceTool(this, aimDelta, controls.pitch, controls.adsZoom ?? (ads ? 1 : 0));
       }
+      if (meleeProgress > 0) {
+        const punch = Math.sin(clamp(meleeProgress, 0, 1) * Math.PI);
+        this.armL.shoulder.rotation.set(1.35 * punch, 0.45 * punch, -0.35 * punch);
+        this.armL.elbow.rotation.set(0.35 * (1 - punch), 0, 0);
+      }
     }
 
     // Live twin backpack thruster flames (jetpack, Exo-Dash, or EVA thrust!)
@@ -652,9 +659,30 @@ export class PlayerRig {
     this.scannerPivot.rotation.y = wantScan ? Math.sin(t * 4.5) * 0.32 : 0;
     this.mats.scanGlow.opacity = 0.4 + this._scanDeploy * 0.55;
 
-    // First-person left bracing hand shifts closer during ADS!
-    if (this.fpArms.visible && this.fpArms.userData?.left) {
-      this.fpArms.userData.left.position.set(ads ? 0.03 : 0, ads ? 0.015 : 0, ads ? 0.02 : 0);
+    // First-person left bracing hand: shifts closer during ADS, operates vent latch/shroud,
+    // and drives the kinetic gauntlet strike pulse during Exo-Melee.
+    if (this.fpArms.visible) {
+      const m = clamp(meleeProgress, 0, 1);
+      if (m > 0) {
+        const wind = m < 0.22 ? -m / 0.22 : 0;
+        const thrust = m >= 0.22 && m < 0.56
+          ? Math.sin(((m - 0.22) / 0.34) * Math.PI)
+          : (m >= 0.56 ? (1 - (m - 0.56) / 0.44) * 0.12 : 0);
+        this.fpArms.position.set(0.11 * thrust - 0.04 * wind, 0.05 * thrust - 0.025 * wind, -0.24 * thrust + 0.05 * wind);
+        this.fpArms.rotation.set(0.18 * thrust, -0.34 * thrust, -0.42 * thrust + 0.12 * wind);
+      } else {
+        this.fpArms.position.set(0, 0, 0);
+        this.fpArms.rotation.set(0, 0, 0);
+      }
+      if (this.fpArms.userData?.left) {
+        const vh = clamp(ventHand, 0, 1);
+        this.fpArms.userData.left.position.set(
+          (ads ? 0.03 : 0) + vh * 0.055,
+          (ads ? 0.015 : 0) + vh * 0.068,
+          (ads ? 0.02 : 0) - vh * 0.045,
+        );
+        this.fpArms.userData.left.rotation.set(vh * 0.24, vh * 0.18, -vh * 0.32);
+      }
     }
   }
 }

@@ -629,10 +629,10 @@ const box = (id, items, scroller = { scrollTop: 0 }) => ({
 // Hold aim before D-pad down to summon the speeder only outdoors and outside Build Mode.
 for (const [label, outdoors, aimFirst, buttons, building, code] of [
   ['outdoors with aim held', true, true, [6, 13], false, 'Digit6'],
-  ['plain D-pad down outdoors', true, false, [13], false, 'KeyH'],
-  ['aim and down pressed together', true, false, [6, 13], false, 'KeyH'],
-  ['indoors with aim held', false, true, [6, 13], false, 'KeyH'],
-  ['Build Mode with aim held', true, true, [6, 13], true, 'KeyH'],
+  ['plain D-pad down outdoors', true, false, [13], false, 'Shift+KeyH'],
+  ['aim and down pressed together', true, false, [6, 13], false, 'Shift+KeyH'],
+  ['indoors with aim held', false, true, [6, 13], false, 'Shift+KeyH'],
+  ['Build Mode with aim held', true, true, [6, 13], true, 'Shift+KeyH'],
 ]) {
   const r = rig();
   r.input.exoReady = () => outdoors;
@@ -955,7 +955,7 @@ for (const id of ['Xbox Wireless Controller', 'Nintendo Switch Pro Controller'])
     r.hold(); r.step();
     assert.equal(document.activeElement, target, `D-pad down focuses ${target.id}`);
   }
-  assert.deepEqual(r.log.keys, [], 'D-pad down does not trigger Crystal Synth (KeyH)');
+  assert.deepEqual(r.log.keys, [], 'D-pad down does not trigger Crystal Synth (Shift+KeyH)');
 
   // Button 0 activates #photoFilterBtn when focused without dispatching Enter
   r.hold(0); r.step();

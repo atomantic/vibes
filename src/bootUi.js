@@ -12,7 +12,8 @@ export const DEFAULTS = {
   outline: 0.85, lineWeight: 1.2, steps: 3, halftone: 0.3, grain: 0.02, glow: 0.7, vignette: 0.22,
   volume: 0.6, ...MIX_LEVELS, music: true, muted: false,
   fov: 70, resolution: 1, fps: false, devTelemetry: false,
-  sensitivity: 1, invertY: false, headBob: true, guide: true,
+  sensitivity: 1, invertY: false, headBob: true, guide: true, minimap: 'recon',
+  hudMode: 'full', hudInertia: true,
   deadzone: 0.16, vibration: true,
   shadows: true, meadow: 1,
 };
@@ -25,10 +26,99 @@ const ENUMS = {
   mode: ['walk', 'cinematic', 'gaze'],
   stationMood: ['standard', 'amber', 'night'],
   weather: ['auto', 'clear', 'squall', 'storm'],
+  hudMode: ['full', 'minimal', 'immersive'],
   suitTheme: ['kestrel', 'vanguard', 'solar', 'aurora', 'nomad'],
   shipClass: ['fighter', 'explorer', 'hauler'],
   shipTheme: ['kestrel', 'crimson', 'solar', 'cobalt', 'emerald'],
+  minimap: ['recon', 'tactical', 'off'],
 };
+
+export const HUD_MODES = Object.freeze(['full', 'minimal', 'immersive']);
+
+export function nextHudMode(mode) {
+  const idx = HUD_MODES.indexOf(mode);
+  return HUD_MODES[(idx >= 0 ? idx + 1 : 1) % HUD_MODES.length];
+}
+
+export function createHudInertiaState() {
+  return { x: 0, y: 0, prevYaw: null, prevPitch: null };
+}
+
+// Damped visor turn inertia for peripheral HUD clusters, clamped to ±6 px X / ±4 px Y.
+export function stepHudInertia(state, {
+  enabled = true,
+  reducedMotion = false,
+  activeMode = false,
+  yaw = 0,
+  pitch = 0,
+  strafe = 0,
+  vertical = 0,
+} = {}, dt = 0) {
+  if (!state) return { x: 0, y: 0 };
+  if (!enabled || reducedMotion) {
+    state.x = 0;
+    state.y = 0;
+    state.prevYaw = Number.isFinite(yaw) ? yaw : null;
+    state.prevPitch = Number.isFinite(pitch) ? pitch : null;
+    return state;
+  }
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  let targetX = 0;
+  let targetY = 0;
+  if (activeMode && safeDt > 0 && Number.isFinite(yaw) && Number.isFinite(pitch)) {
+    if (state.prevYaw !== null && state.prevPitch !== null) {
+      let dYaw = yaw - state.prevYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      const dPitch = pitch - state.prevPitch;
+      const yawRate = Math.max(-8, Math.min(8, dYaw / safeDt));
+      const pitchRate = Math.max(-6, Math.min(6, dPitch / safeDt));
+      const lat = Number.isFinite(strafe) ? Math.max(-15, Math.min(15, strafe)) : 0;
+      const vert = Number.isFinite(vertical) ? Math.max(-15, Math.min(15, vertical)) : 0;
+      targetX = Math.max(-6, Math.min(6, -yawRate * 1.45 - lat * 0.35));
+      targetY = Math.max(-4, Math.min(4, pitchRate * 1.15 - vert * 0.2));
+    }
+    state.prevYaw = yaw;
+    state.prevPitch = pitch;
+  } else {
+    state.prevYaw = Number.isFinite(yaw) ? yaw : null;
+    state.prevPitch = Number.isFinite(pitch) ? pitch : null;
+  }
+  if (safeDt > 0) {
+    const k = 1 - Math.exp(-12 * safeDt);
+    state.x = Math.max(-6, Math.min(6, state.x + (targetX - state.x) * k));
+    state.y = Math.max(-4, Math.min(4, state.y + (targetY - state.y) * k));
+    if (targetX === 0 && Math.abs(state.x) < 0.02) state.x = 0;
+    if (targetY === 0 && Math.abs(state.y) < 0.02) state.y = 0;
+  }
+  return state;
+}
+
+// Exertion & shield-stress pulse cadence in BPM (clamped to [58, 168]).
+export function computeSuitPulseBpm({
+  sprinting = false,
+  jetting = false,
+  sliding = false,
+  sinceHit = 99,
+  shieldFrac = 1,
+  inCombat = false,
+} = {}) {
+  let bpm = 64;
+  if (sprinting) bpm += 28;
+  if (jetting) bpm += 38;
+  if (sliding) bpm += 18;
+  const frac = Number.isFinite(shieldFrac) ? Math.max(0, Math.min(1, shieldFrac)) : 1;
+  if (frac < 0.15) bpm += 38;
+  else if (frac < 0.35) bpm += 24;
+  else if (frac < 0.7) bpm += 8;
+  if (Number.isFinite(sinceHit) && sinceHit >= 0 && sinceHit < 3) {
+    bpm += Math.round(26 * (1 - sinceHit / 3));
+  }
+  if (inCombat) bpm += 10;
+  bpm = Math.round(Math.max(58, Math.min(168, bpm)));
+  const zone = frac < 0.15 ? 'critical' : (bpm >= 102 || frac < 0.35) ? 'exertion' : 'normal';
+  return { bpm, zone };
+}
 const RANGES = {
   exposure: [-2, 2], sun: [0, 1], outline: [0, 1], lineWeight: [0.5, 3],
   steps: [2, 5], halftone: [0, 1], grain: [0, 0.12], glow: [0, 1.5], vignette: [0, 0.6],
@@ -134,7 +224,7 @@ export function showFaultOverlay(title, detail, message = 'Reload the page to tr
     const byId = (id) => document.getElementById(id);
     const loading = byId('loading');
     if (loading) loading.hidden = true;
-    for (const id of ['joystick', 'buildHud', 'encounterHud', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
+    for (const id of ['joystick', 'buildHud', 'encounterHud', 'minimapHud', 'camBtn', 'jumpBtn', 'downBtn', 'lampBtn', 'scanBtn', 'fireBtn', 'dashBtn', 'slamBtn', 'bikeBtn', 'buildBtn', 'fragBtn', 'frameBtn', 'ventBtn', 'driftBtn', 'missileBtn', 'swapWeaponBtn', 'rollBtn', 'visorBtn', 'actionBtn']) {
       const el = byId(id);
       if (el) el.hidden = true;
     }

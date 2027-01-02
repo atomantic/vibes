@@ -55,13 +55,15 @@ For a short overview see the [README](../README.md).
 | O | Toggle outside view of the *Shearwater* (while aboard; Esc also returns) | | | |
 | V | Change view | | Toggle cockpit and chase view | Change view |
 | N | Survey Map | Survey Map | Survey Map | Survey Map |
+| , | Cycle Tactical Minimap (Recon / Tactical / Off) | Cycle Tactical Minimap | Cycle Tactical Minimap | |
 | K / Tab | Open / close Field Survey Codex & Crew Logs (Tab under pointer lock) | Open / close Codex | Open / close Codex | Open / close Codex |
 | P | Toggle Photo Mode (hides HUD chrome) | Toggle Photo Mode | Toggle Photo Mode | Toggle Photo Mode |
 | Enter | Skip the [opening](#waking-up); capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode | Capture a photo in Photo Mode |
 | M | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound | Mute / unmute sound |
 | I | Command Hub | Command Hub | Command Hub | Command Hub |
 | U | Skills Hub | Skills Hub | Skills Hub | Skills Hub |
-| H | Crystal Harmonic Synth (Esc or H closes) | | | |
+| H | Cycle HUD declutter mode (Full, Minimal, Immersive) | Cycle HUD mode | Cycle HUD mode | Cycle HUD mode |
+| Shift+H | Crystal Harmonic Synth (Esc or Shift+H closes) | | | |
 | J | Mission Tracker | Mission Tracker | Mission Tracker | Mission Tracker |
 | ? / F1 | Mission Help & Hints | Mission Help & Hints | Mission Help & Hints | Mission Help & Hints |
 | ↑ / ↓ | | | Pitch | |

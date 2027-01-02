@@ -17,6 +17,19 @@ import { WARDEN_CORE_CRIT_MULT, WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wa
 
 const BEAM_RANGE = 15;
 export const BEAM_SWEET = 0.55; // heat threshold where the mining beam runs hot
+export const MELEE_DURATION = 0.38;
+export const MELEE_COOLDOWN = 0.75;
+export const MELEE_RANGE = 3.4;
+export const MELEE_CONE_DEG = 70;
+export const MELEE_PARRY_STAGGER_RADIUS = 5.0;
+export const MELEE_PARRY_SHIELD = 20;
+export const MELEE_PARRY_HEAT_SHED = 0.35;
+export const MELEE_TOUCH_PROXIMITY = 6.0;
+export const VENT_DURATION = 0.9;
+export const VENT_SWEET_START = 0.32;
+export const VENT_SWEET_END = 0.58;
+export const VENT_PERFECT_BONUS_MUL = 0.15;
+export const VENT_PERFECT_BONUS_SEC = 1.0;
 const CHUNK = 5; // units that break off at once
 const SHATTER_RADIUS = 14.5;
 const HOOK_SPEED = 120;
@@ -50,6 +63,95 @@ export function beamHeatBonus(heat) {
   return 1 + 0.5 * clamp((heat - BEAM_SWEET) / (1 - BEAM_SWEET), 0, 1);
 }
 
+// Pure Exo-Melee cone test: 3.4 m range in a 70° forward cone (point-blank forgiving).
+export function inMeleeCone(origin, forward, targetPos, range = MELEE_RANGE, coneDeg = MELEE_CONE_DEG) {
+  if (!origin || !forward || !targetPos) return { hit: false, dist: Infinity, dot: -1 };
+  const dx = targetPos.x - origin.x;
+  const dy = targetPos.y - origin.y;
+  const dz = targetPos.z - origin.z;
+  const horiz = Math.hypot(dx, dz);
+  if (horiz > range || Math.abs(dy) > 2.6) return { hit: false, dist: horiz, dot: -1 };
+  if (horiz < 0.65) return { hit: true, dist: horiz, dot: 1 };
+  const fx = forward.x || 0, fz = forward.z || 0;
+  const fl = Math.hypot(fx, fz);
+  if (fl < 1e-6) return { hit: false, dist: horiz, dot: -1 };
+  const dot = (dx * fx + dz * fz) / (horiz * fl);
+  const minDot = Math.cos((coneDeg * 0.5 * Math.PI) / 180);
+  return { hit: dot >= minDot, dist: horiz, dot };
+}
+
+// True while a Frontier Raider is in its parryable lunge windup or leap.
+export function isParryableLunge(foe) {
+  return Boolean(foe && !foe.dead && ((foe.charge || 0) > 0.55 || (foe.lunge || 0) > 0));
+}
+
+// Active Thermal Vent sweet-spot window (seconds inside the 0.9 s cycle).
+export function isVentSweetSpot(t) {
+  return t >= VENT_SWEET_START && t <= VENT_SWEET_END;
+}
+
+// Pure staged Active Thermal Vent timeline driver over 0.9 s:
+// latch -> shroudOpen -> cryoVapour -> snapShut -> harmonicWake
+export function ventAt(t) {
+  const time = clamp(t, 0, VENT_DURATION);
+  const progress = time / VENT_DURATION;
+  let phase = 'harmonicWake';
+  if (time < 0.14) phase = 'latch';
+  else if (time < VENT_SWEET_START) phase = 'shroudOpen';
+  else if (time <= VENT_SWEET_END) phase = 'cryoVapour';
+  else if (time < 0.76) phase = 'snapShut';
+
+  let shroud = 0;
+  if (time < 0.14) shroud = (time / 0.14) * 0.25;
+  else if (time < VENT_SWEET_START) shroud = 0.25 + ((time - 0.14) / (VENT_SWEET_START - 0.14)) * 0.75;
+  else if (time <= VENT_SWEET_END) shroud = 1;
+  else if (time < 0.76) shroud = 1 - (time - VENT_SWEET_END) / (0.76 - VENT_SWEET_END);
+  else shroud = 0;
+
+  let hand = 0;
+  if (time < 0.14) hand = (time / 0.14) * 0.85;
+  else if (time < VENT_SWEET_START) hand = 0.85 + ((time - 0.14) / (VENT_SWEET_START - 0.14)) * 0.15;
+  else if (time <= VENT_SWEET_END) hand = 1 - ((time - VENT_SWEET_START) / (VENT_SWEET_END - VENT_SWEET_START)) * 0.2;
+  else if (time < 0.76) hand = 0.8 * (1 - (time - VENT_SWEET_END) / (0.76 - VENT_SWEET_END));
+  else hand = 0;
+
+  const vapour = time >= 0.26 && time <= 0.64
+    ? Math.sin(clamp((time - 0.26) / 0.38, 0, 1) * Math.PI)
+    : 0;
+  const wake = time >= 0.72
+    ? clamp((time - 0.72) / (VENT_DURATION - 0.72), 0, 1)
+    : 0;
+
+  return {
+    t: time,
+    progress,
+    phase,
+    shroud: clamp(shroud, 0, 1),
+    hand: clamp(hand, 0, 1),
+    vapour: clamp(vapour, 0, 1),
+    wake,
+    inSweetSpot: isVentSweetSpot(time),
+    done: time >= VENT_DURATION,
+  };
+}
+
+// Classify non-enemy blaster hits into rock, metal, or crystal (preserving combat/bio kinds).
+export function classifySurfaceMaterial(obstacle, kind = 'ground') {
+  if (kind === 'critical' || kind === 'armor' || kind === 'fungal' || kind === 'wildlife') return kind;
+  if (obstacle?.fungal) return 'fungal';
+  if (obstacle?.wildlife) return 'wildlife';
+  if (kind === 'ore' || kind === 'crystal' || obstacle?.crystal || obstacle?.surface === 'crystal'
+    || obstacle?.item === 'beryl' || obstacle?.item === 'quartz' || obstacle?.item === 'sungold') {
+    return 'crystal';
+  }
+  const surf = obstacle?.surface;
+  if (kind === 'hull' || kind === 'metal' || obstacle?.wreck || obstacle?.frame
+    || surf === 'hull' || surf === 'deck' || surf === 'grate' || surf === 'pad') {
+    return 'metal';
+  }
+  return 'rock';
+}
+
 function buildHook(mats) {
   const b = new Builder(), g = new THREE.Group();
   b.cyl(0.018, 0.026, 0.12, 8, mats.hullDark, 0, 0, 0.02, { rotX: Math.PI / 2 });
@@ -61,8 +163,8 @@ function buildHook(mats) {
 
 export class Gear {
   // on: { recall(), progress(), milestone(key), opened(cache, isNewGear) }
-  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
-    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
+  constructor(scene, { mats, camera, controls, pack, deposits, wardens, encounters = null, patrols = null, worldEvents = null, player = null, outside, solids, ground, sound, hud, flash, on, reducedMotion = false, lightPool = null }) {
+    Object.assign(this, { scene, camera, controls, pack, deposits, wardens, encounters, patrols, worldEvents, player, outside, solids, ground, sound, hud, flash, on });
     this.tool = null; // what the player chose to hold
     this._pendingFrame = null;
     this._releaseTrigger = false;
@@ -72,7 +174,11 @@ export class Gear {
     this.shield = this.shieldMax = 100;
     this.sinceHit = 99;
     this.cellSpent = 0;
-    this._owed = 0; this._cool = 0; this._hum = 0; this._was = false; this._kick = 0; this._draw = 0; this._aimT = 0; this._fullT = 0; this._arcT = 0; this._lanceCool = 0; this._wasAds = false; this._overclockT = 0; this._overclockMax = 3.5;
+    this._owed = 0; this._cool = 0; this._hum = 0; this._was = false; this._kick = 0; this._draw = 0; this._aimT = 0; this._fullT = 0; this._arcT = 0; this._lanceCool = 0; this._wasAds = false; this._overclockT = 0; this._overclockMax = 3.5; this._overclockBonusMul = 0;
+    this._vent = null;
+    this._meleeT = 0;
+    this._meleeCool = 0;
+    this._meleeParry = false;
     this.aim = null; // { deposit | warden | raider | barrel | reach }
     this.hook = { state: 'idle', at: new THREE.Vector3(), to: new THREE.Vector3(), dir: new THREE.Vector3(), out: 0, miss: false, warden: null, raider: null };
 
@@ -160,7 +266,14 @@ export class Gear {
   get overclock() { return this._overclockT > 0 ? clamp(this._overclockT / (this._overclockMax || 3.5), 0, 1) : 0; }
   get frameMod() { return this.pack?.codex && this.frame ? equippedMod(this.pack.codex, this.frame.id) : null; }
   get overclockDur() { return this.frameMod?.overclockDuration ?? 3.5; }
-  get overclockMul() { return this._overclockT > 0 ? (this.frameMod?.overclockMul ?? 1.4) : 1; }
+  get overclockMul() { return this._overclockT > 0 ? (this.frameMod?.overclockMul ?? 1.4) + (this._overclockBonusMul || 0) : 1; }
+  get meleeActive() { return this._meleeT > 0; }
+  get meleeProgress() { return this._meleeT > 0 ? clamp(1 - this._meleeT / MELEE_DURATION, 0, 1) : 0; }
+  get ventState() {
+    if (!this._vent) return null;
+    const v = ventAt(this._vent.t);
+    return { ...v, active: true, missed: Boolean(this._vent.missedSweet) };
+  }
   _taggedCritBonus(target) { return this.visorScanner?.isTagged?.(target) ? 0.2 : 0; }
 
   surfaceAt(x, z) { return Math.max(this.ground(x, z), this.outside.mesaTop(x, z) ?? -Infinity); }
@@ -488,6 +601,7 @@ export class Gear {
     this.ripple?.position.copy(gs.pos);
     this.sound.play('grenadeBlast', { at: gs.pos, ref: 28, gain: 0.98 });
     this.on?.haptic?.(0.75, 0.9, 200);
+    this.on?.disturb?.(gs.pos, 50, 1.35);
     const radius = 8.5;
     let hits = 0;
     if (this.wardens?.members) {
@@ -602,31 +716,246 @@ export class Gear {
     this.on?.style?.('BIOFEEDBACK', `OVERCLOCK · ${dur.toFixed(1)} s`, 'cyan');
   }
 
-  // Active Thermal Vent (R while hot or jammed): dumps heat immediately and
-  // triggers an Overclock Surge (+40% power for 3.5 s, or +55% for 5 s with Turbo Capacitor).
+  // Staged Active Thermal Vent (R while hot or jammed):
+  // First press starts the 0.9 s choreography (latch -> shroudOpen -> cryoVapour -> snapShut -> harmonicWake).
+  // Second press inside the cyan sweet-spot band [0.32, 0.58] triggers PERFECT VENT (+15% power, +1.0 s Overclock).
   thermalVent() {
     if (!this.ready || (this.tool !== 'blaster' && this.tool !== 'multitool')) return false;
+    if (this._vent) {
+      if (!this._vent.missedSweet && isVentSweetSpot(this._vent.t)) {
+        this._finishVent({ perfect: true });
+      } else {
+        this._vent.missedSweet = true;
+      }
+      return true;
+    }
     if (this.heat < (this.skillMods?.ventHeat ?? 0.42) && !this.jammed) return false;
-    const wasJammed = this.jammed;
+    this._vent = {
+      t: 0,
+      wasJammed: this.jammed,
+      startHeat: this.heat,
+      missedSweet: false,
+      cueHiss: false,
+      cueSnap: false,
+      vapourBurst: false,
+    };
+    this._kick = Math.max(this._kick, 0.24);
+    this.sound?.play?.('ventLatch', { gain: 0.72, pitch: this._vent.wasJammed ? 0.95 : 1.08 });
+    this.on?.haptic?.(0.18, 0.28, 45);
+    return true;
+  }
+
+  _stepVent(dt) {
+    const vState = this._vent;
+    if (!vState) return null;
+    if (!this.ready || (this.tool !== 'blaster' && this.tool !== 'multitool')) {
+      this._vent = null;
+      return null;
+    }
+    vState.t += dt;
+    const pose = ventAt(vState.t);
+    // Bleed heat smoothly during shroudOpen -> cryoVapour so gauges react live.
+    if (vState.t > 0.14) {
+      const bleed = clamp((vState.t - 0.14) / (VENT_SWEET_END - 0.14), 0, 1);
+      this.heat = vState.startHeat * (1 - bleed);
+    }
+    if (!vState.cueHiss && vState.t >= 0.28) {
+      vState.cueHiss = true;
+      this.sound?.play?.('ventHiss', { gain: 0.74, pitch: vState.wasJammed ? 0.96 : 1.08 });
+    }
+    if (!vState.vapourBurst && vState.t >= VENT_SWEET_START) {
+      vState.vapourBurst = true;
+      this.fx?.vent?.(this.hand);
+    }
+    if (!vState.cueSnap && vState.t >= VENT_SWEET_END) {
+      vState.cueSnap = true;
+      this._kick = Math.max(this._kick, 0.34);
+      this.sound?.play?.('ventSnap', { gain: 0.76, pitch: 1.0 });
+    }
+    if (pose.done) {
+      this._finishVent({ perfect: false });
+      return null;
+    }
+    return pose;
+  }
+
+  _finishVent({ perfect = false } = {}) {
+    const vState = this._vent;
+    this._vent = null;
     this.heat = 0;
     this.jammed = false;
     const mod = this.frameMod;
-    const dur = mod?.overclockDuration ?? 3.5;
-    const pct = Math.round(((mod?.overclockMul ?? 1.4) - 1) * 100);
+    const baseDur = mod?.overclockDuration ?? 3.5;
+    const baseMul = mod?.overclockMul ?? 1.4;
+    const dur = perfect ? baseDur + VENT_PERFECT_BONUS_SEC : baseDur;
+    this._overclockBonusMul = perfect ? VENT_PERFECT_BONUS_MUL : 0;
+    const pct = Math.round((baseMul + this._overclockBonusMul - 1) * 100);
     this._overclockT = dur;
     this._overclockMax = dur;
     if (mod?.ventShield) {
       this.shield = Math.min(this.shieldMax, this.shield + mod.ventShield);
     }
-    this._kick = 0.55;
-    this.fx?.vent?.(this.hand);
-    this.sound.play('exoDash', { gain: 0.72, pitch: wasJammed ? 1.15 : 1.32 });
-    this.on?.haptic?.(0.35, 0.55, 110);
+    this._kick = perfect ? 0.65 : 0.45;
+    if (!vState?.vapourBurst) this.fx?.vent?.(this.hand);
+    if (perfect) {
+      this.sound?.play?.('ventSnap', { gain: 0.88, pitch: 1.22 });
+      this.sound?.play?.('exoDash', { gain: 0.64, pitch: 1.38 });
+      this.on?.haptic?.(0.48, 0.72, 130);
+    } else {
+      if (!vState?.cueSnap) this.sound?.play?.('ventSnap', { gain: 0.76, pitch: 1.0 });
+      this.on?.haptic?.(0.32, 0.5, 95);
+    }
     const detail = mod?.ventShield
-      ? `OVERCLOCK ${dur.toFixed(1)}s · +${mod.ventShield} SHIELD`
+      ? `OVERCLOCK ${dur.toFixed(1)}s · +${pct}% PWR · +${mod.ventShield} SHIELD`
       : `OVERCLOCK ${dur.toFixed(1)}s · +${pct}% PWR`;
-    this.on?.style?.('THERMAL VENT', detail, 'cyan');
-    return true;
+    this.on?.style?.(perfect ? 'PERFECT VENT' : 'THERMAL VENT', detail, 'cyan');
+  }
+
+  // True when a living hostile (Warden, Raider) or active barrel is within close-quarters reach.
+  hasNearbyHostile(maxDist = MELEE_TOUCH_PROXIMITY) {
+    const pos = this.controls?.pos;
+    if (!pos) return false;
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (!w.dead && Math.hypot(w.pos.x - pos.x, w.pos.z - pos.z) <= maxDist && Math.abs(w.pos.y - pos.y) <= 3.0) return true;
+      }
+    }
+    if (this.encounters && !this.encounters._sheltered) {
+      if (this.encounters.foes) {
+        for (const f of this.encounters.foes) {
+          if (!f.dead && Math.hypot(f.pos.x - pos.x, f.pos.z - pos.z) <= maxDist && Math.abs(f.pos.y - pos.y) <= 3.0) return true;
+        }
+      }
+      if (this.encounters.barrels) {
+        for (const b of this.encounters.barrels) {
+          if (b.active && Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) <= maxDist && Math.abs(b.pos.y - pos.y) <= 2.6) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Close-quarters Exo-Melee kinetic gauntlet strike & Just-Frame Counter-Parry.
+  exoMelee() {
+    if (!this.allowed || this.paused || this._meleeCool > 0) return null;
+    const pos = this.controls?.pos;
+    if (!pos) return null;
+    if (this.camera?.getWorldDirection) this.camera.getWorldDirection(this._dir);
+    const fwd = this._w.set(this._dir.x, 0, this._dir.z);
+    if (fwd.lengthSq() < 1e-4) {
+      const yaw = this.controls?.yaw ?? 0;
+      fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    } else {
+      fwd.normalize();
+    }
+    const origin = this._at.set(pos.x, pos.y + 1.15, pos.z);
+
+    this._meleeT = MELEE_DURATION;
+    this._meleeCool = MELEE_COOLDOWN;
+    this._meleeParry = false;
+    this._kick = Math.max(this._kick, 0.45);
+
+    const baseDmg = Math.round(42 * (this.skillMods?.lanceDmgMul ?? 1) * this.overclockMul * (1 + (this.controls?.parkourFlow || 0) * 0.08));
+    let hits = 0;
+    let totalDmg = 0;
+    let parried = false;
+
+    if (this.encounters?.barrels) {
+      for (const b of this.encounters.barrels) {
+        if (!b.active) continue;
+        if (inMeleeCone(origin, fwd, b.pos, MELEE_RANGE, MELEE_CONE_DEG).hit) {
+          this.encounters.detonateBarrel(b, { wardens: this.wardens });
+          this.hud?.hitMark?.(true);
+          hits++;
+        }
+      }
+    }
+
+    if (this.encounters?.foes && !this.encounters._sheltered) {
+      for (const f of this.encounters.foes) {
+        if (f.dead) continue;
+        if (!inMeleeCone(origin, fwd, f.pos, MELEE_RANGE, MELEE_CONE_DEG).hit) continue;
+        const isParry = isParryableLunge(f);
+        const dmg = isParry ? Math.round(baseDmg * 1.65) : baseDmg;
+        if (isParry) {
+          parried = true;
+          f.charge = 0;
+          f.lunge = 0;
+          f.attackCool = Math.max(f.attackCool || 0, 1.4);
+        }
+        const dealt = this.encounters.damage(f, dmg, { crit: isParry, dir: fwd });
+        f.stagger = Math.max(f.stagger || 0, isParry ? 1.45 : 0.95);
+        f.vel?.addScaledVector?.(fwd, isParry ? 15 : 11);
+        this._burst(f.pos, isParry ? COLORS.beryl : COLORS.sungold, isParry ? 16 : 10);
+        this.hud?.hitMark?.(isParry);
+        this.hud?.damagePop?.(dealt, { crit: isParry, worldPos: f.pos, camera: this.camera });
+        hits++;
+        totalDmg += dealt;
+      }
+    }
+
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) {
+        if (w.dead) continue;
+        if (!inMeleeCone(origin, fwd, w.pos, MELEE_RANGE, MELEE_CONE_DEG).hit) continue;
+        this.wardens.damage(w, baseDmg, { crit: false, dir: fwd, point: w.pos });
+        w.stagger = Math.max(w.stagger || 0, 0.9);
+        w.vel?.addScaledVector?.(fwd, 9.5);
+        this._burst(w.pos, COLORS.sungold, 10);
+        this.hud?.hitMark?.(false);
+        this.hud?.damagePop?.(baseDmg, { crit: false, worldPos: w.pos, camera: this.camera });
+        hits++;
+        totalDmg += baseDmg;
+      }
+    }
+
+    if (parried) {
+      this._meleeParry = true;
+      // Stagger all nearby foes within 5 m
+      if (this.encounters?.foes && !this.encounters._sheltered) {
+        for (const f of this.encounters.foes) {
+          if (f.dead) continue;
+          const dx = f.pos.x - origin.x, dz = f.pos.z - origin.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= MELEE_PARRY_STAGGER_RADIUS && Math.abs(f.pos.y - origin.y) <= 3.0) {
+            f.charge = 0;
+            f.lunge = 0;
+            f.stagger = Math.max(f.stagger || 0, 1.4);
+            if (d > 1e-4) f.vel?.addScaledVector?.(this._v.set(dx / d, 0, dz / d), 11);
+          }
+        }
+      }
+      if (this.wardens?.members) {
+        for (const w of this.wardens.members) {
+          if (w.dead) continue;
+          const dx = w.pos.x - origin.x, dz = w.pos.z - origin.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= MELEE_PARRY_STAGGER_RADIUS && Math.abs(w.pos.y - origin.y) <= 3.5) {
+            w.stagger = Math.max(w.stagger || 0, 1.15);
+            if (d > 1e-4) w.vel?.addScaledVector?.(this._v.set(dx / d, 0, dz / d), 8);
+          }
+        }
+      }
+      this.shield = Math.min(this.shieldMax, this.shield + MELEE_PARRY_SHIELD);
+      this.heat = Math.max(0, this.heat - MELEE_PARRY_HEAT_SHED);
+      if (this.jammed && this.heat < 0.3) this.jammed = false;
+      this.controls?.addParkourFlow?.('COUNTER PARRY');
+      this.sound?.play?.('counterParry', { gain: 0.95 });
+      this.on?.hitstop?.(0.055);
+      this.on?.haptic?.(0.75, 0.9, 165);
+      this.on?.style?.('COUNTER PARRY', '+20 SHIELD · -35% HEAT · STAGGER', 'cyan');
+    } else if (hits > 0) {
+      this.sound?.play?.('meleeHit', { gain: 0.88 });
+      this.on?.hitstop?.(0.028);
+      this.on?.haptic?.(0.5, 0.65, 110);
+      this.on?.style?.('EXO-MELEE', `${totalDmg} DMG · STAGGER`, 'amber');
+    } else {
+      this.sound?.play?.('meleeSwing', { gain: 0.72 });
+      this.on?.haptic?.(0.18, 0.32, 55);
+    }
+
+    this.on?.melee?.({ pos: origin.clone(), dir: fwd.clone(), parried, hits });
+    return { ok: true, hits, parried, totalDmg };
   }
 
   // Find the nearest living hostile (Warden or Frontier Raider) within range.
@@ -1015,7 +1344,13 @@ export class Gear {
     if (adsOn && !this._wasAds) this.sound.play('visorZoom', { gain: 0.45 });
     this._wasAds = adsOn;
     this._cool -= dt; this._lanceCool -= dt; this._fullT -= dt;
-    if (this._overclockT > 0) this._overclockT = Math.max(0, this._overclockT - dt);
+    if (this._meleeT > 0) this._meleeT = Math.max(0, this._meleeT - dt);
+    if (this._meleeCool > 0) this._meleeCool = Math.max(0, this._meleeCool - dt);
+    if (this._overclockT > 0) {
+      this._overclockT = Math.max(0, this._overclockT - dt);
+      if (this._overclockT <= 0) this._overclockBonusMul = 0;
+    }
+    const ventPose = this._vent ? this._stepVent(dt) : null;
     if (this.wardens?.members) {
       for (const w of this.wardens.members) {
         if (w.primed > 0) w.primed = Math.max(0, w.primed - dt);
@@ -1023,13 +1358,13 @@ export class Gear {
     }
     this.beam.visible = this.halo.visible = this.spot.visible = false;
     let working = false;
-    if (this.ready && this._draw > 0.6) {
+    if (this.ready && this._draw > 0.6 && this._meleeT <= 0 && !this._vent) {
       if (this.tool === 'multitool') working = pull && this._mine(dt, t);
       else if (this.tool === 'blaster') working = pull && (adsOn ? this._fireLance() : this._shoot());
       else if (pressed) this._throwHook();
     }
     this._stepHook(dt, pull);
-    if (!working) this.heat = Math.max(0, this.heat - dt / 2.4 * (this.skillMods?.coolingMul ?? 1) * (1 + (controls.parkourFlow || 0) * 0.12));
+    if (!working && !this._vent) this.heat = Math.max(0, this.heat - dt / 2.4 * (this.skillMods?.coolingMul ?? 1) * (1 + (controls.parkourFlow || 0) * 0.12));
     if (this.jammed && this.heat < 0.3) this.jammed = false;
     if (this._arcT > 0) {
       this._arcT = Math.max(0, this._arcT - dt);
@@ -1083,18 +1418,21 @@ export class Gear {
     const surge = this._overclockT > 0;
     if (this.models.blaster.visible) {
       const { indicate, cycle } = this.models.blaster.userData;
-      indicate(1 - this.heat, lanceCharge, this.jammed, surge);
+      indicate(1 - this.heat, lanceCharge, this.jammed, surge || Boolean(ventPose?.wake));
       const vent = this._overclockT > 3 ? (3.5 - this._overclockT) * 2 : 0;
-      cycle(this._flashTime / 0.13, vent, this.reducedMotion, lanceCharge);
+      cycle(this._flashTime / 0.13, vent, this.reducedMotion, lanceCharge, ventPose ? ventPose.shroud : null);
     } else if (this.models.multitool.visible) {
-      this.models.multitool.userData.drive(dt, this.beam.visible ? 1 + this.heat : 0, 1 - this.heat, sweet, this.jammed, surge, this.reducedMotion);
+      const mtSpeed = ventPose ? -2.4 * ventPose.shroud : (this.beam.visible ? 1 + this.heat : 0);
+      this.models.multitool.userData.drive(dt, mtSpeed, 1 - this.heat, sweet, this.jammed, surge || Boolean(ventPose?.inSweetSpot), this.reducedMotion);
     } else if (this.models.grapple.visible) {
       const h = this.hook;
       const speed = h.state === 'idle' ? 0 : h.state === 'out' ? 1 : h.state === 'back' ? -1.4 : -0.65;
       const reserve = speed ? 1 - this._tip.distanceTo(h.at) / this.hookRange : 1;
       this.models.grapple.userData.drive(dt, speed, reserve, false, false, h.state === 'reel', this.reducedMotion);
     }
-    const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= (this.skillMods?.ventHeat ?? 0.42) || this.jammed);
+    const ventHud = this.ventState;
+    const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool')
+      && (ventHud ? (!ventHud.missed && ventHud.inSweetSpot) : (this.heat >= (this.skillMods?.ventHeat ?? 0.42) || this.jammed));
     this.canVent = canVent;
     const visorActive = controls.adsActive && allowed;
     const actionSkill = this.actionSkills ? {
@@ -1113,7 +1451,7 @@ export class Gear {
     } : null;
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
-      canVent, overclock: this._overclockT > 0 ? this._overclockT / (this._overclockMax || 3.5) : 0,
+      canVent, vent: ventHud, overclock: this._overclockT > 0 ? this._overclockT / (this._overclockMax || 3.5) : 0,
       overclockSec: this._overclockT,
       overclockPct: Math.round((this.overclockMul - 1) * 100) || 40,
       grenadeReady: this.grenadeCool <= 0,
@@ -1127,6 +1465,12 @@ export class Gear {
       visorScan: this.visorScan || null,
       shield: this.shield / this.shieldMax, vitals: this.vitals, sinceHit: this.sinceHit,
       cellSpent: this.cellSpent > 0, reducedMotion: this.reducedMotion,
+      firing: Boolean(controls.trigger),
+      exertion: {
+        sprinting: Boolean(controls.hurry || controls.keys?.has?.('ShiftLeft') || controls.keys?.has?.('ShiftRight') || controls.joy?.run),
+        jetting: Boolean(controls.jetting || controls.jetFlight),
+        sliding: Boolean(controls.sliding || (controls.dashTimer ?? 0) > 0),
+      },
       aim: this.aim, allowed, paused, busy: controls.tether !== null,
       boss: this.bossOverride ?? (allowed ? this.wardens?.activeBoss ?? null : null),
       dt,
@@ -1160,7 +1504,9 @@ export class Gear {
       hand.position.copy(this._v).applyMatrix4(camera.matrixWorld);
       const pitch = 0.05 + kick * (0.105 - 0.072 * ads) + rise * 1.5;
       const slideCant = controls.sliding ? 0.42 : (controls.wallRunSide || 0) * -0.18;
-      hand.quaternion.copy(camera.quaternion).multiply(this._q.setFromEuler(new THREE.Euler(pitch, 0.13 * shoulder, -0.05 * kick + slideCant)));
+      const ventRoll = this._vent && !this.reducedMotion ? ventAt(this._vent.t).shroud * 0.28 : 0;
+      const ventPitch = this._vent && !this.reducedMotion ? ventAt(this._vent.t).shroud * 0.08 : 0;
+      hand.quaternion.copy(camera.quaternion).multiply(this._q.setFromEuler(new THREE.Euler(pitch + ventPitch, 0.13 * shoulder, -0.05 * kick + slideCant + ventRoll)));
       hand.updateMatrixWorld(true);
     }
 
@@ -1246,7 +1592,9 @@ export class Gear {
     if (geoHit || dep) foe = null;
     let encHit = this.encounters?.hit?.(eye, dir, limit, assist) || null;
     if (encHit) { limit = encHit.t; geoHit = dep = foe = null; }
-    if (encHit || geoHit || dep || foe) cover = null;
+    let patrolHit = this.patrols?.hit?.(eye, dir, limit, assist) || null;
+    if (patrolHit) { limit = patrolHit.t; encHit = geoHit = dep = foe = null; }
+    if (patrolHit || encHit || geoHit || dep || foe) cover = null;
     point.copy(eye).addScaledVector(dir, limit);
     const line = point.clone().sub(origin);
     const len = line.length();
@@ -1259,25 +1607,24 @@ export class Gear {
         point.copy(origin).addScaledVector(line, hit);
         cover = block;
         limit = hit;
-        foe = dep = geoHit = encHit = null;
+        foe = dep = geoHit = encHit = patrolHit = null;
       }
     }
-    return { foe, encHit, dep, geoHit, point, obstacle: cover?.obstacle, hit: Boolean(encHit || foe || dep || geoHit || cover || limit < range) };
+    return { foe, encHit, patrolHit, dep, geoHit, point, obstacle: cover?.obstacle, hit: Boolean(patrolHit || encHit || foe || dep || geoHit || cover || limit < range) };
   }
 
   impact(point, dir, id, obstacle, kind = 'ground', power = 1) {
-    if (obstacle?.fungal) {
-      this.on?.spore?.(obstacle, point, power);
-      kind = 'fungal';
-    } else if (obstacle?.wildlife) kind = 'wildlife';
-    else if (obstacle) kind = 'hull';
-    this.fx?.impact(point, dir, id, kind, power);
+    if (obstacle?.barricade) kind = 'armor';
+    if (obstacle?.fungal) this.on?.spore?.(obstacle, point, power);
+    const surface = classifySurfaceMaterial(obstacle, kind);
+    this.fx?.impact(point, dir, id, surface, power);
   }
 
   // Assist a near miss only. Leave an accurate eye shot alone, and never
   // pull a controller or touch player's aim off a nearer resource onto a foe.
   _assistAim() {
     const eye = this.camera.position;
+    if (!this.controls?.adsActive && this.encounters?.isObscuredBySmoke?.(eye, this._dir, 60)) return;
     const lock = this.wardens.hit(eye, this._dir, 60, 0.075);
     const raid = this.encounters?.hit(eye, this._dir, lock?.t ?? 60, 0.055);
     if (raid?.barrel || !(raid || lock) || this.wardens.hit(eye, this._dir, 60)) return;
@@ -1319,6 +1666,11 @@ export class Gear {
         if (opHit) return { wall, opHit };
       }
     }
+    if (tool === 'blaster' && this.patrols) {
+      const limit = dep ? this._at.distanceTo(this.camera.position) : depRange;
+      const patrol = this.patrols.hit(this.camera.position, this._dir, limit);
+      if (patrol) return { wall, patrol };
+    }
     return { wall, foe: dep ? null : foe, dep };
   }
 
@@ -1332,8 +1684,16 @@ export class Gear {
       const dist = this._reach(this.hookRange, 1.5);
       this.aim = { reach: dist < Infinity, dist: dist < Infinity ? Math.round(dist) : null };
     } else if (this.tool === 'blaster' || this.tool === 'multitool') {
-      const { foe, dep, raid, opHit } = this._targetOnRay(this.tool);
-      if (opHit?.target) {
+      const { foe, dep, raid, patrol, opHit } = this._targetOnRay(this.tool);
+      if (patrol?.drone) {
+        const d = patrol.drone;
+        this.aim = {
+          raider: d, name: d.name.toUpperCase(), dist: Math.round(patrol.t),
+          hp: Math.max(1, Math.ceil(d.hp)), maxHp: d.maxHp,
+          state: d.state === 'alerted' ? 'hostile' : d.state === 'suspicious' ? 'wary' : 'calm',
+          core: patrol.crit, charging: d.state === 'alerted', stagger: d.state === 'blinded',
+        };
+      } else if (opHit?.target) {
         const t = opHit.target;
         this.aim = {
           name: t.label, dist: Math.round(opHit.t),
@@ -1343,6 +1703,7 @@ export class Gear {
       } else if (raid?.barrel) {
         this.aim = { barrel: raid.barrel, blast: raid.blast, dist: Math.round(raid.t) };
       } else if (raid?.foe) {
+        if (!this.controls?.adsActive && this.encounters?.isObscuredBySmoke?.(this.camera.position, this._dir, raid.t)) return;
         const f = raid.foe;
         this.aim = {
           raider: f, name: f.spec.name, dist: Math.round(raid.t),
@@ -1480,17 +1841,28 @@ export class Gear {
     this._cool = 0.28;
     this._blasterHeat(upgraded ? 0.22 : 0.3);
 
-    const { dep, foe, encHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
-    const opHit = !encHit && this.operationArena?.hit?.(this.camera.position, this._dir, endPt.distanceTo(this.camera.position) + 0.5) || null;
+    const { dep, foe, encHit, patrolHit, geoHit, point: endPt, obstacle, hit } = this.traceShot(this.camera.position, this._dir, this._tip, 95);
+    const opHit = !encHit && !patrolHit && this.operationArena?.hit?.(this.camera.position, this._dir, endPt.distanceTo(this.camera.position) + 0.5) || null;
     this._at.copy(endPt);
     this.fx?.lance(this._tip, endPt, this.frame.id, upgraded ? 1.5 : 1.2);
-    if (hit || opHit) this.impact(endPt, this._dir, 'lance', obstacle, (foe || encHit || opHit) ? ((foe?.crit || encHit?.crit || opHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
+    this.on?.disturb?.(endPt, 44, 1.15);
+    if (hit || opHit) this.impact(endPt, this._dir, 'lance', obstacle, (patrolHit || foe || encHit || opHit) ? ((patrolHit?.crit || foe?.crit || encHit?.crit || opHit?.crit) ? 'critical' : 'armor') : 'ground', 1.55);
 
     const flowBonus = 1 + (this.controls?.parkourFlow || 0) * 0.08;
     const mod = this.frameMod;
     const mult = (upgraded ? 2.8 : 2.0) * this.overclockMul * (this.skillMods?.lanceDmgMul ?? 1) * flowBonus;
     const lanceShot = { frame: this.frame ?? FRAMES[0], mod, damage: Math.round(this.boltDamage * mult) };
-    if (opHit?.target) {
+    if (patrolHit?.drone) {
+      this._aimT = 0;
+      const el = this.frame?.element || 'solar';
+      const crit = Boolean(patrolHit.crit);
+      const dmg = Math.round(this.boltDamage * mult);
+      const dealt = this.patrols.damage(patrolHit.drone, dmg, { crit, element: el });
+      this._burst(endPt, crit ? COLORS.sungold : COLORS.beryl, crit ? 14 : 9);
+      this.hud?.hitMark?.(crit);
+      this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: endPt, camera: this.camera });
+      if (crit && patrolHit.drone.alive) this.on?.style?.('OPTIC CORE HIT', `${dealt} DMG`, 'amber');
+    } else if (opHit?.target) {
       const crit = Boolean(opHit.crit);
       const dealt = this.operationArena.damage(opHit.target, Math.round(this.boltDamage * mult), { crit });
       this.hud?.hitMark?.(crit);
@@ -1554,6 +1926,10 @@ export class Gear {
         this._chainCapacitor(foe.warden, foe.warden.pos, Math.round(this.boltDamage * 1.15), 22, 20, 0.055);
       }
     } else if (hit) {
+      if (obstacle?.barricade && this.encounters?.damageBarricade) {
+        this.encounters.damageBarricade(obstacle.barricade, lanceShot.damage);
+        this.hud?.hitMark?.(false);
+      }
       this.sound.play('boltHit', { at: endPt, ref: 14, gain: 0.64 });
     }
 
@@ -1582,8 +1958,9 @@ export class Gear {
     // Converge the barrel on the selected contact even at arm's length.
     // Aiming 70 m past a nearby hunter makes a centred core shot miss.
     const raid = this.encounters?.hit(eye, this._dir, foe?.t ?? Math.min(90, wall));
-    const far = raid?.t ?? foe?.t ?? Math.min(70, wall);
-    const movingTarget = raid ? raid.foe : foe?.warden;
+    const patrol = this.patrols?.hit(eye, this._dir, raid?.t ?? foe?.t ?? Math.min(95, wall));
+    const far = patrol?.t ?? raid?.t ?? foe?.t ?? Math.min(70, wall);
+    const movingTarget = patrol ? patrol.drone : raid ? raid.foe : foe?.warden;
     const muzzles = this.models?.blaster.userData.muzzles;
     if (frame.pellets > 1) {
       this._v.crossVectors(this._dir, UP);
@@ -1622,6 +1999,7 @@ export class Gear {
     this._flashTime = 0.13;
     this.sound.play('blaster', { frame: frame.id, gain: 0.5 + eff.kick * 0.1, pitch: frame.pitch * (0.94 + Math.random() * 0.12) });
     this.on?.haptic?.(0.18 * eff.kick, 0.35 * eff.kick, 55 * eff.kick);
+    this.on?.disturb?.(this.camera.position, 34, 0.85);
     return true;
   }
 
@@ -1823,10 +2201,12 @@ export class Gear {
     const geoHit = this.worldEvents?.hitGeodeRay?.(b.pos, b.dir, nearest);
     const encLimit = geoHit ? geoHit.t : nearest;
     const encHit = this.encounters?.hit?.(b.pos, b.dir, encLimit, 0, b.pierced) || null;
-    const opLimit = encHit ? encHit.t : encLimit;
+    const patrolLimit = encHit ? encHit.t : encLimit;
+    const patrolHit = this.patrols?.hit?.(b.pos, b.dir, patrolLimit, 0) || null;
+    const opLimit = patrolHit ? patrolHit.t : patrolLimit;
     const opHit = this.operationArena?.hit?.(b.pos, b.dir, opLimit) || null;
-    if (opHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
-      this.fx?.residue(b.pos, b.dir, opHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
+    if (opHit || patrolHit || encHit || geoHit || dep || foe || cover || groundHit <= step) {
+      this.fx?.residue(b.pos, b.dir, opHit?.t ?? patrolHit?.t ?? encHit?.t ?? geoHit?.t ?? nearest, shot.frame);
     }
     if (opHit?.target) {
       b.pos.addScaledVector(b.dir, opHit.t);
@@ -1840,6 +2220,22 @@ export class Gear {
         this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.78, pitch: crit ? 1.08 : 1.25 });
         this.hud?.hitMark?.(crit);
         if (crit) this.on?.crit?.();
+      }
+    } else if (patrolHit?.drone) {
+      b.pos.addScaledVector(b.dir, patrolHit.t);
+      this._aimT = 0;
+      const el = shot.frame.element || 'solar';
+      const crit = Boolean(patrolHit.crit);
+      const dealt = this.patrols.damage(patrolHit.drone, shot.damage, { crit, element: el });
+      this.impact(b.pos, b.dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
+      this._burst(b.pos, crit ? COLORS.sungold : COLORS.core, crit ? 11 : 6);
+      this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: b.pos, camera: this.camera, target: patrolHit.drone });
+      if (!shot.hit || (crit && !shot.crit)) {
+        shot.hit = true;
+        if (crit) shot.crit = true;
+        this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.78, pitch: crit ? 1.15 : 1.25 });
+        this.on?.haptic?.(crit ? 0.45 : 0.2, crit ? 0.65 : 0.3, crit ? 105 : 60);
+        this.hud?.hitMark?.(crit);
       }
     } else if (encHit?.barrel) {
       this.encounters.detonateBarrel(encHit.barrel, { wardens: this.wardens });
@@ -1893,6 +2289,10 @@ export class Gear {
       if (this._tryRicochet(b, shot, b.pos, foe.warden)) return true;
     } else if (cover || groundHit <= step) {
       b.pos.addScaledVector(b.dir, travel);
+      if (cover?.obstacle?.barricade && this.encounters?.damageBarricade) {
+        this.encounters.damageBarricade(cover.obstacle.barricade, shot.damage);
+        this.hud?.hitMark?.(false);
+      }
       this.impact(b.pos, b.dir, shot.frame.id, cover?.obstacle, 'ground', shot.frame.pellets > 1 ? 0.55 : 1);
       if (this._tryRicochet(b, shot, b.pos, null)) return true;
       if (!shot.impact) this.sound.play('boltHit', { at: b.pos, ref: 12, gain: 0.5 });
@@ -2334,6 +2734,11 @@ export class Gear {
     this._lanceCool = 0;
     this._overclockT = 0;
     this._overclockMax = 3.5;
+    this._overclockBonusMul = 0;
+    this._vent = null;
+    this._meleeT = 0;
+    this._meleeCool = 0;
+    this._meleeParry = false;
     this.grenadeCool = 0;
     this.grenadeState.active = false;
     this.grenadeMesh.visible = false;

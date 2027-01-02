@@ -245,6 +245,7 @@ const setupWardens = () => {
   gear.tool = 'blaster';
   gear.heat = 0.6;
   assert.equal(gear.thermalVent(), true);
+  gear._stepVent(0.95);
   assert.equal(gear.shield, 71, 'Vampiric Coil restores +25 shield on Thermal Vent');
 
   // B. Turbo Capacitor: +18% RPM, 5 s Overclock at +55% damage
@@ -253,6 +254,7 @@ const setupWardens = () => {
   gear.tool = 'blaster';
   gear.heat = 0.6;
   assert.equal(gear.thermalVent(), true);
+  gear._stepVent(0.95);
   assert.equal(gear._overclockT, 5.0, 'Turbo Capacitor extends Overclock to 5 s');
   assert.equal(gear.overclockMul, 1.55, 'Turbo Capacitor increases Overclock damage to +55%');
   assert.ok(frameStats(codex, 'rook').rpm > Math.round(60 / FRAMES[0].gap), 'Turbo Capacitor increases RPM');

@@ -2,10 +2,30 @@
 // start of its windup. Move clear or break the illuminated core to counter.
 import * as THREE from 'three';
 import { raidModels, warningRing } from './raidModels.js';
+import {
+  DEFAULT_MAX_ATTACKERS,
+  SMOKE_COOLDOWN,
+  SMOKE_DURATION,
+  SMOKE_RADIUS,
+  assignTactics,
+  shouldFlushSmoke,
+} from './tactics.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const MAX_FOES = 12;
 const MAX_BARRELS = 8;
+const MAX_BARRICADES = 9;
+const BARRICADE_MAX_HP = 120;
+const BARRICADE_HW = 1.6;
+const BARRICADE_HD = 0.34;
+const BARRICADE_H = 1.62;
+const MAX_CANISTERS = 3;
+const MAX_SMOKES = 3;
+const PUFFS_PER_SMOKE = 10;
+const MAX_SMOKE_PUFFS = MAX_SMOKES * PUFFS_PER_SMOKE;
+const TACTICS_INTERVAL = 0.45;
+const FLANK_BARK_COOLDOWN = 9.0;
+const SUPPRESS_BARK_COOLDOWN = 10.0;
 const MAX_ORBS = 24;
 const LOOT_SECONDS = 35;
 const MAX_BOLTS = 18;
@@ -52,7 +72,11 @@ function contact(offset, dir, radius, slack = 0) {
 }
 
 export class FrontierEncounters {
-  constructor(scene, { mats = null, pack = null, ground = () => 0, isClear = null, reducedMotion = false, cover = null, onEvent = null } = {}) {
+  constructor(scene, {
+    mats = null, pack = null, ground = () => 0, isClear = null, reducedMotion = false,
+    cover = null, obstacles = null, onObstaclesChange = null, onEvent = null,
+    maxAttackers = DEFAULT_MAX_ATTACKERS,
+  } = {}) {
     this.scene = scene;
     this.pack = pack;
     this._held = null;
@@ -61,6 +85,9 @@ export class FrontierEncounters {
     this.onEvent = onEvent;
     this.reducedMotion = reducedMotion;
     this.cover = cover;
+    this.obstacles = obstacles;
+    this.onObstaclesChange = onObstaclesChange;
+    this.maxAttackers = maxAttackers;
 
     this.group = new THREE.Group();
     scene?.add(this.group);
@@ -79,9 +106,30 @@ export class FrontierEncounters {
     this.allowNearOutpost = false;
     this._sheltered = false;
     this._retreat = 0;
+    this._tacticsTimer = 0;
+    this._lastLivingCount = 0;
+    this._losBrokenT = 0;
+    this._flushCooldown = 0;
+    this._flankBarkCool = 0;
+    this._suppressBarkCool = 0;
+    this._lastKnownPos = null;
+    this._lastAnchor = null;
+    this._sightLen = 0;
+    this._visorActive = false;
+    this._eyePos = new THREE.Vector3();
+    this.tactics = null;
+    this.coverUsed = new Set();
     this.foes = [];
-    this.pulses = Array.from({ length: MAX_FOES }, () => ({ life: 0, pos: new THREE.Vector3() }));
+    this.pulses = Array.from({ length: MAX_FOES + MAX_BARRICADES }, () => ({ life: 0, pos: new THREE.Vector3() }));
     this.barrels = [];
+    this.barricades = [];
+    this.canisters = Array.from({ length: MAX_CANISTERS }, () => ({
+      active: false, t: 0, dur: 0.95,
+      start: new THREE.Vector3(), dest: new THREE.Vector3(), pos: new THREE.Vector3(),
+    }));
+    this.smokes = Array.from({ length: MAX_SMOKES }, () => ({
+      active: false, life: 0, maxLife: SMOKE_DURATION, radius: SMOKE_RADIUS, seed: 0, pos: new THREE.Vector3(),
+    }));
     this.orbs = Array.from({ length: MAX_ORBS }, () => ({
       active: false, kind: 'loot', item: 'sungold', qty: 5, nightBonus: false,
       pos: new THREE.Vector3(), vel: new THREE.Vector3(), ttl: 0,
@@ -94,26 +142,48 @@ export class FrontierEncounters {
     const paint = mats?.mesaVertex ?? new THREE.MeshBasicMaterial({ vertexColors: true });
     const models = raidModels();
     this.chassis = {};
+    this.silhouettes = {};
+    const silMat = new THREE.MeshBasicMaterial({
+      color: 0x5ef6ff, transparent: true, opacity: 0.44, depthTest: false, depthWrite: false, fog: false,
+    });
     for (const type of Object.keys(ARCHETYPES)) {
       const [body, leg] = models[type];
       this.chassis[type] = {
         body: this._makeInst(body, paint, MAX_FOES, 0),
         leg: this._makeInst(leg, paint, MAX_FOES * (type === 'jackal' ? 4 : 2), 0),
       };
+      const sil = this._makeInst(body, silMat, MAX_FOES, 1);
+      sil.renderOrder = 6;
+      sil.visible = false;
+      this.silhouettes[type] = sil;
     }
     this.batches = Object.values(this.chassis);
-    this.scrap = this._makeInst(models.scrap, paint, MAX_FOES * FRAGMENTS, 0);
+    this.scrap = this._makeInst(models.scrap, paint, (MAX_FOES + MAX_BARRICADES) * FRAGMENTS, 0);
     this.coreMesh = this._makeInst(models.eye, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }), MAX_FOES, 1);
     this.barrelMesh = this._makeInst(models.barrel, paint, MAX_BARRELS, 0);
     this.barrelCore = this._makeInst(new THREE.CylinderGeometry(0.449, 0.449, 0.23, 12).translate(0, 0.67, 0), new THREE.MeshBasicMaterial({ color: 0xffd24a, fog: false }), MAX_BARRELS, 1);
+    this.barricadeMesh = this._makeInst(models.barricade, paint, MAX_BARRICADES, 0);
 
     // Fixed boundary and closing clock on the ground, marks around the
     // exposed optic, and impact ripples share one transparent batch.
     const warning = new THREE.MeshBasicMaterial({
       color: 0xffffff, transparent: true, opacity: 0.91, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, fog: false,
     });
-    this.rings = this._makeInst(warningRing(), warning, MAX_FOES * 4, 1);
+    this.rings = this._makeInst(warningRing(), warning, MAX_FOES * 4 + MAX_CANISTERS * 2, 1);
     this.rayMesh = this._makeInst(new THREE.CylinderGeometry(0.42, 1, 1, 5, 1, true), warning, MAX_FOES, 1);
+
+    // Flushing Ion-Smoke Canisters & pooled translucent puffs (layer 1)
+    this.canisterMesh = this._makeInst(
+      new THREE.CylinderGeometry(0.14, 0.14, 0.5, 8),
+      new THREE.MeshBasicMaterial({ color: 0x66f0ff, fog: false }),
+      MAX_CANISTERS, 1,
+    );
+    this.smokeMat = new THREE.MeshBasicMaterial({
+      color: 0x62b4c8, transparent: true, opacity: 0.52, depthWrite: false, fog: false,
+    });
+    this.smokeMesh = this._makeInst(new THREE.IcosahedronGeometry(1.0, 1), this.smokeMat, MAX_SMOKE_PUFFS, 1);
+    this.smokeMesh.renderOrder = 2;
+    this.smokeMesh.visible = false;
 
     // Physical Magnetic Loot Orbs
     this.orbMesh = this._makeInst(new THREE.OctahedronGeometry(0.3, 0), glowMat(), MAX_ORBS, 1);
@@ -162,9 +232,66 @@ export class FrontierEncounters {
       if (this.isClear && !this.isClear(x, z)) continue;
       if (this.foes.some((f) => !f.dead && Math.hypot(f.pos.x - x, f.pos.z - z) < 3)) continue;
       if (this.barrels.some((b) => b.active && Math.hypot(b.pos.x - x, b.pos.z - z) < 2.25)) continue;
+      if (this.barricades.some((b) => b.active && Math.hypot(b.pos.x - x, b.pos.z - z) < 2.6)) continue;
       return new THREE.Vector3(x, this.ground(x, z), z);
     }
     return null;
+  }
+
+  _attachObstacle(o) {
+    if (!o || !this.obstacles) return;
+    if (!this.obstacles.includes(o)) {
+      this.obstacles.push(o);
+      this.onObstaclesChange?.();
+    }
+  }
+
+  _detachObstacle(o) {
+    if (!o) return;
+    o.active = false;
+    if (!this.obstacles) return;
+    const idx = this.obstacles.indexOf(o);
+    if (idx !== -1) {
+      this.obstacles.splice(idx, 1);
+      this.onObstaclesChange?.();
+    }
+  }
+
+  _clearBarricades() {
+    for (const b of this.barricades) {
+      if (b.obstacle) this._detachObstacle(b.obstacle);
+      b.active = false;
+    }
+    this.barricades.length = 0;
+  }
+
+  _makeBarricadeObstacle(b) {
+    const cos = Math.cos(b.yaw);
+    const sin = Math.sin(b.yaw);
+    const ex = Math.abs(cos) * b.hw + Math.abs(sin) * b.hd;
+    const ez = Math.abs(sin) * b.hw + Math.abs(cos) * b.hd;
+    const spanY = { y0: b.pos.y, y1: b.pos.y + b.h };
+    const cx = b.pos.x;
+    const cz = b.pos.z;
+    return {
+      id: b.id,
+      zone: 'outdoors',
+      barricade: b,
+      active: true,
+      x0: cx - ex,
+      x1: cx + ex,
+      z0: cz - ez,
+      z1: cz + ez,
+      y0: spanY.y0,
+      y1: spanY.y1,
+      span: (px, pz, pad = 0) => {
+        const dx = px - cx;
+        const dz = pz - cz;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        return Math.abs(lx) <= b.hw + pad && Math.abs(lz) <= b.hd + pad ? spanY : null;
+      },
+    };
   }
 
   spawnRaid(anchorPos, { night = false, baseDefense = false, wave = null, immediate = false, allowNearOutpost = false, elite = null } = {}) {
@@ -178,6 +305,9 @@ export class FrontierEncounters {
     this.allowNearOutpost = allowNearOutpost;
     this._sheltered = false;
     this._retreat = 0;
+    this._lastAnchor = anchorPos ? anchorPos.clone() : null;
+    this._lastKnownPos = anchorPos ? anchorPos.clone() : null;
+    this._losBrokenT = 0;
     this.nightfall = Boolean(night);
     this.baseDefense = Boolean(baseDefense);
     this.cooldown = night ? 42 : 65;
@@ -235,6 +365,15 @@ export class FrontierEncounters {
         stagger: 0,
         target: new THREE.Vector3(),
         flank: i % 2 ? -1 : 1,
+        role: type === 'goliath' ? 'suppress' : (i % 2 ? 'flank-left' : 'flank-right'),
+        flankSide: type === 'goliath' ? 0 : (i % 2 ? -1 : 1),
+        coverSlot: null,
+        coverSpot: null,
+        coverObstacle: null,
+        canAttack: true,
+        suppressHeat: 0,
+        duckT: 0,
+        duckCool: 0,
         lunge: 0,
         dead: false,
         attackCool: 1.0 + i * 0.4,
@@ -265,7 +404,54 @@ export class FrontierEncounters {
       });
     }
 
+    // Deploy 2-3 destructible Alloy Field Barricades flanking the drop zone.
+    const wantBarricades = (wave >= 2 || night || baseDefense) ? 3 : 2;
+    const aliveBarricades = [];
+    for (const b of this.barricades) {
+      if (b.active) aliveBarricades.push(b);
+      else if (b.obstacle) this._detachObstacle(b.obstacle);
+    }
+    while (aliveBarricades.length + wantBarricades > MAX_BARRICADES) {
+      const old = aliveBarricades.shift();
+      if (old) {
+        old.active = false;
+        if (old.obstacle) this._detachObstacle(old.obstacle);
+      }
+    }
+    this.barricades = aliveBarricades;
+    const anchorHint = this._lastAnchor;
+    const baseAng = anchorHint
+      ? Math.atan2(anchorHint.z - dropPos.z, anchorHint.x - dropPos.x)
+      : 0.6;
+    const barAngles = [baseAng - 0.65, baseAng + 0.65, baseAng + Math.PI];
+    for (let i = 0; i < wantBarricades && this.barricades.length < MAX_BARRICADES; i++) {
+      const pos = this._pickDropSpot(dropPos, 9.5, barAngles[i]);
+      if (!pos) continue;
+      const yaw = anchorHint
+        ? Math.atan2(anchorHint.x - pos.x, anchorHint.z - pos.z)
+        : Math.atan2(pos.x - dropPos.x, pos.z - dropPos.z);
+      const bar = {
+        id: `barricade-${this._nextId++}`,
+        pos,
+        yaw,
+        hw: BARRICADE_HW,
+        hd: BARRICADE_HD,
+        h: BARRICADE_H,
+        hp: BARRICADE_MAX_HP,
+        maxHp: BARRICADE_MAX_HP,
+        flash: 0,
+        active: true,
+        obstacle: null,
+      };
+      bar.obstacle = this._makeBarricadeObstacle(bar);
+      this.barricades.push(bar);
+      this._attachObstacle(bar.obstacle);
+    }
+
     this.active = true;
+    this._tacticsTimer = 0;
+    this._lastLivingCount = 0;
+    if (anchorHint) this._replanTactics(anchorHint, { allowBarks: false });
     this._syncMeshes(0);
     this.onEvent?.('podImpact', { pos: dropPos, wave, nightfall: night, baseDefense, count, elite: Boolean(affinity) });
     return true;
@@ -406,6 +592,10 @@ export class FrontierEncounters {
     slot.pos.set(pos.x, pos.y + 1.0, pos.z);
     slot.vel.set((Math.random() - 0.5) * 6, 6.5 + Math.random() * 2.5, (Math.random() - 0.5) * 6);
     slot.ttl = LOOT_SECONDS;
+  }
+
+  spawnSalvageOrb(pos, { item = 'sungold', qty = 10, kind = 'loot' } = {}) {
+    this._spawnOrb(pos, kind, false, { item, qty });
   }
 
   // Only credit what fits. The suit can briefly hold the rest while the
@@ -590,8 +780,19 @@ export class FrontierEncounters {
       foe.vel.z += dir.z * kb;
     }
 
+    if (foe.type === 'goliath' && foe.hp > 0 && foe.role === 'suppress' && !foe.charge) {
+      foe.suppressHeat = (foe.suppressHeat || 0) + (crit ? 0.65 : 0.34);
+      if (foe.suppressHeat >= 1.0 && (foe.duckT || 0) <= 0 && (foe.duckCool || 0) <= 0) {
+        foe.duckT = 1.45;
+        foe.duckCool = 4.2;
+        foe.suppressHeat = 0;
+        this._tacticsTimer = 0;
+      }
+    }
+
     if (foe.hp <= 0) {
       foe.dead = true;
+      this._tacticsTimer = 0;
       const nightBonus = this.nightfall || foe.type === 'stalker';
       this._spawnOrb(foe.pos, 'loot', nightBonus);
       this._spawnOrb(foe.pos, Math.random() < 0.5 ? 'shield' : 'overclock', nightBonus);
@@ -600,6 +801,21 @@ export class FrontierEncounters {
       }
       this.onEvent?.('kill', { foe, nightBonus, elite: foe.elite || null, xp: foe.elite ? 120 : nightBonus ? 80 : 40 });
       this._checkWaveClear();
+    }
+    return dealt;
+  }
+
+  damageBarricade(barricade, n) {
+    if (this._sheltered || !barricade || !barricade.active || !(n > 0)) return 0;
+    const dealt = Math.max(1, Math.round(n));
+    barricade.hp = Math.max(0, barricade.hp - dealt);
+    barricade.flash = 0.16;
+    if (barricade.hp <= 0) {
+      barricade.active = false;
+      if (barricade.obstacle) this._detachObstacle(barricade.obstacle);
+      this._pulse(barricade.pos, 2.2, 0xf8a442, { radius: 1.45, eyeY: 1.0, coreColor: 0xf8a442 });
+      this._tacticsTimer = 0;
+      this.onEvent?.('coverBroken', { label: 'COVER BROKEN', id: barricade.id, pos: barricade.pos, barricade });
     }
     return dealt;
   }
@@ -645,6 +861,16 @@ export class FrontierEncounters {
         if (element === 'solar') { w.burnT = 3.5; w.burnTick = 0; }
         else if (element === 'cryo') w.cryoT = 4.0;
         else if (element === 'void') w.primed = 6.0;
+        hits++;
+      }
+    }
+    if (!this._sheltered && this.barricades.length) {
+      const reach = radius + BARRICADE_HW * 0.75;
+      for (const b of this.barricades) {
+        if (!b.active) continue;
+        const d = b.pos.distanceTo(pos);
+        if (d > reach) continue;
+        this.damageBarricade(b, Math.round(dmg * (1 - 0.3 * (d / reach))));
         hits++;
       }
     }
@@ -727,21 +953,139 @@ export class FrontierEncounters {
 
   // Use the player's cover query for the same rock, hull and wildlife
   // profiles in both directions. The height field also includes mesa tops.
-  _blocked(origin, dir, length) {
-    if (this.cover?.(origin, dir, length)) return true;
+  _blockedHit(origin, dir, length) {
+    const cov = this.cover?.(origin, dir, length);
+    if (cov) return cov;
     const steps = Math.max(1, Math.ceil(length / 0.48));
     for (let i = 1; i <= steps; i++) {
       const d = length * i / steps;
-      if (origin.y + dir.y * d < this.ground(origin.x + dir.x * d, origin.z + dir.z * d)) return true;
+      if (origin.y + dir.y * d < this.ground(origin.x + dir.x * d, origin.z + dir.z * d)) return { terrain: true };
+    }
+    return null;
+  }
+
+  _blocked(origin, dir, length) {
+    return Boolean(this._blockedHit(origin, dir, length));
+  }
+
+  isObscuredBySmoke(origin, targetOrDir, length = null) {
+    if (!origin || !targetOrDir) return false;
+    let dx, dy, dz, len;
+    if (length === null) {
+      dx = targetOrDir.x - origin.x;
+      dy = targetOrDir.y - origin.y;
+      dz = targetOrDir.z - origin.z;
+      len = Math.hypot(dx, dy, dz);
+      if (len < 1e-6) return false;
+      dx /= len; dy /= len; dz /= len;
+    } else {
+      dx = targetOrDir.x; dy = targetOrDir.y; dz = targetOrDir.z;
+      len = length;
+    }
+    for (let i = 0; i < this.smokes.length; i++) {
+      const s = this.smokes[i];
+      if (!s.active || s.life <= 0) continue;
+      const cx = s.pos.x - origin.x;
+      const cy = (s.pos.y + 1.35) - origin.y;
+      const cz = s.pos.z - origin.z;
+      const r = s.radius * 0.92;
+      const rSq = r * r;
+      if (cx * cx + cy * cy + cz * cz <= rSq) return true;
+      const proj = Math.max(0, Math.min(len, cx * dx + cy * dy + cz * dz));
+      const px = cx - dx * proj;
+      const py = cy - dy * proj;
+      const pz = cz - dz * proj;
+      if (px * px + py * py + pz * pz <= rSq) return true;
     }
     return false;
   }
 
-  _canSee(f, anchor) {
+  _hasActiveSmoke() {
+    for (let i = 0; i < this.smokes.length; i++) {
+      if (this.smokes[i].active && this.smokes[i].life > 0) return true;
+    }
+    return false;
+  }
+
+  _canSeeHard(f, anchor) {
     this._start.copy(f.pos).y += f.spec.eyeY * f.spec.scale + f.lift;
     this._dir.subVectors(anchor, this._start).y += 1;
     const length = this._dir.length();
+    this._sightLen = length;
     return !this._blocked(this._start, this._dir.normalize(), length);
+  }
+
+  _canSee(f, anchor) {
+    if (!this._canSeeHard(f, anchor)) return false;
+    return !this.isObscuredBySmoke(this._start, this._dir, this._sightLen);
+  }
+
+  _tacticalObstacles() {
+    if (this.obstacles) return this.obstacles;
+    const out = [];
+    for (const b of this.barricades) {
+      if (b.active && b.obstacle) out.push(b.obstacle);
+    }
+    return out;
+  }
+
+  _replanTactics(anchor, { allowBarks = true } = {}) {
+    const living = this.foes.filter((f) => !f.dead);
+    this._lastLivingCount = living.length;
+    const plan = assignTactics(living, anchor, this._tacticalObstacles(), {
+      maxAttackers: this.maxAttackers,
+      isClear: this.isClear,
+      ground: this.ground,
+    });
+    this.tactics = plan;
+    this.coverUsed = plan.coverUsed;
+    let flankBarkFoe = null;
+    let suppressBarkFoe = null;
+    for (const f of living) {
+      const a = plan.assignments.get(f.id);
+      if (!a) continue;
+      f.role = a.role;
+      f.flankSide = a.flankSide;
+      f.coverSlot = a.slotId;
+      f.coverSpot = a.spot;
+      f.coverObstacle = a.coverObstacle;
+      f.canAttack = a.canAttack;
+      if (allowBarks && living.length >= 2) {
+        const dist = f.pos.distanceTo(anchor);
+        if (dist < 40) {
+          if (!flankBarkFoe && a.flankSide !== 0 && a.canAttack && this._flankBarkCool <= 0) flankBarkFoe = f;
+          if (!suppressBarkFoe && a.role === 'suppress' && a.canAttack && this._suppressBarkCool <= 0 && (a.coverObstacle || living.length >= 2)) {
+            suppressBarkFoe = f;
+          }
+        }
+      }
+    }
+    if (suppressBarkFoe) {
+      this._suppressBarkCool = SUPPRESS_BARK_COOLDOWN;
+      this.onEvent?.('suppressing', { label: 'SUPPRESSING', foe: suppressBarkFoe, pos: suppressBarkFoe.pos });
+    } else if (flankBarkFoe) {
+      this._flankBarkCool = FLANK_BARK_COOLDOWN;
+      this.onEvent?.('flanking', {
+        label: 'FLANKING', foe: flankBarkFoe, side: flankBarkFoe.flankSide, pos: flankBarkFoe.pos,
+      });
+    }
+    return plan;
+  }
+
+  _launchSmokeCanister(fromFoe, destPos) {
+    const slot = this.canisters.find((c) => !c.active);
+    if (!slot || !fromFoe || !destPos) return false;
+    slot.active = true;
+    slot.t = 0;
+    slot.dur = 0.92;
+    this.eye(fromFoe, slot.start);
+    const gy = this.ground(destPos.x, destPos.z);
+    slot.dest.set(destPos.x, gy, destPos.z);
+    slot.pos.copy(slot.start);
+    this._losBrokenT = 0;
+    this._flushCooldown = SMOKE_COOLDOWN;
+    this.onEvent?.('smokeOut', { label: 'SMOKE OUT', foe: fromFoe, pos: slot.dest.clone() });
+    return true;
   }
 
   _move(f, dx, dz) {
@@ -762,6 +1106,8 @@ export class FrontierEncounters {
     const { spec, pos, vel, target } = f;
     const ranged = f.type === 'goliath';
     const step = f.cryoT > 0 ? dt * 0.55 : dt;
+    f.suppressHeat = Math.max(0, (f.suppressHeat || 0) - dt * 0.25);
+    if ((f.duckCool || 0) > 0) f.duckCool = Math.max(0, f.duckCool - dt);
     if (f.charge > 0) {
       f.charge += step / spec.windup;
       if (f.charge < 1) return;
@@ -805,9 +1151,23 @@ export class FrontierEncounters {
     const dx = anchor.x - pos.x, dz = anchor.z - pos.z;
     const d = Math.hypot(dx, dz) || 1;
     f.yaw = Math.atan2(dx, dz);
+    if ((f.duckT || 0) > 0) {
+      f.duckT = Math.max(0, f.duckT - dt);
+      if (f.coverSpot) {
+        const sx = f.coverSpot.x - pos.x, sz = f.coverSpot.z - pos.z;
+        const sd = Math.hypot(sx, sz);
+        if (sd > 0.6) {
+          const sp = spec.speed * 0.65 / sd;
+          this._move(f, sx * sp * dt, sz * sp * dt);
+        }
+      }
+      vel.multiplyScalar(Math.exp(-8 * dt));
+      return;
+    }
     f.attackCool -= step;
-    // Short shared delay leaves a way out when two hunters arrive together.
-    if (d <= spec.attackRange && f.attackCool <= 0 && this._nextCharge <= 0
+    // Respect explicit squad attacker budget (`f.canAttack`) and short shared
+    // delay so pressure stays tactical rather than chaotic dogpiling.
+    if (f.canAttack !== false && d <= spec.attackRange && f.attackCool <= 0 && this._nextCharge <= 0
       && (ranged || Math.abs(pos.y - anchor.y) < 1.55) && this._canSee(f, anchor)) {
       target.copy(anchor);
       f.charge = 0.001;
@@ -816,12 +1176,40 @@ export class FrontierEncounters {
       this.onEvent?.('charge', { pos, ranged });
       return;
     }
-    // Approach on opposite flanks, then circle and reopen space for the
+    // Tactical movement: Goliaths hold suppressing cover; Stalkers/Jackals take
+    // flank cover while cooling down and arc in from left/right when attacking.
+    const speedMag = spec.speed * (step / dt);
+    const sideSign = f.flankSide || f.flank || 1;
+    const holdCover = Boolean(f.coverSpot) && (
+      (ranged && Boolean(f.coverObstacle))
+      || (!ranged && Boolean(f.coverObstacle) && (f.canAttack === false || f.attackCool > 0.35))
+      || (!ranged && !f.coverObstacle && (f.canAttack === false || d > spec.attackRange * 1.1))
+    );
+    if (holdCover) {
+      const sx = f.coverSpot.x - pos.x, sz = f.coverSpot.z - pos.z;
+      const sd = Math.hypot(sx, sz);
+      if (sd > 1.25) {
+        const sp = speedMag / sd;
+        vel.x += (sx * sp - vel.x) * Math.min(1, dt * 5);
+        vel.z += (sz * sp - vel.z) * Math.min(1, dt * 5);
+        if (!this._move(f, vel.x * dt, vel.z * dt)) this._move(f, -dz * sideSign * 0.3 * (speedMag / d) * dt, dx * sideSign * 0.3 * (speedMag / d) * dt);
+        return;
+      }
+      // Behind cover and ready to attack but blocked: peek laterally toward LOS.
+      if (!ranged && f.canAttack !== false && f.attackCool <= 0.35 && !this._canSee(f, anchor)) {
+        const ps = speedMag * 0.55 / d;
+        this._move(f, -dz * sideSign * ps * dt, dx * sideSign * ps * dt);
+        return;
+      }
+      vel.multiplyScalar(Math.exp(-8 * dt));
+      return;
+    }
+    // Approach on assigned flanks, then circle and reopen space for the
     // next leap. A short sidestep lets the pack get around obstructions.
     const spacing = ranged ? 16 : spec.attackRange * 0.68;
     const forward = Math.max(-0.52, Math.min(1, (d - spacing) / 4));
-    const side = f.flank * (d < spacing + 5 ? 0.38 : 0.19);
-    const speed = spec.speed * (step / dt) / d;
+    const side = sideSign * (d < spacing + 5 ? 0.38 : 0.19);
+    const speed = speedMag / d;
     vel.x += ((dx * forward - dz * side) * speed - vel.x) * Math.min(1, dt * 5);
     vel.z += ((dz * forward + dx * side) * speed - vel.z) * Math.min(1, dt * 5);
     if (!this._move(f, vel.x * dt, vel.z * dt)) this._move(f, -dz * side * speed * dt, dx * side * speed * dt);
@@ -836,6 +1224,8 @@ export class FrontierEncounters {
     if (this._retreat >= RETREAT_SECONDS) {
       for (const f of this.foes) if (!f.dead) this._pulse(f.pos, f.spec.radius * 1.5, 0x7ef6ff);
       this.foes.length = 0;
+      this._clearBarricades();
+      for (const c of this.canisters) c.active = false;
       this.active = false;
       this._threat = null;
       return;
@@ -849,17 +1239,26 @@ export class FrontierEncounters {
     }
   }
 
-  update(dt, t, { visible = true, enabled = false, anchor = null, night = 0, baseCount = 0 } = {}) {
+  update(dt, t, { visible = true, enabled = false, anchor = null, night = 0, baseCount = 0, visor = false, eyePos = null } = {}) {
     this.group.visible = visible;
+    this._visorActive = Boolean(visor);
+    if (eyePos) this._eyePos.copy(eyePos);
+    else if (anchor) this._eyePos.set(anchor.x, anchor.y + 1.55, anchor.z);
     if (!visible || !enabled || !anchor) this._held = null;
     if (!visible || dt <= 0) return;
+    if (anchor) this._lastAnchor = (this._lastAnchor ?? new THREE.Vector3()).copy(anchor);
     this._forgetStaleLoot();
     if (this._held) this._recoverLoot(dt);
 
     if (!this.active && !this._dropPod && !enabled && !this.barrels.length
+      && !this.barricades.length && !this.canisterMesh.count && !this.smokeMesh.count
       && !this.orbMesh.count && !this.rings.count && !this.coreMesh.count) return;
     this._nextCharge = Math.max(0, this._nextCharge - dt);
+    this._flushCooldown = Math.max(0, this._flushCooldown - dt);
+    this._flankBarkCool = Math.max(0, this._flankBarkCool - dt);
+    this._suppressBarkCool = Math.max(0, this._suppressBarkCool - dt);
     for (const p of this.pulses) if (p.life > 0) p.life -= dt;
+    for (const b of this.barricades) if (b.active && b.flash > 0) b.flash = Math.max(0, b.flash - dt);
     const fromOutpost = anchor ? Math.hypot(anchor.x, anchor.z) : 0;
     this._sheltered = !this.allowNearOutpost && Boolean(anchor) && fromOutpost < SAFE_RADIUS;
     const exposed = enabled && anchor && !this._sheltered;
@@ -895,7 +1294,19 @@ export class FrontierEncounters {
       }
     }
 
-    // 3. Step living enemies
+    // 2.5. Re-plan squad tactics on a calm cadence or whenever squad size changes.
+    if (exposed && this.active) {
+      const livingNow = this.foes.reduce((n, f) => n + (f.dead ? 0 : 1), 0);
+      this._tacticsTimer -= dt;
+      if (this._tacticsTimer <= 0 || livingNow !== this._lastLivingCount) {
+        this._tacticsTimer = TACTICS_INTERVAL;
+        this._replanTactics(anchor, { allowBarks: true });
+      }
+    }
+
+    // 3. Step living enemies and track hard-cover LOS breaks for Ion-Smoke flushing.
+    let anyHardLOS = false;
+    let flusher = null;
     for (const f of this.foes) {
       if (this._sheltered || f.dead) continue;
       if (f.flash > 0) f.flash = Math.max(0, f.flash - dt);
@@ -911,10 +1322,61 @@ export class FrontierEncounters {
           if (f.dead) continue;
         }
       }
-      if (exposed) this._hunt(f, dt, anchor);
-      else {
+      if (exposed) {
+        if (this._canSeeHard(f, anchor)) anyHardLOS = true;
+        if (!flusher && (f.type === 'goliath' || f.elite) && f.stagger <= 0) flusher = f;
+        this._hunt(f, dt, anchor);
+      } else {
         f.charge = f.lunge = 0;
         f.vel.set(0, 0, 0);
+      }
+    }
+
+    if (exposed && this.active && this.foes.some((f) => !f.dead)) {
+      if (anyHardLOS) {
+        this._losBrokenT = 0;
+        this._lastKnownPos = (this._lastKnownPos ?? new THREE.Vector3()).copy(anchor);
+      } else {
+        this._losBrokenT += dt;
+        const flyingCanister = this.canisters.some((c) => c.active);
+        if (shouldFlushSmoke({
+          losBrokenT: this._losBrokenT,
+          flushCooldown: this._flushCooldown,
+          hasFlusher: Boolean(flusher) && !flyingCanister,
+          smokeActive: this._hasActiveSmoke(),
+        })) {
+          this._launchSmokeCanister(flusher, this._lastKnownPos ?? anchor);
+        }
+      }
+    } else if (!this.active) {
+      this._losBrokenT = 0;
+    }
+
+    // 3.5. Step in-flight Ion-Smoke Canisters and active smoke clouds.
+    for (const c of this.canisters) {
+      if (!c.active) continue;
+      c.t += dt;
+      const u = Math.min(1, c.t / c.dur);
+      c.pos.lerpVectors(c.start, c.dest, u);
+      c.pos.y += 4 * u * (1 - u) * 7.0;
+      if (u >= 1) {
+        c.active = false;
+        const slot = this.smokes.find((s) => !s.active) ?? this.smokes[0];
+        slot.active = true;
+        slot.life = slot.maxLife = SMOKE_DURATION;
+        slot.radius = SMOKE_RADIUS;
+        slot.seed = Math.random() * 100;
+        slot.pos.copy(c.dest);
+        this._pulse(c.dest, SMOKE_RADIUS * 0.85, 0x62f2ff);
+        this.onEvent?.('smokeBloom', { pos: c.dest.clone(), radius: SMOKE_RADIUS });
+      }
+    }
+    for (const s of this.smokes) {
+      if (!s.active) continue;
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.life = 0;
+        s.active = false;
       }
     }
 
@@ -929,7 +1391,12 @@ export class FrontierEncounters {
       this._v.subVectors(anchor, b.pos).y += 1;
       const hit = contact(this._v, this._dir, ARCHETYPES.goliath.blast);
       const step = Math.min(travel, hit);
-      if (this._blocked(b.pos, this._dir, step)) { b.life = 0; continue; }
+      const cov = this._blockedHit(b.pos, this._dir, step);
+      if (cov) {
+        b.life = 0;
+        if (cov.obstacle?.barricade) this.damageBarricade(cov.obstacle.barricade, b.dmg);
+        continue;
+      }
       b.pos.addScaledVector(this._dir, step);
       if (hit <= travel) {
         b.life = 0;
@@ -1040,6 +1507,7 @@ export class FrontierEncounters {
 
   _syncMeshes(t) {
     this.scrap.count = this.rings.count = this.rayMesh.count = this.coreMesh.count = 0;
+    const smokeLive = this._hasActiveSmoke();
     for (const p of this.pulses) {
       if (p.life <= 0) continue;
       this._v.copy(p.pos).y += 0.126;
@@ -1048,6 +1516,7 @@ export class FrontierEncounters {
     }
     if (this.scrap.count) this.scrap.instanceMatrix.needsUpdate = this.scrap.instanceColor.needsUpdate = true;
     for (const { body, leg } of this.batches) body.count = leg.count = 0;
+    for (const sil of Object.values(this.silhouettes)) sil.count = 0;
     for (const f of this.foes) {
       if (f.dead) continue;
       const { body, leg } = this.chassis[f.type];
@@ -1055,7 +1524,8 @@ export class FrontierEncounters {
       const sc = f.spec.scale;
       const bob = f.type === 'stalker' ? Math.sin(t * 3 + f.stride) * 0.078 : Math.abs(Math.cos(f.stride)) * move * 0.062;
       const leap = f.lunge > 0 ? 0.48 * Math.sin(Math.PI * f.lunge / LEAP_TIME) : 0;
-      f.lift = (this.reducedMotion ? 0 : bob + leap) - 0.12 * f.charge - (f.stagger > 0 ? 0.15 : 0);
+      const duck = (f.duckT || 0) > 0 ? -0.42 : 0;
+      f.lift = (this.reducedMotion ? 0 : bob + leap) - 0.12 * f.charge - (f.stagger > 0 ? 0.15 : 0) + duck;
       this._stance(f, leg, move);
       this._e.set(0, f.yaw, 0);
       this._q.setFromEuler(this._e);
@@ -1065,8 +1535,13 @@ export class FrontierEncounters {
       this._c.setHex(f.cryoT > 0 ? 0x91fcff : f.burnT > 0 ? 0xffbb85 : (f.voidT > 0 || f.primed > 0) ? 0xe0b8ff : 0xffffff);
       if (f.flash > 0 && !this.reducedMotion) this._c.multiplyScalar(1.65);
       body.setColorAt(body.count++, this._c);
+      const eyeWorld = this.eye(f, this._start);
+      if (this._visorActive && smokeLive && this.isObscuredBySmoke(this._eyePos, eyeWorld)) {
+        const sil = this.silhouettes[f.type];
+        sil.setMatrixAt(sil.count++, this._m);
+      }
       const r = sc * f.spec.eyeR * (1 + 0.19 * f.charge + (f.primed > 0 && !this.reducedMotion ? Math.sin(t * 14) * 0.12 : 0));
-      this._m.compose(this.eye(f, this._v), this._q, this._s.setScalar(r));
+      this._m.compose(eyeWorld, this._q, this._s.setScalar(r));
       this.coreMesh.setMatrixAt(this.coreMesh.count, this._m);
       this._c.setHex(
         this._sheltered || f.stagger > 0 ? 0x705064
@@ -1082,6 +1557,27 @@ export class FrontierEncounters {
       body.instanceMatrix.needsUpdate = leg.instanceMatrix.needsUpdate = true;
       body.instanceColor.needsUpdate = true;
     }
+    for (const sil of Object.values(this.silhouettes)) {
+      sil.visible = sil.count > 0;
+      if (sil.count) sil.instanceMatrix.needsUpdate = true;
+    }
+
+    let cIdx = 0;
+    for (const c of this.canisters) {
+      if (!c.active) continue;
+      const u = Math.min(1, c.t / c.dur);
+      this._e.set(u * 10, u * 6, 0);
+      this._q.setFromEuler(this._e);
+      this._m.compose(c.pos, this._q, this._s.setScalar(1));
+      this.canisterMesh.setMatrixAt(cIdx++, this._m);
+      this._v.copy(c.dest).y += 0.11;
+      this._ring(this._v, SMOKE_RADIUS * 0.9, 0x62f2ff);
+      if (!this.reducedMotion) this._ring(this._v, SMOKE_RADIUS * (0.2 + 0.7 * (1 - u)), 0xb5fcff);
+    }
+    this.canisterMesh.count = cIdx;
+    this.canisterMesh.visible = cIdx > 0;
+    if (cIdx) this.canisterMesh.instanceMatrix.needsUpdate = true;
+
     for (const mesh of this._warnings) {
       if (mesh.count) mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
     }
@@ -1098,6 +1594,51 @@ export class FrontierEncounters {
     this.barrelCore.count = bIdx;
     this.barrelMesh.instanceMatrix.needsUpdate = true;
     this.barrelCore.instanceMatrix.needsUpdate = true;
+
+    let wallIdx = 0;
+    for (const w of this.barricades) {
+      if (!w.active) continue;
+      this._e.set(0, w.yaw, 0);
+      this._q.setFromEuler(this._e);
+      this._m.compose(w.pos, this._q, this._s.setScalar(1));
+      this.barricadeMesh.setMatrixAt(wallIdx, this._m);
+      const hpFrac = w.hp / Math.max(1, w.maxHp);
+      this._c.setHex(hpFrac < 0.45 ? 0xd0927c : 0xffffff);
+      if (w.flash > 0 && !this.reducedMotion) this._c.multiplyScalar(1.8);
+      this.barricadeMesh.setColorAt(wallIdx++, this._c);
+    }
+    this.barricadeMesh.count = wallIdx;
+    this.barricadeMesh.visible = wallIdx > 0;
+    if (wallIdx) {
+      this.barricadeMesh.instanceMatrix.needsUpdate = true;
+      if (this.barricadeMesh.instanceColor) this.barricadeMesh.instanceColor.needsUpdate = true;
+    }
+
+    let sIdx = 0;
+    let peakFade = 0;
+    for (const s of this.smokes) {
+      if (!s.active || s.life <= 0) continue;
+      const age = s.maxLife - s.life;
+      const grow = Math.min(1, age / 0.45);
+      const fade = Math.min(1, s.life / 1.4);
+      const envelope = grow * fade;
+      if (fade > peakFade) peakFade = fade;
+      for (let i = 0; i < PUFFS_PER_SMOKE && sIdx < MAX_SMOKE_PUFFS; i++) {
+        const a = s.seed + i * 2.399963 + (this.reducedMotion ? 0 : age * 0.16);
+        const rad = s.radius * (i === 0 ? 0.08 : 0.25 + (i % 4) * 0.15) * grow;
+        const h = 0.85 + (i % 3) * 0.85 + (this.reducedMotion ? 0 : Math.sin(t * 1.4 + a) * 0.18);
+        const puffScale = (1.15 + (i % 3) * 0.32) * envelope;
+        this._v.set(s.pos.x + Math.cos(a) * rad, s.pos.y + h, s.pos.z + Math.sin(a) * rad);
+        this._e.set(a * 0.3, a, 0);
+        this._q.setFromEuler(this._e);
+        this._m.compose(this._v, this._q, this._s.setScalar(Math.max(0.01, puffScale)));
+        this.smokeMesh.setMatrixAt(sIdx++, this._m);
+      }
+    }
+    this.smokeMesh.count = sIdx;
+    this.smokeMesh.visible = sIdx > 0;
+    this.smokeMat.opacity = 0.52 * peakFade;
+    if (sIdx) this.smokeMesh.instanceMatrix.needsUpdate = true;
 
     let oIdx = 0;
     for (const o of this.orbs) {
@@ -1126,6 +1667,7 @@ export class FrontierEncounters {
     this._held = null;
     this.foes.length = 0;
     this.barrels.length = 0;
+    this._clearBarricades();
     this._dropPod = null;
     this.dropPodMesh.visible = false;
     this.dropTrail.visible = false;
@@ -1141,6 +1683,19 @@ export class FrontierEncounters {
     this._threat = null;
     this._sheltered = false;
     this._retreat = 0;
+    this._tacticsTimer = 0;
+    this._lastLivingCount = 0;
+    this._losBrokenT = 0;
+    this._flushCooldown = 0;
+    this._flankBarkCool = 0;
+    this._suppressBarkCool = 0;
+    this._lastKnownPos = null;
+    this._lastAnchor = null;
+    this._visorActive = false;
+    this.tactics = null;
+    this.coverUsed.clear();
+    for (const c of this.canisters) c.active = false;
+    for (const s of this.smokes) { s.active = false; s.life = 0; }
     for (const p of this.pulses) p.life = 0;
     for (const o of this.orbs) o.active = false;
     for (const b of this.bolts) b.life = 0;

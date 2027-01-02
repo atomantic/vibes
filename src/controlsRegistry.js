@@ -505,8 +505,8 @@ export const CONTROL_ENTRIES = Object.freeze([
     action: MENU_LABELS.surveyMap,
     guideKeys: ['N'],
     menu: {
-      action: 'Survey map · select · pin',
-      keyboard: 'N · ←/→ · Enter',
+      action: 'Survey map · minimap · pin',
+      keyboard: 'N · , · ←/→ · Enter',
       gamepad: (g) => `← on surface · ${g.LB}/${g.RB} · ${g.X}`,
       touch: 'MAP · tap',
     },
@@ -518,6 +518,19 @@ export const CONTROL_ENTRIES = Object.freeze([
         value: profile === 'playstation' ? `${g.Touch} on surface` : '← on surface',
       }),
       touch: { action: MENU_LABELS.surveyMap, value: 'MAP · tap to pin' },
+    },
+  },
+  {
+    id: 'minimap-cycle',
+    category: 'menus',
+    action: 'Cycle Tactical Minimap',
+    guideKeys: [','],
+    menu: null, // compact menu shares the survey map row
+    help: null,
+    hub: {
+      keyboard: { action: 'Tactical Minimap', keys: [','] },
+      controller: () => ({ action: 'Tactical Minimap', value: `${MENU_LABELS.commandHub} → Settings` }),
+      touch: { action: 'Tactical Minimap', value: `${MENU_LABELS.commandHub} → Settings` },
     },
   },
   {
@@ -566,21 +579,34 @@ export const CONTROL_ENTRIES = Object.freeze([
     id: 'tracker-synth',
     category: 'menus',
     action: 'Mission Tracker / Synth',
-    guideKeys: ['J', 'H'],
+    guideKeys: ['J', 'Shift+H'],
     menu: {
       action: 'Tracker · crystal synth',
-      keyboard: 'J · H',
+      keyboard: 'J · Shift+H',
       gamepad: () => '↑ indoors · ↓ on foot',
       touch: '◆ Goal · PAUSE menu',
     },
     help: {
-      keyboard: ['J / H', 'Mission Tracker / Crystal Harmonic Synth'],
+      keyboard: ['J / Shift+H', 'Mission Tracker / Crystal Harmonic Synth'],
       touch: ['◆ Goal', 'Open the Mission Card'],
     },
     hub: {
-      keyboard: { action: 'Mission Tracker / Synth', keys: ['J', '/', 'H'] },
+      keyboard: { action: 'Mission Tracker / Synth', keys: ['J', '/', 'Shift+H'] },
       controller: () => ({ action: 'Mission Tracker / Synth', value: '↑ indoors / ↓ on foot' }),
       touch: { action: 'Mission Tracker / Synth', value: '◆ Goal / PAUSE menu' },
+    },
+  },
+  {
+    id: 'hud-mode',
+    category: 'menus',
+    action: 'HUD Declutter Mode',
+    guideKeys: ['H'],
+    menu: null, // shared with photo-outside row to keep menu table compact
+    help: {
+      keyboard: ['H', 'Cycle HUD Mode (Full / Minimal / Immersive)'],
+    },
+    hub: {
+      keyboard: { action: 'HUD Declutter Mode', keys: ['H'] },
     },
   },
   {
@@ -589,8 +615,8 @@ export const CONTROL_ENTRIES = Object.freeze([
     action: 'Photo Mode / Outside View',
     guideKeys: ['P', 'O'],
     menu: {
-      action: 'Photo · outside view',
-      keyboard: 'P · O',
+      action: 'Photo · outside · HUD',
+      keyboard: 'P · O · H',
       gamepad: () => '→ · ← on Shearwater',
       touch: 'Pause menu · Command Hub',
     },

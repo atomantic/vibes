@@ -11,6 +11,8 @@ const palette = {
   kestrel: 0x5be4ff, helion: 0xff6e1f, vortex: 0xb866ff, speeder: 0x62f2ff, turret: 0xff5a6e, grenade: 0xffd24a,
   lance: 0x35efde, rover: 0x43ccff, enemy: 0xff3946,
   hot: 0xffefa1, plasma: 0xc4fffe, dust: 0xb47f8c, spore: 0x43ffcf, mist: 0xb29ab0,
+  rockChip: 0xd99b7c, rockGlow: 0xff9a52, metalSpark: 0xfff0b8, metalArc: 0x72e8ff,
+  crystalPrism: 0x68f7ff, crystalViolet: 0xe07cff,
 };
 const colors = Object.fromEntries(Object.entries(palette).map(([k, v]) => [k, new Color(v)]));
 const vertexShader = /* glsl */ `
@@ -138,7 +140,9 @@ export class WeaponFx {
     this.reduced = reducedMotion;
     this.strokes = new Strokes(scene);
     this.particles = Array.from({ length: 256 }, () => ({ ttl: 0, pos: new V(), vel: new V() }));
+    this.scorches = Array.from({ length: 24 }, () => ({ ttl: 0, life: 1, pos: new V(), color: colors.rockGlow, size: 0.24, angle: 0 }));
     this.index = 0;
+    this.scorchIndex = 0;
     if (lightPool) {
       this.light = lightPool.register({
         color: 0xff7711,
@@ -158,8 +162,18 @@ export class WeaponFx {
 
   reset() {
     for (const p of this.particles) p.ttl = 0;
+    for (const s of this.scorches) s.ttl = 0;
     this.light.intensity = this.lightTime = this.strength = 0;
     this.strokes.flush(false);
+  }
+
+  _spawnScorch(origin, color, size, duration) {
+    const s = this.scorches[this.scorchIndex++ % this.scorches.length];
+    s.pos.copy(origin);
+    s.color = color;
+    s.size = size;
+    s.ttl = s.life = duration;
+    s.angle = Math.random() * TAU;
   }
 
   _spawn(kind, origin, velocity, color, size, duration, alpha = 1, gravity = 0, fixed = false) {
@@ -277,12 +291,25 @@ export class WeaponFx {
   impact(pos, dir, id, kind, power = 1) {
     const soft = kind === 'fungal' || kind === 'wildlife';
     const hot = kind === 'critical' || kind === 'armor';
-    const color = soft ? colors.spore : kind === 'critical' ? colors.hot : colors[id];
+    const isRock = kind === 'rock' || kind === 'ground';
+    const isMetal = kind === 'metal' || kind === 'hull';
+    const isCrystal = kind === 'crystal' || kind === 'ore';
+    const color = soft ? colors.spore
+      : kind === 'critical' ? colors.hot
+        : isCrystal ? colors.crystalPrism
+          : isMetal ? colors.metalSpark
+            : isRock ? colors.rockGlow
+              : (colors[id] ?? colors.hot);
     const scale = power * (this.reduced ? 0.65 : 1);
     a.copy(pos).addScaledVector(dir, -0.065);
-    this._spawn(STAR, a, v.copy(dir).multiplyScalar(-0.7), color, (hot ? 1.13 : 0.85) * scale, 0.117);
+    this._spawn(STAR, a, v.copy(dir).multiplyScalar(-0.7), color, (hot ? 1.13 : isMetal ? 0.96 : 0.85) * scale, 0.117);
+    if (isRock || isMetal || isCrystal) {
+      const scorchColor = isCrystal ? colors.crystalViolet : isMetal ? colors.metalSpark : colors.rockGlow;
+      const scorchDur = isMetal ? 0.92 : isCrystal ? 0.88 : 0.82;
+      this._spawnScorch(a, scorchColor, (isMetal ? 0.28 : isCrystal ? 0.3 : 0.25) * scale, scorchDur);
+    }
     if (this.reduced) return;
-    this._spawn(RING, a, v.copy(dir).multiplyScalar(-1.1), color, scale * (soft ? 0.97 : 0.64), 0.215, 0.85);
+    this._spawn(RING, a, v.copy(dir).multiplyScalar(-1.1), isCrystal ? colors.crystalViolet : color, scale * (soft ? 0.97 : isCrystal ? 0.78 : 0.64), 0.215, 0.85);
     across(dir);
     // On a weak-point hit, four long gold pen strokes break out through
     // the ring. The empty centre leaves the next target readable.
@@ -295,15 +322,43 @@ export class WeaponFx {
         this._spawn(GLINT, b, velocity.multiplyScalar(0.71), colors.plasma, 0.087 * scale, 0.18);
       }
     }
-    const n = Math.ceil((hot ? 13 : 8) * scale);
-    for (let i = 0; i < n; i++) {
-      const vel = radial(i * TAU / n + Math.random() * 0.25, 1 + Math.random() * (soft ? 2 : 7)).addScaledVector(dir, -Math.random() * 4);
-      vel.y += soft ? 1.8 : 2;
-      this._spawn(soft ? GLINT : STREAK, a, vel, i % 3 ? color : soft ? colors.plasma : colors.hot,
-        (soft ? 0.115 : 0.036) * scale, 0.15 + Math.random() * (soft ? 0.42 : 0.2), 1, soft ? 2 : 11);
-    }
-    if (kind === 'ground') {
+    if (isMetal) {
+      // High-velocity narrow-ricochet welding sparks (white-hot gold + electric cyan)
+      const n = Math.ceil(11 * scale);
+      for (let i = 0; i < n; i++) {
+        const vel = radial(i * TAU / n + Math.random() * 0.22, 2.8 + Math.random() * 8.5).addScaledVector(dir, -(2.4 + Math.random() * 5.2));
+        vel.y += 2.2;
+        this._spawn(STREAK, a, vel, i % 3 === 0 ? colors.metalArc : colors.metalSpark,
+          0.032 * scale, 0.16 + Math.random() * 0.22, 1, 10.5);
+      }
+    } else if (isCrystal) {
+      // Wide prismatic diamond-glint scatter (dichroic cyan + violet)
+      const n = Math.ceil(10 * scale);
+      for (let i = 0; i < n; i++) {
+        const vel = radial(i * TAU / n + Math.random() * 0.35, 1.8 + Math.random() * 5.8).addScaledVector(dir, -(1.2 + Math.random() * 3.4));
+        vel.y += 2.6;
+        const c = i % 3 === 0 ? colors.plasma : i % 2 ? colors.crystalPrism : colors.crystalViolet;
+        this._spawn(i % 2 ? GLINT : STREAK, a, vel, c,
+          (i % 2 ? 0.105 : 0.038) * scale, 0.2 + Math.random() * 0.3, 0.96, 4.5);
+      }
+    } else if (isRock) {
+      // Heavy warm ochre/ember rock grit + Serath dust puffs
+      const n = Math.ceil(8 * scale);
+      for (let i = 0; i < n; i++) {
+        const vel = radial(i * TAU / n + Math.random() * 0.3, 1.2 + Math.random() * 4.8).addScaledVector(dir, -(0.8 + Math.random() * 3.2));
+        vel.y += 2.4;
+        this._spawn(STREAK, a, vel, i % 3 === 0 ? colors.rockGlow : colors.rockChip,
+          0.038 * scale, 0.14 + Math.random() * 0.2, 1, 16);
+      }
       for (let i = 0; i < 3; i++) this._spawn(SMOKE, a, v.set(Math.random() * 3 - 1.5, 1.3, Math.random() * 3 - 1.5), colors.dust, 0.42 * scale, 0.44, 0.74);
+    } else {
+      const n = Math.ceil((hot ? 13 : 8) * scale);
+      for (let i = 0; i < n; i++) {
+        const vel = radial(i * TAU / n + Math.random() * 0.25, 1 + Math.random() * (soft ? 2 : 7)).addScaledVector(dir, -Math.random() * 4);
+        vel.y += soft ? 1.8 : 2;
+        this._spawn(soft ? GLINT : STREAK, a, vel, i % 3 ? color : soft ? colors.plasma : colors.hot,
+          (soft ? 0.115 : 0.036) * scale, 0.15 + Math.random() * (soft ? 0.42 : 0.2), 1, soft ? 2 : 11);
+      }
     }
   }
 
@@ -351,6 +406,14 @@ export class WeaponFx {
       if (p.fixed) continue;
       p.vel.y -= dt * p.gravity;
       p.pos.addScaledVector(p.vel, dt);
+    }
+    for (const s of this.scorches) {
+      if (s.ttl <= 0) continue;
+      const u = s.ttl / s.life;
+      const alpha = 0.52 * u * u;
+      const r = s.size * (0.72 + 0.28 * Math.sqrt(u));
+      this.strokes.add(s.pos, s.pos, r, r, s.color, alpha, GLINT, s.angle);
+      s.ttl -= dt;
     }
     this.strokes.flush(visible);
   }

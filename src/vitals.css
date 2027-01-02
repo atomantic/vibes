@@ -1,5 +1,10 @@
 /* Suit dial. The pack, dash and weather feed share the safe-area inset of
    .bottom-left-hud, so the shield has a fixed home even during a raid. */
+.suit-vitals-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
 #app #shield {
   --signal: #75f1db;
   --screen: #171627;
@@ -88,6 +93,125 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .suit-track.hit .suit-trail { transition: transform 450ms 220ms cubic-bezier(.2,.5,.2,1); }
+}
+.suit-shards {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--drop-to, 0) * 100%);
+  width: calc(var(--drop-span, 0) * 100%);
+  pointer-events: none;
+  opacity: 0;
+  overflow: visible;
+}
+.suit-shards svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.suit-crack {
+  fill: none;
+  stroke: #fff2be;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.suit-track.cracked .suit-shards {
+  background: linear-gradient(180deg, #ffdf82, #ff993b);
+  box-shadow: 0 0 8px rgba(255, 184, 72, 0.78);
+  animation: shield-shard-drop 0.35s ease-out forwards;
+}
+.suit-track.cracked.anim-alt .suit-shards {
+  animation: shield-shard-drop-b 0.35s ease-out forwards;
+}
+.suit-track.cracked.reduced-hit .suit-shards {
+  animation: shield-shard-fade 0.35s ease-out forwards;
+}
+@keyframes shield-shard-drop {
+  0% { opacity: 1; transform: translateY(0) scaleY(1); }
+  28% { opacity: 0.96; transform: translateY(1.5px) scaleY(1.08); }
+  100% { opacity: 0; transform: translateY(10px) scaleY(0.5); }
+}
+@keyframes shield-shard-drop-b {
+  0% { opacity: 1; transform: translateY(0) scaleY(1); }
+  28% { opacity: 0.96; transform: translateY(1.5px) scaleY(1.08); }
+  100% { opacity: 0; transform: translateY(10px) scaleY(0.5); }
+}
+@keyframes shield-shard-fade {
+  0% { opacity: 0.95; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .suit-track.cracked .suit-shards,
+  .suit-track.cracked.anim-alt .suit-shards {
+    animation: shield-shard-fade 0.35s ease-out forwards;
+    transform: none !important;
+  }
+}
+
+/* Compact suit-pulse ECG indicator integrated next to #shield */
+.suit-pulse {
+  --pulse-color: #75f1db;
+  --pulse-period: 0.94s;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  background: rgba(23, 22, 39, 0.88);
+  border: 1px solid rgba(117, 241, 219, 0.34);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  color: var(--pulse-color);
+  font: 700 10px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  transition: opacity 220ms ease, border-color 180ms ease, color 180ms ease;
+}
+.suit-pulse[hidden], .title-open .suit-pulse, body.photo-mode .suit-pulse { display: none; }
+.suit-pulse.exertion {
+  --pulse-color: #ffd281;
+  border-color: rgba(255, 210, 129, 0.55);
+}
+.suit-pulse.critical {
+  --pulse-color: #ff6b59;
+  background: rgba(54, 21, 40, 0.9);
+  border-color: rgba(255, 107, 89, 0.72);
+}
+.ecg-svg {
+  display: block;
+  width: 44px;
+  height: 15px;
+  overflow: visible;
+}
+.ecg-base {
+  stroke: currentColor;
+  stroke-opacity: 0.24;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ecg-sweep {
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 0.34 0.66;
+  animation: ecg-sweep var(--pulse-period, 0.94s) linear infinite;
+  filter: drop-shadow(0 0 3px currentColor);
+}
+@keyframes ecg-sweep {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ecg-sweep {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+@media (max-width: 875px), (pointer: coarse) and (max-height: 520px) {
+  .suit-pulse { display: none; }
 }
 .suit-reserve {
   grid-area: reserve;

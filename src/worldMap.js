@@ -11,9 +11,59 @@ import { LOCKERS, PODS, VAULTS } from './gearSites.js';
 import { isTouch } from './touchText.js';
 import { getSurveyMapAriaLabel, getSurveyMapNavigationHint } from './controlsRegistry.js';
 
-const VIEW = { x: -24, z: -112, half: 234 }; // Fossil Ribcage in the west through the eastern salvage pods
+export const MAP_VIEW = Object.freeze({ x: -24, z: -112, half: 234 }); // Fossil Ribcage in the west through the eastern salvage pods
+const VIEW = MAP_VIEW;
 const SIZE = 720;
 const RELIEF = 360;
+const _reliefCache = new WeakMap();
+
+// Shared shaded-relief terrain canvas builder used by both WorldMap and TacticalMinimap.
+export function paintReliefCanvas(outside, ground) {
+  if (outside && _reliefCache.has(outside)) return _reliefCache.get(outside);
+  const c = document.createElement('canvas');
+  c.width = c.height = RELIEF;
+  const g = c.getContext('2d'), img = g.createImageData(RELIEF, RELIEF);
+  const { field, mesaTop } = outside, step = (VIEW.half * 2) / RELIEF;
+  const groundAt = (x, z) => field?.height?.(x, z) ?? ground(x, z);
+  const evalH = (x, z) => {
+    const m = mesaTop(x, z), y = groundAt(x, z);
+    return m > y ? y + (m - y) * 0.55 : y;
+  };
+  const hereBuf = new Float32Array(RELIEF * RELIEF);
+  const shift = 2 / step, minIdx = Math.ceil(shift);
+  for (let j = 0; j < RELIEF; j++) for (let i = 0; i < RELIEF; i++) {
+    const x = VIEW.x - VIEW.half + (i + 0.5) * step, z = VIEW.z - VIEW.half + (j + 0.5) * step;
+    const top = mesaTop(x, z), y = groundAt(x, z);
+    const rock = top > y;
+    const here = rock ? y + (top - y) * 0.55 : y;
+    const idx = j * RELIEF + i;
+    hereBuf[idx] = here;
+    let prev;
+    if (i >= minIdx && j >= minIdx) {
+      const u = i - shift, v = j - shift;
+      const i0 = Math.floor(u), j0 = Math.floor(v);
+      const tx = u - i0, tz = v - j0;
+      const r0 = j0 * RELIEF, r1 = r0 + RELIEF;
+      const a = hereBuf[r0 + i0] + (hereBuf[r0 + i0 + 1] - hereBuf[r0 + i0]) * tx;
+      const b = hereBuf[r1 + i0] + (hereBuf[r1 + i0 + 1] - hereBuf[r1 + i0]) * tx;
+      prev = a + (b - a) * tz;
+    } else {
+      prev = evalH(x - 2, z - 2);
+    }
+    const lit = clamp(0.8 + (prev - here) * -0.16, 0.45, 1.25);
+    const v = field.drift(x, z), m = field.density(x, z);
+    let r = 74, gr = 58, b = 104;
+    if (rock) { r = 196; gr = 118; b = 172; } else {
+      r += (lerpN(58, 128, v) - r) * m * 0.8; gr += (lerpN(128, 76, v) - gr) * m * 0.8; b += (lerpN(150, 148, v) - b) * m * 0.8;
+    }
+    const band = Math.abs((here * 1.1) % 1) < 0.1 && !rock ? 1.12 : 1; // contour lines
+    const k = idx * 4;
+    img.data[k] = r * lit * band; img.data[k + 1] = gr * lit * band; img.data[k + 2] = b * lit * band; img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  if (outside) _reliefCache.set(outside, c);
+  return c;
+}
 const LABEL_PX = 13;
 const MIN_SCREEN_LABEL = 11; // CSS px
 const HIT_RADIUS = 20;
@@ -191,7 +241,7 @@ export class WorldMap {
   }
 
   _frameSignature(frame) {
-    const { player, yaw, rover, speeder, shuttle, codex, herd, flock, warren, leviathan, wardens, worldEvent, baseItems } = frame;
+    const { player, yaw, rover, speeder, shuttle, codex, herd, flock, warren, leviathan, wardens, patrols, worldEvent, baseItems } = frame;
     const crystalBits = membershipBits(this.outside.crystals, (c) => codex.crystals.has(c.index));
     const milestoneBits = membershipBits(this.outside.landmarks, (lm) => codex.milestones.has(lm.milestone));
     const gearBits = membershipBits(LOCKERS, (l) => codex.gear.has(l.gear));
@@ -240,6 +290,13 @@ export class WorldMap {
     }
     if (warren) sig += `|r:${Math.round(warren.x * 2)},${Math.round(warren.y * 2)}`;
     if (leviathan) sig += `|l:${Math.round(leviathan.pos.x * 2)},${Math.round(leviathan.pos.z * 2)},${Math.round((leviathan.yaw || 0) * 50)}`;
+    if (patrols?.length) {
+      sig += '|p:';
+      for (let i = 0; i < patrols.length; i++) {
+        const p = patrols[i];
+        sig += `${p.id}:${Math.round(p.x)},${Math.round(p.z)},${Math.round(p.coneX)},${Math.round(p.coneZ)},${p.state};`;
+      }
+    }
     return sig;
   }
 
@@ -288,54 +345,13 @@ export class WorldMap {
     if (el.hidden) el.hidden = false;
   }
 
-  // Shaded relief, painted once.
+  // Shaded relief, painted once and shared with TacticalMinimap.
   _paintRelief() {
-    const c = document.createElement('canvas');
-    c.width = c.height = RELIEF;
-    const g = c.getContext('2d'), img = g.createImageData(RELIEF, RELIEF);
-    const { field, mesaTop } = this.outside, step = (VIEW.half * 2) / RELIEF;
-    const groundAt = (x, z) => field?.height?.(x, z) ?? this.ground(x, z);
-    const evalH = (x, z) => {
-      const m = mesaTop(x, z), y = groundAt(x, z);
-      return m > y ? y + (m - y) * 0.55 : y;
-    };
-    const hereBuf = new Float32Array(RELIEF * RELIEF);
-    const shift = 2 / step, minIdx = Math.ceil(shift);
-    for (let j = 0; j < RELIEF; j++) for (let i = 0; i < RELIEF; i++) {
-      const x = VIEW.x - VIEW.half + (i + 0.5) * step, z = VIEW.z - VIEW.half + (j + 0.5) * step;
-      const top = mesaTop(x, z), y = groundAt(x, z);
-      const rock = top > y;
-      const here = rock ? y + (top - y) * 0.55 : y;
-      const idx = j * RELIEF + i;
-      hereBuf[idx] = here;
-      let prev;
-      if (i >= minIdx && j >= minIdx) {
-        const u = i - shift, v = j - shift;
-        const i0 = Math.floor(u), j0 = Math.floor(v);
-        const tx = u - i0, tz = v - j0;
-        const r0 = j0 * RELIEF, r1 = r0 + RELIEF;
-        const a = hereBuf[r0 + i0] + (hereBuf[r0 + i0 + 1] - hereBuf[r0 + i0]) * tx;
-        const b = hereBuf[r1 + i0] + (hereBuf[r1 + i0 + 1] - hereBuf[r1 + i0]) * tx;
-        prev = a + (b - a) * tz;
-      } else {
-        prev = evalH(x - 2, z - 2);
-      }
-      const lit = clamp(0.8 + (prev - here) * -0.16, 0.45, 1.25);
-      const v = field.drift(x, z), m = field.density(x, z);
-      let r = 74, gr = 58, b = 104;
-      if (rock) { r = 196; gr = 118; b = 172; } else {
-        r += (lerpN(58, 128, v) - r) * m * 0.8; gr += (lerpN(128, 76, v) - gr) * m * 0.8; b += (lerpN(150, 148, v) - b) * m * 0.8;
-      }
-      const band = Math.abs((here * 1.1) % 1) < 0.1 && !rock ? 1.12 : 1; // contour lines
-      const k = idx * 4;
-      img.data[k] = r * lit * band; img.data[k + 1] = gr * lit * band; img.data[k + 2] = b * lit * band; img.data[k + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    this.relief = c;
+    this.relief = paintReliefCanvas(this.outside, this.ground);
   }
 
   draw(frame) {
-    const { player, yaw, rover, speeder, shuttle, codex, names, herd, flock, warren, leviathan, wardens, worldEvent, baseItems } = frame;
+    const { player, yaw, rover, speeder, shuttle, codex, names, herd, flock, warren, leviathan, wardens, patrols, worldEvent, baseItems } = frame;
     const pinned = frame.pinned?.replace(/^trail:/, 'lm:');
     this._frame = frame;
     if (!this._resizeObserver && (this._sizeStale || this._width <= 0)) {
@@ -571,6 +587,56 @@ export class WorldMap {
         g.fillStyle = '#ffb2df'; g.beginPath(); g.ellipse(-30, 0, 44, 9, 0, 0, Math.PI * 2); g.fill();
         g.beginPath(); g.moveTo(-6, 0); g.lineTo(-36, 34); g.lineTo(-26, 0); g.lineTo(-36, -34); g.fill(); g.restore();
         queueLabel('The Leviathan', lx, ly, '#ffd3ee', { priority: 5, radius: 8 });
+      }
+    }
+    if (patrols?.length) {
+      const mapScale = SIZE / (VIEW.half * 2);
+      for (const p of patrols) {
+        const [dx, dy] = toMap(p.x, p.z);
+        if (dx < -30 || dy < -30 || dx > SIZE + 30 || dy > SIZE + 30) continue;
+        const color = p.state === 'alerted' ? '#ff3d54'
+          : p.state === 'suspicious' ? '#ffba42'
+            : p.blind ? '#9c7fd4' : '#6ce8ff';
+        if (!p.blind) {
+          const [cx, cy] = toMap(p.coneX, p.coneZ);
+          const cr = Math.max(5, (p.coneRadius || 8) * mapScale);
+          const vx = cx - dx, vy = cy - dy;
+          const vlen = Math.hypot(vx, vy) || 1;
+          const nx = -vy / vlen, ny = vx / vlen;
+          g.save();
+          g.fillStyle = p.state === 'alerted' ? 'rgba(255,61,84,0.28)'
+            : p.state === 'suspicious' ? 'rgba(255,186,66,0.25)'
+              : 'rgba(108,232,255,0.18)';
+          g.beginPath();
+          g.moveTo(dx, dy);
+          g.lineTo(cx + nx * cr, cy + ny * cr);
+          g.arc(cx, cy, cr, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+          g.closePath();
+          g.fill();
+          g.strokeStyle = color;
+          g.lineWidth = 1.1;
+          g.globalAlpha = 0.55;
+          g.beginPath();
+          g.arc(cx, cy, cr, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+        g.save();
+        g.translate(dx, dy);
+        g.rotate(p.yaw);
+        g.fillStyle = color;
+        g.strokeStyle = '#17111f';
+        g.lineWidth = 1.8;
+        g.beginPath();
+        g.moveTo(0, 7);
+        g.lineTo(6, -5);
+        g.lineTo(0, -2);
+        g.lineTo(-6, -5);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        g.restore();
+        addObstacle(dx, dy, 8);
       }
     }
     g.save(); g.translate(ux, uy); g.rotate(-yaw);

@@ -2045,6 +2045,20 @@ function striderCallCue(c) {
   ]);
 }
 
+// Startled Strider chorus: an urgent rising brassy-reedy bellow with a second
+// herd voice answering a beat later as the pod bolts.
+function striderStartleCue(c) {
+  const lead = [[0, 92], [0.22, 164], [0.68, 146], [1.35, 108]];
+  const answer = [[0, 110], [0.18, 188], [0.58, 152], [1.15, 118]];
+  const scale = (p, k) => p.map(([s, hz]) => [s, hz * k]);
+  glideVoices(c, [
+    { path: lead, type: 'sawtooth', peak: 0.26, dur: 1.45, swell: 0.08 },
+    { path: scale(lead, 2.02), type: 'triangle', peak: 0.16, dur: 1.35, swell: 0.1 },
+    { path: answer, type: 'triangle', peak: 0.22, dur: 1.25, at: 0.18, swell: 0.08 },
+    { path: scale(answer, 1.5), type: 'sine', peak: 0.12, dur: 1.15, at: 0.22, swell: 0.12 },
+  ]);
+}
+
 // Skyray: two overlapping whistles that swoop past each other.
 function skyrayCallCue(c) {
   glideVoices(c, [
@@ -2580,6 +2594,10 @@ const BUILD_COMBAT_CUES = {
   barrelBlast: { tones: [[0, 0.48, 0.44, 160, 30, 'triangle'], [0.02, 0.32, 0.24, 340, 90, 'sawtooth']], hiss: [[0, 0.58, 0.78, 2200, 220, 'lowpass', 0.8]] },
   lootPickup: { tones: [[0, 0.08, 0.18, 660, 987.77, 'sine'], [0.06, 0.12, 0.16, 987.77, 1318.5, 'triangle']] },
   stalkerHowl: { tones: [[0, 0.42, 0.22, 240, 520, 'sawtooth'], [0.18, 0.46, 0.18, 520, 310, 'triangle']], hiss: [[0, 0.52, 0.32, 900, 2100, 'bandpass', 2.4]] },
+  raidFlank: { tones: [[0, 0.08, 0.18, 540, 880, 'triangle'], [0.09, 0.1, 0.2, 760, 1180, 'sine']], hiss: [[0, 0.12, 0.16, 1800, 3200, 'bandpass', 2.6]] },
+  raidSuppress: { tones: [[0, 0.18, 0.24, 190, 130, 'sawtooth'], [0.18, 0.22, 0.24, 155, 110, 'triangle']], hiss: [[0, 0.16, 0.22, 720, 420, 'lowpass', 1.2]] },
+  raidSmoke: { tones: [[0, 0.14, 0.26, 260, 92, 'triangle'], [0.06, 0.36, 0.16, 1480, 420, 'sine']], hiss: [[0.02, 0.48, 0.42, 3200, 760, 'bandpass', 1.6]] },
+  coverBreak: { tones: [[0, 0.24, 0.3, 210, 56, 'sawtooth'], [0.03, 0.18, 0.22, 620, 160, 'triangle']], hiss: [[0, 0.38, 0.52, 2600, 420, 'bandpass', 1.2]] },
 };
 
 // In-station Sky Run arcade cabinet power-up, exit, and medal fanfare.
@@ -2785,6 +2803,29 @@ const FRONTIER_CUES = {
     ],
     hiss: [[0, 0.34, 0.42, 2400, 360, 'lowpass', 1.1]],
   },
+  patrolSonar: {
+    tones: [
+      [0, 0.16, 0.18, 660, 880, 'sine'],
+      [0.05, 0.18, 0.1, 1320, 1180, 'triangle'],
+    ],
+    hiss: [[0, 0.08, 0.08, 2200, 1400, 'bandpass', 2.8]],
+  },
+  patrolAlert: {
+    tones: [
+      [0, 0.18, 0.28, 740, 1110, 'sawtooth'],
+      [0.14, 0.24, 0.26, 880, 1320, 'sawtooth'],
+      [0.02, 0.34, 0.2, 220, 165, 'triangle'],
+    ],
+    hiss: [[0, 0.22, 0.24, 2800, 900, 'bandpass', 1.8]],
+  },
+  patrolDestroy: {
+    tones: [
+      [0, 0.26, 0.34, 180, 48, 'sawtooth'],
+      [0.02, 0.22, 0.24, 1240, 260, 'triangle'],
+      [0.07, 0.28, 0.16, 620, 190, 'sine'],
+    ],
+    hiss: [[0, 0.36, 0.56, 3200, 420, 'lowpass', 1.0]],
+  },
   wingmanZap: {
     tones: [
       [0, 0.12, 0.18, 1760, 620, 'triangle'],
@@ -2826,6 +2867,51 @@ const FRONTIER_CUES = {
       [0, 0.16, 0.13, 659.25, 659.25, 'sine'],
       [0.08, 0.22, 0.15, 987.77, 987.77, 'sine'],
     ],
+  },
+  ventLatch: {
+    tones: [
+      [0, 0.055, 0.24, 1420, 620, 'triangle'],
+      [0.032, 0.075, 0.2, 880, 460, 'square'],
+    ],
+    hiss: [[0, 0.06, 0.28, 3400, 1600, 'bandpass', 2.6]],
+  },
+  ventHiss: {
+    tones: [
+      [0, 0.3, 0.11, 520, 260, 'sine'],
+      [0.04, 0.26, 0.09, 1240, 720, 'triangle'],
+    ],
+    hiss: [[0, 0.34, 0.56, 3800, 1150, 'bandpass', 1.5]],
+  },
+  ventSnap: {
+    tones: [
+      [0, 0.08, 0.3, 210, 82, 'triangle'],
+      [0.018, 0.12, 0.22, 740, 1180, 'sine'],
+      [0.06, 0.24, 0.16, 880, 1318.5, 'sine'],
+    ],
+    hiss: [[0, 0.09, 0.34, 2600, 900, 'bandpass', 2.1]],
+  },
+  meleeSwing: {
+    tones: [
+      [0, 0.16, 0.22, 240, 110, 'triangle'],
+      [0.03, 0.14, 0.14, 480, 220, 'sine'],
+    ],
+    hiss: [[0, 0.19, 0.42, 1600, 480, 'bandpass', 1.4]],
+  },
+  meleeHit: {
+    tones: [
+      [0, 0.22, 0.38, 158, 46, 'triangle'],
+      [0.015, 0.16, 0.24, 580, 185, 'sawtooth'],
+    ],
+    hiss: [[0, 0.2, 0.48, 2200, 520, 'bandpass', 1.5]],
+  },
+  counterParry: {
+    tones: [
+      [0, 0.28, 0.36, 196, 62, 'triangle'],
+      [0.01, 0.24, 0.3, 1318.5, 987.77, 'sawtooth'],
+      [0.04, 0.42, 0.24, 659.25, 1318.5, 'sine'],
+      [0.09, 0.46, 0.2, 987.77, 1975.53, 'triangle'],
+    ],
+    hiss: [[0, 0.34, 0.56, 3600, 820, 'bandpass', 1.7]],
   },
   skillSupernova: {
     tones: [
@@ -2902,6 +2988,7 @@ const FRONTIER_CUES = {
 
 const HANDLERS = {
   striderCall: striderCallCue,
+  striderStartle: striderStartleCue,
   skyrayCall: skyrayCallCue,
   glimmerCall: glimmerCallCue,
   leviathanSong: leviathanSongCue,

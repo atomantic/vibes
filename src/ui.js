@@ -375,6 +375,7 @@ export class UI {
     this.codexTab = 'missions';
 
     this.missionCard = this.$('missionCard');
+    this.missionCard?.classList?.add('hud-lag');
     this.missionBtn = this.$('missionBtn');
     this.missionBadge = this.$('missionBadge');
     this.mcKicker = this.$('mcKicker');
@@ -883,6 +884,7 @@ export class UI {
     this.fragBtn = this.$('fragBtn');
     this.frameBtn = this.$('frameBtn');
     this.ventBtn = this.$('ventBtn');
+    this.meleeBtn = this.$('meleeBtn');
     this.driftBtn = this.$('driftBtn');
     this.missileBtn = this.$('missileBtn');
     this.swapWeaponBtn = this.$('swapWeaponBtn');
@@ -910,6 +912,7 @@ export class UI {
     this._bindTap(this.fragBtn, () => handlers.onGrenade?.());
     this._bindTap(this.frameBtn, () => handlers.onCycleFrame?.());
     this._bindTap(this.ventBtn, () => handlers.onVent?.());
+    this._bindTap(this.meleeBtn, () => handlers.onMelee?.());
     this._bindTap(this.visorBtn, () => handlers.onVisor?.());
     this._bindTap(this.swapWeaponBtn, () => handlers.onSwapWeapon?.());
     this._bindTap(this.rollBtn, () => handlers.onRoll?.());
@@ -947,7 +950,7 @@ export class UI {
         return;
       }
 
-      if (e.code === 'KeyH' && !e.repeat) {
+      if (e.code === 'KeyH' && e.shiftKey && !e.repeat) {
         this.toggleSynth();
         return;
       }
@@ -992,6 +995,17 @@ export class UI {
         const idx = Number(e.code.slice(-1)) - 1;
         const tabIds = ['skills', 'starship', 'world', 'settings'];
         if (tabIds[idx]) this.setHubTab(tabIds[idx]);
+        return;
+      }
+      if (e.code === 'Comma' && !e.repeat && !this.photoMode) {
+        const order = ['recon', 'tactical', 'off'];
+        const cur = order.indexOf(this.settings.minimap);
+        const next = order[(cur < 0 ? 0 : cur + 1) % order.length];
+        this.settings.minimap = next;
+        this.sync();
+        handlers.onChange('minimap', next);
+        const label = next === 'recon' ? 'Recon (180 m)' : next === 'tactical' ? 'Tactical (90 m)' : 'Off';
+        this.flash(`Minimap: ${label}`);
         return;
       }
       if (e.code === 'KeyM' && !e.repeat) {
@@ -1066,7 +1080,9 @@ export class UI {
   }
 
   _notifyModal() {
-    this.handlers.onModalChange?.(this.hasOpenModal());
+    const open = this.hasOpenModal();
+    document.body.classList.toggle('modal-open', open);
+    this.handlers.onModalChange?.(open);
   }
 
   _buildSynthPads() {
@@ -2214,6 +2230,7 @@ export class UI {
     if (this.fragBtn) this.fragBtn.hidden = true;
     if (this.frameBtn) this.frameBtn.hidden = true;
     if (this.ventBtn) this.ventBtn.hidden = true;
+    if (this.meleeBtn) this.meleeBtn.hidden = true;
     if (this.missileBtn) this.missileBtn.hidden = true;
     if (this.swapWeaponBtn) this.swapWeaponBtn.hidden = true;
     if (this.rollBtn) this.rollBtn.hidden = true;
@@ -2253,6 +2270,7 @@ export class UI {
     exo = false,
     airborne = false,
     canVent = false,
+    canMelee = false,
     visorReady = false,
     visorOn = false,
     tool = null,
@@ -2268,6 +2286,7 @@ export class UI {
     const mode = this._mode;
     const showExo = mode === 'walk' && Boolean(exo);
     const showVent = mode === 'walk' && Boolean(canVent);
+    const showMelee = mode === 'walk' && Boolean(canMelee);
     const showAir = mode === 'fly' && Boolean(shuttleAirborne);
     const showFire = (mode === 'walk' && Boolean(tool)) || mode === 'drive' || showAir;
     const fireLabel = mode === 'walk'
@@ -2290,6 +2309,9 @@ export class UI {
     });
     set('vent', showVent, (v) => {
       if (this.ventBtn) this.ventBtn.hidden = !v;
+    });
+    set('melee', showMelee, (v) => {
+      if (this.meleeBtn) this.meleeBtn.hidden = !v;
     });
     set('visor', mode === 'walk' && Boolean(visorReady), (v) => {
       if (this.visorBtn) this.visorBtn.hidden = !v;
@@ -2540,6 +2562,10 @@ export class UI {
     this._syncCodexBodyFade();
   }
 
+  setDispatchSummary(summary) {
+    this._dispatchSummary = summary || null;
+  }
+
   _renderCodex(codex, waypoints, onPin, missionState) {
     if (!codex) return;
     this._lastCodexArgs = { codex, waypoints, onPin, missionState };
@@ -2625,15 +2651,29 @@ export class UI {
             <div class="bounty-reward">${rewardStr}</div>
           </article>`;
         }).join('');
+        const ds = this._dispatchSummary;
+        const dispatchBanner = ds ? `<div class="bounty-dispatch-strip" style="margin-bottom:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(126,246,255,0.32);background:rgba(16,28,44,0.68);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+          <div>
+            <strong style="color:#8ef4ff;font-size:12px;letter-spacing:0.06em">FIELD DISPATCH · ${ds.title.toUpperCase()}</strong>
+            <div style="font-size:11px;opacity:0.86">${ds.subtitle}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${ds.status === 'offered' ? '<button type="button" class="codex-tracker-help" data-dispatch-act="accept">Accept</button><button type="button" class="codex-tracker-help" data-dispatch-act="decline">Decline</button>' : ''}
+            ${ds.choiceReady ? '<button type="button" class="codex-tracker-help" data-dispatch-act="stabilize">Stabilize (+XP/Core)</button><button type="button" class="codex-tracker-help" data-dispatch-act="dismantle">Dismantle (+Gold/Beryl)</button>' : ''}
+            ${ds.status === 'active' ? '<button type="button" class="codex-tracker-help" data-dispatch-act="abandon">Stand Down</button>' : ''}
+          </div>
+        </div>` : '';
         return `<section class="bounty-board" aria-label="Frontier Contracts and Bounties">
           <div class="bounty-head">
             <h4>Frontier Contracts</h4>
             <div class="bounty-meta">
               <span class="bounty-streak">${mul.toFixed(2).replace(/\.00$/, '.0')}× PAYOUT · STREAK ${st.streak}</span>
               <span>${st.completedCount} CLEARED</span>
+              <button type="button" class="codex-tracker-help" data-request-dispatch="1">Field Dispatch</button>
               <button type="button" class="codex-tracker-help" data-reroll-bounties="1">Refresh Board</button>
             </div>
           </div>
+          ${dispatchBanner}
           <div class="bounty-grid">${cards}</div>
         </section>`;
       })() : '';
@@ -2647,6 +2687,14 @@ export class UI {
       `;
       this.codexBody.querySelector('[data-reroll-bounties]')?.addEventListener('click', () => {
         this.handlers.onRerollBounties?.();
+      });
+      this.codexBody.querySelector('[data-request-dispatch]')?.addEventListener('click', () => {
+        this.handlers.onRequestDispatch?.();
+      });
+      this.codexBody.querySelectorAll('[data-dispatch-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.handlers.onDispatchAction?.(btn.getAttribute('data-dispatch-act'));
+        });
       });
       this.codexBody.querySelector('[data-codex-help]')?.addEventListener('click', () => {
         this.toggleCodex(false);
@@ -3597,6 +3645,39 @@ export class UI {
   }
   flash(text) {
     this.notifications.flash(text, (worded, opts) => this.setHint(worded, opts));
+  }
+
+  setHudMode(mode = 'full') {
+    const normalized = mode === 'minimal' || mode === 'immersive' ? mode : 'full';
+    document.body.dataset.hudMode = normalized;
+    document.body.classList.toggle('hud-minimal', normalized === 'minimal');
+    document.body.classList.toggle('hud-immersive', normalized === 'immersive');
+  }
+
+  showHudModeToast(mode = 'full') {
+    const el = this.$('hudModeToast');
+    const labels = {
+      full: ['HUD · FULL', 'Standard visor & telemetry · H to cycle'],
+      minimal: ['HUD · MINIMAL', 'Contextual kit & combat only · H to cycle'],
+      immersive: ['HUD · IMMERSIVE', 'Visor chrome hidden · H to restore'],
+    };
+    const [title, sub] = labels[mode] || labels.full;
+    if (this.statusEl) this.statusEl.textContent = `${title}: ${sub}`;
+    if (!el) {
+      this.flash(`${title} — ${sub}`);
+      return;
+    }
+    el.innerHTML = `<strong>${title}</strong><span>${sub}</span>`;
+    el.hidden = false;
+    el.classList.add('show');
+    clearTimeout(this._hudModeToastTimer);
+    this._hudModeToastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      clearTimeout(this._hudModeToastHideTimer);
+      this._hudModeToastHideTimer = setTimeout(() => {
+        if (!el.classList.contains('show')) el.hidden = true;
+      }, 240);
+    }, 1800);
   }
 
   joystickEvent(kind, x, y, dx, dy, run = false) {
