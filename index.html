@@ -89,6 +89,11 @@
       <div class="compass-caret"></div>
     </div>
 
+    <div id="minimapHud" class="minimap-hud" hidden aria-hidden="true" title="Tactical Minimap (, to cycle)">
+      <canvas id="minimapCanvas" class="minimap-canvas" width="168" height="168"></canvas>
+      <div id="minimapBadge" class="minimap-badge">RECON · 180m</div>
+    </div>
+
     <!-- The next goal on a phone, where the mission card would cover the view -->
     <button id="goalBar" class="goal-bar" type="button" hidden>
       <i aria-hidden="true"></i><span id="goalText"></span><b id="goalDist"></b>
@@ -470,6 +475,14 @@
                     <input id="guide" type="checkbox" checked /><span>Marker on the next goal</span>
                   </label>
                 </div>
+                <label class="row">
+                  <span>Tactical minimap</span>
+                  <select id="minimap">
+                    <option value="recon">Recon (180 m)</option>
+                    <option value="tactical">Tactical (90 m)</option>
+                    <option value="off">Off</option>
+                  </select>
+                </label>
               </div>
 
               <div class="hub-card" id="audioMixCard">

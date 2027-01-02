@@ -505,8 +505,8 @@ export const CONTROL_ENTRIES = Object.freeze([
     action: MENU_LABELS.surveyMap,
     guideKeys: ['N'],
     menu: {
-      action: 'Survey map · select · pin',
-      keyboard: 'N · ←/→ · Enter',
+      action: 'Survey map · minimap · pin',
+      keyboard: 'N · , · ←/→ · Enter',
       gamepad: (g) => `← on surface · ${g.LB}/${g.RB} · ${g.X}`,
       touch: 'MAP · tap',
     },
@@ -518,6 +518,19 @@ export const CONTROL_ENTRIES = Object.freeze([
         value: profile === 'playstation' ? `${g.Touch} on surface` : '← on surface',
       }),
       touch: { action: MENU_LABELS.surveyMap, value: 'MAP · tap to pin' },
+    },
+  },
+  {
+    id: 'minimap-cycle',
+    category: 'menus',
+    action: 'Cycle Tactical Minimap',
+    guideKeys: [','],
+    menu: null, // compact menu shares the survey map row
+    help: null,
+    hub: {
+      keyboard: { action: 'Tactical Minimap', keys: [','] },
+      controller: () => ({ action: 'Tactical Minimap', value: `${MENU_LABELS.commandHub} → Settings` }),
+      touch: { action: 'Tactical Minimap', value: `${MENU_LABELS.commandHub} → Settings` },
     },
   },
   {
