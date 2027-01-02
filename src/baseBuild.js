@@ -889,7 +889,15 @@ export class BaseBuilder {
           if (o.kind === 'jumppad') this._scratchPos.y = 0.55 + ((t * 1.1) % 1) * 1.3;
           else if (o.kind === 'reactor') this._scratchEuler.y = t * 1.8;
           else if (o.kind === 'pad') this._scratchScale.setScalar(0.95 + Math.sin(t * 2.5) * 0.05);
-          else this._scratchEuler.y = t * (o.kind === 'miner' ? 4.5 * pMul : 1.4);
+          else if (o.kind === 'miner') {
+            const ready = (o.timer ?? 0) >= 18;
+            this._scratchEuler.y = t * (ready ? 9.5 : 4.5 * pMul);
+            if (ready) {
+              this._scratchPos.y += Math.sin(t * 6.5) * 0.14;
+              this._scratchScale.multiplyScalar(1.12 + 0.08 * Math.sin(t * 8.0));
+            }
+          }
+          else this._scratchEuler.y = t * 1.4;
           this._scratchQuat.setFromEuler(this._scratchEuler);
           this._animMat.compose(this._scratchPos, this._scratchQuat, this._scratchScale);
           this._worldMat.multiplyMatrices(o.mesh.matrix, this._animMat);
@@ -1034,10 +1042,23 @@ export class BaseBuilder {
         if (controls?.mode === 'walk' && d < 2.1 && Math.abs(refPos.y - o.pos.y) < 1.6) {
           this._padCool = 0.9;
           controls.vy = 20.5;
+          // Directional forward catapult momentum along travel/facing vector
+          if (controls.vel) {
+            const hSpd = Math.hypot(controls.vel.x, controls.vel.z);
+            if (hSpd > 0.8) {
+              const target = Math.min(34, hSpd + 6.5);
+              controls.vel.x = (controls.vel.x / hSpd) * target;
+              controls.vel.z = (controls.vel.z / hSpd) * target;
+            } else if (Number.isFinite(controls.yaw)) {
+              controls.vel.x += -Math.sin(controls.yaw) * 6.5;
+              controls.vel.z += -Math.cos(controls.yaw) * 6.5;
+            }
+          }
           controls.grounded = false;
           controls.jetFlight = true;
           controls.jetFuel = 1;
           controls.dashCharges = controls.dashMax;
+          controls.addParkourFlow?.('JUMP-PAD', 1);
           onLaunch?.(o, false);
         } else if (controls?.mode === 'drive' && activeVeh && d < 3.2 && activeVeh.airY <= 1.8) {
           this._padCool = 1.0;
@@ -1050,5 +1071,34 @@ export class BaseBuilder {
         }
       }
     }
+  }
+
+  // Player-deployed Outpost Beacons and Hab Domes eligible for Survey Map fast-travel.
+  getFastTravelTargets() {
+    const out = [];
+    for (const o of this.items) {
+      if (!o?.pos || (o.kind !== 'beacon' && o.kind !== 'hab')) continue;
+      out.push({
+        id: `base:${o.id}`,
+        itemId: o.id,
+        kind: o.kind,
+        name: o.kind === 'beacon' ? 'Outpost Beacon' : 'Habitation Dome',
+        pos: o.pos,
+        powered: Boolean(o.powered),
+      });
+    }
+    return out;
+  }
+
+  // Nearest deployed Habitation Dome within interactive terminal range.
+  nearestHab(pos, maxDist = 4.5) {
+    if (!pos) return null;
+    let best = null, bestD = maxDist;
+    for (const o of this.items) {
+      if (o?.kind !== 'hab' || !o.pos) continue;
+      const d = Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    return best;
   }
 }

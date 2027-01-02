@@ -4,7 +4,7 @@ import {
   FRAMES, MOD_CHIPS, MOD_BY_ID, frameRecovered, frameUnlocked, equippedFrame, equipFrame,
   frameStats, modOwned, equippedMod, craftModBlocked, craftMod, fitMod,
 } from './armory.js';
-import { TECH_RECIPES } from './worldData.js';
+import { TECH_RECIPES, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode } from './worldData.js';
 import { bindTabs, keepFocus } from './focusTrap.js';
 import { nearestInDirection } from './focusNav.js';
 import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
@@ -341,7 +341,20 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
   const openBuild = tab === 'tech'
     ? `<p><button type="button" class="kit-action" data-open-build="1"${deployCtx?.reason ? ' disabled' : ''}>Open 3D Build Mode</button></p>`
     : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
+  const wingmanStrip = tab === 'tech' ? (() => {
+    const activeMode = normalizeWingmanMode(pack?.codex?.wingmanMode);
+    const activeSpec = WINGMAN_MODES[activeMode];
+    const btns = WINGMAN_MODE_IDS.map((id) => {
+      const m = WINGMAN_MODES[id];
+      const on = id === activeMode;
+      return `<button type="button" class="kit-action${on ? '' : ' kit-outline'}" data-wingman-mode="${id}" aria-pressed="${on}" title="${m.short}">${m.name}</button>`;
+    }).join('');
+    return `<section class="kit-wingman" aria-label="PIP-1 Field Wingman Protocol">
+      <div class="kit-mods-head"><h4>PIP-1 Field Wingman</h4><small style="--swatch:${activeSpec.color}">${activeSpec.short}</small></div>
+      <div class="kit-wingman-row" role="group" aria-label="Wingman protocol">${btns}</div>
+    </section>`;
+  })() : '';
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
@@ -536,6 +549,13 @@ export class PackView {
     const { pack, on, body } = this, d = button.dataset;
     if (d.openBuild) {
       on.openBuildMode?.();
+      return;
+    }
+    if (d.wingmanMode) {
+      pack?.codex?.setWingmanMode?.(d.wingmanMode);
+      on.wingmanMode?.(d.wingmanMode);
+      this.draw();
+      body.querySelector(`[data-wingman-mode="${d.wingmanMode}"]`)?.focus({ preventScroll: true });
       return;
     }
     if (d.packTab || d.open) {

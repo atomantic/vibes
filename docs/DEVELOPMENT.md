@@ -212,6 +212,8 @@ src/player.js     articulated Exo-Suit surveyor rig, 1st-person hands, backpack 
 src/pilot.js      branching skill inspector, pilot statistics and level-up feedback with pilot.css
 src/skills.js     3-branch Exo-Suit skill tree, Pilot XP, levels, ranks & live gameplay modifiers
 src/visorScan.js  Analysis Visor biometric discovery scanner for fauna, Wardens & biome wonders
+src/breach.js     Kiroshi Visor Quickhack / Harmonic Breach Cyberdeck and Suit RAM protocols
+src/wingman.js    PIP-1 active field wingman drone (Overwatch, Aegis Pulse & Tractor Harvest protocols)
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets
 src/buildMode.js  live 3D holographic base building mode with edge/grid snapping and dismantling
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)

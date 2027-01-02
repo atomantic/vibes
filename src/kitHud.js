@@ -81,6 +81,10 @@ export class KitHud {
     this.combatStatusEl = $('combatStatusLive');
     this.dmgPops = $('dmgPops');
     this.volley = new Map();
+    this._worldPool = [];
+    this._worldPoolReady = false;
+    this._worldVolley = new Map();
+    this._worldCursor = 0;
     this.reticle = $('reticle');
     this.reticle.insertAdjacentHTML('afterbegin', `<svg class="sight" viewBox="-24 -24 48 48" aria-hidden="true">
       <g class="sight-body">
@@ -363,52 +367,111 @@ export class KitHud {
     });
     set('reach', a?.reach ?? null, (v) => { this.reticle.classList.toggle('in-reach', v === true); this.reticle.classList.toggle('no-reach', v === false); });
     const boss = s.boss;
-    const bossKey = boss ? `${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}|${boss.phase}|${boss.site?.hostile ? 1 : 0}` : '';
+    const bossTitle = boss ? (boss.title || BOSS_TITLES[boss.phase || 0] || BOSS_TITLES[0]) : '';
+    const bossLabel = boss ? (boss.label || BOSS_LABELS[boss.phase || 0] || BOSS_LABELS[0]) : '';
+    const bossHp = boss ? Math.max(0, Math.ceil(boss.hp)) : 0;
+    const bossMaxHp = boss ? Math.max(1, Math.ceil(boss.maxHp || 1)) : 1;
+    const bossSub = boss?.hpText || `${bossHp} / ${bossMaxHp}`;
+    const bossHostile = Boolean(boss && (boss.hostile ?? boss.site?.hostile));
+    const bossKey = boss ? `${bossTitle}|${bossHp}/${bossMaxHp}|${bossSub}|${bossHostile ? 1 : 0}` : '';
     set('boss', bossKey, () => {
       if (!this.bossEl) return;
       this.bossEl.hidden = !boss;
       if (!boss) return;
-      const hp = Math.max(0, Math.ceil(boss.hp));
-      const maxHp = Math.max(1, Math.ceil(boss.maxHp || 1));
-      const pct = Math.max(0, Math.min(1, boss.hp / maxHp));
-      const phase = boss.phase || 0;
-      const title = BOSS_TITLES[phase] || BOSS_TITLES[0];
-      const label = BOSS_LABELS[phase] || BOSS_LABELS[0];
+      const pct = Math.max(0, Math.min(1, boss.hp / bossMaxHp));
       this.bossEl.querySelector('.boss-fill').style.transform = `scaleX(${pct})`;
-      this.bossEl.querySelector('.boss-hp').textContent = `${hp} / ${boss.maxHp}`;
-      this.bossEl.querySelector('.boss-head span').textContent = title;
-      this.bossEl.classList.toggle('hostile', Boolean(boss.site?.hostile));
+      this.bossEl.querySelector('.boss-hp').textContent = bossSub;
+      this.bossEl.querySelector('.boss-head span').textContent = bossTitle;
+      this.bossEl.classList.toggle('hostile', bossHostile);
       this.bossEl.setAttribute('aria-valuemin', '0');
-      this.bossEl.setAttribute('aria-valuemax', String(maxHp));
-      this.bossEl.setAttribute('aria-valuenow', String(hp));
-      this.bossEl.setAttribute('aria-valuetext', `${hp} of ${boss.maxHp}`);
-      this.bossEl.setAttribute('aria-label', `${label} health`);
+      this.bossEl.setAttribute('aria-valuemax', String(bossMaxHp));
+      this.bossEl.setAttribute('aria-valuenow', String(bossHp));
+      this.bossEl.setAttribute('aria-valuetext', `${bossHp} of ${bossMaxHp}`);
+      this.bossEl.setAttribute('aria-label', `${bossLabel} health`);
     });
-    set('bossPhase', boss ? `${boss.phase || 0}` : '', (phaseKey) => {
+    set('bossPhase', boss ? `${bossLabel}|${boss.phase || 0}` : '', (phaseKey) => {
       if (!phaseKey) return;
-      const phase = Number(phaseKey) || 0;
-      const label = BOSS_LABELS[phase] || BOSS_LABELS[0];
-      this._announceCombat(phase === 0 ? `Boss encounter: ${label}` : `Boss phase change: ${label}`);
+      const phase = Number(boss?.phase) || 0;
+      this._announceCombat(phase === 0 ? `Boss encounter: ${bossLabel}` : `Boss phase change: ${bossLabel}`);
     });
+    this._stepWorldPops(s.paused ? 0 : (s.dt ?? 0));
+  }
+
+  _acquireWorldSlot() {
+    this._worldPool ??= [];
+    this._worldVolley ??= new Map();
+    this._worldCursor ??= 0;
+    const free = this._worldPool.find((s) => !s.active);
+    if (free) return free;
+    if (this._worldPool.length < 16) {
+      if (typeof document === 'undefined') return null;
+      const host = document.getElementById('app') || document.body;
+      if (!host || typeof document.createElement !== 'function') return null;
+      const el = document.createElement('span');
+      el.className = 'dmg-pop world-pop';
+      el.hidden = true;
+      host.append(el);
+      const slot = { el, age: 0, dur: 0.7, x: 0, y: 0, damage: 0, active: false };
+      this._worldPool.push(slot);
+      return slot;
+    }
+    return this._worldPool[this._worldCursor++ % this._worldPool.length];
+  }
+
+  _stepWorldPops(dt) {
+    if (this._worldVolley?.size) this._worldVolley.clear();
+    if (!this._worldPool?.length || dt <= 0) return;
+    for (let i = 0; i < this._worldPool.length; i++) {
+      const slot = this._worldPool[i];
+      if (!slot.active) continue;
+      slot.age += dt;
+      if (slot.age >= slot.dur) {
+        slot.active = false;
+        slot.el.hidden = true;
+      } else {
+        const u = slot.age / slot.dur;
+        const lift = u * 44;
+        const sc = u < 0.18 ? 1.24 - u * 0.6 : 1.13 - u * 0.28;
+        slot.el.style.opacity = String(Math.max(0, 1 - u * u));
+        slot.el.style.transform = `translate3d(${slot.x.toFixed(1)}px, ${(slot.y - lift).toFixed(1)}px, 0) translate(-50%, -50%) scale(${sc.toFixed(2)})`;
+      }
+    }
   }
 
   // Sum pellets landing on the same tick. Keep criticals, arcs, and elemental
-  // pops distinct. When worldPos & camera are supplied, project onto screen!
-  damagePop(amount, { crit = false, arc = false, element = null, worldPos = null, camera = null } = {}) {
+  // pops distinct. When worldPos & camera are supplied, project onto a lazy-capped
+  // 16-span GPU-composited pool stepped on the game clock (zero GC/layout thrash).
+  damagePop(amount, { crit = false, arc = false, element = null, worldPos = null, camera = null, target = null } = {}) {
     if (!this.dmgPops) return;
     if (worldPos && camera && typeof window !== 'undefined' && typeof document !== 'undefined') {
       const p = worldPos.clone().project(camera);
       if (p.z < 1 && p.z > -1) {
-        const sx = (p.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 26;
-        const sy = (-p.y * 0.5 + 0.5) * window.innerHeight + (Math.random() - 0.5) * 18;
-        const el = document.createElement('span');
-        const elCls = element ? ` el-${element}` : '';
-        el.className = `dmg-pop world-pop ${arc ? 'arc' : crit ? 'crit' : 'hit'}${elCls}`;
-        el.style.left = `${Math.round(sx)}px`;
-        el.style.top = `${Math.round(sy)}px`;
-        el.textContent = arc ? `⚡${amount}` : crit ? `${amount}!` : element === 'solar' ? `🔥${amount}` : element === 'cryo' ? `❄${amount}` : element === 'void' ? `✦${amount}` : String(amount);
-        (document.getElementById('app') || document.body).append(el);
-        setTimeout(() => el.remove(), 700);
+        this._worldVolley ??= new Map();
+        const sx = (p.x * 0.5 + 0.5) * window.innerWidth;
+        const sy = (-p.y * 0.5 + 0.5) * window.innerHeight;
+        const type = arc ? 'arc' : crit ? 'crit' : 'hit';
+        const key = `${target?.id || `${Math.round(sx / 48)}:${Math.round(sy / 48)}`}|${type}|${element || ''}`;
+        let slot = this._worldVolley.get(key);
+        if (!slot) {
+          slot = this._acquireWorldSlot();
+          if (!slot) return;
+          const jx = ((this._worldCursor % 5) - 2) * 7;
+          const jy = (((this._worldCursor * 3) % 5) - 2) * 5;
+          slot.x = sx + jx;
+          slot.y = sy + jy;
+          slot.age = 0;
+          slot.dur = 0.68;
+          slot.damage = 0;
+          slot.active = true;
+          const elCls = element ? ` el-${element}` : '';
+          slot.el.className = `dmg-pop world-pop ${type}${elCls}`;
+          slot.el.style.opacity = '1';
+          slot.el.style.transform = `translate3d(${slot.x.toFixed(1)}px, ${slot.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(1.22)`;
+          slot.el.hidden = false;
+          this._worldVolley.set(key, slot);
+        }
+        slot.damage += amount;
+        slot.el.textContent = arc ? `⚡${slot.damage}` : crit ? `${slot.damage}!` : element === 'solar' ? `🔥${slot.damage}` : element === 'cryo' ? `❄${slot.damage}` : element === 'void' ? `✦${slot.damage}` : String(slot.damage);
         return;
       }
     }
@@ -446,9 +509,9 @@ export class KitHud {
 
   hitMark(crit = false) {
     const el = this.reticle;
-    el.classList.remove('hit', 'crit');
-    void el.offsetWidth;
+    el.classList.remove(crit ? 'hit' : 'crit');
     el.classList.add(crit ? 'crit' : 'hit');
+    el.classList.toggle('anim-alt');
   }
   hurt() { this._pulse(this.hurtEl, 'on'); }
 
@@ -470,7 +533,11 @@ export class KitHud {
     arc.style.transform = `rotate(${deg.toFixed(1)}deg)`;
     this._pulse(arc, 'on');
   }
-  _pulse(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  _pulse(el, cls) {
+    if (!el) return;
+    el.classList.add(cls);
+    el.classList.toggle('anim-alt');
+  }
 
   frameGain(frame) {
     const row = document.createElement('div');

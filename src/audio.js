@@ -1456,7 +1456,7 @@ export class Sound {
     const {
       zone = 'bay', camera, rover, speeder = null, shuttle, spaceMix = 0, coreMode = 'CRUISE',
       aboard = false, evaThrust = 0, crystal = null, paused = false,
-      combat = 0, boss = false, bossPhase = 0, overclock = 0, flow = 0, stormIntensity = 0, sheltered = false,
+      combat = 0, boss = false, bossPhase = 0, overclock = 0, flow = 0, reflex = 0, stormIntensity = 0, sheltered = false,
       maxRetiringSkyVoices,
     } = opts;
     if (this.disabled || !this.ctx || !this.unlocked || !this._nodes) return;
@@ -1717,11 +1717,12 @@ export class Sound {
             setVoiceParam(v, v.oscs[1].frequency, root * (ocBoost > 0.2 ? 2.0 : 1.5), now, 0.12);
             setVoiceParam(v, v.oscs[2].frequency, root * (isBoss ? (bPhase >= 2 ? 3.5 : 3.0) : 2.0 + flowBoost * 0.5), now, 0.12);
           }
-          setVoiceParam(v, v.filter.frequency, (isBoss ? 480 : 290) + energy * (isBoss ? 290 : 185), now, 0.16);
+          const rf = clamp(reflex, 0, 1);
+          setVoiceParam(v, v.filter.frequency, ((isBoss ? 480 : 290) + energy * (isBoss ? 290 : 185)) * (1 - rf * 0.55), now, 0.14);
           if (v.lfo) {
-            setVoiceParam(v, v.lfo.frequency, (isBoss ? 3.2 + bPhase * 0.8 : 2.2 + flowBoost * 1.6) + ocBoost * 1.8, now, 0.14);
+            setVoiceParam(v, v.lfo.frequency, ((isBoss ? 3.2 + bPhase * 0.8 : 2.2 + flowBoost * 1.6) + ocBoost * 1.8) * (1 - rf * 0.45), now, 0.14);
           }
-          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss, bossPhase: bPhase, overclock: ocBoost, flow: flow || 0 };
+          this.combatHum = { gain: target, intensity: cLevel, boss: isBoss, bossPhase: bPhase, overclock: ocBoost, flow: flow || 0, reflex: rf };
         } else {
           this.combatHum = null;
         }
@@ -1737,9 +1738,10 @@ export class Sound {
           : 0;
         const v = this._driveVoice(STORM_VOICE, target, now);
         if (v) {
-          setVoiceParam(v, v.filter.frequency, isSheltered ? 210 : 420 + sLevel * 220, now, 0.22);
+          const rf = clamp(reflex, 0, 1);
+          setVoiceParam(v, v.filter.frequency, (isSheltered ? 210 : 420 + sLevel * 220) * (1 - rf * 0.5), now, 0.18);
           if (v.noiseFilter) {
-            setVoiceParam(v, v.noiseFilter.frequency, isSheltered ? 420 : 1150 + sLevel * 850, now, 0.22);
+            setVoiceParam(v, v.noiseFilter.frequency, (isSheltered ? 420 : 1150 + sLevel * 850) * (1 - rf * 0.55), now, 0.18);
           }
           this.stormHum = { gain: target, intensity: sLevel, sheltered: isSheltered };
         } else {

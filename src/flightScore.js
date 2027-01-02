@@ -42,7 +42,7 @@ function instrument(ctx, bus) {
     voice(src, time, length, gain, .002, 0);
   }
 
-  function beat(time, index) {
+  function beat(time, index, overdrive = false) {
     const bar = Math.floor(index / 4) % chords.length;
     const chord = chords[bar];
     const step = index % 4;
@@ -63,13 +63,14 @@ function instrument(ctx, bus) {
       tone(time, hz(note), .91, .043, 'triangle', -.52, .14);
       tone(time, hz(note) * 1.004, .91, .04, 'triangle', .52, .14);
     }
-    // Glass arpeggio with a dotted-eighth stereo echo.
+    // Glass arpeggio with a dotted-eighth stereo echo (bright high-octave lift on boost/streak overdrive).
     for (let i = 0; i < 4; i++) {
       const n = [1, 3, 2, 4, 3, 2, 4, 2][(step % 2) * 4 + i];
-      const f = hz(chord[n] + (bar >= 4 || i === 0 ? 12 : 0));
+      const oct = (bar >= 4 || i === 0 ? 12 : 0) + (overdrive && i % 2 === 1 ? 12 : 0);
+      const f = hz(chord[n] + oct);
       const t = time + i / 8;
-      tone(t, f, .49, i ? .062 : .108, 'triangle', i % 2 ? .35 : -.35);
-      tone(t + .375, f, .58, .03, 'sine', i % 2 ? -.65 : .65);
+      tone(t, f, .49, i ? (overdrive ? .078 : .062) : .108, 'triangle', i % 2 ? .35 : -.35);
+      tone(t + .375, f, .58, overdrive ? .042 : .03, 'sine', i % 2 ? -.65 : .65);
     }
   }
   return { beat, tone, noise };
@@ -78,12 +79,13 @@ function instrument(ctx, bus) {
 export class FlightScore {
   constructor(sound) { this.sound = sound; }
 
-  update(on) {
+  update(on, state = null) {
     const { ctx, mix, wantsMusic, muted } = this.sound;
     if (!on || !ctx || ctx.state !== 'running' || !wantsMusic || muted) {
       if (this.bus) {
         this.bus.gain.setTargetAtTime(0, ctx.currentTime, .03);
         this.bus = null;
+        this.filter = null;
         this.synth = null;
       }
       return;
@@ -91,14 +93,27 @@ export class FlightScore {
     if (!this.bus) {
       this.bus = ctx.createGain();
       this.bus.gain.value = .35;
-      this.bus.connect(mix.music);
+      if (typeof ctx.createBiquadFilter === 'function') {
+        this.filter = ctx.createBiquadFilter();
+        this.filter.type = 'lowpass';
+        this.filter.frequency.value = 2200;
+        this.bus.connect(this.filter).connect(mix.music);
+      } else {
+        this.filter = null;
+        this.bus.connect(mix.music);
+      }
       this.synth = instrument(ctx, this.bus);
       this.next = ctx.currentTime + .03;
       this.index = 0;
     }
+    const overdrive = Boolean(state?.boosting || (state?.chain ?? 0) >= 3);
+    if (this.filter) {
+      const targetHz = overdrive ? 5400 : 2100 + Math.max(0, ((state?.speedRatio ?? 1) - 1) * 2400);
+      this.filter.frequency.setTargetAtTime(targetHz, ctx.currentTime, .08);
+    }
     if (this.next < ctx.currentTime + .15) {
       this.next = Math.max(this.next, ctx.currentTime);
-      this.synth.beat(this.next, this.index++);
+      this.synth.beat(this.next, this.index++, overdrive);
       this.next += .5;
     }
   }

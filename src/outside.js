@@ -6079,6 +6079,11 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
   const horNight = new THREE.Color(0x643e78), horLow = new THREE.Color(0xffa687), horHigh = new THREE.Color(0xd5c5f5);
   const gndNight = new THREE.Color(0x3a2a50), gndDay = new THREE.Color(0xe4d9ee);
   const sunNight = new THREE.Color(0xd2a8ff), sunDay = new THREE.Color(0xffeaf3);
+  const hemiSkyNight = new THREE.Color(0x6d5fa8), hemiSkyLow = new THREE.Color(0xf2bdd0), hemiSkyHigh = new THREE.Color(0xcfc8f2);
+  const hemiGndNight = new THREE.Color(0x38284e), hemiGndLow = new THREE.Color(0x9b7088), hemiGndHigh = new THREE.Color(0x8a7399);
+  const hemiStormSky = new THREE.Color(0x7aa4cc), hemiStormGnd = new THREE.Color(0x464a6a);
+  const baseHemiSky = new THREE.Color(0xcfc0ea), baseHemiGnd = new THREE.Color(0x8a7399);
+  let stormTint = 0;
   const dir = new THREE.Vector3();
   // Light arrives from the sun's bearing but never lower than this, so the last
   // of the dusk still rakes across the plains instead of coming from below.
@@ -6106,6 +6111,8 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
       skyUniforms.uHorizon.value.copy(horNight).lerp(horLow, u);
       skyUniforms.uGround.value.copy(gndNight).lerp(gndDay, u);
       sun.color.copy(sunNight).lerp(sunDay, u);
+      baseHemiSky.copy(hemiSkyNight).lerp(hemiSkyLow, u);
+      baseHemiGnd.copy(hemiGndNight).lerp(hemiGndLow, u);
       sunLight = lerp(0.55, 1.6, u);
       skyLight = lerp(0.72, 1.35, u);
     } else {
@@ -6115,11 +6122,23 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
       skyUniforms.uHorizon.value.copy(horLow).lerp(horHigh, u);
       skyUniforms.uGround.value.copy(gndDay);
       sun.color.copy(sunDay);
+      baseHemiSky.copy(hemiSkyLow).lerp(hemiSkyHigh, u);
+      baseHemiGnd.copy(hemiGndLow).lerp(hemiGndHigh, u);
       sunLight = lerp(1.6, 2.4, u);
       skyLight = 1.35;
     }
+    hemi.color.copy(baseHemiSky).lerp(hemiStormSky, stormTint * 0.58);
+    hemi.groundColor.copy(baseHemiGnd).lerp(hemiStormGnd, stormTint * 0.52);
     setShade(open.sun, open.sky);
     return skyUniforms.uHorizon.value;
+  }
+
+  function setStormTint(k) {
+    const next = clamp(k || 0, 0, 1);
+    if (Math.abs(next - stormTint) < 0.005) return;
+    stormTint = next;
+    hemi.color.copy(baseHemiSky).lerp(hemiStormSky, stormTint * 0.58);
+    hemi.groundColor.copy(baseHemiGnd).lerp(hemiStormGnd, stormTint * 0.52);
   }
 
   // How much of the sunlight and of the sky's glow reaches the player, 0..1.
@@ -6132,7 +6151,7 @@ export async function buildOutside(scene, { mats, rng: r, props }) {
 
   const setSpace = (v) => { skyUniforms.uSpace.value = v; };
   const world = {
-    group, ground, field: null, fieldUniforms: null, mesaTop: null, sky, skyRig, sunGroup, sun, sunDir: dir, lightDir, hemi, setSun, setShade, setSpace, setSurfaceFade, motes,
+    group, ground, field: null, fieldUniforms: null, mesaTop: null, sky, skyRig, sunGroup, sun, sunDir: dir, lightDir, hemi, setSun, setStormTint, setShade, setSpace, setSurfaceFade, motes,
     horizonStages: [ridgesBake.bake],
     // `low` things can be flown over (see Controls.canStandAt)
     blockers: blockers.map((o) => ({ y0: -20, y1: 80, low: !o.mesa && !o.tall, ...o })),

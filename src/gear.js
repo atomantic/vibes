@@ -676,6 +676,16 @@ export class Gear {
     return true;
   }
 
+  // Entry point for Visor Breaches and PIP-1 Wingman Arc Zaps to trigger the
+  // same 4 live Elemental Reactions across Wardens and Frontier Raiders.
+  triggerBreachReaction(target, element, isWarden, baseDmg = 36) {
+    if (!target || target.dead || !target.pos) return null;
+    const reaction = detectElementalReaction(element, target);
+    if (!reaction) return null;
+    this._triggerReaction(reaction, target.pos, target, baseDmg, !isWarden);
+    return reaction;
+  }
+
   // Resolve one of the 4 Elemental Reaction Combos across Wardens and Raiders.
   _triggerReaction(reaction, origin, primaryTarget, baseDmg, isRaider = false) {
     if (!reaction || !origin) return null;
@@ -1043,7 +1053,29 @@ export class Gear {
     this._findAim(dt);
 
     this.sinceHit += dt;
+    if (this._critStreakT > 0) {
+      this._critStreakT = Math.max(0, this._critStreakT - dt);
+      if (this._critStreakT <= 0) this._critStreak = 0;
+    }
+    if (dt > 0) {
+      if (this.wardens?.members) {
+        for (const w of this.wardens.members) {
+          if (w.breachVulnT > 0) w.breachVulnT = Math.max(0, w.breachVulnT - dt);
+        }
+      }
+      if (this.encounters?.foes) {
+        for (const f of this.encounters.foes) {
+          if (f.breachVulnT > 0) f.breachVulnT = Math.max(0, f.breachVulnT - dt);
+        }
+      }
+    }
+    const prevShield = this.shield;
+    if (prevShield < this.shieldMax - 1) this._shieldWasLow = true;
     if (this.sinceHit > this.vitals.delay) this.shield = Math.min(this.shieldMax, this.shield + dt * this.vitals.regen);
+    if (this._shieldWasLow && this.shield >= this.shieldMax - 0.01) {
+      this._shieldWasLow = false;
+      if (allowed && !paused) this.sound?.play?.('shieldReady', { gain: 0.52 });
+    }
     if (this.cellSpent > 0) this.cellSpent = Math.max(0, this.cellSpent - dt);
     const sweet = this.ready && this.tool === 'multitool' && !this.jammed && this.heat >= BEAM_SWEET;
     const lanceCharge = clamp(1 - this._lanceCool / (this.lanceUpgraded ? 0.62 : 0.9), 0, 1);
@@ -1079,7 +1111,8 @@ export class Gear {
       shield: this.shield / this.shieldMax, vitals: this.vitals, sinceHit: this.sinceHit,
       cellSpent: this.cellSpent > 0, reducedMotion: this.reducedMotion,
       aim: this.aim, allowed, paused, busy: controls.tether !== null,
-      boss: allowed ? this.wardens?.activeBoss ?? null : null,
+      boss: this.bossOverride ?? (allowed ? this.wardens?.activeBoss ?? null : null),
+      dt,
     });
   }
 
@@ -1568,15 +1601,21 @@ export class Gear {
       warden.cryoT = 0;
       cryoShatter = true;
     }
-    const dmg = Math.round(shot.damage * (crit ? critMult : 1) * flowBonus * extraMul);
+    const vulnMul = (warden.breachVulnT || 0) > 0 ? 1.35 : 1;
+    const dmg = Math.round(shot.damage * (crit ? critMult : 1) * flowBonus * extraMul * vulnMul);
     this.wardens.damage(warden, dmg, { crit, dir, point: this._at });
     this._aimT = 0;
     this.impact(this._at, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
     this._burst(this._at, coreCrit ? COLORS.beryl : crit ? COLORS.sungold : COLORS.core, coreCrit ? 14 : crit ? 10 : 6);
-    this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera });
+    this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera, target: warden });
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
-      this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: coreCrit ? 1.18 : crit ? 1 : 1.3 });
+      if (crit) {
+        this._critStreak = Math.min(5, (this._critStreak || 0) + 1);
+        this._critStreakT = 2.8;
+      }
+      const critPitch = (coreCrit ? 1.18 : 1.0) + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
+      this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
       this.hud.hitMark(crit);
     }
@@ -1663,14 +1702,20 @@ export class Gear {
     const el = shot.frame.element || 'solar';
     const reaction = detectElementalReaction(el, foe);
     const critScale = crit ? (1 + (shot.eff?.critBonus ?? 0) + this._taggedCritBonus(foe)) : 1;
-    const damage = shot.damage * boltFlow(this.controls, crit) * critScale;
+    const vulnMul = (foe.breachVulnT || 0) > 0 ? 1.35 : 1;
+    const damage = shot.damage * boltFlow(this.controls, crit) * critScale * vulnMul;
     const applyEl = reaction === 'thermal' || reaction === 'singularity' ? null : el;
     const dealt = this.encounters.damage(foe, damage, { crit, element: applyEl, dir });
     this.impact(hitPos, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
-    this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: hitPos, camera: this.camera });
+    this.hud?.damagePop?.(dealt, { crit, element: el, worldPos: hitPos, camera: this.camera, target: foe });
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
-      this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? 1 : 1.3 });
+      if (crit) {
+        this._critStreak = Math.min(5, (this._critStreak || 0) + 1);
+        this._critStreakT = 2.8;
+      }
+      const critPitch = 1.0 + (crit ? Math.min(4, (this._critStreak || 1) - 1) * 0.055 : 0);
+      this.sound.play(crit ? 'boltCrit' : 'boltHit', { gain: crit ? 0.9 : 0.8, pitch: crit ? critPitch : 1.3 });
       this.on?.haptic?.(crit ? 0.55 : 0.2, crit ? 0.75 : 0.35, crit ? 120 : 65);
       this.hud?.hitMark?.(crit);
     }

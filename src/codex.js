@@ -2,7 +2,7 @@
 
 import { readArmory } from './armory.js';
 import { readShipArmory } from './ships.js';
-import { SYSTEM_BY_ID, loadDispatches } from './worldData.js';
+import { SYSTEM_BY_ID, loadDispatches, WINGMAN_MODE_IDS } from './worldData.js';
 import { circuitMedal } from './circuitMedal.js';
 import { ITEMS, UPGRADES, packCapacity, packRoom } from './inventory.js';
 import { storage, CODEX_BACKUP_KEY, setDefaultRestoreValidator } from './storage.js';
@@ -336,6 +336,7 @@ export class Codex {
     this.visitedSystems.add('solis-iv');
     this.armory = readArmory();
     this.shipArmory = readShipArmory();
+    this.wingmanMode = null;
     loadDispatches(this);
     this.pack = {}; // item id -> count carried (src/inventory.js)
     this.lastCrystal = null;
@@ -743,6 +744,9 @@ export class Codex {
     if (d.wreckSalvaged) this.wreckSalvaged = true;
     this.armory = readArmory(d.armory);
     this.shipArmory = readShipArmory(d.shipArmory);
+    if (typeof d.wingmanMode === 'string' && WINGMAN_MODE_IDS.includes(d.wingmanMode)) {
+      this.wingmanMode = d.wingmanMode;
+    }
     loadDispatches(this, d);
   }
 
@@ -776,6 +780,7 @@ export class Codex {
       (Array.isArray(this.shipArmory.mods) && this.shipArmory.mods.length > 0)
       || (Array.isArray(this.shipArmory.equipped) && this.shipArmory.equipped.length > 0)
     )) return true;
+    if (this.wingmanMode && this.wingmanMode !== 'overwatch') return true;
     if (this.lastCrystal !== null) return true;
     if (this.orbBest > 0 || this.orbBestStreak > 0 || this.goldenGoals > 0 || this.bellStrikes > 0) return true;
     if (this.roverBestSec !== null && this.roverBestSec > 0) return true;
@@ -818,6 +823,7 @@ export class Codex {
       pack: { ...this._unknown.pack, ...this.pack },
       armory: this.armory,
       shipArmory: this.shipArmory,
+      ...(this.wingmanMode ? { wingmanMode: this.wingmanMode } : {}),
       dispatches: [...this.dispatches],
       dials: this.dials,
       visitedSystems: [...this.visitedSystems],
@@ -1183,6 +1189,14 @@ export class Codex {
     return isNew;
   }
 
+  setWingmanMode(mode) {
+    if (!WINGMAN_MODE_IDS.includes(mode)) return false;
+    if (this.wingmanMode === mode) return true;
+    const saved = this.edit(() => { this.wingmanMode = mode; });
+    if (saved) this.onChange();
+    return saved;
+  }
+
   summary() {
     const totalZones = Object.keys(ZONE_TITLES).length;
     const score = this.zones.size + this.crystalTypes.size + this.logs.size + this.milestones.size + this.gates.size;
@@ -1296,6 +1310,11 @@ export function validateCodexBackup(parsed, { allowEmpty = false } = {}) {
         || (Array.isArray(val.equipped) && val.equipped.every((v) => typeof v === 'string' && v.length > 0));
       if (!val || typeof val !== 'object' || Array.isArray(val) || !validMods || !validEq) {
         return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "shipArmory" has an invalid format.' };
+      }
+      recognizedFields += 1;
+    } else if (k === 'wingmanMode') {
+      if (val !== null && (typeof val !== 'string' || !WINGMAN_MODE_IDS.includes(val))) {
+        return { ok: false, hasProgress: false, error: 'invalid-structure', message: 'Save field "wingmanMode" has an invalid mode.' };
       }
       recognizedFields += 1;
     }

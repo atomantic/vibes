@@ -93,5 +93,90 @@ export function makeKite() {
       jets.add(jet);
     }
   }
-  return { craft, jets };
+
+  // Dual pre-allocated wingtip contrail ribbons (world-space, 0 per-frame allocations)
+  const TRAIL_SEGS = 22;
+  const trailMat = new THREE.MeshBasicMaterial({
+    color: 0x8ef4ff,
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const makeRibbon = () => {
+    const pos = new Float32Array(TRAIL_SEGS * 2 * 3);
+    const idx = [];
+    for (let i = 0; i < TRAIL_SEGS - 1; i++) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, b, c, b, d, c);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, trailMat);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    return { mesh, pos, histX: new Float32Array(TRAIL_SEGS), histY: new Float32Array(TRAIL_SEGS), histZ: new Float32Array(TRAIL_SEGS) };
+  };
+  const ribbons = [makeRibbon(), makeRibbon()];
+  const trailGroup = new THREE.Group();
+  trailGroup.add(ribbons[0].mesh, ribbons[1].mesh);
+  const tipL = new THREE.Vector3(-5.45, 0, 3.25);
+  const tipR = new THREE.Vector3(5.45, 0, 3.25);
+  const tmpTip = new THREE.Vector3();
+  let trailPrimed = false;
+
+  const trails = {
+    group: trailGroup,
+    material: trailMat,
+    reset() {
+      trailPrimed = false;
+      ribbons[0].mesh.visible = false;
+      ribbons[1].mesh.visible = false;
+    },
+    update(dt, speed, boosting, overdrive) {
+      craft.updateMatrixWorld();
+      const dz = Math.max(0.2, speed * Math.max(dt, 0.008));
+      const baseHalf = boosting ? 0.24 : overdrive ? 0.2 : 0.12;
+      trailMat.color.setHex(overdrive ? 0xffe082 : boosting ? 0x9ef8ff : 0x7be8ff);
+      trailMat.opacity = boosting ? 0.62 : overdrive ? 0.54 : 0.34;
+      for (let side = 0; side < 2; side++) {
+        const rb = ribbons[side];
+        rb.mesh.visible = true;
+        tmpTip.copy(side === 0 ? tipL : tipR).applyMatrix4(craft.matrixWorld);
+        if (!trailPrimed) {
+          for (let i = 0; i < TRAIL_SEGS; i++) {
+            rb.histX[i] = tmpTip.x;
+            rb.histY[i] = tmpTip.y;
+            rb.histZ[i] = tmpTip.z + i * 1.1;
+          }
+        } else {
+          for (let i = TRAIL_SEGS - 1; i > 0; i--) {
+            rb.histX[i] = rb.histX[i - 1];
+            rb.histY[i] = rb.histY[i - 1];
+            rb.histZ[i] = rb.histZ[i - 1] + dz;
+          }
+          rb.histX[0] = tmpTip.x;
+          rb.histY[0] = tmpTip.y;
+          rb.histZ[0] = tmpTip.z;
+        }
+        const p = rb.pos;
+        for (let i = 0; i < TRAIL_SEGS; i++) {
+          const w = baseHalf * (1 - i / (TRAIL_SEGS - 1));
+          const k = i * 6;
+          p[k] = rb.histX[i] - w;
+          p[k + 1] = rb.histY[i];
+          p[k + 2] = rb.histZ[i];
+          p[k + 3] = rb.histX[i] + w;
+          p[k + 4] = rb.histY[i];
+          p[k + 5] = rb.histZ[i];
+        }
+        rb.mesh.geometry.attributes.position.needsUpdate = true;
+      }
+      trailPrimed = true;
+    },
+  };
+
+  return { craft, jets, trails };
 }

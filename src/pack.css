@@ -511,3 +511,5 @@ body.pad-active #packBody .kit-tabs [aria-selected="true"]:focus { outline-color
   .kit-stat b { font-size: 15px; }
   .kit-stat em { font-size: 10px; }
 }
+.kit-wingman { margin: 0 0 16px; padding: 11px 13px; border: 1px solid rgba(117, 241, 219, 0.28); border-radius: var(--radius-md); background: rgba(14, 24, 34, 0.45); }
+.kit-wingman-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

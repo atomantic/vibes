@@ -978,3 +978,41 @@ export const SYNTH_CHANNELS = [
   { idx: 3, key: '4', hz: 659.25, label: '659 Hz', name: 'Fulgurite', color: '#8ef4ff' },
   { idx: 4, key: '5', hz: 784.0, label: '784 Hz', name: 'Choir Spire', color: '#f5d27a' },
 ];
+
+// --- PIP-1 Field Wingman protocols (shared cleanly by codex, packView & wingman without Three.js) ---
+export const WINGMAN_MODES = Object.freeze({
+  overwatch: {
+    id: 'overwatch',
+    name: 'OVERWATCH',
+    short: 'Auto-tags hostiles & fires interrupting Arc zaps',
+    color: '#7ef6ff',
+    hex: 0x7ef6ff,
+  },
+  aegis: {
+    id: 'aegis',
+    name: 'AEGIS PULSE',
+    short: 'Emergency +30 Shield beam (<45%) & +15% passive regen',
+    color: '#7fffe0',
+    hex: 0x7fffe0,
+  },
+  tractor: {
+    id: 'tractor',
+    name: 'TRACTOR HARVEST',
+    short: '2.5× salvage orb pull radius & +4/s Suit RAM regen',
+    color: '#ffd97a',
+    hex: 0xffd97a,
+  },
+  standby: {
+    id: 'standby',
+    name: 'STANDBY',
+    short: 'Docked at Kestrel Outpost',
+    color: '#b4a8c8',
+    hex: 0xb4a8c8,
+  },
+});
+
+export const WINGMAN_MODE_IDS = Object.freeze(['overwatch', 'aegis', 'tractor', 'standby']);
+
+export function normalizeWingmanMode(id) {
+  return Object.hasOwn(WINGMAN_MODES, id) ? id : 'overwatch';
+}
