@@ -1,0 +1,230 @@
+// Cyberpunk-inspired Kiroshi Analysis Visor Quickhack / Harmonic Breach Cyberdeck:
+// While holding the Analysis Visor outdoors, spend regenerating Suit RAM to upload
+// tactical breaches directly into locked Wardens, Sovereign Overlord, Frontier Raiders,
+// or Volatile Plasma Barrels (remote detonation + elemental Contagion & reactions).
+import * as THREE from 'three';
+import { clamp } from './util.js';
+
+export const BREACH_RAM_MAX = 100;
+export const BREACH_COOLDOWN = 0.65;
+export const BREACH_BASE_REGEN = 9; // RAM/s baseline
+
+export const BREACH_PROTOCOLS = Object.freeze([
+  {
+    id: 'short_circuit',
+    name: 'SHORT CIRCUIT',
+    cost: 35,
+    element: 'arc',
+    color: '#7ef6ff',
+    short: 'Arc burst · drops Aegis · interrupts charge · Arc reactions',
+  },
+  {
+    id: 'optic_reboot',
+    name: 'OPTIC REBOOT',
+    cost: 30,
+    element: 'void',
+    color: '#d4a6ff',
+    short: 'Stuns 4s · tags & primes · +35% crit vulnerability',
+  },
+  {
+    id: 'meltdown',
+    name: 'THERMAL MELTDOWN',
+    cost: 45,
+    element: 'solar',
+    color: '#ff9852',
+    short: 'Ignites target & spreads active elements (9.5m Contagion)',
+  },
+]);
+
+export const BARREL_BREACH = Object.freeze({
+  id: 'detonate',
+  name: 'REMOTE DETONATE',
+  cost: 25,
+  element: 'solar',
+  color: '#ffc864',
+  short: 'Remotely detonates Volatile Plasma Barrel',
+});
+
+export const BREACH_BY_ID = Object.freeze(
+  Object.fromEntries([...BREACH_PROTOCOLS, BARREL_BREACH].map((p) => [p.id, p])),
+);
+
+function isTargetAlive(target) {
+  if (!target?.entity) return false;
+  if (target.isBarrel) return Boolean(target.entity.active);
+  if (!target.isHostile) return false;
+  if (target.entity.alive !== undefined) return Boolean(target.entity.alive);
+  return !target.entity.dead;
+}
+
+export class BreachDeck {
+  constructor() {
+    this.maxRam = BREACH_RAM_MAX;
+    this.ram = BREACH_RAM_MAX;
+    this.selectedIndex = 0;
+    this.cooldown = 0;
+    this.uploadFlash = 0;
+    this.totalBreaches = 0;
+    this._v = new THREE.Vector3();
+  }
+
+  get selected() {
+    return BREACH_PROTOCOLS[this.selectedIndex] ?? BREACH_PROTOCOLS[0];
+  }
+
+  cycle(dir = 1) {
+    const n = BREACH_PROTOCOLS.length;
+    this.selectedIndex = ((this.selectedIndex + (dir < 0 ? -1 : 1)) % n + n) % n;
+    return this.selected;
+  }
+
+  select(id) {
+    const idx = BREACH_PROTOCOLS.findIndex((p) => p.id === id);
+    if (idx < 0) return null;
+    this.selectedIndex = idx;
+    return this.selected;
+  }
+
+  protocolFor(target) {
+    if (!target) return this.selected;
+    if (target.isBarrel) return BARREL_BREACH;
+    return this.selected;
+  }
+
+  canExecute(target) {
+    if (!isTargetAlive(target) || this.cooldown > 0) return false;
+    const proto = this.protocolFor(target);
+    return this.ram >= proto.cost;
+  }
+
+  addRam(amount) {
+    if (!Number.isFinite(amount) || amount <= 0) return this.ram;
+    this.ram = clamp(this.ram + amount, 0, this.maxRam);
+    return this.ram;
+  }
+
+  update(dt, { overclock = 0, flow = 0, tractorBoost = false } = {}) {
+    if (dt <= 0) return;
+    if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.uploadFlash > 0) this.uploadFlash = Math.max(0, this.uploadFlash - dt * 2.4);
+    const rate = BREACH_BASE_REGEN
+      + (overclock > 0 ? 7 : 0)
+      + (flow >= 3 ? 4 : 0)
+      + (tractorBoost ? 4 : 0);
+    this.ram = Math.min(this.maxRam, this.ram + rate * dt);
+  }
+
+  // Upload the active (or barrel-contextual) quickhack into a Visor-locked target.
+  execute(target, {
+    gear = null,
+    wardens = null,
+    encounters = null,
+    visorScanner = null,
+    fx = null,
+    sound = null,
+    origin = null,
+    onEvent = null,
+  } = {}) {
+    if (!isTargetAlive(target)) return { ok: false, reason: 'no-target' };
+    const proto = this.protocolFor(target);
+    if (this.cooldown > 0) return { ok: false, reason: 'cooldown', proto };
+    if (this.ram < proto.cost) return { ok: false, reason: 'low-ram', proto, need: proto.cost, ram: this.ram };
+
+    this.ram = Math.max(0, this.ram - proto.cost);
+    this.cooldown = BREACH_COOLDOWN;
+    this.uploadFlash = 1;
+    this.totalBreaches += 1;
+
+    const entity = target.entity;
+    const worldPos = target.worldPos || entity.pos;
+
+    // 1. Remote Volatile Barrel Detonation
+    if (proto.id === 'detonate') {
+      const hits = encounters?.detonateBarrel?.(entity, { wardens }) ?? 0;
+      if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.25);
+      sound?.play?.('breachShock', { at: worldPos, ref: 30, gain: 0.92, pitch: 0.92 });
+      const res = { ok: true, proto, target, hits, aegisBroken: false, spread: 0, reaction: null };
+      onEvent?.(res);
+      return res;
+    }
+
+    const isWarden = Boolean(wardens?.members?.includes(entity));
+    const applyDmg = (who, amt, isW, opts = {}) => {
+      if (isW) wardens?.damage?.(who, amt, opts);
+      else encounters?.damage?.(who, amt, opts);
+    };
+
+    let aegisBroken = false;
+    let spread = 0;
+    let reaction = null;
+
+    if (proto.id === 'short_circuit') {
+      const dmg = entity.boss ? 62 : 44;
+      if (entity.charge > 0) entity.charge = 0;
+      if ('stagger' in entity || !isWarden) entity.stagger = Math.max(entity.stagger || 0, 2.2);
+      if (entity.boss && wardens?.destabilizeAegis) {
+        aegisBroken = Boolean(wardens.destabilizeAegis(entity, 4.5));
+      }
+      if (gear?.triggerBreachReaction) {
+        reaction = gear.triggerBreachReaction(entity, 'arc', isWarden, dmg);
+      }
+      applyDmg(entity, dmg, isWarden, { crit: aegisBroken || Boolean(reaction), element: 'arc' });
+      visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+      if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.35);
+      sound?.play?.('breachShock', { at: worldPos, ref: 30, gain: 0.95 });
+    } else if (proto.id === 'optic_reboot') {
+      entity.charge = 0;
+      entity.stagger = Math.max(entity.stagger || 0, 4.0);
+      entity.primed = Math.max(entity.primed || 0, 6.0);
+      entity.breachVulnT = Math.max(entity.breachVulnT || 0, 6.0);
+      visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+      if (origin && worldPos) fx?.lance?.(origin, worldPos, 'beam', 1.1);
+      sound?.play?.('breachReboot', { at: worldPos, ref: 30, gain: 0.9 });
+    } else if (proto.id === 'meltdown') {
+      const dmg = 32;
+      // Contagion spread: snapshot active statuses BEFORE thermal strike so Void/Cryo carry cleanly
+      const carryCryo = entity.cryoT > 0 ? Math.min(4.0, entity.cryoT) : 0;
+      const carryVoid = entity.voidT > 0 ? Math.min(4.0, entity.voidT) : 0;
+      const carryPrime = entity.primed > 0 ? Math.min(5.0, entity.primed) : 0;
+      if (gear?.triggerBreachReaction) {
+        reaction = gear.triggerBreachReaction(entity, 'solar', isWarden, dmg);
+      }
+      applyDmg(entity, dmg, isWarden, { crit: Boolean(reaction), element: 'solar' });
+      entity.burnT = Math.max(entity.burnT || 0, 5.0);
+      visorScanner?.tagEntity?.(entity, { id: target.id, spec: target.spec });
+
+      // Propagate burn & any active elemental statuses + thermal splash within 9.5 m
+      const spreadTo = (other, otherWarden) => {
+        if (!other || other === entity || other.dead || !other.pos || !worldPos) return;
+        if (other.pos.distanceTo(worldPos) > 9.5) return;
+        applyDmg(other, 18, otherWarden, { element: 'solar' });
+        other.burnT = Math.max(other.burnT || 0, 4.0);
+        if (carryCryo > 0) other.cryoT = Math.max(other.cryoT || 0, carryCryo);
+        if (carryVoid > 0) other.voidT = Math.max(other.voidT || 0, carryVoid);
+        if (carryPrime > 0) other.primed = Math.max(other.primed || 0, carryPrime);
+        fx?.lance?.(worldPos, other.pos, 'beam', 0.85);
+        spread += 1;
+      };
+      if (wardens?.members) {
+        for (const w of wardens.members) spreadTo(w, true);
+      }
+      if (encounters?.foes) {
+        for (const f of encounters.foes) spreadTo(f, false);
+      }
+      if (origin && worldPos) fx?.lance?.(origin, worldPos, 'lance', 1.25);
+      sound?.play?.('breachMeltdown', { at: worldPos, ref: 30, gain: 0.95 });
+    }
+
+    const res = { ok: true, proto, target, hits: 1 + spread, aegisBroken, spread, reaction };
+    onEvent?.(res);
+    return res;
+  }
+
+  reset() {
+    this.ram = this.maxRam;
+    this.selectedIndex = 0;
+    this.cooldown = 0;
+    this.uploadFlash = 0;
+    this.totalBreaches = 0;
+  }
+}

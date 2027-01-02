@@ -141,6 +141,15 @@ function tacticalSummary(id, entity) {
   return 'OPTIC CRIT · CORE BREAK +1 DASH';
 }
 
+const BARREL_SPEC = Object.freeze({
+  id: 'barrel',
+  title: 'VOLATILE PLASMA BARREL',
+  kind: 'HAZARD · BREACH TARGET',
+  stats: 'Blast Radius 10 m · Chain-Detonates Nearby Barrels',
+  note: 'Unstable fuel cell dropped alongside Raider pods; remotely detonable via Visor Breach.',
+  reward: {},
+});
+
 export class VisorScanner {
   constructor({ codex = null, pack = null, onComplete = null, onFull = null, onTick = null, onTag = null } = {}) {
     this.codex = codex;
@@ -255,6 +264,34 @@ export class VisorScanner {
       for (const f of encounters.foes) {
         const living = f.alive !== undefined ? Boolean(f.alive) : !f.dead;
         if (living) test(f.kind || f.type, f.pos, 90, 0.93, f);
+      }
+    }
+    if (encounters?.barrels) {
+      for (const b of encounters.barrels) {
+        if (!b?.active || !b.pos) continue;
+        this._v.subVectors(b.pos, origin);
+        const dist = this._v.length();
+        if (dist < 1.5 || dist > 75 * (this.skillRangeMul || 1)) continue;
+        const dot = this._v.dot(dir) / dist;
+        if (dot < 0.95) continue;
+        const score = (1 - dot) * 1200 + dist * 0.25 + 18;
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            id: 'barrel',
+            spec: BARREL_SPEC,
+            dist,
+            scanned: true,
+            worldPos: b.pos.clone(),
+            entity: b,
+            isHostile: false,
+            isBarrel: true,
+            tactical: 'BREACH TO DETONATE · 10m BLAST',
+            tagged: false,
+            hp: null,
+            maxHp: null,
+          };
+        }
       }
     }
     if (wonders?.monolithPos) test('monolith', wonders.monolithPos, 95, 0.91, wonders);

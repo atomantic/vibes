@@ -114,20 +114,31 @@ export class Toon {
     const u = this.uniforms;
     const stock = this.stock;
     m.onBeforeCompile = (shader) => {
+      // Inject world-up Fresnel rim into outgoingLight BEFORE #include <fog_fragment>
+      // so distance fog naturally veils far silhouettes and camera banking/pitching
+      // never flips the top-lit rim onto undersides.
+      if (!stock) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          /* glsl */ `
+          {
+            vec3 rimN = normalize(vNormal);
+            vec3 rimV = normalize(vViewPosition);
+            vec3 worldUpV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+            float rimFresnel = 1.0 - max(0.0, dot(rimN, rimV));
+            float rimStep = smoothstep(0.64, 0.78, rimFresnel) * clamp(dot(rimN, worldUpV) * 0.5 + 0.55, 0.0, 1.0);
+            outgoingLight += uRimColor * (rimStep * uRim * 0.36);
+          }
+          #include <opaque_fragment>
+          `
+        );
+      }
       // The scene target's alpha channel is the glow mask the bloom pass reads.
       // Lit toon surfaces only glow by their emissive term; unlit materials keep
       // alpha 1 and bloom fully.
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <dithering_fragment>',
-        /* glsl */ `${stock ? '' : `
-        {
-          vec3 rimN = normalize(vNormal);
-          vec3 rimV = normalize(vViewPosition);
-          float rimFresnel = 1.0 - max(0.0, dot(rimN, rimV));
-          float rimStep = smoothstep(0.64, 0.78, rimFresnel) * clamp(rimN.y * 0.5 + 0.55, 0.0, 1.0);
-          gl_FragColor.rgb += uRimColor * (rimStep * uRim * 0.36);
-        }
-        `}#include <dithering_fragment>
+        /* glsl */ `#include <dithering_fragment>
         #ifdef OPAQUE
           gl_FragColor.a = clamp(dot(totalEmissiveRadiance, vec3(0.5)), 0.0, 1.0);
         #endif

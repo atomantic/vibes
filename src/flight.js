@@ -2117,6 +2117,10 @@ export class Flight {
     this.gates = this.course.points.map(([x, y], i) =>
       ({ x, y, bx: x, by: y, phase: i * 1.9 + index, d: (i + 1) * this.course.spacing }));
     this.x = this.y = this.d = this.vx = this.vy = 0;
+    this.rollTimer = 0;
+    this.rollDir = 0;
+    this.rollCool = 0;
+    this.rollAngle = 0;
     this.shoveX = this.shoveY = 0;
     this.knot = 0;
     this.spark = 0;
@@ -2168,11 +2172,31 @@ export class Flight {
     return Math.max(0, this.elapsed * this.gates.at(-1).d / this.d + this.penalty - this.rebated);
   }
 
+  // Active Snap Barrel-Roll (Q/E or LB/RB): quick lateral dodge impulse +
+  // 360° visual roll that deflects 75% of crosswind gusts for 0.36s.
+  // Never fires unless invoked explicitly, leaving autopilot/idle physics untouched.
+  triggerRoll(dir) {
+    if (this.finished || this.rollCool > 0 || this.rollTimer > 0) return false;
+    const sign = dir < 0 ? -1 : 1;
+    this.rollDir = sign;
+    this.rollTimer = 0.36;
+    this.rollCool = 1.05;
+    this.vx += sign * 18;
+    return true;
+  }
+
   step(dt, x, y, boost) {
     if (this.finished) return;
     const mod = this.mod;
     if (mod.input) [x, y] = mod.input(this, x, y);
     this.boosting = boost && this.charge > 0;
+    if (this.rollCool > 0) this.rollCool = Math.max(0, this.rollCool - dt);
+    if (this.rollTimer > 0) {
+      this.rollTimer = Math.max(0, this.rollTimer - dt);
+      this.rollAngle = this.rollTimer > 0 ? this.rollDir * Math.PI * 2 * (1 - this.rollTimer / 0.36) : 0;
+    } else {
+      this.rollAngle = 0;
+    }
     mod.tick?.(this, dt);
     this.ride = mod.ride ? mod.ride(this) : 1;
     this.speed = damp(this.speed, this.course.speed * (this.boosting ? 1.55 : 1) * this.ride, 4, dt);
@@ -2193,8 +2217,10 @@ export class Flight {
     }
     this.shoveX = damp(this.shoveX, 0, SNAG.decay, dt);
     this.shoveY = damp(this.shoveY, 0, SNAG.decay, dt);
-    this.x = clamp(this.x + (this.vx + this.wind.x + this.shoveX) * dt, -26, 26);
-    this.y = clamp(this.y + (this.vy + this.wind.y + this.shoveY) * dt, -14, 14);
+    const windMul = this.rollTimer > 0 ? 0.25 : 1;
+    const rollDrift = this.rollTimer > 0 ? this.rollDir * 14 * (this.rollTimer / 0.36) : 0;
+    this.x = clamp(this.x + (this.vx + this.wind.x * windMul + this.shoveX + rollDrift) * dt, -26, 26);
+    this.y = clamp(this.y + (this.vy + this.wind.y * windMul + this.shoveY) * dt, -14, 14);
     this.d += this.speed * dt;
     if (this.elapsed * SAMPLE_RATE >= this.samples.length) {
       this.samples.push([

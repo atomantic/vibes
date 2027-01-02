@@ -237,8 +237,23 @@ export function flyFrontier() {
         && Boolean(frigate && frigate.shield > 0 && frigate.shieldMesh?.visible),
       JSON.stringify({ sigCount, active: deepSpace.active, rings: deepSpace.rings?.length, frigate: frigate ? { hp: frigate.hp, shield: frigate.shield } : null }),
     );
+    // Engage the live Sector Frigate to verify the Unified 3-Realm Boss Bar renders live shields + hull
+    let frigateBossShown = false;
+    let frigateBossCleared = false;
+    let frigateBossTitle = '';
+    if (frigate && deepSpace.combat) {
+      a.shuttle.group.position.copy(frigate.pos).add(new a.THREE.Vector3(0, 0, 95));
+      step(4);
+      frigateBossTitle = byId('bossBar')?.querySelector('.boss-head span')?.textContent || '';
+      const hpTxt = byId('bossBar')?.querySelector('.boss-hp')?.textContent || '';
+      frigateBossShown = !byId('bossBar').hidden
+        && frigateBossTitle === 'SECTOR FRIGATE · SHIELDS UP'
+        && hpTxt.includes('SHIELD') && hpTxt.includes('HULL');
+    }
     if (deepSpace.combat) {
       for (const u of deepSpace.combat.units) deepSpace.combat.hitRaider(u, 100);
+      step(3);
+      frigateBossCleared = Boolean(byId('bossBar')?.hidden);
       codex.flush();
       const saveAfterClear = JSON.parse(localStorage.getItem('solistation-codex-v1'));
       check(
@@ -284,6 +299,50 @@ export function flyFrontier() {
       JSON.stringify({ ocBefore, ocAfter, hurtArcs: hurtArcs.length, anyArcLit, bracketShown, vented }),
     );
     a.speeder.reset();
+
+    // Neural Resonance E2E: Visor Breach Deck, PIP-1 Field Wingman persistence,
+    // 5th Photo Mode filter (MOEBIUS INK), and Unified 3-Realm Boss Bar
+    const bd = a.breachDeck;
+    const wm = a.wingman;
+    const ramBefore = bd?.ram ?? 0;
+    const proto0 = bd?.selected?.id;
+    bd?.cycle(1);
+    const proto1 = bd?.selected?.id;
+    bd?.select('short_circuit');
+    ui.setVisorBracket({
+      x: 420, y: 260, title: 'ARCHON SOVEREIGN', kind: 'CONSTRUCT · APEX BOSS',
+      tactical: 'AEGIS SHIELDS · BREAK W/ LANCE OR IBIS', dist: 24, progress: 1,
+      scanned: true, isHostile: true, tagged: true, hp: 480, maxHp: 600,
+      breach: { ram: 100, maxRam: 100, name: 'SHORT CIRCUIT', cost: 35, ready: true, canCycle: true },
+    });
+    const breachShown = !byId('visorBracketBreach').hidden
+      && byId('visorBracketBreach').textContent.includes('SHORT CIRCUIT');
+    ui.setVisorBracket(null);
+    codex.setWingmanMode('aegis');
+    wm?.setMode('aegis');
+    codex.flush();
+    const saveWing = JSON.parse(localStorage.getItem('solistation-codex-v1'));
+    // Cycle Photo Mode filter 4 times from 0 -> 4 (MOEBIUS INK) and wrap to 0
+    const filterBtn = byId('photoFilterBtn');
+    const seenFilters = [];
+    for (let i = 0; i < 5; i++) {
+      filterBtn.click();
+      seenFilters.push(filterBtn.textContent);
+    }
+    // Unified Boss Bar verified live against Cinder Verge Sector Frigate engagement & clear
+    const unifiedBossOk = frigateBossShown && frigateBossCleared;
+    check(
+      'Neural Resonance wires Breach Deck, PIP-1 Wingman persistence, 5th Moebius Photo Filter, and Unified Boss Bar',
+      ramBefore > 0
+        && proto0 === 'short_circuit' && proto1 === 'optic_reboot'
+        && breachShown
+        && wm?.mode === 'aegis' && saveWing?.wingmanMode === 'aegis'
+        && seenFilters.includes('FILTER: MOEBIUS INK') && ui.photoFilter === 0
+        && unifiedBossOk,
+      JSON.stringify({ ramBefore, proto0, proto1, breachShown, wmMode: wm?.mode, saveWing: saveWing?.wingmanMode, seenFilters, unifiedBossOk, frigateBossShown, frigateBossCleared, frigateBossTitle }),
+    );
+    codex.setWingmanMode('overwatch');
+    wm?.setMode('overwatch');
 
     check('side expeditions leave the campaign on chapter one', a.missions.evaluate().active.num === 1);
   } finally {

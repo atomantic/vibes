@@ -219,10 +219,12 @@ export class SkyRun {
     const rim = new THREE.DirectionalLight(0xff8b66, 3.2);
     rim.position.set(3, 2, -5);
     this.scene.add(sun, rim);
-    const { craft, jets } = makeKite();
+    const { craft, jets, trails } = makeKite();
     this.craft = craft;
     this.jets = jets;
-    this.scene.add(craft);
+    this.trails = trails;
+    this._camPunch = 0;
+    this.scene.add(craft, trails.group);
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
     this.time = 0;
     this.target = new THREE.Vector3();
@@ -332,6 +334,7 @@ export class SkyRun {
     const RACE_KEYS = new Set([
       'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
       'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'KeyQ', 'KeyE',
       'Space', 'ShiftLeft', 'ShiftRight', 'KeyR',
     ]);
     window.addEventListener('keydown', e => {
@@ -351,6 +354,9 @@ export class SkyRun {
         e.preventDefault();
         this.keys.add(e.code);
         if (e.code === 'KeyR' && !e.repeat) this.start(this.index);
+        else if ((e.code === 'KeyQ' || e.code === 'KeyE') && !e.repeat && this.countdown <= 0) {
+          this.triggerRoll(e.code === 'KeyQ' ? -1 : 1);
+        }
       } else if ((this.mode === 'paused' || this.mode === 'finish') && e.code === 'KeyR' && !e.repeat) {
         e.preventDefault();
         this.start(this.index);
@@ -461,11 +467,22 @@ export class SkyRun {
     else this.focusStep(dir === 'up' || dir === 'left' ? -1 : 1);
   }
 
+  triggerRoll(dir) {
+    if (this.mode !== 'race' || !this.run || this.countdown > 0) return false;
+    if (!this.run.triggerRoll(dir)) return false;
+    this._camPunch = Math.max(this._camPunch, 0.7);
+    this.sound.play('kiteRoll', { gain: 0.72, pitch: dir < 0 ? 0.96 : 1.06 });
+    this.onRumble?.(0.2, 0.45, 85);
+    return true;
+  }
+
   gamepad(x, y, boost, pressed, step) {
     this.pad = { x, y, boost };
     if (this.mode === 'race') {
       if (pressed(9)) this.pause();
       else if (pressed(2)) this.start(this.index);
+      else if (pressed(4)) this.triggerRoll(-1);
+      else if (pressed(5)) this.triggerRoll(1);
       return;
     }
     const now = performance.now();
@@ -989,6 +1006,7 @@ export class SkyRun {
     if (title || select) {
       this.run = null;
       if (this.track) this.track.root.visible = false;
+      this.trails?.reset();
       this.ghost.visible = false;
       this.scene.fog = null;
       this.tintSky(0);
@@ -1154,6 +1172,8 @@ export class SkyRun {
     this.countdown = 2.4;
     this.feedback = 0;
     this.remainder = 0;
+    this._camPunch = 0;
+    this.trails?.reset();
     this.show('race');
     this._hudCache = Object.create(null);
     $('route').textContent = (this.run.course.name + (this.run.twist === 'classic' ? '' : ' · ' + twist.name)).toUpperCase();
@@ -1289,15 +1309,26 @@ export class SkyRun {
         }
       }
       if (!result) continue;
+      const crossed = r.gates[r.next - 1];
+      if (crossed) this.track?.triggerPass?.(crossed.x, crossed.y, r.liveRadius(crossed, r.elapsed), result);
       const gateCue = this.twistUI.cues?.[result] ?? DEFAULT_CUES[result];
       let cueText = gateCue.text + (result === 'miss' ? '  +3s' : '');
       if (r.chain > 1) cueText += '  ×' + r.chain;
+      const splitDelta = this._splitDeltaAt(crossed?.d ?? r.d);
+      if (splitDelta !== null) {
+        const sign = splitDelta <= 0 ? '−' : '+';
+        cueText += '  ' + sign + Math.abs(splitDelta).toFixed(2) + 's';
+      }
       this._setHudText('cue', cueText);
-      this.feedback = .7;
-      // Keep each twist's confirmation audible over the rush through a gate.
+      this.feedback = .75;
+      // Keep each twist's confirmation audible over the rush through a gate,
+      // escalating pitch musically as a Perfect streak builds!
       const take = result === 'miss' ? 'miss' : result === 'perfect' ? 'ring' : 'rush';
       const layer = this.sound.playEffect(take, result === 'miss' ? .38 : .22, result === 'perfect' ? 2.4 : 1.65);
-      this.sound.play(gateCue.sound, { gain: layer ? .74 : 1 });
+      const streakPitch = result === 'perfect' ? 1 + Math.min(Math.max(0, r.chain - 1), 7) * 0.055 : 1;
+      this.sound.play(gateCue.sound, { gain: layer ? .74 : 1, pitch: streakPitch });
+      if (result === 'perfect') this._camPunch = Math.max(this._camPunch, 0.9);
+      else if (result === 'miss') this._camPunch = -0.65;
       if (result === 'miss') this.onRumble?.(0.55, 0.3, 140);
       else if (result === 'perfect') this.onRumble?.(0.25, 0.65, 95);
       else this.onRumble?.(0.15, 0.35, 65);
@@ -1329,24 +1360,62 @@ export class SkyRun {
     }
   }
 
+  // Live split delta against Personal Best at distance `dist`, or linear Gold
+  // target pace on a first run — zero allocations.
+  _splitDeltaAt(dist) {
+    const r = this.run;
+    if (!r || !dist || !r.gates.length) return null;
+    const samples = this.best[this.index]?.samples;
+    if (samples?.length > 1) {
+      for (let i = 1; i < samples.length; i++) {
+        const d1 = samples[i][2];
+        if (d1 >= dist) {
+          const d0 = samples[i - 1][2];
+          const span = d1 - d0;
+          const frac = span > 1e-5 ? (dist - d0) / span : 0;
+          const pbT = (i - 1 + frac) / SAMPLE_RATE;
+          return r.time - pbT;
+        }
+      }
+    }
+    const totalD = r.gates[r.gates.length - 1].d;
+    const goldLimit = r.course.medals[0]?.limit;
+    if (!totalD || !goldLimit) return null;
+    return r.time - (dist / totalD) * goldLimit;
+  }
+
   fly(dt) {
     if (this.mode === 'race') this.advance(dt);
     const { run: r, craft, jets, camera, ghost } = this;
     this.track.update(r);
     craft.scale.setScalar(.65);
     craft.position.set(r.x, r.y, 0);
-    craft.rotation.set(r.vy * .012, -r.vx * .008, -r.vx * .021, 'YXZ');
-    jets.scale.z = (r.boosting ? 2.2 : .95) + .065 * Math.sin(r.elapsed * 34);
+    const rollVisual = this.reduced.matches ? 0 : (r.rollAngle || 0);
+    craft.rotation.set(r.vy * .012, -r.vx * .008, -r.vx * .021 + rollVisual, 'YXZ');
+    const overdrive = r.chain >= 3;
+    jets.scale.z = (r.boosting ? 2.2 : overdrive ? 1.48 : .95) + .065 * Math.sin(r.elapsed * 34);
+    if (this.mode === 'race' && this.countdown <= 0) {
+      this.trails?.update(dt, r.speed, r.boosting, overdrive);
+    }
     const samples = this.best[this.index]?.samples;
     const frame = r.elapsed * SAMPLE_RATE, i = Math.floor(frame);
     ghost.visible = false;
     if (samples?.[i + 1] && !r.finished) {
       const a = samples[i], b = samples[i + 1], t = frame - i;
       ghost.position.set(lerp(a[0], b[0], t), lerp(a[1], b[1], t), r.d - lerp(a[2], b[2], t));
+      const gvx = (b[0] - a[0]) * SAMPLE_RATE;
+      const gvy = (b[1] - a[1]) * SAMPLE_RATE;
+      ghost.rotation.set(gvy * .012, -gvx * .008, -gvx * .021, 'YXZ');
       ghost.visible = ghost.position.distanceTo(craft.position) > 3;
     }
+    if (this._camPunch !== 0 && this.mode === 'race') {
+      const decay = Math.exp(-8 * Math.max(0, dt));
+      this._camPunch *= decay;
+      if (Math.abs(this._camPunch) < 0.01) this._camPunch = 0;
+    }
     const zoom = Math.min(1, camera.aspect / 1.25);
-    camera.position.set(r.x * .9, r.y * .9 + 4.9 / zoom, 16 / zoom);
+    const punchZ = this.reduced.matches ? 0 : this._camPunch * -0.95;
+    camera.position.set(r.x * .9, r.y * .9 + 4.9 / zoom, 16 / zoom + punchZ);
     camera.rotation.set(-.074, 0, this.reduced.matches ? 0 : -r.vx * .002);
     camera.fov = 59 + (this.reduced.matches ? 0 : 12 * (r.speed / r.course.speed - 1));
     this.syncCameraProjection();
@@ -1417,7 +1486,10 @@ export class SkyRun {
     }
     else this.preview(dt, aspect);
     const scored = this.sound.updateArcade(this.mode, this.run, this.countdown);
-    this.score.update(!scored && this.mode === 'race' && this.countdown <= 0);
+    this.score.update(
+      !scored && this.mode === 'race' && this.countdown <= 0,
+      this.run ? { boosting: this.run.boosting, chain: this.run.chain, speedRatio: this.run.speed / this.run.course.speed } : null,
+    );
     renderer.setRenderTarget(null);
     renderer.render(scene, camera);
   }

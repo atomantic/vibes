@@ -196,11 +196,12 @@ const compiledRealms = new Set();
 let bootCompiled = false;
 let dynamicShadowCasters;
 let nurseryHinted = false;
-let pack, deposits, wardens, gear, playerRig, visorScanner, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
 let duskMix = 0; // the Leviathan brings the dusk with her: 0 the player's sun, 1 hers
 let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0;
 let reflexT = 0, hitstopT = 0, slideRamCool = 0, baseStormSurgeT = 0;
+let encounterHudEl = null, lastSquallBody = false, lastStormBody = false, lastWarpingBody = false;
 const triggerHitstop = (dur = 0.038) => {
   if (!reducedMotion && !speedrunActive) hitstopT = Math.max(hitstopT, dur);
 };
@@ -224,7 +225,7 @@ let saveClearedExternally = false; // another tab erased the expedition: see cod
 const CODEX_KEY = 'solistation-codex-v1';
 const SAVE_KEY = 'solistation-save-v1';
 const BASE_SAVE_KEY = 'solistation-base-v1';
-let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight;
+let roomGroup, hallGroup, propsGroup, stationLights, lightPool, trophyLight, evaLampLight, lightningLight;
 let rover, speeder, speederParts, shuttle, spaceMiner, spaceCombat, deepSpace, fieldSurvey, buildMode, encounters;
 const FIELD_START = new THREE.Vector3(0, 1100, 0);
 const FIELD_RADIUS = 455;
@@ -1186,6 +1187,7 @@ function fallbackPrompt() {
     if (inShip()) return { key: 'F', label: 'TAKE IBIS-7 PILOT SEAT' };
     if (nearSpeeder(5.0)) return { key: 'E', label: 'MOUNT ZEPHYR-9 SPEEDER' };
     if (nearRover(5.0)) return { key: 'E', label: 'BOARD & DRIVE ROVER' };
+    if (inOpen() && baseBuild?.nearestHab?.(controls.pos)) return { key: 'E', label: 'HAB FIELD TERMINAL · RESUPPLY' };
     const pad = activePad();
     if (pad === 'pod') return { key: 'T', label: 'TRANSIT TO SHEARWATER' };
     if (pad === 'starship') return { key: 'T', label: 'RETURN TO KESTREL OUTPOST' };
@@ -1216,13 +1218,51 @@ function surveyPulse(origin, samples, sites = []) {
   meadow?.ripple(origin.x, origin.z);
 }
 
+function triggerVisorBreach(target = visorScanner?.target) {
+  if (!breachDeck || !target) return false;
+  const res = breachDeck.execute(target, {
+    gear,
+    wardens,
+    encounters,
+    visorScanner,
+    fx: gear?.fx,
+    sound,
+    origin: camera.position,
+    onEvent: (ev) => {
+      triggerHitstop(0.032);
+      screenFlash = Math.max(screenFlash, 0.2);
+      gamepad?.rumble(0.42, 0.72, 130);
+      if (ev.aegisBroken) {
+        ui.showStyle('AEGIS BREACHED', 'CHEST CORE EXPOSED · ×2.25', 'amber');
+      } else if (ev.proto.id === 'detonate') {
+        ui.showStyle('REMOTE DETONATE', ev.hits > 0 ? `${ev.hits} BLASTED` : 'BARREL BREACHED', 'amber');
+      } else if (ev.proto.id === 'meltdown') {
+        ui.showStyle('THERMAL MELTDOWN', ev.spread > 0 ? `CONTAGION ×${ev.spread + 1}` : 'IGNITED', 'amber');
+      } else if (ev.proto.id === 'optic_reboot') {
+        ui.showStyle('OPTIC REBOOT', 'STUNNED 4s · +35% VULN', 'cyan');
+      } else {
+        ui.showStyle('SHORT CIRCUIT', ev.reaction ? `${ev.reaction.toUpperCase()} CHAIN` : 'ARC DISRUPT', 'cyan');
+      }
+    },
+  });
+  if (!res.ok && res.reason === 'low-ram') {
+    ui.flash(`Suit RAM low (${Math.floor(res.ram)}/${res.need} needed for ${res.proto.name})`);
+  }
+  return Boolean(res.ok);
+}
+
 function triggerRadarPulse() {
   if (!controls || fade) return;
   const aboard = camera.position.y > ABOARD_AT;
   const isSpace = controls.mode === 'fly' && shuttle.space > 0.35;
-  if (controls.mode === 'walk' && controls.adsActive && visorScanner?.tagCurrent?.()) {
-    // Immediate Kiroshi Visor Tactical Tag on Q while aiming at a hostile
-    return;
+  if (controls.mode === 'walk' && controls.adsActive && visorScanner?.target) {
+    if (visorScanner.target.isHostile && !visorScanner.target.tagged && visorScanner.tagCurrent()) {
+      // Immediate Kiroshi Visor Tactical Tag on Q while aiming at an untagged hostile
+      return;
+    }
+    if ((visorScanner.target.isHostile || visorScanner.target.isBarrel) && triggerVisorBreach(visorScanner.target)) {
+      return;
+    }
   }
   sound.play('radar', { gain: 0.9 });
   playerRig?.triggerScanPulse?.();
@@ -1714,11 +1754,33 @@ const worldMapLoader = createModuleLoader(
     worldMap = new WorldMap({
       canvas: document.getElementById('mapCanvas'), songsEl: document.getElementById('mapSongs'), readout: document.getElementById('mapReadout'),
       trailEl: document.getElementById('mapTrail'),
+      travelBtn: document.getElementById('mapTravelBtn'),
       outside, ground: groundHeight,
       onPin: (id) => {
         codex.pinnedWaypoint = codex.pinnedWaypoint === id ? null : id;
         refreshProgress();
         drawMap();
+      },
+      onFastTravel: (spot) => {
+        if (!spot?.worldPos || fade) return;
+        ui.toggleMap(false);
+        sound?.play('fastTravel', { gain: 0.72 });
+        const destPos = spot.worldPos;
+        startFade(() => {
+          if (controls.mode === 'drive' || controls.mode === 'fly') controls.setMode('walk');
+          settings.mode = 'walk';
+          ui.sync();
+          apply('mode', 'walk');
+          const tx = destPos.x + 2.4;
+          const tz = destPos.z + 2.4;
+          const ty = groundHeight(tx, tz);
+          controls.teleport(new THREE.Vector3(tx, ty, tz), Math.atan2(destPos.x - tx, destPos.z - tz), 0);
+          if (playerRig) {
+            playerRig.bodyYaw = controls.yaw;
+            playerRig._moveBlend = 0;
+          }
+          ui.showStyle('OUTPOST TRANSIT', spot.name.toUpperCase(), 'cyan');
+        }, null, { label: `Transiting to ${spot.name}…`, warmRealm: 'surface' });
       },
     });
     drawMap();
@@ -2265,7 +2327,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, weather, exoFx, rover, shuttle,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2278,6 +2340,8 @@ const preloadExteriorModules = createModuleFetcher(() => Promise.all([
   import('./geysers.js'),
   import('./biomes.js'),
   import('./visorScan.js'),
+  import('./breach.js'),
+  import('./wingman.js'),
   import('./weather.js'),
   import('./exoFx.js'),
   import('./vehicles.js'),
@@ -2299,6 +2363,8 @@ const exteriorLoader = createModuleLoader(
     { FrontierWonders },
     { SerathBiomes },
     { VisorScanner },
+    { BreachDeck },
+    { PipWingman },
     { SerathWeather },
     { ExoFx },
     { Rover, Shuttle },
@@ -2736,6 +2802,8 @@ const exteriorLoader = createModuleLoader(
           },
         });
         nextGear.visorScanner = nextVisorScanner;
+        const nextBreachDeck = new BreachDeck();
+        const nextWingman = new PipWingman(scene, { mode: codex.wingmanMode || 'overwatch' });
         const nextWeather = new SerathWeather(scene, {
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
@@ -2746,14 +2814,14 @@ const exteriorLoader = createModuleLoader(
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
           wardens: nextWardens, encounters: nextEncounters, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
-          frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner,
+          frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
           weather: nextWeather, exoFx: nextExoFx,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, weather, exoFx,
+          frontier, biomes, visorScanner, breachDeck, wingman, weather, exoFx,
         } = staged);
       },
       sync: () => {
@@ -2771,8 +2839,9 @@ const exteriorLoader = createModuleLoader(
           scene.remove(speederParts.group);
           if (speederParts.dustMesh) scene.remove(speederParts.dustMesh);
         }
+        wingman?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = weather = exoFx = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = weather = exoFx = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3394,6 +3463,7 @@ function syncWorldFromCodex() {
   frontier?.setAwakened(codex.logs.has('monolith'));
   frontier?.setObservatoryAwake(codex.logs.has('observatory'));
   biomes?.setWreckSalvaged(codex.wreckSalvaged);
+  wingman?.setMode(codex.wingmanMode || 'overwatch');
   // Harmonic Dawn restarts its own animation and music, so only on a change.
   const dawned = codex.finaleCompleted;
   if (finale && finale.active !== dawned) {
@@ -3452,6 +3522,9 @@ function resetExpedition() {
   biomes?.reset();
   nurseryHinted = false;
   visorScanner?.reset();
+  breachDeck?.reset();
+  wingman?.reset();
+  wingman?.setMode('overwatch');
   if (baseBuild) baseBuild.clearAll();
   else if (!speedrunActive) storage.removeItem(BASE_SAVE_KEY);
   roverTurretCool = 0;
@@ -5624,6 +5697,14 @@ async function buildExpeditionWorld() {
     priority: 9,
     snap: true,
   });
+  lightningLight = lightPool.register({
+    color: 0xc8f4ff,
+    intensity: 0,
+    distance: 185,
+    decay: 1.4,
+    priority: 8,
+    snap: true,
+  });
   const rb = new Builder({ asyncInk: true });
   const rsb = new Builder({ asyncInk: true });
   room = buildRoom(scene, { builder: rb, shellBuilder: rsb, mats, rng: rng(1337), lights: stationLights, lightPool, screens });
@@ -5734,6 +5815,11 @@ async function buildExpeditionWorld() {
     select: selectTool,
     pack: () => ui.togglePack(true),
     openBuildMode: () => { ui.togglePack(false); toggleBuildMode(true); },
+    wingmanMode: (mode) => {
+      const spec = wingman?.setMode(mode);
+      sound.play('chime', { gain: 0.55, pitch: 1.15 });
+      ui.showStyle('PIP-1 WINGMAN', spec?.name || mode.toUpperCase(), 'cyan');
+    },
     build: (id) => {
       if (!pack.build(id)) return;
       refreshProgress();
@@ -5946,7 +6032,12 @@ async function buildExpeditionWorld() {
       gamepad?.rumble(0.36, 0.55, 110);
       ui.showStyle('WALL-KICK', '+AERIAL FLOW', 'cyan');
     } else if (ev === 'flow' && data.previous < 5 && data.flow === 5) {
-      ui.showStyle('FLOW ×5', 'MAX SPEED · +40% CRIT', 'amber');
+      ui.showStyle('FLOW ×5', 'MAX SPEED · +40% CRIT · +25 RAM', 'amber');
+    } else if (ev === 'flowMax') {
+      breachDeck?.addRam(25);
+      sound.play('flowOverdrive', { gain: 0.78 });
+      screenFlash = Math.max(screenFlash, 0.22);
+      gamepad?.rumble(0.38, 0.65, 130);
     } else if (ev === 'flow' && data.previous < 3 && data.flow >= 3) {
       ui.showStyle(`FLOW ×${data.flow}`, 'FASTER COOLING · +SPEED · +CRIT', 'cyan');
     } else if (ev === 'slamLand') {
@@ -6053,6 +6144,22 @@ async function buildExpeditionWorld() {
       if (controls.mode === 'sit') { controls.standUp(); return; }
       if (controls.mode === 'ride') { leapOff(); return; }
       if (interactables.active) { interactables.triggerActive(); return; }
+      if (controls.mode === 'walk' && controls.adsActive && (visorScanner?.target?.isHostile || visorScanner?.target?.isBarrel)) {
+        if (triggerVisorBreach(visorScanner.target)) return;
+      }
+      if (controls.mode === 'walk' && inOpen() && baseBuild?.nearestHab?.(controls.pos)) {
+        if (gear) {
+          gear.shield = gear.shieldMax;
+          gear.heat = 0;
+          gear.jammed = false;
+        }
+        controls.jetFuel = 1;
+        controls.dashCharges = controls.dashMax ?? 2;
+        breachDeck?.addRam(100);
+        sound.play('wingmanHeal', { gain: 0.85 });
+        ui.showStyle('HAB FIELD TERMINAL', 'SHIELD · FUEL · RAM FULL', 'cyan');
+        return;
+      }
       toggleVehicle('rover');
     }
     if (!buildMode?.active && controls.mode === 'walk' && gear?.pickFrameKey?.(e.code, e.repeat)) {
@@ -6120,6 +6227,12 @@ async function buildExpeditionWorld() {
     if (e.code === 'KeyO' && !e.repeat) toggleOutsideView();
     if (e.code === 'Escape' && !e.repeat && controls.mode === 'outside') toggleOutsideView();
     if (e.code === 'KeyT' && !e.repeat) {
+      if (controls.mode === 'walk' && controls.adsActive && !activePad() && breachDeck) {
+        const nextProto = breachDeck.cycle(1);
+        sound.play('chime', { gain: 0.48, pitch: 1.25 });
+        ui.showStyle('BREACH DECK', `${nextProto.name} (${nextProto.cost} RAM)`, 'cyan');
+        return;
+      }
       if (controls.mode === 'drive' || controls.mode === 'fly') {
         ui.flash(controls.mode === 'drive' ? 'Leave the rover first' : 'Land and leave the pilot seat first');
         return;
@@ -6192,6 +6305,9 @@ async function buildExpeditionWorld() {
     get frontier() { return frontier; },
     get biomes() { return biomes; },
     get visorScanner() { return visorScanner; },
+    get breachDeck() { return breachDeck; },
+    get wingman() { return wingman; },
+    triggerVisorBreach,
     get weather() { return weather; },
     get exoFx() { return exoFx; },
     get rover() { return rover; },
@@ -6502,6 +6618,9 @@ async function build() {
       get frontier() { return frontier; },
       get biomes() { return biomes; },
       get visorScanner() { return visorScanner; },
+      get breachDeck() { return breachDeck; },
+      get wingman() { return wingman; },
+      triggerVisorBreach,
       get weather() { return weather; },
       get exoFx() { return exoFx; },
       get rover() { return rover; },
@@ -7498,13 +7617,29 @@ function updateSurface(dt, t) {
       },
     });
     controls.stormIntensity = outNow ? weather.intensity : 0;
+    outside?.setStormTint?.(outNow ? weather.intensity : 0);
+    if (lightningLight) {
+      const boltPower = outNow && weather.flash > 0.02 && weather.lastStrike?.pos ? weather.flash * 42 : 0;
+      if (boltPower > 0) {
+        lightningLight.position.set(weather.lastStrike.pos.x, weather.lastStrike.pos.y + 18, weather.lastStrike.pos.z);
+      }
+      lightningLight.intensity = boltPower;
+    }
     if (gear) {
       controls.jetBurn = gear.jetBurn * (outNow ? weather.jetpackMul : 1);
       controls.dashRecharge = gear.dashRecharge / (outNow ? weather.dashMul : 1);
       gear.stormMiningMul = outNow ? weather.miningMul : 1;
     }
-    document.body.classList.toggle('weather-squall', outNow && weather.state === 'squall');
-    document.body.classList.toggle('weather-storm', outNow && weather.state === 'storm');
+    const wantSquallBody = Boolean(outNow && weather.state === 'squall');
+    if (wantSquallBody !== lastSquallBody) {
+      lastSquallBody = wantSquallBody;
+      document.body.classList.toggle('weather-squall', wantSquallBody);
+    }
+    const wantStormBody = Boolean(outNow && weather.state === 'storm');
+    if (wantStormBody !== lastStormBody) {
+      lastStormBody = wantStormBody;
+      document.body.classList.toggle('weather-storm', wantStormBody);
+    }
     if (outNow && weather.intensity >= 0.4 && controls.jetting && !codex.milestones.has('stormrider')) {
       codex.unlockMilestone('stormrider');
       refreshProgress();
@@ -7554,17 +7689,38 @@ function updateSurface(dt, t) {
       night,
       baseCount: baseBuild?.items.length ?? 0,
     });
-    const ehud = document.getElementById('encounterHud');
+    encounterHudEl ??= document.getElementById('encounterHud');
+    const ehud = encounterHudEl;
     if (ehud) {
       const est = !controls.frozen && !isWorldHudSuppressed() && (controls.mode === 'walk' || controls.mode === 'drive') ? encounters.getHudState(camera) : null;
-      ehud.hidden = !est || !outEnc;
-      if (est && outEnc) {
+      const hideEnc = !est || !outEnc;
+      if (ehud.hidden !== hideEnc) ehud.hidden = hideEnc;
+      if (!hideEnc) {
         if (ehud.textContent !== est.label) ehud.textContent = est.label;
-        ehud.classList.toggle('night', Boolean(est.nightfall));
+        const isNight = Boolean(est.nightfall);
+        if (ehud.classList.contains('night') !== isNight) ehud.classList.toggle('night', isNight);
       }
     }
   }
   biomes?.update(awake && !fade ? dt : 0, t, outside.group.visible, sunNow(), outdoorFx);
+  if (biomes && awake && !fade && outside.group.visible && inOpen()) {
+    biomes.checkArchBoost({
+      controls,
+      vehicle: controls.mode === 'drive' ? activeGroundVehicle() : null,
+      onBoost: (_ar, meta) => {
+        if (gear) {
+          gear._overclockT = Math.max(gear._overclockT || 0, 3.0);
+          gear._overclockMax = Math.max(gear._overclockMax || 3.5, 3.0);
+        }
+        breachDeck?.addRam(20);
+        speedFx = Math.max(speedFx, 0.95);
+        screenFlash = Math.max(screenFlash, 0.28);
+        sound.play('choirGate', { gain: 0.88 });
+        gamepad?.rumble(0.45, 0.8, 160);
+        ui.showStyle('CHOIR SLIPSTREAM', meta?.isVehicle ? 'TURBO FULL · OVERCLOCK' : '+2 FLOW · OVERCLOCK · FULL JET', 'cyan');
+      },
+    });
+  }
   const stormSurgeActive = Boolean(frontier?.stormSurgeActive || baseStormSurgeT > 0);
   baseBuild?.update(awake && !fade ? dt : 0, t, {
     visible: outside.group.visible,
@@ -7611,6 +7767,35 @@ function updateSurface(dt, t) {
     }
     syncBuildHud();
   }
+  breachDeck?.update(awake && !fade ? dt : 0, {
+    overclock: gear?.overclock ?? 0,
+    flow: controls.parkourFlow ?? 0,
+    tractorBoost: Boolean(wingman?.tractorActive),
+  });
+  if (wingman) {
+    const outWing = outside.group.visible && inOpen() && camera.position.y < SPACE_AT && !speedrunActive
+      && (controls.mode === 'walk' || controls.mode === 'drive');
+    const wingPos = controls.mode === 'drive' ? activeGroundVehicle()?.group?.position : controls.pos;
+    wingman.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
+      visible: outWing && !ui.photoMode,
+      unlocked: Boolean(codex.milestones.has('drone') || codex.gear.has('blaster')),
+      playerPos: wingPos,
+      playerYaw: controls.yaw,
+      gear,
+      wardens,
+      encounters,
+      visorScanner,
+      fx: gear?.fx,
+      sound,
+      onEvent: (ev, data) => {
+        if (ev === 'heal' && data?.restored > 0) {
+          ui.showStyle('PIP-1 AEGIS', `+${data.restored} SHIELD`, 'cyan');
+        } else if (ev === 'zap' && data?.interrupted) {
+          ui.showStyle('PIP-1 OVERWATCH', 'CHARGE INTERRUPTED', 'amber');
+        }
+      },
+    });
+  }
   const visorOn = visorAllowed() && awake && controls.adsActive && !buildMode?.active;
   let bioHit = null;
   if (visorScanner) {
@@ -7632,6 +7817,18 @@ function updateSurface(dt, t) {
     if (p3.z < -1.2) {
       p3.applyMatrix4(camera.projectionMatrix);
       if (Math.abs(p3.x) < 0.9 && Math.abs(p3.y) < 0.9) {
+        let breachInfo = null;
+        if (breachDeck && (bioHit.isHostile || bioHit.isBarrel)) {
+          const proto = breachDeck.protocolFor(bioHit);
+          breachInfo = {
+            ram: breachDeck.ram,
+            maxRam: breachDeck.maxRam,
+            name: proto.name,
+            cost: proto.cost,
+            ready: breachDeck.canExecute(bioHit),
+            canCycle: !bioHit.isBarrel,
+          };
+        }
         ui.setVisorBracket({
           x: (p3.x * 0.5 + 0.5) * window.innerWidth,
           y: (-p3.y * 0.5 + 0.5) * window.innerHeight,
@@ -7646,6 +7843,7 @@ function updateSurface(dt, t) {
           tagged: bioHit.tagged,
           hp: bioHit.hp,
           maxHp: bioHit.maxHp,
+          breach: breachInfo,
         });
       } else ui.setVisorBracket(null);
     } else ui.setVisorBracket(null);
@@ -7670,6 +7868,39 @@ function updateSurface(dt, t) {
     });
   }
   if (gear) {
+    let bossOverride = null;
+    if (!ui.photoMode && !fade && !controls.frozen && controls.mode === 'fly') {
+      if (deepSpace?.active && deepSpace.combat?.bossActive) {
+        const frig = deepSpace.combat.units?.find((u) => u.kind === 'frigate' && u.alive);
+        if (frig) {
+          const shUp = (frig.shield || 0) > 0;
+          bossOverride = {
+            title: shUp ? 'SECTOR FRIGATE · SHIELDS UP' : 'SECTOR FRIGATE · HULL BREACH',
+            label: 'Sector Frigate',
+            hp: shUp ? frig.shield : frig.hp,
+            maxHp: shUp ? (frig.maxShield || 10) : (frig.maxHp || 14),
+            hpText: shUp
+              ? `SHIELD ${Math.ceil(frig.shield)}/${frig.maxShield || 10} · HULL ${Math.ceil(frig.hp)}/${frig.maxHp || 14}`
+              : `HULL ${Math.ceil(frig.hp)}/${frig.maxHp || 14}`,
+            hostile: true,
+            phase: shUp ? 1 : 2,
+          };
+        }
+      } else if (!deepSpace?.active && spaceCombat?.flagship?.engaged && spaceCombat.flagship.alive) {
+        const fl = spaceCombat.flagship;
+        const rem = fl.remaining ?? 0;
+        bossOverride = {
+          title: rem > 0 ? `BELLWETHER FLAGSHIP · ${rem}/3 RELAYS` : 'BELLWETHER · CORE EXPOSED',
+          label: 'Bellwether Flagship',
+          hp: fl.hp,
+          maxHp: fl.maxHp || 26,
+          hpText: rem > 0 ? `${rem} RELAYS · ${Math.ceil(fl.hp)}/${fl.maxHp || 26}` : `CORE · ${Math.ceil(fl.hp)}/${fl.maxHp || 26}`,
+          hostile: true,
+          phase: 3 - rem,
+        };
+      }
+    }
+    gear.bossOverride = bossOverride;
     gear.visorScan = bioHit;
     gear.update(dt, t, {
       allowed: controls.canDrop && !fade && !ui.photoMode && !buildMode?.active, paused: controls.frozen, visible: inAir,
@@ -7925,7 +8156,11 @@ function stepSimulation(dt, fadeDt, t) {
     beamOverclock: spaceMiner?.beamOverclock ?? 0,
     target: spaceMiner?.target ?? null,
   } : null);
-  document.body.classList.toggle('warping', Boolean(shuttle?.warp));
+  const wantWarpingBody = Boolean(shuttle?.warp);
+  if (wantWarpingBody !== lastWarpingBody) {
+    lastWarpingBody = wantWarpingBody;
+    document.body.classList.toggle('warping', wantWarpingBody);
+  }
   ui.setCockpitHud(controls.mode === 'fly' && shuttle?.cockpit && !ui.photoMode ? {
     roll: shuttle.roll,
     pitch: shuttle.pitch,
@@ -8082,7 +8317,7 @@ function stepSimulation(dt, fadeDt, t) {
   overclockFx = damp(overclockFx, wantOverclockFx, 6, dt);
   const wantReflexFx = reducedMotion || ui.photoMode || reflexT <= 0 ? 0 : clamp(reflexT / 0.45, 0, 1);
   reflexFx = damp(reflexFx, wantReflexFx, 10, dt);
-  const wantAtmo = !ui.photoMode && camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
+  const wantAtmo = camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
     ? 0.36 + (weather?.intensity ?? 0) * 0.24
     : 0;
   if (post.uniforms.uAtmo) post.uniforms.uAtmo.value = damp(post.uniforms.uAtmo.value, wantAtmo, 3.5, dt);
@@ -8281,6 +8516,7 @@ function loop(now) {
       bossPhase: wardens?.activeBoss?.phase ?? 0,
       overclock: Math.max(gear?.overclock ?? 0, (speeder?.cannonOverclock ?? 0) > 0 ? 1 : 0, (spaceMiner?.beamOverclock ?? 0) > 0 ? 1 : 0),
       flow: controls.parkourFlow ?? 0,
+      reflex: reflexFx,
       stormIntensity: !aboard && outside?.group.visible && camera.position.y < SPACE_AT ? (weather?.intensity ?? 0) : 0,
       sheltered: Boolean(!inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || inHab),
       evaThrust: controls.mode === 'eva' ? (controls.evaThrust || 0) : controls.jetting ? 0.8 : 0,

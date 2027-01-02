@@ -336,6 +336,19 @@ export class FrontierWonders {
         if (dx * dx + dz * dz <= 2.65 * 2.65 && dy >= -0.6 && dy <= 5.5) {
           this._launchCooldown = 0.85;
           controls.vy = (hot ? 25.5 : 19.5) * (controls.jetPower || 1);
+          // Preserve and amplify horizontal momentum for Split-Fiction canyon catapult arcs
+          if (controls.vel) {
+            const hSpd = Math.hypot(controls.vel.x, controls.vel.z);
+            const boost = hot ? 8.5 : 5.5;
+            if (hSpd > 0.8) {
+              const target = Math.min(34, hSpd + boost);
+              controls.vel.x = (controls.vel.x / hSpd) * target;
+              controls.vel.z = (controls.vel.z / hSpd) * target;
+            } else if (Number.isFinite(controls.yaw)) {
+              controls.vel.x += -Math.sin(controls.yaw) * (boost * 0.7);
+              controls.vel.z += -Math.cos(controls.yaw) * (boost * 0.7);
+            }
+          }
           controls.grounded = false;
           controls.sliding = false;
           controls.slamming = false;
@@ -344,6 +357,7 @@ export class FrontierWonders {
           controls.jetFuel = 1;
           controls.dashCharges = controls.dashMax;
           controls.fovKick = Math.max(controls.fovKick || 0, hot ? 12.5 : 9.5);
+          controls.addParkourFlow?.(hot ? 'SUPER-GEYSER' : 'THERMAL LAUNCH', hot ? 2 : 1);
           onLaunch?.(g, { overcharged: hot });
         }
       }

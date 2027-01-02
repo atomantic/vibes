@@ -850,6 +850,57 @@ export class Raceway {
     this.axis = new THREE.Vector3();
     this.scale = new THREE.Vector3();
     this.spot = new THREE.Vector3();
+
+    // Pooled Gate Shockwave Ring + 16 radial pass sparks (zero per-frame allocations)
+    this.burstMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf7a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.burstRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.085, 6, 28), this.burstMat);
+    this.burstRing.visible = false;
+    this.root.add(this.burstRing);
+    this.sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xffdf7a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.sparks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.28, 0), this.sparkMat, 16);
+    this.sparks.frustumCulled = false;
+    this.sparks.visible = false;
+    this.root.add(this.sparks);
+    this._burstAge = -1;
+    this._burstX = 0;
+    this._burstY = 0;
+    this._burstRadius = 8;
+    this._burstZ = 0;
+    this._sparkCos = new Float32Array(16);
+    this._sparkSin = new Float32Array(16);
+    this._sparkSpd = new Float32Array(16);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * tau + (i % 2) * 0.14;
+      this._sparkCos[i] = Math.cos(a);
+      this._sparkSin[i] = Math.sin(a);
+      this._sparkSpd[i] = 10 + (i % 4) * 4.5;
+    }
+    this._idQuat = new THREE.Quaternion();
+  }
+
+  triggerPass(x, y, radius, kind = 'clear') {
+    const col = kind === 'perfect' ? 0xffdf7a : kind === 'miss' ? 0xff4c65 : 0x7fffe0;
+    this.burstMat.color.setHex(col);
+    this.sparkMat.color.setHex(col);
+    this._burstAge = 0;
+    this._burstX = x;
+    this._burstY = y;
+    this._burstRadius = radius || 8;
+    this._burstZ = 0;
+    this.burstRing.visible = true;
+    this.sparks.visible = true;
   }
 
   // The scenery is rebuilt per course from the twist's kit, with the course's
@@ -868,6 +919,9 @@ export class Raceway {
     this.streaks.material = solid(canyon.streak);
     this.air.set(0, 0);
     this.clock = 0;
+    this._burstAge = -1;
+    this.burstRing.visible = false;
+    this.sparks.visible = false;
   }
 
   update(run) {
@@ -919,5 +973,35 @@ export class Raceway {
       this.streaks.setMatrixAt(i, this.matrix.compose(this.spot, this.slant, this.scale));
     });
     this.streaks.instanceMatrix.needsUpdate = true;
+
+    // Step pooled gate shockwave ring & radial spark burst
+    if (this._burstAge >= 0) {
+      this._burstAge += dt;
+      this._burstZ += run.speed * dt * 0.35;
+      const u = this._burstAge / 0.42;
+      if (u >= 1) {
+        this._burstAge = -1;
+        this.burstRing.visible = false;
+        this.sparks.visible = false;
+      } else {
+        const ease = 1 - (1 - u) * (1 - u);
+        this.burstRing.position.set(this._burstX, this._burstY, this._burstZ);
+        this.burstRing.scale.setScalar(this._burstRadius * (0.95 + ease * 1.15));
+        this.burstMat.opacity = (1 - u) * 0.85;
+        this.sparkMat.opacity = (1 - u) * 0.92;
+        const spScale = (1 - u * 0.7) * 1.2;
+        this.scale.set(spScale, spScale, spScale * 2.2);
+        for (let i = 0; i < 16; i++) {
+          const r = this._burstRadius * 0.65 + ease * this._sparkSpd[i];
+          this.spot.set(
+            this._burstX + this._sparkCos[i] * r,
+            this._burstY + this._sparkSin[i] * r,
+            this._burstZ + ease * 4,
+          );
+          this.sparks.setMatrixAt(i, this.matrix.compose(this.spot, this._idQuat, this.scale));
+        }
+        this.sparks.instanceMatrix.needsUpdate = true;
+      }
+    }
   }
 }

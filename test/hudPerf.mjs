@@ -160,6 +160,7 @@ reg('visorBracketTitle', 'div');
 reg('visorBracketMeta', 'div');
 reg('visorBracketFill', 'i');
 reg('visorBracketTag', 'div', true);
+reg('visorBracketBreach', 'div', true);
 
 const cockpitHud = reg('cockpitHud', 'div', true);
 const ckHorizon = reg('ckHorizon', 'div');
@@ -386,11 +387,12 @@ resetCounters();
 ui.setFlightLock(null);
 assert.equal(counters.hiddenWrites, 0);
 
-// 3b. setVisorBracket: transform positioning & dirty-checking
+// 3b. setVisorBracket: transform positioning & dirty-checking (including Breach Deck line)
 const visorState = {
   x: 520.25, y: 310.75, title: 'CUSTOS CHOIR-IV', kind: 'CONSTRUCT',
   tactical: 'OPTIC ×1.75', dist: 28, progress: 0.75,
   scanned: false, isHostile: true, tagged: true, hp: 75, maxHp: 90,
+  breach: { ram: 85, maxRam: 100, name: 'SHORT CIRCUIT', cost: 35, ready: true, canCycle: true },
 };
 resetCounters();
 ui.setVisorBracket(visorState);
@@ -398,8 +400,10 @@ assert.equal(visorBracket.hidden, false);
 assert.equal(visorBracket.style.transform, 'translate3d(520.3px, 310.8px, 0) translate(-50%, -50%)');
 assert.equal(visorBracket.classList.contains('hostile'), true);
 assert.equal(visorBracket.classList.contains('tagged'), true);
+assert.equal(byId.get('visorBracketBreach').hidden, false);
+assert.equal(byId.get('visorBracketBreach').classList.contains('ready'), true);
 resetCounters();
-ui.setVisorBracket({ ...visorState });
+ui.setVisorBracket({ ...visorState, breach: { ...visorState.breach } });
 assert.equal(counters.hiddenWrites, 0);
 assert.equal(counters.styleWrites, 0, 'steady visor bracket writes zero styles');
 assert.equal(counters.textWrites, 0, 'steady visor bracket writes zero text');

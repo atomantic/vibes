@@ -43,11 +43,17 @@ function membershipBits(items, hasFn) {
 }
 
 export class WorldMap {
-  constructor({ canvas, songsEl, trailEl, readout, outside, ground, onPin }) {
+  constructor({ canvas, songsEl, trailEl, readout, travelBtn = null, outside, ground, onPin, onFastTravel = null }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.songsEl = songsEl;
     this.trailEl = trailEl;
+    this.travelBtn = travelBtn;
+    this.onFastTravel = onFastTravel;
+    this._travelSpot = null;
+    travelBtn?.addEventListener('click', () => {
+      if (this._travelSpot && this.onFastTravel) this.onFastTravel(this._travelSpot);
+    });
     trailEl?.querySelector('#trailToggle').addEventListener('click', () => {
       if (!this.trailPin) return;
       this.hover = this.trailPin.replace('trail:', 'lm:');
@@ -139,6 +145,10 @@ export class WorldMap {
     canvas.addEventListener('click', (e) => {
       const s = hit(e);
       if (s) { this.hover = s.id; select(s.id); }
+    });
+    canvas.addEventListener('dblclick', (e) => {
+      const s = hit(e);
+      if (s?.fastTravel && this.onFastTravel) this.onFastTravel(s);
     });
     songsEl.addEventListener('click', (e) => {
       const b = e.target.closest('[data-track]');
@@ -238,6 +248,15 @@ export class WorldMap {
     const nav = this.canvas.dataset.navigation || getSurveyMapNavigationHint(isTouch ? 'touch' : 'keyboard');
     const text = `${title} · ${nav}`;
     if (this.readout.textContent !== text) this.readout.textContent = text;
+    if (this.travelBtn) {
+      const canTravel = Boolean(s?.fastTravel && this.onFastTravel);
+      this._travelSpot = canTravel ? s : null;
+      if (this.travelBtn.hidden === canTravel) this.travelBtn.hidden = !canTravel;
+      if (canTravel) {
+        const label = `Fast-travel → ${s.name}`;
+        if (this.travelBtn.textContent !== label) this.travelBtn.textContent = label;
+      }
+    }
   }
 
   _trail({ logged, stops, pin }, player, active) {
@@ -452,7 +471,13 @@ export class WorldMap {
         g.restore();
         addObstacle(px, py, 6);
         const bName = b.kind === 'beacon' ? 'Base Beacon' : b.kind === 'hab' ? 'Hab Dome' : b.kind === 'reactor' ? 'Solar Reactor' : 'Vehicle Pad';
-        add(`base:${b.id}`, bName, px, py);
+        const spot = { id: `base:${b.id}`, name: bName, x: px, y: py };
+        if (b.kind === 'beacon' || b.kind === 'hab') {
+          spot.fastTravel = true;
+          spot.worldPos = b.pos;
+          spot.kind = b.kind;
+        }
+        this.spots.push(spot);
       }
     }
     // Lockers still holding gear, opened pods and the vaults.

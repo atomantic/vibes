@@ -615,6 +615,9 @@ export class Controls {
     this.parkourFlowTimer = FLOW_SECONDS;
     this.parkourMove = move;
     this.onExo?.('flow', { previous, flow: this.parkourFlow, move });
+    if (previous < 5 && this.parkourFlow === 5) {
+      this.onExo?.('flowMax', { pos: this.pos?.clone?.() ?? null, flow: 5, move });
+    }
   }
 
   // A deliberately late dash can catch a single raid strike. The rest
@@ -1326,8 +1329,11 @@ export class Controls {
           this.dashTimer = DASH_SECONDS + this.echoLift;
           this.dashGuard = true;
           const dashSpd = (echo ? 31 : 21) * exoPower;
-          this.vel.x = dx * dashSpd;
-          this.vel.z = dz * dashSpd;
+          // Preserve existing higher forward speed from Grapple Flings, Choir Arches, or downhill Slide-Jumps
+          const alongVel = (this.vel?.x || 0) * dx + (this.vel?.z || 0) * dz;
+          const carrySpd = Math.min(38, Math.max(dashSpd, alongVel * 0.96));
+          this.vel.x = dx * carrySpd;
+          this.vel.z = dz * carrySpd;
           if (!this.grounded) {
             this.vy = Math.max(this.vy, echo ? 6.2 : 1.8);
             this.jetFlight = true;

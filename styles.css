@@ -1375,12 +1375,12 @@ kbd[hidden] { display: none; }
 .touch-pill.build { border-color: rgba(155, 212, 232, 0.88); color: #c4ecff; }
 .touch-pill.frag { border-color: rgba(255, 178, 89, 0.88); color: #ffd48a; }
 .touch-pill.frame { border-color: rgba(212, 155, 255, 0.88); color: #e2beff; }
-.dmg-pop.world-pop { position: fixed; z-index: var(--z-hud-world); pointer-events: none; transform: translate(-50%, -50%); animation: dmgWorldFloat 0.7s ease-out forwards; text-shadow: 0 2px 0 #161024, 0 0 8px rgba(0, 0, 0, 0.65); font-weight: 800; font-size: 1.05rem; }
+.dmg-pop.world-pop { position: fixed; top: 0; left: 0; z-index: var(--z-hud-world); pointer-events: none; will-change: transform, opacity; text-shadow: 0 2px 0 #161024, 0 0 8px rgba(0, 0, 0, 0.65); font-weight: 800; font-size: 1.05rem; }
+.dmg-pop.world-pop[hidden] { display: none; }
 .dmg-pop.el-solar { color: #ffaa4d; }
 .dmg-pop.el-cryo { color: #8ef4ff; }
 .dmg-pop.el-void { color: #d49bff; }
 .dmg-pop.el-arc { color: #7ef6ff; }
-@keyframes dmgWorldFloat { from { opacity: 1; transform: translate(-50%, -50%) scale(1.22); } to { opacity: 0; transform: translate(-50%, -145%) scale(0.88); } }
 .build-hud { position: fixed; left: 50%; bottom: max(74px, calc(env(safe-area-inset-bottom) + 64px)); transform: translateX(-50%); z-index: var(--z-hud-interactive); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px; padding: 10px 14px; border-radius: 14px; background: rgba(22, 16, 36, 0.88); border: 1px solid rgba(126, 246, 255, 0.55); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); max-width: min(94vw, 680px); }
 .build-hud[hidden], .encounter-hud[hidden] { display: none; }
 .build-meta { display: flex; align-items: center; gap: 10px; font-size: 0.78rem; color: #ece6fa; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -2719,16 +2719,26 @@ body.racing #titleScreen { display:none; }
 .reticle.crit .sight { --impact: 275ms; }
 .reticle.crit .hit-marker { stroke-width: 3.5; stroke: #ffe07a; }
 .reticle:is(.hit, .crit) .hit-marker { animation: hitmark var(--impact, 195ms) ease-out; }
+.reticle:is(.hit, .crit).anim-alt .hit-marker { animation: hitmark-b var(--impact, 195ms) ease-out; }
 .reticle:is(.hit, .crit) .sight-body { animation: sight-dim var(--impact, 195ms) ease-out; }
+.reticle:is(.hit, .crit).anim-alt .sight-body { animation: sight-dim-b var(--impact, 195ms) ease-out; }
 @keyframes sight-dim { 0%, 32% { opacity: 0.34; } }
+@keyframes sight-dim-b { 0%, 32% { opacity: 0.34; } }
 @keyframes hitmark {
+  0% { opacity: 1; transform: scale(0.76); }
+  32% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 0; transform: scale(1.32); }
+}
+@keyframes hitmark-b {
   0% { opacity: 1; transform: scale(0.76); }
   32% { opacity: 1; transform: scale(1.1); }
   100% { opacity: 0; transform: scale(1.32); }
 }
 .hurt { position: absolute; inset: 0; z-index: 3; opacity: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 60, 60, 0.6)); }
 .hurt.on { animation: hurt 0.55s ease-out; }
+.hurt.on.anim-alt { animation: hurt-b 0.55s ease-out; }
 @keyframes hurt { from { opacity: 1; } }
+@keyframes hurt-b { from { opacity: 1; } }
 .gains { position: absolute; left: calc(50% + 120px); top: 50%; display: grid; gap: 3px; z-index: 4; pointer-events: none; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
 .gains div { justify-self: start; padding: 2px 8px; border-radius: 5px; background: rgba(14, 11, 26, 0.68); }
 .dmg-pops {
@@ -3578,7 +3588,15 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
 .hurt-arc.on {
   animation: hurt-arc-flash 0.62s ease-out forwards;
 }
+.hurt-arc.on.anim-alt {
+  animation: hurt-arc-flash-b 0.62s ease-out forwards;
+}
 @keyframes hurt-arc-flash {
+  0% { opacity: 0.96; }
+  30% { opacity: 0.82; }
+  100% { opacity: 0; }
+}
+@keyframes hurt-arc-flash-b {
   0% { opacity: 0.96; }
   30% { opacity: 0.82; }
   100% { opacity: 0; }
@@ -3587,8 +3605,13 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   0% { opacity: 0.85; }
   100% { opacity: 0; }
 }
+@keyframes hurt-arc-fade-b {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .hurt-arc.on { animation: hurt-arc-fade 0.55s ease-out forwards; }
+  .hurt-arc.on.anim-alt { animation: hurt-arc-fade-b 0.55s ease-out forwards; }
 }
 
 /* Resonance Grenade status pill inside Exo tactical bar */
@@ -3718,3 +3741,17 @@ body.pad-active #app :is(button, a, summary, select, input, [tabindex]):focus { 
   letter-spacing: 0.09em;
   color: #ffe08a;
 }
+.vb-tag[hidden], .vb-breach[hidden] { display: none; }
+.vb-breach {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(126, 246, 255, 0.25);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #b7aed0;
+}
+.vb-breach.ready { color: #7ef6ff; }
+.map-travel-btn { margin-top: 8px; width: 100%; }
+.map-travel-btn[hidden] { display: none; }

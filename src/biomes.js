@@ -652,7 +652,19 @@ export class SerathBiomes {
       innerR.position.set(0, 8.6, 0);
       innerR.layers.set(1);
       ag.add(outerR, innerR);
-      this._archRings.push({ outer: outerR, inner: innerR, phase: a.yaw * 3 });
+      this._archRings.push({
+        outer: outerR,
+        inner: innerR,
+        phase: a.yaw * 3,
+        center: new THREE.Vector3(a.x, ay + 8.6 * a.scale, a.z),
+        baseY: ay,
+        topY: ay + 14.5 * a.scale,
+        radius: 4.8 * a.scale,
+        fwdX: Math.sin(a.yaw),
+        fwdZ: Math.cos(a.yaw),
+        flare: 0,
+        cool: 0,
+      });
       this.group.add(ag);
 
       this.obstacles.push({ x: a.x - Math.cos(a.yaw) * 5.2 * a.scale, z: a.z + Math.sin(a.yaw) * 5.2 * a.scale, r: 1.7 * a.scale, y0: ay - 1, y1: ay + 16 });
@@ -904,12 +916,18 @@ export class SerathBiomes {
       }
     }
 
-    // Spin First Choir Arch harmonic rings
+    // Spin First Choir Arch harmonic rings (flaring rapidly after a Slipstream Boost pass!)
     for (const ar of this._archRings) {
-      ar.outer.rotation.y = t * 0.45 + ar.phase;
+      if (ar.cool > 0) ar.cool = Math.max(0, ar.cool - dt);
+      if (ar.flare > 0) ar.flare = Math.max(0, ar.flare - dt);
+      const boostSpin = ar.flare > 0 ? 1 + (ar.flare / 1.8) * 3.8 : 1;
+      const pulseScale = ar.flare > 0 ? 1 + Math.sin((ar.flare / 1.8) * Math.PI) * 0.24 : 1;
+      ar.outer.rotation.y = t * 0.45 * boostSpin + ar.phase;
       ar.outer.rotation.x = Math.sin(t * 0.35 + ar.phase) * 0.22;
-      ar.inner.rotation.y = -t * 0.85 - ar.phase;
-      ar.inner.rotation.z = t * 0.52;
+      ar.inner.rotation.y = -t * 0.85 * boostSpin - ar.phase;
+      ar.inner.rotation.z = t * 0.52 * boostSpin;
+      ar.outer.scale.setScalar(pulseScale);
+      ar.inner.scale.setScalar(pulseScale);
     }
 
     // Pulse crashed freighter distress strobe, breached plasma core & rising smoke plume
@@ -972,5 +990,65 @@ export class SerathBiomes {
     } else if (this._blooms.size > 0) {
       this._bloom(dt, false);
     }
+  }
+
+  // Split Fiction style Resonant Choir Boost Gates: flying, jetpacking, grappling,
+  // or driving through any of the 3 monumental First Choir Arches triggers a
+  // forward slipstream burst, full jet/dash refill, +2 Parkour Flow, and ring flare.
+  checkArchBoost({ controls = null, vehicle = null, onBoost = null } = {}) {
+    if (!controls) return null;
+    const isVeh = controls.mode === 'drive' && Boolean(vehicle);
+    if (!isVeh && (controls.mode !== 'walk' || !controls.exoAllowed)) return null;
+    const pos = isVeh ? vehicle.group?.position : controls.pos;
+    if (!pos) return null;
+
+    for (const ar of this._archRings) {
+      if ((ar.cool || 0) > 0) continue;
+      const dx = pos.x - ar.center.x;
+      const dz = pos.z - ar.center.z;
+      // Lateral width inside arch pillars (radius ~4.8*scale) and thin plane thickness along arch normal
+      const along = dx * ar.fwdX + dz * ar.fwdZ;
+      const across = -dx * ar.fwdZ + dz * ar.fwdX;
+      if (Math.abs(along) > 2.6 || Math.abs(across) > ar.radius) continue;
+      if (pos.y < ar.baseY - 0.5 || pos.y > ar.topY) continue;
+
+      ar.cool = 2.4;
+      ar.flare = 1.8;
+      if (isVeh) {
+        vehicle.boostFuel = 1;
+        vehicle.surge?.(1.0, vehicle.isSpeeder ? 15 : 10, 1.5);
+        if (vehicle.isSpeeder && vehicle.cannonHeat > 0) vehicle.ventCannons?.();
+        onBoost?.(ar, { isVehicle: true, isSpeeder: Boolean(vehicle.isSpeeder) });
+        return ar;
+      }
+
+      // Compute forward boost direction from current velocity or facing yaw
+      const vx = controls.vel?.x || 0;
+      const vz = controls.vel?.z || 0;
+      const hSpd = Math.hypot(vx, vz);
+      let dirX, dirZ;
+      if (hSpd > 1.5) {
+        dirX = vx / hSpd;
+        dirZ = vz / hSpd;
+      } else {
+        dirX = -Math.sin(controls.yaw || 0);
+        dirZ = -Math.cos(controls.yaw || 0);
+      }
+      const nextSpd = Math.min(36, Math.max(hSpd + 12, 26));
+      if (controls.vel) {
+        controls.vel.x = dirX * nextSpd;
+        controls.vel.z = dirZ * nextSpd;
+      }
+      controls.vy = Math.max(controls.vy || 0, 7.5);
+      controls.grounded = false;
+      controls.jetFlight = true;
+      controls.jetFuel = 1;
+      controls.dashCharges = controls.dashMax ?? 2;
+      controls.fovKick = Math.max(controls.fovKick || 0, 12.5);
+      controls.addParkourFlow?.('CHOIR ARCH', 2);
+      onBoost?.(ar, { isVehicle: false, speed: nextSpd });
+      return ar;
+    }
+    return null;
   }
 }

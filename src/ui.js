@@ -463,6 +463,7 @@ export class UI {
     this.visorBracketMeta = this.$('visorBracketMeta');
     this.visorBracketFill = this.$('visorBracketFill');
     this.visorBracketTag = this.$('visorBracketTag');
+    this.visorBracketBreach = this.$('visorBracketBreach');
     this.styleFeed = this.$('styleFeed');
     this.helpBody = this.$('helpBody');
     this._helpTaskId = null;
@@ -631,8 +632,8 @@ export class UI {
     });
     this.$('photoExitBtn')?.addEventListener('click', () => this.togglePhotoMode(false));
     bindClick('photoFilterBtn', () => {
-      this.photoFilter = (this.photoFilter + 1) % 4;
-      const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK'];
+      this.photoFilter = (this.photoFilter + 1) % 5;
+      const names = ['STANDARD', 'NOIR INK', 'VIOLET DREAM', 'AMBER DUSK', 'MOEBIUS INK'];
       this.photoFilterBtn.textContent = `FILTER: ${names[this.photoFilter]}`;
       this.handlers.onPhotoStudio?.('filter', this.photoFilter);
     });
@@ -1226,14 +1227,23 @@ export class UI {
     if (el) el.textContent = `♪ ${count}/${total}`;
   }
 
-  // Jetpack fuel, 0..1; null hides the gauge.
+  // Jetpack fuel, 0..1; null hides the gauge (dirty-checked for zero redundant writes).
   setJet(fuel) {
     if (!this.jetGauge) return;
     const hide = fuel === null;
     if (this.jetGauge.hidden !== hide) this.jetGauge.hidden = hide;
     if (hide) return;
-    this.jetGauge.firstElementChild.style.transform = `scaleX(${fuel.toFixed(3)})`;
-    this.jetGauge.classList.toggle('low', fuel < 0.25);
+    const jg = this._jg ??= {};
+    const transform = `scaleX(${fuel.toFixed(3)})`;
+    if (jg.transform !== transform) {
+      this.jetGauge.firstElementChild.style.transform = transform;
+      jg.transform = transform;
+    }
+    const low = fuel < 0.25;
+    if (jg.low !== low) {
+      this.jetGauge.classList.toggle('low', low);
+      jg.low = low;
+    }
   }
 
   // Planetary weather status pill (only shown outdoors during active squall/storm).
@@ -1244,7 +1254,11 @@ export class UI {
     if (hide) return;
     const text = `⚡ ${state.label} · +${Math.round((state.jetpackMul - 1) * 100)}% JET & MINE`;
     if (this.weatherPill.textContent !== text) this.weatherPill.textContent = text;
-    this.weatherPill.classList.toggle('storm', state.state === 'storm');
+    const isStorm = state.state === 'storm';
+    if (this._weatherStorm !== isStorm) {
+      this.weatherPill.classList.toggle('storm', isStorm);
+      this._weatherStorm = isStorm;
+    }
   }
 
   // Exo-suit tactical mobility gauge (dash charges & active maneuver pill); null hides it cleanly.
@@ -1253,25 +1267,38 @@ export class UI {
     const hide = !state;
     if (this.exoGauge.hidden !== hide) this.exoGauge.hidden = hide;
     if (hide) return;
+    const eg = this._eg ??= {};
     const max = Math.max(1, state.max ?? 2);
     const charges = Math.max(0, Math.min(max, state.charges ?? 0));
     const ratio = charges / max;
-    if (this.exoDashFill) this.exoDashFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+    const fillTransform = `scaleX(${ratio.toFixed(3)})`;
+    if (this.exoDashFill && eg.fillTransform !== fillTransform) {
+      this.exoDashFill.style.transform = fillTransform;
+      eg.fillTransform = fillTransform;
+    }
     const ready = Math.floor(charges + 1e-4);
     const label = `EXO DASH · ${ready}/${max}`;
-    if (this.exoDashLabel && this.exoDashLabel.textContent !== label) this.exoDashLabel.textContent = label;
+    if (this.exoDashLabel && eg.label !== label) {
+      this.exoDashLabel.textContent = label;
+      eg.label = label;
+    }
     if (this.exoDashWrap) {
-      this.exoDashWrap.classList.toggle('hot', Boolean(state.hot));
-      this.exoDashWrap.classList.toggle('low', ready < 1);
+      const hot = Boolean(state.hot);
+      if (eg.hot !== hot) { this.exoDashWrap.classList.toggle('hot', hot); eg.hot = hot; }
+      const low = ready < 1;
+      if (eg.low !== low) { this.exoDashWrap.classList.toggle('low', low); eg.low = low; }
     }
     if (this.exoState) {
       const tag = state.tag || '';
       const show = Boolean(tag);
       if (this.exoState.hidden === show) this.exoState.hidden = !show;
-      if (show && this.exoState.textContent !== tag) this.exoState.textContent = tag;
-      this.exoState.classList.toggle('dash', state.kind === 'dash');
-      this.exoState.classList.toggle('slide', state.kind === 'slide');
-      this.exoState.classList.toggle('slam', state.kind === 'slam');
+      if (show && eg.tag !== tag) { this.exoState.textContent = tag; eg.tag = tag; }
+      const isDash = state.kind === 'dash';
+      const isSlide = state.kind === 'slide';
+      const isSlam = state.kind === 'slam';
+      if (eg.isDash !== isDash) { this.exoState.classList.toggle('dash', isDash); eg.isDash = isDash; }
+      if (eg.isSlide !== isSlide) { this.exoState.classList.toggle('slide', isSlide); eg.isSlide = isSlide; }
+      if (eg.isSlam !== isSlam) { this.exoState.classList.toggle('slam', isSlam); eg.isSlam = isSlam; }
     }
     if (this.exoFlow) {
       const flow = state.flow || 0;
@@ -1279,9 +1306,11 @@ export class UI {
       if (this.exoFlow.hidden === showFlow) this.exoFlow.hidden = !showFlow;
       if (showFlow) {
         const flowText = `FLOW ×${flow}`;
-        if (this.exoFlow.textContent !== flowText) this.exoFlow.textContent = flowText;
-        this.exoFlow.style.setProperty('--remaining', Math.max(0, Math.min(1, state.remaining ?? 1)).toFixed(3));
-        this.exoFlow.classList.toggle('max', flow >= 5);
+        if (eg.flowText !== flowText) { this.exoFlow.textContent = flowText; eg.flowText = flowText; }
+        const rem = Math.max(0, Math.min(1, state.remaining ?? 1)).toFixed(3);
+        if (eg.rem !== rem) { this.exoFlow.style.setProperty('--remaining', rem); eg.rem = rem; }
+        const isMax = flow >= 5;
+        if (eg.isMax !== isMax) { this.exoFlow.classList.toggle('max', isMax); eg.isMax = isMax; }
       }
     }
   }
@@ -1516,6 +1545,17 @@ export class UI {
       const showTag = Boolean(tagText);
       if (this.visorBracketTag.hidden === showTag) this.visorBracketTag.hidden = !showTag;
       if (showTag && vb.tagText !== tagText) { this.visorBracketTag.textContent = tagText; vb.tagText = tagText; }
+    }
+    if (this.visorBracketBreach) {
+      const b = lock.breach;
+      const showBreach = Boolean(b);
+      if (this.visorBracketBreach.hidden === showBreach) this.visorBracketBreach.hidden = !showBreach;
+      if (showBreach) {
+        const bText = `RAM ${Math.floor(b.ram)}/${b.maxRam} · ${b.name} (${b.cost})${b.canCycle ? ' · [T] CYCLE' : ''}`;
+        if (vb.breachText !== bText) { this.visorBracketBreach.textContent = bText; vb.breachText = bText; }
+        const ready = Boolean(b.ready);
+        if (vb.breachReady !== ready) { this.visorBracketBreach.classList.toggle('ready', ready); vb.breachReady = ready; }
+      }
     }
   }
 

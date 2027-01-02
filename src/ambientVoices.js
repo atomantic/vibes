@@ -400,6 +400,7 @@ function makeLfo(ctx, [rate, depth], param, nodes, sources) {
   lfo.start();
   nodes.push(lfo, depthGain);
   sources.push(lfo);
+  return lfo;
 }
 
 function makeFilter(ctx, spec) {
@@ -453,7 +454,7 @@ export function createAmbientVoice(ctx, def, { out, reverb = null, noise = null 
     sources.push(o);
     return o;
   });
-  if (def.lfo) makeLfo(ctx, def.lfo, filter.frequency, nodes, sources);
+  const lfo = def.lfo ? makeLfo(ctx, def.lfo, filter.frequency, nodes, sources) : null;
 
   let noiseFilter = null;
   if (def.noise && noise?.[def.noise.color]) {
@@ -472,6 +473,7 @@ export function createAmbientVoice(ctx, def, { out, reverb = null, noise = null 
     bus,
     panner,
     filter,
+    lfo,
     oscs,
     noiseFilter,
     nodes,
