@@ -305,7 +305,7 @@ export class WeaponFx {
     this._spawn(STAR, a, v.copy(dir).multiplyScalar(-0.7), color, (hot ? 1.13 : isMetal ? 0.96 : 0.85) * scale, 0.117);
     if (isRock || isMetal || isCrystal) {
       const scorchColor = isCrystal ? colors.crystalViolet : isMetal ? colors.metalSpark : colors.rockGlow;
-      const scorchDur = isMetal ? 1.9 : isCrystal ? 1.7 : 1.5;
+      const scorchDur = isMetal ? 0.92 : isCrystal ? 0.88 : 0.82;
       this._spawnScorch(a, scorchColor, (isMetal ? 0.28 : isCrystal ? 0.3 : 0.25) * scale, scorchDur);
     }
     if (this.reduced) return;
