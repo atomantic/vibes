@@ -217,6 +217,7 @@ src/wingman.js    PIP-1 active field wingman drone (Overwatch, Aegis Pulse & Tra
 src/actionSkills.js  selectable Exo-Suit Action Skills (Solar Supernova, Chrono Overdrive & Choir Singularity Well)
 src/phaseRifts.js  Split-Fiction Harmonic Phase Rift Portals and 5-shard Split-Polarity Cascade Trials on Serath
 src/bounties.js   dynamic Frontier Bounties & rotating cross-realm Contract Board with streak multipliers
+src/dispatches.js live spatial Field Dispatch radio contract state machine (Escort, Cryo-Core Courier, Erratic Relic Triage)
 src/baseBuild.js  deployable frontier base tech, modular structures, power conduits & auto-pulse turrets
 src/buildMode.js  live 3D holographic base building mode with edge/grid snapping and dismantling
 src/worldEvents.js dynamic frontier world events (Volatile Geode drops & Crash-Pod salvage)

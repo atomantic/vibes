@@ -54,7 +54,10 @@ export function readBounties(data) {
     used.add(spec.id);
     return { id: spec.id, progress: 0 };
   });
-  return { completedCount, streak, seed, active };
+  const dispatchXp = Number.isInteger(data.dispatchXp) && data.dispatchXp > 0 ? data.dispatchXp : 0;
+  return dispatchXp > 0
+    ? { completedCount, streak, seed, active, dispatchXp }
+    : { completedCount, streak, seed, active };
 }
 
 export function scaleBountyReward(reward, streak) {
@@ -156,6 +159,55 @@ export class BountyBoard {
       for (const upd of updates) this.onProgress?.(upd);
     }
     return completions;
+  }
+
+  // Complete a live spatial Field Dispatch: feeds streak multipliers and
+  // cargo/Pilot XP payouts without duplicating or modifying passive bounty slots.
+  completeDispatch({
+    title = 'Field Dispatch',
+    archetype = 'dispatch',
+    discipline = 'FIELD DISPATCH',
+    reward = {},
+    pilotXp = 85,
+    meta = null,
+  } = {}) {
+    let result = null;
+    this.codex.edit(() => {
+      if (!this.codex.bounties) this.codex.bounties = defaultBounties(1);
+      const st = this.codex.bounties;
+      const streakBefore = st.streak;
+      const multiplier = bountyStreakMultiplier(streakBefore);
+      const scaledReward = scaleBountyReward(reward, streakBefore);
+      const scaledXp = Math.max(85, Math.round((Number(pilotXp) || 85) * multiplier));
+      const extraXp = Math.max(0, scaledXp - 85);
+      st.completedCount += 1;
+      st.streak += 1;
+      if (extraXp > 0) st.dispatchXp = (Number(st.dispatchXp) || 0) + extraXp;
+      result = {
+        spec: { id: `dispatch:${archetype}`, title, discipline, reward },
+        reward: scaledReward,
+        pilotXp: scaledXp,
+        streak: st.streak,
+        multiplier,
+        meta,
+        isDispatch: true,
+      };
+      return true;
+    });
+
+    if (result) {
+      const paid = {};
+      if (this.pack) {
+        for (const [item, qty] of Object.entries(result.reward)) {
+          const took = this.pack.add(item, qty);
+          if (took > 0) paid[item] = took;
+        }
+      }
+      result.paid = paid;
+      this.onComplete?.(result);
+      this.codex.onChange?.();
+    }
+    return result;
   }
 
   // Rotate all 3 active contracts to a fresh set without resetting completedCount.

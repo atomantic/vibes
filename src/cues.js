@@ -2045,6 +2045,20 @@ function striderCallCue(c) {
   ]);
 }
 
+// Startled Strider chorus: an urgent rising brassy-reedy bellow with a second
+// herd voice answering a beat later as the pod bolts.
+function striderStartleCue(c) {
+  const lead = [[0, 92], [0.22, 164], [0.68, 146], [1.35, 108]];
+  const answer = [[0, 110], [0.18, 188], [0.58, 152], [1.15, 118]];
+  const scale = (p, k) => p.map(([s, hz]) => [s, hz * k]);
+  glideVoices(c, [
+    { path: lead, type: 'sawtooth', peak: 0.26, dur: 1.45, swell: 0.08 },
+    { path: scale(lead, 2.02), type: 'triangle', peak: 0.16, dur: 1.35, swell: 0.1 },
+    { path: answer, type: 'triangle', peak: 0.22, dur: 1.25, at: 0.18, swell: 0.08 },
+    { path: scale(answer, 1.5), type: 'sine', peak: 0.12, dur: 1.15, at: 0.22, swell: 0.12 },
+  ]);
+}
+
 // Skyray: two overlapping whistles that swoop past each other.
 function skyrayCallCue(c) {
   glideVoices(c, [
@@ -2902,6 +2916,7 @@ const FRONTIER_CUES = {
 
 const HANDLERS = {
   striderCall: striderCallCue,
+  striderStartle: striderStartleCue,
   skyrayCall: skyrayCallCue,
   glimmerCall: glimmerCallCue,
   leviathanSong: leviathanSongCue,
