@@ -38,6 +38,41 @@ export function computeHyperRoute(fromId, toId) {
   return { ids: [fromId, toId], jumps: 1, totalLy: distLy(SYSTEM_BY_ID[fromId], SYSTEM_BY_ID[toId]) };
 }
 
+// Deterministically selects 2 active Galactic Sector Signals (1 high-conflict
+// Sector Threat bounty + 1 First Choir Harmonic Surge) rotating as the player
+// clears sectors or completes surveys.
+export function activeGalaxySignals(clearedSectors = null, fieldSurveys = null) {
+  const remote = STAR_SYSTEMS.filter((s) => s.id !== 'solis-iv');
+  const cleared = clearedSectors || new Set();
+  const surveyed = fieldSurveys || new Set();
+  const seed = cleared.size * 3 + surveyed.size * 5;
+  const hostiles = remote.filter((s) => s.conflictTier >= 2);
+  const openHostiles = hostiles.filter((s) => !cleared.has(s.id));
+  const threatPool = openHostiles.length ? openHostiles : hostiles;
+  const threatSys = threatPool[seed % threatPool.length];
+  const openSurveys = remote.filter((s) => s.id !== threatSys?.id && !surveyed.has(s.id));
+  const surgePool = openSurveys.length ? openSurveys : remote.filter((s) => s.id !== threatSys?.id);
+  const surgeSys = surgePool[(seed + 2) % surgePool.length];
+  const out = new Map();
+  if (threatSys) {
+    out.set(threatSys.id, {
+      kind: 'bounty',
+      label: threatSys.conflictTier >= 3 ? 'FRIGATE BOUNTY' : 'PATROL DISTRESS',
+      detail: 'Clear the hostile squadron for +20 Sungold & +1 Warden Core bonus.',
+      color: '#ff7a66',
+    });
+  }
+  if (surgeSys) {
+    out.set(surgeSys.id, {
+      kind: 'surge',
+      label: 'CHOIR HARMONIC SURGE',
+      detail: 'Complete a field survey or clear this sector for +20 Sungold & +1 Warden Core bonus.',
+      color: '#7ef6ff',
+    });
+  }
+  return out;
+}
+
 const IDLE_FRAME_INTERVAL = 1 / 12; // Cap settled ambient redraws to 12 FPS
 const CAMERA_EPS = 1e-3;
 
@@ -60,6 +95,8 @@ export class GalaxyMap {
     this.filter = 'all';
     this.currentSystemId = 'solis-iv';
     this.visitedSystems = new Set(['solis-iv']);
+    this.fieldSurveys = new Set();
+    this.clearedSectors = new Set();
     this.selectedId = 'prism-belt';
     this.hoveredId = null;
     this.yaw = 0.42;
@@ -326,6 +363,10 @@ export class GalaxyMap {
 
   getRoute(toId = this.selectedId) {
     return computeHyperRoute(this.currentSystemId, toId);
+  }
+
+  getActiveSignals() {
+    return activeGalaxySignals(this.clearedSectors, this.fieldSurveys);
   }
 
   _focusSelected() {
@@ -1037,6 +1078,7 @@ export class GalaxyMap {
     }
 
     // Depth-sort stars
+    const signals = activeGalaxySignals(this.clearedSectors, this.fieldSurveys);
     const stars = [...projMap.values()].sort((a, c) => c.proj.z - a.proj.z);
     const obstacles = [];
     const pendingLabels = [];
@@ -1047,6 +1089,7 @@ export class GalaxyMap {
       const hovered = s.id === this.hoveredId;
       const here = s.id === this.currentSystemId;
       const visited = this.visitedSystems.has(s.id);
+      const sig = signals.get(s.id);
       const onRoute = route.ids.includes(s.id);
       const r = (here ? 10.5 : selected ? 9.5 : 6.8) * proj.persp;
       this._projected.push({ id: s.id, x: proj.x, y: proj.y, r, z: proj.z, label: s.name, sub: `${s.spectral} · ${s.ly} LY` });
@@ -1100,6 +1143,14 @@ export class GalaxyMap {
       ctx.arc(proj.x, proj.y, r * 0.52, 0, Math.PI * 2);
       ctx.fill();
 
+      if (sig) {
+        const pulse = this.reducedMotion ? 0.5 : (0.5 + 0.5 * Math.sin(this._t * 4.4));
+        ctx.strokeStyle = sig.color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y, r + 6.5 + pulse * 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       if (visited && !here) {
         ctx.strokeStyle = 'rgba(127, 255, 224, 0.65)';
         ctx.lineWidth = 1.2;

@@ -12,7 +12,9 @@ export { Crew } from './crew.js';
 export { WAKING, CREW_TALK, CREW_REACTS, LOG_EXCERPTS, DRONE_HELLO, PIP_WRENCH, DAWN } from './story.js';
 export { buildHallway, HALL } from './hallway.js';
 export { buildPod, POD } from './annex.js';
-export { getShipClass, SHIP_CLASS_IDS } from './ships.js';
+export {
+  getShipClass, SHIP_CLASS_IDS, SHIP_MOD_BY_ID, effectiveShipSpec, craftShipMod, toggleShipMod,
+} from './ships.js';
 export { ToonPost } from './post.js';
 export { Controls, FLOW_SECONDS } from './controls.js';
 export { UI } from './ui.js';

@@ -5,6 +5,7 @@ import { Builder, mergeGeometries } from './builder.js';
 import { ITEMS } from './inventory.js';
 import { noise2, rng } from './util.js';
 import { orbitalSky } from './orbitalSky.js';
+import { SectorCombat } from './sectorCombat.js';
 
 export const SURVEYS = {
   'vespera-prime': {
@@ -438,6 +439,32 @@ function belt(parent, sys, look, target, mines) {
     add(pos, rand.range(7, 18), id);
   }
 
+  // Mark one off-lane belt asteroid deterministically as a Volatile Deep-Core Lode
+  // carrying glowing amber fissure seams that chain-detonate on fracture.
+  if (asteroids.length > 3) {
+    const vol = asteroids[3];
+    vol.userData.volatile = true;
+    vol.userData.ore = {
+      ...vol.userData.ore,
+      name: `Volatile ${vol.userData.ore.name}`,
+    };
+    const seamMat = new THREE.MeshBasicMaterial({
+      color: 0xffa83d,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    });
+    const seamGeo = new THREE.TorusGeometry((vol.userData.r || 12) * 0.84, 0.42, 6, 24);
+    const seamA = new THREE.Mesh(seamGeo, seamMat);
+    const seamB = new THREE.Mesh(seamGeo, seamMat);
+    seamB.rotation.x = Math.PI / 2;
+    seamA.layers.set(1);
+    seamB.layers.set(1);
+    vol.add(seamA, seamB);
+  }
+
   // Beyond the flight limit the distant, unmineable gravel is one draw call.
   const backdrop = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1), enamel(0x615673), 530);
   const pivot = new THREE.Object3D();
@@ -458,6 +485,50 @@ function belt(parent, sys, look, target, mines) {
 }
 
 const MINE_RADIUS = 40;
+const SLIPSTREAM_RADIUS = 22;
+
+function buildSlipstreamRings(parent, sys, targetPos) {
+  const rings = [];
+  const side = Math.sign(targetPos.x - HOME.x) || 1;
+  const mat = new THREE.MeshBasicMaterial({
+    color: sys.tintHex || 0x7ef6ff,
+    transparent: true,
+    opacity: 0.74,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xffe48f,
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  const outerGeo = new THREE.TorusGeometry(17, 0.55, 6, 36);
+  const innerGeo = new THREE.TorusGeometry(12.5, 0.28, 5, 32);
+  const offsets = [
+    new THREE.Vector3(-side * 78, 22, -96),
+    new THREE.Vector3(side * 86, -18, -192),
+  ];
+  for (let i = 0; i < offsets.length; i++) {
+    const g = new THREE.Group();
+    const pos = HOME.clone().add(offsets[i]);
+    g.position.copy(pos);
+    g.lookAt(targetPos);
+    const outer = new THREE.Mesh(outerGeo, mat);
+    const inner = new THREE.Mesh(innerGeo, coreMat);
+    outer.layers.set(1);
+    inner.layers.set(1);
+    g.add(outer, inner);
+    parent.add(g);
+    rings.push({ group: g, outer, inner, pos, cooldown: 0, flash: 0 });
+  }
+  return rings;
+}
 
 // A moving perimeter is the actual trigger radius. The core and field go
 // dark as soon as the player breaks the mine, including while it recharges.
@@ -541,6 +612,8 @@ export class DeepSpace {
     }
     this.asteroids = belt(this.group, system, look, pos, this.mines);
     for (const m of this.mines) this.asteroids.push(m.mesh);
+    this.rings = buildSlipstreamRings(this.group, system, pos);
+    this.combat = new SectorCombat(this.group, system, pos);
     // The relic has a stand-off collision surface, but no ore and no lock.
     this.solids = [...this.asteroids, { position: pos, userData: { r: 27 } }];
     this.update(0, 0, HOME, HOME);
@@ -558,7 +631,7 @@ export class DeepSpace {
     }
   }
 
-  update(dt, t, eye, ship) {
+  update(dt, t, eye, ship, { shuttle = null, camera = null, onRingPass = null } = {}) {
     if (!this.active) return 0;
     this.sky.update(t, eye);
     this.moveRelic(dt, t, this.surveyed);
@@ -568,12 +641,33 @@ export class DeepSpace {
       body.rotation.y += v.y * dt;
       body.rotation.z += v.z * dt;
     }
+    for (const rg of this.rings) {
+      rg.outer.rotation.z = t * 0.65;
+      rg.inner.rotation.z = -t * 1.1;
+      if (rg.cooldown > 0) rg.cooldown = Math.max(0, rg.cooldown - dt);
+      if (rg.flash > 0) {
+        rg.flash = Math.max(0, rg.flash - dt * 2.2);
+        rg.group.scale.setScalar(1 + rg.flash * 0.32);
+      } else {
+        rg.group.scale.setScalar(1);
+      }
+      if (dt > 0 && rg.cooldown <= 0 && ship.distanceTo(rg.pos) < SLIPSTREAM_RADIUS) {
+        rg.cooldown = 4.5;
+        rg.flash = 1;
+        onRingPass?.(rg);
+      }
+    }
     let hit = 0;
     this.warning = '';
     for (const m of this.mines) {
       const d = ship.distanceTo(m.mesh.position);
       if (d < 90 && m.mesh.visible) this.warning = 'Sentry mine · Fire or roll';
       hit = Math.max(hit, m.tick(dt, t, d));
+    }
+    if (this.combat) {
+      const combatHit = this.combat.update(dt, t, ship, { shuttle, camera });
+      if (combatHit > 0) hit = Math.max(hit, combatHit);
+      if (!this.warning && this.combat.warning) this.warning = this.combat.warning;
     }
     return hit;
   }
@@ -589,10 +683,11 @@ export class DeepSpace {
     for (const asset of dispose) asset.dispose();
     this.group.clear();
     this.sky?.dispose();
-    this.system = this.target = this.sky = this.moveRelic = null;
+    this.system = this.target = this.sky = this.moveRelic = this.combat = null;
     this.asteroids = [];
     this.solids = [];
     this.mines = [];
+    this.rings = [];
     this.surveyed = false;
     this.warning = '';
   }
