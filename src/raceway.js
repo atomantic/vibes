@@ -810,6 +810,20 @@ const KITS = {
       b.cyl(w * .42, w * .42, w * .85, 8, m.crystal, x - side * w * .25, top + 1.1, z, { ink: false });
     });
   },
+  // Prism: twin harmonic Sky-Rail conduit pylons carrying luminous diagonal
+  // energy beams and faceted diamond insulators along the canyon flanks.
+  prisms(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 48], w: [1.9, 3.1], streak: SWAY,
+      floor: { n: 155, piece: drip(b, r, m, { w: [.42, .9], tip: [1.3, 3.6], dot: [.52, .28] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      b.box(w * .85, w * 2.4, w * .85, m.dark, x, top - w * .8, z, { ink: false });
+      b.box(w * 2.6, .34, .34, m.crystal, x - side * w * .5, top + 1.2, z, { rotZ: side * -.34, ink: false });
+      b.box(w * 1.9, .26, .26, m.cap, x - side * w * .4, top + .1, z + 1.6, { rotZ: side * .28, ink: false });
+      b.cyl(.14, .75, w * 1.4, 4, i % 2 ? m.crystal : m.cap, x - side * w * .45, top + 2.1, z, { ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.

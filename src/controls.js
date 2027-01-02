@@ -116,6 +116,8 @@ export class Controls {
     this.cyberSlideMul = 1;
     this.cyberSpeedMul = 1;
     this._doubleJumpUsed = false;
+    this.skyRail = null;
+    this.onRailLaunch = null;
     // Jetpack: hold Space (or JUMP) in the air. The owner allows it outdoors,
     // once the pack has been found, and sets what its upgrades are worth.
     this.jetAllowed = false;
@@ -446,6 +448,7 @@ export class Controls {
 
   setMode(mode, vehicle = null) {
     if (mode === this.mode && vehicle === this.vehicle) return;
+    if (mode !== 'walk') this.skyRail = null;
     const prev = this.mode;
     if (mode === 'outside' && prev !== 'outside') {
       this.outsideSaved = { pos: this.pos.clone(), yaw: this.yaw, pitch: this.pitch };
@@ -500,6 +503,8 @@ export class Controls {
     this.cyberSlideMul = 1;
     this.cyberSpeedMul = 1;
     this._doubleJumpUsed = false;
+    this.skyRail = null;
+    this.onRailLaunch = null;
     if (mode === 'gaze') { this.gazeYaw = 0; this.gazePitch = 0; this.gazeZoom = 1; }
     if (this.joy) { this.joy = null; this.onJoystick('hide'); }
     this.onStateChange();
@@ -668,6 +673,7 @@ export class Controls {
 
   teleport(pos, yaw, pitch = 0) {
     this._perch = null;
+    this.skyRail = null;
     this.pos.copy(pos);
     this.vy = 0;
     this.grounded = true;
@@ -1173,6 +1179,44 @@ export class Controls {
     let hasWalkRegion = false;
     let walkRegion = null;
     if (this.mode === 'walk') {
+      if (this.skyRail) {
+        const dashKey = k.has('KeyZ');
+        const dashEdge = this.dashQueued || (dashKey && !this._prevDashKey);
+        this._prevDashKey = dashKey;
+        this.dashQueued = false;
+        if (this.jumpQueued || dashEdge) {
+          this._clearJump();
+          this.onRailLaunch?.();
+        } else {
+          const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+          const wantAds = Boolean(this.adsActive);
+          this.adsZoom = damp(this.adsZoom || 0, wantAds ? 1 : 0, 14, dt);
+          this.eyeOffset = damp(this.eyeOffset, 0, 12, dt);
+          this.landKick = damp(this.landKick, 0, 11, dt);
+          this.fovKick = damp(this.fovKick, this.skyRail.overdrive ? 9.5 : 4.5, 9, dt);
+          this.exoRoll = damp(this.exoRoll, this.skyRail.bank || 0, 10, dt);
+          this.moving = false;
+          this.zone = 'outdoors';
+          const fpX = this.pos.x;
+          const fpY = this.pos.y + this.eye + this.eyeOffset + this.landKick;
+          const fpZ = this.pos.z;
+          this._tpBlend = damp(this._tpBlend, this.thirdPerson ? 1 : 0, 12, dt);
+          if (this._tpBlend > 0.005) {
+            const b = this._tpBlend;
+            const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+            const fx = -sy * cp, fy = sp, fz = -cy * cp;
+            const rx = cy, rz = -sy;
+            const d = (wantAds ? 2.1 : 3.9) * b;
+            cam.position.set(fpX - fx * d + rx * 0.65 * b, fpY - fy * d + 0.32 * b, fpZ - fz * d + rz * 0.65 * b);
+          } else {
+            cam.position.set(fpX, fpY, fpZ);
+          }
+          cam.rotation.set(this.pitch, this.yaw, this.exoRoll, 'YXZ');
+          cam.fov = Math.max(36, this.view + this.fovKick - this.adsZoom * ADS_FOV);
+          cam.updateProjectionMatrix();
+          return;
+        }
+      }
       const walkIndex = this._getObstacleIndex();
       walkIndex?.beginWildlifePass?.();
       try {

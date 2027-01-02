@@ -8,10 +8,12 @@ import { Builder } from './builder.js';
 import { clamp, damp } from './util.js';
 import { GEAR, ITEMS } from './inventory.js';
 import { FRAMES, baseDamage, effectiveFrame, equipFrame, equippedFrame, equippedMod, frameUnlocked, recoverFrame } from './armory.js';
+import { equippedOrdnance, cycleOrdnance as cycleOrdnanceSpec, ORDNANCE_BY_ID } from './ordnance.js';
 import { buildFrameModel, buildFieldTool } from './frameModels.js';
 import { FrameRack } from './frameRack.js';
 import { lockerLids, dressCase } from './lockerModels.js';
 import { computeSkillMods, suitVitals, suitSystems } from './skills.js';
+import { computeCyberwareMods } from './cyberware.js';
 import { CACHES, LOCKERS, VAULTS } from './gearSites.js';
 import { WARDEN_CORE_CRIT_MULT, WARDEN_CRIT_MULT, WARDEN_HP, eyePos } from './wardens.js';
 
@@ -219,13 +221,60 @@ export class Gear {
     this.bits.forEach((_, i) => this.bitMesh.setColorAt(i, COLORS.ferrite));
     this._bit = 0;
     this._bitsActive = false;
-    // Physical bouncing Resonance Grenade (layer 1, un-inked)
+    // Physical Tactical Ordnance System: Resonance Frag, Solar MIRV Cluster,
+    // Cryo Stasis Dome, and Void Seeker Swarm (all layer 1, 0 draw cost idle).
     this.grenadeCool = 0;
-    this.grenadeState = { active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), timer: 0, element: 'solar', bounced: false };
+    this.grenadeCoolMax = 7.0;
+    this.grenadeState = {
+      active: false, ordnanceId: 'frag', pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+      timer: 0, element: 'solar', bounced: false,
+    };
     this.grenadeMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 1), glow(0xffd24a));
     this.grenadeMesh.layers.set(1);
     this.grenadeMesh.visible = false;
-    scene.add(this.hand, this.claw, this.beam, this.halo, this.arc, this.rope, this.spot, this.grenadeMesh);
+
+    // Pooled 4 MIRV sub-munitions
+    this.mirvBombs = Array.from({ length: 4 }, () => {
+      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), glow(0xff8a3d));
+      mesh.layers.set(1);
+      mesh.visible = false;
+      scene.add(mesh);
+      return { active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), timer: 0, mesh };
+    });
+
+    // Pooled 3D Geodesic Cryo Stasis Dome (translucent crystal shell + dual frost rings)
+    this.stasisField = { active: false, pos: new THREE.Vector3(), ttl: 0, maxTtl: 5.0, radius: 6.8, tickAcc: 0 };
+    this.stasisGroup = new THREE.Group();
+    this.stasisShellMat = glow(0x7ce8ff, { transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+    this.stasisWireMat = glow(0xb8f6ff, { wireframe: true, transparent: true, opacity: 0.55, depthWrite: false });
+    this.stasisShell = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), this.stasisShellMat);
+    this.stasisWire = new THREE.Mesh(new THREE.IcosahedronGeometry(1.01, 1), this.stasisWireMat);
+    this.stasisRingA = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.018, 6, 32), this.stasisWireMat);
+    this.stasisRingA.rotation.x = Math.PI / 2;
+    this.stasisRingB = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.014, 6, 28), this.stasisWireMat);
+    this.stasisRingB.rotation.x = Math.PI / 2.6;
+    this.stasisGroup.add(this.stasisShell, this.stasisWire, this.stasisRingA, this.stasisRingB);
+    this.stasisGroup.traverse((o) => o.layers.set(1));
+    this.stasisGroup.visible = false;
+
+    // Pooled 3 Void Seeker Swarm homing micro-drones
+    const seekerGeo = new THREE.ConeGeometry(0.14, 0.44, 5).rotateX(Math.PI / 2);
+    const seekerRingGeo = new THREE.TorusGeometry(0.22, 0.025, 5, 14);
+    this.seekers = Array.from({ length: 3 }, () => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(seekerGeo, glow(0xd49bff));
+      const ring = new THREE.Mesh(seekerRingGeo, glow(0x7ef6ff, { transparent: true, opacity: 0.85 }));
+      g.add(body, ring);
+      g.traverse((o) => o.layers.set(1));
+      g.visible = false;
+      scene.add(g);
+      return {
+        active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+        ttl: 0, target: null, targetKind: null, mesh: g,
+      };
+    });
+
+    scene.add(this.hand, this.claw, this.beam, this.halo, this.arc, this.rope, this.spot, this.grenadeMesh, this.stasisGroup);
 
     this._ray = new THREE.Raycaster();
     this._dir = new THREE.Vector3(); this._tip = new THREE.Vector3(); this._at = new THREE.Vector3(); this._v = new THREE.Vector3(); this._w = new THREE.Vector3();
@@ -241,6 +290,16 @@ export class Gear {
       }
       if (reason === 'modFit') {
         this.sound.play('modFit', { gain: 0.72, pitch: this.frame?.pitch ?? 1 });
+        this.on.haptic?.(0.18, 0.34, 55);
+        return;
+      }
+      if (reason === 'ordnanceCraft') {
+        this.sound.play('craft', { gain: 0.8, pitch: 1.08 });
+        this.on.haptic?.(0.24, 0.42, 75);
+        return;
+      }
+      if (reason === 'ordnanceEquip') {
+        this.sound.play('modFit', { gain: 0.74, pitch: 1.12 });
         this.on.haptic?.(0.18, 0.34, 55);
         return;
       }
@@ -274,7 +333,7 @@ export class Gear {
     const v = ventAt(this._vent.t);
     return { ...v, active: true, missed: Boolean(this._vent.missedSweet) };
   }
-  _taggedCritBonus(target) { return this.visorScanner?.isTagged?.(target) ? 0.2 : 0; }
+  _taggedCritBonus(target) { return this.visorScanner?.isTagged?.(target) ? (0.2 + (this.cyberMods?.taggedCritBonus ?? 0)) : 0; }
 
   surfaceAt(x, z) { return Math.max(this.ground(x, z), this.outside.mesaTop(x, z) ?? -Infinity); }
 
@@ -440,6 +499,7 @@ export class Gear {
     }
     this.lanceUpgraded = pack.built('lance');
     this.hookRange = systems.hookRange;
+    this.cyberMods = computeCyberwareMods(pack.codex);
     this.vitals = suitVitals(pack.built('weave'), sk);
     const { max } = this.vitals;
     if (max !== this.shieldMax) {
@@ -565,62 +625,78 @@ export class Gear {
     this._rack.show(this.pack.codex, frame, input, Boolean(this._pendingFrame));
   }
 
-  // Launches a bouncing Resonance Grenade infused with the equipped frame's element.
+  get activeOrdnance() {
+    return equippedOrdnance(this.pack?.codex);
+  }
+
+  cycleOrdnance(dir = 1) {
+    if (!this.pack?.codex) return null;
+    const prev = this.activeOrdnance.id;
+    const next = cycleOrdnanceSpec(this.pack, dir);
+    if (next && next.id !== prev) {
+      this.on?.style?.('ORDNANCE', next.name.toUpperCase(), next.element === 'cryo' || next.element === 'void' ? 'cyan' : 'amber');
+    }
+    return next;
+  }
+
+  // Launches the equipped Tactical Ordnance payload (Resonance Frag, Solar MIRV
+  // Cluster, Cryo Stasis Dome, or Void Seeker Swarm).
   throwGrenade() {
     if (!this.allowed || this.paused || this.grenadeCool > 0 || this.grenadeState.active) return false;
+    const spec = this.activeOrdnance;
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
-    const el = this.frame?.element || 'solar';
+    const el = spec.element === 'frame' ? (this.frame?.element || 'solar') : spec.element;
+    const cdMul = this.cyberMods?.ordnanceCdMul ?? 1;
+    const cd = (spec.cooldown || 7.0) * cdMul;
+    this.grenadeCool = cd;
+    this.grenadeCoolMax = cd;
+    this._kick = Math.max(this._kick, 0.6);
+
+    if (spec.id === 'seeker') {
+      this._launchSeekers(dir, spec);
+      this.sound.play('seekerLaunch', { gain: 0.85 });
+      this.on?.haptic?.(0.32, 0.48, 95);
+      return true;
+    }
+
     const gs = this.grenadeState;
     gs.active = true;
+    gs.ordnanceId = spec.id;
     gs.bounced = false;
-    gs.timer = 1.15;
+    gs.timer = spec.id === 'stasis' ? 0.95 : 1.15;
     gs.element = el;
     gs.pos.copy(this.camera.position).addScaledVector(dir, 0.9);
-    gs.vel.copy(dir).multiplyScalar(24);
+    gs.vel.copy(dir).multiplyScalar(spec.id === 'mirv' ? 22 : 24);
     gs.vel.y += 4.5;
-    this.grenadeCool = 7.0;
     const colHex = el === 'cryo' ? 0x7ce8ff : el === 'void' ? 0xc47dff : el === 'arc' ? 0x8eeaff : 0xffaa3d;
     this.grenadeMesh.material.color.setHex(colHex);
     this.grenadeMesh.position.copy(gs.pos);
     this.grenadeMesh.visible = true;
-    this._kick = Math.max(this._kick, 0.6);
     this.sound.play('grenadeThrow', { gain: 0.78 });
     this.on?.haptic?.(0.24, 0.38, 70);
     return true;
   }
 
-  _detonateGrenade() {
-    const gs = this.grenadeState;
-    gs.active = false;
-    this.grenadeMesh.visible = false;
-    const el = gs.element || 'solar';
-    const col = this._c.setHex(el === 'cryo' ? 0x7ce8ff : el === 'void' ? 0xc47dff : el === 'arc' ? 0x8eeaff : 0xff8a3d);
-    this._burst(gs.pos, col, 26);
-    this._shatterTime = 0.45;
-    this.ripple?.position.copy(gs.pos);
-    this.sound.play('grenadeBlast', { at: gs.pos, ref: 28, gain: 0.98 });
-    this.on?.haptic?.(0.75, 0.9, 200);
-    this.on?.disturb?.(gs.pos, 50, 1.35);
-    const radius = 8.5;
+  _blastArea(pos, radius, baseDmg, el, { label = null, crackDeposits = true } = {}) {
     let hits = 0;
     if (this.wardens?.members) {
       for (const w of this.wardens.members) {
         if (w.dead) continue;
-        const d = w.pos.distanceTo(gs.pos);
+        const d = w.pos.distanceTo(pos);
         if (d > radius) continue;
         const falloff = 1 - 0.3 * (d / radius);
-        let dmg = Math.round(48 * falloff);
+        let dmg = Math.round(baseDmg * falloff);
         const reaction = detectElementalReaction(el, w);
         if (el === 'cryo') {
-          w.cryoT = 4.5;
+          w.cryoT = Math.max(w.cryoT || 0, 4.5);
         } else if (el === 'solar') {
-          w.burnT = 4.0;
+          w.burnT = Math.max(w.burnT || 0, 4.0);
           w.burnTick = 0;
         } else if (el === 'void') {
-          w.primed = 6.0;
-          w.voidT = 4.0;
-          const pull = this._v.subVectors(gs.pos, w.pos).setY(0);
+          w.primed = Math.max(w.primed || 0, 6.0);
+          w.voidT = Math.max(w.voidT || 0, 4.0);
+          const pull = this._v.subVectors(pos, w.pos).setY(0);
           const pl = pull.length();
           if (pl > 1.2) {
             pull.normalize();
@@ -630,7 +706,7 @@ export class Gear {
           dmg = Math.round(dmg * 1.25);
           w.stagger = 0.4;
         }
-        this.wardens.damage(w, dmg, { crit: el === 'arc' && w.charge > 0.2 });
+        this.wardens.damage(w, dmg, { crit: el === 'arc' && w.charge > 0.2, element: el });
         this.hud?.damagePop?.(dmg, { element: el, worldPos: w.pos, camera: this.camera });
         if (reaction) this._triggerReaction(reaction, w.pos, w, dmg, false);
         hits++;
@@ -640,37 +716,254 @@ export class Gear {
       const pending = [];
       for (const f of this.encounters.foes) {
         if (f.dead) continue;
-        const d = f.pos.distanceTo(gs.pos);
+        const d = f.pos.distanceTo(pos);
         if (d > radius) continue;
         const r = detectElementalReaction(el, f);
         if (r) pending.push({ foe: f, reaction: r });
       }
-      hits += this.encounters.shatterNear(gs.pos, radius, 48, { element: el, wardens: null });
+      hits += this.encounters.shatterNear(pos, radius, baseDmg, { element: el, wardens: null });
       for (const item of pending) {
-        this._triggerReaction(item.reaction, item.foe.pos, item.foe, 48, true);
+        this._triggerReaction(item.reaction, item.foe.pos, item.foe, baseDmg, true);
+      }
+    }
+    if (this.patrols?.drones) {
+      for (const dr of this.patrols.drones) {
+        if (!dr.alive || !dr.pos) continue;
+        if (dr.pos.distanceTo(pos) <= radius + 1.4) {
+          this.patrols.damage?.(dr, baseDmg, { crit: false, element: el });
+          hits++;
+        }
       }
     }
     if (this.worldEvents?.shatterNear) {
-      this.worldEvents.shatterNear(gs.pos, radius, 60, this.pack, (it, q) => this.hud.gain(it, q));
+      this.worldEvents.shatterNear(pos, radius, Math.round(baseDmg * 1.25), this.pack, (it, q) => this.hud.gain(it, q));
     }
-    if (this.deposits?.list) {
+    if (crackDeposits && this.deposits?.list) {
       for (const dep of this.deposits.list) {
         if (dep.left <= 0) continue;
-        const hd = Math.hypot(dep.x - gs.pos.x, dep.z - gs.pos.z);
+        const hd = Math.hypot(dep.x - pos.x, dep.z - pos.z);
         if (hd > radius + dep.r) continue;
         const take = Math.min(8, this.pack.room(dep.item));
         if (take > 0) this._chip(dep, take, true);
       }
     }
-    if (hits > 0) {
+    if (hits > 0 && label) {
       this.hud?.hitMark?.(true);
-      this.on?.style?.(`${el.toUpperCase()} GRENADE`, `${hits} HIT`, el === 'cryo' ? 'cyan' : el === 'void' ? 'cyan' : 'amber');
+      this.on?.style?.(label, `${hits} HIT`, el === 'cryo' || el === 'void' ? 'cyan' : 'amber');
     }
     return hits;
   }
 
+  _detonateGrenade() {
+    const gs = this.grenadeState;
+    gs.active = false;
+    this.grenadeMesh.visible = false;
+    const ordId = gs.ordnanceId || 'frag';
+    const el = gs.element || 'solar';
+
+    if (ordId === 'stasis') {
+      const spec = ORDNANCE_BY_ID.stasis;
+      const sf = this.stasisField;
+      sf.active = true;
+      sf.pos.copy(gs.pos);
+      sf.pos.y = this.surfaceAt(sf.pos.x, sf.pos.z) + 0.12;
+      sf.maxTtl = spec.duration;
+      sf.ttl = spec.duration;
+      sf.radius = spec.radius;
+      sf.tickAcc = 0;
+      this.stasisGroup.position.copy(sf.pos);
+      this.stasisGroup.scale.setScalar(0.35);
+      this.stasisGroup.visible = true;
+      this._burst(sf.pos, this._c.setHex(0x7ce8ff), 24);
+      this.sound.play('stasisDeploy', { at: sf.pos, ref: 30, gain: 0.94 });
+      this.on?.haptic?.(0.55, 0.72, 160);
+      this.on?.disturb?.(sf.pos, 38, 0.9);
+      const hits = this._blastArea(sf.pos, sf.radius, 22, 'cryo', { label: 'CRYO STASIS', crackDeposits: false });
+      return hits;
+    }
+
+    const col = this._c.setHex(el === 'cryo' ? 0x7ce8ff : el === 'void' ? 0xc47dff : el === 'arc' ? 0x8eeaff : 0xff8a3d);
+    this._burst(gs.pos, col, 26);
+    this._shatterTime = 0.45;
+    this.ripple?.position.copy(gs.pos);
+    this.sound.play(ordId === 'mirv' ? 'mirvSplit' : 'grenadeBlast', { at: gs.pos, ref: 28, gain: 0.98 });
+    this.on?.haptic?.(0.75, 0.9, 200);
+    this.on?.disturb?.(gs.pos, 50, 1.35);
+
+    if (ordId === 'mirv') {
+      const spec = ORDNANCE_BY_ID.mirv;
+      const hits = this._blastArea(gs.pos, 7.5, 36, 'solar', { label: 'MIRV CLUSTER' });
+      for (let i = 0; i < this.mirvBombs.length; i++) {
+        const mb = this.mirvBombs[i];
+        const ang = (i / this.mirvBombs.length) * Math.PI * 2 + 0.35;
+        mb.active = true;
+        mb.timer = 0.48 + i * 0.08;
+        mb.pos.copy(gs.pos);
+        mb.pos.y += 0.35;
+        mb.vel.set(Math.cos(ang) * 9.5, 7.2 + (i % 2) * 1.4, Math.sin(ang) * 9.5);
+        mb.mesh.position.copy(mb.pos);
+        mb.mesh.visible = true;
+      }
+      if (!hits) this.on?.style?.('MIRV CLUSTER', `${spec.childCount} SUB-BOMBS`, 'amber');
+      return hits;
+    }
+
+    return this._blastArea(gs.pos, 8.5, 48, el, { label: `${el.toUpperCase()} GRENADE` });
+  }
+
+  _launchSeekers(dir, spec) {
+    const candidates = [];
+    const origin = this.camera.position;
+    const range = spec.lockRange || 48;
+    const pushTarget = (entity, kind) => {
+      if (!entity?.pos) return;
+      const d = entity.pos.distanceTo(origin);
+      if (d <= range) candidates.push({ entity, kind, d });
+    };
+    if (this.wardens?.members) {
+      for (const w of this.wardens.members) if (!w.dead) pushTarget(w, 'warden');
+    }
+    if (this.encounters?.foes && !this.encounters._sheltered) {
+      for (const f of this.encounters.foes) if (!f.dead) pushTarget(f, 'raider');
+    }
+    if (this.patrols?.drones) {
+      for (const dr of this.patrols.drones) if (dr.alive) pushTarget(dr, 'patrol');
+    }
+    candidates.sort((a, b) => a.d - b.d);
+
+    const right = new THREE.Vector3().crossVectors(dir, UP).normalize();
+    for (let i = 0; i < this.seekers.length; i++) {
+      const sk = this.seekers[i];
+      const pick = candidates.length ? candidates[i % candidates.length] : null;
+      const spread = (i - 1) * 0.55;
+      sk.active = true;
+      sk.ttl = 2.8;
+      sk.target = pick?.entity ?? null;
+      sk.targetKind = pick?.kind ?? null;
+      sk.pos.copy(origin).addScaledVector(dir, 1.0).addScaledVector(right, spread * 0.6);
+      sk.pos.y += 0.25 + (i === 1 ? 0.25 : 0);
+      sk.vel.copy(dir).multiplyScalar(22).addScaledVector(right, spread * 9);
+      sk.vel.y += 4.2;
+      sk.mesh.position.copy(sk.pos);
+      sk.mesh.visible = true;
+    }
+    if (candidates.length) {
+      this.on?.style?.('VOID SEEKERS', `${Math.min(3, candidates.length)} LOCKED`, 'cyan');
+    }
+  }
+
+  _stepOrdnancePayloads(dt) {
+    // 1. Solar MIRV sub-munitions
+    const mirvSpec = ORDNANCE_BY_ID.mirv;
+    for (const mb of this.mirvBombs) {
+      if (!mb.active) continue;
+      mb.timer -= dt;
+      mb.vel.y -= 20 * dt;
+      mb.pos.addScaledVector(mb.vel, dt);
+      const gy = this.surfaceAt(mb.pos.x, mb.pos.z) + 0.14;
+      const hitGround = mb.pos.y <= gy;
+      if (hitGround) mb.pos.y = gy;
+      mb.mesh.position.copy(mb.pos);
+      mb.mesh.rotation.x += dt * 12;
+      mb.mesh.rotation.y += dt * 14;
+      if (mb.timer <= 0 || hitGround) {
+        mb.active = false;
+        mb.mesh.visible = false;
+        this._burst(mb.pos, this._c.setHex(0xff8a3d), 14);
+        this.sound.play('grenadeBlast', { at: mb.pos, ref: 24, gain: 0.62, pitch: 1.24 });
+        this._blastArea(mb.pos, mirvSpec.childRadius, mirvSpec.childDamage, 'solar', { crackDeposits: false });
+      }
+    }
+
+    // 2. Cryo Stasis Geodesic Dome
+    const sf = this.stasisField;
+    if (sf.active) {
+      sf.ttl -= dt;
+      if (sf.ttl <= 0) {
+        sf.active = false;
+        this.stasisGroup.visible = false;
+      } else {
+        const spec = ORDNANCE_BY_ID.stasis;
+        const life = clamp(sf.ttl / sf.maxTtl, 0, 1);
+        const expand = clamp((sf.maxTtl - sf.ttl) / 0.24, 0, 1);
+        const scale = sf.radius * (0.25 + 0.75 * expand);
+        this.stasisGroup.scale.setScalar(scale);
+        this.stasisShellMat.opacity = 0.22 * Math.min(1, life * 3);
+        this.stasisWireMat.opacity = 0.56 * Math.min(1, life * 3);
+        this.stasisRingA.rotation.z += dt * 1.6;
+        this.stasisRingB.rotation.y -= dt * 2.1;
+        // Player shield restoration inside friendly Cryo Stasis Field
+        if (this.controls?.pos && this.controls.pos.distanceTo(sf.pos) <= sf.radius) {
+          this.shield = Math.min(this.shieldMax, this.shield + spec.playerShieldRate * dt);
+        }
+        // Continuous slow + chill pulse against Wardens & Raiders inside dome
+        sf.tickAcc += dt;
+        const pulse = sf.tickAcc >= 0.45;
+        if (pulse) sf.tickAcc = 0;
+        if (this.wardens?.members) {
+          for (const w of this.wardens.members) {
+            if (w.dead || w.pos.distanceTo(sf.pos) > sf.radius) continue;
+            w.cryoT = Math.max(w.cryoT || 0, 2.5);
+            if (pulse && w.charge > 0) w.charge = Math.max(0, w.charge - 0.18);
+          }
+        }
+        if (this.encounters?.foes && !this.encounters._sheltered) {
+          for (const f of this.encounters.foes) {
+            if (f.dead || f.pos.distanceTo(sf.pos) > sf.radius) continue;
+            f.cryoT = Math.max(f.cryoT || 0, 2.5);
+            if (f.vel) f.vel.multiplyScalar(1 - clamp(dt * 3.5, 0, 0.45));
+            if (pulse) this.encounters.damage?.(f, 8, { element: 'cryo' });
+          }
+        }
+      }
+    }
+
+    // 3. Void Seeker Swarm homing micro-drones
+    const seekerSpec = ORDNANCE_BY_ID.seeker;
+    for (const sk of this.seekers) {
+      if (!sk.active) continue;
+      sk.ttl -= dt;
+      // Validate or re-acquire living target
+      const alive = sk.target && (sk.targetKind === 'patrol' ? sk.target.alive : !sk.target.dead);
+      if (!alive) sk.target = null;
+      if (sk.target?.pos) {
+        this._v.subVectors(sk.target.pos, sk.pos);
+        const dist = this._v.length();
+        if (dist > 0.01) {
+          this._v.divideScalar(dist).multiplyScalar(32);
+          sk.vel.lerp(this._v, clamp(dt * 6.5, 0, 1));
+        }
+        if (dist <= 2.0) sk.ttl = 0;
+      } else {
+        sk.vel.y -= 3.5 * dt;
+      }
+      sk.pos.addScaledVector(sk.vel, dt);
+      const gy = this.surfaceAt(sk.pos.x, sk.pos.z) + 0.25;
+      if (sk.pos.y <= gy) {
+        sk.pos.y = gy;
+        sk.ttl = 0;
+      }
+      sk.mesh.position.copy(sk.pos);
+      if (sk.vel.lengthSq() > 0.01) {
+        this._w.copy(sk.pos).add(sk.vel);
+        sk.mesh.lookAt(this._w);
+      }
+      if (sk.ttl <= 0) {
+        sk.active = false;
+        sk.mesh.visible = false;
+        this._burst(sk.pos, this._c.setHex(0xd49bff), 16);
+        this.sound.play('seekerImpact', { at: sk.pos, ref: 26, gain: 0.8 });
+        if (sk.target?.boss && this.wardens?.destabilizeAegis) {
+          this.wardens.destabilizeAegis(sk.target, 3.8);
+        }
+        this._blastArea(sk.pos, 5.5, seekerSpec.droneDamage, 'void', { label: 'VOID SEEKER', crackDeposits: false });
+      }
+    }
+  }
+
   _stepGrenade(dt) {
     if (this.grenadeCool > 0) this.grenadeCool = Math.max(0, this.grenadeCool - dt);
+    this._stepOrdnancePayloads(dt);
     const gs = this.grenadeState;
     if (!gs.active) return;
     gs.timer -= dt;
@@ -679,7 +972,9 @@ export class Gear {
     const gy = this.surfaceAt(gs.pos.x, gs.pos.z) + 0.18;
     if (gs.pos.y <= gy) {
       gs.pos.y = gy;
-      if (!gs.bounced) {
+      if (gs.ordnanceId === 'stasis') {
+        gs.timer = 0;
+      } else if (!gs.bounced) {
         gs.bounced = true;
         gs.vel.y = Math.abs(gs.vel.y) * 0.42;
         gs.vel.x *= 0.62;
@@ -1536,16 +1831,22 @@ export class Gear {
       ttl: this.phaseRifts.activeRun?.ttl ?? 0,
       resonance: this.phaseRifts.resonanceT,
     } : null;
+    const ordSpec = this.activeOrdnance;
+    const ordEl = ordSpec.element === 'frame' ? (this.frame?.element || 'solar') : ordSpec.element;
+    const ordName = ordSpec.id === 'frag' ? `${ordEl.toUpperCase()} FRAG` : ordSpec.shortName;
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
       canVent, vent: ventHud, overclock: this._overclockT > 0 ? this._overclockT / (this._overclockMax || 3.5) : 0,
       overclockSec: this._overclockT,
       overclockPct: Math.round((this.overclockMul - 1) * 100) || 40,
       grenadeReady: this.grenadeCool <= 0,
-      grenadePct: clamp(1 - this.grenadeCool / 7, 0, 1),
-      grenadeElement: this.frame?.element || 'solar',
+      grenadePct: clamp(1 - this.grenadeCool / (this.grenadeCoolMax || 7), 0, 1),
+      grenadeElement: ordEl,
+      grenadeName: ordName,
+      ordnanceId: ordSpec.id,
       actionSkill,
       phaseRift,
+      skyRail: this.skyRails?.status?.() ?? null,
       visor: adsOn || visorActive, lanceReady: adsOn && this.tool === 'blaster' && !this.jammed && this._lanceCool <= 0,
       recoil: clamp(this._flashTime / 0.13, 0, 1),
       lanceCharge,
@@ -2881,8 +3182,13 @@ export class Gear {
     this._meleeCool = 0;
     this._meleeParry = false;
     this.grenadeCool = 0;
+    this.grenadeCoolMax = 7.0;
     this.grenadeState.active = false;
     this.grenadeMesh.visible = false;
+    for (const mb of this.mirvBombs) { mb.active = false; mb.mesh.visible = false; }
+    this.stasisField.active = false;
+    this.stasisGroup.visible = false;
+    for (const sk of this.seekers) { sk.active = false; sk.target = null; sk.mesh.visible = false; }
     this._wasAds = false;
     this._cool = this._kick = this._flashTime = this._shatterTime = 0;
     this.ripple.visible = false;

@@ -52,7 +52,7 @@ export function pilotStats(pack, skills = pack.codex.skills) {
     [pack.has('blaster') ? frame.name + ' damage' : 'Rook · preview']: frame.pellets > 1 ? hit + ' × ' + frame.pellets : hit,
     'Dash refill': number(dashRecharge) + ' s',
     'Jetpack burn': number(jetBurn) + ' s',
-    'Scan speed': percent(sk.visorSpeedMul),
+    'Scan speed': percent(sk.visorSpeedMul * (cw.visorSpeedMul || 1)),
     'Mining rate': number(beamRate) + '/s',
     'Resource yield': percent(sk.yieldMul),
     'Run speed': percent(sk.speedMul * cw.speedMul),
@@ -233,7 +233,7 @@ export function renderPilot(ui, pack, prog) {
     switcher.setAttribute('aria-expanded', String(view === 'stats'));
     if (cyberSwitcher) {
       const n = equippedCyberwareIds(codex).length;
-      cyberSwitcher.textContent = view === 'cyber' ? 'Skill tree' : (n ? `Cyberware (${n}/3)` : 'Cyberware');
+      cyberSwitcher.textContent = view === 'cyber' ? 'Skill tree' : (n ? `Cyberware (${n}/${CYBERWARE_SLOTS.length})` : 'Cyberware');
       cyberSwitcher.setAttribute('aria-expanded', String(view === 'cyber'));
     }
     if (view === 'stats') sheet.innerHTML = statSheet(pack, stats, prog);

@@ -1013,12 +1013,77 @@ export const PHASE_RIFT_SITES = Object.freeze([
   },
 ]);
 
+// --- Borderlands 4 / Split-Fiction-inspired Harmonic Sky-Rail Lines on Serath ---
+export const SKY_RAIL_LINES = Object.freeze([
+  {
+    id: 'rail-grove',
+    name: 'Emerald Grove Sky-Rail',
+    shortName: 'EMERALD GROVE LINE',
+    route: 'Kestrel Apron ↔ Fungal Grove ↔ Observatory',
+    color: '#7fffe0',
+    hex: 0x7fffe0,
+    accentHex: 0x8ef4ff,
+    anchors: [
+      [-36, -42, 6.2],
+      [-68, -74, 11.5],
+      [-106, -90, 12.8],
+      [-132, -26, 10.5],
+      [-142, 34, 6.4],
+    ],
+  },
+  {
+    id: 'rail-albatross',
+    name: 'Albatross Salvage Sky-Rail',
+    shortName: 'ALBATROSS LINE',
+    route: 'Kestrel Ridge ↔ Albatross Wreck ↔ Monolith Approach',
+    color: '#ffd266',
+    hex: 0xffd266,
+    accentHex: 0xff8a4c,
+    anchors: [
+      [38, -32, 6.2],
+      [74, -76, 10.8],
+      [102, -106, 12.2],
+      [86, -158, 11.4],
+      [96, -216, 6.6],
+    ],
+  },
+  {
+    id: 'rail-canyon',
+    name: 'Choir Canyon Sky-Rail',
+    shortName: 'CHOIR CANYON LINE',
+    route: 'Fungal Rim ↔ Resonant Arches ↔ Monolith Vista',
+    color: '#d49bff',
+    hex: 0xd49bff,
+    accentHex: 0x7ef6ff,
+    anchors: [
+      [-86, -132, 6.4],
+      [-58, -172, 12.0],
+      [-16, -188, 12.8],
+      [42, -176, 11.8],
+      [94, -226, 6.6],
+    ],
+  },
+]);
+
+export const SKY_RAIL_PYLON_EXCLUSIONS = SKY_RAIL_LINES.flatMap((line) =>
+  line.anchors.map(([x, z], idx) => ({
+    name: `${line.id}-p${idx}`,
+    x,
+    z,
+    r: 2.2,
+    mesa: 14,
+    scatter: 0,
+    sage: 8,
+  })),
+);
+
 // Exclusions keep mesas and sage clear without shifting saved crystal indices (scatter: 0).
 export const FRONTIER_EXCLUSIONS = [
   ...GEYSER_SITES.map((g) => ({ name: g.id, x: g.x, z: g.z, r: 3.2, mesa: 18, scatter: 0, sage: 10 })),
   { name: MONOLITH_SITE.id, x: MONOLITH_SITE.x, z: MONOLITH_SITE.z, r: MONOLITH_SITE.r, mesa: 24, scatter: 0, sage: 16 },
   { name: OBSERVATORY_SITE.id, x: OBSERVATORY_SITE.x, z: OBSERVATORY_SITE.z, r: OBSERVATORY_SITE.r, mesa: 26, scatter: 0, sage: 18 },
   ...PHASE_RIFT_SITES.map((p) => ({ name: p.id, x: p.x, z: p.z, r: p.r, mesa: 18, scatter: 0, sage: 12 })),
+  ...SKY_RAIL_PYLON_EXCLUSIONS,
 ];
 
 // --- Surface biome site coordinates (used by src/biomes.js and core HUD/waypoints) ---

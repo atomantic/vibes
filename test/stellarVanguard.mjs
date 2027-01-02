@@ -206,8 +206,8 @@ function makeControls(pos = new THREE.Vector3(0, 0, 0)) {
   const codex = new Codex({ listen: false });
   const xpBefore = computePilotProgress(codex).xp;
   const pedestal = new TrophyPedestal(new THREE.Scene(), { mats: makeMats() });
-  assert.equal(TROPHY_SPECS.length, 8, '8 Expedition Relics including Astral Spire');
-  assert.equal(pedestal.slots.length, 8);
+  assert.equal(TROPHY_SPECS.length, 9, '9 Expedition Relics including Astral Spire & Rail Crest');
+  assert.equal(pedestal.slots.length, 9);
   assert.equal(pedestal.slots.find((s) => s.id === 'anomaly').unlocked, false);
 
   assert.equal(codex.recordAnomaly('vespera-prime'), true);
@@ -236,8 +236,8 @@ function makeControls(pos = new THREE.Vector3(0, 0, 0)) {
   store.clear();
   const codex = new Codex({ listen: false });
   const pack = new Pack(codex);
-  assert.equal(CYBERWARE_SLOTS.length, 3);
-  assert.equal(CYBERWARE_IMPLANTS.length, 6);
+  assert.equal(CYBERWARE_SLOTS.length, 4);
+  assert.equal(CYBERWARE_IMPLANTS.length, 8);
   assert.equal(craftCyberwareBlocked(pack, 'kerenzikov'), 'cost');
 
   pack.add('ferrite', 100);
@@ -380,7 +380,7 @@ function makeControls(pos = new THREE.Vector3(0, 0, 0)) {
   pack.add('beryl', 80);
   pack.add('sungold', 80);
   pack.add('core', 6);
-  assert.equal(SHIP_MODS.length, 8);
+  assert.equal(SHIP_MODS.length, 10);
   assert.equal(craftShipMod(pack, 'rail_capacitor'), true);
   assert.equal(craftShipMod(pack, 'tractor_magnet'), true);
   toggleShipMod(pack, 'rail_capacitor', { equip: true });

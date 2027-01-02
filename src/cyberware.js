@@ -1,12 +1,13 @@
 // Cyberpunk 2077-inspired Exo-Suit Cyberware Implant Bay.
-// Three anatomical slots (Neural Cortex, Subdermal Weave, Leg Actuators),
-// two distinct craftable/swappable implants per slot = 6 implants.
+// Four anatomical slots (Neural Cortex, Subdermal Weave, Leg Actuators, Tactical Optics),
+// two distinct craftable/swappable implants per slot = 8 implants.
 // Pure data + Codex/Pack transaction helpers so unit tests and UI share one spec.
 
 export const CYBERWARE_SLOTS = [
   { id: 'neural', name: 'Neural Cortex', accent: '#7ef6ff', desc: 'Reflex dilation & Breach cyberdeck processing.' },
   { id: 'subdermal', name: 'Subdermal Weave', accent: '#d49bff', desc: 'Optical phase-cloaking & reactive shock defense.' },
   { id: 'legs', name: 'Leg Actuators', accent: '#ffd266', desc: 'Thruster double-jump & kinetic ground-slam tendons.' },
+  { id: 'optics', name: 'Tactical Optics', accent: '#7fffe0', desc: 'Kiroshi biometric scan overdrive & smart-link ballistics.' },
 ];
 
 export const CYBERWARE_SLOT_IDS = CYBERWARE_SLOTS.map((s) => s.id);
@@ -72,6 +73,26 @@ export const CYBERWARE_IMPLANTS = [
     cost: { ferrite: 30, quartz: 30, sungold: 15 },
     mods: { speedMul: 1.16, slideMul: 1.28, slamMul: 1.35 },
   },
+  {
+    id: 'kiroshi_oracle',
+    slot: 'optics',
+    name: 'Kiroshi Oracle Optics',
+    short: '+40% Visor Speed · +30% Tagged Crit',
+    perk: 'Accelerates Analysis Visor biometric locks by 40%, adds +30% weakpoint critical damage against Visor-tagged foes, and auto-tags hostiles within 42 m on radar pulses.',
+    color: '#7fffe0',
+    cost: { quartz: 30, beryl: 25, core: 1 },
+    mods: { visorSpeedMul: 1.4, taggedCritBonus: 0.3, autoTagRadius: 42 },
+  },
+  {
+    id: 'smart_link',
+    slot: 'optics',
+    name: 'Smart-Link Ballistic Optics',
+    short: '-28% Ordnance CD · +12 RAM on Crit',
+    perk: 'Links Exo-Suit optics directly to Tactical Ordnance bays, cutting ordnance recharge by 28% and siphoning +12 Breach RAM on every weakpoint critical hit.',
+    color: '#ffcb47',
+    cost: { sungold: 30, ferrite: 25, core: 1 },
+    mods: { ordnanceCdMul: 0.72, critRamRefund: 12 },
+  },
 ];
 
 export const CYBERWARE_BY_ID = Object.fromEntries(CYBERWARE_IMPLANTS.map((c) => [c.id, c]));
@@ -81,7 +102,7 @@ export function readCyberware(data) {
     .map((c) => c.id)
     .filter((id) => Array.isArray(data?.owned) && data.owned.includes(id));
   const ownedSet = new Set(owned);
-  const equipped = { neural: null, subdermal: null, legs: null };
+  const equipped = { neural: null, subdermal: null, legs: null, optics: null };
   if (data?.equipped && typeof data.equipped === 'object' && !Array.isArray(data.equipped)) {
     for (const slot of CYBERWARE_SLOT_IDS) {
       const id = data.equipped[slot];
@@ -126,6 +147,11 @@ export function computeCyberwareMods(codex) {
     speedMul: 1,
     slideMul: 1,
     slamMul: 1,
+    visorSpeedMul: 1,
+    taggedCritBonus: 0,
+    autoTagRadius: 0,
+    ordnanceCdMul: 1,
+    critRamRefund: 0,
   };
   for (const id of equippedCyberwareIds(codex)) {
     const m = CYBERWARE_BY_ID[id]?.mods;
@@ -146,6 +172,11 @@ export function computeCyberwareMods(codex) {
     if (m.speedMul) mods.speedMul *= m.speedMul;
     if (m.slideMul) mods.slideMul *= m.slideMul;
     if (m.slamMul) mods.slamMul *= m.slamMul;
+    if (m.visorSpeedMul) mods.visorSpeedMul *= m.visorSpeedMul;
+    if (m.taggedCritBonus) mods.taggedCritBonus += m.taggedCritBonus;
+    if (m.autoTagRadius) mods.autoTagRadius = Math.max(mods.autoTagRadius, m.autoTagRadius);
+    if (m.ordnanceCdMul) mods.ordnanceCdMul *= m.ordnanceCdMul;
+    if (m.critRamRefund) mods.critRamRefund += m.critRamRefund;
   }
   return mods;
 }
@@ -168,7 +199,7 @@ export function craftCyberware(pack, id) {
     if (!Array.isArray(codex.cyberware.owned)) codex.cyberware.owned = [];
     codex.cyberware.owned.push(id);
     if (!codex.cyberware.equipped || typeof codex.cyberware.equipped !== 'object') {
-      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null };
+      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null, optics: null };
     }
     // Auto-install into the anatomical slot if empty so newly crafted chrome pays off immediately.
     if (!codex.cyberware.equipped[spec.slot]) {
@@ -190,7 +221,7 @@ export function equipCyberware(pack, id, { install = null } = {}) {
     if (!cyberwareOwned(codex, id)) return false;
     const spec = CYBERWARE_BY_ID[id];
     if (!codex.cyberware.equipped || typeof codex.cyberware.equipped !== 'object') {
-      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null };
+      codex.cyberware.equipped = { neural: null, subdermal: null, legs: null, optics: null };
     }
     const cur = codex.cyberware.equipped[spec.slot];
     const want = install === null ? cur !== id : Boolean(install);

@@ -417,12 +417,11 @@ export class KitHud {
         const gPct = Math.round((s.grenadePct ?? 1) * 50) / 50;
         const gReady = Boolean(s.grenadeReady ?? true);
         const gEl = s.grenadeElement || 'solar';
+        const gLabel = s.grenadeName || `${gEl.toUpperCase()} FRAG`;
         set('fragPct', gPct, (v) => { if (this.grenadeFill) this.grenadeFill.style.transform = `scaleX(${v})`; });
         set('fragReady', gReady, (v) => this.grenadePill.classList.toggle('ready', v));
-        set('fragEl', gEl, (v) => {
-          this.grenadePill.dataset.element = v;
-          if (this.grenadeLabel) this.grenadeLabel.textContent = `${v.toUpperCase()} FRAG`;
-        });
+        set('fragEl', gEl, (v) => { this.grenadePill.dataset.element = v; });
+        set('fragLabel', gLabel, (v) => { if (this.grenadeLabel) this.grenadeLabel.textContent = v; });
       }
     }
     if (this.actionSkillPill) {
@@ -448,13 +447,16 @@ export class KitHud {
     }
     if (this.riftPill) {
       const rf = s.phaseRift;
-      const showRf = Boolean(s.allowed && !s.paused && rf);
+      const rail = s.skyRail;
+      const showRf = Boolean(s.allowed && !s.paused && (rail?.active || rf));
       set('rfShow', showRf, (v) => { this.riftPill.hidden = !v; });
       if (showRf) {
-        const isRes = Boolean(rf.resonance && !rf.trial);
-        const rfText = rf.trial
-          ? `PHASE RIFT · ${rf.collected}/${rf.total} · ${rf.ttl.toFixed(1)}s`
-          : `PHASE RESONANCE · ${Math.ceil(rf.resonance)}s`;
+        const isRes = Boolean(rail?.active || (rf?.resonance && !rf?.trial));
+        const rfText = rail?.active
+          ? `SKY-RAIL · ${rail.lineName} · ${rail.speed} m/s · SPACE LAUNCH`
+          : rf.trial
+            ? `PHASE RIFT · ${rf.collected}/${rf.total} · ${rf.ttl.toFixed(1)}s`
+            : `PHASE RESONANCE · ${Math.ceil(rf.resonance)}s`;
         set('rfRes', isRes, (v) => this.riftPill.classList.toggle('resonance', v));
         set('rfText', rfText, (v) => { this.riftPill.textContent = v; });
       }

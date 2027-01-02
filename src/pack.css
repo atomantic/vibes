@@ -513,3 +513,10 @@ body.pad-active #packBody .kit-tabs [aria-selected="true"]:focus { outline-color
 }
 .kit-wingman { margin: 0 0 16px; padding: 11px 13px; border: 1px solid rgba(117, 241, 219, 0.28); border-radius: var(--radius-md); background: rgba(14, 24, 34, 0.45); }
 .kit-wingman-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.kit-ordnance { margin-top: 16px; padding: 13px 15px; border: 1px solid rgba(255, 194, 102, 0.26); border-radius: var(--radius-lg); background: rgba(24, 20, 38, 0.62); }
+.kit-ord-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
+.kit-ord-card { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border-subtle); border-left: 3px solid var(--swatch); border-radius: var(--radius-md); background: var(--surface-2); }
+.kit-ord-card.fitted { border-color: var(--swatch); background: color-mix(in srgb, var(--swatch) 14%, var(--surface-2)); }
+.kit-ord-art { width: 42px; height: 42px; display: grid; place-items: center; color: var(--swatch); }
+.kit-ord-art .kit-ordnance-art { width: 40px; height: 38px; }
+.kit-ord-card h5 small { color: var(--muted); font: 600 10px var(--font-mono); margin-left: 4px; }
