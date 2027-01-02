@@ -3193,6 +3193,30 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
           verify: () => (ctx.frontier.observatoryAwake && codex.logs.has('observatory') && codex.milestones.has('observatory')) || 'Sunken Observatory astrolabe did not sync',
         });
       }
+      if (ctx.phaseRifts?.rifts?.length) {
+        for (let ri = 0; ri < ctx.phaseRifts.rifts.length; ri++) {
+          const rf = ctx.phaseRifts.rifts[ri];
+          const standX = rf.x - Math.sin(rf.yaw) * 6.5;
+          const standZ = rf.z + Math.cos(rf.yaw) * 6.5;
+          const standY = ctx.groundHeight ? ctx.groundHeight(standX, standZ) : 0;
+          controls.teleport(new THREE.Vector3(standX, standY, standZ), Math.atan2(standX - rf.x, standZ - rf.z), 0.14);
+          simStep(0.05);
+          await interactWith(`phaseRift-${rf.id}`, {
+            verify: () => ctx.phaseRifts.trialActive || `Phase Rift ${rf.id} did not ignite`,
+          });
+          if (ri === 0 && ctx.phaseRifts.activeRun) {
+            for (const sh of ctx.phaseRifts.activeRun.shards) {
+              controls.pos.copy(sh.pos);
+              simStep(0.05);
+            }
+            record('World: Solar Phase Rift 5-shard trial harmonizes and logs milestone',
+              codex.phaseRifts.has(rf.id) && codex.milestones.has('phaseRift'),
+              `harmonized=${codex.phaseRifts.has(rf.id)}`);
+          } else {
+            ctx.phaseRifts.cancelTrial();
+          }
+        }
+      }
       if (ctx.biomes?.wreckSalvagePos) {
         const wreck = ctx.biomes.wreck;
         const approach = (x, z, pitch) => {
@@ -4582,6 +4606,7 @@ export async function runSpeedrun(ctx, { fast = true, overlay = false, shard = '
         'drone-vesk', 'orb-camp',
         ...SURFACE_LANDMARKS.map((row) => row.visit.interact.id),
         'obsidianMonolith', 'sunkenObservatory', 'wreckSalvage',
+        'phaseRift-rift-solar', 'phaseRift-rift-cryo', 'phaseRift-rift-void',
       ],
       campaign: [
         'orb-concourse', 'drone-gull', 'coffeeStation', 'foodPrinter', 'wardroomArcade',

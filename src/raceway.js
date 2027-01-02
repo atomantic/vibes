@@ -783,6 +783,20 @@ const KITS = {
       b.box(.5, 1.4, w * 1.4, m.crystal, x, top - .9, z - .6, { ink: false });
     });
   },
+  // Polarity: paired split-monolith phase pylons with alternating gold Solar
+  // and amethyst Void prism crowns leaning inward toward the lane.
+  rifts(b, r, m) {
+    mastField(b, r, m, {
+      top: [-4, 52], w: [2.0, 3.4], streak: SWAY,
+      floor: { n: 150, piece: drip(b, r, m, { w: [.45, 1.0], tip: [1.5, 4.0], dot: [.6, .32] }) },
+    }, (x, z, top, w, i) => {
+      const side = Math.sign(x) || 1;
+      const mat = i % 2 === 0 ? m.cap : m.crystal;
+      b.box(w * 1.15, w * 2.2, w * 1.15, m.dark, x, top - w * .9, z, { rotZ: side * .18, ink: false });
+      b.box(w * 1.9, .58, w * .58, mat, x - side * w * .45, top + .4, z, { rotZ: side * -.36, ink: false });
+      b.cyl(.18, .9, w * 1.8, 6, mat, x - side * w * .22, top + 1.8, z, { ink: false });
+    });
+  },
   // Glide: low-hung cloud rafts with hanging lantern pods over a pale mist
   // floor — the kite's own float made visible, distinct from islands' rocky
   // masses and mirror's polished slabs, and calm rather than windowed.

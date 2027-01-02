@@ -199,6 +199,13 @@ const TWIST_UI = {
   slipstream: { startCue: 'slipstream', cues: { perfect: cue('WAKE', 'slipstream') },
     gauge: { icon: '»', label: 'SLIPSTREAM', bg: '#081426cc', accent: '#7ef6ff', labelColor: '#ddf4ff', transition: SMOOTH,
       update: rideGauge() } },
+  polarity: { startCue: 'polarity', cues: { clear: cue('FLIP', 'polarity'), perfect: cue('PHASE', 'polarity') },
+    gauge: { icon: '◈', label: 'POLARITY', bg: '#1a0c2ecc', accent: '#ffcf66', labelColor: '#f4e0ff', transition: SMOOTH,
+      update: (r, icon, value, cache) => {
+        const solar = r.next % 2 === 0;
+        setGaugeText(value, solar ? 'SOLAR →' : '← VOID', cache);
+        setGaugeTransform(icon, `rotate(${solar ? 45 : -45}deg)`, cache);
+      } } },
 };
 
 export class SkyRun {
@@ -2110,6 +2117,23 @@ const SILHOUETTES = {
       fill(i % 2 ? pal.streak : pal.crystal, () => ctx.rect(x, y, 6, 1.4));
     }
   },
+  rifts(c) {
+    const { ctx, r, pal, w, h, ground, fill } = c;
+    drawMastRow(c, 10, [.12, .46], [10, 20], (x, top, s, i) => {
+      const col = i % 2 === 0 ? pal.cap : pal.crystal;
+      fill(col, () => {
+        ctx.moveTo(x, top - 5.2);
+        ctx.lineTo(x + s * .26, top);
+        ctx.lineTo(x, top + 4.4);
+        ctx.lineTo(x - s * .26, top);
+        ctx.closePath();
+      });
+    });
+    for (let i = 0; i < 18; i++) {
+      const x = r.range(0, w), y = ground + r.range(2, h - ground - 2);
+      fill(i % 2 ? pal.cap : pal.crystal, () => ctx.arc(x, y, 1.4, 0, tau));
+    }
+  },
   springs(c) {
     const { ctx, r, pal, w, h, ground, fill } = c;
     // A tight coil wrapped around each mast — a helix of thick bands —
@@ -2626,6 +2650,21 @@ const TRACES = {
       ctx.moveTo(px - 3.8, py + 2.2);
       ctx.lineTo(px, py - 2.4);
       ctx.lineTo(px + 3.8, py + 2.2);
+      ctx.stroke();
+    }
+  },
+  polarity({ ctx, pal, pts }) {
+    ctx.lineWidth = 1.4;
+    for (let i = 1; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const solar = i % 2 === 1;
+      ctx.strokeStyle = hex(solar ? pal.cap : pal.crystal) + '88';
+      ctx.beginPath();
+      ctx.moveTo(px - 3.5, py);
+      ctx.lineTo(px + 3.5, py);
+      ctx.moveTo(solar ? px + 1.5 : px - 1.5, py - 2.2);
+      ctx.lineTo(solar ? px + 3.8 : px - 3.8, py);
+      ctx.lineTo(solar ? px + 1.5 : px - 1.5, py + 2.2);
       ctx.stroke();
     }
   },

@@ -110,6 +110,9 @@ export const TWISTS = {
   slipstream: { name: 'Slipstream', kit: 'slipstreams', weight: .35, group: 'wind',
     tip: 'Hold the ring centerline for speed and boost.',
     blurb: 'Hold the wake — flying tight to the upcoming ring\'s centerline builds a high-speed slipstream that accelerates the kite and trickles boost fuel; drifting wide drops you into slow air.' },
+  polarity: { name: 'Polarity', kit: 'rifts', weight: .35, group: 'wind',
+    tip: 'Lateral shear flips Solar/Void at every gate.',
+    blurb: 'The phase lane alternates — Solar gates pull starboard and Void gates pull port, snapping the lateral shear cleanly at every crossing. Anticipate the flip or barrel-roll through it.' },
 };
 export const twistOf = course => TWISTS[course.twist] ?? TWISTS.classic;
 
@@ -1918,6 +1921,16 @@ export const COURSES = [
     [0,0],
   ],
   look: { tint: 'hue-rotate(196deg) saturate(1.12) brightness(.84) contrast(1.1)', fog: 0x101e36, canyon: { rock: 0x162038, cap: 0x7ad4ff, dark: 0x090d1a, light: 0xddf4ff, crystal: 0x7ef6ff, water: 0x0d172c, streak: 0xffe49a } } },
+  // Prism Rift: a Split-Polarity expert canyon sprint at 84 m/s with tight
+  // 6.9 m rings — Solar and Void lateral shear flips sharply on every gate.
+  { name: 'Prism Rift', twist: 'polarity', speed: 84, radius: 6.9, spacing: 100, medals: targets(16.8, 20.5, 24.4), points: [
+    [0,0],
+    [-5.8,2.2], [5.4,3.8], [-6.4,1.0], [6.6,-2.2], [-5.2,-3.8], [5.8,-1.4],
+    [-7.2,2.4], [7.4,4.0], [-6.0,1.6], [6.2,-2.4], [-7.6,-3.6], [6.8,-0.8],
+    [-5.4,2.8], [5.6,3.4], [-6.2,-1.2], [5.2,-3.0], [-4.2,1.6], [3.4,2.2],
+    [0,0],
+  ],
+  look: { tint: 'hue-rotate(278deg) saturate(1.18) brightness(.86) contrast(1.12)', fog: 0x221036, canyon: { rock: 0x24163c, cap: 0xffcf66, dark: 0x0e081c, light: 0xf4e0ff, crystal: 0xd49bff, water: 0x170c2b, streak: 0xffcf66 } } },
 ];
 
 // Slipstream: hugging the upcoming gate's centerline builds a wake (0..1) that
@@ -1925,6 +1938,12 @@ export const COURSES = [
 // it back down into slightly slower air.
 export const SLIPSTREAM = { band: 4.5, floor: .94, peak: 1.30, rise: 1.7, fall: 2.1, trickle: .08 };
 export const slipstreamAt = (s) => SLIPSTREAM.floor + (SLIPSTREAM.peak - SLIPSTREAM.floor) * clamp(s, 0, 1);
+
+// Polarity: alternating Solar (+X) and Void (-X) lateral phase shear that snaps
+// direction every time the kite crosses a gate — distinct from Gale (smooth
+// spatial sinusoid) and Beat (clock-based gust).
+export const POLARITY = { shear: 7.4 };
+export const polarityAt = (gateIndex) => ({ x: (gateIndex % 2 === 0 ? 1 : -1) * POLARITY.shear, y: 0 });
 
 // One palette per course, read from each course's own `look`, so a palette can
 // never slide onto a neighbouring course when courses are reordered.
@@ -2104,6 +2123,10 @@ const TWIST_BEHAVIOR = {
     },
     ride: f => slipstreamAt(f.slip),
     onMiss(f) { f.slip = 0; },
+  },
+  // Polarity: gate-indexed alternating Solar (+X) / Void (-X) lateral phase shear.
+  polarity: {
+    wind: f => polarityAt(f.next),
   },
 };
 const NOOP_MOD = {};

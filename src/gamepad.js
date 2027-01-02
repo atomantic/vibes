@@ -473,6 +473,14 @@ export class GamepadInput {
         map[12] = this.profile !== 'playstation' && down[6] && this._prev[6] ? 'KeyY' : 'KeyB';
       }
 
+      // Simultaneous L1 + R1 (LB + RB) outdoors or in space flight unleashes
+      // the Exo-Suit Action Skill (on foot) or Starship Harmonic EMP Nova (orbit).
+      if (!this.buildActive?.() && !adsHeld && down[4] && down[5] && (pressed(4) || pressed(5))
+        && ((c.mode === 'walk' && exoOut) || (c.mode === 'fly' && this.shuttleAirborne?.()))) {
+        this._key('keydown', 'Digit7');
+        this._key('keyup', 'Digit7');
+      }
+
       // Never turn an already-held button into a new action when changing
       // modes. Shared keys stay down until the last owning button lets go.
       const before = new Set(this._held.values());

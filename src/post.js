@@ -48,6 +48,7 @@ export class ToonPost {
       uWarp: { value: 0 }, // hyper-warp volumetric star-streak tunnel & prism burst (0..1)
       uOverclock: { value: 0 }, // electrified golden-cyan overclock perimeter pulse (0..1)
       uReflex: { value: 0 }, // Cyberpunk-style Perfect Dash reflex time-dilation optics (0..1)
+      uPhase: { value: 0 }, // Split-Fiction Phase Rift / Wormhole prismatic edge refraction (0..1)
       uVisor: { value: 0 }, // tactical analysis visor tint & scanlines (0..1)
       uFlash: { value: 0 }, // lightning / slam / lance screen flash (0..1)
       uDamage: { value: 0 }, // shield impact crimson chromatic edge pulse (0..1)
@@ -74,7 +75,7 @@ export class ToonPost {
         uniform sampler2D tBloom;
         uniform float uBloom, uVignette;
         uniform float uNear, uFar, uNormalFar, uOutline, uThickness, uExposure, uGrain, uTime, uFade;
-        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uVisor, uFlash, uDamage, uFilter, uAtmo;
+        uniform float uSpeedFx, uWarp, uOverclock, uReflex, uPhase, uVisor, uFlash, uDamage, uFilter, uAtmo;
         uniform vec3 uInk, uFadeColor, uWake, uAtmoColor;
         uniform vec4 uSweep;
         uniform mat4 uRays;
@@ -99,7 +100,7 @@ export class ToonPost {
         void main() {
           vec2 center = vUv - 0.5;
           float rad = length(center);
-          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052) * smoothstep(0.14, 0.72, rad);
+          float chromaAmt = (uSpeedFx * 0.0042 + uWarp * 0.0115 + uDamage * 0.0085 + uReflex * 0.0052 + uPhase * 0.0058) * smoothstep(0.14, 0.72, rad);
           vec3 col;
           if (chromaAmt > 0.0001) {
             vec2 dir = rad > 1e-4 ? center / rad : vec2(0.0);
@@ -220,6 +221,16 @@ export class ToonPost {
             float lumR = dot(col, vec3(0.299, 0.587, 0.114));
             vec3 crisp = mix(vec3(lumR), col, 1.18) * vec3(0.95, 1.02, 1.08);
             col = mix(col, crisp + reflexTint * 0.18 * ripple, reflexRim * uReflex * 0.75);
+          }
+          if (uPhase > 0.01) {
+            // Split-Fiction prismatic dual-polarity refraction & harmonic aurora edge glow
+            float angP = atan(center.y, center.x);
+            float phaseRim = smoothstep(0.24, 0.78, rad);
+            float waveP = 0.5 + 0.5 * sin(angP * 4.0 + uTime * 3.8 - rad * 10.0);
+            vec3 solarCol = vec3(1.0, 0.80, 0.42);
+            vec3 voidCol = vec3(0.76, 0.52, 1.0);
+            vec3 phaseTint = mix(voidCol, solarCol, waveP);
+            col = mix(col, col * vec3(0.96, 0.94, 1.06) + phaseTint * 0.22, phaseRim * uPhase * 0.62);
           }
           if (uVisor > 0.01) {
             // Tactical Analysis Visor optical scanlines & cyan-teal edge tint

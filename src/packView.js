@@ -4,7 +4,10 @@ import {
   FRAMES, MOD_CHIPS, MOD_BY_ID, frameRecovered, frameUnlocked, equippedFrame, equipFrame,
   frameStats, modOwned, equippedMod, craftModBlocked, craftMod, fitMod,
 } from './armory.js';
-import { TECH_RECIPES, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode } from './worldData.js';
+import {
+  TECH_RECIPES, WINGMAN_MODES, WINGMAN_MODE_IDS, normalizeWingmanMode,
+  ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill,
+} from './worldData.js';
 import { bindTabs, keepFocus } from './focusTrap.js';
 import { nearestInDirection } from './focusNav.js';
 import { GEAR, ITEMS, STACK, UPGRADES, REFINERY } from './inventory.js';
@@ -354,7 +357,20 @@ function recipes(pack, tab, deployCtx = null, deploying = null) {
       <div class="kit-wingman-row" role="group" aria-label="Wingman protocol">${btns}</div>
     </section>`;
   })() : '';
-  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
+  const actionSkillStrip = tab === 'tech' ? (() => {
+    const activeId = normalizeActionSkill(pack?.codex?.actionSkill);
+    const activeSpec = ACTION_SKILLS[activeId];
+    const btns = ACTION_SKILL_IDS.map((id) => {
+      const s = ACTION_SKILLS[id];
+      const on = id === activeId;
+      return `<button type="button" class="kit-action${on ? '' : ' kit-outline'}" data-action-skill="${id}" aria-pressed="${on}" title="${s.short}">${s.shortName}</button>`;
+    }).join('');
+    return `<section class="kit-wingman" aria-label="Exo-Suit Action Skill">
+      <div class="kit-mods-head"><h4>Exo-Suit Action Skill (7 / T)</h4><small style="--swatch:${activeSpec.color}">${activeSpec.short}</small></div>
+      <div class="kit-wingman-row" role="group" aria-label="Exo-Suit action skill">${btns}</div>
+    </section>`;
+  })() : '';
+  return `<h3>${heading}${counter}</h3><p class="kit-hint">${detail}</p>${openBuild}${wingmanStrip}${actionSkillStrip}<div class="kit-recipes">${Object.keys(catalog).map((id) => recipe(pack, kind, id, deployCtx, deploying)).join('')}</div>${roster}`;
 }
 
 export function packPage(pack, tab, selected, state = {}) {
@@ -556,6 +572,13 @@ export class PackView {
       on.wingmanMode?.(d.wingmanMode);
       this.draw();
       body.querySelector(`[data-wingman-mode="${d.wingmanMode}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    if (d.actionSkill) {
+      pack?.codex?.setActionSkill?.(d.actionSkill);
+      on.actionSkillSelect?.(d.actionSkill);
+      this.draw();
+      body.querySelector(`[data-action-skill="${d.actionSkill}"]`)?.focus({ preventScroll: true });
       return;
     }
     if (d.packTab || d.open) {

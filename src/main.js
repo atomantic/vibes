@@ -31,7 +31,8 @@ let Pack, GEAR, TOOLS, UPGRADES, ITEMS, CACHES, LOCKERS, VAULTS, PlayerRig, SUIT
 let unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID;
 let FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE;
 let ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES;
-let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD;
+let SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD;
+let ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier;
 let LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads;
 let Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup;
 let MissionManager, CHAPTERS, buildTitleSummary;
@@ -196,10 +197,10 @@ const compiledRealms = new Set();
 let bootCompiled = false;
 let dynamicShadowCasters;
 let nurseryHinted = false;
-let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
+let pack, deposits, wardens, gear, playerRig, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, bountyBoard, biomes, baseBuild, galaxyMap, exoFx, frontier, weather, worldEvents, trophies, kitHud;
 let roverTurretCool = 0, roverRamCool = 0;
 let duskMix = 0; // the Leviathan brings the dusk with her: 0 the player's sun, 1 hers
-let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0;
+let shake = 0, screenFlash = 0, damagePulse = 0, speedFx = 0, visorFx = 0, warpFx = 0, overclockFx = 0, reflexFx = 0, phaseFx = 0, empPhasePulse = 0;
 let reflexT = 0, hitstopT = 0, slideRamCool = 0, baseStormSurgeT = 0;
 let encounterHudEl = null, lastSquallBody = false, lastStormBody = false, lastWarpingBody = false;
 const triggerHitstop = (dur = 0.038) => {
@@ -1243,12 +1244,80 @@ function triggerVisorBreach(target = visorScanner?.target) {
       } else {
         ui.showStyle('SHORT CIRCUIT', ev.reaction ? `${ev.reaction.toUpperCase()} CHAIN` : 'ARC DISRUPT', 'cyan');
       }
+      actionSkills?.addCharge(14);
+      bountyBoard?.record('breach', 1);
     },
   });
   if (!res.ok && res.reason === 'low-ram') {
     ui.flash(`Suit RAM low (${Math.floor(res.ram)}/${res.need} needed for ${res.proto.name})`);
   }
   return Boolean(res.ok);
+}
+
+function triggerActionSkill() {
+  if (!actionSkills || !controls || controls.mode !== 'walk' || !inOpen() || fade) return false;
+  const aim = new THREE.Vector3();
+  camera.getWorldDirection(aim);
+  const res = actionSkills.activate({
+    playerPos: controls.pos,
+    aimDir: aim,
+    ground: (x, z) => outside?.field?.height(x, z) ?? groundHeight(x, z),
+    gear,
+    controls,
+    wardens,
+    encounters,
+    worldEvents,
+    visorScanner,
+    breachDeck,
+    fx: gear?.fx,
+    sound,
+    pack,
+    onGain: (it, q) => kitHud?.gain?.(it, q),
+    onEvent: (ev) => {
+      triggerHitstop(0.045);
+      screenFlash = Math.max(screenFlash, 0.42);
+      shake = Math.max(shake, 0.24);
+      empPhasePulse = Math.max(empPhasePulse, 0.85);
+      gamepad?.rumble(0.75, 0.9, 240);
+      if (ev.skill.id === 'supernova') {
+        const parts = [ev.hits > 0 && `${ev.hits} HIT`, ev.aegisBroken && 'AEGIS BROKEN', ev.restored > 0 && `+${ev.restored} SHIELD`].filter(Boolean);
+        ui.showStyle('SOLAR SUPERNOVA', parts.join(' · ') || 'SOLAR SURGE', 'amber');
+      } else if (ev.skill.id === 'sandevistan') {
+        ui.showStyle('CHRONO OVERDRIVE', 'TIME DILATION · ZERO HEAT · +50% CRIT', 'cyan');
+      } else {
+        ui.showStyle('CHOIR SINGULARITY', 'GRAVITON WELL · +45 RAM', 'cyan');
+      }
+      bountyBoard?.record('actionSkill', 1);
+      refreshProgress();
+    },
+  });
+  if (!res.ok && res.reason === 'charging') {
+    ui.flash(`${actionSkills.spec.name} charging (${Math.floor(actionSkills.charge)}%)`);
+  }
+  return Boolean(res.ok);
+}
+
+function triggerShipEmp() {
+  if (!spaceMiner || !shuttle || controls?.mode !== 'fly' || shuttle.landed || fade) return false;
+  const activeCombat = deepSpace?.active ? deepSpace.combat : spaceCombat;
+  const res = spaceMiner.triggerEmp(shuttle, { combat: activeCombat, deepSpace });
+  if (!res.ok) {
+    ui.flash(`Harmonic EMP recharging (${Math.ceil(res.cooldown ?? 0)}s)`);
+    return false;
+  }
+  sound?.play('shipEmp', { gain: 0.95 });
+  screenFlash = Math.max(screenFlash, 0.45);
+  shake = Math.max(shake, 0.22);
+  empPhasePulse = Math.max(empPhasePulse, 0.95);
+  gamepad?.rumble(0.7, 0.85, 220);
+  const details = [
+    res.affected > 0 && `${res.affected} DISRUPTED`,
+    res.shieldsStripped > 0 && `−${res.shieldsStripped} SHIELD`,
+    res.boltsCleared > 0 && `${res.boltsCleared} BOLTS CLEARED`,
+    res.minesCleared > 0 && `${res.minesCleared} MINES CLEARED`,
+  ].filter(Boolean);
+  ui.showStyle('HARMONIC EMP NOVA', details.join(' · ') || 'SECTOR PULSE', 'cyan');
+  return true;
 }
 
 function triggerRadarPulse() {
@@ -1312,6 +1381,7 @@ function triggerRadarPulse() {
     const wonders = [
       { x: MONOLITH_SITE.x, y: groundHeight(MONOLITH_SITE.x, MONOLITH_SITE.z), z: MONOLITH_SITE.z, name: 'Obsidian Monolith' },
       { x: OBSERVATORY_SITE.x, y: groundHeight(OBSERVATORY_SITE.x, OBSERVATORY_SITE.z), z: OBSERVATORY_SITE.z, name: 'Sunken Observatory' },
+      ...PHASE_RIFT_SITES.map((rf) => ({ x: rf.x, y: groundHeight(rf.x, rf.z), z: rf.z, name: rf.shortName })),
       ...GEYSER_SITES.map((g) => ({ x: g.x, y: groundHeight(g.x, g.z), z: g.z, name: g.name })),
     ].map((w) => ({ ...w, dist: Math.hypot(w.x - origin.x, w.z - origin.z) })).filter((w) => w.dist <= 360).sort((a, b) => a.dist - b.dist);
     if (wonders[0]) geoTargets.push(wonders[0]);
@@ -2048,6 +2118,7 @@ const orbitalLoader = createModuleLoader(
           kitHud?.hitMark?.(true);
         } else if (ev === 'raiderDown') {
           sound?.play('raiderDown', { gain: 0.95 });
+          bountyBoard?.record('spaceKill', 1);
           gamepad?.rumble(0.8, 0.9, 260);
           shake = Math.max(shake, data?.isAce ? 0.3 : 0.22);
           screenFlash = Math.max(screenFlash, data?.isAce ? 0.65 : 0.5);
@@ -2146,6 +2217,7 @@ const orbitalLoader = createModuleLoader(
           kitHud?.hitMark?.(false);
         } else if (ev === 'asteroidCrack') {
           sound?.play('asteroidCrack', { gain: 0.95 });
+          bountyBoard?.record('asteroidCrack', 1);
           gamepad?.rumble(0.7, 0.85, 220);
           kitHud?.hitMark?.(Boolean(data?.ore));
           if (fieldSurvey.sample(data?.asteroid)) {
@@ -2327,7 +2399,7 @@ function ensureStarshipInterior({ throwOnError = false, flashOnError = true } = 
 }
 
 const exteriorBundle = () => ({
-  meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, weather, exoFx, rover, shuttle,
+  meadow, deposits, wardens, fauna, worldEvents, gear, frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx, rover, shuttle,
 });
 
 const preloadExteriorModules = createModuleFetcher(() => Promise.all([
@@ -2560,7 +2632,11 @@ const exteriorLoader = createModuleLoader(
               shake = Math.min(0.18, shake + 0.11);
               damagePulse = Math.min(1, damagePulse + 0.72);
             },
-            down: (w) => gear.wardenDown(w),
+            down: (w) => {
+              gear.wardenDown(w);
+              actionSkills?.addCharge(22);
+              bountyBoard?.record('hostileKill', 1);
+            },
             phase: (_, phase) => {
               triggerHitstop(0.045);
               ui.showStyle(phase === 2 ? 'FORKED SALVO' : 'SOLAR NOVA', phase === 2 ? 'SLIP BETWEEN BURSTS' : 'JUMP THE WAVE', 'crimson');
@@ -2619,6 +2695,8 @@ const exteriorLoader = createModuleLoader(
               );
             } else if (ev === 'complete') {
               sound?.play('asteroidCrack', { gain: 0.9 });
+              actionSkills?.addCharge(18);
+              bountyBoard?.record('worldEvent', 1);
               gamepad?.rumble(0.65, 0.8, 220);
               screenFlash = Math.max(screenFlash, 0.42);
               if (data?.event?.kind === 'pod' && data.rewards) {
@@ -2703,6 +2781,8 @@ const exteriorLoader = createModuleLoader(
               }
               refreshProgress();
             } else if (ev === 'kill') {
+              actionSkills?.addCharge(22);
+              bountyBoard?.record('hostileKill', 1);
               if (gear?.skillMods?.siphonShield) {
                 gear.shield = Math.min(gear.shieldMax, gear.shield + gear.skillMods.siphonShield);
               }
@@ -2735,6 +2815,12 @@ const exteriorLoader = createModuleLoader(
             milestone: (key) => codex.unlockMilestone(key),
             haptic: (s, w, d) => gamepad?.rumble(s, w, d),
             hitstop: (dur) => triggerHitstop(dur),
+            combatCharge: (amt) => actionSkills?.addCharge(amt),
+            reaction: () => {
+              actionSkills?.addCharge(16);
+              bountyBoard?.record('reaction', 1);
+            },
+            mined: (qty) => bountyBoard?.record('mine', qty),
             reflex: (dur) => {
               if (!reducedMotion && !speedrunActive) reflexT = Math.max(reflexT, dur || 1.15);
             },
@@ -2804,24 +2890,33 @@ const exteriorLoader = createModuleLoader(
         nextGear.visorScanner = nextVisorScanner;
         const nextBreachDeck = new BreachDeck();
         const nextWingman = new PipWingman(scene, { mode: codex.wingmanMode || 'overwatch' });
+        const nextActionSkills = new ActionSkillSystem(scene, { selected: codex.actionSkill || 'supernova' });
+        const nextPhaseRifts = new PhaseRiftSystem(scene, {
+          mats,
+          ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
+        });
+        nextGear.actionSkills = nextActionSkills;
+        nextGear.phaseRifts = nextPhaseRifts;
+        controls.obstacles.push(...nextPhaseRifts.obstacles);
         const nextWeather = new SerathWeather(scene, {
           ground: (x, z) => outside.field.height(x, z) ?? groundHeight(x, z),
         });
         const nextExoFx = new ExoFx(scene);
-        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes });
+        registerExteriorInteractables({ gear: nextGear, fauna: nextFauna, frontier: nextFrontier, biomes: nextBiomes, phaseRifts: nextPhaseRifts });
         nextMeadow.setAmount(settings.meadow * (speedrunActive ? 0.25 : isTouch ? 0.55 : 1));
         nextWeather.setMode(settings.weather);
         return {
           rover: nextRover, speeder: nextSpeeder, speederParts: nextSpeederParts, shuttle: nextShuttle, meadow: nextMeadow, deposits: nextDeposits,
           wardens: nextWardens, encounters: nextEncounters, fauna: nextFauna, worldEvents: nextWorldEvents, gear: nextGear,
           frontier: nextFrontier, biomes: nextBiomes, visorScanner: nextVisorScanner, breachDeck: nextBreachDeck, wingman: nextWingman,
+          actionSkills: nextActionSkills, phaseRifts: nextPhaseRifts,
           weather: nextWeather, exoFx: nextExoFx,
         };
       },
       publish: (staged) => {
         ({
           rover, speeder, speederParts, shuttle, meadow, deposits, wardens, encounters, fauna, worldEvents, gear,
-          frontier, biomes, visorScanner, breachDeck, wingman, weather, exoFx,
+          frontier, biomes, visorScanner, breachDeck, wingman, actionSkills, phaseRifts, weather, exoFx,
         } = staged);
       },
       sync: () => {
@@ -2840,8 +2935,9 @@ const exteriorLoader = createModuleLoader(
           if (speederParts.dustMesh) scene.remove(speederParts.dustMesh);
         }
         wingman?.dispose?.();
+        actionSkills?.dispose?.();
         rover = speeder = speederParts = shuttle = meadow = deposits = wardens = encounters = fauna = worldEvents = null;
-        gear = frontier = biomes = visorScanner = breachDeck = wingman = weather = exoFx = null;
+        gear = frontier = biomes = visorScanner = breachDeck = wingman = actionSkills = phaseRifts = weather = exoFx = null;
         exteriorLoaded = false;
       },
       onTerminalRollbackError: (terminalErr) => {
@@ -3256,7 +3352,8 @@ async function loadExpeditionModules() {
     unlockSkill, refundSkill, respecSkills, computePilotProgress, computeSkillMods, skillUnlockBlockReason, SKILL_BY_ID,
     FRAMES, KitHud, createWarmupQueue, prioritizeWarmupStages, PointLightPool, DEFAULT_POOL_SIZE,
     ORBIT, DECK, ZONES, VAULT, LIFT, BODY_BY_ID, HULL_NODE_IDS, TETHER_MAX, TROPHY_POS, TECH_RECIPES,
-    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, BIOME_SITES, PAD,
+    SONGS, GEYSER_SITES, MONOLITH_SITE, OBSERVATORY_SITE, PHASE_RIFT_SITES, BIOME_SITES, PAD,
+    ActionSkillSystem, ACTION_SKILLS, ACTION_SKILL_IDS, normalizeActionSkill, PhaseRiftSystem, RIFT_REWARD, BountyBoard, BOUNTY_SPECS, BOUNTY_BY_ID, bountyStreakMultiplier,
     LANDMARK_HUM_DEFS, MAX_RETIRING_DUSK_SKY_VOICES, buildDuskSkyPayloads,
     Codex, MILESTONES, ZONE_TITLES, CREW_LOGS, CRYSTAL_HZ, CRYSTAL_TYPES, crystalName, radarSamples, validateCodexBackup,
     MissionManager, CHAPTERS, buildTitleSummary,
@@ -3464,6 +3561,8 @@ function syncWorldFromCodex() {
   frontier?.setObservatoryAwake(codex.logs.has('observatory'));
   biomes?.setWreckSalvaged(codex.wreckSalvaged);
   wingman?.setMode(codex.wingmanMode || 'overwatch');
+  actionSkills?.select(codex.actionSkill || 'supernova');
+  phaseRifts?.syncHarmonized(codex.phaseRifts);
   // Harmonic Dawn restarts its own animation and music, so only on a change.
   const dawned = codex.finaleCompleted;
   if (finale && finale.active !== dawned) {
@@ -3525,6 +3624,10 @@ function resetExpedition() {
   breachDeck?.reset();
   wingman?.reset();
   wingman?.setMode('overwatch');
+  actionSkills?.reset();
+  actionSkills?.select('supernova');
+  phaseRifts?.reset();
+  empPhasePulse = 0;
   if (baseBuild) baseBuild.clearAll();
   else if (!speedrunActive) storage.removeItem(BASE_SAVE_KEY);
   roverTurretCool = 0;
@@ -4176,6 +4279,7 @@ function switchField(system) {
           kitHud?.hitMark?.(true);
         } else if (ev === 'raiderDown') {
           sound?.play('raiderDown', { gain: 0.95 });
+          bountyBoard?.record('spaceKill', 1);
           gamepad?.rumble(0.8, 0.9, 260);
           shake = Math.max(shake, data?.isBoss ? 0.32 : 0.22);
           screenFlash = Math.max(screenFlash, data?.isBoss ? 0.65 : 0.48);
@@ -4222,10 +4326,12 @@ function flySurvey(dt, t) {
     onRingPass: () => {
       shuttle.boost();
       shuttle.refillPulse?.(1);
-      spaceCombat.shield = Math.min(spaceCombat.maxShield, spaceCombat.shield + 20);
+      spaceMiner?.refundEmp?.(0.5);
+      spaceCombat.shield = Math.min(spaceCombat.maxShield, spaceCombat.shield + 25);
+      empPhasePulse = Math.max(empPhasePulse, 0.72);
       sound?.play('boostRing', { gain: 0.88 });
       gamepad?.rumble(0.32, 0.55, 130);
-      ui.showStyle('HARMONIC SLIPSTREAM', 'PULSE FUEL FULL · +20 SHIELD', 'cyan');
+      ui.showStyle('WORMHOLE SLIPSTREAM', 'FUEL FULL · +25 SHIELD · EMP −50%', 'cyan');
     },
   });
   if (!dt || shuttle.warp) return;
@@ -4540,7 +4646,9 @@ function getWaypoints() {
   if (site) pts.push({ id: codex.pinnedWaypoint, label: site.gear ? `${GEAR[site.gear].name.toUpperCase()} LOCKER` : site.give ? 'SALVAGE POD' : 'WARDEN VAULT', pos: new THREE.Vector3(site.x, groundHeight(site.x, site.z) + 2, site.z), kind: 'poi', realm: 'surface' });
   if (kind === 'wonder') {
     const gs = GEYSER_SITES.find((g) => g.id === key);
+    const rf = PHASE_RIFT_SITES.find((r) => r.id === key);
     if (gs) pts.push({ id: codex.pinnedWaypoint, label: `GEYSER · ${gs.name.toUpperCase()}`, pos: new THREE.Vector3(gs.x, groundHeight(gs.x, gs.z) + 2, gs.z), kind: 'crystal', realm: 'surface' });
+    else if (rf) pts.push({ id: codex.pinnedWaypoint, label: rf.name.toUpperCase(), pos: new THREE.Vector3(rf.x, groundHeight(rf.x, rf.z) + 4, rf.z), kind: 'crystal', realm: 'surface' });
     else if (key === 'monolith') pts.push({ id: codex.pinnedWaypoint, label: 'OBSIDIAN MONOLITH', pos: new THREE.Vector3(MONOLITH_SITE.x, groundHeight(MONOLITH_SITE.x, MONOLITH_SITE.z) + 4, MONOLITH_SITE.z), kind: 'crystal', realm: 'surface' });
     else if (key === 'observatory') pts.push({ id: codex.pinnedWaypoint, label: 'SUNKEN OBSERVATORY', pos: new THREE.Vector3(OBSERVATORY_SITE.x, groundHeight(OBSERVATORY_SITE.x, OBSERVATORY_SITE.z) + 3, OBSERVATORY_SITE.z), kind: 'poi', realm: 'surface' });
   }
@@ -4782,9 +4890,9 @@ function claimDiscovery(done, give, { log = null, milestone = null, flag = null 
   return result;
 }
 
-function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes }) {
+function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes, phaseRifts }) {
   if (!interactables) return;
-  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes } = refs;
+  const { gear: extGear, fauna: extFauna, frontier: extFrontier, biomes: extBiomes, phaseRifts: extRifts } = refs;
   const addItem = (item) => {
     interactables.add(item);
     things.set(item.id, item);
@@ -4909,6 +5017,28 @@ function registerExteriorInteractables(refs = { gear, fauna, frontier, biomes })
         refreshProgress();
       },
     });
+  }
+  if (extRifts) {
+    for (const rf of extRifts.rifts) {
+      addItem({
+        id: `phaseRift-${rf.id}`,
+        pos: rf.interactPos,
+        radius: 4.4, maxDist: 12, realm: 'surface', modes: ['walk', 'drive'],
+        enabled: () => !extRifts.trialActive,
+        label: rf.harmonized ? `REPLAY ${rf.shortName.toUpperCase()} TRIAL` : `ATTUNE ${rf.shortName.toUpperCase()}`,
+        action: 'ATTUNE',
+        onInteract: () => {
+          const run = phaseRifts?.startTrial(rf);
+          if (!run) return;
+          controls.dashCharges = controls.dashMax;
+          controls.jetFuel = 1;
+          sound.play('riftStart', { gain: 0.92 });
+          gamepad?.rumble(0.45, 0.72, 180);
+          screenFlash = Math.max(screenFlash, 0.28);
+          ui.showStyle(`${rf.shortName.toUpperCase()} OPEN`, 'COLLECT 5 PHASE SHARDS · +35% LIFT', 'cyan');
+        },
+      });
+    }
   }
 }
 
@@ -5540,6 +5670,13 @@ async function buildExpeditionWorld() {
       const wp = controls ? getWaypoints().find((w) => w.id === wpId) : null;
       ui.showToast('WAYPOINT PINNED', `Follow ◆ ${wp?.label || wpId.toUpperCase()} on your top compass`, 'amber');
     },
+    onRerollBounties: () => {
+      if (!bountyBoard) return;
+      bountyBoard.reroll();
+      sound.play('chime', { gain: 0.55, pitch: 1.2 });
+      refreshProgress();
+      ui.flash('Frontier Contracts rotated to a fresh board.');
+    },
     onJump: () => {
       if (controls.mode === 'drive') leaveVehicle();
       else controls.jump();
@@ -5730,6 +5867,20 @@ async function buildExpeditionWorld() {
   for (const root of [roomShellGroup, hallShellGroup]) SunShadow.mark(root);
   for (const d of room.doors) SunShadow.mark(d.mesh, { cast: !!d.exterior });
   pack = new Pack(codex);
+  bountyBoard = new BountyBoard(codex, pack, {
+    onComplete: (done) => {
+      sound?.play('bountyComplete', { gain: 0.9 });
+      gamepad?.rumble(0.42, 0.72, 180);
+      for (const [it, q] of Object.entries(done.paid || {})) if (q > 0) kitHud?.gain?.(it, q);
+      ui?.showToast(
+        `CONTRACT COMPLETE · ${done.spec.title.toUpperCase()}`,
+        `${done.multiplier.toFixed(2).replace(/\.00$/, '.0')}× Streak Payout (+85 Pilot XP) · Streak ${done.streak}`,
+        'amber',
+      );
+      ui?.showStyle('CONTRACT CLEARED', `${done.spec.discipline} · STREAK ${done.streak}`, 'amber');
+      refreshProgress();
+    },
+  });
 
   progress(0.72, 'Inking the outlines…');
   await nextFrame();
@@ -5819,6 +5970,12 @@ async function buildExpeditionWorld() {
       const spec = wingman?.setMode(mode);
       sound.play('chime', { gain: 0.55, pitch: 1.15 });
       ui.showStyle('PIP-1 WINGMAN', spec?.name || mode.toUpperCase(), 'cyan');
+    },
+    actionSkill: () => triggerActionSkill(),
+    actionSkillSelect: (id) => {
+      const spec = actionSkills?.select(id);
+      sound.play('chime', { gain: 0.6, pitch: 1.22 });
+      ui.showStyle('ACTION SKILL', spec?.name || id.toUpperCase(), 'amber');
     },
     build: (id) => {
       if (!pack.build(id)) return;
@@ -5953,6 +6110,7 @@ async function buildExpeditionWorld() {
           return;
         }
         sound.play('craft', { gain: 0.95, pitch: 1.08 });
+        bountyBoard?.record('baseDeploy', 1);
         gamepad?.rumble(0.45, 0.65, 160);
         ui.togglePack(false);
         ui.showStyle('TECH DEPLOYED', `${kind.toUpperCase()} · PERSISTS`, 'cyan');
@@ -6035,10 +6193,14 @@ async function buildExpeditionWorld() {
       ui.showStyle('FLOW ×5', 'MAX SPEED · +40% CRIT · +25 RAM', 'amber');
     } else if (ev === 'flowMax') {
       breachDeck?.addRam(25);
+      actionSkills?.addCharge(12);
+      bountyBoard?.record('flow', 1);
       sound.play('flowOverdrive', { gain: 0.78 });
       screenFlash = Math.max(screenFlash, 0.22);
       gamepad?.rumble(0.38, 0.65, 130);
     } else if (ev === 'flow' && data.previous < 3 && data.flow >= 3) {
+      actionSkills?.addCharge(8);
+      bountyBoard?.record('flow', 1);
       ui.showStyle(`FLOW ×${data.flow}`, 'FASTER COOLING · +SPEED · +CRIT', 'cyan');
     } else if (ev === 'slamLand') {
       exoFx?.triggerSlam(data.pos, data.power);
@@ -6156,8 +6318,9 @@ async function buildExpeditionWorld() {
         controls.jetFuel = 1;
         controls.dashCharges = controls.dashMax ?? 2;
         breachDeck?.addRam(100);
+        actionSkills?.addCharge(100);
         sound.play('wingmanHeal', { gain: 0.85 });
-        ui.showStyle('HAB FIELD TERMINAL', 'SHIELD · FUEL · RAM FULL', 'cyan');
+        ui.showStyle('HAB FIELD TERMINAL', 'SHIELD · FUEL · RAM · SKILL FULL', 'cyan');
         return;
       }
       toggleVehicle('rover');
@@ -6185,6 +6348,11 @@ async function buildExpeditionWorld() {
     if (e.code === 'BracketRight' && !buildMode?.active && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(1, gamepad?.active ? 'pad' : 'keys');
     if (e.code === 'BracketLeft' && !buildMode?.active && !e.repeat && controls.mode === 'walk') gear?.cycleFrame?.(-1, gamepad?.active ? 'pad' : 'keys');
     if (e.code === 'Digit6' && !e.repeat) summonSpeeder();
+    if (e.code === 'Digit7' && !e.repeat) {
+      if (controls.mode === 'fly' && !shuttle?.landed) triggerShipEmp();
+      else triggerActionSkill();
+      return;
+    }
     if (e.code === 'KeyF' && !e.repeat) {
       if (controls.mode === 'eva') endEva();
       else if (controls.mode === 'ride') leapOff();
@@ -6233,6 +6401,10 @@ async function buildExpeditionWorld() {
         ui.showStyle('BREACH DECK', `${nextProto.name} (${nextProto.cost} RAM)`, 'cyan');
         return;
       }
+      if (controls.mode === 'fly' && !shuttle?.landed && (shuttle.space > 0.35 || deepSpace?.active)) {
+        triggerShipEmp();
+        return;
+      }
       if (controls.mode === 'drive' || controls.mode === 'fly') {
         ui.flash(controls.mode === 'drive' ? 'Leave the rover first' : 'Land and leave the pilot seat first');
         return;
@@ -6241,6 +6413,7 @@ async function buildExpeditionWorld() {
       if (pad === 'pod') goTo('starship');
       else if (pad === 'starship') goTo('podPad');
       else if (pad === 'lift') rideLift();
+      else if (controls.mode === 'walk' && inOpen() && actionSkills) triggerActionSkill();
     }
   });
 
@@ -6307,7 +6480,12 @@ async function buildExpeditionWorld() {
     get visorScanner() { return visorScanner; },
     get breachDeck() { return breachDeck; },
     get wingman() { return wingman; },
+    get actionSkills() { return actionSkills; },
+    get phaseRifts() { return phaseRifts; },
+    get bountyBoard() { return bountyBoard; },
     triggerVisorBreach,
+    triggerActionSkill,
+    triggerShipEmp,
     get weather() { return weather; },
     get exoFx() { return exoFx; },
     get rover() { return rover; },
@@ -6620,7 +6798,12 @@ async function build() {
       get visorScanner() { return visorScanner; },
       get breachDeck() { return breachDeck; },
       get wingman() { return wingman; },
+      get actionSkills() { return actionSkills; },
+      get phaseRifts() { return phaseRifts; },
+      get bountyBoard() { return bountyBoard; },
       triggerVisorBreach,
+      triggerActionSkill,
+      triggerShipEmp,
       get weather() { return weather; },
       get exoFx() { return exoFx; },
       get rover() { return rover; },
@@ -7402,6 +7585,8 @@ function updateSurface(dt, t) {
     rover: awake && !fade && controls.mode === 'drive' ? activeGroundVehicle() : null,
     onLaunch: (g, meta) => {
       exoFx?.triggerSlam(new THREE.Vector3(g.x, g.y + 0.3, g.z), meta?.overcharged ? 1.15 : 0.75);
+      actionSkills?.addCharge(10);
+      bountyBoard?.record('flow', 1);
       sound.play('geyserLaunch', { gain: 0.9, pitch: meta?.overcharged ? 1.15 : 1 });
       gamepad?.rumble(0.5, 0.75, 190);
       if (meta?.overcharged && gear) {
@@ -7672,7 +7857,7 @@ function updateSurface(dt, t) {
   const wardenTarget = controls.mode === 'drive' ? activeGroundVehicle().group.position : controls.pos;
   const wardensInRealm = inAir && !deepSpace?.active;
   const wardensVisible = outside.group.visible;
-  const combatDt = hitstopT > 0 ? 0 : reflexT > 0 ? dt * 0.38 : dt;
+  const combatDt = hitstopT > 0 ? 0 : (reflexT > 0 || actionSkills?.chronoActive) ? dt * 0.38 : dt;
   wardens?.update(awake && !fade && wardensInRealm ? combatDt : 0, t, {
     target: wardenTarget,
     exposed: live && (controls.canDrop || controls.mode === 'drive'),
@@ -7713,6 +7898,8 @@ function updateSurface(dt, t) {
           gear._overclockMax = Math.max(gear._overclockMax || 3.5, 3.0);
         }
         breachDeck?.addRam(20);
+        actionSkills?.addCharge(12);
+        bountyBoard?.record('archBoost', 1);
         speedFx = Math.max(speedFx, 0.95);
         screenFlash = Math.max(screenFlash, 0.28);
         sound.play('choirGate', { gain: 0.88 });
@@ -7770,8 +7957,77 @@ function updateSurface(dt, t) {
   breachDeck?.update(awake && !fade ? dt : 0, {
     overclock: gear?.overclock ?? 0,
     flow: controls.parkourFlow ?? 0,
-    tractorBoost: Boolean(wingman?.tractorActive),
+    tractorBoost: Boolean(wingman?.tractorActive || phaseRifts?.resonanceActive),
   });
+  actionSkills?.update(awake && !fade ? dt : 0, t, {
+    visible: outside.group.visible && !ui.photoMode,
+    outdoors: Boolean(outside.group.visible && inOpen() && camera.position.y < SPACE_AT),
+    gear,
+    controls,
+    wardens,
+    encounters,
+    visorScanner,
+    breachDeck,
+    fx: gear?.fx,
+    sound,
+  });
+  if (controls) {
+    controls.chronoSpeedMul = actionSkills?.speedBonus ?? 1;
+    controls.phaseLiftMul = phaseRifts?.trialActive ? 1.35 : 1;
+  }
+  if (phaseRifts) {
+    const riftActorPos = controls.mode === 'drive' ? activeGroundVehicle()?.group?.position : controls.pos;
+    phaseRifts.update(awake && !fade ? dt : 0, t, {
+      visible: outside.group.visible && camera.position.y < SPACE_AT,
+      playerPos: awake && !fade && inOpen() ? riftActorPos : null,
+      onShard: ({ shard, collected, total }) => {
+        controls.dashCharges = controls.dashMax;
+        controls.jetFuel = Math.min(1, (controls.jetFuel ?? 0) + 0.35);
+        controls.parkourFlow = Math.min(5, (controls.parkourFlow || 0) + 1);
+        controls.parkourFlowTimer = Math.max(controls.parkourFlowTimer || 0, FLOW_SECONDS);
+        actionSkills?.addCharge(15);
+        bountyBoard?.record('riftShard', 1);
+        sound.play('riftShard', { gain: 0.85, pitch: 0.92 + collected * 0.1 });
+        gamepad?.rumble(0.28, 0.52, 95);
+        screenFlash = Math.max(screenFlash, 0.18);
+        ui.showStyle(`${shard.polarity.toUpperCase()} SHARD ${collected}/${total}`, 'DASH & JET REFILLED · +FLOW', shard.polarity === 'solar' ? 'amber' : 'cyan');
+      },
+      onComplete: ({ rift, firstTime, clearTime, reward }) => {
+        codex.harmonizeRift(rift.id);
+        codex.unlockLog('phaseRift');
+        codex.unlockMilestone('phaseRift');
+        if (codex.phaseRifts.size >= PHASE_RIFT_SITES.length) codex.unlockMilestone('riftMaster');
+        trophies?.sync(codex);
+        if (firstTime && reward) {
+          for (const [it, q] of Object.entries(reward)) {
+            const took = pack.add(it, q);
+            if (took > 0) kitHud?.gain?.(it, took);
+          }
+        }
+        sound.play('riftComplete', { gain: 0.98 });
+        gamepad?.rumble(0.7, 0.9, 280);
+        screenFlash = Math.max(screenFlash, 0.5);
+        shake = Math.max(shake, 0.24);
+        ui.showToast(
+          `${rift.shortName.toUpperCase()} HARMONIZED (${clearTime.toFixed(1)}s)`,
+          firstTime
+            ? 'Split-Polarity Rift stabilized · +25 Sungold, +20 Beryl, +1 Core · Phase Prism Relic lit at Kestrel!'
+            : `Phase Resonance active for 12s (+25% fire rate · +4/s Suit RAM).`,
+          'cyan',
+        );
+        refreshProgress();
+      },
+      onFail: ({ rift, collected }) => {
+        ui.flash(`${rift.shortName} collapsed (${collected}/5 shards) — return to the gate to retry.`);
+      },
+      onResonancePass: (rift) => {
+        breachDeck?.addRam(20);
+        actionSkills?.addCharge(15);
+        sound.play('choirGate', { gain: 0.8, pitch: 1.12 });
+        ui.showStyle('PHASE RESONANCE', `${rift.shortName.toUpperCase()} · +25% FIRE RATE · 12s`, 'cyan');
+      },
+    });
+  }
   if (wingman) {
     const outWing = outside.group.visible && inOpen() && camera.position.y < SPACE_AT && !speedrunActive
       && (controls.mode === 'walk' || controls.mode === 'drive');
@@ -8154,6 +8410,7 @@ function stepSimulation(dt, fadeDt, t) {
     beamHeat: spaceMiner?.beamHeat ?? 0,
     beamOverheated: Boolean(spaceMiner?.beamOverheated),
     beamOverclock: spaceMiner?.beamOverclock ?? 0,
+    emp: spaceMiner ? { ready: spaceMiner.empReady, cooldown: spaceMiner.empCooldown, ratio: spaceMiner.empRatio } : null,
     target: spaceMiner?.target ?? null,
   } : null);
   const wantWarpingBody = Boolean(shuttle?.warp);
@@ -8315,8 +8572,13 @@ function stepSimulation(dt, fadeDt, t) {
       (!aboard && inOpen() && weather?.state === 'storm' ? 0.36 * (weather?.intensity ?? 0) : 0),
     );
   overclockFx = damp(overclockFx, wantOverclockFx, 6, dt);
-  const wantReflexFx = reducedMotion || ui.photoMode || reflexT <= 0 ? 0 : clamp(reflexT / 0.45, 0, 1);
+  const wantReflexFx = reducedMotion || ui.photoMode ? 0
+    : Math.max(reflexT > 0 ? clamp(reflexT / 0.45, 0, 1) : 0, actionSkills?.chronoStrength ?? 0);
   reflexFx = damp(reflexFx, wantReflexFx, 10, dt);
+  empPhasePulse = Math.max(0, empPhasePulse - dt * 1.45);
+  const wantPhaseFx = reducedMotion || ui.photoMode ? 0
+    : Math.max(phaseRifts?.phaseFx ?? 0, actionSkills?.well ? 0.48 : 0, empPhasePulse);
+  phaseFx = damp(phaseFx, wantPhaseFx, 7.5, dt);
   const wantAtmo = camera.position.y < SPACE_AT && (inOpen() || controls.mode === 'drive' || controls.mode === 'fly' || controls.mode === 'ride')
     ? 0.36 + (weather?.intensity ?? 0) * 0.24
     : 0;
@@ -8330,6 +8592,7 @@ function stepSimulation(dt, fadeDt, t) {
   if (post.uniforms.uWarp) post.uniforms.uWarp.value = warpFx;
   if (post.uniforms.uOverclock) post.uniforms.uOverclock.value = overclockFx;
   if (post.uniforms.uReflex) post.uniforms.uReflex.value = reflexFx;
+  if (post.uniforms.uPhase) post.uniforms.uPhase.value = phaseFx;
   post.uniforms.uVisor.value = visorFx;
   post.uniforms.uFlash.value = Math.min(1, Math.max(screenFlash, (weather?.flash ?? 0) * (outside?.group.visible && inOpen() ? 0.85 : 0)));
   post.uniforms.uDamage.value = damagePulse;

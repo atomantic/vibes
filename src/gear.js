@@ -689,6 +689,7 @@ export class Gear {
   // Resolve one of the 4 Elemental Reaction Combos across Wardens and Raiders.
   _triggerReaction(reaction, origin, primaryTarget, baseDmg, isRaider = false) {
     if (!reaction || !origin) return null;
+    this.on?.reaction?.(reaction);
     const oc = this.overclockMul;
     if (reaction === 'thermal') {
       if (primaryTarget) { primaryTarget.cryoT = 0; primaryTarget.burnT = 0; }
@@ -1096,6 +1097,20 @@ export class Gear {
     const canVent = this.ready && (this.tool === 'blaster' || this.tool === 'multitool') && (this.heat >= (this.skillMods?.ventHeat ?? 0.42) || this.jammed);
     this.canVent = canVent;
     const visorActive = controls.adsActive && allowed;
+    const actionSkill = this.actionSkills ? {
+      id: this.actionSkills.selectedId,
+      shortName: this.actionSkills.spec.shortName,
+      ratio: this.actionSkills.chargeRatio,
+      ready: this.actionSkills.ready,
+      active: Boolean(this.actionSkills.chronoActive || this.actionSkills.well),
+    } : null;
+    const phaseRift = this.phaseRifts && (this.phaseRifts.activeRun || this.phaseRifts.resonanceT > 0) ? {
+      trial: Boolean(this.phaseRifts.activeRun),
+      collected: this.phaseRifts.activeRun?.collected ?? 0,
+      total: this.phaseRifts.activeRun?.total ?? 5,
+      ttl: this.phaseRifts.activeRun?.ttl ?? 0,
+      resonance: this.phaseRifts.resonanceT,
+    } : null;
     this.hud.update({
       tool: this.tool, frame: this.frame, ready: this.ready, heat: this.heat, jammed: this.jammed, sweet,
       canVent, overclock: this._overclockT > 0 ? this._overclockT / (this._overclockMax || 3.5) : 0,
@@ -1104,6 +1119,8 @@ export class Gear {
       grenadeReady: this.grenadeCool <= 0,
       grenadePct: clamp(1 - this.grenadeCool / 7, 0, 1),
       grenadeElement: this.frame?.element || 'solar',
+      actionSkill,
+      phaseRift,
       visor: adsOn || visorActive, lanceReady: adsOn && this.tool === 'blaster' && !this.jammed && this._lanceCool <= 0,
       recoil: clamp(this._flashTime / 0.13, 0, 1),
       lanceCharge,
@@ -1410,7 +1427,8 @@ export class Gear {
   _chip(dep, n, hot = false) {
     const got = this.deposits.take(dep, n);
     if (got <= 0) return;
-    this.bankOre(dep.item, got);
+    const banked = this.bankOre(dep.item, got);
+    if (banked > 0) this.on?.mined?.(banked);
     this._burst(this._at, COLORS[dep.item], 3, true);
     this.sound.play('mineChip', { gain: 0.6, pitch: (hot ? 1.02 : 0.85) + Math.random() * 0.4 });
     this.on.milestone('prospector');
@@ -1434,6 +1452,7 @@ export class Gear {
   }
 
   _blasterHeat(cost) {
+    if (this.actionSkills?.zeroHeat) return;
     const cooled = !this.controls?.grounded && this.pack?.codex?.logs?.has('canopy');
     this.heat = Math.min(1, this.heat + cost * (cooled ? 0.8 : 1));
     if (this.heat >= 1) {
@@ -1535,7 +1554,7 @@ export class Gear {
     let free = 0;
     for (const b of this.bolts) if (b.life <= 0 && ++free >= frame.pellets) break;
     if (free < frame.pellets) return true;
-    this._cool = eff.gap;
+    this._cool = eff.gap * (this.phaseRifts?.resonanceActive ? 0.8 : 1);
     this._blasterHeat(eff.heat);
     const damage = Math.round(this.boltDamage * frame.power) * this.overclockMul;
     const shot = { frame, eff, mod: eff.mod, damage };
@@ -1591,7 +1610,7 @@ export class Gear {
     const el = shot.frame.element || 'solar';
     const flowBonus = boltFlow(this.controls, crit);
     const baseCrit = coreCrit ? WARDEN_CORE_CRIT_MULT : WARDEN_CRIT_MULT;
-    const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + (crit ? this._taggedCritBonus(warden) : 0);
+    const critMult = baseCrit + (shot.eff?.critBonus ?? 0) + (crit ? this._taggedCritBonus(warden) + (this.actionSkills?.critBonus ?? 0) : 0);
     const reaction = detectElementalReaction(el, warden);
     let extraMul = 1;
     if (el === 'arc' && (warden.charge ?? 0) > 0.25) extraMul *= 1.25;
@@ -1608,6 +1627,7 @@ export class Gear {
     this.impact(this._at, dir, shot.frame.id, null, crit ? 'critical' : 'armor', shot.frame.pellets > 1 ? 0.6 : 1);
     this._burst(this._at, coreCrit ? COLORS.beryl : crit ? COLORS.sungold : COLORS.core, coreCrit ? 14 : crit ? 10 : 6);
     this.hud.damagePop?.(dmg, { crit, element: el, worldPos: this._at, camera: this.camera, target: warden });
+    this.on?.combatCharge?.(crit ? 10 : 4);
     if (!shot.hit || (crit && !shot.crit)) {
       shot.hit = true;
       if (crit) {

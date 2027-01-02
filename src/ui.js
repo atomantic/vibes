@@ -1,5 +1,6 @@
 import { CRYSTAL_TYPES, CREW_LOGS, MILESTONES, ZONE_TITLES } from './codex.js';
-import { STAR_SYSTEMS, SYNTH_CHANNELS } from './worldData.js';
+import { STAR_SYSTEMS, SYNTH_CHANNELS, BOUNTY_BY_ID } from './worldData.js';
+import { bountyStreakMultiplier, scaleBountyReward } from './bounties.js';
 import { CIRCUIT_MEDALS } from './circuitMedal.js';
 import { createTerminalLoader, renderOptionalStatus } from './optionalView.js';
 import { getContextualNote } from './missions.js';
@@ -451,6 +452,7 @@ export class UI {
     this.flightAlt = this.$('flightAlt');
     this.flightRegime = this.$('flightRegime');
     this.flightWeapon = this.$('flightWeapon');
+    this.flightEmp = this.$('flightEmp');
     this.flightTarget = this.$('flightTarget');
     this.cockpitHud = this.$('cockpitHud');
     this.ckHorizon = this.$('ckHorizon');
@@ -1422,6 +1424,16 @@ export class UI {
               : 'PHASE BEAM · +50% ORE')
         : (state.beamOverclock > 0 ? 'PULSE CANNON · OVERCLOCK' : 'PULSE CANNON');
       if (fg.weaponText !== weaponText) { this.flightWeapon.textContent = weaponText; fg.weaponText = weaponText; }
+    }
+    if (this.flightEmp) {
+      const showEmp = Boolean(state.emp !== undefined && state.emp !== null && (state.orbit || state.offworld));
+      if (this.flightEmp.hidden === showEmp) this.flightEmp.hidden = !showEmp;
+      if (showEmp) {
+        const empReady = Boolean(state.emp.ready);
+        const empText = empReady ? 'EMP READY [T]' : `EMP ${Math.ceil(state.emp.cooldown ?? 0)}s`;
+        if (fg.empText !== empText) { this.flightEmp.textContent = empText; fg.empText = empText; }
+        if (fg.empReady !== empReady) { this.flightEmp.classList.toggle('ready', empReady); fg.empReady = empReady; }
+      }
     }
     if (this.flightRegime) {
       const regimeText = state.regime || 'ATMO';
@@ -2476,13 +2488,46 @@ export class UI {
           <ul class="mc-tasks codex-mc-tasks">${tasksHtml}</ul>
         </div>`;
       }).join('');
+      const bountyBoardHtml = codex.bounties?.active?.length ? (() => {
+        const st = codex.bounties;
+        const mul = bountyStreakMultiplier(st.streak);
+        const cards = st.active.map((entry) => {
+          const spec = BOUNTY_BY_ID[entry.id];
+          if (!spec) return '';
+          const scaled = scaleBountyReward(spec.reward, st.streak);
+          const rewardStr = Object.entries(scaled).map(([k, v]) => `+${v} ${ITEMS[k]?.name || k}`).join(' · ');
+          const pct = Math.min(1, (entry.progress || 0) / spec.goal);
+          return `<article class="bounty-card" style="--bc:${spec.color}" data-bounty-id="${spec.id}">
+            <div class="bounty-card-top"><span>${spec.discipline}</span><span>${entry.progress || 0}/${spec.goal}</span></div>
+            <strong>${spec.title}</strong>
+            <p>${spec.desc}</p>
+            <div class="bounty-bar"><i style="transform:scaleX(${pct.toFixed(3)})"></i></div>
+            <div class="bounty-reward">${rewardStr}</div>
+          </article>`;
+        }).join('');
+        return `<section class="bounty-board" aria-label="Frontier Contracts and Bounties">
+          <div class="bounty-head">
+            <h4>Frontier Contracts</h4>
+            <div class="bounty-meta">
+              <span class="bounty-streak">${mul.toFixed(2).replace(/\.00$/, '.0')}× PAYOUT · STREAK ${st.streak}</span>
+              <span>${st.completedCount} CLEARED</span>
+              <button type="button" class="codex-tracker-help" data-reroll-bounties="1">Refresh Board</button>
+            </div>
+          </div>
+          <div class="bounty-grid">${cards}</div>
+        </section>`;
+      })() : '';
       this.codexBody.innerHTML = `
         <div class="codex-sec">
+          ${bountyBoardHtml}
           <h3>Operation Harmonic Dawn (${missionState.completedCount}/${missionState.totalChapters} Chapters)</h3>
           ${trackerStrip}
           <div style="display:grid;gap:10px">${chHtml}</div>
         </div>
       `;
+      this.codexBody.querySelector('[data-reroll-bounties]')?.addEventListener('click', () => {
+        this.handlers.onRerollBounties?.();
+      });
       this.codexBody.querySelector('[data-codex-help]')?.addEventListener('click', () => {
         this.toggleCodex(false);
         this.toggleHelp(true);
@@ -2548,6 +2593,7 @@ export class UI {
         raider: 'Engage and down a crimson orbital Raider in the belt',
         leviathan: 'Call and ride the Sky Leviathan above Serath',
         storm: 'Weather a live Crystal Storm on the Serath plains',
+        phaseRift: 'Harmonize a Split-Polarity Phase Rift portal across the Serath frontier',
         canopy: 'Land on the three amber rings in the Fungal Grove · ' + codex.roosts.size + '/3',
       };
       const renderLog = (log) => {
